@@ -3423,6 +3423,48 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/fips/integrations/kmip_1_3_asymmetric").await
     }
 
+    #[tokio::test]
+    async fn test_integration_kmip_3_0_asymmetric() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/kmip_3_0_asymmetric").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_kmip_3_0_discover_versions() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/kmip_3_0_discover_versions").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_kmip_3_0_hash() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/kmip_3_0_hash").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_kmip_3_0_locate_get() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/kmip_3_0_locate_get").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_kmip_3_0_mac() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/kmip_3_0_mac").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_kmip_3_0_query() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/kmip_3_0_query").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_kmip_3_0_symmetric() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/kmip_3_0_symmetric").await
+    }
+
     // ── Integration vectors: non-FIPS ─────────────────────────────────────
 
     #[cfg(feature = "non-fips")]

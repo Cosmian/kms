@@ -15,6 +15,7 @@ pub(crate) mod google_cse;
 mod health_endpoint;
 mod hsm;
 mod jose;
+mod json_3_0_test;
 mod jwks_endpoint;
 #[cfg(feature = "non-fips")]
 mod key_ceremony_tests;

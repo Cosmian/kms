@@ -1,4 +1,4 @@
-use std::fmt;
+use std::fmt::{self, Formatter};
 
 use kmip_derive::{KmipEnumDeserialize, KmipEnumSerialize, kmip_enum};
 use serde::{
@@ -8,7 +8,7 @@ use serde::{
 };
 use strum::Display;
 
-use crate::len_display::LenDisplay;
+use crate::{error::KmipError, len_display::LenDisplay};
 
 #[kmip_enum]
 pub enum TicketType {
@@ -154,6 +154,9 @@ pub enum CredentialType {
     OneTimePassword = 0x4,
     HashedPassword = 0x5,
     Ticket = 0x6,
+    // KMIP 3.0 additions
+    Password = 0x7,
+    Certificate = 0x8,
 }
 
 /// A Credential is a structure used for client identification purposes
@@ -1364,6 +1367,1079 @@ pub enum State {
     /// Destroyed Compromised: The object SHALL NOT be used for any cryptographic purpose; however
     /// its compromised status SHOULD be retained for audit or security purposes.
     Destroyed_Compromised = 0x0000_0006,
+}
+
+// ── Types shared across KMIP 2.1 and 3.0 ────────────────────────────────────
+
+#[kmip_enum]
+pub enum KeyFormatType {
+    Raw = 0x01,
+    Opaque = 0x02,
+    PKCS1 = 0x03,
+    PKCS8 = 0x04,
+    X509 = 0x05,
+    ECPrivateKey = 0x06,
+    TransparentSymmetricKey = 0x07,
+    TransparentDSAPrivateKey = 0x08,
+    TransparentDSAPublicKey = 0x09,
+    TransparentRSAPrivateKey = 0x0A,
+    TransparentRSAPublicKey = 0x0B,
+    TransparentDHPrivateKey = 0x0C,
+    TransparentDHPublicKey = 0x0D,
+    TransparentECPrivateKey = 0x14,
+    TransparentECPublicKey = 0x15,
+    PKCS12 = 0x16,
+    PKCS10 = 0x17,
+    /// This mode is to support legacy, but common, PKCS#12 formats that use
+    /// `PBE_WITHSHA1AND40BITRC2_CBC` for the encryption algorithm of certificate,
+    /// `PBE_WITHSHA1AND3_KEY_TRIPLEDES_CBC` for the encryption algorithm of the key
+    /// and SHA-1 for the `MAC`.
+    /// This is not a standard PKCS#12 format but is used by some software
+    /// such as Java `KeyStores`, Mac OS X Keychains, and some versions of OpenSSL (1x).
+    /// Use PKCS12 instead for standard (newer) PKCS#12 format.
+    #[cfg(feature = "non-fips")]
+    Pkcs12Legacy = 0x8880_0001,
+    PKCS7 = 0x8880_0002,
+    ConfigurableKEMSecretKey = 0x8880_0003,
+    ConfigurableKEMPublicKey = 0x8880_0004,
+    EnclaveECKeyPair = 0x8880_0005,
+    EnclaveECSharedKey = 0x8880_0006,
+    // Available slot 0x8880_0007,
+    // Available slot 0x8880_0008,
+    // Available slot 0x8880_0009,
+    // Available slot 0x8880_000A,
+    // Available slot 0x8880_000B,
+    CoverCryptSecretKey = 0x8880_000C,
+    CoverCryptPublicKey = 0x8880_000D,
+}
+
+#[kmip_enum]
+pub enum CryptographicAlgorithm {
+    DES = 0x0000_0001,
+    THREE_DES = 0x0000_0002,
+    AES = 0x0000_0003,
+    /// This is `CKM_RSA_PKCS_OAEP` from PKCS#11
+    /// see <https://docs.oasis-open.org/pkcs11/pkcs11-curr/v2.40/cos01/pkcs11-curr-v2.40-cos01.html>#_Toc408226895
+    /// To use  `CKM_RSA_AES_KEY_WRAP` from PKCS#11, use and RSA key with AES as the algorithm
+    /// See <https://docs.oasis-open.org/pkcs11/pkcs11-curr/v2.40/cos01/pkcs11-curr-v2.40-cos01.html>#_Toc408226908
+    RSA = 0x0000_0004,
+    DSA = 0x0000_0005,
+    ECDSA = 0x0000_0006,
+    HMACSHA1 = 0x0000_0007,
+    HMACSHA224 = 0x0000_0008,
+    HMACSHA256 = 0x0000_0009,
+    HMACSHA384 = 0x0000_000A,
+    HMACSHA512 = 0x0000_000B,
+    HMACMD5 = 0x0000_000C,
+    DH = 0x0000_000D,
+    ECDH = 0x0000_000E,
+    ECMQV = 0x0000_000F,
+    Blowfish = 0x0000_0010,
+    Camellia = 0x0000_0011,
+    CAST5 = 0x0000_0012,
+    IDEA = 0x0000_0013,
+    MARS = 0x0000_0014,
+    RC2 = 0x0000_0015,
+    RC4 = 0x0000_0016,
+    RC5 = 0x0000_0017,
+    SKIPJACK = 0x0000_0018,
+    Twofish = 0x0000_0019,
+    EC = 0x0000_001A,
+    OneTimePad = 0x0000_001B,
+    ChaCha20 = 0x0000_001C,
+    Poly1305 = 0x0000_001D,
+    ChaCha20Poly1305 = 0x0000_001E,
+    SHA3224 = 0x0000_001F,
+    SHA3256 = 0x0000_0020,
+    SHA3384 = 0x0000_0021,
+    SHA3512 = 0x0000_0022,
+    HMACSHA3224 = 0x0000_0023,
+    HMACSHA3256 = 0x0000_0024,
+    HMACSHA3384 = 0x0000_0025,
+    HMACSHA3512 = 0x0000_0026,
+    SHAKE128 = 0x0000_0027,
+    SHAKE256 = 0x0000_0028,
+    ARIA = 0x0000_0029,
+    SEED = 0x0000_002A,
+    SM2 = 0x0000_002B,
+    SM3 = 0x0000_002C,
+    SM4 = 0x0000_002D,
+    GOSTR34102012 = 0x0000_002E,
+    GOSTR34112012 = 0x0000_002F,
+    GOSTR34132015 = 0x0000_0030,
+    GOST2814789 = 0x0000_0031,
+    XMSS = 0x0000_0032,
+    SPHINCS_256 = 0x0000_0033,
+    McEliece = 0x0000_0034,
+    McEliece6960119 = 0x0000_0035,
+    McEliece8192128 = 0x0000_0036,
+    Ed25519 = 0x0000_0037,
+    Ed448 = 0x0000_0038,
+    MLKEM_512 = 0x0000_0039,
+    MLKEM_768 = 0x0000_003A,
+    MLKEM_1024 = 0x0000_003B,
+    MLDSA_44 = 0x0000_003C,
+    MLDSA_65 = 0x0000_003D,
+    MLDSA_87 = 0x0000_003E,
+    SLHDSA_SHA2_128s = 0x0000_003F,
+    SLHDSA_SHA2_128f = 0x0000_0040,
+    SLHDSA_SHA2_192s = 0x0000_0041,
+    SLHDSA_SHA2_192f = 0x0000_0042,
+    SLHDSA_SHA2_256s = 0x0000_0043,
+    SLHDSA_SHA2_256f = 0x0000_0044,
+    SLHDSA_SHAKE_128s = 0x0000_0045,
+    SLHDSA_SHAKE_128f = 0x0000_0046,
+    SLHDSA_SHAKE_192s = 0x0000_0047,
+    SLHDSA_SHAKE_192f = 0x0000_0048,
+    SLHDSA_SHAKE_256s = 0x0000_0049,
+    SLHDSA_SHAKE_256f = 0x0000_004A,
+    FPE_FF1 = 0x8880_0001,
+    // Available slot 0x8880_0002,
+    ConfigurableKEM = 0x8880_0003,
+    CoverCrypt = 0x8880_0004,
+    CoverCryptBulk = 0x8880_0005,
+    X25519MLKEM768 = 0x8880_0006,
+    X448MLKEM1024 = 0x8880_0007,
+    // SecP256r1MLKEM768 (0x8880_0008) and SecP384r1MLKEM1024 (0x8880_0009)
+    // are not supported: OpenSSL 3.6.0 cannot serialize/deserialize their private keys.
+}
+
+#[kmip_enum]
+pub enum DerivationMethod {
+    PBKDF2 = 0x0000_0001,
+    HASH = 0x0000_0002,
+    HMAC = 0x0000_0003,
+    ENCRYPT = 0x0000_0004,
+    NIST800_108C = 0x0000_0005,
+    NIST800_108F = 0x0000_0006,
+    NIST800_108DPI = 0x0000_0007,
+    Asymmetric_Key = 0x0000_0008,
+    AWS_Signature_Version_4 = 0x0000_0009,
+    HKDF = 0x0000_000A,
+    // Extensions items available at values 8XXX_XXXX.
+}
+
+#[kmip_enum]
+pub enum RecommendedCurve {
+    P192 = 0x0000_0001,
+    K163 = 0x0000_0002,
+    B163 = 0x0000_0003,
+    P224 = 0x0000_0004,
+    K233 = 0x0000_0005,
+    B233 = 0x0000_0006,
+    P256 = 0x0000_0007,
+    K283 = 0x0000_0008,
+    B283 = 0x0000_0009,
+    P384 = 0x0000_000A,
+    K409 = 0x0000_000B,
+    B409 = 0x0000_000C,
+    P521 = 0x0000_000D,
+    K571 = 0x0000_000E,
+    B571 = 0x0000_000F,
+    SECP112R1 = 0x0000_0010,
+    SECP112R2 = 0x0000_0011,
+    SECP128R1 = 0x0000_0012,
+    SECP128R2 = 0x0000_0013,
+    SECP160K1 = 0x0000_0014,
+    SECP160R1 = 0x0000_0015,
+    SECP160R2 = 0x0000_0016,
+    SECP192K1 = 0x0000_0017,
+    SECP224K1 = 0x0000_0018,
+    SECP256K1 = 0x0000_0019,
+    SECT113R1 = 0x0000_001A,
+    SECT113R2 = 0x0000_001B,
+    SECT131R1 = 0x0000_001C,
+    SECT131R2 = 0x0000_001D,
+    SECT163R1 = 0x0000_001E,
+    SECT193R1 = 0x0000_001F,
+    SECT193R2 = 0x0000_0020,
+    SECT239K1 = 0x0000_0021,
+    ANSIX9P192V2 = 0x0000_0022,
+    ANSIX9P192V3 = 0x0000_0023,
+    ANSIX9P239V1 = 0x0000_0024,
+    ANSIX9P239V2 = 0x0000_0025,
+    ANSIX9P239V3 = 0x0000_0026,
+    ANSIX9C2PNB163V1 = 0x0000_0027,
+    ANSIX9C2PNB163V2 = 0x0000_0028,
+    ANSIX9C2PNB163V3 = 0x0000_0029,
+    ANSIX9C2PNB176V1 = 0x0000_002A,
+    ANSIX9C2TNB191V1 = 0x0000_002B,
+    ANSIX9C2TNB191V2 = 0x0000_002C,
+    ANSIX9C2TNB191V3 = 0x0000_002D,
+    ANSIX9C2PNB208W1 = 0x0000_002E,
+    ANSIX9C2TNB239V1 = 0x0000_002F,
+    ANSIX9C2TNB239V2 = 0x0000_0030,
+    ANSIX9C2TNB239V3 = 0x0000_0031,
+    ANSIX9C2PNB272W1 = 0x0000_0032,
+    ANSIX9C2PNB304W1 = 0x0000_0033,
+    ANSIX9C2TNB359V1 = 0x0000_0034,
+    ANSIX9C2PNB368W1 = 0x0000_0035,
+    ANSIX9C2TNB431R1 = 0x0000_0036,
+    BRAINPOOLP160R1 = 0x0000_0037,
+    BRAINPOOLP160T1 = 0x0000_0038,
+    BRAINPOOLP192R1 = 0x0000_0039,
+    BRAINPOOLP192T1 = 0x0000_003A,
+    BRAINPOOLP224R1 = 0x0000_003B,
+    BRAINPOOLP224T1 = 0x0000_003C,
+    BRAINPOOLP256R1 = 0x0000_003D,
+    BRAINPOOLP256T1 = 0x0000_003E,
+    BRAINPOOLP320R1 = 0x0000_003F,
+    BRAINPOOLP320T1 = 0x0000_0040,
+    BRAINPOOLP384R1 = 0x0000_0041,
+    BRAINPOOLP384T1 = 0x0000_0042,
+    BRAINPOOLP512R1 = 0x0000_0043,
+    BRAINPOOLP512T1 = 0x0000_0044,
+    CURVE25519 = 0x0000_0045,
+    CURVE448 = 0x0000_0046,
+    CURVEED25519 = 0x8000_0001,
+    CURVEED448 = 0x8000_0002,
+    // Extensions 8XXXXXXX
+}
+
+impl Default for RecommendedCurve {
+    /// Defaulting to highest security FIPS compliant curve.
+    #[cfg(not(feature = "non-fips"))]
+    fn default() -> Self {
+        Self::P521
+    }
+
+    #[cfg(feature = "non-fips")]
+    fn default() -> Self {
+        Self::CURVE25519
+    }
+}
+
+#[kmip_enum]
+pub enum KeyCompressionType {
+    ECPublicKeyTypeUncompressed = 0x0000_0001,
+    ECPublicKeyTypeX962CompressedPrime = 0x0000_0002,
+    ECPublicKeyTypeX962CompressedChar2 = 0x0000_0003,
+    ECPublicKeyTypeX962Hybrid = 0x0000_0004,
+    // Extensions 8XXXXXXX
+}
+
+#[kmip_enum]
+pub enum DigitalSignatureAlgorithm {
+    MD2WithRSAEncryption = 0x0000_0001,
+    MD5WithRSAEncryption = 0x0000_0002,
+    SHA1WithRSAEncryption = 0x0000_0003,
+    SHA224WithRSAEncryption = 0x0000_0004,
+    SHA256WithRSAEncryption = 0x0000_0005,
+    SHA384WithRSAEncryption = 0x0000_0006,
+    SHA512WithRSAEncryption = 0x0000_0007,
+    RSASSAPSS = 0x0000_0008,
+    DSAWithSHA1 = 0x0000_0009,
+    DSAWithSHA224 = 0x0000_000A,
+    DSAWithSHA256 = 0x0000_000B,
+    ECDSAWithSHA1 = 0x0000_000C,
+    ECDSAWithSHA224 = 0x0000_000D,
+    ECDSAWithSHA256 = 0x0000_000E,
+    ECDSAWithSHA384 = 0x0000_000F,
+    ECDSAWithSHA512 = 0x0000_0010,
+    SHA3256WithRSAEncryption = 0x0000_0011,
+    SHA3384WithRSAEncryption = 0x0000_0012,
+    SHA3512WithRSAEncryption = 0x0000_0013,
+}
+
+/// The Cryptographic Domain Parameters attribute (4.14) is a structure that
+/// contains fields that MAY need to be specified in the Create Key Pair Request
+/// Payload. Specific fields MAY only pertain to certain types of Managed
+/// Cryptographic Objects. The domain parameter `q_length` corresponds to the bit
+/// length of parameter Q (refer to RFC7778, SEC2 and SP800-56A).
+///
+/// - `q_length` applies to algorithms such as DSA and DH. The bit length of
+///   parameter P (refer to RFC7778, SEC2 and SP800-56A) is specified separately
+///   by setting the Cryptographic Length attribute.
+///
+/// - Recommended Curve is applicable to elliptic curve algorithms such as
+///   ECDSA, ECDH, and ECMQV
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, Eq, PartialEq)]
+#[serde(rename_all = "PascalCase")]
+pub struct CryptographicDomainParameters {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qlength: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recommended_curve: Option<RecommendedCurve>,
+}
+
+impl Default for CryptographicDomainParameters {
+    fn default() -> Self {
+        Self {
+            qlength: Some(256),
+            recommended_curve: Some(RecommendedCurve::default()),
+        }
+    }
+}
+
+impl fmt::Display for CryptographicDomainParameters {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(qlen) = &self.qlength {
+            writeln!(f, "    Q Length: {qlen}")?;
+        }
+        if let Some(curve) = &self.recommended_curve {
+            writeln!(f, "    Recommended Curve: {curve}")?;
+        }
+        Ok(())
+    }
+}
+
+/// The Cryptographic Parameters attribute is a structure that contains a set of
+/// OPTIONAL fields that describe certain cryptographic parameters to be used
+/// when performing cryptographic operations using the object. Specific fields
+/// MAY pertain only to certain types of Managed Objects. The Cryptographic
+/// Parameters attribute of a Certificate object identifies the cryptographic
+/// parameters of the public key contained within the Certificate.
+///
+/// The Cryptographic Algorithm is also used to specify the parameters for
+/// cryptographic operations. For operations involving digital signatures,
+/// either the Digital Signature Algorithm can be specified or the Cryptographic
+/// Algorithm and Hashing Algorithm combination can be specified. Random IV can
+/// be used to request that the KMIP server generate an appropriate IV for a
+/// cryptographic operation that uses an IV. The generated Random IV is returned
+/// in the response to the cryptographic operation.
+///
+/// IV Length is the length of the Initialization Vector in bits. This parameter
+/// SHALL be provided when the specified Block Cipher Mode supports variable IV
+/// lengths such as CTR or GCM. Tag Length is the length of the authenticator
+/// tag in bytes. This parameter SHALL be provided when the Block Cipher Mode is
+/// GCM.
+///
+/// The IV used with counter modes of operation (e.g., CTR and GCM) cannot
+/// repeat for a given cryptographic key. To prevent an IV/key reuse, the IV is
+/// often constructed of three parts: a fixed field, an invocation field, and a
+/// counter as described in SP800-38A and SP800-38D. The Fixed Field Length
+/// is the length of the fixed field portion of the IV in bits. The Invocation
+/// Field Length is the length of the invocation field portion of the IV in
+/// bits. The Counter Length is the length of the counter portion of the IV in
+/// bits.
+///
+/// Initial Counter Value is the starting counter value for CTR mode (for
+/// RFC3686 it is 1).
+#[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Default, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct CryptographicParameters {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block_cipher_mode: Option<BlockCipherMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding_method: Option<PaddingMethod>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hashing_algorithm: Option<HashingAlgorithm>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_role_type: Option<KeyRoleType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digital_signature_algorithm: Option<DigitalSignatureAlgorithm>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cryptographic_algorithm: Option<CryptographicAlgorithm>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "RandomIV", alias = "RandomIv")]
+    pub random_iv: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "IVLength", alias = "IvLength")]
+    pub iv_length: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag_length: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fixed_field_length: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invocation_field_length: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counter_length: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub initial_counter_value: Option<i32>,
+    /// if omitted, defaults to the block size of the Mask Generator Hashing
+    /// Algorithm Cosmian extension: In AES: used as the number of
+    /// additional data at the end of the submitted data that become part of
+    /// the MAC calculation. These additional data are removed
+    /// from the encrypted data
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub salt_length: Option<i32>,
+    /// if omitted defaults to MGF1
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mask_generator: Option<MaskGenerator>,
+    /// if omitted defaults to SHA-1
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mask_generator_hashing_algorithm: Option<HashingAlgorithm>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub p_source: Option<Vec<u8>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trailer_field: Option<i32>,
+}
+
+impl fmt::Display for CryptographicParameters {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(v) = &self.block_cipher_mode {
+            parts.push(format!("BlockCipherMode: {v}"));
+        }
+        if let Some(v) = &self.padding_method {
+            parts.push(format!("PaddingMethod: {v}"));
+        }
+        if let Some(v) = &self.hashing_algorithm {
+            parts.push(format!("HashingAlgorithm: {v}"));
+        }
+        if let Some(v) = &self.key_role_type {
+            parts.push(format!("KeyRoleType: {v}"));
+        }
+        if let Some(v) = &self.digital_signature_algorithm {
+            parts.push(format!("DigitalSignatureAlgorithm: {v}"));
+        }
+        if let Some(v) = &self.cryptographic_algorithm {
+            parts.push(format!("CryptographicAlgorithm: {v}"));
+        }
+        if let Some(v) = &self.random_iv {
+            parts.push(format!("RandomIV: {v}"));
+        }
+        if let Some(v) = &self.iv_length {
+            parts.push(format!("IVLength: {v}"));
+        }
+        if let Some(v) = &self.tag_length {
+            parts.push(format!("TagLength: {v}"));
+        }
+        if let Some(v) = &self.fixed_field_length {
+            parts.push(format!("FixedFieldLength: {v}"));
+        }
+        if let Some(v) = &self.invocation_field_length {
+            parts.push(format!("InvocationFieldLength: {v}"));
+        }
+        if let Some(v) = &self.counter_length {
+            parts.push(format!("CounterLength: {v}"));
+        }
+        if let Some(v) = &self.initial_counter_value {
+            parts.push(format!("InitialCounterValue: {v}"));
+        }
+        if let Some(v) = &self.salt_length {
+            parts.push(format!("SaltLength: {v}"));
+        }
+        if let Some(v) = &self.mask_generator {
+            parts.push(format!("MaskGenerator: {v}"));
+        }
+        if let Some(v) = &self.mask_generator_hashing_algorithm {
+            parts.push(format!("MaskGeneratorHashingAlgorithm: {v}"));
+        }
+        if let Some(p_source) = &self.p_source {
+            parts.push(format!("PSource: {}", hex::encode(p_source)));
+        }
+        if let Some(v) = &self.trailer_field {
+            parts.push(format!("TrailerField: {v}"));
+        }
+        write!(f, "CryptographicParameters({})", parts.join(", "))
+    }
+}
+
+// ============================================================
+// Types shared between KMIP 2.1 and KMIP 3.0
+// ============================================================
+
+/// `NistKeyType` enumeration used with NIST SP 800-56 and SP 800-108 operations
+#[kmip_enum]
+pub enum NistKeyType {
+    AESP1 = 0x1,
+    AESP2 = 0x2,
+    AESP3 = 0x3,
+    AESP4 = 0x4,
+    AESP5 = 0x5,
+    TDES2 = 0x6,
+    TDES3 = 0x7,
+    DESRW128 = 0x8,
+    DESRW192 = 0x9,
+    DESRW256 = 0xA,
+    HMACSHA1 = 0xB,
+    HMACSHA224 = 0xC,
+    HMACSHA256 = 0xD,
+    HMACSHA384 = 0xE,
+    HMACSHA512 = 0xF,
+}
+
+/// `ProtectionLevel` enumeration indicates the level of protection required for an object
+#[kmip_enum]
+pub enum ProtectionLevel {
+    High = 0x1,
+    Low = 0x2,
+}
+
+/// Types of items that can be used in TTLV encoding.
+#[kmip_enum]
+pub enum ItemType {
+    Structure = 0x0000_0001,
+    Integer = 0x0000_0002,
+    LongInteger = 0x0000_0003,
+    BigInteger = 0x0000_0004,
+    Enumeration = 0x0000_0005,
+    Boolean = 0x0000_0006,
+    TextString = 0x0000_0007,
+    ByteString = 0x0000_0008,
+    DateTime = 0x0000_0009,
+    Interval = 0x0000_000A,
+    DateTimeExtended = 0x0000_000B,
+}
+
+impl TryFrom<ItemType> for i32 {
+    type Error = KmipError;
+
+    fn try_from(value: ItemType) -> Result<Self, Self::Error> {
+        Self::try_from(u32::from(value)).map_err(|e| {
+            KmipError::ConversionError(format!("Failed to convert ItemType to i32: {e}"))
+        })
+    }
+}
+
+/// `ProtectionStorageMasks` is a bitfield indicating storage protection requirements.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct ProtectionStorageMasks(u32);
+
+bitflags::bitflags! {
+    impl ProtectionStorageMasks: u32 {
+        const Software=0x0000_0001;
+        const Hardware=0x0000_0002;
+        const OnProcessor=0x0000_0004;
+        const OnSystem=0x0000_0008;
+        const OffSystem=0x0000_0010;
+        const Hypervisor=0x0000_0020;
+        const OperatingSystem=0x0000_0040;
+        const Container=0x0000_0080;
+        const OnPremises=0x0000_0100;
+        const OffPremises=0x0000_0200;
+        const SelfManaged=0x0000_0400;
+        const Outsourced=0x0000_0800;
+        const Validated=0x0000_1000;
+        const SameJurisdiction=0x0000_2000;
+        // Extensions XXX00000
+    }
+}
+
+impl fmt::Display for ProtectionStorageMasks {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let mut parts: Vec<&str> = Vec::new();
+        if self.contains(Self::Software) {
+            parts.push("Software");
+        }
+        if self.contains(Self::Hardware) {
+            parts.push("Hardware");
+        }
+        if self.contains(Self::OnProcessor) {
+            parts.push("On Processor");
+        }
+        if self.contains(Self::OnSystem) {
+            parts.push("On System");
+        }
+        if self.contains(Self::OffSystem) {
+            parts.push("Off System");
+        }
+        if self.contains(Self::Hypervisor) {
+            parts.push("Hypervisor");
+        }
+        if self.contains(Self::OperatingSystem) {
+            parts.push("Operating System");
+        }
+        if self.contains(Self::Container) {
+            parts.push("Container");
+        }
+        if self.contains(Self::OnPremises) {
+            parts.push("On Premises");
+        }
+        if self.contains(Self::OffPremises) {
+            parts.push("Off Premises");
+        }
+        if self.contains(Self::SelfManaged) {
+            parts.push("Self Managed");
+        }
+        if self.contains(Self::Outsourced) {
+            parts.push("Outsourced");
+        }
+        if self.contains(Self::Validated) {
+            parts.push("Validated");
+        }
+        if self.contains(Self::SameJurisdiction) {
+            parts.push("Same Jurisdiction");
+        }
+        write!(f, "{}", parts.join(" | "))
+    }
+}
+
+impl Serialize for ProtectionStorageMasks {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_i32(i32::try_from(self.bits()).map_err(serde::ser::Error::custom)?)
+    }
+}
+
+impl<'de> Deserialize<'de> for ProtectionStorageMasks {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct ProtectionStorageMasksVisitor;
+
+        impl Visitor<'_> for ProtectionStorageMasksVisitor {
+            type Value = ProtectionStorageMasks;
+
+            fn expecting(&self, formatter: &mut Formatter) -> fmt::Result {
+                formatter.write_str("struct ProtectionStorageMasks")
+            }
+
+            fn visit_u32<E>(self, v: u32) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(ProtectionStorageMasks(v))
+            }
+
+            // used by the TTLV representation
+            fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(ProtectionStorageMasks(
+                    u32::try_from(v).map_err(de::Error::custom)?,
+                ))
+            }
+
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(ProtectionStorageMasks(
+                    u32::try_from(v).map_err(de::Error::custom)?,
+                ))
+            }
+
+            // used by the direct JSON representation
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(ProtectionStorageMasks(
+                    u32::try_from(v).map_err(de::Error::custom)?,
+                ))
+            }
+        }
+        deserializer.deserialize_any(ProtectionStorageMasksVisitor)
+    }
+}
+
+/// `UniqueIdentifierEnumeration` lists special identifier reference values.
+#[kmip_enum]
+pub enum UniqueIdentifierEnumeration {
+    IDPlaceholder = 0x0000_0001,
+    Certify = 0x0000_0002,
+    Create = 0x0000_0003,
+    CreateKeyPair = 0x0000_0004,
+    CreateKeyPairPrivateKey = 0x0000_0005,
+    CreateKeyPairPublicKey = 0x0000_0006,
+    CreateSplitKey = 0x0000_0007,
+    DeriveKey = 0x0000_0008,
+    Import = 0x0000_0009,
+    JoinSplitKey = 0x0000_000A,
+    Locate = 0x0000_000B,
+    Register = 0x0000_000C,
+    Rekey = 0x0000_000D,
+    Recertify = 0x0000_000E,
+    RekeyKeyPair = 0x0000_000F,
+    RekeyKeyPairPrivateKey = 0x0000_0010,
+    RekeyKeyPairPublicKey = 0x0000_0011,
+    // Extensions 8XXXXXXX
+}
+
+/// A vendor specific Attribute is a structure used for sending and receiving
+/// a Managed Object attribute. The Vendor Identification
+/// and Attribute Name are text-strings that are used to identify the attribute.
+/// The Attribute Value is either a primitive data type or structured object,
+/// depending on the attribute.
+/// Vendor identification values "x" and "y" are reserved for KMIP v2.0 and
+/// later implementations referencing KMIP v1.x Custom Attributes.
+///
+/// Vendor Attributes created by the client with Vendor Identification "x"
+/// are not created (provided during object creation), set, added, adjusted,
+/// modified or deleted by the server.
+///
+/// Vendor Attributes created by the server with Vendor Identification "y"
+/// are not created (provided during object creation), set, added, adjusted,
+/// modified or deleted by the client.
+#[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct VendorAttribute {
+    /// Text String (with usage limited to alphanumeric, underscore and period –
+    /// i.e. [A-Za-z0-9_.])
+    pub vendor_identification: String,
+    pub attribute_name: String,
+    pub attribute_value: VendorAttributeValue,
+}
+
+impl fmt::Display for VendorAttribute {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "VendorAttribute {{ vendor_identification: {}, attribute_name: {}, attribute_value: \
+             {} }}",
+            self.vendor_identification, self.attribute_name, self.attribute_value
+        )
+    }
+}
+
+/// The value of a Vendor Attribute
+/// Any data type or structure.
+/// If a structure, only TTLV is supported.
+///
+/// The reason to use adjacently tagged enum is to allow for JSON serialization
+/// without losing the type information for `ByteString`, `DateTime` and `BigInteger`
+/// which all serialize to arrays in JSON, making deserialization impossible without
+/// type indication.
+/// The same is true for `Integer` and `LongInteger` which serialize to numbers in JSON.
+///
+/// The serialization and deserialization to TTLV of this adjacently tagged enum
+/// involves special treatment in the KMIP serializer and deserializer.
+/// In particular, the name of the variants must match the `TTLValue` variant names EXACTLY.
+#[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Debug)]
+#[serde(tag = "_t", content = "_c")]
+pub enum VendorAttributeValue {
+    TextString(String),
+    Integer(i32),
+    LongInteger(i64),
+    BigInteger(num_bigint_dig::BigInt),
+    ByteString(Vec<u8>),
+    Boolean(bool),
+    DateTime(time::OffsetDateTime),
+    Interval(u32),
+    DateTimeExtended(i128),
+    // no support for structure which is complex and does not bring much
+}
+
+impl fmt::Display for VendorAttributeValue {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TextString(s) => write!(f, "{s}"),
+            Self::Integer(i) => write!(f, "{i}"),
+            Self::LongInteger(i) => write!(f, "{i}"),
+            Self::BigInteger(i) => write!(f, "{i}"),
+            Self::ByteString(b) => write!(f, "{}", hex::encode(b)),
+            Self::Boolean(b) => write!(f, "{b}"),
+            Self::DateTime(dt) => write!(f, "{dt}"),
+            Self::Interval(i) => write!(f, "{i}"),
+            Self::DateTimeExtended(dt) => write!(f, "{dt}"),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Debug)]
+#[serde(untagged)]
+pub enum LinkedObjectIdentifier {
+    /// Unique Identifier of a Managed Object.
+    TextString(String),
+    /// Unique Identifier Enumeration
+    Enumeration(UniqueIdentifierEnumeration),
+    /// Zero based nth Unique Identifier in the response. If
+    /// negative the count is backwards from the beginning
+    /// of the current operation's batch item.
+    Index(i64),
+}
+
+impl fmt::Display for LinkedObjectIdentifier {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TextString(s) => write!(f, "{s}"),
+            Self::Enumeration(e) => write!(f, "{e}"),
+            Self::Index(i) => write!(f, "{i}"),
+        }
+    }
+}
+
+impl From<UniqueIdentifier> for LinkedObjectIdentifier {
+    fn from(value: UniqueIdentifier) -> Self {
+        match value {
+            UniqueIdentifier::TextString(s) => Self::TextString(s),
+            UniqueIdentifier::Enumeration(e) => Self::Enumeration(e),
+            UniqueIdentifier::Integer(i) => Self::Index(i64::from(i)),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Hash, Debug)]
+#[serde(untagged)]
+pub enum UniqueIdentifier {
+    TextString(String),
+    Enumeration(UniqueIdentifierEnumeration),
+    Integer(i32),
+}
+
+impl fmt::Display for UniqueIdentifier {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TextString(s) => write!(f, "{s}"),
+            Self::Enumeration(e) => write!(f, "{e}"),
+            Self::Integer(i) => write!(f, "{i}"),
+        }
+    }
+}
+
+impl Default for UniqueIdentifier {
+    fn default() -> Self {
+        Self::TextString(uuid::Uuid::new_v4().to_string())
+    }
+}
+
+impl From<&UniqueIdentifier> for String {
+    fn from(value: &UniqueIdentifier) -> Self {
+        value.to_string()
+    }
+}
+
+impl From<&str> for UniqueIdentifier {
+    fn from(value: &str) -> Self {
+        Self::TextString(value.to_owned())
+    }
+}
+
+impl UniqueIdentifier {
+    /// Returns the value as a string if it is a `TextString`
+    #[must_use]
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::TextString(s) => Some(s),
+            _ => None,
+        }
+    }
+}
+
+impl TryFrom<LinkedObjectIdentifier> for UniqueIdentifier {
+    type Error = KmipError;
+
+    fn try_from(value: LinkedObjectIdentifier) -> Result<Self, Self::Error> {
+        Ok(match value {
+            LinkedObjectIdentifier::TextString(s) => Self::TextString(s),
+            LinkedObjectIdentifier::Enumeration(e) => Self::Enumeration(e),
+            LinkedObjectIdentifier::Index(i) => {
+                let v = i32::try_from(i).map_err(|_e| {
+                    KmipError::Default("linked object index out of i32 range".into())
+                })?;
+                Self::Integer(v)
+            }
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct MacSignatureKeyInformation {
+    pub unique_identifier: UniqueIdentifier,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cryptographic_parameters: Option<CryptographicParameters>,
+}
+
+impl fmt::Display for MacSignatureKeyInformation {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "MacSignatureKeyInformation(id: {}, params: {})",
+            self.unique_identifier,
+            self.cryptographic_parameters
+                .as_ref()
+                .map_or_else(|| "None".to_owned(), ToString::to_string)
+        )
+    }
+}
+
+/// The Certificate Attributes are the various items included in a certificate.
+/// The following list is based on RFC2253.
+#[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Default, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct CertificateAttributes {
+    #[serde(rename = "CertificateSubjectCn", alias = "CertificateSubjectCN")]
+    pub certificate_subject_cn: String,
+    pub certificate_subject_o: String,
+    #[serde(rename = "CertificateSubjectOu", alias = "CertificateSubjectOU")]
+    pub certificate_subject_ou: String,
+    pub certificate_subject_email: String,
+    pub certificate_subject_c: String,
+    #[serde(rename = "CertificateSubjectSt", alias = "CertificateSubjectST")]
+    pub certificate_subject_st: String,
+    pub certificate_subject_l: String,
+    #[serde(rename = "CertificateSubjectUid", alias = "CertificateSubjectUID")]
+    pub certificate_subject_uid: String,
+    pub certificate_subject_serial_number: String,
+    pub certificate_subject_title: String,
+    #[serde(rename = "CertificateSubjectDc", alias = "CertificateSubjectDC")]
+    pub certificate_subject_dc: String,
+    #[serde(
+        rename = "CertificateSubjectDnQualifier",
+        alias = "CertificateSubjectDNQualifier"
+    )]
+    pub certificate_subject_dn_qualifier: String,
+    #[serde(rename = "CertificateIssuerCn", alias = "CertificateIssuerCN")]
+    pub certificate_issuer_cn: String,
+    pub certificate_issuer_o: String,
+    #[serde(rename = "CertificateIssuerOu", alias = "CertificateIssuerOU")]
+    pub certificate_issuer_ou: String,
+    pub certificate_issuer_email: String,
+    pub certificate_issuer_c: String,
+    #[serde(rename = "CertificateIssuerSt", alias = "CertificateIssuerST")]
+    pub certificate_issuer_st: String,
+    pub certificate_issuer_l: String,
+    #[serde(rename = "CertificateIssuerUid", alias = "CertificateIssuerUID")]
+    pub certificate_issuer_uid: String,
+    pub certificate_issuer_serial_number: String,
+    pub certificate_issuer_title: String,
+    #[serde(rename = "CertificateIssuerDc", alias = "CertificateIssuerDC")]
+    pub certificate_issuer_dc: String,
+    #[serde(
+        rename = "CertificateIssuerDnQualifier",
+        alias = "CertificateIssuerDNQualifier"
+    )]
+    pub certificate_issuer_dn_qualifier: String,
+}
+
+impl fmt::Display for CertificateAttributes {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "CertificateAttributes {{ CN: {}, O: {}, OU: {}, Email: {}, C: {}, ST: {}, L: {}, \
+             UID: {}, Serial Number: {}, Title: {}, DC: {}, DN Qualifier: {} }}",
+            self.certificate_subject_cn,
+            self.certificate_subject_o,
+            self.certificate_subject_ou,
+            self.certificate_subject_email,
+            self.certificate_subject_c,
+            self.certificate_subject_st,
+            self.certificate_subject_l,
+            self.certificate_subject_uid,
+            self.certificate_subject_serial_number,
+            self.certificate_subject_title,
+            self.certificate_subject_dc,
+            self.certificate_subject_dn_qualifier
+        )
+    }
+}
+
+impl CertificateAttributes {
+    pub fn parse_subject_line(subject_line: &str) -> Result<Self, KmipError> {
+        let mut certificate_attributes = Self::default();
+
+        for component in subject_line.split(',') {
+            let mut parts = component.splitn(2, '=');
+            let key = parts
+                .next()
+                .ok_or_else(|| {
+                    KmipError::Default(
+                        "Missing x509 certificate `subject name` identifier".to_owned(),
+                    )
+                })?
+                .trim();
+            let value = parts
+                .next()
+                .ok_or_else(|| {
+                    KmipError::Default(format!(
+                        "Missing or invalid x509 certificate `subject name` value for identifier \
+                         {key}"
+                    ))
+                })?
+                .trim();
+            match key {
+                "CN" => value.clone_into(&mut certificate_attributes.certificate_subject_cn),
+                "O" => value.clone_into(&mut certificate_attributes.certificate_subject_o),
+                "OU" => value.clone_into(&mut certificate_attributes.certificate_subject_ou),
+                "emailAddress" => {
+                    value.clone_into(&mut certificate_attributes.certificate_subject_email);
+                }
+                "C" => value.clone_into(&mut certificate_attributes.certificate_subject_c),
+                "ST" => value.clone_into(&mut certificate_attributes.certificate_subject_st),
+                "L" => value.clone_into(&mut certificate_attributes.certificate_subject_l),
+                "UID" => value.clone_into(&mut certificate_attributes.certificate_subject_uid),
+                "Serial Number" => {
+                    value.clone_into(&mut certificate_attributes.certificate_subject_serial_number);
+                }
+                "Title" => value.clone_into(&mut certificate_attributes.certificate_subject_title),
+                "DC" => value.clone_into(&mut certificate_attributes.certificate_subject_dc),
+                "DN Qualifier" => {
+                    value.clone_into(&mut certificate_attributes.certificate_subject_dn_qualifier);
+                }
+                _ => {
+                    return Err(KmipError::Default(format!(
+                        "Invalid subject line identifier: {key}"
+                    )));
+                }
+            }
+        }
+        Ok(certificate_attributes)
+    }
+}
+
+/// Indicates the method used to wrap the Key Value.
+#[kmip_enum]
+#[derive(Default)]
+pub enum WrappingMethod {
+    #[default]
+    Encrypt = 0x0000_0001,
+    MACSign = 0x0000_0002,
+    EncryptThenMACSign = 0x0000_0003,
+    MACSignThenEncrypt = 0x0000_0004,
+    TR31 = 0x0000_0005,
+}
+
+/// Contains the Unique Identifier value of the encryption key and
+/// associated cryptographic parameters.
+#[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct EncryptionKeyInformation {
+    pub unique_identifier: UniqueIdentifier,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cryptographic_parameters: Option<CryptographicParameters>,
+}
+
+impl fmt::Display for EncryptionKeyInformation {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "EncryptionKeyInformation(id: {}, params: {})",
+            self.unique_identifier,
+            self.cryptographic_parameters
+                .as_ref()
+                .map_or_else(|| "None".to_owned(), ToString::to_string)
+        )
+    }
+}
+
+#[kmip_enum]
+pub enum EncodingOption {
+    /// the wrapped-encoded value of the Byte String Key Material field in
+    /// the Key Value structure
+    NoEncoding = 0x0000_0001,
+    /// the wrapped TTLV-encoded Key Value structure
+    TTLVEncoding = 0x0000_0002,
+}
+
+/// Indicates whether validation was successful, failed indicating the
+/// Managed Cryptographic Object is
+/// invalid, or unknown.
+#[kmip_enum]
+pub enum ValidityIndicator {
+    Valid = 0x0000_0001,
+    Invalid = 0x0000_0002,
+    Unknown = 0x0000_0003,
+}
+
+impl ValidityIndicator {
+    #[must_use]
+    pub const fn and(&self, vi: Self) -> Self {
+        match (self, vi) {
+            (Self::Valid, Self::Valid) => Self::Valid,
+            (Self::Invalid, _) | (_, Self::Invalid) => Self::Invalid,
+            _ => Self::Unknown,
+        }
+    }
+
+    #[must_use]
+    pub const fn from_bool(b: bool) -> Self {
+        if b { Self::Valid } else { Self::Invalid }
+    }
+}
+
+/// `NameType` enumeration defines the type of name used to identify managed objects
+#[kmip_enum]
+pub enum NameType {
+    UninterpretedTextString = 0x1,
+    URI = 0x2,
 }
 
 #[cfg(test)]

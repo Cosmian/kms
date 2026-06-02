@@ -535,7 +535,7 @@ impl PgPool {
         for row in &null_rows {
             let id: String = row.try_get(0).map_err(DbError::from)?;
             let object_json: String = row.try_get(1).map_err(DbError::from)?;
-            match serde_json::from_str::<Object>(&object_json) {
+            match crate::versioned_object::deserialize_object(&object_json) {
                 Ok(obj) => {
                     if let Some(wrapping_uid) = obj.wrapping_key_uid() {
                         tx.execute(&update_stmt, &[&wrapping_uid, &id])
@@ -623,7 +623,7 @@ impl PgPool {
         for row in &missing_rows {
             let id: String = row.try_get(0).map_err(DbError::from)?;
             let object_json: String = row.try_get(1).map_err(DbError::from)?;
-            match serde_json::from_str::<Object>(&object_json) {
+            match crate::versioned_object::deserialize_object(&object_json) {
                 Ok(obj) => {
                     if let Some(tag) = certificate_serial_tag(&id, &obj) {
                         tx.execute(&insert_tag_stmt, &[&id, &tag])
@@ -910,8 +910,8 @@ impl ObjectsStore for PgPool {
             if let Some(row) = rows.first() {
                 let id: String = row.get(0);
                 let object_json: String = row.get(1);
-                let object: Object = serde_json::from_str(&object_json)
-                    .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+                let object: Object = crate::versioned_object::deserialize_object(&object_json)
+                    .map_err(InterfaceError::from)?;
                 let object = migrate_block_cipher_mode_if_needed(object);
                 let Json(attributes): Json<Attributes> = row
                     .try_get(2)

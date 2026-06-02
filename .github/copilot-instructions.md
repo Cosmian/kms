@@ -1,7 +1,7 @@
 # Eviden KMS — Copilot Chat Instructions
 
 Eviden KMS is a high-performance, source-available **FIPS 140-3** Key Management System
-written in **Rust**. It implements **KMIP 2.1 and 1.4** over HTTP/TLS (Actix-web) and
+written in **Rust**. It implements **KMIP 1.x, 2.x and 3.0** over HTTP/TLS (Actix-web) and
 supports AES, RSA, EC, ML-KEM, ML-DSA, SLH-DSA, Covercrypt, and more.
 
 For autonomous agent work, full instructions are in `AGENTS.md`.

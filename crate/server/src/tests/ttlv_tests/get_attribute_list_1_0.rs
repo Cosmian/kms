@@ -117,7 +117,8 @@ fn test_get_attribute_list_1_0_does_not_advertise_fresh_attribute() {
             };
             payload.attribute_names.clone()
         }
-        other @ ResponseMessageBatchItemVersioned::V21(_) => {
+        other @ (ResponseMessageBatchItemVersioned::V21(_)
+        | ResponseMessageBatchItemVersioned::V30(_)) => {
             panic!("Unexpected response variant: {other:?}")
         }
     };

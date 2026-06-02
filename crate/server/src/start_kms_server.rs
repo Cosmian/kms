@@ -2095,7 +2095,14 @@ pub async fn prepare_kms_server(
             // Enterprise-integration scopes (Google CSE, MS DKE, AWS XKS) have their own
             // permissive CORS configuration.
             .wrap(allowed_origins_cors(&kms_server_for_http.params.cors_allowed_origins))
+            .service(kmip::kmip_1_0_json)
+            .service(kmip::kmip_1_1_json)
+            .service(kmip::kmip_1_2_json)
+            .service(kmip::kmip_1_3_json)
+            .service(kmip::kmip_1_4_json)
+            .service(kmip::kmip_2_0_json)
             .service(kmip::kmip_2_1_json)
+            .service(kmip::kmip_3_0_json)
             .service(kmip::kmip)
             .service(get_server_info)
             .service(get_hsm_status)

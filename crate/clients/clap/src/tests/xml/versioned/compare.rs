@@ -1,12 +1,13 @@
 //! Version-dispatched payload comparison for KMIP response batch items.
 //!
-//! Provides `compare_versioned_batch_item` which handles both V14 and V21
+//! Provides `compare_versioned_batch_item` which handles V14, V21, and V30
 //! batch items, delegating to version-specific comparison logic.
 
 use cosmian_kmip::{
     kmip_0::{self, kmip_messages::ResponseMessageBatchItemVersioned},
     kmip_1_4::kmip_operations::Operation as Op14,
     kmip_2_1::{self, kmip_operations::Operation as Op21, kmip_types::AttributeReference},
+    kmip_3_0::kmip_operations::Operation as Op30,
 };
 use cosmian_kms_client::cosmian_kmip as kms_kmip;
 
@@ -97,6 +98,37 @@ pub(crate) fn compare_versioned_batch_item(
             match (&exp.response_payload, &act.response_payload) {
                 (Some(exp_payload), Some(act_payload)) => {
                     compare_payload_v14(ctx, exp_payload, act_payload)?;
+                }
+                (Some(_), None) | (None, Some(_)) => {
+                    return Err(KmsCliError::Default(format!(
+                        "batch[{index}] response_payload presence mismatch expected={} actual={}",
+                        exp.response_payload.is_some(),
+                        act.response_payload.is_some()
+                    )));
+                }
+                (None, None) => {}
+            }
+        }
+        (
+            ResponseMessageBatchItemVersioned::V30(exp),
+            ResponseMessageBatchItemVersioned::V30(act),
+        ) => {
+            compare_status_and_reason(
+                ctx,
+                exp.result_status,
+                act.result_status,
+                exp.result_reason.as_ref(),
+                act.result_reason.as_ref(),
+            )?;
+            compare_message_presence(
+                index,
+                exp.result_message.is_some(),
+                act.result_message.is_some(),
+            )?;
+
+            match (&exp.response_payload, &act.response_payload) {
+                (Some(exp_payload), Some(act_payload)) => {
+                    compare_payload_v30(ctx, exp_payload, act_payload)?;
                 }
                 (Some(_), None) | (None, Some(_)) => {
                     return Err(KmsCliError::Default(format!(
@@ -807,6 +839,217 @@ fn compare_uid_list_v14(exp: Option<&Vec<String>>, act: Option<&Vec<String>>) ->
         (None, None) => Ok(()),
     }
 }
+
+// ─── KMIP 3.0 payload comparison ────────────────────────────────────────────────
+
+/// Convert a V30 Object to V21 via JSON roundtrip (structurally identical types).
+fn v30_object_to_v21(
+    obj: &cosmian_kmip::kmip_3_0::kmip_objects::Object,
+) -> KmsCliResult<cosmian_kmip::kmip_2_1::kmip_objects::Object> {
+    let json = serde_json::to_value(obj)
+        .map_err(|e| KmsCliError::Default(format!("V30 Object serialization failed: {e}")))?;
+    serde_json::from_value(json)
+        .map_err(|e| KmsCliError::Default(format!("V30→V21 Object deserialization failed: {e}")))
+}
+
+/// Convert V30 Attributes to V21 via JSON roundtrip (structurally identical types).
+fn v30_attributes_to_v21(
+    attrs: &cosmian_kmip::kmip_3_0::kmip_attributes::Attributes,
+) -> KmsCliResult<cosmian_kmip::kmip_2_1::kmip_attributes::Attributes> {
+    let json = serde_json::to_value(attrs)
+        .map_err(|e| KmsCliError::Default(format!("V30 Attributes serialization failed: {e}")))?;
+    serde_json::from_value(json).map_err(|e| {
+        KmsCliError::Default(format!("V30→V21 Attributes deserialization failed: {e}"))
+    })
+}
+
+fn compare_payload_v30(ctx: &Ctx, expected: &Op30, actual: &Op30) -> KmsCliResult<()> {
+    use std::mem::discriminant;
+    if discriminant(expected) != discriminant(actual) {
+        return Err(KmsCliError::Default(format!(
+            "Operation type mismatch expected={expected} actual={actual}"
+        )));
+    }
+
+    // Try common crypto-response comparisons first
+    let handled: Option<KmsCliResult<()>> = (|| {
+        compare_common_crypto_responses!(ctx, Op30, (expected.clone(), actual.clone()));
+    })();
+    if let Some(result) = handled {
+        return result;
+    }
+
+    match (expected.clone(), actual.clone()) {
+        (Op30::GetResponse(exp), Op30::GetResponse(act)) => {
+            if exp.unique_identifier != act.unique_identifier {
+                use cosmian_kmip::kmip_3_0::kmip_objects::Object as Obj30;
+
+                fn wrapping_encryption_uid(
+                    obj: &cosmian_kmip::kmip_3_0::kmip_objects::Object,
+                ) -> Option<cosmian_kmip::kmip_0::kmip_types::UniqueIdentifier> {
+                    use Obj30::{PrivateKey, PublicKey, SecretData, SplitKey, SymmetricKey};
+                    match obj {
+                        SymmetricKey(k) => &k.key_block,
+                        PrivateKey(k) => &k.key_block,
+                        PublicKey(k) => &k.key_block,
+                        SecretData(k) => &k.key_block,
+                        SplitKey(k) => &k.key_block,
+                        _ => return None,
+                    }
+                    .key_wrapping_data
+                    .as_ref()
+                    .and_then(|kwd| kwd.encryption_key_information.as_ref())
+                    .map(|eki| eki.unique_identifier.clone())
+                }
+
+                let act_wrap_uid = wrapping_encryption_uid(&act.object);
+                let tolerate = act_wrap_uid
+                    .as_ref()
+                    .is_some_and(|u| *u == act.unique_identifier);
+                if !tolerate {
+                    return Err(KmsCliError::Default(format!(
+                        "unique_identifier expected={} actual={}",
+                        exp.unique_identifier, act.unique_identifier
+                    )));
+                }
+            }
+            if exp.object_type != act.object_type {
+                return Err(KmsCliError::Default(format!(
+                    "object_type expected={:?} actual={:?}",
+                    exp.object_type, act.object_type
+                )));
+            }
+            let exp_obj_v21 = v30_object_to_v21(&exp.object)?;
+            let act_obj_v21 = v30_object_to_v21(&act.object)?;
+            let obj_ctx = ctx.for_object(&act.unique_identifier.to_string());
+            compare_object(&obj_ctx, &exp_obj_v21, &act_obj_v21)?;
+        }
+        (Op30::LocateResponse(exp), Op30::LocateResponse(act)) => {
+            // KMIP 3.0 vectors may omit Located Items.
+            if exp.located_items.is_some()
+                && exp.located_items != act.located_items
+                && !ctx.allows("locate.items")
+            {
+                return Err(KmsCliError::Default(format!(
+                    "located_items expected={:?} actual={:?}",
+                    exp.located_items, act.located_items
+                )));
+            }
+            if exp.unique_identifier != act.unique_identifier && !ctx.allows("locate.items") {
+                match (
+                    exp.unique_identifier.as_ref(),
+                    act.unique_identifier.as_ref(),
+                ) {
+                    (Some(e), Some(a)) => {
+                        return Err(KmsCliError::Default(format!(
+                            "unique_identifier list mismatch expected={e:?} actual={a:?}"
+                        )));
+                    }
+                    (None, Some(_)) => {
+                        return Err(KmsCliError::Default(
+                            "unique_identifier expected=None actual=Some".to_owned(),
+                        ));
+                    }
+                    (Some(_), None) => {
+                        return Err(KmsCliError::Default(
+                            "unique_identifier expected=Some actual=None".to_owned(),
+                        ));
+                    }
+                    (None, None) => {}
+                }
+            }
+        }
+        (Op30::GetAttributesResponse(exp), Op30::GetAttributesResponse(act)) => {
+            if exp.unique_identifier != act.unique_identifier {
+                return Err(KmsCliError::Default(format!(
+                    "unique_identifier expected={} actual={}",
+                    exp.unique_identifier, act.unique_identifier
+                )));
+            }
+            let mut exp_attrs = v30_attributes_to_v21(&exp.attributes)?;
+            let mut act_attrs = v30_attributes_to_v21(&act.attributes)?;
+            // V30 vectors give NextLink/PreviousLink outside the Link attribute, which the
+            // attributes type does not capture: the links the server returns are not compared.
+            if exp_attrs.link.is_none() {
+                act_attrs.link = None;
+            }
+            // An empty expected Digest value is a placeholder for the server's digest.
+            if let (Some(exp_digests), Some(act_digests)) =
+                (&mut exp_attrs.digest, &act_attrs.digest)
+            {
+                for (e, a) in exp_digests.iter_mut().zip(act_digests) {
+                    if e.digest_value.as_ref().is_none_or(Vec::is_empty) {
+                        e.digest_value.clone_from(&a.digest_value);
+                    }
+                }
+            }
+            let obj_ctx = ctx.for_object(&act.unique_identifier.to_string());
+            compare_attributes(&obj_ctx, &exp_attrs, &act_attrs)?;
+        }
+        (Op30::GetAttributeListResponse(exp), Op30::GetAttributeListResponse(act)) => {
+            if exp.unique_identifier != act.unique_identifier {
+                return Err(KmsCliError::Default(format!(
+                    "unique_identifier expected={} actual={}",
+                    exp.unique_identifier, act.unique_identifier
+                )));
+            }
+        }
+        (Op30::ModifyAttributeResponse(exp), Op30::ModifyAttributeResponse(act)) => {
+            if exp.unique_identifier != act.unique_identifier {
+                let eu = exp
+                    .unique_identifier
+                    .as_ref()
+                    .map_or_else(|| "None".to_owned(), std::string::ToString::to_string);
+                let au = act
+                    .unique_identifier
+                    .as_ref()
+                    .map_or_else(|| "None".to_owned(), std::string::ToString::to_string);
+                return Err(KmsCliError::Default(format!(
+                    "unique_identifier expected={eu} actual={au}"
+                )));
+            }
+        }
+        (Op30::PKCS11Response(exp), Op30::PKCS11Response(act)) => {
+            if exp.pkcs11_function != act.pkcs11_function {
+                return Err(KmsCliError::Default(format!(
+                    "PKCS11Function expected={:?} actual={:?}",
+                    exp.pkcs11_function, act.pkcs11_function
+                )));
+            }
+            if exp.pkcs11_return_code != act.pkcs11_return_code {
+                return Err(KmsCliError::Default(format!(
+                    "PKCS11ReturnCode expected={:?} actual={:?}",
+                    exp.pkcs11_return_code, act.pkcs11_return_code
+                )));
+            }
+            if exp.correlation_value != act.correlation_value {
+                let el = exp.correlation_value.as_ref().map_or(0, std::vec::Vec::len);
+                let al = act.correlation_value.as_ref().map_or(0, std::vec::Vec::len);
+                return Err(KmsCliError::Default(format!(
+                    "CorrelationValue mismatch expected_len={el} actual_len={al}"
+                )));
+            }
+        }
+        (Op30::HashResponse(exp), Op30::HashResponse(act)) => {
+            if exp.data != act.data {
+                return Err(KmsCliError::Default(format!(
+                    "HashResponse data mismatch expected_len={} actual_len={}",
+                    exp.data.as_ref().map_or(0, std::vec::Vec::len),
+                    act.data.as_ref().map_or(0, std::vec::Vec::len),
+                )));
+            }
+        }
+        _ => {
+            if expected != actual {
+                return Err(KmsCliError::Default(format!(
+                    "Payload mismatch for {expected}: expected={expected} actual={actual}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

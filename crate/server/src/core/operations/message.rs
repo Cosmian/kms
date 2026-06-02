@@ -20,6 +20,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_operations::{Log, LogResponse, Operation, PingResponse},
         kmip_types::{OperationEnumeration, UniqueIdentifier, UniqueIdentifierEnumeration},
     },
+    kmip_3_0::kmip_types::OperationEnumeration as Kmip30OperationEnumeration,
     time_normalize,
     ttlv::{KmipFlavor, TTLV, TTLValue, TtlvDeserializer, TtlvError, to_ttlv},
 };
@@ -127,6 +128,7 @@ impl BatchItemInput {
             Self::Item(item) => match &**item {
                 RequestMessageBatchItemVersioned::V14(item) => item.operation.into(),
                 RequestMessageBatchItemVersioned::V21(item) => item.operation,
+                RequestMessageBatchItemVersioned::V30(item) => item.operation.into(),
             },
             Self::Unsupported { operation, .. } => *operation,
         }
@@ -137,6 +139,7 @@ impl BatchItemInput {
             Self::Item(item) => match &**item {
                 RequestMessageBatchItemVersioned::V14(item) => item.unique_batch_item_id.as_ref(),
                 RequestMessageBatchItemVersioned::V21(item) => item.unique_batch_item_id.as_ref(),
+                RequestMessageBatchItemVersioned::V30(item) => item.unique_batch_item_id.as_ref(),
             },
             Self::Unsupported {
                 unique_batch_item_id,
@@ -150,6 +153,7 @@ impl BatchItemInput {
             Self::Item(item) => match &**item {
                 RequestMessageBatchItemVersioned::V14(item) => item.message_extension.as_ref(),
                 RequestMessageBatchItemVersioned::V21(item) => item.message_extension.as_ref(),
+                RequestMessageBatchItemVersioned::V30(item) => item.message_extension.as_ref(),
             },
             Self::Unsupported {
                 message_extension, ..
@@ -162,6 +166,7 @@ impl BatchItemInput {
             Self::Item(item) => match &**item {
                 RequestMessageBatchItemVersioned::V14(_) => KmipFlavor::Kmip1,
                 RequestMessageBatchItemVersioned::V21(_) => KmipFlavor::Kmip2,
+                RequestMessageBatchItemVersioned::V30(_) => KmipFlavor::Kmip3,
             },
             Self::Unsupported { flavor, .. } => *flavor,
         }
@@ -235,6 +240,7 @@ pub(crate) fn decode_request_message(ttlv: &TTLV) -> Result<DecodedRequestMessag
             let decoded = match major {
                 1 => decode(item).map(RequestMessageBatchItemVersioned::V14),
                 2 => decode(item).map(RequestMessageBatchItemVersioned::V21),
+                3 => decode(item).map(RequestMessageBatchItemVersioned::V30),
                 x => {
                     return Err(TtlvError::from(format!(
                         "unsupported protocol version: {x}"
@@ -252,6 +258,14 @@ pub(crate) fn decode_request_message(ttlv: &TTLV) -> Result<DecodedRequestMessag
                             head.unique_batch_item_id,
                             head.message_extension,
                             KmipFlavor::Kmip1,
+                        )
+                    } else if major == 3 {
+                        let head: BatchItemHead<Kmip30OperationEnumeration> = decode(item)?;
+                        (
+                            head.operation.into(),
+                            head.unique_batch_item_id,
+                            head.message_extension,
+                            KmipFlavor::Kmip3,
                         )
                     } else {
                         let head: BatchItemHead<OperationEnumeration> = decode(item)?;
@@ -325,6 +339,9 @@ fn to_versioned(
             item.try_into().context("conversion to KMIP 1 failed")?,
         )),
         KmipFlavor::Kmip2 => ResponseMessageBatchItemVersioned::V21(Box::new(item)),
+        KmipFlavor::Kmip3 => ResponseMessageBatchItemVersioned::V30(Box::new(
+            item.try_into().context("conversion to KMIP 3 failed")?,
+        )),
     })
 }
 
@@ -425,6 +442,7 @@ const fn status_of(item: &ResponseMessageBatchItemVersioned) -> ResultStatusEnum
     match item {
         ResponseMessageBatchItemVersioned::V14(item) => item.result_status,
         ResponseMessageBatchItemVersioned::V21(item) => item.result_status,
+        ResponseMessageBatchItemVersioned::V30(item) => item.result_status,
     }
 }
 
@@ -553,6 +571,12 @@ pub(crate) async fn process_message(
                     V21RequestMessageBatchItem::try_from(*item)
                         .map_err(|e| (operation, unique_batch_item_id, KmsError::from(e)))
                 }
+                RequestMessageBatchItemVersioned::V30(item) => {
+                    let operation = item.operation.into();
+                    let unique_batch_item_id = item.unique_batch_item_id.clone();
+                    V21RequestMessageBatchItem::try_from(*item)
+                        .map_err(|e| (operation, unique_batch_item_id, KmsError::from(e)))
+                }
             },
             BatchItemInput::Unsupported {
                 operation,
@@ -576,6 +600,9 @@ pub(crate) async fn process_message(
             Ok(batch_item) => {
                 let ephemeral = batch_item.ephemeral == Some(true);
                 let mut request_operation = batch_item.request_payload;
+                if matches!(kmip_version, KmipFlavor::Kmip3) {
+                    restore_v30_id_placeholder(&mut request_operation);
+                }
 
                 // 1) Resolve ID placeholder across operations in the batch
                 resolve_id_placeholder_for_operation(&mut request_operation, &id_placeholder);
@@ -1165,6 +1192,46 @@ fn resolve_id_placeholder_for_operation(
     }
 }
 
+/// A KMIP 3.0 request reaches the server through a TTLV conversion that turns the
+/// `IDPlaceholder` Enumeration of a Unique Identifier into the text `IDPlaceholder`: restore
+/// the Enumeration so that the ID Placeholder resolves. Only KMIP 3.0 items are touched, a
+/// text Unique Identifier of another version is a real object id.
+fn restore_v30_id_placeholder(operation: &mut Operation) {
+    fn restore(unique_identifier: &mut v21types::UniqueIdentifier) {
+        if matches!(unique_identifier, v21types::UniqueIdentifier::TextString(text) if text == "IDPlaceholder")
+        {
+            *unique_identifier =
+                v21types::UniqueIdentifier::Enumeration(UniqueIdentifierEnumeration::IDPlaceholder);
+        }
+    }
+    match operation {
+        Operation::Activate(request) => restore(&mut request.unique_identifier),
+        Operation::AddAttribute(request) => restore(&mut request.unique_identifier),
+        Operation::MACVerify(request) => restore(&mut request.unique_identifier),
+        Operation::Check(request) => request.unique_identifier.iter_mut().for_each(restore),
+        Operation::Decrypt(request) => request.unique_identifier.iter_mut().for_each(restore),
+        Operation::DeleteAttribute(request) => {
+            request.unique_identifier.iter_mut().for_each(restore);
+        }
+        Operation::Destroy(request) => request.unique_identifier.iter_mut().for_each(restore),
+        Operation::Encrypt(request) => request.unique_identifier.iter_mut().for_each(restore),
+        Operation::Export(request) => request.unique_identifier.iter_mut().for_each(restore),
+        Operation::Get(request) => request.unique_identifier.iter_mut().for_each(restore),
+        Operation::GetAttributeList(request) => {
+            request.unique_identifier.iter_mut().for_each(restore);
+        }
+        Operation::GetAttributes(request) => {
+            request.unique_identifier.iter_mut().for_each(restore);
+        }
+        Operation::MAC(request) => request.unique_identifier.iter_mut().for_each(restore),
+        Operation::ModifyAttribute(request) => {
+            request.unique_identifier.iter_mut().for_each(restore);
+        }
+        Operation::Revoke(request) => request.unique_identifier.iter_mut().for_each(restore),
+        _ => {}
+    }
+}
+
 fn resolve_optional_id_placeholder(
     unique_identifier: &mut Option<v21types::UniqueIdentifier>,
     id_placeholder: &Option<v21types::UniqueIdentifier>,
@@ -1522,6 +1589,11 @@ fn mark_undone(item: &mut ResponseMessageBatchItemVersioned) {
             batch_item.result_status = ResultStatusEnumeration::OperationUndone;
         }
         ResponseMessageBatchItemVersioned::V14(batch_item)
+            if batch_item.result_status == ResultStatusEnumeration::Success =>
+        {
+            batch_item.result_status = ResultStatusEnumeration::OperationUndone;
+        }
+        ResponseMessageBatchItemVersioned::V30(batch_item)
             if batch_item.result_status == ResultStatusEnumeration::Success =>
         {
             batch_item.result_status = ResultStatusEnumeration::OperationUndone;

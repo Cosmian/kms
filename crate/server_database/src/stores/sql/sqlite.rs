@@ -453,7 +453,7 @@ impl SqlitePool {
                             out
                         };
                         for (id, object_json) in &pairs {
-                            match serde_json::from_str::<Object>(object_json) {
+                            match crate::versioned_object::deserialize_object(object_json) {
                                 Ok(obj) => {
                                     if let Some(wrapping_uid) = obj.wrapping_key_uid() {
                                         tx.execute(
@@ -570,7 +570,7 @@ impl SqlitePool {
                             out
                         };
                         for (id, object_json) in &rows {
-                            match serde_json::from_str::<Object>(object_json) {
+                            match crate::versioned_object::deserialize_object(object_json) {
                                 Ok(obj) => {
                                     if let Some(tag) = certificate_serial_tag(id, &obj) {
                                         tx.execute(insert_tag, rusqlite::params![id, tag])?;
@@ -696,7 +696,7 @@ fn sqlite_row_to_owm(row: &Row<'_>) -> Result<ObjectWithMetadata, DbError> {
     let attributes_json: String = row.get(2)?;
     let owner: String = row.get(3)?;
     let state_str: String = row.get(4)?;
-    let object: Object = serde_json::from_str(&object_json)?;
+    let object: Object = crate::versioned_object::deserialize_object(&object_json)?;
     let object = migrate_block_cipher_mode_if_needed(object);
     let attributes: Attributes = serde_json::from_str(&attributes_json)?;
     let state =

@@ -11,7 +11,7 @@ use cosmian_kms_client::{
     },
 };
 use cosmian_logger::{info, log_init, warn};
-use test_kms_server::start_default_test_kms_server;
+use test_kms_server::{start_default_test_kms_server, start_default_test_kms_server_for_v30_xml};
 
 use crate::tests::xml::{
     compare::compare_response_messages,
@@ -174,6 +174,19 @@ pub(crate) async fn run_vectors_checked(
     );
 }
 
+/// Run KMIP 3.0 vectors (see [`run_vectors_checked`]) on the dedicated 3.0 test server, which
+/// has its own database so it cannot collide with the KMIP 1.x/2.x suites.
+pub(crate) async fn run_xml_vectors_with_v30_server(scenario: Option<&str>, paths: &[&str]) {
+    log_init(None);
+    let ctx = start_default_test_kms_server_for_v30_xml().await;
+    run_vectors_checked(
+        scenario,
+        &ctx.get_owner_client(),
+        paths.iter().map(Path::new),
+    )
+    .await;
+}
+
 /// Whether the shared test server runs on the Redis-findex backend (`KMS_TEST_DB`).
 fn on_redis_findex() -> bool {
     matches!(
@@ -197,15 +210,14 @@ async fn post_message(
     transport: Transport,
 ) -> Result<ResponseMessage, String> {
     let ttlv = to_ttlv(request).map_err(|e| format!("TTLV encoding failed: {e}"))?;
-    let flavor = if request
+    let flavor = match request
         .request_header
         .protocol_version
         .protocol_version_major
-        == 1
     {
-        KmipFlavor::Kmip1
-    } else {
-        KmipFlavor::Kmip2
+        1 => KmipFlavor::Kmip1,
+        3 => KmipFlavor::Kmip3,
+        _ => KmipFlavor::Kmip2,
     };
     let (bytes, content_type) = match transport {
         Transport::Binary => (
@@ -292,10 +304,21 @@ async fn run_requests(
         Transport::Binary
     };
     let mut pending_encrypt_aad: Option<Vec<u8>>;
-    for (idx, (request, mut expected_resp)) in exchanges.enumerate() {
+    for (idx, (mut request, mut expected_resp)) in exchanges.enumerate() {
         let bi_len = request.batch_item.len();
         if bi_len == 0 {
             return Err(format!("{}: request with zero batch items", path.display()));
+        }
+        // KMIP 3.0 vectors omit BatchCount (it reads as 0): the count is the number of items.
+        if request.request_header.batch_count == 0
+            && request
+                .request_header
+                .protocol_version
+                .protocol_version_major
+                == 3
+        {
+            request.request_header.batch_count =
+                i32::try_from(bi_len).map_err(|e| format!("{}: {e}", path.display()))?;
         }
         if usize::try_from(request.request_header.batch_count).ok() != Some(bi_len) {
             return Err(format!(

@@ -66,6 +66,12 @@ static STRUCTURAL_TAG_REGEXES: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::
         .collect()
 });
 
+/// Regex matching the KMIP 3.0 shorthand `<Name type="TextString" value="X"/>`.
+fn re_name_shorthand() -> Result<&'static Regex, KmipError> {
+    static CELL: OnceLock<Regex> = OnceLock::new();
+    cached_regex(&CELL, r#"<Name\s+type="TextString"\s+value="([^"]*)"\s*/>"#)
+}
+
 /// Reconstruct an XML start/empty tag (with attributes) from a `quick_xml` event.
 /// If `self_closing` is true, emits `<tag .../>`, otherwise `<tag ...>`.
 fn reconstruct_tag(
@@ -174,6 +180,17 @@ fn xml_fragment_to_ttlv(fragment: &str) -> Result<TTLV, KmipError> {
 
 fn normalize_fragment(fragment: &str) -> Result<String, KmipError> {
     let mut substituted = substitute_placeholders(fragment)?;
+
+    // KMIP 3.0 shorthand: <Name type="TextString" value="X"/> or <Name type="TextString" value="X" />
+    // → <Name type="Structure"><NameValue type="TextString" value="X"/><NameType type="Enumeration" value="UninterpretedTextString"/></Name>
+    substituted = re_name_shorthand()?
+        .replace_all(&substituted, |caps: &regex::Captures| {
+            let val = caps.get(1).map_or("", |m| m.as_str());
+            format!(
+                r#"<Name type="Structure"><NameValue type="TextString" value="{val}"/><NameType type="Enumeration" value="UninterpretedTextString"/></Name>"#
+            )
+        })
+        .into_owned();
 
     // Inject structure type hints if absent
     for (tag, re) in STRUCTURAL_TAG_REGEXES.iter() {

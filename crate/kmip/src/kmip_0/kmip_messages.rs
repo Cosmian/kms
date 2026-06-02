@@ -34,6 +34,7 @@ use super::kmip_types::{
 enum KmipVersion {
     V14,
     V21,
+    V30,
 }
 
 #[derive(PartialEq, Eq, Serialize, Clone, Debug)]
@@ -41,6 +42,7 @@ enum KmipVersion {
 pub enum RequestMessageBatchItemVersioned {
     V14(Box<crate::kmip_1_4::kmip_messages::RequestMessageBatchItem>),
     V21(Box<crate::kmip_2_1::kmip_messages::RequestMessageBatchItem>),
+    V30(Box<crate::kmip_3_0::kmip_messages::RequestMessageBatchItem>),
 }
 
 impl Display for RequestMessageBatchItemVersioned {
@@ -48,6 +50,7 @@ impl Display for RequestMessageBatchItemVersioned {
         match self {
             Self::V14(item) => write!(f, "{item}"),
             Self::V21(item) => write!(f, "{item}"),
+            Self::V30(item) => write!(f, "{item}"),
         }
     }
 }
@@ -71,6 +74,9 @@ impl<'de> DeserializeSeed<'de> for &mut RequestMessageBatchItemVersionedDeserial
             ))),
             KmipVersion::V21 => Ok(RequestMessageBatchItemVersioned::V21(Box::new(
                 crate::kmip_2_1::kmip_messages::RequestMessageBatchItem::deserialize(deserializer)?,
+            ))),
+            KmipVersion::V30 => Ok(RequestMessageBatchItemVersioned::V30(Box::new(
+                crate::kmip_3_0::kmip_messages::RequestMessageBatchItem::deserialize(deserializer)?,
             ))),
         }
     }
@@ -169,6 +175,7 @@ impl<'de> Deserialize<'de> for RequestMessage {
                             {
                                 1 => KmipVersion::V14,
                                 2 => KmipVersion::V21,
+                                3 => KmipVersion::V30,
                                 x => {
                                     return Err(de::Error::custom(format!(
                                         "unsupported protocol version: {x}"
@@ -269,6 +276,8 @@ pub struct RequestMessageHeader {
     ///
     /// If only a single operation is being requested, then the batch count SHALL be set to 1.
     /// The Message Payload, which follows the Message Header, contains one or more batch items.
+    /// KMIP 3.0 allows this field to be omitted; defaults to 0 when absent.
+    #[serde(default)]
     pub batch_count: i32,
 }
 
@@ -339,6 +348,7 @@ impl Display for RequestMessageHeader {
 pub enum ResponseMessageBatchItemVersioned {
     V14(Box<crate::kmip_1_4::kmip_messages::ResponseMessageBatchItem>),
     V21(Box<crate::kmip_2_1::kmip_messages::ResponseMessageBatchItem>),
+    V30(Box<crate::kmip_3_0::kmip_messages::ResponseMessageBatchItem>),
 }
 
 impl Display for ResponseMessageBatchItemVersioned {
@@ -346,6 +356,7 @@ impl Display for ResponseMessageBatchItemVersioned {
         match self {
             Self::V14(item) => write!(f, "{item}"),
             Self::V21(item) => write!(f, "{item}"),
+            Self::V30(item) => write!(f, "{item}"),
         }
     }
 }
@@ -369,6 +380,11 @@ impl<'de> DeserializeSeed<'de> for &mut ResponseMessageBatchItemVersionedDeseria
             ))),
             KmipVersion::V21 => Ok(ResponseMessageBatchItemVersioned::V21(Box::new(
                 crate::kmip_2_1::kmip_messages::ResponseMessageBatchItem::deserialize(
+                    deserializer,
+                )?,
+            ))),
+            KmipVersion::V30 => Ok(ResponseMessageBatchItemVersioned::V30(Box::new(
+                crate::kmip_3_0::kmip_messages::ResponseMessageBatchItem::deserialize(
                     deserializer,
                 )?,
             ))),
@@ -465,6 +481,7 @@ impl<'de> Deserialize<'de> for ResponseMessage {
                             {
                                 1 => KmipVersion::V14,
                                 2 => KmipVersion::V21,
+                                3 => KmipVersion::V30,
                                 x => {
                                     return Err(de::Error::custom(format!(
                                         "unsupported protocol version: {x}"
@@ -529,6 +546,8 @@ pub struct ResponseMessageHeader {
     ///
     /// If only a single operation is being requested, then the batch count SHALL be set to 1.
     /// The Message Payload, which follows the Message Header, contains one or more batch items.
+    /// KMIP 3.0 allows this field to be omitted; defaults to 0 when absent.
+    #[serde(default)]
     pub batch_count: i32,
 }
 

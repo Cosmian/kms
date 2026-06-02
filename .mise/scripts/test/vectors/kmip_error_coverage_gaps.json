@@ -1,0 +1,618 @@
+[
+  {
+    "operation": "Activate",
+    "missing_reasons": [
+      "Feature Not Supported",
+      "Illegal Operation",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Wrong Key Lifecycle State"
+    ],
+    "testable_total": 10,
+    "covered": 0
+  },
+  {
+    "operation": "Add Attribute",
+    "missing_reasons": [
+      "Application Namespace Not Supported",
+      "Attribute Single Valued",
+      "Feature Not Supported",
+      "Illegal Operation",
+      "Index Out of Bounds",
+      "Invalid Attribute",
+      "Invalid Field",
+      "Invalid Message",
+      "Item Not Found",
+      "Non Unique Name Attribute",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Read Only Attribute",
+      "Wrong Key Lifecycle State"
+    ],
+    "testable_total": 15,
+    "covered": 0
+  },
+  {
+    "operation": "Certify",
+    "missing_reasons": [
+      "Application Namespace Not Supported",
+      "Feature Not Supported",
+      "Invalid CSR",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Operation Not Supported",
+      "Permission Denied"
+    ],
+    "testable_total": 9,
+    "covered": 0
+  },
+  {
+    "operation": "Check",
+    "missing_reasons": [
+      "Feature Not Supported",
+      "Illegal Object Type",
+      "Illegal Operation",
+      "Incompatible Cryptographic Usage Mask",
+      "Invalid Field",
+      "Invalid Message",
+      "Item Not Found",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied"
+    ],
+    "testable_total": 10,
+    "covered": 0
+  },
+  {
+    "operation": "Create",
+    "missing_reasons": [
+      "Application Namespace Not Supported",
+      "Attribute Read Only",
+      "Attribute Single Valued",
+      "Cryptographic Failure",
+      "Feature Not Supported",
+      "Index Out of Bounds",
+      "Invalid Attribute",
+      "Invalid Attribute Value",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Non Unique Name Attribute",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Read Only Attribute",
+      "Unsupported Attribute"
+    ],
+    "testable_total": 17,
+    "covered": 0
+  },
+  {
+    "operation": "Create Key Pair",
+    "missing_reasons": [
+      "Application Namespace Not Supported",
+      "Attribute Read Only",
+      "Attribute Single Valued",
+      "Cryptographic Failure",
+      "Feature Not Supported",
+      "Index Out of Bounds",
+      "Invalid Attribute",
+      "Invalid Attribute Value",
+      "Invalid Field",
+      "Invalid Message",
+      "Item Not Found",
+      "Non Unique Name Attribute",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Private Protection Storage Unavailable",
+      "Public Protection Storage Unavailable"
+    ],
+    "testable_total": 16,
+    "covered": 0
+  },
+  {
+    "operation": "Decrypt",
+    "missing_reasons": [
+      "Feature Not Supported",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Wrong Key Lifecycle State"
+    ],
+    "testable_total": 14,
+    "covered": 7
+  },
+  {
+    "operation": "Delete Attribute",
+    "missing_reasons": [
+      "Attribute Instance Not Found",
+      "Attribute Not Found",
+      "Attribute Read Only",
+      "Feature Not Supported",
+      "Invalid Attribute",
+      "Invalid Field",
+      "Invalid Message",
+      "Item Not Found",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Wrong Key Lifecycle State"
+    ],
+    "testable_total": 12,
+    "covered": 0
+  },
+  {
+    "operation": "Derive Key",
+    "missing_reasons": [
+      "Application Namespace Not Supported",
+      "Bad Cryptographic parameters",
+      "Cryptographic Failure",
+      "Feature Not Supported",
+      "Incompatible Cryptographic Usage Mask",
+      "Invalid Attribute",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Non Unique Name Attribute",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Unsupported Cryptographic Parameters",
+      "Wrong Key Lifecycle State"
+    ],
+    "testable_total": 16,
+    "covered": 0
+  },
+  {
+    "operation": "Destroy",
+    "missing_reasons": [
+      "Feature Not Supported",
+      "Invalid Field",
+      "Invalid Message",
+      "Item Not Found",
+      "Object Destroyed",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Wrong Key Lifecycle State"
+    ],
+    "testable_total": 9,
+    "covered": 0
+  },
+  {
+    "operation": "Discover Versions",
+    "missing_reasons": [
+      "Feature Not Supported",
+      "Invalid Field",
+      "Invalid Message",
+      "Operation Not Supported",
+      "Permission Denied"
+    ],
+    "testable_total": 5,
+    "covered": 0
+  },
+  {
+    "operation": "Encrypt",
+    "missing_reasons": [
+      "Bad Cryptographic Parameters",
+      "Cryptographic Failure",
+      "Feature Not Supported",
+      "Incompatible Cryptographic Usage Mask",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Missing Initialization Vector",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Unsupported Cryptographic Parameters",
+      "Wrong Key Lifecycle State"
+    ],
+    "testable_total": 14,
+    "covered": 2
+  },
+  {
+    "operation": "Export",
+    "missing_reasons": [
+      "Bad Cryptographic Parameters",
+      "Encoding Option Error",
+      "Feature Not Supported",
+      "Illegal Operation",
+      "Incompatible Cryptographic Usage Mask",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Key Compression Type Not Supported",
+      "Key Format Type Not Supported",
+      "Key Format Type and/or Key Compression Type Not Supported",
+      "Key Wrap Type Not Supported",
+      "Not Supported",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Wrapping Object Archived",
+      "Wrapping Object Destroyed",
+      "Wrapping Object Not Found"
+    ],
+    "testable_total": 20,
+    "covered": 0
+  },
+  {
+    "operation": "Get",
+    "missing_reasons": [
+      "Bad Cryptographic Parameters",
+      "Encoding Option Error",
+      "Feature Not Supported",
+      "Illegal Operation",
+      "Incompatible Cryptographic Usage Mask",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Key Compression Type Not Supported",
+      "Key Format Type Not Supported",
+      "Key Format Type and/or Key Compression Type Not Supported",
+      "Key Wrap Type Not Supported",
+      "Not Extractable",
+      "Not Extractble",
+      "Not Supported",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Wrapping Object Archived",
+      "Wrapping Object Destroyed",
+      "Wrapping Object Not Found"
+    ],
+    "testable_total": 22,
+    "covered": 0
+  },
+  {
+    "operation": "Get Attribute List",
+    "missing_reasons": [
+      "Feature Not Supported",
+      "Invalid Field",
+      "Invalid Message",
+      "Item Not Found",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied"
+    ],
+    "testable_total": 7,
+    "covered": 0
+  },
+  {
+    "operation": "Get Attributes",
+    "missing_reasons": [
+      "Feature Not Supported",
+      "Invalid Attribute",
+      "Invalid Field",
+      "Invalid Message",
+      "Item Not Found",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied"
+    ],
+    "testable_total": 8,
+    "covered": 0
+  },
+  {
+    "operation": "HASH",
+    "missing_reasons": [
+      "Cryptographic Failure",
+      "Invalid Field",
+      "Invalid Message",
+      "Item Not Found",
+      "Permission Denied"
+    ],
+    "testable_total": 7,
+    "covered": 2
+  },
+  {
+    "operation": "Import",
+    "missing_reasons": [
+      "Application Namespace Not Supported",
+      "Attribute Read Only",
+      "Attribute Single Valued",
+      "Encoding Option Error",
+      "Feature Not Supported",
+      "Index Out of Bounds",
+      "Invalid Attribute",
+      "Invalid Attribute Value",
+      "Invalid Field",
+      "Invalid Message",
+      "Non Unique Name Attribute",
+      "Object Already Exists",
+      "Operation Not Supported",
+      "Permission Denied"
+    ],
+    "testable_total": 14,
+    "covered": 0
+  },
+  {
+    "operation": "Locate",
+    "missing_reasons": [
+      "Feature Not Supported",
+      "Invalid Attribute",
+      "Invalid Field",
+      "Invalid Message",
+      "Operation Not Supported",
+      "Permission Denied"
+    ],
+    "testable_total": 6,
+    "covered": 0
+  },
+  {
+    "operation": "MAC",
+    "missing_reasons": [
+      "Bad Cryptographic Parameters",
+      "Cryptographic Failure",
+      "Incompatible Cryptographic Usage Mask",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Object Not Found",
+      "Permission Denied",
+      "Wrong Key Lifecycle State"
+    ],
+    "testable_total": 12,
+    "covered": 2
+  },
+  {
+    "operation": "MAC Verify",
+    "missing_reasons": [
+      "Bad Cryptographic Parameters",
+      "Cryptographic Failure",
+      "Feature Not Supported",
+      "Incompatible Cryptographic Usage Mask",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Wrong Key Lifecycle State"
+    ],
+    "testable_total": 12,
+    "covered": 0
+  },
+  {
+    "operation": "Modify Attribute",
+    "missing_reasons": [
+      "Application Namespace Not Supported",
+      "Attribute Instance Not Found",
+      "Attribute Not Found",
+      "Attribute Read Only",
+      "Feature Not Supported",
+      "Illegal Operation",
+      "Invalid Field",
+      "Invalid Message",
+      "Item Not Found",
+      "Non Unique Name Attribute",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Wrong Key Lifecycle State"
+    ],
+    "testable_total": 14,
+    "covered": 0
+  },
+  {
+    "operation": "Query",
+    "missing_reasons": [
+      "Feature Not Supported",
+      "Invalid Field",
+      "Invalid Message",
+      "Operation Not Supported",
+      "Permission Denied"
+    ],
+    "testable_total": 5,
+    "covered": 0
+  },
+  {
+    "operation": "RNG Retrieve",
+    "missing_reasons": [
+      "Cryptographic Failure",
+      "Feature Not Supported",
+      "Invalid Field",
+      "Invalid Message",
+      "Operation Not Supported",
+      "Permission Denied"
+    ],
+    "testable_total": 6,
+    "covered": 0
+  },
+  {
+    "operation": "RNG Seed",
+    "missing_reasons": [
+      "Cryptographic Failure",
+      "Feature Not Supported",
+      "Invalid Field",
+      "Invalid Message",
+      "Operation Not Supported",
+      "Permission Denied"
+    ],
+    "testable_total": 6,
+    "covered": 0
+  },
+  {
+    "operation": "Re-certify",
+    "missing_reasons": [
+      "Application Namespace Not Supported",
+      "Feature Not Supported",
+      "Invalid CSR",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied"
+    ],
+    "testable_total": 10,
+    "covered": 0
+  },
+  {
+    "operation": "Re-key",
+    "missing_reasons": [
+      "Application Namespace Not Supported",
+      "Cryptographic Failure",
+      "Feature Not Supported",
+      "Illegal Operation",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied"
+    ],
+    "testable_total": 11,
+    "covered": 0
+  },
+  {
+    "operation": "Re-key Key Pair",
+    "missing_reasons": [
+      "Application Namespace Not Supported",
+      "Cryptographic Failure",
+      "Feature Not Supported",
+      "Illegal Operation",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Private Protection Storage Unavailable",
+      "Public Protection Storage Unavailable"
+    ],
+    "testable_total": 13,
+    "covered": 0
+  },
+  {
+    "operation": "Register",
+    "missing_reasons": [
+      "Application Namespace Not Supported",
+      "Attribute Read Only",
+      "Attribute Single Valued",
+      "Bad Password",
+      "Encoding Option Error",
+      "Feature Not Supported",
+      "Index Out of Bounds",
+      "Invalid Attribute",
+      "Invalid Attribute Value",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Non Unique Name Attribute",
+      "Object Already Exists",
+      "Operation Not Supported",
+      "Permission Denied"
+    ],
+    "testable_total": 17,
+    "covered": 0
+  },
+  {
+    "operation": "Revoke",
+    "missing_reasons": [
+      "Feature Not Supported",
+      "Illegal Operation",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Wrong Key Lifecycle State"
+    ],
+    "testable_total": 10,
+    "covered": 0
+  },
+  {
+    "operation": "Set Attribute",
+    "missing_reasons": [
+      "Feature Not Supported",
+      "Invalid Attribute Value",
+      "Invalid Field",
+      "Invalid Message",
+      "Multi Valued Attribute",
+      "Non Unique Name Attribute",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Read Only Attribute",
+      "Wrong Key Lifecycle State"
+    ],
+    "testable_total": 11,
+    "covered": 0
+  },
+  {
+    "operation": "Sign",
+    "missing_reasons": [
+      "Bad Cryptographic Parameters",
+      "Cryptographic Failure",
+      "Feature Not Supported",
+      "Incompatible Cryptographic Usage Mask",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Unsupported Cryptographic Parameters",
+      "Wrong Key Lifecycle State"
+    ],
+    "testable_total": 13,
+    "covered": 0
+  },
+  {
+    "operation": "Signature Verify",
+    "missing_reasons": [
+      "Bad Cryptographic Parameters",
+      "Cryptographic Failure",
+      "Feature Not Supported",
+      "Incompatible Cryptographic Usage Mask",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Item Not Found",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied",
+      "Unsupported Cryptographic Parameters",
+      "Wrong Key Lifecycle State"
+    ],
+    "testable_total": 13,
+    "covered": 0
+  },
+  {
+    "operation": "Validate",
+    "missing_reasons": [
+      "Feature Not Supported",
+      "Invalid Field",
+      "Invalid Message",
+      "Invalid Object Type",
+      "Object Not Found",
+      "Operation Not Supported",
+      "Permission Denied"
+    ],
+    "testable_total": 7,
+    "covered": 0
+  }
+]

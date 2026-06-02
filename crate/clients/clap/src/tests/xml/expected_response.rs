@@ -5,7 +5,6 @@ use cosmian_kmip::{
     kmip_2_1::{
         kmip_data_structures::{KeyMaterial, KeyValue},
         kmip_objects::Object,
-        kmip_types::{LinkedObjectIdentifier, UniqueIdentifier},
     },
 };
 use cosmian_kms_client::cosmian_kmip::{
@@ -73,7 +72,9 @@ pub(crate) fn prepare_expected_response(
 /// `CreateKeyPair`, `ReKey`, `ReKeyKeyPair`, `CreateSplitKey` shares); vector literals for
 /// these cannot match (see `Ctx::object_generated`).
 pub(crate) fn capture_generated_uids(resp: &ResponseMessage, generated: &mut HashSet<String>) {
-    use cosmian_kmip::kmip_1_4::kmip_operations::Operation as Op14;
+    use cosmian_kmip::{
+        kmip_1_4::kmip_operations::Operation as Op14, kmip_3_0::kmip_operations::Operation as Op30,
+    };
     for bi in &resp.batch_item {
         let uids: Vec<String> = match bi {
             ResponseMessageBatchItemVersioned::V21(inner) => match &inner.response_payload {
@@ -107,6 +108,19 @@ pub(crate) fn capture_generated_uids(resp: &ResponseMessage, generated: &mut Has
                     r.public_key_unique_identifier.clone(),
                 ],
                 Some(Op14::CreateSplitKeyResponse(r)) => r.unique_identifier.clone(),
+                _ => vec![],
+            },
+            ResponseMessageBatchItemVersioned::V30(inner) => match &inner.response_payload {
+                Some(Op30::CreateResponse(r)) => vec![r.unique_identifier.to_string()],
+                Some(Op30::ReKeyResponse(r)) => vec![r.unique_identifier.to_string()],
+                Some(Op30::CreateKeyPairResponse(r)) => vec![
+                    r.private_key_unique_identifier.to_string(),
+                    r.public_key_unique_identifier.to_string(),
+                ],
+                Some(Op30::ReKeyKeyPairResponse(r)) => vec![
+                    r.private_key_unique_identifier.to_string(),
+                    r.public_key_unique_identifier.to_string(),
+                ],
                 _ => vec![],
             },
         };
@@ -164,6 +178,45 @@ pub(crate) fn capture_real_uids_from_response(
                             }
                         }
                         Operation::LocateResponse(lr) => {
+                            if let Some(list) = &lr.unique_identifier {
+                                for uid in list {
+                                    log_insert(test_name, uid_map, uid);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            ResponseMessageBatchItemVersioned::V30(inner) => {
+                use cosmian_kmip::kmip_3_0::kmip_operations::Operation as Op30;
+                if let Some(op) = &inner.response_payload {
+                    match op {
+                        Op30::CreateResponse(cr) => {
+                            log_insert(test_name, uid_map, &cr.unique_identifier);
+                        }
+                        Op30::RegisterResponse(rr) => {
+                            log_insert(test_name, uid_map, &rr.unique_identifier);
+                        }
+                        Op30::ActivateResponse(ar) => {
+                            log_insert(test_name, uid_map, &ar.unique_identifier);
+                        }
+                        Op30::GetResponse(gr) => {
+                            log_insert(test_name, uid_map, &gr.unique_identifier);
+                        }
+                        Op30::GetAttributesResponse(gar) => {
+                            log_insert(test_name, uid_map, &gar.unique_identifier);
+                        }
+                        Op30::CreateKeyPairResponse(ckpr) => {
+                            log_insert(test_name, uid_map, &ckpr.private_key_unique_identifier);
+                            log_insert(test_name, uid_map, &ckpr.public_key_unique_identifier);
+                        }
+                        Op30::CheckResponse(cr) => {
+                            if let Some(uid) = &cr.unique_identifier {
+                                log_insert(test_name, uid_map, uid);
+                            }
+                        }
+                        Op30::LocateResponse(lr) => {
                             if let Some(list) = &lr.unique_identifier {
                                 for uid in list {
                                     log_insert(test_name, uid_map, uid);
@@ -345,6 +398,54 @@ fn substitute_placeholders_in_expected_response(
             _ => {}
         }
     }
+    // Helper to walk V30 object variants and substitute UIDs inside KeyWrappingData
+    fn substitute_object_wrapping_uids_v30(
+        obj: &mut cosmian_kms_client::cosmian_kmip::kmip_3_0::kmip_objects::Object,
+        test_name: &str,
+        uid_map: &HashMap<usize, String>,
+    ) {
+        use cosmian_kms_client::cosmian_kmip::kmip_3_0::kmip_objects::Object as Obj30;
+        fn substitute_kwd_uids_v30(
+            kwd: &mut cosmian_kms_client::cosmian_kmip::kmip_3_0::kmip_data_structures::KeyWrappingData,
+            test_name: &str,
+            uid_map: &HashMap<usize, String>,
+        ) {
+            if let Some(eki) = &mut kwd.encryption_key_information {
+                substitute_uid(test_name, &mut eki.unique_identifier, uid_map);
+            }
+            if let Some(mski) = &mut kwd.mac_signature_key_information {
+                substitute_uid(test_name, &mut mski.unique_identifier, uid_map);
+            }
+        }
+        match obj {
+            Obj30::SymmetricKey(sk) => {
+                if let Some(kwd) = &mut sk.key_block.key_wrapping_data {
+                    substitute_kwd_uids_v30(kwd, test_name, uid_map);
+                }
+            }
+            Obj30::PrivateKey(pk) => {
+                if let Some(kwd) = &mut pk.key_block.key_wrapping_data {
+                    substitute_kwd_uids_v30(kwd, test_name, uid_map);
+                }
+            }
+            Obj30::PublicKey(pk) => {
+                if let Some(kwd) = &mut pk.key_block.key_wrapping_data {
+                    substitute_kwd_uids_v30(kwd, test_name, uid_map);
+                }
+            }
+            Obj30::SecretData(sd) => {
+                if let Some(kwd) = &mut sd.key_block.key_wrapping_data {
+                    substitute_kwd_uids_v30(kwd, test_name, uid_map);
+                }
+            }
+            Obj30::SplitKey(sk) => {
+                if let Some(kwd) = &mut sk.key_block.key_wrapping_data {
+                    substitute_kwd_uids_v30(kwd, test_name, uid_map);
+                }
+            }
+            _ => {}
+        }
+    }
     for bi in &mut expected.batch_item {
         match bi {
             ResponseMessageBatchItemVersioned::V21(inner) => {
@@ -458,6 +559,123 @@ fn substitute_placeholders_in_expected_response(
                             substitute_uid(test_name, &mut rr.unique_identifier, uid_map);
                         }
                         Operation::DeleteAttributeResponse(dr) => {
+                            substitute_uid(test_name, &mut dr.unique_identifier, uid_map);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            ResponseMessageBatchItemVersioned::V30(inner) => {
+                use cosmian_kmip::kmip_3_0::kmip_operations::Operation as Op30;
+                if let Some(op) = &mut inner.response_payload {
+                    match op {
+                        Op30::CreateResponse(cr) => {
+                            substitute_uid(test_name, &mut cr.unique_identifier, uid_map);
+                        }
+                        Op30::RegisterResponse(cr) => {
+                            substitute_uid(test_name, &mut cr.unique_identifier, uid_map);
+                        }
+                        Op30::ActivateResponse(cr) => {
+                            substitute_uid(test_name, &mut cr.unique_identifier, uid_map);
+                        }
+                        Op30::GetResponse(cr) => {
+                            substitute_uid(test_name, &mut cr.unique_identifier, uid_map);
+                            substitute_object_wrapping_uids_v30(&mut cr.object, test_name, uid_map);
+                        }
+                        Op30::CreateKeyPairResponse(ckpr) => {
+                            substitute_uid(
+                                test_name,
+                                &mut ckpr.private_key_unique_identifier,
+                                uid_map,
+                            );
+                            substitute_uid(
+                                test_name,
+                                &mut ckpr.public_key_unique_identifier,
+                                uid_map,
+                            );
+                        }
+                        Op30::CheckResponse(cr) => {
+                            if let Some(uid) = &mut cr.unique_identifier {
+                                substitute_uid(test_name, uid, uid_map);
+                            }
+                        }
+                        Op30::DestroyResponse(dr) => {
+                            substitute_uid(test_name, &mut dr.unique_identifier, uid_map);
+                        }
+                        Op30::LocateResponse(lr) => {
+                            if let Some(list) = &mut lr.unique_identifier {
+                                for uid in list {
+                                    substitute_uid(test_name, uid, locate_uid_map);
+                                }
+                            }
+                        }
+                        Op30::AddAttributeResponse(ar) => {
+                            substitute_uid(test_name, &mut ar.unique_identifier, uid_map);
+                        }
+                        Op30::ModifyAttributeResponse(ar) => {
+                            if let Some(uid) = &mut ar.unique_identifier {
+                                substitute_uid(test_name, uid, uid_map);
+                            }
+                        }
+                        Op30::GetAttributesResponse(gar) => {
+                            substitute_uid(test_name, &mut gar.unique_identifier, uid_map);
+                            if let Some(inner_uid) = &mut gar.attributes.unique_identifier {
+                                substitute_uid(test_name, inner_uid, uid_map);
+                            }
+                            if let Some(links) = &mut gar.attributes.link {
+                                for link in links.iter_mut() {
+                                    substitute_linked_uid(
+                                        test_name,
+                                        &mut link.linked_object_identifier,
+                                        uid_map,
+                                    );
+                                }
+                            }
+                        }
+                        Op30::ExportResponse(er) => {
+                            substitute_uid(test_name, &mut er.unique_identifier, uid_map);
+                            if let Some(inner_uid) = &mut er.attributes.unique_identifier {
+                                substitute_uid(test_name, inner_uid, uid_map);
+                            }
+                            for link in er.attributes.link.iter_mut().flatten() {
+                                substitute_linked_uid(
+                                    test_name,
+                                    &mut link.linked_object_identifier,
+                                    uid_map,
+                                );
+                            }
+                        }
+                        Op30::GetAttributeListResponse(resp) => {
+                            substitute_uid(test_name, &mut resp.unique_identifier, uid_map);
+                        }
+                        Op30::SetAttributeResponse(sr) => {
+                            substitute_uid(test_name, &mut sr.unique_identifier, uid_map);
+                        }
+                        Op30::ReKeyResponse(rr) => {
+                            substitute_uid(test_name, &mut rr.unique_identifier, uid_map);
+                        }
+                        Op30::EncryptResponse(er) => {
+                            substitute_uid(test_name, &mut er.unique_identifier, uid_map);
+                        }
+                        Op30::DecryptResponse(dr) => {
+                            substitute_uid(test_name, &mut dr.unique_identifier, uid_map);
+                        }
+                        Op30::SignResponse(sr) => {
+                            substitute_uid(test_name, &mut sr.unique_identifier, uid_map);
+                        }
+                        Op30::SignatureVerifyResponse(svr) => {
+                            substitute_uid(test_name, &mut svr.unique_identifier, uid_map);
+                        }
+                        Op30::MACResponse(mr) => {
+                            substitute_uid(test_name, &mut mr.unique_identifier, uid_map);
+                        }
+                        Op30::MACVerifyResponse(mvr) => {
+                            substitute_uid(test_name, &mut mvr.unique_identifier, uid_map);
+                        }
+                        Op30::RevokeResponse(rr) => {
+                            substitute_uid(test_name, &mut rr.unique_identifier, uid_map);
+                        }
+                        Op30::DeleteAttributeResponse(dr) => {
                             substitute_uid(test_name, &mut dr.unique_identifier, uid_map);
                         }
                         _ => {}
@@ -654,6 +872,57 @@ fn substitute_encrypt_response_data_iv_from_actual(
                     }
                 }
             }
+            // Handle KMIP 3.0 responses
+            (
+                ResponseMessageBatchItemVersioned::V30(exp_inner),
+                ResponseMessageBatchItemVersioned::V30(act_inner),
+            ) => {
+                use cosmian_kmip::kmip_3_0::kmip_operations::Operation as Op30;
+                // KMIP 3.0 vectors state `$DATA` for output the reference server generated
+                if let (Some(Op30::DecryptResponse(exp_dr)), Some(Op30::DecryptResponse(act_dr))) =
+                    (&mut exp_inner.response_payload, &act_inner.response_payload)
+                    && exp_dr
+                        .data
+                        .as_ref()
+                        .is_none_or(|d| d.is_empty() || is_data_placeholder(d))
+                {
+                    exp_dr.data.clone_from(&act_dr.data);
+                }
+                if let (
+                    Some(Op30::RNGRetrieveResponse(exp_rr)),
+                    Some(Op30::RNGRetrieveResponse(act_rr)),
+                ) = (&mut exp_inner.response_payload, &act_inner.response_payload)
+                    && (exp_rr.data.is_empty() || is_data_placeholder(&exp_rr.data))
+                {
+                    exp_rr.data.clone_from(&act_rr.data);
+                }
+                if let (Some(Op30::EncryptResponse(exp_er)), Some(Op30::EncryptResponse(act_er))) =
+                    (&mut exp_inner.response_payload, &act_inner.response_payload)
+                {
+                    let needs_data = exp_er
+                        .data
+                        .as_ref()
+                        .is_none_or(|d| d.is_empty() || is_data_placeholder(d));
+                    if needs_data {
+                        exp_er.data = act_er.data.clone();
+                    }
+                    let needs_iv = exp_er
+                        .i_v_counter_nonce
+                        .as_ref()
+                        .is_none_or(|v| v.is_empty() || is_iv_placeholder(v));
+                    if needs_iv {
+                        exp_er.i_v_counter_nonce = act_er.i_v_counter_nonce.clone();
+                    }
+                    let needs_tag = exp_er
+                        .authenticated_encryption_tag
+                        .as_ref()
+                        .is_some_and(|v| v.is_empty() || is_tag_placeholder(v));
+                    if needs_tag {
+                        exp_er.authenticated_encryption_tag =
+                            act_er.authenticated_encryption_tag.clone();
+                    }
+                }
+            }
             // Handle KMIP 1.4 responses
             (
                 ResponseMessageBatchItemVersioned::V14(exp_inner),
@@ -735,6 +1004,18 @@ fn substitute_sign_response_signature_from_actual(
             ) => {
                 use cosmian_kmip::kmip_1_4::kmip_operations::Operation as Op14;
                 if let (Some(Op14::SignResponse(exp_sr)), Some(Op14::SignResponse(act_sr))) =
+                    (&mut exp_inner.response_payload, &act_inner.response_payload)
+                    && is_placeholder(&exp_sr.signature_data)
+                {
+                    exp_sr.signature_data.clone_from(&act_sr.signature_data);
+                }
+            }
+            (
+                ResponseMessageBatchItemVersioned::V30(exp_inner),
+                ResponseMessageBatchItemVersioned::V30(act_inner),
+            ) => {
+                use cosmian_kmip::kmip_3_0::kmip_operations::Operation as Op30;
+                if let (Some(Op30::SignResponse(exp_sr)), Some(Op30::SignResponse(act_sr))) =
                     (&mut exp_inner.response_payload, &act_inner.response_payload)
                     && is_placeholder(&exp_sr.signature_data)
                 {
@@ -910,6 +1191,45 @@ fn substitute_pkcs11_correlation_from_actual(
                     _ => None,
                 }
             }
+            (
+                ResponseMessageBatchItemVersioned::V30(exp_inner),
+                ResponseMessageBatchItemVersioned::V30(act_inner),
+            ) => {
+                use cosmian_kmip::kmip_3_0::kmip_operations::Operation as Op30;
+                if let (Some(Op30::PKCS11Response(exp_pk)), Some(Op30::PKCS11Response(act_pk))) =
+                    (&mut exp_inner.response_payload, &act_inner.response_payload)
+                {
+                    let needs = exp_pk
+                        .correlation_value
+                        .as_ref()
+                        .is_none_or(|v| v.is_empty() || v.as_slice() == placeholder);
+                    if needs {
+                        exp_pk.correlation_value = act_pk.correlation_value.clone();
+                    }
+                }
+                match (&mut exp_inner.response_payload, &act_inner.response_payload) {
+                    (Some(Op30::EncryptResponse(e)), Some(Op30::EncryptResponse(a))) => {
+                        Some((&mut e.correlation_value, &a.correlation_value))
+                    }
+                    (Some(Op30::DecryptResponse(e)), Some(Op30::DecryptResponse(a))) => {
+                        Some((&mut e.correlation_value, &a.correlation_value))
+                    }
+                    (Some(Op30::MACResponse(e)), Some(Op30::MACResponse(a))) => {
+                        Some((&mut e.correlation_value, &a.correlation_value))
+                    }
+                    (Some(Op30::HashResponse(e)), Some(Op30::HashResponse(a))) => {
+                        Some((&mut e.correlation_value, &a.correlation_value))
+                    }
+                    (Some(Op30::SignResponse(e)), Some(Op30::SignResponse(a))) => {
+                        Some((&mut e.correlation_value, &a.correlation_value))
+                    }
+                    (
+                        Some(Op30::SignatureVerifyResponse(e)),
+                        Some(Op30::SignatureVerifyResponse(a)),
+                    ) => Some((&mut e.correlation_value, &a.correlation_value)),
+                    _ => None,
+                }
+            }
             _ => None,
         };
         if let Some((exp_cv, act_cv)) = pair {
@@ -930,32 +1250,60 @@ fn substitute_short_unique_identifier_from_actual(
     expected: &mut ResponseMessage,
     actual: &ResponseMessage,
 ) {
+    /// The XML decoder turns the non-hex `ByteString` placeholder into an empty value.
+    fn adopt(expected: &mut Option<String>, actual: &Option<String>) {
+        if let Some(expected) = expected
+            && (expected.is_empty() || expected.starts_with("$SHORT_UNIQUE_IDENTIFIER_"))
+            && let Some(actual) = actual
+        {
+            expected.clone_from(actual);
+        }
+    }
     for (exp_bi, act_bi) in expected.batch_item.iter_mut().zip(actual.batch_item.iter()) {
-        let (
-            ResponseMessageBatchItemVersioned::V21(exp_inner),
-            ResponseMessageBatchItemVersioned::V21(act_inner),
-        ) = (exp_bi, act_bi)
-        else {
-            continue;
-        };
-        let pair = match (&mut exp_inner.response_payload, &act_inner.response_payload) {
+        match (exp_bi, act_bi) {
             (
-                Some(Operation::GetAttributesResponse(exp_ga)),
-                Some(Operation::GetAttributesResponse(act_ga)),
-            ) => (&mut exp_ga.attributes, &act_ga.attributes),
-            (Some(Operation::ExportResponse(exp_er)), Some(Operation::ExportResponse(act_er))) => {
-                (&mut exp_er.attributes, &act_er.attributes)
+                ResponseMessageBatchItemVersioned::V21(exp_inner),
+                ResponseMessageBatchItemVersioned::V21(act_inner),
+            ) => match (&mut exp_inner.response_payload, &act_inner.response_payload) {
+                (
+                    Some(Operation::GetAttributesResponse(exp_ga)),
+                    Some(Operation::GetAttributesResponse(act_ga)),
+                ) => adopt(
+                    &mut exp_ga.attributes.short_unique_identifier,
+                    &act_ga.attributes.short_unique_identifier,
+                ),
+                (
+                    Some(Operation::ExportResponse(exp_er)),
+                    Some(Operation::ExportResponse(act_er)),
+                ) => adopt(
+                    &mut exp_er.attributes.short_unique_identifier,
+                    &act_er.attributes.short_unique_identifier,
+                ),
+                _ => {}
+            },
+            (
+                ResponseMessageBatchItemVersioned::V30(exp_inner),
+                ResponseMessageBatchItemVersioned::V30(act_inner),
+            ) => {
+                use cosmian_kmip::kmip_3_0::kmip_operations::Operation as Op30;
+                match (&mut exp_inner.response_payload, &act_inner.response_payload) {
+                    (
+                        Some(Op30::GetAttributesResponse(exp_ga)),
+                        Some(Op30::GetAttributesResponse(act_ga)),
+                    ) => adopt(
+                        &mut exp_ga.attributes.short_unique_identifier,
+                        &act_ga.attributes.short_unique_identifier,
+                    ),
+                    (Some(Op30::ExportResponse(exp_er)), Some(Op30::ExportResponse(act_er))) => {
+                        adopt(
+                            &mut exp_er.attributes.short_unique_identifier,
+                            &act_er.attributes.short_unique_identifier,
+                        );
+                    }
+                    _ => {}
+                }
             }
-            _ => continue,
-        };
-        let (exp_attributes, act_attributes) = pair;
-        if let Some(exp_short) = &mut exp_attributes.short_unique_identifier {
-            // The XML decoder turns the non-hex ByteString placeholder into an empty value.
-            if (exp_short.is_empty() || exp_short.starts_with("$SHORT_UNIQUE_IDENTIFIER_"))
-                && let Some(act_short) = &act_attributes.short_unique_identifier
-            {
-                *exp_short = act_short.clone();
-            }
+            _ => {}
         }
     }
 }
@@ -972,6 +1320,10 @@ fn substitute_reference_server_rng(expected: &mut ResponseMessage) {
             kmip_types::CryptographicAlgorithm as Alg14,
         },
         kmip_2_1::kmip_types::CryptographicAlgorithm,
+        kmip_3_0::{
+            kmip_operations::Operation as Op30,
+            kmip_types::CryptographicAlgorithm as CryptographicAlgorithm30,
+        },
     };
     macro_rules! adopt_server_rng {
         ($rng:expr, $aes:expr) => {
@@ -1002,6 +1354,13 @@ fn substitute_reference_server_rng(expected: &mut ResponseMessage) {
                             adopt_server_rng!(rng, Alg14::AES);
                         }
                     }
+                }
+            }
+            ResponseMessageBatchItemVersioned::V30(inner) => {
+                if let Some(Op30::GetAttributesResponse(ga)) = &mut inner.response_payload
+                    && let Some(rng) = &mut ga.attributes.random_number_generator
+                {
+                    adopt_server_rng!(rng, CryptographicAlgorithm30::AES);
                 }
             }
         }
@@ -1097,6 +1456,30 @@ fn substitute_create_register_uids_from_actual(
                     _ => {}
                 }
             }
+            (
+                ResponseMessageBatchItemVersioned::V30(exp_inner),
+                ResponseMessageBatchItemVersioned::V30(act_inner),
+            ) => {
+                use cosmian_kms_client::cosmian_kmip::kmip_3_0::kmip_operations::Operation as Op30;
+                match (&mut exp_inner.response_payload, &act_inner.response_payload) {
+                    (Some(Op30::CreateResponse(exp_cr)), Some(Op30::CreateResponse(act_cr))) => {
+                        exp_cr.unique_identifier = act_cr.unique_identifier.clone();
+                    }
+                    (
+                        Some(Op30::RegisterResponse(exp_rr)),
+                        Some(Op30::RegisterResponse(act_rr)),
+                    ) => {
+                        exp_rr.unique_identifier = act_rr.unique_identifier.clone();
+                    }
+                    (
+                        Some(Op30::DeriveKeyResponse(exp_dr)),
+                        Some(Op30::DeriveKeyResponse(act_dr)),
+                    ) => {
+                        exp_dr.unique_identifier = act_dr.unique_identifier.clone();
+                    }
+                    _ => {}
+                }
+            }
             _ => {}
         }
     }
@@ -1158,15 +1541,37 @@ fn substitute_locate_response_from_actual(
                         .clone_from(&act_lr.unique_identifier);
                 }
             }
+            (
+                ResponseMessageBatchItemVersioned::V30(exp_inner),
+                ResponseMessageBatchItemVersioned::V30(act_inner),
+            ) => {
+                use cosmian_kmip::kmip_3_0::kmip_operations::Operation as Op30;
+                if let (Some(Op30::LocateResponse(exp_lr)), Some(Op30::LocateResponse(act_lr))) =
+                    (&mut exp_inner.response_payload, &act_inner.response_payload)
+                    && adopt(
+                        exp_lr.unique_identifier.as_ref(),
+                        act_lr.unique_identifier.as_ref(),
+                    )
+                {
+                    exp_lr
+                        .unique_identifier
+                        .clone_from(&act_lr.unique_identifier);
+                    exp_lr.located_items = act_lr.located_items;
+                }
+            }
             _ => {}
         }
     }
 }
 
 // Insert the real UID into the map if it's new; log mapping with namespaced placeholder
-fn log_insert(test_name: &str, uid_map: &mut HashMap<usize, String>, uid: &UniqueIdentifier) {
+fn log_insert(
+    test_name: &str,
+    uid_map: &mut HashMap<usize, String>,
+    uid: &impl crate::tests::xml::UniqueIdentifierAccess,
+) {
     if let Some(idx) = store_next_uid(uid_map, uid)
-        && let UniqueIdentifier::TextString(s) = uid
+        && let Some(s) = uid.as_text_string()
     {
         trace!(
             "[{}] mapped {} -> {}",
@@ -1189,16 +1594,17 @@ fn log_insert_text(test_name: &str, uid_map: &mut HashMap<usize, String>, uid: &
 }
 
 // Store next UID if it is not already present. Return index used when inserted.
-fn store_next_uid(uid_map: &mut HashMap<usize, String>, uid: &UniqueIdentifier) -> Option<usize> {
-    let UniqueIdentifier::TextString(s) = uid else {
-        return None;
-    };
+fn store_next_uid(
+    uid_map: &mut HashMap<usize, String>,
+    uid: &impl crate::tests::xml::UniqueIdentifierAccess,
+) -> Option<usize> {
+    let s = uid.as_text_string()?;
     // Avoid duplicates
     if uid_map.values().any(|v| v == s) {
         return None;
     }
     let idx = uid_map.len();
-    uid_map.insert(idx, s.clone());
+    uid_map.insert(idx, s.to_owned());
     Some(idx)
 }
 
@@ -1212,8 +1618,12 @@ fn store_next_uid_text(uid_map: &mut HashMap<usize, String>, uid: &str) -> Optio
 }
 
 // Substitute a placeholder UID (namespaced or legacy) with the real value from the map.
-fn substitute_uid(test_name: &str, uid: &mut UniqueIdentifier, uid_map: &HashMap<usize, String>) {
-    let UniqueIdentifier::TextString(s) = uid else {
+fn substitute_uid(
+    test_name: &str,
+    uid: &mut impl crate::tests::xml::UniqueIdentifierAccess,
+    uid_map: &HashMap<usize, String>,
+) {
+    let Some(s) = uid.as_text_string_mut() else {
         return;
     };
     // Accept patterns:
@@ -1245,10 +1655,10 @@ fn substitute_uid(test_name: &str, uid: &mut UniqueIdentifier, uid_map: &HashMap
 // Substitute a placeholder LinkedObjectIdentifier with the real value from the map.
 fn substitute_linked_uid(
     test_name: &str,
-    uid: &mut LinkedObjectIdentifier,
+    uid: &mut impl crate::tests::xml::UniqueIdentifierAccess,
     uid_map: &HashMap<usize, String>,
 ) {
-    let LinkedObjectIdentifier::TextString(s) = uid else {
+    let Some(s) = uid.as_text_string_mut() else {
         return;
     };
     // Accept patterns:

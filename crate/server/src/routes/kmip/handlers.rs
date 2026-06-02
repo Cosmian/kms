@@ -225,7 +225,9 @@ fn invalid_response_message_with_reason(
     let batch_item = ids
         .into_iter()
         .map(|(operation, unique_batch_item_id)| {
-            if major >= 2 {
+            if major == 3 {
+                error_batch_item!(V30, kmip_3_0, operation, unique_batch_item_id)
+            } else if major >= 2 {
                 error_batch_item!(V21, kmip_2_1, operation, unique_batch_item_id)
             } else {
                 error_batch_item!(V14, kmip_1_4, operation, unique_batch_item_id)
@@ -247,12 +249,37 @@ fn invalid_response_message_with_reason(
     }
 }
 
-/// Generate KMIP JSON TTLV and send it to the KMIP server
-#[post("/kmip/2_1")]
-pub(crate) async fn kmip_2_1_json(
+/// Declares the actix handler of a versioned JSON endpoint `/kmip/<major>_<minor>`.
+macro_rules! kmip_versioned_route {
+    ($fn_name:ident, $path:literal, $major:expr, $minor:expr) => {
+        /// Generate KMIP JSON TTLV and send it to the KMIP server
+        #[post($path)]
+        pub(crate) async fn $fn_name(
+            req_http: HttpRequest,
+            body: Bytes,
+            kms: Data<Arc<KMS>>,
+        ) -> KResult<HttpResponse> {
+            kmip_json_versioned(req_http, body, kms, $major, $minor).await
+        }
+    };
+}
+
+kmip_versioned_route!(kmip_1_0_json, "/kmip/1_0", 1, 0);
+kmip_versioned_route!(kmip_1_1_json, "/kmip/1_1", 1, 1);
+kmip_versioned_route!(kmip_1_2_json, "/kmip/1_2", 1, 2);
+kmip_versioned_route!(kmip_1_3_json, "/kmip/1_3", 1, 3);
+kmip_versioned_route!(kmip_1_4_json, "/kmip/1_4", 1, 4);
+kmip_versioned_route!(kmip_2_0_json, "/kmip/2_0", 2, 0);
+kmip_versioned_route!(kmip_2_1_json, "/kmip/2_1", 2, 1);
+kmip_versioned_route!(kmip_3_0_json, "/kmip/3_0", 3, 0);
+
+/// Serves one `/kmip/<major>_<minor>` JSON request; the operation must exist in that version.
+async fn kmip_json_versioned(
     req_http: HttpRequest,
     body: Bytes,
     kms: Data<Arc<KMS>>,
+    major: i32,
+    minor: i32,
 ) -> KResult<HttpResponse> {
     // Only a JSON Content-Type is accepted: it makes cross-origin browser requests subject
     // to a CORS preflight, so another origin cannot submit KMIP with the user's session cookie.
@@ -263,9 +290,9 @@ pub(crate) async fn kmip_2_1_json(
         .and_then(|v| v.split(';').next())
         .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"));
     if !is_json {
-        return Err(KmsError::InvalidRequest(
-            "POST /kmip/2_1 requires `Content-Type: application/json`".to_owned(),
-        ));
+        return Err(KmsError::InvalidRequest(format!(
+            "POST /kmip/{major}_{minor} requires `Content-Type: application/json`"
+        )));
     }
     let body_str =
         std::str::from_utf8(&body).map_err(|e| KmsError::InvalidRequest(e.to_string()))?;
@@ -273,12 +300,12 @@ pub(crate) async fn kmip_2_1_json(
 
     let user = kms.get_user(&req_http);
     let auth_method = kms.get_auth_method(&req_http);
-    debug!(target: "kmip", user = user.as_str(), ?auth_method, tag = &*ttlv.tag, "POST /kmip/2_1. Request: {:?} {}", &*ttlv.tag, user);
-    log_request_details(&ttlv, &user, 2, 1);
+    debug!(target: "kmip", user = user.as_str(), ?auth_method, tag = &*ttlv.tag, "POST /kmip/{major}_{minor}. Request: {:?} {}", &*ttlv.tag, user);
+    log_request_details(&ttlv, &user, major, minor);
 
     let op_name = inject_audit_request(&req_http, &ttlv);
 
-    let ttlv = Box::pin(handle_ttlv(&kms, ttlv, &user, 2, 1)).await?;
+    let ttlv = Box::pin(handle_ttlv(&kms, ttlv, &user, major, minor)).await?;
 
     inject_response_uid(&req_http, &ttlv, &op_name);
 
@@ -307,7 +334,16 @@ fn decoding_error_reason(error_message: &str) -> ErrorReason {
 /// A request with a supported major and a different minor is processed normally, ignoring
 /// fields the server does not understand (KMIP 1.4 §11.1; KMIP 2.1 §9.16).
 const fn is_supported_version(major: i32, minor: i32) -> bool {
-    matches!(major, 1 | 2) && minor >= 0
+    matches!(major, 1..=3) && minor >= 0
+}
+
+/// TTLV encoding flavor of a KMIP major version.
+const fn kmip_flavor(major: i32) -> KmipFlavor {
+    match major {
+        1 => KmipFlavor::Kmip1,
+        3 => KmipFlavor::Kmip3,
+        _ => KmipFlavor::Kmip2,
+    }
 }
 
 /// Handle input TTLV requests
@@ -439,7 +475,7 @@ async fn kmip_json_inner(
                 ErrorReason::Unsupported_Protocol_Version,
                 format!(
                     "Unsupported KMIP version {major}.{minor}: the /kmip endpoint only accepts \
-                     KMIP 1.x and 2.x requests"
+                     KMIP 1.x, 2.x and 3.x requests"
                 ),
             ),
             (major, minor),
@@ -486,11 +522,7 @@ pub(crate) async fn kmip_binary(
 /// Best-effort decode of a binary KMIP request, `None` when it is not valid TTLV.
 fn decode_request_ttlv(bytes: &[u8]) -> Option<TTLV> {
     let (major, _minor) = TTLV::find_version(bytes).ok()?;
-    let flavor = if major == 1 {
-        KmipFlavor::Kmip1
-    } else {
-        KmipFlavor::Kmip2
-    };
+    let flavor = kmip_flavor(major);
     TTLV::from_bytes(bytes, flavor).ok()
 }
 
@@ -606,11 +638,7 @@ async fn handle_ttlv_bytes_parsed(
     {
         Ok((response_bytes, response_ttlv)) => (response_bytes, Some(response_ttlv)),
         Err(e) => {
-            let flavor = if major == 1 {
-                KmipFlavor::Kmip1
-            } else {
-                KmipFlavor::Kmip2
-            };
+            let flavor = kmip_flavor(major);
             let request = TTLV::from_bytes(ttlv_bytes, flavor).ok();
             error_response_bytes(major, minor, &e, request.as_ref())
         }
@@ -624,11 +652,7 @@ fn error_response_bytes(
     error: &KmsError,
     request: Option<&TTLV>,
 ) -> (Vec<u8>, Option<TTLV>) {
-    let flavor = if major == 1 {
-        KmipFlavor::Kmip1
-    } else {
-        KmipFlavor::Kmip2
-    };
+    let flavor = kmip_flavor(major);
     let (reason, error_message) = kmip_error_response_fields(error);
     let error_message = truncate_error_message(error_message);
     let response_message =
@@ -668,16 +692,12 @@ async fn handle_ttlv_bytes_inner(
         return Err(KmsError::Kmip21Error(
             ErrorReason::Unsupported_Protocol_Version,
             format!(
-                "Unsupported KMIP version {major}.{minor}: only KMIP 1.x and 2.x requests are \
-                 accepted"
+                "Unsupported KMIP version {major}.{minor}: only KMIP 1.x, 2.x and 3.x requests \
+                 are accepted"
             ),
         ));
     }
-    let kmip_flavor = if major == 1 {
-        KmipFlavor::Kmip1
-    } else {
-        KmipFlavor::Kmip2
-    };
+    let kmip_flavor = kmip_flavor(major);
 
     let ttlv = match request_ttlv {
         Some(ttlv) => ttlv,
@@ -866,7 +886,7 @@ mod tests {
             &crate::middlewares::UserId::from("unsupported-version@example.com"),
             &[],
             None,
-            3,
+            4,
             0,
             &kms,
         )
@@ -888,7 +908,7 @@ mod tests {
             )));
         }
         let response = super::invalid_response_message_with_reason(
-            3,
+            4,
             0,
             cosmian_kmip::kmip_0::kmip_types::ErrorReason::Unsupported_Protocol_Version,
             "unsupported version".to_owned(),
@@ -984,7 +1004,8 @@ mod tests {
                 super::ResponseMessageBatchItemVersioned::V14(item) => {
                     item.result_message.as_ref().map_or(0, String::len)
                 }
-                super::ResponseMessageBatchItemVersioned::V21(_) => 0,
+                super::ResponseMessageBatchItemVersioned::V21(_)
+                | super::ResponseMessageBatchItemVersioned::V30(_) => 0,
             })
             .sum();
         assert!(result_message_bytes <= super::MAX_BATCH_ITEMS * super::MAX_ERROR_MESSAGE_BYTES);

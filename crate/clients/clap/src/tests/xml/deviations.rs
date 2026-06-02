@@ -71,12 +71,15 @@ pub(crate) const REASON_DEVIATIONS: &[ReasonDeviation] = &[
         positions: &[
             ("CS-BC-M-11-20", 3, 0),
             ("CS-BC-M-11-21", 3, 0),
+            ("CS-BC-M-11-30", 3, 0),
             ("CS-BC-M-12-20", 2, 0),
             ("CS-BC-M-12-21", 2, 0),
+            ("CS-BC-M-12-30", 2, 0),
             ("CS-BC-M-13-20", 2, 0),
             ("CS-BC-M-13-21", 2, 0),
+            ("CS-BC-M-13-30", 2, 0),
         ],
-        reason: "Decrypt without IV: KMIP 2.0/2.1 Decrypt Errors (Tables 183/198) list Missing \
+        reason: "Decrypt without IV: KMIP 2.0/2.1/3.0 Decrypt Errors (Tables 183/198) list Missing \
                  Initialization Vector, defined as \"Missing IV when required for crypto \
                  operation\"; Invalid Message is \"not syntactically understood\"",
     },
@@ -104,12 +107,16 @@ pub(crate) const REASON_DEVIATIONS: &[ReasonDeviation] = &[
             ("CS-BC-M-GCM-1-20", 8, 0),
             ("CS-BC-M-GCM-1-21", 7, 0),
             ("CS-BC-M-GCM-1-21", 8, 0),
+            ("CS-BC-M-GCM-1-30", 7, 0),
+            ("CS-BC-M-GCM-1-30", 8, 0),
             ("CS-BC-M-CHACHA20POLY1305-1-20", 7, 0),
             ("CS-BC-M-CHACHA20POLY1305-1-20", 8, 0),
             ("CS-BC-M-CHACHA20POLY1305-1-21", 7, 0),
             ("CS-BC-M-CHACHA20POLY1305-1-21", 8, 0),
+            ("CS-BC-M-CHACHA20POLY1305-1-30", 6, 0),
+            ("CS-BC-M-CHACHA20POLY1305-1-30", 7, 0),
         ],
-        reason: "Encrypt with an invalid Tag Length: KMIP 2.0/2.1 Encrypt Errors (Tables 201/216) \
+        reason: "Encrypt with an invalid Tag Length: KMIP 2.0/2.1/3.0 Encrypt Errors (Tables 201/216) \
                  list Bad Cryptographic Parameters, not General Failure, which is only for \"a \
                  reason other than any other reason enumeration value\"",
     },
@@ -199,6 +206,13 @@ pub(crate) const DEVIATIONS: &[Deviation] = &[
         "key_block.key_format_type",
         "Get omits Key Format Type: KMIP 2.1 Table 80 makes Raw the default for a Symmetric Key, \
          as returned; the vector expects the registered TransparentSymmetricKey",
+    ),
+    dev(
+        "BL-M-3-30",
+        2,
+        "key_block.key_format_type",
+        "Get omits Key Format Type: Raw is the default for a Symmetric Key (as in BL-M-3-21), as \
+         returned; the vector expects the registered TransparentSymmetricKey",
     ),
     dev(
         "AKLC-M-2-11",

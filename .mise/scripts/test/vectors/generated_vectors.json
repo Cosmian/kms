@@ -1,0 +1,548 @@
+[
+  {
+    "operation": "Activate",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/activate/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Activate",
+    "reason": "Permission Denied",
+    "reason_enum": "Permission_Denied",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/activate/permission_denied",
+    "steps": 2
+  },
+  {
+    "operation": "Activate",
+    "reason": "Wrong Key Lifecycle State",
+    "reason_enum": "Wrong_Key_Lifecycle_State",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/activate/wrong_key_lifecycle_state",
+    "steps": 3
+  },
+  {
+    "operation": "Add Attribute",
+    "reason": "Invalid Attribute",
+    "reason_enum": "Invalid_Attribute",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/add_attribute/invalid_attribute",
+    "steps": 2
+  },
+  {
+    "operation": "Add Attribute",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/add_attribute/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Add Attribute",
+    "reason": "Read Only Attribute",
+    "reason_enum": "Read_Only_Attribute",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/add_attribute/read_only_attribute",
+    "steps": 2
+  },
+  {
+    "operation": "Certify",
+    "reason": "Invalid Object Type",
+    "reason_enum": "Invalid_Object_Type",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/certify/invalid_object_type",
+    "steps": 2
+  },
+  {
+    "operation": "Certify",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/certify/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Check",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/check/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Create",
+    "reason": "Attribute Read Only",
+    "reason_enum": "Read_Only_Attribute",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/create/read_only_attribute",
+    "steps": 2
+  },
+  {
+    "operation": "Create",
+    "reason": "Invalid Attribute",
+    "reason_enum": "Invalid_Attribute",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/create/invalid_attribute",
+    "steps": 1
+  },
+  {
+    "operation": "Create",
+    "reason": "Invalid Attribute Value",
+    "reason_enum": "Invalid_Attribute_Value",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/create/invalid_attribute_value",
+    "steps": 1
+  },
+  {
+    "operation": "Create",
+    "reason": "Invalid Field",
+    "reason_enum": "Invalid_Field",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/create/invalid_field",
+    "steps": 1
+  },
+  {
+    "operation": "Create",
+    "reason": "Invalid Message",
+    "reason_enum": "Invalid_Message",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/create/invalid_message",
+    "steps": 1
+  },
+  {
+    "operation": "Create Key Pair",
+    "reason": "Invalid Attribute",
+    "reason_enum": "Invalid_Attribute",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/create_key_pair/invalid_attribute",
+    "steps": 1
+  },
+  {
+    "operation": "Create Key Pair",
+    "reason": "Invalid Attribute Value",
+    "reason_enum": "Invalid_Attribute_Value",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/create_key_pair/invalid_attribute_value",
+    "steps": 1
+  },
+  {
+    "operation": "Create Key Pair",
+    "reason": "Invalid Field",
+    "reason_enum": "Invalid_Field",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/create_key_pair/invalid_field",
+    "steps": 1
+  },
+  {
+    "operation": "Create Key Pair",
+    "reason": "Invalid Message",
+    "reason_enum": "Invalid_Message",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/create_key_pair/invalid_message",
+    "steps": 1
+  },
+  {
+    "operation": "Decrypt",
+    "reason": "Invalid Message",
+    "reason_enum": "Invalid_Message",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/decrypt/invalid_message",
+    "steps": 1
+  },
+  {
+    "operation": "Decrypt",
+    "reason": "Invalid Object Type",
+    "reason_enum": "Invalid_Object_Type",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/decrypt/invalid_object_type",
+    "steps": 3
+  },
+  {
+    "operation": "Decrypt",
+    "reason": "Permission Denied",
+    "reason_enum": "Permission_Denied",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/decrypt/permission_denied",
+    "steps": 3
+  },
+  {
+    "operation": "Decrypt",
+    "reason": "Wrong Key Lifecycle State",
+    "reason_enum": "Wrong_Key_Lifecycle_State",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/decrypt/wrong_key_lifecycle_state",
+    "steps": 2
+  },
+  {
+    "operation": "Delete Attribute",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/delete_attribute/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Derive Key",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/derive_key/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Destroy",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/destroy/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Destroy",
+    "reason": "Permission Denied",
+    "reason_enum": "Permission_Denied",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/destroy/permission_denied",
+    "steps": 3
+  },
+  {
+    "operation": "Destroy",
+    "reason": "Wrong Key Lifecycle State",
+    "reason_enum": "Wrong_Key_Lifecycle_State",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/destroy/wrong_key_lifecycle_state",
+    "steps": 3
+  },
+  {
+    "operation": "Encrypt",
+    "reason": "Bad Cryptographic Parameters",
+    "reason_enum": "Bad_Cryptographic_Parameters",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/encrypt/bad_cryptographic_parameters",
+    "steps": 3
+  },
+  {
+    "operation": "Encrypt",
+    "reason": "Incompatible Cryptographic Usage Mask",
+    "reason_enum": "Incompatible_Cryptographic_Usage_Mask",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/encrypt/incompatible_cryptographic_usage_mask",
+    "steps": 3
+  },
+  {
+    "operation": "Encrypt",
+    "reason": "Invalid Field",
+    "reason_enum": "Invalid_Field",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/encrypt/invalid_field",
+    "steps": 3
+  },
+  {
+    "operation": "Encrypt",
+    "reason": "Invalid Message",
+    "reason_enum": "Invalid_Message",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/encrypt/invalid_message",
+    "steps": 1
+  },
+  {
+    "operation": "Encrypt",
+    "reason": "Invalid Object Type",
+    "reason_enum": "Invalid_Object_Type",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/encrypt/invalid_object_type",
+    "steps": 3
+  },
+  {
+    "operation": "Encrypt",
+    "reason": "Missing Initialization Vector",
+    "reason_enum": "Missing_Initialization_Vector",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/encrypt/missing_initialization_vector",
+    "steps": 3
+  },
+  {
+    "operation": "Encrypt",
+    "reason": "Permission Denied",
+    "reason_enum": "Permission_Denied",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/encrypt/permission_denied",
+    "steps": 3
+  },
+  {
+    "operation": "Encrypt",
+    "reason": "Unsupported Cryptographic Parameters",
+    "reason_enum": "Unsupported_Cryptographic_Parameters",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/encrypt/unsupported_cryptographic_parameters",
+    "steps": 3
+  },
+  {
+    "operation": "Encrypt",
+    "reason": "Wrong Key Lifecycle State",
+    "reason_enum": "Wrong_Key_Lifecycle_State",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/encrypt/wrong_key_lifecycle_state",
+    "steps": 2
+  },
+  {
+    "operation": "Export",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/export/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Export",
+    "reason": "Key Format Type Not Supported",
+    "reason_enum": "Key_Format_Type_Not_Supported",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/export/key_format_type_not_supported",
+    "steps": 2
+  },
+  {
+    "operation": "Export",
+    "reason": "Permission Denied",
+    "reason_enum": "Permission_Denied",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/export/permission_denied",
+    "steps": 3
+  },
+  {
+    "operation": "Get",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/get/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Get",
+    "reason": "Key Format Type Not Supported",
+    "reason_enum": "Key_Format_Type_Not_Supported",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/get/key_format_type_not_supported",
+    "steps": 2
+  },
+  {
+    "operation": "Get",
+    "reason": "Permission Denied",
+    "reason_enum": "Permission_Denied",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/get/permission_denied",
+    "steps": 3
+  },
+  {
+    "operation": "Get Attribute List",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/get_attribute_list/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Get Attributes",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/get_attributes/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Import",
+    "reason": "Invalid Message",
+    "reason_enum": "Invalid_Message",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/import/invalid_message",
+    "steps": 1
+  },
+  {
+    "operation": "Import",
+    "reason": "Object Already Exists",
+    "reason_enum": "Object_Already_Exists",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/import/object_already_exists",
+    "steps": 2
+  },
+  {
+    "operation": "MAC",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/mac/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "MAC",
+    "reason": "Wrong Key Lifecycle State",
+    "reason_enum": "Wrong_Key_Lifecycle_State",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/mac/wrong_key_lifecycle_state",
+    "steps": 2
+  },
+  {
+    "operation": "MAC Verify",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/mac_verify/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "MAC Verify",
+    "reason": "Wrong Key Lifecycle State",
+    "reason_enum": "Wrong_Key_Lifecycle_State",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/mac_verify/wrong_key_lifecycle_state",
+    "steps": 2
+  },
+  {
+    "operation": "Modify Attribute",
+    "reason": "Attribute Read Only",
+    "reason_enum": "Read_Only_Attribute",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/modify_attribute/read_only_attribute",
+    "steps": 2
+  },
+  {
+    "operation": "Modify Attribute",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/modify_attribute/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Re-certify",
+    "reason": "Invalid Object Type",
+    "reason_enum": "Invalid_Object_Type",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/re_certify/invalid_object_type",
+    "steps": 2
+  },
+  {
+    "operation": "Re-certify",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/re_certify/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Re-key",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/re_key/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Re-key Key Pair",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/re_key_key_pair/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Register",
+    "reason": "Invalid Attribute",
+    "reason_enum": "Invalid_Attribute",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/register/invalid_attribute",
+    "steps": 1
+  },
+  {
+    "operation": "Register",
+    "reason": "Invalid Attribute Value",
+    "reason_enum": "Invalid_Attribute_Value",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/register/invalid_attribute_value",
+    "steps": 1
+  },
+  {
+    "operation": "Register",
+    "reason": "Invalid Field",
+    "reason_enum": "Invalid_Field",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/register/invalid_field",
+    "steps": 1
+  },
+  {
+    "operation": "Register",
+    "reason": "Invalid Message",
+    "reason_enum": "Invalid_Message",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/register/invalid_message",
+    "steps": 1
+  },
+  {
+    "operation": "Register",
+    "reason": "Object Already Exists",
+    "reason_enum": "Object_Already_Exists",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/register/object_already_exists",
+    "steps": 2
+  },
+  {
+    "operation": "Revoke",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/revoke/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Revoke",
+    "reason": "Permission Denied",
+    "reason_enum": "Permission_Denied",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/revoke/permission_denied",
+    "steps": 3
+  },
+  {
+    "operation": "Set Attribute",
+    "reason": "Invalid Attribute Value",
+    "reason_enum": "Invalid_Attribute_Value",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/set_attribute/invalid_attribute_value",
+    "steps": 2
+  },
+  {
+    "operation": "Set Attribute",
+    "reason": "Object Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/set_attribute/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Set Attribute",
+    "reason": "Read Only Attribute",
+    "reason_enum": "Read_Only_Attribute",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/set_attribute/read_only_attribute",
+    "steps": 2
+  },
+  {
+    "operation": "Sign",
+    "reason": "Bad Cryptographic Parameters",
+    "reason_enum": "Bad_Cryptographic_Parameters",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/sign/bad_cryptographic_parameters",
+    "steps": 3
+  },
+  {
+    "operation": "Sign",
+    "reason": "Incompatible Cryptographic Usage Mask",
+    "reason_enum": "Incompatible_Cryptographic_Usage_Mask",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/sign/incompatible_cryptographic_usage_mask",
+    "steps": 3
+  },
+  {
+    "operation": "Sign",
+    "reason": "Invalid Message",
+    "reason_enum": "Invalid_Message",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/sign/invalid_message",
+    "steps": 1
+  },
+  {
+    "operation": "Sign",
+    "reason": "Invalid Object Type",
+    "reason_enum": "Invalid_Object_Type",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/sign/invalid_object_type",
+    "steps": 3
+  },
+  {
+    "operation": "Sign",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/sign/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Sign",
+    "reason": "Permission Denied",
+    "reason_enum": "Permission_Denied",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/sign/permission_denied",
+    "steps": 3
+  },
+  {
+    "operation": "Sign",
+    "reason": "Unsupported Cryptographic Parameters",
+    "reason_enum": "Unsupported_Cryptographic_Parameters",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/sign/unsupported_cryptographic_parameters",
+    "steps": 3
+  },
+  {
+    "operation": "Sign",
+    "reason": "Wrong Key Lifecycle State",
+    "reason_enum": "Wrong_Key_Lifecycle_State",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/sign/wrong_key_lifecycle_state",
+    "steps": 2
+  },
+  {
+    "operation": "Signature Verify",
+    "reason": "Cryptographic Failure",
+    "reason_enum": "Cryptographic_Failure",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/signature_verify/cryptographic_failure",
+    "steps": 4
+  },
+  {
+    "operation": "Signature Verify",
+    "reason": "Item Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/signature_verify/item_not_found",
+    "steps": 1
+  },
+  {
+    "operation": "Signature Verify",
+    "reason": "Wrong Key Lifecycle State",
+    "reason_enum": "Wrong_Key_Lifecycle_State",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/signature_verify/wrong_key_lifecycle_state",
+    "steps": 2
+  },
+  {
+    "operation": "Validate",
+    "reason": "Object Not Found",
+    "reason_enum": "Item_Not_Found",
+    "dir": "/Users/manu/Cosmian/core/kms_alt2/test_data/vectors/negative/validate/item_not_found",
+    "steps": 1
+  }
+]

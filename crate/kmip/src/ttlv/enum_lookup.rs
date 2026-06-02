@@ -6,6 +6,7 @@ use crate::{
     kmip_0::kmip_types as k0,
     kmip_1_4::kmip_types as k14,
     kmip_2_1::{kmip_objects as k21_obj, kmip_operations as k21_ops, kmip_types as k21},
+    kmip_3_0::{kmip_objects as k30_obj, kmip_types as k30},
 };
 
 /// Look up the numeric KMIP code for a textual enumeration variant name.
@@ -117,7 +118,15 @@ macro_rules! insert_reverse {
 static FORWARD_TABLE: LazyLock<HashMap<&'static str, (u32, &'static str)>> = LazyLock::new(|| {
     let mut map: HashMap<&'static str, (u32, &'static str)> = HashMap::with_capacity(512);
 
-    // ── KMIP 2.1 types (highest priority) ────────────────────────────────
+    // ── KMIP 3.0 types (highest priority) ────────────────────────────────
+    insert_forward!(
+        map,
+        k30::OperationEnumeration,
+        k30_obj::ObjectType,
+        k30::ObjectClassEnum,
+    );
+
+    // ── KMIP 2.1 types ───────────────────────────────────────────────────
     insert_forward!(
         map,
         k21::OperationEnumeration,
@@ -131,7 +140,7 @@ static FORWARD_TABLE: LazyLock<HashMap<&'static str, (u32, &'static str)>> = Laz
         k21::ProtectionLevel,
         k21::LinkType,
         k21::NameType,
-        k21::BatchErrorContinuationOption,
+        k0::BatchErrorContinuationOption,
         k21::UsageLimitsUnit,
         k21::DerivationMethod,
         k21::WrappingMethod,
@@ -198,6 +207,8 @@ static FORWARD_TABLE: LazyLock<HashMap<&'static str, (u32, &'static str)>> = Laz
         k0::DestroyAction,
         k0::ShreddingAlgorithm,
         k0::AlternativeNameType,
+        k0::DigitalSignatureAlgorithm,
+        k0::UniqueIdentifierEnumeration,
     );
 
     // ErrorReason: insert underscore canonical names AND PascalCase aliases.
@@ -366,6 +377,8 @@ static REVERSE_TABLE: LazyLock<HashMap<u32, &'static str>> = LazyLock::new(|| {
         k0::CertificateType,
         k0::MaskGenerator,
         k0::RNGAlgorithm,
+        k0::DigitalSignatureAlgorithm,
+        k0::UniqueIdentifierEnumeration,
     );
 
     // kmip_1_4 (medium priority).
@@ -392,7 +405,7 @@ static REVERSE_TABLE: LazyLock<HashMap<u32, &'static str>> = LazyLock::new(|| {
         k21::ProtectionLevel,
         k21::LinkType,
         k21::NameType,
-        k21::BatchErrorContinuationOption,
+        k0::BatchErrorContinuationOption,
         k21::UsageLimitsUnit,
         k21::DerivationMethod,
         k21::WrappingMethod,
@@ -403,6 +416,14 @@ static REVERSE_TABLE: LazyLock<HashMap<u32, &'static str>> = LazyLock::new(|| {
 
     #[cfg(feature = "interop")]
     insert_reverse!(map, k21_ops::InteropFunction);
+
+    // kmip_3_0 (highest priority — newest spec).
+    insert_reverse!(
+        map,
+        k30::OperationEnumeration,
+        k30_obj::ObjectType,
+        k30::ObjectClassEnum,
+    );
 
     map
 });

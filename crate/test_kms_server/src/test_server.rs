@@ -70,6 +70,10 @@ pub(crate) static ONCE_SERVER_WITH_MULTI_CRYPTO_OFFICER_USERS: OnceCell<TestsCon
 pub(crate) static ONCE_SERVER_CEREMONY: OnceCell<TestsContext> = OnceCell::const_new();
 #[cfg(feature = "non-fips")]
 pub(crate) static ONCE_PQC_TLS: OnceCell<TestsContext> = OnceCell::const_new();
+/// Dedicated cell for KMIP 3.0 XML tests which need an isolated database
+/// to avoid object collisions with V21/V14 XML tests (same Application
+/// Specific Information strings produce colliding Locate results).
+pub(crate) static ONCE_V30_XML: OnceCell<TestsContext> = OnceCell::const_new();
 
 /// Ensure localhost bypasses any corporate proxy for tests.
 /// When `HTTP_PROXY`/`HTTPS_PROXY` are set, add standard loopback hosts
@@ -438,6 +442,23 @@ pub async fn start_isolated_test_kms_server(owner: &str) -> Result<TestsContext,
             config.google_cse_config.enable = false;
         },
         TestClientOptions::default(),
+    )
+    .await
+}
+
+/// Start an isolated test KMS server for KMIP 3.0 XML tests.
+///
+/// Uses its own `OnceCell` and a separate sqlite path to avoid object
+/// collisions with V21/V14 XML tests that create objects with the same
+/// attributes (e.g., TL tests share the same Application Specific Information).
+pub async fn start_default_test_kms_server_for_v30_xml() -> &'static TestsContext {
+    trace!("Starting V30 XML test server");
+    start_singleton_from_toml(
+        &ONCE_V30_XML,
+        test_config_path("auth/plain.toml"),
+        // Use a separate sqlite directory for V30 XML tests
+        |config| config.db.sqlite_path = PathBuf::from("cosmian-kms-v30-xml").join("sqlite-data"),
+        "V30 XML",
     )
     .await
 }

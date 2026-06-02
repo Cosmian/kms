@@ -4,7 +4,7 @@
 //! against the server and compared strictly (accepted differences live only in
 //! `deviations.rs`); TL and SASED vectors run per version as scenarios (`kmip_xml_tl`,
 //! `kmip_xml_sased`), PKCS11 vectors in `kmip_xml_pkcs11` (`SoftHSM2` token); KMIP 3.0 vectors
-//! are asserted to be rejected, since the server only serves KMIP 1.x and 2.x. Under
+//! run from `versioned/kmip_3_0.rs` on a dedicated server. Under
 //! `kmip/website`, the published Test Cases notes (cn01) and the draft test cases that no
 //! published vector covers run (`kmip_xml_draft_vectors`, newest stage of each, no duplicates);
 //! every other file is a mirror or older revision of a run vector, a KMIP 3.0 draft, or not a
@@ -126,7 +126,7 @@ const DRAFT_RUN: &str = "run (draft, newest stage of its test case)";
 const DRAFT_RUN_ELSEWHERE: &str = "draft of a test case run from v*/XML or cn01";
 const DRAFT_SUPERSEDED: &str = "draft superseded by a newer stage";
 const DRAFT_DUPLICATE: &str = "draft duplicate of the newest stage";
-const DRAFT_V3: &str = "draft of KMIP 3.0 (not served)";
+const DRAFT_V3: &str = "draft of KMIP 3.0 (not run here)";
 const UNACCOUNTED: &str = "unaccounted";
 
 /// Whitespace- and comment-insensitive content of a vector file.
@@ -369,92 +369,6 @@ fn kmip_xml_website_vectors_accounted() {
         .collect();
     let unique: HashSet<&str> = stems.iter().copied().collect();
     assert_eq!(stems.len(), unique.len(), "a draft test case is run twice");
-}
-
-// ─── KMIP 3.0: rejected by the server ──────────────────────────────────────────
-
-/// The 3.0 vectors carry protocol major 3, which the server rejects; several also use
-/// 3.0-only operations (Login, Ping, ...) the typed messages cannot hold. Each file is
-/// checked to be a 3.0 vector, then a 3.0 request is shown to be refused.
-#[tokio::test]
-#[serial_test::serial]
-async fn kmip_3_0_xml_vectors_rejected() {
-    use cosmian_kms_client::cosmian_kmip::{
-        kmip_0::{
-            kmip_messages::{
-                RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
-            },
-            kmip_types::ProtocolVersion,
-        },
-        kmip_2_1::{
-            kmip_messages::RequestMessageBatchItem,
-            kmip_operations::{Operation, Query},
-            kmip_types::{OperationEnumeration, QueryFunction},
-        },
-        ttlv::{KmipFlavor, TTLV, to_ttlv},
-    };
-    use cosmian_logger::log_init;
-    use test_kms_server::start_default_test_kms_server;
-
-    let paths: Vec<_> = vector_dirs("v3.0")
-        .iter()
-        .flat_map(|dir| vector_paths(dir))
-        .collect();
-    assert!(!paths.is_empty(), "no KMIP 3.0 vectors found");
-    for path in &paths {
-        let xml = std::fs::read_to_string(path)
-            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        assert!(
-            xml.contains(r#"ProtocolVersionMajor type="Integer" value="3""#),
-            "{}: not a KMIP 3.0 vector",
-            path.display()
-        );
-    }
-
-    log_init(None);
-    let ctx = start_default_test_kms_server().await;
-    let client = ctx.get_owner_client();
-    let request = RequestMessage {
-        request_header: RequestMessageHeader {
-            protocol_version: ProtocolVersion {
-                protocol_version_major: 3,
-                protocol_version_minor: 0,
-            },
-            maximum_response_size: Some(256),
-            batch_count: 1,
-            ..Default::default()
-        },
-        batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
-            RequestMessageBatchItem {
-                operation: OperationEnumeration::Query,
-                ephemeral: None,
-                unique_batch_item_id: None,
-                request_payload: Operation::Query(Query {
-                    query_function: Some(vec![QueryFunction::QueryOperations]),
-                    ..Default::default()
-                }),
-                message_extension: None,
-            },
-        ))],
-    };
-    let bytes = to_ttlv(&request)
-        .and_then(|t| t.to_bytes(KmipFlavor::Kmip2))
-        .expect("encode KMIP 3.0 request");
-    let url = format!("{}/kmip", client.client.server_url);
-    let response = client
-        .client
-        .post_bytes(&url, bytes, "application/octet-stream")
-        .await
-        .expect("post KMIP 3.0 request");
-    let ttlv = TTLV::from_bytes(response.bytes(), KmipFlavor::Kmip2).expect("decode response");
-    let json = serde_json::to_string(&ttlv).expect("serialize response");
-    // Binary TTLV carries enumeration values: Operation Failed = 0x01, Unsupported Protocol
-    // Version = 0x3F.
-    assert!(
-        json.contains(r#""tag":"ResultStatus","type":"Enumeration","value":"0x00000001""#)
-            && json.contains(r#""tag":"ResultReason","type":"Enumeration","value":"0x0000003F""#),
-        "KMIP 3.0 request must be rejected with Unsupported Protocol Version, got: {json}"
-    );
 }
 
 // ─── Message encodings ─────────────────────────────────────────────────────────

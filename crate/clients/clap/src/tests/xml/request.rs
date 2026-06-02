@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use cosmian_kmip::kmip_1_4::kmip_operations::Operation as Op14;
+use cosmian_kmip::{
+    kmip_1_4::kmip_operations::Operation as Op14, kmip_3_0::kmip_operations::Operation as Op30,
+};
 
 // Simple aliases to keep field and map types readable
 type EncryptArtifacts = (Vec<u8>, Vec<u8>, Vec<u8>);
@@ -23,7 +25,7 @@ use cosmian_kmip::{
     kmip_2_1::{self, kmip_operations::Operation, kmip_types::UniqueIdentifier},
 };
 
-// Import unified version-dispatched artifact updater
+// Import version-specific artifact updaters
 use crate::tests::xml::versioned::update_cached_artifacts_versioned;
 
 /// Contains all the state and artifacts needed for request preparation during KMIP test execution.
@@ -159,6 +161,24 @@ impl PrepareRequest {
                         return true;
                     }
                 }
+                ResponseMessageBatchItemVersioned::V30(inner) => {
+                    if format!("{:?}", inner.result_status) != "OperationFailed" {
+                        continue;
+                    }
+                    let reason_is_invalid_message = inner
+                        .result_reason
+                        .map(|r| format!("{r:?}").to_ascii_lowercase())
+                        .is_some_and(|s| s.contains("invalid") && s.contains("message"));
+                    if !reason_is_invalid_message {
+                        continue;
+                    }
+                    if let Some(msg) = &inner.result_message
+                        && msg.to_ascii_lowercase().contains("missing-iv")
+                    {
+                        self.expected_response_is_missing_iv_error = true;
+                        return true;
+                    }
+                }
             }
         }
         false
@@ -213,7 +233,8 @@ impl PrepareRequest {
                     Operation::Logout(logout) => Some(&mut logout.ticket),
                     _ => None,
                 },
-                RequestMessageBatchItemVersioned::V14(_) => None,
+                RequestMessageBatchItemVersioned::V14(_)
+                | RequestMessageBatchItemVersioned::V30(_) => None,
             });
         let header_tickets =
             credentials.filter_map(|credential| match &mut credential.credential_value {
@@ -255,6 +276,13 @@ impl PrepareRequest {
                         *pending_aad = Some(aad.clone().to_vec());
                     }
                 }
+                RequestMessageBatchItemVersioned::V30(inner) => {
+                    if let Op30::Encrypt(enc) = &inner.request_payload
+                        && let Some(aad) = &enc.authenticated_encryption_additional_data
+                    {
+                        *pending_aad = Some(aad.clone());
+                    }
+                }
             }
         }
     }
@@ -282,6 +310,15 @@ impl PrepareRequest {
                 RequestMessageBatchItemVersioned::V14(inner) => {
                     substitute_op_placeholders_v14(&test_name, &mut inner.request_payload, uid_map);
                     fallback_substitute_with_last_uid_v14(
+                        &test_name,
+                        &mut inner.request_payload,
+                        uid_map,
+                        self.last_uid.as_deref(),
+                    );
+                }
+                RequestMessageBatchItemVersioned::V30(inner) => {
+                    substitute_op_placeholders_v30(&test_name, &mut inner.request_payload, uid_map);
+                    fallback_substitute_with_last_uid_v30(
                         &test_name,
                         &mut inner.request_payload,
                         uid_map,
@@ -381,6 +418,45 @@ impl PrepareRequest {
                         }
                     }
                 }
+                RequestMessageBatchItemVersioned::V30(inner) => {
+                    if let Op30::Decrypt(dec) = &mut inner.request_payload {
+                        let desired = dec
+                            .authenticated_encryption_additional_data
+                            .as_ref()
+                            .and_then(|aad| artifacts_by_aad.get(aad))
+                            .or(fallback_last);
+                        if let Some((ciphertext, iv, tag)) = desired {
+                            let needs_data = match &dec.data {
+                                None => true,
+                                Some(d) if d.is_empty() => true,
+                                Some(d) if is_data_placeholder(d) => true,
+                                _ => false,
+                            };
+                            if needs_data {
+                                dec.data = Some(ciphertext.clone());
+                            }
+                            let needs_iv = match &dec.i_v_counter_nonce {
+                                None => true,
+                                Some(v) if v.is_empty() => true,
+                                Some(v) if is_iv_placeholder(v) => true,
+                                _ => false,
+                            };
+                            // No IV was captured for an IV-less cipher (ECB): send none
+                            if needs_iv && !iv.is_empty() {
+                                dec.i_v_counter_nonce = Some(iv.clone());
+                            }
+                            let needs_tag = match &dec.authenticated_encryption_tag {
+                                None => true,
+                                Some(v) if v.is_empty() => true,
+                                Some(v) if is_tag_placeholder(v) => true,
+                                _ => false,
+                            };
+                            if needs_tag && !tag.is_empty() {
+                                dec.authenticated_encryption_tag = Some(tag.clone());
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -429,6 +505,21 @@ impl PrepareRequest {
                         }
                     }
                 }
+                RequestMessageBatchItemVersioned::V30(inner) => {
+                    if let Op30::SignatureVerify(v) = &mut inner.request_payload {
+                        let needs_sig = match &v.signature_data {
+                            None => true,
+                            Some(d) if d.is_empty() => true,
+                            Some(d) if d.as_slice() == sig_placeholder1 => true,
+                            Some(d) if d.as_slice() == sig_placeholder2 => true,
+                            _ => false,
+                        };
+                        if needs_sig {
+                            v.signature_data = last_signature.cloned();
+                            injected = injected || v.signature_data.is_some();
+                        }
+                    }
+                }
             }
         }
         injected
@@ -453,6 +544,17 @@ impl PrepareRequest {
                 }
                 RequestMessageBatchItemVersioned::V14(inner) => {
                     if let Op14::MACVerify(mv) = &mut inner.request_payload {
+                        let placeholder = b"$MAC_DATA";
+                        let needs_mac =
+                            mv.mac_data.is_empty() || mv.mac_data.as_slice() == placeholder;
+                        if needs_mac && let Some(mac) = last_mac {
+                            mv.mac_data = mac.clone();
+                            injected = true;
+                        }
+                    }
+                }
+                RequestMessageBatchItemVersioned::V30(inner) => {
+                    if let Op30::MACVerify(mv) = &mut inner.request_payload {
                         let placeholder = b"$MAC_DATA";
                         let needs_mac =
                             mv.mac_data.is_empty() || mv.mac_data.as_slice() == placeholder;
@@ -515,6 +617,27 @@ impl PrepareRequest {
                     Op14::Hash(r) => Some(&mut r.correlation_value),
                     _ => None,
                 },
+                RequestMessageBatchItemVersioned::V30(inner) => match &mut inner.request_payload {
+                    Op30::PKCS11(pk) => {
+                        let needs = match &pk.correlation_value {
+                            None => true,
+                            Some(v) if v.is_empty() => true,
+                            Some(v) if v.as_slice() == placeholder => true,
+                            _ => false,
+                        };
+                        if let (true, Some(last)) = (needs, last_pkcs11) {
+                            pk.correlation_value = Some(last.clone());
+                        }
+                        None
+                    }
+                    Op30::Encrypt(r) => Some(&mut r.correlation_value),
+                    Op30::Decrypt(r) => Some(&mut r.correlation_value),
+                    Op30::Sign(r) => Some(&mut r.correlation_value),
+                    Op30::SignatureVerify(r) => Some(&mut r.correlation_value),
+                    Op30::MAC(r) => Some(&mut r.correlation_value),
+                    Op30::Hash(r) => Some(&mut r.correlation_value),
+                    _ => None,
+                },
             };
             if let (Some(cv), Some(last)) = (crypto_cv, last_crypto)
                 && is_placeholder(cv)
@@ -544,6 +667,10 @@ impl PrepareRequest {
                 RequestMessageBatchItemVersioned::V14(inner) => matches!(
                     inner.request_payload,
                     Op14::Locate(_) | Op14::ReKey(_) | Op14::ReKeyKeyPair(_)
+                ),
+                RequestMessageBatchItemVersioned::V30(inner) => matches!(
+                    inner.request_payload,
+                    Op30::Locate(_) | Op30::ReKey(_) | Op30::ReKeyKeyPair(_)
                 ),
             };
             match bi {
@@ -748,6 +875,110 @@ impl PrepareRequest {
                         _ => {}
                     }
                 }
+                RequestMessageBatchItemVersioned::V30(inner) => {
+                    use cosmian_kmip::kmip_0::kmip_types::UniqueIdentifier;
+                    match &mut inner.request_payload {
+                        Op30::Get(g) => {
+                            if g.unique_identifier.is_none()
+                                && let Some(uid) = last_uid.clone()
+                            {
+                                g.unique_identifier = Some(UniqueIdentifier::TextString(uid));
+                            }
+                            if let Some(UniqueIdentifier::TextString(s)) = &g.unique_identifier {
+                                *last_uid = Some(s.clone());
+                            }
+                        }
+                        Op30::GetAttributes(g) => {
+                            if g.unique_identifier.is_none()
+                                && let Some(uid) = last_uid.clone()
+                            {
+                                g.unique_identifier = Some(UniqueIdentifier::TextString(uid));
+                            }
+                            if let Some(UniqueIdentifier::TextString(s)) = &g.unique_identifier {
+                                *last_uid = Some(s.clone());
+                            }
+                        }
+                        Op30::GetAttributeList(g) => {
+                            if g.unique_identifier.is_none()
+                                && let Some(uid) = last_uid.clone()
+                            {
+                                g.unique_identifier = Some(UniqueIdentifier::TextString(uid));
+                            }
+                            if let Some(UniqueIdentifier::TextString(s)) = &g.unique_identifier {
+                                *last_uid = Some(s.clone());
+                            }
+                        }
+                        Op30::AddAttribute(a) => {
+                            if matches!(a.unique_identifier, UniqueIdentifier::TextString(ref s) if s.is_empty())
+                                && let Some(uid) = last_uid.clone()
+                            {
+                                a.unique_identifier = UniqueIdentifier::TextString(uid);
+                            }
+                            if let UniqueIdentifier::TextString(s) = &a.unique_identifier
+                                && !s.is_empty()
+                            {
+                                *last_uid = Some(s.clone());
+                            }
+                        }
+                        Op30::ModifyAttribute(m) => {
+                            if m.unique_identifier.is_none()
+                                && let Some(uid) = last_uid.clone()
+                            {
+                                m.unique_identifier = Some(UniqueIdentifier::TextString(uid));
+                            }
+                            if let Some(UniqueIdentifier::TextString(s)) = &m.unique_identifier {
+                                *last_uid = Some(s.clone());
+                            }
+                        }
+                        Op30::Export(e) => {
+                            if e.unique_identifier.is_none()
+                                && let Some(uid) = last_uid.clone()
+                            {
+                                e.unique_identifier = Some(UniqueIdentifier::TextString(uid));
+                            }
+                            if let Some(UniqueIdentifier::TextString(s)) = &e.unique_identifier {
+                                *last_uid = Some(s.clone());
+                            }
+                        }
+                        Op30::Encrypt(enc) => {
+                            if enc.unique_identifier.is_none()
+                                && let Some(uid) = last_uid.clone()
+                            {
+                                enc.unique_identifier = Some(UniqueIdentifier::TextString(uid));
+                            }
+                            if let Some(UniqueIdentifier::TextString(s)) = &enc.unique_identifier {
+                                *last_uid = Some(s.clone());
+                            }
+                        }
+                        Op30::Decrypt(dec) => {
+                            if dec.unique_identifier.is_none()
+                                && let Some(uid) = last_uid.clone()
+                            {
+                                dec.unique_identifier = Some(UniqueIdentifier::TextString(uid));
+                            }
+                            if let Some(UniqueIdentifier::TextString(s)) = &dec.unique_identifier {
+                                *last_uid = Some(s.clone());
+                            }
+                        }
+                        Op30::Destroy(d) => {
+                            if let Some(UniqueIdentifier::TextString(s)) = &d.unique_identifier {
+                                *last_uid = Some(s.clone());
+                            }
+                        }
+                        Op30::Revoke(r) => {
+                            if let Some(UniqueIdentifier::TextString(s)) = &mut r.unique_identifier
+                            {
+                                *last_uid = Some(s.clone());
+                                if let Some(first) = last_uid.clone()
+                                    && s == &format!("{first}_pk")
+                                {
+                                    *s = first;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
             }
         }
     }
@@ -929,98 +1160,104 @@ fn fallback_substitute_with_last_uid(
     uid_map: &HashMap<usize, String>,
     last_uid: Option<&str>,
 ) {
-    let Some(last) = last_uid else {
-        return;
-    };
-    let maybe_fix_uid = |uid: &mut UniqueIdentifier| {
-        if let UniqueIdentifier::TextString(s) = uid
+    fn maybe_fix_uid(
+        test_name: &str,
+        uid: &mut impl crate::tests::xml::UniqueIdentifierAccess,
+        uid_map: &HashMap<usize, String>,
+        last: &str,
+    ) {
+        if let Some(s) = uid.as_text_string_mut()
             && let Some(idx) = parse_uid_placeholder_index(test_name, s)
             && !uid_map.contains_key(&idx)
         {
             *s = last.to_owned();
         }
+    }
+
+    let Some(last) = last_uid else {
+        return;
     };
 
     match op {
         Operation::Get(g) => {
             if let Some(uid) = &mut g.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Operation::GetAttributes(g) => {
             if let Some(uid) = &mut g.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Operation::GetAttributeList(g) => {
             if let Some(uid) = &mut g.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Operation::Destroy(d) => {
             if let Some(uid) = &mut d.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Operation::Revoke(r) => {
             if let Some(uid) = &mut r.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Operation::AddAttribute(a) => {
-            maybe_fix_uid(&mut a.unique_identifier);
+            maybe_fix_uid(test_name, &mut a.unique_identifier, uid_map, last);
         }
         Operation::DeleteAttribute(d) => {
             if let Some(uid) = &mut d.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Operation::SetAttribute(s) => {
             if let Some(uid) = &mut s.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Operation::Export(e) => {
             if let Some(uid) = &mut e.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Operation::Encrypt(enc) => {
             if let Some(uid) = &mut enc.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Operation::Decrypt(dec) => {
             if let Some(uid) = &mut dec.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Operation::ModifyAttribute(m) => {
             if let Some(uid) = &mut m.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Operation::Sign(s) => {
             if let Some(uid) = &mut s.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Operation::SignatureVerify(v) => {
             if let Some(uid) = &mut v.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Operation::MAC(m) => {
             if let Some(uid) = &mut m.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Operation::MACVerify(mv) => {
-            maybe_fix_uid(&mut mv.unique_identifier);
+            maybe_fix_uid(test_name, &mut mv.unique_identifier, uid_map, last);
         }
         Operation::Check(c) => {
             if let Some(uid) = &mut c.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         _ => {}
@@ -1033,89 +1270,95 @@ fn fallback_substitute_with_last_uid_v14(
     uid_map: &HashMap<usize, String>,
     last_uid: Option<&str>,
 ) {
-    let Some(last) = last_uid else {
-        return;
-    };
-    let maybe_fix_uid = |uid: &mut String| {
+    fn maybe_fix_uid(
+        test_name: &str,
+        uid: &mut String,
+        uid_map: &HashMap<usize, String>,
+        last: &str,
+    ) {
         if let Some(idx) = parse_uid_placeholder_index(test_name, uid)
             && !uid_map.contains_key(&idx)
         {
             *uid = last.to_owned();
         }
+    }
+
+    let Some(last) = last_uid else {
+        return;
     };
 
     match op {
         Op14::Get(g) => {
             if let Some(uid) = &mut g.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Op14::GetAttributes(g) => {
             if let Some(uid) = &mut g.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Op14::GetAttributeList(g) => {
             if let Some(uid) = &mut g.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Op14::Destroy(d) => {
             if let Some(uid) = &mut d.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Op14::Revoke(r) => {
             if let Some(uid) = &mut r.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Op14::AddAttribute(a) => {
             if let Some(uid) = &mut a.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Op14::DeleteAttribute(d) => {
             if let Some(uid) = &mut d.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Op14::ModifyAttribute(m) => {
             if let Some(uid) = &mut m.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Op14::Export(e) => {
-            maybe_fix_uid(&mut e.unique_identifier);
+            maybe_fix_uid(test_name, &mut e.unique_identifier, uid_map, last);
         }
         Op14::Encrypt(enc) => {
             if let Some(uid) = &mut enc.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Op14::Decrypt(dec) => {
             if let Some(uid) = &mut dec.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Op14::Sign(s) => {
             if let Some(uid) = &mut s.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Op14::SignatureVerify(v) => {
             if let Some(uid) = &mut v.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Op14::MAC(m) => {
             if let Some(uid) = &mut m.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         Op14::MACVerify(mv) => {
             if let Some(uid) = &mut mv.unique_identifier {
-                maybe_fix_uid(uid);
+                maybe_fix_uid(test_name, uid, uid_map, last);
             }
         }
         _ => {}
@@ -1275,16 +1518,276 @@ fn substitute_op_placeholders_v14(
     }
 }
 
+fn substitute_op_placeholders_v30(
+    test_name: &str,
+    op: &mut Op30,
+    uid_map: &HashMap<usize, String>,
+) {
+    match op {
+        Op30::Activate(a) => substitute_uid(test_name, &mut a.unique_identifier, uid_map),
+        Op30::Get(g) => {
+            if let Some(uid) = &mut g.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+            if let Some(kws) = &mut g.key_wrapping_specification {
+                if let Some(eki) = &mut kws.encryption_key_information {
+                    substitute_uid(test_name, &mut eki.unique_identifier, uid_map);
+                }
+                if let Some(mki) = &mut kws.mac_or_signature_key_information {
+                    substitute_uid(test_name, &mut mki.unique_identifier, uid_map);
+                }
+            }
+        }
+        Op30::GetAttributes(g) => {
+            if let Some(uid) = &mut g.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+        }
+        Op30::GetAttributeList(g) => {
+            if let Some(uid) = &mut g.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+        }
+        Op30::Destroy(d) => {
+            if let Some(uid) = &mut d.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+        }
+        Op30::Revoke(r) => {
+            if let Some(uid) = &mut r.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+        }
+        Op30::AddAttribute(a) => {
+            substitute_uid(test_name, &mut a.unique_identifier, uid_map);
+            if let cosmian_kmip::kmip_3_0::kmip_attributes::Attribute::Link(link) =
+                &mut a.new_attribute
+            {
+                substitute_linked_uid_in_request(
+                    test_name,
+                    &mut link.linked_object_identifier,
+                    uid_map,
+                );
+            }
+        }
+        Op30::DeleteAttribute(d) => {
+            if let Some(uid) = &mut d.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+        }
+        Op30::SetAttribute(s) => {
+            if let Some(uid) = &mut s.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+            if let cosmian_kmip::kmip_3_0::kmip_attributes::Attribute::Link(link) =
+                &mut s.new_attribute
+            {
+                substitute_linked_uid_in_request(
+                    test_name,
+                    &mut link.linked_object_identifier,
+                    uid_map,
+                );
+            }
+        }
+        Op30::Certify(c) => {
+            if let Some(uid) = &mut c.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+        }
+        Op30::Export(e) => {
+            if let Some(uid) = &mut e.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+            if let Some(kws) = &mut e.key_wrapping_specification {
+                if let Some(eki) = &mut kws.encryption_key_information {
+                    substitute_uid(test_name, &mut eki.unique_identifier, uid_map);
+                }
+                if let Some(mki) = &mut kws.mac_or_signature_key_information {
+                    substitute_uid(test_name, &mut mki.unique_identifier, uid_map);
+                }
+            }
+        }
+        Op30::Encrypt(enc) => {
+            if let Some(uid) = &mut enc.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+        }
+        Op30::Decrypt(dec) => {
+            if let Some(uid) = &mut dec.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+        }
+        Op30::ModifyAttribute(m) => {
+            if let Some(uid) = &mut m.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+            if let cosmian_kmip::kmip_3_0::kmip_attributes::Attribute::Link(link) =
+                &mut m.new_attribute
+            {
+                substitute_linked_uid_in_request(
+                    test_name,
+                    &mut link.linked_object_identifier,
+                    uid_map,
+                );
+            }
+        }
+        Op30::Sign(s) => {
+            if let Some(uid) = &mut s.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+        }
+        Op30::SignatureVerify(v) => {
+            if let Some(uid) = &mut v.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+        }
+        Op30::MAC(m) => {
+            if let Some(uid) = &mut m.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+        }
+        Op30::MACVerify(mv) => {
+            substitute_uid(test_name, &mut mv.unique_identifier, uid_map);
+        }
+        Op30::Check(c) => {
+            if let Some(uid) = &mut c.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+        }
+        Op30::ReKey(r) => {
+            if let Some(uid) = &mut r.unique_identifier {
+                substitute_uid(test_name, uid, uid_map);
+            }
+        }
+        Op30::Locate(l) => {
+            substitute_attribute_links_v30(test_name, &mut l.attributes, uid_map);
+        }
+        Op30::Register(r) => {
+            substitute_attribute_links_v30(test_name, &mut r.attributes, uid_map);
+        }
+        _ => {}
+    }
+}
+
+fn fallback_substitute_with_last_uid_v30(
+    test_name: &str,
+    op: &mut Op30,
+    uid_map: &HashMap<usize, String>,
+    last_uid: Option<&str>,
+) {
+    fn maybe_fix_uid(
+        test_name: &str,
+        uid: &mut impl crate::tests::xml::UniqueIdentifierAccess,
+        uid_map: &HashMap<usize, String>,
+        last: &str,
+    ) {
+        if let Some(s) = uid.as_text_string_mut()
+            && let Some(idx) = parse_uid_placeholder_index(test_name, s)
+            && !uid_map.contains_key(&idx)
+        {
+            *s = last.to_owned();
+        }
+    }
+
+    let Some(last) = last_uid else {
+        return;
+    };
+
+    match op {
+        Op30::Get(g) => {
+            if let Some(uid) = &mut g.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        Op30::GetAttributes(g) => {
+            if let Some(uid) = &mut g.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        Op30::GetAttributeList(g) => {
+            if let Some(uid) = &mut g.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        Op30::Destroy(d) => {
+            if let Some(uid) = &mut d.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        Op30::Revoke(r) => {
+            if let Some(uid) = &mut r.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        Op30::AddAttribute(a) => {
+            maybe_fix_uid(test_name, &mut a.unique_identifier, uid_map, last);
+        }
+        Op30::DeleteAttribute(d) => {
+            if let Some(uid) = &mut d.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        Op30::SetAttribute(s) => {
+            if let Some(uid) = &mut s.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        Op30::Export(e) => {
+            if let Some(uid) = &mut e.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        Op30::Encrypt(enc) => {
+            if let Some(uid) = &mut enc.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        Op30::Decrypt(dec) => {
+            if let Some(uid) = &mut dec.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        Op30::ModifyAttribute(m) => {
+            if let Some(uid) = &mut m.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        Op30::Sign(s) => {
+            if let Some(uid) = &mut s.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        Op30::SignatureVerify(v) => {
+            if let Some(uid) = &mut v.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        Op30::MAC(m) => {
+            if let Some(uid) = &mut m.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        Op30::MACVerify(mv) => {
+            maybe_fix_uid(test_name, &mut mv.unique_identifier, uid_map, last);
+        }
+        Op30::Check(c) => {
+            if let Some(uid) = &mut c.unique_identifier {
+                maybe_fix_uid(test_name, uid, uid_map, last);
+            }
+        }
+        _ => {}
+    }
+}
+
 // Substitute a placeholder LinkedObjectIdentifier within KMIP 2.1 request payloads.
 // Recognizes raw (uid-N / $UNIQUE_IDENTIFIER_N) and namespaced (test-name-uid-N) placeholders
 // and replaces them using the provided uid_map.
 fn substitute_linked_uid_in_request(
     test_name: &str,
-    uid: &mut cosmian_kmip::kmip_2_1::kmip_types::LinkedObjectIdentifier,
+    uid: &mut impl crate::tests::xml::UniqueIdentifierAccess,
     uid_map: &HashMap<usize, String>,
 ) {
-    use cosmian_kmip::kmip_2_1::kmip_types::LinkedObjectIdentifier as L;
-    if let L::TextString(s) = uid
+    if let Some(s) = uid.as_text_string_mut()
         && let Some(index) = parse_uid_placeholder_index(test_name, s)
         && let Some(real) = uid_map.get(&index)
     {
@@ -1309,6 +1812,20 @@ fn substitute_attribute_links(
     }
 }
 
+// KMIP 3.0 counterpart of `substitute_attribute_links`.
+fn substitute_attribute_links_v30(
+    test_name: &str,
+    attributes: &mut cosmian_kmip::kmip_3_0::kmip_attributes::Attributes,
+    uid_map: &HashMap<usize, String>,
+) {
+    for link in attributes.link.iter_mut().flatten() {
+        substitute_linked_uid_in_request(test_name, &mut link.linked_object_identifier, uid_map);
+    }
+    if let Some(uid) = &mut attributes.unique_identifier {
+        substitute_uid(test_name, uid, uid_map);
+    }
+}
+
 // KMIP 1.x counterpart of `substitute_attribute_links` for one attribute.
 fn substitute_attribute_link_v14(
     test_name: &str,
@@ -1327,16 +1844,19 @@ fn substitute_attribute_link_v14(
 }
 
 fn substitute_uid_text(test_name: &str, uid: &mut String, uid_map: &HashMap<usize, String>) {
-    // Delegate the placeholder parsing/substitution to substitute_uid by wrapping as UniqueIdentifier::TextString
-    let mut ui = UniqueIdentifier::TextString(uid.clone());
-    substitute_uid(test_name, &mut ui, uid_map);
-    if let UniqueIdentifier::TextString(s) = ui {
-        *uid = s;
+    if let Some(index) = parse_uid_placeholder_index(test_name, uid)
+        && let Some(real) = uid_map.get(&index)
+    {
+        *uid = real.clone();
     }
 }
 
-fn substitute_uid(test_name: &str, uid: &mut UniqueIdentifier, uid_map: &HashMap<usize, String>) {
-    if let UniqueIdentifier::TextString(s) = uid
+fn substitute_uid(
+    test_name: &str,
+    uid: &mut impl crate::tests::xml::UniqueIdentifierAccess,
+    uid_map: &HashMap<usize, String>,
+) {
+    if let Some(s) = uid.as_text_string_mut()
         && let Some(index) = parse_uid_placeholder_index(test_name, s)
         && let Some(real) = uid_map.get(&index)
     {

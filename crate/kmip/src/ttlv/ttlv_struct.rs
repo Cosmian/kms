@@ -6,12 +6,13 @@ use super::{
     TTLVBytesDeserializer, TTLVBytesSerializer, enum_lookup::lookup_enum_code_for_tag,
     error::TtlvError, kmip_big_int::KmipBigInt, wire::encoded_len,
 };
-use crate::{KmipResultHelper, kmip_1_4, kmip_2_1};
+use crate::{KmipResultHelper, kmip_1_4, kmip_2_1, kmip_3_0};
 
 #[derive(Debug, Copy, Clone)]
 pub enum KmipFlavor {
     Kmip1,
     Kmip2,
+    Kmip3,
 }
 
 use std::borrow::Cow;
@@ -117,6 +118,8 @@ impl TTLV {
                 .write_ttlv::<kmip_1_4::kmip_types::Tag>(self)?,
             KmipFlavor::Kmip2 => TTLVBytesSerializer::new(&mut writer)
                 .write_ttlv::<kmip_2_1::kmip_types::Tag>(self)?,
+            KmipFlavor::Kmip3 => TTLVBytesSerializer::new(&mut writer)
+                .write_ttlv::<kmip_3_0::kmip_types::Tag>(self)?,
         }
         // Every wire round-trip test exercises this: the Structure length fields rely on it.
         debug_assert_eq!(
@@ -134,6 +137,9 @@ impl TTLV {
             }
             KmipFlavor::Kmip2 => {
                 TTLVBytesDeserializer::new(bytes).read_ttlv::<kmip_2_1::kmip_types::Tag>()?
+            }
+            KmipFlavor::Kmip3 => {
+                TTLVBytesDeserializer::new(bytes).read_ttlv::<kmip_3_0::kmip_types::Tag>()?
             }
         };
         Ok(ttlv)

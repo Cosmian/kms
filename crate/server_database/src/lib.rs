@@ -51,6 +51,7 @@ pub use stores::redis_master_key_from_password;
 pub use stores::{PgAuditReader, PgAuditSink};
 #[cfg(test)]
 mod tests;
+pub(crate) mod versioned_object;
 
 pub mod reexport {
     #[cfg(feature = "non-fips")]

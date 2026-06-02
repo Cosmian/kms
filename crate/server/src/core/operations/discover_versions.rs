@@ -25,6 +25,10 @@ pub(crate) async fn discover_versions(request: DiscoverVersions) -> DiscoverVers
 
     let supported = vec![
         ProtocolVersion {
+            protocol_version_major: 3,
+            protocol_version_minor: 0,
+        },
+        ProtocolVersion {
             protocol_version_major: 2,
             protocol_version_minor: 1,
         },

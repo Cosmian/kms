@@ -1,12 +1,13 @@
 //! Version-dispatched artifact extraction from KMIP responses.
 //!
 //! Provides `update_cached_artifacts_versioned` which iterates over all batch items
-//! in a response, dispatching V14 and V21 items to version-specific logic.
+//! in a response, dispatching V14, V21, and V30 items to version-specific logic.
 
 use cosmian_kmip::{
     kmip_0::kmip_messages::{ResponseMessage, ResponseMessageBatchItemVersioned},
     kmip_1_4::kmip_operations::Operation as Op14,
     kmip_2_1::{kmip_operations::Operation as Op21, kmip_types::UniqueIdentifier},
+    kmip_3_0::kmip_operations::Operation as Op30,
 };
 
 use crate::tests::xml::request::PrepareRequest;
@@ -56,7 +57,7 @@ macro_rules! update_artifacts_from_payload {
 
 /// Update cached artifacts from all batch items in a response for subsequent requests.
 ///
-/// Iterates through all batch items and dispatches to V14 or V21 logic.
+/// Iterates through all batch items and dispatches to V14, V21 or V30 logic.
 pub(crate) fn update_cached_artifacts_versioned(
     state: &mut PrepareRequest,
     resp: &ResponseMessage,
@@ -144,6 +145,61 @@ pub(crate) fn update_cached_artifacts_versioned(
                             }
                     }
                 );
+            }
+            ResponseMessageBatchItemVersioned::V30(inner) => {
+                use cosmian_kmip::kmip_0::kmip_types::UniqueIdentifier as Uid0;
+                let cv = match &inner.response_payload {
+                    Some(Op30::EncryptResponse(r)) => r.correlation_value.as_ref(),
+                    Some(Op30::DecryptResponse(r)) => r.correlation_value.as_ref(),
+                    Some(Op30::SignResponse(r)) => r.correlation_value.as_ref(),
+                    Some(Op30::SignatureVerifyResponse(r)) => r.correlation_value.as_ref(),
+                    Some(Op30::MACResponse(r)) => r.correlation_value.as_ref(),
+                    Some(Op30::HashResponse(r)) => r.correlation_value.as_ref(),
+                    _ => None,
+                };
+                if let Some(cv) = cv {
+                    state.last_crypto_correlation_value = Some(cv.clone());
+                }
+                update_artifacts_from_payload!(
+                    state, pending_encrypt_aad, Op30, &inner.response_payload,
+                    uid:
+                    Some(Op30::CreateResponse(cr)) => {
+                        if let Uid0::TextString(s) = &cr.unique_identifier {
+                            state.last_uid = Some(s.clone());
+                        }
+                    }
+                    Some(Op30::PKCS11Response(pk)) => {
+                        state.last_pkcs11_correlation_value = pk.correlation_value.clone();
+                    }
+                    Some(Op30::RegisterResponse(rr)) => {
+                        if let Uid0::TextString(s) = &rr.unique_identifier {
+                            state.last_uid = Some(s.clone());
+                        }
+                    }
+                    Some(Op30::CreateKeyPairResponse(ckpr)) => {
+                        if let Uid0::TextString(s) = &ckpr.private_key_unique_identifier {
+                            state.last_uid = Some(s.clone());
+                        }
+                    }
+                    Some(Op30::LocateResponse(lr)) => {
+                        if let Some(list) = &lr.unique_identifier
+                            && list.len() == 1
+                                && let Uid0::TextString(s) = &list[0] {
+                                    state.last_uid = Some(s.clone());
+                                }
+                    }
+                );
+                // An IV-less cipher (ECB) still yields ciphertext that a `$DATA` Decrypt reuses
+                if let Some(Op30::EncryptResponse(enc)) = &inner.response_payload
+                    && let Some(data) = &enc.data
+                    && enc.i_v_counter_nonce.is_none()
+                {
+                    state.last_encrypt_artifacts = Some((
+                        data.clone(),
+                        Vec::new(),
+                        enc.authenticated_encryption_tag.clone().unwrap_or_default(),
+                    ));
+                }
             }
         }
     }

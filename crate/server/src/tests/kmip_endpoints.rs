@@ -76,7 +76,7 @@ async fn test_kmip_json_version_gate() -> KResult<()> {
         let app = test_utils::test_app(None).await;
 
         // Majors not advertised by Discover Versions are rejected
-        let rejected_versions = [(0, 9), (3, 0)];
+        let rejected_versions = [(0, 9), (4, 0)];
 
         for (major, minor) in rejected_versions {
             let request_message = build_query_request(major, minor);
@@ -112,6 +112,7 @@ async fn test_kmip_json_version_gate() -> KResult<()> {
             (2, 1),
             (2, 2),
             (2, 3),
+            (3, 0),
         ];
 
         for (major, minor) in accepted_versions {
@@ -120,6 +121,7 @@ async fn test_kmip_json_version_gate() -> KResult<()> {
                 test_utils::post_json_with_uri(&app, to_ttlv(&request_message)?, "/kmip").await?;
 
             let response_json = serde_json::to_string(&response_ttlv)?;
+            // The response should be a valid ResponseMessage (not an HTTP error)
             assert!(
                 !response_json.contains("only accepts KMIP"),
                 "KMIP {major}.{minor} should be accepted by /kmip JSON endpoint, got: {response_json}"

@@ -41,7 +41,9 @@ pub(crate) fn compare_response_messages(
             av.protocol_version_minor
         )));
     }
-    if eh.batch_count != ah.batch_count {
+    // KMIP 3.0 vectors may omit BatchCount.
+    let batch_count_omitted = ev.protocol_version_major == 3 && eh.batch_count == 0;
+    if eh.batch_count != ah.batch_count && !batch_count_omitted {
         return Err(KmsCliError::Default(format!(
             "batch_count mismatch expected={} actual={}",
             eh.batch_count, ah.batch_count

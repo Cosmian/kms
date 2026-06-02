@@ -45,48 +45,87 @@ impl ResponseMessage {
     pub fn extract_items_data(&self) -> KmipResult<Vec<Vec<u8>>> {
         self.batch_item
             .iter()
-            .map(|item| {
-                let ResponseMessageBatchItemVersioned::V21(payload) = item else {
-                    return Err(KmipError::Default(
-                        "Unsupported response message version".to_owned(),
-                    ));
-                };
-                let response_payload = payload.response_payload.as_ref().ok_or_else(|| {
-                    KmipError::Default("Missing operation in Message Response".to_owned())
-                })?;
-                match response_payload {
-                    Operation::DecryptResponse(response) => response
-                        .data
-                        .as_ref()
-                        .map(|data| data.to_vec())
-                        .ok_or_else(|| {
-                            KmipError::Default("Missing data in Decrypt Response".to_owned())
-                        }),
-                    Operation::EncryptResponse(response) => response
-                        .data
-                        .as_ref()
-                        .map(|data| data.to_vec())
-                        .ok_or_else(|| {
-                            KmipError::Default("Missing data in Encrypt Response".to_owned())
-                        }),
-                    Operation::HashResponse(response) => response
-                        .data
-                        .as_ref()
-                        .ok_or_else(|| {
-                            KmipError::Default("Missing data in Hash Response".to_owned())
-                        })
-                        .cloned(),
-                    Operation::MACResponse(response) => response
-                        .mac_data
-                        .as_ref()
-                        .ok_or_else(|| {
-                            KmipError::Default("Missing data in Mac Response".to_owned())
-                        })
-                        .cloned(),
-                    unexpected_operation => Err(KmipError::Default(format!(
-                        "Unexpected operation in Message Response: {unexpected_operation}"
-                    ))),
+            .map(|item| match item {
+                ResponseMessageBatchItemVersioned::V21(payload) => {
+                    let response_payload = payload.response_payload.as_ref().ok_or_else(|| {
+                        KmipError::Default("Missing operation in Message Response".to_owned())
+                    })?;
+                    match response_payload {
+                        Operation::DecryptResponse(response) => response
+                            .data
+                            .as_ref()
+                            .map(|data| data.to_vec())
+                            .ok_or_else(|| {
+                                KmipError::Default("Missing data in Decrypt Response".to_owned())
+                            }),
+                        Operation::EncryptResponse(response) => response
+                            .data
+                            .as_ref()
+                            .map(|data| data.to_vec())
+                            .ok_or_else(|| {
+                                KmipError::Default("Missing data in Encrypt Response".to_owned())
+                            }),
+                        Operation::HashResponse(response) => response
+                            .data
+                            .as_ref()
+                            .ok_or_else(|| {
+                                KmipError::Default("Missing data in Hash Response".to_owned())
+                            })
+                            .cloned(),
+                        Operation::MACResponse(response) => response
+                            .mac_data
+                            .as_ref()
+                            .ok_or_else(|| {
+                                KmipError::Default("Missing data in Mac Response".to_owned())
+                            })
+                            .cloned(),
+                        unexpected_operation => Err(KmipError::Default(format!(
+                            "Unexpected operation in Message Response: {unexpected_operation}"
+                        ))),
+                    }
                 }
+                ResponseMessageBatchItemVersioned::V30(payload) => {
+                    use crate::kmip_3_0::kmip_operations::Operation as Op3;
+                    let response_payload = payload.response_payload.as_ref().ok_or_else(|| {
+                        KmipError::Default("Missing operation in Message Response".to_owned())
+                    })?;
+                    match response_payload {
+                        Op3::DecryptResponse(response) => response
+                            .data
+                            .as_ref()
+                            .map(|data| data.to_vec())
+                            .ok_or_else(|| {
+                                KmipError::Default("Missing data in Decrypt Response".to_owned())
+                            }),
+                        Op3::EncryptResponse(response) => response
+                            .data
+                            .as_ref()
+                            .ok_or_else(|| {
+                                KmipError::Default("Missing data in Encrypt Response".to_owned())
+                            })
+                            .cloned(),
+                        Op3::HashResponse(response) => response
+                            .data
+                            .as_ref()
+                            .ok_or_else(|| {
+                                KmipError::Default("Missing data in Hash Response".to_owned())
+                            })
+                            .cloned(),
+                        Op3::MACResponse(response) => response
+                            .mac_data
+                            .as_ref()
+                            .ok_or_else(|| {
+                                KmipError::Default("Missing data in Mac Response".to_owned())
+                            })
+                            .cloned(),
+                        unexpected_operation => Err(KmipError::Default(format!(
+                            "Unexpected operation in Message Response: {unexpected_operation}"
+                        ))),
+                    }
+                }
+                ResponseMessageBatchItemVersioned::V14(_) => Err(KmipError::Default(
+                    "Unsupported response message version 1.4".to_owned(),
+                )),
             })
             .collect()
     }

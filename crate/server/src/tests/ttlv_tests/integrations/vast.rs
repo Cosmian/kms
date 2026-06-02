@@ -1300,7 +1300,8 @@ fn test_vast_opn_survives_rekey() {
     assert_eq!(
         resp.batch_item.first().and_then(|b| match b {
             ResponseMessageBatchItemVersioned::V14(item) => Some(item.result_status),
-            ResponseMessageBatchItemVersioned::V21(_) => None,
+            ResponseMessageBatchItemVersioned::V21(_)
+            | ResponseMessageBatchItemVersioned::V30(_) => None,
         }),
         Some(ResultStatusEnumeration::Success),
         "AddAttribute(Name) failed"
@@ -1335,7 +1336,8 @@ fn test_vast_opn_survives_rekey() {
     assert_eq!(
         resp.batch_item.first().and_then(|b| match b {
             ResponseMessageBatchItemVersioned::V14(item) => Some(item.result_status),
-            ResponseMessageBatchItemVersioned::V21(_) => None,
+            ResponseMessageBatchItemVersioned::V21(_)
+            | ResponseMessageBatchItemVersioned::V30(_) => None,
         }),
         Some(ResultStatusEnumeration::Success),
         "AddAttribute(OPN) failed"
@@ -1534,7 +1536,8 @@ fn test_vast_multi_key_locate_after_rekey() {
         assert_eq!(
             resp.batch_item.first().and_then(|b| match b {
                 ResponseMessageBatchItemVersioned::V14(item) => Some(item.result_status),
-                ResponseMessageBatchItemVersioned::V21(_) => None,
+                ResponseMessageBatchItemVersioned::V21(_)
+                | ResponseMessageBatchItemVersioned::V30(_) => None,
             }),
             Some(ResultStatusEnumeration::Success),
         );
@@ -1709,7 +1712,8 @@ fn test_vast_opn_returned_in_default_get_attributes() {
     assert_eq!(
         resp.batch_item.first().and_then(|b| match b {
             ResponseMessageBatchItemVersioned::V14(item) => Some(item.result_status),
-            ResponseMessageBatchItemVersioned::V21(_) => None,
+            ResponseMessageBatchItemVersioned::V21(_)
+            | ResponseMessageBatchItemVersioned::V30(_) => None,
         }),
         Some(ResultStatusEnumeration::Success),
         "AddAttribute(OPN) failed"

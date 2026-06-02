@@ -122,7 +122,7 @@ fn discover_versions_1(client: &SocketClient) {
     let Some(protocols) = discover_response.protocol_version.as_ref() else {
         panic!("Expected protocol versions");
     };
-    assert_eq!(protocols.len(), 7); // 2.1, 2.0, 1.4, 1.3, 1.2, 1.1, 1.0
+    assert_eq!(protocols.len(), 8); // 3.0, 2.1, 2.0, 1.4, 1.3, 1.2, 1.1, 1.0
 
     info!("DiscoverVersions response: {discover_response:#?}");
 }

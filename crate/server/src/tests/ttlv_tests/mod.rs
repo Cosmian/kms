@@ -8,6 +8,7 @@ mod create_1_4;
 mod create_2_1;
 mod create_dsa;
 mod create_dsa_invalid_size;
+mod create_get_3_0;
 mod create_get_dsa;
 mod decrypt_1_4;
 mod decrypt_2_1;

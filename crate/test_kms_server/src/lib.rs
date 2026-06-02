@@ -7,7 +7,8 @@ pub use test_jwt::AUTH0_TOKEN;
 pub use test_server::start_test_kms_server_with_pqc_tls;
 pub use test_server::{
     TestClientOptions, TestsContext, hsm_config_path, start_ceremony_test_kms_server,
-    start_default_test_kms_server, start_default_test_kms_server_with_cert_auth,
+    start_default_test_kms_server, start_default_test_kms_server_for_v30_xml,
+    start_default_test_kms_server_with_cert_auth,
     start_default_test_kms_server_with_crypto_officer_users,
     start_default_test_kms_server_with_hsm_and_kek,
     start_default_test_kms_server_with_hsm_and_kek_for_vectors,
