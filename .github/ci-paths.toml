@@ -340,6 +340,11 @@ variants = ["fips", "non-fips"]
 sets = ["pki"]
 variants = ["fips", "non-fips"]
 
+[units.opa_rbac]
+sets = ["server_core"]
+files = '^\.mise/tasks/test/opa_rbac$ | ^\.mise/scripts/test/test_opa_rbac\.sh$'
+variants = ["non-fips"]
+
 [units.pki-macos]
 sets = ["pki", "ci_setup"]
 setup = "plain"

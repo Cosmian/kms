@@ -211,6 +211,7 @@ impl Database {
         object: &Object,
         attributes: &Attributes,
         tags: &HashSet<String>,
+        domain: &str,
     ) -> DbResult<String> {
         if let Some(ref uid) = uid {
             reject_reserved_uid(uid)?;
@@ -220,7 +221,9 @@ impl Database {
                 let db = self
                     .get_object_store(uid.as_deref().unwrap_or_default())
                     .await?;
-                Ok(db.create(uid, owner, object, attributes, tags).await?)
+                Ok(db
+                    .create(uid, owner, object, attributes, tags, domain)
+                    .await?)
             })
             .await?;
         if let Some(name) = attributes.rotate_name.as_deref() {
@@ -1136,6 +1139,7 @@ mod tests {
                 &key,
                 &attributes,
                 &HashSet::new(),
+                "",
             )
             .await;
         let err = result.expect_err("creating an object with uid '*' must fail");
@@ -1476,7 +1480,7 @@ mod tests {
             ..Default::default()
         };
         let uid = db
-            .create(None, &owner, &cert_object, &attributes, &HashSet::new())
+            .create(None, &owner, &cert_object, &attributes, &HashSet::new(), "")
             .await
             .expect("failed to create certificate object");
 
@@ -1509,7 +1513,7 @@ mod tests {
             object_type: Some(ObjectType::Certificate),
             ..Default::default()
         };
-        db.create(None, &owner, &cert_object, &attributes, &HashSet::new())
+        db.create(None, &owner, &cert_object, &attributes, &HashSet::new(), "")
             .await
             .expect("failed to create certificate object");
 
@@ -1577,7 +1581,7 @@ mod tests {
 
         // Create key via Node A
         let uid = node_a
-            .create(None, &owner, &key, &attributes, &HashSet::new())
+            .create(None, &owner, &key, &attributes, &HashSet::new(), "")
             .await
             .expect("create key failed");
 
@@ -1664,7 +1668,7 @@ mod tests {
         };
 
         let uid = node_a
-            .create(None, &owner, &key, &attributes, &HashSet::new())
+            .create(None, &owner, &key, &attributes, &HashSet::new(), "")
             .await
             .expect("create key failed");
 
@@ -1732,7 +1736,7 @@ mod tests {
         let key = test_key();
         let attributes = key.attributes().expect("key has attributes").clone();
         let uid = node_a
-            .create(None, &owner, &key, &attributes, &HashSet::new())
+            .create(None, &owner, &key, &attributes, &HashSet::new(), "")
             .await
             .expect("create key failed");
 
@@ -1813,8 +1817,11 @@ mod tests {
             object: &Object,
             attributes: &Attributes,
             tags: &HashSet<String>,
+            domain: &str,
         ) -> InterfaceResult<String> {
-            self.0.create(uid, owner, object, attributes, tags).await
+            self.0
+                .create(uid, owner, object, attributes, tags, domain)
+                .await
         }
 
         async fn retrieve(&self, uid: &str) -> InterfaceResult<Option<ObjectWithMetadata>> {
@@ -1951,7 +1958,7 @@ mod tests {
         let key = test_key();
         let attributes = key.attributes().expect("key has attributes").clone();
         let uid = db
-            .create(None, owner, &key, &attributes, &HashSet::new())
+            .create(None, owner, &key, &attributes, &HashSet::new(), "")
             .await
             .expect("create key");
         db.retrieve_object(&uid)
@@ -2359,6 +2366,7 @@ mod characterization_tests {
             &k,
             &attrs(&k),
             &HashSet::new(),
+            "",
         )
         .await
         .unwrap();
@@ -2399,6 +2407,7 @@ mod characterization_tests {
             &k,
             &attrs(&k),
             &HashSet::new(),
+            "",
         )
         .await
         .unwrap();

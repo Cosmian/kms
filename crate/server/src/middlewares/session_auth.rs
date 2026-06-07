@@ -127,6 +127,8 @@ where
                     req.extensions_mut().insert(AuthenticatedUser {
                         username,
                         auth_method: AuthMethod::Session,
+                        roles: Vec::new(),
+                        domain: None,
                     });
                 }
                 Err(error) => {

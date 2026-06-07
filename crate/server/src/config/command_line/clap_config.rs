@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AuditConfig, AuthVerifierConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig, HttpConfig,
-    IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig, RolesConfig,
-    ScepConfig, WorkspaceConfig, kv_config::KvConfig, logging::LoggingConfig,
+    IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig, OpaConfig,
+    RolesConfig, ScepConfig, WorkspaceConfig, kv_config::KvConfig, logging::LoggingConfig,
     secret_backends::SecretBackendConfig, ui_config::UiConfig, vault_config::VaultConfig,
 };
 use crate::{
@@ -97,7 +97,6 @@ impl Default for ClapConfig {
             proxy: ProxyConfig::default(),
             kms_public_url: None,
             idp_auth: IdpAuthConfig::default(),
-            auth_verifier: AuthVerifierConfig::default(),
             ui_config: UiConfig::default(),
             google_cse_config: GoogleCseConfig::default(),
             workspace: WorkspaceConfig::default(),
@@ -117,7 +116,9 @@ impl Default for ClapConfig {
             non_revocable_key_id: None,
             roles: RolesConfig::default(),
             privileged_users: None,
+            auth_verifier: AuthVerifierConfig::default(),
             aws_xks_config: AwsXksConfig::default(),
+            opa: OpaConfig::default(),
             kmip_policy: KmipPolicyConfig::default(),
             azure_ekm_config: AzureEkmConfig::default(),
             auto_rotation_check_interval_secs: 0,
@@ -303,15 +304,18 @@ pub struct ClapConfig {
     #[clap(long, hide = true, verbatim_doc_comment)]
     pub privileged_users: Option<Vec<String>>,
 
+    #[clap(flatten)]
     /// RBAC role assignments (`CryptoOfficer`).
     /// Users not listed in any role default to `Operator` (minimum privilege).
     /// In TOML these fields live under the `[roles]` section.
-    #[clap(flatten)]
     #[serde(default, rename = "roles")]
     pub roles: RolesConfig,
 
     #[clap(flatten)]
     pub aws_xks_config: AwsXksConfig,
+
+    #[clap(flatten)]
+    pub opa: OpaConfig,
 
     /// KMIP algorithm policy.
     ///
@@ -611,6 +615,7 @@ impl ClapConfig {
         //  4. Deserialize into `ClapConfig`, collecting any unknown fields as errors.
         //     `serde_ignored` wraps the deserializer and calls the callback for every
         //     field the target type does not recognize — including fields that bubble up
+        //     field the target type does not recognize — including fields that bubble up
         //     via `#[serde(flatten)]` (e.g. `HsmConfig`), where `deny_unknown_fields`
         //     would conflict with the flatten and cannot be used directly.
         let load_file = |p: &PathBuf| -> KResult<Self> {
@@ -882,6 +887,7 @@ impl fmt::Debug for ClapConfig {
             x
         };
         let x = x.field("audit", &self.audit);
+        let x = x.field("opa", &self.opa);
 
         x.finish_non_exhaustive()
     }

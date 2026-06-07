@@ -789,6 +789,7 @@ impl ObjectsStore for PgPool {
         object: &Object,
         attributes: &Attributes,
         tags: &HashSet<String>,
+        domain: &str,
     ) -> InterfaceResult<String> {
         async fn transact(
             tx: &deadpool_postgres::Transaction<'_>,
@@ -797,6 +798,7 @@ impl ObjectsStore for PgPool {
             object: &Object,
             attributes: &Attributes,
             tags: &HashSet<String>,
+            domain: &str,
         ) -> DbResult<String> {
             let object_json = serde_json::to_string(object).map_err(DbError::from)?;
             let attrs_param = Json(attributes);
@@ -818,6 +820,7 @@ impl ObjectsStore for PgPool {
                     &state,
                     &owner,
                     &wrapping_key_id,
+                    &domain,
                 ],
             )
             .await
@@ -839,7 +842,7 @@ impl ObjectsStore for PgPool {
 
         let uid = uid.unwrap_or_else(|| Uuid::new_v4().to_string());
         pg_retry_tx!(self.pool, |tx| {
-            transact(&tx, &uid, owner, object, attributes, tags).await
+            transact(&tx, &uid, owner, object, attributes, tags, domain).await
         })
     }
 
@@ -864,11 +867,12 @@ impl ObjectsStore for PgPool {
                     .map_err(|e| InterfaceError::from(DbError::from(e)))?;
                 let owner: String = row.get(3);
                 let state_str: String = row.get(4);
+                let domain: String = row.try_get(5).unwrap_or_default();
+                let version: i64 = row.get(6);
                 let state = State::try_from(state_str.as_str())
                     .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-                let version: i64 = row.get(5);
                 Ok(Some(
-                    ObjectWithMetadata::new(id, object, owner, state, attributes)
+                    ObjectWithMetadata::new(id, object, owner, state, attributes, domain)
                         .with_version(u64::try_from(version).unwrap_or_default()),
                 ))
             } else {
@@ -1028,6 +1032,7 @@ impl ObjectsStore for PgPool {
                             .await
                             .map_err(DbError::from)?;
                         let owner_s: &str = owner;
+                        let domain = "";
                         tx.execute(
                             &stmt,
                             &[
@@ -1037,6 +1042,7 @@ impl ObjectsStore for PgPool {
                                 &state,
                                 &owner_s,
                                 &wrapping_key_id,
+                                &domain,
                             ],
                         )
                         .await
@@ -1661,6 +1667,11 @@ impl Migrate for PgPool {
             .batch_execute(self.get_query("add-column-version")?)
             .await
             .map_err(DbError::from)?;
+        // Authorization domain for OPA domain-scoped policies (idempotent).
+        client
+            .batch_execute(self.get_query("add-column-domain")?)
+            .await
+            .map_err(DbError::from)?;
         // Add activated_by column to crypto_officer_activations (idempotent).
         // PostgreSQL supports ADD COLUMN IF NOT EXISTS since 9.6.
         client
@@ -2002,42 +2013,75 @@ impl PermissionsStore for PgPool {
         &self,
         sealed_record: &str,
         activated_by: &str,
+        revoked_by: &str,
     ) -> InterfaceResult<()> {
-        pg_retry!(self.pool, |client| {
-            let stmt = client
-                .prepare(get_pgsql_query!("insert-crypto-officer-activation"))
+        pg_retry_tx!(self.pool, |tx| {
+            let revoke = tx
+                .prepare_cached(get_pgsql_query!("revoke-crypto-officer-activation"))
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-            client
-                .execute(&stmt, &[&sealed_record, &activated_by])
+            tx.execute(&revoke, &[&revoked_by, &activated_by])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-            Ok(())
+            let insert = tx
+                .prepare_cached(get_pgsql_query!("insert-crypto-officer-activation"))
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            tx.execute(&insert, &[&sealed_record, &activated_by])
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            Ok::<(), InterfaceError>(())
         })
     }
 
-    async fn get_crypto_officer_activation(&self) -> InterfaceResult<Option<String>> {
+    async fn get_crypto_officer_activation_by(
+        &self,
+        user: &str,
+    ) -> InterfaceResult<Option<String>> {
         pg_retry!(self.pool, |client| {
             let stmt = client
-                .prepare(get_pgsql_query!("select-active-crypto-officer-activation"))
+                .prepare(get_pgsql_query!(
+                    "select-active-crypto-officer-activation-by"
+                ))
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-            let rows = client
-                .query(&stmt, &[])
+            let row = client
+                .query_opt(&stmt, &[&user])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-            Ok(rows.first().map(|row| row.get(0)))
+            Ok(row.map(|row| row.get(0)))
         })
     }
 
-    async fn revoke_crypto_officer_activation(&self, revoked_by: &str) -> InterfaceResult<()> {
+    async fn is_any_crypto_officer_activated(&self) -> InterfaceResult<bool> {
+        pg_retry!(self.pool, |client| {
+            let stmt = client
+                .prepare(get_pgsql_query!(
+                    "select-any-active-crypto-officer-activation"
+                ))
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            let row = client
+                .query_one(&stmt, &[])
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            let count: i64 = row.get(0);
+            Ok(count > 0)
+        })
+    }
+
+    async fn revoke_crypto_officer_activation(
+        &self,
+        revoked_by: &str,
+        activated_by: &str,
+    ) -> InterfaceResult<()> {
         pg_retry!(self.pool, |client| {
             let stmt = client
                 .prepare(get_pgsql_query!("revoke-crypto-officer-activation"))
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             client
-                .execute(&stmt, &[&revoked_by])
+                .execute(&stmt, &[&revoked_by, &activated_by])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             Ok(())

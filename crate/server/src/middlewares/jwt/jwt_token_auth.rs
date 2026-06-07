@@ -97,6 +97,8 @@ fn spiffe_authenticated_user(user_claim: &UserClaim) -> KResult<AuthenticatedUse
     Ok(AuthenticatedUser {
         username,
         auth_method: AuthMethod::JwtSvid,
+        roles: user_claim.roles.clone().unwrap_or_default(),
+        domain: user_claim.domain.clone(),
     })
 }
 
@@ -119,6 +121,8 @@ fn resolve_authenticated_user(
         return Ok(AuthenticatedUser {
             username,
             auth_method: AuthMethod::OidcJwt,
+            roles: user_claim.roles.clone().unwrap_or_default(),
+            domain: user_claim.domain.clone(),
         });
     }
     let has_spiffe_subject = user_claim.sub.as_deref().is_some_and(is_spiffe_id);
@@ -274,6 +278,8 @@ mod tests {
             exp: None,
             nbf: None,
             jti: None,
+            roles: None,
+            domain: None,
             role: None,
             resource_name: None,
             perimeter_id: None,
@@ -302,6 +308,27 @@ mod tests {
         let user = resolve_authenticated_user(&user_claim, true).expect("must be accepted");
         assert_eq!(user.username, UserId::from("a@b.com"));
         assert_eq!(user.auth_method, AuthMethod::OidcJwt);
+    }
+
+    #[test]
+    fn reserved_service_identity_is_rejected_as_jwt_subject() {
+        let user_claim = claim(Some(crate::routes::aws_xks::AWS_XKS_SERVICE_USER), None);
+        let error = resolve_authenticated_user(&user_claim, true)
+            .expect_err("reserved service identity must not be accepted as a JWT subject");
+        assert!(error.to_string().contains("No email in JWT"));
+    }
+
+    #[test]
+    fn oidc_roles_and_domain_are_preserved_for_opa() {
+        let user_claim = UserClaim {
+            roles: Some(vec!["Admin".to_owned()]),
+            domain: Some("example".to_owned()),
+            ..claim(None, Some("a@b.com"))
+        };
+        let user = resolve_authenticated_user(&user_claim, false).expect("must be accepted");
+
+        assert_eq!(user.roles, ["Admin"]);
+        assert_eq!(user.domain.as_deref(), Some("example"));
     }
 
     /// A SPIFFE JWT-SVID (`sub = spiffe://...`, no `email`) is accepted only when

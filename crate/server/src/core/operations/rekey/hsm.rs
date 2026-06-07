@@ -319,6 +319,7 @@ impl KMS {
                     &old_owm.object().clone(),
                     old_attrs,
                     &HashSet::new(),
+                    old_owm.domain(),
                 )
                 .await
                 .map(|_| ())

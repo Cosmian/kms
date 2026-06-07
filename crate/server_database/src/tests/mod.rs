@@ -17,7 +17,8 @@ use crate::stores::RedisWithFindex;
 use crate::stores::additional_redis_findex_tests::{
     issue_940_repro::test_issue_940, test_active_key_count_counter,
     test_certificate_serial_tag_backfill, test_corner_case, test_live_count_counter,
-    test_objects_db, test_permissions_db, test_protected_parameters, test_wrapped_by_backfill,
+    test_object_domain, test_objects_db, test_permissions_db, test_protected_parameters,
+    test_wrapped_by_backfill,
 };
 use crate::{
     error::{DbError, DbResult},
@@ -112,6 +113,7 @@ async fn get_redis_fixed_key(clear_database: bool) -> DbResult<RedisWithFindex> 
 pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
     test_objects_db().await?;
+    test_object_domain().await?;
     test_permissions_db().await?;
     test_corner_case().await?;
     test_live_count_counter().await?;
@@ -335,7 +337,7 @@ pub(crate) async fn test_db_postgresql_state_event_merge() -> DbResult<()> {
     let attrs = Attributes::default();
 
     let new_object = || async {
-        pg.create(None, &owner, &key_obj, &attrs, &HashSet::new())
+        pg.create(None, &owner, &key_obj, &attrs, &HashSet::new(), "")
             .await
     };
     let expect_state = |label: &str, got: Option<State>, want: State| {
@@ -531,6 +533,7 @@ pub(crate) async fn test_db_postgresql_state_event_merge() -> DbResult<()> {
         &key_obj,
         &attrs,
         &HashSet::new(),
+        "",
     )
     .await?;
     expect_state("h", state_of(reused.clone()).await?, State::PreActive)?;

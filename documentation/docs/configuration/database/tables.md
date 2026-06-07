@@ -44,6 +44,7 @@ erDiagram
         string state
         string owner
         string wrapping_key_id FK
+        string domain
         bigint version
     }
     READ_ACCESS {
@@ -93,7 +94,10 @@ The central table. One row per KMIP object.
 | `state` | `VARCHAR(32)` | The KMIP lifecycle state of the object (for example `Active`, `Destroyed`). |
 | `owner` | `VARCHAR(255)` | The user identifier of the object's owner. |
 | `wrapping_key_id` | `VARCHAR(128)` | The UID of the key that wraps this object. Self-reference to `objects.id`. |
+| `domain` | `VARCHAR(255) NOT NULL DEFAULT ''` | OPA authorization domain stamped from the creator's identity; empty for legacy or domainless objects. |
 | `version` | `BIGINT NOT NULL DEFAULT 0` (PG/MySQL) / `INTEGER NOT NULL DEFAULT 0` (SQLite) | Optimistic-lock counter, incremented on every write; key rotation commits only if the version it read is still current. |
+
+**Downgrade (OPA domain).** The additive column is ignored by older KMS versions and existing object data remains intact. However, older versions do not enforce OPA domain policies; disable OPA and verify that standard access rights provide the required authorization before downgrading.
 
 The following secondary indexes are created on `objects`:
 

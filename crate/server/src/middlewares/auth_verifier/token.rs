@@ -98,6 +98,8 @@ pub(super) async fn handle_auth_verifier(
                 username: authenticate_auth_verifier_session_cookie(auth_verifier, cookie, realm)
                     .await?,
                 auth_method: AuthMethod::AuthVerifierSession,
+                roles: Vec::new(),
+                domain: None,
             });
         }
     };
@@ -107,6 +109,8 @@ pub(super) async fn handle_auth_verifier(
     Ok(AuthenticatedUser {
         username,
         auth_method: AuthMethod::AuthVerifierJwt,
+        domain: None,
+        roles: vec![],
     })
 }
 
