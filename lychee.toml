@@ -150,6 +150,12 @@ exclude = [
   # Eviden product page — returns 503 Service Unavailable to automated crawlers
   'eviden\.com',
 
+  # ANSSI (cyber.gouv.fr) — publications periodically restructure their URLs
+  'cyber\.gouv\.fr',
+
+  # Fortinet documentation — returns 503 to automated crawlers
+  'docs\.fortinet\.com',
+
   # Fragment/anchor patterns that are not real URLs
   'get--export',
   'not-possible',
