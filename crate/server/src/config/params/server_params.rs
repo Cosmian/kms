@@ -1028,7 +1028,6 @@ impl ServerParams {
                 }
             },
             ceremony_key_id: conf.roles.ceremony_key_id.clone(),
-            ui_session_salt: conf.ui_config.ui_session_salt,
             proxy_params: ProxyParams::try_from(&conf.proxy)
                 .context("failed to create ProxyParams")?,
             aws_xks_params: if conf.aws_xks_config.enable {
