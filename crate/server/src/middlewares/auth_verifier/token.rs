@@ -165,6 +165,7 @@ pub(crate) async fn verify_auth_verifier_jwt(
 }
 
 /// Validate a JWT and return its subject after checking session liveness and reserved names.
+#[cfg(test)]
 pub(crate) async fn verify_auth_verifier_jwt_subject(
     auth_verifier: &AuthVerifierValidator,
     token: &str,
