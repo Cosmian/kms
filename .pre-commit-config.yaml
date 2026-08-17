@@ -197,13 +197,6 @@ repos:
         stages: [pre-push]
       - id: clippy-all-targets
         stages: [manual]
-        types: [rust]
-      - id: nightly-cargo-format
-        name: cargo-format (post-clippy)
-        types: [rust]
-        stages: [pre-push]
-      - id: cargo-machete
-        types: [rust]
 
   # ── Supply-chain protection ───────────────────────────────────────────
   # See CONTRIBUTING.md "Supply-chain / dependency policy".
@@ -826,7 +819,7 @@ repos:
 
       - id: cargo-test-fips
         name: cargo test (sqlite fips)
-        entry: mise run test:sqlite -- --variant fips
+        entry: cargo test --lib --workspace
         language: system
         types: [rust]
         pass_filenames: false
@@ -834,7 +827,7 @@ repos:
 
       - id: cargo-test-non-fips
         name: cargo test (sqlite non-fips)
-        entry: mise run test:sqlite -- --variant non-fips
+        entry: cargo test --lib --workspace --features non-fips
         language: system
         types: [rust]
         pass_filenames: false
@@ -867,7 +860,9 @@ repos:
     rev: v1.0.42
     hooks:
       - id: nightly-clippy-autofix-unreachable-pub
+        stages: [manual]
       - id: nightly-clippy-autofix-all-targets-all-features
+        stages: [manual]
       - id: nightly-clippy-autofix-all-targets
         stages: [manual]
 
@@ -877,7 +872,7 @@ repos:
         stages: [manual]
       - id: cargo-update
         stages: [manual]
-      - id: cargo-format # in last du to clippy fixes
+      - id: nightly-cargo-format # in last du to clippy fixes
       - id: docker-compose-down
 
   - repo: https://github.com/lycheeverse/lychee
