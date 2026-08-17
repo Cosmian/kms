@@ -4,6 +4,7 @@ use std::{
 };
 
 use cosmian_logger::{debug, trace};
+use num_bigint_dig::BigInt;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -2375,6 +2376,9 @@ pub struct CreateSplitKey {
     pub split_key_threshold: i32,
     /// The method to be used to split the key.
     pub split_key_method: SplitKeyMethod,
+    /// Required when `split_key_method` is Polynomial Sharing Prime Field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prime_field_size: Option<BigInt>,
     /// Specifies desired object attributes using templates and/or individual attributes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub template_attribute: Option<TemplateAttribute>,
@@ -2516,7 +2520,7 @@ impl From<CreateSplitKey> for kmip_2_1::kmip_operations::CreateSplitKey {
             split_key_parts: req.split_key_parts,
             split_key_threshold: req.split_key_threshold,
             split_key_method: req.split_key_method.into(),
-            prime_field_size: None,
+            prime_field_size: req.prime_field_size,
             attributes: req.template_attribute.map(Into::into),
             protection_storage_masks: None,
         }
@@ -2551,7 +2555,7 @@ impl From<JoinSplitKey> for kmip_2_1::kmip_operations::JoinSplitKey {
                 .into_iter()
                 .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString)
                 .collect(),
-            secret_data_type: None,
+            secret_data_type: req.secret_data_type,
             attributes: req.template_attribute.map(Into::into),
             protection_storage_masks: None,
         }

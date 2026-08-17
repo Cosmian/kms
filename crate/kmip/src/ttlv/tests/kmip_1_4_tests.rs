@@ -445,7 +445,8 @@ fn test_create_split_key_1_4_serialization_and_conversion() {
         unique_identifier: Some("my-secret-key".to_owned()),
         split_key_parts: 3,
         split_key_threshold: 2,
-        split_key_method: SplitKeyMethod::XOR,
+        split_key_method: SplitKeyMethod::PolynomialSharingPrimeField,
+        prime_field_size: Some(num_bigint_dig::BigInt::from(257_u32)),
         template_attribute: None,
     };
 
@@ -459,6 +460,10 @@ fn test_create_split_key_1_4_serialization_and_conversion() {
         roundtrip.unique_identifier,
         Some("my-secret-key".to_owned())
     );
+    assert_eq!(
+        roundtrip.prime_field_size,
+        Some(num_bigint_dig::BigInt::from(257_u32))
+    );
 
     // 1.4 → 2.1 conversion.
     let req_2_1: crate::kmip_2_1::kmip_operations::CreateSplitKey = req.into();
@@ -469,6 +474,10 @@ fn test_create_split_key_1_4_serialization_and_conversion() {
         Some(crate::kmip_2_1::kmip_types::UniqueIdentifier::TextString(
             "my-secret-key".to_owned()
         ))
+    );
+    assert_eq!(
+        req_2_1.prime_field_size,
+        Some(num_bigint_dig::BigInt::from(257_u32))
     );
 }
 
@@ -487,6 +496,7 @@ fn test_create_split_key_1_4_no_uid_conversion() {
         split_key_parts: 5,
         split_key_threshold: 3,
         split_key_method: SplitKeyMethod::PolynomialSharingGf28,
+        prime_field_size: None,
         template_attribute: None,
     };
 
@@ -603,9 +613,9 @@ fn test_join_split_key_1_4_serialization_and_conversion() {
     use crate::kmip_1_4::{kmip_operations::JoinSplitKey, kmip_types::ObjectType};
 
     let req = JoinSplitKey {
-        object_type: ObjectType::SymmetricKey,
+        object_type: ObjectType::SecretData,
         unique_identifier: vec!["share-1".to_owned(), "share-2".to_owned()],
-        secret_data_type: None,
+        secret_data_type: Some(crate::kmip_0::kmip_types::SecretDataType::Seed),
         template_attribute: None,
     };
 
@@ -621,12 +631,16 @@ fn test_join_split_key_1_4_serialization_and_conversion() {
     let req_2_1: crate::kmip_2_1::kmip_operations::JoinSplitKey = req.into();
     assert_eq!(
         req_2_1.object_type,
-        crate::kmip_2_1::kmip_objects::ObjectType::SymmetricKey
+        crate::kmip_2_1::kmip_objects::ObjectType::SecretData
     );
     assert_eq!(req_2_1.unique_identifier.len(), 2);
     assert_eq!(
         req_2_1.unique_identifier[0],
         crate::kmip_2_1::kmip_types::UniqueIdentifier::TextString("share-1".to_owned())
+    );
+    assert_eq!(
+        req_2_1.secret_data_type,
+        Some(crate::kmip_0::kmip_types::SecretDataType::Seed)
     );
 }
 
