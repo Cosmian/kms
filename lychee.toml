@@ -78,8 +78,6 @@ exclude = [
   'jwt\.io',
   'manpages\.ubuntu\.com',
   'webstore\.ansi\.org',
-  # ETSI — returns 503 to automated crawlers
-  'www\.etsi\.org',
 
   # Placeholder/example URLs used in documentation
   'vault\.azure\.net',
