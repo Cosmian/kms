@@ -805,3 +805,28 @@ live outside `tests/e2e/` and have their own Playwright config and mise task:
 | `tests/e2e-auth/` | `playwright.auth.config.ts` | `mise run test:ui:auth` | `auth-verifier-login`: real Auth Verifier login; `saml-login`: mocked UI contract of the SAML button (`/ui/login_saml`, `/ui/whoami`) |
 | `tests/e2e-saml/` | `playwright.saml.config.ts` | `mise run test:ui:saml` | `saml-sso`: real SAML 2.0 round trip (KMS → Auth Verifier SP → Keycloak IdP → ACS → `_ea_` session cookie → KMS)                      |
 | `tests/e2e-oidc/` | `playwright.oidc.config.ts` | `mise run test:ui:oidc` | `oidc-login`: real OIDC (Auth0) login, no token in the browser, session persistence and logout                                        |
+
+## Authentication Login Page
+
+### login-page-auth-method-matrix
+
+10 tests verifying that `LoginPage` renders the correct UI for every combination of
+authentication methods that `GET /ui/auth_method` can return. All tests mock the API
+responses via `page.route()` and require no live KMS server — they run against the
+Vite preview server only.
+
+| Test | `auth_methods`                                | Expected primary                       | Expected secondary               |
+| ---- | --------------------------------------------- | -------------------------------------- | -------------------------------- |
+| 1    | `["AUTH_VERIFIER"]`                           | username/password form                 | none                             |
+| 2    | `["JWT"]`                                     | OIDC redirect button                   | none                             |
+| 3    | `["CERT"]`                                    | certificate button                     | none                             |
+| 4    | `["JWT", "AUTH_VERIFIER"]`                    | OIDC button                            | AUTH_VERIFIER button             |
+| 5    | `["JWT", "CERT"]`                             | OIDC button                            | CERT button                      |
+| 6    | `["AUTH_VERIFIER", "CERT"]`                   | form                                   | CERT button                      |
+| 7    | `["JWT", "AUTH_VERIFIER", "CERT"]`            | OIDC button                            | secondary dropdown               |
+| 8    | `[]`                                          | (no login form; redirect to `/locate`) | "authentication disabled" banner |
+| 9    | `["AUTH_VERIFIER", "CERT"]` (secondary click) | probe fires immediately                | navigates to `/locate`           |
+| 10   | live `GET /ui/auth_method`                    | `auth_method` equals `auth_methods[0]` | JSON shape validated             |
+
+Key behaviour verified: clicking a "one-click" method (CERT or JWT) in a secondary
+control fires the action immediately without first revealing the button as primary.

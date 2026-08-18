@@ -473,7 +473,7 @@ mod tests {
             let object = create_symmetric_key_kmip_object("x-vendor", &[7_u8; 32], &attributes)?;
             let uid = kms
                 .database
-                .create(None, &owner, &object, &attributes, &HashSet::new())
+                .create(None, &owner, &object, &attributes, &HashSet::new(), "")
                 .await?;
 
             let owm = retrieve_object_for_operation(
@@ -514,7 +514,7 @@ mod tests {
         let object = create_symmetric_key_kmip_object("x-vendor", &[7_u8; 32], &attributes)?;
         let uid = kms
             .database
-            .create(None, &owner, &object, &attributes, &HashSet::new())
+            .create(None, &owner, &object, &attributes, &HashSet::new(), "")
             .await?;
         let owm = retrieve_object_for_operation(
             ObjectHandle::from(uid.as_str()),
@@ -542,7 +542,7 @@ mod tests {
         let object = create_symmetric_key_kmip_object("x-vendor", &[7_u8; 32], &attributes)?;
         let uid = kms
             .database
-            .create(None, &owner, &object, &attributes, &HashSet::new())
+            .create(None, &owner, &object, &attributes, &HashSet::new(), "")
             .await?;
         let owm = retrieve_object_for_operation(
             ObjectHandle::from(uid.as_str()),

@@ -426,6 +426,8 @@ mod tests {
             req.extensions_mut().insert(AuthenticatedUser {
                 username: UserId::from(user),
                 auth_method: AuthMethod::SpireToken,
+                roles: Vec::new(),
+                domain: None,
             });
         }
         next.call(req)
@@ -587,6 +589,8 @@ mod tests {
         request.extensions_mut().insert(AuthenticatedUser {
             username: UserId::from(SSH_RECORD_OWNER),
             auth_method: AuthMethod::SpireToken,
+            roles: Vec::new(),
+            domain: None,
         });
         assert!(matches!(
             authenticated_user(&kms, &request),

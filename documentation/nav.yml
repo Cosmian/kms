@@ -169,9 +169,10 @@ nav:
           - Database Migrations: installation/upgrading/database_migrations.md
           - Upgrading from 5.x to 6.0: installation/upgrading/upgrade_5_to_6.md
   - Configuration:
-      - Configuration file: configuration/server_configuration_file.md
-      - Configuration examples: configuration/configurations.md
-      - Command line arguments: configuration/server_cli.md
+      - Server reference:
+          - Configuration file: configuration/server_configuration_file.md
+          - Configuration examples: configuration/configurations.md
+          - Command line arguments: configuration/server_cli.md
       - Databases:
           - Configuration: configuration/database/configuration.md
           - Multi-region active-active: configuration/database/multi_region.md
@@ -182,11 +183,13 @@ nav:
       - PKCE Authentication: configuration/pkce_authentication.md
       - Authorization:
           - Overview: configuration/authorization/index.md
-          - Mode 1 — Native KMS permissions: configuration/authorization/mode1.md
+          - Mode 1 — Native KMS permissions:
+              - Native KMS permissions: configuration/authorization/mode1.md
+              - Role management and key ceremony: configuration/authorization/key_ceremony.md
           - Mode 2 — Exclusive OPA (RBAC): configuration/authorization/mode2.md
-          - Mode 3 — Enforcing (OPA + KMS): configuration/authorization/mode3.md
-          - RBAC, OPA, JWT and IdP Setup: configuration/authorization/rbac-opa-jwt-setup.md
-      - Administrator key ceremony: configuration/authorization/key_ceremony.md
+          - Mode 3 — Enforcing (OPA + KMS):
+              - Architecture and use cases: configuration/authorization/mode3.md
+              - OPA + Authentication Verifier setup: configuration/authorization/opa-authverifier-setup.md
       - Enabling TLS: configuration/tls.md
       - Obtaining TLS Certificates: configuration/certificates.md
       - Observability:

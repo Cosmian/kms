@@ -52,16 +52,6 @@ use crate::{
     tests::test_utils::{https_clap_config_opts, setup_app, test_kms, test_kms_with_config},
 };
 
-trait TestUserIdExt {
-    fn new(value: impl Into<String>) -> Self;
-}
-
-impl TestUserIdExt for UserId {
-    fn new(value: impl Into<String>) -> Self {
-        Self::try_new(value).expect("test user ID should be valid")
-    }
-}
-
 // ── Extension strings ────────────────────────────────────────────────────────
 
 /// CA certificate extension: has `cRLSign` (required by our new enforcement).
