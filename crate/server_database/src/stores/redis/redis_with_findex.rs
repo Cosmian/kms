@@ -1262,51 +1262,65 @@ impl ObjectsStore for RedisWithFindex {
                 if state.is_some_and(|s| obj.state != s) {
                     return false;
                 }
-                if let Some(attrs) = researched_attributes {
-                    // Filter by object_type if specified.
-                    if let Some(required_type) = attrs.object_type
-                        && obj.object_type != required_type
-                    {
-                        return false;
-                    }
+                let Some(attrs) = researched_attributes else {
+                    return true;
+                };
 
-                    // Filter by tags if specified.
-                    let tags = attrs.get_tags(vendor_id);
-                    if !tags.is_empty() {
-                        let obj_tags = obj
-                            .object
-                            .attributes()
-                            .map(|a| a.get_tags(vendor_id))
-                            .unwrap_or_default();
-                        if !tags.iter().all(|t| obj_tags.contains(t)) {
+                if let Some(required_type) = attrs.object_type
+                    && obj.object_type != required_type
+                {
+                    return false;
+                }
+
+                if let Some(required_links) = &attrs.link
+                    && !required_links.is_empty()
+                {
+                    let obj_embedded_attrs = obj.object.attributes().ok();
+                    let obj_links = obj
+                        .attributes
+                        .as_ref()
+                        .and_then(|a| a.link.as_deref())
+                        .or_else(|| {
+                            obj_embedded_attrs
+                                .as_ref()
+                                .and_then(|a| a.link.as_deref())
+                        })
+                        .unwrap_or(&[]);
+                    for req in required_links {
+                        if !obj_links.iter().any(|l| {
+                            l.link_type == req.link_type
+                                && l.linked_object_identifier == req.linked_object_identifier
+                        }) {
                             return false;
                         }
                     }
+                }
 
-                    // Filter by link attributes if specified — each required link must
-                    // appear in the object's own link list (matched by type and identifier).
-                    // Use the dedicated `attributes` field (covers Certificate objects
-                    // which have no key block and would return an error from
-                    // `obj.object.attributes()`).
-                    if let Some(required_links) = &attrs.link
-                        && !required_links.is_empty()
-                    {
-                        let obj_links = obj
-                            .attributes
-                            .as_ref()
-                            .and_then(|a| a.link.as_deref())
-                            .unwrap_or(&[]);
-                        for req in required_links {
-                            let found = obj_links.iter().any(|l| {
-                                l.link_type == req.link_type
-                                    && l.linked_object_identifier == req.linked_object_identifier
-                            });
-                            if !found {
-                                return false;
-                            }
-                        }
+                let tags = attrs.get_tags(vendor_id);
+                if !tags.is_empty() {
+                    let obj_tags = obj
+                        .object
+                        .attributes()
+                        .map(|a| a.get_tags(vendor_id))
+                        .unwrap_or_default();
+                    if !tags.iter().all(|t| obj_tags.contains(t)) {
+                        return false;
                     }
                 }
+
+                // Filter by vendor tags when specified.
+                let tags = attrs.get_tags(vendor_id);
+                if !tags.is_empty() {
+                    let obj_tags = obj
+                        .object
+                        .attributes()
+                        .map(|a| a.get_tags(vendor_id))
+                        .unwrap_or_default();
+                    if !tags.iter().all(|t| obj_tags.contains(t)) {
+                        return false;
+                    }
+                }
+
                 true
             })
             .map(|(uid, obj)| {
