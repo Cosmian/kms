@@ -19,7 +19,7 @@ mod auth_verifier;
 pub(crate) use auth_verifier::test_helpers as auth_verifier_test_helpers;
 pub(crate) use auth_verifier::{
     AUTH_VERIFIER_SESSION_COOKIE, AuthVerifier, AuthVerifierValidator,
-    authenticate_auth_verifier_session_cookie, verify_auth_verifier_jwt_subject,
+    authenticate_auth_verifier_session_cookie, verify_auth_verifier_jwt,
 };
 
 mod ensure_auth;

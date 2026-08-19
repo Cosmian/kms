@@ -54,14 +54,26 @@ const ALLOWED_ALGORITHMS: &[Algorithm] = &[
     Algorithm::PS512,
 ];
 
-/// Claims extracted from a Auth Verifier server JWT.
+/// Claims extracted from a Cosmian Auth Verifier JWT.
+///
+/// The auth server includes the RBAC `roles` (RFC 9068 private claim) and
+/// the realm identifier in `as_rid` so that OPA can enforce domain-scoped
+/// policies without an additional lookup.
 #[derive(Debug, Deserialize)]
-struct AuthVerifierClaims {
-    /// Subject — used as the KMS user identity.
+pub(crate) struct AuthVerifierClaims {
+    /// Subject — used as the KMS user identity (username / email).
     pub sub: String,
-    /// Auth Verifier realm that issued the token.
-    #[serde(rename = "as_rid", default)]
-    pub realm_id: Option<String>,
+    /// RBAC roles emitted by the auth server (RFC 9068 `roles` private claim).
+    /// Defaults to an empty list for tokens that predate role support.
+    #[serde(default)]
+    pub roles: Vec<String>,
+    /// Realm / domain the authenticated user belongs to.
+    ///
+    /// The auth server sets this as `as_rid` (realm ID). The legacy alias
+    /// `as_domain` is also accepted for tokens issued before the field was
+    /// renamed, matching the same alias on [`UserClaim`].
+    #[serde(rename = "as_rid", alias = "as_domain", default)]
+    pub domain: Option<String>,
 }
 
 /// Name of the session cookie set by the Auth Verifier server; it carries the session JWT.
@@ -69,10 +81,10 @@ pub(crate) const AUTH_VERIFIER_SESSION_COOKIE: &str = "_ea_";
 
 /// Core authentication handler for Auth Verifier server tokens.
 ///
-/// Validates the bearer token from the `Authorization` header against every key in
-/// the JWKS (these tokens carry no `kid`), then checks that its session is still live.
-/// When no bearer token is present and `session_cookie_realm` is set, falls back to the
-/// Auth Verifier `_ea_` session cookie, accepted only for that realm.
+/// Extracts the bearer token from the `Authorization` header, validates it
+/// against every key in the JWKS (Cosmian tokens carry no `kid`), and
+/// populates [`AuthenticatedUser`] with the full claims — including `roles`
+/// and `domain` — so OPA can evaluate role-based and domain-scoped policies.
 pub(super) async fn handle_auth_verifier(
     auth_verifier: &AuthVerifierValidator,
     req: &ServiceRequest,
@@ -94,23 +106,18 @@ pub(super) async fn handle_auth_verifier(
                         .to_owned(),
                 ));
             }
-            return Ok(AuthenticatedUser {
-                username: authenticate_auth_verifier_session_cookie(auth_verifier, cookie, realm)
-                    .await?,
-                auth_method: AuthMethod::AuthVerifierSession,
-                roles: Vec::new(),
-                domain: None,
-            });
+            return authenticate_auth_verifier_session_cookie(auth_verifier, cookie, realm).await;
         }
     };
 
-    let username = UserId::from(verify_auth_verifier_jwt_subject(auth_verifier, token).await?);
-    reject_reserved_service_identity(&username)?;
+    let claims = verify_auth_verifier_jwt(auth_verifier, token).await?;
+    let username = UserId::try_new(claims.sub.clone())
+        .map_err(|e| KmsError::Unauthorized(format!("Auth Verifier: {e}")))?;
     Ok(AuthenticatedUser {
         username,
         auth_method: AuthMethod::AuthVerifierJwt,
-        domain: None,
-        roles: vec![],
+        domain: claims.domain,
+        roles: claims.roles,
     })
 }
 
@@ -124,51 +131,54 @@ pub(crate) async fn authenticate_auth_verifier_session_cookie(
     auth_verifier: &AuthVerifierValidator,
     token: &str,
     expected_realm: &str,
-) -> KResult<UserId> {
-    let claims = verify_auth_verifier_jwt(&auth_verifier.jwks, token).await?;
-    if claims.realm_id.as_deref() != Some(expected_realm) {
+) -> KResult<AuthenticatedUser> {
+    let claims = verify_auth_verifier_jwt(auth_verifier, token).await?;
+    if claims.domain.as_deref() != Some(expected_realm) {
         return Err(KmsError::Unauthorized(format!(
             "Auth Verifier: session cookie was not issued for realm `{expected_realm}`"
         )));
     }
     let username = UserId::try_new(claims.sub)
         .map_err(|e| KmsError::Unauthorized(format!("Auth Verifier: {e}")))?;
-    reject_reserved_service_identity(&username)?;
-    auth_verifier.ensure_live_session(token).await?;
-    Ok(username)
+    Ok(AuthenticatedUser {
+        username,
+        auth_method: AuthMethod::AuthVerifierSession,
+        roles: claims.roles,
+        domain: claims.domain,
+    })
 }
 
-/// Validate a Auth Verifier server JWT, check that its session is still live, and return
-/// its `sub` claim (the authenticated username).
+/// Validates the signature against every public key in the JWKS (Cosmian
+/// tokens carry no `kid`), checks that the session is still live, and rejects reserved
+/// service identities before returning the claims.
 ///
-/// Shared between the bearer-token `AuthVerifier` middleware
-/// (`handle_auth_verifier`) and the UI's BFF login proxy
-/// (`crate::routes::ui_auth::login_as`), which validates the JWT the Cosmian
-/// authentication server returns via `Set-Cookie: _ea_=<jwt>` before storing
-/// the resulting username in the actix session. Keeping a single
-/// implementation avoids the two call sites drifting apart on trust logic.
+pub(crate) async fn verify_auth_verifier_jwt(
+    auth_verifier: &AuthVerifierValidator,
+    token: &str,
+) -> KResult<AuthVerifierClaims> {
+    let claims = decode_auth_verifier_jwt(&auth_verifier.jwks, token).await?;
+    let username = UserId::try_new(claims.sub.clone())
+        .map_err(|e| KmsError::Unauthorized(format!("Auth Verifier: {e}")))?;
+    reject_reserved_service_identity(&username)?;
+    auth_verifier.ensure_live_session(token).await?;
+    Ok(claims)
+}
+
+/// Validate a JWT and return its subject after checking session liveness and reserved names.
 pub(crate) async fn verify_auth_verifier_jwt_subject(
     auth_verifier: &AuthVerifierValidator,
     token: &str,
 ) -> KResult<String> {
-    let claims = verify_auth_verifier_jwt(&auth_verifier.jwks, token).await?;
-    auth_verifier.ensure_live_session(token).await?;
-    Ok(claims.sub)
+    Ok(verify_auth_verifier_jwt(auth_verifier, token).await?.sub)
 }
 
-/// Validate a Auth Verifier server JWT and return its claims.
-///
-/// In test / insecure builds the signature check is skipped (same behaviour
-/// as the existing `JwtAuth` middleware).
+/// Validate a JWT signature and decode all Auth Verifier claims.
 #[cfg(any(test, feature = "insecure"))]
-fn verify_auth_verifier_jwt(
+fn decode_auth_verifier_jwt(
     _jwks_manager: &Arc<JwksManager>,
     token: &str,
 ) -> std::future::Ready<KResult<AuthVerifierClaims>> {
-    // Synchronous body in a `Ready` so the async signature of the production build is kept
-    // without an `.await`-less `async fn`.
     fn decode_only(token: &str) -> KResult<AuthVerifierClaims> {
-        // RFC 7515 §4.1.11: `jsonwebtoken` ignores `crit`, so enforce it here, in every build.
         JwtTokenHeaders::from_token(token)?.reject_unsupported_extensions()?;
         let token_data = dangerous::insecure_decode::<AuthVerifierClaims>(token).map_err(|e| {
             KmsError::Unauthorized(format!("Auth Verifier: cannot decode token: {e}"))
@@ -178,15 +188,21 @@ fn verify_auth_verifier_jwt(
     std::future::ready(decode_only(token))
 }
 
-/// Production variant of [`verify_auth_verifier_jwt`]: full signature validation.
+/// Validate the JWT signature and decode all Auth Verifier claims.
 #[cfg(all(not(test), not(feature = "insecure")))]
-async fn verify_auth_verifier_jwt(
+async fn decode_auth_verifier_jwt(
     jwks_manager: &Arc<JwksManager>,
     token: &str,
 ) -> KResult<AuthVerifierClaims> {
-    // RFC 7515 §4.1.11: `jsonwebtoken` ignores `crit`, so enforce it here, in every build.
     JwtTokenHeaders::from_token(token)?.reject_unsupported_extensions()?;
+    decode_auth_verifier_jwt_with_signature(jwks_manager, token).await
+}
 
+#[cfg(all(not(test), not(feature = "insecure")))]
+async fn decode_auth_verifier_jwt_with_signature(
+    jwks_manager: &Arc<JwksManager>,
+    token: &str,
+) -> KResult<AuthVerifierClaims> {
     // Production: full validation.
     {
         let header = decode_header(token).map_err(|e| {
@@ -265,9 +281,12 @@ async fn verify_auth_verifier_jwt(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+    use std::{
+        collections::HashMap,
+        sync::{
+            Arc, RwLock,
+            atomic::{AtomicBool, Ordering},
+        },
     };
 
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -279,7 +298,8 @@ pub(crate) mod tests {
 
     use super::{
         AUTH_VERIFIER_SESSION_COOKIE, AuthVerifierValidator,
-        authenticate_auth_verifier_session_cookie, verify_auth_verifier_jwt_subject,
+        authenticate_auth_verifier_session_cookie, decode_auth_verifier_jwt,
+        verify_auth_verifier_jwt_subject,
     };
     use crate::{
         config::AuthVerifierConfig,
@@ -410,7 +430,7 @@ pub(crate) mod tests {
         )
         .await
         .expect("cookie of the configured realm must be accepted");
-        assert_eq!(user, UserId::from("alice@example.com"));
+        assert_eq!(user.username, UserId::from("alice@example.com"));
     }
 
     /// Security: sessions of other realms of the same Auth Verifier (other applications,
@@ -454,5 +474,126 @@ pub(crate) mod tests {
         .await
         .expect_err("a malformed cookie must be rejected");
         assert!(matches!(error, KmsError::Unauthorized(_)));
+    }
+
+    /// Craft a minimal JWT with `HS256` header.
+    ///
+    /// In test/insecure builds `insecure_decode` is used, which skips signature
+    /// validation but still requires a known algorithm in the header. `HS256` is
+    /// the smallest valid choice. The signature segment is left as an empty dummy.
+    fn make_test_jwt(sub: &str, roles: &[&str], domain: Option<&str>) -> String {
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+
+        let roles_json: String = {
+            let parts: Vec<String> = roles.iter().map(|r| format!("\"{r}\"")).collect();
+            format!("[{}]", parts.join(","))
+        };
+        let domain_json = domain.map_or_else(|| "null".to_owned(), |d| format!("\"{d}\""));
+        let payload_str = format!(
+            r#"{{"sub":"{sub}","roles":{roles_json},"as_rid":{domain_json},"exp":9999999999}}"#
+        );
+        let payload = URL_SAFE_NO_PAD.encode(payload_str);
+        // Signature is ignored by `insecure_decode`; use a single underscore as placeholder.
+        format!("{header}.{payload}._")
+    }
+
+    /// Build a no-op JWKS manager directly (no async, no Result).
+    ///
+    /// In test builds `insecure_decode` is used so the JWKS is never consulted;
+    /// the empty struct is a valid stand-in.  Constructing it synchronously avoids
+    /// `expect_used` / `panic_in_result_fn` lints.
+    fn empty_jwks() -> Arc<JwksManager> {
+        Arc::new(JwksManager {
+            uris: vec![],
+            jwks: RwLock::new(HashMap::new()),
+            last_update: RwLock::new(None),
+            last_force_refresh: RwLock::new(None),
+            proxy_params: None,
+            accept_invalid_certs: false,
+        })
+    }
+
+    /// Roles and domain are extracted correctly for a `SuperAdmin` JWT.
+    #[tokio::test]
+    async fn test_verify_auth_verifier_jwt_extracts_sub_roles_domain() {
+        let token = make_test_jwt("super.admin@acme.com", &["SuperAdmin"], Some("acme.com"));
+        let result = decode_auth_verifier_jwt(&empty_jwks(), &token).await;
+        assert!(result.is_ok(), "JWT decode must succeed: {result:?}");
+        if let Ok(claims) = result {
+            assert_eq!(claims.sub, "super.admin@acme.com");
+            assert_eq!(claims.roles, vec!["SuperAdmin"]);
+            assert_eq!(claims.domain.as_deref(), Some("acme.com"));
+        }
+    }
+
+    /// A `CryptoOfficer` JWT carries the correct role and domain.
+    #[tokio::test]
+    async fn test_verify_auth_verifier_jwt_crypto_officer_role() {
+        let token = make_test_jwt("officer@acme.com", &["CryptoOfficer"], Some("acme.com"));
+        let result = decode_auth_verifier_jwt(&empty_jwks(), &token).await;
+        assert!(result.is_ok(), "JWT decode must succeed: {result:?}");
+        if let Ok(claims) = result {
+            assert_eq!(claims.roles, vec!["CryptoOfficer"]);
+            assert_eq!(claims.domain.as_deref(), Some("acme.com"));
+        }
+    }
+
+    /// Tokens without roles or domain must still parse (legacy format compatibility).
+    #[tokio::test]
+    async fn test_verify_auth_verifier_jwt_empty_roles_no_domain() {
+        let token = make_test_jwt("user@acme.com", &[], None);
+        let result = decode_auth_verifier_jwt(&empty_jwks(), &token).await;
+        assert!(result.is_ok(), "JWT decode must succeed: {result:?}");
+        if let Ok(claims) = result {
+            assert_eq!(claims.sub, "user@acme.com");
+            assert!(claims.roles.is_empty());
+            assert!(claims.domain.is_none());
+        }
+    }
+
+    /// The `as_domain` alias (pre-rename) is accepted for backward compatibility.
+    #[tokio::test]
+    async fn test_verify_auth_verifier_jwt_as_domain_alias() {
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+        let payload = URL_SAFE_NO_PAD.encode(
+            r#"{"sub":"officer@acme.com","roles":["CryptoOfficer"],"as_domain":"acme.com","exp":9999999999}"#,
+        );
+        let token = format!("{header}.{payload}._");
+        let result = decode_auth_verifier_jwt(&empty_jwks(), &token).await;
+        assert!(result.is_ok(), "JWT decode must succeed: {result:?}");
+        if let Ok(claims) = result {
+            assert_eq!(claims.domain.as_deref(), Some("acme.com"));
+            assert_eq!(claims.roles, vec!["CryptoOfficer"]);
+        }
+    }
+
+    /// The decoded claims retain the subject for older callers.
+    #[tokio::test]
+    async fn test_verify_auth_verifier_jwt_subject_wrapper() {
+        let token = make_test_jwt("admin@acme.com", &["SuperAdmin"], Some("acme.com"));
+        let result = decode_auth_verifier_jwt(&empty_jwks(), &token).await;
+        assert!(result.is_ok(), "JWT decode must succeed: {result:?}");
+        if let Ok(claims) = result {
+            assert_eq!(claims.sub, "admin@acme.com");
+        }
+    }
+
+    /// Multiple roles in the same JWT are all preserved.
+    #[tokio::test]
+    async fn test_verify_auth_verifier_jwt_multiple_roles() {
+        let token = make_test_jwt(
+            "multi@acme.com",
+            &["CryptoOfficer", "Auditor"],
+            Some("acme.com"),
+        );
+        let result = decode_auth_verifier_jwt(&empty_jwks(), &token).await;
+        assert!(result.is_ok(), "JWT decode must succeed: {result:?}");
+        if let Ok(claims) = result {
+            assert_eq!(claims.roles, vec!["CryptoOfficer", "Auditor"]);
+        }
     }
 }

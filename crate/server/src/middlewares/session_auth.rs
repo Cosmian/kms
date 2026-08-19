@@ -116,28 +116,29 @@ where
         // No codec registered (bare test apps): no session, nothing is authenticated.
         let codec = req.app_data::<web::Data<UiSessionCookie>>().cloned();
         let mut purge = None;
-        if let Some(username) = codec
-            .as_ref()
-            .and_then(|codec| codec.read(req.headers()))
-            .and_then(|session| session.user_id)
-        {
-            debug!("Session: authenticated user '{username}'");
-            match reject_reserved_service_identity(&username) {
-                Ok(()) => {
-                    req.extensions_mut().insert(AuthenticatedUser {
-                        username,
-                        auth_method: AuthMethod::Session,
-                        roles: Vec::new(),
-                        domain: None,
-                    });
+        let mut session = codec.as_ref().and_then(|codec| codec.read(req.headers()));
+        if let Some(session) = session.as_mut() {
+            if let Some(username) = session.user_id.take() {
+                debug!("Session: authenticated user '{username}'");
+                match reject_reserved_service_identity(&username) {
+                    Ok(()) => {
+                        req.extensions_mut().insert(AuthenticatedUser {
+                            username,
+                            auth_method: AuthMethod::Session,
+                            roles: std::mem::take(&mut session.roles),
+                            domain: session.domain.take(),
+                        });
+                    }
+                    Err(error) => {
+                        warn!(
+                            "Session: rejecting reserved service identity from stored \
+                             session user_id: {error}"
+                        );
+                        purge = codec.map(|codec| codec.removal_cookie());
+                    }
                 }
-                Err(error) => {
-                    warn!(
-                        "Session: rejecting reserved service identity from stored \
-                         session user_id: {error}"
-                    );
-                    purge = codec.map(|codec| codec.removal_cookie());
-                }
+            } else {
+                trace!("Session: no user_id in session, passing through");
             }
         } else {
             trace!("Session: no user_id in session, passing through");
@@ -182,6 +183,18 @@ mod tests {
         HttpResponse::Ok().body(user)
     }
 
+    async fn who_context(req: HttpRequest) -> HttpResponse {
+        let extensions = req.extensions();
+        let Some(user) = extensions.get::<AuthenticatedUser>() else {
+            return HttpResponse::Ok().json(serde_json::json!({}));
+        };
+        HttpResponse::Ok().json(serde_json::json!({
+            "username": user.username.as_str(),
+            "roles": user.roles,
+            "domain": user.domain,
+        }))
+    }
+
     /// Calls `GET /` through `SessionAuth`; the request carries a session cookie of `user`.
     /// Returns the echoed user and the `Set-Cookie` headers.
     async fn call(user: Option<&str>, codec: Option<UiSessionCookie>) -> (String, Vec<String>) {
@@ -222,6 +235,40 @@ mod tests {
             call(Some("alice@example.com"), Some(test_ui_session_cookie())).await;
         assert_eq!(user, "alice@example.com");
         assert_eq!(set_cookies, Vec::<String>::new());
+    }
+
+    #[actix_web::test]
+    async fn sealed_session_cookie_preserves_auth_verifier_context() {
+        let codec = test_ui_session_cookie();
+        let cookie = codec
+            .set_cookie(&UiSession {
+                user_id: Some(UserId::from("alice@example.com")),
+                roles: vec!["CryptoOfficer".to_owned()],
+                domain: Some("acme.com".to_owned()),
+                ..UiSession::default()
+            })
+            .expect("session cookie");
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(codec))
+                .wrap(SessionAuth)
+                .route("/", web::get().to(who_context)),
+        )
+        .await;
+        let request = test::TestRequest::get()
+            .uri("/")
+            .insert_header((
+                header::COOKIE,
+                cookie.split(';').next().expect("name=value"),
+            ))
+            .to_request();
+        let response = test::call_service(&app, request).await;
+        let body = test::read_body(response).await;
+        let context: serde_json::Value =
+            serde_json::from_slice(&body).expect("session context JSON");
+        assert_eq!(context["username"], "alice@example.com");
+        assert_eq!(context["roles"], serde_json::json!(["CryptoOfficer"]));
+        assert_eq!(context["domain"], "acme.com");
     }
 
     #[actix_web::test]

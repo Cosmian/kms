@@ -2515,7 +2515,9 @@ mod tests {
             .set_payload(r#"{"data":{"k":"v"}}"#)
             .to_request();
         let response = test::call_service(&app, put).await;
-        assert_eq!(response.status(), StatusCode::OK);
+        let status = response.status();
+        let body = test::read_body(response).await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
 
         let list = test::TestRequest::get()
             .uri("/v1/kv/metadata/?list=true")

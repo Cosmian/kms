@@ -90,6 +90,8 @@ pub(crate) async fn login(
         csrf_token: Some(csrf_token),
         nonce: Some(nonce),
         user_id: None,
+        roles: Vec::new(),
+        domain: None,
     };
     let Ok(set_cookie) = session_cookie.set_cookie(&session) else {
         return HttpResponse::InternalServerError().body("Failed to create the session cookie");
@@ -389,9 +391,9 @@ struct AuthVerifierLoginResponse {
 /// mirroring `auth_verifier_login()` in `kms/crate/clients/client/src/http_client/login.rs` —
 /// then validates the JWT the AS returns via `Set-Cookie: _ea_=<jwt>` using the same
 /// JWKS-backed trust logic as the bearer-token `AuthVerifier` middleware
-/// (`verify_auth_verifier_jwt_subject`). Only the resulting `sub` (username) is stored in the
-/// session; the JWT itself never reaches the browser, keeping the same BFF guarantee
-/// as the OIDC flow (`callback`, above).
+/// (`verify_auth_verifier_jwt`). The resulting `sub` (username), `roles`, and `domain`
+/// are stored in the server-side session so subsequent browser requests carry the full
+/// OPA context via `SessionAuth`; the JWT itself never reaches the browser.
 #[post("/login_as")]
 pub(crate) async fn login_as(
     session_cookie: web::Data<UiSessionCookie>,
@@ -530,27 +532,26 @@ pub(crate) async fn login_as(
                 );
             };
 
-            let user_id = match crate::middlewares::verify_auth_verifier_jwt_subject(auth_verifier, &token).await
-            {
-                Ok(sub) => sub,
-                Err(e) => {
-                    return HttpResponse::Unauthorized().json(
-                        serde_json::json!({ "error": format!("Failed to validate the Auth Verifier server token: {e}") }),
-                    );
-                }
-            };
-            let Ok(user_id) = UserId::try_new(user_id.as_str()) else {
+            let claims =
+                match crate::middlewares::verify_auth_verifier_jwt(auth_verifier, &token).await {
+                    Ok(claims) => claims,
+                    Err(error) => {
+                        return HttpResponse::Unauthorized().json(
+                            serde_json::json!({ "error": format!("Failed to validate the Auth Verifier server token: {error}") }),
+                        );
+                    }
+                };
+            let Ok(user_id) = UserId::try_new(claims.sub) else {
                 return HttpResponse::Unauthorized().json(
                     serde_json::json!({ "error": "Empty subject claim in Auth Verifier token" }),
                 );
             };
-            if let Err(error) = reject_reserved_service_identity(&user_id) {
-                return HttpResponse::Unauthorized().json(
-                    serde_json::json!({ "error": format!("Forbidden user identity: {error}") }),
-                );
-            }
-
-            let Some(set_cookie) = login_cookie(&session_cookie, user_id) else {
+            let Some(set_cookie) = login_cookie_with_claims(
+                &session_cookie,
+                user_id,
+                claims.roles,
+                claims.domain,
+            ) else {
                 return session_store_failure();
             };
 
@@ -637,6 +638,7 @@ async fn auth_verifier_session_user(
         .await
         .inspect_err(|e| debug!("Auth Verifier session cookie rejected: {e}"))
         .ok()
+        .map(|authenticated| authenticated.username)
 }
 
 /// Start SAML single sign-on through the Auth Verifier server.
@@ -818,11 +820,22 @@ fn expired_auth_verifier_session_cookie() -> String {
     )
 }
 
-/// `Set-Cookie` value of a session holding only the authenticated `user_id`.
+/// `Set-Cookie` value of a session holding the authenticated `user_id`.
 fn login_cookie(session_cookie: &UiSessionCookie, user_id: UserId) -> Option<String> {
+    login_cookie_with_claims(session_cookie, user_id, Vec::new(), None)
+}
+
+fn login_cookie_with_claims(
+    session_cookie: &UiSessionCookie,
+    user_id: UserId,
+    roles: Vec<String>,
+    domain: Option<String>,
+) -> Option<String> {
     session_cookie
         .set_cookie(&UiSession {
             user_id: Some(user_id),
+            roles,
+            domain,
             ..UiSession::default()
         })
         .ok()

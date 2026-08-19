@@ -1888,6 +1888,7 @@ fn apply_owned_ops(
                         state_s,
                         owner,
                         wrapping_key_id,
+                        "",
                     ],
                 )?;
                 for tag in tags {
