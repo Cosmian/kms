@@ -284,6 +284,10 @@ impl KMS {
         let is_privileged =
             *user == self.params.default_username || co_users.iter().any(|u| u == user.as_str());
 
+        if is_privileged {
+            return Ok(());
+        }
+
         // When OPA is active (enforcing or exclusive mode), OPA is the
         // authoritative gatekeeper for Create for every non-privileged user.
         // This ensures that roles like Auditor, User, or no-role are denied by
