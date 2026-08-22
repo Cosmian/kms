@@ -169,7 +169,7 @@ const Sidebar: React.FC<{ isFips?: boolean; isDarkMode?: boolean }> = ({ isFips 
             width={siderWidth}
             collapsedWidth={80}
             className="h-full"
-            style={{ position: "sticky", top: 0, overflow: "auto" }}
+            style={{ position: "sticky", top: 0, overflow: "auto", background: "var(--cosmian-sidebar-bg)" }}
         >
             <Menu
                 mode="inline"
