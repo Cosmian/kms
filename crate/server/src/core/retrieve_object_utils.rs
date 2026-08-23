@@ -625,3 +625,125 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod opa_input_tests {
+    use cosmian_kms_server_database::reexport::{
+        cosmian_kmip::{
+            kmip_0::kmip_types::State,
+            kmip_2_1::{
+                KmipOperation,
+                kmip_attributes::Attributes,
+                kmip_objects::{Object, OpaqueObject},
+                kmip_types::OpaqueDataType,
+            },
+        },
+        cosmian_kms_interfaces::ObjectWithMetadata,
+    };
+
+    use super::build_opa_input;
+
+    fn make_owm(uid: &str, owner: &str, domain: &str) -> ObjectWithMetadata {
+        ObjectWithMetadata::new(
+            uid.to_owned(),
+            Object::OpaqueObject(OpaqueObject {
+                opaque_data_type: OpaqueDataType::Unknown,
+                opaque_data_value: uid.as_bytes().to_vec(),
+            }),
+            owner.to_owned(),
+            State::Active,
+            Attributes::default(),
+            domain.to_owned(),
+        )
+    }
+
+    #[test]
+    fn test_build_opa_input_objectless_uses_wildcard_uid() {
+        let input = build_opa_input(
+            "alice@acme.com",
+            &["CryptoOfficer".to_owned()],
+            Some("acme.com"),
+            None,
+            KmipOperation::Create,
+        );
+        assert_eq!(input.object_uid, "*");
+        assert_eq!(input.object_domain, "acme.com");
+        assert!(!input.is_owner);
+    }
+
+    #[test]
+    fn test_build_opa_input_objectless_no_domain_defaults_to_empty_string() {
+        let input = build_opa_input("alice@acme.com", &[], None, None, KmipOperation::Create);
+        assert_eq!(input.user_domain, "");
+        assert_eq!(input.object_domain, "");
+        assert_eq!(input.object_uid, "*");
+    }
+
+    #[test]
+    fn test_build_opa_input_owner_and_non_owner() {
+        let owm = make_owm("uid-001", "alice@acme.com", "acme.com");
+        let owner = build_opa_input(
+            "alice@acme.com",
+            &[],
+            Some("acme.com"),
+            Some(&owm),
+            KmipOperation::Get,
+        );
+        assert!(owner.is_owner);
+        assert_eq!(owner.object_uid, "uid-001");
+        assert_eq!(owner.object_domain, "acme.com");
+
+        let non_owner = build_opa_input(
+            "bob@acme.com",
+            &[],
+            Some("acme.com"),
+            Some(&owm),
+            KmipOperation::Get,
+        );
+        assert!(!non_owner.is_owner);
+        assert_eq!(non_owner.object_uid, "uid-001");
+    }
+
+    #[test]
+    fn test_build_opa_input_object_domain_comes_from_metadata() {
+        let owm = make_owm("uid-003", "alice@other.com", "other.com");
+        let input = build_opa_input(
+            "bob@acme.com",
+            &[],
+            Some("acme.com"),
+            Some(&owm),
+            KmipOperation::Get,
+        );
+        assert_eq!(input.user_domain, "acme.com");
+        assert_eq!(input.object_domain, "other.com");
+    }
+
+    #[test]
+    fn test_build_opa_input_operation_uses_policy_name() {
+        let cases = [
+            (KmipOperation::Create, "create"),
+            (KmipOperation::Get, "get"),
+            (KmipOperation::GetAttributes, "get_attributes"),
+            (KmipOperation::Destroy, "destroy"),
+            (KmipOperation::Locate, "locate"),
+        ];
+        for (operation, expected) in cases {
+            let input = build_opa_input("u", &[], None, None, operation);
+            assert_eq!(input.operation, expected);
+        }
+    }
+
+    #[test]
+    fn test_build_opa_input_preserves_roles_and_user_identity() {
+        let roles = vec!["CryptoOfficer".to_owned(), "Auditor".to_owned()];
+        let input = build_opa_input(
+            "alice@tenant.example",
+            &roles,
+            None,
+            None,
+            KmipOperation::Create,
+        );
+        assert_eq!(input.roles, roles);
+        assert_eq!(input.user, "alice@tenant.example");
+    }
+}

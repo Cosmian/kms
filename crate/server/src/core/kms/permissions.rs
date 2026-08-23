@@ -276,17 +276,9 @@ impl KMS {
     pub(crate) async fn enforce_create_permission(&self, user: &UserId) -> KResult<()> {
         let co_users = &self.params.crypto_officer.users;
 
-        // The `default_username` (unauthenticated / local access) and users
-        // explicitly listed as KMS-native CryptoOfficers always retain the
-        // `Create` right. CryptoOfficers are a server-level role (e.g. split-key
-        // ceremony participants) that must be able to create keys regardless of
-        // the OPA RBAC roles carried in the request's JWT.
-        let is_privileged =
-            *user == self.params.default_username || co_users.iter().any(|u| u == user.as_str());
-
-        if is_privileged {
-            return Ok(());
-        }
+        // Configured CO candidates are KMS-native and retain the Create right
+        // regardless of the OPA RBAC roles carried in the request's JWT.
+        let is_crypto_officer = co_users.iter().any(|u| u == user.as_str());
 
         // When OPA is active (enforcing or exclusive mode), OPA is the
         // authoritative gatekeeper for Create for every non-privileged user.
@@ -298,6 +290,9 @@ impl KMS {
             .as_ref()
             .map_or(OpaMode::Disabled, |p| p.mode);
         if self.opa_client.is_some() && opa_mode != OpaMode::Disabled {
+            if is_crypto_officer {
+                return Ok(());
+            }
             if user_has_permission(user, None, &KmipOperation::Create, self).await? {
                 return Ok(());
             }
@@ -307,7 +302,8 @@ impl KMS {
         }
 
         if !co_users.is_empty() {
-            if is_privileged
+            if *user == self.params.default_username
+                || is_crypto_officer
                 || user_has_permission(user, None, &KmipOperation::Create, self).await?
             {
                 return Ok(());
