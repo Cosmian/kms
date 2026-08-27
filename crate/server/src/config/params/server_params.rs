@@ -351,11 +351,10 @@ pub struct ServerParams {
     /// When `Some`, all ceremony activation records are AES-256-GCM sealed before storage
     /// and verified on read — preventing forgery and protecting participant identities.
     pub ceremony_keys: Option<Arc<CeremonyKeys>>,
-
-    /// UID of the KMS symmetric key used as the ceremony record sealing key.
+    /// UID of a KMS symmetric key used to derive ceremony sealing keys at startup.
     ///
-    /// When set, `ceremony_key_id` takes precedence over `ceremony_secret`.
-    /// The key is fetched from the object store after database initialization.
+    /// When set, this takes precedence over `ceremony_secret`; raw key bytes are fetched
+    /// from the object store and converted into [`CeremonyKeys`].
     pub ceremony_key_id: Option<String>,
 
     /// AWS XKS parameters, if any
@@ -1029,6 +1028,7 @@ impl ServerParams {
                 }
             },
             ceremony_key_id: conf.roles.ceremony_key_id.clone(),
+            ui_session_salt: conf.ui_config.ui_session_salt,
             proxy_params: ProxyParams::try_from(&conf.proxy)
                 .context("failed to create ProxyParams")?,
             aws_xks_params: if conf.aws_xks_config.enable {
