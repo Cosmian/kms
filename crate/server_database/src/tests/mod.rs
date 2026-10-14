@@ -5,6 +5,9 @@ use tempfile::TempDir;
 
 use self::{
     database_tests::{crud, get_or_insert_parameter, tx_and_list, upsert},
+    domain_migration_test::{
+        mysql_domain_column_upgrade, pgsql_domain_column_upgrade, sqlite_domain_column_upgrade,
+    },
     find_attributes_test::find_attributes,
     json_access_test::json_access,
     owner_test::owner,
@@ -35,6 +38,7 @@ use crate::{
 };
 
 mod database_tests;
+mod domain_migration_test;
 mod find_attributes_test;
 mod json_access_test;
 mod list_uids_for_tags_test;
@@ -230,6 +234,8 @@ pub(crate) fn legacy_certificate_object() -> cosmian_kmip::kmip_2_1::kmip_object
 pub(crate) async fn test_db_postgresql() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
     // log_init(Some("trace"));
+    // This drops a column in the shared test database, so run before the other DB tests.
+    pgsql_domain_column_upgrade(pgsql_url()).await?;
     Box::pin(json_access(&get_pgsql().await?)).await?;
     find_attributes(&get_pgsql().await?).await?;
     owner(&get_pgsql().await?).await?;
@@ -260,6 +266,15 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
     })
     .await?;
     Ok(())
+}
+
+/// A SQLite database created before the RBAC `domain` attribute has no
+/// `objects.domain` column: opening it must add the column and keep the data.
+#[tokio::test]
+async fn test_sqlite_domain_column_migration() -> DbResult<()> {
+    log_init(Some("info"));
+    let dir = TempDir::new()?;
+    sqlite_domain_column_upgrade(&dir.path().join("test_domain_migration.db")).await
 }
 
 // Multi-host PostgreSQL tests — require two running PostgreSQL instances:
@@ -1145,6 +1160,8 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
 #[tokio::test]
 pub(crate) async fn test_db_mysql() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
+    // This drops a column in the shared test database, so run before the other DB tests.
+    mysql_domain_column_upgrade(mysql_url()).await?;
     Box::pin(json_access(&get_mysql().await?)).await?;
     find_attributes(&get_mysql().await?).await?;
     owner(&get_mysql().await?).await?;

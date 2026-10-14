@@ -667,6 +667,17 @@ Options:
       --aws-xks-sigv4-secret-access-key <AWS_XKS_SIGV4_SECRET_ACCESS_KEY>
           [env: KMS_AWS_XKS_SIGV4_SECRET_ACCESS_KEY=]
 
+      --opa-url <OPA_URL>
+          OPA sidecar base URL. Setting this enables OPA authorization. Example: `http://localhost:8181`
+
+          [env: KMS_OPA_URL=]
+
+      --opa-mode <OPA_MODE>
+          OPA evaluation mode: `"exclusive"` (OPA only) or `"enforcing"` (OPA is authoritative: an OPA allow is sufficient, with no ownership or DB grant check, and an OPA denial, error or timeout is final). In `"enforcing"` mode the KMS permission logic still applies to native Crypto Officers (and the candidates listed in `crypto_officer.users`) on non-HSM objects, who skip OPA, and to HSM-backed objects, which must also pass it after OPA allows. Ignored when `--opa-url` is not set
+
+          [env: KMS_OPA_MODE=]
+          [default: disabled]
+
       --kmip-policy-id <POLICY_ID>
           KMIP algorithm policy selector.
 
