@@ -41,10 +41,10 @@ pub(crate) struct UiSession {
     /// The authenticated user, once logged in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) user_id: Option<UserId>,
-    /// RBAC roles from an Auth Verifier login.
+    /// RBAC roles from a validated Auth Verifier or JWT-SVID login.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) roles: Vec<String>,
-    /// Domain from the Auth Verifier `as_rid` claim.
+    /// Domain from the Auth Verifier or JWT-SVID `as_rid` claim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) domain: Option<String>,
     /// OIDC PKCE verifier of the login in progress.

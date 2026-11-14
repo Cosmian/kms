@@ -86,12 +86,12 @@ fn spiffe_authenticated_user(user_claim: &UserClaim) -> KResult<AuthenticatedUse
         .as_ref()
         .is_some_and(|aud| aud.iter().any(|audience| !audience.is_empty()))
     {
-        warn!("JWT-SVID for {sub} rejected: missing or empty 'aud' claim");
+        warn!("JWT-SVID for {sub:?} rejected: missing or empty 'aud' claim");
         return Err(KmsError::InvalidRequest(
             "JWT-SVID must carry a non-empty 'aud' claim".to_owned(),
         ));
     }
-    debug!("JWT-SVID access granted to {sub}!");
+    debug!("JWT-SVID access granted to {sub:?}!");
     let username = UserId::from(sub);
     reject_reserved_service_identity(&username)?;
     Ok(AuthenticatedUser {
@@ -113,10 +113,15 @@ fn resolve_authenticated_user(
     user_claim: &UserClaim,
     accept_spiffe_subject: bool,
 ) -> KResult<AuthenticatedUser> {
-    if let Some(email) = user_claim.email.as_deref() {
-        // Authentication successful with valid email
-        debug!("JWT Access granted to {email}!");
-        let username = UserId::from(email);
+    if let Some(email) = user_claim
+        .email
+        .as_deref()
+        .filter(|email| !email.trim().is_empty())
+    {
+        // Claims are attacker-influenced text: log them escaped (`{:?}`), never raw.
+        debug!("JWT Access granted to {email:?}!");
+        let username = UserId::try_new(email)
+            .map_err(|e| KmsError::Unauthorized(format!("JWT identity claim is unusable: {e}")))?;
         reject_reserved_service_identity(&username)?;
         return Ok(AuthenticatedUser {
             username,
@@ -308,6 +313,42 @@ mod tests {
         let user = resolve_authenticated_user(&user_claim, true).expect("must be accepted");
         assert_eq!(user.username, UserId::from("a@b.com"));
         assert_eq!(user.auth_method, AuthMethod::OidcJwt);
+    }
+
+    #[test]
+    fn blank_email_does_not_override_an_opted_in_spiffe_subject() {
+        for email in ["", "   "] {
+            let user_claim = claim(Some(SPIFFE_ID), Some(email));
+            let user = resolve_authenticated_user(&user_claim, true)
+                .expect("blank email must fall back to the opted-in SPIFFE subject");
+            assert_eq!(user.username, UserId::from(SPIFFE_ID));
+            assert_eq!(user.auth_method, AuthMethod::JwtSvid);
+        }
+    }
+
+    #[test]
+    fn blank_email_without_an_opted_in_spiffe_subject_is_rejected() {
+        for email in ["", "   "] {
+            let user_claim = claim(Some("user@example.com"), Some(email));
+            let error = resolve_authenticated_user(&user_claim, false)
+                .expect_err("blank email must not become an authenticated identity");
+            assert!(error.to_string().contains("No email in JWT"), "{error}");
+        }
+    }
+
+    #[test]
+    fn only_auth_server_domain_claim_names_populate_rbac_domain() {
+        let bare_domain: UserClaim = serde_json::from_value(serde_json::json!({
+            "domain": "untrusted.example",
+        }))
+        .expect("valid claims");
+        assert!(bare_domain.domain.is_none());
+
+        let auth_server_domain: UserClaim = serde_json::from_value(serde_json::json!({
+            "as_rid": "trusted.example",
+        }))
+        .expect("valid claims");
+        assert_eq!(auth_server_domain.domain.as_deref(), Some("trusted.example"));
     }
 
     #[test]
@@ -576,6 +617,33 @@ mod real_validation {
     fn accept(config: &JwtConfig, token: &str) -> crate::result::KResult<super::AuthenticatedUser> {
         let claim = config.validate_signed_token(token, true)?;
         spiffe_authenticated_user(&claim)
+    }
+
+    #[tokio::test]
+    async fn token_without_issuer_is_rejected_for_non_spiffe_auth() {
+        let key = generate_key();
+        let mut config = config(&key).await;
+        config.accept_spiffe_subject = false;
+        let mut claims = valid_claims();
+        claims.as_object_mut().expect("object").remove("iss");
+        let token = sign(&key, KID, Algorithm::ES256, &claims);
+
+        config
+            .validate_signed_token(&token, true)
+            .expect_err("non-SPIFFE tokens must carry the configured issuer");
+    }
+
+    #[tokio::test]
+    async fn token_without_configured_audience_is_rejected() {
+        let key = generate_key();
+        let config = config(&key).await;
+        let mut claims = valid_claims();
+        claims.as_object_mut().expect("object").remove("aud");
+        let token = sign(&key, KID, Algorithm::ES256, &claims);
+
+        config
+            .validate_signed_token(&token, true)
+            .expect_err("tokens must carry the configured audience");
     }
 
     #[tokio::test]

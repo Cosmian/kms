@@ -595,7 +595,12 @@ pub(crate) async fn login_svid(
 
     // Every login issues a brand-new sealed cookie and keeps nothing from a cookie presented
     // before authentication, so session fixation is impossible.
-    let Some(set_cookie) = login_cookie(&session_cookie, authenticated.username) else {
+    let Some(set_cookie) = login_cookie_with_claims(
+        &session_cookie,
+        authenticated.username,
+        authenticated.roles,
+        authenticated.domain,
+    ) else {
         return session_store_failure();
     };
 
@@ -1476,7 +1481,7 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
     }
 
-    /// SPIFFE JWT-SVID login through `login_svid`: a fresh cookie holding only the SPIFFE ID,
+    /// SPIFFE JWT-SVID login through `login_svid`: a fresh cookie holding the validated claims,
     /// whatever session cookie the browser presented, and no cookie for a rejected token.
     #[actix_web::test]
     async fn svid_login_issues_a_fresh_cookie_and_ignores_the_presented_one() {
@@ -1507,7 +1512,12 @@ mod tests {
         // Test builds decode tokens without checking the signature (see `jwt_token_auth`).
         let svid = jsonwebtoken::encode(
             &header,
-            &serde_json::json!({ "sub": SPIFFE_ID, "aud": ["cosmian-kms"] }),
+            &serde_json::json!({
+                "sub": SPIFFE_ID,
+                "aud": ["cosmian-kms"],
+                "roles": ["CryptoOfficer"],
+                "as_rid": "example.org"
+            }),
             &jsonwebtoken::EncodingKey::from_secret(b"test-secret"),
         )
         .expect("sign svid");
@@ -1535,6 +1545,8 @@ mod tests {
             opened(&session_cookie),
             Some(UiSession {
                 user_id: Some(UserId::from(SPIFFE_ID)),
+                roles: vec!["CryptoOfficer".to_owned()],
+                domain: Some("example.org".to_owned()),
                 ..UiSession::default()
             })
         );
