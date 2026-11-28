@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="412" viewBox="0 0 820 412" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Sign multi-part: Init, middle and Final parts with a Correlation Value</title>
+  <desc id="d">A client signs a large message in several parts. The Init request returns a 16-byte Correlation Value; every later part sends it back unchanged, with the Final Indicator on the last one. The server buffers the input within its per-operation, per-user and total limits and returns the signature at the end. SignatureVerify follows the same sequence.</desc>
+  <defs>
+    <style>
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="p0">
+      <rect x="110" y="16" width="180" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="p1">
+      <rect x="530" y="16" width="180" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="200" y1="68" x2="200" y2="396"/>
+    <line class="life" x1="620" y1="68" x2="620" y2="396"/>
+    <rect x="615" y="106" width="10" height="52" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="615" y="186" width="10" height="52" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="615" y="266" width="10" height="52" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M200 114H615" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M615 150H205" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M200 194H615" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M615 230H205" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M200 274H615" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M615 310H205" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="110" y="16" width="180" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="110" y="16" width="180" height="4" fill="#1565c0" clip-path="url(#p0)"/>
+    <use href="#i-app" x="124" y="32" width="20" height="20"/>
+    <text class="t" x="152" y="47">KMIP client</text>
+    <rect x="530" y="16" width="180" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="530" y="16" width="180" height="4" fill="#f14611" clip-path="url(#p1)"/>
+    <use href="#i-kms" x="544" y="32" width="20" height="20"/>
+    <text class="t" x="572" y="47">Eviden KMS</text>
+    <rect x="330" y="332" width="270" height="48" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="407" y="106" text-anchor="middle">Sign: Data, Init Indicator</text>
+    <circle cx="178" cy="114" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="118" text-anchor="middle">1</text>
+    <text class="lbl" x="410" y="142" text-anchor="middle">Correlation Value (16 bytes)</text>
+    <circle cx="642" cy="150" r="10" fill="#f14611"/>
+    <text class="num" x="642" y="154" text-anchor="middle">2</text>
+    <text class="lbl" x="407" y="186" text-anchor="middle">Sign: Data, Correlation Value</text>
+    <circle cx="178" cy="194" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="198" text-anchor="middle">3</text>
+    <text class="lbl" x="410" y="222" text-anchor="middle">Correlation Value</text>
+    <circle cx="642" cy="230" r="10" fill="#f14611"/>
+    <text class="num" x="642" y="234" text-anchor="middle">4</text>
+    <text class="lbl" x="407" y="266" text-anchor="middle">Sign: Data, Correlation Value, Final Indicator</text>
+    <circle cx="178" cy="274" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="278" text-anchor="middle">5</text>
+    <text class="lbl" x="410" y="302" text-anchor="middle">SignatureData</text>
+    <circle cx="642" cy="310" r="10" fill="#f14611"/>
+    <text class="num" x="642" y="314" text-anchor="middle">6</text>
+    <text class="s" x="465" y="354" text-anchor="middle">Input buffered: 16 MiB per operation,</text>
+    <text class="s" x="465" y="370" text-anchor="middle">64 MiB per user, 256 MiB in total</text>
+  </g>
+</svg>

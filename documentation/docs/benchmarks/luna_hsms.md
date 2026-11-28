@@ -5,6 +5,8 @@ benchmarked from the KMS host. Values were read on 2026-10-13 with `lunacm` (`sl
 `partition showinfo`, `partition showpolicies`) on slot 0, without logging in. Addresses, serial
 numbers and host names are anonymized.
 
+![Luna HSM benchmark setup: KMS host with Luna Client, two Luna Network HSMs](diagrams/luna_hsms_overview.svg)
+
 | | Luna 1 | Luna 2 |
 | --- | --- | --- |
 | Benchmark reports | [ckms_bench_hsm_delegated_luna](ckms_bench_hsm_delegated_luna/report.md) (ECDSA) | [ckms_bench_hsm_delegated_luna_pqc](ckms_bench_hsm_delegated_luna_pqc/report.md) (ECDSA, EdDSA), [ckms_bench_hsm_delegated_luna2_ed25519](ckms_bench_hsm_delegated_luna2_ed25519/report.md) (EdDSA), [ckms_bench_hsm_delegated_luna2_aesgcm](ckms_bench_hsm_delegated_luna2_aesgcm/report.md) (AES-GCM) |

@@ -2,6 +2,8 @@
 
 This guide demonstrates how to configure PostgreSQL 17 with Percona's `pg_tde` extension to use Eviden KMS for transparent data encryption (TDE).
 
+![pg_tde in PostgreSQL 17 gets its principal key from Eviden KMS over KMIP](diagrams/percona_overview.svg)
+
 ## Overview
 
 | Item | Details |

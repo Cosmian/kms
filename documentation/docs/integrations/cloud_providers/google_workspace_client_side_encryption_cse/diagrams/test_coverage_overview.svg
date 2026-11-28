@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="456" viewBox="0 0 820 456" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Google CSE automated tests: what runs offline and what needs Google</title>
+  <desc id="d">Server endpoint tests run the real Actix HTTP stack against a local identity provider. The ckms google tests run the clap actions and the ckms binary against a mock Gmail API server. Only the real Google token test, run in CI with credentials, reaches Google.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+    <feOffset in="b" dy="1" result="o"/>
+    <feComponentTransfer in="o" result="a">
+      <feFuncA type="linear" slope=".18"/>
+    </feComponentTransfer>
+    <feMerge>
+      <feMergeNode in="a"/>
+      <feMergeNode in="SourceGraphic"/>
+    </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1"><rect x="292" y="64" width="236" height="88" rx="10"/></clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="788" height="268" rx="14" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="zl" x="28" y="36" fill="#1a7f37">OFFLINE: NO GOOGLE ACCOUNT, NO CI SECRETS</text>
+    <rect class="zone" x="16" y="308" width="788" height="132" rx="14" fill="#fff8c5" stroke="#9a6700"/>
+    <text class="zl" x="28" y="328" fill="#9a6700">CI ONLY: REAL GOOGLE CREDENTIALS</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M268 108L292 108" marker-end="url(#ah)"/>
+    <path class="edge" d="M268 220L292 220" marker-end="url(#ah)"/>
+    <path class="edge" d="M268 380L292 380" marker-end="url(#ah)"/>
+    <path class="edge" d="M552 108L528 108" marker-end="url(#ah)"/>
+    <path class="edge" d="M528 220L552 220" marker-end="url(#ah)"/>
+    <path class="edge" d="M528 380L552 380" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="32" y="64" width="236" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="44" y="98" width="20" height="20"/>
+    <text class="t" x="72" y="96">cargo test</text>
+    <text class="s" x="72" y="112">-p cosmian_kms_server</text>
+    <text class="s" x="72" y="128">google_cse</text>
+    <rect x="292" y="64" width="236" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="292" y="64" width="236" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="304" y="98" width="20" height="20"/>
+    <text class="t" x="332" y="96">KACLS endpoints</text>
+    <text class="s" x="332" y="112">/google_cse/* served by</text>
+    <text class="s" x="332" y="128">the real Actix HTTP stack</text>
+    <rect x="552" y="64" width="236" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-shield" x="564" y="98" width="20" height="20"/>
+    <text class="t" x="592" y="96">Local identity provider</text>
+    <text class="s" x="592" y="112">locally generated RSA key</text>
+    <text class="s" x="592" y="128">JWKS loaded in memory</text>
+    <rect x="32" y="176" width="236" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="44" y="210" width="20" height="20"/>
+    <text class="t" x="72" y="208">cargo test</text>
+    <text class="s" x="72" y="224">-p cosmian_kms_cli_actions</text>
+    <text class="s" x="72" y="240">-p ckms (google_cmd)</text>
+    <rect x="292" y="176" width="236" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="304" y="210" width="20" height="20"/>
+    <text class="t" x="332" y="208">ckms google commands</text>
+    <text class="s" x="332" y="224">key-pairs, identities</text>
+    <text class="s" x="332" y="240">clap actions, ckms binary</text>
+    <rect x="552" y="176" width="236" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="564" y="210" width="20" height="20"/>
+    <text class="t" x="592" y="208">Mock Gmail API server</text>
+    <text class="s" x="592" y="224">token endpoint: token_uri</text>
+    <text class="s" x="592" y="240">gmail_api_base_url field</text>
+    <rect x="32" y="344" width="236" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="44" y="370" width="20" height="20"/>
+    <text class="t" x="72" y="376">mise run</text>
+    <text class="s" x="72" y="392">test:cloud:google-cse</text>
+    <rect x="292" y="344" width="236" height="72" rx="10" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="304" y="370" width="20" height="20"/>
+    <text class="t" x="332" y="368">Real Google token test</text>
+    <text class="s" x="332" y="384">skipped with a warning</text>
+    <text class="s" x="332" y="400">without credentials</text>
+    <rect x="552" y="344" width="236" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cloud" x="564" y="370" width="20" height="20"/>
+    <text class="t" x="592" y="368">Google</text>
+    <text class="s" x="592" y="384">TEST_GOOGLE_OAUTH_*</text>
+    <text class="s" x="592" y="400">secrets (CI only)</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

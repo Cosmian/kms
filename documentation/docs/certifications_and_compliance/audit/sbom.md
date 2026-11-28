@@ -10,6 +10,8 @@ Eviden KMS ships SBOMs for every release to support:
 - **License compliance**: audit open-source licenses across the full dependency tree.
 - **Regulatory requirements**: satisfy NTIA, CISA, and EU CRA SBOM mandates for critical software.
 
+![Nix build outputs become SBOM files; vulnxscan and dedup_cves.py add CVEs](diagrams/sbom_overview.svg)
+
 ## Artifacts
 
 SBOMs are generated from **Nix build outputs**, providing a complete and reproducible view of

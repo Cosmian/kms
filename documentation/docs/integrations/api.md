@@ -4,6 +4,8 @@ The Eviden KMS server exposes multiple API interfaces over HTTP/TLS and TCP, inc
 
 This page provides an architectural overview of all available API endpoints, the request processing pipeline, and the server-side API security measures enforced across all routes.
 
+![Eviden KMS API surface: clients, middleware pipeline, endpoint groups and database](diagrams/api_overview.svg)
+
 ---
 
 ## API Endpoints

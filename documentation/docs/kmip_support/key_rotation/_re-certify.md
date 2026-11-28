@@ -1,5 +1,7 @@
 # Re-Certify
 
+![Re-Certify: a replacement certificate issued from an existing certificate](diagrams/re-certify_overview.svg)
+
 ## Specification
 
 This request is used to generate a **replacement certificate** for an existing
@@ -9,6 +11,8 @@ source is an already-issued certificate rather than a public key or CSR.
 The server creates a new certificate with a **fresh Unique Identifier**, copies
 the subject public key and the requested validity period from the existing
 certificate, and re-signs it using the specified (or inherited) issuer key.
+
+![Re-Certify: the KMS issues the replacement certificate and links both](diagrams/re-certify_recertify-flow.svg)
 
 > **\[KMIP 2.1], §6.1.6, "Certify"** — "This request supports the certification
 > of a new public key, as well as the certification of a public key that has

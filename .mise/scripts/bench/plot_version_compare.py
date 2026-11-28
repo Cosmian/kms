@@ -709,14 +709,17 @@ ARCH_TEMPLATES = Path(__file__).resolve().parent / 'architecture'
 
 
 def _write_architecture_svg(out_dir: Path, template: str, **fields: str) -> list[str]:
-    """Render architecture/<template>.svg into <out_dir>/diagrams/architecture.svg; return the Markdown image lines."""
+    """Render architecture/<template>.svg into <out_dir>/diagrams/architecture.svg.
+
+    Returns no Markdown lines: generate_report embeds the image in the report introduction.
+    """
     svg = string.Template((ARCH_TEMPLATES / f'{template}.svg').read_text()).substitute(
         {k: escape(v) for k, v in fields.items()}
     )
     diagrams = out_dir / 'diagrams'
     diagrams.mkdir(parents=True, exist_ok=True)
     (diagrams / 'architecture.svg').write_text(svg)
-    return ['![Benchmark architecture](diagrams/architecture.svg)', '']
+    return []
 
 
 def _render_architecture_section(
@@ -1499,6 +1502,8 @@ def generate_report(
         '',
         f"**Versions**: {', '.join(f'`v{v}`' if v[0:1].isdigit() else f'`{v}`' for v in versions)}  ",
         f"**Generated**: {date.today().isoformat()}",
+        '',
+        '![Benchmark architecture](diagrams/architecture.svg)',
         *sep,
     ]
 

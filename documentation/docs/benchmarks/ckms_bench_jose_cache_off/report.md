@@ -3,6 +3,8 @@
 **Versions**: `v5.29.0`
 **Generated**: 2026-11-10
 
+![Benchmark architecture](diagrams/architecture.svg)
+
 ---
 
 ## Benchmark Environment
@@ -82,8 +84,6 @@ Vulnerability Vmscape:                   Mitigation; IBPB before exit to userspa
 ---
 
 ## Architecture
-
-![Benchmark architecture](diagrams/architecture.svg)
 
 - **ckms**: concurrent load driver sending JWE requests to the JOSE endpoints
 - **JOSE REST API**: `POST /v1/crypto/encrypt` and `POST /v1/crypto/decrypt`

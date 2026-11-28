@@ -2,6 +2,8 @@
 
 This page explains why HSM keysets work the way they do. The rules themselves are listed in the [HSM keysets reference](hsm_keysets_reference.md); the commands are in [How to rotate HSM keys](hsm_keysets_how_to.md).
 
+![HSM keysets: the token holds the keyset state, the KMS scans the slot](diagrams/hsm_keysets_explanation_overview.svg)
+
 ## Why the token carries the keyset state
 
 A SQL key stores its rotation state in KMIP attributes (`x-rotate-name`, `x-rotate-generation`, `x-rotate-interval`, …) next to the key in the database. An HSM key has no such place: a PKCS#11 object exposes a fixed set of attributes (`CKA_CLASS`, `CKA_KEY_TYPE`, `CKA_ID`, `CKA_LABEL`, `CKA_START_DATE`, `CKA_END_DATE`, …), and the KMS keeps no database row for it.
@@ -40,6 +42,8 @@ For the same reason a re-key must start from the head. Rotating an old generatio
 ## Why bare-name decryption needs wrong-key detection
 
 Decrypt by a bare keyset name tries each generation, newest first, and keeps the first result that does not fail. That only works if decrypting with the wrong key fails. Authenticated modes (GCM, GCM-SIV, CCM, AEAD) and NIST key wrap check an integrity value, so a wrong key is always detected. Other block cipher modes return garbage instead: CTR and similar modes never fail, and CBC with PKCS#5 padding accepts a wrong key whenever the garbage happens to end with valid padding. RSA PKCS#1 v1.5 padding has the same weakness. For these modes the walk could return wrong plaintext as if it were correct, so the server refuses it and asks for the generation to be named. The rule applies to SQL keysets as well (see [Bare-name decryption and wrong-key detection](index.md#bare-name-decryption-and-wrong-key-detection)).
+
+![Decrypt by bare keyset name: generations tried newest first](diagrams/hsm_keysets_explanation_bare-decrypt.svg)
 
 Verification is different: a wrong key yields `Invalid`, never a false `Valid`. So Signature Verify and MAC Verify by bare name keep walking until a generation answers `Valid`, and answer `Invalid` only when none does.
 

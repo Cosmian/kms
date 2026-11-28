@@ -6,34 +6,9 @@ This integration allows organizations to maintain complete physical control over
 
 The Eviden KMS implementation follows and implements the Microsoft EKM Proxy API Specification for v0.1-preview.
 
+![Azure EKM: Azure Managed HSM reaches Eviden KMS through the EKM Proxy API](diagrams/ekm_overview.svg)
+
 ## High level architecture
-
-![High level architecture](high_level_arch.png)
-<!--
-Mermaid chart of high level architecture diagram
-
-%%{init: {'themeVariables': { 'edgeLabelBackground': '#fff9c4' } }}%%
-flowchart LR
-  subgraph AZ["Azure infrastructure"]
-    direction LR
-    A["Azure service with CMK"]
-    B["Managed HSM<br/>(External Key)"]
-    A <-> B
-  end
-
-  subgraph DC["Customer infrastructure"]
-    direction TB
-    P["Eviden KMS"]
-  end
-
-  B <->|"Proxy API<br>(mTLS)"| P
-
-  style AZ fill:#e3f2fd,stroke:#1976d2
-  style DC fill:#ffe0cc,stroke:#e34319
-  style P fill:#e34319,stroke:#b8330f,color:#fff
-  style A fill:#fff,stroke:#1976d2
-  style B fill:#fff,stroke:#1976d2
--->
 
 The customer's Azure services (configured with Customer Managed Keys) communicate with Azure Managed HSM to perform encryption/decryption operations. A full list of Azure services that support CMK [can be consulted on this page](https://learn.microsoft.com/en-us/azure/security/fundamentals/encryption-customer-managed-keys-support).
 
@@ -89,6 +64,8 @@ The parameters between brackets {} can be edited on the KMS configuration and mu
 > **⚠️ Notice:** For RSA operations, always use the **private key reference** as `{key-name}` in **all** endpoints, including wrap operations. The KMS will automatically derive and use the associated public key for encryption (wrap) operations. Passing the public key ID might lead to errors.
 
 ## Getting started
+
+![Connecting an Azure Managed HSM to the Eviden KMS EKM proxy](diagrams/ekm_connection-setup.svg)
 
 ### Certificates overview
 

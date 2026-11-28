@@ -5,6 +5,8 @@ compliant with [RFC 6960](https://www.rfc-editor.org/rfc/rfc6960), [RFC 9654](ht
 and [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280). It complements CRL-based revocation with real-time, per-certificate
 status queries and does not require an external OCSP service.
 
+![OCSP responder of the KMS: public routes, status lookup and signing](diagrams/pki-ocsp_overview.svg)
+
 ## Protocol flow
 
 A relying party (a TLS stack, browser, or the `openssl ocsp` client) sends a request

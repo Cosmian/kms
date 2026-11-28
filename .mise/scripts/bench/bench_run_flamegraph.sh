@@ -359,6 +359,8 @@ cat >"${OUT_MD}" <<MDEOF
 This page documents the multi-CPU scaling characteristics of the Cosmian KMS and explains how to
 reproduce the results and generate flamegraphs yourself.
 
+![CPU scaling benchmark: Criterion bench, in-process KMS, perf flamegraphs](diagrams/cpu_scaling_overview.svg)
+
 ## Why this matters
 
 A KMS deployed in production must handle concurrent cryptographic requests from many clients at the
@@ -401,6 +403,8 @@ For each worker count in \`{1, 2, 4, 8}\`:
 3. **16 concurrent** \`reqwest\` HTTP tasks are dispatched per Criterion iteration via
    \`iter_custom + join_all\`, so the server is always saturated.
 4. Criterion reports wall-clock throughput in **elements/s** (= concurrent requests per second).
+
+![CPU scaling benchmark: one Criterion measurement per worker count](diagrams/cpu_scaling_measurement.svg)
 
 ### Flamegraph generation
 

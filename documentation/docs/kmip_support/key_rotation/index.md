@@ -24,6 +24,8 @@ On every rotation the server:
 > losing request receives, are explained in
 > [Concurrent Re-Key and Conflicts](concurrent_rekey.md).
 
+![Key rotation: Re-Key, Re-Key Key Pair and ReCertify create a linked replacement](diagrams/index_overview.svg)
+
 ---
 
 ## State restrictions

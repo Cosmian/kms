@@ -3,6 +3,8 @@
 Store sensitive configuration values — database passwords, API keys, tokens — in
 an external secret manager instead of plain text in the KMS TOML config file.
 
+![KMS resolves secret:// URIs from one external backend at startup](diagrams/secret_backends_overview.svg)
+
 ## How it works
 
 ![Secret URI resolution at server startup](diagrams/secret_backends_uri-resolution.svg)

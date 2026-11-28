@@ -18,6 +18,8 @@
 > spire-server from the SPIRE fork, starts KMS with the binary KMIP TCP socket,
 > and validates the SPIRE + KMS stack end-to-end with mTLS.
 
+![SPIRE KMIP KeyManager plugin: key custody in Eviden KMS over KMIP](diagrams/spire_spiffe_kmip_plugin_architecture.svg)
+
 ## Architecture overview
 
 SPIRE delegates one role to the KMIP server:
@@ -31,8 +33,6 @@ SPIRE's X.509 CA certificate is self-signed with the KMIP-held CA key.
 
 The plugin authenticates with a **mTLS client certificate**, which Eviden KMS requires on
 its KMIP socket.
-
-![SPIRE KMIP KeyManager plugin: key custody in Eviden KMS over KMIP](diagrams/spire_spiffe_kmip_plugin_architecture.svg)
 
 ## End-to-end flow
 

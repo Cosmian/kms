@@ -8,6 +8,8 @@ can optionally require a **split-key ceremony**: instead of one person activatin
 role alone, the key that grants it is split across several people, and all of them must
 cooperate to activate it.
 
+![Crypto Officer and Operator roles: CryptoOfficer is a superset of Operator](diagrams/key_ceremony_role-model.svg)
+
 ---
 
 ## Table of Contents
@@ -35,8 +37,6 @@ cooperate to activate it.
 ---
 
 ## The Officer/Operator two roles model
-
-![Crypto Officer and Operator roles: CryptoOfficer is a superset of Operator](diagrams/key_ceremony_role-model.svg)
 
 | Role              | Config key                 | Allowed KMIP operations                                                                                                                                                       | Can access other users' objects? |
 | ----------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------: |

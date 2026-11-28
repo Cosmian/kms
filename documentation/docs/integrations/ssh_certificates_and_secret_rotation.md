@@ -4,11 +4,11 @@ This guide covers the KMS SSH certificate API and a rotation pattern for the cre
 
 For the separate OpenSSH PKCS#11 integration, see [OpenSSH keys in the KMS](openssh.md). For KV configuration and supported Vault-compatible operations, see [Vault-compatible KV Secret Store](../configuration/secret_backends.md#vault-compatible-kv-secret-store).
 
+![Eviden KMS issues SSH certificates and publishes rotated secrets](diagrams/ssh_certificates_and_secret_rotation_overview.svg)
+
 ## Overview
 
 The KMS plays two independent roles here: it signs short-lived SSH user certificates with a CA key that never leaves the KMS, and it generates passwords that an external orchestrator rotates and publishes to KV v2.
-
-![Eviden KMS issues SSH certificates and publishes rotated secrets](diagrams/ssh_certificates_and_secret_rotation_overview.svg)
 
 ## Prerequisites
 

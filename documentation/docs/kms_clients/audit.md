@@ -3,6 +3,8 @@
 Inspect and verify the KMS audit trail, reading directly from its storage backend: the
 JSONL file or a `PostgreSQL` database. No running KMS server is required.
 
+![ckms audit reads the audit trail from a JSONL file or PostgreSQL](diagrams/audit_overview.svg)
+
 ## Choosing the audit source
 
 `export` and `verify` read from exactly one source: a JSONL file (`--path`) or a PostgreSQL
@@ -118,6 +120,8 @@ ckms audit export \
 
 Verify the SHA-256 hash chain of the audit trail — a JSONL file (or directory of files), or
 every instance's chain in a `PostgreSQL` audit database.
+
+![ckms audit verify checks the hash chain of a JSONL audit log](diagrams/audit_verify-chain.svg)
 
 Checks that:
 

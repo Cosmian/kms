@@ -7,6 +7,8 @@
 > endpoint. See the [Intune integration section](#microsoft-intune-integration)
 > for setup details.
 
+![Windows CNG KSP architecture: application, cosmian_cng.dll, Eviden KMS](diagrams/windows_cng_ksp_architecture.svg)
+
 ## Intune + CNG KSP architecture
 
 ![Intune provisions a certificate whose private key stays in Eviden KMS](diagrams/windows_cng_ksp_intune-provisioning.svg)
@@ -159,8 +161,6 @@ certificate), or unauthenticated (for local dev/test only).
 ---
 
 ## Architecture
-
-![Windows CNG KSP architecture: application, cosmian_cng.dll, Eviden KMS](diagrams/windows_cng_ksp_architecture.svg)
 
 > **Private keys never touch the local machine.** Only public key blobs are returned to Windows.
 

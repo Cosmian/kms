@@ -114,3 +114,13 @@ Open these before drawing; match their look.
 - `documentation/docs/installation/diagrams/high_availability_mode_cloud-lb.svg` (top-down architecture, primary path)
 - `documentation/docs/installation/diagrams/high_availability_mode_keepalived.svg` (dashed edges, active and standby roles)
 - `documentation/docs/installation/diagrams/high_availability_mode_multi-region.svg` (orange perimeter zones, double-headed replication edge)
+
+## Page diagram sequence
+
+Every page of `documentation/docs/` follows this contract; `/docs-diagrams` applies it.
+
+1. **Introduction diagram (mandatory)**: placed after the H1 and the intro paragraph(s), before the first `##`. It is the architecture overview of the page topic: actors, ckms/clients, KMS, storage, HSM, external services, trust zones, and the protocols/ports the page names. File `<page_stem>_overview.svg`, embedded as in "Files and embedding". When an architecture diagram already exists lower on the page, move its embed to the introduction instead of drawing a second one (only when the prose around it does not depend on its position).
+2. **Sequence diagram(s), when appropriate**: one per distinct interaction flow the page describes (≥ 2 parties, ≥ 3 messages: login, enrollment, wrap/unwrap, KMIP request handling, rotation…), embedded in the section describing the flow, after its first paragraph. Skip when the flow is a single call or a sequence diagram of that flow already exists.
+3. **Exemption**: a page with nothing to draw (pure tables, lists of links, audit/SBOM reports), or whose diagram would only repeat the section's shared overview, carries `<!-- diagrams: none: <reason> -->` before the first `##`. Generated pages (`SUMMARY.md`, the docs pages of the "Generated files" table of `docs.instructions.md`) are exempt automatically; their generators own the layout (benchmark reports: `.mise/scripts/bench/plot_version_compare.py` puts the architecture diagram in the introduction).
+4. **Fidelity**: every fact (component, protocol, port, route, algorithm, step order) comes from the page or the code it documents; nothing invented.
+5. **Check**: `python3 .mise/scripts/docs/check_svg_diagrams.py --coverage [page.md | dir]` lists the pages that break rule 1 or 3 (headings inside code fences are ignored); exit 1 when any.

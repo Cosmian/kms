@@ -11,6 +11,8 @@ Once the KMS server is running on Kubernetes you can enable the other integratio
 - [Secrets Store CSI Driver Provider](csi-provider.md) — pod-mounted secrets
 - [Kubernetes Operator](operator.md) — `KMSSecret` CRD sync
 
+![Helm chart deploys the KMS pod, its database and web UI access on Kubernetes](diagrams/helm_overview.svg)
+
 ## Prerequisites
 
 - Kubernetes 1.24+

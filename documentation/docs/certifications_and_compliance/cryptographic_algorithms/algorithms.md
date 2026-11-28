@@ -9,6 +9,8 @@ unwrapped... using the Eviden KMS server [API](../../kmip_support/json_ttlv_api.
 
 Should you require a specific algorithm or standard to be supported, please directly open a ticket or pull request on the [Github repository](https://github.com/Cosmian/kms).
 
+![Algorithm families of the Eviden KMS and the KMIP operations that expose them](diagrams/algorithms_overview.svg)
+
 ## Key-wrapping schemes
 
 The Eviden server supports key-wrapping via the `Import`(unwrapping) and `Export` (wrapping) kmip operations.
@@ -156,6 +158,8 @@ flaws, it aims at a generally more secure method to wrap keys:
   key-encryption-key `kek` using RSA-OAEP, then proceed to unwrap the key by
   decrypting `m = dec(wk, kek)` using AES-KWP as specified
   in [RFC5649](https://tools.ietf.org/html/rfc5649).
+
+![CKM_RSA_AES_KEY_WRAP: how the KMS unwraps a key on Import](diagrams/algorithms_rsa-aes-unwrap.svg)
 
 The algorithm can be used with any NIST approved hash function described above; set the
 corresponding value in the `Cryptographic Parameters` when performing a KMIP operation.

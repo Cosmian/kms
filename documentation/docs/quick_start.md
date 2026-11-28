@@ -45,6 +45,8 @@ using the [server configuration file](./configuration/server_configuration_file.
 If you do not have Docker available, install an Eviden KMS server as described
 in [installation guide](./installation/installation_getting_started.md):
 
+![Quick start: one Docker container serves the Web UI and CLI on port 9998](diagrams/quick_start_overview.svg)
+
 ## Using the Web UI
 
 Open your web browser and navigate to `http://localhost:9998/ui` to access the GUI.
@@ -77,3 +79,5 @@ You can then easily manage the server:
       ckms sym decrypt --tag my-file-key --output-file image2.png image.enc
       The decrypted file is available at "image2.png"
       ```
+
+![Create a key, then encrypt and decrypt a file with ckms](diagrams/quick_start_cli-flow.svg)

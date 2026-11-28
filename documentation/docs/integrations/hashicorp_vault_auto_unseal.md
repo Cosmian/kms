@@ -12,6 +12,8 @@ the HSM when the KMS key-encryption key is HSM-backed).
 > OpenBao can also be unsealed by the KMS through its `seal "kmip"`, which talks KMIP directly
 > to the KMS; this page covers HashiCorp Vault and its `seal "transit"`.
 
+![Vault auto-unseal: the Eviden KMS Transit engine protects the Vault root key](diagrams/hashicorp_vault_auto_unseal_overview.svg)
+
 ## How it works
 
 ![Vault auto-unseal through the Eviden KMS transit engine](diagrams/hashicorp_vault_auto_unseal_flow.svg)

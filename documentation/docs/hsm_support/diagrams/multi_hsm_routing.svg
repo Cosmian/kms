@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="392" viewBox="0 0 820 392" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMIP operation routed by UID prefix to the matching HSM</title>
+  <desc id="d">A KMIP client sends an operation on the UID hsm::utimaco::0::another-key. The KMS reads the hsm::utimaco prefix to select the instance, calls the HSM on slot 0 with the key identifier, and returns the result to the client.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="81.2" y="16" width="137.6" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="345" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="597.4" y="16" width="145.2" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="150" y1="68" x2="150" y2="372"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="372"/>
+    <line class="life" x1="670" y1="68" x2="670" y2="372"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M150 128H405" marker-end="url(#ah)"/>
+    <path class="edge" d="M415 168L445 168Q451 168 451 174L451 182Q451 188 445 188L420 188" marker-end="url(#ah)"/>
+    <path class="edge" d="M415 248H665" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M665 292H415" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M405 336H150" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="81.2" y="16" width="137.6" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="81.2" y="16" width="137.6" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="94.2" y="34" width="20" height="20"/>
+    <text class="t" x="122.2" y="48">KMIP client</text>
+    <rect x="345" y="16" width="130" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="345" y="16" width="130" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="358" y="34" width="20" height="20"/>
+    <text class="t" x="386" y="48">Eviden KMS</text>
+    <rect x="597.4" y="16" width="145.2" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="597.4" y="16" width="145.2" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-hsm" x="610.4" y="34" width="20" height="20"/>
+    <text class="t" x="638.4" y="40">hsm::utimaco</text>
+    <text class="s" x="638.4" y="56">slot 0</text>
+    <rect x="405" y="120" width="10" height="224" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="665" y="240" width="10" height="60" fill="#eceff1" stroke="#37474f" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="277.5" y="104" text-anchor="middle">KMIP operation on</text>
+    <text class="lbl" x="277.5" y="120" text-anchor="middle">hsm::utimaco::0::another-key</text>
+    <circle cx="128" cy="128" r="10" fill="#f14611"/>
+    <text class="num" x="128" y="132" text-anchor="middle">1</text>
+    <text class="lbl" x="461" y="172" text-anchor="start">Prefix hsm::utimaco</text>
+    <text class="lbl" x="461" y="188" text-anchor="start">selects the instance</text>
+    <circle cx="388" cy="168" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="172" text-anchor="middle">2</text>
+    <text class="lbl" x="540.0" y="224" text-anchor="middle">PKCS#11 call:</text>
+    <text class="lbl" x="540.0" y="240" text-anchor="middle">slot 0, key another-key</text>
+    <circle cx="393" cy="248" r="10" fill="#f14611"/>
+    <text class="num" x="393" y="252" text-anchor="middle">3</text>
+    <text class="lbl" x="540.0" y="284" text-anchor="middle">Result</text>
+    <circle cx="687" cy="292" r="10" fill="#f14611"/>
+    <text class="num" x="687" y="296" text-anchor="middle">4</text>
+    <text class="lbl" x="277.5" y="328" text-anchor="middle">KMIP response</text>
+    <circle cx="427" cy="336" r="10" fill="#f14611"/>
+    <text class="num" x="427" y="340" text-anchor="middle">5</text>
+  </g>
+</svg>

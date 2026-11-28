@@ -12,6 +12,8 @@ KMS replicas.
 `RotateNameCache` serves keyset-generation resolution, especially for delegated
 HSM operations.
 
+![Object cache, unwrapped cache and rotate-name cache lookup paths](diagrams/object-cache_cache-layers.svg)
+
 ## Runtime cache inventory
 
 | Mechanism | Scope and stored data | Lifetime or bound |
@@ -37,8 +39,6 @@ The other runtime caches are described in the [HSM](#hsm-slot-caches),
 [client cache hint](#client-side-cache-hints) sections.
 
 ## Architecture overview
-
-![Object cache, unwrapped cache and rotate-name cache lookup paths](diagrams/object-cache_cache-layers.svg)
 
 | Cache | Key | Value | Miss path |
 |---|---|---|---|

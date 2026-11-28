@@ -10,6 +10,8 @@ See the [PKCS#11 provider module](../pkcs11_provider.md) reference page for the 
 Cryptoki versions supported by the library. For OpenPGP keys held and used directly by the KMS
 (no smartcard emulation), see [OpenPGP key support](openpgp.md).
 
+![GnuPG smartcard chain from gpg to the KMS through PKCS#11](diagrams/smartcard_architecture.svg)
+
 ---
 
 ## How it works
@@ -20,8 +22,6 @@ Cryptoki versions supported by the library. For OpenPGP keys held and used direc
    presents each matching pair to GnuPG as a virtual smartcard key.
 4. When GnuPG signs or decrypts, `gnupg-pkcs11-scd` calls `C_Sign` / `C_Decrypt` through the
    library, which forwards the request to the KMS.
-
-![GnuPG smartcard chain from gpg to the KMS through PKCS#11](diagrams/smartcard_architecture.svg)
 
 ![Smartcard flow: LEARN and PKSIGN from gpg-agent to the KMS](diagrams/smartcard_learn-and-sign.svg)
 

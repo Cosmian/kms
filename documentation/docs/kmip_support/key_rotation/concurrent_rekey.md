@@ -10,6 +10,8 @@ race, what the losing request sees, and what you should do about it.
 
 ---
 
+![Concurrent Re-Key: one version lock, the first atomic batch wins](diagrams/concurrent_rekey_overview.svg)
+
 ## The problem
 
 Without protection, both requests would read the same old key, generate their

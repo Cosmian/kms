@@ -3,6 +3,8 @@
 The `cosmian.kms` collection deploys Cosmian KMS and manages KMIP resources
 through its REST/KMIP JSON API. Install it from Ansible Galaxy:
 
+![Ansible collection cosmian.kms: roles and modules configure and drive an Eviden KMS host](diagrams/ansible_overview.svg)
+
 ```bash
 ansible-galaxy collection install cosmian.kms
 ansible-galaxy collection install -r requirements.yml

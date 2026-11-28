@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="360" viewBox="0 0 820 360" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMIP algorithm policy: policy_id selects the allowlists applied to each request</title>
+  <desc id="d">The policy_id setting, from kms.toml, the --kmip-policy-id flag or the KMS_POLICY_ID variable, selects the behaviour. Unset disables the policy layer, DEFAULT applies the built-in allowlists and CUSTOM applies the kmip.allowlists section. The policy check validates the declared parameters of the request and the retrieved keys, always rejects RSA keys under 2048 bits, and allows or denies the request.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c3">
+      <rect x="412" y="130" width="190" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="412" y="240" width="190" height="100" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="646" y="122" width="162" height="96" rx="10"/>
+    </clipPath>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M192 170L217 170" marker-end="url(#ah)"/>
+    <path class="edge" d="M272 128L272 84Q272 76 280 76L412 76" marker-end="url(#ah)"/>
+    <path class="edge" d="M327 170L412 170" marker-end="url(#ah)"/>
+    <path class="edge" d="M272 212L272 282Q272 290 280 290L412 290" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M602 290L616 290Q624 290 624 282L624 178Q624 170 632 170L646 170" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M602 170L646 170" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M685 218L685 262" marker-end="url(#ah)"/>
+    <path class="edge" d="M769 218L769 262" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="128" width="180" height="84" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="102" y="150" text-anchor="middle">Policy selector</text>
+    <text class="s" x="102" y="166" text-anchor="middle">kms.toml: policy_id</text>
+    <text class="s" x="102" y="182" text-anchor="middle">--kmip-policy-id (CLI)</text>
+    <text class="s" x="102" y="198" text-anchor="middle">KMS_POLICY_ID (env)</text>
+    <path d="M272 128L327 170L272 212L217 170z" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="272" y="174" text-anchor="middle">policy_id</text>
+    <rect x="412" y="44" width="190" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="507" y="72" text-anchor="middle">Policy layer disabled</text>
+    <text class="s" x="507" y="88" text-anchor="middle">kmip.policy_id is unset</text>
+    <rect x="412" y="130" width="190" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="412" y="130" width="190" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <text class="t" x="507" y="152" text-anchor="middle">DEFAULT</text>
+    <text class="s" x="507" y="168" text-anchor="middle">built-in conservative</text>
+    <text class="s" x="507" y="184" text-anchor="middle">allowlist; file values</text>
+    <text class="s" x="507" y="200" text-anchor="middle">are ignored</text>
+    <rect x="412" y="240" width="190" height="100" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="412" y="240" width="190" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <text class="t" x="507" y="264" text-anchor="middle">CUSTOM</text>
+    <text class="s" x="507" y="280" text-anchor="middle">[kmip.allowlists]</text>
+    <text class="s" x="507" y="296" text-anchor="middle">omitted: no restriction</text>
+    <text class="s" x="507" y="312" text-anchor="middle">[]: deny everything</text>
+    <text class="s" x="507" y="328" text-anchor="middle">list: only listed values</text>
+    <rect x="646" y="122" width="162" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="646" y="122" width="162" height="4" fill="#f14611" clip-path="url(#c5)"/>
+    <text class="t" x="727" y="144" text-anchor="middle">Policy check</text>
+    <text class="s" x="727" y="160" text-anchor="middle">request parameters</text>
+    <text class="s" x="727" y="176" text-anchor="middle">and retrieved keys</text>
+    <text class="s" x="727" y="192" text-anchor="middle">RSA &lt; 2048 bits</text>
+    <text class="s" x="727" y="208" text-anchor="middle">always rejected</text>
+    <rect x="646" y="262" width="78" height="40" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="685" y="286" text-anchor="middle">Allowed</text>
+    <rect x="730" y="262" width="78" height="40" rx="18" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="769" y="286" text-anchor="middle">Denied</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="317" y="65" width="50" height="22" rx="9"/>
+    <text class="lbl" x="342" y="81" text-anchor="middle" fill="#1a1a1a">unset</text>
+    <rect class="pill" x="338" y="159" width="64" height="22" rx="9"/>
+    <text class="lbl" x="370" y="175" text-anchor="middle" fill="#1a1a1a">DEFAULT</text>
+    <rect class="pill" x="314" y="279" width="57" height="22" rx="9"/>
+    <text class="lbl" x="342" y="295" text-anchor="middle" fill="#1a1a1a">CUSTOM</text>
+  </g>
+</svg>

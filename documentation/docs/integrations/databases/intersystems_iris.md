@@ -2,11 +2,11 @@
 
 **InterSystems IRIS** supports [database encryption](https://docs.intersystems.com/irislatest/csp/docbook/DocBook.UI.Page.cls?KEY=GCAS_encrypt) via the **KMIP 2.0** protocol, allowing encryption keys to be managed externally by a dedicated Key Management System. Eviden KMS acts as the KMIP server: IRIS connects to it over a **mutual TLS (mTLS)** channel, retrieves or creates symmetric keys, and uses them to encrypt database files on disk.
 
+![InterSystems IRIS KMIP client connecting to the Eviden KMS socket server](diagrams/intersystems_iris_kmip-link.svg)
+
 ---
 
 ## Architecture overview
-
-![InterSystems IRIS KMIP client connecting to the Eviden KMS socket server](diagrams/intersystems_iris_kmip-link.svg)
 
 The mTLS channel requires:
 
@@ -170,6 +170,8 @@ The key is now activated in IRIS memory and can be used to encrypt databases.
 2. Select the database you want to encrypt.
 3. Click **Encrypt** and choose the activated KMIP key.
 4. IRIS starts a background encryption task for that database.
+
+![InterSystems IRIS: creating, activating and using a KMIP key](diagrams/intersystems_iris_key-lifecycle.svg)
 
 ---
 

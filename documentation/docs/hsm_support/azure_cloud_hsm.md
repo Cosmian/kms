@@ -6,6 +6,8 @@ The integration is supported on **Linux (x86_64)**.
 
 > This is a different feature from [Azure EKM](../integrations/cloud_providers/azure/ekm.md): EKM is an Azure Managed HSM calling into Cosmian as an external key manager (reverse direction); this integration is Cosmian consuming Azure's own HSM hardware as one of its backend HSM vendors — the same direction as the AWS CloudHSM, GCP Cloud HSM, Utimaco, Proteccio, Crypt2Pay, and SmartCard HSM integrations.
 
+![The KMS reaches Azure Cloud HSM through the vendor PKCS#11 library](diagrams/azure_cloud_hsm_overview.svg)
+
 ## Azure Cloud HSM client setup
 
 Install and configure the Azure Cloud HSM client on a Linux x86_64 host, following the [Azure Cloud HSM PKCS#11 Integration Guide](https://github.com/microsoft/MicrosoftAzureCloudHSM/blob/main/IntegrationGuides/Azure%20Cloud%20HSM%20PKCS11%20Integration%20Guide.pdf).

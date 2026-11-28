@@ -4,6 +4,8 @@ This page explains what a KMIP **ticket** is, what problem it addresses and what
 not, change in the Eviden KMS. For the exact payloads, limits and examples, see
 [Login and Logout](_login.md).
 
+![KMIP tickets: an extra check after transport authentication, never a replacement](diagrams/tickets_overview.svg)
+
 ## What is a ticket?
 
 A ticket is a short-lived, opaque value that the server returns to a client that called the KMIP

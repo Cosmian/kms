@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="372" viewBox="0 0 820 372" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMIP socket server and HTTP server share the TLS material</title>
+  <desc id="d">KMIP binary clients reach the socket server on port 5696 over TLS with a client certificate. HTTP clients reach the HTTP server on /kmip, /kmip/2_1 and /ui, with or without TLS. Both listeners read the server certificate, the key, the optional chain, the client CA and the cipher suites from the TLS configuration.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="262" y="44" width="286" height="124" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="262" y="188" width="286" height="108" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="600" y="44" width="208" height="252" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+        <path d="M7 8h8M7 11h4"/>
+        <circle cx="17" cy="15.5" r="2.6"/>
+        <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="250" y="16" width="310" height="292" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="262" y="36" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M140 106L262 106" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M140 242L262 242" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M600 106L548 106" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M600 242L548 242" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="44" width="128" height="112" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="66" y="71" width="20" height="20"/>
+    <text class="t" x="76" y="109" text-anchor="middle">KMIP clients</text>
+    <text class="s" x="76" y="125" text-anchor="middle">KMIP binary</text>
+    <rect x="12" y="188" width="128" height="112" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="66" y="207" width="20" height="20"/>
+    <text class="t" x="76" y="245" text-anchor="middle">HTTP clients</text>
+    <text class="s" x="76" y="261" text-anchor="middle">KMIP requests,</text>
+    <text class="s" x="76" y="277" text-anchor="middle">web UI</text>
+    <rect x="262" y="44" width="286" height="124" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="262" y="44" width="286" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="405" y="78" text-anchor="middle">Socket server</text>
+    <text class="s" x="405" y="94" text-anchor="middle">KMIP binary, port 5696</text>
+    <text class="s" x="405" y="110" text-anchor="middle">starts only with TLS and</text>
+    <text class="s" x="405" y="126" text-anchor="middle">client certificate auth</text>
+    <text class="s" x="405" y="142" text-anchor="middle">max 1,024 connections</text>
+    <rect x="262" y="188" width="286" height="108" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="262" y="188" width="286" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <text class="t" x="405" y="222" text-anchor="middle">HTTP server</text>
+    <text class="s" x="405" y="238" text-anchor="middle">/kmip and /kmip/2_1</text>
+    <text class="s" x="405" y="254" text-anchor="middle">web UI on /ui</text>
+    <text class="s" x="405" y="270" text-anchor="middle">always started, TLS optional</text>
+    <rect x="600" y="44" width="208" height="252" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="600" y="44" width="208" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-cert" x="694" y="93" width="20" height="20"/>
+    <text class="t" x="704" y="131" text-anchor="middle">TLS material</text>
+    <text class="s" x="704" y="147" text-anchor="middle">tls_cert_file</text>
+    <text class="s" x="704" y="163" text-anchor="middle">tls_key_file</text>
+    <text class="s" x="704" y="179" text-anchor="middle">tls_chain_file (PEM)</text>
+    <text class="s" x="704" y="195" text-anchor="middle">non-FIPS: tls_p12_file</text>
+    <text class="s" x="704" y="211" text-anchor="middle">clients_ca_cert_file</text>
+    <text class="s" x="704" y="227" text-anchor="middle">(validates client certs)</text>
+    <text class="s" x="704" y="243" text-anchor="middle">tls_cipher_suites</text>
+    <rect x="12" y="324" width="796" height="32" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="155" y="87" width="92" height="38" rx="9"/>
+    <text class="lbl" x="201" y="102" text-anchor="middle" fill="#1a1a1a">TLS +</text>
+    <text class="lbl" x="201" y="118" text-anchor="middle" fill="#1a1a1a">client cert</text>
+    <rect class="pill" x="169" y="231" width="64" height="22" rx="9"/>
+    <text class="lbl" x="201" y="246" text-anchor="middle" fill="#1a1a1a">HTTP(S)</text>
+    <text class="s" x="410" y="345" text-anchor="middle">TLS 1.2 and 1.3 by default (OpenSSL mozilla_intermediate_v5 profile); TLS 1.3 only when only TLS 1.3 cipher suites are set.</text>
+  </g>
+</svg>

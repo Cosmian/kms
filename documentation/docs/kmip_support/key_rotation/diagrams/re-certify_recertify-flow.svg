@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="520" viewBox="0 0 820 520" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Re-Certify: the KMS issues the replacement certificate and links both</title>
+  <desc id="d">The client sends ReCertify. The KMS loads the old certificate and the issuer key and certificate, checks that the old certificate is Active or Deactivated, issues the new certificate, stores it with its ReplacedObjectLink and adds the ReplacementObjectLink to the old certificate, which becomes Deactivated if it was Active. The new identifier is returned.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="330" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="630" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="100" y1="68" x2="100" y2="496"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="496"/>
+    <line class="life" x1="710" y1="68" x2="710" y2="496"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M100 120L405 120" marker-end="url(#ah)"/>
+    <path class="edge" d="M415 172L705 172" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M705 216L415 216" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M415 260L438 260Q446 260 446 268L446 276Q446 284 438 284L416 284" marker-end="url(#ah)"/>
+    <path class="edge" d="M415 372L705 372" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M705 416L415 416" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M405 468L105 468" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="160" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="160" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="34" y="32" width="20" height="20"/>
+    <text class="t" x="62" y="46">KMIP client</text>
+    <rect x="330" y="16" width="160" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="330" y="16" width="160" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="344" y="32" width="20" height="20"/>
+    <text class="t" x="372" y="46">Eviden KMS</text>
+    <rect x="630" y="16" width="160" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="630" y="16" width="160" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="644" y="32" width="20" height="20"/>
+    <text class="t" x="672" y="46">Database</text>
+    <rect x="405" y="112" width="10" height="356" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="705" y="164" width="10" height="52" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.2"/>
+    <rect x="705" y="364" width="10" height="52" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="255" y="96" text-anchor="middle">ReCertify (Unique Identifier,</text>
+    <text class="lbl" x="255" y="112" text-anchor="middle">Offset, Attributes)</text>
+    <circle cx="78" cy="120" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="124" text-anchor="middle">1</text>
+    <text class="lbl" x="560" y="148" text-anchor="middle">Load the old certificate,</text>
+    <text class="lbl" x="560" y="164" text-anchor="middle">issuer key and certificate</text>
+    <circle cx="388" cy="172" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="176" text-anchor="middle">2</text>
+    <text class="lbl" x="560" y="208" text-anchor="middle">Objects</text>
+    <circle cx="732" cy="216" r="10" fill="#f14611"/>
+    <text class="num" x="732" y="220" text-anchor="middle">3</text>
+    <text class="lbl" x="456" y="277" text-anchor="start">Old certificate must be Active</text>
+    <text class="lbl" x="456" y="293" text-anchor="start">or Deactivated; issue the new one</text>
+    <text class="lbl" x="456" y="309" text-anchor="start">with Offset and NumberOfDays</text>
+    <circle cx="388" cy="260" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="264" text-anchor="middle">4</text>
+    <text class="lbl" x="560" y="348" text-anchor="middle">New certificate (ReplacedObjectLink);</text>
+    <text class="lbl" x="560" y="364" text-anchor="middle">old: ReplacementObjectLink, Deactivated</text>
+    <circle cx="388" cy="372" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="376" text-anchor="middle">5</text>
+    <text class="lbl" x="560" y="408" text-anchor="middle">Stored</text>
+    <circle cx="732" cy="416" r="10" fill="#f14611"/>
+    <text class="num" x="732" y="420" text-anchor="middle">6</text>
+    <text class="lbl" x="255" y="444" text-anchor="middle">Unique Identifier of the</text>
+    <text class="lbl" x="255" y="460" text-anchor="middle">new certificate</text>
+    <circle cx="432" cy="468" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="472" text-anchor="middle">7</text>
+  </g>
+</svg>

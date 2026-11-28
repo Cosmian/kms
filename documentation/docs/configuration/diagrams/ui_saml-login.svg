@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="588" viewBox="0 0 820 588" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">SAML single sign-on of the Web UI through the Authentication Verifier</title>
+  <desc id="d">The Single sign-on button opens /ui/login_saml on the KMS, which redirects to the Authentication Verifier SAML login. The identity provider authenticates the user, the Authentication Verifier sets its _ea_ session cookie, and the KMS accepts that cookie after checking the session with GET /whoami.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="10" y="16" width="140" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="213" y="16" width="140" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="417" y="16" width="170" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="650" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="80" y1="68" x2="80" y2="576"/>
+    <line class="life" x1="283" y1="68" x2="283" y2="576"/>
+    <line class="life" x1="502" y1="68" x2="502" y2="576"/>
+    <line class="life" x1="730" y1="68" x2="730" y2="576"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M80 132H278" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M278 176H80" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M80 220H502" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M502 340H80" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M80 400H278" marker-end="url(#ah)"/>
+    <path class="edge" d="M288 444H497" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M497 488H288" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M278 548H80" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="278" y="390" width="10" height="168" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="497" y="434" width="10" height="64" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.2"/>
+    <rect x="278" y="122" width="10" height="64" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="10" y="16" width="140" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="10" y="16" width="140" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="25" y="34" width="20" height="20"/>
+    <text class="t" x="51" y="48" text-anchor="start">Web browser</text>
+    <rect x="213" y="16" width="140" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="213" y="16" width="140" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="232" y="34" width="20" height="20"/>
+    <text class="t" x="258" y="48" text-anchor="start">Eviden KMS</text>
+    <rect x="417" y="16" width="170" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="417" y="16" width="170" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-shield" x="436" y="34" width="20" height="20"/>
+    <text class="t" x="462" y="40" text-anchor="start">Authentication</text>
+    <text class="t" x="462" y="56" text-anchor="start">Verifier</text>
+    <rect x="650" y="16" width="160" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="650" y="16" width="160" height="4" fill="#6e7781" clip-path="url(#c4)"/>
+    <use href="#i-cloud" x="668" y="34" width="20" height="20"/>
+    <text class="t" x="694" y="40" text-anchor="start">SAML identity</text>
+    <text class="t" x="694" y="56" text-anchor="start">provider</text>
+    <rect x="422" y="236" width="387" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <text class="s" x="615" y="256" text-anchor="middle">The identity provider authenticates the user;</text>
+    <text class="s" x="615" y="272" text-anchor="middle">the Authentication Verifier validates the SAML response</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="181" y="108" text-anchor="middle">Single sign-on:</text>
+    <text class="lbl" x="181" y="124" text-anchor="middle">GET /ui/login_saml</text>
+    <circle cx="58" cy="132" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="136" text-anchor="middle">1</text>
+    <text class="lbl" x="181" y="168" text-anchor="middle">302 to /saml/&lt;realm&gt;/login</text>
+    <circle cx="305" cy="176" r="10" fill="#f14611"/>
+    <text class="num" x="305" y="180" text-anchor="middle">2</text>
+    <text class="lbl" x="392" y="212" text-anchor="middle">GET /saml/&lt;realm&gt;/login</text>
+    <circle cx="58" cy="220" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="224" text-anchor="middle">3</text>
+    <text class="lbl" x="181" y="316" text-anchor="middle">Set _ea_ session cookie,</text>
+    <text class="lbl" x="181" y="332" text-anchor="middle">back to the UI</text>
+    <circle cx="524" cy="340" r="10" fill="#f14611"/>
+    <text class="num" x="524" y="344" text-anchor="middle">4</text>
+    <text class="lbl" x="181" y="376" text-anchor="middle">Web UI request</text>
+    <text class="lbl" x="181" y="392" text-anchor="middle">with the _ea_ cookie</text>
+    <circle cx="58" cy="400" r="10" fill="#f14611"/>
+    <text class="num" x="58" y="404" text-anchor="middle">5</text>
+    <text class="lbl" x="392" y="436" text-anchor="middle">GET /whoami</text>
+    <circle cx="261" cy="444" r="10" fill="#f14611"/>
+    <text class="num" x="261" y="448" text-anchor="middle">6</text>
+    <text class="lbl" x="392" y="480" text-anchor="middle">Live session (cached 30 s)</text>
+    <circle cx="524" cy="488" r="10" fill="#f14611"/>
+    <text class="num" x="524" y="492" text-anchor="middle">7</text>
+    <text class="lbl" x="181" y="524" text-anchor="middle">User = sub claim</text>
+    <text class="lbl" x="181" y="540" text-anchor="middle">of the session</text>
+    <circle cx="305" cy="548" r="10" fill="#f14611"/>
+    <text class="num" x="305" y="552" text-anchor="middle">8</text>
+  </g>
+</svg>

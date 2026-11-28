@@ -2,6 +2,8 @@
 
 The KMS server offers flexible authentication options, supporting multiple authentication methods that can operate independently or in combination with each other, providing multi-factor authentication capabilities.
 
+![Authentication: the KMS tries TLS certificate, JWT and API token in turn](diagrams/authentication_overview.svg)
+
 ## Authentication Modes
 
 ### Non-authenticated Mode (Default)
@@ -217,6 +219,8 @@ Authorization: Bearer <JWT_TOKEN>
 
 The server extracts the username from the token's `email` claim.
 
+![JWT authentication: the client gets a token from the IdP and the KMS validates it](diagrams/authentication_jwt-flow.svg)
+
 JWT tokens (and UI OIDC logins) must carry `email_verified: true` (a JSON boolean or the string `"true"`); a token without it is rejected. Identity providers that omit the claim, such as Microsoft Entra ID access tokens, are not accepted.
 
 Users of the second and later `jwt_auth_provider` entries are identified as `email#<jwt_issuer_uri>` (for example `alice@example.com#https://login.example.com/`), so access rights and role lists for these users must use that form. Users of the first provider keep the bare `email`. The same rule applies to the UI OIDC login: its identity is `email#<ui_oidc_issuer_url>` unless that URL is exactly the issuer of the first `jwt_auth_provider` (plain string comparison; a trailing slash makes them differ). Whitelisted Google CSE (KACLS) migration issuers are namespaced like secondary providers. The UI OIDC `id_token` must carry the `exp`, `iss`, `aud` and `sub` claims.
@@ -290,6 +294,8 @@ API Token authentication uses a symmetric key stored in the KMS as the authentic
    ```text
    Authorization: Bearer <BASE64_TOKEN>
    ```
+
+![API token setup: a KMS symmetric key becomes the authentication token](diagrams/authentication_api-token-setup.svg)
 
 When using API token authentication, the authenticated user will be the default username.
 

@@ -2,6 +2,8 @@
 
 The KMIP 2.1 specification pre-defines a set of 9 cryptographic objects. Eviden supports the following objects:
 
+<!-- diagrams: none: pure table of supported KMIP objects and primitives, no component or flow to draw -->
+
 | Objects             | Cryptographic primitives                               |
 |---------------------|--------------------------------------------------------|
 | Certificate         | X509                                                   |

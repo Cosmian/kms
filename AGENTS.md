@@ -414,6 +414,7 @@ Prompts matching `.github/copilot-instructions.md` § Automatic skill routing ru
 | `/rust-async-refactor [path]` | Detect sequential `.await` chains, blocking calls on async paths |
 | `/rust-best-practices` | Generic idiom baseline for writing, reviewing, or refactoring Rust (adapted from BeautifulRust) plus a KMS patterns reference |
 | `/docs-writer` | For documentation pages (Diátaxis framework) |
+| `/docs-diagrams` | Introduction SVG diagram + sequence diagrams for every mdBook page |
 | `/adr` | For architectural decisions |
 | `/playwright-kms` | For E2E test creation |
 | `/react-ant-patterns` | React 19 + Ant Design 5 + Tailwind 4 patterns |

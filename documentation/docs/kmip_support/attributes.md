@@ -6,6 +6,8 @@ Extensions in KMIP consist mostly in augmenting enumerations with new values and
 
 To support [Covercrypt](https://github.com/Cosmian/cover_crypt), Cosmian is using a few extensions listed below.
 
+![Attribute extensions: Covercrypt values added to KMIP 2.1 attributes](diagrams/attributes_overview.svg)
+
 ## Key Format Type
 
 The Key Format Type attribute is a required attribute of a Cryptographic Object.

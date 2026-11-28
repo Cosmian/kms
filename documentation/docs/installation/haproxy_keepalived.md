@@ -6,6 +6,8 @@ when one fails. This page describes how to set both up in front of several KMS n
 [High availability and deployment profiles](./high_availability_mode.md), which also helps you choose between this
 setup and the other ways to reach the nodes).
 
+![Clients reach KMS nodes through a VIP held by a HAProxy and Keepalived pair](diagrams/haproxy_keepalived_overview.svg)
+
 ## One HAProxy, or HAProxy with Keepalived
 
 - **One HAProxy** (similar to using Nginx as a reverse proxy) in front of the KMS nodes: load balancing and failover
@@ -15,8 +17,6 @@ setup and the other ways to reach the nodes).
   described below.
 
 ## Architecture
-
-![Clients reach KMS nodes through a VIP held by a HAProxy and Keepalived pair](diagrams/haproxy_keepalived_overview.svg)
 
 In a typical two-node setup, HAProxy and Keepalived are installed on two dedicated load balancer nodes. Each load
 balancer node:
@@ -159,3 +159,7 @@ vrrp_instance VI_1 {
 | A KMS node goes down          | HAProxy detects failure via `/health` within `inter × fall` ≈ 9s and stops routing to it; remaining nodes absorb the traffic |
 | A KMS node recovers           | HAProxy re-adds it after 2 successful checks (~6s)                                                                           |
 | A new KMS node is added       | Add a `server` line to the HAProxy backend and reload HAProxy; no client reconfiguration needed                              |
+
+![HAProxy health checks take a failing KMS node out and back in](diagrams/haproxy_keepalived_node-failover.svg)
+
+![The VIP moves to the next Keepalived node when the active HAProxy fails](diagrams/haproxy_keepalived_vip-failover.svg)

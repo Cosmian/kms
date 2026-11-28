@@ -6,6 +6,8 @@ SAP ASE uses the Eviden PKCS#11 provider (`libcosmian_pkcs11.so`) as an external
 
 The integration tests run in non-FIPS mode because the PKCS#11 provider test path currently builds with the `non-fips` feature.
 
+![SAP ASE TDE keys are held by Eviden KMS through the PKCS#11 provider](diagrams/sap_ase_tde_overview.svg)
+
 ## Architecture
 
 SAP ASE does not connect to KMIP directly. It loads the `cosmian_pkcs11` provider library (`libcosmian_pkcs11.so`), which translates PKCS#11 operations into KMIP-over-HTTPS requests sent to Eviden KMS. The KMS persists key metadata and ciphertext in its configured database backend.

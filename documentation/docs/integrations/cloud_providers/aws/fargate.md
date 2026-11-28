@@ -2,6 +2,8 @@
 
 Deploy Eviden KMS on AWS ECS (Fargate) using either a production-ready setup with an Application Load Balancer (ALB) or a fast, fully managed Express Mode deployment.
 
+![Eviden KMS on AWS ECS: Fargate with ALB, or Express Mode](diagrams/fargate_overview.svg)
+
 ---
 
 ## Overview

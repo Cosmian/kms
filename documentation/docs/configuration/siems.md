@@ -7,6 +7,8 @@ provides configuration examples for common SIEM products.
 For the CEF format itself (field mapping, severity rules, escaping, and specification
 reference), see [CEF export](./cef-export.md).
 
+![KMS audit events reach a SIEM by file tailing or by CEF export](diagrams/siems_overview.svg)
+
 ---
 
 ## Integration models

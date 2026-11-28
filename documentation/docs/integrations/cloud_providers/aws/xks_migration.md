@@ -8,6 +8,10 @@ The migration must be performed with minimal downtime. During the transition win
 the key store as **DISCONNECTED**, meaning any AWS service that attempts to use an XKS key will
 receive a `KMSInvalidStateException` until the connection is restored on Server B.
 
+![XKS migration: the AWS key store moves from Server A to Server B](diagrams/xks_migration_overview.svg)
+
+![Migrating an AWS XKS key store from Server A to Server B](diagrams/xks_migration_steps.svg)
+
 ## Prerequisites
 
 - Server B must be deployed and configured with AWS XKS enabled (see the

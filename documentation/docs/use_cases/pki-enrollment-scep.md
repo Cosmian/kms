@@ -11,8 +11,6 @@ Before you start, complete the steps shared with EST on the
 [creating and delegating the CA](pki-enrollment.md#step-1-of-every-setup-create-the-ca-and-delegate-it).
 The CA must be **RSA**, because SCEP requests are encrypted to the CA public key.
 
-## Architecture
-
 ![SCEP endpoints and the enrollment pipeline inside the KMS](diagrams/pki-enrollment-scep_endpoints.svg)
 
 ## Endpoints

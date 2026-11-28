@@ -26,6 +26,8 @@ Alternatively, you can enable all cryptographic mechanisms by building from sour
 cargo build --release --features non-fips
 ```
 
+![FIPS build: the KMS fetches every algorithm from the OpenSSL FIPS provider](diagrams/fips_overview.svg)
+
 ## Rules enforced by the FIPS build
 
 Beyond the choice of algorithms, the FIPS build enforces these rules:

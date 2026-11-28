@@ -4,6 +4,8 @@ This guide describes the integration between Eviden KMS and **IBM Db2 LUW** (Lin
 
 IBM Db2 connects to the Eviden KMS native KMIP socket server (KMIP 1.1) through IBM GSKit to create and retrieve the Database Encryption Master Key (DEMK).
 
+![IBM Db2 LUW connects to the Eviden KMS KMIP socket through GSKit](diagrams/ibm_db2_luw_tde_overview.svg)
+
 ## Architecture
 
 Db2 connects directly to the KMS binary KMIP socket over mutual TLS (mTLS) through GSKit. Db2 references a KMIP configuration file (`ekeystore.cfg`), which references a GSKit PKCS#12 keystore containing the client certificate and CA certificate.

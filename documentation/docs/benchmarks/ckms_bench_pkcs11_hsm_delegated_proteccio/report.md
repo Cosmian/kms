@@ -3,6 +3,8 @@
 **Versions**: `v5.29.0`
 **Generated**: 2026-10-09
 
+![Benchmark architecture](diagrams/architecture.svg)
+
 ---
 
 ## Benchmark Environment
@@ -80,8 +82,6 @@ Vulnerability Vmscape:                   Not affected
 ---
 
 ## Architecture
-
-![Benchmark architecture](diagrams/architecture.svg)
 
 **Components**:
 

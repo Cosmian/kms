@@ -7,9 +7,9 @@ implementation of the KMIP 1.0–1.4 protocol developed and maintained by
 OVHcloud KMS, making it a meaningful independent reference for verifying Eviden KMS
 protocol conformance.
 
-## Client / server roles
-
 ![KMIP Go client connecting to the Eviden KMS socket server](diagrams/kmip_go_architecture.svg)
+
+## Client / server roles
 
 | Component | Role |
 |-----------|------|

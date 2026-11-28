@@ -8,6 +8,8 @@ This API follows the **JOSE** (JSON Object Signing and Encryption) conventions f
 
 Key material **never leaves the KMS**. Only ciphertext, signatures, and MACs travel over the network.
 
+![REST Native Crypto API: clients call /v1/crypto on Eviden KMS](diagrams/jose_api_overview.svg)
+
 ---
 
 ## Table of Contents

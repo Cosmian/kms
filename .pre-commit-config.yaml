@@ -699,6 +699,12 @@ repos:
         language: system
         pass_filenames: false
         files: ^documentation/docs/
+      - id: check-svg-diagram-coverage
+        name: Check every mdBook page opens with an introduction SVG diagram
+        entry: python3 .mise/scripts/docs/check_svg_diagrams.py --coverage
+        language: system
+        pass_filenames: false
+        files: ^documentation/docs/.*\.md$
       - id: update-log-index
         name: Update log call-site index (smart — only on log macro changes)
         description: |

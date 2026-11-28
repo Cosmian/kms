@@ -4,6 +4,8 @@ Eviden KMS can connect to **multiple Hardware Security Modules simultaneously**.
 Each HSM instance is independently initialised via PKCS#11 and exposed to the rest
 of the server through a unique *routing prefix* derived from its model name.
 
+![Eviden KMS routes each KMIP operation to one of several HSMs by UID prefix](diagrams/multi_hsm_overview.svg)
+
 ---
 
 ## Routing prefix scheme
@@ -16,6 +18,8 @@ hsm::<model>::<slot_id>::<key_id>
 
 The model name embedded in the prefix allows the server to route any KMIP operation
 to the correct HSM without additional configuration.
+
+![KMIP operation routed by UID prefix to the matching HSM](diagrams/multi_hsm_routing.svg)
 
 | Configuration | Prefix | Example UID |
 |---|---|---|

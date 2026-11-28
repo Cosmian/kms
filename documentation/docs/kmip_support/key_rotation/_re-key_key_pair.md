@@ -1,5 +1,7 @@
 # Re-Key Key Pair
 
+![Re-Key Key Pair: replacement private and public keys, Covercrypt in place](diagrams/re-key_key_pair_overview.svg)
+
 ## Specification
 
 This request is used to generate a replacement key pair for an existing public/private key pair. It is analogous to the
@@ -43,6 +45,8 @@ the Eviden KMS Server will automatically
 - update the Policy held by the Master Public Key
 - and re-key all non revoked User Decryption Keys holding the rotated policy attributes in a way that they will now be
   able to decrypt cipher texts encrypted with attributes before and after the rotation.
+
+![Re-Key Key Pair on a Covercrypt master key: policy edit and key re-keying](diagrams/re-key_key_pair_covercrypt-flow.svg)
 
 ## Example - Rotate the `Security Level::Confidential` attribute
 

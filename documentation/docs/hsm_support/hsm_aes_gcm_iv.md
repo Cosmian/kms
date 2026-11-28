@@ -41,6 +41,8 @@ through `C_WrapKey` on an ephemeral imported key, which some HSMs refuse with `C
 (observed on Crypt2Pay: only HSM-generated keys can be wrapped). On such an HSM use an RSA key encryption
 key with `rsa-oaep`.
 
+![Who generates the AES-GCM IV: three paths from the KMS to the HSM](diagrams/hsm_aes_gcm_iv_overview.svg)
+
 ## Sequence diagrams
 
 The diagrams below follow `encrypt_aes_gcm` and `decrypt_aes_gcm`

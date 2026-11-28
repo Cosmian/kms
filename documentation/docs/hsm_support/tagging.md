@@ -7,6 +7,8 @@ Eviden KMS implements an inline **tag-based labeling** mechanism inside the PKCS
 This page explains how HSM keys encode application and system tags, how tag-based discovery works via KMIP `Locate`,
 and how Eviden KMS maintains backward compatibility with plain PKCS#11 labels.
 
+![ckms tags are stored in the CKA_LABEL of each HSM object and decoded by the KMS](diagrams/tagging_overview.svg)
+
 ## Overview
 
 Unlike database-backed keys where metadata and tags are stored in dedicated tables, HSM keys reside entirely on hardware tokens.

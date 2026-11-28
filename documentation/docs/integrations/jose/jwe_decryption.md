@@ -4,6 +4,8 @@ This use case describes how to decrypt JWE (JSON Web Encryption) tokens using th
 Eviden KMS without ever exposing the symmetric content encryption key (CEK) to the
 calling application.
 
+![Application sends JWE parts to the KMS, which decrypts without exposing Ksym](diagrams/jwe_decryption_overview.svg)
+
 ## Problem Statement
 
 You receive JWE tokens with the structure: `Kpub(Ksym) . Ksym(value)`

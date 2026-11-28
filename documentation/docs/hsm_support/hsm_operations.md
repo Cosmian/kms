@@ -10,6 +10,8 @@ The HSM's slot-local object-handle and OAEP hash caches are documented in
 The current implementation reads key metadata from PKCS#11 on demand; it has
 no `KeyMetadataCache`.
 
+![HSM keys live in the HSM; KMS keys are stored wrapped by an HSM key](diagrams/hsm_operations_overview.svg)
+
 ## HSM keys
 
 HSM keys are prefixed keys. They are created with a unique identifier that is prefixed by the `hsm` keyword and the
@@ -137,6 +139,8 @@ KMS Keys can be created wrapped by an HSM key, either manually or automatically.
 To create a KMS key wrapped by an HSM key, the `--wrapping-key-id` argument must be used to specify the unique
 identifier of the HSM key.
 
+![Creating a KMS key wrapped by an HSM key](diagrams/hsm_operations_create-wrapped.svg)
+
 The user creating the key must be the HSM admin (see above) or have been granted the `Encrypt` operation on the HSM key.
 
 !!! note Server-level `key_encryption_key` is accessible to all users
@@ -234,6 +238,8 @@ The decision order, the build/HSM matrix, sequence diagrams for every case and t
 The symmetric key created above can now be used to encrypt and decrypt data, and the KMS will transparently unwrap the
 key using the HSM key.
 
+![First use of a key wrapped by an HSM key, then cached](diagrams/hsm_operations_use-wrapped.svg)
+
 This unwrapping will happen once, and the unwrapped symmetric key will be cached in memory for later operations; no
 clear-text symmetric key will be stored in the KMS database.
 
@@ -281,6 +287,8 @@ The decrypted file is available at "/tmp/large.recovered.bin"
 
 If a KMS key was exported in wrapped KMIP JSON TTLV format (for example, via `ckms sym keys export` without `--unwrap`),
 it can later be unwrapped using `ckms sym keys unwrap`.
+
+![Unwrapping an exported key with an HSM key, server-side](diagrams/hsm_operations_unwrap-file.svg)
 
 When the unwrapping key is an HSM key (identified by the `hsm::` prefix), the KMS performs the unwrap
 **server-side** using its crypto oracle: the wrapped file is imported to the KMS with `key_wrap_type=NotWrapped`,

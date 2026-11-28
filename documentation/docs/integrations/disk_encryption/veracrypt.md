@@ -12,7 +12,7 @@ encrypt and decrypt volumes.
 See the [PKCS#11 provider module](../pkcs11_provider.md) reference page for the mechanisms
 and Cryptoki versions supported by the library.
 
-![Veracrypt-cosmian](./images/veracrypt_ckms.svg)
+![Veracrypt mounts volumes with keys read from Eviden KMS through PKCS#11](diagrams/veracrypt_overview.svg)
 
 ## Installing the PKCS#11 provider library on Veracrypt
 
@@ -95,6 +95,8 @@ KMS and `<KEY_ID>` is the ID of the key created in the previous step.
 
 When mounting a Veracrypt volume, select the `Use keyfiles` option and select the key to use to
 mount the volume using the `Keyfiles...` button.
+
+![Veracrypt lists KMS keys as token files, then mounts a volume](diagrams/veracrypt_token-keys.svg)
 
 ![Veracrypt key selection 1](images/Veracrypt-select-token-1.png)
 

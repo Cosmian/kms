@@ -15,6 +15,8 @@ the [GCP Cloud HSM](../gcp_cloud_hsm.md),
 the [Azure Cloud HSM](../azure_cloud_hsm.md),
 and any HSM that has a standard PKCS#11 interface such as [SoftHSMv2](https://github.com/softhsm/SoftHSMv2).
 
+![Applications use the scalable KMS; keys at rest stay wrapped by the HSM](diagrams/index_overview.svg)
+
 ## Integration Workflow
 
 ![integration workflow](../drawings/hsm_kms.drawio.svg)
@@ -49,3 +51,5 @@ by the HSM's hardware security mechanisms, and benefit from the HSM certificatio
 Encryption and decryption requests from applications are processed by the KMS, which first unwraps
 the keys stored in the KMS database using the keys stored in the HSM. Contrary to the HSM, the KMS is a highly
 scalable and performant system that can handle a large number of requests concurrently.
+
+![Runtime request: the KMS unwraps its key with the HSM key](diagrams/index_runtime-unwrap.svg)

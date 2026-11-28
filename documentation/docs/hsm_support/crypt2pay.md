@@ -3,6 +3,8 @@
 The Crypt2pay HSM integration is supported on **Linux (x86_64)**.
 It has been tested with the following devices: BULL PKCS11 C2P 5.0.7 (Release) Unix64
 
+![The Crypt2pay PKCS#11 library connects the KMS to the HSM over TLS](diagrams/crypt2pay_overview.svg)
+
 ## How the KMS connects to the HSM
 
 The KMS talks to the HSM exclusively through the vendor PKCS#11 library `/lib/libpkcs11c2p.so`.

@@ -14,6 +14,8 @@ The PKCS#11 library enables organizations to leverage Cosmian's advanced cryptog
 
 By leveraging KMS CLI, users can seamlessly integrate advanced cryptographic functionalities and secure search capabilities into their applications, enhancing data security and privacy.
 
+![ckms, the PKCS#11 library and the Web UI as clients of the KMS](diagrams/index_overview.svg)
+
 !!! info Download cosmian
 
     Please download the latest versions for your Operating System from

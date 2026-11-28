@@ -2,10 +2,16 @@
 """Check the hand-authored SVG diagrams of the KMS mdBook.
 
 Usage: check_svg_diagrams.py [page.md ...]
+       check_svg_diagrams.py --coverage [page.md | dir ...]
 
 Without arguments every page under ``documentation/docs`` is checked and every
 ``diagrams/*.svg`` must be referenced by a page. Rules:
 .github/instructions/diagrams.instructions.md
+
+``--coverage`` lists the pages that have no diagram before their first ``##``
+heading and no ``<!-- diagrams: none: <reason> -->`` marker (exit 1 if any).
+Generated pages (``SUMMARY.md`` and the docs pages of the "Generated files"
+table of docs.instructions.md) are exempt.
 """
 
 from __future__ import annotations
@@ -20,6 +26,7 @@ SVG_NS = "{http://www.w3.org/2000/svg}"
 XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
 DIAGRAM_RE = re.compile(r"(^|/)diagrams/[^/]+\.svg$")
+EXEMPT_RE = re.compile(r"<!--\s*diagrams:\s*none:\s*\S")
 FONT_SIZE_CSS_RE = re.compile(r"font-size:\s*([\d.]+)px")
 FORBIDDEN_TAGS = {"script", "foreignObject", "image", "iframe", "audio", "video"}
 MAX_WIDTH = 960
@@ -76,7 +83,50 @@ def check_svg(path: Path) -> list[str]:
                 num = re.match(r"[\d.]+", value)
                 if num and float(num.group()) < MIN_FONT_PX:
                     errors.append(f"font-size {value} < {MIN_FONT_PX:g}")
+    css = "".join(e.text or "" for e in root.iter(f"{SVG_NS}style"))
+    used = {c for e in root.iter() for c in e.get("class", "").split()}
+    errors += [f"class .{c} used but not defined in <style>" for c in sorted(used - set(re.findall(r"\.([\w-]+)", css)))]
     return errors
+
+
+def generated_pages() -> set[Path]:
+    """Pages owned by a generator: SUMMARY.md plus the docs paths of the "Generated files" table."""
+    rules = (DOCS.parents[1] / ".github" / "instructions" / "docs.instructions.md").read_text(encoding="utf-8")
+    table = rules.split("## Generated files", 1)[1].split("\n## ", 1)[0]
+    pages = {DOCS / "SUMMARY.md"}
+    for rel in re.findall(r"`documentation/docs/([^`]+\.md)`", table):
+        pages.add(DOCS / rel)
+    return pages
+
+
+def has_intro_diagram(page: Path) -> bool:
+    """True when a diagram or the exemption marker precedes the first ``##`` outside code fences."""
+    fenced = False
+    for line in page.read_text(encoding="utf-8").splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        elif fenced:
+            continue
+        elif line.startswith("## "):
+            return False
+        elif EXEMPT_RE.search(line) or any(DIAGRAM_RE.search(t) for _, t in IMAGE_RE.findall(line)):
+            return True
+    return False
+
+
+def coverage(targets: list[str]) -> int:
+    """List the pages without introduction diagram; return the exit code."""
+    roots = [Path(t).resolve() for t in targets] or [DOCS]
+    pages = sorted({p for r in roots for p in (r.rglob("*.md") if r.is_dir() else [r])})
+    skip = generated_pages()
+    missing = [p for p in pages if p not in skip and not has_intro_diagram(p)]
+    for page in missing:
+        print(page.relative_to(DOCS))
+    if missing:
+        print(f"{len(missing)} page(s) without introduction diagram (see diagrams.instructions.md, 'Page diagram sequence')", file=sys.stderr)
+        return 1
+    print("OK: every page has an introduction diagram or exemption")
+    return 0
 
 
 def main(argv: list[str]) -> int:
@@ -115,4 +165,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    args = sys.argv[1:]
+    sys.exit(coverage(args[1:]) if args[:1] == ["--coverage"] else main(args))

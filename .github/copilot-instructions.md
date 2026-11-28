@@ -137,6 +137,7 @@ branch again; never rewrite shared history. Applies to every branch.
 | `/kms-changelog` | Writing the branch CHANGELOG entry; `consolidate <version>` merges `CHANGELOG/*.md` into the root `CHANGELOG.md` entry and archives them into `CHANGELOG/<version>/` |
 | `/threat-model` | STRIDE-A threat model |
 | `/ci-fix` | Fix CI failures for a supplied run/job URL or HEAD; reruns lost hosted runners |
+| `/docs-diagrams` | Introduction SVG diagram + sequence diagrams for every mdBook page; `check_svg_diagrams.py --coverage` lists the gaps |
 
 ## Automatic skill routing
 
@@ -157,6 +158,8 @@ When a prompt matches a trigger below, read `.github/skills/<skill>/SKILL.md` an
 | `/threat-model` | `\bthreat[- ]model` |
 | `/kms-test-vector` | `\b(create\|add\|new)\b.*\btest vectors?\b` |
 | `/kms-adversarial-test` | `\badversarial test` |
+| `/docs-diagrams` | `\b(intro\w*\|overview)\s+(svg\s+)?diagrams?\b` |
+| `/docs-diagrams` | `\bdiagrams?\b.*\b(mdbook\|doc(s\|umentation)?\s+pages?)\b` |
 | `/kms-db-compat` | `\b(downgrad\w*\|rollback\|roll back\|backward[- ]compat\w*\|mixed[- ]version\|rolling upgrade)\b.*\b(database\|db\|schema\|sql\w*\|postgres\w*\|mysql\|mariadb\|redis)\b` |
 | `/kms-db-compat` | `\b(database\|db\|schema)\s+(upgrade\|migration)\b` |
 | `/kms-db-compat` | `\b(multi[- ]region\|spock\|galera\|pgedge\|cluster mode\|replication set)\b` |

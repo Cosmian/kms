@@ -7,6 +7,8 @@ the full reference stays in
 [Multi-region active-active PostgreSQL](./postgresql_multi_region.md);
 the MySQL variant is [below](#mysql-with-galera).
 
+![Two regions with local read-write PostgreSQL and async replication](diagrams/multi_region_region-topology.svg)
+
 ## Why active-active
 
 A single-writer PostgreSQL (primary plus hot standbys) forces every region to write to one
@@ -127,8 +129,6 @@ matter:
 - A table cannot be excluded, which is why `cluster_nodes` is replicated on Galera.
 
 ## Global architecture
-
-![Two regions with local read-write PostgreSQL and async replication](diagrams/multi_region_region-topology.svg)
 
 Three rules shape everything else:
 

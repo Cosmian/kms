@@ -10,6 +10,8 @@ server itself to deep integration with the Kubernetes secrets management ecosyst
 | [Secrets Store CSI Driver Provider](csi-provider.md) | Mount KMS-managed secrets as files inside pods |
 | [Kubernetes Operator](operator.md) | Sync KMS secrets into native `Secret` objects via a `KMSSecret` CRD |
 
+![Three Kubernetes integrations use one Eviden KMS server deployed with Helm](diagrams/index_overview.svg)
+
 ---
 
 ## Deployment first

@@ -5,6 +5,8 @@ of databases: SQLite encrypted, [PostgreSQL](https://www.postgresql.org/), [Mari
 [MySQL](https://www.mysql.com/), and [Percona XtraDB Cluster](https://www.percona.com/software/mysql-database/percona-xtradb-cluster),
 as well as [Redis](https://redis.io/), using the [Redis-with-Findex](./redis.md) configuration.
 
+![KMS server and the database backends it can use](diagrams/configuration_overview.svg)
+
 ## Selecting the database
 
 All databases, except SQLite, can be used in a high-availability setup.

@@ -7,13 +7,13 @@ The Eviden Key Management Server is compatible with [Google Workspace client-sid
 
 Google has extensive documentation on how to enable CSE in Google Workspace. The [Use client-side encryption for users' data page](https://support.google.com/a/topic/10742486?hl=en) is a good starting point. It may be slightly overwhelming, and this documentation adds some details to help you get started.
 
+![Google Workspace CSE architecture: apps, Google, IdP and customer KMS](diagrams/index_cse-architecture.svg)
+
 ## Architecture
 
-The diagram below summarizes the components described in this documentation and in Google's
+The diagram above summarizes the components described in this documentation and in Google's
 [CSE API reference](https://developers.google.com/workspace/cse/reference): the Eviden KMS plays the role of the
 Key Access Control List Service (KACLS) that Google calls the "external key service".
-
-![Google Workspace CSE architecture: apps, Google, IdP and customer KMS](diagrams/index_cse-architecture.svg)
 
 ## Prerequisites
 

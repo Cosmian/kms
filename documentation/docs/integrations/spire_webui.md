@@ -20,6 +20,8 @@ established by a gateway.
     The gateway **must authenticate the end user first** (for example OIDC at the gateway)
     and only then relay a session, ideally with an identity scoped to that user or group.
 
+![Gateway exchanges a JWT-SVID for a KMS session cookie](diagrams/spire_webui_login-overview.svg)
+
 ---
 
 ## Server behaviour
@@ -65,8 +67,6 @@ Rules applied by the endpoint:
     **illustrative** deployment. They are not shipped or tested in this repository; only the
     KMS side (`/ui/login_svid`, `/ui/whoami`, `/ui/auth_method`) is implemented and covered here.
     Any gateway able to authenticate users and call the endpoint can be used.
-
-![Gateway exchanges a JWT-SVID for a KMS session cookie](diagrams/spire_webui_login-overview.svg)
 
 ![Gateway login with a JWT-SVID, then browsing the KMS Web UI](diagrams/spire_webui_login-sequence.svg)
 

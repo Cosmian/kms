@@ -3,6 +3,8 @@
 The Eviden KMS is architected specifically to deliver high-performance cryptography at scale for enterprise
 applications.
 
+![KMS instances next to applications, on premise and in the cloud, with an HSM](diagrams/encrypting_and_decrypting_at_scale_overview.svg)
+
 ## Scalability Design
 
 The KMS scales efficiently through:

@@ -4,6 +4,8 @@ The Thales Luna SA HSM client (v10.9.3) is supported on **Linux (x86_64, Debian/
 
 This guide covers installation, configuration, and verification of PKCS#11 communication with Thales Luna SA appliances.
 
+![Eviden KMS reaches Thales Luna SA appliances through the Luna Client over NTLS](diagrams/luna_overview.svg)
+
 ## System Requirements
 
 ### Hardware
@@ -199,6 +201,8 @@ Expected output (or similar):
 ```
 
 ## Certificate Setup
+
+![Luna client setup: files, client certificate and partition check](diagrams/luna_client-setup.svg)
 
 ### Step 1: Deploy Server Certificates
 

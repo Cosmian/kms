@@ -10,9 +10,9 @@ When several KMS nodes share one PostgreSQL or MySQL/MariaDB database (see
 
 No configuration is needed: coordination starts as soon as two nodes use the same database.
 
-## How the nodes coordinate
-
 ![KMS nodes behind a load balancer coordinate through a shared database](diagrams/cluster_coordination_overview.svg)
+
+## How the nodes coordinate
 
 The nodes never talk to each other: everything goes through the shared database.
 

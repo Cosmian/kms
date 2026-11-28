@@ -1,5 +1,7 @@
 # OpenBao and Eviden KMS
 
+![Two independent uses of Eviden KMS with OpenBao](diagrams/openbao_overview.svg)
+
 ## Does the KMS replace OpenBao?
 
 **No.** Eviden KMS is a KMIP key-management server. [OpenBao](https://openbao.org/) is a secrets manager with its own storage, policies, auth methods and dynamic secrets. The KMS does not run OpenBao and does not implement the whole OpenBao or Vault API. The two products work together in two independent ways:
@@ -12,8 +14,6 @@
 Enabling the Vault-compatible API (`vault_api_enabled = true`, needed for Part 2 token validation) also exposes a minimal, SPIRE-oriented subset of two OpenBao engines, see [SPIRE and SPIFFE](spire_spiffe.md): `/v1/transit/` with key create, read, list, delete, config and `sign/{name}/{hash_alg}` only (no encrypt, decrypt, rewrap, verify or HMAC), and `/v1/<vault_pki_mount>/` with `root/sign-intermediate` only. This is not a general replacement for those engines.
 
 Part 1 is about **protecting OpenBao**. Part 2 is about **replacing OpenBao's KV storage with the KMS for your clients**. They do not depend on each other, and you can use both: an OpenBao unsealed by the KMS can also be the token verifier for the KMS KV store.
-
-![Two independent uses of Eviden KMS with OpenBao](diagrams/openbao_overview.svg)
 
 ![OpenBao seal kmip connecting to the Eviden KMS KMIP socket](diagrams/openbao_seal-kmip.svg)
 

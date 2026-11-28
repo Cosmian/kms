@@ -1,5 +1,7 @@
 # Modify
 
+![ModifyAttribute: read-only and grant checks, then replacement of the value](diagrams/modify_attribute_overview.svg)
+
 ## Specification
 
 This operation requests the server to modify an attribute value associated with a Managed Object. The request contains

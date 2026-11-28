@@ -3,6 +3,8 @@
 > This guide walks you through deploying the KMS observability stack step by step.
 > For a full reference of OTLP options and metrics, see → [Metrics & Traces (OTLP)](./otlp-telemetry.md)
 
+![Metrics pipeline from the KMS server to Grafana](diagrams/monitoring-setup_metrics-pipeline.svg)
+
 ---
 
 ## Table of contents
@@ -18,8 +20,6 @@
 ---
 
 ## Architecture overview
-
-![Metrics pipeline from the KMS server to Grafana](diagrams/monitoring-setup_metrics-pipeline.svg)
 
 The collector bridges KMS OTLP push to VictoriaMetrics remote-write. Grafana
 queries VictoriaMetrics directly — it never contacts the KMS server.

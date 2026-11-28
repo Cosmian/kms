@@ -24,6 +24,8 @@ The value is the serialization of the tags as a JSON array of strings.
 2. When unique identifiers are passed as part of the KMIP operation, such as in the `Certify`, `Encrypt`, `Export`, `Decrypt`, `Get`, `Get Attributes`, `Revoke`, and `Destroy` operations,
 the tags are in the unique identifier itself as a serialized JSON array e.g. `[ "tag1", "tag2" ]`.
 
+![Tags travel as a VendorAttribute or in the identifier, the KMS adds system tags](diagrams/tagging_overview.svg)
+
 ## Example
 
 Export the Symmetric key (tag `_kk`) with user tag `myTag`:
@@ -68,6 +70,8 @@ On the first start after an upgrade, the server tags the existing certificates (
 (SQLite, PostgreSQL, MySQL/MariaDB and Redis-Findex). Existing tags are kept. Completion is recorded by the
 `certificate_serial_tag_backfilled` marker (a row of the [`parameters` table](../configuration/database/tables.md) on the SQL backends,
 a key on Redis-Findex), so the scan runs only once; an interrupted run is retried at the next start.
+
+![First start after an upgrade: tag existing certificates with _serial](diagrams/tagging_serial-backfill.svg)
 
 A certificate whose DER cannot be parsed is skipped and stays without a `_serial=` tag. On every backend a warning
 is logged when the stored object cannot be deserialized (see the [log reference](../configuration/log-reference.md)).

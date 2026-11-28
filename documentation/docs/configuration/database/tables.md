@@ -5,6 +5,8 @@ It applies to the SQL backends: **SQLite**, **PostgreSQL**, **MySQL**, **MariaDB
 
 The Redis-with-Findex backend does not use relational tables; see [Redis with Findex](./redis.md).
 
+![Database tables and the relations between them](diagrams/tables_schema-relations.svg)
+
 ## Overview
 
 The KMS object-store schema has nine tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
@@ -29,8 +31,6 @@ Every PostgreSQL deployment, single- or multi-region, keeps the lifecycle state 
 The links between tables are **logical** relationships (enforced by the application, not by SQL foreign-key constraints).
 
 On a multi-region deployment, which of these tables are replicated, and how Spock (PostgreSQL) or Galera (MySQL) selects them, is explained in [Which tables are replicated](multi_region.md#which-tables-are-replicated).
-
-![Database tables and the relations between them](diagrams/tables_schema-relations.svg)
 
 ## objects
 

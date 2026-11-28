@@ -4,6 +4,8 @@ Eviden KMS supports native zero-trust workload identity for the CLI (`ckms`) thr
 
 With `ckms login spire`, workloads, automated pipelines, and operators running alongside a SPIRE Agent can authenticate directly against the local agent's Workload API over a Unix Domain Socket (gRPC) to acquire a SPIFFE JWT-SVID, saving it into the CLI configuration without requiring external binaries (`spire-agent`), long-lived API keys, or hardcoded passwords.
 
+![ckms login spire: workload API, config file and KMS verification](diagrams/spire_ckms_architecture.svg)
+
 ---
 
 ## Prerequisites
@@ -11,12 +13,6 @@ With `ckms login spire`, workloads, automated pipelines, and operators running a
 - A KMS server started with `--jwt-svid-auth` and at least one `--jwt-auth-provider "<issuer>,<jwks_uri>,<audience>"` pointing at the SPIRE OIDC Discovery Provider. **The audience is mandatory**: the server refuses to start without it, and rejects SPIFFE JWT-SVIDs whose `aud` is missing or empty.
 - A SPIRE Agent reachable from the host running `ckms`, with a workload entry matching the `ckms` process.
 - `ckms login spire --audience` MUST use the audience configured on the KMS server.
-
----
-
-## Architecture Overview
-
-![ckms login spire: workload API, config file and KMS verification](diagrams/spire_ckms_architecture.svg)
 
 ---
 

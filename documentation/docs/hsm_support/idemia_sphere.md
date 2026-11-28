@@ -8,6 +8,8 @@ mechanisms listed [below](#fips-mode)). On Linux and macOS the model is availabl
 `IDEMIA_SPHERE_PKCS11_LIB` points to the Idemia SPHERE PKCS#11 client library. On Windows the KMS also supports
 `softhsm2` and `other`.
 
+![The KMS loads the Idemia simulator DLL, which forwards every call to SoftHSM2](diagrams/idemia_sphere_overview.svg)
+
 ## How the KMS connects to the HSM
 
 The KMS loads one PKCS#11 library: by default on Windows `C:\Idemia_HSM_Simulator\librooky-simulator.dll`

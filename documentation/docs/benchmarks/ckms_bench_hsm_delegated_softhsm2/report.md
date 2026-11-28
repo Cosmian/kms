@@ -3,6 +3,8 @@
 **Versions**: `v5.29.0`
 **Generated**: 2026-10-29
 
+![Benchmark architecture](diagrams/architecture.svg)
+
 ---
 
 ## Benchmark Environment
@@ -83,8 +85,6 @@ Vulnerability Vmscape:                   Mitigation; IBPB before exit to userspa
 ---
 
 ## Architecture
-
-![Benchmark architecture](diagrams/architecture.svg)
 
 **Components**:
 

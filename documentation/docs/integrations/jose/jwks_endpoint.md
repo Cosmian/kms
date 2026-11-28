@@ -19,6 +19,8 @@ owned by another user is never advertised, even if it is shared with `default_us
 or with everyone (`*`): otherwise any user could place a key they control in the
 server's trusted key set.
 
+![Keys created through the REST API are published in the KMS JWKS document](diagrams/jwks_endpoint_overview.svg)
+
 ## How it works
 
 ![JWKS endpoint: new public keys are published automatically](diagrams/jwks_endpoint_publication.svg)

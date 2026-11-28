@@ -6,6 +6,8 @@ The Windows DLL is a SQL Server EKM provider that forwards key operations to the
 
 The Windows DLL is available in a separate project on [GitHub](https://github.com/Cosmian/ekm_sql_server); pre-built signed DLLs are available for [download](https://package.cosmian.com).
 
+![SQL Server EKM provider DLL forwards key operations to Eviden KMS over mTLS](diagrams/ms_sql_server_overview.svg)
+
 ## Architecture & Workflow
 
 The sequence diagram below shows how SQL Server interacts with the Cosmian EKM Provider DLL (`cosmian_ekm_sql_server.dll`), which forwards KMIP/REST operations over TLS to the Eviden KMS, persisting key state in the configured KMS database backend:

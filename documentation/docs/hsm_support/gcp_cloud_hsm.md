@@ -6,6 +6,8 @@ implementation.
 
 The integration is supported on **Linux (x86_64)**.
 
+![The KMS reaches Cloud KMS HSM keys through Google's PKCS#11 library](diagrams/gcp_cloud_hsm_overview.svg)
+
 ## Google client setup
 
 Download and install Google's PKCS#11 library from the

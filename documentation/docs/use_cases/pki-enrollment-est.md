@@ -9,8 +9,6 @@ Before you start, complete the steps shared with SCEP on the
 [prerequisites](pki-enrollment.md#before-you-start) and
 [creating and delegating the CA](pki-enrollment.md#step-1-of-every-setup-create-the-ca-and-delegate-it).
 
-## Architecture
-
 ![EST endpoints and the enrollment pipeline inside the KMS](diagrams/pki-enrollment-est_endpoints.svg)
 
 ## Endpoints

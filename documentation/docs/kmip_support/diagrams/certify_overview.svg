@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="520" viewBox="0 0 820 520" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Certify: five request forms, signer selection and the stored certificate</title>
+  <desc id="d">A client sends a Certify request in one of five forms: a CSR, a public key id with a subject name, an existing certificate id, a new key pair, or a managed Certificate Request id. The KMS selects the signer from the issuer links, or self-signs, creates the Pre-Active or Active certificate with its links and stores it. The certificate Unique Identifier is returned.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="350" y="80" width="430" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="350" y="296" width="430" height="92" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="350" y="424" width="430" height="60" rx="10"/>
+    </clipPath>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+          <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="4" width="16" height="16" rx="3"/>
+            <circle cx="12" cy="10.5" r="2.3"/>
+            <path d="M12 12.8V17M12 15h2"/>
+          </g>
+        </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+          <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="8" cy="12" r="3.6"/>
+            <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+          </g>
+        </symbol>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+          <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+            <path d="M7 8h8M7 11h4"/>
+            <circle cx="17" cy="15.5" r="2.6"/>
+            <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+          </g>
+        </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+          <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="12" cy="6" rx="7" ry="3"/>
+            <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+          </g>
+        </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="20" y="40" width="270" height="462" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="32" y="60" fill="#1565c0">CLIENT: CKMS OR KMIP</text>
+    <rect class="zone" x="330" y="40" width="470" height="462" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="342" y="60" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M274 106L350 106" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M274 166L298 166Q306 166 306 158L306 114Q306 106 314 106L350 106" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M274 226L298 226Q306 226 306 218L306 114Q306 106 314 106L350 106" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M274 286L298 286Q306 286 306 278L306 114Q306 106 314 106L350 106" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M274 346L298 346Q306 346 306 338L306 114Q306 106 314 106L350 106" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M565 132L565 168" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M565 260L565 296" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M565 388L565 424" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M350 372L326 372Q318 372 318 380L318 422Q318 430 310 430L274 430" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="36" y="80" width="238" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="50" y="102">CSR</text>
+    <text class="s" x="50" y="118">issuer link required</text>
+    <rect x="36" y="140" width="238" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="50" y="162">Public key id</text>
+    <text class="s" x="50" y="178">+ subject name</text>
+    <rect x="36" y="200" width="238" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="50" y="222">Existing certificate id</text>
+    <text class="s" x="50" y="238">re-certify</text>
+    <rect x="36" y="260" width="238" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="50" y="282">New key pair</text>
+    <text class="s" x="50" y="298">subject name + algorithm</text>
+    <rect x="36" y="320" width="238" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="50" y="342">Certificate Request id</text>
+    <text class="s" x="50" y="358">managed object</text>
+    <rect x="36" y="404" width="238" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="50" y="426">Response</text>
+    <text class="s" x="50" y="442">Unique Identifier of the certificate</text>
+    <rect x="350" y="80" width="430" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="350" y="80" width="430" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="364" y="86" width="20" height="20"/>
+    <text class="t" x="392" y="102">Certify</text>
+    <text class="s" x="392" y="118">one request form out of the five on the left</text>
+    <rect x="350" y="168" width="430" height="92" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="364" y="178" width="20" height="20"/>
+    <text class="t" x="392" y="194">Select the signer</text>
+    <text class="s" x="392" y="210">issuer private key and/or issuer certificate, from the Links</text>
+    <text class="s" x="392" y="226">the missing one is inferred from the links of the other</text>
+    <text class="s" x="392" y="242">no signer: self-signed (a CSR is always signed by an issuer)</text>
+    <rect x="350" y="296" width="430" height="92" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="350" y="296" width="430" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-cert" x="364" y="306" width="20" height="20"/>
+    <text class="t" x="392" y="322">Generate the certificate</text>
+    <text class="s" x="392" y="338">Pre-Active unless the Activation Date has passed</text>
+    <text class="s" x="392" y="354">Links: public key &lt;-&gt; certificate</text>
+    <text class="s" x="392" y="370">X.509 extensions: vendor attribute x509-extension</text>
+    <rect x="350" y="424" width="430" height="60" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="350" y="424" width="430" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="364" y="434" width="20" height="20"/>
+    <text class="t" x="392" y="450">Database</text>
+    <text class="s" x="392" y="466">certificate and links stored</text>
+  </g>
+  <g id="labels">
+    <circle cx="36" cy="82" r="10" fill="#f14611"/>
+    <text class="num" x="36" y="86" text-anchor="middle">1</text>
+    <circle cx="36" cy="142" r="10" fill="#f14611"/>
+    <text class="num" x="36" y="146" text-anchor="middle">2</text>
+    <circle cx="36" cy="202" r="10" fill="#f14611"/>
+    <text class="num" x="36" y="206" text-anchor="middle">3</text>
+    <circle cx="36" cy="262" r="10" fill="#f14611"/>
+    <text class="num" x="36" y="266" text-anchor="middle">4</text>
+    <circle cx="36" cy="322" r="10" fill="#f14611"/>
+    <text class="num" x="36" y="326" text-anchor="middle">5</text>
+  </g>
+</svg>

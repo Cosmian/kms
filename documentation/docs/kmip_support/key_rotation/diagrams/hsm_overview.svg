@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="372" viewBox="0 0 820 372" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">HSM key rotation: the KMS rotates keysets that live on a PKCS#11 HSM slot</title>
+  <desc id="d">Clients send Re-Key or Re-Key Key Pair and the auto-rotation scheduler rotates on a schedule. The KMS generates the new key on the same HSM slot and runs cryptographic operations on the token. The keyset state lives on the token in CKA_LABEL and CKA_START_DATE / CKA_END_DATE, with no database rows.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="56" width="210" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="272" y="56" width="208" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="272" y="200" width="208" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="576" y="56" width="216" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="576" y="200" width="216" height="120" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 7v5l3.2 2"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="252" y="16" width="248" height="340" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="264" y="36" fill="#f14611">EVIDEN KMS</text>
+    <rect class="zone" x="560" y="16" width="248" height="340" rx="14" fill="#eceff1" stroke="#37474f"/>
+    <text class="zl" x="572" y="36" fill="#37474f">PKCS#11 HSM SLOT</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M222 108L272 108" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M480 108L576 108" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M480 252L520 252Q528 252 528 244L528 148Q528 140 536 140L576 140" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="56" width="210" height="104" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="56" width="210" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="107" y="64" width="20" height="20"/>
+    <text class="t" x="117" y="104" text-anchor="middle">ckms CLI, Web UI</text>
+    <text class="s" x="117" y="120" text-anchor="middle">Re-Key: AES keys</text>
+    <text class="s" x="117" y="136" text-anchor="middle">Re-Key Key Pair:</text>
+    <text class="s" x="117" y="152" text-anchor="middle">RSA and EC key pairs</text>
+    <rect x="272" y="56" width="208" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="272" y="56" width="208" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="366" y="64" width="20" height="20"/>
+    <text class="t" x="376" y="104" text-anchor="middle">Manual rotation</text>
+    <text class="s" x="376" y="120" text-anchor="middle">Re-Key and Re-Key</text>
+    <text class="s" x="376" y="136" text-anchor="middle">Key Pair on the keyset</text>
+    <text class="s" x="376" y="152" text-anchor="middle">base UID</text>
+    <rect x="272" y="200" width="208" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="272" y="200" width="208" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-clock" x="366" y="208" width="20" height="20"/>
+    <text class="t" x="376" y="248" text-anchor="middle">Scheduler</text>
+    <text class="s" x="376" y="264" text-anchor="middle">auto-rotation:</text>
+    <text class="s" x="376" y="280" text-anchor="middle">rotates keys on a</text>
+    <text class="s" x="376" y="296" text-anchor="middle">schedule</text>
+    <rect x="576" y="56" width="216" height="104" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="576" y="56" width="216" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-hsm" x="674" y="64" width="20" height="20"/>
+    <text class="t" x="684" y="104" text-anchor="middle">HSM keyset</text>
+    <text class="s" x="684" y="120" text-anchor="middle">base UID hsm::&lt;model&gt;::</text>
+    <text class="s" x="684" y="136" text-anchor="middle">&lt;slot&gt;::&lt;key_id&gt;</text>
+    <text class="s" x="684" y="152" text-anchor="middle">generation N: ...@N</text>
+    <rect x="576" y="200" width="216" height="120" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="576" y="200" width="216" height="4" fill="#37474f" clip-path="url(#c5)"/>
+    <use href="#i-key" x="674" y="208" width="20" height="20"/>
+    <text class="t" x="684" y="248" text-anchor="middle">State on the token</text>
+    <text class="s" x="684" y="264" text-anchor="middle">CKA_LABEL,</text>
+    <text class="s" x="684" y="280" text-anchor="middle">CKA_START_DATE,</text>
+    <text class="s" x="684" y="296" text-anchor="middle">CKA_END_DATE;</text>
+    <text class="s" x="684" y="312" text-anchor="middle">no database rows</text>
+    <rect x="12" y="296" width="220" height="48" rx="6" class="note" stroke-width="1.2"/>
+    <text class="s" x="122.0" y="316" text-anchor="middle">Models: Utimaco, Proteccio,</text>
+    <text class="s" x="122.0" y="332" text-anchor="middle">Thales Luna, SoftHSM2</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="496" y="97" width="64" height="22" rx="9"/>
+    <text class="lbl" x="528" y="113" text-anchor="middle" fill="#1a1a1a">PKCS#11</text>
+  </g>
+</svg>

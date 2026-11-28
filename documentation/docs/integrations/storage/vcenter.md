@@ -9,6 +9,8 @@ This guide explains how to protect your VMware vSphere infrastructure using **Ev
 5. [Configuring the KMS server](#6-configure-the-kms-server-kmstoml)
 6. [Connecting vCenter](#vcenter-integration)
 
+![vSphere VM encryption: the KEK stays in Eviden KMS, the wrapped DEK stays with the VM](diagrams/vcenter_overview.svg)
+
 ## Overview
 
 | Item | Details |

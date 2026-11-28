@@ -8,6 +8,8 @@ Certificate revocation in the Eviden KMS follows the two-phase model defined by
 2. **Publish** the revocation — the `Generate-CRL` operation (or automatic
    post-revocation refresh) signs a fresh CRL that relying parties can fetch.
 
+![Revocation in the KMS: Revoke, CRL signing, storage and public distribution](diagrams/pki-revocation_overview.svg)
+
 ## CRL generation
 
 The KMS generates X.509 v2 Certificate Revocation Lists (CRLs) per
@@ -100,6 +102,8 @@ the issuer's CRL in the background whenever a certificate is revoked via the
 `Revoke` operation. The regeneration is fire-and-forget: it does not block the
 `Revoke` response, and any signing failure is logged at `WARN` level without
 affecting the revocation outcome.
+
+![Revocation followed by automatic CRL regeneration and public fetch](diagrams/pki-revocation_auto-regeneration.svg)
 
 The CRL is signed on behalf of the **owner of the CA certificate**, so the user who
 revokes a leaf certificate does not need access to the CA private key. The same

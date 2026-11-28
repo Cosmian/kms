@@ -4,6 +4,8 @@ This guide demonstrates how to configure **EDB Postgres Advanced Server 17
 Transparent Data Encryption (TDE)** to use Eviden KMS as its key management
 server via KMIP over mTLS.
 
+![EDB Postgres TDE wraps and unwraps its key through a KMIP client script](diagrams/edb_postgres_tde_kmip-wrap.svg)
+
 ## Overview
 
 | Item | Details |
@@ -19,8 +21,6 @@ server via KMIP over mTLS.
 
 ## Architecture
 
-![EDB Postgres TDE wraps and unwraps its key through a KMIP client script](diagrams/edb_postgres_tde_kmip-wrap.svg)
-
 During `initdb --data-encryption`:
 
 1. Postgres generates a random cluster DEK.
@@ -30,6 +30,8 @@ During `initdb --data-encryption`:
 
 On every subsequent server start, Postgres calls `PGDATAKEYUNWRAPCMD`
 (`edb_tde_kmip_client.py decrypt`) to unwrap the DEK before mounting the cluster.
+
+![EDB Postgres TDE: wrapping and unwrapping the cluster key](diagrams/edb_postgres_tde_wrap-unwrap.svg)
 
 ---
 

@@ -14,6 +14,8 @@ Accepted values (case-insensitive):
 - `DEFAULT`: enforce the built-in conservative allowlists.
 - `CUSTOM`: enforce the allowlists you provide under `[kmip.allowlists]` (use with caution).
 
+![KMIP algorithm policy: policy_id selects the allowlists applied to each request](diagrams/kmip_policy_overview.svg)
+
 ## Enabling the default policy
 
 If `kmip.policy_id` is unset, the KMIP policy layer is disabled.

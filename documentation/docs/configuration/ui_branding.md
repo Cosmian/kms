@@ -2,6 +2,8 @@
 
 The KMS UI can be white‑labeled at runtime by editing the installed UI static files (no UI rebuild required).
 
+![Branding files on disk are served by the KMS and applied by the Web UI](diagrams/ui_branding_overview.svg)
+
 ## What to change after install
 
 The UI is served under `/ui`, from the UI dist directory on disk.
@@ -110,6 +112,8 @@ Example:
 
 - The UI fetches `branding.json` on startup and applies title/favicon before React renders.
 - `branding.json` is fetched with cache busting by default.
+
+![Web UI start-up: fetching branding.json and applying the theme](diagrams/ui_branding_startup.svg)
 
 ## About `branding.ts`
 

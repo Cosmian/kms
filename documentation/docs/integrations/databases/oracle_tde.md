@@ -7,6 +7,8 @@ Eviden provides two deployment modes for Oracle TDE integration:
 1. **Oracle Key Vault + HSM Mode**: Uses Oracle Key Vault as an intermediary with HSM as Root-of-Trust
 2. **Direct HSM Mode**: Direct communication between Oracle Database and HSM via PKCS#11 interface
 
+![Oracle TDE reaches Eviden KMS and the HSM in two modes](diagrams/oracle_tde_overview.svg)
+
 ## Mode 1: Oracle Key Vault + HSM Integration
 
 **Oracle Key Vault** centralizes encryption key management, offering secure storage and distribution for Oracle databases and enterprise applications. It uses `wallets` to the crucial TDE `master key` which acts as the `Key-Encryption-Key (KEK)` for TDE. The `master key` is stored in a `wallet` that is protected by a password. This `wallet` provides a secure and centralized location for managing encryption keys.

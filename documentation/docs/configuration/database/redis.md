@@ -6,6 +6,8 @@ Redis-with-Findex combines application-level encryption with encrypted, searchab
 !!! warning "Non-FIPS only"
     Redis-with-Findex is gated behind the `non-fips` feature and is **not available in FIPS mode**.
 
+![Redis with Findex: keys derived in the KMS, only ciphertext in Redis](diagrams/redis_overview.svg)
+
 ## Configuration
 
 Redis-with-Findex requires the database URL and a master password:

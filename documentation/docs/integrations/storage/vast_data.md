@@ -5,6 +5,8 @@ VAST Data storage clusters use KMIP for external encryption key management
 data encryption keys (DEKs) and key encryption keys (KEKs) are centrally
 managed, audited, and never stored unprotected on the storage appliance.
 
+![VAST Data cluster managing encryption keys in Eviden KMS over KMIP](diagrams/vast_data_overview.svg)
+
 ---
 
 ## Overview

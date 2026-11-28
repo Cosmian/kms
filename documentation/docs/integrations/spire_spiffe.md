@@ -9,6 +9,8 @@
 > use Cosmian's FIPS 140-3 KMS as its certificate authority and key custodian —
 > **without requiring a separate secrets management cluster or a reverse proxy**.
 
+![SPIRE with Eviden KMS: plugins, Vault-compatible API and storage](diagrams/spire_spiffe_architecture.svg)
+
 ## Architecture overview
 
 SPIRE delegates two distinct roles to Eviden KMS through its built-in Vault plugins:
@@ -20,8 +22,6 @@ SPIRE delegates two distinct roles to Eviden KMS through its built-in Vault plug
 
 Both plugins authenticate with the same AppRole token, issued by the auth-verifier through
 the KMS `/v1/auth/*` proxy.
-
-![SPIRE with Eviden KMS: plugins, Vault-compatible API and storage](diagrams/spire_spiffe_architecture.svg)
 
 ## End-to-end flow
 
@@ -1440,6 +1440,8 @@ jwt_svid_auth = true
 ```
 
 ### Workload CLI Usage (`ckms`)
+
+![A workload authenticates to the KMS with a SPIFFE JWT-SVID](diagrams/spire_spiffe_workload-jwt-svid.svg)
 
 1. Mint a JWT-SVID for the workload using SPIRE:
 
