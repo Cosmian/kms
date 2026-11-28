@@ -19,20 +19,7 @@
 
 ## Architecture overview
 
-```mermaid
-sequenceDiagram
-    participant KMS as KMS Server
-    participant OTel as OTel Collector
-    participant VM as VictoriaMetrics
-    participant Grafana as Grafana
-
-    KMS->>OTel: gRPC OTLP metrics (port 4317)
-    Note over KMS,OTel: kms_* metric families pushed continuously
-    OTel->>VM: remote_write (Prometheus protocol, every 10s)
-    Grafana->>VM: PromQL queries (port 8428)
-    VM-->>Grafana: metric series
-    Note over KMS,OTel: KMS also exposes a Prometheus /metrics endpoint
-```
+![Metrics pipeline from the KMS server to Grafana](diagrams/monitoring-setup_metrics-pipeline.svg)
 
 The collector bridges KMS OTLP push to VictoriaMetrics remote-write. Grafana
 queries VictoriaMetrics directly — it never contacts the KMS server.

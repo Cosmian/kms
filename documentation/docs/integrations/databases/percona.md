@@ -29,36 +29,11 @@ Before starting, ensure you have:
 
 ### Global Architecture Overview
 
-```mermaid
-flowchart TB
-    app["Application / SQL Queries<br/>(SELECT, INSERT, UPDATE, DELETE)"]
-    plain["Data in plaintext in memory"]
-    subgraph pg["PostgreSQL + pg_tde Extension + Percona Patches"]
-        smgr["SMGR (Storage Manager) — Interception Layer"]
-        tde["TDE Tables<br/>(USING tde_heap)"]
-        nontde["Non-TDE Tables<br/>(standard heap)"]
-        enc["Encryption of pages<br/>(CBC-128)"]
-        noenc["No encryption"]
-        walenc["Encryption (optional, WAL only)<br/>(CTR-128) WAL"]
-        smgr --> tde & nontde
-        tde --> enc
-        nontde --> noenc & walenc
-    end
-    disk["Disk (encrypted data)<br/>WAL Files (encrypted if pg_tde.wal_encrypt = on)"]
-    app --> plain --> smgr
-    enc --> disk
-    noenc --> disk
-    walenc --> disk
-```
+![pg_tde interception of table and WAL writes in PostgreSQL](diagrams/percona_sql-to-disk.svg)
 
 ### KMIP Communication Flow
 
-```mermaid
-flowchart TB
-    pg["PostgreSQL + pg_tde<br/>(KMIP Client)"]
-    kms["Eviden KMS 5.6+<br/>(KMIP Server)<br/><br/>Supported operations:<br/>✓ Create · Get · Destroy · Register<br/>✓ Locate · Activate · Revoke<br/><br/>Protocol: KMIP 1.x and 2.x<br/>Profile: Baseline Server"]
-    pg -->|"KMIP over TLS 1.2/1.3<br/>Port 5696 (binary)<br/>Required: client_cert.pem, client_key.pem, ca_cert.pem"| kms
-```
+![pg_tde connects to Eviden KMS as a KMIP client](diagrams/percona_kmip-link.svg)
 
 ---
 
@@ -268,14 +243,7 @@ SHOW pg_tde.inherit_global_providers;
 
 pg_tde uses a **two-level key hierarchy** for data encryption:[3]
 
-```mermaid
-flowchart TB
-    principal["PRINCIPAL KEY (Master Key)<br/><br/>Stored externally in Eviden KMS via KMIP<br/>ONE per database<br/>Encrypts Internal Keys (AES-128-GCM)<br/>Accessible only via TLS KMIP connection<br/><br/>Created with pg_tde_create_key_using_global_key_provider()"]
-    internal["INTERNAL KEYS (Data Encryption Keys / DEK)<br/><br/>Stored locally in $PGDATA/pg_tde/<br/>Encrypted by Principal Key<br/>ONE unique key per relation (OID)<br/><br/>Tables: AES-128-CBC · WAL: AES-128-CTR · Keys: AES-128-GCM"]
-    data["ENCRYPTED DATA (User Data)<br/><br/>Table pages stored encrypted on disk<br/>Index pages stored encrypted<br/>WAL data encrypted (if pg_tde.wal_encrypt = on)"]
-    principal -->|"Encrypts via KMIP wrap (AES-128-GCM)"| internal
-    internal -->|"Encrypt (AES-128-CBC / CTR)"| data
-```
+![pg_tde key hierarchy: principal key, internal keys, encrypted data](diagrams/percona_key-hierarchy.svg)
 
 ### Internal Keys (DEK) Details
 
@@ -597,20 +565,7 @@ openssl x509 -in /etc/postgresql/kmip-certs/client_cert.pem -noout -dates | \
 
 ### Migration from Non-TDE to TDE Tables
 
-```mermaid
-flowchart TB
-    start["Migration: non-TDE → TDE table"]
-    m1["Method 1: CREATE TABLE AS"]
-    m2["Method 2: ALTER TABLE"]
-    m1a["CREATE TABLE t_new USING tde_heap<br/>AS SELECT * FROM t_old"]
-    m2a["ALTER TABLE t_old<br/>SET ACCESS METHOD tde_heap"]
-    m1b["DROP TABLE t_old<br/>ALTER TABLE t_new RENAME TO t_old"]
-    m2b["Recreates index, constraints, foreign keys"]
-    done["✓ TDE table created (exclusive lock)"]
-    start --> m1 & m2
-    m1 --> m1a --> m1b --> done
-    m2 --> m2a --> m2b --> done
-```
+![Migrating a non-TDE table to a TDE table, two methods](diagrams/percona_migration.svg)
 
 **Impact:**
 
@@ -708,14 +663,7 @@ restore_command = 'pgbackrest archive-get %f %p'
 
 #### Recovery Point Objective (RPO)
 
-```mermaid
-flowchart TB
-    base["pg_tde_basebackup (baseline)"]
-    wal["WAL segments (archived via archive_command)"]
-    pitr["Allows PITR up to last WAL segment"]
-    rpo["RPO = 1 WAL segment (16 MB by default)<br/>TO = Time to replay WAL"]
-    base --> wal --> pitr --> rpo
-```
+![Backup and PITR chain with pg_tde_basebackup and WAL archiving](diagrams/percona_backup-chain.svg)
 
 ### Failover and Standby Setup
 

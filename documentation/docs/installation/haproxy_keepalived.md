@@ -16,48 +16,7 @@ setup and the other ways to reach the nodes).
 
 ## Architecture
 
-```mermaid
-%%{init: {"flowchart": {"curve": "linear"}}}%%
-flowchart TB
-    %% Styling (reuses the same palette as the previous diagram version)
-    classDef client fill:#e1d5e7,stroke:#9673a6,stroke-width:2px,color:#000
-    classDef vip fill:#f8cecc,stroke:#b85450,stroke-width:2px,stroke-dasharray: 5 5,color:#000
-    classDef lb fill:#dae8fc,stroke:#6c8ebf,stroke-width:2px,color:#000
-    classDef kms fill:#d5e8d4,stroke:#82b366,stroke-width:2px,color:#000
-    classDef db fill:#ffe6cc,stroke:#d79b00,stroke-width:2px,color:#000
-
-    subgraph clients_group["💻 Clients (KMIP / HTTP)"]
-        client1["Client 1"]:::client
-        client2["Client 2"]:::client
-        clientN["Client n"]:::client
-    end
-
-    subgraph lb_cluster["🔀 Load balancers"]
-        direction LR
-        vip["🌐 Virtual IP (VIP)"]:::vip
-        lb1["HAProxy + Keepalived<br/>LB 1 (MASTER)"]:::lb
-        lb2["HAProxy + Keepalived<br/>LB 2 (BACKUP)"]:::lb
-    end
-
-    subgraph kms_cluster["🛡️ KMS nodes"]
-        node1["Eviden KMS<br/>Node 1"]:::kms
-        node2["Eviden KMS<br/>Node 2"]:::kms
-        nodeN["Eviden KMS<br/>Node n"]:::kms
-    end
-
-    db[("🗄️ Shared database<br/>PostgreSQL,<br/>MySQL, MariaDB")]:::db
-
-    client1 -->|single endpoint| vip
-    client2 --> vip
-    clientN --> vip
-
-    vip -.->|active on| lb1
-    vip -.->|standby on| lb2
-
-    lb1 --> node1 & node2 & nodeN
-    lb2 --> node1 & node2 & nodeN
-    node1 & node2 & nodeN --> db
-```
+![Clients reach KMS nodes through a VIP held by a HAProxy and Keepalived pair](diagrams/haproxy_keepalived_overview.svg)
 
 In a typical two-node setup, HAProxy and Keepalived are installed on two dedicated load balancer nodes. Each load
 balancer node:

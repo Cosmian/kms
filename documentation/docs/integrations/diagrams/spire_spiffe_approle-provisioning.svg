@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="488" viewBox="0 0 820 488" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Admin provisions the SPIRE server AppRole through auth-verifier</title>
+  <desc id="d">The admin logs in to auth-verifier with HTTP Basic and gets a session cookie, creates the spire-server AppRole, reads its role_id, then mints a secret_id with its accessor.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="8" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="572" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="128" y1="68" x2="128" y2="464"/>
+    <line class="life" x1="692" y1="68" x2="692" y2="464"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M128 104L692 104" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M692 148L128 148" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M128 208L692 208" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M692 252L128 252" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M128 296L692 296" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M692 340L128 340" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M128 384L692 384" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M692 428L128 428" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="8" y="16" width="240" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="16" width="240" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="95" y="34" width="20" height="20"/>
+    <text class="t" x="123" y="49">Admin</text>
+    <rect x="572" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="572" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-shield" x="629" y="34" width="20" height="20"/>
+    <text class="t" x="657" y="49">auth-verifier</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="410.0" y="96" text-anchor="middle">POST /login?realm=_ (Basic auth)</text>
+    <text class="lbl" x="410.0" y="140" text-anchor="middle">session cookie</text>
+    <text class="lbl" x="410.0" y="184" text-anchor="middle">POST /v1/auth/approle/role/spire-server</text>
+    <text class="lbl" x="410.0" y="200" text-anchor="middle">{token_ttl, token_policies, secret_id_ttl}</text>
+    <text class="lbl" x="410.0" y="244" text-anchor="middle">200 OK</text>
+    <text class="lbl" x="410.0" y="288" text-anchor="middle">GET /v1/auth/approle/role/spire-server/role-id</text>
+    <text class="lbl" x="410.0" y="332" text-anchor="middle">{&quot;data&quot;:{&quot;role_id&quot;:&quot;...&quot;}}</text>
+    <text class="lbl" x="410.0" y="376" text-anchor="middle">POST /v1/auth/approle/role/spire-server/secret-id</text>
+    <text class="lbl" x="410.0" y="420" text-anchor="middle">{&quot;data&quot;:{&quot;secret_id&quot;:&quot;...&quot;,&quot;secret_id_accessor&quot;:&quot;...&quot;}}</text>
+  </g>
+</svg>

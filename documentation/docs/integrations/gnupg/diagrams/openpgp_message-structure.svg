@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="320" viewBox="0 0 820 320" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Encrypt output: binary OpenPGP message with PKESK v3 and SEIPD v1</title>
+  <desc id="d">Plaintext goes through Encrypt (KMIP Encrypt on a PGPKey) and produces a binary OpenPGP message. The message contains a PKESK v3 packet, the session key encrypted to the encryption subkey, and a SEIPD v1 packet, AES-256 with integrity protection wrapping the literal data.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="168" y="112" width="168" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="588" y="24" width="216" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="588" y="200" width="216" height="96" rx="10"/>
+    </clipPath>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M128 160L168 160" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M336 160L376 160" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M528 160L550 160Q558 160 558 152L558 80Q558 72 566 72L588 72" marker-end="url(#ah)"/>
+    <path class="edge" d="M528 160L550 160Q558 160 558 168L558 240Q558 248 566 248L588 248" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="128" width="112" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="24" y="150" width="20" height="20"/>
+    <text class="t" x="52" y="165">Plaintext</text>
+    <rect x="168" y="112" width="168" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="168" y="112" width="168" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-lock" x="198" y="152" width="20" height="20"/>
+    <text class="t" x="226" y="151">Encrypt</text>
+    <text class="s" x="226" y="167">KMIP Encrypt</text>
+    <text class="s" x="226" y="183">on a PGPKey</text>
+    <rect x="376" y="128" width="152" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="442" y="131" width="20" height="20"/>
+    <text class="t" x="452" y="168" text-anchor="middle">Binary OpenPGP</text>
+    <text class="s" x="452" y="184" text-anchor="middle">message</text>
+    <rect x="588" y="24" width="216" height="96" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="588" y="24" width="216" height="4" fill="#1a7f37" clip-path="url(#c2)"/>
+    <use href="#i-key" x="603" y="64" width="20" height="20"/>
+    <text class="t" x="631" y="63">PKESK v3</text>
+    <text class="s" x="631" y="79">session key encrypted</text>
+    <text class="s" x="631" y="95">to the encryption subkey</text>
+    <rect x="588" y="200" width="216" height="96" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="588" y="200" width="216" height="4" fill="#1a7f37" clip-path="url(#c3)"/>
+    <use href="#i-shield" x="609" y="240" width="20" height="20"/>
+    <text class="t" x="637" y="231">SEIPD v1</text>
+    <text class="s" x="637" y="247">AES-256 with integrity</text>
+    <text class="s" x="637" y="263">protection wrapping</text>
+    <text class="s" x="637" y="279">the literal data</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

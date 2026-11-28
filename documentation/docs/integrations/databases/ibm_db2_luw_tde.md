@@ -8,23 +8,7 @@ IBM Db2 connects to the Eviden KMS native KMIP socket server (KMIP 1.1) through 
 
 Db2 connects directly to the KMS binary KMIP socket over mutual TLS (mTLS) through GSKit. Db2 references a KMIP configuration file (`ekeystore.cfg`), which references a GSKit PKCS#12 keystore containing the client certificate and CA certificate.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Db2 as IBM Db2 LUW
-    participant GSKit as GSKit keystore
-    participant KMIP as KMS KMIP socket
-    participant KMS as Eviden KMS Server
-    participant DB as KMS Database Backend (PostgreSQL / MySQL / SQLite / Redis)
-
-    Db2->>GSKit: Read ekeystore.cfg and client certificate
-    Db2->>KMIP: TLS connection with client certificate (KMIP 1.1)
-    KMIP->>KMS: KMIP Register and Activate
-    KMS->>DB: Persist the DEMK & metadata
-    DB-->>KMS: DEMK identifier and state
-    KMS-->>KMIP: KMIP success response
-    KMIP-->>Db2: Encrypted database creation succeeds
-```
+![IBM Db2 LUW encryption: keystore read, KMIP register, database creation](diagrams/ibm_db2_luw_tde_register-sequence.svg)
 
 ## Prerequisites
 

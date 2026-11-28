@@ -101,7 +101,7 @@ Do not rely on training-data recall for spec section numbers or OID values.
 - Code blocks with language specifier (` ```bash `, ` ```json `, etc.).
 - Do not hard-wrap Markdown prose; keep each paragraph on one physical line and rely on editor soft wrapping.
 - Admonitions use the legacy syntax `!!! note` / `=== "Tab"` (converted at build time, see `/docs-writer`); a code fence nested in one still needs a language tag.
-- Mermaid diagrams follow `mermaid.instructions.md`: no literal `\n`, no list markers in labels.
+- Diagrams in `documentation/docs/` are hand-authored SVG files under a `diagrams/` folder, never Mermaid: follow `diagrams.instructions.md`.
 
 > For deeper guidance on documentation pages, run `/docs-writer`.
 

@@ -16,11 +16,13 @@ from __future__ import annotations
 import json
 import math
 import re
+import string
 import subprocess
 import sys
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 # ── Algorithm category helpers ────────────────────────────────────────────────
 
@@ -703,8 +705,23 @@ def _fmt_signed_time(ns: float) -> str:
     return f"{prefix}{_fmt_time(abs(ns))}"
 
 
+ARCH_TEMPLATES = Path(__file__).resolve().parent / 'architecture'
+
+
+def _write_architecture_svg(out_dir: Path, template: str, **fields: str) -> list[str]:
+    """Render architecture/<template>.svg into <out_dir>/diagrams/architecture.svg; return the Markdown image lines."""
+    svg = string.Template((ARCH_TEMPLATES / f'{template}.svg').read_text()).substitute(
+        {k: escape(v) for k, v in fields.items()}
+    )
+    diagrams = out_dir / 'diagrams'
+    diagrams.mkdir(parents=True, exist_ok=True)
+    (diagrams / 'architecture.svg').write_text(svg)
+    return ['![Benchmark architecture](diagrams/architecture.svg)', '']
+
+
 def _render_architecture_section(
     *,
+    out_dir: Path,
     is_hsm: bool = False,
     is_hsm_kek: bool = False,
     is_pkcs11: bool = False,
@@ -712,7 +729,7 @@ def _render_architecture_section(
     active_ops: set[str] | None = None,
     command_str: str | None = None,
 ) -> list[str]:
-    """Render ## Architecture section with Mermaid diagram dynamically accorded with scenario and backend."""
+    """Render ## Architecture with an SVG diagram matching the scenario and backend."""
     ops = active_ops or set()
     hsm_label = (
         hsm_backend_name if hsm_backend_name != 'None (Software)' else 'SoftHSM2'
@@ -758,42 +775,19 @@ def _render_architecture_section(
                 key_types.append('AES')
             if not key_types:
                 key_types = ['HSM Keys']
-            key_desc = '<br/>'.join(key_types) + '<br/>(Resident)'
 
             cmd_desc = f'`{command_str}`' if command_str else '`ckms pkcs11 bench`'
             return [
                 '## Architecture',
                 '',
-                '```mermaid',
-                'graph TB',
-                '    subgraph cli["Local Machine"]',
-                '        ckms["<b>ckms pkcs11 bench</b>"]',
-                '        lib["<b>cosmian_pkcs11.so</b>"]',
-                '    end',
-                '    ',
-                '    subgraph srv["KMS Server"]',
-                '        kmip["KMIP 2.1"]',
-                '        oracle["CryptoOracle"]',
-                '    end',
-                '    ',
-                f'    subgraph hsm["{hsm_label}"]',
-                '        slot["PKCS#11 Slot"]',
-                f'        keys["{key_desc}"]',
-                '    end',
-                '    ',
-                f'    ckms -->|{call_edge}| lib',
-                '    lib -->|HTTP| kmip',
-                '    kmip --> oracle',
-                '    oracle -->|PKCS#11| slot',
-                '    slot --> keys',
-                '    ',
-                '    style ckms fill:#4A90E2',
-                '    style lib fill:#FF6B6B',
-                '    style kmip fill:#7ED321',
-                '    style oracle fill:#F5A623',
-                '    style slot fill:#BD10E0',
-                '```',
-                '',
+                *_write_architecture_svg(
+                    out_dir,
+                    'pkcs11_hsm',
+                    hsm_label=hsm_label,
+                    hsm_zone=hsm_label.upper(),
+                    call_edge=call_edge,
+                    keys_label=' · '.join([*key_types, '(Resident)']),
+                ),
                 '**Components**:',
                 f'- **ckms**: PKCS#11 load test driver ({cmd_desc})',
                 '- **cosmian_pkcs11.so**: PKCS#11 provider bridge',
@@ -808,36 +802,7 @@ def _render_architecture_section(
             return [
                 '## Architecture',
                 '',
-                '```mermaid',
-                'graph TB',
-                '    subgraph cli["Local Machine"]',
-                '        ckms["<b>ckms pkcs11 bench</b>"]',
-                '        lib["<b>cosmian_pkcs11.so</b><br/>(PKCS#11 Provider)"]',
-                '    end',
-                '    ',
-                '    subgraph srv["KMS Server"]',
-                '        kmip["KMIP 2.1<br/>(HTTP/TLS)"]',
-                '        crypto["Software Crypto<br/>(OpenSSL 3.6.5)"]',
-                '    end',
-                '    ',
-                '    subgraph hsm["SoftHSM2"]',
-                '        slot["PKCS#11 Slot"]',
-                '        keys["Test Keys"]',
-                '    end',
-                '    ',
-                '    ckms -->|C_Initialize/C_Sign| lib',
-                '    lib -->|HTTP| kmip',
-                '    lib -->|PKCS#11| slot',
-                '    kmip --> crypto',
-                '    slot --> keys',
-                '    ',
-                '    style ckms fill:#4A90E2',
-                '    style lib fill:#FF6B6B',
-                '    style kmip fill:#7ED321',
-                '    style crypto fill:#F5A623',
-                '    style slot fill:#BD10E0',
-                '```',
-                '',
+                *_write_architecture_svg(out_dir, 'pkcs11_software'),
                 '**Components**:',
                 '- **ckms**: PKCS#11 load test generator',
                 '- **cosmian_pkcs11.so**: Bridge between PKCS#11 callers and KMIP server',
@@ -873,39 +838,19 @@ def _render_architecture_section(
             key_labels = ['HSM-resident']
         else:
             key_labels.append('(HSM-resident)')
-        keys_block = '<br/>'.join(key_labels)
 
         cmd_desc = f'`{command_str}`' if command_str else '`ckms bench --load --hsm`'
         return [
             '## Architecture',
             '',
-            '```mermaid',
-            'graph TB',
-            '    subgraph cli["Local: ckms CLI"]',
-            '        ckms["<b>ckms bench --hsm</b>"]',
-            '    end',
-            '    ',
-            '    subgraph srv["Local KMS Server"]',
-            '        kmip["KMIP 2.1<br/>(HTTP)"]',
-            '        oracle["CryptoOracle<br/>(HSM Router)"]',
-            '    end',
-            '    ',
-            f'    subgraph hsm["{hsm_label}"]',
-            '        pkcs11["PKCS#11 Slot"]',
-            f'        hsm_keys["{keys_block}"]',
-            '    end',
-            '    ',
-            '    ckms -->|HTTP| kmip',
-            '    kmip --> oracle',
-            f'    oracle -->|{hsm_ops_label}| pkcs11',
-            '    pkcs11 --> hsm_keys',
-            '    ',
-            '    style ckms fill:#4A90E2',
-            '    style kmip fill:#7ED321',
-            '    style oracle fill:#FF6B6B',
-            '    style pkcs11 fill:#BD10E0',
-            '```',
-            '',
+            *_write_architecture_svg(
+                out_dir,
+                'hsm_delegated',
+                hsm_label=hsm_label,
+                hsm_zone=hsm_label.upper(),
+                ops_label=hsm_ops_label,
+                keys_label=' · '.join(key_labels),
+            ),
             '**Components**:',
             f'- **ckms**: Concurrent load generator ({cmd_desc})',
             '- **KMIP Endpoint**: HTTP protocol handler',
@@ -920,39 +865,9 @@ def _render_architecture_section(
         return [
             '## Architecture',
             '',
-            '```mermaid',
-            'graph TB',
-            '    subgraph cli["Local: ckms CLI"]',
-            '        ckms["<b>ckms load</b>"]',
-            '    end',
-            '    ',
-            f'    subgraph srv["Local KMS Server + {hsm_label}"]',
-            '        kmip["KMIP 2.1<br/>(HTTP)"]',
-            '        crypto["Software Crypto"]',
-            '        kek["KEK<br/>(HSM-resident)"]',
-            '    end',
-            '    ',
-            f'    subgraph hsm["{hsm_label}"]',
-            '        pkcs11["PKCS#11 Slot"]',
-            '        kek_material["KEK Material"]',
-            '    end',
-            '    ',
-            '    db["Key Storage<br/>(wrapped)"]',
-            '    ',
-            '    ckms -->|HTTP| kmip',
-            '    kmip --> crypto',
-            '    crypto -->|unwrap| kek',
-            '    kek -->|C_Decrypt| pkcs11',
-            '    pkcs11 --> kek_material',
-            '    crypto --> db',
-            '    ',
-            '    style ckms fill:#4A90E2',
-            '    style kmip fill:#7ED321',
-            '    style crypto fill:#F5A623',
-            '    style kek fill:#FF6B6B',
-            '    style pkcs11 fill:#BD10E0',
-            '```',
-            '',
+            *_write_architecture_svg(
+                out_dir, 'hsm_kek', hsm_label=hsm_label, hsm_zone=hsm_label.upper()
+            ),
             '**Components**:',
             '- **ckms**: Concurrent load generator',
             '- **KMIP Endpoint**: HTTP protocol handler',
@@ -968,28 +883,7 @@ def _render_architecture_section(
         return [
             '## Architecture',
             '',
-            '```mermaid',
-            'graph TB',
-            '    subgraph cli["Local: ckms CLI"]',
-            '        ckms["<b>ckms load</b><br/>(concurrent load driver)"]',
-            '    end',
-            '    ',
-            '    subgraph srv["KMS Server"]',
-            '        kmip["KMIP 2.1<br/>(HTTP/TLS)"]',
-            '        crypto["Software Crypto<br/>(OpenSSL 3.6.5)"]',
-            '        db["Key Storage<br/>(SQLite/PostgreSQL)"]',
-            '    end',
-            '    ',
-            '    ckms -->|HTTP/TLS| kmip',
-            '    kmip --> crypto',
-            '    crypto --> db',
-            '    ',
-            '    style ckms fill:#4A90E2',
-            '    style kmip fill:#7ED321',
-            '    style crypto fill:#F5A623',
-            '    style db fill:#BD10E0',
-            '```',
-            '',
+            *_write_architecture_svg(out_dir, 'software'),
             '**Components**:',
             '- **ckms**: Configurable concurrent load generator (ops/sec sweep)',
             '- **KMIP Endpoint**: Protocol handler for request/response marshaling',
@@ -1478,7 +1372,7 @@ def _render_methodology_section(
     ]
 
 
-def _render_jose_cache_architecture(state: str) -> list[str]:
+def _render_jose_cache_architecture(state: str, out_dir: Path) -> list[str]:
     """Render ## Architecture for the JOSE CEK cache benchmark (`bench:jose-cache`)."""
     cache_state = (
         'enabled in this run (`disable_unwrapped_cache = false`)'
@@ -1489,19 +1383,7 @@ def _render_jose_cache_architecture(state: str) -> list[str]:
     return [
         '## Architecture',
         '',
-        '```mermaid',
-        'graph LR',
-        '    ckms["<b>ckms bench --load</b><br/>(--protocol jose)"]',
-        '    api["KMS JOSE REST API<br/>/v1/crypto/*"]',
-        '    cache["UnwrappedCache<br/>(JOSE CEK entries)"]',
-        '    rsa["RSA-OAEP-256 unwrap<br/>(OpenSSL)"]',
-        '    db["Key storage<br/>(temporary SQLite)"]',
-        '    ckms -->|HTTP| api',
-        '    api -->|peek / insert CEK| cache',
-        '    api -->|cache miss| rsa',
-        '    api --> db',
-        '```',
-        '',
+        *_write_architecture_svg(out_dir, 'jose_cache'),
         '- **ckms**: concurrent load driver sending JWE requests to the JOSE endpoints',
         '- **JOSE REST API**: `POST /v1/crypto/encrypt` and `POST /v1/crypto/decrypt`',
         '- **UnwrappedCache**: holds unwrapped CEKs keyed by'
@@ -1646,7 +1528,7 @@ def generate_report(
             lines += env_lines
             lines += sep
     if jose_cache_state:
-        lines += _render_jose_cache_architecture(jose_cache_state)
+        lines += _render_jose_cache_architecture(jose_cache_state, out_dir)
         lines += sep
         lines += _render_jose_cache_protocol_section()
         lines += sep
@@ -1655,6 +1537,7 @@ def generate_report(
     else:
         # ── Architecture ──────────────────────────────────────────────────────
         arch_lines = _render_architecture_section(
+            out_dir=out_dir,
             is_hsm=is_hsm,
             is_hsm_kek=is_hsm_kek,
             is_pkcs11=is_pkcs11,

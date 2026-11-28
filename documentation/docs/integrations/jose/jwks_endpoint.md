@@ -21,20 +21,7 @@ server's trusted key set.
 
 ## How it works
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-
-    Client->>KMS: POST /v1/crypto/keys  {kty, alg}
-    KMS-->>Client: {kid, kid_public}
-
-    Note over Client,KMS: kid_public is auto-tagged "jwks" — no extra step
-
-    Client->>KMS: GET /.well-known/jwks.json
-    KMS-->>Client: {keys: [{kid, kty, alg, use, n, e, ...}]}
-
-```
+![JWKS endpoint: new public keys are published automatically](diagrams/jwks_endpoint_publication.svg)
 
 ## Quickstart
 

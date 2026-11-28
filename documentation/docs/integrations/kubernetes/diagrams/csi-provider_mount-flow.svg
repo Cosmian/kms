@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="564" viewBox="0 0 820 564" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Secrets Store CSI provider: mounting a KMS secret into a pod</title>
+  <desc id="d">When a pod with a CSI volume is scheduled, kubelet sends a MountRequest with the SecretProviderClass to the secrets-store-csi-driver, which calls the cosmian-kms-csi-provider over gRPC Mount. The provider fetches each object with KMIP Get from Eviden KMS, returns files and metadata, and the driver mounts a tmpfs volume at /mnt/secrets-store/ so the secret is available as a file in the pod.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="8" y="16" width="189" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="213" y="16" width="189" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="418" y="16" width="189" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="623" y="16" width="189" height="64" rx="10"/>
+    </clipPath>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-k8s" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/>
+        <path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="102.5" y1="80" x2="102.5" y2="540"/>
+    <line class="life" x1="307.5" y1="80" x2="307.5" y2="540"/>
+    <line class="life" x1="512.5" y1="80" x2="512.5" y2="540"/>
+    <line class="life" x1="717.5" y1="80" x2="717.5" y2="540"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M102.5 184L307.5 184" marker-end="url(#ah)"/>
+    <path class="edge" d="M307.5 244L512.5 244" marker-end="url(#ah)"/>
+    <path class="edge" d="M512.5 304L717.5 304" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M717.5 348L512.5 348" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M512.5 408L307.5 408" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M307.5 452L102.5 452" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="82.5" y="104" width="655" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="82.5" y="484" width="655" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="8" y="16" width="189" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="16" width="189" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <use href="#i-k8s" x="92.5" y="29" width="20" height="20"/>
+    <text class="t" x="102" y="66" text-anchor="middle">kubelet</text>
+    <rect x="213" y="16" width="189" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="213" y="16" width="189" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-k8s" x="297.5" y="21" width="20" height="20"/>
+    <text class="t" x="308" y="58" text-anchor="middle">secrets-store-csi-driver</text>
+    <text class="s" x="308" y="74" text-anchor="middle">(DaemonSet)</text>
+    <rect x="418" y="16" width="189" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="418" y="16" width="189" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-gear" x="502.5" y="21" width="20" height="20"/>
+    <text class="t" x="512" y="58" text-anchor="middle">cosmian-kms-csi-provider</text>
+    <text class="s" x="512" y="74" text-anchor="middle">(DaemonSet, Unix socket)</text>
+    <rect x="623" y="16" width="189" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="623" y="16" width="189" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-kms" x="707.5" y="29" width="20" height="20"/>
+    <text class="t" x="718" y="66" text-anchor="middle">Eviden KMS</text>
+  </g>
+  <g id="labels">
+    <text class="nt" x="410" y="126" text-anchor="middle">Pod scheduled with CSI volume</text>
+    <text class="lbl" x="205.0" y="160" text-anchor="middle">MountRequest</text>
+    <text class="lbl" x="205.0" y="176" text-anchor="middle">(SecretProviderClass)</text>
+    <text class="lbl" x="410.0" y="220" text-anchor="middle">gRPC Mount</text>
+    <text class="lbl" x="410.0" y="236" text-anchor="middle">(objects list)</text>
+    <text class="lbl" x="615.0" y="280" text-anchor="middle">KMIP Get</text>
+    <text class="lbl" x="615.0" y="296" text-anchor="middle">(object UID)</text>
+    <text class="lbl" x="615.0" y="340" text-anchor="middle">plaintext secret value</text>
+    <text class="lbl" x="410.0" y="384" text-anchor="middle">MountResponse</text>
+    <text class="lbl" x="410.0" y="400" text-anchor="middle">(files + metadata)</text>
+    <rect x="51.65" y="431" width="306.7" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="444" text-anchor="middle">tmpfs volume mounted at /mnt/secrets-store/</text>
+    <text class="nt" x="410" y="506" text-anchor="middle">Secret available as a file inside the pod</text>
+  </g>
+</svg>

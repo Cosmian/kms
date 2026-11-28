@@ -51,20 +51,6 @@ The scheduler gets no shortcut: it goes through the same `Create` check as a man
 
 ## What a rotation changes on the token
 
-```mermaid
-sequenceDiagram
-    participant Caller as Client or<br/>scheduler
-    participant KMS
-    participant HSM
-    Caller->>KMS: Re-Key(hsm::m::0::k)
-    KMS->>KMS: Create check, Rekey permission
-    KMS->>HSM: scan slot, find keyset head (gen N)
-    KMS->>HSM: C_GenerateKey k@N+1
-    KMS->>HSM: set dates on k@N+1 (if armed)
-    KMS->>HSM: label gen N retired
-    KMS->>HSM: label k@N+1 as @latest
-    KMS->>KMS: re-wrap keys wrapped by gen N
-    KMS-->>Caller: hsm::m::0::k@N+1
-```
+![HSM keyset Re-Key: generate k@N+1, retire generation N, relabel the head](diagrams/hsm_keysets_explanation_rekey.svg)
 
 There is no transaction across the label writes: they happen one after the other (old head, new key, then for a key pair the old and new public keys). Until the new key is labelled, the old key remains the head; once it is, the new key is the head even if a later write, such as a public key label, fails. An interrupted rotation therefore leaves a new generation that may or may not be in use, and it blocks the next rotation to that generation number; see [Recover from an interrupted rotation](hsm_keysets_how_to.md#recover-from-an-interrupted-rotation).

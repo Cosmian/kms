@@ -35,29 +35,11 @@ This document provides a comprehensive guide for integrating MySQL Enterprise wi
 
 ### Network Architecture
 
-```mermaid
-flowchart LR
-    subgraph network["Isolated Lab Network"]
-        kms["Eviden KMS v5.14+<br/>HTTP: 9998 (HTTPS)<br/>KMIP: 5696 (TLS)<br/>DB: SQLite"]
-        mysql["MySQL Enterprise v8.4.7<br/>Port 3306 (MySQL)<br/>KMIP via TLS<br/>keyring_okv plugin"]
-        kms <-->|"KMIP 1.1 over TLS 1.3"| mysql
-    end
-```
+![Lab setup: MySQL Enterprise and Eviden KMS over KMIP](diagrams/mysql_lab-setup.svg)
 
 ### Key Management Flow
 
-```mermaid
-flowchart TB
-    innodb["MySQL InnoDB"]
-    tek["Generates encryption key (TEK)"]
-    okv["keyring_okv plugin (MySQL 8.0+)"]
-    kms["Eviden KMS v5.14+<br/>(Port 5696)"]
-    db["SQLite Database (persistent)"]
-    innodb --> tek
-    tek --> okv
-    okv -->|"Connects via KMIP (TLS)"| kms
-    kms -->|"Stores / retrieves master key"| db
-```
+![MySQL InnoDB key flow through keyring_okv to Eviden KMS](diagrams/mysql_keyring-flow.svg)
 
 ---
 

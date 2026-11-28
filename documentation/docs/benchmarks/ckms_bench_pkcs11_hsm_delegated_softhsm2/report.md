@@ -83,35 +83,7 @@ Vulnerability Vmscape:                   Mitigation; IBPB before exit to userspa
 
 ## Architecture
 
-```mermaid
-graph TB
-    subgraph cli["Local Machine"]
-        ckms["<b>ckms pkcs11 bench</b>"]
-        lib["<b>cosmian_pkcs11.so</b>"]
-    end
-
-    subgraph srv["KMS Server"]
-        kmip["KMIP 2.1"]
-        oracle["CryptoOracle"]
-    end
-
-    subgraph hsm["SoftHSM2"]
-        slot["PKCS#11 Slot"]
-        keys["ECDSA<br/>RSA<br/>EdDSA<br/>AES<br/>(Resident)"]
-    end
-
-    ckms -->|C_Sign/C_Verify/C_Encrypt/C_Decrypt/C_GenerateKey| lib
-    lib -->|HTTP| kmip
-    kmip --> oracle
-    oracle -->|PKCS#11| slot
-    slot --> keys
-
-    style ckms fill:#4A90E2
-    style lib fill:#FF6B6B
-    style kmip fill:#7ED321
-    style oracle fill:#F5A623
-    style slot fill:#BD10E0
-```
+![Benchmark architecture](diagrams/architecture.svg)
 
 **Components**:
 

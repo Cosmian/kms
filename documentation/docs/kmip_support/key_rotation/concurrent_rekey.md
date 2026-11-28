@@ -34,20 +34,7 @@ replacement key is generated, so a slow rotation never blocks other requests.
 
 ## One atomic commit
 
-```mermaid
-sequenceDiagram
-    participant A as Request A
-    participant B as Request B
-    participant DB as Database
-
-    A->>DB: read old key (version v)
-    B->>DB: read old key (version v)
-    Note over A,B: each prepares its replacement and dependant updates in memory
-    A->>DB: one atomic batch: create replacement A,<br/>retire old key if version = v, rewrap dependants
-    DB-->>A: OK (old key is now at version v+1)
-    B->>DB: one atomic batch: create replacement B,<br/>retire old key if version = v, rewrap dependants
-    DB-->>B: Conflict, nothing persisted
-```
+![Concurrent Re-Key: first atomic batch wins, the second gets a Conflict](diagrams/concurrent_rekey_conflict.svg)
 
 The server prepares the replacement keys, the retirement of the old key
 (`ReplacementObjectLink`, `Deactivated` when it was `Active`) and the re-wrapped

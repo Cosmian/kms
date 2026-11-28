@@ -38,13 +38,7 @@ creating and delegating the CA, certificate templates and the security model.
 | **Renewal** | Before its certificate expires, the device gets a new one by proving it already owns the old one. No shared secret is needed. |
 | **`[enrollment-service]`** | A reserved internal KMS identity that signs on behalf of EST and SCEP. You give it the right to use your CA (nothing else). Nobody can log in as this identity. |
 
-```mermaid
-flowchart LR
-    D[Device<br/>creates key pair and CSR] -->|EST over HTTPS| K[KMS<br/>checks the template]
-    D -->|SCEP over HTTP or HTTPS| K
-    K -->|signs with| CA[CA key stored in the KMS]
-    CA -->|certificate| D
-```
+![Device enrollment over EST or SCEP, signed by the KMS CA key](diagrams/pki-enrollment_overview.svg)
 
 ## Which protocol should I use?
 

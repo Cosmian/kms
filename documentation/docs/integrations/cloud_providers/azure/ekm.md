@@ -41,29 +41,7 @@ With this integration, your protected secrets remain under your complete control
 
 The following diagram illustrates a possible use case where Eviden KMS acts as the EKM Proxy :
 
-![Sequence diagram: Using an Azure Service with keys saved on customer's infrastructure](sequence.svg)
-
-<!--
-Mermaid chart of sequence diagram
-
-sequenceDiagram
-    participant Azure as Azure Service -<br/>(must support CMK)
-    participant MHSM as Azure Managed HSM
-    participant KMS as Eviden KMS
-
-    Note over Azure: Has encrypted data<br/>protected by DEK
-    Note over Azure: DEK needs to be<br/>wrapped/unwrapped
-
-    Azure->>MHSM: Encrypt/Decrypt data<br/>using External Key "mykey"
-
-    MHSM->>KMS: POST /mykey/wrapkey<br/>{"value": "DEK_plaintext"}
-    Note over KMS: KEK NEVER leaves here!<br/>Wrapping happens locally
-    KMS->>MHSM: {"value": "DEK_wrapped"}
-
-    MHSM->>Azure: Here's your wrapped DEK
-
-    Note over Azure: Stores wrapped DEK
--->
+![Sequence: Azure Service using keys saved on customer's infrastructure](diagrams/ekm_sequence.svg)
 
 ## Api specification
 

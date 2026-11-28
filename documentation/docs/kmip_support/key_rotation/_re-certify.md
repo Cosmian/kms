@@ -160,11 +160,7 @@ switchover by pre-staging the replacement before the old one expires.
 
 ## KMIP link chain after re-certification
 
-```mermaid
-flowchart LR
-    C0["Cert₀ (old)<br/>Deactivated"] -->|ReplacementObjectLink| C1["Cert₁ (new)<br/>Active"]
-    C1 -->|ReplacedObjectLink| C0
-```
+![Re-certified certificate: old Deactivated, new Active, linked both ways](diagrams/re-certify_link-chain.svg)
 
 An Active old certificate becomes Deactivated (Deactivation Date = now); a
 Deactivated one is unchanged. To complete the rotation, destroy the old

@@ -63,73 +63,11 @@ The KEK **never leaves the KMS in plaintext**. ESXi hosts receive the KEK transi
 
 ### Communication Flow
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Admin as vSphere Admin
-    participant VC as vCenter Server
-    participant KMS as Eviden KMS
-    participant ESXi as ESXi Host
-    participant DS as Datastore (VMDK)
-
-    Admin->>VC: Assign VM Storage Policy<br/>(Encryption enabled)
-    VC->>KMS: KMIP Create — request new KEK<br/>(mTLS, port 5696)
-    KMS-->>VC: KEK ID + KEK (AES-256)
-    VC->>ESXi: Push KEK (in-memory, encrypted channel)
-    ESXi->>ESXi: Generate DEK locally (AES-256 XTS)
-    ESXi->>ESXi: Wrap DEK with KEK → wrapped DEK
-    ESXi->>DS: Store VM files encrypted<br/>(VMDK, VMX, swap — AES-256 XTS)
-    ESXi->>DS: Store wrapped DEK alongside VM
-    Note over KMS,DS: KEK resides only in KMS.<br/>Wrapped DEK stored with VM.<br/>Plaintext DEK exists only in ESXi RAM.
-
-    rect rgb(240, 248, 255)
-        Note over VC,ESXi: On VM power-on (key refresh)
-        ESXi->>VC: Request KEK for this VM
-        VC->>KMS: KMIP Get (KEK ID)<br/>(mTLS)
-        KMS-->>VC: KEK
-        VC-->>ESXi: KEK (in-memory)
-        ESXi->>ESXi: Unwrap DEK using KEK
-        ESXi->>DS: Decrypt/Encrypt disk I/O using DEK
-    end
-```
+![vCenter VM encryption: KEK creation and DEK wrapping, then power-on key refresh](diagrams/vcenter_kek-dek-flow.svg)
 
 ### Network Architecture
 
-```mermaid
-graph TB
-    subgraph Mgmt["Management Network (isolated)"]
-        VC["vCenter Server\n(KMIP client)"]
-    end
-
-    subgraph KMSZone["KMS DMZ / Secure Zone"]
-        KMS["Eviden KMS\nport 5696 (KMIP/TLS)\nport 9998 (HTTP API)"]
-        DB[("Key Store\n(SQLite / PostgreSQL\n/ Redis-findex)")]
-        KMS --- DB
-    end
-
-    subgraph Compute["Compute Cluster"]
-        ESXi1["ESXi Host 1"]
-        ESXi2["ESXi Host 2"]
-        ESXiN["ESXi Host N"]
-    end
-
-    subgraph Storage["Storage Network"]
-        SAN["SAN / NFS Datastore\n(encrypted VMDKs)"]
-    end
-
-    VC -- "KMIP 1.1+\nmTLS (port 5696)\nCertificate Auth" --> KMS
-    VC -- "Push KEK\n(encrypted, in-memory)" --> ESXi1
-    VC -- "Push KEK" --> ESXi2
-    VC -- "Push KEK" --> ESXiN
-    ESXi1 -- "AES-256 XTS\nencrypted I/O" --> SAN
-    ESXi2 -- "AES-256 XTS\nencrypted I/O" --> SAN
-    ESXiN -- "AES-256 XTS\nencrypted I/O" --> SAN
-
-    style KMSZone fill:#e8f5e9,stroke:#388e3c
-    style Mgmt fill:#e3f2fd,stroke:#1565c0
-    style Compute fill:#fff3e0,stroke:#e65100
-    style Storage fill:#fce4ec,stroke:#c62828
-```
+![vCenter deployment: management, KMS, compute and storage zones](diagrams/vcenter_deployment-zones.svg)
 
 ### Security Properties
 

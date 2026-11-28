@@ -1,0 +1,262 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1452" viewBox="0 0 960 1452" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">PowerShell test script: build, start KMS, verify CNG, clean up</title>
+  <desc id="d">The PowerShell script builds the binaries, starts a local KMS, writes ckms.toml, registers the KSP in the registry, then runs cng_verify.exe, cargo test, the ckms cng commands and the Intune PFX workflow. It finally parses the KMS logs, unregisters the KSP and stops the server.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="23" y="16" width="124" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="155" y="16" width="124" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="286" y="16" width="124" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="418" y="16" width="124" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="550" y="16" width="124" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="681" y="16" width="124" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c7">
+      <rect x="813" y="16" width="124" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c8">
+      <rect x="23" y="1368" width="124" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c9">
+      <rect x="155" y="1368" width="124" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c10">
+      <rect x="286" y="1368" width="124" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c11">
+      <rect x="418" y="1368" width="124" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c12">
+      <rect x="550" y="1368" width="124" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c13">
+      <rect x="681" y="1368" width="124" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c14">
+      <rect x="813" y="1368" width="124" height="68" rx="10"/>
+    </clipPath>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="85" y1="84" x2="85" y2="1344"/>
+    <line class="life" x1="216.667" y1="84" x2="216.667" y2="1344"/>
+    <line class="life" x1="348.333" y1="84" x2="348.333" y2="1344"/>
+    <line class="life" x1="480" y1="84" x2="480" y2="1344"/>
+    <line class="life" x1="611.667" y1="84" x2="611.667" y2="1344"/>
+    <line class="life" x1="743.333" y1="84" x2="743.333" y2="1344"/>
+    <line class="life" x1="875" y1="84" x2="875" y2="1344"/>
+    <line class="life" x1="85" y1="1344" x2="85" y2="1368"/>
+    <line class="life" x1="216.667" y1="1344" x2="216.667" y2="1368"/>
+    <line class="life" x1="348.333" y1="1344" x2="348.333" y2="1368"/>
+    <line class="life" x1="480" y1="1344" x2="480" y2="1368"/>
+    <line class="life" x1="611.667" y1="1344" x2="611.667" y2="1368"/>
+    <line class="life" x1="743.333" y1="1344" x2="743.333" y2="1368"/>
+    <line class="life" x1="875" y1="1344" x2="875" y2="1368"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M85 112L216.667 112" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M216.667 156L85 156" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M85 200L348.333 200" marker-end="url(#ah)"/>
+    <path class="edge" d="M85 244L113 244Q121 244 121 252L121 258Q121 266 113 266L87 266" marker-end="url(#ah)"/>
+    <path class="edge" d="M85 316L348.333 316" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M348.333 360L85 360" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M85 420L480 420" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M480 464L85 464" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M85 524L611.667 524" marker-end="url(#ah)"/>
+    <path class="edge" d="M611.667 568L348.333 568" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M348.333 612L611.667 612" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M611.667 656L85 656" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M85 716L743.333 716" marker-end="url(#ah)"/>
+    <path class="edge" d="M743.333 760L348.333 760" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M743.333 804L85 804" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M85 864L348.333 864" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M348.333 908L85 908" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M85 968L875 968" marker-end="url(#ah)"/>
+    <path class="edge" d="M875 1028L348.333 1028" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M348.333 1088L875 1088" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M875 1132L85 1132" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M85 1176L113 1176Q121 1176 121 1184L121 1190Q121 1198 113 1198L87 1198" marker-end="url(#ah)"/>
+    <path class="edge" d="M85 1264L480 1264" marker-end="url(#ah)"/>
+    <path class="edge" d="M85 1308L348.333 1308" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="23" y="16" width="124" height="68" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="23" y="16" width="124" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <text class="t" x="85" y="49" text-anchor="middle">PowerShell</text>
+    <text class="s" x="85" y="65" text-anchor="middle">script</text>
+    <rect x="155" y="16" width="124" height="68" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="155" y="16" width="124" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <text class="t" x="217" y="57" text-anchor="middle">Cargo build</text>
+    <rect x="286" y="16" width="124" height="68" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="286" y="16" width="124" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <text class="t" x="348" y="49" text-anchor="middle">Local KMS</text>
+    <text class="s" x="348" y="65" text-anchor="middle">server</text>
+    <rect x="418" y="16" width="124" height="68" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="418" y="16" width="124" height="4" fill="#6e7781" clip-path="url(#c4)"/>
+    <text class="t" x="480" y="49" text-anchor="middle">Windows</text>
+    <text class="s" x="480" y="65" text-anchor="middle">Registry</text>
+    <rect x="550" y="16" width="124" height="68" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="550" y="16" width="124" height="4" fill="#1565c0" clip-path="url(#c5)"/>
+    <text class="t" x="612" y="57" text-anchor="middle">cng_verify.exe</text>
+    <rect x="681" y="16" width="124" height="68" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="681" y="16" width="124" height="4" fill="#1565c0" clip-path="url(#c6)"/>
+    <text class="t" x="743" y="57" text-anchor="middle">cargo test</text>
+    <rect x="813" y="16" width="124" height="68" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="813" y="16" width="124" height="4" fill="#6e7781" clip-path="url(#c7)"/>
+    <text class="t" x="875" y="49" text-anchor="middle">IntunePfxImport</text>
+    <text class="s" x="875" y="65" text-anchor="middle">module</text>
+    <rect x="23" y="1368" width="124" height="68" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="23" y="1368" width="124" height="4" fill="#1565c0" clip-path="url(#c8)"/>
+    <text class="t" x="85" y="1401" text-anchor="middle">PowerShell</text>
+    <text class="s" x="85" y="1417" text-anchor="middle">script</text>
+    <rect x="155" y="1368" width="124" height="68" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="155" y="1368" width="124" height="4" fill="#6e7781" clip-path="url(#c9)"/>
+    <text class="t" x="217" y="1409" text-anchor="middle">Cargo build</text>
+    <rect x="286" y="1368" width="124" height="68" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="286" y="1368" width="124" height="4" fill="#f14611" clip-path="url(#c10)"/>
+    <text class="t" x="348" y="1401" text-anchor="middle">Local KMS</text>
+    <text class="s" x="348" y="1417" text-anchor="middle">server</text>
+    <rect x="418" y="1368" width="124" height="68" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="418" y="1368" width="124" height="4" fill="#6e7781" clip-path="url(#c11)"/>
+    <text class="t" x="480" y="1401" text-anchor="middle">Windows</text>
+    <text class="s" x="480" y="1417" text-anchor="middle">Registry</text>
+    <rect x="550" y="1368" width="124" height="68" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="550" y="1368" width="124" height="4" fill="#1565c0" clip-path="url(#c12)"/>
+    <text class="t" x="612" y="1409" text-anchor="middle">cng_verify.exe</text>
+    <rect x="681" y="1368" width="124" height="68" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="681" y="1368" width="124" height="4" fill="#1565c0" clip-path="url(#c13)"/>
+    <text class="t" x="743" y="1409" text-anchor="middle">cargo test</text>
+    <rect x="813" y="1368" width="124" height="68" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="813" y="1368" width="124" height="4" fill="#6e7781" clip-path="url(#c14)"/>
+    <text class="t" x="875" y="1401" text-anchor="middle">IntunePfxImport</text>
+    <text class="s" x="875" y="1417" text-anchor="middle">module</text>
+  </g>
+  <g id="labels">
+    <rect x="93" y="91" width="385" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="104">Build KMS server, cosmian_cng.dll, cng_verify, ckms</text>
+    <circle cx="63" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="116" text-anchor="middle">1</text>
+    <rect x="93" y="135" width="112" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="148">Binaries ready</text>
+    <rect x="93" y="179" width="223" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="192">Start KMS (SQLite, port 9998)</text>
+    <circle cx="63" cy="200" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="204" text-anchor="middle">2</text>
+    <rect x="125" y="235" width="119" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="129.0" y="248">Write ckms.toml</text>
+    <rect x="125" y="251" width="223" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="129.0" y="264">(server_url = localhost:9998)</text>
+    <circle cx="63.0" cy="244" r="10" fill="#f14611"/>
+    <text class="num" x="63.0" y="248" text-anchor="middle">3</text>
+    <rect x="93" y="295" width="193" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="308">GET /version (smoke-test)</text>
+    <circle cx="63" cy="316" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="320" text-anchor="middle">4</text>
+    <rect x="93" y="339" width="52" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="352">200 OK</text>
+    <rect x="93" y="383" width="134" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="396">ckms cng register</text>
+    <rect x="93" y="399" width="156" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="412">(write HKLM KSP key)</text>
+    <circle cx="63" cy="420" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="424" text-anchor="middle">5</text>
+    <rect x="93" y="443" width="156" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="456">Registry key created</text>
+    <rect x="93" y="487" width="141" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="500">Run cng_verify.exe</text>
+    <rect x="93" y="503" width="171" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="516">(NCrypt surface tests)</text>
+    <circle cx="63" cy="524" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="528" text-anchor="middle">6</text>
+    <rect x="356" y="547" width="252" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="360.3333333333333" y="560">NCrypt* calls via cosmian_cng.dll</text>
+    <rect x="356" y="591" width="112" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="360.3333333333333" y="604">Key operations</text>
+    <rect x="93" y="635" width="126" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="648">All tests passed</text>
+    <rect x="93" y="679" width="126" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="692">cargo test --lib</text>
+    <rect x="93" y="695" width="200" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="708">(in-process backend tests)</text>
+    <circle cx="63" cy="716" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="720" text-anchor="middle">7</text>
+    <rect x="356" y="739" width="119" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="360.3333333333333" y="752">KMIP operations</text>
+    <rect x="93" y="783" width="97" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="796">Tests passed</text>
+    <rect x="93" y="827" width="156" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="840">ckms cng list-keys /</text>
+    <rect x="93" y="843" width="119" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="856">ckms cng status</text>
+    <circle cx="63" cy="864" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="868" text-anchor="middle">8</text>
+    <rect x="93" y="887" width="149" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="900">Key list and status</text>
+    <rect x="93" y="931" width="141" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="944">Add-IntuneKspKey +</text>
+    <rect x="93" y="947" width="171" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="960">Export-IntunePublicKey</text>
+    <circle cx="63" cy="968" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="972" text-anchor="middle">8b</text>
+    <rect x="356" y="991" width="200" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="360.3333333333333" y="1004">NCryptCreatePersistedKey →</text>
+    <rect x="356" y="1007" width="267" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="360.3333333333333" y="1020">NCryptFinalizeKey → NCryptExportKey</text>
+    <rect x="356" y="1051" width="104" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="360.3333333333333" y="1064">Key created +</text>
+    <rect x="356" y="1067" width="156" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="360.3333333333333" y="1080">public blob exported</text>
+    <rect x="93" y="1111" width="200" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="1124">Intune PFX workflow passed</text>
+    <rect x="125" y="1167" width="141" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="129.0" y="1180">Parse KMS logs for</text>
+    <rect x="125" y="1183" width="104" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="129.0" y="1196">ERROR / PANIC</text>
+    <circle cx="63.0" cy="1176" r="10" fill="#f14611"/>
+    <text class="num" x="63.0" y="1180" text-anchor="middle">9</text>
+    <rect x="93" y="1227" width="149" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="1240">ckms cng unregister</text>
+    <rect x="93" y="1243" width="163" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="1256">(remove HKLM KSP key)</text>
+    <circle cx="63" cy="1264" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="1268" text-anchor="middle">10</text>
+    <rect x="93" y="1287" width="119" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="97.0" y="1300">Stop KMS server</text>
+  </g>
+</svg>

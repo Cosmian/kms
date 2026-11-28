@@ -31,49 +31,17 @@ Using tickets is optional on both sides. A server may leave Login unsupported (i
 
 ## Without and with a ticket
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as KMIP client
-    participant S as Eviden KMS
-
-    Note over C,S: Transport already authenticated<br/>(TLS client certificate, JWT or API token)
-    C->>S: Login (Request Count = 1 in this example)
-    S-->>C: Ticket (32 random bytes)
-    C->>S: Request Message with Ticket credential
-    S-->>C: Response (one request consumed)
-    C->>S: Request Message with Ticket credential
-    S-->>C: Usage Limit Exceeded (the single request is used)
-    C->>S: Logout (Ticket)
-    S-->>C: Ticket invalidated
-```
+![Ticket life cycle between a KMIP client and the Eviden KMS](diagrams/tickets_login-flow.svg)
 
 ## A ticket adds a check, it does not replace authentication
 
-```mermaid
-flowchart LR
-    subgraph W["Without ticket"]
-        A1[Request] --> B1[Transport authentication] --> C1[Authorization] --> D1[Operation]
-    end
-    subgraph T["With ticket"]
-        A2[Request<br/>with Ticket] --> B2[Transport authentication] --> T2[Ticket check] --> C2[Authorization] --> D2[Operation]
-    end
-```
+![A ticket adds a check, it does not replace authentication](diagrams/tickets_with-without.svg)
 
 The ticket grants no right. Ownership, access grants and roles apply exactly as without a ticket.
 
 ## What the server checks
 
-```mermaid
-flowchart TD
-    R[Request Message with a Ticket credential] --> U{Transport<br/>authenticated?}
-    U -- no --> X1[Rejected by the HTTP middleware]
-    U -- yes --> K{Known, not expired,<br/>issued to this user,<br/>type Login?}
-    K -- no --> X2[Invalid Ticket<br/>whole message fails]
-    K -- yes --> N{Requests left?}
-    N -- no --> X3[Usage Limit Exceeded]
-    N -- yes --> OK[One request consumed,<br/>message processed]
-```
+![What the server checks on a request carrying a ticket](diagrams/tickets_server-checks.svg)
 
 An unknown, expired, foreign or wrong-type ticket gives the same `Invalid Ticket` answer, so a
 caller cannot probe which tickets exist.
@@ -85,14 +53,7 @@ exactly as before, whether or not a ticket was issued to that user. The lease an
 Count therefore apply only to messages that carry the ticket: they are a limit that a client
 chooses to apply to its own messages, not a restriction the server imposes on the client.
 
-```mermaid
-flowchart TD
-    R[Authenticated request] --> H{Carries a Ticket<br/>credential?}
-    H -- no --> N[Processed as usual:<br/>no lease, no count]
-    H -- yes --> V{Ticket valid and<br/>requests left?}
-    V -- yes --> P[Processed,<br/>one request consumed]
-    V -- no --> F[Whole message refused]
-```
+![When a request carries a ticket](diagrams/tickets_ticket-decision.svg)
 
 | Situation | Use tickets? | Why |
 | --------- | ------------ | --- |

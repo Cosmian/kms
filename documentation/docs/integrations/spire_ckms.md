@@ -16,32 +16,7 @@ With `ckms login spire`, workloads, automated pipelines, and operators running a
 
 ## Architecture Overview
 
-```mermaid
-flowchart LR
-    subgraph Host["Workload Host / Container Environment"]
-        CKMS["ckms CLI<br/>(ckms login spire)"]
-        Conf[("ckms.toml<br/>(access_token)")]
-        Agent["SPIRE Agent<br/>(Workload API)"]
-        Socket[("Unix Domain Socket<br/>/tmp/spire-agent/public/api.sock")]
-    end
-
-    subgraph SPIRE["SPIRE Infrastructure"]
-        Server["SPIRE Server<br/>(Trust Domain CA)"]
-        OIDC["SPIRE OIDC<br/>Discovery Provider"]
-    end
-
-    subgraph KMS["Eviden KMS Server"]
-        KMSEndpoint["KMS Server API<br/>(REST / KMIP)"]
-    end
-
-    CKMS -->|Workload API gRPC| Socket
-    Socket --> Agent
-    Agent <-->|Node & Workload Sync| Server
-    CKMS -->|Persist JWT-SVID| Conf
-    Conf -.->|Read Bearer Token| CKMS
-    CKMS -->|Authorization: Bearer JWT-SVID| KMSEndpoint
-    KMSEndpoint -->|JWKS Key Verification| OIDC
-```
+![ckms login spire: workload API, config file and KMS verification](diagrams/spire_ckms_architecture.svg)
 
 ---
 
@@ -49,38 +24,7 @@ flowchart LR
 
 The authentication lifecycle consists of three distinct phases: Workload API connection and local attestation, token persistence, and subsequent authenticated KMS operations.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant CLI as ckms CLI
-    participant Conf as ckms.toml
-    participant Agent as SPIRE Agent (Workload API)
-    participant OIDC as SPIRE OIDC Discovery Provider
-    participant KMS as Eviden KMS Server
-
-    %% Phase 1: Local Workload Attestation & JWT-SVID Fetch
-    Note over CLI,Agent: Phase 1: Native Workload API Call & Peer Attestation
-    CLI->>Agent: Connect via SPIFFE_ENDPOINT_SOCKET (UNIX Domain Socket)
-    Note over CLI,Agent: Kernel verifies peer credentials (SO_PEERCRED: UID/GID/PID)
-    Agent->>Agent: Workload Attestor matches selectors (e.g., unix:uid)
-    CLI->>Agent: gRPC FetchJWTSVIDRequest(audience: [kms-audience], spiffe_id: [optional])
-    Agent-->>CLI: FetchJWTSVIDResponse(JWT-SVID token)
-
-    %% Phase 2: Configuration Persistence
-    Note over CLI,Conf: Phase 2: Configuration Storage
-    CLI->>Conf: Store token in http_config.access_token (clear vault_token)
-    CLI-->>CLI: Print success message
-
-    %% Phase 3: Authenticated KMS Operations
-    Note over CLI,KMS: Phase 3: Bearer-Authenticated KMS API Calls
-    CLI->>KMS: POST /kmip/2_1 (Authorization: Bearer <JWT-SVID>)
-    critical JWT-SVID Verification (jwt_auth_middleware, handle_jwt, resolve_authenticated_user)
-        KMS->>OIDC: Fetch JWKS public keys (cached in memory)
-        OIDC-->>KMS: RSA / EC verification keys
-        KMS->>KMS: Validate signature, issuer, expiry, non-empty audience, and subject SPIFFE ID
-    end
-    KMS-->>CLI: 200 OK (Key Created / Operation Response)
-```
+![ckms login spire: JWT-SVID fetch, storage and bearer-authenticated call](diagrams/spire_ckms_login-sequence.svg)
 
 ---
 

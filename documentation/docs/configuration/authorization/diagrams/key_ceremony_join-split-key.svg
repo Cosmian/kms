@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="288" viewBox="0 0 820 288" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Alice joins the split key and becomes an active Crypto Officer</title>
+  <desc id="d">Bob and Carol each grant Alice GET access to their share. Alice then calls JoinSplitKey with the shares and the KMS answers that she is activated and the CryptoOfficer role is now active.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="219" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="418" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="617" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="111.5" y1="68" x2="111.5" y2="264"/>
+    <line class="life" x1="310.5" y1="68" x2="310.5" y2="264"/>
+    <line class="life" x1="509.5" y1="68" x2="509.5" y2="264"/>
+    <line class="life" x1="708.5" y1="68" x2="708.5" y2="264"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M310.5 96L708.5 96" marker-end="url(#ah)"/>
+    <path class="edge" d="M509.5 140L708.5 140" marker-end="url(#ah)"/>
+    <path class="edge" d="M111.5 184L708.5 184" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M708.5 228L111.5 228" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="183" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="183" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="51" y="34" width="20" height="20"/>
+    <text class="t" x="79" y="41">Alice</text>
+    <text class="s" x="79" y="57">(CO candidate)</text>
+    <rect x="219" y="16" width="183" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="219" y="16" width="183" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-user" x="285" y="34" width="20" height="20"/>
+    <text class="t" x="313" y="49">Bob</text>
+    <rect x="418" y="16" width="183" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="418" y="16" width="183" height="4" fill="#1565c0" clip-path="url(#c3)"/>
+    <use href="#i-user" x="476" y="34" width="20" height="20"/>
+    <text class="t" x="504" y="49">Carol</text>
+    <rect x="617" y="16" width="183" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="617" y="16" width="183" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-kms" x="683" y="34" width="20" height="20"/>
+    <text class="t" x="711" y="49">KMS</text>
+  </g>
+  <g id="labels">
+    <rect x="489" y="117" width="240" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="509.5" y="88" text-anchor="middle">GrantAccess(share_1 → Alice, Get)</text>
+    <text class="lbl" x="609.0" y="132" text-anchor="middle">GrantAccess(share_3 → Alice, Get)</text>
+    <text class="lbl" x="410.0" y="176" text-anchor="middle">JoinSplitKey([share_1, share_2, share_3])</text>
+    <text class="lbl" x="410.0" y="220" text-anchor="middle">Activated, CryptoOfficer role is now ACTIVE</text>
+  </g>
+</svg>

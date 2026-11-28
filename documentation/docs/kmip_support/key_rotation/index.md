@@ -233,13 +233,7 @@ A plain symmetric key carries only its own policy.
 
 **KMIP link chain after two rotations:**
 
-```mermaid
-flowchart LR
-    K0["Key₀ (gen 0)<br/>Deactivated"] -->|ReplacementObjectLink| K1["Key₁ (gen 1)<br/>Deactivated"]
-    K1 -->|ReplacementObjectLink| K2["Key₂ (gen 2)<br/>Active"]
-    K2 -->|ReplacedObjectLink| K1
-    K1 -->|ReplacedObjectLink| K0
-```
+![Rotated keys form a chain of replacement and replaced links](diagrams/index_link-chain.svg)
 
 **CLI:**
 
@@ -279,23 +273,7 @@ dependants atomically.
 > lifecycle state.  Only the **owner check** applies: dependants owned by a
 > different user are skipped (with a warning logged).
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-    participant DB
-
-    Client->>KMS: Re-Key(wrapping_key_uid)
-    KMS->>KMS: generate new wrapping key (in memory)
-    loop For each wrapped dependant
-        KMS->>DB: retrieve wrapped key
-        KMS->>KMS: unwrap with old wrapping key
-        KMS->>KMS: re-wrap with new wrapping key
-        KMS->>KMS: set WrappingKeyLink → new wrapping key UID
-    end
-    KMS->>DB: one atomic batch: create new wrapping key,<br/>retire old wrapping key if unchanged, update dependants
-    KMS-->>Client: Re-KeyResponse(new_wrapping_key_uid)
-```
+![Re-Key of a wrapping key: re-wrap every dependant in one atomic batch](diagrams/index_wrapping-key-rekey.svg)
 
 ---
 
@@ -312,21 +290,7 @@ A *wrapped key* stores its key material encrypted under a wrapping key.
 4. The new ciphertext is stored under a new UID with an active `WrappingKeyLink`.
 5. Standard rotation metadata is applied; old wrapped key → Deactivated.
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-    participant DB
-
-    Client->>KMS: Re-Key(wrapped_key_uid)
-    KMS->>DB: retrieve wrapped key + wrapping key
-    Note over KMS: unwrap in-memory (plaintext never stored)
-    KMS->>KMS: generate new key material
-    KMS->>KMS: re-wrap with same wrapping key
-    KMS->>DB: store new wrapped key (new UID, same WrappingKeyLink)
-    KMS->>DB: retire old key (Deactivated, ReplacementObjectLink → new key)
-    KMS-->>Client: Re-KeyResponse(new_key_uid)
-```
+![Re-Key of a wrapped key: unwrap in memory, generate, re-wrap, store](diagrams/index_wrapped-key-rekey.svg)
 
 ---
 
@@ -346,19 +310,7 @@ the `Rekey` permission on that public key; otherwise the request fails with
    both pairs.
 4. An Active old private key and an Active old public key → **Deactivated**; keys in another state keep their state.
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-    participant DB
-
-    Client->>KMS: Re-Key Key Pair(private_key_uid)
-    KMS->>DB: retrieve private key
-    KMS->>DB: retrieve linked public key (PublicKeyLink)
-    KMS->>KMS: generate new key pair (same algorithm)
-    KMS->>DB: one atomic batch: store new private key + new public key,<br/>retire old private key + public key if unchanged (Deactivated, links)
-    KMS-->>Client: Re-Key Key PairResponse(new_sk_uid, new_pk_uid)
-```
+![Re-Key Key Pair: new pair generated, old pair retired in one atomic batch](diagrams/index_key-pair-rekey.svg)
 
 **CLI:**
 
@@ -402,19 +354,7 @@ new key material is generated.
 6. All keys linked to the old certificate have their `CertificateLink` updated.
 7. `x-rotate-generation` and `x-rotate-date` are updated.
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS
-    participant DB
-
-    Client->>KMS: ReCertify(old_cert_uid)
-    KMS->>DB: retrieve old certificate
-    KMS->>KMS: resolve issuer + subject from old cert
-    KMS->>KMS: build & sign new certificate (same key pair)
-    KMS->>DB: one atomic batch: store new cert (fresh UID),<br/>update old cert (ReplacementObjectLink) if unchanged,<br/>relink keys (CertificateLink → new cert)
-    KMS-->>Client: ReCertifyResponse(new_cert_uid)
-```
+![ReCertify: new certificate for the same key pair, old one retired atomically](diagrams/index_recertify.svg)
 
 **Attribute changes (KMIP 2.1 §6.1.45):**
 
@@ -481,18 +421,7 @@ into the ciphertext, so no unwrap is needed.
 
 ## Rotation dispatch overview
 
-```mermaid
-flowchart TD
-    subgraph "Re-Key dispatch"
-        REQ["Re-Key / Re-Key Key Pair / ReCertify"] --> DISPATCH{"Object type?"}
-        DISPATCH -->|SymmetricKey, no dependants| PLAIN["Plain rekey<br/>(new material, new UID)"]
-        DISPATCH -->|SymmetricKey, has WrappingKeyLink dependants| WRAP_K["Wrapping-key rotation<br/>(re-wrap dependants in the same atomic commit)"]
-        DISPATCH -->|SymmetricKey, is wrapped| WRAP_D["Wrapped-key rotation<br/>(unwrap → new material → re-wrap)"]
-        DISPATCH -->|PrivateKey| ASYM["Re-Key Key Pair"]
-        DISPATCH -->|Certificate| CERT["ReCertify<br/>(same key pair, new cert UID)"]
-        PLAIN & WRAP_K & WRAP_D & ASYM & CERT --> META["Update metadata<br/>(generation++, date, links,<br/>old key → Deactivated)"]
-    end
-```
+![Re-Key dispatch: object type selects the rotation flow, then metadata is updated](diagrams/index_rekey-dispatch.svg)
 
 ---
 

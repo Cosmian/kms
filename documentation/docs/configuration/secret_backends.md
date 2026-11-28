@@ -5,19 +5,7 @@ an external secret manager instead of plain text in the KMS TOML config file.
 
 ## How it works
 
-```mermaid
-sequenceDiagram
-    participant Operator
-    participant KMS Server
-    participant Secret Backend
-
-    Operator->>KMS Server: cosmian_kms --backend vault -c kms.toml
-    KMS Server->>KMS Server: Parse TOML, find secret:// URIs
-    KMS Server->>Secret Backend: Resolve each secret:// URI
-    Secret Backend-->>KMS Server: Return plaintext value
-    KMS Server->>KMS Server: Replace URIs with values, apply config
-    KMS Server->>Operator: Server ready
-```
+![Secret URI resolution at server startup](diagrams/secret_backends_uri-resolution.svg)
 
 1. In your `kms.toml`, replace any sensitive value with a `secret://...` URI.
 2. Start the KMS with `--backend <backend>` (or set `KMS_SECRET_BACKEND` env var).
@@ -250,19 +238,7 @@ The `BAO_TOKEN` is a Vault token that a verifier configured with `vault_auth_ver
 - Machines: `BAO_ADDR=<KMS> bao write auth/approle/login role_id=<ROLE_ID> secret_id=<SECRET_ID>`.
 - The KMS identity is `spire:userpass:<realm>:<user>` for users and `spire:<role>` for AppRoles.
 
-```mermaid
-sequenceDiagram
-    participant User as bao CLI
-    participant Kms as Eviden KMS
-    participant Verifier as Auth Verifier or OpenBao
-    User->>Kms: POST /v1/auth/userpass/login/alice
-    Kms->>Verifier: forwarded unchanged
-    Verifier-->>User: token (through the KMS)
-    User->>Kms: PUT /v1/kv/data/app<br/>X-Vault-Token
-    Kms->>Verifier: GET /v1/auth/token/lookup-self
-    Verifier-->>Kms: entity_id
-    Kms-->>User: 200
-```
+![OpenBao-compatible login and KV request proxied through the KMS](diagrams/secret_backends_token-proxy.svg)
 
 The OpenBao CLI integration test runs in CI with both FIPS and non-FIPS builds. It covers the operations listed above, but does not claim full Vault KV v2 API parity. Partial updates (`kv patch`) and version-targeted delete/undelete/destroy operations are not implemented.
 

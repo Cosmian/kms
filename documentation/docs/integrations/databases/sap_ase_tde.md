@@ -10,27 +10,7 @@ The integration tests run in non-FIPS mode because the PKCS#11 provider test pat
 
 SAP ASE does not connect to KMIP directly. It loads the `cosmian_pkcs11` provider library (`libcosmian_pkcs11.so`), which translates PKCS#11 operations into KMIP-over-HTTPS requests sent to Eviden KMS. The KMS persists key metadata and ciphertext in its configured database backend.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant ASE as SAP ASE
-    participant PKCS11 as cosmian_pkcs11 (libcosmian_pkcs11.so)
-    participant KMS as Eviden KMS Server
-    participant DB as KMS Database Backend (PostgreSQL / MySQL / SQLite / Redis)
-
-    Note over ASE,PKCS11: Credential Configuration
-    ASE->>PKCS11: sp_encryption 'hsm_credential', 'lib=libcosmian_pkcs11.so; pin=...; slot=1'
-    PKCS11->>PKCS11: Load ckms.toml & client certificate
-    PKCS11-->>ASE: Credentials stored
-
-    Note over ASE,DB: Key Creation & Persistence
-    ASE->>PKCS11: CREATE ENCRYPTION KEY on external keystore
-    PKCS11->>KMS: POST /kmip (KMIP Create Request with client cert)
-    KMS->>DB: Register and activate AES key
-    DB-->>KMS: Key identifier and state stored
-    KMS-->>PKCS11: KMIP Create Response (Key UID)
-    PKCS11-->>ASE: HSM-backed key available (SQL success)
-```
+![SAP ASE TDE: credential configuration and key creation through PKCS#11](diagrams/sap_ase_tde_key-creation.svg)
 
 ## Prerequisites
 

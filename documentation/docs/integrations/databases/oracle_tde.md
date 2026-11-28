@@ -25,31 +25,7 @@ What Eviden provides is:
 
 <div align="center">
 
-```mermaid
-graph TD
-    subgraph oracle_db[Oracle Database]
-        okvclient[okvclient.jar]
-        dek[Encryption Keys
-        encrypted by
-        TDE Master Key]
-    end
-    okvclient -- OKV endpoint --> OKV
-    subgraph OKV[Oracle Key Vault]
-        subgraph hsm_client[Eviden HSM client]
-            kms_client[Eviden KMS client]
-            pkcs11_lib[libcosmian_pkcs11.so]
-        end
-        subgraph wallet[Wallet protected by HSM]
-            tde[TDE Master Key]
-        end
-        tde --> hsm_client
-    end
-    kms_client -- REST API --> KMS[Eviden KMS Server]
-    KMS --> HSM
-    subgraph HSM[HSM]
-        kek[Wallet Encryption Key]
-    end
-```
+![Oracle Key Vault integration: TDE master key protected by an HSM wallet](diagrams/oracle_tde_okv-architecture.svg)
 
 </div>
 
@@ -109,63 +85,14 @@ This approach eliminates Oracle Key Vault from the architecture, reducing comple
 
 <div align="center">
 
-```mermaid
-graph TD
-    subgraph oracle_server[Oracle Database Server]
-        subgraph oracle_db[Oracle Database]
-            tde_engine[TDE Engine]
-            dek[Data Encryption Keys
-            encrypted by
-            TDE Master Key]
-        end
-        pkcs11[Eviden PKCS#11 Library
-        libcosmian_pkcs11.so]
-    end
-    tde_engine -- PKCS#11 --> pkcs11
-    pkcs11 -- REST API --> KMS[Eviden KMS Server]
-    KMS --> HSM
-    subgraph HSM[HSM]
-        master_key[TDE Master Key]
-    end
-```
+![Oracle TDE with the Eviden PKCS#11 library and an HSM-held master key](diagrams/oracle_tde_pkcs11-architecture.svg)
 
 </div>
 ### Direct PKCS#11 End-to-End Workflow
 
 The sequence diagram below shows how Oracle TDE interacts with `libcosmian_pkcs11.so`, which translates PKCS#11 calls into KMIP requests over HTTPS (`/kmip` or `/kmip/2_1`) to Eviden KMS, persisting key state in the KMS database backend:
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant ORA as Oracle Database (TDE Engine)
-    participant P11 as cosmian_pkcs11 (libcosmian_pkcs11.so)
-    participant KMS as Eviden KMS Server
-    participant DB as KMS Database Backend (PostgreSQL / MySQL / SQLite / Redis)
-
-    Note over ORA,P11: Keystore Initialization
-    ORA->>P11: C_Initialize & C_OpenSession
-    P11->>P11: Read ckms.toml (KMS URL, credentials)
-    P11-->>ORA: CKR_OK
-    ORA->>P11: C_Login (User PIN)
-    P11-->>ORA: CKR_OK
-
-    Note over ORA,DB: TDE Master Key Creation & Management
-    ORA->>P11: C_GenerateKey (AES-256 Master Key, CKA_LABEL="ORACLE_TDE_...")
-    P11->>KMS: POST /kmip (KMIP Create Request: AES-256 SymmetricKey)
-    KMS->>DB: Store encrypted key & attributes
-    DB-->>KMS: Key UID persisted
-    KMS-->>P11: KMIP Create Response (Unique Identifier)
-    P11-->>ORA: PKCS#11 Object Handle (CKR_OK)
-
-    Note over ORA,DB: Column / Tablespace Encryption Key Wrapping
-    ORA->>P11: C_EncryptInit & C_Encrypt (Wrap DEK with Master Key)
-    P11->>KMS: POST /kmip (KMIP Encrypt Request with key UID and DEK)
-    KMS->>DB: Fetch Master Key (via ObjectCache / DB)
-    DB-->>KMS: Encrypted Master Key
-    KMS->>KMS: Encrypt DEK
-    KMS-->>P11: KMIP Encrypt Response (Ciphertext data)
-    P11-->>ORA: Encrypted DEK stored in Oracle dictionary
-```
+![Oracle TDE with PKCS#11: keystore initialization, master key and DEK wrapping](diagrams/oracle_tde_pkcs11-sequence.svg)
 
 ### Direct HSM Configuration
 

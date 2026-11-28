@@ -31,40 +31,13 @@ The KMS supports two integration models:
 
 ### Model 1 — File tailing
 
-```mermaid
-sequenceDiagram
-    participant KMS as KMS Server
-    participant File as audit.jsonl
-    participant Agent as SIEM Agent
-    participant SIEM as SIEM
-
-    KMS->>File: append JSON event (one line per operation)
-    loop tail -F
-        Agent->>File: read new lines
-        Agent->>SIEM: forward events (JSON / syslog)
-    end
-    Note over Agent: Tracks file offset
-    Note over Agent: No event loss on restart
-```
+![KMS audit events forwarded to a SIEM by a file-tailing agent](diagrams/siems_siem-agent.svg)
 
 Supported agents: Filebeat, Fluent Bit, Splunk Universal Forwarder, rsyslog imfile.
 
 ### Model 2 — CEF export (ad hoc or scripted)
 
-```mermaid
-sequenceDiagram
-    participant Source as Audit storage
-    participant ckms as ckms audit export
-    participant Transport as Transport (shell / nc / logger)
-    participant Syslog as Syslog (rsyslog / SIEM listener)
-
-    Note over Source,Transport: Run on demand or via cron
-    ckms->>Source: read events (optional --since range)
-    ckms->>Transport: CEF lines on stdout
-    Transport->>Syslog: forward frames over wire (TCP RFC 6587 or UDP)
-    Note over Transport,Syslog: TCP uses RFC 6587 octet-counting framing
-    Note over Transport,Syslog: UDP uses RFC 5424 syslog datagrams
-```
+![ckms audit export forwarded to a syslog listener](diagrams/siems_audit-export-syslog.svg)
 
 Supported targets: rsyslog, ArcSight, Splunk, nc listener.
 

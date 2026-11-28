@@ -83,27 +83,7 @@ Vulnerability Vmscape:                   Mitigation; IBPB before exit to userspa
 
 ## Architecture
 
-```mermaid
-graph TB
-    subgraph cli["Local: ckms CLI"]
-        ckms["<b>ckms load</b><br/>(concurrent load driver)"]
-    end
-
-    subgraph srv["KMS Server"]
-        kmip["KMIP 2.1<br/>(HTTP/TLS)"]
-        crypto["Software Crypto<br/>(OpenSSL 3.6.2)"]
-        db["Key Storage<br/>(SQLite/PostgreSQL)"]
-    end
-
-    ckms -->|HTTP/TLS| kmip
-    kmip --> crypto
-    crypto --> db
-
-    style ckms fill:#4A90E2
-    style kmip fill:#7ED321
-    style crypto fill:#F5A623
-    style db fill:#BD10E0
-```
+![Benchmark architecture](diagrams/architecture.svg)
 
 **Components**:
 

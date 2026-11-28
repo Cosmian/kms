@@ -13,39 +13,9 @@ Enabling the Vault-compatible API (`vault_api_enabled = true`, needed for Part 2
 
 Part 1 is about **protecting OpenBao**. Part 2 is about **replacing OpenBao's KV storage with the KMS for your clients**. They do not depend on each other, and you can use both: an OpenBao unsealed by the KMS can also be the token verifier for the KMS KV store.
 
-<div style="display: flex; gap: 1rem; align-items: center">
+![Two independent uses of Eviden KMS with OpenBao](diagrams/openbao_overview.svg)
 
-<div style="flex: 1 1 0; min-width: 0">
-
-```mermaid
-flowchart LR
-    subgraph Unseal["Part 1: auto-unseal"]
-        Bao1["OpenBao<br/>stores its own secrets"]
-        KMS1["Eviden KMS<br/>holds the seal key"]
-        Bao1 -- "KMIP Encrypt, Decrypt<br/>master key only" --> KMS1
-    end
-    subgraph Store["Part 2: KV v2 store"]
-        Cli["bao CLI or<br/>Vault client"]
-        KMS2["Eviden KMS<br/>stores the secrets"]
-        Ver["Token verifier<br/>OpenBao/Vault or<br/>Cosmian Auth Verifier"]
-        Cli -- "KV v2 API<br/>X-Vault-Token" --> KMS2
-        KMS2 -- "lookup-self<br/>token check only" --> Ver
-    end
-    Unseal ~~~ Store
-```
-
-</div>
-
-<div style="flex: 1 1 0; min-width: 0">
-
-```mermaid
-flowchart LR
-    Bao["OpenBao<br/>seal kmip"] -- "KMIP 1.4 over TCP/TLS<br/>Encrypt, Decrypt (AES-GCM)" --> KMS["Eviden KMS<br/>socket_server :5696<br/>mTLS"]
-```
-
-</div>
-
-</div>
+![OpenBao seal kmip connecting to the Eviden KMS KMIP socket](diagrams/openbao_seal-kmip.svg)
 
 ## What is OpenBao
 
@@ -167,18 +137,7 @@ Other methods on these paths are refused as unsupported, and the routes for `kv 
 
 OpenBao only issues and validates tokens. The user logs in to OpenBao with any of its auth methods, then sends the token to the KMS. The KMS validates it against OpenBao, caches the result for `vault_token_cache_ttl_secs` (30 s by default), and reads or writes the secret in its own database.
 
-```mermaid
-sequenceDiagram
-    participant User as bao CLI
-    participant Bao as OpenBao server
-    participant KMS as Eviden KMS
-    User->>Bao: bao login (any OpenBao auth method)
-    Bao-->>User: token
-    User->>KMS: bao kv get kv/app<br/>X-Vault-Token
-    KMS->>Bao: GET /v1/auth/token/lookup-self
-    Bao-->>KMS: entity, policies
-    KMS-->>User: secret (KMIP access rights checked)
-```
+![KV read authorized by an OpenBao token lookup](diagrams/openbao_token-lookup.svg)
 
 ```toml
 [vault]
@@ -204,18 +163,6 @@ bao login -method=userpass username=<USER>
 bao kv get kv/app
 ```
 
-```mermaid
-sequenceDiagram
-    participant User as bao CLI
-    participant KMS as Eviden KMS
-    participant AV as Auth verifier
-    User->>KMS: bao login -method=approle<br/>POST /v1/auth/approle/login
-    KMS->>AV: forward /v1/auth/approle/login
-    AV-->>KMS: token
-    KMS-->>User: token
-    User->>KMS: bao kv get kv/app<br/>X-Vault-Token
-    KMS->>AV: GET /v1/auth/token/lookup-self (cached)
-    KMS-->>User: secret
-```
+![AppRole login and KV read through the auth verifier](diagrams/openbao_approle-login.svg)
 
 Clients that are not `bao` or `vault` can skip the token and use native KMS authentication (JWT, mTLS, API token) on the same routes.

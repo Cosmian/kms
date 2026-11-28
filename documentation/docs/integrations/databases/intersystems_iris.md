@@ -6,20 +6,7 @@
 
 ## Architecture overview
 
-```mermaid
-flowchart LR
-    subgraph iris["InterSystems IRIS"]
-        enc["Database encryption engine"]
-        kmip_client["KMIP 2.0 client\n(^SECURITY / ^EncryptionKey)"]
-        enc --> kmip_client
-    end
-    subgraph kms["Eviden KMS (non-FIPS)"]
-        socket["KMIP socket server\nport 5696 (TLS)"]
-        db["Key store"]
-        socket --> db
-    end
-    kmip_client -->|"mTLS — KMIP 2.0"| socket
-```
+![InterSystems IRIS KMIP client connecting to the Eviden KMS socket server](diagrams/intersystems_iris_kmip-link.svg)
 
 The mTLS channel requires:
 

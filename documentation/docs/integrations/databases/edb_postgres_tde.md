@@ -19,16 +19,7 @@ server via KMIP over mTLS.
 
 ## Architecture
 
-```mermaid
-flowchart TB
-    pg["EDB Postgres Advanced Server<br/>(initdb --data-encryption)"]
-    client["edb_tde_kmip_client.py<br/>(PGDATAKEYWRAPCMD / PGDATAKEYUNWRAPCMD)"]
-    kms["Eviden KMS<br/>(KMIP 2.1, mTLS, port 15696)"]
-
-    pg -- "wrap DEK on initdb" --> client
-    pg -- "unwrap DEK on startup" --> client
-    client -- "KMIP Encrypt / Decrypt<br/>AES-256-CBC" --> kms
-```
+![EDB Postgres TDE wraps and unwraps its key through a KMIP client script](diagrams/edb_postgres_tde_kmip-wrap.svg)
 
 During `initdb --data-encryption`:
 

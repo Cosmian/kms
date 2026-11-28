@@ -9,29 +9,7 @@
 
 ## Intune + CNG KSP architecture
 
-```mermaid
-sequenceDiagram
-    participant Admin as IT Administrator
-    participant Intune as Microsoft Intune<br/>(Cloud UEM)
-    participant Endpoint as Windows Endpoint<br/>(Intune-managed)
-    participant KSP as cosmian_cng.dll<br/>(CNG KSP)
-    participant KMS as Eviden KMS<br/>(KMIP 2.1)
-    participant SCEP as SCEP / PKCS<br/>Certificate Authority
-
-    Admin->>Intune: 1. Create SCEP certificate profile<br/>KSP = "Eviden KMS Key Storage Provider"
-    Intune->>Endpoint: 2. Push certificate profile
-    Endpoint->>KSP: 3. NCryptCreatePersistedKey()
-    KSP->>KMS: 4. KMIP CreateKeyPair<br/>(private key stays in KMS)
-    KMS-->>KSP: 5. Public key + key UUID
-    KSP-->>Endpoint: 6. Key handle (public key blob)
-    Endpoint->>SCEP: 7. Submit CSR<br/>(public key only)
-    SCEP-->>Endpoint: 8. Signed certificate
-    Note over Endpoint,KMS: All subsequent Sign / Decrypt operations<br/>are forwarded to Eviden KMS via the KSP
-    Endpoint->>KSP: 9. NCryptSignHash() (e.g. TLS handshake)
-    KSP->>KMS: 10. KMIP Sign
-    KMS-->>KSP: 11. Signature
-    KSP-->>Endpoint: 12. Signature bytes
-```
+![Intune provisions a certificate whose private key stays in Eviden KMS](diagrams/windows_cng_ksp_intune-provisioning.svg)
 
 ---
 
@@ -122,19 +100,7 @@ corresponding Rust function.
 
 ### Request flow
 
-```mermaid
-sequenceDiagram
-    participant App as Windows Application<br/>(Intune SCEP, MMC, certutil)
-    participant DLL as cosmian_cng.dll
-    participant KMS as Eviden KMS<br/>(HTTPS / KMIP 2.1)
-
-    App->>DLL: NCrypt* call<br/>(OpenStorageProvider, SignHash, …)
-    Note over DLL: 1. Validate handle (magic check)<br/>2. Translate NCrypt params → KMIP request<br/>3. Block on shared Tokio runtime
-    DLL->>KMS: KMIP operation<br/>(CreateKeyPair, Sign, Decrypt, …)
-    KMS-->>DLL: KMIP response
-    Note over DLL: 4. Translate KMS response → NCrypt buffer<br/>5. Return SECURITY_STATUS
-    DLL-->>App: SECURITY_STATUS + output buffer
-```
+![Every NCrypt call is translated into a KMIP request and back](diagrams/windows_cng_ksp_ncrypt-call.svg)
 
 Private keys **never leave the KMS**: only the public key blob
 (`BCRYPT_RSAKEY_BLOB` or `BCRYPT_ECCKEY_BLOB`) is serialised and returned to
@@ -153,31 +119,11 @@ instead of causing undefined behaviour.
 
 ### Key lifecycle
 
-```mermaid
-flowchart LR
-    subgraph Key Creation
-        A[CreatePersistedKey] -->|allocates PendingCreation context| B[SetKeyProperty]
-        B --> C[FinalizeKey]
-        C -->|calls KMS CreateKeyPair,<br/>tags key with cng-ksp::name| D["Key exists in KMS<br/>(Persisted state)"]
-    end
-```
+![Windows CNG KSP key creation: from CreatePersistedKey to a persisted KMS key](diagrams/windows_cng_ksp_key-creation.svg)
 
-```mermaid
-flowchart LR
-    subgraph Key Lookup
-        E[OpenKey] -->|look up KMS UUID<br/>by tag cng-ksp::name| F[allocate CngKeyCtx]
-    end
-```
+![Windows CNG KSP key lookup: OpenKey finds the KMS UUID by tag](diagrams/windows_cng_ksp_key-lookup.svg)
 
-```mermaid
-flowchart LR
-    subgraph Key Operations
-        G[SignHash] -->|digested_data = pre-hashed input| H[KMS Sign]
-        I[Decrypt] --> J[KMS Decrypt]
-        K[ExportKey] -->|SPKI DER → BCRYPT blob| L[KMS export public key only]
-        M[DeleteKey] -->|revoke + destroy both key UUIDs| N[KMS Destroy]
-    end
-```
+![Windows CNG KSP key operations mapped to Eviden KMS operations](diagrams/windows_cng_ksp_key-operations.svg)
 
 ### Key naming and tagging
 
@@ -214,13 +160,7 @@ certificate), or unauthenticated (for local dev/test only).
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    App["Windows Application<br/>(Intune SCEP, MMC, certutil)"] -->|NCrypt API calls| DLL["cosmian_cng.dll<br/><br/>NCRYPT_KEY_STORAGE_FUNCTION_TABLE<br/>GetKeyStorageInterface()"]
-    DLL -->|"CreateKeyPair / Sign / Decrypt<br/>Locate / Destroy"| KMS["Eviden KMS<br/>(REST / KMIP 2.1)"]
-    style DLL fill:#f5f5f5,stroke:#333
-    style KMS fill:#e8f4e8,stroke:#2d7d2d
-```
+![Windows CNG KSP architecture: application, cosmian_cng.dll, Eviden KMS](diagrams/windows_cng_ksp_architecture.svg)
 
 > **Private keys never touch the local machine.** Only public key blobs are returned to Windows.
 
@@ -602,41 +542,7 @@ From an **elevated PowerShell** prompt at the repository root:
 
 The script performs the following steps:
 
-```mermaid
-sequenceDiagram
-    participant PS as PowerShell script
-    participant Build as Cargo build
-    participant KMS as Local KMS server
-    participant Reg as Windows Registry
-    participant Verify as cng_verify.exe
-    participant Tests as cargo test
-    participant Intune as IntunePfxImport module
-
-    PS->>Build: 1. Build KMS server, cosmian_cng.dll, cng_verify, ckms
-    Build-->>PS: Binaries ready
-    PS->>KMS: 2. Start KMS (SQLite, port 9998)
-    PS->>PS: 3. Write ckms.toml (server_url = localhost:9998)
-    PS->>KMS: 4. GET /version (smoke-test)
-    KMS-->>PS: 200 OK
-    PS->>Reg: 5. ckms cng register (write HKLM KSP key)
-    Reg-->>PS: Registry key created
-    PS->>Verify: 6. Run cng_verify.exe (NCrypt surface tests)
-    Verify->>KMS: NCrypt* calls via cosmian_cng.dll
-    KMS-->>Verify: Key operations
-    Verify-->>PS: All tests passed
-    PS->>Tests: 7. cargo test --lib (in-process backend tests)
-    Tests->>KMS: KMIP operations
-    Tests-->>PS: Tests passed
-    PS->>KMS: 8. ckms cng list-keys / ckms cng status
-    KMS-->>PS: Key list and status
-    PS->>Intune: 8b. Add-IntuneKspKey + Export-IntunePublicKey
-    Intune->>KMS: NCryptCreatePersistedKey → NCryptFinalizeKey → NCryptExportKey
-    KMS-->>Intune: Key created + public blob exported
-    Intune-->>PS: Intune PFX workflow passed
-    PS->>PS: 9. Parse KMS logs for ERROR / PANIC
-    PS->>Reg: 10. ckms cng unregister (remove HKLM KSP key)
-    PS->>KMS: Stop KMS server
-```
+![PowerShell test script: build, start KMS, verify CNG, clean up](diagrams/windows_cng_ksp_ci-test-run.svg)
 
 ### Test coverage
 

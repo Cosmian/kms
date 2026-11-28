@@ -30,64 +30,7 @@ The links between tables are **logical** relationships (enforced by the applicat
 
 On a multi-region deployment, which of these tables are replicated, and how Spock (PostgreSQL) or Galera (MySQL) selects them, is explained in [Which tables are replicated](multi_region.md#which-tables-are-replicated).
 
-```mermaid
-erDiagram
-    OBJECTS ||--o{ READ_ACCESS : "grants (read_access.id = objects.id)"
-    OBJECTS ||--o{ TAGS : "tagged (tags.id = objects.id)"
-    OBJECTS ||--o{ OBJECTS : "wraps (objects.wrapping_key_id = objects.id)"
-    OBJECTS ||--o| CRLS : "signs (crls.issuer_id = objects.id)"
-    OBJECTS ||--o| GCM_INVOCATIONS : "counted (gcm_invocations.object_id = objects.id)"
-    PARAMETERS {
-        string name PK
-        string value
-    }
-    OBJECTS {
-        string id PK
-        string object
-        string attributes
-        string state
-        string owner
-        string wrapping_key_id FK
-        bigint version
-    }
-    READ_ACCESS {
-        string id PK,FK
-        string userid PK
-        string permissions
-    }
-    TAGS {
-        string id PK,FK
-        string tag PK
-    }
-    CRLS {
-        string issuer_id PK
-        bytes  crl_der
-        int    crl_number
-        string generated_at
-        string next_update
-    }
-    GCM_INVOCATIONS {
-        string object_id PK
-        bigint count
-    }
-    CRYPTO_OFFICER_ACTIVATIONS {
-        int id PK
-        timestamp activated_at
-        text sealed_record
-        timestamp revoked_at
-        varchar revoked_by
-    }
-    CLUSTER_NODES {
-        string node_id PK
-        string version
-        int last_heartbeat
-        boolean is_leader
-    }
-    UI_SESSION_REVOCATIONS {
-        string sid PK
-        bigint expires_at
-    }
-```
+![Database tables and the relations between them](diagrams/tables_schema-relations.svg)
 
 ## objects
 

@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="576" viewBox="0 0 820 576" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KmsRng draws from the OpenSSL AES-256 CTR-DRBG hierarchy seeded by the OS</title>
+  <desc id="d">Operating system entropy seeds the primary DRBG, which feeds a private and a public per-thread DRBG; KMIP RNGSeed adds reseed input to the primary. The private DRBG serves 256-bit requests for keys, seeds, KEKs and tokens, and a 32-byte seed for the ChaCha12 seeded_csrng used by OpenPGP and ECIES. The public DRBG serves 256-bit requests for nonces, IVs, serials, RNGRetrieve and C_GenerateRandom.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="320" y="144" width="180" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="130" y="248" width="200" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="490" y="248" width="200" height="64" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="112" width="788" height="224" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="232" y="132" fill="#f14611">OPENSSL DRBG HIERARCHY (AES-256 CTR-DRBG)</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M130 80L130 164Q130 172 138 172L320 172" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M690 80L690 164Q690 172 682 172L500 172" marker-end="url(#ah-open)"/>
+    <path class="edge hot" d="M410 200L410 216Q410 224 402 224L238 224Q230 224 230 232L230 248" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M410 200L410 216Q410 224 418 224L582 224Q590 224 590 232L590 248" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M150 312L150 392" marker-end="url(#ah)"/>
+    <path class="edge" d="M290 312L290 392" marker-end="url(#ah)"/>
+    <path class="edge" d="M362 456L362 496" marker-end="url(#ah)"/>
+    <path class="edge" d="M590 312L590 392" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="40" y="24" width="180" height="56" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-gear" x="55" y="42" width="20" height="20"/>
+    <text class="t" x="83" y="49">Operating system</text>
+    <text class="s" x="83" y="65">entropy source</text>
+    <rect x="600" y="24" width="180" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="636" y="42" width="20" height="20"/>
+    <text class="t" x="664" y="49">reseed</text>
+    <text class="s" x="664" y="65">KMIP RNGSeed</text>
+    <rect x="320" y="144" width="180" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="320" y="144" width="180" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="410" y="179" text-anchor="middle">Primary DRBG</text>
+    <rect x="130" y="248" width="200" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="130" y="248" width="200" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <text class="t" x="230" y="279" text-anchor="middle">Private DRBG</text>
+    <text class="s" x="230" y="295" text-anchor="middle">(per thread)</text>
+    <rect x="490" y="248" width="200" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="490" y="248" width="200" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <text class="t" x="590" y="279" text-anchor="middle">Public DRBG</text>
+    <text class="s" x="590" y="295" text-anchor="middle">(per thread)</text>
+    <rect x="16" y="392" width="220" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="126" y="421" text-anchor="middle">fill_bytes / random_vec</text>
+    <text class="s" x="126" y="437" text-anchor="middle">keys, seeds, KEKs, tokens</text>
+    <rect x="262" y="392" width="200" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="362" y="421" text-anchor="middle">seeded_csrng</text>
+    <text class="s" x="362" y="437" text-anchor="middle">ChaCha12, wiped on drop</text>
+    <rect x="262" y="496" width="200" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="362" y="521" text-anchor="middle">OpenPGP</text>
+    <text class="s" x="362" y="537" text-anchor="middle">ECIES SalsaSealBox</text>
+    <rect x="470" y="392" width="240" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="590" y="421" text-anchor="middle">fill_public_bytes</text>
+    <text class="s" x="590" y="437" text-anchor="middle">nonces, IVs, serials,</text>
+    <text class="s" x="590" y="453" text-anchor="middle">RNGRetrieve, C_GenerateRandom</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="532" y="161" width="126" height="22" rx="9"/>
+    <text class="lbl" x="595" y="177" text-anchor="middle" fill="#1a1a1a">additional input</text>
+    <rect class="pill" x="90" y="341" width="120" height="22" rx="9"/>
+    <text class="lbl" x="150" y="357" text-anchor="middle" fill="#1a1a1a">256-bit request</text>
+    <rect class="pill" x="240" y="341" width="99" height="22" rx="9"/>
+    <text class="lbl" x="290" y="357" text-anchor="middle" fill="#1a1a1a">32-byte seed</text>
+    <rect class="pill" x="530" y="341" width="120" height="22" rx="9"/>
+    <text class="lbl" x="590" y="357" text-anchor="middle" fill="#1a1a1a">256-bit request</text>
+  </g>
+</svg>

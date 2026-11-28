@@ -693,6 +693,12 @@ repos:
         pass_filenames: false
         # Deleting a skill must re-check stale references; pre-commit never matches deleted files.
         always_run: true
+      - id: check-svg-diagrams
+        name: Check mdBook SVG diagrams (no Mermaid, self-contained, accessible)
+        entry: python3 .mise/scripts/docs/check_svg_diagrams.py
+        language: system
+        pass_filenames: false
+        files: ^documentation/docs/
       - id: update-log-index
         name: Update log call-site index (smart — only on log macro changes)
         description: |

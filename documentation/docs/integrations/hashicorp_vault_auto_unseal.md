@@ -14,23 +14,7 @@ the HSM when the KMS key-encryption key is HSM-backed).
 
 ## How it works
 
-```mermaid
-sequenceDiagram
-    participant Vault as HashiCorp Vault
-    participant KMS as Eviden KMS (/v1/transit)
-    participant AV as auth-verifier
-
-    Note over Vault: vault operator init
-    Vault->>KMS: PUT /v1/transit/encrypt/vault-autounseal<br/>X-Vault-Token
-    KMS->>AV: GET /auth/token/lookup-self
-    AV-->>KMS: entity (key owner)
-    KMS-->>Vault: vault:v1:base64(nonce, ciphertext, tag)
-    Note over Vault: stores the wrapped root key
-    Note over Vault: restart
-    Vault->>KMS: PUT /v1/transit/decrypt/vault-autounseal
-    KMS-->>Vault: root key (base64)
-    Note over Vault: unsealed
-```
+![Vault auto-unseal through the Eviden KMS transit engine](diagrams/hashicorp_vault_auto_unseal_flow.svg)
 
 | Endpoint | Purpose |
 |---|---|
