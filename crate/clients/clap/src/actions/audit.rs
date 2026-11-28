@@ -15,6 +15,7 @@
 //! * `verify` — validates the SHA-256 hash chain; exits non-zero if broken
 
 use std::{
+    collections::HashMap,
     ffi::OsString,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -22,10 +23,19 @@ use std::{
 
 use clap::{Parser, Subcommand, ValueEnum};
 use cosmian_kms_client::reexport::cosmian_kms_access::audit::{
-    AuditEvent, AuditResult, sha256_file, to_cef_line, to_cef_line_with_source, verify_chain_link,
+    AuditEvent, AuditResult, CHECKPOINT_OPERATION, CheckpointDetails, checkpoint_message,
+    sha256_file, timestamp_imprint, to_cef_line, to_cef_line_with_source, verify_chain_link,
     verify_event,
 };
+use cosmian_kms_crypto::openssl::tsa;
 use cosmian_kms_server_database::{DbError, PgAuditReader};
+use openssl::{
+    hash::MessageDigest,
+    pkey::{Id, PKey, PKeyRef, Public},
+    rsa::Padding,
+    sign::{RsaPssSaltlen, Verifier},
+    x509::X509,
+};
 
 use crate::error::result::KmsCliResult;
 
@@ -407,7 +417,11 @@ impl ExportAuditAction {
 /// ckms audit verify --path /data/kms/audit.jsonl
 /// ckms audit verify --path /data/kms/audit-logs/
 /// ckms audit verify --audit-postgres-url postgresql://user:pass@host/audit_db
+/// ckms audit verify --path /data/kms/audit.1.jsonl --prev-hash <row_hash of the last event of audit.0.jsonl>
 /// ```
+///
+/// With `--prev-hash`, the first event of the file must chain to that hash (any `id`),
+/// so a rotated segment can be verified without its predecessor.
 #[derive(Parser, Debug)]
 #[clap(verbatim_doc_comment)]
 pub struct VerifyAuditAction {
@@ -417,9 +431,50 @@ pub struct VerifyAuditAction {
     /// Print a summary line for every event even when the chain is valid.
     #[clap(long, default_value = "false")]
     pub verbose: bool,
+
+    /// `row_hash` (64 hex characters) of the last event of the preceding segment; seeds the
+    /// chain so a rotated file that does not start at the genesis can be verified.
+    /// Applies to a single `--path` file only.
+    #[clap(long, value_parser = parse_prev_hash, verbatim_doc_comment)]
+    pub prev_hash: Option<[u8; 32]>,
+
+    /// PEM public key of the checkpoint signing key (`--audit-signing-key` on the server).
+    /// Verifies every `audit:checkpoint` event: its signature, the head it anchors, and its
+    /// RFC 3161 token. File sources only.
+    #[clap(long, verbatim_doc_comment)]
+    pub checkpoint_key: Option<PathBuf>,
+
+    /// PEM file with the trusted time-stamping authority CA certificate(s). Without it a
+    /// checkpoint's RFC 3161 token is only checked against the signature it covers, not
+    /// against a TSA identity.
+    #[clap(long, requires = "checkpoint_key", verbatim_doc_comment)]
+    pub tsa_ca: Option<PathBuf>,
 }
 
 impl VerifyAuditAction {
+    /// Loads `--checkpoint-key` / `--tsa-ca`, when given.
+    fn checkpoint_policy(&self) -> KmsCliResult<Option<CheckpointPolicy>> {
+        let Some(key_path) = &self.checkpoint_key else {
+            return Ok(None);
+        };
+        let key = PKey::public_key_from_pem(&read_trust_file(key_path)?).map_err(|e| {
+            crate::error::KmsCliError::InvalidRequest(format!(
+                "--checkpoint-key {}: not a PEM public key: {e}",
+                key_path.display()
+            ))
+        })?;
+        let tsa_cas = match &self.tsa_ca {
+            Some(path) => X509::stack_from_pem(&read_trust_file(path)?).map_err(|e| {
+                crate::error::KmsCliError::InvalidRequest(format!(
+                    "--tsa-ca {}: not PEM certificates: {e}",
+                    path.display()
+                ))
+            })?,
+            None => Vec::new(),
+        };
+        Ok(Some(CheckpointPolicy { key, tsa_cas }))
+    }
+
     /// Run the verification, printing the summary to `stdout`.
     ///
     /// # Errors
@@ -436,7 +491,19 @@ impl VerifyAuditAction {
     /// Returns an error if the source cannot be opened/connected to, read, or a
     /// chain/evidence check fails.
     pub(crate) fn run_with_writer<W: Write>(&self, out: &mut W) -> KmsCliResult<()> {
-        match self.source.resolve()? {
+        let source = self.source.resolve()?;
+        if self.prev_hash.is_some() && !matches!(&source, AuditSource::File(path) if !path.is_dir())
+        {
+            return Err(crate::error::KmsCliError::InvalidRequest(
+                "--prev-hash applies to a single --path file only".to_owned(),
+            ));
+        }
+        if self.checkpoint_key.is_some() && matches!(&source, AuditSource::Postgres { .. }) {
+            return Err(crate::error::KmsCliError::InvalidRequest(
+                "--checkpoint-key applies to --path sources only".to_owned(),
+            ));
+        }
+        match source {
             AuditSource::File(path) => self.verify_file_source(&path, out),
             AuditSource::Postgres { url, instance_id } => {
                 block_on_audit_source(self.verify_postgres(&url, instance_id.as_deref(), out))
@@ -487,6 +554,12 @@ impl VerifyAuditAction {
         let reader = BufReader::new(file);
         let mut prev: Option<AuditEvent> = None;
         let mut total: u64 = 0;
+        let policy = self.checkpoint_policy()?;
+        let mut seen: HashMap<i64, [u8; 32]> = HashMap::new();
+        let mut checkpoints: u64 = 0;
+        let mut first_id: Option<i64> = None;
+        // Id of the last verified checkpoint row: everything up to it is covered by a signature.
+        let mut covered_up_to: Option<i64> = None;
 
         for (line_no, line) in reader.lines().enumerate() {
             let line = line.map_err(crate::error::KmsCliError::IoError)?;
@@ -511,15 +584,31 @@ impl VerifyAuditAction {
                 )));
             }
 
-            if !verify_chain_link(&event, prev.as_ref()) {
-                return Err(crate::error::KmsCliError::InvalidRequest(format!(
-                    "CHAIN BROKEN: {} event id={} (line {}) prev_hash does not match \
-                     the row_hash of event id={}",
-                    path.display(),
-                    event.id,
-                    line_no + 1,
-                    prev.as_ref().map_or(-1, |p| p.id)
-                )));
+            let link_ok = match (&prev, self.prev_hash) {
+                (None, Some(seed)) => event.prev_hash == seed,
+                _ => verify_chain_link(&event, prev.as_ref()),
+            };
+            if !link_ok {
+                return Err(crate::error::KmsCliError::InvalidRequest(
+                    if prev.is_none() {
+                        format!(
+                            "CHAIN BROKEN: {} event id={} (line {}) prev_hash does not match \
+                         --prev-hash",
+                            path.display(),
+                            event.id,
+                            line_no + 1
+                        )
+                    } else {
+                        format!(
+                            "CHAIN BROKEN: {} event id={} (line {}) prev_hash does not match \
+                         the row_hash of event id={}",
+                            path.display(),
+                            event.id,
+                            line_no + 1,
+                            prev.as_ref().map_or(-1, |p| p.id)
+                        )
+                    },
+                ));
             }
 
             if event.operation == "audit:reanchor" {
@@ -555,17 +644,56 @@ impl VerifyAuditAction {
                 );
             }
 
+            if let Some(policy) = &policy {
+                first_id.get_or_insert(event.id);
+                if event.operation == CHECKPOINT_OPERATION {
+                    let head_id = verify_checkpoint(path, &event, &seen, first_id, policy)?;
+                    checkpoints += 1;
+                    covered_up_to = covered_up_to.max(Some(head_id));
+                }
+                // shortcut: one map entry per event, fine up to ~10^7 events; upgrade by
+                // keeping only the ids a later checkpoint can name.
+                seen.insert(event.id, event.row_hash);
+            }
+
             total += 1;
             prev = Some(event);
         }
 
+        if policy.is_some() && checkpoints == 0 && total > 0 {
+            return Err(crate::error::KmsCliError::InvalidRequest(format!(
+                "NO CHECKPOINT: {} has no audit:checkpoint event to verify with --checkpoint-key \
+                 (checkpoints may have been removed)",
+                path.display()
+            )));
+        }
         writeln!(
             out,
             "{}: chain OK: {total} event{} verified",
             path.display(),
             if total == 1 { "" } else { "s" }
         )
-        .map_err(crate::error::KmsCliError::IoError)
+        .map_err(crate::error::KmsCliError::IoError)?;
+        if policy.is_some() {
+            writeln!(
+                out,
+                "{}: {checkpoints} checkpoint{} verified",
+                path.display(),
+                if checkpoints == 1 { "" } else { "s" }
+            )
+            .map_err(crate::error::KmsCliError::IoError)?;
+            if let (Some(last), Some(covered)) = (prev.as_ref().map(|p| p.id), covered_up_to) {
+                writeln!(
+                    out,
+                    "{}: signed up to event id={covered}; events id={}..={last} are not covered \
+                     by a signature",
+                    path.display(),
+                    covered + 1
+                )
+                .map_err(crate::error::KmsCliError::IoError)?;
+            }
+        }
+        Ok(())
     }
 
     /// Verifies every instance in a `PostgreSQL` audit database (or just `instance_id`,
@@ -832,6 +960,109 @@ impl VerifyAuditAction {
     }
 }
 
+/// Trust anchors for `--checkpoint-key` / `--tsa-ca`.
+struct CheckpointPolicy {
+    key: PKey<Public>,
+    tsa_cas: Vec<X509>,
+}
+
+fn read_trust_file(path: &Path) -> KmsCliResult<Vec<u8>> {
+    std::fs::read(path)
+        .map_err(|e| crate::error::KmsCliError::InvalidRequest(format!("{}: {e}", path.display())))
+}
+
+/// Whether `signature` is a valid SHA-256 signature of `message` under `key`. RSA keys are
+/// accepted with PKCS#1 v1.5 or PSS padding, since the KMS key attributes pick the scheme.
+fn checkpoint_signature_is_valid(key: &PKeyRef<Public>, message: &[u8], signature: &[u8]) -> bool {
+    // EC and RSA sign the SHA-256 digest; ML-DSA and EdDSA (the other key types the server
+    // can sign with) sign the raw message.
+    if !matches!(key.id(), Id::EC | Id::RSA) {
+        return Verifier::new_without_digest(key)
+            .and_then(|mut verifier| verifier.verify_oneshot(signature, message))
+            .unwrap_or(false);
+    }
+    let digest = MessageDigest::sha256();
+    let plain = Verifier::new(digest, key)
+        .and_then(|mut verifier| verifier.verify_oneshot(signature, message))
+        .unwrap_or(false);
+    if plain || key.id() != Id::RSA {
+        return plain;
+    }
+    Verifier::new(digest, key)
+        .and_then(|mut verifier| {
+            verifier.set_rsa_padding(Padding::PKCS1_PSS)?;
+            verifier.set_rsa_pss_saltlen(RsaPssSaltlen::DIGEST_LENGTH)?;
+            verifier.verify_oneshot(signature, message)
+        })
+        .unwrap_or(false)
+}
+
+/// Verifies one `audit:checkpoint` event: its anchored head (when that event is in the
+/// file), the signature, and the RFC 3161 token if there is one.
+fn verify_checkpoint(
+    path: &Path,
+    event: &AuditEvent,
+    seen: &HashMap<i64, [u8; 32]>,
+    first_id: Option<i64>,
+    policy: &CheckpointPolicy,
+) -> KmsCliResult<i64> {
+    let invalid = |reason: String| {
+        crate::error::KmsCliError::InvalidRequest(format!(
+            "CHECKPOINT INVALID: {} event id={}: {reason}",
+            path.display(),
+            event.id
+        ))
+    };
+    let details: CheckpointDetails = serde_json::from_str(event.details.as_deref().unwrap_or(""))
+        .map_err(|e| invalid(format!("malformed `details`: {e}")))?;
+    if details.head_id >= event.id {
+        return Err(invalid(format!(
+            "anchored head id={} is not before the checkpoint",
+            details.head_id
+        )));
+    }
+    match seen.get(&details.head_id) {
+        Some(actual) if *actual != details.head_hash => {
+            return Err(invalid(format!(
+                "anchored head id={} has a different row_hash in the log: the log was rewritten \
+                 after the checkpoint",
+                details.head_id
+            )));
+        }
+        // Only a head rotated out of this file (before its first event) may be absent.
+        None if first_id.is_none_or(|first| details.head_id >= first) => {
+            return Err(invalid(format!(
+                "anchored head id={} is missing from the log: it was removed or never existed",
+                details.head_id
+            )));
+        }
+        _ => {}
+    }
+    let message = checkpoint_message(details.head_id, &details.head_hash);
+    if !checkpoint_signature_is_valid(&policy.key, &message, &details.signature) {
+        return Err(invalid(
+            "the signature does not match --checkpoint-key".to_owned(),
+        ));
+    }
+    if let Some(error) = &details.timestamp_error {
+        eprintln!(
+            "WARNING: {} id={} has no timestamp: {error}",
+            path.display(),
+            event.id
+        );
+    }
+    if let Some(token) = &details.timestamp_token {
+        let der = hex::decode(token).map_err(|e| invalid(format!("timestamp token: {e}")))?;
+        tsa::verify_token(
+            &der,
+            &timestamp_imprint(&details.signature),
+            &policy.tsa_cas,
+        )
+        .map_err(|e| invalid(format!("timestamp token: {e}")))?;
+    }
+    Ok(details.head_id)
+}
+
 /// Returns whether `path` follows the seal-and-roll evidence naming convention.
 ///
 /// Sealed files are intentionally not required to form valid chains themselves: their
@@ -841,6 +1072,14 @@ fn is_sealed_audit_evidence_file(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.contains(".corrupt."))
+}
+
+/// Parses a 64-hex-character SHA-256 `row_hash` into its 32 bytes.
+fn parse_prev_hash(value: &str) -> Result<[u8; 32], String> {
+    hex::decode(value)
+        .map_err(|e| format!("not valid hex: {e}"))?
+        .try_into()
+        .map_err(|_wrong_length| "must be exactly 64 hex characters (32 bytes)".to_owned())
 }
 
 /// Runs `fut` to completion, reusing the ambient tokio runtime if one is already driving
@@ -869,14 +1108,28 @@ mod tests {
     use std::{ffi::OsString, io::Write as _, path::PathBuf};
 
     use cosmian_kms_client::reexport::cosmian_kms_access::audit::{
-        AuditEvent, AuditResult, audit_now, compute_row_hash,
+        AuditEvent, AuditResult, CHECKPOINT_OPERATION, CheckpointDetails, audit_now,
+        checkpoint_message, compute_row_hash,
+    };
+    use openssl::{
+        asn1::{Asn1Integer, Asn1Time},
+        bn::BigNum,
+        ec::{EcGroup, EcKey},
+        hash::MessageDigest,
+        nid::Nid,
+        pkey::{Id, PKey, Private},
+        sign::Signer,
+        x509::{
+            X509, X509Builder, X509NameBuilder,
+            extension::{BasicConstraints, ExtendedKeyUsage, KeyUsage},
+        },
     };
     use sha2::{Digest, Sha256};
     use time::OffsetDateTime;
 
     use super::{
         AuditSource, AuditSourceArgs, ENV_FILE_PATH, ENV_POSTGRES_URL, ExportAuditAction,
-        ExportFormat, VerifyAuditAction,
+        ExportFormat, VerifyAuditAction, timestamp_imprint, tsa,
     };
 
     fn temp_path(label: &str) -> PathBuf {
@@ -924,6 +1177,9 @@ mod tests {
                 ..Default::default()
             },
             verbose: false,
+            prev_hash: None,
+            checkpoint_key: None,
+            tsa_ca: None,
         }
     }
 
@@ -949,6 +1205,322 @@ mod tests {
         verify_action(path).run_with_writer(&mut out).unwrap();
         let msg = String::from_utf8(out).unwrap();
         assert!(msg.contains("chain OK: 3 events verified"), "{msg}");
+    }
+
+    /// A rotated segment (second half of a chain) only verifies with the right `--prev-hash`.
+    #[test]
+    fn verify_prev_hash_seeds_rotated_segment() {
+        let full = temp_path("prev_hash_full");
+        let events = make_chain(4, &full);
+        let segment = temp_path("prev_hash_segment");
+        let mut file = std::fs::File::create(&segment).unwrap();
+        for event in &events[2..] {
+            writeln!(file, "{}", serde_json::to_string(event).unwrap()).unwrap();
+        }
+
+        let mut action = verify_action(segment);
+        assert!(action.run_with_writer(&mut Vec::new()).is_err());
+
+        action.prev_hash = Some(events[1].row_hash);
+        let mut out = Vec::new();
+        action.run_with_writer(&mut out).unwrap();
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("chain OK: 2 events")
+        );
+
+        action.prev_hash = Some([7_u8; 32]);
+        assert!(action.run_with_writer(&mut Vec::new()).is_err());
+    }
+
+    /// Appends a checkpoint event (id and `prev_hash` chained to `tail`) anchoring
+    /// `(head_id, head_hash)`, signed by `signer`, with an optional RFC 3161 token.
+    fn append_checkpoint_event(
+        path: &PathBuf,
+        tail: &AuditEvent,
+        (head_id, head_hash): (i64, [u8; 32]),
+        signer: &PKey<Private>,
+        tsa: Option<(&X509, &PKey<Private>)>,
+    ) {
+        let message = checkpoint_message(head_id, &head_hash);
+        let signature = if matches!(signer.id(), Id::EC | Id::RSA) {
+            Signer::new(MessageDigest::sha256(), signer)
+                .unwrap()
+                .sign_oneshot_to_vec(&message)
+        } else {
+            Signer::new_without_digest(signer).and_then(|mut s| s.sign_oneshot_to_vec(&message))
+        }
+        .unwrap();
+        // ECDSA signatures are randomized: the token must stamp this very signature.
+        let timestamp_token = tsa.map(|(cert, key)| {
+            let request = tsa::request_der(&timestamp_imprint(&signature), &[1; 8]).unwrap();
+            let response = tsa::respond(&request, cert, key, "1.2.3.4.1").unwrap();
+            hex::encode(tsa::token_from_response(&response, &request).unwrap())
+        });
+        let details = CheckpointDetails {
+            version: 1,
+            head_id,
+            head_hash,
+            signature,
+            timestamp_token,
+            timestamp_error: None,
+        };
+        let mut event = AuditEvent {
+            id: tail.id + 1,
+            timestamp: audit_now(),
+            operation: CHECKPOINT_OPERATION.to_owned(),
+            user: "system:audit-checkpoint".to_owned(),
+            object_uid: None,
+            algorithm: None,
+            client_ip: None,
+            result: AuditResult::Success,
+            duration_ms: 0,
+            request_id: None,
+            details: Some(serde_json::to_string(&details).unwrap()),
+            prev_hash: tail.row_hash,
+            row_hash: [0_u8; 32],
+        };
+        event.row_hash = compute_row_hash(&event);
+        let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        writeln!(file, "{}", serde_json::to_string(&event).unwrap()).unwrap();
+    }
+
+    /// Appends a checkpoint for `head` (the chain's last event) signed by `signer`, claiming
+    /// `claimed_hash` as the head's hash.
+    fn append_checkpoint(
+        path: &PathBuf,
+        head: &AuditEvent,
+        claimed_hash: [u8; 32],
+        signer: &PKey<Private>,
+    ) {
+        append_checkpoint_event(path, head, (head.id, claimed_hash), signer, None);
+    }
+
+    fn ec_key() -> PKey<Private> {
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap()
+    }
+
+    /// `--checkpoint-key` accepts a genuine checkpoint and rejects a forged signature and a
+    /// checkpoint anchoring a head hash the log does not contain.
+    #[test]
+    fn verify_checkpoint_accepts_genuine_and_rejects_forged_or_rewritten() {
+        let key = ec_key();
+        let key_path = temp_path("cp_key");
+        std::fs::write(&key_path, key.public_key_to_pem().unwrap()).unwrap();
+
+        let genuine = temp_path("cp_genuine");
+        let events = make_chain(3, &genuine);
+        append_checkpoint(&genuine, &events[2], events[2].row_hash, &key);
+        let mut action = verify_action(genuine);
+        action.checkpoint_key = Some(key_path);
+        let mut out = Vec::new();
+        action.run_with_writer(&mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("chain OK: 4 events"), "{out}");
+        assert!(out.contains("1 checkpoint verified"), "{out}");
+
+        let forged = temp_path("cp_forged");
+        let events = make_chain(3, &forged);
+        append_checkpoint(&forged, &events[2], events[2].row_hash, &ec_key());
+        action.source.path = Some(forged);
+        let err = action
+            .run_with_writer(&mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("signature does not match"), "{err}");
+
+        let rewritten = temp_path("cp_rewritten");
+        let events = make_chain(3, &rewritten);
+        append_checkpoint(&rewritten, &events[2], [9_u8; 32], &key);
+        action.source.path = Some(rewritten);
+        let err = action
+            .run_with_writer(&mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("rewritten"), "{err}");
+    }
+
+    /// ML-DSA and `EdDSA` checkpoints are signed over the raw message, not a digest.
+    #[test]
+    fn verify_checkpoint_accepts_a_digestless_signature_key() {
+        let key = PKey::generate_ed25519().unwrap();
+        let key_path = temp_path("cp_ed_key");
+        std::fs::write(&key_path, key.public_key_to_pem().unwrap()).unwrap();
+        let path = temp_path("cp_ed");
+        let events = make_chain(3, &path);
+        append_checkpoint(&path, &events[2], events[2].row_hash, &key);
+        let mut action = verify_action(path);
+        action.checkpoint_key = Some(key_path);
+        let mut out = Vec::new();
+        action.run_with_writer(&mut out).unwrap();
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("1 checkpoint verified")
+        );
+    }
+
+    /// A head before the file's first event was rotated out and is accepted; a head that is
+    /// not before the checkpoint itself is a forgery.
+    #[test]
+    fn verify_checkpoint_anchor_rules() {
+        let key = ec_key();
+        let key_path = temp_path("cp_anchor_key");
+        std::fs::write(&key_path, key.public_key_to_pem().unwrap()).unwrap();
+
+        let full = temp_path("cp_anchor_full");
+        let events = make_chain(4, &full);
+        let segment = temp_path("cp_anchor_segment");
+        let mut file = std::fs::File::create(&segment).unwrap();
+        for event in &events[2..] {
+            writeln!(file, "{}", serde_json::to_string(event).unwrap()).unwrap();
+        }
+        drop(file);
+        append_checkpoint_event(&segment, &events[3], (1, events[1].row_hash), &key, None);
+        let mut action = verify_action(segment);
+        action.prev_hash = Some(events[1].row_hash);
+        action.checkpoint_key = Some(key_path);
+        action.run_with_writer(&mut Vec::new()).unwrap();
+
+        let future = temp_path("cp_anchor_future");
+        let events = make_chain(3, &future);
+        append_checkpoint_event(&future, &events[2], (50, [1_u8; 32]), &key, None);
+        action.prev_hash = None;
+        action.source.path = Some(future);
+        let err = action
+            .run_with_writer(&mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("not before the checkpoint"), "{err}");
+    }
+
+    /// The RFC 3161 token of a checkpoint is checked against `--tsa-ca`.
+    #[test]
+    fn verify_checkpoint_checks_the_timestamp_token_against_the_tsa_ca() {
+        fn certificate(
+            cn: &str,
+            key: &PKey<Private>,
+            issuer: Option<(&X509, &PKey<Private>)>,
+        ) -> X509 {
+            let mut name = X509NameBuilder::new().unwrap();
+            name.append_entry_by_nid(Nid::COMMONNAME, cn).unwrap();
+            let name = name.build();
+            let mut b = X509Builder::new().unwrap();
+            b.set_version(2).unwrap();
+            b.set_serial_number(&Asn1Integer::from_bn(&BigNum::from_u32(1).unwrap()).unwrap())
+                .unwrap();
+            b.set_subject_name(&name).unwrap();
+            b.set_issuer_name(issuer.map_or(&name, |(ca, _)| ca.subject_name()))
+                .unwrap();
+            b.set_pubkey(key).unwrap();
+            b.set_not_before(&Asn1Time::days_from_now(0).unwrap())
+                .unwrap();
+            b.set_not_after(&Asn1Time::days_from_now(1).unwrap())
+                .unwrap();
+            if issuer.is_none() {
+                b.append_extension(BasicConstraints::new().critical().ca().build().unwrap())
+                    .unwrap();
+                b.append_extension(KeyUsage::new().key_cert_sign().build().unwrap())
+                    .unwrap();
+            } else {
+                b.append_extension(
+                    ExtendedKeyUsage::new()
+                        .critical()
+                        .time_stamping()
+                        .build()
+                        .unwrap(),
+                )
+                .unwrap();
+            }
+            b.sign(issuer.map_or(key, |(_, k)| k), MessageDigest::sha256())
+                .unwrap();
+            b.build()
+        }
+        let ca_key = ec_key();
+        let ca = certificate("CA", &ca_key, None);
+        let tsa_key = ec_key();
+        let tsa_cert = certificate("TSA", &tsa_key, Some((&ca, &ca_key)));
+        let other_key = ec_key();
+        let other_ca = certificate("other CA", &other_key, None);
+
+        let key = ec_key();
+        let key_path = temp_path("cp_tsa_key");
+        std::fs::write(&key_path, key.public_key_to_pem().unwrap()).unwrap();
+        let path = temp_path("cp_tsa");
+        let events = make_chain(3, &path);
+        append_checkpoint_event(
+            &path,
+            &events[2],
+            (events[2].id, events[2].row_hash),
+            &key,
+            Some((&tsa_cert, &tsa_key)),
+        );
+
+        let ca_path = temp_path("cp_tsa_ca");
+        std::fs::write(&ca_path, ca.to_pem().unwrap()).unwrap();
+        let other_path = temp_path("cp_tsa_other_ca");
+        std::fs::write(&other_path, other_ca.to_pem().unwrap()).unwrap();
+        let mut action = verify_action(path);
+        action.checkpoint_key = Some(key_path);
+        action.tsa_ca = Some(ca_path);
+        action.run_with_writer(&mut Vec::new()).unwrap();
+
+        action.tsa_ca = Some(other_path);
+        let err = action
+            .run_with_writer(&mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("timestamp token"), "{err}");
+    }
+
+    /// A log whose checkpoints were all deleted must not pass `--checkpoint-key`, and the
+    /// uncovered tail after the last signed head is reported.
+    #[test]
+    fn verify_checkpoint_key_requires_a_checkpoint_and_reports_the_tail() {
+        let key = ec_key();
+        let key_path = temp_path("cp_req_key");
+        std::fs::write(&key_path, key.public_key_to_pem().unwrap()).unwrap();
+
+        let bare = temp_path("cp_req_bare");
+        make_chain(3, &bare);
+        let mut action = verify_action(bare);
+        action.checkpoint_key = Some(key_path);
+        let err = action
+            .run_with_writer(&mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("NO CHECKPOINT"), "{err}");
+
+        // Checkpoint of id 1 appended after id 2: id 2 and the checkpoint row are unsigned.
+        let late = temp_path("cp_req_late");
+        let events = make_chain(3, &late);
+        append_checkpoint_event(&late, &events[2], (1, events[1].row_hash), &key, None);
+        action.source.path = Some(late);
+        let mut out = Vec::new();
+        action.run_with_writer(&mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(
+            out.contains("signed up to event id=1; events id=2..=3 "),
+            "{out}"
+        );
+    }
+
+    /// A rotated segment may start with a checkpoint whose head is in the previous file.
+    #[test]
+    fn verify_checkpoint_first_in_a_rotated_segment() {
+        let key = ec_key();
+        let key_path = temp_path("cp_first_key");
+        std::fs::write(&key_path, key.public_key_to_pem().unwrap()).unwrap();
+        let events = make_chain(4, &temp_path("cp_first_full"));
+        let segment = temp_path("cp_first_segment");
+        std::fs::File::create(&segment).unwrap();
+        append_checkpoint_event(&segment, &events[3], (3, events[3].row_hash), &key, None);
+        let mut action = verify_action(segment);
+        action.prev_hash = Some(events[3].row_hash);
+        action.checkpoint_key = Some(key_path);
+        action.run_with_writer(&mut Vec::new()).unwrap();
     }
 
     #[test]
@@ -1471,6 +2043,9 @@ mod tests {
                 ..Default::default()
             },
             verbose: false,
+            prev_hash: None,
+            checkpoint_key: None,
+            tsa_ca: None,
         };
         let mut out = Vec::new();
         let err = action.run_with_writer(&mut out).unwrap_err();
@@ -1502,6 +2077,9 @@ mod tests {
                 ..Default::default()
             },
             verbose: false,
+            prev_hash: None,
+            checkpoint_key: None,
+            tsa_ca: None,
         };
         let mut out = Vec::new();
         let err = action.run_with_writer(&mut out).unwrap_err();
@@ -1532,6 +2110,9 @@ mod tests {
                 ..Default::default()
             },
             verbose: false,
+            prev_hash: None,
+            checkpoint_key: None,
+            tsa_ca: None,
         };
         let mut out = Vec::new();
         let err = action.run_with_writer(&mut out).unwrap_err();
@@ -1565,6 +2146,9 @@ mod tests {
                 ..Default::default()
             },
             verbose: false,
+            prev_hash: None,
+            checkpoint_key: None,
+            tsa_ca: None,
         };
         let mut out = Vec::new();
         let err = action.run_with_writer(&mut out).unwrap_err();
@@ -1606,6 +2190,9 @@ mod tests {
                 ..Default::default()
             },
             verbose: false,
+            prev_hash: None,
+            checkpoint_key: None,
+            tsa_ca: None,
         };
         let mut out = Vec::new();
         let err = action.run_with_writer(&mut out).unwrap_err();
@@ -1628,6 +2215,9 @@ mod tests {
                 ..Default::default()
             },
             verbose: false,
+            prev_hash: None,
+            checkpoint_key: None,
+            tsa_ca: None,
         };
         let mut out = Vec::new();
         action.run_with_writer(&mut out).unwrap();

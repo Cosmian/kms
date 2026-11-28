@@ -7,6 +7,7 @@ mod ensure_binary;
 #[cfg(all(feature = "non-fips", not(target_os = "windows")))]
 mod access;
 mod attributes;
+mod audit;
 #[cfg(not(target_os = "windows"))]
 #[cfg(feature = "non-fips")]
 mod auth_tests;
