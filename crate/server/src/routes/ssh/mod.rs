@@ -386,7 +386,7 @@ mod tests {
             extra::tagging::VENDOR_ID_COSMIAN,
             kmip_operations::Sign,
             kmip_types::{RecommendedCurve, UniqueIdentifier},
-            requests::create_ec_key_pair_request,
+            requests::{EcKeyUsage, create_ec_key_pair_request},
         },
     };
     use openssl::{
@@ -476,6 +476,7 @@ mod tests {
                     None,
                     Vec::<String>::new(),
                     RecommendedCurve::P256,
+                    EcKeyUsage::Sign,
                     false,
                     None,
                 )?,

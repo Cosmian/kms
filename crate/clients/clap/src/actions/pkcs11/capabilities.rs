@@ -43,7 +43,7 @@ use cosmian_kms_client::{
     cosmian_kmip::kmip_0::kmip_types::RevocationReasonCode,
     kmip_2_1::{
         kmip_types::{RecommendedCurve, UniqueIdentifier},
-        requests::{create_ec_key_pair_request, create_rsa_key_pair_request},
+        requests::{EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request},
     },
 };
 use cosmian_kms_crypto::crypto::symmetric::symmetric_ciphers::caller_gcm_iv_allowed;
@@ -1068,13 +1068,20 @@ async fn provision_ec_curve(
     provisioned: &mut ProvisionedKeys,
 ) -> KmsCliResult<()> {
     let vendor_id = kms_rest_client.config.vendor_id.as_str();
-    let request =
-        create_ec_key_pair_request(vendor_id, None, [CAPABILITIES_TAG], curve, false, None)
-            .map_err(|e| {
-                KmsCliError::Default(format!(
-                    "failed building the {curve:?} key pair request: {e}"
-                ))
-            })?;
+    let request = create_ec_key_pair_request(
+        vendor_id,
+        None,
+        [CAPABILITIES_TAG],
+        curve,
+        EcKeyUsage::SignAndKeyAgreement,
+        false,
+        None,
+    )
+    .map_err(|e| {
+        KmsCliError::Default(format!(
+            "failed building the {curve:?} key pair request: {e}"
+        ))
+    })?;
     let response = kms_rest_client
         .create_key_pair(request)
         .await

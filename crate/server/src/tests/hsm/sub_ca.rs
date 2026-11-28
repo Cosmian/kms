@@ -24,7 +24,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
             LinkedObjectIdentifier, RecommendedCurve, UniqueIdentifier, VendorAttribute,
             VendorAttributeValue,
         },
-        requests::{create_ec_key_pair_request, create_rsa_key_pair_request},
+        requests::{EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request},
     },
 };
 use openssl::{
@@ -589,6 +589,7 @@ pub(super) async fn test_hsm_sub_ca_ed25519() -> KResult<()> {
             Some(UniqueIdentifier::TextString(ed_sk_id.clone())),
             EMPTY_TAGS,
             RecommendedCurve::CURVEED25519,
+            EcKeyUsage::SignAndKeyAgreement,
             true,
             None,
         )
@@ -624,6 +625,7 @@ pub(super) async fn test_hsm_sub_ca_ec() -> KResult<()> {
                 Some(UniqueIdentifier::TextString(sk_id.clone())),
                 EMPTY_TAGS,
                 curve,
+                EcKeyUsage::SignAndKeyAgreement,
                 true,
                 None,
             )

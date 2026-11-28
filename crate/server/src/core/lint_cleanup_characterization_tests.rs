@@ -18,7 +18,7 @@ use cosmian_kms_server_database::reexport::{
                 UniqueIdentifier, WrappingMethod,
             },
             requests::{
-                create_derivation_object_request, create_ec_key_pair_request,
+                EcKeyUsage, create_derivation_object_request, create_ec_key_pair_request,
                 symmetric_key_create_request,
             },
         },
@@ -77,6 +77,7 @@ async fn create_ec_pair(kms: &KMS, user: &UserId) -> (String, String) {
         None,
         EMPTY_TAGS,
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )

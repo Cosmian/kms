@@ -22,7 +22,8 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         },
         kmip_types::{CryptographicAlgorithm, DigitalSignatureAlgorithm, RecommendedCurve},
         requests::{
-            create_ec_key_pair_request, create_rsa_key_pair_request, symmetric_key_create_request,
+            EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request,
+            symmetric_key_create_request,
         },
     },
 };
@@ -81,8 +82,16 @@ fn kmip_policy_message(kms: &KMS, op: &Operation) -> String {
 
 fn ec_create(curve: RecommendedCurve) -> Operation {
     Operation::CreateKeyPair(Box::new(
-        create_ec_key_pair_request(VENDOR_ID_COSMIAN, None, EMPTY_TAGS, curve, false, None)
-            .unwrap(),
+        create_ec_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            EMPTY_TAGS,
+            curve,
+            EcKeyUsage::SignAndKeyAgreement,
+            false,
+            None,
+        )
+        .unwrap(),
     ))
 }
 

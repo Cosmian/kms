@@ -12,8 +12,10 @@ use std::{fs::OpenOptions, io::Write, path::Path};
 
 use clap::{Args, Subcommand};
 use cosmian_kms_client::{
-    KmsClient, kmip_2_1::requests::create_ec_key_pair_request,
-    reexport::cosmian_kms_client_utils::create_utils::Curve, restrict_to_owner,
+    KmsClient,
+    kmip_2_1::requests::{EcKeyUsage, create_ec_key_pair_request},
+    reexport::cosmian_kms_client_utils::create_utils::Curve,
+    restrict_to_owner,
 };
 use openssl::{
     bn::BigNumContext,
@@ -168,6 +170,7 @@ impl CaCreateAction {
             private_key_id,
             &self.tags,
             self.curve.into(),
+            EcKeyUsage::Sign,
             self.sensitive,
             None,
         )?;

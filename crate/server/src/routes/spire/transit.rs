@@ -44,7 +44,7 @@ use cosmian_kms_server_database::reexport::{
                 CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm,
                 LinkType, LinkedObjectIdentifier, RecommendedCurve, UniqueIdentifier,
             },
-            requests::{create_ec_key_pair_request, create_rsa_key_pair_request},
+            requests::{EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request},
         },
     },
     cosmian_kms_crypto::openssl::kmip_public_key_to_openssl,
@@ -229,7 +229,11 @@ fn transit_key_type_from_pkey(pkey: &openssl::pkey::PKey<openssl::pkey::Public>)
 /// Used by `GET /keys/{name}` to reconstruct the type from stored metadata.
 fn transit_key_type_from_attrs(attrs: &Attributes) -> &'static str {
     match attrs.cryptographic_algorithm {
-        Some(CryptographicAlgorithm::EC) => {
+        Some(
+            CryptographicAlgorithm::EC
+            | CryptographicAlgorithm::ECDSA
+            | CryptographicAlgorithm::ECDH,
+        ) => {
             let curve = attrs
                 .cryptographic_domain_parameters
                 .as_ref()
@@ -517,8 +521,16 @@ async fn create_transit_key_impl(
         // `exportable: false` invariant server-side for *all* API surfaces (KMIP,
         // `ckms`), not just the Vault-compatible HTTP dialect. Signing happens
         // server-side and does not require export, so it is unaffected.
-        let create_req = create_ec_key_pair_request(kms.vendor_id(), None, tags, curve, true, None)
-            .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+        let create_req = create_ec_key_pair_request(
+            kms.vendor_id(),
+            None,
+            tags,
+            curve,
+            EcKeyUsage::Sign,
+            true,
+            None,
+        )
+        .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
 
         enforce_kmip_algorithm_policy_for_request(
             &kms.params,
@@ -1038,6 +1050,15 @@ mod tests {
         // Missing curve defaults to P-256.
         assert_eq!(transit_key_type_from_attrs(&ec_attrs(None)), "ecdsa-p256");
 
+        // Transit keys are created as ECDSA, and keys of earlier versions are ECDH.
+        for algorithm in [CryptographicAlgorithm::ECDSA, CryptographicAlgorithm::ECDH] {
+            let attrs = Attributes {
+                cryptographic_algorithm: Some(algorithm),
+                ..ec_attrs(Some(RecommendedCurve::P384))
+            };
+            assert_eq!(transit_key_type_from_attrs(&attrs), "ecdsa-p384");
+        }
+
         let rsa4096 = Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
             cryptographic_length: Some(4096),
@@ -1116,7 +1137,7 @@ mod tests {
         extra::tagging::VENDOR_ID_COSMIAN,
         kmip_objects::ObjectType,
         kmip_operations::Locate,
-        requests::{create_ec_key_pair_request, get_ec_private_key_request},
+        requests::{EcKeyUsage, create_ec_key_pair_request, get_ec_private_key_request},
     };
 
     use crate::{core::KMS, result::KResult, tests::test_utils::test_kms};
@@ -1134,6 +1155,7 @@ mod tests {
             None,
             vec![tag.as_str()],
             RecommendedCurve::P256,
+            EcKeyUsage::Sign,
             true,
             None,
         )?)

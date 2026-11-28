@@ -4,7 +4,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
     kmip_operations::CreateKeyPairResponse,
     kmip_types::RecommendedCurve,
-    requests::{create_ec_key_pair_request, create_rsa_key_pair_request},
+    requests::{EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request},
 };
 use cosmian_logger::log_init;
 
@@ -34,6 +34,7 @@ async fn test_es256_round_trip() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;

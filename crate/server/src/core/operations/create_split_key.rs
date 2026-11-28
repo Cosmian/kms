@@ -9,7 +9,7 @@ use cosmian_kms_server_database::reexport::{
             kmip_attributes::Attributes,
             kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
             kmip_objects::{Object, ObjectType, SplitKey},
-            kmip_operations::{CreateSplitKey, CreateSplitKeyResponse, Revoke},
+            kmip_operations::{Create, CreateSplitKey, CreateSplitKeyResponse, Revoke},
             kmip_types::{KeyFormatType, SplitKeyMethod, UniqueIdentifier, VendorAttributeValue},
         },
     },
@@ -41,10 +41,11 @@ const MAX_SPLIT_KEY_SOURCE_BYTES: usize = 8192;
 
 /// `CreateSplitKey` operation handler.
 ///
-/// Splits an existing Managed Cryptographic Object into N share objects, each stored as a
-/// [`SplitKey`] KMIP object owned by the requesting user.  Any M shares (where M is the
-/// configured threshold) are sufficient to reconstruct the original key material via
-/// `JoinSplitKey`.
+/// Splits an existing Managed Cryptographic Object, or a symmetric key the server generates
+/// from the request Attributes when no Unique Identifier is given (KMIP 2.1 §6.1.12), into N
+/// share objects, each stored as a [`SplitKey`] KMIP object owned by the requesting user.
+/// Any M shares (where M is the configured threshold) are sufficient to reconstruct the
+/// original key material via `JoinSplitKey`. A generated key is never stored.
 ///
 /// Only symmetric keys, secret data, and opaque objects (byte-string key material) are
 /// supported; asymmetric keys require exporting the private scalar first.
@@ -64,62 +65,87 @@ pub(crate) async fn create_split_key(
         ));
     }
 
-    let uid_str = match request.unique_identifier.as_ref() {
-        Some(UniqueIdentifier::TextString(s)) => s.clone(),
-        Some(other) => other.to_string(),
-        None => {
-            return Err(KmsError::NotSupported(
-                "CreateSplitKey: unique_identifier is required (server-side key generation is not yet supported)".to_owned(),
-            ));
-        }
-    };
+    // Source of the split: an existing object, or a freshly generated symmetric key.
+    let (source_uid, source_object, source_owm) =
+        if let Some(identifier) = request.unique_identifier.as_ref() {
+            let uid_str = match identifier {
+                UniqueIdentifier::TextString(s) => s.clone(),
+                other => other.to_string(),
+            };
 
-    // Retrieve the master key — user must have Get permission
-    let owm = Box::pin(retrieve_object_for_operation(
-        ObjectHandle::from(&uid_str),
-        KmipOperation::Get,
-        kms,
-        user,
-    ))
-    .await
-    .map_err(|e| match e {
-        // Table 195 lists Item Not Found, not Object Not Found, for this operation.
-        KmsError::Kmip21Error(ErrorReason::Object_Not_Found, message) => {
-            KmsError::Kmip21Error(ErrorReason::Item_Not_Found, message)
-        }
-        other => other,
-    })?;
+            // Retrieve the master key — user must have Get permission
+            let owm = Box::pin(retrieve_object_for_operation(
+                ObjectHandle::from(&uid_str),
+                KmipOperation::Get,
+                kms,
+                user,
+            ))
+            .await
+            .map_err(|e| match e {
+                // Table 195 lists Item Not Found, not Object Not Found, for this operation.
+                KmsError::Kmip21Error(ErrorReason::Object_Not_Found, message) => {
+                    KmsError::Kmip21Error(ErrorReason::Item_Not_Found, message)
+                }
+                other => other,
+            })?;
 
-    // The requested Object Type must be Split Key or the type of the key being split
-    // (the CLI and the UI send the type of the source key).
-    let source_type = owm.object().object_type();
-    if request.object_type != ObjectType::SplitKey && request.object_type != source_type {
-        kms_bail!(KmsError::Kmip21Error(
-            ErrorReason::Invalid_Object_Type,
-            format!(
-                "CreateSplitKey: requested Object Type {} is neither Split Key nor the type of \
-                 the key to split ({source_type})",
-                request.object_type
-            )
-        ));
-    }
+            // The requested Object Type must be Split Key or the type of the key being split
+            // (the CLI and the UI send the type of the source key).
+            let source_type = owm.object().object_type();
+            if request.object_type != ObjectType::SplitKey && request.object_type != source_type {
+                kms_bail!(KmsError::Kmip21Error(
+                    ErrorReason::Invalid_Object_Type,
+                    format!(
+                        "CreateSplitKey: requested Object Type {} is neither Split Key nor the \
+                         type of the key to split ({source_type})",
+                        request.object_type
+                    )
+                ));
+            }
 
-    // The actual stored UID of the source key — used for share naming and attributes.
-    // This differs from `uid_str` when the caller resolves by tag (e.g. `["my-tag"]`)
-    // or any other indirect identifier: share UIDs must embed the real DB key UID so
-    // that JoinSplitKey can resolve them back to the original key.
-    let source_uid = owm.id().to_owned();
+            // Only non-prefixed (database) keys can be split — HSM key material is never exported
+            if ObjectHandle::from(owm.id()).is_hsm() {
+                kms_bail!(KmsError::NotSupported(
+                    "CreateSplitKey is not supported for HSM-backed keys".to_owned()
+                ));
+            }
 
-    // Only non-prefixed (database) keys can be split — HSM key material is never exported
-    if ObjectHandle::from(owm.id()).is_hsm() {
-        kms_bail!(KmsError::NotSupported(
-            "CreateSplitKey is not supported for HSM-backed keys".to_owned()
-        ));
-    }
+            // Shares carry the plaintext key material (a ceremony reconstructs it), so a
+            // Sensitive or non-extractable key must not be split: that would bypass the
+            // export restrictions.
+            check_extractable_and_sensitive(&owm, &None, false)?;
 
-    // Shares carry the plaintext key material (a ceremony reconstructs it), so a Sensitive or
-    // non-extractable key must not be split: that would bypass the export restrictions.
-    check_extractable_and_sensitive(&owm, &None, false)?;
+            // Extract raw key bytes from the master object's key block (unwrapped when the
+            // server key encryption key protects it at rest)
+            let source_object = kms.get_unwrapped(owm.id(), owm.object(), user).await?;
+
+            // The actual stored UID of the source key — used for share naming and attributes.
+            // This differs from `uid_str` when the caller resolves by tag (e.g. `["my-tag"]`)
+            // or any other indirect identifier: share UIDs must embed the real DB key UID so
+            // that JoinSplitKey can resolve them back to the original key.
+            (owm.id().to_owned(), source_object, Some(owm))
+        } else {
+            // New key material: same gate as Create.
+            kms.enforce_create_permission(user).await?;
+            if request.object_type != ObjectType::SplitKey
+                && request.object_type != ObjectType::SymmetricKey
+            {
+                kms_bail!(KmsError::Kmip21Error(
+                    ErrorReason::Invalid_Object_Type,
+                    format!(
+                        "CreateSplitKey: without a Unique Identifier the server generates a \
+                         symmetric key: Object Type must be Split Key or Symmetric Key (got {})",
+                        request.object_type
+                    )
+                ));
+            }
+            let (_, generated, _) = kms.create_symmetric_key_and_tags(&Create {
+                object_type: ObjectType::SymmetricKey,
+                attributes: request.attributes.clone().unwrap_or_default(),
+                protection_storage_masks: None,
+            })?;
+            (Uuid::new_v4().to_string(), generated, None)
+        };
 
     // Validate threshold / parts parameters
     if request.split_key_threshold < 2 {
@@ -138,9 +164,6 @@ pub(crate) async fn create_split_key(
         ));
     }
 
-    // Extract raw key bytes from the master object's key block (unwrapped when the server
-    // key encryption key protects it at rest)
-    let source_object = kms.get_unwrapped(owm.id(), owm.object(), user).await?;
     let key_bytes: &[u8] = extract_key_bytes_ref(&source_object)?;
     if key_bytes.len() > MAX_SPLIT_KEY_SOURCE_BYTES {
         kms_bail!(KmsError::InvalidRequest(format!(
@@ -173,11 +196,11 @@ pub(crate) async fn create_split_key(
     let caller_is_co_candidate = co_users.iter().any(|u| u == user.as_str());
     let caller_may_provision =
         caller_is_co_candidate || user.as_str() == kms.params.default_username;
-    let is_co_ceremony_key = (owm
-        .attributes()
-        .get_vendor_attribute_value(VENDOR_ID_COSMIAN, CRYPTO_OFFICER_CEREMONY_ATTR)
-        .is_some()
-        && caller_is_co_candidate)
+    let is_co_ceremony_key = (source_owm.as_ref().is_some_and(|owm| {
+        owm.attributes()
+            .get_vendor_attribute_value(VENDOR_ID_COSMIAN, CRYPTO_OFFICER_CEREMONY_ATTR)
+            .is_some()
+    }) && caller_is_co_candidate)
         || (kms.params.crypto_officer.require_ceremony
             && !co_users.is_empty()
             && caller_may_provision);
@@ -351,13 +374,11 @@ pub(crate) async fn create_split_key(
                 key_material: KeyMaterial::ByteString(stored_share_bytes.into()),
                 attributes: None,
             }),
-            cryptographic_algorithm: owm
-                .object()
+            cryptographic_algorithm: source_object
                 .key_block()
                 .ok()
                 .and_then(|kb| kb.cryptographic_algorithm),
-            cryptographic_length: owm
-                .object()
+            cryptographic_length: source_object
                 .key_block()
                 .ok()
                 .and_then(|kb| kb.cryptographic_length),
@@ -391,13 +412,11 @@ pub(crate) async fn create_split_key(
             original_creation_date: Some(now),
             last_change_date: Some(now),
             activation_date: Some(activation_date),
-            cryptographic_algorithm: owm
-                .object()
+            cryptographic_algorithm: source_object
                 .key_block()
                 .ok()
                 .and_then(|kb| kb.cryptographic_algorithm),
-            cryptographic_length: owm
-                .object()
+            cryptographic_length: source_object
                 .key_block()
                 .ok()
                 .and_then(|kb| kb.cryptographic_length),
@@ -460,7 +479,7 @@ pub(crate) async fn create_split_key(
         ))
         .await
         {
-            warn_orphaned_shares(&share_uids, &uid_str);
+            warn_orphaned_shares(&share_uids, &source_uid);
             return Err(e);
         }
         split_key_obj.copy_wrapping_key_link_to(&mut share_attrs);
@@ -477,7 +496,7 @@ pub(crate) async fn create_split_key(
         {
             Ok(uid) => uid,
             Err(e) => {
-                warn_orphaned_shares(&share_uids, &uid_str);
+                warn_orphaned_shares(&share_uids, &source_uid);
                 return Err(KmsError::from(e));
             }
         };
@@ -487,7 +506,7 @@ pub(crate) async fn create_split_key(
             uid = %share_uid,
             part = part_identifier,
             total = total_parts,
-            source = %uid_str,
+            source = %source_uid,
             owner = %share_owner,
             user = %user,
             session_id = ?ceremony_session_id,
@@ -503,7 +522,7 @@ pub(crate) async fn create_split_key(
     // splitting ensures that no single CO retains the complete secret, regardless of n.
     // (With n ≥ 3 this is defence-in-depth; destruction is still required because a
     // malicious creator could have exported K before calling CreateSplitKey.)
-    if is_co_ceremony_key {
+    if is_co_ceremony_key && let Some(owm) = &source_owm {
         use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::Destroy;
 
         // KMIP 2.1 §4.57: an Active key is revoked (Active → Deactivated) before
@@ -534,7 +553,7 @@ pub(crate) async fn create_split_key(
             {
                 return Err(KmsError::InvalidRequest(format!(
                     "CreateSplitKey: failed to revoke ceremony source key \
-                     '{uid_str}' before destruction: {e}"
+                     '{source_uid}' before destruction: {e}"
                 )));
             }
         }
@@ -555,7 +574,7 @@ pub(crate) async fn create_split_key(
             Ok(_) => {
                 tracing::error!(
                     target: "audit",
-                    uid = %uid_str,
+                    uid = %source_uid,
                     user = %user,
                     session_id = ?ceremony_session_id,
                     "CreateSplitKey: ceremony source key destroyed after successful split",
@@ -565,14 +584,14 @@ pub(crate) async fn create_split_key(
                 // Destroy failure must not silently succeed — the shares are already stored.
                 // Log clearly and propagate so the caller knows the key still exists.
                 warn!(
-                    uid = %uid_str,
+                    uid = %source_uid,
                     error = %e,
                     "CreateSplitKey: ceremony source key could not be destroyed after split \
                      — key material may still be accessible. Manual destruction required.",
                 );
                 return Err(KmsError::InvalidRequest(format!(
                     "CreateSplitKey: shares were created but the ceremony source key \
-                     '{uid_str}' could not be destroyed: {e}. \
+                     '{source_uid}' could not be destroyed: {e}. \
                      Destroy it manually before proceeding."
                 )));
             }
@@ -1110,5 +1129,100 @@ mod tests {
             .unique_identifier;
         kms.create_split_key(split(at_limit, 2), &user).await?;
         Ok(())
+    }
+
+    /// KMIP 2.1 §6.1.12: without a Unique Identifier the server generates the key, splits it
+    /// and keeps only the shares.
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn create_split_key_generates_the_key_without_unique_identifier() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::{
+            Get, JoinSplitKey,
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("split-generate@example.com");
+        let split = |object_type: ObjectType| CreateSplitKey {
+            object_type,
+            unique_identifier: None,
+            split_key_parts: 2,
+            split_key_threshold: 2,
+            split_key_method: SplitKeyMethod::XOR,
+            attributes: Some(Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(128),
+                ..Attributes::default()
+            }),
+            prime_field_size: None,
+            protection_storage_masks: None,
+        };
+
+        let shares = kms
+            .create_split_key(split(ObjectType::SplitKey), &user)
+            .await?
+            .unique_identifier;
+        let prefix = shares
+            .first()
+            .and_then(|s| s.to_string().split('#').next().map(str::to_owned))
+            .unwrap_or_default();
+        assert_eq!(shares.len(), 2);
+        assert!(
+            shares
+                .iter()
+                .all(|s| s.to_string().starts_with(&format!("{prefix}#")))
+        );
+        // the generated key is never stored
+        let source = kms
+            .get(
+                Get {
+                    unique_identifier: Some(UniqueIdentifier::TextString(prefix)),
+                    ..Get::default()
+                },
+                &user,
+            )
+            .await;
+        if source.is_ok() {
+            return Err(KmsError::Default(
+                "the generated source key must not be stored".to_owned(),
+            ));
+        }
+
+        let joined = kms
+            .join_split_key(
+                JoinSplitKey {
+                    object_type: ObjectType::SymmetricKey,
+                    unique_identifier: shares,
+                    secret_data_type: None,
+                    attributes: None,
+                    protection_storage_masks: None,
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier;
+        let rejoined = kms
+            .get(
+                Get {
+                    unique_identifier: Some(joined),
+                    ..Get::default()
+                },
+                &user,
+            )
+            .await?;
+        assert_eq!(extract_key_bytes_ref(&rejoined.object)?.len(), 16);
+
+        // only a symmetric key can be generated
+        match kms
+            .create_split_key(split(ObjectType::SecretData), &user)
+            .await
+        {
+            Err(KmsError::Kmip21Error(ErrorReason::Invalid_Object_Type, _)) => Ok(()),
+            other => Err(KmsError::Default(format!(
+                "Secret Data generation must be refused: {other:?}"
+            ))),
+        }
     }
 }

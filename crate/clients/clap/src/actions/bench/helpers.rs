@@ -19,8 +19,8 @@ use cosmian_kms_client::{
             RecommendedCurve, UniqueIdentifier,
         },
         requests::{
-            build_revoke_key_request, create_ec_key_pair_request, create_pqc_key_pair_request,
-            create_rsa_key_pair_request, symmetric_key_create_request,
+            EcKeyUsage, build_revoke_key_request, create_ec_key_pair_request,
+            create_pqc_key_pair_request, create_rsa_key_pair_request, symmetric_key_create_request,
         },
     },
 };
@@ -477,6 +477,7 @@ pub(super) fn try_create_ec_kp(
                 Some(uid),
                 ["bench"],
                 curve,
+                EcKeyUsage::SignAndKeyAgreement,
                 false,
                 None,
             )
@@ -507,6 +508,7 @@ pub(super) fn try_create_ec_kp_no_fips(
             Some(uid),
             ["bench"],
             curve,
+            EcKeyUsage::SignAndKeyAgreement,
             false,
             None,
         )
@@ -679,6 +681,7 @@ pub(super) fn try_create_hsm_ec_kp(
             Some(uid.clone()),
             ["bench"],
             curve,
+            EcKeyUsage::SignAndKeyAgreement,
             true, // sensitive: HSMs (e.g. Luna) may refuse extractable private keys
             None,
         ) {

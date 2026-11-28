@@ -37,7 +37,7 @@ use cosmian_kms_client::{
             KeyFormatType, RecommendedCurve, UniqueIdentifier,
         },
         requests::{
-            create_ec_key_pair_request, create_rsa_key_pair_request, decrypt_request,
+            EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request, decrypt_request,
             encrypt_request,
         },
     },
@@ -101,6 +101,7 @@ async fn create_ec_keypair(client: &KmsClient) -> (String, String) {
         None,
         ["bench"],
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )

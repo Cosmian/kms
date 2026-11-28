@@ -21,8 +21,9 @@ use cosmian_kms_client::{
             RecommendedCurve, UniqueIdentifier,
         },
         requests::{
-            create_ec_key_pair_request, create_pqc_key_pair_request, create_rsa_key_pair_request,
-            decrypt_request, encrypt_request, symmetric_key_create_request,
+            EcKeyUsage, create_ec_key_pair_request, create_pqc_key_pair_request,
+            create_rsa_key_pair_request, decrypt_request, encrypt_request,
+            symmetric_key_create_request,
         },
     },
 };
@@ -969,8 +970,16 @@ pub(super) fn bench_key_creation(
             ("p521", RecommendedCurve::P521),
         ] {
             let req = with_fips_ec_masks(
-                create_ec_key_pair_request(&vid, None, Vec::<String>::new(), curve, false, None)
-                    .context("EC kp request")?,
+                create_ec_key_pair_request(
+                    &vid,
+                    None,
+                    Vec::<String>::new(),
+                    curve,
+                    EcKeyUsage::SignAndKeyAgreement,
+                    false,
+                    None,
+                )
+                .context("EC kp request")?,
             );
             bench_op(
                 &mut group,
@@ -994,6 +1003,7 @@ pub(super) fn bench_key_creation(
                         None,
                         Vec::<String>::new(),
                         curve,
+                        EcKeyUsage::SignAndKeyAgreement,
                         false,
                         None,
                     )
@@ -1859,6 +1869,7 @@ pub(super) fn bench_hsm_key_creation(
             None,
             Vec::<String>::new(),
             RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
             true, // sensitive: HSMs (e.g. Luna) may refuse extractable private keys
             None,
         )
@@ -1886,6 +1897,7 @@ pub(super) fn bench_hsm_key_creation(
             None,
             Vec::<String>::new(),
             curve,
+            EcKeyUsage::SignAndKeyAgreement,
             true, // sensitive: HSMs (e.g. Luna) may refuse extractable private keys
             None,
         )

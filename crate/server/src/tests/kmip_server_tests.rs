@@ -12,7 +12,7 @@ use cosmian_kms_server_database::reexport::{
                 LinkedObjectIdentifier, RecommendedCurve, UniqueIdentifier, WrappingMethod,
             },
             requests::{
-                create_ec_key_pair_request, create_symmetric_key_kmip_object,
+                EcKeyUsage, create_ec_key_pair_request, create_symmetric_key_kmip_object,
                 get_ec_private_key_request, get_ec_public_key_request,
                 symmetric_key_create_request,
             },
@@ -44,6 +44,7 @@ async fn test_curve_25519_key_pair() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::CURVE25519,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;
@@ -318,6 +319,7 @@ async fn test_database_user_tenant() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::CURVE25519,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;

@@ -374,7 +374,7 @@ async fn test_sign_preserves_kek_wrapping_with_usage_limits() -> KResult<()> {
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
         kmip_operations::Sign,
         kmip_types::{RecommendedCurve, UsageLimits, UsageLimitsUnit},
-        requests::create_ec_key_pair_request,
+        requests::{EcKeyUsage, create_ec_key_pair_request},
     };
 
     cosmian_logger::log_init(option_env!("RUST_LOG"));
@@ -410,6 +410,7 @@ async fn test_sign_preserves_kek_wrapping_with_usage_limits() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )

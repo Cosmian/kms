@@ -54,18 +54,6 @@ impl From<KmipBigInt> for num_bigint_dig::BigInt {
     }
 }
 
-impl From<num_bigint_dig::BigUint> for KmipBigInt {
-    fn from(big_int: num_bigint_dig::BigUint) -> Self {
-        Self(big_int.into())
-    }
-}
-
-impl From<KmipBigInt> for num_bigint_dig::BigUint {
-    fn from(val: KmipBigInt) -> Self {
-        val.0.to_biguint().unwrap_or_default()
-    }
-}
-
 impl KmipBigInt {
     /// Encoded as a sequence of eight-bit bytes, in complement notation, transmitted big-endian..
     /// If the length of the sequence is not a multiple of eight bytes,
