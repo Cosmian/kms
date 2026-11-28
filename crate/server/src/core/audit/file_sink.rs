@@ -90,13 +90,19 @@ pub(crate) struct FileSink {
     row_buf: Vec<u8>,
     /// Kept alive because dropping the handle releases the OS lock; never read again.
     _lock: Option<std::fs::File>,
+    /// Abort on a broken chain instead of sealing it (`--audit-fail-closed`).
+    fail_closed: bool,
 }
 
 impl FileSink {
     /// Builds a not-yet-resumed file sink for `path`. `write_state` is shared with the
     /// `AuditStore` handle so `enqueue()`'s fast pre-check and this sink's own
     /// post-write cap update observe the same flag.
-    pub(super) const fn new(path: PathBuf, write_state: Arc<AuditWriteState>) -> Self {
+    pub(super) const fn new(
+        path: PathBuf,
+        write_state: Arc<AuditWriteState>,
+        fail_closed: bool,
+    ) -> Self {
         Self {
             path,
             write_state,
@@ -105,6 +111,7 @@ impl FileSink {
             needs_repair: false,
             row_buf: Vec::new(),
             _lock: None,
+            fail_closed,
         }
     }
 
@@ -137,7 +144,8 @@ impl AuditSink for FileSink {
 
     /// Waits for the exclusive lock, then recovers and opens the audit file. Every fault
     /// — lock contention, recovery/open, and stat — retries in place, so this never
-    /// returns `Err` in practice.
+    /// returns `Err` in practice. With fail-closed audit, a broken chain (or any recovery
+    /// fault) is returned as an error instead.
     async fn resume(&mut self) -> InterfaceResult<ChainHead> {
         let lock_path = lock_file_path(&self.path);
         let mut lock_contended_logged = false;
@@ -178,14 +186,18 @@ impl AuditSink for FileSink {
         let (file, next_id, prev_hash, committed_len) = loop {
             // Recovery scans the file and may rename it, so keep it off the async worker.
             let path_for_recovery = self.path.clone();
+            let fail_closed = self.fail_closed;
             let recovered = tokio::task::spawn_blocking(move || {
-                let (file, next_id, prev_hash) = recover_and_open(&path_for_recovery)?;
+                let (file, next_id, prev_hash) = recover_and_open(&path_for_recovery, fail_closed)?;
                 let committed_len = file.metadata()?.len();
                 Ok::<_, crate::error::KmsError>((file, next_id, prev_hash, committed_len))
             })
             .await;
             match recovered {
                 Ok(Ok(quadruple)) => break quadruple,
+                Ok(Err(e)) if self.fail_closed => {
+                    return Err(InterfaceError::Default(e.to_string()));
+                }
                 Ok(Err(e)) => {
                     error!(
                         "AuditFileStore: cannot open or stat audit log {} ({e}) — retrying",
@@ -436,6 +448,7 @@ mod tests {
             needs_repair: false,
             row_buf: Vec::new(),
             _lock: None,
+            fail_closed: false,
         }
     }
 

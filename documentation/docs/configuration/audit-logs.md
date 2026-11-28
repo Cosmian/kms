@@ -8,7 +8,7 @@ JSONL file, or a PostgreSQL database for a fleet of instances. See
 Audit logging is disabled by default: no backend is started until the feature is enabled.
 The server logs a `SECURITY:` warning at startup when audit logging is disabled.
 
-### Covered transports
+## Covered transports
 
 - Recorded: KMIP over HTTP (`/kmip`, `/kmip/2_1`), the KMIP socket server, `/v1/crypto`, KV,
   `/google_cse`, `/ms_dke`, `/aws` (user `[aws-xks-service]`) and `/azureekm`.
@@ -74,6 +74,8 @@ The settings below apply to whichever backend you use:
 | `--audit-channel-capacity`    | `KMS_AUDIT_CHANNEL_CAPACITY`    | `4096`                         | Capacity of the in-memory queue between request handling and the backend writer. Raise this if you see `channel full` warnings under sustained load.                                                                               |
 | `--audit-trusted-proxy-cidrs` | `KMS_AUDIT_TRUSTED_PROXY_CIDRS` | _(empty)_                      | Comma-separated CIDR blocks (e.g. `10.0.0.0/8,172.16.0.0/12`) of reverse proxies/load balancers allowed to set `client_ip` via `X-Forwarded-For`. See [Client IP and reverse proxies](#client-ip-and-reverse-proxies). |
 | `--audit-failure-mode`        | `KMS_AUDIT_FAILURE_MODE`        | `continue`                     | What to do when an event cannot be queued for the writer. `continue`: log the error, keep serving. `reject`: return HTTP 503. See [Audit failure mode](#audit-failure-mode).                                           |
+| `--audit-fail-closed`         | `KMS_AUDIT_FAIL_CLOSED`         | `false`                        | Refuse any operation whose audit record cannot be durably stored. See [Fail-closed audit](#fail-closed-audit).                                                                                                          |
+| `--audit-max-backlog`         | `KMS_AUDIT_MAX_BACKLOG`         | `1024`                         | Queued writer messages above which `/health` reports the audit pipeline as down. Between 1 and `--audit-channel-capacity`.                                                                                              |
 
 If you see `AuditFileStore: channel full, dropping audit event` in the server log, raise
 `--audit-channel-capacity`. The dropped events are still accounted for: the next successful
@@ -125,6 +127,65 @@ event recording the loss.
 
 ---
 
+### Fail-closed audit
+
+With `--audit-fail-closed` (`[audit] fail_closed = true`) the KMS never runs an operation it
+cannot record:
+
+1. Before each request runs, an `audit:intent` record is written and waited for until it is
+   durable (file `fsync`, PostgreSQL commit). If that fails, nothing runs and the client gets
+   **HTTP 503** (KMIP `OperationFailed` on the socket server).
+2. The outcome record is written and awaited after the operation. The operation has then
+   already run: if this write fails, the response is a 503 and the outcome is missing from the
+   trail, but the `audit:intent` record proves the attempt.
+3. At startup the whole chain is verified. A broken chain, or an audit backend that cannot be
+   opened, aborts the start instead of being sealed and rolled over. Only a torn last line
+   (interrupted write) is repaired.
+
+It supersedes `--audit-failure-mode`. `/health` reports an `audit` dependency as down when the
+writer has stopped or more than `--audit-max-backlog` messages (default `1024`, at most
+`--audit-channel-capacity`) are waiting: the node is then `DEGRADED` (HTTP 200 unless the probe
+uses `/health?strict=true`), or `DOWN` (HTTP 503) with `--audit-fail-closed`.
+
+!!! warning "Fail-closed trades availability for completeness"
+    A full disk or an unreachable audit database stops every audited request. Every request pays
+    one durable write before it runs and one after.
+
+---
+
+### Signed checkpoints and timestamps
+
+The hash chain is unkeyed. A checkpoint anchors the chain head with a signature that an
+attacker who can rewrite the log cannot forge. Setting `--audit-signing-key` enables them:
+
+| CLI flag                      | Environment variable            | Default   | Description                                                                                                  |
+| ----------------------------- | ------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------ |
+| `--audit-signing-key`         | `KMS_AUDIT_SIGNING_KEY`         | _(unset)_ | UID of the EC or RSA private key that signs checkpoints. It must be usable for Sign by `--default-username`. |
+| `--audit-checkpoint-events`   | `KMS_AUDIT_CHECKPOINT_EVENTS`   | `1000`    | Write a checkpoint after this many new events.                                                               |
+| `--audit-checkpoint-seconds`  | `KMS_AUDIT_CHECKPOINT_SECONDS`  | `300`     | Write a checkpoint at least this often when there are new events.                                            |
+| `--audit-tsa-url`             | `KMS_AUDIT_TSA_URL`             | _(unset)_ | RFC 3161 time-stamping authority; each checkpoint signature is timestamped through it.                       |
+
+A checkpoint is an ordinary chained event, `audit:checkpoint`, whose `details` hold the anchored
+`head_id` and `head_hash`, the SHA-256 signature over them, and, with a TSA, the hex DER
+`TimeStampToken` over `SHA-256(signature)`. If the TSA does not answer, the checkpoint is still
+written, with a `timestamp_error`, and `ckms audit verify` prints a warning. A checkpoint that
+cannot be signed (missing key, no Sign permission) is logged and retried after
+`--audit-checkpoint-seconds`.
+
+```bash
+ckms audit verify --path audit.jsonl --checkpoint-key audit-signing-key.pem --tsa-ca tsa-ca.pem
+```
+
+`--checkpoint-key` is the PEM public key. Verification checks each signature, that the anchored head
+is the event with that `row_hash` in the file (a log rewritten after the checkpoint fails), and the
+timestamp token; with `--tsa-ca` the token must also chain to that CA. A non-empty file with no
+checkpoint at all fails (`NO CHECKPOINT`), and the output names the events after the last signed
+head, which no signature covers. A checkpoint cannot prove that the log was not truncated back to
+before an older checkpoint if the later ones are removed: keep the latest checkpoint outside the
+audit store.
+
+---
+
 ## Verifying the trail
 
 ```bash
@@ -139,8 +200,11 @@ Exit code `0` means the chain is internally consistent; `1` means a broken link 
 was found, or, with the file backend, that sealed evidence is altered or missing. The chain hashes
 are unkeyed, so whoever can write the audit file or bypass the database triggers can rewrite events
 and recompute later hashes, or drop the latest events, without failing verification. To detect
-that, keep the latest chain head (`id` and `row_hash`) outside the audit store and compare it on
-audit. See [File backend](./audit-file-backend.md#verifying-a-file-or-a-directory) or
+that, enable [signed checkpoints](#signed-checkpoints-and-timestamps) and verify with
+`--checkpoint-key`, or keep the latest chain head (`id` and `row_hash`) outside the audit store and
+compare it on audit. To verify a rotated file that does not start at the genesis, pass the
+`row_hash` of the previous file's last event with `--prev-hash`. See
+[File backend](./audit-file-backend.md#verifying-a-file-or-a-directory) or
 [PostgreSQL backend](./audit-postgresql-backend.md#verifying-and-exporting) for the full set of
 options and sample output.
 

@@ -236,6 +236,29 @@ pub fn spawn_auto_rotation_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
     shutdown_tx
 }
 
+/// Spawn a background thread that writes signed audit checkpoints (`--audit-signing-key`).
+///
+/// Returns a `oneshot::Sender<()>` that cleanly stops the thread when sent.
+pub fn spawn_audit_checkpoint_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+
+    std::thread::spawn(move || {
+        let rt = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(e) => {
+                debug!("[audit-checkpoint] Failed to build runtime: {}", e);
+                return;
+            }
+        };
+        rt.block_on(crate::core::audit::run_audit_checkpoints(kms, shutdown_rx));
+    });
+
+    shutdown_tx
+}
+
 /// Spawn a background thread that periodically refreshes CRLs near their expiry.
 ///
 /// The scheduler wakes up every `crl_refresh_check_hours` hours (from

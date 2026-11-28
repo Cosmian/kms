@@ -830,6 +830,10 @@ failure_mode = "continue"
 # Identifies this KMS instance's audit hash chain. Required when `url` is set; must be stable
 # across restarts and unique per KMS instance sharing the audit database.
 # instance_id = "kms-primary"
+
+[audit.checkpoint]
+every_events = 1000
+every_seconds = 300
 ```
 
 ---

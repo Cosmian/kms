@@ -1011,6 +1011,54 @@ Options:
           [env: KMS_AUDIT_FAILURE_MODE=]
           [default: continue]
 
+      --audit-fail-closed
+          Fail-closed audit: refuse any operation whose audit record cannot be stored.
+
+          When set, every request first writes an `audit:intent` record and waits for it
+          to be durably stored (file `fsync` / PostgreSQL commit). If that fails, the server
+          returns HTTP 503 / KMIP `OperationFailed` and runs nothing. The outcome record is
+          then awaited too. The server refuses to start on a broken audit hash chain.
+          This supersedes `--audit-failure-mode`.
+
+          [env: KMS_AUDIT_FAIL_CLOSED=]
+
+      --audit-max-backlog <AUDIT_MAX_BACKLOG>
+          Audit backlog (queued writer messages) above which `/health` reports the audit
+          pipeline as down.
+
+          Must be between 1 and `--audit-channel-capacity`.
+
+          [env: KMS_AUDIT_MAX_BACKLOG=]
+          [default: 1024]
+
+      --audit-signing-key <AUDIT_SIGNING_KEY>
+          UID of the EC, RSA, Ed25519 or ML-DSA private key that signs checkpoints (SHA-256 for
+          EC and RSA).
+
+          Setting it enables checkpoints. The key must be usable for Sign by the server's
+          default username (`--default-username`). Verify with `ckms audit verify
+          --checkpoint-key <public key PEM>`.
+
+          [env: KMS_AUDIT_SIGNING_KEY=]
+
+      --audit-checkpoint-events <AUDIT_CHECKPOINT_EVENTS>
+          Write a checkpoint after this many audit events.
+
+          [env: KMS_AUDIT_CHECKPOINT_EVENTS=]
+          [default: 1000]
+
+      --audit-checkpoint-seconds <AUDIT_CHECKPOINT_SECONDS>
+          Write a checkpoint at least this often (seconds) when new events exist.
+
+          [env: KMS_AUDIT_CHECKPOINT_SECONDS=]
+          [default: 300]
+
+      --audit-tsa-url <AUDIT_TSA_URL>
+          URL of an RFC 3161 time-stamping authority; each checkpoint signature is
+          timestamped through it. Requires `--audit-signing-key`.
+
+          [env: KMS_AUDIT_TSA_URL=]
+
       --crl-default-validity-days <CRL_DEFAULT_VALIDITY_DAYS>
           Default CRL validity period in days for CA certificates managed by this server.
 

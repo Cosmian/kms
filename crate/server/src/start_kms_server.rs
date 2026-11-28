@@ -579,6 +579,13 @@ pub async fn start_kms_server(
         None
     };
 
+    // Background signed audit checkpoints (only with `--audit-signing-key`).
+    let audit_checkpoint_shutdown_tx = if kms_server.params.audit_checkpoint.is_some() {
+        Some(cron::spawn_audit_checkpoint_cron(kms_server.clone()))
+    } else {
+        None
+    };
+
     // Spawn background CRL refresh cron thread and retain shutdown signal.
     // Only spawned when kms_public_url is set (CDP endpoint is active) and
     // crl_refresh_check_hours > 0.
@@ -629,6 +636,9 @@ pub async fn start_kms_server(
     let _ = cluster_heartbeat_shutdown_tx.send(());
     // Signal the metrics cron thread to stop
     if let Some(tx) = metrics_shutdown_tx {
+        let _ = tx.send(());
+    }
+    if let Some(tx) = audit_checkpoint_shutdown_tx {
         let _ = tx.send(());
     }
     // Signal the auto-rotation cron thread to stop
@@ -1640,6 +1650,7 @@ pub async fn prepare_kms_server(
             kms_server_for_http.audit_store.clone(),
             kms_server_for_http.params.audit_trusted_proxy_cidrs.clone(),
             kms_server_for_http.params.audit_failure_mode.clone(),
+            kms_server_for_http.params.audit_fail_closed(),
         );
         if kms_server_for_http.params.google_cse_routes_enabled() {
             // The scope for the Google Client-Side Encryption endpoints served from /google_cse
@@ -2000,6 +2011,7 @@ pub async fn prepare_kms_server(
                         kms_server_for_http.audit_store.clone(),
                         kms_server_for_http.params.audit_trusted_proxy_cidrs.clone(),
                         kms_server_for_http.params.audit_failure_mode.clone(),
+                        kms_server_for_http.params.audit_fail_closed(),
                     )),
                 );
             // Add all SPA routes
@@ -2105,6 +2117,7 @@ pub async fn prepare_kms_server(
                 kms_server_for_http.audit_store.clone(),
                 kms_server_for_http.params.audit_trusted_proxy_cidrs.clone(),
                 kms_server_for_http.params.audit_failure_mode.clone(),
+                kms_server_for_http.params.audit_fail_closed(),
             ))
             .wrap(allowed_origins_cors(&kms_server_for_http.params.cors_allowed_origins))
             .service(jose::encrypt_handler)
@@ -2135,6 +2148,7 @@ pub async fn prepare_kms_server(
                 kms_server_for_http.audit_store.clone(),
                 kms_server_for_http.params.audit_trusted_proxy_cidrs.clone(),
                 kms_server_for_http.params.audit_failure_mode.clone(),
+                kms_server_for_http.params.audit_fail_closed(),
             ))
             // CORS: same-origin plus `cors_allowed_origins` (see `allowed_origins_cors`).
             // Enterprise-integration scopes (Google CSE, MS DKE, AWS XKS) have their own
@@ -2484,6 +2498,7 @@ fn kv_scope(
         kms.audit_store.clone(),
         kms.params.audit_trusted_proxy_cidrs.clone(),
         kms.params.audit_failure_mode.clone(),
+        kms.params.audit_fail_closed(),
     ))
     .wrap(allowed_origins_cors(&kms.params.cors_allowed_origins))
 }
