@@ -246,7 +246,7 @@ pub(crate) async fn test_locate_elliptic_curve() -> CosmianResult<()> {
     let ids = locate(
         &owner_client_conf_path,
         Some(&["test_ec"]),
-        Some("ECDH"),
+        Some("EC"),
         None,
         None,
     )?;
@@ -278,7 +278,7 @@ pub(crate) async fn test_locate_elliptic_curve() -> CosmianResult<()> {
     let ids = locate(
         &owner_client_conf_path,
         Some(&["test_ec"]),
-        Some("eCdH"),
+        Some("eC"),
         None,
         Some("TransparentECPrivateKey"),
     )?;
