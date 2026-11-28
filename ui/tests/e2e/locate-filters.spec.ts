@@ -99,8 +99,8 @@ test.describe("Locate filters – algorithm", () => {
         await createEcKeyPair(page);
 
         await gotoAndWait(page, "/ui/locate");
-        // EC keys created with NIST P-256 are stored as ECDH (see build_algorithm_from_curve).
-        await selectOptionById(page, "#cryptographicAlgorithm", "ECDH");
+        // EC keys created with NIST P-256 are stored as EC (see build_algorithm).
+        await selectOptionById(page, "#cryptographicAlgorithm", "EC");
         const text = await submitAndWaitForResponse(page);
         expect(text).toMatch(/objects?\s+located/i);
         expect(extractCount(text)).toBeGreaterThanOrEqual(1);
