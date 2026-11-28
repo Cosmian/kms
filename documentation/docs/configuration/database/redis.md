@@ -31,7 +31,7 @@ Redis-with-Findex requires the database URL and a master password:
 
 The corresponding environment variables are `KMS_DATABASE_TYPE`, `KMS_DATABASE_URL` (also `KMS_REDIS_URL`), `KMS_REDIS_MASTER_PASSWORD`, and `KMS_REDIS_FINDEX_LABEL`.
 
-For the full database configuration reference, including TLS, clearing, and migration, see [Databases](./configuration.md).
+For the other backends, see [Databases](./configuration.md); clearing and migration are described in [Database maintenance](./maintenance.md).
 
 !!! note "Clearing the database"
     When `clear_database` is set, the KMS issues a `FLUSHDB` to Redis on startup, deleting all keys in the selected Redis database.

@@ -174,10 +174,19 @@ nav:
       - Configuration examples: configuration/configurations.md
       - Command line arguments: configuration/server_cli.md
       - Databases:
-          - Configuration: configuration/database/configuration.md
-          - Multi-region active-active: configuration/database/multi_region.md
-          - Tables: configuration/database/tables.md
+          - Overview: configuration/database/configuration.md
+          - SQLite: configuration/database/sqlite.md
+          - PostgreSQL: configuration/database/postgresql.md
+          - PostgreSQL high availability: configuration/database/postgresql_ha.md
+          - MySQL, MariaDB, Percona XtraDB Cluster: configuration/database/mysql_mariadb.md
           - Redis with Findex: configuration/database/redis.md
+          - TLS / mTLS: configuration/database/tls_mtls.md
+          - Multi-region active-active: configuration/database/multi_region.md
+          - Multi-region PostgreSQL configuration: configuration/database/postgresql_multi_region.md
+          - Multi-region CRL and ceremony: configuration/database/multi_region_crl_ceremony.md
+          - Maintenance: configuration/database/maintenance.md
+          - Unwrapped objects cache: configuration/database/unwrapped_objects_cache.md
+          - Tables: configuration/database/tables.md
       - Cache mechanisms: configuration/object-cache.md
       - Authenticating users to the server: configuration/authentication.md
       - PKCE Authentication: configuration/pkce_authentication.md
