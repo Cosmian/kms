@@ -100,7 +100,7 @@ CO.
 The diagram below follows a ceremony with three custodians, Alice, Bob, and Carol,
 (which is also the minimum the KMS accepts).
 
-![Split-key ceremony overview](crypto_officer_ceremony.png)
+![Three-custodian split-key ceremony activating a CryptoOfficer](diagrams/key_ceremony_walkthrough.svg)
 
 Alice creates the master key and splits it into three shares; the KMS destroys the
 original immediately, so from that point on not even Alice can recover it alone. Bob and

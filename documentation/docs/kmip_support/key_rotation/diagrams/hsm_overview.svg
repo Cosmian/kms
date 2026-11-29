@@ -127,7 +127,7 @@
     <text class="s" x="684" y="312" text-anchor="middle">no database rows</text>
     <rect x="12" y="296" width="220" height="48" rx="6" class="note" stroke-width="1.2"/>
     <text class="s" x="122.0" y="316" text-anchor="middle">Models: Utimaco, Proteccio,</text>
-    <text class="s" x="122.0" y="332" text-anchor="middle">Thales Luna, SoftHSM2</text>
+    <text class="s" x="122.0" y="332" text-anchor="middle">Thales Luna, SoftHSM2, …</text>
   </g>
   <g id="labels">
     <rect class="pill" x="496" y="97" width="64" height="22" rx="9"/>

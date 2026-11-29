@@ -66,7 +66,7 @@ The Identity Provider (IdP) is either a third party IdP or Google identity.
     Using Google Identity is not recommended since Google as the authority could issue tokens to impersonate users and recover their keys.
     However, since configuring an Identity Provider is hard and Google Identity is the easiest to configure, we will use it in this tutorial.
 
-![Enable CSE](./images/url-of-well-known-file.png)
+![Enable CSE](../images/url-of-well-known-file.png)
 
 !!! important
     The initial page should look like this. What matters here is the link shown at the tip of the red-arrow.

@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="430" viewBox="0 0 820 430" role="img" aria-labelledby="t d" class="d">
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="500" viewBox="0 0 820 500" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">Runtime request: the KMS unwraps its key with the HSM key</title>
-  <desc id="d">An application sends an encryption or decryption request to the KMS. The KMS fetches the wrapped key from its database, has the HSM key unwrap it, performs the operation and returns the response.</desc>
+  <desc id="d">An application sends an encryption or decryption request to the KMS. The KMS fetches the wrapped key from its database, has the HSM key unwrap it, performs the operation and returns the response. It then caches the unwrapped key in memory so that later requests skip the HSM.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -11,6 +11,8 @@
       .edge{fill:none;stroke:#57606a;stroke-width:1.6}
       .ret{stroke-dasharray:5 4}
       .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
       .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
@@ -89,6 +91,7 @@
     <path class="edge ret" d="M307 390H122" marker-end="url(#ah-open)"/>
   </g>
   <g id="nodes">
+    <rect class="note" x="49" y="428" width="718" height="56" rx="6" stroke-width="1.2"/>
     <rect x="49" y="16" width="137" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
     <rect x="49" y="16" width="137" height="4" fill="#1565c0" clip-path="url(#c1)"/>
     <use href="#i-app" x="61.2" y="34" width="20" height="20"/>
@@ -131,5 +134,8 @@
     <text class="lbl" x="214.5" y="382" text-anchor="middle">Response</text>
     <circle cx="329" cy="390" r="10" fill="#f14611"/>
     <text class="num" x="329" y="394" text-anchor="middle">7</text>
+    <text class="nt" x="64" y="448">Steps 2 to 5 run once per key: the unwrapped key is cached in the KMS memory (step 6 reuses it).</text>
+    <text class="nt" x="64" y="464">Later requests skip the database and the HSM until the cache entry expires.</text>
+    <text class="nt" x="64" y="480">The cache eviction time is configurable (unwrapped_cache_max_age, default 15 minutes).</text>
   </g>
 </svg>

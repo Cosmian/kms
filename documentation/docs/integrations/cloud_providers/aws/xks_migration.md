@@ -81,7 +81,7 @@ Type `disconnect` in the confirmation dialog and click **Disconnect key store**:
 
 A success banner confirms the key store is now disconnected:
 
-![Key store successfully disconnected](./xks-disconnected.png)
+> Successfully disconnected key store `cks-…`.
 
 ---
 
@@ -136,7 +136,7 @@ Check the acknowledgement checkbox and confirm:
 
 A success banner confirms the endpoint has been updated:
 
-![Key store successfully updated](./xks-updated.png)
+> Successfully updated external key store `cks-…`.
 
 ---
 

@@ -171,8 +171,6 @@ PKCS#12 demo certificate generated at: ./certs/kms.p12
 Password: <value of KMS_P12_PASSWORD>
 ```
 
-![monitor00](images/monitor-00.png)
-
 > ⚠️ This certificate is for **demo purposes only**. Do not use it in production.
 
 ### 3. Start the stack
@@ -184,7 +182,17 @@ docker compose up -d
 Docker will pull the required images and start all containers.
 On first run, this may take a minute depending on your network speed.
 
-![monitor01](images/monitor-01.png)
+```text
+[+] Running 8/8
+ ✔ Network kms-observability           Created
+ ✔ Volume monitoring_victoria-data     Created
+ ✔ Volume monitoring_grafana-data      Created
+ ✔ Volume monitoring_kms-data          Created
+ ✔ Container otel-collector            Started
+ ✔ Container cosmian-kms               Started
+ ✔ Container victoria-metrics          Started
+ ✔ Container grafana                   Started
+```
 
 ### 4. Verify the stack is healthy
 
@@ -209,8 +217,6 @@ curl http://localhost:13133
 ```
 
 Expected response: `{"status":"Server available"}`
-
-![monitor02](images/monitor-02.png)
 
 ---
 
@@ -249,7 +255,7 @@ Only a few lines change compared to local mode:
  METRICS_RETENTION_MONTHS=12
 ```
 
-![monitor03](images/monitor-03.png)
+The complete file is `monitoring/.env.example`.
 
 ### 2. Point your KMS to the collector
 
@@ -296,9 +302,14 @@ Verify the collector is receiving data from your KMS:
 curl -s http://localhost:8888/metrics | grep otelcol_receiver_accepted_spans
 ```
 
-Or
+Or open `http://localhost:8888/metrics` in a browser; the output contains lines such as:
 
-![monitor04](images/monitor-04.png)
+```text
+# HELP otel_traces_span_metrics_calls_total
+# TYPE otel_traces_span_metrics_calls_total counter
+# HELP otel_traces_span_metrics_duration_milliseconds
+# TYPE otel_traces_span_metrics_duration_milliseconds histogram
+```
 
 ---
 

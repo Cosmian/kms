@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="300" viewBox="0 0 820 300" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">Applications use the scalable KMS; keys at rest stay wrapped by the HSM</title>
-  <desc id="d">Applications send encryption and decryption requests to the Eviden KMS. The KMS stores its keys in its database in wrapped form and keeps the wrapping key in an HSM reached over PKCS#11.</desc>
+  <desc id="d">Applications send encryption and decryption requests to one or more Eviden KMS instances. The KMS stores its keys in its database in wrapped form and keeps the wrapping key in an HSM reached over PKCS#11.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -98,11 +98,11 @@
     <text class="t" x="128" y="176" text-anchor="middle">Big data apps</text>
     <text class="s" x="114" y="192" text-anchor="middle">Hadoop/Spark, Snowflake,<tspan x="114" dy="16">Databricks</tspan></text>
     <text class="t" x="342" y="192" text-anchor="middle">Eviden KMS</text>
-    <text class="s" x="342" y="208" text-anchor="middle">scalable at runtime</text>
+    <text class="s" x="342" y="208" text-anchor="middle">one or more instances,<tspan x="342" dy="16">scalable at runtime</tspan></text>
     <text class="t" x="684" y="74" text-anchor="middle">KMS database</text>
     <text class="s" x="684" y="90" text-anchor="middle">KMS keys, wrapped</text>
     <text class="t" x="654" y="200" text-anchor="middle">HSM</text>
-    <text class="s" x="654" y="216" text-anchor="middle">Thales Luna, Proteccio, Utimaco,<tspan x="654" dy="16">SmartCard HSM, Kryoptic,</tspan><tspan x="654" dy="16">AWS, GCP, Azure Cloud HSM,</tspan><tspan x="654" dy="16">any PKCS#11 HSM (SoftHSMv2)</tspan></text>
+    <text class="s" x="654" y="216" text-anchor="middle">Thales Luna, Proteccio, Crypt2pay,<tspan x="654" dy="16">Utimaco, SmartCard HSM, Kryoptic,</tspan><tspan x="654" dy="16">AWS, GCP, Azure Cloud HSM,</tspan><tspan x="654" dy="16">any PKCS#11 HSM (SoftHSMv2)</tspan></text>
     <rect x="428.85" y="190" width="64" height="20" rx="9" fill="#ffffff" stroke="#d0d7de"/>
     <text class="lbl" x="461" y="205" text-anchor="middle" fill="#1a1a1a">PKCS#11</text>
   </g>

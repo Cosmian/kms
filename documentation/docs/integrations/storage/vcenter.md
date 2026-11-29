@@ -279,7 +279,10 @@ systemctl start cosmian_kms
 
 ### Step 6: Go on the KMS server and get .crt and .key certificates
 
-![Step 6 - Get KMS certificates ](../images/vcenter-step06.png)
+```bash
+cat certifs/kms.crt
+cat certifs/kms.key
+```
 
 ### Step 7: Upload KMS Credentials and establish trust
 
