@@ -187,6 +187,27 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
                     at_root: RwLock::new(false),
                 }))
             }
+            // A Linked Object Identifier is a Text String, an Enumeration or an Integer (KMIP 2.1
+            // Unique Identifier encodings). The untagged enum cannot tell them apart from what
+            // `deserialize_any` offers: an Integer is an index (possibly negative), never an
+            // enumeration code, and a named Enumeration is not a Text String.
+            TTLValue::Integer(v) if element.tag == "LinkedObjectIdentifier" => {
+                visitor.visit_i32(*v)
+            }
+            TTLValue::Enumeration(e)
+                if element.tag == "LinkedObjectIdentifier" && !e.name.is_empty() =>
+            {
+                use std::str::FromStr;
+                type Designator = kmip_2_1::kmip_types::UniqueIdentifierEnumeration;
+                // The enumeration code of the name, found without an `as` cast (denied here).
+                let code = Designator::from_str(&e.name).ok().and_then(|designator| {
+                    (0..=u32::from(u8::MAX)).find(|n| Designator::from_repr(*n) == Some(designator))
+                });
+                match code {
+                    Some(code) => visitor.visit_u32(code),
+                    None => visitor.visit_str(&e.name),
+                }
+            }
             TTLValue::Integer(v) => u32::try_from(*v).map_or_else(
                 |_| {
                     Err(TtlvError::from(

@@ -269,7 +269,7 @@ async fn generate_ec_key_pair(
         false, // not sensitive
         None,  // no wrapping key
     )
-    .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
+    .map_err(|e| CryptoApiError::BadRequest(e.to_string()))?;
 
     // The builder sets the algorithm and, in FIPS builds, the usage masks from the intended
     // usage. In non-FIPS builds it leaves the masks Unrestricted: for ECDH-ES*
