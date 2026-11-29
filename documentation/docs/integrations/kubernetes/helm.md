@@ -194,6 +194,7 @@ for the full list of configurable parameters. Key settings:
 | `persistence.*` | PVC settings for the `sqlite` backend |
 | `ingress.*` | Optional `Ingress` in front of the `Service` |
 | `autoscaling.*` | Optional `HorizontalPodAutoscaler` |
+| `strategy` | Deployment update strategy; empty uses the Kubernetes default `RollingUpdate`. Set `type: Recreate` for upgrades that cannot run two versions at once |
 | `podDisruptionBudget.*` | Optional `PodDisruptionBudget` |
 | `networkPolicy.*` | Optional `NetworkPolicy` restricting ingress to the KMS port |
 | `resources` | CPU/memory requests and limits |
@@ -214,6 +215,8 @@ helm upgrade my-kms cosmian/cosmian-kms \
   --set kms.database.type=postgresql \
   --set kms.database.url="postgresql://kms:kms@postgres:5432/kms"
 ```
+
+Upgrading from 5.29.x or earlier to 5.30 does not support mixed versions. With `replicaCount > 1` or autoscaling, add `--set strategy.type=Recreate` (or scale the Deployment to 0 first): the default `RollingUpdate` runs both versions at once. See [Upgrading to 5.30](../../installation/upgrading/upgrade_to_5_30.md#before-you-upgrade).
 
 ## Uninstalling
 
