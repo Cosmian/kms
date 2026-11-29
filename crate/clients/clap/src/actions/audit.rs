@@ -1276,9 +1276,21 @@ mod tests {
     fn append_checkpoint_event(
         path: &PathBuf,
         tail: &AuditEvent,
+        head: (i64, [u8; 32]),
+        signer: &PKey<Private>,
+        tsa: Option<(&X509, &PKey<Private>)>,
+    ) {
+        append_checkpoint_event_with_error(path, tail, head, signer, tsa, None);
+    }
+
+    /// Like [`append_checkpoint_event`], recording `timestamp_error` in the details.
+    fn append_checkpoint_event_with_error(
+        path: &PathBuf,
+        tail: &AuditEvent,
         (head_id, head_hash): (i64, [u8; 32]),
         signer: &PKey<Private>,
         tsa: Option<(&X509, &PKey<Private>)>,
+        timestamp_error: Option<&str>,
     ) {
         let message = checkpoint_message(head_id, &head_hash);
         let signature = if matches!(signer.id(), Id::EC | Id::RSA) {
@@ -1301,7 +1313,7 @@ mod tests {
             head_hash,
             signature,
             timestamp_token,
-            timestamp_error: None,
+            timestamp_error: timestamp_error.map(str::to_owned),
         };
         let mut event = AuditEvent {
             id: tail.id + 1,
@@ -1604,17 +1616,26 @@ mod tests {
         b.sign(&ca_key, MessageDigest::sha256()).unwrap();
         std::fs::write(&ca_path, b.build().to_pem().unwrap()).unwrap();
 
-        let path = temp_path("cp_notoken");
-        let events = make_chain(3, &path);
-        append_checkpoint(&path, &events[2], events[2].row_hash, &key);
-        let mut action = verify_action(path);
-        action.checkpoint_key = Some(key_path);
-        action.tsa_ca = Some(ca_path);
-        let err = action
-            .run_with_writer(&mut Vec::new())
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("no timestamp token"), "{err}");
+        for (label, timestamp_error) in [("plain", None), ("tsa_error", Some("TSA unreachable"))] {
+            let path = temp_path(&format!("cp_notoken_{label}"));
+            let events = make_chain(3, &path);
+            append_checkpoint_event_with_error(
+                &path,
+                &events[2],
+                (events[2].id, events[2].row_hash),
+                &key,
+                None,
+                timestamp_error,
+            );
+            let mut action = verify_action(path);
+            action.checkpoint_key = Some(key_path.clone());
+            action.tsa_ca = Some(ca_path.clone());
+            let err = action
+                .run_with_writer(&mut Vec::new())
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("no timestamp token"), "{label}: {err}");
+        }
     }
 
     #[test]
