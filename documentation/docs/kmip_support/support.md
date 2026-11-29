@@ -139,13 +139,12 @@ The following table shows managed object support across all KMIP versions.
 | Template       |    🚫    |    🚫    |    🚫    |    🚫    |    🚫    |   N/A   |   N/A   |
 | Secret Data    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Opaque Data    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
-| PGP Key        |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
+| PGP Key        |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 
 Notes:
 
 - Opaque Object import support is present (see `import.rs`).
-- PGP Key objects (introduced in KMIP 1.2) are supported (Create, Register, Import, Export, Encrypt, Decrypt, Sign, SignatureVerify) in non-FIPS mode.
-- Create Split Key without a Unique Identifier generates a symmetric key from the request Attributes (Cryptographic Algorithm is required), splits it and stores only the shares.
+- PGP Key objects are supported (Create, Import, Export, Encrypt, Decrypt, Sign, SignatureVerify) in non-FIPS mode.
 - Template objects are deprecated in newer KMIP versions.
 
 ### Base Objects

@@ -811,7 +811,6 @@ Crate path: `crate/server`
 | `error` | `cannot bind stored object {uid} to its row: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `e` | - |
 | `warn` | `failed to bind dependant {dep_uid} to its row: {e}, skipping` | `src/core/operations/rekey/common.rs` | `dep_uid`, `e` | - |
 | `warn` | `SECURITY: no key_encryption_key is configured: objects are stored without server-side KEK wrapping and are not bound to their database row. Configure a KEK for production deployments.` | `src/start_kms_server.rs` | - | - |
-| `info` | `bound {bound} stored objects to their row` | `src/core/wrapping/wrap.rs` | `bound` | - |
 | `warn` | `SECURITY: audit logging is disabled: KMIP (HTTP and socket) and provider requests are not recorded. Enable it with --audit-enable (KMS_AUDIT_ENABLE) for production deployments.` | `src/start_kms_server.rs` | - | Enable audit logging for production deployments, see [Audit logging](./audit-logs.md). |
 | `debug` | `KACLS migration token validation skipped: {e}` | `src/routes/google_cse/jwt.rs` | `e` | - |
 | `trace` | `authentication token validated for {email}` | `src/routes/google_cse/jwt.rs` | `email` | - |
@@ -825,8 +824,12 @@ Crate path: `crate/server`
 | `error` | `audit: intent record not persisted — refusing request (fail-closed)` | `src/routes/kmip/handlers.rs` | - | - |
 | `error` | `AuditFileStore: channel full, audit record refused (fail-closed)` | `src/core/audit/store.rs` | - | - |
 | `error` | `AuditFileStore: writer task has stopped, audit record refused (fail-closed)` | `src/core/audit/store.rs` | - | - |
-| `debug` | `[audit-checkpoint] Failed to build runtime: {}` | `src/cron.rs` | - | - |
 | `debug` | `[audit-checkpoint] shutdown signal received` | `src/core/audit/checkpoint.rs` | - | - |
+| `error` | `[audit-checkpoint] Failed to build runtime, audit checkpoints are NOT written: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `stored object {uid} is bound to row {bound_uid}: left untouched` | `src/core/wrapping/wrap.rs` | `uid`, `bound_uid` | - |
+| `info` | `another server instance is binding stored objects: skipping` | `src/core/wrapping/wrap.rs` | - | - |
+| `info` | `bound {bound} stored objects to their row ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`, `failed` | - |
+| `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
 
 ### `cosmian_kms_server_database`
 
