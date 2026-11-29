@@ -1213,9 +1213,9 @@ mod tests {
                 ))
             ));
         } else {
-            assert!(short.is_ok());
+            short.unwrap();
         }
-        assert!(derive_hkdf(&[7; 14], &[], &[], 32, HashingAlgorithm::SHA256).is_ok());
+        derive_hkdf(&[7; 14], &[], &[], 32, HashingAlgorithm::SHA256).unwrap();
     }
 
     /// `derive_pbkdf2` against the ACVP / Wycheproof / OpenSSL PBKDF2 vectors; a FIPS build
