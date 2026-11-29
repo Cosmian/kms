@@ -216,7 +216,7 @@ helm upgrade my-kms cosmian/cosmian-kms \
   --set kms.database.url="postgresql://kms:kms@postgres:5432/kms"
 ```
 
-Upgrading from 5.29.x or earlier to 5.30 does not support mixed versions. With `replicaCount > 1` or autoscaling, add `--set strategy.type=Recreate` (or scale the Deployment to 0 first): the default `RollingUpdate` runs both versions at once. See [Upgrading to 5.30](../../installation/upgrading/upgrade_to_5_30.md#before-you-upgrade).
+Upgrading from 5.29.x or earlier to 5.30 does not support mixed versions. Add `--set strategy.type=Recreate` to the `helm upgrade` (or scale the Deployment to 0 first), whatever the replica count: the default `RollingUpdate` also starts the new pod before stopping the old one with a single replica, so both versions run at once. With `Recreate` the chart clears the `rollingUpdate` block Kubernetes defaulted on the existing Deployment, which the API would otherwise reject. See [Upgrading to 5.30](../../installation/upgrading/upgrade_to_5_30.md#before-you-upgrade).
 
 ## Uninstalling
 
