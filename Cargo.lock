@@ -1768,6 +1768,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "cosmian_kms_secret_backends"
+version = "5.30.0"
+dependencies = [
+ "clap",
+ "cosmian_kmip",
+ "hex",
+ "openssl",
+ "reqwest 0.12.28",
+ "serde_json",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
 name = "cosmian_kms_server"
 version = "5.30.0"
 dependencies = [
@@ -1787,6 +1803,7 @@ dependencies = [
  "cosmian_kms_base_hsm",
  "cosmian_kms_client_utils",
  "cosmian_kms_interfaces",
+ "cosmian_kms_secret_backends",
  "cosmian_kms_server_database",
  "cosmian_logger",
  "crypt2pay_pkcs11_loader",

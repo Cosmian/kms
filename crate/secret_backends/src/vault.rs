@@ -1,7 +1,7 @@
 //! `HashiCorp` Vault KV-v2 backend.
 
 use super::{
-    KResult, KmsError, SecretBackend, VaultBackendConfig,
+    SecretBackend, SecretBackendError, SecretResult, VaultBackendConfig,
     common::{http_json, parse_uri, require_non_empty, resolve_async},
 };
 
@@ -20,7 +20,7 @@ impl VaultBackend {
 }
 
 impl SecretBackend for VaultBackend {
-    fn resolve(&self, uri: &str) -> KResult<String> {
+    fn resolve(&self, uri: &str) -> SecretResult<String> {
         require_non_empty(&self.token, "VAULT_TOKEN", "vault")?;
 
         let (first, remainder) = parse_uri(uri, "vault", "secret://<mount>/<path>[#<field>]")?;
@@ -29,7 +29,7 @@ impl SecretBackend for VaultBackend {
             |(p, f)| (p.to_owned(), f.to_owned()),
         );
         let (mount, secret_path) = path_part.split_once('/').ok_or_else(|| {
-            KmsError::InvalidRequest(format!("vault URI must have mount/path, got: {uri}"))
+            SecretBackendError(format!("vault URI must have mount/path, got: {uri}"))
         })?;
         let url = format!(
             "{}/v1/{mount}/data/{secret_path}",
@@ -53,7 +53,7 @@ impl SecretBackend for VaultBackend {
                 .and_then(|d| d.get(&field))
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| {
-                    KmsError::ServerError(format!(
+                    SecretBackendError(format!(
                         "Field '{field}' not found in Vault secret at {uri_owned}"
                     ))
                 })

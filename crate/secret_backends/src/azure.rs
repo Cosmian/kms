@@ -1,7 +1,7 @@
 //! Azure Key Vault backend.
 
 use super::{
-    AzureKvBackendConfig, KResult, KmsError, SecretBackend,
+    AzureKvBackendConfig, SecretBackend, SecretBackendError, SecretResult,
     common::{http_json, parse_uri, require_non_empty, resolve_async},
 };
 
@@ -21,7 +21,7 @@ impl AzureKvBackend {
     }
 
     /// Obtain an `OAuth2` access token from Azure AD using client credentials.
-    async fn acquire_token(&self, uri: &str) -> KResult<String> {
+    async fn acquire_token(&self, uri: &str) -> SecretResult<String> {
         let token_url = format!(
             "https://login.microsoftonline.com/{}/oauth2/v2.0/token",
             self.tenant_id
@@ -40,13 +40,13 @@ impl AzureKvBackend {
 
         json.get("access_token")
             .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| KmsError::ServerError("No access_token in Azure AD response".to_owned()))
+            .ok_or_else(|| SecretBackendError("No access_token in Azure AD response".to_owned()))
             .map(str::to_owned)
     }
 }
 
 impl SecretBackend for AzureKvBackend {
-    fn resolve(&self, uri: &str) -> KResult<String> {
+    fn resolve(&self, uri: &str) -> SecretResult<String> {
         require_non_empty(&self.tenant_id, "AZURE_TENANT_ID", "azure-kv")?;
         require_non_empty(&self.client_id, "AZURE_CLIENT_ID", "azure-kv")?;
         require_non_empty(&self.client_secret, "AZURE_CLIENT_SECRET", "azure-kv")?;
@@ -75,7 +75,7 @@ impl SecretBackend for AzureKvBackend {
             json.get("value")
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| {
-                    KmsError::ServerError(format!(
+                    SecretBackendError(format!(
                         "Field 'value' not found in Azure KV secret at {uri_owned}"
                     ))
                 })

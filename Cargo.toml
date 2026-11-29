@@ -7,6 +7,7 @@ default-members = [
 members = [
   # Common crates
   "crate/kmip",
+  "crate/secret_backends",
   # Client crates
   "crate/clients/client_utils",
   "crate/clients/client",
@@ -222,6 +223,7 @@ aws_cloudhsm_pkcs11_loader = { path = "crate/hsm/aws_cloudhsm", version = "5.30.
 azure_cloud_hsm_pkcs11_loader = { path = "crate/hsm/azure_cloud_hsm", version = "5.30.0" }
 ckms = { path = "crate/clients/ckms", version = "5.30.0" }
 cosmian_kmip = { path = "crate/kmip", version = "5.30.0" }
+cosmian_kms_secret_backends = { path = "crate/secret_backends", version = "5.30.0" }
 cosmian_kms_access = { path = "crate/access", version = "5.30.0" }
 cosmian_kms_base_hsm = { path = "crate/hsm/base_hsm", version = "5.30.0" }
 cosmian_kms_cli_actions = { path = "crate/clients/clap", version = "5.30.0" }

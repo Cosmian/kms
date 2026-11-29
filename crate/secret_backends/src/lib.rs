@@ -13,7 +13,13 @@ mod vault;
 
 use clap::{Args, ValueEnum};
 
-use crate::{error::KmsError, result::KResult};
+/// Error raised while resolving a `secret://` URI.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct SecretBackendError(pub String);
+
+/// Result type of the secret backends.
+pub type SecretResult<T> = Result<T, SecretBackendError>;
 
 // ─── Clap structs ───────────────────────────────────────────────────────────
 
@@ -102,13 +108,13 @@ pub struct SecretBackendConfig {
 
 /// Each secret backend implements this single method.
 pub(crate) trait SecretBackend {
-    fn resolve(&self, uri: &str) -> KResult<String>;
+    fn resolve(&self, uri: &str) -> SecretResult<String>;
 }
 
 // ─── TOML walker ────────────────────────────────────────────────────────────
 
 /// Replace every TOML string starting with `secret://` using the active backend.
-fn resolve_secret_uris(value: &mut toml::Value, backend: &dyn SecretBackend) -> KResult<()> {
+fn resolve_secret_uris(value: &mut toml::Value, backend: &dyn SecretBackend) -> SecretResult<()> {
     match value {
         toml::Value::String(s) => {
             if s.starts_with("secret://") {
@@ -130,9 +136,9 @@ fn resolve_secret_uris(value: &mut toml::Value, backend: &dyn SecretBackend) -> 
     Ok(())
 }
 
-/// Entry point called from `load_from_args`.
+/// Entry point: replace every `secret://` string in `value` using the selected backend.
 /// Does nothing when `config.backend` is `None`.
-pub(crate) fn resolve_config(value: &mut toml::Value, config: &SecretBackendConfig) -> KResult<()> {
+pub fn resolve_config(value: &mut toml::Value, config: &SecretBackendConfig) -> SecretResult<()> {
     match &config.backend {
         None => Ok(()),
         Some(SecretBackendKind::Vault) => {
@@ -158,7 +164,7 @@ mod tests {
     use super::*;
 
     /// Helper: wrap a URI in a minimal TOML table and resolve it.
-    fn resolve_single_uri(uri: &str, config: &SecretBackendConfig) -> KResult<String> {
+    fn resolve_single_uri(uri: &str, config: &SecretBackendConfig) -> SecretResult<String> {
         let mut value = toml::Value::Table(toml::map::Map::from_iter([(
             "test_field".to_owned(),
             toml::Value::String(uri.to_owned()),
@@ -168,7 +174,7 @@ mod tests {
             .get("test_field")
             .and_then(toml::Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| KmsError::ServerError("test_field missing after resolve".to_owned()))
+            .ok_or_else(|| SecretBackendError("test_field missing after resolve".to_owned()))
     }
 
     #[test]
