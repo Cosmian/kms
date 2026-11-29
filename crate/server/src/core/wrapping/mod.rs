@@ -8,9 +8,11 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
 pub(crate) use unwrap::{
     authorize_stored_unwrap, authorize_unwrap_with, unwrap_object, unwrap_stored_object,
 };
+#[cfg(test)]
+pub(crate) use wrap::KEK_ROW_BOUND_PARAM;
 pub(crate) use wrap::{
-    KEK_ROW_BOUND_PARAM, LocalWrappingKey, bind_stored_objects, ensure_kek_wrapping,
-    wrap_and_cache, wrap_object, wrap_with_local_key,
+    LocalWrappingKey, bind_stored_objects, ensure_kek_wrapping, wrap_and_cache, wrap_object,
+    wrap_with_local_key,
 };
 
 use crate::{core::KMS, error::KmsError, result::KResult};
