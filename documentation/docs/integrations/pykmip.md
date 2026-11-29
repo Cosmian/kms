@@ -455,4 +455,5 @@ python scripts/pykmip_client.py \
 - [TLS Configuration](../configuration/tls.md)
 - [Authentication](../configuration/authentication.md)
 - [PyKMIP Official Documentation](https://pykmip.readthedocs.io/)
+- [KMIP compliance tests (ovh/kmip-go)](kmip_go.md)
 - [Eviden KMS Server Documentation](../index.md)

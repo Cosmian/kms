@@ -125,5 +125,5 @@ KMIP_GO_REPO_ROOT=$(git rev-parse --show-toplevel) \
   go test -v -count=1 -timeout 120s ./...
 ```
 
-The tests share the KMS configuration and test certificates used by the PyKMIP suite
+The tests share the KMS configuration and test certificates used by the [PyKMIP suite](pykmip.md)
 (`kms.toml` and `test_data/certificates/client_server/`).

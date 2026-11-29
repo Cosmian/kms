@@ -77,14 +77,11 @@ seal "kmip" {
 
 `server_name` must match a subject alternative name of the KMS certificate. Initialize with `bao operator init`: OpenBao then returns recovery keys instead of unseal keys and unseals itself at every start by calling the KMS.
 
-### HashiCorp Vault is not supported for auto-unseal
+### HashiCorp Vault has no KMIP seal
 
 `seal "kmip"` exists only in OpenBao. HashiCorp Vault has no KMIP seal: its seal types are the cloud KMS ones (AliCloud, AWS, Azure, GCP, OCI), `transit`, and `pkcs11` (Vault Enterprise only). Vault's KMIP support is an Enterprise secrets engine, which makes Vault a KMIP server, not a client of one. Pointing Vault at the KMS KMIP socket therefore cannot work, and `test:interop:openbao-kmip` runs OpenBao only.
 
-Unsealing Vault with the KMS needs a different integration, not yet implemented:
-
-- **`seal "transit"`** (all Vault editions): the KMS Vault-compatible Transit emulation would need `encrypt/{name}` and `decrypt/{name}` routes and a symmetric key type. Today it only creates asymmetric keys and signs (see [SPIRE and SPIFFE](spire_spiffe.md)).
-- **`seal "pkcs11"`** (Vault Enterprise): requires a PKCS#11 library in front of the KMS and a Vault Enterprise image.
+HashiCorp Vault auto-unseals with the KMS through its `seal "transit"` (all Vault editions) or `seal "pkcs11"` (Vault Enterprise) instead: see [HashiCorp Vault auto-unseal](hashicorp_vault_auto_unseal.md).
 
 ### Automated test
 
@@ -98,7 +95,7 @@ These checks apply to the non-FIPS variant. In the FIPS variant the test instead
 
 ## Part 2 — Use the KMS as a KV v2 secret store
 
-Here the KMS **is** the secret store. `bao` and Vault clients read and write secrets on the KMS KV v2 API, and the secrets are stored as KMIP `SecretData` objects, with KMIP access rights. No secret is stored in an OpenBao server. The supported operations, mount and access-right rules are described in [Vault-compatible KV Secret Store](../configuration/secret_backends.md#vault-compatible-kv-secret-store). Partial updates (`kv patch`) and version-targeted delete/undelete/destroy are not implemented.
+Here the KMS **is** the secret store. `bao` and Vault clients read and write secrets on the KMS KV v2 API, and the secrets are stored as KMIP `SecretData` objects, with KMIP access rights. No secret is stored in an OpenBao server. The supported operations, mount and access-right rules are described in [Vault-compatible KV Secret Store](../configuration/secret_backends.md#vault-compatible-kv-secret-store). Partial updates (`kv patch`) and version-targeted delete/undelete/destroy are not implemented. To publish credentials rotated outside the KMS to this store, see [SSH certificates and external secret rotation](ssh_certificates_and_secret_rotation.md#rotate-an-external-credential-and-publish-it-to-kv).
 
 Enable the store in the KMS configuration:
 

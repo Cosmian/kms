@@ -4,7 +4,7 @@ Eviden KMS supports OpenPGP transferable secret and public keys (`ObjectType::PG
 OpenPGP keys can be created, imported, exported, and used for the KMIP `Encrypt`, `Decrypt`, `Sign`, and
 `SignatureVerify` operations. See the [supported objects](../../kmip_support/objects.md) and
 [supported formats](../../kmip_support/formats.md) pages for the KMIP-level summary. To use KMS-managed
-RSA keys as a GnuPG smartcard instead, see [GnuPG smartcard](smartcard.md).
+RSA keys as a GnuPG smartcard instead, see [GnuPG smartcard](smartcard.md). For X.509 email encryption and signing, see [S/MIME](../smime.md).
 
 ![GnuPG and clients reach the OpenPGP engine of the KMS through KMIP](diagrams/openpgp_architecture.svg)
 

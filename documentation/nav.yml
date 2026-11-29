@@ -141,24 +141,28 @@ nav:
           - KMS Provider Plugin: integrations/kubernetes/kms-provider-plugin.md
           - Secrets Store CSI Driver: integrations/kubernetes/csi-provider.md
           - Kubernetes Operator: integrations/kubernetes/operator.md
-      - Other:
+      - Infrastructure as Code:
+          - Terraform / OpenTofu Provider: integrations/terraform.md
+      - Network appliances:
           - FortiGate / FortiOS: integrations/fortigate.md
-          - HashiCorp Vault auto-unseal: integrations/hashicorp_vault_auto_unseal.md
+      - SSH, OpenPGP and email:
           - OpenSSH: integrations/openssh.md
           - SSH certificates and external secret rotation: integrations/ssh_certificates_and_secret_rotation.md
-          - OpenBao (auto-unseal and KV store): integrations/openbao.md
           - GnuPG:
               - OpenPGP keys: integrations/gnupg/openpgp.md
               - Smartcard (gnupg-pkcs11-scd): integrations/gnupg/smartcard.md
-          - PyKMIP: integrations/pykmip.md
-          - KMIP compliance tests (ovh/kmip-go): integrations/kmip_go.md
           - S/MIME Email encryption: integrations/smime.md
-          - Terraform / OpenTofu Provider: integrations/terraform.md
+      - Secrets management:
+          - OpenBao (auto-unseal and KV store): integrations/openbao.md
+          - HashiCorp Vault auto-unseal: integrations/hashicorp_vault_auto_unseal.md
       - Zero Trust M2M (SPIRE / SPIFFE):
           - Vault-compatible integration: integrations/spire_spiffe.md
           - Native KMIP 1.4 KeyManager plugin: integrations/spire_spiffe_kmip_plugin.md
           - Web UI gateway SPIFFE authentication: integrations/spire_webui.md
           - CLI (ckms) SPIFFE authentication: integrations/spire_ckms.md
+      - KMIP clients and conformance:
+          - PyKMIP: integrations/pykmip.md
+          - KMIP compliance tests (ovh/kmip-go): integrations/kmip_go.md
   - Installation:
       - Getting started: installation/installation_getting_started.md
       - Deploying in a Cosmian Confidential VM: installation/marketplace_guide.md

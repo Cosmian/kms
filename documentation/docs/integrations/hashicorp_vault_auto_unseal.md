@@ -9,7 +9,7 @@ The Eviden KMS exposes a Vault-compatible **Transit** engine. Vault's built-in
 encrypt and decrypt its root key with an AES-256-GCM key that never leaves the KMS (and lives in
 the HSM when the KMS key-encryption key is HSM-backed).
 
-> OpenBao can also be unsealed by the KMS through its `seal "kmip"`, which talks KMIP directly
+> [OpenBao](openbao.md#part-1--auto-unseal-openbao-with-the-kms) can also be unsealed by the KMS through its `seal "kmip"`, which talks KMIP directly
 > to the KMS; this page covers HashiCorp Vault and its `seal "transit"`.
 
 ![Vault auto-unseal: the Eviden KMS Transit engine protects the Vault root key](diagrams/hashicorp_vault_auto_unseal_overview.svg)
