@@ -92,11 +92,14 @@ fn pin_user_password_logs_in_to_auth_verifier() {
     assert_eq!(token, "test-jwt");
     let request = request.join().expect("mock server");
     assert!(request.starts_with("POST /login?realm=kms"), "{request}");
-    // base64("alice:pa:ss")
-    assert!(
-        request
-            .to_ascii_lowercase()
-            .contains("authorization: basic ywxpy2u6cge6c3m="),
+    // base64("alice:pa:ss"); the header name is case-insensitive, the value is not.
+    let authorization = request
+        .lines()
+        .find(|l| l.to_ascii_lowercase().starts_with("authorization:"))
+        .expect("authorization header");
+    assert_eq!(
+        authorization.split_once(':').expect("header").1.trim(),
+        "Basic YWxpY2U6cGE6c3M=",
         "{request}"
     );
 }

@@ -5077,7 +5077,7 @@ Report on the full PKCS#11 v2/v3 surface: all 442 real `CKM_*` mechanisms and al
 
 `--conf <PATH>` Explicit path to `ckms.toml`. When set, the `CKMS_CONF` environment variable is written before the library is loaded so that the provider picks up this configuration file
 
-`--token <JWT>` ****** (OIDC/JWT) to pass to `C_Login`. Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`
+`--token <PIN>` Value passed as the `C_Login` PIN: a bearer token (OIDC/JWT), or `<user>:<password>` when `[http_config.cosmian_conf]` is set (Auth Verifier login). Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`
 
 `--keep-keys <KEEP_KEYS>` Do not destroy the KMS test keys provisioned for this run
 
@@ -5098,7 +5098,7 @@ Benchmark the PKCS#11 provider's real Cryptoki C API: a concurrency-sweep load t
 
 `--conf <PATH>` Explicit path to `ckms.toml`. When set, the `CKMS_CONF` environment variable is written before the library is loaded so that the provider picks up this configuration file
 
-`--token <JWT>` Bearer token (OIDC/JWT) to pass to `C_Login`. Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`. Accepted for interface parity with other `ckms pkcs11` subcommands
+`--token <PIN>` Value passed as the `C_Login` PIN: a bearer token (OIDC/JWT), or `<user>:<password>` when `[http_config.cosmian_conf]` is set (Auth Verifier login). Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`. Accepted for interface parity with other `ckms pkcs11` subcommands
 
 `--mode <MODE>` Which operation family to benchmark
 

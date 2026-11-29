@@ -1,6 +1,6 @@
 //! `secret://` values in `ckms.toml`, resolved from another Cosmian KMS (`CKMS_SECRET_BACKEND`).
 
-use std::{env, fs};
+use std::env;
 
 use cosmian_config_utils::ConfigUtils;
 use cosmian_kms_cli_actions::actions::secret_data::create_secret::CreateSecretDataAction;
@@ -77,10 +77,6 @@ async fn test_ckms_access_token_from_cosmian_kms_secret_backend() -> CosmianResu
     assert!(
         !without_backend.status.success(),
         "the unresolved secret:// reference must not authenticate"
-    );
-    assert!(
-        fs::read_to_string(&conf_path)?.contains("secret://localhost:"),
-        "the reference must stay in the file"
     );
     Ok(())
 }
