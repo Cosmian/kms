@@ -9,7 +9,7 @@ an external secret manager instead of plain text in the KMS TOML config file.
 
 ![Secret URI resolution at server startup](diagrams/secret_backends_uri-resolution.svg)
 
-1. In your `kms.toml`, replace any sensitive value with a `secret://...` URI.
+1. In your `kms.toml` (or, for the clients, `ckms.toml` — see [Client configuration](#client-configuration-ckmstoml)), replace any sensitive value with a `secret://...` URI.
 2. Start the KMS with `--backend <backend>` (or set `KMS_SECRET_BACKEND` env var).
 3. At startup the KMS resolves every `secret://` URI **once**, then applies the config normally.
 
@@ -172,6 +172,43 @@ export COSMIAN_KMS_SECRET_TOKEN=eyJhbGciOi...
 export COSMIAN_KMS_INSECURE_CERTS=true
 cosmian_kms --backend cosmian-kms -c /etc/cosmian/kms.toml
 ```
+
+---
+
+## Client configuration (ckms.toml)
+
+The same `secret://` URIs work in `ckms.toml`, for `ckms`, for the PKCS#11 library
+(Oracle TDE, SAP ASE, …) and for the CNG key storage provider.
+
+- Select the backend with the `CKMS_SECRET_BACKEND` environment variable
+  (`vault | aws-ssm | azure-kv | cosmian-kms`). There is no command-line flag, and
+  `KMS_SECRET_BACKEND` only applies to the server.
+- The backend credentials use the same environment variables as the server
+  (`VAULT_ADDR`, `VAULT_TOKEN`, `AWS_*`, `AZURE_*`, `COSMIAN_KMS_SECRET_TOKEN`, …).
+
+```toml
+[http_config]
+server_url = "https://kms.example.com"
+access_token = "secret://secret/kms/ckms#token"
+tls_client_pkcs12_path = "/path/to/client.p12"
+tls_client_pkcs12_password = "secret://secret/kms/ckms#p12_password"
+```
+
+```bash
+export CKMS_SECRET_BACKEND=vault
+export VAULT_ADDR=https://vault.example.com:8200
+export VAULT_TOKEN=...
+ckms sym keys create
+```
+
+Values are resolved in memory each time the configuration is loaded and are never written back:
+`ckms login` and `ckms logout` persist only the token they change, and the `secret://`
+references stay in the file. When `CKMS_SECRET_BACKEND` is unset, `secret://` strings are used
+as they are. A secret that cannot be fetched is an error (for the PKCS#11 library,
+`CKR_FUNCTION_FAILED` with the reason in the library log).
+
+For the PKCS#11 library running inside Oracle, set these variables in the Oracle process
+environment: see [Making variables persistent for the Oracle Database process](../integrations/databases/oracle_tde.md#making-variables-persistent-for-the-oracle-database-process-linux).
 
 ---
 
