@@ -557,6 +557,7 @@ impl VerifyAuditAction {
         let policy = self.checkpoint_policy()?;
         let mut seen: HashMap<i64, [u8; 32]> = HashMap::new();
         let mut checkpoints: u64 = 0;
+        let mut tokens: u64 = 0;
         let mut first_id: Option<i64> = None;
         // Id of the last verified checkpoint row: everything up to it is covered by a signature.
         let mut covered_up_to: Option<i64> = None;
@@ -647,8 +648,10 @@ impl VerifyAuditAction {
             if let Some(policy) = &policy {
                 first_id.get_or_insert(event.id);
                 if event.operation == CHECKPOINT_OPERATION {
-                    let head_id = verify_checkpoint(path, &event, &seen, first_id, policy)?;
+                    let (head_id, has_token) =
+                        verify_checkpoint(path, &event, &seen, first_id, policy, self.prev_hash)?;
                     checkpoints += 1;
+                    tokens += u64::from(has_token);
                     covered_up_to = covered_up_to.max(Some(head_id));
                 }
                 // shortcut: one map entry per event, fine up to ~10^7 events; upgrade by
@@ -666,6 +669,16 @@ impl VerifyAuditAction {
                  (checkpoints may have been removed)",
                 path.display()
             )));
+        }
+        if let Some(policy) = &policy
+            && tokens > 0
+            && policy.tsa_cas.is_empty()
+        {
+            eprintln!(
+                "WARNING: {}: {tokens} timestamp token(s) were not authenticated: pass --tsa-ca \
+                 to verify the time-stamping authority",
+                path.display()
+            );
         }
         writeln!(
             out,
@@ -998,14 +1011,16 @@ fn checkpoint_signature_is_valid(key: &PKeyRef<Public>, message: &[u8], signatur
 }
 
 /// Verifies one `audit:checkpoint` event: its anchored head (when that event is in the
-/// file), the signature, and the RFC 3161 token if there is one.
+/// file), the signature, and the RFC 3161 token if there is one. Returns the anchored
+/// head id and whether a token was present.
 fn verify_checkpoint(
     path: &Path,
     event: &AuditEvent,
     seen: &HashMap<i64, [u8; 32]>,
     first_id: Option<i64>,
     policy: &CheckpointPolicy,
-) -> KmsCliResult<i64> {
+    seed: Option<[u8; 32]>,
+) -> KmsCliResult<(i64, bool)> {
     let invalid = |reason: String| {
         crate::error::KmsCliError::InvalidRequest(format!(
             "CHECKPOINT INVALID: {} event id={}: {reason}",
@@ -1029,7 +1044,16 @@ fn verify_checkpoint(
                 details.head_id
             )));
         }
-        // Only a head rotated out of this file (before its first event) may be absent.
+        // Only a head rotated out of this file (before its first event) may be absent, and
+        // the one right before the first event must be the `--prev-hash` seed.
+        None if first_id.is_some_and(|first| details.head_id + 1 == first)
+            && seed.is_some_and(|seed| seed != details.head_hash) =>
+        {
+            return Err(invalid(format!(
+                "anchored head id={} does not match --prev-hash",
+                details.head_id
+            )));
+        }
         None if first_id.is_none_or(|first| details.head_id >= first) => {
             return Err(invalid(format!(
                 "anchored head id={} is missing from the log: it was removed or never existed",
@@ -1051,16 +1075,29 @@ fn verify_checkpoint(
             event.id
         );
     }
-    if let Some(token) = &details.timestamp_token {
-        let der = hex::decode(token).map_err(|e| invalid(format!("timestamp token: {e}")))?;
-        tsa::verify_token(
-            &der,
-            &timestamp_imprint(&details.signature),
-            &policy.tsa_cas,
-        )
-        .map_err(|e| invalid(format!("timestamp token: {e}")))?;
-    }
-    Ok(details.head_id)
+    let Some(token) = &details.timestamp_token else {
+        // `timestamp_error` sits outside the signature: anyone rewriting the log could strip
+        // a token and add one, so with a trusted TSA a missing token is always an error.
+        if !policy.tsa_cas.is_empty() {
+            return Err(invalid(format!(
+                "no timestamp token although --tsa-ca is set{}",
+                details
+                    .timestamp_error
+                    .as_deref()
+                    .map(|e| format!(" (TSA failure recorded: {e})"))
+                    .unwrap_or_default()
+            )));
+        }
+        return Ok((details.head_id, false));
+    };
+    let der = hex::decode(token).map_err(|e| invalid(format!("timestamp token: {e}")))?;
+    tsa::verify_token(
+        &der,
+        &timestamp_imprint(&details.signature),
+        &policy.tsa_cas,
+    )
+    .map_err(|e| invalid(format!("timestamp token: {e}")))?;
+    Ok((details.head_id, true))
 }
 
 /// Returns whether `path` follows the seal-and-roll evidence naming convention.
@@ -1521,6 +1558,63 @@ mod tests {
         action.prev_hash = Some(events[3].row_hash);
         action.checkpoint_key = Some(key_path);
         action.run_with_writer(&mut Vec::new()).unwrap();
+    }
+
+    /// A checkpoint naming the head right before a rotated segment must match `--prev-hash`.
+    #[test]
+    fn verify_checkpoint_head_before_a_segment_must_match_the_seed() {
+        let key = ec_key();
+        let key_path = temp_path("cp_seed_key");
+        std::fs::write(&key_path, key.public_key_to_pem().unwrap()).unwrap();
+        let events = make_chain(4, &temp_path("cp_seed_full"));
+        let segment = temp_path("cp_seed_segment");
+        std::fs::File::create(&segment).unwrap();
+        // Signed, but claims a head hash that is not the seed's.
+        append_checkpoint_event(&segment, &events[3], (3, [9_u8; 32]), &key, None);
+        let mut action = verify_action(segment);
+        action.prev_hash = Some(events[3].row_hash);
+        action.checkpoint_key = Some(key_path);
+        let err = action
+            .run_with_writer(&mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("does not match --prev-hash"), "{err}");
+    }
+
+    /// With `--tsa-ca`, a checkpoint without a token is rejected even if it records a TSA
+    /// failure: that field is unsigned, so the token may have been stripped.
+    #[test]
+    fn verify_checkpoint_without_token_is_rejected_when_a_tsa_ca_is_given() {
+        let key = ec_key();
+        let key_path = temp_path("cp_notoken_key");
+        std::fs::write(&key_path, key.public_key_to_pem().unwrap()).unwrap();
+        let ca_key = ec_key();
+        let ca_path = temp_path("cp_notoken_ca");
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_nid(Nid::COMMONNAME, "CA").unwrap();
+        let name = name.build();
+        let mut b = X509Builder::new().unwrap();
+        b.set_subject_name(&name).unwrap();
+        b.set_issuer_name(&name).unwrap();
+        b.set_pubkey(&ca_key).unwrap();
+        b.set_not_before(&Asn1Time::days_from_now(0).unwrap())
+            .unwrap();
+        b.set_not_after(&Asn1Time::days_from_now(1).unwrap())
+            .unwrap();
+        b.sign(&ca_key, MessageDigest::sha256()).unwrap();
+        std::fs::write(&ca_path, b.build().to_pem().unwrap()).unwrap();
+
+        let path = temp_path("cp_notoken");
+        let events = make_chain(3, &path);
+        append_checkpoint(&path, &events[2], events[2].row_hash, &key);
+        let mut action = verify_action(path);
+        action.checkpoint_key = Some(key_path);
+        action.tsa_ca = Some(ca_path);
+        let err = action
+            .run_with_writer(&mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no timestamp token"), "{err}");
     }
 
     #[test]
