@@ -119,6 +119,7 @@ Each row is a behaviour that changed to follow KMIP. The last column is what the
 | With `crypto_officer.require_ceremony`, only Crypto Officer candidates and the `default_username` provisioning identity trigger a ceremony split in `CreateSplitKey`; other callers holding Create get an ordinary split they own ([#1528](https://github.com/Cosmian/kms/pull/1528)). | Run the ceremony split as a Crypto Officer candidate. |
 | `Locate` rejects `OffsetItems` above 1,000,000. The algorithm policy also checks the Key Wrapping Specification of `Get`, as it does for `Export` ([#1528](https://github.com/Cosmian/kms/pull/1528)). | Page a large Locate with a smaller offset, and wrap with an algorithm the policy allows. |
 | `Validate` reads its `certificate` as Certificate structures. | Send Certificate structures, not raw bytes. |
+| Create Key Pair picks the Cryptographic Algorithm of an elliptic-curve key pair from its usage: `ECDSA` to sign, `ECDH` for key agreement, `EC` for both, instead of always `ECDH` ([#1452](https://github.com/Cosmian/kms/issues/1452)). Keys created before the upgrade, and imported or registered EC keys, stay `ECDH`. | A Locate filtered on `ECDH` no longer matches new NIST-curve keys: filter on `EC` or `ECDSA`. A `kmip_policy` allowlist that lists only `ECDH` for NIST keys must also list `EC` and `ECDSA`. |
 
 The full list of changes is in the release notes.
 
@@ -184,6 +185,7 @@ A 5.30 FIPS build enforces more of the FIPS 140-3 rules than 5.29.0:
 - **Nix and Docker build:** the `.mise/scripts/nix.sh` dispatcher is removed, and `build:docker` no longer takes `--test` or `--force` ([#1420](https://github.com/Cosmian/kms/issues/1420)).
 - **Monitoring stack:** there are no default credentials, the P12 password is passed through `KMS_TLS_P12_PASSWORD`, VictoriaMetrics is published on `127.0.0.1` only, the images are pinned by digest, and `resources/kms.toml` no longer enables a placeholder Redis master password ([#1500](https://github.com/Cosmian/kms/issues/1500), [#1528](https://github.com/Cosmian/kms/pull/1528)). Set the credentials, and expose VictoriaMetrics yourself if you need it.
 - **Kubernetes operator:** `KMSSecret` `status.lastSecretHash` is removed (cleared on the next reconcile), and the mutating webhook rejects an annotated pod with invalid injection annotations instead of admitting it without the init container ([#1528](https://github.com/Cosmian/kms/pull/1528)).
+- **Kubernetes operator, CSI provider and KMS plugin:** they now fail closed and refuse to serve until the configuration lists who may use the KMS credential ([#1496](https://github.com/Cosmian/kms/issues/1496)). Add `allowed_uids_by_namespace` (namespace to list of KMS UIDs) to the [operator](../../integrations/kubernetes/operator.md) and [CSI provider](../../integrations/kubernetes/csi-provider.md) configuration, and run the CSI driver with `podInfoOnMount: true`. Add `allowed_peer_uids` (normally the kube-apiserver UID) to the [KMS plugin](../../integrations/kubernetes/kms-provider-plugin.md) configuration; set `socket_gid` for a non-root apiserver UID, the socket mode is `0660`. An absent or empty list refuses every request or prevents the plugin from starting.
 - **`cosmian_kmip`:** in `kmip_1_4::kmip_operations`, omitted `unique_identifier` (and similar) fields are now `Option`. Secret-bearing KMIP fields use `cosmian_kmip::Sensitive<T>` (`SensitiveBytes`, `SensitiveString`) with an unchanged wire format ([#1426](https://github.com/Cosmian/kms/issues/1426)). `Validate.certificate` is `Option<Vec<Certificate>>`, and `RequestMessageHeader::default()` no longer sets a 1 MiB Maximum Response Size.
 - **`cosmian_pkcs11_module`:** `PublicKey::rsa_public_key` returns `openssl::rsa::Rsa<Public>`, `ec_p256_public_key` returns `openssl::ec::EcKey<Public>`, `ModuleError::Pkcs1DerError` is renamed `ModuleError::Der`, and `DataObject::data_hash` is removed.
 - **`cosmian_kms_client`:** it no longer depends on `actix-web`, `reqwest` or `oauth2`. The `allows_caller_iv_in_fips` option is removed.
@@ -191,6 +193,8 @@ A 5.30 FIPS build enforces more of the FIPS 140-3 rules than 5.29.0:
 ## Downgrading
 
 Restoring the pre-upgrade database backup is required (see above). Also restore the pre-upgrade `kms.toml`, or remove `region_role` and the `[kv]` section from it: a 5.29.0 server rejects unknown keys at startup, and the deb and rpm packages keep the current `kms.toml` on a package downgrade.
+
+From 5.30.0 on, the startup check compares `min_compatible_version` with the binary, so a rollback to another 5.30.x patch release starts on the same database without a restore, unless the newer release stopped mid-migration (state `upgrading`), which is always refused; a rollback to 5.29 stays refused (see [database migrations](database_migrations.md#db_version-and-min_compatible_version)).
 
 ## Verify the upgrade
 

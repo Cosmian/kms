@@ -313,3 +313,143 @@ Full text of the `## [5.30.0]` entry of `CHANGELOG.md` as it was before it was c
 - Document `clients_crl_dir`, the CRL download safeguards and the SCEP renewal default, `google_cse_privileged_users` and the migration token rules, the Web UI session lifetime, revocation limits and `login_as` throttling, the Auth Verifier and Vault verifier client rules and the `ui_session_salt` format, and the row binding of KEK-wrapped objects with its downgrade verdict and the accepted replay risk of a revoked Crypto Officer activation by a database writer
 - Add the `/rust-best-practices` skill and make `rust.instructions.md` the single owner of the zero-suppression lint policy, remove three redundant Rust skills (their coverage moves to `/rust-best-practices`, `/rust-refactor` and `/kms-caveman`), consolidate the Rust review orchestration (`/rust-review-all` runs 9 phases, `/code-quality` 8, evidence-based report schema), document the agent decision and verification flow in `.github/skills/README.md`, stop renewing Nix vendor hashes in feature, fix or dependency PRs (the nightly `nix-update-hashes.yml` does it), document the npm dependency policy in `CONTRIBUTING.md` and describe the layout of `.mise/scripts/test/` in its `README.md`
 - Fix the database configuration page (remove the non-working MySQL `--mysql-user-cert-file` example, fix the migration table name, headings and admonitions, keep a single Redis section) ([#1136](https://github.com/Cosmian/kms/issues/1136)) and list every integration on the home page ([#1226](https://github.com/Cosmian/kms/issues/1226))
+
+## Added after the first consolidation (#1532, #1554–#1563)
+
+### feat_audit-fail-closed-checkpoints-1382-1373-1459.md
+
+#### Features
+
+##### Audit
+
+- Fail-closed audit trail (`--audit-fail-closed`, requires `--audit-enable`): an `audit:intent` record is durably written before every request, and the request is refused (HTTP 503) if it cannot be; the outcome record is awaited; a broken chain aborts startup instead of being sealed; `/health` reports an `audit` dependency (`--audit-max-backlog`, default: the channel capacity) ([#1382](https://github.com/Cosmian/kms/issues/1382))
+- Signed audit checkpoints (`--audit-signing-key`, `--audit-checkpoint-events`, `--audit-checkpoint-seconds`) with optional RFC 3161 timestamps (`--audit-tsa-url`) ([#1373](https://github.com/Cosmian/kms/issues/1373))
+- `ckms audit verify`: `--prev-hash` verifies a rotated file, `--checkpoint-key` / `--tsa-ca` verify checkpoints and timestamp tokens (file backend only; checkpoints do not detect truncation back to an older checkpoint) ([#1459](https://github.com/Cosmian/kms/issues/1459), [#1373](https://github.com/Cosmian/kms/issues/1373))
+
+#### Documentation
+
+- Audit logs: fail-closed audit, checkpoints and timestamps, new `verify` options
+
+---
+
+Closes #1382
+Closes #1459
+Refs #1373
+
+### feat_bind-stored-objects-marker-1550.md
+
+#### Features
+
+- Startup row binding of KEK-wrapped objects records a `kek_row_bound` parameter (the KEK UID) once a pass finishes without error, so later starts skip the full scan. A failed row leaves the marker unset and is retried at the next start; the pass runs under a cluster lock so only one replica scans ([#1550](https://github.com/Cosmian/kms/issues/1550)).
+
+### feat_decouple-min-compatible-version-1549.md
+
+#### Features
+
+- Database startup gate: the database now records `min_compatible_version` (5.30.0) next to `db_version`. Startup is refused only when `min_compatible_version` is newer than the binary, so a 5.30.x patch rollback starts, keeps `db_version` at the newer writer and leaves the newer schema untouched. Databases without the parameter keep the previous `db_version` refusal, and a newer release that stopped mid-migration (`upgrading`) is always refused ([#1549](https://github.com/Cosmian/kms/issues/1549)).
+- DB upgrade gate: new `compatible-rollback` phase (old release >= 5.30.0 started on the candidate-written database).
+
+### feat_jose-public-jwk-create-response-1455.md
+
+#### Features
+
+- JOSE `POST /v1/crypto/keys` now returns the public JWK members (`x`, `y` for EC/OKP, `n`, `e` for RSA) of generated key pairs, matching `/.well-known/jwks.json` ([#1455](https://github.com/Cosmian/kms/issues/1455)).
+
+### feat_pkcs11-data-object-zeroizing-1460.md
+
+#### Security
+
+- PKCS#11 module: `CKA_VALUE` bytes and every raw attribute buffer returned by `C_GetAttributeValue` (including private-key components) are now held in `Zeroizing` buffers and wiped on drop ([#1460](https://github.com/Cosmian/kms/issues/1460)).
+
+### feat_split-database-configuration-page-1501.md
+
+#### Documentation
+
+- Split the Databases configuration page into one page per topic (SQLite, PostgreSQL, PostgreSQL high availability, multi-region PostgreSQL, CRL and ceremony across regions, MySQL/MariaDB, TLS / mTLS, maintenance, unwrapped objects cache); `configuration.md` is kept as an index so existing URLs keep working ([#1501](https://github.com/Cosmian/kms/issues/1501)).
+
+### feat_upgrade-rollback-docs-helm-strategy-1548.md
+
+#### Features
+
+- Helm chart: optional `strategy` value rendered as the Deployment update strategy (default unchanged, Kubernetes `RollingUpdate`); use `strategy.type=Recreate` for upgrades that cannot run two KMS versions at once ([#1548](https://github.com/Cosmian/kms/issues/1548)).
+
+#### Documentation
+
+- Upgrade guides: failed 5.30 starts on PostgreSQL leave lifecycle triggers behind, restoring a backup after live traffic resurrects revoked/destroyed keys (replay the audit log, keep audit in a dedicated database), and Helm multi-replica upgrades need `Recreate` ([#1548](https://github.com/Cosmian/kms/issues/1548)).
+
+### fix_kmip-issues-1451-1452-1453-1546.md
+
+#### Bug Fixes
+
+##### KMIP
+
+- Resolve batch-relative Linked Object Identifiers (KMIP 2.1 Unique Identifier Enumeration and Integer encodings) inside a Request Message: an Enumeration designates the Unique Identifier returned by the most recent earlier item of that kind, an Integer the zero-based nth identifier returned earlier (negative counts back from the current item). They are stored as Text Strings; an identifier that designates nothing fails its item with `Invalid_Field`, and a bare (non-batched) operation carrying one is refused with `Invalid_Field` ([#1451](https://github.com/Cosmian/kms/issues/1451))
+- Pick the Cryptographic Algorithm of generated elliptic-curve key pairs from their intended usage instead of always `ECDH` for NIST/SECG curves: `ECDSA` to sign, `ECDH` for key agreement, `EC` for both; in FIPS builds the usage masks follow. Keys created by `ckms ec keys create`, the Web UI and the JWKS endpoint (with an `alg`) get `EC`, `ECDSA` or `ECDH` accordingly, and SPIRE transit and SSH CA keys are `ECDSA`. A Locate filtered on `ECDH` no longer matches newly created NIST-curve keys: filter on `EC` or `ECDSA` (existing keys, and EC keys imported or registered, stay `ECDH`). A custom `kmip_policy` algorithm allowlist that lists only `ECDH` for NIST keys must also list `EC` (and `ECDSA`). The JWKS endpoint answers 400 instead of creating a mislabelled key when the curve cannot do what `alg` asks ([#1452](https://github.com/Cosmian/kms/issues/1452))
+- Register accepts a PGP Key, like Import ([#1546](https://github.com/Cosmian/kms/issues/1546))
+- Create Split Key without a Unique Identifier generates a symmetric key from the request Attributes (Cryptographic Algorithm required), splits it and stores only the shares, as KMIP 2.1 §6.1.12 requires; it was refused as not supported ([#1546](https://github.com/Cosmian/kms/issues/1546))
+- Re-key of a Pre-Active key returns `Permission_Denied` and Query Objects lists PGP Key (both already fixed in 5.30, [#1546](https://github.com/Cosmian/kms/issues/1546)); RNG Seed Response uses the `DataLength` tag, `AmountOfSeedData` is still accepted
+
+#### Refactor
+
+##### KMIP
+
+- Remove the `BigUint` conversions from `KmipBigInt`; `BigInt` is its only interchange type ([#1453](https://github.com/Cosmian/kms/issues/1453))
+
+#### Documentation
+
+- Correct the KMIP support matrix: PGP Key does not exist in KMIP 1.0 and 1.1 and Register supports it; document Create Split Key without a Unique Identifier
+
+---
+
+Closes #1451
+Closes #1452
+Closes #1453
+Closes #1546
+
+### fix_kubernetes-confused-deputy-hardening-1496.md
+
+#### Bug Fixes
+
+##### Kubernetes
+- Restrict the KMS plugin `Decrypt` to the configured KEK and the older KEKs explicitly listed in `allowed_decryption_key_ids` ([#1496](https://github.com/Cosmian/kms/issues/1496)).
+- Avoid echoing malformed secret UID annotations into operator logs.
+
+#### Security
+
+- Enforce `allowed_uids_by_namespace` in the operator admission webhook: Pod injection with a KMS UID outside the namespace allowlist is denied, and webhook errors no longer admit the Pod (COSMIAN-2026-084).
+
+### fix_pr-1532-review-findings.md
+
+#### Breaking Changes
+
+##### Kubernetes operator, CSI provider and KMS plugin
+
+- The Kubernetes operator, the Secrets Store CSI provider and the KMS v2 plugin now fail closed and refuse to serve until their configuration lists who may use the KMS credential ([#1496](https://github.com/Cosmian/kms/issues/1496)). Existing configuration files must add the new keys:
+  - operator and CSI provider: `allowed_uids_by_namespace` (namespace → list of KMS UIDs). An absent or empty map refuses every `KMSSecret` / mount. The CSI driver must also run with `podInfoOnMount: true`.
+  - KMS plugin: `allowed_peer_uids` (list of UIDs, normally the kube-apiserver UID). The plugin does not start with an empty list.
+
+#### Bug Fixes
+
+##### Kubernetes
+
+- Operator: require an exact `KMSSecret` controller owner reference, including its UID, before updating a target `Secret`; label-only and legacy Secrets are not adopted. Kubernetes garbage-collects the managed Secret when its `KMSSecret` is deleted.
+- CSI provider: take the pod namespace from the CSI driver (`csi.storage.k8s.io/pod.namespace`), refuse KMS UIDs not allowlisted for it (KMS tag lists included), and reject `objectName` values that are absolute or contain `..`.
+- KMS plugin: check the kernel peer credentials of every connection on the Unix socket and drop peers whose UID is not in `allowed_peer_uids`; configure `socket_gid` for non-root apiserver UIDs and use socket mode `0660`.
+
+#### Documentation
+
+- Kubernetes operator page: document the allowlist and ownership rules, correct the configuration keys, and remove the Helm installation instructions (the chart has no operator values). CSI provider and KMS plugin pages document the new keys.
+
+---
+
+Closes #1496
+
+### review_doc.md
+
+#### Documentation
+
+- Regroup the Other integrations by topic (Network appliances, SSH/OpenPGP/email, Secrets management, KMIP clients and conformance) in `nav.yml`, `SUMMARY.md`, README and the book landing page; synchronize the whole Integrations section between `nav.yml` and `SUMMARY.md`; cross-link pages that share a topic; fix the outdated "HashiCorp Vault is not supported for auto-unseal" note ([#1411](https://github.com/Cosmian/kms/issues/1411))
+
+---
+
+Closes #1411
