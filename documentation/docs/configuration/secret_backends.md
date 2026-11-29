@@ -202,8 +202,9 @@ ckms sym keys create
 ```
 
 Values are resolved in memory each time the configuration is loaded and are never written back:
-`ckms login` and `ckms logout` persist only the token they change, and the `secret://`
-references stay in the file. When `CKMS_SECRET_BACKEND` is unset, `secret://` strings are used
+fields a command does not change keep their `secret://` references in the file. `ckms logout`
+and a token obtained by `ckms login` replace the value of the field they change (`access_token`,
+`refresh_token`). When `CKMS_SECRET_BACKEND` is unset, `secret://` strings are used
 as they are. A secret that cannot be fetched is an error (for the PKCS#11 library,
 `CKR_FUNCTION_FAILED` with the reason in the library log).
 
