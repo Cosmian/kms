@@ -1246,6 +1246,10 @@ impl ObjectsStore for RedisWithFindex {
         Ok(self.objects_db.get_parameter(name).await?)
     }
 
+    async fn set_parameter(&self, name: &'static str, value: &str) -> InterfaceResult<()> {
+        Ok(self.objects_db.set_parameter(name, value).await?)
+    }
+
     async fn get_or_insert_parameter(
         &self,
         name: &'static str,

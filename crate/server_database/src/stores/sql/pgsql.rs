@@ -1330,6 +1330,10 @@ impl ObjectsStore for PgPool {
         })
     }
 
+    async fn set_parameter(&self, name: &'static str, value: &str) -> InterfaceResult<()> {
+        Ok(DbParameters::set_parameter(self, name, value).await?)
+    }
+
     async fn get_or_insert_parameter(
         &self,
         name: &'static str,

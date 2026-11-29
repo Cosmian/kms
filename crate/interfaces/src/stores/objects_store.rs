@@ -352,6 +352,13 @@ pub trait ObjectsStore {
         ))
     }
 
+    /// Store or replace the server-internal parameter `name`. Encrypted stores encrypt it.
+    async fn set_parameter(&self, _name: &'static str, _value: &str) -> InterfaceResult<()> {
+        Err(crate::InterfaceError::NotSupported(
+            "server parameters are not supported by this object store".to_owned(),
+        ))
+    }
+
     /// Rewrite the PKCS#11 rotation dates on an HSM key identified by `uid`.
     ///
     /// `start_date` and `end_date` are stored as `CKA_START_DATE` / `CKA_END_DATE`.
