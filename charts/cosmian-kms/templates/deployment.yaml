@@ -19,6 +19,9 @@ spec:
   {{- with .Values.strategy }}
   strategy:
     {{- toYaml . | nindent 4 }}
+    {{- if and (eq (.type | default "") "Recreate") (not .rollingUpdate) }}
+    rollingUpdate: null
+    {{- end }}
   {{- end }}
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}

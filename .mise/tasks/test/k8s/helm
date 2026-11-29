@@ -57,6 +57,10 @@ grep -q '^    type: Recreate' <<<"${strategy_recreate}" || {
   echo "ERROR: --set strategy.type=Recreate did not render the strategy" >&2
   exit 1
 }
+grep -q '^    rollingUpdate: null' <<<"${strategy_recreate}" || {
+  echo "ERROR: strategy.type=Recreate must clear the defaulted rollingUpdate block" >&2
+  exit 1
+}
 
 # 5. Template with HPA and PDB disabled (minimal footprint)
 echo "Running helm template (minimal: no HPA, no PDB)..."

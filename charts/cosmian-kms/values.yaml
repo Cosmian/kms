@@ -6,8 +6,10 @@
 replicaCount: 1
 
 # -- Deployment update strategy (empty = Kubernetes default RollingUpdate).
-# Set `type: Recreate` for multi-replica upgrades that do not support mixed
-# versions, such as <= 5.29.x -> 5.30.
+# Set `type: Recreate` for upgrades that do not support mixed versions, such as
+# <= 5.29.x -> 5.30, including with a single replica (RollingUpdate surges a
+# second pod). With `Recreate` the chart renders `rollingUpdate: null` so that
+# `helm upgrade` clears the block Kubernetes defaulted on an existing release.
 strategy: {}
 
 image:
