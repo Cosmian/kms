@@ -1,7 +1,7 @@
 //! Objects wrapped by the server key encryption key are bound to their database row.
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::BlockCipherMode,
+    kmip_0::kmip_types::{BlockCipherMode, PaddingMethod},
     kmip_2_1::{
         extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
         kmip_data_structures::{KeyValue, KeyWrappingSpecification},
@@ -11,9 +11,10 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
             CryptographicAlgorithm, CryptographicParameters, EncodingOption,
             EncryptionKeyInformation, UniqueIdentifier,
         },
-        requests::symmetric_key_create_request,
+        requests::{create_rsa_key_pair_request, symmetric_key_create_request},
     },
 };
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -26,7 +27,8 @@ use crate::{
     middlewares::UserId,
     result::KResult,
     tests::test_utils::{
-        assert_stored_wrapped_by_kek, https_clap_config, test_kms_with_kek, unwrapped_key_bytes,
+        assert_stored_wrapped_by_kek, https_clap_config, test_kms_with_config, test_kms_with_kek,
+        unwrapped_key_bytes,
     },
 };
 
@@ -256,5 +258,99 @@ async fn test_import_kek_wrapped_object_binds_new_row() -> KResult<()> {
         unwrapped_key_bytes(&kms, &imported_uid, &owner).await?,
         bytes
     );
+    Ok(())
+}
+
+/// An RSA key encryption key wraps with `CKM_RSA_AES_KEY_WRAP`: objects larger than one RSA-OAEP
+/// block (a 100-character UID, an RSA private key) are stored wrapped and read back after a
+/// restart.
+#[tokio::test]
+async fn test_rsa_kek_wraps_objects_larger_than_an_oaep_block() -> KResult<()> {
+    let first = https_clap_config();
+    let sqlite_path = first.db.sqlite_path.clone();
+    let kms = Box::pin(test_kms_with_config(first)).await?;
+    let kek = format!("rsa-kek-{}", Uuid::new_v4());
+    let request = create_rsa_key_pair_request(
+        VENDOR_ID_COSMIAN,
+        Some(UniqueIdentifier::TextString(kek.clone())),
+        EMPTY_TAGS,
+        2048,
+        false,
+        None,
+    )?;
+    kms.create_key_pair(request, &UserId::from("kek-owner"))
+        .await?;
+    drop(kms);
+
+    let mut conf = https_clap_config();
+    conf.db.sqlite_path = sqlite_path.clone();
+    conf.db.disable_unwrapped_cache = true;
+    conf.key_encryption_key = Some(kek.clone());
+    conf.key_encryption_key_wrapping_algorithm = Some("rsa-oaep".to_owned());
+    let kms = Box::pin(test_kms_with_config(conf)).await?;
+    let owner = UserId::from(OWNER);
+
+    let long_uid = "u".repeat(100);
+    let request = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        Some(UniqueIdentifier::TextString(long_uid.clone())),
+        256,
+        CryptographicAlgorithm::AES,
+        EMPTY_TAGS,
+        false,
+        None,
+    )?;
+    kms.create(request, &owner).await?;
+    let request =
+        create_rsa_key_pair_request(VENDOR_ID_COSMIAN, None, EMPTY_TAGS, 2048, false, None)?;
+    let pair = kms.create_key_pair(request, &owner).await?;
+    let rsa_uid = pair.private_key_unique_identifier.to_string();
+    drop(kms);
+
+    let mut conf = https_clap_config();
+    conf.db.sqlite_path = sqlite_path;
+    conf.db.disable_unwrapped_cache = true;
+    conf.key_encryption_key = Some(kek.clone());
+    conf.key_encryption_key_wrapping_algorithm = Some("rsa-oaep".to_owned());
+    let kms = Box::pin(test_kms_with_config(conf)).await?;
+    for uid in [&long_uid, &rsa_uid] {
+        assert_stored_wrapped_by_kek(&kms, uid, &kek).await;
+        let stored = stored_object(&kms, uid).await?;
+        let padding = stored
+            .key_block()?
+            .key_wrapping_data
+            .as_ref()
+            .and_then(|data| data.encryption_key_information.as_ref())
+            .and_then(|info| info.cryptographic_parameters.as_ref())
+            .and_then(|parameters| parameters.padding_method);
+        assert_eq!(padding, Some(PaddingMethod::None), "{uid}");
+        kms.get_unwrapped(uid, &stored, &owner).await?;
+    }
+    assert_eq!(
+        unwrapped_key_bytes(&kms, &long_uid, &owner).await?.len(),
+        32
+    );
+    Ok(())
+}
+
+/// A row that cannot be bound stops the startup pass and keeps the marker unset.
+#[tokio::test]
+async fn test_bind_stored_objects_fails_on_unbindable_row() -> KResult<()> {
+    let (kms, _kek_id) = test_kms_with_kek("kek-owner", https_clap_config).await?;
+    let owner = UserId::from(OWNER);
+    let uid = create_aes_key(&kms, &owner).await?;
+    let mut object = stored_object(&kms, &uid).await?;
+    object.key_block_mut()?.key_value = Some(KeyValue::ByteString(vec![0_u8; 40].into()));
+    let owm = kms.database.retrieve_object(&uid).await?.expect("row");
+    kms.database
+        .update_object(&uid, &object, owm.attributes(), None)
+        .await?;
+
+    let error = bind_stored_objects(&kms)
+        .await
+        .expect_err("an unbindable row must stop the startup pass")
+        .to_string();
+    assert!(error.contains(&uid), "{error}");
+    assert_eq!(kms.database.get_parameter(KEK_ROW_BOUND_PARAM).await?, None);
     Ok(())
 }
