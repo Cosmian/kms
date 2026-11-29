@@ -155,7 +155,7 @@ is documented in the
     ```bash
     sudo mkdir -p /usr/local/ssl
     sudo env LD_LIBRARY_PATH=/opt/openssl-custom/lib64 \
-      /opt/openssl-custom/bin/openssl fipsinstall \
+      /opt/openssl-custom/bin/openssl fipsinstall -pedantic \
       -module /opt/openssl-custom/lib64/ossl-modules/fips.so \
       -out /usr/local/ssl/fipsmodule.cnf
 

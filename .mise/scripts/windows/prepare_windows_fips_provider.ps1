@@ -10,9 +10,8 @@
     2. builds fips.dll with `Configure VC-WIN64A enable-fips no-shared no-asm` + nmake
        (Visual Studio environment located through vswhere / vcvars64.bat),
     3. runs `nmake install_fips install_ssldirs`, then regenerates fipsmodule.cnf with
-       `openssl fipsinstall -self_test_oninstall` (the defaults, as the Nix release packages):
-       `install_fips` writes the pedantic config of util/mk-fipsmodule-cnf.pl, which refuses
-       inputs the released provider accepts (short HMAC/KDF keys, ...),
+       `openssl fipsinstall -pedantic` (Security Policy #5586 approved mode; the install
+       self-tests run at build),
     4. patches openssl.cnf so that only the `fips` and `base` providers are activated
        (the `default` provider is NOT activated, as in crate/crypto/build.rs),
     5. writes a dotenv file (-EnvFile) with OPENSSL_CONF and OPENSSL_MODULES. They are NOT
@@ -71,7 +70,7 @@ function Write-Outputs {
 if ((Test-Path -LiteralPath $fipsDll) -and (Test-Path -LiteralPath $opensslCnf) -and
     (Test-Path -LiteralPath $fipsModuleCnf) -and
     (Select-String -LiteralPath $opensslCnf -SimpleMatch -Quiet -Pattern "fips = fips_sect") -and
-    (Select-String -LiteralPath $fipsModuleCnf -SimpleMatch -Quiet -Pattern "hmac-key-check = 0")) {
+    (Select-String -LiteralPath $fipsModuleCnf -SimpleMatch -Quiet -Pattern "hmac-key-check = 1")) {
     Write-Host "Reusing the FIPS provider installed in $InstallDir"
     Write-Outputs
     return
@@ -132,13 +131,13 @@ if (-not (Test-Path -LiteralPath $fipsDll)) {
     New-Item -ItemType Directory -Force -Path $modulesDir | Out-Null
     Copy-Item -Force -LiteralPath $found.FullName -Destination $fipsDll
 }
-# `install_fips` wrote the pedantic fipsmodule.cnf: regenerate it with the `fipsinstall` defaults.
+# Regenerate fipsmodule.cnf with `fipsinstall -pedantic` so the install self-tests run here.
 # The build-tree openssl.exe is static (no-shared); `install_fips` installs no binary.
 # Ignore an inherited OPENSSL_CONF / OPENSSL_MODULES: they could load another provider or module path.
 $savedConf = $env:OPENSSL_CONF; $savedModules = $env:OPENSSL_MODULES
 Remove-Item Env:OPENSSL_CONF, Env:OPENSSL_MODULES -ErrorAction SilentlyContinue
 try {
-    & (Join-Path $srcRoot "apps\openssl.exe") fipsinstall -self_test_oninstall -module $fipsDll -out $fipsModuleCnf
+    & (Join-Path $srcRoot "apps\openssl.exe") fipsinstall -pedantic -module $fipsDll -out $fipsModuleCnf
     $fipsExit = $LASTEXITCODE
 } finally {
     if ($null -ne $savedConf) { $env:OPENSSL_CONF = $savedConf }

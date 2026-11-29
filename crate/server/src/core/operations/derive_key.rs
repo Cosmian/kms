@@ -1097,6 +1097,18 @@ fn derive_hkdf(
     length: usize,
     hashing_algorithm: HashingAlgorithm,
 ) -> KResult<Zeroizing<Vec<u8>>> {
+    // Security Policy #5586 Table 9 / SP 800-131A r2: HKDF with a key under 112 bits is refused.
+    const FIPS_MIN_HKDF_KEY_LENGTH: usize = 14;
+    if is_fips_build() && key.len() < FIPS_MIN_HKDF_KEY_LENGTH {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Bad_Cryptographic_Parameters,
+            format!(
+                "DeriveKey: HKDF in FIPS mode needs a base key of at least \
+                 {FIPS_MIN_HKDF_KEY_LENGTH} bytes (112 bits); got {} bytes",
+                key.len()
+            )
+        ));
+    }
     // Get the message digest for the hashing algorithm
     let md = get_md(hashing_algorithm)?;
 
@@ -1145,7 +1157,9 @@ mod tests {
         kat_vectors::{hkdf_vectors, pbkdf2_vectors},
     };
 
-    use super::{HashingAlgorithm, derive_hkdf, derive_pbkdf2, derive_pbkdf2_blocking};
+    use super::{
+        ErrorReason, HashingAlgorithm, KmsError, derive_hkdf, derive_pbkdf2, derive_pbkdf2_blocking,
+    };
 
     /// PBKDF2 runs on the blocking pool: the async runtime keeps scheduling other tasks while
     /// it computes (see `runtime_turns_during`).
@@ -1175,13 +1189,33 @@ mod tests {
     fn test_hkdf_official_vectors() {
         for v in hkdf_vectors().unwrap() {
             let okm = derive_hkdf(&v.ikm, &v.salt, &v.info, v.size, v.hash);
-            if v.valid {
+            if is_fips_build() && v.ikm.len() < 14 {
+                assert!(okm.is_err(), "{} ({})", v.id, v.source);
+            } else if v.valid {
                 let okm = okm.unwrap_or_else(|e| panic!("{} ({}): {e}", v.id, v.source));
                 assert_eq!(okm.to_vec(), v.okm, "{} ({})", v.id, v.source);
             } else {
                 assert!(okm.is_err(), "{} ({})", v.id, v.source);
             }
         }
+    }
+
+    /// A FIPS build refuses HKDF with a base key under 112 bits (Security Policy #5586 Table 9).
+    #[test]
+    fn test_hkdf_fips_minimum_key_length() {
+        let short = derive_hkdf(&[7; 13], &[], &[], 32, HashingAlgorithm::SHA256);
+        if is_fips_build() {
+            assert!(matches!(
+                short,
+                Err(KmsError::Kmip21Error(
+                    ErrorReason::Bad_Cryptographic_Parameters,
+                    _
+                ))
+            ));
+        } else {
+            assert!(short.is_ok());
+        }
+        assert!(derive_hkdf(&[7; 14], &[], &[], 32, HashingAlgorithm::SHA256).is_ok());
     }
 
     /// `derive_pbkdf2` against the ACVP / Wycheproof / OpenSSL PBKDF2 vectors; a FIPS build
