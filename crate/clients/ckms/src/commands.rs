@@ -208,8 +208,9 @@ pub async fn ckms_main() -> CosmianResult<()> {
 
     trace!("Configuration: {config:#?}");
 
-    // Instantiate the KMS client
-    let kms_rest_client = KmsClient::new_with_config(config.kms_config.clone())?;
+    // Instantiate the KMS client with `secret://` values resolved in memory only
+    let resolved = config.resolve_secrets()?;
+    let kms_rest_client = KmsClient::new_with_config(resolved.kms_config.clone())?;
 
     match &cli.command {
         CliCommands::Markdown(action) => {
@@ -224,13 +225,22 @@ pub async fn ckms_main() -> CosmianResult<()> {
             let new_kms_config = Box::pin(kms_actions.process(kms_rest_client)).await?;
             // Only Login/Logout change the config: persist their credentials, never the
             // one-off command-line overrides.
-            if config.kms_config != new_kms_config {
+            if resolved.kms_config != new_kms_config {
+                let old = &resolved.kms_config.http_config;
                 let saved = &mut saved_config.kms_config.http_config;
                 let new = new_kms_config.http_config;
-                saved.access_token = new.access_token;
-                saved.vault_token = new.vault_token;
+                // Copy only what the command changed: a value resolved from `secret://`
+                // must never replace its reference in the file.
+                if new.access_token != old.access_token {
+                    saved.access_token = new.access_token;
+                }
+                if new.vault_token != old.vault_token {
+                    saved.vault_token = new.vault_token;
+                }
                 if let (Some(saved_oauth), Some(new_oauth)) =
                     (saved.oauth2_conf.as_mut(), new.oauth2_conf)
+                    && old.oauth2_conf.as_ref().map(|o| &o.refresh_token)
+                        != Some(&new_oauth.refresh_token)
                 {
                     saved_oauth.refresh_token = new_oauth.refresh_token;
                 }

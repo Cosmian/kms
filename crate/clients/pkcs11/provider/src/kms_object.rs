@@ -164,7 +164,7 @@ pub(crate) struct KmsObject {
 /// Load the `KmsClientConfig` from `ckms.toml` without creating a `KmsClient`.
 /// Used by `C_GetFunctionList` when OIDC-pin mode is active (mode 2).
 pub(crate) fn get_kms_config(conf_path: Option<PathBuf>) -> Pkcs11Result<KmsClientConfig> {
-    Ok(ClientConfig::load(conf_path)?.kms_config)
+    Ok(ClientConfig::load(conf_path)?.resolve_secrets()?.kms_config)
 }
 
 pub(crate) fn locate_kms_objects(

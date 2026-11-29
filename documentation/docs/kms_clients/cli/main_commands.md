@@ -5060,7 +5060,7 @@ Load the PKCS#11 shared library and exercise the standard v3.1 API sequence
 
 `--conf <PATH>` Explicit path to `ckms.toml`. When set, the `CKMS_CONF` environment variable is written before the library is loaded so that the provider picks up this configuration file
 
-`--token <JWT>` Bearer token (OIDC/JWT) to pass to `C_Login`. Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`
+`--token <PIN>` Value passed as the `C_Login` PIN: a bearer token (OIDC/JWT), or `<user>:<password>` when `[http_config.cosmian_conf]` is set (Auth Verifier login). Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`
 
 
 

@@ -37,9 +37,10 @@ pub enum Pkcs11Commands {
         #[arg(long, value_name = "PATH")]
         conf: Option<PathBuf>,
 
-        /// Bearer token (OIDC/JWT) to pass to `C_Login`.
+        /// Value passed as the `C_Login` PIN: a bearer token (OIDC/JWT), or `<user>:<password>`
+        /// when `[http_config.cosmian_conf]` is set (Auth Verifier login).
         /// Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`.
-        #[arg(long, value_name = "JWT")]
+        #[arg(long, value_name = "PIN")]
         token: Option<String>,
     },
 
