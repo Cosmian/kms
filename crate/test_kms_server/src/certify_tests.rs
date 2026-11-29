@@ -6,7 +6,8 @@ use cosmian_kms_client::{
         kmip_operations::{Destroy, Get},
         kmip_types::{RecommendedCurve, UniqueIdentifier},
         requests::{
-            create_ec_key_pair_request, create_pqc_key_pair_request, create_rsa_key_pair_request,
+            EcKeyUsage, create_ec_key_pair_request, create_pqc_key_pair_request,
+            create_rsa_key_pair_request,
         },
     },
     reexport::cosmian_kms_client_utils::certificate_utils::{
@@ -530,6 +531,7 @@ async fn certify_pubkey(
             None,
             Vec::<String>::new(),
             RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
             false,
             None,
         )
@@ -539,6 +541,7 @@ async fn certify_pubkey(
             None,
             Vec::<String>::new(),
             RecommendedCurve::CURVEED25519,
+            EcKeyUsage::SignAndKeyAgreement,
             false,
             None,
         )

@@ -312,7 +312,7 @@ mod tests {
                 kmip_attributes::Attributes,
                 kmip_operations::{ReKeyKeyPair, ReKeyKeyPairResponse},
                 kmip_types::{LinkType, RecommendedCurve, UniqueIdentifier},
-                requests::create_ec_key_pair_request,
+                requests::{EcKeyUsage, create_ec_key_pair_request},
             },
         },
         cosmian_kms_interfaces::AtomicOperation,
@@ -406,6 +406,7 @@ mod tests {
             None,
             EMPTY_TAGS,
             RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
             false,
             None,
         )?;

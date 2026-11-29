@@ -2006,7 +2006,7 @@ mod tests {
                 CryptographicAlgorithm, EncodingOption, EncryptionKeyInformation, KeyFormatType,
                 RecommendedCurve, WrappingMethod,
             },
-            requests::{create_ec_key_pair_request, symmetric_key_create_request},
+            requests::{EcKeyUsage, create_ec_key_pair_request, symmetric_key_create_request},
         };
 
         let kms = test_kms().await?;
@@ -2033,6 +2033,7 @@ mod tests {
                     None,
                     EMPTY_TAGS,
                     RecommendedCurve::P256,
+                    EcKeyUsage::SignAndKeyAgreement,
                     false,
                     None,
                 )?,

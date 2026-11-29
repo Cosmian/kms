@@ -24,7 +24,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         extra::tagging::VENDOR_ID_COSMIAN,
         kmip_operations::{Operation, Sign},
         kmip_types::{RecommendedCurve, UniqueIdentifier},
-        requests::{create_ec_key_pair_request, create_rsa_key_pair_request},
+        requests::{EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request},
     },
 };
 use cosmian_logger::info;
@@ -85,6 +85,7 @@ async fn create_hsm_ca(
             Some(UniqueIdentifier::TextString(sk_uid.clone())),
             EMPTY_TAGS,
             RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
             sensitive,
             None,
         )?,

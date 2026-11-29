@@ -297,7 +297,7 @@ graph LR
 Covers six groups of locate filters:
 
 - **Basic**: filter by ObjectType (SymmetricKey), by State (Active), by tag
-- **Algorithm**: locate by AES, RSA, or ECDH (EC keys stored as ECDH by `build_algorithm_from_curve`)
+- **Algorithm**: locate by AES, RSA, or EC (EC keys are stored as EC by `build_algorithm`)
 - **Cryptographic length**: locate by exact bit-length (256, 2048)
 - **Key format type**: locate by Raw, PKCS8, etc.
 - **Linked object IDs**: locate by private→public key link

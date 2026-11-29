@@ -38,7 +38,8 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_operations::{CreateKeyPairResponse, ImportResponse},
         kmip_types::{CryptographicAlgorithm, KeyFormatType, RecommendedCurve},
         requests::{
-            create_ec_key_pair_request, create_rsa_key_pair_request, import_object_request,
+            EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request,
+            import_object_request,
         },
     },
 };
@@ -158,6 +159,7 @@ async fn test_rfc7515_a3_es256_known_key_round_trip() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;
@@ -185,6 +187,7 @@ async fn test_rfc7515_a4_es512_known_key_round_trip() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::P521,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;

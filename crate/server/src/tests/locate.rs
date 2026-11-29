@@ -4,9 +4,12 @@ use cosmian_kms_client_utils::reexport::cosmian_kmip::{
         kmip_types::ProtocolVersion,
     },
     kmip_2_1::{
-        kmip_attributes::Attributes, kmip_messages::RequestMessageBatchItem,
-        kmip_objects::ObjectType, kmip_operations::Operation, kmip_types::RecommendedCurve,
-        requests::create_ec_key_pair_request,
+        kmip_attributes::Attributes,
+        kmip_messages::RequestMessageBatchItem,
+        kmip_objects::ObjectType,
+        kmip_operations::Operation,
+        kmip_types::RecommendedCurve,
+        requests::{EcKeyUsage, create_ec_key_pair_request},
     },
 };
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
@@ -60,6 +63,7 @@ async fn test_locate() -> KResult<()> {
                     None,
                     vec!["cat"], // changed this line
                     RecommendedCurve::P256,
+                    EcKeyUsage::SignAndKeyAgreement,
                     false,
                     None,
                 )?,

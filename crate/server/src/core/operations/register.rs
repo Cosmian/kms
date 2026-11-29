@@ -15,8 +15,8 @@ use crate::{
     core::{
         KMS,
         operations::import::{
-            process_certificate, process_private_key, process_public_key, process_secret_data,
-            process_symmetric_key,
+            process_certificate, process_pgp_key, process_private_key, process_public_key,
+            process_secret_data, process_symmetric_key,
         },
     },
     error::KmsError,
@@ -109,6 +109,7 @@ pub(crate) async fn register(
             let (uid, ops) = process_opaque_object(kms.vendor_id(), request.into(), owner)?;
             (uid, ops)
         }
+        ObjectType::PGPKey => Box::pin(process_pgp_key(kms, request.into(), owner)).await?,
         x => {
             return Err(KmsError::NotSupported(format!(
                 "Register is not yet supported for objects of type : {x}"
@@ -387,6 +388,62 @@ mod tests {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// KMIP 2.1 §6.1.40: a PGP Key can be registered, like it can be imported.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn register_pgp_key() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::Create;
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("register-pgp@example.com");
+        let created = kms
+            .create(
+                Create {
+                    object_type: ObjectType::PGPKey,
+                    attributes: Attributes {
+                        object_type: Some(ObjectType::PGPKey),
+                        cryptographic_algorithm: Some(CryptographicAlgorithm::Ed25519),
+                        sensitive: Some(false),
+                        ..Attributes::default()
+                    },
+                    protection_storage_masks: None,
+                },
+                &owner,
+            )
+            .await?
+            .unique_identifier;
+        let object = kms
+            .get(Get::new(created.clone(), false, None, None), &owner)
+            .await?
+            .object;
+
+        let registered = kms
+            .register(
+                Register {
+                    object_type: ObjectType::PGPKey,
+                    attributes: Attributes {
+                        object_type: Some(ObjectType::PGPKey),
+                        ..Attributes::default()
+                    },
+                    object,
+                    protection_storage_masks: None,
+                },
+                &owner,
+            )
+            .await?
+            .unique_identifier;
+        assert_ne!(registered, created);
+        let got = kms
+            .get(Get::new(registered, false, None, None), &owner)
+            .await?;
+        assert!(matches!(got.object, Object::PGPKey(_)));
         Ok(())
     }
 }

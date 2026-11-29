@@ -601,7 +601,7 @@ mod tests {
                 CryptographicAlgorithm, CryptographicDomainParameters, RecommendedCurve,
                 UniqueIdentifier, UsageLimits, UsageLimitsUnit,
             },
-            requests::{create_ec_key_pair_request, create_rsa_key_pair_request},
+            requests::{EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request},
         },
     };
 
@@ -693,6 +693,7 @@ mod tests {
             None,
             EMPTY_TAGS,
             RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
             false,
             None,
         )?;

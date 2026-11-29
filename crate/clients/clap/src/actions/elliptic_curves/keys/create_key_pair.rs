@@ -2,8 +2,9 @@ use clap::Parser;
 use cosmian_kms_client::{
     KmsClient,
     kmip_2_1::{
-        kmip_operations::CreateKeyPair, kmip_types::UniqueIdentifier,
-        requests::create_ec_key_pair_request,
+        kmip_operations::CreateKeyPair,
+        kmip_types::UniqueIdentifier,
+        requests::{EcKeyUsage, create_ec_key_pair_request},
     },
     reexport::cosmian_kms_client_utils::create_utils::Curve,
 };
@@ -78,6 +79,7 @@ impl CreateKeyPairAction {
             private_key_id,
             &self.tags,
             self.curve.into(),
+            EcKeyUsage::SignAndKeyAgreement,
             self.sensitive == Some(true),
             self.wrapping_key_id.as_ref(),
         )?;

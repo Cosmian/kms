@@ -31,7 +31,7 @@ pub struct LocateObjectsAction {
     /// Cryptographic algorithm (case insensitive)
     ///
     /// The list of algorithms is the one specified by KMIP 2.1 in addition to "Covercrypt".
-    /// Possible values include "Covercrypt", "ECDH", "`ChaCha20Poly1305`", "AES", "Ed25519"
+    /// Possible values include "Covercrypt", "EC", "ECDSA", "ECDH", "`ChaCha20Poly1305`", "AES", "Ed25519"
     ///
     /// Running the locate sub-command with a wrong value will list all the possible values.
     /// e.g. `ckms locate --algorithm WRONG`
