@@ -371,9 +371,10 @@ The EC key pair has been created.
       Private key unique identifier: hsm::4::my_ec_key
 ```
 
-HSM keys are sensitive by default (`CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=false`): private and symmetric
-key material cannot be exported, and the KMS holds only a metadata stub. This applies even when no `--sensitive`
-flag is given. Pass `--sensitive false` explicitly only if you intentionally need an extractable key.
+HSM keys follow the KMIP `Sensitive` attribute, which is `False` when the client omits it (KMIP 2.1 section 4.55):
+a key created without `--sensitive` is extractable (`CKA_EXTRACTABLE=true`). Pass `--sensitive` (or
+`--sensitive true`) for a key whose private or symmetric material must never leave the HSM
+(`CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=false`): the KMS then holds only a metadata stub.
 `--sensitive` takes an optional value, so do not put it directly before the key identifier argument
 (`ckms ... keys create --sensitive hsm::4::my_key` is rejected): place it before another option.
 

@@ -144,7 +144,6 @@ A 5.30 FIPS build enforces more of the FIPS 140-3 rules than 5.29.0:
 
 | From 5.30 | What to do on an existing installation |
 |---|---|
-| HSM keys created without `Sensitive` are sensitive and non-extractable by default ([#1490](https://github.com/Cosmian/kms/issues/1490)). | Send `Sensitive=false` (`ckms ... --sensitive false`) for a key that must be exportable. |
 | HSM keys addressed by UID obey the KMIP algorithm policy, and retired HSM generations reject Encrypt, Sign and MAC. `SetAttribute RotateAutomatic` on HSM keys and rotation attributes in HSM `Create` and `CreateKeyPair` are rejected (COSMIAN-2026-058, COSMIAN-2026-059). | Address the current generation of a key, and stop sending rotation attributes for HSM keys. |
 | Waiting for a pooled HSM session ends after 30 s instead of waiting indefinitely ([#1528](https://github.com/Cosmian/kms/pull/1528)). | Size the HSM session pool for your peak concurrency. |
 | A FIPS AES-GCM Encrypt by HSM keyset name needs an HSM that can generate the IV; SoftHSM2 and Kryoptic cannot. | Use an HSM that generates the GCM IV, or keep the key in the KMS. |

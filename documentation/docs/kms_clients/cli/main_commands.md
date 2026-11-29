@@ -3109,7 +3109,7 @@ Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "
 
 ` <PRIVATE_KEY_ID>` The unique id of the private key; a random uuid is generated if not specified
 
-`--sensitive <SENSITIVE>` Sensitive: `--sensitive` (or `--sensitive true`) makes the private key non-exportable; `--sensitive false` explicitly allows its export, including on an HSM, where keys are sensitive (non-extractable) by default
+`--sensitive <SENSITIVE>` Sensitive: `--sensitive` (or `--sensitive true`) makes the private key non-exportable; omitting it or `--sensitive false` leaves it exportable, including on an HSM
 
 Possible values:  `"true", "false"`
 
@@ -4437,7 +4437,7 @@ Create a new RSA key pair
 
 ` <PRIVATE_KEY_ID>` The unique id of the private key; a random uuid is generated if not specified
 
-`--sensitive <SENSITIVE>` Sensitive: `--sensitive` (or `--sensitive true`) makes the private key non-exportable; `--sensitive false` explicitly allows its export, including on an HSM, where keys are sensitive (non-extractable) by default
+`--sensitive <SENSITIVE>` Sensitive: `--sensitive` (or `--sensitive true`) makes the private key non-exportable; omitting it or `--sensitive false` leaves it exportable, including on an HSM
 
 Possible values:  `"true", "false"`
 
@@ -5507,7 +5507,7 @@ Possible values:  `"chacha20", "aes", "sha3", "shake"` [default: `"aes"`]
 
 ` <KEY_ID>` The unique id of the key; a random uuid is generated if not specified
 
-`--sensitive <SENSITIVE>` Sensitive: `--sensitive` (or `--sensitive true`) makes the key non-exportable; `--sensitive false` explicitly allows its export, including on an HSM, where keys are sensitive (non-extractable) by default
+`--sensitive <SENSITIVE>` Sensitive: `--sensitive` (or `--sensitive true`) makes the key non-exportable; omitting it or `--sensitive false` leaves it exportable, including on an HSM
 
 Possible values:  `"true", "false"`
 

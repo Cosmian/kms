@@ -116,10 +116,10 @@ pub(super) async fn test_hsm_export_key_bytes() -> KResult<()> {
     Ok(())
 }
 
-/// An HSM AES key created WITHOUT a `Sensitive` attribute is sensitive and non-extractable by
-/// default (issue #1490): the export is refused and the server only holds an empty stub whose
-/// `Sensitive` attribute is `true`.
-pub(super) async fn test_hsm_default_key_is_sensitive() -> KResult<()> {
+/// An HSM AES key created WITHOUT a `Sensitive` attribute is not sensitive (KMIP 2.1 section
+/// 4.55: the server sets `False` when the client omits it): it is extractable and can be
+/// exported.
+pub(super) async fn test_hsm_default_key_is_not_sensitive() -> KResult<()> {
     let owner = Uuid::new_v4().to_string();
     let mut clap_config = hsm_clap_config(&owner, None)?;
     clap_config.db.sqlite_path = get_tmp_sqlite_path();
@@ -144,20 +144,8 @@ pub(super) async fn test_hsm_default_key_is_sensitive() -> KResult<()> {
     )
     .await?;
 
-    let err = export_object(&kms, &owner, &uid)
-        .await
-        .expect_err("an HSM key created without Sensitive must not be exportable");
-    assert!(
-        matches!(err, KmsError::Kmip21Error(ErrorReason::Sensitive, _)),
-        "unexpected error: {err}"
-    );
-    let stub = kms
-        .database
-        .retrieve_object_arc(&uid)
-        .await?
-        .ok_or_else(|| KmsError::ServerError("HSM key not found".to_owned()))?;
-    assert_eq!(stub.attributes().sensitive, Some(true));
-    assert!(stub.object().key_block()?.key_bytes()?.is_empty());
+    let exported = export_object(&kms, &owner, &uid).await?;
+    assert_eq!(exported.key_block()?.key_bytes()?.len(), 32);
 
     delete_key(&uid, &owner, &kms).await?;
     Ok(())
