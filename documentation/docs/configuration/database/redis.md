@@ -6,6 +6,8 @@ Redis-with-Findex combines application-level encryption with encrypted, searchab
 !!! warning "Non-FIPS only"
     Redis-with-Findex is gated behind the `non-fips` feature and is **not available in FIPS mode**.
 
+![Redis with Findex: keys derived in the KMS, only ciphertext in Redis](diagrams/redis_overview.svg)
+
 ## Configuration
 
 Redis-with-Findex requires the database URL and a master password:
@@ -69,32 +71,7 @@ The master password never leaves the KMS server; only the derived keys are used 
 
 The sequence diagram below shows how the Eviden KMS connects to Redis, initializes cryptographic keys in memory, and performs encrypted storage and indexing operations:
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Client as KMS Client (CLI / REST / KMIP)
-    participant KMS as Eviden KMS Server (Enclave / Confidential VM)
-    participant Findex as Cosmian Findex Engine
-    participant Redis as Redis Server (Remote / Untrusted)
-
-    Note over KMS,Redis: Startup & In-Memory Key Derivation
-    KMS->>Redis: TCP / TLS Connect & AUTH
-    Redis-->>KMS: Connection established
-    KMS->>Redis: Read (or create) the KDF salt (kms_kdf_salt)
-    KMS->>KMS: Derive Master Key via Argon2 (salt: kms_kdf_salt)
-    KMS->>KMS: Derive Database Key via Master Key (AES-256-GCM)
-    KMS->>Redis: Check metadata keys (db_state, db_version)
-    Redis-->>KMS: State: ready
-
-    Note over Client,Redis: Storing an Object (e.g. Create Key)
-    Client->>KMS: Create AES key request
-    KMS->>KMS: Encrypt object data with DB Key (AES-256-GCM)
-    KMS->>Findex: Generate encrypted search tokens for tags & attributes
-    Findex-->>KMS: Encrypted index entries
-    KMS->>Redis: SET encrypted object by UID & update Findex keys
-    Redis-->>KMS: OK (Redis never sees plaintext key material or search terms)
-    KMS-->>Client: Key created (returns UID)
-```
+![Redis with Findex: startup key derivation and encrypted object storage](diagrams/redis_startup-and-store.svg)
 
 ### Concurrent writes
 

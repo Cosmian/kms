@@ -2,6 +2,8 @@
 
 `p11perftest` is a vendor-neutral PKCS#11 benchmarking utility (Mastercard, v3.16.0+) that measures cryptographic operation performance directly at the Cryptoki C API level. This page documents the command syntax for running p11perftest against each HSM backend supported by Eviden KMS.
 
+![p11perftest drives a vendor PKCS#11 library against an HSM backend](diagrams/p11perftest_overview.svg)
+
 ## Prerequisites
 
 - `p11perftest` binary installed and in `$PATH` (from vendor or `apt install opensc-pkcs11` family)

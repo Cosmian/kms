@@ -144,6 +144,7 @@ Orchestrators delegate to or reuse specialist skills; they never repeat a whole 
 | Skill | Command | Description |
 |-------|---------|-------------|
 | Docs Writer | `/docs-writer` | Diátaxis expert: Tutorial / How-To / Reference / Explanation. Adapted to `documentation/docs/` + mdBook nav (`SUMMARY.md` + `nav.yml`). |
+| Docs Diagrams | `/docs-diagrams` | Introduction SVG diagram + sequence diagrams for every mdBook page; `check_svg_diagrams.py --coverage` lists the pages still missing one. |
 | ADR | `/adr` | Create an Architectural Decision Record under `documentation/adr/`. |
 
 ### UI / Frontend

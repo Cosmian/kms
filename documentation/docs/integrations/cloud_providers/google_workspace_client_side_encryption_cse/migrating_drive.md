@@ -5,6 +5,8 @@ This guide explains how to migrate encrypted content in Google Drive to a new ke
 For a complete overview of Google's migration flow and all available options, refer to
 [Google's official technical documentation](https://support.google.com/a/answer/12850453#migrate).
 
+![Google Drive migration with the Eviden KMS as KACLS](diagrams/migrating_drive_overview.svg)
+
 ## Eviden KMS migration support and configuration
 
 Eviden KMS supports the Google Client-Side Encryption (CSE) migration process by implementing the required endpoints, including:
@@ -37,6 +39,8 @@ against the keys published by the whitelisted KACLS at `<url>/certs`, and it is 
 - its `resource_name` claim equals the `resource_name` of the request.
 
 A whitelisted KACLS token is a migration token only: it is never accepted by the other CSE endpoints nor by the KMIP API.
+
+![Google Drive migration: rewrap through privilegedunwrap](diagrams/migrating_drive_rewrap.svg)
 
 ## Privileged endpoints and `google_cse_privileged_users`
 

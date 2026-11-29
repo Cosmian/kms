@@ -13,6 +13,8 @@ interval has elapsed — without any operator action.
 
 ---
 
+![Auto-rotation: policy on the key, scheduler in the KMS, keys rotated in storage](diagrams/auto_rotation_policy_overview.svg)
+
 ## Rotation policy attributes
 
 All rotation-policy state is stored as vendor-extension KMIP attributes on
@@ -136,6 +138,8 @@ On each tick, the scheduler:
 4. Emits an OpenTelemetry counter `kms.key.auto_rotation` labelled with `uid`
    and `algorithm` for each successful rotation.
 
+![Scheduler tick: select due keys, rotate them and count each rotation](diagrams/auto_rotation_policy_scheduler-tick.svg)
+
 HSM keys are rotated too, under a different due rule; see [HSM keysets reference — Due rule](hsm_keysets_reference.md#due-rule).
 
 ### Attribute changes on auto-rotation
@@ -165,6 +169,8 @@ HSM keys are rotated too, under a different due rule; see [HSM keysets reference
 ---
 
 ## End-to-end setup
+
+![End-to-end setup: create a keyset key, attach a policy, enable the scheduler](diagrams/auto_rotation_policy_setup-flow.svg)
 
 ### Step 1 — Create a key in a keyset
 

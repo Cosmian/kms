@@ -1,5 +1,7 @@
 # Decrypt
 
+![Decrypt: key lookup, key checks and decryption](diagrams/decrypt_overview.svg)
+
 ## Specification
 
 This operation requests the server to perform a decryption operation on the provided data using a Managed Cryptographic
@@ -38,6 +40,8 @@ part that changes them fails with `Invalid Field`. `Init Indicator` and `Final I
 `Correlation Value` make a single-part request. The `Correlation Value` is bound to the user, the operation and the
 key. The AEAD tag may be sent on the first or the final part; a final part with no tag fails with `Invalid Field`.
 Non-symmetric keys, HSM keys, XTS, key wrapping, GCM-SIV and pure ChaCha20 fail with `Feature Not Supported`.
+
+![Multi-part decryption: init, correlation value and final part](diagrams/decrypt_multi-part.svg)
 
 !!! warning "Plaintext is unauthenticated until the final part succeeds"
     As the KMIP profiles require, every part returns its plaintext at once. With an AEAD cipher the

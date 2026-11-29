@@ -5,6 +5,8 @@ VAST Data storage clusters use KMIP for external encryption key management
 data encryption keys (DEKs) and key encryption keys (KEKs) are centrally
 managed, audited, and never stored unprotected on the storage appliance.
 
+![VAST Data cluster managing encryption keys in Eviden KMS over KMIP](diagrams/vast_data_overview.svg)
+
 ---
 
 ## Overview
@@ -42,53 +44,7 @@ lifecycle management:
 The following sequence diagram shows the complete lifecycle as observed in
 production logs (June 2026):
 
-```mermaid
-sequenceDiagram
-    participant V as VAST Data
-    participant K as Eviden KMS
-
-    Note over V,K: Session Start
-    V->>K: DiscoverVersions (KMIP 1.4)
-
-    Note over V,K: Key Creation (per encrypted path, 2–3 keys)
-    loop For each key in group
-        V->>K: Create (AES-256 SymmetricKey)
-        V->>K: AddAttribute (Name)
-        V->>K: AddAttribute (ObjectGroup)
-        V->>K: AddAttribute (OperationPolicyName)
-        V->>K: Activate
-    end
-
-    Note over V,K: Initial Key Fetch
-    loop For each key
-        V->>K: Locate (by name)
-        V->>K: Get (plaintext key material)
-    end
-
-    Note over V,K: Continuous Monitoring (~61s interval)
-    loop Forever
-        loop For each key
-            V->>K: Locate (by name)
-            V->>K: GetAttributes (State, ActivationDate)
-        end
-    end
-
-    Note over V,K: Key Rotation (triggered externally)
-    loop For each key to rotate
-        V->>K: Locate (find current key by name)
-        V->>K: ReKey (new UID returned, old key stays Active)
-        V->>K: Locate (verify new key by name)
-        V->>K: Get (fetch new key material)
-    end
-
-    Note over V,K: Key Decommissioning (later, on encrypted path deletion)
-    loop For each key to retire
-        V->>K: Locate (find key by name)
-        V->>K: Revoke (Active → Deactivated)
-        V->>K: Locate (confirm state)
-        V->>K: Destroy (permanently delete)
-    end
-```
+![VAST Data KMIP lifecycle: creation, monitoring, rotation and retirement](diagrams/vast_data_kmip-lifecycle.svg)
 
 ### Key naming convention
 

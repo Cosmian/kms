@@ -14,6 +14,8 @@ This page covers every random byte the server produces, then post-quantum (PQC) 
     `KmsRng` itself is backed by OpenSSL's operating-system-seeded DRBG without an ESV certificate. Furthermore,
     **SLH-DSA and hybrid KEM do not draw seeds from `KmsRng`** (see [How PQC key generation uses `KmsRng`](#how-pqc-key-generation-uses-kmsrng) and [Why hybrid KEM cannot benefit from KmsRng PQC ESV properties](#why-hybrid-kem-cannot-benefit-from-kmsrng-pqc-esv-properties)).
 
+![KmsRng draws from the OpenSSL AES-256 CTR-DRBG hierarchy seeded by the OS](diagrams/random_number_generation_drbg-hierarchy.svg)
+
 ## Summary
 
 | Question | Answer |
@@ -77,20 +79,6 @@ crates construct `KmsRng::new()` locally at no cost.
 | `fill_public_bytes` | `RAND_bytes_ex(…, 256)` | Public | Values that leave the server in clear: nonces, IVs, certificate serials, KMIP `RNGRetrieve`, PKCS#11 `C_GenerateRandom` | Private-DRBG output is never observable. OpenSSL keeps the two instances apart so that a compromise of the public one does not affect the secrecy of private values (`RAND_bytes(3)`); defence in depth, since CTR-DRBG output does not reveal its state |
 | `seeded_csrng` | `RAND_priv_bytes_ex(…, 256)` for a 32-byte seed | Private (seed only) | Third-party APIs that need an infallible `rand_core` RNG: OpenPGP (`pgp` crate), ECIES `SalsaSealBox`, test fixtures | ChaCha12 stream bounded by the 256-bit seed. Its state equals the seed, so it is overwritten when dropped |
 | `reseed` | `RAND_add(seed, len, 0.0)` | Primary | KMIP `RNGSeed` | Additional input of an immediate reseed from the operating system (`crypto/rand/rand_meth.c`); per SP 800-90A r1 §8.7.2 it cannot lower the DRBG's security strength and is credited with zero bits of entropy. `RAND_add` returns `void`: a failed reseed is not reported to the caller, but a DRBG whose entropy source fails refuses later generate calls. Cost about 0.6 µs, plus about 3 µs on the next generate call (FIPS build, Apple M-series), so `RNGSeed` has no rate limit of its own |
-
-```mermaid
-flowchart LR
-    OS["Operating system<br/>entropy source"] --> P
-    subgraph OpenSSL["OpenSSL DRBG hierarchy (AES-256 CTR-DRBG)"]
-        P["Primary DRBG"] --> PRIV["Private DRBG<br/>(per thread)"]
-        P --> PUB["Public DRBG<br/>(per thread)"]
-    end
-    PRIV -- "256-bit request" --> FB["fill_bytes / random_vec<br/>keys, seeds, KEKs, tokens"]
-    PRIV -- "32-byte seed" --> CS["seeded_csrng<br/>ChaCha12, wiped on drop"]
-    CS --> TP["OpenPGP<br/>ECIES SalsaSealBox"]
-    PUB -- "256-bit request" --> FP["fill_public_bytes<br/>nonces, IVs, serials,<br/>RNGRetrieve, C_GenerateRandom"]
-    RS["reseed<br/>KMIP RNGSeed"] -- "additional input" --> P
-```
 
 Every generate call requests 256 bits of security strength (SP 800-133r2 §4; SP 800-90A r1 §9.3.1 makes
 the DRBG return an error if it cannot provide it), so a weaker DRBG fails closed instead of silently
@@ -171,24 +159,7 @@ key-pair rekeying, and certificate generation:
   Consequently, production SLH-DSA keys are generated unseeded via `EVP_PKEY_Q_keygen`, drawing directly from OpenSSL's DRBG.
 - **Hybrid KEM**: Neither X25519-ML-KEM-768 nor X448-ML-KEM-1024 accepts a seed parameter (see details below).
 
-```mermaid
-flowchart TD
-    A["Symmetric keys, serials,<br/>split keys, RNGRetrieve"]
-    B["KmsRng<br/>RAND_priv_bytes_ex / RAND_bytes_ex"]
-    C["PQC key generation<br/>ML-KEM, ML-DSA"]
-    D["PQC key generation<br/>SLH-DSA, Hybrid KEM"]
-    E["OpenSSL EVP_PKEY_CTX<br/>set_params seed"]
-    F["OpenSSL EVP_PKEY_Q_keygen<br/>unseeded"]
-    G["OpenSSL default DRBG<br/>seeded from the OS"]
-
-    A --> B
-    B --> G
-    C -- "with KmsRng" --> B
-    B -- "64B or 32B seed" --> E
-    E --> G
-    D --> F
-    F --> G
-```
+![Which KmsRng and OpenSSL paths feed each key generation, to the default DRBG](diagrams/random_number_generation_pqc-entropy.svg)
 
 ## Why hybrid KEM cannot benefit from KmsRng PQC ESV properties
 

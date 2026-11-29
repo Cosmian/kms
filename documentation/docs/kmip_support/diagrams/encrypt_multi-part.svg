@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="368" viewBox="0 0 820 368" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Multi-part encryption: init, correlation value and final part</title>
+  <desc id="d">The client sends the first Encrypt part with Init Indicator and receives ciphertext, the server-generated IV and a Correlation Value. Later parts send the Correlation Value back. The final part sets Final Indicator and returns the last ciphertext with the authentication tag.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="200" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="600" y="16" width="200" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+          <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+            <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+          </g>
+        </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+          <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="4" width="16" height="16" rx="3"/>
+            <circle cx="12" cy="10.5" r="2.3"/>
+            <path d="M12 12.8V17M12 15h2"/>
+          </g>
+        </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="120" y1="68" x2="120" y2="356"/>
+    <line class="life" x1="700" y1="68" x2="700" y2="356"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M120 108L695 108" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M700 152L125 152" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M120 196L695 196" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M700 240L125 240" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M120 284L695 284" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M700 328L125 328" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="200" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="200" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="34" y="33" width="20" height="20"/>
+    <text class="t" x="62" y="49">ckms or KMIP client</text>
+    <rect x="600" y="16" width="200" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="600" y="16" width="200" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="614" y="33" width="20" height="20"/>
+    <text class="t" x="642" y="49">Eviden KMS</text>
+    <rect x="695" y="100" width="10" height="60" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="695" y="188" width="10" height="60" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="695" y="276" width="10" height="60" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="410" y="100" text-anchor="middle">Encrypt part 1: Init Indicator, parameters, Data</text>
+    <circle cx="142" cy="108" r="10" fill="#f14611"/>
+    <text class="num" x="142" y="112" text-anchor="middle">1</text>
+    <text class="lbl" x="410" y="144" text-anchor="middle">Ciphertext of part 1 + server-generated IV + Correlation Value</text>
+    <text class="lbl" x="410" y="188" text-anchor="middle">Encrypt part 2: Correlation Value, Data</text>
+    <circle cx="142" cy="196" r="10" fill="#f14611"/>
+    <text class="num" x="142" y="200" text-anchor="middle">2</text>
+    <text class="lbl" x="410" y="232" text-anchor="middle">Ciphertext of part 2</text>
+    <text class="lbl" x="410" y="276" text-anchor="middle">Encrypt last part: Correlation Value, Final Indicator, Data</text>
+    <circle cx="142" cy="284" r="10" fill="#f14611"/>
+    <text class="num" x="142" y="288" text-anchor="middle">3</text>
+    <text class="lbl" x="410" y="320" text-anchor="middle">Last ciphertext + authentication tag</text>
+  </g>
+</svg>

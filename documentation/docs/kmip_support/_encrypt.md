@@ -1,5 +1,7 @@
 # Encrypt
 
+![Encrypt: key lookup, key checks and encryption](diagrams/encrypt_overview.svg)
+
 ## Specification
 
 This operation requests the server to perform an encryption operation on the provided data using a Managed Cryptographic
@@ -32,6 +34,8 @@ ciphertext; a server-generated IV comes with the first part and the authenticati
 symmetric keys can be used for multi-part encryption (`Feature Not Supported` otherwise). Bulk encryption of several
 items always uses a fresh random IV per item: a request that supplies an IV for several items is rejected with
 `Invalid Field`.
+
+![Multi-part encryption: init, correlation value and final part](diagrams/encrypt_multi-part.svg)
 
 IV and tag rules:
 

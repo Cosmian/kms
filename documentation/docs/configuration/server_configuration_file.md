@@ -3,6 +3,8 @@
 The KMS server can be configured using a TOML file. When a configuration file is provided,
 the [command line arguments](./server_cli.md) are ignored (except `--help` / `--version`).
 
+![The KMS loads one TOML file, created by the wizard or by hand](diagrams/server_configuration_file_overview.svg)
+
 ## Interactive configuration wizard
 
 The fastest way to create a valid configuration file is the built-in interactive wizard:
@@ -10,6 +12,8 @@ The fastest way to create a valid configuration file is the built-in interactive
 ```bash
 cosmian_kms configure
 ```
+
+![Interactive wizard: questions, optional PKI, kms.toml written](diagrams/server_configuration_file_wizard.svg)
 
 The wizard guides you step-by-step through all configuration sections:
 
@@ -838,6 +842,8 @@ failure_mode = "continue"
 
 Cross-Origin Resource Sharing (CORS) controls which browser origins are allowed
 to make requests to the KMS HTTP API.
+
+![CORS check of a browser request against the allow-list](diagrams/server_configuration_file_cors.svg)
 
 When `cors_allowed_origins` is **not** set in the configuration file, CLI, or
 environment, the server builds the allowed-origins list automatically:

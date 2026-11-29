@@ -6,29 +6,7 @@ A deployment is therefore two choices: **which database**, and **how clients rea
 usual profiles, from the simplest to the most available, and what each one gives and does not give. To serve clients
 from several regions, each with its own database, see [Profile 6](#profile-6-multi-region-active-active).
 
-```mermaid
-%%{init: {"flowchart": {"curve": "linear"}}}%%
-flowchart LR
-    classDef client fill:#e1d5e7,stroke:#9673a6,stroke-width:2px,color:#000
-    classDef entry fill:#dae8fc,stroke:#6c8ebf,stroke-width:2px,color:#000
-    classDef kms fill:#d5e8d4,stroke:#82b366,stroke-width:2px,color:#000
-    classDef db fill:#ffe6cc,stroke:#d79b00,stroke-width:2px,color:#000
-
-    clients["💻 Clients<br/>(KMIP / HTTPS)"]:::client
-    entry["🔀 Single entry point<br/>(load balancer,<br/>VIP or DNS name)"]:::entry
-
-    subgraph kms_cluster["🛡️ KMS nodes (stateless)"]
-        node1["Eviden KMS<br/>Node 1"]:::kms
-        node2["Eviden KMS<br/>Node 2"]:::kms
-        nodeN["Eviden KMS<br/>Node n"]:::kms
-    end
-
-    db[("🗄️ Shared database<br/>PostgreSQL,<br/>MySQL or MariaDB")]:::db
-
-    clients --> entry
-    entry --> node1 & node2 & nodeN
-    node1 & node2 & nodeN -->|"database connection"| db
-```
+![Clients reach stateless KMS nodes through one entry point, sharing one database](diagrams/high_availability_mode_overview.svg)
 
 The connection from the nodes to PostgreSQL and MySQL/MariaDB can be secured with TLS: see
 [Securing database connections](../configuration/database/tls_mtls.md).
@@ -54,37 +32,7 @@ region, with its own database in each region: a PostgreSQL database per region r
 region of a MySQL Galera cluster spanning the regions (see
 [MySQL with Galera](../configuration/database/multi_region.md#mysql-with-galera)).
 
-```mermaid
-%%{init: {"flowchart": {"curve": "linear"}}}%%
-flowchart TD
-    classDef question fill:#dae8fc,stroke:#6c8ebf,stroke-width:2px,color:#000
-    classDef profile fill:#d5e8d4,stroke:#82b366,stroke-width:2px,color:#000
-
-    vm{"Run the KMS in a<br/>Cosmian<br/>confidential VM?"}:::question
-    start{"More than one<br/>KMS node?"}:::question
-    where{"Where do the<br/>nodes run?"}:::question
-    spread{"Spread the load<br/>over all nodes?"}:::question
-
-    p1["Profile 1<br/>Single node"]:::profile
-    p2["Profile 2<br/>Cloud load balancer"]:::profile
-    p3["Profile 3<br/>Round-robin DNS"]:::profile
-    p4["Profile 4<br/>Keepalived only"]:::profile
-    p5["Profile 5<br/>HAProxy (+ Keepalived)"]:::profile
-    p6["Profile 6<br/>Multi-region active-active"]:::profile
-    regions{"Serve clients from<br/>several regions?"}:::question
-
-    vm -->|yes: one VM| p1
-    vm -->|no| regions
-    regions -->|"yes, one database<br/>per region"| p6
-    regions -->|no| start
-    start -->|no| p1
-    start -->|yes| where
-    where -->|cloud, managed<br/>load balancer| p2
-    where -->|no load balancer,<br/>no failover needed| p3
-    where -->|on premises| spread
-    spread -->|no, failover is enough| p4
-    spread -->|yes| p5
-```
+![Choosing a deployment profile](diagrams/high_availability_mode_profile-chooser.svg)
 
 `cosmian_kms configure` asks these questions first, then restricts the database choice to the profile,
 writes `region_role` for profile 6 and prints the profile's operating notes.
@@ -139,25 +87,7 @@ Findex database, are not supported for now.
 
 ## Profile 2: cloud load balancer
 
-```mermaid
-%%{init: {"flowchart": {"curve": "linear"}}}%%
-flowchart TB
-    classDef client fill:#e1d5e7,stroke:#9673a6,stroke-width:2px,color:#000
-    classDef lb fill:#dae8fc,stroke:#6c8ebf,stroke-width:2px,color:#000
-    classDef kms fill:#d5e8d4,stroke:#82b366,stroke-width:2px,color:#000
-    classDef db fill:#ffe6cc,stroke:#d79b00,stroke-width:2px,color:#000
-
-    clients["💻 Clients (KMIP / HTTPS)"]:::client
-    lb["🔀 Cloud load balancer<br/>one address<br/>health check: /health"]:::lb
-    node1["KMS node 1"]:::kms
-    node2["KMS node 2"]:::kms
-    nodeN["KMS node n"]:::kms
-    db[("🗄️ Shared database")]:::db
-
-    clients --> lb
-    lb --> node1 & node2 & nodeN
-    node1 & node2 & nodeN --> db
-```
+![Profile 2: clients reach the nodes through a cloud load balancer](diagrams/high_availability_mode_cloud-lb.svg)
 
 Use a managed load balancer of your cloud provider, in front of the nodes:
 
@@ -179,27 +109,7 @@ checks at the DNS provider.
 
 ## Profile 4: Keepalived only
 
-```mermaid
-%%{init: {"flowchart": {"curve": "linear"}}}%%
-flowchart TB
-    classDef client fill:#e1d5e7,stroke:#9673a6,stroke-width:2px,color:#000
-    classDef vip fill:#f8cecc,stroke:#b85450,stroke-width:2px,stroke-dasharray: 5 5,color:#000
-    classDef kms fill:#d5e8d4,stroke:#82b366,stroke-width:2px,color:#000
-    classDef idle fill:#f5f5f5,stroke:#999,stroke-width:2px,color:#000
-    classDef db fill:#ffe6cc,stroke:#d79b00,stroke-width:2px,color:#000
-
-    clients["💻 Clients (KMIP / HTTPS)"]:::client
-    vip["🌐 Virtual IP (VIP)"]:::vip
-    node1["Node 1 (MASTER)<br/>KMS + Keepalived"]:::kms
-    node2["Node 2 (BACKUP)<br/>KMS + Keepalived"]:::idle
-    db[("🗄️ Shared database")]:::db
-
-    clients --> vip
-    vip -.->|held by the MASTER| node1
-    vip -.->|taken over<br/>if node 1 fails| node2
-    node1 --> db
-    node2 --> db
-```
+![Profile 4: a virtual IP held by the Keepalived MASTER node](diagrams/high_availability_mode_keepalived.svg)
 
 The Keepalived instances of the nodes talk to each other with VRRP to agree on which node holds the VIP.
 
@@ -287,34 +197,7 @@ PostgreSQL nodes replicating to one another with a logical multi-master extensio
 node per region of a MySQL Galera cluster spanning the regions (validated with Percona XtraDB Cluster). Clients use
 the nearest region, which serves reads and writes locally. Inside a region, use one of profiles 2 to 5 for the nodes.
 
-```mermaid
-%%{init: {"flowchart": {"curve": "linear"}}}%%
-flowchart TB
-    classDef client fill:#e1d5e7,stroke:#9673a6,stroke-width:2px,color:#000
-    classDef entry fill:#dae8fc,stroke:#6c8ebf,stroke-width:2px,color:#000
-    classDef kms fill:#d5e8d4,stroke:#82b366,stroke-width:2px,color:#000
-    classDef db fill:#ffe6cc,stroke:#d79b00,stroke-width:2px,color:#000
-
-    clients["💻 Clients"]:::client
-    geo["🌍 Geo DNS or global<br/>load balancer"]:::entry
-
-    subgraph eu["EU — leader region"]
-        lb_eu["🔀 Regional entry point<br/>(profile 2 to 5)"]:::entry
-        kms_eu["🛡️ KMS nodes"]:::kms
-        db_eu[("🗄️ Database EU<br/>(PostgreSQL or<br/>Galera node)")]:::db
-    end
-    subgraph us["US — follower region"]
-        lb_us["🔀 Regional entry point<br/>(profile 2 to 5)"]:::entry
-        kms_us["🛡️ KMS nodes"]:::kms
-        db_us[("🗄️ Database US<br/>(PostgreSQL or<br/>Galera node)")]:::db
-    end
-
-    clients --> geo
-    geo --> lb_eu & lb_us
-    lb_eu --> kms_eu --> db_eu
-    lb_us --> kms_us --> db_us
-    db_eu <-.->|"multi-master<br/>replication"| db_us
-```
+![Profile 6: two regions, each with its own entry point, nodes and database](diagrams/high_availability_mode_multi-region.svg)
 
 What differs from profiles 2 to 5:
 

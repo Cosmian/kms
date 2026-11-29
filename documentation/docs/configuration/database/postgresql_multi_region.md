@@ -7,20 +7,7 @@ The KMS supports multi-region active-active deployments using PostgreSQL with a 
 
 KMS server nodes do not communicate directly with each other over the network. All cross-region state coordination and replication are handled entirely at the database layer:
 
-```mermaid
-graph TD
-    subgraph Region A [Region A - Leader]
-        ClientA[Client / App] --> KMSA[KMS Server Node<br/>--region-role leader]
-        KMSA --> PGA[(PostgreSQL Node A)]
-    end
-
-    subgraph Region B [Region B - Follower]
-        ClientB[Client / App] --> KMSB[KMS Server Node<br/>--region-role follower]
-        KMSB --> PGB[(PostgreSQL Node B)]
-    end
-
-    PGA <-->|Logical Multi-Master Replication<br/>Spock / pgEdge full-mesh| PGB
-```
+![Leader and follower regions with multi-master PostgreSQL replication](diagrams/configuration_multi-region-topology.svg)
 
 The validated topology has two PostgreSQL nodes. Larger meshes are not supported by this deployment profile; see the [replication limits](./multi_region.md#operating-notes).
 
@@ -52,28 +39,7 @@ CRL endpoints and the Crypto Officer ceremony across regions are described in [C
 
 Every other operation (key generation, encryption, decryption, access grants, Locate, etc.) executes locally on any region with no leader dependency.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Alice
-    participant KMS_A as KMS Region A (Leader)
-    participant DB_A as PostgreSQL A
-    participant DB_B as PostgreSQL B
-    participant KMS_B as KMS Region B (Follower)
-    actor Bob
-
-    Note over Alice,KMS_A: Local Object Operation (Region A)
-    Alice->>KMS_A: POST /kmip/2_1 (Create AES Key)
-    KMS_A->>DB_A: INSERT INTO objects ... (State: PreActive/Active)
-    KMS_A-->>Alice: 200 OK (Key UID)
-    DB_A-->>DB_B: Asynchronous Logical Replication (Spock)
-
-    Note over Bob,KMS_B: Local Crypto Operation on Follower
-    Bob->>KMS_B: POST /kmip/2_1 (Encrypt with Key UID)
-    KMS_B->>DB_B: SELECT FROM objects WHERE uid = ...
-    DB_B-->>KMS_B: Object found (replicated)
-    KMS_B-->>Bob: 200 OK (Ciphertext)
-```
+![Object created in region A and used from region B after replication](diagrams/configuration_object-replication.svg)
 
 ## State conflict resolution (lifecycle event log)
 

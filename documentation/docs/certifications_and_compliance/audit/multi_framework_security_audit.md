@@ -5,6 +5,8 @@
 **Repository**: `kms` — branch `feat/split_key`
 **Commit**: `a02a3ebbe`
 
+<!-- diagrams: none: auto-generated audit check results (table of PASS/WARN lines), no architecture or flow to draw -->
+
 ## Automated Audit Checks
 
 | Status | Check |

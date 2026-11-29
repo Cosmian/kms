@@ -10,22 +10,7 @@ without ever storing those secrets in a Kubernetes `Secret` object.
     server on **worker nodes** (as a DaemonSet), not on control-plane nodes. It is called by
     the CSI driver whenever a pod is scheduled that references a `SecretProviderClass`.
 
-```mermaid
-sequenceDiagram
-    participant K as kubelet
-    participant D as secrets-store-csi-driver<br/>(DaemonSet)
-    participant P as cosmian-kms-csi-provider<br/>(DaemonSet, Unix socket)
-    participant M as Eviden KMS
-
-    Note over K,M: Pod scheduled with CSI volume
-    K->>D: MountRequest (SecretProviderClass)
-    D->>P: gRPC Mount (objects list)
-    P->>M: KMIP Get (object UID)
-    M-->>P: plaintext secret value
-    P-->>D: MountResponse (files + metadata)
-    D-->>K: tmpfs volume mounted at /mnt/secrets-store/
-    Note over K,M: Secret available as a file inside the pod
-```
+![Secrets Store CSI provider: mounting a KMS secret into a pod](diagrams/csi-provider_mount-flow.svg)
 
 ---
 

@@ -2,6 +2,8 @@
 
 This guide shows how to put an HSM-resident key in a keyset, schedule its rotation, rotate it by hand, use it by keyset address and repair a failed rotation. The exact rules behind each step are in the [HSM keysets reference](hsm_keysets_reference.md).
 
+![HSM key rotation: ckms and the scheduler rotate keys that stay on the HSM](diagrams/hsm_keysets_how_to_overview.svg)
+
 ## Prerequisites
 
 - A KMS server configured with an HSM; see [HSM keys & operations](../../hsm_support/hsm_operations.md) and the page of your HSM model. The examples use the `utimaco` model on slot 0; replace the `hsm::utimaco::0::` prefix with yours (see [Multi-HSM support](../../hsm_support/multi_hsm.md)).
@@ -97,6 +99,8 @@ Decrypt with the base UID: the server tries each generation, newest first, so da
 ```bash
 ckms sym decrypt --key-id hsm::utimaco::0::my-aes-key --output-file data.out data.enc
 ```
+
+![Decrypt by base UID: the KMS tries each generation, newest first](diagrams/hsm_keysets_how_to_decrypt.svg)
 
 Decrypting with a mode that cannot detect a wrong key (for example `--data-encryption-algorithm aes-cbc`) is refused for the base UID. Name the generation that encrypted the data instead:
 

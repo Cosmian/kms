@@ -1,5 +1,7 @@
 # Mac
 
+![Mac: key check, algorithm selection and MAC computation](diagrams/mac_overview.svg)
+
 ## Specification
 
 This operation requests the server to perform a Message Authentication Code (MAC) operation on provided data using a specified MAC key and algorithm.
@@ -146,6 +148,8 @@ ckms mac --mac-key-id 027cced1-ff2b-4bd3-a200-db1041583bdc --algorithm sha3-512 
 Computing MAC for a large file in multiple parts using HMAC-SHA-256. The Init response returns a 16-byte random
 Correlation Value; every later part sends it back unchanged. The MAC shown is the one of the
 `hmac_sha256_multi_part` test vector, computed with that vector's key.
+
+![Stream MAC: Init, middle and Final parts with a Correlation Value](diagrams/mac_stream.svg)
 
 Corresponding [KMS CLI](../kms_clients/index.md) commands:
 

@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="496" viewBox="0 0 820 496" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Google Drive migration with the Eviden KMS as KACLS</title>
+  <desc id="d">Google calls rewrap on the Eviden KMS. The KMS signs a kacls-migration JWT with its google_cse_rsa key and calls privilegedunwrap on the original KACLS, which verifies the JWT against the KMS public keys served at /google_cse/certs. The KMS accepts migrations only from whitelisted KACLS and privileged users.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+    <feOffset in="b" dy="1" result="o"/>
+    <feComponentTransfer in="o" result="a">
+      <feFuncA type="linear" slope=".18"/>
+    </feComponentTransfer>
+    <feMerge>
+      <feMergeNode in="a"/>
+      <feMergeNode in="SourceGraphic"/>
+    </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1"><rect x="272" y="176" width="290" height="96" rx="10"/></clipPath>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="136" width="788" height="152" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="28" y="156" fill="#f14611">EVIDEN KMS - KACLS /GOOGLE_CSE</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M417 96L417 176" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M272 224L232 224" marker-end="url(#ah)"/>
+    <path class="edge" d="M602 224L562 224" marker-end="url(#ah)"/>
+    <path class="edge" d="M340 272L340 400" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M500 400L500 272" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="282" y="24" width="270" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cloud" x="294" y="50" width="20" height="20"/>
+    <text class="t" x="322" y="56">Google</text>
+    <text class="s" x="322" y="72">Drive client-side encryption</text>
+    <rect x="32" y="176" width="200" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="44" y="214" width="20" height="20"/>
+    <text class="t" x="72" y="212">Migration keys</text>
+    <text class="s" x="72" y="228">google_cse_rsa</text>
+    <text class="s" x="72" y="244">google_cse_rsa_pk</text>
+    <rect x="272" y="176" width="290" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="272" y="176" width="290" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="284" y="214" width="20" height="20"/>
+    <text class="t" x="312" y="204">CSE endpoints</text>
+    <text class="s" x="312" y="220">POST /google_cse/rewrap</text>
+    <text class="s" x="312" y="236">POST /google_cse/privilegedunwrap</text>
+    <text class="s" x="312" y="252">GET /google_cse/certs (JWKS)</text>
+    <rect x="602" y="176" width="186" height="96" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-shield" x="614" y="214" width="20" height="20"/>
+    <text class="t" x="642" y="212">Access control</text>
+    <text class="s" x="642" y="228">KACLS whitelist</text>
+    <text class="s" x="642" y="244">privileged users</text>
+    <rect x="282" y="400" width="270" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="294" y="426" width="20" height="20"/>
+    <text class="t" x="322" y="432">Other KACLS</text>
+    <text class="s" x="322" y="448">original KACLS (source)</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="319.3" y="106" width="195.4" height="22" rx="9"/>
+    <text class="lbl" x="417" y="121" text-anchor="middle">rewrap + authorization JWT</text>
+    <rect class="pill" x="249.2" y="297" width="181.6" height="38" rx="9"/>
+    <text class="lbl" x="340" y="312" text-anchor="middle">privilegedunwrap</text>
+    <text class="lbl" x="340" y="328" text-anchor="middle">JWT, aud kacls-migration</text>
+    <rect class="pill" x="419.55" y="345" width="160.9" height="38" rx="9"/>
+    <text class="lbl" x="500" y="360" text-anchor="middle">GET /google_cse/certs</text>
+    <text class="lbl" x="500" y="376" text-anchor="middle">verify the JWT</text>
+  </g>
+</svg>

@@ -12,6 +12,8 @@ does not support macOS.
 > is Cosmian consuming AWS's own HSM hardware as one of its backend HSM vendors — the same
 > direction as the Utimaco, Proteccio, Crypt2Pay, and SmartCard HSM integrations.
 
+![The KMS reaches AWS CloudHSM through the CloudHSM PKCS#11 library](diagrams/aws_cloudhsm_overview.svg)
+
 ## AWS CloudHSM client setup
 
 To use AWS CloudHSM with the KMS, install the **AWS CloudHSM Client SDK 5 PKCS#11 library**

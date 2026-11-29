@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="598" viewBox="0 0 820 598" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Encrypt with a caller-supplied IV</title>
+  <desc id="d">A KMIP client or ckms sends an AES-GCM Encrypt with an IV. Eviden KMS answers an error if a caller IV is not allowed (FIPS build on a production HSM, or profile without supports_caller_iv), or if the IV has the wrong length or is all zero. Otherwise it calls the HSM with the caller IV; if the HSM returns a different IV the KMS answers an error, else it returns IV, ciphertext and tag.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="290" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="34" y="388" width="752" height="156" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M34 388h39.2v14l-8 8h-31.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line x1="34" y1="472" x2="786" y2="472" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <rect x="26" y="124" width="768" height="432" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M26 124h39.2v14l-8 8h-31.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line x1="26" y1="192" x2="794" y2="192" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <line x1="26" y1="258" x2="794" y2="258" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <line class="life" x1="140" y1="68" x2="140" y2="574"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="574"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="574"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 96L410 96" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M410 168L140 168" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M410 234L140 234" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M410 316L680 316" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 360L410 360" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M410 448L140 448" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M410 514L140 514" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="54" y="34" width="20" height="20"/>
+    <text class="t" x="82" y="49">KMIP client or ckms</text>
+    <rect x="290" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="290" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="358" y="34" width="20" height="20"/>
+    <text class="t" x="386" y="49">Eviden KMS</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-hsm" x="655" y="34" width="20" height="20"/>
+    <text class="t" x="683" y="49">HSM</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="275.0" y="88" text-anchor="middle">Encrypt (AES-GCM, IV)</text>
+    <text class="lbl" x="275.0" y="160" text-anchor="middle">Error: the HSM must generate the IV</text>
+    <text class="lbl" x="275.0" y="226" text-anchor="middle">Error: invalid IV</text>
+    <text class="lbl" x="545.0" y="292" text-anchor="middle">C_EncryptInit and C_Encrypt</text>
+    <text class="lbl" x="545.0" y="308" text-anchor="middle">(CKM_AES_GCM with the caller IV)</text>
+    <text class="lbl" x="545.0" y="352" text-anchor="middle">ciphertext and tag</text>
+    <text class="lbl" x="275.0" y="424" text-anchor="middle">Error: the HSM changed the</text>
+    <text class="lbl" x="275.0" y="440" text-anchor="middle">caller-supplied IV</text>
+    <text class="lbl" x="275.0" y="506" text-anchor="middle">IV, ciphertext and tag</text>
+    <text class="zl" x="42" y="404">ALT</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="81.2" y="404">[HSM returned a different IV]</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="42" y="488">[IV unchanged]</text>
+    <text class="zl" x="34" y="140">ALT</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="73.2" y="140">[Caller IV not allowed: FIPS build on a production HSM, or profile without supports_caller_iv]</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="34" y="208">[Wrong length or all-zero IV]</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="34" y="274">[Caller IV allowed]</text>
+  </g>
+</svg>

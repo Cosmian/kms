@@ -3,6 +3,8 @@
 The KMS supports MySQL-compatible databases including MySQL, MariaDB, and Percona XtraDB Cluster.
 All use the same configuration with `database-type=mysql`.
 
+![MySQL, MariaDB and Percona XtraDB Cluster as the KMS database](diagrams/mysql_mariadb_overview.svg)
+
 !!! note Clustering Support
     As of version 5.13.0, the KMS schema includes PRIMARY KEY constraints on all tables,
     making it fully compatible with:

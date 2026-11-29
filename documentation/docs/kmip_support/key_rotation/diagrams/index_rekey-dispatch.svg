@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="592" viewBox="0 0 820 592" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Re-Key dispatch: object type selects the rotation flow, then metadata is updated</title>
+  <desc id="d">A Re-Key, Re-Key Key Pair or ReCertify request is dispatched by object type: a symmetric key without dependants gets a plain rekey, one with WrappingKeyLink dependants gets a wrapping-key rotation, a wrapped one gets a wrapped-key rotation, a private key gets Re-Key Key Pair and a certificate gets ReCertify. All flows then update metadata: generation increments, date, links and the old key becomes Deactivated.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="474" y="488" width="240" height="72" rx="10"/>
+    </clipPath>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="788" height="560" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="28" y="36" fill="#f14611">RE-KEY DISPATCH</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M116 120L116 208" marker-end="url(#ah)"/>
+    <path class="edge" d="M196 248L232 248Q240 248 240 240L240 96Q240 88 248 88L440 88" marker-end="url(#ah)"/>
+    <path class="edge" d="M720 88L748 88"/>
+    <path class="edge" d="M196 248L232 248Q240 248 240 240L240 176Q240 168 248 168L440 168" marker-end="url(#ah)"/>
+    <path class="edge" d="M720 168L748 168"/>
+    <path class="edge" d="M196 248L440 248" marker-end="url(#ah)"/>
+    <path class="edge" d="M720 248L748 248"/>
+    <path class="edge" d="M196 248L232 248Q240 248 240 256L240 320Q240 328 248 328L440 328" marker-end="url(#ah)"/>
+    <path class="edge" d="M720 328L748 328"/>
+    <path class="edge" d="M196 248L232 248Q240 248 240 256L240 400Q240 408 248 408L440 408" marker-end="url(#ah)"/>
+    <path class="edge" d="M720 408L748 408"/>
+    <path class="edge" d="M748 88L748 516Q748 524 740 524L714 524" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="36" y="56" width="160" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="116" y="77" text-anchor="middle">Re-Key</text>
+    <text class="t" x="116" y="93" text-anchor="middle">Re-Key Key Pair</text>
+    <text class="t" x="116" y="109" text-anchor="middle">ReCertify</text>
+    <polygon points="116,208 196,248 116,288 36,248" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="116" y="253" text-anchor="middle">Object type?</text>
+    <rect x="440" y="56" width="280" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="580" y="85" text-anchor="middle">Plain rekey</text>
+    <text class="s" x="580" y="101" text-anchor="middle">(new material, new UID)</text>
+    <rect x="440" y="136" width="280" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="580" y="157" text-anchor="middle">Wrapping-key rotation</text>
+    <text class="s" x="580" y="173" text-anchor="middle">(re-wrap dependants in the same</text>
+    <text class="s" x="580" y="189" text-anchor="middle">atomic commit)</text>
+    <rect x="440" y="216" width="280" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="580" y="245" text-anchor="middle">Wrapped-key rotation</text>
+    <text class="s" x="580" y="261" text-anchor="middle">(unwrap → new material → re-wrap)</text>
+    <rect x="440" y="296" width="280" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="580" y="333" text-anchor="middle">Re-Key Key Pair</text>
+    <rect x="440" y="376" width="280" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="580" y="405" text-anchor="middle">ReCertify</text>
+    <text class="s" x="580" y="421" text-anchor="middle">(same key pair, new cert UID)</text>
+    <rect x="474" y="488" width="240" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="474" y="488" width="240" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="594" y="515" text-anchor="middle">Update metadata</text>
+    <text class="s" x="594" y="531" text-anchor="middle">(generation++, date, links,</text>
+    <text class="s" x="594" y="547" text-anchor="middle">old key → Deactivated)</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="287" y="69" width="106" height="38" rx="9"/>
+    <text class="lbl" x="340" y="85" text-anchor="middle" fill="#1a1a1a">SymmetricKey,</text>
+    <text class="lbl" x="340" y="101" text-anchor="middle" fill="#1a1a1a">no dependants</text>
+    <rect class="pill" x="274" y="141" width="133" height="54" rx="9"/>
+    <text class="lbl" x="340" y="157" text-anchor="middle" fill="#1a1a1a">SymmetricKey, has</text>
+    <text class="lbl" x="340" y="173" text-anchor="middle" fill="#1a1a1a">WrappingKeyLink</text>
+    <text class="lbl" x="340" y="189" text-anchor="middle" fill="#1a1a1a">dependants</text>
+    <rect class="pill" x="287" y="229" width="106" height="38" rx="9"/>
+    <text class="lbl" x="340" y="245" text-anchor="middle" fill="#1a1a1a">SymmetricKey,</text>
+    <text class="lbl" x="340" y="261" text-anchor="middle" fill="#1a1a1a">is wrapped</text>
+    <rect class="pill" x="298" y="317" width="85" height="22" rx="9"/>
+    <text class="lbl" x="340" y="333" text-anchor="middle" fill="#1a1a1a">PrivateKey</text>
+    <rect class="pill" x="294" y="397" width="92" height="22" rx="9"/>
+    <text class="lbl" x="340" y="413" text-anchor="middle" fill="#1a1a1a">Certificate</text>
+  </g>
+</svg>

@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="328" viewBox="0 0 820 328" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">p11perftest drives a vendor PKCS#11 library against an HSM backend</title>
+  <desc id="d">p11perftest loads the vendor PKCS#11 library selected by -l or PKCS11LIB, opens the slot with its PIN and runs the Cryptoki operations directly, without the KMS. The library talks to a software token, a remote HSM or another backend.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="104" width="232" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="292" y="120" width="176" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="516" y="16" width="292" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="516" y="112" width="292" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="516" y="224" width="292" height="88" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-smartcard" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="5.5" width="18" height="13" rx="2"/>
+        <rect x="6" y="9.5" width="4.5" height="3.5" rx=".8"/>
+        <path d="M6 16h6M14 10h4M14 13h4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M244 156L292 156" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M468 156L484 156Q492 156 492 148L492 60Q492 52 500 52L516 52" marker-end="url(#ah)"/>
+    <path class="edge" d="M468 156L516 156" marker-end="url(#ah)"/>
+    <path class="edge" d="M468 156L484 156Q492 156 492 164L492 260Q492 268 500 268L516 268" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="104" width="232" height="104" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="104" width="232" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="76" y="114" width="20" height="20"/>
+    <text class="t" x="141" y="129" text-anchor="middle">p11perftest</text>
+    <text class="s" x="128" y="145" text-anchor="middle">Mastercard, v3.16.0+</text>
+    <text class="s" x="128" y="161" text-anchor="middle">-t threads, -i iterations</text>
+    <text class="s" x="128" y="177" text-anchor="middle">slot -s, PIN -p (or env vars)</text>
+    <text class="s" x="128" y="193" text-anchor="middle">JSON output: -j, -o</text>
+    <rect x="292" y="120" width="176" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="292" y="120" width="176" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <text class="t" x="380" y="145" text-anchor="middle">PKCS#11 library</text>
+    <text class="s" x="380" y="161" text-anchor="middle">Cryptoki C API</text>
+    <text class="s" x="380" y="177" text-anchor="middle">-l / PKCS11LIB</text>
+    <rect x="516" y="16" width="292" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="516" y="16" width="292" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-key" x="596" y="26" width="20" height="20"/>
+    <text class="t" x="675" y="41" text-anchor="middle">Software tokens</text>
+    <text class="s" x="662" y="57" text-anchor="middle">SoftHSMv2: libsofthsm2.so</text>
+    <text class="s" x="662" y="73" text-anchor="middle">Kryoptic: libkryoptic_pkcs11.so</text>
+    <rect x="516" y="112" width="292" height="88" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="516" y="112" width="292" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-hsm" x="604" y="122" width="20" height="20"/>
+    <text class="t" x="675" y="137" text-anchor="middle">Remote HSMs</text>
+    <text class="s" x="662" y="153" text-anchor="middle">AWS CloudHSM: libcloudhsm_pkcs11.so</text>
+    <text class="s" x="662" y="169" text-anchor="middle">GCP Cloud HSM: libkmsp11.so</text>
+    <text class="s" x="662" y="185" text-anchor="middle">Trustway Proteccio: libnethsm.so</text>
+    <rect x="516" y="224" width="292" height="88" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="516" y="224" width="292" height="4" fill="#37474f" clip-path="url(#c5)"/>
+    <use href="#i-smartcard" x="599" y="234" width="20" height="20"/>
+    <text class="t" x="675" y="249" text-anchor="middle">Other backends</text>
+    <text class="s" x="662" y="265" text-anchor="middle">Utimaco: libcs_pkcs11_R3.so</text>
+    <text class="s" x="662" y="281" text-anchor="middle">Crypt2Pay: libpkcs11c2p.so</text>
+    <text class="s" x="662" y="297" text-anchor="middle">SmartCard-HSM: OpenSC library</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

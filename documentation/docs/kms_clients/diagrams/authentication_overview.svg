@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="402" viewBox="0 0 820 402" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">ckms authentication methods towards the KMS server</title>
+  <desc id="d">The ckms CLI reads ckms.toml and connects to the KMS server at server_url, directly or through an optional forward proxy. It can authenticate with no credentials, a bearer or API token, a TLS client certificate, or a token obtained from an identity provider with ckms login.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="16" y="258" width="244" height="128" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="16" y="118" width="180" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="332" y="16" width="236" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="300" y="258" width="236" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="580" y="118" width="224" height="128" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-network" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="5" r="2.2"/>
+        <circle cx="5" cy="19" r="2.2"/>
+        <circle cx="19" cy="19" r="2.2"/>
+        <path d="M12 7.2v4.3M12 11.5L6.4 17M12 11.5l5.6 5.5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M106 258L106 214" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M106 118L106 72Q106 64 114 64L332 64" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M196 166L580 166" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M196 200L272 200Q280 200 280 208L280 290Q280 298 288 298L300 298" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M536 298L684 298Q692 298 692 290L692 246" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="258" width="244" height="128" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="258" width="244" height="4" fill="#2b8a94" clip-path="url(#c1)"/>
+    <use href="#i-doc" x="30" y="273" width="20" height="20"/>
+    <text class="t" x="58" y="288">ckms.toml</text>
+    <text class="s" x="30" y="310">~/.cosmian/ckms.toml</text>
+    <text class="s" x="30" y="326">or the CKMS_CONF path</text>
+    <text class="s" x="30" y="342">server_url, access_token</text>
+    <text class="s" x="30" y="358">TLS client cert (PEM, PKCS#12)</text>
+    <text class="s" x="30" y="374">oauth2_conf, database_secret</text>
+    <rect x="16" y="118" width="180" height="96" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="118" width="180" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-terminal" x="30" y="133" width="20" height="20"/>
+    <text class="t" x="58" y="148">ckms</text>
+    <text class="s" x="30" y="170">login / logout</text>
+    <text class="s" x="30" y="186">configure</text>
+    <rect x="332" y="16" width="236" height="96" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="332" y="16" width="236" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-shield" x="346" y="31" width="20" height="20"/>
+    <text class="t" x="374" y="46">Identity provider</text>
+    <text class="s" x="346" y="68">authorize_url, token_url</text>
+    <text class="s" x="346" y="84">Entra ID, Auth0, Google</text>
+    <rect x="300" y="258" width="236" height="80" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="300" y="258" width="236" height="4" fill="#6e7781" clip-path="url(#c4)"/>
+    <use href="#i-network" x="314" y="273" width="20" height="20"/>
+    <text class="t" x="342" y="288">Forward proxy (optional)</text>
+    <text class="s" x="314" y="310">http_config.proxy_params</text>
+    <rect x="580" y="118" width="224" height="128" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="580" y="118" width="224" height="4" fill="#f14611" clip-path="url(#c5)"/>
+    <use href="#i-kms" x="594" y="133" width="20" height="20"/>
+    <text class="t" x="622" y="148">Eviden KMS</text>
+    <text class="s" x="594" y="170">none (default)</text>
+    <text class="s" x="594" y="186">Bearer JWT or API token</text>
+    <text class="s" x="594" y="202">mTLS: client cert CN</text>
+    <text class="s" x="594" y="218">is the username</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="137" y="44" width="154" height="40" rx="9"/>
+    <text class="lbl" x="214" y="59" text-anchor="middle" fill="#1a1a1a">ckms login:</text>
+    <text class="lbl" x="214" y="75" text-anchor="middle" fill="#1a1a1a">OAuth2 / OIDC (PKCE)</text>
+    <rect class="pill" x="293.75" y="154" width="188" height="24" rx="9"/>
+    <text class="lbl" x="388" y="169" text-anchor="middle" fill="#1a1a1a">server_url (HTTP / HTTPS)</text>
+  </g>
+</svg>

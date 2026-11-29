@@ -7,6 +7,8 @@ and which are not. It covers the KACLS endpoints served by the KMS (`/google_cse
 All the tests marked **Offline** run in a plain `cargo test`: they need no Google account, no
 Google network access and none of the CI secrets. Only one test needs real Google credentials.
 
+![Google CSE automated tests: what runs offline and what needs Google](diagrams/test_coverage_overview.svg)
+
 ## Running the tests
 
 | Scope | Command | Credentials |

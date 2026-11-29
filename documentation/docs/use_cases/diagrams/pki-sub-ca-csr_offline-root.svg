@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="376" viewBox="0 0 820 376" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Sub-CA signing with an offline root KMS</title>
+  <desc id="d">The online KMS, backed by an HSM, creates a sensitive key pair and generates a CSR signed by the HSM key. The file subca.csr is transferred to the offline root KMS, which certifies it with the root key. The sub-CA certificate is transferred back and the online KMS imports it and links it to the key.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+        <path d="M7 8h8M7 11h4"/>
+        <circle cx="17" cy="15.5" r="2.6"/>
+        <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="140" y1="68" x2="140" y2="352"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="352"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 96L168 96Q176 96 176 104L176 110Q176 118 168 118L142 118" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 140L168 140Q176 140 176 148L176 154Q176 162 168 162L142 162" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 184L680 184" marker-end="url(#ah)"/>
+    <path class="edge" d="M680 228L708 228Q716 228 716 236L716 242Q716 250 708 250L682 250" marker-end="url(#ah)"/>
+    <path class="edge" d="M680 272L140 272" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 316L168 316Q176 316 176 324L176 330Q176 338 168 338L142 338" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="88" y="34" width="20" height="20"/>
+    <text class="t" x="116" y="41">Online KMS</text>
+    <text class="s" x="116" y="57">HSM</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#37474f" clip-path="url(#c2)"/>
+    <use href="#i-cert" x="605" y="34" width="20" height="20"/>
+    <text class="t" x="633" y="49">Offline root KMS</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="184.0" y="100">create sensitive key pair</text>
+    <text class="lbl" x="184.0" y="144">generate-csr (signed by the HSM key)</text>
+    <text class="lbl" x="410.0" y="176" text-anchor="middle">subca.csr (file transfer)</text>
+    <text class="lbl" x="670.0" y="232" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">certify the CSR with the root key</text>
+    <text class="lbl" x="410.0" y="264" text-anchor="middle">sub-CA certificate (file transfer)</text>
+    <text class="lbl" x="184.0" y="320">import certificate, link it to the key</text>
+  </g>
+</svg>

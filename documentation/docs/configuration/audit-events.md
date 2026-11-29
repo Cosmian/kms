@@ -3,6 +3,8 @@
 Every audit event has the same fields, whether it is an ordinary KMIP operation or one of the
 system events described below. `ckms audit export` and `ckms audit verify` both read this shape.
 
+![Audit events: every operation and system event joins one hash chain](diagrams/audit-events_overview.svg)
+
 ## Fields
 
 | Field         | Type                                     | Nullable | Description                                                                                                                                      |

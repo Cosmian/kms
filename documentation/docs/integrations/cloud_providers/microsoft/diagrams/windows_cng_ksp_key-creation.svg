@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="336" height="492" viewBox="0 0 336 492" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Windows CNG KSP key creation: from CreatePersistedKey to a persisted KMS key</title>
+  <desc id="d">A new CNG key goes through CreatePersistedKey, which allocates a PendingCreation context, SetKeyProperty and FinalizeKey. Finalizing calls KMS CreateKeyPair and tags the key with cng-ksp::name, so the key exists in KMS in the Persisted state.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="304" height="460" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="28" y="36" fill="#f14611">KEY CREATION</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M168 100L168 164" marker-end="url(#ah)"/>
+    <path class="edge" d="M168 212L168 260" marker-end="url(#ah)"/>
+    <path class="edge" d="M168 308L168 392" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="48" y="52" width="240" height="48" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="168" y="81" text-anchor="middle">CreatePersistedKey</text>
+    <rect x="48" y="164" width="240" height="48" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="168" y="193" text-anchor="middle">SetKeyProperty</text>
+    <rect x="48" y="260" width="240" height="48" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="168" y="289" text-anchor="middle">FinalizeKey</text>
+    <rect x="48" y="392" width="240" height="56" rx="18" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="89" y="410" width="20" height="20"/>
+    <text class="t" x="117" y="417">Key exists in KMS</text>
+    <text class="s" x="117" y="433">(Persisted state)</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="46" y="121" width="244" height="22" rx="9"/>
+    <text class="lbl" x="168" y="137" text-anchor="middle" fill="#1a1a1a">allocates PendingCreation context</text>
+    <rect class="pill" x="67" y="331" width="202" height="38" rx="9"/>
+    <text class="lbl" x="168" y="347" text-anchor="middle" fill="#1a1a1a">calls KMS CreateKeyPair,</text>
+    <text class="lbl" x="168" y="363" text-anchor="middle" fill="#1a1a1a">tags key with cng-ksp::name</text>
+  </g>
+</svg>

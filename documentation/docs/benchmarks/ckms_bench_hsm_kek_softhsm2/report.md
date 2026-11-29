@@ -3,6 +3,8 @@
 **Versions**: `v5.29.0`
 **Generated**: 2026-10-29
 
+![Benchmark architecture](diagrams/architecture.svg)
+
 ---
 
 ## Benchmark Environment
@@ -83,39 +85,6 @@ Vulnerability Vmscape:                   Mitigation; IBPB before exit to userspa
 ---
 
 ## Architecture
-
-```mermaid
-graph TB
-    subgraph cli["Local: ckms CLI"]
-        ckms["<b>ckms load</b>"]
-    end
-
-    subgraph srv["Local KMS Server + SoftHSM2"]
-        kmip["KMIP 2.1<br/>(HTTP)"]
-        crypto["Software Crypto"]
-        kek["KEK<br/>(HSM-resident)"]
-    end
-
-    subgraph hsm["SoftHSM2"]
-        pkcs11["PKCS#11 Slot"]
-        kek_material["KEK Material"]
-    end
-
-    db["Key Storage<br/>(wrapped)"]
-
-    ckms -->|HTTP| kmip
-    kmip --> crypto
-    crypto -->|unwrap| kek
-    kek -->|C_Decrypt| pkcs11
-    pkcs11 --> kek_material
-    crypto --> db
-
-    style ckms fill:#4A90E2
-    style kmip fill:#7ED321
-    style crypto fill:#F5A623
-    style kek fill:#FF6B6B
-    style pkcs11 fill:#BD10E0
-```
 
 **Components**:
 

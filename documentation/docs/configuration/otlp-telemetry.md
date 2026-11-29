@@ -10,6 +10,8 @@ The KMS server can export traces and metering events to any
 > use a file-tailing agent (Vector, Filebeat, Fluent Bit) reading `audit.jsonl`.
 > See [SIEM integration](./siems.md).
 
+![KMS pushes traces and metrics over OTLP to a collector](diagrams/otlp-telemetry_overview.svg)
+
 ---
 
 ## Enabling OTLP

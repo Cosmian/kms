@@ -1,0 +1,242 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1136" viewBox="0 0 820 1136" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">CRL generation on the leader and distribution from any region</title>
+  <desc id="d">An administrator generates a CRL on the leader region, which signs it and stores it in PostgreSQL A; the crls table is replicated asynchronously to PostgreSQL B. A relying party fetches the CRL unauthenticated from the follower, served from memory or from the replicated row, while generation on the follower is refused with 422.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="147" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="282" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="416" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="551" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="686" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c7">
+      <rect x="12" y="1048" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c8">
+      <rect x="147" y="1048" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c9">
+      <rect x="282" y="1048" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c10">
+      <rect x="416" y="1048" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c11">
+      <rect x="551" y="1048" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c12">
+      <rect x="686" y="1048" width="122" height="72" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="18" y="540" width="784" height="238" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M18 540h39.2v14l-8 8h-31.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line x1="18" y1="608" x2="802" y2="608" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <line class="life" x1="73" y1="88" x2="73" y2="1024"/>
+    <line class="life" x1="207.8" y1="88" x2="207.8" y2="1024"/>
+    <line class="life" x1="342.6" y1="88" x2="342.6" y2="1024"/>
+    <line class="life" x1="477.4" y1="88" x2="477.4" y2="1024"/>
+    <line class="life" x1="612.2" y1="88" x2="612.2" y2="1024"/>
+    <line class="life" x1="747" y1="88" x2="747" y2="1024"/>
+    <line class="life" x1="73" y1="1024" x2="73" y2="1048"/>
+    <line class="life" x1="207.8" y1="1024" x2="207.8" y2="1048"/>
+    <line class="life" x1="342.6" y1="1024" x2="342.6" y2="1048"/>
+    <line class="life" x1="477.4" y1="1024" x2="477.4" y2="1048"/>
+    <line class="life" x1="612.2" y1="1024" x2="612.2" y2="1048"/>
+    <line class="life" x1="747" y1="1024" x2="747" y2="1048"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M73 184L207.8 184" marker-end="url(#ah)"/>
+    <path class="edge" d="M207.8 296L342.6 296" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M207.8 340L73 340" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M342.6 400L477.4 400" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M747 512L612.2 512" marker-end="url(#ah)"/>
+    <path class="edge" d="M612.2 652L477.4 652" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M477.4 696L612.2 696" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M612.2 832L747 832" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M73 928L612.2 928" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M612.2 988L73 988" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="36" y="104" width="208.8" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="77" y="216" width="261.6" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="548.8" y="432" width="261.6" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="544.1" y="564" width="136.2" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="521" y="728" width="182.4" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="53" y="864" width="579.2" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="12" y="16" width="122" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="16" width="122" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="63" y="33" width="20" height="20"/>
+    <text class="t" x="73" y="70" text-anchor="middle">Admin</text>
+    <rect x="147" y="16" width="122" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="147" y="16" width="122" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="198" y="25" width="20" height="20"/>
+    <text class="t" x="208" y="62" text-anchor="middle">KMS Region A</text>
+    <text class="s" x="208" y="78" text-anchor="middle">(Leader)</text>
+    <rect x="282" y="16" width="122" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="282" y="16" width="122" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="333" y="33" width="20" height="20"/>
+    <text class="t" x="343" y="70" text-anchor="middle">PostgreSQL A</text>
+    <rect x="416" y="16" width="122" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="416" y="16" width="122" height="4" fill="#2b8a94" clip-path="url(#c4)"/>
+    <use href="#i-db" x="467" y="33" width="20" height="20"/>
+    <text class="t" x="477" y="70" text-anchor="middle">PostgreSQL B</text>
+    <rect x="551" y="16" width="122" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="551" y="16" width="122" height="4" fill="#f14611" clip-path="url(#c5)"/>
+    <use href="#i-kms" x="602" y="25" width="20" height="20"/>
+    <text class="t" x="612" y="62" text-anchor="middle">KMS Region B</text>
+    <text class="s" x="612" y="78" text-anchor="middle">(Follower)</text>
+    <rect x="686" y="16" width="122" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="686" y="16" width="122" height="4" fill="#1565c0" clip-path="url(#c6)"/>
+    <use href="#i-user" x="737" y="25" width="20" height="20"/>
+    <text class="t" x="747" y="62" text-anchor="middle">Relying Party</text>
+    <text class="s" x="747" y="78" text-anchor="middle">(TLS Client)</text>
+    <rect x="12" y="1048" width="122" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="1048" width="122" height="4" fill="#1565c0" clip-path="url(#c7)"/>
+    <use href="#i-user" x="63" y="1065" width="20" height="20"/>
+    <text class="t" x="73" y="1102" text-anchor="middle">Admin</text>
+    <rect x="147" y="1048" width="122" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="147" y="1048" width="122" height="4" fill="#f14611" clip-path="url(#c8)"/>
+    <use href="#i-kms" x="198" y="1057" width="20" height="20"/>
+    <text class="t" x="208" y="1094" text-anchor="middle">KMS Region A</text>
+    <text class="s" x="208" y="1110" text-anchor="middle">(Leader)</text>
+    <rect x="282" y="1048" width="122" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="282" y="1048" width="122" height="4" fill="#2b8a94" clip-path="url(#c9)"/>
+    <use href="#i-db" x="333" y="1065" width="20" height="20"/>
+    <text class="t" x="343" y="1102" text-anchor="middle">PostgreSQL A</text>
+    <rect x="416" y="1048" width="122" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="416" y="1048" width="122" height="4" fill="#2b8a94" clip-path="url(#c10)"/>
+    <use href="#i-db" x="467" y="1065" width="20" height="20"/>
+    <text class="t" x="477" y="1102" text-anchor="middle">PostgreSQL B</text>
+    <rect x="551" y="1048" width="122" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="551" y="1048" width="122" height="4" fill="#f14611" clip-path="url(#c11)"/>
+    <use href="#i-kms" x="602" y="1057" width="20" height="20"/>
+    <text class="t" x="612" y="1094" text-anchor="middle">KMS Region B</text>
+    <text class="s" x="612" y="1110" text-anchor="middle">(Follower)</text>
+    <rect x="686" y="1048" width="122" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="686" y="1048" width="122" height="4" fill="#1565c0" clip-path="url(#c12)"/>
+    <use href="#i-user" x="737" y="1057" width="20" height="20"/>
+    <text class="t" x="747" y="1094" text-anchor="middle">Relying Party</text>
+    <text class="s" x="747" y="1110" text-anchor="middle">(TLS Client)</text>
+  </g>
+  <g id="labels">
+    <rect x="598" y="809" width="164" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="477" y="673" width="136" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="466" y="629" width="157" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="411" y="613" width="267" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="536" y="473" width="288" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="332" y="377" width="157" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="321" y="361" width="178" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="69" y="317" width="143" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="186" y="273" width="178" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="142" y="257" width="267" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="20" y="145" width="240" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <text class="nt" x="140" y="126" text-anchor="middle">CRL Generation (Leader only)</text>
+    <text class="lbl" x="140.4" y="160" text-anchor="middle">GET /certificates/{issuer_id}/crl</text>
+    <text class="lbl" x="140.4" y="176" text-anchor="middle">(Authenticated)</text>
+    <circle cx="51" cy="184" r="10" fill="#f14611"/>
+    <text class="num" x="51" y="188" text-anchor="middle">1</text>
+    <text class="nt" x="208" y="238" text-anchor="middle">Sign CRL with CA key (crlNumber N+1)</text>
+    <text class="lbl" x="275.20000000000005" y="272" text-anchor="middle">UPSERT INTO crls (issuer_id, crl_der,</text>
+    <text class="lbl" x="275.20000000000005" y="288" text-anchor="middle">crl_number, next_update)</text>
+    <circle cx="186" cy="296" r="10" fill="#f14611"/>
+    <text class="num" x="186" y="300" text-anchor="middle">2</text>
+    <text class="lbl" x="140.4" y="332" text-anchor="middle">200 OK (Signed CRL)</text>
+    <circle cx="230" cy="340" r="10" fill="#f14611"/>
+    <text class="num" x="230" y="344" text-anchor="middle">3</text>
+    <text class="lbl" x="410.0" y="376" text-anchor="middle">Asynchronous replication</text>
+    <text class="lbl" x="410.0" y="392" text-anchor="middle">of crls table (Spock)</text>
+    <circle cx="321" cy="400" r="10" fill="#f14611"/>
+    <text class="num" x="321" y="404" text-anchor="middle">4</text>
+    <text class="nt" x="680" y="454" text-anchor="middle">Public CDP Distribution (Any region)</text>
+    <text class="lbl" x="679.6" y="488" text-anchor="middle">GET /public/certificates/{issuer_id}/crl</text>
+    <text class="lbl" x="679.6" y="504" text-anchor="middle">(Unauthenticated)</text>
+    <circle cx="769" cy="512" r="10" fill="#f14611"/>
+    <text class="num" x="769" y="516" text-anchor="middle">5</text>
+    <text class="nt" x="612" y="586" text-anchor="middle">Serve from memory</text>
+    <text class="lbl" x="544.8" y="628" text-anchor="middle">SELECT crl_der, next_update FROM crls</text>
+    <text class="lbl" x="544.8" y="644" text-anchor="middle">WHERE issuer_id = ...</text>
+    <circle cx="634" cy="652" r="10" fill="#f14611"/>
+    <text class="num" x="634" y="656" text-anchor="middle">6</text>
+    <text class="lbl" x="544.8" y="688" text-anchor="middle">Replicated CRL row</text>
+    <circle cx="455" cy="696" r="10" fill="#f14611"/>
+    <text class="num" x="455" y="700" text-anchor="middle">7</text>
+    <text class="nt" x="612" y="750" text-anchor="middle">Populate in-memory cache</text>
+    <text class="zl" x="26" y="556">ALT</text>
+    <text class="s" x="65.2" y="556">[In-memory cache hit]</text>
+    <text class="s" x="26" y="624">[Cold start / cache miss]</text>
+    <text class="lbl" x="679.6" y="808" text-anchor="middle">200 OK</text>
+    <text class="lbl" x="679.6" y="824" text-anchor="middle">(application/pkix-crl)</text>
+    <circle cx="590" cy="832" r="10" fill="#f14611"/>
+    <text class="num" x="590" y="836" text-anchor="middle">8</text>
+    <text class="nt" x="343" y="886" text-anchor="middle">Attempted Generation on Follower</text>
+    <text class="lbl" x="342.6" y="920" text-anchor="middle">GET /certificates/{issuer_id}/crl</text>
+    <circle cx="51" cy="928" r="10" fill="#f14611"/>
+    <text class="num" x="51" y="932" text-anchor="middle">9</text>
+    <text class="lbl" x="342.6" y="964" text-anchor="middle">422 Unprocessable Entity</text>
+    <text class="lbl" x="342.6" y="980" text-anchor="middle">(target leader region)</text>
+    <circle cx="634" cy="988" r="10" fill="#f14611"/>
+    <text class="num" x="634" y="992" text-anchor="middle">10</text>
+  </g>
+</svg>

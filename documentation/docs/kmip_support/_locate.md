@@ -1,5 +1,7 @@
 # Locate
 
+![Locate: attribute filters, search of the database and HSMs, newest-first result](diagrams/locate_overview.svg)
+
 ## Specification
 
 This operation requests that the server search for one or more Managed Objects, depending on the attributes specified in
@@ -27,6 +29,8 @@ the Maximum Items value is omitted in the request, or is set to a value larger t
 ID Placeholder, causing any subsequent operations that are batched with the Locate, and which do not specify a Unique
 Identifier explicitly, to fail. This ensures that these batched operations SHALL proceed only if a single object is
 returned by Locate.
+
+![Locate batched with Get: the ID Placeholder rule](diagrams/locate_batch-get.svg)
 
 The Date attributes in the Locate request (e.g., Initial Date, Activation Date, etc.) are used to specify a time or a
 time range for the search. If a single instance of a given Date attribute is used in the request (e.g., the Activation

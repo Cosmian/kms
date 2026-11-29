@@ -4,6 +4,8 @@ Eviden KMS can connect to **multiple Hardware Security Modules simultaneously**.
 Each HSM instance is independently initialised via PKCS#11 and exposed to the rest
 of the server through a unique *routing prefix* derived from its model name.
 
+![Eviden KMS routes each KMIP operation to one of several HSMs by UID prefix](diagrams/multi_hsm_overview.svg)
+
 ---
 
 ## Routing prefix scheme
@@ -16,6 +18,8 @@ hsm::<model>::<slot_id>::<key_id>
 
 The model name embedded in the prefix allows the server to route any KMIP operation
 to the correct HSM without additional configuration.
+
+![KMIP operation routed by UID prefix to the matching HSM](diagrams/multi_hsm_routing.svg)
 
 | Configuration | Prefix | Example UID |
 |---|---|---|
@@ -69,7 +73,7 @@ hsm_password = ["anotherpass"]
 
 | Field | Description |
 |---|---|
-| `hsm_model` | HSM model: `luna`, `softhsm2`, `utimaco`, `proteccio`, `crypt2pay`, `smartcardhsm`, `aws_cloudhsm`, `azure_cloud_hsm`, `kryoptic`, `idemia_sphere`, `other` |
+| `hsm_model` | HSM model: `luna`, `softhsm2`, `utimaco`, `proteccio`, `crypt2pay`, `smartcardhsm`, `aws_cloudhsm`, `azure_cloud_hsm`, `gcp_cloud_hsm`, `kryoptic`, `idemia_sphere`, `other` |
 | `hsm_admin` | List of KMS user identities that have admin rights on this HSM |
 | `hsm_slot` | PKCS#11 slot indices to open |
 | `hsm_password` | Login passwords for the corresponding slots (same order as `hsm_slot`) |
@@ -116,7 +120,7 @@ The same information is available in the **HSM Status** page of the Web UI
 
 HSM support is available on:
 
-- Linux x86\_64 — all models (`luna`, `softhsm2`, `utimaco`, `proteccio`, `crypt2pay`, `smartcardhsm`, `aws_cloudhsm`, `azure_cloud_hsm`, `kryoptic`, `idemia_sphere`, `other`)
+- Linux x86\_64 — all models (`luna`, `softhsm2`, `utimaco`, `proteccio`, `crypt2pay`, `smartcardhsm`, `aws_cloudhsm`, `azure_cloud_hsm`, `gcp_cloud_hsm`, `kryoptic`, `idemia_sphere`, `other`)
 - Linux arm64 — `softhsm2`, `smartcardhsm`, `aws_cloudhsm`, `other`
 - macOS (arm64 / x86\_64) — `softhsm2`, `smartcardhsm`, `kryoptic`, and `idemia_sphere`
 - Windows x86\_64 — `idemia_sphere` (the [Idemia SPHERE](idemia_sphere.md) simulator is a Windows DLL), `softhsm2` and `other` (a PKCS#11 DLL named by `OTHER_HSM_PKCS11_LIB`, default `libkmshsm.dll`)

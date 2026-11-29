@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="464" viewBox="0 0 820 464" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Authentication: the KMS tries TLS certificate, JWT and API token in turn</title>
+  <desc id="d">Clients present a TLS client certificate, a JWT or an API token. The KMS tries the configured methods in that order and the first valid one sets the username; if all fail the request is refused with 401 Unauthorized. Each method relies on a client CA, an identity provider or a symmetric key.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="188" y="44" width="352" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="188" y="156" width="352" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="188" y="268" width="352" height="80" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+        <path d="M7 8h8M7 11h4"/>
+        <circle cx="17" cy="15.5" r="2.6"/>
+        <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="172" y="16" width="384" height="432" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="184" y="36" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M144 70L188 70" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M364 124L364 156" marker-end="url(#ah)"/>
+    <path class="edge" d="M364 236L364 268" marker-end="url(#ah)"/>
+    <path class="edge" d="M364 348L364 376" marker-end="url(#ah)"/>
+    <path class="edge" d="M188 110L166 110Q158 110 158 118L158 257Q158 264 151 264L144 264" marker-end="url(#ah)"/>
+    <path class="edge" d="M188 196L166 196Q158 196 158 204L158 264"/>
+    <path class="edge" d="M188 308L166 308Q158 308 158 300L158 264"/>
+    <path class="edge ret" d="M540 84L616 84" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M540 196L616 196" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M540 308L616 308" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="8" y="44" width="136" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="66" y="50.5" width="20" height="20"/>
+    <text class="t" x="76" y="89.5" text-anchor="middle">Clients</text>
+    <text class="s" x="76" y="105.5" text-anchor="middle">TLS certificate,</text>
+    <text class="s" x="76" y="121.5" text-anchor="middle">JWT or API token</text>
+    <rect x="8" y="220" width="136" height="88" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="76" y="251.5" text-anchor="middle">Authenticated</text>
+    <text class="s" x="76" y="267.5" text-anchor="middle">first valid</text>
+    <text class="s" x="76" y="283.5" text-anchor="middle">method wins</text>
+    <rect x="188" y="44" width="352" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="188" y="44" width="352" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="364" y="73.5" text-anchor="middle">1  TLS client certificate</text>
+    <text class="s" x="364" y="89.5" text-anchor="middle">username = Common Name of the subject</text>
+    <text class="s" x="364" y="105.5" text-anchor="middle">no CN: authentication fails</text>
+    <rect x="188" y="156" width="352" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="188" y="156" width="352" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <text class="t" x="364" y="185.5" text-anchor="middle">2  JWT token</text>
+    <text class="s" x="364" y="201.5" text-anchor="middle">Authorization: Bearer, username = email claim</text>
+    <text class="s" x="364" y="217.5" text-anchor="middle">email_verified must be true</text>
+    <rect x="188" y="268" width="352" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="188" y="268" width="352" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <text class="t" x="364" y="297.5" text-anchor="middle">3  API token</text>
+    <text class="s" x="364" y="313.5" text-anchor="middle">Authorization: Bearer &lt;base64 key&gt;</text>
+    <text class="s" x="364" y="329.5" text-anchor="middle">user = default username</text>
+    <rect x="188" y="376" width="352" height="56" rx="18" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="364" y="399.5" text-anchor="middle">401 Unauthorized</text>
+    <text class="s" x="364" y="415.5" text-anchor="middle">all configured methods failed</text>
+    <rect x="616" y="40" width="196" height="88" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cert" x="704" y="46.5" width="20" height="20"/>
+    <text class="t" x="714" y="85.5" text-anchor="middle">Client CA</text>
+    <text class="s" x="714" y="101.5" text-anchor="middle">clients_ca_cert_file,</text>
+    <text class="s" x="714" y="117.5" text-anchor="middle">optional CRL directory</text>
+    <rect x="616" y="152" width="196" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-shield" x="704" y="158.5" width="20" height="20"/>
+    <text class="t" x="714" y="197.5" text-anchor="middle">Identity provider</text>
+    <text class="s" x="714" y="213.5" text-anchor="middle">JWKS URI, issuer,</text>
+    <text class="s" x="714" y="229.5" text-anchor="middle">audiences</text>
+    <rect x="616" y="264" width="196" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="704" y="270.5" width="20" height="20"/>
+    <text class="t" x="714" y="309.5" text-anchor="middle">Symmetric key</text>
+    <text class="s" x="714" y="325.5" text-anchor="middle">stored in the KMS,</text>
+    <text class="s" x="714" y="341.5" text-anchor="middle">id = api_token_id</text>
+    <rect x="616" y="376" width="196" height="72" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="549.3" y="75" width="57.4" height="18" rx="9"/>
+    <text class="lbl" x="578" y="88.5" text-anchor="middle">trusts</text>
+    <rect class="pill" x="556.2" y="187" width="43.6" height="18" rx="9"/>
+    <text class="lbl" x="578" y="200.5" text-anchor="middle">JWKS</text>
+    <rect class="pill" x="549.3" y="299" width="57.4" height="18" rx="9"/>
+    <text class="lbl" x="578" y="312.5" text-anchor="middle">key id</text>
+    <text class="s" x="714" y="397" text-anchor="middle">No method configured:</text>
+    <text class="s" x="714" y="413" text-anchor="middle">all requests = default user,</text>
+    <text class="s" x="714" y="429" text-anchor="middle">loopback bind only</text>
+  </g>
+</svg>

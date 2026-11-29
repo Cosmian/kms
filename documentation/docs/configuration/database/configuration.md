@@ -5,6 +5,8 @@ of databases: SQLite encrypted, [PostgreSQL](https://www.postgresql.org/), [Mari
 [MySQL](https://www.mysql.com/), and [Percona XtraDB Cluster](https://www.percona.com/software/mysql-database/percona-xtradb-cluster),
 as well as [Redis](https://redis.io/), using the [Redis-with-Findex](./redis.md) configuration.
 
+![KMS server and the database backends it can use](diagrams/configuration_overview.svg)
+
 ## Selecting the database
 
 All databases, except SQLite, can be used in a high-availability setup.
@@ -16,31 +18,7 @@ for scenarios that do not demand high availability.
 
 The following sequence diagram illustrates how the Eviden KMS connects to its backing database backend, initializes pools and schema verification, and processes client requests end-to-end:
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Client as KMS Client (CLI / REST / KMIP)
-    participant KMS as Eviden KMS Server
-    participant Pool as Connection Pool (deadpool-postgres / mysql_async / SQLite)
-    participant DB as SQL Database (PostgreSQL / MySQL / SQLite)
-
-    Note over KMS,DB: Server Startup & Pool Initialization
-    KMS->>Pool: Initialize pool with credentials & TLS options
-    Pool->>DB: Open initial connection(s)
-    DB-->>Pool: Connection established
-    KMS->>DB: Verify schema & migration markers (parameters table)
-    DB-->>KMS: Migration state OK (ready)
-    Note over KMS: KMS is operational and ready to serve requests
-
-    Note over Client,DB: End-to-End Operation (e.g. Create / Locate / Rekey)
-    Client->>KMS: Request operation (e.g., Create AES key via REST/KMIP)
-    KMS->>KMS: Authenticate client & authorize operation
-    KMS->>Pool: Acquire pooled connection
-    Pool->>DB: Execute parameterized SQL query (INSERT/SELECT)
-    DB-->>Pool: Query result / rows affected
-    Pool-->>KMS: Return result & release connection to pool
-    KMS-->>Client: Return KMIP / REST response
-```
+![SQL connection pool: server startup and an end-to-end operation](diagrams/configuration_pool-lifecycle.svg)
 
 ## Configuring the database
 

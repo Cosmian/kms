@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1476" viewBox="0 0 820 1476" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">VAST Data KMIP lifecycle: creation, monitoring, rotation and retirement</title>
+  <desc id="d">VAST Data opens a session with DiscoverVersions (KMIP 1.4). For each key it creates an AES-256 SymmetricKey, adds Name, ObjectGroup and OperationPolicyName attributes and activates it, then locates and gets the key. It then monitors keys continuously (about every 61 seconds) with Locate and GetAttributes. On external trigger it rotates keys with ReKey and fetches the new key; when an encrypted path is deleted it revokes, confirms and destroys the keys.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="20" y="1408" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="560" y="1408" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="26" y="228" width="768" height="242" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M26 228h47.6v14l-8 8h-39.6z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <rect x="26" y="532" width="768" height="110" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M26 532h47.6v14l-8 8h-39.6z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <rect x="34" y="724" width="752" height="110" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M34 724h47.6v14l-8 8h-39.6z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <rect x="26" y="704" width="768" height="142" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M26 704h47.6v14l-8 8h-39.6z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <rect x="26" y="908" width="768" height="198" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M26 908h47.6v14l-8 8h-39.6z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <rect x="26" y="1168" width="768" height="198" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M26 1168h47.6v14l-8 8h-39.6z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line class="life" x1="140" y1="68" x2="140" y2="1384"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="1384"/>
+    <line class="life" x1="140" y1="1384" x2="140" y2="1408"/>
+    <line class="life" x1="680" y1="1384" x2="680" y2="1408"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 148L680 148" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 264L680 264" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 308L680 308" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 352L680 352" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 396L680 396" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 440L680 440" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 568L680 568" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 612L680 612" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 760L680 760" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 804L680 804" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 944L680 944" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 988L680 988" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 1032L680 1032" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 1076L680 1076" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 1204L680 1204" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 1248L680 1248" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 1292L680 1292" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 1336L680 1336" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="120" y="84" width="580" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="120" y="180" width="580" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="120" y="484" width="580" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="120" y="656" width="580" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="120" y="860" width="580" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="120" y="1120" width="580" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <use href="#i-app" x="92" y="34" width="20" height="20"/>
+    <text class="t" x="120" y="49">VAST Data</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="628" y="34" width="20" height="20"/>
+    <text class="t" x="656" y="49">Eviden KMS</text>
+    <rect x="20" y="1408" width="240" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="1408" width="240" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-app" x="92" y="1426" width="20" height="20"/>
+    <text class="t" x="120" y="1441">VAST Data</text>
+    <rect x="560" y="1408" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="1408" width="240" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-kms" x="628" y="1426" width="20" height="20"/>
+    <text class="t" x="656" y="1441">Eviden KMS</text>
+  </g>
+  <g id="labels">
+    <text class="nt" x="410" y="106" text-anchor="middle">Session Start</text>
+    <text class="lbl" x="410.0" y="140" text-anchor="middle">DiscoverVersions (KMIP 1.4)</text>
+    <text class="nt" x="410" y="202" text-anchor="middle">Key Creation (per encrypted path, 2–3 keys)</text>
+    <text class="lbl" x="410.0" y="256" text-anchor="middle">Create (AES-256 SymmetricKey)</text>
+    <text class="lbl" x="410.0" y="300" text-anchor="middle">AddAttribute (Name)</text>
+    <text class="lbl" x="410.0" y="344" text-anchor="middle">AddAttribute (ObjectGroup)</text>
+    <text class="lbl" x="410.0" y="388" text-anchor="middle">AddAttribute (OperationPolicyName)</text>
+    <text class="lbl" x="410.0" y="432" text-anchor="middle">Activate</text>
+    <text class="zl" x="34" y="244">LOOP</text>
+    <text class="s" x="81.6" y="244">[For each key in group]</text>
+    <text class="nt" x="410" y="506" text-anchor="middle">Initial Key Fetch</text>
+    <text class="lbl" x="410.0" y="560" text-anchor="middle">Locate (by name)</text>
+    <text class="lbl" x="410.0" y="604" text-anchor="middle">Get (plaintext key material)</text>
+    <text class="zl" x="34" y="548">LOOP</text>
+    <text class="s" x="81.6" y="548">[For each key]</text>
+    <text class="nt" x="410" y="678" text-anchor="middle">Continuous Monitoring (~61s interval)</text>
+    <text class="lbl" x="410.0" y="752" text-anchor="middle">Locate (by name)</text>
+    <text class="lbl" x="410.0" y="796" text-anchor="middle">GetAttributes (State, ActivationDate)</text>
+    <text class="zl" x="42" y="740">LOOP</text>
+    <text class="s" x="89.6" y="740">[For each key]</text>
+    <text class="zl" x="34" y="720">LOOP</text>
+    <text class="s" x="81.6" y="720">[Forever]</text>
+    <text class="nt" x="410" y="882" text-anchor="middle">Key Rotation (triggered externally)</text>
+    <text class="lbl" x="410.0" y="936" text-anchor="middle">Locate (find current key by name)</text>
+    <text class="lbl" x="410.0" y="980" text-anchor="middle">ReKey (new UID returned, old key stays Active)</text>
+    <text class="lbl" x="410.0" y="1024" text-anchor="middle">Locate (verify new key by name)</text>
+    <text class="lbl" x="410.0" y="1068" text-anchor="middle">Get (fetch new key material)</text>
+    <text class="zl" x="34" y="924">LOOP</text>
+    <text class="s" x="81.6" y="924">[For each key to rotate]</text>
+    <text class="nt" x="410" y="1142" text-anchor="middle">Key Decommissioning (later, on encrypted path deletion)</text>
+    <text class="lbl" x="410.0" y="1196" text-anchor="middle">Locate (find key by name)</text>
+    <text class="lbl" x="410.0" y="1240" text-anchor="middle">Revoke (Active → Deactivated)</text>
+    <text class="lbl" x="410.0" y="1284" text-anchor="middle">Locate (confirm state)</text>
+    <text class="lbl" x="410.0" y="1328" text-anchor="middle">Destroy (permanently delete)</text>
+    <text class="zl" x="34" y="1184">LOOP</text>
+    <text class="s" x="81.6" y="1184">[For each key to retire]</text>
+  </g>
+</svg>

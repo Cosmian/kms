@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="728" viewBox="0 0 820 728" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMIP KeyManager plugin: key creation, public key and signing flow</title>
+  <desc id="d">On startup the SPIRE Server locates existing keys in the KMS over KMIP (empty on first start), then creates an EC P-256 key pair with Activate and x-spire-* attributes and reads the public key. The SPIRE Agent attests and serves SVIDs to the workload over the Workload API, and the server periodically asks the KMS to sign SVIDs with KMIP Sign.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="8" y="16" width="189" height="84" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="213" y="16" width="189" height="84" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="418" y="16" width="189" height="84" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="623" y="16" width="189" height="84" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="102.5" y1="100" x2="102.5" y2="704"/>
+    <line class="life" x1="307.5" y1="100" x2="307.5" y2="704"/>
+    <line class="life" x1="512.5" y1="100" x2="512.5" y2="704"/>
+    <line class="life" x1="717.5" y1="100" x2="717.5" y2="704"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M307.5 168L102.5 168" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M102.5 212L307.5 212" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M307.5 288L102.5 288" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M102.5 332L307.5 332" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M307.5 392L102.5 392" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M102.5 436L307.5 436" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M512.5 564L717.5 564" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M307.5 624L102.5 624" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M102.5 668L307.5 668" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="287.5" y="468" width="245" height="48" rx="6" stroke-width="1.2"/>
+    <rect x="8" y="16" width="189" height="84" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="16" width="189" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="92.5" y="23" width="20" height="20"/>
+    <text class="t" x="102" y="60" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="102" y="76" text-anchor="middle">:5696 (KMIP binary</text>
+    <text class="s" x="102" y="92" text-anchor="middle">TTLV / TCP)</text>
+    <rect x="213" y="16" width="189" height="84" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="213" y="16" width="189" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-server" x="297.5" y="31" width="20" height="20"/>
+    <text class="t" x="308" y="68" text-anchor="middle">SPIRE Server</text>
+    <text class="s" x="308" y="84" text-anchor="middle">(kmip KeyManager)</text>
+    <rect x="418" y="16" width="189" height="84" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="418" y="16" width="189" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-server" x="502.5" y="39" width="20" height="20"/>
+    <text class="t" x="512" y="76" text-anchor="middle">SPIRE Agent</text>
+    <rect x="623" y="16" width="189" height="84" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="623" y="16" width="189" height="4" fill="#1565c0" clip-path="url(#c4)"/>
+    <use href="#i-app" x="707.5" y="31" width="20" height="20"/>
+    <text class="t" x="718" y="68" text-anchor="middle">Workload</text>
+    <text class="s" x="718" y="84" text-anchor="middle">(e.g. AI agent)</text>
+  </g>
+  <g id="labels">
+    <rect x="117.2" y="115" width="175.6" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="128" text-anchor="middle">1a. Configure KeyManager</text>
+    <rect x="17.15" y="131" width="375.7" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="144" text-anchor="middle">KMIP Locate (x-spire-server-id, x-spire-trust-domain)</text>
+    <rect x="82.7" y="147" width="244.6" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="160" text-anchor="middle">→ recover existing keys on restart</text>
+    <text class="lbl" x="205.0" y="204" text-anchor="middle">[] (empty on first start)</text>
+    <rect x="145" y="235" width="196.3" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="243.15" y="248" text-anchor="middle">1b. GenerateKey (x509-CA-A)</text>
+    <rect x="100.15" y="251" width="286" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="243.15" y="264" text-anchor="middle">KMIP CreateKeyPair (EC P-256) + Activate</text>
+    <rect x="7" y="267" width="472.3" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="243.15" y="280" text-anchor="middle">+ custom attrs: x-spire-server-id, x-spire-key-id, x-spire-key-type</text>
+    <rect x="103.4" y="311" width="203.2" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="324" text-anchor="middle">PrivateKeyUID + PublicKeyUID</text>
+    <rect x="144.8" y="355" width="120.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="368" text-anchor="middle">1c. GetPublicKey</text>
+    <rect x="37.85" y="371" width="334.3" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="384" text-anchor="middle">KMIP Get (transparent key format, PublicKeyUID)</text>
+    <text class="lbl" x="205.0" y="428" text-anchor="middle">DER-encoded PKIX public key</text>
+    <text class="nt" x="410" y="490" text-anchor="middle">2. SPIRE Agent attests</text>
+    <text class="nt" x="410" y="506" text-anchor="middle">(join_token / x509pop / k8s_psat)</text>
+    <rect x="509.95" y="527" width="210.1" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="615" y="540" text-anchor="middle">3. Workload API (unix socket)</text>
+    <rect x="513.4" y="543" width="203.2" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="615" y="556" text-anchor="middle">fetch X.509-SVID or JWT-SVID</text>
+    <rect x="75.8" y="587" width="258.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="600" text-anchor="middle">4. SignData (SVID signing, periodic)</text>
+    <rect x="58.55" y="603" width="292.9" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="616" text-anchor="middle">KMIP Sign (DigestedData, ECDSAWithSHA256)</text>
+    <text class="lbl" x="205.0" y="660" text-anchor="middle">ECDSA signature</text>
+  </g>
+</svg>

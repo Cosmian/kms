@@ -1,5 +1,7 @@
 # Get
 
+![GetAttributes: request validation, object lookup and attribute response](diagrams/get_attributes_overview.svg)
+
 ## Specification
 
 This operation requests one or more attributes associated with a Managed Object. The object is specified by its Unique

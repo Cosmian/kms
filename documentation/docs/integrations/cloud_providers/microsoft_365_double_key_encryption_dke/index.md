@@ -9,6 +9,8 @@ inside your instance of Eviden KMS which exposes the required API to integrate w
 
 See [How it works](#how-it-works) for details on the cryptographic process.
 
+![Microsoft Double Key Encryption with the Eviden KMS](diagrams/index_overview.svg)
+
 ## Microsoft Prerequisites
 
 The DKE feature is currently only available for the Office Windows clients. In addition, to use Microsoft
@@ -36,6 +38,8 @@ Before saving an encrypted document, the Office client will:
 4. Send the wrapped AES key and the encrypted document to Microsoft servers, where Azure RMS will also wrap the
    wrapped AES key with their own key (hence the "double key" acronym)
 
+![Saving a DKE-protected document](diagrams/index_save-document.svg)
+
 Retrieving an encrypted document works as follows, the Office client will:
 
 1. Request Azure RMS to perform the first unwrapping using their key, to recover the wrapped AES key
@@ -43,6 +47,8 @@ Retrieving an encrypted document works as follows, the Office client will:
 3. Call your Eviden KMS to unwrap the AES key using your private RSA key. Please note
    that the private RSA key never leaves the Eviden KMS.
 4. Decrypt the document using the recovered AES key and display it.
+
+![Opening a DKE-protected document](diagrams/index_open-document.svg)
 
 **Note**: The Eviden KMS implementation of the PKCS#11 CKM_RSA_PKCS_OAEP algorithm is FIPS compliant. The DKE
 API is therefore available on the Eviden server running in [FIPS mode](../../../certifications_and_compliance/fips.md).

@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="678" viewBox="0 0 820 678" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">JWT-SVID signing delegated to the KMS transit engine</title>
+  <desc id="d">A workload asks the SPIRE agent for a JWT-SVID over the Workload API. The agent asks the SPIRE server, which has the KMS transit engine sign the claims digest with a KMIP Sign; the private key never leaves the KMS. The server assembles the JWT and returns the JWT-SVID with a JWKS bundle to the workload, which validates it.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="8" y="16" width="189" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="213" y="16" width="189" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="418" y="16" width="189" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="623" y="16" width="189" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="102.5" y1="68" x2="102.5" y2="654"/>
+    <line class="life" x1="307.5" y1="68" x2="307.5" y2="654"/>
+    <line class="life" x1="512.5" y1="68" x2="512.5" y2="654"/>
+    <line class="life" x1="717.5" y1="68" x2="717.5" y2="654"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M102.5 120L307.5 120" marker-end="url(#ah)"/>
+    <path class="edge" d="M307.5 180L512.5 180" marker-end="url(#ah)"/>
+    <path class="edge" d="M512.5 256L717.5 256" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M717.5 368L512.5 368" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M512.5 496L307.5 496" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M307.5 556L102.5 556" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M102.5 600L130.5 600Q138.5 600 138.5 608L138.5 614Q138.5 622 130.5 622L104.5 622" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="527.7" y="288" width="175.8" height="48" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="283.1" y="400" width="215.4" height="48" rx="6" stroke-width="1.2"/>
+    <rect x="8" y="16" width="189" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="16" width="189" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="24" y="34" width="20" height="20"/>
+    <text class="t" x="52" y="49">AI Agent Workload</text>
+    <rect x="213" y="16" width="189" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="213" y="16" width="189" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-server" x="252" y="34" width="20" height="20"/>
+    <text class="t" x="280" y="49">SPIRE Agent</text>
+    <rect x="418" y="16" width="189" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="418" y="16" width="189" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-server" x="453" y="34" width="20" height="20"/>
+    <text class="t" x="481" y="49">SPIRE Server</text>
+    <rect x="623" y="16" width="189" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="623" y="16" width="189" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-kms" x="651" y="34" width="20" height="20"/>
+    <text class="t" x="679" y="41">Eviden KMS</text>
+    <text class="s" x="679" y="57">(transit engine)</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="205.0" y="96" text-anchor="middle">fetch JWT-SVID</text>
+    <text class="lbl" x="205.0" y="112" text-anchor="middle">(Workload API, unix socket)</text>
+    <text class="lbl" x="410.0" y="156" text-anchor="middle">request JWT-SVID</text>
+    <text class="lbl" x="410.0" y="172" text-anchor="middle">for workload</text>
+    <rect x="465.1" y="203" width="299.8" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="615" y="216" text-anchor="middle">POST /v1/transit/sign/{jwt-key}/{hash_alg}</text>
+    <rect x="530.65" y="219" width="168.7" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="615" y="232" text-anchor="middle">X-Vault-Token: hvs.xxxx</text>
+    <rect x="447.85" y="235" width="334.3" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="615" y="248" text-anchor="middle">{&quot;input&quot;: &quot;&lt;base64 claims&gt;&quot;, &quot;prehashed&quot;: true}</text>
+    <text class="nt" x="616" y="310" text-anchor="middle">KMIP Sign — private key</text>
+    <text class="nt" x="616" y="326" text-anchor="middle">never leaves KMS</text>
+    <rect x="465.1" y="347" width="299.8" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="615" y="360" text-anchor="middle">{&quot;data&quot;:{&quot;signature&quot;:&quot;vault:v1:&lt;base64&gt;&quot;}}</text>
+    <text class="nt" x="391" y="422" text-anchor="middle">assembles JWT:</text>
+    <text class="nt" x="391" y="438" text-anchor="middle">header.claims.&lt;KMS signature&gt;</text>
+    <rect x="377.4" y="459" width="65.2" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="410" y="472" text-anchor="middle">JWT-SVID</text>
+    <rect x="284.25" y="475" width="251.5" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="410" y="488" text-anchor="middle">(spiffe://trust-domain/workload-id)</text>
+    <text class="lbl" x="205.0" y="532" text-anchor="middle">JWT-SVID + JWKS bundle</text>
+    <text class="lbl" x="205.0" y="548" text-anchor="middle">(for validation)</text>
+    <text class="lbl" x="146.5" y="604">validate SPIFFE ID,</text>
+    <text class="lbl" x="146.5" y="620">trust domain, expiry</text>
+  </g>
+</svg>

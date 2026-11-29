@@ -9,6 +9,8 @@
 > use Cosmian's FIPS 140-3 KMS as its certificate authority and key custodian —
 > **without requiring a separate secrets management cluster or a reverse proxy**.
 
+![SPIRE with Eviden KMS: plugins, Vault-compatible API and storage](diagrams/spire_spiffe_architecture.svg)
+
 ## Architecture overview
 
 SPIRE delegates two distinct roles to Eviden KMS through its built-in Vault plugins:
@@ -21,64 +23,9 @@ SPIRE delegates two distinct roles to Eviden KMS through its built-in Vault plug
 Both plugins authenticate with the same AppRole token, issued by the auth-verifier through
 the KMS `/v1/auth/*` proxy.
 
-```mermaid
-flowchart LR
-    subgraph SPIRE["SPIRE Server"]
-        KM["KeyManager plugin<br/>hashicorp_vault<br/>(stores and uses CA + JWT keys)"]
-        UA["UpstreamAuthority plugin<br/>vault<br/>(gets intermediate CA signed)"]
-    end
-
-    subgraph KMS["Eviden KMS (vault_addr)"]
-        AUTHP["/v1/auth/*<br/>auth proxy"]
-        TRANSIT["/v1/transit/*<br/>Transit engine<br/>(key create, sign)"]
-        PKI["/v1/pki/*<br/>PKI engine<br/>(sign-intermediate)"]
-        STORE[("KMIP objects<br/>SPIRE keys + root CA key")]
-    end
-
-    AUTHV["auth-verifier<br/>(AppRole, token lifecycle)"]
-    AGENT["SPIRE Agent"]
-    WL["Workloads"]
-
-    KM -- "AppRole login" --> AUTHP
-    UA -- "AppRole login" --> AUTHP
-    AUTHP -- "proxy" --> AUTHV
-    KM -- "X-Vault-Token<br/>create key, sign digest" --> TRANSIT
-    UA -- "X-Vault-Token<br/>CSR" --> PKI
-    TRANSIT --> STORE
-    PKI --> STORE
-    SPIRE -- "SVIDs" --> AGENT
-    AGENT -- "Workload API" --> WL
-```
-
 ## End-to-end flow
 
-```mermaid
-sequenceDiagram
-    participant Admin as Platform Admin
-    participant AuthV as auth-verifier<br/>(/login + /auth/* — admin API)
-    participant KMS as Eviden KMS<br/>(vault_addr — /v1/auth/* proxy<br/>+ /v1/transit/*, /v1/pki/*)
-    participant Server as SPIRE Server
-    participant Agent as SPIRE Agent
-    participant Mistral as AI Agent Workload<br/>(e.g. Mistral agent)
-
-    Admin->>KMS: 0. Create PKI CA key<br/>ckms certificates certify --tag vault_pki_ca
-    KMS-->>Admin: 200 OK (key stored, tag: vault_pki_ca)
-    Admin->>AuthV: 1a. Admin login (directly)<br/>POST /login?realm=_ (HTTP Basic)
-    AuthV-->>Admin: session cookie
-    Admin->>AuthV: 1b. Create the SPIRE server AppRole, read role_id, mint secret_id<br/>POST .../role/{name} · GET .../role/{name}/role-id · POST .../role/{name}/secret-id
-    AuthV-->>Admin: role_id + secret_id
-    Note over Admin,Server: Admin configures SPIRE with the role_id + secret_id
-    Server->>KMS: 2. AppRole login<br/>POST /v1/auth/approle/login<br/>{role_id, secret_id}
-    KMS->>AuthV: proxy /v1/auth/* → /auth/*
-    AuthV-->>Server: Vault token (hvs.xxxx)
-    Server->>KMS: 3. Sign intermediate CA<br/>POST /v1/pki/root/sign-intermediate<br/>(X-Vault-Token, CSR, uri_sans)
-    Note over KMS: validate X-Vault-Token via AuthV<br/>(30 s cache), KMIP Certify
-    KMS-->>Server: signed cert + ca_chain
-    Note over Server,Agent: 4. SPIRE Agent attests to SPIRE Server<br/>(join_token in this demo)
-    Agent-->>Mistral: 5. Workload API (unix socket)<br/>fetch JWT-SVID
-    Mistral->>Mistral: 6. Validate SPIFFE ID,<br/>trust domain, expiry
-    Note over Mistral: The workload's identity is its SPIFFE SVID —<br/>it never calls the KMS and holds no AppRole credentials.
-```
+![SPIRE with Eviden KMS: setup and SVID flow from admin to workload](diagrams/spire_spiffe_end-to-end.svg)
 
 Steps 1–4 are the SPIRE server's Vault-compatible flow: it logs in with its AppRole, then uses
 the KMS PKI engine to sign its intermediate CA and (optionally) the transit engine to store and
@@ -137,33 +84,7 @@ by path: `/v1/transit/*` and `/v1/pki/*` are handled directly, while `/v1/auth/*
 transparently proxied to auth-verifier. SPIRE never needs to know about the two-service
 split — it connects to one endpoint.
 
-```mermaid
-flowchart LR
-    subgraph Cosmian ["Cosmian Backend"]
-        direction TB
-        KMS["Eviden KMS :9998<br/>vault_addr<br/>/v1/auth/* → proxy<br/>/v1/transit/*, /v1/pki/* → native"]
-        AuthV["auth-verifier :8443<br/>/v1/auth/* (AppRole, token)"]
-        KMS -- "/v1/auth/* proxy<br/>(AppRole login,<br/>token lookup)" --> AuthV
-        KMS -. "token lookup-self<br/>(30 s cache)" .-> AuthV
-    end
-    subgraph SPIRE ["SPIRE Runtime"]
-        direction TB
-        SS[SPIRE Server]
-        SA[SPIRE Agent]
-        SS -- "CA + transit keys" --> SA
-    end
-    subgraph Workloads ["Workloads"]
-        direction TB
-        MA1[AI Agent #1]
-        MA2[AI Agent #2]
-    end
-
-    Admin(["Platform Admin"])
-    Admin -- "1. provision AppRoles + PKI CA key" --> Cosmian
-    SS -- "2. vault_addr<br/>(AppRole login,<br/>PKI/transit calls)" --> KMS
-    SA -- "Workload API<br/>(unix socket)" --> MA1
-    SA -- "Workload API<br/>(unix socket)" --> MA2
-```
+![Deployment view: Cosmian backend, SPIRE runtime and workloads](diagrams/spire_spiffe_deployment.svg)
 
 KMS proxies `/v1/auth/*` to the auth-verifier URL configured via
 `vault_auth_verifier_url`. No nginx or additional reverse proxy is needed — the same
@@ -504,20 +425,7 @@ An administrator provisions one `AppRole` per SPIRE server. AI agent workloads d
 need a KMS AppRole — they authenticate to SPIRE (and, through it, to other services) via
 their SPIFFE SVID, not via the KMS. See [Workload SVID issuance](#5-workload-svid-issuance-ai-agent-identity).
 
-```mermaid
-sequenceDiagram
-    participant Admin
-    participant AuthV as auth-verifier
-
-    Admin->>AuthV: POST /login?realm=_ (Basic auth)
-    AuthV-->>Admin: session cookie
-    Admin->>AuthV: POST /v1/auth/approle/role/spire-server<br/>{token_ttl, token_policies, secret_id_ttl}
-    AuthV-->>Admin: 200 OK
-    Admin->>AuthV: GET /v1/auth/approle/role/spire-server/role-id
-    AuthV-->>Admin: {"data":{"role_id":"..."}}
-    Admin->>AuthV: POST /v1/auth/approle/role/spire-server/secret-id
-    AuthV-->>Admin: {"data":{"secret_id":"...","secret_id_accessor":"..."}}
-```
+![Admin provisions the SPIRE server AppRole through auth-verifier](diagrams/spire_spiffe_approle-provisioning.svg)
 
 #### AppRole credentials — what `role_id` and `secret_id` mean
 
@@ -585,19 +493,7 @@ and vice versa — each AppRole has a **fully isolated KMS object namespace**.
 SPIRE's `UpstreamAuthority "vault"` plugin logs in with its AppRole, then submits a CSR
 to be signed as its intermediate CA.
 
-```mermaid
-sequenceDiagram
-    participant Server as SPIRE Server
-    participant KMS as Eviden KMS
-    participant AuthV as auth-verifier
-
-    Server->>KMS: POST /v1/auth/approle/login<br/>{role_id, secret_id}
-    KMS->>AuthV: proxy /v1/auth/*
-    AuthV-->>Server: {"auth":{"client_token":"hvs.xxxx", ...}}
-    Server->>KMS: POST /v1/pki/root/sign-intermediate<br/>X-Vault-Token: hvs.xxxx<br/>{csr, uri_sans, common_name, ttl}
-    Note over KMS: validate X-Vault-Token via AuthV (30 s cache)<br/>KMIP Certify using vault_pki_ca_key_label
-    KMS-->>Server: {"data":{"certificate","issuing_ca","ca_chain"}}
-```
+![SPIRE server logs in with AppRole and gets its intermediate CA signed](diagrams/spire_spiffe_sign-intermediate.svg)
 
 `uri_sans` (at least one `spiffe://` URI) is mandatory — the KMS rejects a request with
 an empty list with HTTP 400. The `ca_chain` in the response excludes the root and the
@@ -609,20 +505,7 @@ SPIRE's `KeyManager "hashicorp_vault"` plugin drives this engine. The lifecycle 
 is the same regardless of which AppRole-authenticated client (in practice, SPIRE's
 `KeyManager "hashicorp_vault"` plugin) calls it:
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS as Eviden KMS
-
-    Client->>KMS: POST /v1/transit/keys/{name}<br/>{"type":"ecdsa-p256"}
-    Note over KMS: KMIP CreateKeyPair<br/>tag vault_transit:{name}<br/>exportable forced false
-    KMS-->>Client: 204 No Content
-    Client->>KMS: GET /v1/transit/keys/{name}
-    KMS-->>Client: {"data":{"name","type","latest_version":1,<br/>"keys":{"1":{"public_key":"<PEM>","creation_time"}}}}
-    Client->>KMS: POST /v1/transit/sign/{name}/{alg}<br/>{"input":"<base64>","prehashed":true,<br/>"signature_algorithm":"pss|pkcs1v15"}
-    Note over KMS: KMIP Sign<br/>(RSA: signature_algorithm honored, default pss)
-    KMS-->>Client: {"data":{"signature":"vault:v1:<base64>"}}
-```
+![Transit engine: create a key, read it and sign with it](diagrams/spire_spiffe_transit-api.svg)
 
 ### 4. Vault token validation (cross-service call, cached)
 
@@ -630,23 +513,7 @@ Every request into the KMS's `/v1/transit/*` and `/v1/pki/*` scopes carries an
 `X-Vault-Token` header. The KMS validates it against auth-verifier and caches the result
 for 30 seconds (configurable) to avoid a round-trip on every request:
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant KMS as Eviden KMS<br/>(vault_token_middleware)
-    participant AuthV as auth-verifier
-
-    Client->>KMS: request with X-Vault-Token: hvs.xxxx
-    KMS->>KMS: hash = SHA-256(token)
-    alt cache hit (< vault_token_cache_ttl_secs old)
-        KMS-->>KMS: reuse cached entity/policies
-    else cache miss
-        KMS->>AuthV: GET /v1/auth/token/lookup-self<br/>X-Vault-Token: hvs.xxxx
-        AuthV-->>KMS: {"data":{"entity_id","policies":[...]}}
-        KMS->>KMS: cache result for vault_token_cache_ttl_secs
-    end
-    KMS-->>Client: proceed to route handler (or 403 if invalid)
-```
+![Vault token validation with a SHA-256 keyed cache](diagrams/spire_spiffe_token-validation.svg)
 
 ### 5. Workload SVID issuance (AI agent identity)
 
@@ -659,23 +526,7 @@ signature; the private key never leaves the KMS.
 The workload itself only needs the SPIRE Agent unix socket — it never talks to the KMS
 directly for SVID issuance:
 
-```mermaid
-sequenceDiagram
-    participant Workload as AI Agent Workload
-    participant Agent as SPIRE Agent
-    participant Server as SPIRE Server
-    participant KMS as Eviden KMS<br/>(transit engine)
-
-    Workload->>Agent: fetch JWT-SVID (Workload API, unix socket)
-    Agent->>Server: request JWT-SVID for workload
-    Server->>KMS: POST /v1/transit/sign/{jwt-key}/{hash_alg}<br/>X-Vault-Token: hvs.xxxx<br/>{"input": "<base64 claims>", "prehashed": true}
-    Note over KMS: KMIP Sign — private key never leaves KMS
-    KMS-->>Server: {"data":{"signature":"vault:v1:<base64>"}}
-    Note over Server: assembles JWT: header.claims.<KMS signature>
-    Server-->>Agent: JWT-SVID (spiffe://trust-domain/workload-id)
-    Agent-->>Workload: JWT-SVID + JWKS bundle (for validation)
-    Workload->>Workload: validate SPIFFE ID, trust domain, expiry
-```
+![JWT-SVID signing delegated to the KMS transit engine](diagrams/spire_spiffe_jwt-svid-signing.svg)
 
 The JWKS bundle (public key) used to **verify** the JWT-SVID is fetched from the SPIRE
 Server's trust bundle endpoint — which serves the public key corresponding to the transit
@@ -1025,29 +876,7 @@ The PAM takes on the role that the Kubernetes Operator plays in simpler deployme
 calls the auth-verifier management API on a schedule (or on demand), vaults the result,
 and delivers it to SPIRE.
 
-```mermaid
-sequenceDiagram
-    participant PAM as PAM (Segura / CyberArk)
-    participant AuthV as auth-verifier<br/>(management plane)
-    participant Vault as PAM Secret Store
-    participant SPIRE as SPIRE server
-
-    Note over PAM: Rotation trigger (schedule or incident)
-
-    PAM->>AuthV: POST /login?realm=_<br/>(HTTP Basic: admin credentials)
-    AuthV-->>PAM: session cookie
-
-    PAM->>AuthV: POST /auth/approle/role/{name}/secret-id<br/>(session cookie, {"ttl":0,"num_uses":0})
-    AuthV-->>PAM: {"data":{"secret_id":"<new>","secret_id_accessor":"<accessor>"}}
-
-    PAM->>Vault: Store secret_id + secret_id_accessor<br/>(tagged: role={name}, rotated_at=now)
-    Note over Vault: Previous secret_id_accessor archived<br/>(kept for emergency revocation)
-
-    PAM->>SPIRE: Deliver new secret_id<br/>(inject into SPIRE env/config)
-    PAM->>SPIRE: Trigger restart (kubectl rollout restart,<br/>systemd restart, or equivalent)
-
-    Note over SPIRE: Restarts, logs in with new secret_id<br/>POST /v1/auth/approle/login → new token
-```
+![Rotating the SPIRE AppRole secret_id with a PAM solution](diagrams/spire_spiffe_secret-id-rotation.svg)
 
 ##### What the PAM must store
 
@@ -1611,6 +1440,8 @@ jwt_svid_auth = true
 ```
 
 ### Workload CLI Usage (`ckms`)
+
+![A workload authenticates to the KMS with a SPIFFE JWT-SVID](diagrams/spire_spiffe_workload-jwt-svid.svg)
 
 1. Mint a JWT-SVID for the workload using SPIRE:
 

@@ -4,6 +4,8 @@ The KMS supports TLS-encrypted connections and mutual TLS (mTLS) client-certific
 for PostgreSQL and MySQL-compatible databases. All TLS parameters are configured directly in the
 `database-url` as query parameters — no extra CLI flags or TOML keys are needed.
 
+![KMS connecting to PostgreSQL and MySQL over TLS or mTLS](diagrams/tls_mtls_overview.svg)
+
 !!! warning "Production certificates must be issued by a trusted Certificate Authority"
     For production deployments, all TLS certificates (CA, server, and client certificates) must be
     issued by a trusted Certificate Authority (CA). Self-signed certificates should only be used

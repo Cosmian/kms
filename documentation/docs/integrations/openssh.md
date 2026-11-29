@@ -7,6 +7,8 @@ server-side and only the signature is returned to the SSH client.
 See the [PKCS#11 provider module](pkcs11_provider.md) reference page for the mechanisms and
 Cryptoki versions supported by the library.
 
+![OpenSSH signs through the PKCS#11 library; the private key stays in the KMS](diagrams/openssh_overview.svg)
+
 ---
 
 ## How it works
@@ -18,6 +20,8 @@ Cryptoki versions supported by the library.
    security token provider.
 4. When you `ssh` to a server, OpenSSH calls `C_Sign` through the library, which forwards the
    signing request to the KMS. Only the signature comes back.
+
+![OpenSSH authentication with a signature produced by the KMS](diagrams/openssh_signing-sequence.svg)
 
 ---
 

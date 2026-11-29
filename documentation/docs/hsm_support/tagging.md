@@ -7,6 +7,8 @@ Eviden KMS implements an inline **tag-based labeling** mechanism inside the PKCS
 This page explains how HSM keys encode application and system tags, how tag-based discovery works via KMIP `Locate`,
 and how Eviden KMS maintains backward compatibility with plain PKCS#11 labels.
 
+![ckms tags are stored in the CKA_LABEL of each HSM object and decoded by the KMS](diagrams/tagging_overview.svg)
+
 ## Overview
 
 Unlike database-backed keys where metadata and tags are stored in dedicated tables, HSM keys reside entirely on hardware tokens.
@@ -16,37 +18,7 @@ Eviden KMS solves this by serializing both the logical identifier and user/syste
 When clients execute operations such as `Locate`, `Get Attributes`, or `Export`, the KMS inspects token objects,
 decodes the tagged label, and evaluates tag-based filters.
 
-```mermaid
-flowchart TD
-    subgraph Client["KMS Client / ckms"]
-        direction TB
-        req["KMIP Locate<br/>tag: [bench, disk]"]
-    end
-
-    subgraph KMS["Eviden KMS Server"]
-        direction TB
-        store["HsmStore"]
-        filter["Tag Filter<br/>tags.is_subset(key_tags)"]
-        decode["deserialize_tagged_label()"]
-    end
-
-    subgraph HSM["PKCS#11 HSM Token"]
-        direction TB
-        slot["Slot Objects"]
-        k1["Object 1<br/>CKA_LABEL: [cosmian-kms-tags-v1, [bench, disk], key-1]"]
-        k2["Object 2<br/>CKA_LABEL: [cosmian-kms-tags-v1, [bench], key-2]"]
-        k3["Object 3 (Legacy)<br/>CKA_LABEL: legacy-key-3"]
-    end
-
-    req -->|"POST /kmip/2_1"| store
-    store -->|"C_FindObjects"| slot
-    slot -->|"Raw CKA_LABEL bytes"| decode
-    decode -->|"id: key-1, tags: {bench, disk}"| filter
-    decode -->|"id: key-2, tags: {bench}"| filter
-    decode -->|"id: legacy-key-3, tags: {}"| filter
-    filter -->|"Match: hsm::0::key-1"| store
-    store -->|"UniqueIdentifier: hsm::0::key-1"| req
-```
+![HSM tag lookup: Locate, C_FindObjects, label decoding and tag filter](diagrams/tagging_locate-flow.svg)
 
 ## Tagged label format
 

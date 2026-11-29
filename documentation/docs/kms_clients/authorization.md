@@ -3,6 +3,8 @@
 When [authentication](./authentication.md) is enabled, each KMS object requires explicit authorization from its owner to be accessed or used by others.
 The KMS CLI then allows to manage the access rights of users to cryptographic objects stored in the KMS.
 
+![Object owner grants access rights that the KMS checks on each operation](diagrams/authorization_overview.svg)
+
 ## Granting an access right
 
 An owner of an object grants an access right to a specific user for a given operation on a given object.

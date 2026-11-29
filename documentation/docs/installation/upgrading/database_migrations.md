@@ -4,6 +4,8 @@ When you start a newer KMS binary against an existing database, the server check
 
 For KMIP protocol and client behavior changes when upgrading to 5.30, see [Upgrading to 5.30](./upgrade_to_5_30.md).
 
+![KMS startup: the stored database version decides what happens](diagrams/database_migrations_overview.svg)
+
 ## Supported source versions
 
 You can upgrade directly to the current release without installing intermediate versions in between, subject to the version boundaries below:
@@ -27,6 +29,8 @@ The lifecycle column is the source of truth for an object's state; the `State` i
 ## Multiple instances and high availability
 
 If several KMS instances of the new version start concurrently against the same database, one instance runs the migration while the others wait before opening their HTTP and KMIP listeners (retrying for up to 31 minutes). As soon as the first instance finishes, the waiting instances observe the updated database version and start serving traffic.
+
+![Concurrent KMS instances: one migrates, the others wait](diagrams/database_migrations_concurrent-start.svg)
 
 !!! warning "Deployment requirements during upgrades"
     - **PostgreSQL behind PgBouncer**: connect to PostgreSQL directly or use `session` pool mode. `transaction` pool mode cannot hold the startup coordination lock across statements.
