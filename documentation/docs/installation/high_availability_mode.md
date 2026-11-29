@@ -31,7 +31,7 @@ flowchart LR
 ```
 
 The connection from the nodes to PostgreSQL and MySQL/MariaDB can be secured with TLS: see
-[Securing database connections](../configuration/database/configuration.md#securing-database-connections-with-tls--mtls).
+[Securing database connections](../configuration/database/tls_mtls.md).
 
 How the nodes share background jobs and report their state (`/health`, `/cluster/status`) is described in
 [Cluster coordination](./cluster_coordination.md).
@@ -356,7 +356,7 @@ The full list of operating notes and limits is in
 
 The topology, what converges and how, the replication set to configure and the limits are in
 [Multi-region active-active deployment](../configuration/database/multi_region.md); the settings are in
-[Database configuration](../configuration/database/configuration.md#multi-region-active-active-postgresql-spock--pgedge--bdr).
+[Database configuration](../configuration/database/postgresql_multi_region.md).
 
 ## Database availability
 

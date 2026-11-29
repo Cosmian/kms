@@ -25,7 +25,7 @@ The KMS object-store schema has nine tables shared by all SQL backends, plus `ob
 | `kms_cron_locks` | Row locks of the previous release's scheduled jobs when `GET_LOCK` is refused; no longer used (MySQL, MariaDB, and Percona XtraDB Cluster only) |
 | `kms_cron_leases` | Scheduled-job TTL leases (MySQL, MariaDB, and Percona XtraDB Cluster only, when `GET_LOCK` is refused) |
 
-Every PostgreSQL deployment, single- or multi-region, keeps the lifecycle state of objects in the two insert-only tables `object_state_events` and `object_state_event_tombstones`, created at startup, from which `ENABLE ALWAYS` triggers derive `objects.state`. In a multi-region active-active deployment they make the state converge across regions (see [Multi-region active-active PostgreSQL](./configuration.md#multi-region-active-active-postgresql-spock--pgedge--bdr)).
+Every PostgreSQL deployment, single- or multi-region, keeps the lifecycle state of objects in the two insert-only tables `object_state_events` and `object_state_event_tombstones`, created at startup, from which `ENABLE ALWAYS` triggers derive `objects.state`. In a multi-region active-active deployment they make the state converge across regions (see [Multi-region active-active PostgreSQL](./postgresql_multi_region.md)).
 The links between tables are **logical** relationships (enforced by the application, not by SQL foreign-key constraints).
 
 On a multi-region deployment, which of these tables are replicated, and how Spock (PostgreSQL) or Galera (MySQL) selects them, is explained in [Which tables are replicated](multi_region.md#which-tables-are-replicated).
@@ -281,7 +281,7 @@ reactivate the role. Restrict write access to this table and audit its changes. 
 
 ## `object_state_events` and `object_state_event_tombstones`
 
-PostgreSQL only. Insert-only lifecycle log from which `objects.state` is derived by `ENABLE ALWAYS` triggers (see [State conflict resolution](./configuration.md#multi-region-active-active-postgresql-spock--pgedge--bdr)). Both tables have a UUID primary key and are never updated.
+PostgreSQL only. Insert-only lifecycle log from which `objects.state` is derived by `ENABLE ALWAYS` triggers (see [State conflict resolution](./postgresql_multi_region.md#state-conflict-resolution-lifecycle-event-log)). Both tables have a UUID primary key and are never updated.
 
 | Column | Type | Description |
 | ------ | ---- | ----------- |

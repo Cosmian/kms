@@ -4,7 +4,7 @@ This page explains how Eviden KMS runs **active-active** across regions on Postg
 multi-master replication: what the topology looks like, what is replicated, how conflicting
 writes converge, and what the limits are. Operator settings are summarized here;
 the full reference stays in
-[Multi-region active-active PostgreSQL](./configuration.md#multi-region-active-active-postgresql-spock--pgedge--bdr);
+[Multi-region active-active PostgreSQL](./postgresql_multi_region.md);
 the MySQL variant is [below](#mysql-with-galera).
 
 ## Why active-active
