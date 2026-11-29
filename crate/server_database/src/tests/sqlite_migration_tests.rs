@@ -462,7 +462,7 @@ async fn test_sqlite_migration_5_20_step_by_step_matches_direct_and_reopens_clea
 #[tokio::test]
 async fn test_sqlite_migration_released_fixtures() -> DbResult<()> {
     const MIGRATION_PARAMETERS: &str = "SELECT name, value FROM parameters \
-         WHERE name NOT IN ('db_version', 'db_state') ORDER BY name";
+         WHERE name NOT IN ('db_version', 'db_state', 'min_compatible_version') ORDER BY name";
     // A 5.0–5.14 database recorded its creation version, so 5.14.0 offers every step and
     // `AttributesJsonb` completes as a no-op on SQLite.
     let fixtures: [(&str, Option<&str>, &[MigrationStep]); 4] = [
@@ -799,5 +799,25 @@ async fn test_sqlite_migration_stored_state_sync() -> DbResult<()> {
         );
         assert_ready(&pool, SYNC_TARGET).await?;
     }
+    Ok(())
+}
+
+/// A patch rollback on a compatible database starts, keeps `db_version` at the newer writer and
+/// leaves `min_compatible_version` unchanged.
+#[tokio::test]
+async fn test_sqlite_compatible_rollback_keeps_newer_db_version() -> DbResult<()> {
+    let (_directory, path) = copy_fixture("5.20.0")?;
+    let (pool, _) = SqlitePool::instantiate_at_version(&path, false, Some(1), "5.30.1").await?;
+    drop(pool);
+
+    let (pool, applied) =
+        SqlitePool::instantiate_at_version(&path, false, Some(1), "5.30.0").await?;
+    expect_steps(&applied, &[])?;
+    assert_ready(&pool, "5.30.1").await?;
+    let min_compatible = DbParameters::get_parameter(&pool, "min_compatible_version").await?;
+    db_ensure!(
+        min_compatible.as_deref() == Some("5.30.0"),
+        "Unexpected min_compatible_version: {min_compatible:?}"
+    );
     Ok(())
 }

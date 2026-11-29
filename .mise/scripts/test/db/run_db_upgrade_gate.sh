@@ -540,6 +540,16 @@ run_upgrade_cell() {
     { [ -z "${KEK_ACTIVE}" ] || run_populate verify "${cell_dir}/populate-kek" "${legacy_state[@]}"; } &&
     run_populate verify "${cell_dir}/populate-new" &&
     stop_candidate "${backend}" "${cell_dir}/new-restart.log" &&
+    { version_lt "${old_version}" 5.30.0 || {
+      { PHASE=compatible-rollback; } &&
+        start_old "${old_image}" "${backend}" "${cand_target}" "${cell_dir}/old-compat.log" "${old_version}" &&
+        run_py_verifier verify "${backend}" "${old_version}" "${seed}" \
+          --snapshot "${cell_dir}/snapshot.json" --phase compatible-rollback &&
+        run_populate verify "${cell_dir}/populate-old" "${legacy_state[@]}" &&
+        { [ -z "${KEK_ACTIVE}" ] || run_populate verify "${cell_dir}/populate-kek" "${legacy_state[@]}"; } &&
+        run_populate verify "${cell_dir}/populate-new" &&
+        stop_old "${backend}" "${cell_dir}/old-compat.log"
+    }; } &&
     { PHASE=restore; } &&
     prepare_restore_db "${backend}" "${cell_dir}" &&
     start_old "${old_image}" "${backend}" "${rest_target}" "${cell_dir}/old-restore.log" "${old_version}" &&

@@ -44,7 +44,7 @@ Every migration step is safe to resume. If the KMS process or database stops bef
 
 ## Downgrades and recovery
 
-KMS binaries using the version-sequenced migration runner refuse startup when the recorded database version is newer than the binary, before applying application schema or data migrations:
+KMS binaries using the version-sequenced migration runner refuse startup when the database requires a newer release than the binary (see [db_version and min_compatible_version](#db_version-and-min_compatible_version)), before applying application schema or data migrations:
 
 ```text
 Database version X is newer than this KMS server version Y: refusing to start. Upgrade the KMS server to X or later.
@@ -56,6 +56,14 @@ To revert to a previous KMS release, stop the new KMS instances, restore your pr
 
 !!! note "Resetting a test database"
     Starting the server with `--clear-database` (or `clear_database = true` under `[db]` in `kms.toml`) deletes all stored objects and resets the recorded database version to the running binary. Never use `--clear-database` on production data you intend to keep.
+
+### db_version and min_compatible_version
+
+The database records two versions. `db_version` is the newest KMS that wrote it and never decreases. `min_compatible_version` is the oldest KMS able to serve it: it is the compatibility floor of the release that last wrote the database (5.30.0 for every 5.30.x), and only a release that makes an intentional breaking storage change raises it.
+
+Startup is refused only when `min_compatible_version` is newer than the binary. A database without `min_compatible_version` (written before it existed) is refused whenever `db_version` is newer, exactly as before. A 5.30.x patch rollback, or any rollback to a release inside the compatibility window, therefore starts: `db_version` stays at the newer release and the older binary leaves the newer schema untouched (no DDL, no purge).
+
+A newer release that stopped in the middle of a migration (state `upgrading`) is always refused by an older binary, even inside the compatibility window: resume the migration with the newer release, or restore the pre-upgrade backup.
 
 ## Clustered MySQL databases created before 5.14.0
 
