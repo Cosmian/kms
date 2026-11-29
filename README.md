@@ -282,7 +282,7 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | Product                 | Integration                                                                                                    | KMIP Version | Status |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
 | SPIRE / SPIFFE          | KMS as SPIRE upstream CA and key manager through the Vault-compatible API ([docs](./documentation/docs/integrations/spire_spiffe.md)) | —            | ✅      |
-| SPIRE KeyManager plugin | Native KMIP KeyManager plugin ([docs](./documentation/docs/integrations/spire_spiffe_kmip_plugin.md))          | 1.4          | ✅      |
+| SPIRE KeyManager plugin | Native KMIP KeyManager plugin, merged in SPIRE upstream, not yet in a tagged SPIRE release ([docs](./documentation/docs/integrations/spire_spiffe_kmip_plugin.md)) | 1.4          | ✅      |
 
 ### 🧪 KMIP Clients and Conformance
 
