@@ -4,6 +4,8 @@ The Eviden KMS server exposes multiple API interfaces over HTTP/TLS and TCP, inc
 
 This page provides an architectural overview of all available API endpoints, the request processing pipeline, and the server-side API security measures enforced across all routes.
 
+![Eviden KMS API surface: clients, middleware pipeline, endpoint groups and database](diagrams/api_overview.svg)
+
 ---
 
 ## API Endpoints
@@ -56,34 +58,7 @@ All HTTP requests pass through an Actix-web middleware pipeline executing in **L
 1. **Application Level**: Applied globally across the entire HTTP server (all scopes and routes).
 2. **Scope Level**: Applied to specific service scopes (such as the default KMIP and REST scope, or dedicated cloud provider scopes).
 
-```mermaid
-flowchart TD
-    Client["Client Request"] --> TLS["TLS 1.2 / 1.3 & mTLS"]
-
-    subgraph AppLevel ["Application Stack (LIFO)"]
-        TLS --> Session["Session cookie"]
-        Session --> Identity["Identity middleware"]
-        Identity --> SecHeaders["Security headers<br/>CSP & X-Frame-Options"]
-        SecHeaders --> RateLimiter["Rate limiter<br/>Keyed by peer IP"]
-        RateLimiter --> OTel["OTel metrics"]
-    end
-
-    subgraph DefaultScope ["Default KMIP & REST Scope (LIFO)"]
-        OTel --> CORS["CORS filter<br/>Same-origin / allowed origins"]
-        CORS --> Audit["Audit middleware<br/>Log request & outcome"]
-        Audit --> SpireAuth["SPIRE / Vault token"]
-        SpireAuth --> CertAuth["Client certificate<br/>tls_auth"]
-        CertAuth --> JwtAuth["JWT / OIDC token"]
-        JwtAuth --> AuthVerifier["Auth verifier token"]
-        AuthVerifier --> ApiTokenAuth["API bearer token"]
-        ApiTokenAuth --> SessionAuth["Session auth"]
-        SessionAuth --> EnsureAuth{"EnsureAuth<br/>Identity resolved?"}
-    end
-
-    EnsureAuth -- No --> Deny["401 Unauthorized"]
-    EnsureAuth -- Yes --> ACL["Object ownership<br/>& access rights"]
-    ACL --> Operation["Cryptographic engine<br/>KMIP / HSM"]
-```
+![Middleware pipeline applied to every request to the KMS](diagrams/api_middleware-chain.svg)
 
 ---
 

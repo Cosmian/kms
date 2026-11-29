@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="424" viewBox="0 0 820 424" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Metrics pipeline from the KMS server to Grafana</title>
+  <desc id="d">The KMS server pushes kms_* metrics to the OpenTelemetry Collector over gRPC OTLP on port 4317. The collector writes them to VictoriaMetrics with Prometheus remote_write every 10 seconds. Grafana queries VictoriaMetrics with PromQL on port 8428 and receives metric series. The KMS also exposes a Prometheus /metrics endpoint.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="219" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="418" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="617" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="111.5" y1="68" x2="111.5" y2="400"/>
+    <line class="life" x1="310.5" y1="68" x2="310.5" y2="400"/>
+    <line class="life" x1="509.5" y1="68" x2="509.5" y2="400"/>
+    <line class="life" x1="708.5" y1="68" x2="708.5" y2="400"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M111.5 112L310.5 112" marker-end="url(#ah)"/>
+    <path class="edge" d="M310.5 224L509.5 224" marker-end="url(#ah)"/>
+    <path class="edge" d="M708.5 268L509.5 268" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M509.5 312L708.5 312" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="63.7" y="144" width="294.6" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="43.9" y="344" width="334.2" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="183" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="183" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="60" y="34" width="20" height="20"/>
+    <text class="t" x="88" y="49">KMS Server</text>
+    <rect x="219" y="16" width="183" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="219" y="16" width="183" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-server" x="243" y="34" width="20" height="20"/>
+    <text class="t" x="271" y="49">OTel Collector</text>
+    <rect x="418" y="16" width="183" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="418" y="16" width="183" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="438" y="34" width="20" height="20"/>
+    <text class="t" x="466" y="49">VictoriaMetrics</text>
+    <rect x="617" y="16" width="183" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="617" y="16" width="183" height="4" fill="#1565c0" clip-path="url(#c4)"/>
+    <use href="#i-app" x="668" y="34" width="20" height="20"/>
+    <text class="t" x="696" y="49">Grafana</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="211.0" y="88" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">gRPC OTLP metrics</text>
+    <text class="lbl" x="211.0" y="104" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">(port 4317)</text>
+    <text class="nt" x="211" y="166" text-anchor="middle">kms_* metric families pushed continuously</text>
+    <text class="lbl" x="410.0" y="200" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">remote_write (Prometheus</text>
+    <text class="lbl" x="410.0" y="216" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">protocol, every 10s)</text>
+    <text class="lbl" x="609.0" y="260" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">PromQL queries (port 8428)</text>
+    <text class="lbl" x="609.0" y="304" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">metric series</text>
+    <text class="nt" x="211" y="366" text-anchor="middle">KMS also exposes a Prometheus /metrics endpoint</text>
+  </g>
+</svg>

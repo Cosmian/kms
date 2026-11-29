@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="784" viewBox="0 0 820 784" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Smartcard flow: LEARN and PKSIGN from gpg-agent to the KMS</title>
+  <desc id="d">gpg-agent sends LEARN --force to gnupg-pkcs11-scd, which calls C_FindObjects on libcosmian_pkcs11; the library locates objects tagged gnupg-card in the KMS and returns the certificate and private key. The key fingerprint and subject go back to gpg-agent. For signing, gpg-agent sends SETDATA then PKSIGN, C_Sign with CKM_RSA_PKCS reaches the KMS as Sign on a pre-computed digest and the RSA signature returns along the chain.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="219" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="418" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="617" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="111.5" y1="68" x2="111.5" y2="760"/>
+    <line class="life" x1="310.5" y1="68" x2="310.5" y2="760"/>
+    <line class="life" x1="509.5" y1="68" x2="509.5" y2="760"/>
+    <line class="life" x1="708.5" y1="68" x2="708.5" y2="760"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M111.5 96L310.5 96" marker-end="url(#ah)"/>
+    <path class="edge" d="M310.5 172L509.5 172" marker-end="url(#ah)"/>
+    <path class="edge" d="M509.5 232L708.5 232" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M708.5 292L509.5 292" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M509.5 352L310.5 352" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M310.5 412L111.5 412" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M111.5 472L310.5 472" marker-end="url(#ah)"/>
+    <path class="edge" d="M310.5 532L509.5 532" marker-end="url(#ah)"/>
+    <path class="edge" d="M509.5 592L708.5 592" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M708.5 636L509.5 636" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M509.5 680L310.5 680" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M310.5 724L111.5 724" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="183" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="183" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <use href="#i-gear" x="63" y="34" width="20" height="20"/>
+    <text class="t" x="91" y="49">gpg-agent</text>
+    <rect x="219" y="16" width="183" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="219" y="16" width="183" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-app" x="236" y="34" width="20" height="20"/>
+    <text class="t" x="264" y="49">gnupg-pkcs11-scd</text>
+    <rect x="418" y="16" width="183" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="418" y="16" width="183" height="4" fill="#1565c0" clip-path="url(#c3)"/>
+    <use href="#i-app" x="431" y="34" width="20" height="20"/>
+    <text class="t" x="459" y="49">libcosmian_pkcs11</text>
+    <rect x="617" y="16" width="183" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="617" y="16" width="183" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-kms" x="656" y="34" width="20" height="20"/>
+    <text class="t" x="684" y="49">Eviden KMS</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="211.0" y="88" text-anchor="middle">LEARN --force</text>
+    <text class="lbl" x="410.0" y="132" text-anchor="middle">C_FindObjects</text>
+    <text class="lbl" x="410.0" y="148" text-anchor="middle">(certificates and</text>
+    <text class="lbl" x="410.0" y="164" text-anchor="middle">private keys)</text>
+    <text class="lbl" x="609.0" y="208" text-anchor="middle">Locate objects</text>
+    <text class="lbl" x="609.0" y="224" text-anchor="middle">tagged gnupg-card</text>
+    <text class="lbl" x="609.0" y="268" text-anchor="middle">certificate and</text>
+    <text class="lbl" x="609.0" y="284" text-anchor="middle">private key</text>
+    <text class="lbl" x="410.0" y="328" text-anchor="middle">objects with matching</text>
+    <text class="lbl" x="410.0" y="344" text-anchor="middle">CKA_ID</text>
+    <text class="lbl" x="211.0" y="388" text-anchor="middle">key fingerprint</text>
+    <text class="lbl" x="211.0" y="404" text-anchor="middle">and subject</text>
+    <text class="lbl" x="211.0" y="448" text-anchor="middle">SETDATA digest,</text>
+    <text class="lbl" x="211.0" y="464" text-anchor="middle">then PKSIGN</text>
+    <text class="lbl" x="410.0" y="508" text-anchor="middle">C_Sign with CKM_RSA_PKCS</text>
+    <text class="lbl" x="410.0" y="524" text-anchor="middle">(DigestInfo)</text>
+    <text class="lbl" x="609.0" y="568" text-anchor="middle">Sign</text>
+    <text class="lbl" x="609.0" y="584" text-anchor="middle">(pre-computed digest)</text>
+    <text class="lbl" x="609.0" y="628" text-anchor="middle">RSA signature</text>
+    <text class="lbl" x="410.0" y="672" text-anchor="middle">signature</text>
+    <text class="lbl" x="211.0" y="716" text-anchor="middle">signature</text>
+  </g>
+</svg>

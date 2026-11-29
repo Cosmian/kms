@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="408" viewBox="0 0 820 408" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Eviden KMS routes each KMIP operation to one of several HSMs by UID prefix</title>
+  <desc id="d">A KMIP client sends an operation on a key UID of the form hsm::model::slot::key. The Eviden KMS, configured with one [[hsm_instances]] entry per HSM, routes it by the model prefix to the matching HSM over PKCS#11: hsm::softhsm2, hsm::utimaco or hsm::softhsm2_1. GET /hsm/status lists the instances.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c2">
+      <rect x="244" y="144" width="176" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="628" y="32" width="180" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="628" y="152" width="180" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="628" y="272" width="180" height="88" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M160 196L244 196" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M332 296L332 248" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M420 196L492 196Q500 196 500 188L500 84Q500 76 508 76L628 76" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M420 196L628 196" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M420 196L492 196Q500 196 500 204L500 308Q500 316 508 316L628 316" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="144" width="148" height="104" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="76" y="159" width="20" height="20"/>
+    <text class="t" x="86" y="197" text-anchor="middle">KMIP client</text>
+    <text class="s" x="86" y="213" text-anchor="middle">Web UI: HSM Status</text>
+    <text class="s" x="86" y="229" text-anchor="middle">GET /hsm/status</text>
+    <rect x="244" y="144" width="176" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="244" y="144" width="176" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="322" y="161" width="20" height="20"/>
+    <text class="t" x="332" y="199" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="332" y="215" text-anchor="middle">routes each operation</text>
+    <text class="s" x="332" y="231" text-anchor="middle">by UID prefix</text>
+    <rect x="244" y="296" width="176" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="322" y="307" width="20" height="20"/>
+    <text class="t" x="332" y="345" text-anchor="middle">kms.toml</text>
+    <text class="s" x="332" y="361" text-anchor="middle">[[hsm_instances]]</text>
+    <text class="s" x="332" y="377" text-anchor="middle">or --hsm-* flags</text>
+    <rect x="628" y="32" width="180" height="88" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="628" y="32" width="180" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-hsm" x="708" y="49" width="20" height="20"/>
+    <text class="t" x="718" y="87" text-anchor="middle">hsm::softhsm2</text>
+    <text class="s" x="718" y="103" text-anchor="middle">slot 0</text>
+    <rect x="628" y="152" width="180" height="88" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="628" y="152" width="180" height="4" fill="#37474f" clip-path="url(#c5)"/>
+    <use href="#i-hsm" x="708" y="169" width="20" height="20"/>
+    <text class="t" x="718" y="207" text-anchor="middle">hsm::utimaco</text>
+    <text class="s" x="718" y="223" text-anchor="middle">slots 0, 1</text>
+    <rect x="628" y="272" width="180" height="88" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="628" y="272" width="180" height="4" fill="#37474f" clip-path="url(#c6)"/>
+    <use href="#i-hsm" x="708" y="289" width="20" height="20"/>
+    <text class="t" x="718" y="327" text-anchor="middle">hsm::softhsm2_1</text>
+    <text class="s" x="718" y="343" text-anchor="middle">slot 2</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="180.2" y="186" width="43.6" height="20" rx="9"/>
+    <text class="lbl" x="202" y="201" text-anchor="middle">KMIP</text>
+    <rect class="pill" x="531.85" y="186" width="64.3" height="20" rx="9"/>
+    <text class="lbl" x="564" y="201" text-anchor="middle">PKCS#11</text>
+  </g>
+</svg>

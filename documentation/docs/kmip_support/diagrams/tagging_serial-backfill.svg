@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="464" viewBox="0 0 820 464" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">First start after an upgrade: tag existing certificates with _serial</title>
+  <desc id="d">On its first start after an upgrade the KMS scans the certificates carrying _cert, computes the serial from each DER, adds the _serial tag keeping existing tags, and records the certificate_serial_tag_backfilled marker so the scan runs once.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="135" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="535" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="200" y1="68" x2="200" y2="448"/>
+    <line class="life" x1="600" y1="68" x2="600" y2="448"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M200 112H595" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M595 156H205" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M200 200H595" marker-end="url(#ah)"/>
+    <path class="edge" d="M200 236H228Q236 236 236 244V252Q236 260 228 260H205" marker-end="url(#ah)"/>
+    <path class="edge" d="M200 316H595" marker-end="url(#ah)"/>
+    <path class="edge" d="M200 360H595" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="170" y="384" width="460" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="135" y="16" width="130" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="135" y="16" width="130" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="175" y="31" width="20" height="20"/>
+    <text class="t" x="201" y="47">KMS</text>
+    <rect x="535" y="16" width="130" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="535" y="16" width="130" height="4" fill="#2b8a94" clip-path="url(#c2)"/>
+    <use href="#i-db" x="556" y="31" width="20" height="20"/>
+    <text class="t" x="582" y="47">Database</text>
+    <rect x="595" y="104" width="10" height="266" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="400" y="104" text-anchor="middle">read the backfill marker</text>
+    <circle cx="222" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="222" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="400" y="148" text-anchor="middle">no marker yet</text>
+    <text class="lbl" x="400" y="192" text-anchor="middle">load certificates tagged _cert</text>
+    <circle cx="222" cy="200" r="10" fill="#f14611"/>
+    <text class="num" x="222" y="204" text-anchor="middle">2</text>
+    <text class="lbl" x="248" y="244" text-anchor="start">compute serial from DER:</text>
+    <text class="lbl" x="248" y="260" text-anchor="start">_serial=&lt;UPPERCASE HEX&gt;</text>
+    <circle cx="178" cy="236" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="240" text-anchor="middle">3</text>
+    <text class="lbl" x="400" y="308" text-anchor="middle">add the _serial tag, keep existing tags</text>
+    <circle cx="222" cy="316" r="10" fill="#f14611"/>
+    <text class="num" x="222" y="320" text-anchor="middle">4</text>
+    <text class="lbl" x="400" y="352" text-anchor="middle">write certificate_serial_tag_backfilled</text>
+    <circle cx="222" cy="360" r="10" fill="#f14611"/>
+    <text class="num" x="222" y="364" text-anchor="middle">5</text>
+    <text class="s" x="400" y="406" text-anchor="middle">A certificate whose DER cannot be parsed is skipped;</text>
+    <text class="s" x="400" y="422" text-anchor="middle">an interrupted run is retried at the next start</text>
+  </g>
+</svg>

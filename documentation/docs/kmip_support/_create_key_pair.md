@@ -1,5 +1,7 @@
 # Create Key Pair
 
+![Create Key Pair: attribute checks, two linked keys and the stored objects](diagrams/create_key_pair_overview.svg)
+
 ## Specification
 
 This operation requests the server to generate a new public/private key pair and register the two corresponding new

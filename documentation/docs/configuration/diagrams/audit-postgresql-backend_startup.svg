@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="476" viewBox="0 0 640 476" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">PostgreSQL backend startup: the chain is verified before the KMS serves traffic</title>
+  <desc id="d">The KMS connects to the audit database, takes the advisory lock of its instance ID and creates or validates the audit table. It then verifies the latest chain generation; if a row is corrupted it seals that generation and starts a new one with an audit:reanchor event, and only then serves traffic.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="460" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="8" y="336" width="624" height="68" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M8 336h37.2v13l-8 8h-29.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line class="life" x1="100" y1="68" x2="100" y2="464"/>
+    <line class="life" x1="540" y1="68" x2="540" y2="464"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M100 112L538 112" marker-end="url(#ah)"/>
+    <path class="edge" d="M100 156L538 156" marker-end="url(#ah)"/>
+    <path class="edge" d="M100 216L538 216" marker-end="url(#ah)"/>
+    <path class="edge" d="M100 320L538 320" marker-end="url(#ah)"/>
+    <path class="edge" d="M100 388L538 388" marker-end="url(#ah)"/>
+    <path class="edge" d="M100 418L128 418Q136 418 136 426L136 432Q136 440 128 440L102 440" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="160" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="160" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="49" y="32" width="20" height="20"/>
+    <text class="t" x="75" y="47">Eviden KMS</text>
+    <rect x="460" y="16" width="160" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="460" y="16" width="160" height="4" fill="#2b8a94" clip-path="url(#c2)"/>
+    <use href="#i-db" x="473.8" y="32" width="20" height="20"/>
+    <text class="t" x="499.8" y="47">Audit database</text>
+    <rect x="80" y="232" width="480" height="48" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="320" y="104" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Connect (--audit-postgres-url)</text>
+    <circle cx="78" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="320" y="148" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Advisory lock keyed by instance ID</text>
+    <circle cx="78" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="160" text-anchor="middle">2</text>
+    <text class="lbl" x="320" y="192" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Create or validate the audit table</text>
+    <text class="lbl" x="320" y="208" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">(four append-only triggers)</text>
+    <circle cx="78" cy="216" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="220" text-anchor="middle">3</text>
+    <text class="s" x="320" y="250" text-anchor="middle">Unreachable, lock held by another instance or</text>
+    <text class="s" x="320" y="266" text-anchor="middle">table invalid: the KMS refuses to start</text>
+    <text class="lbl" x="320" y="312" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Verify the latest chain generation</text>
+    <circle cx="78" cy="320" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="324" text-anchor="middle">4</text>
+    <text class="lbl" x="320" y="364" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Seal the generation, start a new one</text>
+    <text class="lbl" x="320" y="380" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">first row: audit:reanchor</text>
+    <circle cx="78" cy="388" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="392" text-anchor="middle">5</text>
+    <text class="zl" x="16" y="351">OPT</text>
+    <text class="s" x="53.2" y="351" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[a row is corrupted]</text>
+    <text class="lbl" x="144" y="430" text-anchor="start">Start serving traffic</text>
+  </g>
+</svg>

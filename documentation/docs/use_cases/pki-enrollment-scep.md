@@ -11,34 +11,7 @@ Before you start, complete the steps shared with EST on the
 [creating and delegating the CA](pki-enrollment.md#step-1-of-every-setup-create-the-ca-and-delegate-it).
 The CA must be **RSA**, because SCEP requests are encrypted to the CA public key.
 
-## Architecture
-
-```mermaid
-flowchart LR
-    D["Device or MDM<br/>key pair and CSR"]
-    subgraph KMS["Eviden KMS (HTTP or HTTPS listener)"]
-        CAPS["GET /scep?operation=GetCACaps"]
-        CACERT["GET /scep?operation=GetCACert"]
-        PKIOP["POST /scep?operation=PKIOperation<br/>GET /scep?operation=PKIOperation&message=..."]
-        DEC["Decrypt the request with the CA key<br/>verify its signature"]
-        AUTH["PKCSReq: challenge password<br/>RenewalReq: current certificate"]
-        TPL["Template checks<br/>scep_template"]
-        SVC["Signs as enrollment-service<br/>certify on the CA only"]
-        STORE[("Issued certificates<br/>owned by the CA owner")]
-    end
-    CAKEY["RSA CA certificate and private key<br/>scep_ca_uid"]
-    D --> CAPS
-    D --> CACERT
-    D -- "pkiMessage (CMS)" --> PKIOP
-    CACERT -. "reads" .-> CAKEY
-    PKIOP --> DEC
-    DEC --> AUTH
-    AUTH --> TPL
-    TPL --> SVC
-    SVC -- "signs with" --> CAKEY
-    SVC --> STORE
-    SVC -- "CertRep" --> D
-```
+![SCEP endpoints and the enrollment pipeline inside the KMS](diagrams/pki-enrollment-scep_endpoints.svg)
 
 ## Endpoints
 
@@ -137,21 +110,7 @@ How SCEP behaves:
 
 ## Protocol flow
 
-```mermaid
-sequenceDiagram
-    participant D as Device or MDM
-    participant K as KMS SCEP
-    D->>K: GetCACaps
-    K-->>D: POSTPKIOperation, SHA-256, AES, Renewal (only with scep_allow_renewal_without_challenge = true)
-    D->>K: GetCACert
-    K-->>D: CA certificate
-    D->>K: PKCSReq with CSR and challenge, encrypted to the CA
-    K->>K: Decrypt, check challenge and template, sign
-    K-->>D: CertRep SUCCESS with the certificate
-    Note over D,K: Before expiry, only with scep_allow_renewal_without_challenge = true
-    D->>K: RenewalReq signed with the current certificate
-    K-->>D: CertRep SUCCESS with the renewed certificate
-```
+![SCEP enrollment and renewal between a device and the KMS](diagrams/pki-enrollment-scep_enroll-renew.svg)
 
 !!! note "Client compatibility"
     The implementation is built for clients that honour `GetCACaps`. It is verified against the

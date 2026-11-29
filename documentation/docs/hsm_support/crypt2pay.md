@@ -3,6 +3,8 @@
 The Crypt2pay HSM integration is supported on **Linux (x86_64)**.
 It has been tested with the following devices: BULL PKCS11 C2P 5.0.7 (Release) Unix64
 
+![The Crypt2pay PKCS#11 library connects the KMS to the HSM over TLS](diagrams/crypt2pay_overview.svg)
+
 ## How the KMS connects to the HSM
 
 The KMS talks to the HSM exclusively through the vendor PKCS#11 library `/lib/libpkcs11c2p.so`.
@@ -36,40 +38,7 @@ Smart-card insertion is meant for manually operated platforms and is not suitabl
 The diagram below shows who owns what. The KMS process never touches the key files: the Crypt2pay PKCS#11 library,
 loaded in the KMS process, reads them from the KMS host filesystem and pushes them to the HSM.
 
-```mermaid
-flowchart LR
-    KMC["Crypt2pay KMC<br/>(HSM administrators)"]
-
-    subgraph HOST["KMS host"]
-        subgraph FS["Host filesystem (C2P_DIR)"]
-            XML["c2p.xml"]
-            KDK[".kdk file<br/>KDK key storage key"]
-            KSK[".ksk file (optional)<br/>KMS key, firmware below 8.05"]
-            SSL["ssl/ trusted CAs<br/>client cert and key (mTLS)"]
-            OBJ["token_objects/<br/>wrapped key store"]
-        end
-        subgraph PROC["KMS process"]
-            KMS["Eviden KMS<br/>slot, password only"]
-            LIB["libpkcs11c2p.so<br/>Crypt2pay PKCS#11 library"]
-        end
-    end
-
-    subgraph HSM["Crypt2pay HSM"]
-        MK["KM2bntx master key<br/>(never leaves the HSM)"]
-        KEYS["KDK and KMS keys loaded<br/>application keys in use"]
-    end
-
-    KMC -- "① generates and distributes" --> KDK
-    KMC -- "① generates and distributes" --> KSK
-    KMS -- "② PKCS#11 calls, C_Login" --> LIB
-    LIB -- "③ reads at session opening" --> XML
-    LIB -- "③ reads at session opening" --> KDK
-    LIB -- "③ reads at session opening" --> KSK
-    LIB -- "③ reads" --> SSL
-    LIB <-->|"stores and loads"| OBJ
-    LIB == "④ TLS, KDK and KMS tokens loaded<br/>then crypto operations" ==> KEYS
-    MK -. "decrypts the KDK tokens" .-> KEYS
-```
+![Crypt2pay: key files, PKCS#11 library and HSM on the KMS host](diagrams/crypt2pay_key-files.svg)
 
 Steps ① to ④: the administrators create the key files on the KMC and copy them to the host; the KMS only issues
 PKCS#11 calls; the library reads its configuration and key files when a session is opened; the library then opens the

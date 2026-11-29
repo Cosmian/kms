@@ -2,6 +2,8 @@
 
 The Eviden KMS server outputs logs to the console by default at `INFO` level.
 
+![Log level settings and the three log outputs of the KMS server](diagrams/logging_overview.svg)
+
 > **For OTLP metrics & traces**: see [Metrics & Traces (OTLP)](./otlp-telemetry.md).
 > **For the monitoring stack** (Grafana, VictoriaMetrics, OTel Collector): see [Monitoring stack setup](./monitoring-setup.md).
 > **For audit logging** (compliance, SIEM): see [Audit logging](./audit-logs.md).

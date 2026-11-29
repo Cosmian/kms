@@ -2,6 +2,8 @@
 
 Eviden KMS natively integrates with the [Trustway Proteccio](https://eviden.com/solutions/digital-security/data-encryption/trustway-proteccio-nethsm/) HSM.
 
+![Eviden KMS reaches a Proteccio HSM through libnethsm.so over mutual TLS](diagrams/proteccio_overview.svg)
+
 ## Proteccio library setup
 
 This solution works on Linux (x86_64) and has been validated against the Proteccio `nethsm` library version 3.17.
@@ -127,6 +129,8 @@ Proteccio running firmware 194 (client library `nethsm` 4.5, PKCS#11 token flags
 
     The command must print `TLS is enabled`, `Token state: 0X40 OPERATIONAL` and one `Token (Slot N)` block
     per virtual HSM, with its label. The `N` shown is the slot number to configure in `hsm_slot`.
+
+    ![Proteccio connectivity check with nethsmstatus and pkcs11-tool](diagrams/proteccio_connectivity-check.svg)
 
 6. Optionally verify the PKCS#11 login of one slot with `pkcs11-tool` (package `opensc`). Run it **once**:
    repeated failed logins can lock the virtual HSM.

@@ -2,6 +2,8 @@
 
 KMIP Objects may be manipulated in various standardized formats.
 
+![Key formats: KMIP Import/Export formats and the formats stored by the KMS](diagrams/formats_overview.svg)
+
 ## Import - Export
 
 The KMIP 2.1 specification states that keys have a default Key Format Type that SHALL be produced by KMIP servers.
@@ -23,6 +25,8 @@ When requesting the export of an Object without specifying the Key Format Type, 
 | EC Public Key       | Transparent EC Public Key   | Transparent EC Public Key, PKCS#8 (SPKI)                  |
 | DSA Private Key     | Transparent DSA Private Key |                                                           |
 | DSA Public Key      | Transparent DSA Public Key  |                                                           |
+
+![Export of an object: default Key Format Type and stored format](diagrams/formats_export-flow.svg)
 
 - All ASN.1 based formats are available as `PEM` or `DER` encoded
 - `SPKI` is denoted `PKCS8` for public keys in KMIP

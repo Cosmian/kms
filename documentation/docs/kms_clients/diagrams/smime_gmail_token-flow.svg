@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="378" viewBox="0 0 820 378" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Gmail service account token flow used by ckms google</title>
+  <desc id="d">ckms signs a JWT with the service account private key, posts it to token_uri to obtain an access token, then calls the Gmail API with that token.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="41" y="16" width="138" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="330" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="625" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="110" y1="68" x2="110" y2="358"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="358"/>
+    <line class="life" x1="690" y1="68" x2="690" y2="358"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M115 112H143Q151 112 151 120V126Q151 134 143 134H120" marker-end="url(#ah)"/>
+    <path class="edge" d="M115 178H410" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M410 222H115" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M115 282H690" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M690 326H115" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="41" y="16" width="138" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="41" y="16" width="138" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="55" y="34" width="20" height="20"/>
+    <text class="t" x="81" y="51">ckms google</text>
+    <rect x="330" y="16" width="160" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="330" y="16" width="160" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-cloud" x="344" y="28" width="20" height="20"/>
+    <text class="t" x="370" y="44">Token endpoint</text>
+    <text class="s" x="410" y="60" text-anchor="middle">token_uri</text>
+    <rect x="625" y="16" width="130" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="625" y="16" width="130" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-cloud" x="643" y="34" width="20" height="20"/>
+    <text class="t" x="669" y="51">Gmail API</text>
+    <rect x="105" y="98" width="10" height="242" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="161" y="119">sign JWT (RS256) with</text>
+    <text class="lbl" x="161" y="135">private_key, iss = client_email</text>
+    <circle cx="88" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="88" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="260" y="170" text-anchor="middle">POST jwt-bearer assertion</text>
+    <circle cx="132" cy="178" r="10" fill="#f14611"/>
+    <text class="num" x="132" y="182" text-anchor="middle">2</text>
+    <text class="lbl" x="260" y="214" text-anchor="middle">access_token (valid 1 hour)</text>
+    <circle cx="388" cy="222" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="226" text-anchor="middle">3</text>
+    <text class="lbl" x="550" y="258" text-anchor="middle">identities / key pairs request</text>
+    <text class="lbl" x="550" y="274" text-anchor="middle">with the access token</text>
+    <circle cx="132" cy="282" r="10" fill="#f14611"/>
+    <text class="num" x="132" y="286" text-anchor="middle">4</text>
+    <text class="lbl" x="550" y="318" text-anchor="middle">response</text>
+    <circle cx="668" cy="326" r="10" fill="#f14611"/>
+    <text class="num" x="668" y="330" text-anchor="middle">5</text>
+  </g>
+</svg>

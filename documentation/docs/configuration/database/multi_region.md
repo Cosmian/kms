@@ -4,8 +4,10 @@ This page explains how Eviden KMS runs **active-active** across regions on Postg
 multi-master replication: what the topology looks like, what is replicated, how conflicting
 writes converge, and what the limits are. Operator settings are summarized here;
 the full reference stays in
-[Multi-region active-active PostgreSQL](./configuration.md#multi-region-active-active-postgresql-spock--pgedge--bdr);
+[Multi-region active-active PostgreSQL](./postgresql_multi_region.md);
 the MySQL variant is [below](#mysql-with-galera).
+
+![Two regions with local read-write PostgreSQL and async replication](diagrams/multi_region_region-topology.svg)
 
 ## Why active-active
 
@@ -128,24 +130,6 @@ matter:
 
 ## Global architecture
 
-```mermaid
-%%{init: {"flowchart": {"curve": "linear"}}}%%
-flowchart TB
-    classDef client fill:#e1d5e7,stroke:#9673a6,stroke-width:2px,color:#000
-    classDef kms fill:#d5e8d4,stroke:#82b366,stroke-width:2px,color:#000
-    classDef db fill:#ffe6cc,stroke:#d79b00,stroke-width:2px,color:#000
-    classDef leader fill:#f8cecc,stroke:#b85450,stroke-width:2px,color:#000
-    subgraph region_eu["EU — leader region"]
-        direction TB
-        client_eu["EU clients"]:::client --> kms_eu["Eviden KMS nodes<br/>(EU)"]:::kms --> db_eu[("PostgreSQL + pgEdge/Spock<br/>(local read-write)")]:::leader
-    end
-    subgraph region_us["US — follower region"]
-        direction TB
-        client_us["US clients"]:::client --> kms_us["Eviden KMS nodes<br/>(US)"]:::kms --> db_us[("PostgreSQL + pgEdge/Spock<br/>(local read-write)")]:::db
-    end
-    db_eu <-.->|"async bidirectional<br/>logical replication"| db_us
-```
-
 Three rules shape everything else:
 
 - **Every region writes locally.** There is no proxying between regions.
@@ -177,18 +161,7 @@ Two regions can change the state of the same object at nearly the same time, for
 one region destroys a key while another deactivates it. Whatever the commit order,
 a `Destroyed` or `Compromised` object must never be silently moved back to a less restrictive state.
 
-```mermaid
-sequenceDiagram
-    participant EU as KMS (EU)
-    participant DBEU as Postgres (EU)
-    participant DBUS as Postgres (US)
-    participant US as KMS (US)
-    EU->>DBEU: 1. Append event Destroyed for object O<br/>(commit t=10:00:01)
-    US->>DBUS: 2. Append event Deactivated for object O<br/>(commit t=10:00:00)
-    DBEU-->>DBUS: 3. replicate event Destroyed
-    DBUS-->>DBEU: 4. replicate event Deactivated
-    Note over DBEU,DBUS: Both nodes fold the same two events:<br/>join(Destroyed, Deactivated) = Destroyed.<br/>Both regions converge to Destroyed,<br/>regardless of commit-timestamp order.
-```
+![Concurrent Destroyed and Deactivated events converge on Destroyed](diagrams/multi_region_event-convergence.svg)
 
 ### Why not a column on `objects`
 
@@ -202,15 +175,7 @@ On PostgreSQL every state change is **appended** to `object_state_events` and ne
 regions never write the same row and nothing can conflict. Triggers marked `ENABLE ALWAYS`
 (so they also fire in replication apply sessions) derive `objects.state` from the events:
 
-```mermaid
-flowchart LR
-    W["update_state / atomic UpdateState"] --> E[("object_state_events<br/>insert-only")]
-    E -- "AFTER INSERT trigger" --> D["objects_state_derive<br/>BEFORE INSERT OR UPDATE"]
-    T[("object_state_event_tombstones")] -- "AFTER INSERT trigger" --> D
-    D --> O[("objects.state<br/>+ destroyed payload")]
-    E -. "replicated" .-> E2[("peer region")]
-    T -. "replicated" .-> E2
-```
+![Object state derived from insert-only events and tombstones by triggers](diagrams/multi_region_state-derivation.svg)
 
 The derived state is the join of all live events:
 
@@ -234,18 +199,7 @@ made concurrently in another region and not yet received still wins when it arri
 The nodes of a region coordinate through their local database (see [Cluster coordination](../../installation/cluster_coordination.md)):
 job locks and heartbeats never cross a region. This has three consequences.
 
-```mermaid
-flowchart LR
-    subgraph eu["Region EU — leader"]
-        direction TB
-        kms_eu["KMS nodes"] -->|"job locks, heartbeats"| db_eu[("PostgreSQL EU")]
-    end
-    subgraph us["Region US — follower"]
-        direction TB
-        kms_us["KMS nodes"] -->|"job locks, heartbeats"| db_us[("PostgreSQL US")]
-    end
-    db_eu <-.->|"objects, events, CRLs, GCM counts<br/>(not cluster_nodes)"| db_us
-```
+![Per-region job locks and heartbeats; selected tables replicate across regions](diagrams/multi_region_job-locks-replication.svg)
 
 Which region runs each job, and which features the leader region keeps to itself:
 

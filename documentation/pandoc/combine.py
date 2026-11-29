@@ -11,7 +11,6 @@ Per-page preprocessing:
   * demote the remaining headings to sit under the nav heading
   * mdbook admonitions (``!!! type "Title"``)  -> pandoc fenced divs
   * mdbook tabs (``=== "Label"``)              -> bold labels
-  * mermaid code blocks                        -> omitted-in-PDF placeholder
   * ``<details>/<summary>``                    -> bold summary heading
   * internal ``*.md`` links                    -> plain text (dead in a PDF)
   * image paths rewritten relative to the ``documentation/`` root;
@@ -106,14 +105,6 @@ def preprocess(text: str) -> str:
     i, n = 0, len(lines)
     while i < n:
         line = lines[i]
-
-        if line.strip().startswith("```mermaid"):
-            j = i + 1
-            while j < n and not lines[j].strip().startswith("```"):
-                j += 1
-            out.extend(["", "*[Diagram omitted in the PDF]*", ""])
-            i = j + 1
-            continue
 
         if line.strip() in ("<details>", "</details>"):
             i += 1

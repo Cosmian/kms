@@ -1,5 +1,7 @@
 # Set
 
+![SetAttribute: read-only and grant checks, then create or modify the attribute](diagrams/set_attributes_overview.svg)
+
 ## Specification
 
 This operation requests the server to either add or modify an attribute. The request contains the Unique Identifier of the Managed Object to which the attribute pertains, along with the attribute and value. If the object did not have any instances of the attribute, one is created. If the object had exactly one instance, then it is modified. If it has more than one instance an error is raised. Read-Only attributes SHALL NOT be added or modified using this operation.
@@ -117,6 +119,8 @@ Corresponding [KMS CLI](../../kms_clients/index.md) command:
 
 The request set the KMIP links of the public key and the private key of the underlying certificate.
 The `SetAttribute` operation being unitary, 2 requests are sent to the server, one for each link.
+
+![ckms attributes set: one SetAttribute request per key link](diagrams/set_attributes_cli-links.svg)
 
 Output is:
 

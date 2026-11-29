@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="536" viewBox="0 0 820 536" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">ckms configuration: file lookup, CLI flags, proxy and KMS</title>
+  <desc id="d">ckms looks up ckms.toml in a fixed order, and ckms configure creates or updates it. CLI flags and environment variables are merged with the file. ckms connects to the KMS server at server_url, directly or through a forward or zero-trust proxy, and can use oauth2_conf with an identity provider and gmail_api_conf with the Gmail API.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="16" y="24" width="240" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="16" y="136" width="240" height="128" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="16" y="296" width="240" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="300" y="184" width="170" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="540" y="72" width="264" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="540" y="200" width="264" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c7">
+      <rect x="540" y="328" width="264" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c8">
+      <rect x="540" y="440" width="264" height="80" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-network" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="5" r="2.2"/>
+        <circle cx="5" cy="19" r="2.2"/>
+        <circle cx="19" cy="19" r="2.2"/>
+        <path d="M12 7.2v4.3M12 11.5L6.4 17M12 11.5l5.6 5.5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M136 104L136 136" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M256 200L270 200Q278 200 278 208L278 208Q278 216 286 216L300 216" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M256 344L270 344Q278 344 278 336L278 256Q278 248 286 248L300 248" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M470 196L497 196Q505 196 505 188L505 128Q505 120 513 120L540 120" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M470 248L540 248" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M672 168L672 200" marker-end="url(#ah)"/>
+    <path class="edge" d="M385 264L385 472Q385 480 393 480L540 480" marker-end="url(#ah)"/>
+    <path class="edge" d="M385 368L540 368" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="24" width="240" height="80" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="24" width="240" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="30" y="39" width="20" height="20"/>
+    <text class="t" x="58" y="54">ckms configure</text>
+    <text class="s" x="30" y="76">interactive wizard:</text>
+    <text class="s" x="30" y="92">creates or updates the file</text>
+    <rect x="16" y="136" width="240" height="128" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="136" width="240" height="4" fill="#2b8a94" clip-path="url(#c2)"/>
+    <use href="#i-doc" x="30" y="151" width="20" height="20"/>
+    <text class="t" x="58" y="166">ckms.toml lookup order</text>
+    <text class="s" x="30" y="188">1. CKMS_CONF</text>
+    <text class="s" x="30" y="204">2. ~/.cosmian/ckms.toml</text>
+    <text class="s" x="30" y="220">3. /etc/cosmian/ckms.toml</text>
+    <text class="s" x="30" y="236">4. none: CLI arguments only</text>
+    <rect x="16" y="296" width="240" height="96" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="296" width="240" height="4" fill="#1565c0" clip-path="url(#c3)"/>
+    <use href="#i-terminal" x="30" y="311" width="20" height="20"/>
+    <text class="t" x="58" y="326">CLI flags and env</text>
+    <text class="s" x="30" y="348">--header / -H, CLI_HEADER</text>
+    <text class="s" x="30" y="364">--proxy-url, CLI_PROXY_URL</text>
+    <rect x="300" y="184" width="170" height="80" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="300" y="184" width="170" height="4" fill="#1565c0" clip-path="url(#c4)"/>
+    <use href="#i-terminal" x="314" y="199" width="20" height="20"/>
+    <text class="t" x="342" y="214">ckms</text>
+    <text class="s" x="314" y="236">merges CLI flags</text>
+    <text class="s" x="314" y="252">and the file</text>
+    <rect x="540" y="72" width="264" height="96" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="540" y="72" width="264" height="4" fill="#6e7781" clip-path="url(#c5)"/>
+    <use href="#i-network" x="554" y="87" width="20" height="20"/>
+    <text class="t" x="582" y="102">Forward / zero-trust proxy</text>
+    <text class="s" x="554" y="124">optional (proxy_params)</text>
+    <text class="s" x="554" y="140">extra HTTP header on</text>
+    <text class="s" x="554" y="156">every request (custom_headers)</text>
+    <rect x="540" y="200" width="264" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="540" y="200" width="264" height="4" fill="#f14611" clip-path="url(#c6)"/>
+    <use href="#i-kms" x="554" y="215" width="20" height="20"/>
+    <text class="t" x="582" y="230">Eviden KMS</text>
+    <text class="s" x="554" y="252">server_url</text>
+    <text class="s" x="554" y="268">TLS client cert, verified_cert,</text>
+    <text class="s" x="554" y="284">cipher_suites</text>
+    <rect x="540" y="328" width="264" height="80" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="540" y="328" width="264" height="4" fill="#6e7781" clip-path="url(#c7)"/>
+    <use href="#i-shield" x="554" y="343" width="20" height="20"/>
+    <text class="t" x="582" y="358">Identity provider</text>
+    <text class="s" x="554" y="380">OpenID Connect / OAuth2:</text>
+    <text class="s" x="554" y="396">oauth2_conf</text>
+    <rect x="540" y="440" width="264" height="80" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="540" y="440" width="264" height="4" fill="#6e7781" clip-path="url(#c8)"/>
+    <use href="#i-cloud" x="554" y="455" width="20" height="20"/>
+    <text class="t" x="582" y="470">Gmail API</text>
+    <text class="s" x="554" y="492">S/MIME service account:</text>
+    <text class="s" x="554" y="508">gmail_api_conf</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="412.05" y="356" width="92" height="24" rx="9"/>
+    <text class="lbl" x="458" y="371" text-anchor="middle" fill="#1a1a1a">oauth2_conf</text>
+    <rect class="pill" x="401.7" y="468" width="113" height="24" rx="9"/>
+    <text class="lbl" x="458" y="483" text-anchor="middle" fill="#1a1a1a">gmail_api_conf</text>
+  </g>
+</svg>

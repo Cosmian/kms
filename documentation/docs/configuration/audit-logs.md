@@ -8,6 +8,8 @@ JSONL file, or a PostgreSQL database for a fleet of instances. See
 Audit logging is disabled by default: no backend is started until the feature is enabled.
 The server logs a `SECURITY:` warning at startup when audit logging is disabled.
 
+![Audit logging: requests become queued events written to a file or PostgreSQL backend](diagrams/audit-logs_overview.svg)
+
 ## Covered transports
 
 - Recorded: KMIP over HTTP (`/kmip`, `/kmip/2_1`), the KMIP socket server, `/v1/crypto`, KV,
@@ -107,6 +109,8 @@ proxy forward the real client IP.
 
 By default (`continue`) the KMS keeps serving even when an audit event cannot be queued: the
 event is dropped, an error is logged, and the request succeeds normally.
+
+![Audit event queueing and the failure mode when the queue is full](diagrams/audit-logs_queue-admission.svg)
 
 Set `--audit-failure-mode reject` to refuse requests whose event cannot be queued: if the queue
 is full or the writer has stopped, the KMS returns **HTTP 503** to the client instead of the

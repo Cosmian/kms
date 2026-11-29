@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="864" viewBox="0 0 820 864" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Case A: PKCS#11 v3.0 message API and its fallbacks</title>
+  <desc id="d">Eviden KMS calls C_MessageEncryptInit. If the init is refused as unsupported, the refusal is remembered for the slot and later calls go to case B or C. Any other init failure is not remembered and continues with case B or C. If accepted, C_EncryptMessage returns ciphertext, tag and a generated IV and C_MessageEncryptFinal closes it; a finalization failure is returned as an error, success returns IV, ciphertext and tag, and any other failure falls back to case B or C.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="34" y="596" width="752" height="214" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M34 596h39.2v14l-8 8h-31.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line x1="34" y1="664" x2="786" y2="664" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <line x1="34" y1="730" x2="786" y2="730" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <rect x="26" y="124" width="768" height="698" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M26 124h39.2v14l-8 8h-31.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line x1="26" y1="288" x2="794" y2="288" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <line x1="26" y1="422" x2="794" y2="422" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <line class="life" x1="140" y1="68" x2="140" y2="840"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="840"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 96L680 96" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 168L140 168" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 212L168 212Q176 212 176 220L176 226Q176 234 168 234L142 234" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 330L140 330" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 480L680 480" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 524L140 524" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 568L680 568" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M140 640L168 640Q176 640 176 648L176 654Q176 662 168 662L142 662" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 706L168 706Q176 706 176 714L176 720Q176 728 168 728L142 728" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="120" y="244" width="580" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="120" y="362" width="580" height="48" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="120" y="760" width="580" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="88" y="34" width="20" height="20"/>
+    <text class="t" x="116" y="49">Eviden KMS</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#37474f" clip-path="url(#c2)"/>
+    <use href="#i-hsm" x="655" y="34" width="20" height="20"/>
+    <text class="t" x="683" y="49">HSM</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="410.0" y="88" text-anchor="middle">C_MessageEncryptInit (CKM_AES_GCM)</text>
+    <text class="lbl" x="410.0" y="160" text-anchor="middle">error</text>
+    <text class="lbl" x="184.0" y="216">Remember the refusal for this slot</text>
+    <text class="nt" x="410" y="266" text-anchor="middle">Later calls skip the message API and go to Case B or C</text>
+    <text class="lbl" x="410.0" y="322" text-anchor="middle">error</text>
+    <text class="nt" x="410" y="384" text-anchor="middle">Not remembered, logged at debug level,</text>
+    <text class="nt" x="410" y="400" text-anchor="middle">continue with Case B or C</text>
+    <text class="lbl" x="410.0" y="456" text-anchor="middle">C_EncryptMessage (zeroed 12-byte pIv,</text>
+    <text class="lbl" x="410.0" y="472" text-anchor="middle">ivGenerator = CKG_GENERATE_RANDOM)</text>
+    <text class="lbl" x="410.0" y="516" text-anchor="middle">ciphertext, detached tag, generated IV in pIv</text>
+    <text class="lbl" x="410.0" y="560" text-anchor="middle">C_MessageEncryptFinal</text>
+    <text class="lbl" x="184.0" y="644">Error returned, no fallback</text>
+    <text class="lbl" x="184.0" y="710">Return IV, ciphertext and tag</text>
+    <text class="nt" x="410" y="782" text-anchor="middle">Logged at debug level, continue with Case B or C</text>
+    <text class="zl" x="42" y="612">ALT</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="81.2" y="612">[Finalization fails]</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="42" y="680">[Call OK, lengths match, IV not all zero]</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="42" y="746">[Any other failure, including an all-zero IV]</text>
+    <text class="zl" x="34" y="140">ALT</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="73.2" y="140">[Init refused: CKR_FUNCTION_NOT_SUPPORTED (84) or mechanism unsupported (112)]</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="34" y="304">[Init failed with any other return code]</text>
+    <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="34" y="438">[Init accepted]</text>
+  </g>
+</svg>

@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="786" viewBox="0 0 820 786" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">SAP ASE TDE: credential configuration and key creation through PKCS#11</title>
+  <desc id="d">SAP ASE configures the HSM credential with sp_encryption, and cosmian_pkcs11 loads ckms.toml and the client certificate. When ASE creates an encryption key on the external keystore, cosmian_pkcs11 sends a KMIP Create request to Eviden KMS, which registers and activates the AES key in its database backend. ASE then reports an HSM-backed key available.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="10" y="16" width="130" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="255" y="16" width="170" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="475" y="16" width="150" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="630" y="16" width="176" height="80" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="75" y1="96" x2="75" y2="762"/>
+    <line class="life" x1="340" y1="96" x2="340" y2="762"/>
+    <line class="life" x1="550" y1="96" x2="550" y2="762"/>
+    <line class="life" x1="718" y1="96" x2="718" y2="762"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M75 208L340 208" marker-end="url(#ah)"/>
+    <path class="edge" d="M340 252L368 252Q376 252 376 260L376 266Q376 274 368 274L342 274" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M340 314L75 314" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M75 426L340 426" marker-end="url(#ah)"/>
+    <path class="edge" d="M340 486L550 486" marker-end="url(#ah)"/>
+    <path class="edge" d="M550 546L718 546" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M718 606L550 606" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M550 666L340 666" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M340 726L75 726" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="55" y="112" width="305" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="55" y="346" width="683" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="10" y="16" width="130" height="80" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="10" y="16" width="130" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-db" x="34" y="48" width="20" height="20"/>
+    <text class="t" x="62" y="63">SAP ASE</text>
+    <rect x="255" y="16" width="170" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="255" y="16" width="170" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-app" x="253" y="48" width="20" height="20"/>
+    <text class="t" x="281" y="55">cosmian_pkcs11</text>
+    <text class="s" x="281" y="71">(libcosmian_pkcs11.so)</text>
+    <rect x="475" y="16" width="150" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="475" y="16" width="150" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="498" y="48" width="20" height="20"/>
+    <text class="t" x="526" y="55">Eviden KMS</text>
+    <text class="t" x="526" y="71">Server</text>
+    <rect x="630" y="16" width="176" height="80" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="630" y="16" width="176" height="4" fill="#2b8a94" clip-path="url(#c4)"/>
+    <use href="#i-db" x="635" y="48" width="20" height="20"/>
+    <text class="t" x="663" y="39">KMS Database</text>
+    <text class="t" x="663" y="55">Backend</text>
+    <text class="s" x="663" y="71">(PostgreSQL / MySQL /</text>
+    <text class="s" x="663" y="87">SQLite / Redis)</text>
+  </g>
+  <g id="labels">
+    <text class="nt" x="208" y="134" text-anchor="middle">Credential Configuration</text>
+    <text class="lbl" x="207.5" y="168" text-anchor="middle">sp_encryption &#x27;hsm_credential&#x27;,</text>
+    <text class="lbl" x="207.5" y="184" text-anchor="middle">&#x27;lib=libcosmian_pkcs11.so;</text>
+    <text class="lbl" x="207.5" y="200" text-anchor="middle">pin=...; slot=1&#x27;</text>
+    <circle cx="53" cy="208" r="10" fill="#f14611"/>
+    <text class="num" x="53" y="212" text-anchor="middle">1</text>
+    <text class="lbl" x="384" y="256">Load ckms.toml &amp;</text>
+    <text class="lbl" x="384" y="272">client certificate</text>
+    <text class="lbl" x="207.5" y="306" text-anchor="middle">Credentials stored</text>
+    <circle cx="362" cy="314" r="10" fill="#f14611"/>
+    <text class="num" x="362" y="318" text-anchor="middle">2</text>
+    <text class="nt" x="396" y="368" text-anchor="middle">Key Creation &amp; Persistence</text>
+    <text class="lbl" x="207.5" y="402" text-anchor="middle">CREATE ENCRYPTION KEY on</text>
+    <text class="lbl" x="207.5" y="418" text-anchor="middle">external keystore</text>
+    <circle cx="53" cy="426" r="10" fill="#f14611"/>
+    <text class="num" x="53" y="430" text-anchor="middle">3</text>
+    <text class="lbl" x="445.0" y="462" text-anchor="middle">POST /kmip (KMIP Create</text>
+    <text class="lbl" x="445.0" y="478" text-anchor="middle">Request with client cert)</text>
+    <circle cx="318" cy="486" r="10" fill="#f14611"/>
+    <text class="num" x="318" y="490" text-anchor="middle">4</text>
+    <text class="lbl" x="634.0" y="522" text-anchor="middle">Register and activate</text>
+    <text class="lbl" x="634.0" y="538" text-anchor="middle">AES key</text>
+    <circle cx="528" cy="546" r="10" fill="#f14611"/>
+    <text class="num" x="528" y="550" text-anchor="middle">5</text>
+    <text class="lbl" x="634.0" y="582" text-anchor="middle">Key identifier and</text>
+    <text class="lbl" x="634.0" y="598" text-anchor="middle">state stored</text>
+    <circle cx="740" cy="606" r="10" fill="#f14611"/>
+    <text class="num" x="740" y="610" text-anchor="middle">6</text>
+    <text class="lbl" x="445.0" y="642" text-anchor="middle">KMIP Create Response</text>
+    <text class="lbl" x="445.0" y="658" text-anchor="middle">(Key UID)</text>
+    <circle cx="572" cy="666" r="10" fill="#f14611"/>
+    <text class="num" x="572" y="670" text-anchor="middle">7</text>
+    <text class="lbl" x="207.5" y="702" text-anchor="middle">HSM-backed key available</text>
+    <text class="lbl" x="207.5" y="718" text-anchor="middle">(SQL success)</text>
+    <circle cx="362" cy="726" r="10" fill="#f14611"/>
+    <text class="num" x="362" y="730" text-anchor="middle">8</text>
+  </g>
+</svg>

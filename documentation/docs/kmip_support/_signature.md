@@ -1,5 +1,7 @@
 # Sign
 
+![Sign and SignatureVerify: key check, then signature generation or verification](diagrams/signature_overview.svg)
+
 ## Specification
 
 The Sign operation requests the server to generate a digital signature for the provided data using a specified Managed Object.
@@ -219,3 +221,5 @@ Both Sign and SignatureVerify operations support multi-part requests for large d
   the request fails with `Invalid_Field`.
 - An unknown or foreign `CorrelationValue` returns `Invalid_Correlation_Value`.
 - HSM keys and OpenPGP (`PGPKey`) keys do not support multi-part requests (`Feature_Not_Supported`).
+
+![Sign multi-part: Init, middle and Final parts with a Correlation Value](diagrams/signature_streaming.svg)

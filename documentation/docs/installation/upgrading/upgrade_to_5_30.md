@@ -2,6 +2,8 @@
 
 This page is for operators moving a running KMS from a 5.x release to 5.30. 5.30 closes the security advisories COSMIAN-2026-049 to COSMIAN-2026-083 (listed in `SECURITY.md`) and follows KMIP 2.1 strictly: there is no legacy mode and no compatibility exception that contradicts the specification. The defaults are now the secure ones. The database is upgraded automatically at startup (see [Database Migrations](./database_migrations.md)); the work for operators is in the configuration, the identities, the integrations and the clients. Each area below lists what 5.30 does and what to do on an existing installation, and "No action if …" means the row only concerns a setup you may not have.
 
+![Upgrading a running KMS to 5.30: what changes around the server](diagrams/upgrade_to_5_30_overview.svg)
+
 ## Before you upgrade
 
 1. **Inventory the KMIP clients and integrations** that talk to the server, and for each one note which operations it sends (create/register, locate/get, encrypt/decrypt/MAC, rotate, revoke/destroy). The [client changes](#client-changes) table below tells you which of them can break.

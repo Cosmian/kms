@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="522" viewBox="0 0 820 522" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">JWE decryption in one call, Kpriv in HSM or in the database</title>
+  <desc id="d">The application posts a JWE to the decrypt endpoint. KMS recovers Ksym with Kpriv, either through the HSM or by software RSA-OAEP, decrypts the value with AES-GCM, zeroizes Ksym and returns the plaintext.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="290" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="26" y="156" width="768" height="172" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M26 156h39.2v14l-8 8h-31.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line x1="26" y1="260" x2="794" y2="260" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <line class="life" x1="140" y1="68" x2="140" y2="498"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="498"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="498"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 128L410 128" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 192L680 192" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 236L410 236" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M410 288L438 288Q446 288 446 296L446 302Q446 310 438 310L412 310" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 354L438 354Q446 354 446 362L446 368Q446 376 438 376L412 376" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 408L438 408Q446 408 446 416L446 422Q446 430 438 430L412 430" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M410 462L140 462" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="84" y="34" width="20" height="20"/>
+    <text class="t" x="112" y="49">Application</text>
+    <rect x="290" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="290" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="358" y="34" width="20" height="20"/>
+    <text class="t" x="386" y="49">KMS Server</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-hsm" x="613" y="34" width="20" height="20"/>
+    <text class="t" x="641" y="49">HSM (optional)</text>
+  </g>
+  <g id="labels">
+    <rect x="148" y="75" width="178" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="152.0" y="88">POST /v1/crypto/decrypt</text>
+    <rect x="148" y="91" width="282" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="152.0" y="104">{protected, encrypted_key=Kpub(Ksym),</text>
+    <rect x="148" y="107" width="245" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="152.0" y="120">iv, ciphertext=Ksym(value), tag}</text>
+    <rect x="418" y="171" width="267" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="422.0" y="184">C_Decrypt(handle_kpriv, Kpub(Ksym))</text>
+    <rect x="418" y="215" width="237" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="422.0" y="228">Ksym (stays in server RAM only)</text>
+    <rect x="450" y="279" width="319" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="454.0" y="292">RSA-OAEP decrypt(Kpriv, Kpub(Ksym)) → Ksym</text>
+    <text class="zl" x="34" y="172">ALT</text>
+    <rect x="69.2" y="159" width="105" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="s" x="73.2" y="172">[Kpriv in HSM]</text>
+    <rect x="30" y="263" width="139" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="s" x="34" y="276">[Kpriv in database]</text>
+    <rect x="450" y="345" width="378" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="454.0" y="358">AES-GCM decrypt(Ksym, iv, ciphertext, tag) → value</text>
+    <rect x="450" y="399" width="104" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="454.0" y="412">Zeroize(Ksym)</text>
+    <rect x="148" y="441" width="334" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="152.0" y="454">{&quot;kid&quot;:&quot;&lt;kid&gt;&quot;, &quot;data&quot;:&quot;&lt;base64url(value)&gt;&quot;}</text>
+  </g>
+</svg>

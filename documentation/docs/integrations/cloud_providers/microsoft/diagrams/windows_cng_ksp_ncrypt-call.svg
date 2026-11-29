@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="472" viewBox="0 0 820 472" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Every NCrypt call is translated into a KMIP request and back</title>
+  <desc id="d">A Windows application calls the NCrypt API. cosmian_cng.dll validates the handle, translates the call to a KMIP request, blocks on a shared Tokio runtime, sends it to Eviden KMS, then translates the response into an NCrypt buffer and returns SECURITY_STATUS.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="290" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="140" y1="68" x2="140" y2="448"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="448"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="448"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 112L410 112" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 256L680 256" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 300L410 300" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M410 412L140 412" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="262.7" y="144" width="294.6" height="64" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="262.7" y="332" width="294.6" height="48" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="34" y="34" width="20" height="20"/>
+    <text class="t" x="62" y="41">Windows Application</text>
+    <text class="s" x="62" y="57">(Intune SCEP, MMC, certutil)</text>
+    <rect x="290" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="290" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-lock" x="339" y="34" width="20" height="20"/>
+    <text class="t" x="367" y="49">cosmian_cng.dll</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="607" y="34" width="20" height="20"/>
+    <text class="t" x="635" y="41">Eviden KMS</text>
+    <text class="s" x="635" y="57">(HTTPS / KMIP 2.1)</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="275.0" y="88" text-anchor="middle">NCrypt* call</text>
+    <text class="lbl" x="275.0" y="104" text-anchor="middle">(OpenStorageProvider, SignHash, …)</text>
+    <text class="nt" x="410" y="166" text-anchor="middle">1. Validate handle (magic check)</text>
+    <text class="nt" x="410" y="182" text-anchor="middle">2. Translate NCrypt params → KMIP request</text>
+    <text class="nt" x="410" y="198" text-anchor="middle">3. Block on shared Tokio runtime</text>
+    <text class="lbl" x="545.0" y="232" text-anchor="middle">KMIP operation</text>
+    <text class="lbl" x="545.0" y="248" text-anchor="middle">(CreateKeyPair, Sign, Decrypt, …)</text>
+    <text class="lbl" x="545.0" y="292" text-anchor="middle">KMIP response</text>
+    <text class="nt" x="410" y="354" text-anchor="middle">4. Translate KMS response → NCrypt buffer</text>
+    <text class="nt" x="410" y="370" text-anchor="middle">5. Return SECURITY_STATUS</text>
+    <text class="lbl" x="275.0" y="404" text-anchor="middle">SECURITY_STATUS + output buffer</text>
+  </g>
+</svg>

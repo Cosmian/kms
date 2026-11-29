@@ -60,7 +60,7 @@ When adding a migration step:
 Keep the database documentation under `documentation/docs/configuration/` in sync whenever the
 schema or backend behaviour changes:
 
-- `documentation/docs/configuration/database/configuration.md` — the Databases overview (selection, configuration, TLS, migration).
+- `documentation/docs/configuration/database/configuration.md` — the Databases overview (selection, connection workflow, index of the per-topic pages `sqlite.md`, `postgresql.md`, `postgresql_ha.md`, `postgresql_multi_region.md`, `multi_region_crl_ceremony.md`, `mysql_mariadb.md`, `tls_mtls.md`, `maintenance.md`, `unwrapped_objects_cache.md`); update the topic page whose backend behaviour changes.
 - `documentation/docs/configuration/database/tables.md` — the tables and the links between them (update when adding/altering/removing a table, column, or index).
 - `documentation/docs/configuration/database/redis.md` — the Redis-with-Findex backend (update when changing the encryption model, key derivation, or data layout).
 

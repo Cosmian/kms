@@ -10,6 +10,8 @@ The authorization system in the Eviden Key Management Service (KMS) operates bas
    operations on an object. When granted such rights, a user can invoke the corresponding KMIP operation on the KMS for
    that particular object. The owner retains the authority to withdraw these access rights at any given time.
 
+![Authorization: the KMS checks ownership and grants before each operation](diagrams/authorization_overview.svg)
+
 ---
 
 ## Table of Contents
@@ -248,6 +250,8 @@ It is important to distinguish authentication from authorization:
 
 A common deployment pattern is to have an administrator create one symmetric key per user and grant only the
 operations each user needs (e.g. `encrypt` and `decrypt`).
+
+![Per-user key: the admin creates a key, grants encrypt and decrypt, then revokes](diagrams/authorization_per-user-workflow.svg)
 
 ### Step 1 — Create the key (as admin/owner)
 

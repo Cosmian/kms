@@ -2,6 +2,8 @@
 
 This guide walks through the manual setup process for enabling Client-Side Field Level Encryption in MongoDB using a KMIP-compatible Key Management System (KMS).
 
+![MongoDB client-side field level encryption with the Eviden KMS](diagrams/mongodb_overview.svg)
+
 ## Overview
 
 | Item | Details |
@@ -99,6 +101,8 @@ data_key_id = client_encryption.create_data_key("kmip", key_alt_names=["yourSecr
 print(f"Created DEK with ID: {data_key_id}")
 ```
 
+![MongoDB CSFLE: creating a data encryption key through KMIP](diagrams/mongodb_create-dek.svg)
+
 ---
 
 ### 4. Define your encryption schema
@@ -171,6 +175,8 @@ print("Encrypted document inserted.")
 ### Step-by-Step Guide
 
 This guide walks you through reading encrypted documents stored in MongoDB using automatic decryption with the CSFLE feature.
+
+![MongoDB CSFLE: inserting and reading an encrypted field](diagrams/mongodb_insert-read.svg)
 
 ---
 

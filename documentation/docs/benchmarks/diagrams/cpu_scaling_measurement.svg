@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="468" viewBox="0 0 820 468" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">CPU scaling benchmark: one Criterion measurement per worker count</title>
+  <desc id="d">For each worker count N in 1, 2, 4 and 8, the Criterion bench starts a fresh in-process Eviden KMS with SQLite on tmpfs and creates the keys. For every Criterion iteration it sends 16 concurrent HTTP requests and waits for the 16 responses. Criterion then reports throughput in elements per second.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+      .frame{fill:none;stroke:#8c959f;stroke-width:1.2}
+      .tab{fill:#fff;stroke:#8c959f;stroke-width:1.2}
+      .kw{font-size:12px;font-weight:700}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="90" y="16" width="220" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="500" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="200" y1="68" x2="200" y2="452"/>
+    <line class="life" x1="620" y1="68" x2="620" y2="452"/>
+    <rect class="frame" x="40" y="92" width="740" height="336"/>
+    <path class="tab" d="M40 92H94V104L86 112H40z"/>
+    <text class="kw" x="50" y="106">LOOP</text>
+    <rect x="100" y="94" width="270" height="16" fill="#fff"/>
+    <text class="s" x="104" y="106">[for each worker count N in {1, 2, 4, 8}]</text>
+    <rect class="frame" x="70" y="216" width="680" height="124"/>
+    <path class="tab" d="M70 216H124V228L116 236H70z"/>
+    <text class="kw" x="80" y="230">LOOP</text>
+    <rect x="130" y="218" width="174" height="16" fill="#fff"/>
+    <text class="s" x="134" y="230">[each Criterion iteration]</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M200 148H615" marker-end="url(#ah)"/>
+    <path class="edge" d="M200 192H615" marker-end="url(#ah)"/>
+    <path class="edge" d="M200 276H615" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M615 320H205" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="90" y="16" width="220" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="90" y="16" width="220" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="112" y="26" width="20" height="20"/>
+    <text class="t" x="213" y="41" text-anchor="middle">http_throughput bench</text>
+    <rect x="500" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="500" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="525" y="26" width="20" height="20"/>
+    <text class="t" x="633" y="41" text-anchor="middle">Eviden KMS (in-process)</text>
+    <rect x="615" y="268" width="10" height="60" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="110" y="360" width="620" height="48" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="410" y="140" text-anchor="middle">Start fresh KMS (server_workers = N, SQLite on /dev/shm)</text>
+    <circle cx="178" cy="148" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="152" text-anchor="middle">1</text>
+    <text class="lbl" x="410" y="184" text-anchor="middle">Create the keys (not timed)</text>
+    <circle cx="178" cy="192" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="196" text-anchor="middle">2</text>
+    <text class="lbl" x="410" y="268" text-anchor="middle">16 concurrent HTTP requests (iter_custom + join_all)</text>
+    <circle cx="178" cy="276" r="10" fill="#f14611"/>
+    <text class="num" x="178" y="280" text-anchor="middle">3</text>
+    <text class="lbl" x="410" y="312" text-anchor="middle">16 responses</text>
+    <circle cx="642" cy="320" r="10" fill="#f14611"/>
+    <text class="num" x="642" y="324" text-anchor="middle">4</text>
+    <text class="s" x="420" y="381" text-anchor="middle">Criterion reports wall-clock throughput in elements/s</text>
+    <text class="s" x="420" y="397" text-anchor="middle">(= concurrent requests per second)</text>
+  </g>
+</svg>

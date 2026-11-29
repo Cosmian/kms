@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="556" viewBox="0 0 820 556" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">One BaseHsm implementation, per-model capability profiles, ten PKCS#11 back ends</title>
+  <desc id="d">The Eviden KMS drives every HSM through the shared BaseHsm implementation. Each model crate adds its HsmCapabilities quirks and loads the vendor PKCS#11 library of one of the software tokens, hardware HSMs or cloud HSM services; Idemia SPHERE reuses the SoftHSM2 profile.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="300" y="16" width="220" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="230" y="104" width="360" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="230" y="208" width="360" height="64" rx="10"/>
+    </clipPath>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="8" y="344" width="208" height="196" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="20" y="364" fill="#6e7781">SOFTWARE TOKENS</text>
+    <rect class="zone" x="228" y="344" width="364" height="196" rx="14" fill="#eceff1" stroke="#37474f"/>
+    <text class="zl" x="240" y="364" fill="#37474f">HARDWARE HSMS</text>
+    <rect class="zone" x="604" y="344" width="208" height="196" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="616" y="364" fill="#6e7781">CLOUD HSM SERVICES</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M410 68L410 104" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M410 168L410 208" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M410 272L410 308Q410 316 402 316L120 316Q112 316 112 324L112 344" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 272L410 308Q410 316 418 316L700 316Q708 316 708 324L708 344" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 272L410 344" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="300" y="16" width="220" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="300" y="16" width="220" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="358" y="34" width="20" height="20"/>
+    <rect x="230" y="104" width="360" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="230" y="104" width="360" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <rect x="230" y="208" width="360" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="230" y="208" width="360" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <rect x="24" y="376" width="176" height="36" rx="8" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5"/>
+    <rect x="24" y="420" width="176" height="36" rx="8" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5"/>
+    <rect x="24" y="464" width="176" height="52" rx="8" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5"/>
+    <rect x="244" y="376" width="158" height="36" rx="8" fill="#eceff1" stroke="#37474f" stroke-width="1.5"/>
+    <rect x="418" y="376" width="158" height="36" rx="8" fill="#eceff1" stroke="#37474f" stroke-width="1.5"/>
+    <rect x="244" y="420" width="158" height="36" rx="8" fill="#eceff1" stroke="#37474f" stroke-width="1.5"/>
+    <rect x="418" y="420" width="158" height="36" rx="8" fill="#eceff1" stroke="#37474f" stroke-width="1.5"/>
+    <rect x="244" y="464" width="158" height="36" rx="8" fill="#eceff1" stroke="#37474f" stroke-width="1.5"/>
+    <rect x="620" y="376" width="176" height="36" rx="8" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5"/>
+    <rect x="620" y="420" width="176" height="36" rx="8" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5"/>
+    <rect x="620" y="464" width="176" height="36" rx="8" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="424" y="48" text-anchor="middle">Eviden KMS</text>
+    <text class="t" x="410" y="134" text-anchor="middle">BaseHsm</text>
+    <text class="s" x="410" y="150" text-anchor="middle">crate/hsm/base_hsm, shared by all models</text>
+    <text class="t" x="410" y="238" text-anchor="middle">Per-model HsmCapabilities</text>
+    <text class="s" x="410" y="254" text-anchor="middle">crate/hsm/&lt;model&gt;/src/lib.rs: vendor quirks</text>
+    <rect x="326.1" y="284" width="168" height="20" rx="9" fill="#ffffff" stroke="#d0d7de"/>
+    <text class="lbl" x="410" y="299" text-anchor="middle" fill="#1a1a1a">vendor PKCS#11 library</text>
+    <text class="t" x="112" y="398" text-anchor="middle">SoftHSM2</text>
+    <text class="t" x="112" y="442" text-anchor="middle">Kryoptic</text>
+    <text class="t" x="112" y="486" text-anchor="middle">Idemia SPHERE</text>
+    <text class="s" x="112" y="502" text-anchor="middle">SoftHSM2 profile</text>
+    <text class="t" x="323" y="398" text-anchor="middle">Proteccio</text>
+    <text class="t" x="497" y="398" text-anchor="middle">Crypt2Pay</text>
+    <text class="t" x="323" y="442" text-anchor="middle">Utimaco</text>
+    <text class="t" x="497" y="442" text-anchor="middle">SmartCard HSM</text>
+    <text class="t" x="323" y="486" text-anchor="middle">Thales Luna</text>
+    <text class="t" x="708" y="398" text-anchor="middle">AWS CloudHSM</text>
+    <text class="t" x="708" y="442" text-anchor="middle">GCP Cloud HSM</text>
+    <text class="t" x="708" y="486" text-anchor="middle">Azure Cloud HSM</text>
+  </g>
+</svg>

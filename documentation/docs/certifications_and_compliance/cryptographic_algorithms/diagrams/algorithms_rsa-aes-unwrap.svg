@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="344" viewBox="0 0 820 344" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">CKM_RSA_AES_KEY_WRAP: how the KMS unwraps a key on Import</title>
+  <desc id="d">A client imports a wrapped key c|wk and names an RSA wrapping key, the RSA algorithm, padding method None and a hash. The KMS splits the data, decrypts the key-encryption-key with RSA-OAEP, then decrypts the wrapped key with AES-KWP.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="60" y="16" width="180" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="370" y="16" width="180" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="150" y1="68" x2="150" y2="320"/>
+    <line class="life" x1="460" y1="68" x2="460" y2="320"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M150 120L455 120" marker-end="url(#ah)"/>
+    <path class="edge" d="M465 164L488 164Q496 164 496 172L496 180Q496 188 488 188L466 188" marker-end="url(#ah)"/>
+    <path class="edge" d="M465 216L488 216Q496 216 496 224L496 232Q496 240 488 240L466 240" marker-end="url(#ah)"/>
+    <path class="edge" d="M465 268L488 268Q496 268 496 276L496 284Q496 292 488 292L466 292" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="60" y="16" width="180" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="60" y="16" width="180" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="74" y="32" width="20" height="20"/>
+    <text class="t" x="102" y="46">Client</text>
+    <rect x="370" y="16" width="180" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="370" y="16" width="180" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="384" y="32" width="20" height="20"/>
+    <text class="t" x="412" y="46">Eviden KMS</text>
+    <rect x="455" y="112" width="10" height="184" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="305" y="96" text-anchor="middle">Import: wrapped key c|wk, RSA key</text>
+    <text class="lbl" x="305" y="112" text-anchor="middle">id/tags, Padding None, SHA256</text>
+    <circle cx="128" cy="120" r="10" fill="#f14611"/>
+    <text class="num" x="128" y="124" text-anchor="middle">1</text>
+    <text class="lbl" x="506" y="181" text-anchor="start">split c | wk</text>
+    <circle cx="438" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="438" y="168" text-anchor="middle">2</text>
+    <text class="lbl" x="506" y="233" text-anchor="start">RSA-OAEP decrypts c: the kek</text>
+    <circle cx="438" cy="216" r="10" fill="#f14611"/>
+    <text class="num" x="438" y="220" text-anchor="middle">3</text>
+    <text class="lbl" x="506" y="285" text-anchor="start">AES-KWP (RFC 5649) decrypts wk with kek</text>
+    <circle cx="438" cy="268" r="10" fill="#f14611"/>
+    <text class="num" x="438" y="272" text-anchor="middle">4</text>
+  </g>
+</svg>

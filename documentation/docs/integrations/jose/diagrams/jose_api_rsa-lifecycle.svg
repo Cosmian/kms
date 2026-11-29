@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="712" viewBox="0 0 820 712" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">JOSE API: RSA key lifecycle with RSA-OAEP-256 encrypt and decrypt</title>
+  <desc id="d">The client creates an RSA-2048 key pair, encrypts data with the public key (ephemeral CEK wrapped with RSA-OAEP-256), decrypts the JWE with the private key, then deletes the private key, which cascades to the public key.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="140" y1="68" x2="140" y2="688"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="688"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 96L680 96" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 140L140 140" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 200L680 200" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 360L140 360" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 436L680 436" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 564L140 564" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 608L680 608" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 652L140 652" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="582.2" y="232" width="195.6" height="80" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="549.2" y="468" width="261.6" height="64" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="103" y="34" width="20" height="20"/>
+    <text class="t" x="131" y="49">Client</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="655" y="34" width="20" height="20"/>
+    <text class="t" x="683" y="49">KMS</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="410.0" y="88" text-anchor="middle">POST /v1/crypto/keys {&quot;kty&quot;:&quot;RSA&quot;,&quot;bits&quot;:2048}</text>
+    <text class="lbl" x="410.0" y="132" text-anchor="middle">{&quot;kid&quot;:&quot;&lt;priv-uuid&gt;&quot;,&quot;kid_public&quot;:&quot;&lt;pub-uuid&gt;&quot;}</text>
+    <text class="lbl" x="410.0" y="176" text-anchor="middle">POST /v1/crypto/encrypt</text>
+    <text class="lbl" x="410.0" y="192" text-anchor="middle">{&quot;kid&quot;:&quot;&lt;pub-uuid&gt;&quot;,&quot;alg&quot;:&quot;RSA-OAEP-256&quot;,&quot;enc&quot;:&quot;A256GCM&quot;,&quot;data&quot;:&quot;...&quot;}</text>
+    <text class="nt" x="680" y="254" text-anchor="middle">Generate ephemeral CEK</text>
+    <text class="nt" x="680" y="270" text-anchor="middle">Wrap CEK with RSA-OAEP-256</text>
+    <text class="nt" x="680" y="286" text-anchor="middle">AES-GCM encrypt data</text>
+    <text class="nt" x="680" y="302" text-anchor="middle">Wipe CEK from memory</text>
+    <text class="lbl" x="410.0" y="336" text-anchor="middle">{&quot;protected&quot;:&quot;...&quot;,&quot;encrypted_key&quot;:&quot;&lt;wrapped-CEK&gt;&quot;,</text>
+    <text class="lbl" x="410.0" y="352" text-anchor="middle">&quot;iv&quot;:&quot;...&quot;,&quot;ciphertext&quot;:&quot;...&quot;,&quot;tag&quot;:&quot;...&quot;}</text>
+    <text class="lbl" x="410.0" y="396" text-anchor="middle">POST /v1/crypto/decrypt</text>
+    <text class="lbl" x="410.0" y="412" text-anchor="middle">{&quot;protected&quot;:&quot;...&quot;,&quot;encrypted_key&quot;:&quot;&lt;wrapped-CEK&gt;&quot;,</text>
+    <text class="lbl" x="410.0" y="428" text-anchor="middle">&quot;iv&quot;:&quot;...&quot;,&quot;ciphertext&quot;:&quot;...&quot;,&quot;tag&quot;:&quot;...&quot;}</text>
+    <text class="nt" x="680" y="490" text-anchor="middle">RSA-OAEP unwrap → CEK</text>
+    <text class="nt" x="680" y="506" text-anchor="middle">AES-GCM decrypt</text>
+    <text class="nt" x="680" y="522" text-anchor="middle">(implicit rejection on OAEP failure)</text>
+    <text class="lbl" x="410.0" y="556" text-anchor="middle">{&quot;kid&quot;:&quot;&lt;priv-uuid&gt;&quot;,&quot;data&quot;:&quot;...&quot;}</text>
+    <text class="lbl" x="410.0" y="600" text-anchor="middle">DELETE /v1/crypto/keys/&lt;priv-uuid&gt;</text>
+    <text class="lbl" x="410.0" y="644" text-anchor="middle">204 No Content (cascades to public key)</text>
+  </g>
+</svg>

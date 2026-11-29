@@ -6,6 +6,8 @@ It has been tested with the following devices:
 - **SC HSM 4k** (Smartcard and USB variants)
 - **Nitrokey HSM 2**
 
+![Eviden KMS reaches a SmartCard-HSM or Nitrokey HSM 2 through sc-hsm-embedded](diagrams/sc_hsm_overview.svg)
+
 ## Smartcard HSM library setup
 
 To use a Smartcard HSM with the KMS, the **`sc-hsm-embedded` PKCS#11 library** must be installed.

@@ -2,6 +2,8 @@
 
 This page describes the identifiers, addressing rules, rotation schedule, attributes and errors of HSM keysets: keys resident on a PKCS#11 HSM that Eviden KMS rotates with `Re-Key`, `Re-Key Key Pair` and the auto-rotation scheduler. For step-by-step instructions see [How to rotate HSM keys](hsm_keysets_how_to.md); for the design rationale see [HSM keysets explained](hsm_keysets_explanation.md).
 
+![HSM keysets: a keyset address selects a generation, the HSM runs the operation](diagrams/hsm_keysets_reference_overview.svg)
+
 ## Identifiers
 
 ### Unique identifiers

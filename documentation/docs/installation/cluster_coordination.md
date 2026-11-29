@@ -10,32 +10,9 @@ When several KMS nodes share one PostgreSQL or MySQL/MariaDB database (see
 
 No configuration is needed: coordination starts as soon as two nodes use the same database.
 
+![KMS nodes behind a load balancer coordinate through a shared database](diagrams/cluster_coordination_overview.svg)
+
 ## How the nodes coordinate
-
-```mermaid
-%%{init: {"flowchart": {"curve": "linear"}}}%%
-flowchart TB
-    classDef lb fill:#dae8fc,stroke:#6c8ebf,stroke-width:2px,color:#000
-    classDef kms fill:#d5e8d4,stroke:#82b366,stroke-width:2px,color:#000
-    classDef db fill:#ffe6cc,stroke:#d79b00,stroke-width:2px,color:#000
-
-    lb["🔀 Load balancer<br/>health check: GET /health"]:::lb
-
-    subgraph kms_cluster["🛡️ KMS nodes"]
-        node1["Node 1<br/>heartbeat every 5 s<br/>scheduled jobs"]:::kms
-        node2["Node 2<br/>heartbeat every 5 s<br/>scheduled jobs"]:::kms
-        nodeN["Node n<br/>heartbeat every 5 s<br/>scheduled jobs"]:::kms
-    end
-
-    subgraph db["🗄️ Shared database"]
-        table[("cluster_nodes table<br/>one row per live node")]:::db
-        locks["Database locks<br/>one lock per job"]:::db
-    end
-
-    lb --> node1 & node2 & nodeN
-    node1 & node2 & nodeN -->|write heartbeat| table
-    node1 & node2 & nodeN -->|try lock before each job| locks
-```
 
 The nodes never talk to each other: everything goes through the shared database.
 
@@ -52,22 +29,7 @@ a database lock named after the job:
 | Metrics gauges refresh (`kms.keys.active.count`, `kms.objects.total`) | none | every node (each node exports its own gauges) |
 | KV secret TTL expiry | `kv-ttl` | one node at a time |
 
-```mermaid
-sequenceDiagram
-    participant A as Node 1
-    participant DB as Shared database
-    participant B as Node 2
-
-    Note over A,B: The job timers of both nodes<br/>fire at about the same time
-    A->>DB: try lock "auto-rotation"
-    DB-->>A: granted
-    B->>DB: try lock "auto-rotation"
-    DB-->>B: refused (held by Node 1)
-    Note over B: skips this run, does not wait
-    A->>A: run the job
-    A->>DB: release lock
-    Note over A,B: On the next run,<br/>either node may take the lock
-```
+![Two nodes compete for a job lock; one runs the job and the other skips it](diagrams/cluster_coordination_job-lock.svg)
 
 The lock prevents **overlapping** runs, not repeated ones: each node keeps its own timer, so over time every node
 runs each job, one after the other. This is harmless for jobs that find nothing to do the second time (rotation, CRL
@@ -93,25 +55,7 @@ table: a node ID generated when the process starts, its KMS version, and the tim
 
 One node is marked as **leader**. The leader is for display only: no job and no request depends on it.
 
-```mermaid
-sequenceDiagram
-    participant N as Node
-    participant DB as Shared database
-
-    loop every 5 seconds
-        N->>DB: list live nodes (heartbeat in the last 15 s)
-        N->>DB: write own heartbeat,<br/>delete rows older than 15 s
-        alt no live leader
-            N->>DB: try lock "cluster-heartbeat-leader"
-            DB-->>N: granted
-            N->>DB: list live nodes again
-            N->>DB: mark itself as leader<br/>(only if there is still no leader)
-            N->>DB: release lock
-        else a live leader exists
-            Note over N: nothing to do
-        end
-    end
-```
+![Heartbeat loop: write own row and elect a leader when none is alive](diagrams/cluster_coordination_heartbeat-leader.svg)
 
 What to expect:
 

@@ -10,30 +10,7 @@ managed by the Eviden KMS.
     `kube-apiserver` through a Unix domain socket — it never needs to be deployed as a Pod.
     Kubernetes control-plane nodes are always Linux regardless of the OS used by worker nodes.
 
-```mermaid
-sequenceDiagram
-    participant U as kubectl / API client
-    participant A as kube-apiserver
-    participant P as kubernetes-kms-plugin<br/>(gRPC · Unix socket)
-    participant K as Eviden KMS
-    participant E as etcd
-
-    Note over U,E: Secret creation (Encrypt)
-    U->>A: kubectl create secret
-    A->>P: gRPC EncryptRequest (plaintext DEK)
-    P->>K: KMIP Encrypt (KEK UID + plaintext)
-    K-->>P: ciphertext + IV + AEAD tag
-    P-->>A: gRPC EncryptResponse (ciphertext · key_id · annotations)
-    A->>E: store k8s:enc:kms:v2:cosmian-kms: + ciphertext
-
-    Note over U,E: Secret retrieval (Decrypt)
-    U->>A: kubectl get secret
-    A->>P: gRPC DecryptRequest (ciphertext + annotations)
-    P->>K: KMIP Decrypt (key_id + ciphertext + IV + AEAD tag)
-    K-->>P: plaintext DEK
-    P-->>A: gRPC DecryptResponse (plaintext DEK)
-    A-->>U: Decrypted Secret
-```
+![Kubernetes KMS provider plugin: encrypt on create, decrypt on read](diagrams/kms-provider-plugin_encrypt-decrypt.svg)
 
 ---
 

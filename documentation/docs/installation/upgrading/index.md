@@ -2,6 +2,8 @@
 
 Every release page lists what changes by area and what to do on an existing installation. The procedure below applies to every release.
 
+![Upgrade procedure: backup, stop, upgrade, verify, roll back](diagrams/index_overview.svg)
+
 ## Upgrade procedure
 
 1. Read the release page for your target version and apply its **What to do** column.

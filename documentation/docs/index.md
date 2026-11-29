@@ -6,6 +6,8 @@
 
 The **Eviden KMS** is a high-performance, [**source available**](https://github.com/Cosmian/kms), [**FIPS 140-3 compliant**](./certifications_and_compliance/fips.md) server application written in [**Rust**](https://www.rust-lang.org/) with unique capabilities.
 
+![Eviden KMS: clients and integrations, the three KMS functions, HSM and logging](diagrams/index_overview.svg)
+
 ## High-scale, secure encryption, anywhere
 
 - **High-performance**: Delivers encryption and decryption services at up to **millions of operations per second**,
@@ -63,12 +65,21 @@ The **Eviden KMS** is a high-performance, [**source available**](https://github.
     - [Databricks, Spark,.. UDFs](./integrations/big_data/user_defined_function_for_pyspark_databricks_in_python/index.md)
 - **Infrastructure as Code**:
     - [Terraform / OpenTofu Provider](./integrations/terraform.md) — manage keys, certificates, and access rights as code ([Terraform Registry](https://registry.terraform.io/providers/Cosmian/kms))
-- **Other integrations**:
+- **Network appliances**:
     - [FortiGate / FortiOS](./integrations/fortigate.md)
-    - [S/MIME email encryption](./integrations/smime.md)
+- **SSH, OpenPGP and email**:
     - [OpenSSH](./integrations/openssh.md)
+    - [SSH certificates and external secret rotation](./integrations/ssh_certificates_and_secret_rotation.md)
     - [GnuPG: OpenPGP keys](./integrations/gnupg/openpgp.md) — OpenPGP (RFC 4880 / RFC 9580 v4) key create, import, export, encrypt, decrypt, sign and verify via KMIP `PGPKey` objects (non-FIPS builds) — and [GnuPG smartcard (gnupg-pkcs11-scd)](./integrations/gnupg/smartcard.md)
+    - [S/MIME email encryption](./integrations/smime.md)
+- **Secrets management**:
+    - [OpenBao auto-unseal and KV store](./integrations/openbao.md)
+    - [HashiCorp Vault auto-unseal](./integrations/hashicorp_vault_auto_unseal.md)
+- **Zero Trust M2M**:
     - [SPIRE / SPIFFE (Zero-Trust M2M)](./integrations/spire_spiffe.md)
+- **KMIP clients and conformance**:
+    - [PyKMIP](./integrations/pykmip.md)
+    - [KMIP compliance tests (ovh/kmip-go)](./integrations/kmip_go.md)
 - **HSM integrations**:
     - [Trustway Proteccio](./hsm_support/proteccio.md) and [Crypt2Pay](./hsm_support/crypt2pay.md)
     - [Utimaco](./hsm_support/utimaco.md)

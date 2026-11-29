@@ -1,5 +1,7 @@
 # Certify
 
+![Certify: five request forms, signer selection and the stored certificate](diagrams/certify_overview.svg)
+
 ## Specifications
 
 This request is used to generate a Certificate object for a public key. This request supports the
@@ -143,6 +145,8 @@ integration tests); the KMIP 2.1 `CertificateAttributes` structure has no KMIP 1
 Certify a PKCS#10 Certificate Signing Request (CSR) with the issuer private key unique identifier
 `854d7914-3b1d-461a-a2dd-7aad27043b56`, and set the certificate requested validity to 365 days and
 the tag to `MyCert`.
+
+![Certify a CSR: ckms request and certificate creation](diagrams/certify_csr-request.svg)
 
 The corresponding [KMS CLI](../kms_clients/index.md) command is:
 

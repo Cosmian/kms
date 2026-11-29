@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="568" viewBox="0 0 820 568" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Revocation followed by automatic CRL regeneration and public fetch</title>
+  <desc id="d">The administrator revokes a certificate; the KMS marks it and answers. In the background the KMS regenerates the issuer CRL, signed for the CA owner, and stores it in the crls table. A relying party then fetches the CRL from the public endpoint without authentication.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="41" y="16" width="152" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="237" y="16" width="150" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="432" y="16" width="150" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="626" y="16" width="152" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="117" y1="68" x2="117" y2="552"/>
+    <line class="life" x1="312" y1="68" x2="312" y2="552"/>
+    <line class="life" x1="507" y1="68" x2="507" y2="552"/>
+    <line class="life" x1="702" y1="68" x2="702" y2="552"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M117 116H312" marker-end="url(#ah)"/>
+    <path class="edge" d="M312 180H507" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M312 228H117" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M312 324H348Q356 324 356 332V344Q356 352 348 352H312" marker-end="url(#ah)"/>
+    <path class="edge" d="M312 416H507" marker-end="url(#ah)"/>
+    <path class="edge" d="M702 480H312" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M312 528H702" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="282" y="252" width="255" height="48" rx="6" stroke-width="1.2"/>
+    <rect x="41" y="16" width="152" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="41" y="16" width="152" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="53.6" y="32" width="20" height="20"/>
+    <text class="t" x="81.6" y="40">Administrator</text>
+    <text class="s" x="81.6" y="56">ckms</text>
+    <rect x="237" y="16" width="150" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="237" y="16" width="150" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="260" y="32" width="20" height="20"/>
+    <text class="t" x="288" y="47">Eviden KMS</text>
+    <rect x="432" y="16" width="150" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="432" y="16" width="150" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="462.6" y="32" width="20" height="20"/>
+    <text class="t" x="490.6" y="47">Database</text>
+    <rect x="626" y="16" width="152" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="626" y="16" width="152" height="4" fill="#1565c0" clip-path="url(#c4)"/>
+    <use href="#i-app" x="638.6" y="32" width="20" height="20"/>
+    <text class="t" x="666.6" y="47">Relying party</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="214.5" y="108" text-anchor="middle">Revoke (KMIP)</text>
+    <circle cx="95" cy="116" r="10" fill="#f14611"/>
+    <text class="num" x="95" y="120" text-anchor="middle">1</text>
+    <text class="lbl" x="409.5" y="156" text-anchor="middle">
+      <tspan x="409.5">Mark Deactivated</tspan>
+      <tspan x="409.5" dy="16">or Compromised</tspan>
+    </text>
+    <circle cx="290" cy="180" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="184" text-anchor="middle">2</text>
+    <text class="lbl" x="214.5" y="220" text-anchor="middle">Revoke response</text>
+    <circle cx="334" cy="228" r="10" fill="#f14611"/>
+    <text class="num" x="334" y="232" text-anchor="middle">3</text>
+    <text class="s" x="409.5" y="272" text-anchor="middle">
+      <tspan x="409.5">Fire-and-forget: a signing failure</tspan>
+      <tspan x="409.5" dy="16">is logged at WARN only</tspan>
+    </text>
+    <rect class="pill" x="368" y="318" width="190" height="40" rx="9"/>
+    <text class="lbl" x="378" y="334.5">
+      <tspan x="378">Regenerate the issuer CRL,</tspan>
+      <tspan x="378" dy="16">signed for the CA owner</tspan>
+    </text>
+    <circle cx="290" cy="324" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="328" text-anchor="middle">4</text>
+    <text class="lbl" x="409.5" y="392" text-anchor="middle">
+      <tspan x="409.5">Store the CRL</tspan>
+      <tspan x="409.5" dy="16">(crls table)</tspan>
+    </text>
+    <circle cx="290" cy="416" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="420" text-anchor="middle">5</text>
+    <rect class="pill" x="361" y="438" width="292" height="39" rx="9"/>
+    <text class="lbl" x="507" y="456" text-anchor="middle">
+      <tspan x="507">GET /public/certificates/{issuer_id}/crl</tspan>
+      <tspan x="507" dy="16">(no authentication)</tspan>
+    </text>
+    <circle cx="724" cy="480" r="10" fill="#f14611"/>
+    <text class="num" x="724" y="484" text-anchor="middle">6</text>
+    <rect class="pill" x="403" y="503" width="208" height="22" rx="9"/>
+    <text class="lbl" x="507" y="520" text-anchor="middle">CRL (application/pkix-crl)</text>
+    <circle cx="290" cy="528" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="532" text-anchor="middle">7</text>
+  </g>
+</svg>

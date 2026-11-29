@@ -380,6 +380,8 @@ TIMESTAMP=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
   echo "**Repository**: \`$(basename "$REPO_ROOT")\` — branch \`$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")\`"
   echo "**Commit**: \`$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")\`"
   echo ""
+  echo "<!-- diagrams: none: auto-generated audit check results (table of PASS/WARN lines), no architecture or flow to draw -->"
+  echo ""
   echo "## Automated Audit Checks"
   echo ""
   echo "| Status | Check |"

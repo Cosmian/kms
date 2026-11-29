@@ -10,6 +10,8 @@ The CLI looks for its configuration file in the following order:
 
 Run `ckms configure` to create or update the file interactively.
 
+![ckms configuration: file lookup, CLI flags, proxy and KMS](diagrams/configuration_overview.svg)
+
 ## Minimal example
 
 ```toml

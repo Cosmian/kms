@@ -1,5 +1,7 @@
 # Get
 
+![Get: object lookup, lifecycle check and formatted response](diagrams/get_overview.svg)
+
 ## Specification
 
 This operation requests that the server returns the Managed Object specified by its Unique Identifier. Only a single
@@ -653,6 +655,8 @@ The Private Key must have a link to:
    link of type `CertificateLink`.
 - for intermediate certificates to be included, the certificate must have a link to a certificate with a link of type
    `CertificateLink` to its issuer.
+
+![Get PKCS#12: container built from the Links of the private key](diagrams/get_pkcs12.svg)
 
 Corresponding [KMS CLI](../kms_clients/index.md) command:
 

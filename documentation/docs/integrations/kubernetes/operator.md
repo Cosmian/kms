@@ -13,14 +13,7 @@ The operator runs two components concurrently:
   `kms.cosmian.com/inject: "true"` annotation, injecting an init-container that writes
   KMS secrets directly to a shared volume before the application container starts.
 
-```mermaid
-flowchart LR
-    CRD["KMSSecret CRD"] -->|reconcile| CTL["Controller\n(cosmian-kms-operator)"]
-    CTL -->|KMIP Get| KMS["Eviden KMS"]
-    KMS -->|secret value| CTL
-    CTL -->|create/update| SEC["k8s Secret"]
-    SEC -->|volume mount / env var| APP["Application Pod"]
-```
+![KMSSecret reconciliation: from CRD to application pod](diagrams/operator_reconcile-flow.svg)
 
 ---
 

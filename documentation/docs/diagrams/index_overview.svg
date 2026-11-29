@@ -1,0 +1,196 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="434" viewBox="0 0 820 434" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Eviden KMS: clients and integrations, the three KMS functions, HSM and logging</title>
+  <desc id="d">Web UI, ckms CLI, KMIP clients and integrations connect to the Eviden KMS, a FIPS 140-3 server that combines a key management system, an encryption oracle and a PKI. The KMS wraps its keys with a connected HSM and sends logs to OpenTelemetry.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="24" width="200" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="12" y="122" width="200" height="76" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="12" y="208" width="200" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="12" y="306" width="200" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="282" y="48" width="220" height="100" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="282" y="164" width="220" height="100" rx="10"/>
+    </clipPath>
+    <clipPath id="c7">
+      <rect x="282" y="280" width="220" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c8">
+      <rect x="618" y="94" width="190" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c9">
+      <rect x="618" y="270" width="190" height="76" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+        <path d="M7 8h8M7 11h4"/>
+        <circle cx="17" cy="15.5" r="2.6"/>
+        <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="262" y="16" width="260" height="388" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="274" y="36" fill="#f14611">EVIDEN KMS (FIPS 140-3)</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M212 68L229 68Q237 68 237 76L237 202Q237 210 245 210L262 210" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M212 160L229 160Q237 160 237 168L237 202Q237 210 245 210L262 210" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M212 252L229 252Q237 252 237 244L237 218Q237 210 245 210L262 210" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M212 358L229 358Q237 358 237 350L237 218Q237 210 245 210L262 210" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M522 150L618 150" marker-end="url(#ah)"/>
+    <path class="edge" d="M522 308L618 308" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="24" width="200" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="24" width="200" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="102" y="32" width="20" height="20"/>
+    <text class="t" x="112" y="72" text-anchor="middle">Web UI</text>
+    <text class="s" x="112" y="88" text-anchor="middle">/ui: client certificate</text>
+    <text class="s" x="112" y="104" text-anchor="middle">or OIDC token</text>
+    <rect x="12" y="122" width="200" height="76" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="122" width="200" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-terminal" x="102" y="132" width="20" height="20"/>
+    <text class="t" x="112" y="172" text-anchor="middle">KMS CLI (ckms)</text>
+    <text class="s" x="112" y="188" text-anchor="middle">Linux, Windows, macOS</text>
+    <rect x="12" y="208" width="200" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="208" width="200" height="4" fill="#1565c0" clip-path="url(#c3)"/>
+    <use href="#i-app" x="102" y="216" width="20" height="20"/>
+    <text class="t" x="112" y="256" text-anchor="middle">KMIP clients</text>
+    <text class="s" x="112" y="272" text-anchor="middle">KMIP 1.0-1.4, 2.0-2.1</text>
+    <text class="s" x="112" y="288" text-anchor="middle">binary and JSON</text>
+    <rect x="12" y="306" width="200" height="104" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="306" width="200" height="4" fill="#1565c0" clip-path="url(#c4)"/>
+    <use href="#i-cloud" x="102" y="314" width="20" height="20"/>
+    <text class="t" x="112" y="354" text-anchor="middle">Integrations</text>
+    <text class="s" x="112" y="370" text-anchor="middle">cloud and workplace,</text>
+    <text class="s" x="112" y="386" text-anchor="middle">databases, disks, storage,</text>
+    <text class="s" x="112" y="402" text-anchor="middle">Big Data, Terraform</text>
+    <rect x="282" y="48" width="220" height="100" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="282" y="48" width="220" height="4" fill="#f14611" clip-path="url(#c5)"/>
+    <use href="#i-key" x="382" y="62" width="20" height="20"/>
+    <text class="t" x="392" y="102" text-anchor="middle">Key Management System</text>
+    <text class="s" x="392" y="118" text-anchor="middle">full key lifecycle, on-the-fly</text>
+    <text class="s" x="392" y="134" text-anchor="middle">generation and revocation</text>
+    <rect x="282" y="164" width="220" height="100" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="282" y="164" width="220" height="4" fill="#f14611" clip-path="url(#c6)"/>
+    <use href="#i-lock" x="382" y="178" width="20" height="20"/>
+    <text class="t" x="392" y="218" text-anchor="middle">Encryption Oracle</text>
+    <text class="s" x="392" y="234" text-anchor="middle">millions of operations</text>
+    <text class="s" x="392" y="250" text-anchor="middle">per second, HSM-backed</text>
+    <rect x="282" y="280" width="220" height="112" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="282" y="280" width="220" height="4" fill="#f14611" clip-path="url(#c7)"/>
+    <use href="#i-cert" x="382" y="292" width="20" height="20"/>
+    <text class="t" x="392" y="332" text-anchor="middle">PKI</text>
+    <text class="s" x="392" y="348" text-anchor="middle">root and intermediate</text>
+    <text class="s" x="392" y="364" text-anchor="middle">certificates, signing and</text>
+    <text class="s" x="392" y="380" text-anchor="middle">verification, PKCS#12 export</text>
+    <rect x="618" y="94" width="190" height="112" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="618" y="94" width="190" height="4" fill="#37474f" clip-path="url(#c8)"/>
+    <use href="#i-hsm" x="703" y="106" width="20" height="20"/>
+    <text class="t" x="713" y="146" text-anchor="middle">HSM</text>
+    <text class="s" x="713" y="162" text-anchor="middle">Proteccio, Crypt2Pay,</text>
+    <text class="s" x="713" y="178" text-anchor="middle">Utimaco, Nitrokey HSM 2,</text>
+    <text class="s" x="713" y="194" text-anchor="middle">Smartcard HSMs</text>
+    <rect x="618" y="270" width="190" height="76" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="618" y="270" width="190" height="4" fill="#6e7781" clip-path="url(#c9)"/>
+    <use href="#i-server" x="703" y="280" width="20" height="20"/>
+    <text class="t" x="713" y="320" text-anchor="middle">OpenTelemetry</text>
+    <text class="s" x="713" y="336" text-anchor="middle">advanced logging</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="534" y="131" width="71" height="38" rx="9"/>
+    <text class="lbl" x="570" y="147" text-anchor="middle" fill="#1a1a1a">KMS keys</text>
+    <text class="lbl" x="570" y="163" text-anchor="middle" fill="#1a1a1a">wrapped</text>
+    <rect class="pill" x="548" y="297" width="44" height="22" rx="9"/>
+    <text class="lbl" x="570" y="313" text-anchor="middle" fill="#1a1a1a">logs</text>
+  </g>
+</svg>

@@ -17,6 +17,8 @@ For every request message sent, the server returns a response message containing
 operation,
 along with any relevant result data or error messages.
 
+![KMIP messages: three entry points, one batch of items run in order](diagrams/messages_overview.svg)
+
 ## Batch semantics
 
 - A `BatchCount` that differs from the number of items, or a message with zero items, returns `Invalid_Message`.
@@ -35,6 +37,8 @@ along with any relevant result data or error messages.
 - A message-level error fails every item with that reason.
 - The ID Placeholder lives for one message. A failed Check empties it.
 - The Client Correlation Value is echoed in the response header.
+
+![Batch processing: validate the message, run the items in order, answer once](diagrams/messages_batch.svg)
 
 ## Request and response example
 

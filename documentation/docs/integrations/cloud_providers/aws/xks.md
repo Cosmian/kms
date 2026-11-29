@@ -1,5 +1,7 @@
 # Integration to AWS External Key Service (XKS)
 
+![AWS XKS with Eviden KMS (xksv2): AWS KMS calls a confidential KMS backed by an HSM](diagrams/xks_overview.svg)
+
 ## Background
 
 AWS XKS (External Key Store) is a feature of AWS Key Management Service (AWS KMS) that allows you to use cryptographic keys stored in an external key management system with AWS KMS.
@@ -10,8 +12,6 @@ It enables you to maintain control over your keys while leveraging AWS services 
 ## Architecture
 
 The Eviden KMS integrates to AWS XKS and proposes a novel architecture (dubbed *xksv2*) that solves the traditional XKS performance issues without compromising on security.
-
-![xksv2 architecture diagram](./xksv2.drawio.svg)
 
 The Eviden XKSv2 architecture is composed of the following components:
 
@@ -64,6 +64,8 @@ The HSM is responsible for storing the Master keys and securing the Eviden KMS k
    configured above (`aws_xks_sigv4_access_key_id` / `aws_xks_sigv4_secret_access_key`).
    This signature is the trust boundary, in line with AWS's model where the AWS key policy
    and IAM are the source of truth for which principals may use the key.
+
+   ![An AWS service uses an XKS key through AWS KMS and the Eviden KMS](diagrams/xks_request-flow.svg)
 
    XKS keys are used internally through a dedicated, reserved KMS service identity, so
    **any** AWS principal whose request is correctly signed can use the key.

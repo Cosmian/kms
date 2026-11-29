@@ -5,6 +5,8 @@ It applies to the SQL backends: **SQLite**, **PostgreSQL**, **MySQL**, **MariaDB
 
 The Redis-with-Findex backend does not use relational tables; see [Redis with Findex](./redis.md).
 
+![Database tables and the relations between them](diagrams/tables_schema-relations.svg)
+
 ## Overview
 
 The KMS object-store schema has nine tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
@@ -25,69 +27,10 @@ The KMS object-store schema has nine tables shared by all SQL backends, plus `ob
 | `kms_cron_locks` | Row locks of the previous release's scheduled jobs when `GET_LOCK` is refused; no longer used (MySQL, MariaDB, and Percona XtraDB Cluster only) |
 | `kms_cron_leases` | Scheduled-job TTL leases (MySQL, MariaDB, and Percona XtraDB Cluster only, when `GET_LOCK` is refused) |
 
-Every PostgreSQL deployment, single- or multi-region, keeps the lifecycle state of objects in the two insert-only tables `object_state_events` and `object_state_event_tombstones`, created at startup, from which `ENABLE ALWAYS` triggers derive `objects.state`. In a multi-region active-active deployment they make the state converge across regions (see [Multi-region active-active PostgreSQL](./configuration.md#multi-region-active-active-postgresql-spock--pgedge--bdr)).
+Every PostgreSQL deployment, single- or multi-region, keeps the lifecycle state of objects in the two insert-only tables `object_state_events` and `object_state_event_tombstones`, created at startup, from which `ENABLE ALWAYS` triggers derive `objects.state`. In a multi-region active-active deployment they make the state converge across regions (see [Multi-region active-active PostgreSQL](./postgresql_multi_region.md)).
 The links between tables are **logical** relationships (enforced by the application, not by SQL foreign-key constraints).
 
 On a multi-region deployment, which of these tables are replicated, and how Spock (PostgreSQL) or Galera (MySQL) selects them, is explained in [Which tables are replicated](multi_region.md#which-tables-are-replicated).
-
-```mermaid
-erDiagram
-    OBJECTS ||--o{ READ_ACCESS : "grants (read_access.id = objects.id)"
-    OBJECTS ||--o{ TAGS : "tagged (tags.id = objects.id)"
-    OBJECTS ||--o{ OBJECTS : "wraps (objects.wrapping_key_id = objects.id)"
-    OBJECTS ||--o| CRLS : "signs (crls.issuer_id = objects.id)"
-    OBJECTS ||--o| GCM_INVOCATIONS : "counted (gcm_invocations.object_id = objects.id)"
-    PARAMETERS {
-        string name PK
-        string value
-    }
-    OBJECTS {
-        string id PK
-        string object
-        string attributes
-        string state
-        string owner
-        string wrapping_key_id FK
-        bigint version
-    }
-    READ_ACCESS {
-        string id PK,FK
-        string userid PK
-        string permissions
-    }
-    TAGS {
-        string id PK,FK
-        string tag PK
-    }
-    CRLS {
-        string issuer_id PK
-        bytes  crl_der
-        int    crl_number
-        string generated_at
-        string next_update
-    }
-    GCM_INVOCATIONS {
-        string object_id PK
-        bigint count
-    }
-    CRYPTO_OFFICER_ACTIVATIONS {
-        int id PK
-        timestamp activated_at
-        text sealed_record
-        timestamp revoked_at
-        varchar revoked_by
-    }
-    CLUSTER_NODES {
-        string node_id PK
-        string version
-        int last_heartbeat
-        boolean is_leader
-    }
-    UI_SESSION_REVOCATIONS {
-        string sid PK
-        bigint expires_at
-    }
-```
 
 ## objects
 
@@ -281,7 +224,7 @@ reactivate the role. Restrict write access to this table and audit its changes. 
 
 ## `object_state_events` and `object_state_event_tombstones`
 
-PostgreSQL only. Insert-only lifecycle log from which `objects.state` is derived by `ENABLE ALWAYS` triggers (see [State conflict resolution](./configuration.md#multi-region-active-active-postgresql-spock--pgedge--bdr)). Both tables have a UUID primary key and are never updated.
+PostgreSQL only. Insert-only lifecycle log from which `objects.state` is derived by `ENABLE ALWAYS` triggers (see [State conflict resolution](./postgresql_multi_region.md#state-conflict-resolution-lifecycle-event-log)). Both tables have a UUID primary key and are never updated.
 
 | Column | Type | Description |
 | ------ | ---- | ----------- |

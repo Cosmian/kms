@@ -1,0 +1,243 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="768" viewBox="0 0 820 768" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Database tables and the relations between them</title>
+  <desc id="d">The objects table is the parent of read_access, tags, crls and gcm_invocations, each linked by a column equal to objects.id, and of itself through wrapping_key_id. The parameters, crypto_officer_activations, cluster_nodes and ui_session_revocations tables have no relation to other tables.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .nt{font-size:12.5px;fill:#57606a}
+          .th{font-size:14px;font-weight:600;fill:#fff}
+      .col{font-size:13px}
+      .ty{font-size:12.5px;fill:#57606a}
+      .kp{font-size:12px;font-weight:600;fill:#57606a}
+      .mk{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="c0">
+      <rect x="16" y="24" width="232" height="208" rx="10"/>
+    </clipPath>
+    <clipPath id="c1">
+      <rect x="552" y="24" width="252" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="552" y="156" width="252" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="552" y="264" width="252" height="160" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="552" y="444" width="252" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="16" y="352" width="232" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="16" y="460" width="232" height="136" rx="10"/>
+    </clipPath>
+    <clipPath id="c7">
+      <rect x="16" y="616" width="232" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c8">
+      <rect x="552" y="576" width="252" height="160" rx="10"/>
+    </clipPath>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M248 72L552 72"/>
+    <path class="mk" d="M256 65V79"/>
+    <path class="mk" d="M262 65V79"/>
+    <path class="mk" d="M538 72L552 65M538 72L552 79M538 72H552"/>
+    <circle class="mk" cx="530" cy="72" r="4" fill="#fff"/>
+    <path class="edge" d="M248 100L300 100Q308 100 308 108L308 196Q308 204 316 204L552 204"/>
+    <path class="mk" d="M256 93V107"/>
+    <path class="mk" d="M262 93V107"/>
+    <path class="mk" d="M538 204L552 197M538 204L552 211M538 204H552"/>
+    <circle class="mk" cx="530" cy="204" r="4" fill="#fff"/>
+    <path class="edge" d="M248 128L280 128Q288 128 288 136L288 304Q288 312 296 312L552 312"/>
+    <path class="mk" d="M256 121V135"/>
+    <path class="mk" d="M262 121V135"/>
+    <path class="mk" d="M544 305V319"/>
+    <circle class="mk" cx="534" cy="312" r="4" fill="#fff"/>
+    <path class="edge" d="M248 156L260 156Q268 156 268 164L268 484Q268 492 276 492L552 492"/>
+    <path class="mk" d="M256 149V163"/>
+    <path class="mk" d="M262 149V163"/>
+    <path class="mk" d="M544 485V499"/>
+    <circle class="mk" cx="534" cy="492" r="4" fill="#fff"/>
+    <path class="edge" d="M72 232L72 260Q72 268 80 268L124 268Q132 268 132 260L132 232"/>
+    <path class="mk" d="M65 240H79M65 246H79"/>
+    <path class="mk" d="M132 246L125 232M132 246L139 232M132 246V232"/>
+    <circle class="mk" cx="132" cy="254" r="4" fill="#fff"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="24" width="232" height="208" rx="10" fill="#fff" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="24" width="232" height="36" fill="#f14611" clip-path="url(#c0)"/>
+    <rect x="17" y="60" width="230" height="24" fill="#fff1ec" fill-opacity=".55" clip-path="url(#c0)"/>
+    <rect x="26" y="64" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="17" y="108" width="230" height="24" fill="#fff1ec" fill-opacity=".55" clip-path="url(#c0)"/>
+    <rect x="17" y="156" width="230" height="24" fill="#fff1ec" fill-opacity=".55" clip-path="url(#c0)"/>
+    <rect x="26" y="184" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="17" y="204" width="230" height="24" fill="#fff1ec" fill-opacity=".55" clip-path="url(#c0)"/>
+    <rect x="552" y="24" width="252" height="112" rx="10" fill="#fff" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="552" y="24" width="252" height="36" fill="#2b8a94" clip-path="url(#c1)"/>
+    <rect x="553" y="60" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c1)"/>
+    <rect x="562" y="64" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="592" y="64" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="562" y="88" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="553" y="108" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c1)"/>
+    <rect x="552" y="156" width="252" height="88" rx="10" fill="#fff" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="552" y="156" width="252" height="36" fill="#2b8a94" clip-path="url(#c2)"/>
+    <rect x="553" y="192" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c2)"/>
+    <rect x="562" y="196" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="592" y="196" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="562" y="220" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="552" y="264" width="252" height="160" rx="10" fill="#fff" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="552" y="264" width="252" height="36" fill="#2b8a94" clip-path="url(#c3)"/>
+    <rect x="553" y="300" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c3)"/>
+    <rect x="562" y="304" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="553" y="348" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c3)"/>
+    <rect x="553" y="396" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c3)"/>
+    <rect x="552" y="444" width="252" height="88" rx="10" fill="#fff" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="552" y="444" width="252" height="36" fill="#2b8a94" clip-path="url(#c4)"/>
+    <rect x="553" y="480" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c4)"/>
+    <rect x="562" y="484" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="16" y="352" width="232" height="88" rx="10" fill="#fff" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="352" width="232" height="36" fill="#2b8a94" clip-path="url(#c5)"/>
+    <rect x="17" y="388" width="230" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c5)"/>
+    <rect x="26" y="392" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="16" y="460" width="232" height="136" rx="10" fill="#fff" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="460" width="232" height="36" fill="#2b8a94" clip-path="url(#c6)"/>
+    <rect x="17" y="496" width="230" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c6)"/>
+    <rect x="26" y="500" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="17" y="544" width="230" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c6)"/>
+    <rect x="16" y="616" width="232" height="88" rx="10" fill="#fff" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="616" width="232" height="36" fill="#2b8a94" clip-path="url(#c7)"/>
+    <rect x="17" y="652" width="230" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c7)"/>
+    <rect x="26" y="656" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="552" y="576" width="252" height="160" rx="10" fill="#fff" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="552" y="576" width="252" height="36" fill="#2b8a94" clip-path="url(#c8)"/>
+    <rect x="553" y="612" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c8)"/>
+    <rect x="562" y="616" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="553" y="660" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c8)"/>
+    <rect x="553" y="708" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c8)"/>
+  </g>
+  <g id="labels">
+    <text class="th" x="28" y="47">OBJECTS</text>
+    <text class="kp" x="39" y="76" text-anchor="middle">PK</text>
+    <text class="col" x="92" y="76">id</text>
+    <text class="ty" x="238" y="76" text-anchor="end">string</text>
+    <text class="col" x="92" y="100">object</text>
+    <text class="ty" x="238" y="100" text-anchor="end">string</text>
+    <text class="col" x="92" y="124">attributes</text>
+    <text class="ty" x="238" y="124" text-anchor="end">string</text>
+    <text class="col" x="92" y="148">state</text>
+    <text class="ty" x="238" y="148" text-anchor="end">string</text>
+    <text class="col" x="92" y="172">owner</text>
+    <text class="ty" x="238" y="172" text-anchor="end">string</text>
+    <text class="kp" x="39" y="196" text-anchor="middle">FK</text>
+    <text class="col" x="92" y="196">wrapping_key_id</text>
+    <text class="ty" x="238" y="196" text-anchor="end">string</text>
+    <text class="col" x="92" y="220">version</text>
+    <text class="ty" x="238" y="220" text-anchor="end">bigint</text>
+    <text class="th" x="564" y="47">READ_ACCESS</text>
+    <text class="kp" x="575" y="76" text-anchor="middle">PK</text>
+    <text class="kp" x="605" y="76" text-anchor="middle">FK</text>
+    <text class="col" x="628" y="76">id</text>
+    <text class="ty" x="794" y="76" text-anchor="end">string</text>
+    <text class="kp" x="575" y="100" text-anchor="middle">PK</text>
+    <text class="col" x="628" y="100">userid</text>
+    <text class="ty" x="794" y="100" text-anchor="end">string</text>
+    <text class="col" x="628" y="124">permissions</text>
+    <text class="ty" x="794" y="124" text-anchor="end">string</text>
+    <text class="th" x="564" y="179">TAGS</text>
+    <text class="kp" x="575" y="208" text-anchor="middle">PK</text>
+    <text class="kp" x="605" y="208" text-anchor="middle">FK</text>
+    <text class="col" x="628" y="208">id</text>
+    <text class="ty" x="794" y="208" text-anchor="end">string</text>
+    <text class="kp" x="575" y="232" text-anchor="middle">PK</text>
+    <text class="col" x="628" y="232">tag</text>
+    <text class="ty" x="794" y="232" text-anchor="end">string</text>
+    <text class="th" x="564" y="287">CRLS</text>
+    <text class="kp" x="575" y="316" text-anchor="middle">PK</text>
+    <text class="col" x="628" y="316">issuer_id</text>
+    <text class="ty" x="794" y="316" text-anchor="end">string</text>
+    <text class="col" x="628" y="340">crl_der</text>
+    <text class="ty" x="794" y="340" text-anchor="end">bytes</text>
+    <text class="col" x="628" y="364">crl_number</text>
+    <text class="ty" x="794" y="364" text-anchor="end">int</text>
+    <text class="col" x="628" y="388">generated_at</text>
+    <text class="ty" x="794" y="388" text-anchor="end">string</text>
+    <text class="col" x="628" y="412">next_update</text>
+    <text class="ty" x="794" y="412" text-anchor="end">string</text>
+    <text class="th" x="564" y="467">GCM_INVOCATIONS</text>
+    <text class="kp" x="575" y="496" text-anchor="middle">PK</text>
+    <text class="col" x="628" y="496">object_id</text>
+    <text class="ty" x="794" y="496" text-anchor="end">string</text>
+    <text class="col" x="628" y="520">count</text>
+    <text class="ty" x="794" y="520" text-anchor="end">bigint</text>
+    <text class="th" x="28" y="375">PARAMETERS</text>
+    <text class="kp" x="39" y="404" text-anchor="middle">PK</text>
+    <text class="col" x="92" y="404">name</text>
+    <text class="ty" x="238" y="404" text-anchor="end">string</text>
+    <text class="col" x="92" y="428">value</text>
+    <text class="ty" x="238" y="428" text-anchor="end">string</text>
+    <text class="th" x="28" y="483">CLUSTER_NODES</text>
+    <text class="kp" x="39" y="512" text-anchor="middle">PK</text>
+    <text class="col" x="92" y="512">node_id</text>
+    <text class="ty" x="238" y="512" text-anchor="end">string</text>
+    <text class="col" x="92" y="536">version</text>
+    <text class="ty" x="238" y="536" text-anchor="end">string</text>
+    <text class="col" x="92" y="560">last_heartbeat</text>
+    <text class="ty" x="238" y="560" text-anchor="end">int</text>
+    <text class="col" x="92" y="584">is_leader</text>
+    <text class="ty" x="238" y="584" text-anchor="end">boolean</text>
+    <text class="th" x="28" y="639">UI_SESSION_REVOCATIONS</text>
+    <text class="kp" x="39" y="668" text-anchor="middle">PK</text>
+    <text class="col" x="92" y="668">sid</text>
+    <text class="ty" x="238" y="668" text-anchor="end">string</text>
+    <text class="col" x="92" y="692">expires_at</text>
+    <text class="ty" x="238" y="692" text-anchor="end">bigint</text>
+    <text class="th" x="564" y="599">CRYPTO_OFFICER_ACTIVATIONS</text>
+    <text class="kp" x="575" y="628" text-anchor="middle">PK</text>
+    <text class="col" x="628" y="628">id</text>
+    <text class="ty" x="794" y="628" text-anchor="end">int</text>
+    <text class="col" x="628" y="652">activated_at</text>
+    <text class="ty" x="794" y="652" text-anchor="end">timestamp</text>
+    <text class="col" x="628" y="676">sealed_record</text>
+    <text class="ty" x="794" y="676" text-anchor="end">text</text>
+    <text class="col" x="628" y="700">revoked_at</text>
+    <text class="ty" x="794" y="700" text-anchor="end">timestamp</text>
+    <text class="col" x="628" y="724">revoked_by</text>
+    <text class="ty" x="794" y="724" text-anchor="end">varchar</text>
+    <rect class="pill" x="301" y="53" width="198" height="38" rx="9"/>
+    <text class="lbl" x="400" y="69" text-anchor="middle">grants</text>
+    <text class="nt" x="400" y="85" text-anchor="middle">read_access.id = objects.id</text>
+    <rect class="pill" x="343" y="185" width="152" height="38" rx="9"/>
+    <text class="lbl" x="419" y="201" text-anchor="middle">tagged</text>
+    <text class="nt" x="419" y="217" text-anchor="middle">tags.id = objects.id</text>
+    <rect class="pill" x="310" y="293" width="198" height="38" rx="9"/>
+    <text class="lbl" x="409" y="309" text-anchor="middle">signs</text>
+    <text class="nt" x="409" y="325" text-anchor="middle">crls.issuer_id = objects.id</text>
+    <rect class="pill" x="306" y="465" width="185" height="54" rx="9"/>
+    <text class="lbl" x="399" y="481" text-anchor="middle">counted</text>
+    <text class="nt" x="399" y="497" text-anchor="middle">gcm_invocations.object_id</text>
+    <text class="nt" x="399" y="513" text-anchor="middle">= objects.id</text>
+    <rect class="pill" x="46" y="277" width="172" height="54" rx="9"/>
+    <text class="lbl" x="132" y="293" text-anchor="middle">wraps</text>
+    <text class="nt" x="132" y="309" text-anchor="middle">objects.wrapping_key_id</text>
+    <text class="nt" x="132" y="325" text-anchor="middle">= objects.id</text>
+  </g>
+</svg>

@@ -1,5 +1,7 @@
 # Create
 
+![Create: request checks, object generation and the stored object](diagrams/create_overview.svg)
+
 ## Specification
 
 This operation requests the server to generate a new symmetric key or generate Secret Data as a Managed Cryptographic

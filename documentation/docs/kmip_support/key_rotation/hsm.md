@@ -4,6 +4,8 @@ Eviden KMS rotates keys that reside on a PKCS#11 HSM (Utimaco, Proteccio, Thales
 
 New keys are generated on the same HSM slot and cryptographic operations run on the token. The keyset state lives on the token too, in `CKA_LABEL` and `CKA_START_DATE` / `CKA_END_DATE`, with no database rows. Create non-extractable keys when key material must never be exportable.
 
+![HSM key rotation: the KMS rotates keysets that live on a PKCS#11 HSM slot](diagrams/hsm_overview.svg)
+
 | Page | Type | Read it to |
 | --- | --- | --- |
 | [How to rotate HSM keys](hsm_keysets_how_to.md) | How-to | enroll a key, arm or disarm auto-rotation, rotate keys and key pairs, use a keyset for cryptography, recover from an interrupted rotation |

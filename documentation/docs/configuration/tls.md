@@ -19,6 +19,8 @@ The HTTP server is always started, even if the TLS configuration is not provided
 The KMS server should be started using HTTPS when running in a zero-trust environment.
 Check the [running in a zero-trust environment](../installation/marketplace_guide.md) section for more information.
 
+![KMIP socket server and HTTP server share the TLS material](diagrams/tls_overview.svg)
+
 ## Quick start: the configuration wizard
 
 The fastest way to enable TLS is the built-in interactive wizard:

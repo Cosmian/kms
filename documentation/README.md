@@ -11,7 +11,6 @@ Install the toolchain:
 ```sh
 cargo install mdbook --version 0.4.52 --locked
 cargo install mdbook-admonish --version 1.20.0
-cargo install mdbook-mermaid --version 0.16.0
 ```
 
 The mdBook `src/` for the combined, production site is assembled from every product's `docs/`

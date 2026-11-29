@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="404" viewBox="0 0 820 404" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Audit logging: requests become queued events written to a file or PostgreSQL backend</title>
+  <desc id="d">Clients, optionally behind a reverse proxy, send requests to the KMS. The audit middleware records one event per request of the covered transports and queues it in memory; a backend writer persists it to the file backend or the PostgreSQL backend.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="316" y="44" width="192" height="88" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-lb" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="9.5" width="5" height="5" rx="1"/>
+        <path d="M8 12h4M12 5.5v13M12 5.5h4M12 12h4M12 18.5h4"/>
+        <rect x="16" y="3.5" width="5" height="4" rx="1"/>
+        <rect x="16" y="10" width="5" height="4" rx="1"/>
+        <rect x="16" y="16.5" width="5" height="4" rx="1"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="300" y="16" width="512" height="244" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="312" y="36" fill="#f14611">EVIDEN KMS</text>
+    <rect class="zone" x="300" y="276" width="512" height="112" rx="14" fill="#e6f3f5" stroke="#2b8a94"/>
+    <text class="zl" x="312" y="296" fill="#2b8a94">AUDIT BACKEND</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M112 88L136 88" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M284 88L316 88" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M508 88L548 88" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M672 132L672 156" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M412 132L412 156" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M620 232L620 239Q620 246 613 246L488 246Q480 246 480 254L480 316" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M724 232L724 316" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="8" y="44" width="104" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="50" y="58.5" width="20" height="20"/>
+    <text class="t" x="60" y="97.5" text-anchor="middle">Clients</text>
+    <text class="s" x="60" y="113.5" text-anchor="middle">KMIP, REST</text>
+    <rect x="136" y="44" width="148" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-lb" x="200" y="50.5" width="20" height="20"/>
+    <text class="t" x="210" y="89.5" text-anchor="middle">Reverse proxy</text>
+    <text class="s" x="210" y="105.5" text-anchor="middle">or load balancer</text>
+    <text class="s" x="210" y="121.5" text-anchor="middle">(optional)</text>
+    <rect x="316" y="44" width="192" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="316" y="44" width="192" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="412" y="77.5" text-anchor="middle">Audit middleware</text>
+    <text class="s" x="412" y="93.5" text-anchor="middle">one event per request</text>
+    <text class="s" x="412" y="109.5" text-anchor="middle">of covered transports</text>
+    <rect x="548" y="44" width="248" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="672" y="75.5" text-anchor="middle">In-memory queue</text>
+    <text class="s" x="672" y="91.5" text-anchor="middle">--audit-channel-capacity</text>
+    <text class="s" x="672" y="107.5" text-anchor="middle">full: continue or reject</text>
+    <rect x="316" y="156" width="192" height="76" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="412" y="173.5" text-anchor="middle">client_ip rule</text>
+    <text class="s" x="412" y="189.5" text-anchor="middle">TCP peer address, or</text>
+    <text class="s" x="412" y="205.5" text-anchor="middle">X-Forwarded-For from</text>
+    <text class="s" x="412" y="221.5" text-anchor="middle">trusted proxy CIDRs</text>
+    <rect x="548" y="156" width="248" height="76" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="672" y="181.5" text-anchor="middle">Backend writer</text>
+    <text class="s" x="672" y="197.5" text-anchor="middle">response is sent before</text>
+    <text class="s" x="672" y="213.5" text-anchor="middle">the event is written</text>
+    <rect x="316" y="316" width="232" height="56" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="432" y="339.5" text-anchor="middle">File backend</text>
+    <text class="s" x="432" y="355.5" text-anchor="middle">JSONL file</text>
+    <rect x="564" y="316" width="232" height="56" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="680" y="339.5" text-anchor="middle">PostgreSQL backend</text>
+    <text class="s" x="680" y="355.5" text-anchor="middle">shared audit database</text>
+    <rect x="8" y="156" width="276" height="76" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="s" x="146" y="177" text-anchor="middle">Not recorded:</text>
+    <text class="s" x="146" y="193" text-anchor="middle">/tokenize, Vault transit, PKI and</text>
+    <text class="s" x="146" y="209" text-anchor="middle">auth scopes, /ui, /health</text>
+  </g>
+</svg>
