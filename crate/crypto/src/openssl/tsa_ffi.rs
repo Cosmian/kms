@@ -114,6 +114,18 @@ unsafe extern "C" {
         ctx: *mut TS_RESP_CTX,
         policy: *const ASN1_OBJECT,
     ) -> c_int;
+    pub(crate) fn TS_RESP_CTX_set_time_cb(
+        ctx: *mut TS_RESP_CTX,
+        cb: Option<
+            unsafe extern "C" fn(
+                *mut TS_RESP_CTX,
+                *mut std::ffi::c_void,
+                *mut c_long,
+                *mut c_long,
+            ) -> c_int,
+        >,
+        data: *mut std::ffi::c_void,
+    );
     pub(crate) fn TS_RESP_CTX_add_md(ctx: *mut TS_RESP_CTX, md: *const EVP_MD) -> c_int;
     pub(crate) fn TS_RESP_create_response(ctx: *mut TS_RESP_CTX, req_bio: *mut BIO)
     -> *mut TS_RESP;

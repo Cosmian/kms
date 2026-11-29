@@ -312,6 +312,35 @@ pub fn respond(
     tsa_key: &PKeyRef<Private>,
     policy_oid: &str,
 ) -> CryptoResult<Vec<u8>> {
+    respond_at(request_der, tsa_cert, tsa_key, policy_oid, None)
+}
+
+/// `TS_time_cb` (`long *sec`, as in the vendored `ts.h`) returning the `c_long` Unix time
+/// `data` points to, so a test can issue a token at a chosen `genTime`.
+unsafe extern "C" fn fixed_time_cb(
+    _ctx: *mut TS_RESP_CTX,
+    data: *mut std::ffi::c_void,
+    sec: *mut c_long,
+    usec: *mut c_long,
+) -> c_int {
+    // SAFETY: `data` is the `&c_long` registered by `respond_at`, live for the whole
+    // `TS_RESP_create_response` call; `sec` and `usec` are valid out-pointers from OpenSSL.
+    unsafe {
+        *sec = *data.cast::<c_long>();
+        *usec = 0;
+    }
+    1
+}
+
+/// [`respond`] with an optional fixed `genTime`: Unix seconds as a C `long` (the TSA clock
+/// otherwise).
+fn respond_at(
+    request_der: &[u8],
+    tsa_cert: &X509Ref,
+    tsa_key: &PKeyRef<Private>,
+    policy_oid: &str,
+    gen_time: Option<c_long>,
+) -> CryptoResult<Vec<u8>> {
     let policy = Asn1Object::from_str(policy_oid)?;
     let sha256 = MessageDigest::sha256();
     // SAFETY: `TS_RESP_CTX_new` has no preconditions; the result is null-checked and owned
@@ -329,6 +358,17 @@ pub fn respond(
     check(unsafe { TS_RESP_CTX_set_def_policy(ctx.ptr, policy.as_ptr()) })?;
     // SAFETY: as for the digests above.
     check(unsafe { TS_RESP_CTX_add_md(ctx.ptr, sha256.as_ptr()) })?;
+    if let Some(time) = gen_time.as_ref() {
+        // SAFETY: `ctx` is live; `time` outlives the `TS_RESP_create_response` call below,
+        // the only user of the callback.
+        unsafe {
+            super::tsa_ffi::TS_RESP_CTX_set_time_cb(
+                ctx.ptr,
+                Some(fixed_time_cb),
+                std::ptr::from_ref(time).cast_mut().cast(),
+            );
+        }
+    }
 
     let bio = MemBio::over(request_der)?;
     // SAFETY: `ctx` and `bio` are live; `bio` reads `request_der`, which outlives the call.
@@ -364,6 +404,20 @@ mod tests {
     }
 
     fn certificate(cn: &str, key: &PKey<Private>, issuer: Option<(&X509, &PKey<Private>)>) -> X509 {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        certificate_from(cn, key, issuer, i64::try_from(now).unwrap() - 3600)
+    }
+
+    /// A certificate valid for one day starting at the Unix time `from`.
+    fn certificate_from(
+        cn: &str,
+        key: &PKey<Private>,
+        issuer: Option<(&X509, &PKey<Private>)>,
+        from: i64,
+    ) -> X509 {
         let mut name = X509NameBuilder::new().unwrap();
         name.append_entry_by_nid(Nid::COMMONNAME, cn).unwrap();
         let name = name.build();
@@ -375,11 +429,6 @@ mod tests {
         b.set_issuer_name(issuer.map_or(&name, |(ca, _)| ca.subject_name()))
             .unwrap();
         b.set_pubkey(key).unwrap();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        let from = i64::try_from(now).unwrap() - 3600;
         b.set_not_before(&Asn1Time::from_unix(from).unwrap())
             .unwrap();
         b.set_not_after(&Asn1Time::from_unix(from + 86_400).unwrap())
@@ -493,5 +542,22 @@ mod tests {
             (now - unix_time(&gen_time).unwrap()).abs() < 120,
             "{gen_time}"
         );
+    }
+
+    /// A token whose TSA certificate expired long ago but was valid at `genTime` must verify:
+    /// the chain is checked as of `genTime`, not "now".
+    #[test]
+    fn token_from_a_since_expired_tsa_certificate_verifies_as_of_gen_time() {
+        const ISSUED: c_long = 946_684_800 + 3600; // 2000-01-01T01:00:00Z, inside the 1-day validity
+        let ca_key = key();
+        let ca = certificate_from("old CA", &ca_key, None, 946_684_800);
+        let tsa_key = key();
+        let tsa = certificate_from("old TSA", &tsa_key, Some((&ca, &ca_key)), 946_684_800);
+        let req = request_der(&IMPRINT, &NONCE).unwrap();
+        let resp = respond_at(&req, &tsa, &tsa_key, POLICY, Some(ISSUED)).unwrap();
+        let token = token_from_response(&resp, &req).unwrap();
+
+        let gen_time = verify_token(&token, &IMPRINT, std::slice::from_ref(&ca)).unwrap();
+        assert_eq!(gen_time, "20000101010000Z");
     }
 }
