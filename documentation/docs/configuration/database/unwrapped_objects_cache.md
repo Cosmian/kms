@@ -16,6 +16,8 @@ When HSM keys wrap objects, a long expiration time will reduce the number of cal
 However, increasing the cache time will increase the memory used by the KMS server and expose the key in clear text
 in the memory for a longer time.
 
+![Unwrapped objects cache: unwrapped once, then reused from memory](diagrams/unwrapped_objects_cache_overview.svg)
+
 ## See also
 
 - [Databases overview](./configuration.md)

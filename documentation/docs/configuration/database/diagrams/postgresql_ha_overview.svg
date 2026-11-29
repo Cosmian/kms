@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="460" viewBox="0 0 820 460" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMS connects to the PostgreSQL primary; an HA manager handles failover</title>
+  <desc id="d">The Eviden KMS uses a multi-host database-url with target_session_attrs=read-write, so it connects to the read-write PostgreSQL primary and skips the read-only standby. The primary streams replication to the standby, while an HA manager (Patroni, pg_auto_failover or repmgr) monitors the primary, promotes the standby and demotes the old primary.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="52" width="160" height="120" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="300" y="52" width="200" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="300" y="232" width="200" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="620" y="100" width="188" height="168" rx="10"/>
+    </clipPath>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="276" y="16" width="248" height="336" rx="14" fill="#e6f3f5" stroke="#2b8a94"/>
+    <text class="zl" x="288" y="36" fill="#2b8a94">POSTGRESQL CLUSTER</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M172 104L300 104" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M92 172L92 276Q92 284 100 284L300 284" marker-end="url(#ah)"/>
+    <path class="edge" d="M400 156L400 232" marker-end="url(#ah)"/>
+    <path class="edge" d="M620 128L500 128" marker-end="url(#ah)"/>
+    <path class="edge" d="M620 240L500 240" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="52" width="160" height="120" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="52" width="160" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="82" y="68" width="20" height="20"/>
+    <text class="t" x="92" y="108" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="92" y="124" text-anchor="middle">multi-host database-url</text>
+    <text class="s" x="92" y="140" text-anchor="middle">target_session_attrs=</text>
+    <text class="s" x="92" y="156" text-anchor="middle">read-write</text>
+    <rect x="300" y="52" width="200" height="104" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="300" y="52" width="200" height="4" fill="#2b8a94" clip-path="url(#c2)"/>
+    <use href="#i-db" x="390" y="68" width="20" height="20"/>
+    <text class="t" x="400" y="108" text-anchor="middle">PostgreSQL primary</text>
+    <text class="s" x="400" y="124" text-anchor="middle">read-write node</text>
+    <text class="s" x="400" y="140" text-anchor="middle">listed first in the URL</text>
+    <rect x="300" y="232" width="200" height="104" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="300" y="232" width="200" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="390" y="248" width="20" height="20"/>
+    <text class="t" x="400" y="288" text-anchor="middle">PostgreSQL standby</text>
+    <text class="s" x="400" y="304" text-anchor="middle">hot standby: reads only,</text>
+    <text class="s" x="400" y="320" text-anchor="middle">rejects all writes</text>
+    <rect x="620" y="100" width="188" height="168" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="620" y="100" width="188" height="4" fill="#6e7781" clip-path="url(#c4)"/>
+    <use href="#i-gear" x="704" y="116" width="20" height="20"/>
+    <text class="t" x="714" y="156" text-anchor="middle">HA manager</text>
+    <text class="s" x="714" y="172" text-anchor="middle">Patroni, repmgr or</text>
+    <text class="s" x="714" y="188" text-anchor="middle">pg_auto_failover</text>
+    <text class="s" x="714" y="204" text-anchor="middle">1. monitors the primary</text>
+    <text class="s" x="714" y="220" text-anchor="middle">2. promotes the standby</text>
+    <text class="s" x="714" y="236" text-anchor="middle">3. demotes the old primary</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="193" y="93" width="86" height="22" rx="9"/>
+    <text class="lbl" x="236" y="108" text-anchor="middle">read-write</text>
+    <rect class="pill" x="154" y="265" width="92" height="38" rx="9"/>
+    <text class="lbl" x="200" y="280" text-anchor="middle">skipped</text>
+    <text class="lbl" x="200" y="296" text-anchor="middle">(read-only)</text>
+    <rect class="pill" x="354" y="175" width="92" height="38" rx="9"/>
+    <text class="lbl" x="400" y="190" text-anchor="middle">streaming</text>
+    <text class="lbl" x="400" y="206" text-anchor="middle">replication</text>
+    <rect class="pill" x="514" y="109" width="92" height="38" rx="9"/>
+    <text class="lbl" x="560" y="124" text-anchor="middle">monitor,</text>
+    <text class="lbl" x="560" y="140" text-anchor="middle">demote</text>
+    <rect class="pill" x="528" y="229" width="64" height="22" rx="9"/>
+    <text class="lbl" x="560" y="244" text-anchor="middle">promote</text>
+    <rect class="note" x="12" y="372" width="796" height="72" rx="6" stroke-width="1.2"/>
+    <text class="s" x="26" y="394">Replication is managed by PostgreSQL infrastructure; the KMS does not configure, trigger or monitor it.</text>
+    <text class="s" x="26" y="410">On failover, the KMS retries failed queries with exponential backoff (SQLSTATE 08001, 08004, 57P02, 57P03).</text>
+    <text class="s" x="26" y="426">Option: front the cluster with a virtual IP or DNS endpoint and use a single-host URL.</text>
+  </g>
+</svg>

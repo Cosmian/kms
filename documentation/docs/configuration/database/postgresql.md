@@ -1,5 +1,7 @@
 # PostgreSQL
 
+![KMS connecting to a dedicated PostgreSQL database and user](diagrams/postgresql_overview.svg)
+
 === "kms.toml"
 
     ```toml

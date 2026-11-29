@@ -1,5 +1,7 @@
 # CRL and Crypto Officer ceremony across regions
 
+<!-- diagrams: none: the region topology overview lives in postgresql_multi_region.md; both flows of this page are drawn in its sections -->
+
 ## CRL endpoints across regions
 
 The KMS exposes two distinct CRL endpoints:

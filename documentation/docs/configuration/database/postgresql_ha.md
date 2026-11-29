@@ -5,6 +5,8 @@ The KMS supports **multi-host PostgreSQL connection strings** for high-availabil
 as a raw string so that `host1:port,host2:port` syntax — which the standard URL parser cannot
 handle — is passed directly to the PostgreSQL driver.
 
+![KMS connects to the PostgreSQL primary; an HA manager handles failover](diagrams/postgresql_ha_overview.svg)
+
 Use the `target_session_attrs` query parameter to control which node the driver connects to:
 
 | Value        | Behaviour                                                  |

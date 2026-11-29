@@ -17,6 +17,8 @@ This is the default configuration. To use SQLite, no additional configuration is
     --sqlite-path="./sqlite-data"
     ```
 
+![SQLite default backend: the KMS server stores its data in a local file](diagrams/sqlite_overview.svg)
+
 ## See also
 
 - [Databases overview](./configuration.md)

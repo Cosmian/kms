@@ -1,5 +1,7 @@
 # Database maintenance
 
+<!-- diagrams: none: two short operator procedures (clear flag, startup migration), no architecture or interaction flow to draw -->
+
 ## Clearing the database
 
 The KMS server can be configured to clear the database on restart automatically.
