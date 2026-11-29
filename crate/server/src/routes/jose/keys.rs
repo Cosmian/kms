@@ -8,6 +8,7 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{CryptographicUsageMask, RevocationReason, RevocationReasonCode},
         kmip_2_1::{
+            KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
             kmip_attributes::{Attribute, Attributes},
             kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
@@ -41,6 +42,7 @@ use super::{
 use crate::{
     core::{
         KMS, ObjectHandle, operations::algorithm_policy::enforce_kmip_algorithm_policy_for_request,
+        retrieve_object_utils::retrieve_object_for_operation,
     },
     middlewares::UserId,
     routes::jwks::JWKS_TAG,
@@ -165,6 +167,35 @@ pub(crate) async fn delete_key(
         .map_err(CryptoApiError::from)?;
 
     Ok(HttpResponse::NoContent().finish())
+}
+
+/// Public JWK members (`x`, `y`, `n`, `e`) of the generated public key `kid_public`.
+///
+/// All `None` for a curve without a JWK form (e.g. Ed448, secp256k1).
+async fn public_jwk_members(
+    kms: &KMS,
+    user: &UserId,
+    kid_public: &str,
+) -> Result<[Option<String>; 4], CryptoApiError> {
+    let owm = Box::pin(retrieve_object_for_operation(
+        ObjectHandle::from(kid_public),
+        KmipOperation::Get,
+        kms,
+        user,
+    ))
+    .await
+    .map_err(CryptoApiError::from)?;
+    let Some(jwk) = crate::routes::jwks::object_to_jwk(kid_public, owm.object(), owm.attributes())
+        .map_err(CryptoApiError::from)?
+    else {
+        return Ok([None, None, None, None]);
+    };
+    let member = |name: &str| {
+        jwk.get(name)
+            .and_then(serde_json::Value::as_str)
+            .map(ToOwned::to_owned)
+    };
+    Ok([member("x"), member("y"), member("n"), member("e")])
 }
 
 // ─── Internal: symmetric key generation ─────────────────────────────────────
@@ -295,6 +326,7 @@ async fn generate_ec_key_pair(
 
     let kid = resp.private_key_unique_identifier.to_string();
     let kid_public = resp.public_key_unique_identifier.to_string();
+    let [x, y, n, e] = public_jwk_members(kms, user, &kid_public).await?;
 
     let key_ops = alg.map_or_else(
         || vec!["sign".to_owned(), "verify".to_owned()],
@@ -308,10 +340,10 @@ async fn generate_ec_key_pair(
         alg: alg.map(ToOwned::to_owned),
         crv: Some(crv.to_owned()),
         key_ops,
-        x: None,
-        y: None,
-        n: None,
-        e: None,
+        x,
+        y,
+        n,
+        e,
     })
 }
 
@@ -390,6 +422,7 @@ async fn generate_rsa_key_pair(
 
     let kid = resp.private_key_unique_identifier.to_string();
     let kid_public = resp.public_key_unique_identifier.to_string();
+    let [x, y, n, e] = public_jwk_members(kms, user, &kid_public).await?;
 
     let key_ops = alg.map_or_else(
         || vec!["sign".to_owned(), "verify".to_owned()],
@@ -403,10 +436,10 @@ async fn generate_rsa_key_pair(
         alg: alg.map(ToOwned::to_owned),
         crv: None,
         key_ops,
-        x: None,
-        y: None,
-        n: None,
-        e: None,
+        x,
+        y,
+        n,
+        e,
     })
 }
 
@@ -488,6 +521,7 @@ async fn generate_okp_key_pair(
 
     let kid = resp.private_key_unique_identifier.to_string();
     let kid_public = resp.public_key_unique_identifier.to_string();
+    let [x, y, n, e] = public_jwk_members(kms, user, &kid_public).await?;
 
     let key_ops = alg.map_or_else(
         || vec!["sign".to_owned(), "verify".to_owned()],
@@ -501,10 +535,10 @@ async fn generate_okp_key_pair(
         alg: alg.map(ToOwned::to_owned),
         crv: Some(crv.to_owned()),
         key_ops,
-        x: None,
-        y: None,
-        n: None,
-        e: None,
+        x,
+        y,
+        n,
+        e,
     })
 }
 
