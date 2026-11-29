@@ -112,6 +112,7 @@ cosmian_kms_interfaces@5.30.0 (1): BUSL-1.1
 cosmian_kms_k8s_operator@5.30.0 (1): BUSL-1.1
 cosmian_kms_k8s_plugin@5.30.0 (1): BUSL-1.1
 cosmian_kms_k8s_plugin_proto@5.30.0 (1): BUSL-1.1
+cosmian_kms_secret_backends@5.30.0 (1): BUSL-1.1
 cosmian_kms_server@5.30.0 (1): BUSL-1.1
 cosmian_kms_server_database@5.30.0 (1): BUSL-1.1
 cosmian_logger@0.8.1 (1): BUSL-1.1
