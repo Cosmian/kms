@@ -542,10 +542,16 @@ enabled = false
 channel_capacity = 0
 trusted_proxy_cidrs = []
 failure_mode = "continue"
+fail_closed = false
+max_backlog = 0
 
 [audit.file]
 
 [audit.postgres]
+
+[audit.checkpoint]
+every_events = 1000
+every_seconds = 300
 
 [crl]
 crl_default_validity_days = 7

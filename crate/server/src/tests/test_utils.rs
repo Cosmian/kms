@@ -572,6 +572,18 @@ pub(crate) async fn test_app_with_audit(
     impl Service<Request, Response = ServiceResponse<impl MessageBody>, Error = actix_web::Error>,
     Arc<KMS>,
 ) {
+    test_app_with_audit_mode(store, failure_mode, false).await
+}
+
+/// [`test_app_with_audit`] with explicit `--audit-fail-closed` behaviour of the middleware.
+pub(crate) async fn test_app_with_audit_mode(
+    store: AuditStore,
+    failure_mode: AuditFailureMode,
+    fail_closed: bool,
+) -> (
+    impl Service<Request, Response = ServiceResponse<impl MessageBody>, Error = actix_web::Error>,
+    Arc<KMS>,
+) {
     let clap_config = https_clap_config();
     let server_params =
         Arc::new(ServerParams::try_from(clap_config).expect("cannot create server params"));
@@ -590,7 +602,12 @@ pub(crate) async fn test_app_with_audit(
 
     let mut app = App::new()
         .app_data(Data::new(kms_server.clone()))
-        .wrap(AuditMiddleware::new(Some(store), vec![], failure_mode))
+        .wrap(AuditMiddleware::new(
+            Some(store),
+            vec![],
+            failure_mode,
+            fail_closed,
+        ))
         .service(routes::root_redirect::root_redirect_to_ui)
         .service(crate::start_kms_server::public_endpoints(&[]))
         .service(web::scope("/.well-known").service(routes::jwks::get_jwks))
@@ -675,6 +692,7 @@ pub(crate) async fn test_app_with_audit_and_auth(
             Some(store.clone()),
             vec![],
             AuditFailureMode::default(),
+            false,
         ));
 
     (test::init_service(app).await, store)

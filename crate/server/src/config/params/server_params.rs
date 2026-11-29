@@ -453,8 +453,15 @@ pub struct ServerParams {
     /// the direct TCP peer address falls within one of these ranges.
     pub audit_trusted_proxy_cidrs: Vec<IpNet>,
 
-    /// What to do when an audit event cannot be queued.
+    /// What to do when an audit event cannot be queued; `FailClosed` when `--audit-fail-closed`
+    /// is set.
     pub audit_failure_mode: AuditFailureMode,
+
+    /// `/health` backlog limit (`--audit-max-backlog`).
+    pub audit_max_backlog: usize,
+
+    /// Signed checkpoint settings; `None` when no signing key is configured.
+    pub audit_checkpoint: Option<AuditCheckpointParams>,
 
     // ── CRL lifecycle ─────────────────────────────────────────────────────────
     /// Default CRL validity period in days.
@@ -484,6 +491,19 @@ pub struct ServerParams {
 
     /// SCEP (RFC 8894) parameters.
     pub scep: ScepParams,
+}
+
+/// Resolved settings for signed audit checkpoints (validated by [`ServerParams::try_from`]).
+#[derive(Debug, Clone)]
+pub struct AuditCheckpointParams {
+    /// UID or keyset name of the signing private key.
+    pub signing_key: String,
+    /// Write a checkpoint after this many events.
+    pub every_events: u64,
+    /// Write a checkpoint at least this often when new events exist.
+    pub every: std::time::Duration,
+    /// Optional RFC 3161 TSA URL.
+    pub tsa_url: Option<String>,
 }
 
 /// Resolved audit storage backend — one variant per backend, all values already
@@ -547,6 +567,12 @@ fn normalized_pg_authority(url: &str) -> String {
 
 /// Represents the server parameters.
 impl ServerParams {
+    /// Whether `--audit-fail-closed` is set: operations whose audit record cannot be durably
+    /// stored are refused.
+    pub(crate) fn audit_fail_closed(&self) -> bool {
+        self.audit_failure_mode == AuditFailureMode::FailClosed
+    }
+
     /// Whether the HTTP server mounts the Google CSE routes.
     pub(crate) const fn google_cse_routes_enabled(&self) -> bool {
         self.google_cse.enable && self.kms_public_url.is_some()
@@ -644,6 +670,76 @@ impl ServerParams {
                 max_size_bytes: audit.file.audit_file_max_size_bytes,
             }))
         }
+    }
+
+    /// Validates the audit fail-closed and checkpoint settings (only when audit is enabled).
+    ///
+    /// # Errors
+    /// Returns an error if `--audit-max-backlog` exceeds `--audit-channel-capacity`,
+    /// a TSA URL is set without a signing key, is not `http(s)://` or embeds credentials,
+    /// a checkpoint interval is 0, or fail-closed/checkpoint settings are set while audit
+    /// is disabled.
+    fn resolve_audit_checkpoint(audit: &AuditConfig) -> KResult<Option<AuditCheckpointParams>> {
+        if !audit.audit_enable {
+            // These settings would otherwise be silently inert.
+            if audit.audit_fail_closed
+                || audit.checkpoint.audit_signing_key.is_some()
+                || audit.checkpoint.audit_tsa_url.is_some()
+            {
+                return Err(KmsError::InvalidRequest(
+                    "--audit-fail-closed, --audit-signing-key and --audit-tsa-url require \
+                     --audit-enable"
+                        .to_owned(),
+                ));
+            }
+            return Ok(None);
+        }
+        if audit.audit_max_backlog > audit.audit_channel_capacity {
+            return Err(KmsError::InvalidRequest(
+                "--audit-max-backlog must not exceed --audit-channel-capacity".to_owned(),
+            ));
+        }
+        let cp = &audit.checkpoint;
+        let Some(signing_key) = cp.audit_signing_key.clone() else {
+            if cp.audit_tsa_url.is_some() {
+                return Err(KmsError::InvalidRequest(
+                    "--audit-tsa-url requires --audit-signing-key".to_owned(),
+                ));
+            }
+            return Ok(None);
+        };
+        if cp.audit_checkpoint_events == 0 || cp.audit_checkpoint_seconds == 0 {
+            return Err(KmsError::InvalidRequest(
+                "--audit-checkpoint-events and --audit-checkpoint-seconds must be greater than 0"
+                    .to_owned(),
+            ));
+        }
+        if let Some(url) = cp.audit_tsa_url.as_deref() {
+            let Some(rest) = url
+                .strip_prefix("http://")
+                .or_else(|| url.strip_prefix("https://"))
+            else {
+                return Err(KmsError::InvalidRequest(
+                    "--audit-tsa-url must be an http:// or https:// URL".to_owned(),
+                ));
+            };
+            // Credentials would leak into logs, `Debug` output and the audit chain.
+            if rest
+                .split(['/', '?', '#'])
+                .next()
+                .is_some_and(|a| a.contains('@'))
+            {
+                return Err(KmsError::InvalidRequest(
+                    "--audit-tsa-url must not contain credentials (user:password@)".to_owned(),
+                ));
+            }
+        }
+        Ok(Some(AuditCheckpointParams {
+            signing_key,
+            every_events: cp.audit_checkpoint_events,
+            every: std::time::Duration::from_secs(cp.audit_checkpoint_seconds),
+            tsa_url: cp.audit_tsa_url.clone(),
+        }))
     }
 
     /// Tries to create a `ServerParams` instance from `ClapConfig`.
@@ -760,6 +856,7 @@ impl ServerParams {
         }
         let audit_backend =
             Self::resolve_audit_backend(&conf.audit, &conf.workspace, main_db_params.as_ref())?;
+        let audit_checkpoint = Self::resolve_audit_checkpoint(&conf.audit)?;
         let kv_mount = resolve_kv_mount(
             conf.kv.enabled,
             &conf.kv.mount,
@@ -1135,7 +1232,17 @@ impl ServerParams {
             audit_backend,
             audit_channel_capacity: conf.audit.audit_channel_capacity,
             audit_trusted_proxy_cidrs: conf.audit.audit_trusted_proxy_cidrs,
-            audit_failure_mode: conf.audit.audit_failure_mode,
+            audit_failure_mode: if conf.audit.audit_fail_closed {
+                AuditFailureMode::FailClosed
+            } else {
+                conf.audit.audit_failure_mode
+            },
+            audit_max_backlog: if conf.audit.audit_max_backlog == 0 {
+                conf.audit.audit_channel_capacity
+            } else {
+                conf.audit.audit_max_backlog
+            },
+            audit_checkpoint,
             crl_default_validity_days: conf.crl.crl_default_validity_days,
             crl_refresh_check_hours: conf.crl.crl_refresh_check_hours,
             crl_refresh_overlap_hours: conf.crl.crl_refresh_overlap_hours,
@@ -1647,6 +1754,8 @@ impl fmt::Debug for ServerParams {
         debug_struct.field("audit_channel_capacity", &self.audit_channel_capacity);
         debug_struct.field("audit_trusted_proxy_cidrs", &self.audit_trusted_proxy_cidrs);
         debug_struct.field("audit_failure_mode", &self.audit_failure_mode);
+        debug_struct.field("audit_max_backlog", &self.audit_max_backlog);
+        debug_struct.field("audit_checkpoint", &self.audit_checkpoint);
 
         // Vault API fields
         debug_struct.field("vault_api_enabled", &self.vault.api_enabled);
@@ -1876,6 +1985,8 @@ mod tests {
     fn audit_file_max_size_bytes_none_or_positive_is_accepted() {
         let mut conf = https_clap_config();
         conf.audit.audit_enable = true;
+        conf.audit.audit_channel_capacity = 16;
+        conf.audit.audit_max_backlog = 8;
         conf.audit.file.audit_file_max_size_bytes = None;
         let params = ServerParams::try_from(conf).expect("None must be accepted");
         assert!(matches!(
@@ -1888,6 +1999,8 @@ mod tests {
 
         let mut conf = https_clap_config();
         conf.audit.audit_enable = true;
+        conf.audit.audit_channel_capacity = 16;
+        conf.audit.audit_max_backlog = 8;
         conf.audit.file.audit_file_max_size_bytes = Some(1_073_741_824);
         let params = ServerParams::try_from(conf).expect("a positive value must be accepted");
         assert!(matches!(
@@ -1921,6 +2034,8 @@ mod tests {
     fn audit_postgres_resolves_with_instance_id() {
         let mut conf = https_clap_config();
         conf.audit.audit_enable = true;
+        conf.audit.audit_channel_capacity = 16;
+        conf.audit.audit_max_backlog = 8;
         conf.audit.postgres.audit_postgres_url =
             Some("postgresql://user:pass@localhost/audit_db".to_owned());
         conf.audit.postgres.audit_instance_id = Some("kms-test-1".to_owned());
@@ -1952,6 +2067,76 @@ mod tests {
                 .contains("must be a different database than the main object-storage database"),
             "unexpected error message: {err}"
         );
+    }
+
+    fn audit_conf() -> ClapConfig {
+        let mut conf = https_clap_config();
+        conf.audit.audit_enable = true;
+        conf.audit.audit_channel_capacity = 16;
+        conf.audit.audit_max_backlog = 8;
+        conf
+    }
+
+    #[test]
+    fn audit_max_backlog_must_be_within_channel_capacity() {
+        let mut conf = audit_conf();
+        conf.audit.audit_max_backlog = 17;
+        let err = ServerParams::try_from(conf).expect_err("must be rejected");
+        assert!(err.to_string().contains("--audit-max-backlog"), "{err}");
+    }
+
+    #[test]
+    fn audit_max_backlog_zero_defaults_to_channel_capacity() {
+        let mut conf = audit_conf();
+        conf.audit.audit_max_backlog = 0;
+        let params = ServerParams::try_from(conf).expect("small capacity must still start");
+        assert_eq!(params.audit_max_backlog, 16);
+    }
+
+    #[test]
+    fn audit_checkpoint_settings_are_validated() {
+        let mut conf = audit_conf();
+        conf.audit.checkpoint.audit_tsa_url = Some("http://tsa.example".to_owned());
+        let err = ServerParams::try_from(conf).expect_err("TSA URL without key");
+        assert!(
+            err.to_string().contains("requires --audit-signing-key"),
+            "{err}"
+        );
+
+        let mut conf = audit_conf();
+        conf.audit.checkpoint.audit_signing_key = Some("audit-key".to_owned());
+        conf.audit.checkpoint.audit_tsa_url = Some("ftp://tsa.example".to_owned());
+        let err = ServerParams::try_from(conf).expect_err("ftp TSA URL");
+        assert!(err.to_string().contains("http:// or https://"), "{err}");
+
+        let mut conf = audit_conf();
+        conf.audit.checkpoint.audit_signing_key = Some("audit-key".to_owned());
+        conf.audit.checkpoint.audit_tsa_url = Some("https://user:pw@tsa.example/ts".to_owned());
+        let err = ServerParams::try_from(conf).expect_err("TSA URL with credentials");
+        assert!(err.to_string().contains("credentials"), "{err}");
+
+        for set in [
+            |c: &mut ClapConfig| c.audit.audit_fail_closed = true,
+            |c: &mut ClapConfig| c.audit.checkpoint.audit_signing_key = Some("k".to_owned()),
+        ] {
+            let mut conf = audit_conf();
+            conf.audit.audit_enable = false;
+            set(&mut conf);
+            let err = ServerParams::try_from(conf).expect_err("inert without --audit-enable");
+            assert!(err.to_string().contains("require"), "{err}");
+        }
+
+        let mut conf = audit_conf();
+        conf.audit.checkpoint.audit_signing_key = Some("audit-key".to_owned());
+        conf.audit.checkpoint.audit_checkpoint_events = 0;
+        ServerParams::try_from(conf).unwrap_err();
+
+        let mut conf = audit_conf();
+        conf.audit.checkpoint.audit_signing_key = Some("audit-key".to_owned());
+        let params = ServerParams::try_from(conf).expect("valid checkpoint settings");
+        let checkpoint = params.audit_checkpoint.expect("checkpoints enabled");
+        assert_eq!(checkpoint.every, std::time::Duration::from_secs(300));
+        assert_eq!(checkpoint.every_events, 1000);
     }
 
     #[test]

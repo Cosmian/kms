@@ -45,6 +45,9 @@ struct Dependencies {
     /// Only present when the KMIP socket server is enabled.
     #[serde(skip_serializing_if = "Option::is_none")]
     kmip: Option<DependencyHealth>,
+    /// Only present when audit logging is enabled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audit: Option<DependencyHealth>,
 }
 
 #[derive(Serialize, Debug)]
@@ -71,6 +74,8 @@ pub(crate) struct HealthQuery {
 ///   not answer in time makes the node `DEGRADED`, never a hanging health check.
 /// - When the KMIP socket server is enabled, a socket server task that has ended makes the node
 ///   `DEGRADED`.
+/// - When audit logging is enabled, a stopped audit writer or a backlog above
+///   `--audit-max-backlog` makes the node `DEGRADED`, or `DOWN` with `--audit-fail-closed`.
 /// - `DEGRADED` answers HTTP 200, or HTTP 503 with `?strict=true`. `DOWN` always answers 503.
 /// - For SQL databases, performs a lightweight `SELECT 1`.
 /// - For Redis-Findex (non-FIPS builds), performs a lightweight health check.
@@ -88,7 +93,14 @@ pub(crate) async fn get_health(
 
     let (db_dep, hsm_deps) = health_dependencies(&kms).await;
     let kmip_dep = kmip_socket_dependency(&kms);
-    let global_status = overall_status(db_dep.status, &hsm_deps, kmip_dep.as_ref());
+    let audit_dep = audit_dependency(&kms);
+    let global_status = overall_status(
+        db_dep.status,
+        &hsm_deps,
+        kmip_dep.as_ref(),
+        audit_dep.as_ref(),
+        kms.params.audit_fail_closed(),
+    );
 
     let response = HealthResponse {
         status: global_status,
@@ -97,6 +109,7 @@ pub(crate) async fn get_health(
             database: db_dep,
             hsm: hsm_deps,
             kmip: kmip_dep,
+            audit: audit_dep,
         },
     };
 
@@ -299,12 +312,16 @@ fn overall_status(
     database: HealthStatus,
     hsm: &[DependencyHealth],
     kmip: Option<&DependencyHealth>,
+    audit: Option<&DependencyHealth>,
+    audit_fail_closed: bool,
 ) -> HealthStatus {
-    if database == HealthStatus::Down {
+    let audit_down = audit.is_some_and(|a| a.status == HealthStatus::Down);
+    if database == HealthStatus::Down || (audit_fail_closed && audit_down) {
         HealthStatus::Down
     } else if hsm
         .iter()
         .chain(kmip)
+        .chain(audit)
         .any(|dependency| dependency.status == HealthStatus::Down)
     {
         HealthStatus::Degraded
@@ -334,6 +351,46 @@ fn kmip_socket_dependency(kms: &KMS) -> Option<DependencyHealth> {
             "kmip",
             Instant::now(),
             kmip_socket_check(kms.socket_server_task.get()),
+        )
+    })
+}
+
+/// The audit writer must be alive, still allowed to write (size cap) and its queue below
+/// `--audit-max-backlog`.
+fn audit_check(
+    stopped: bool,
+    size_capped: bool,
+    backlog: usize,
+    max_backlog: usize,
+) -> Result<(), String> {
+    if stopped {
+        Err("the audit writer has stopped (details in the server log)".to_owned())
+    } else if size_capped {
+        Err(
+            "the audit file reached --audit-file-max-size-bytes: no record is written anymore"
+                .to_owned(),
+        )
+    } else if backlog >= max_backlog {
+        Err(format!(
+            "{backlog} audit writes waiting to be persisted (limit {max_backlog})"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Only present when audit logging is enabled.
+fn audit_dependency(kms: &KMS) -> Option<DependencyHealth> {
+    kms.audit_store.as_ref().map(|store| {
+        dependency(
+            "audit",
+            Instant::now(),
+            audit_check(
+                store.is_writer_stopped(),
+                store.is_size_limit_reached(),
+                store.backlog(),
+                kms.params.audit_max_backlog,
+            ),
         )
     })
 }
@@ -439,15 +496,15 @@ mod tests {
         }];
 
         assert_eq!(
-            overall_status(HealthStatus::Up, &failed_hsm, None),
+            overall_status(HealthStatus::Up, &failed_hsm, None, None, false),
             HealthStatus::Degraded
         );
         assert_eq!(
-            overall_status(HealthStatus::Down, &failed_hsm, None),
+            overall_status(HealthStatus::Down, &failed_hsm, None, None, false),
             HealthStatus::Down
         );
         assert_eq!(
-            overall_status(HealthStatus::Up, &[], None),
+            overall_status(HealthStatus::Up, &[], None, None, false),
             HealthStatus::Up
         );
     }
@@ -467,7 +524,29 @@ mod tests {
 
         let kmip_down = dependency("kmip", Instant::now(), kmip_socket_check(None));
         assert_eq!(
-            overall_status(HealthStatus::Up, &[], Some(&kmip_down)),
+            overall_status(HealthStatus::Up, &[], Some(&kmip_down), None, false),
+            HealthStatus::Degraded
+        );
+    }
+
+    #[test]
+    fn audit_check_reports_stopped_writer_and_backlog() {
+        assert!(audit_check(true, false, 0, 4).is_err());
+        assert!(audit_check(false, true, 0, 4).is_err());
+        assert!(audit_check(false, false, 5, 4).is_err());
+        assert!(audit_check(false, false, 4, 4).is_err());
+        assert_eq!(audit_check(false, false, 3, 4), Ok(()));
+    }
+
+    #[test]
+    fn audit_down_is_down_only_when_fail_closed() {
+        let audit_down = dependency("audit", Instant::now(), audit_check(true, false, 0, 4));
+        assert_eq!(
+            overall_status(HealthStatus::Up, &[], None, Some(&audit_down), true),
+            HealthStatus::Down
+        );
+        assert_eq!(
+            overall_status(HealthStatus::Up, &[], None, Some(&audit_down), false),
             HealthStatus::Degraded
         );
     }

@@ -537,11 +537,20 @@ impl KMS {
                 path,
                 max_size_bytes,
             }) => {
-                let store = AuditStore::start_with_max_size(
-                    path,
-                    server_params.audit_channel_capacity,
-                    *max_size_bytes,
-                )?;
+                let store = if server_params.audit_fail_closed() {
+                    AuditStore::start_file_fail_closed(
+                        path,
+                        server_params.audit_channel_capacity,
+                        *max_size_bytes,
+                    )
+                    .await?
+                } else {
+                    AuditStore::start_with_max_size(
+                        path,
+                        server_params.audit_channel_capacity,
+                        *max_size_bytes,
+                    )?
+                };
                 Ok(Some(store))
             }
             Some(AuditBackendParams::Postgres {
@@ -553,6 +562,7 @@ impl KMS {
                     url,
                     instance_id,
                     server_params.audit_channel_capacity,
+                    server_params.audit_fail_closed(),
                 )
                 .await;
                 if let Some(path) = ignored_file_path {
@@ -812,6 +822,7 @@ mod tests {
         // `default_value_t` — must set explicitly or `AuditStore::start_postgres`
         // rejects it before ever attempting the connection.
         conf.audit.audit_channel_capacity = 1;
+        conf.audit.audit_max_backlog = 1;
         conf.audit.postgres.audit_postgres_url =
             Some("postgresql://kms:kms@127.0.0.1:1/audit?sslmode=disable".to_owned());
         conf.audit.postgres.audit_instance_id = Some("startup-abort-test".to_owned());

@@ -1,6 +1,6 @@
 use std::{collections::HashMap, future::Future, sync::Arc};
 
-use cosmian_logger::{debug, info, warn};
+use cosmian_logger::{debug, error, info, warn};
 use tokio::sync::oneshot;
 
 use crate::core::{
@@ -231,6 +231,31 @@ pub fn spawn_auto_rotation_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
                 }
             }
         });
+    });
+
+    shutdown_tx
+}
+
+/// Spawn a background thread that writes signed audit checkpoints (`--audit-signing-key`).
+///
+/// Returns a `oneshot::Sender<()>` that cleanly stops the thread when sent.
+pub fn spawn_audit_checkpoint_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+
+    std::thread::spawn(move || {
+        let rt = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(e) => {
+                error!(
+                    "[audit-checkpoint] Failed to build runtime, audit checkpoints are NOT written: {e}"
+                );
+                return;
+            }
+        };
+        rt.block_on(crate::core::audit::run_audit_checkpoints(kms, shutdown_rx));
     });
 
     shutdown_tx

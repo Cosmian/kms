@@ -1,7 +1,8 @@
 mod audit;
 pub(crate) use audit::{
     AuditMiddleware, BatchItemAuditContext, KmipAlgorithm, KmipBatchOperations, KmipObjectUid,
-    KmipOperationName, enqueue_socket_events, forwarded_for, resolve_client_ip,
+    KmipOperationName, enqueue_socket_events, forwarded_for, intent_draft, resolve_client_ip,
+    socket_drafts,
 };
 
 mod tls_auth;

@@ -167,6 +167,18 @@ Verify the SHA-256 hash chain of the audit file
 
 Possible values:  `"true", "false"` [default: `"false"`]
 
+`--prev-hash <PREV_HASH>` `row_hash` (64 hex characters) of the last event of the preceding segment; seeds the
+chain so a rotated file that does not start at the genesis can be verified.
+Applies to a single `--path` file only.
+
+`--checkpoint-key <CHECKPOINT_KEY>` PEM public key of the checkpoint signing key (`--audit-signing-key` on the server).
+Verifies every `audit:checkpoint` event: its signature, the head it anchors, and its
+RFC 3161 token. File sources only.
+
+`--tsa-ca <TSA_CA>` PEM file with the trusted time-stamping authority CA certificate(s). Without it a
+checkpoint's RFC 3161 token is only checked against the signature it covers, not
+against a TSA identity.
+
 
 
 

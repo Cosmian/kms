@@ -580,8 +580,6 @@ Crate path: `crate/server`
 | `error` | `AuditFileStore: writer task has stopped, audit event dropped` | `src/core/audit/store.rs` | - | Channel closed; `enqueue` silently drops the event |
 | `debug` | `AuditFileStore: resuming at id={next_id}, prev_hash={}` | `src/core/audit/recovery.rs` | `next_id`, `prev_hash` | `prev_hash` is truncated to its first 8 bytes (hex) |
 | `debug` | `AuditFileStore: writer loop exited (channel closed)` | `src/core/audit/writer.rs` | - | Graceful shutdown complete |
-| `error` | `audit: event not queued — rejecting response (reject mode)` | `src/middlewares/audit/mod.rs` | - | Audit failure in reject mode: single event failed to queue (channel full or closed). HTTP response is 503 ServiceUnavailable. |
-| `error` | `audit: event(s) not queued — rejecting response (reject mode)` | `src/middlewares/audit/mod.rs` | - | Audit failure in reject mode: batch request (one or more events) failed to queue. HTTP response is 503 ServiceUnavailable. |
 | `error` | `AuditFileStore: audit log lock {} held by another instance ({e}) —                          buffering events until it is released` | `src/core/audit/file_sink.rs` | `e`: lock acquisition error | Normal in HA deployments: another KMS instance holds the audit log lock. Events buffered (up to channel capacity) and file open will retry periodically. |
 | `error` | `AuditFileStore: sealed corrupted audit log as {} (reason={}, sha256={sha256_hex},          size={size}, claimed_last_id={claimed_last_id:?}, failure_offset={failure_offset}) —          starting a fresh chain` | `src/core/audit/recovery.rs` | `sha256_hex`: SHA256 of sealed file<br>`size`: file size in bytes<br>`claimed_last_id`: last event ID if readable<br>`failure_offset`: byte offset where corruption detected | **Security:** Corrupted log sealed as forensic evidence with RFC3339 timestamp. New chain started at id=0 (`audit:reanchor` event). Offline verification: run `ckms audit verify` on the live log (or its containing directory) — it cross-checks the sealed file's SHA-256 through the live log's reanchor event; running it directly on the sealed file fails chain verification instead, since the sealed file is an intentionally broken chain. |
 | `error` | `AuditFileStore: torn write recovered — discarded {bytes_discarded} byte(s) at offset          {discard_offset} (process likely killed mid-write); resuming chain at id={next_id}` | `src/core/audit/recovery.rs` | `bytes_discarded`: incomplete bytes dropped<br>`discard_offset`: offset in file<br>`next_id`: resuming event ID | Process killed mid-write (crash/SIGKILL). Incomplete event discarded; hash chain preserved. |
@@ -819,6 +817,16 @@ Crate path: `crate/server`
 | `trace` | `authentication token validated for {email}` | `src/routes/google_cse/jwt.rs` | `email` | - |
 | `warn` | `HSM instance '{}': hsm_admin "*" grants HSM administration to every authenticated user` | `src/core/kms/mod.rs` | - | - |
 | `warn` | `secret passed on the command line via {flag}: it is visible in the process list; use the KMS_* environment variable or the config file` | `src/main.rs` | `flag` | - |
+| `error` | `[audit-checkpoint] cannot write the checkpoint at id={}: {e}` | `src/core/audit/checkpoint.rs` | `e` | - |
+| `error` | `[audit-checkpoint] timestamp authority failure: {e}` | `src/core/audit/checkpoint.rs` | `e` | - |
+| `error` | `audit: event not recorded — rejecting response` | `src/middlewares/audit/mod.rs` | - | - |
+| `error` | `audit: event(s) not recorded — rejecting response` | `src/middlewares/audit/mod.rs` | - | - |
+| `error` | `audit: intent record not persisted — refusing request (fail-closed)` | `src/middlewares/audit/mod.rs` | - | - |
+| `error` | `audit: intent record not persisted — refusing request (fail-closed)` | `src/routes/kmip/handlers.rs` | - | - |
+| `error` | `AuditFileStore: channel full, audit record refused (fail-closed)` | `src/core/audit/store.rs` | - | - |
+| `error` | `AuditFileStore: writer task has stopped, audit record refused (fail-closed)` | `src/core/audit/store.rs` | - | - |
+| `debug` | `[audit-checkpoint] Failed to build runtime: {}` | `src/cron.rs` | - | - |
+| `debug` | `[audit-checkpoint] shutdown signal received` | `src/core/audit/checkpoint.rs` | - | - |
 
 ### `cosmian_kms_server_database`
 

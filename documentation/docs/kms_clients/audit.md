@@ -166,6 +166,18 @@ instance's chain.
 `--verbose` Print a summary line for every event even when the chain is valid.
 _Default: false._
 
+`--prev-hash <HEX>` `row_hash` (64 hex characters) of the last event of the preceding file. Seeds
+the chain so a rotated file that does not start at the genesis can be verified. Single `--path`
+file only.
+
+`--checkpoint-key <PEM>` PEM public key of the server's `--audit-signing-key`. Verifies every
+`audit:checkpoint` event: its signature, the head it anchors, and its RFC 3161 timestamp token.
+`--path` sources only. See
+[Signed checkpoints and timestamps](../configuration/audit-logs.md#signed-checkpoints-and-timestamps).
+
+`--tsa-ca <PEM>` With `--checkpoint-key`, the trusted time-stamping authority CA certificate(s) the
+timestamp tokens must chain to. Without it a token is only checked against the signature it covers.
+
 #### Exit codes
 
 | Code | Meaning                                                                        |

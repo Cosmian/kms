@@ -28,6 +28,7 @@ use cosmian_kms_server_database::reexport::{
 use cosmian_logger::{debug, error, warn};
 use time::OffsetDateTime;
 use tracing::Instrument;
+use uuid::Uuid;
 
 use super::audit::{
     backfill_batch_results, extract_batch_audit_contexts, inject_audit_request,
@@ -42,7 +43,9 @@ use crate::{
         },
     },
     error::KmsError,
-    middlewares::{BatchItemAuditContext, UserId, enqueue_socket_events},
+    middlewares::{
+        BatchItemAuditContext, UserId, enqueue_socket_events, intent_draft, socket_drafts,
+    },
     result::KResult,
 };
 
@@ -494,17 +497,43 @@ fn decode_request_ttlv(bytes: &[u8]) -> Option<TTLV> {
 /// Handle KMIP requests in TTLV binary format: socket server entry point; audits the request.
 ///
 /// `client_ip` is the peer address of the TLS connection. In `--audit-failure-mode reject`,
-/// the response is replaced by an error when the audit event cannot be queued.
+/// the response is replaced by an error when the audit event cannot be queued. With
+/// `--audit-fail-closed`, an `audit:intent` record is durably written before the request
+/// runs (the request is refused if that fails) and the outcome records are awaited.
 pub(crate) async fn handle_ttlv_bytes(
     user: &UserId,
     client_ip: Option<&str>,
     ttlv_bytes: &[u8],
     kms: &Arc<KMS>,
 ) -> Vec<u8> {
-    if kms.audit_store.is_none() {
+    let Some(store) = kms.audit_store.as_ref() else {
         return handle_ttlv_bytes_parsed(user, ttlv_bytes, None, kms)
             .await
             .0;
+    };
+    let (major, minor) = TTLV::find_version(ttlv_bytes).unwrap_or((2, 1));
+    let audit_refused = || {
+        error_response_bytes(
+            major,
+            minor,
+            &KmsError::ServerError("the audit event could not be recorded".to_owned()),
+            None,
+        )
+        .0
+    };
+    let fail_closed = kms.params.audit_fail_closed();
+    let request_id = Uuid::new_v4();
+    if fail_closed {
+        let intent = intent_draft(
+            "KMIP",
+            Some(user.as_str()),
+            client_ip.map(str::to_owned),
+            request_id,
+        );
+        if !store.persist(vec![intent], false).await {
+            error!("audit: intent record not persisted — refusing request (fail-closed)");
+            return audit_refused();
+        }
     }
     let timestamp = audit_now();
     let start = Instant::now();
@@ -527,17 +556,25 @@ pub(crate) async fn handle_ttlv_bytes(
     if let Some(response_ttlv) = &response_ttlv {
         backfill_batch_results(&mut items, response_ttlv);
     }
+    if fail_closed {
+        let drafts = socket_drafts(
+            Some(user.as_str()),
+            client_ip,
+            timestamp,
+            start,
+            request_id,
+            items,
+        );
+        return if store.persist(drafts, true).await {
+            bytes
+        } else {
+            audit_refused()
+        };
+    }
     if enqueue_socket_events(kms, Some(user.as_str()), client_ip, timestamp, start, items) {
         return bytes;
     }
-    let (major, minor) = TTLV::find_version(ttlv_bytes).unwrap_or((2, 1));
-    error_response_bytes(
-        major,
-        minor,
-        &KmsError::ServerError("the audit event could not be recorded".to_owned()),
-        None,
-    )
-    .0
+    audit_refused()
 }
 
 /// Handle KMIP requests in TTLV binary format.

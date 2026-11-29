@@ -605,6 +605,25 @@ fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
+/// Refuses to continue past a broken chain when fail-closed audit is enabled.
+fn refuse_if_fail_closed(
+    path: &Path,
+    fail_closed: bool,
+    reason: SealReason,
+    failure_offset: u64,
+) -> KResult<()> {
+    if fail_closed {
+        return Err(KmsError::ServerError(format!(
+            "audit: the hash chain of {} is broken (reason={reason:?}, offset={failure_offset}) \
+             — refusing to start because --audit-fail-closed is set; inspect it with \
+             `ckms audit verify --path {}` and move the file aside to start a new chain",
+            path.display(),
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Runs an interior-chain integrity scan (unconditional, every boot) plus tail
 /// classification and any required recovery (line-terminator repair, truncate-and-
 /// continue, or seal-and-roll), then opens the file for the writer loop.
@@ -615,13 +634,22 @@ fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
 /// A break found anywhere in the interior of the chain (never the last row — see
 /// `verify_interior_chain`) routes straight to seal-and-roll.
 ///
+/// With `fail_closed`, a broken chain returns an error instead of being sealed. Torn-write
+/// truncation and the missing-newline repair stay allowed: a torn row was never
+/// acknowledged, so no operation ran for it.
+///
 /// # Errors
-/// Returns an error only for content-independent I/O faults (cannot read/truncate/rename/
-/// open); a data-corruption condition is always routed to a `TailOutcome` variant instead
-/// and handled without error (see `classify_tail`).
-pub(super) fn recover_and_open(path: &Path) -> KResult<(std::fs::File, i64, [u8; 32])> {
+/// Returns an error for content-independent I/O faults (cannot read/truncate/rename/
+/// open) and, with `fail_closed`, for a broken chain. Otherwise a data-corruption
+/// condition is always routed to a `TailOutcome` variant and handled without error (see
+/// `classify_tail`).
+pub(super) fn recover_and_open(
+    path: &Path,
+    fail_closed: bool,
+) -> KResult<(std::fs::File, i64, [u8; 32])> {
     let verification = verify_interior_chain(path)?;
     let (next_id, prev_hash) = if let Some(failure) = verification.failure {
+        refuse_if_fail_closed(path, fail_closed, failure.reason, failure.failure_offset)?;
         seal_and_roll(
             path,
             failure.reason,
@@ -685,7 +713,10 @@ pub(super) fn recover_and_open(path: &Path) -> KResult<(std::fs::File, i64, [u8;
                 reason,
                 claimed_last_id,
                 failure_offset,
-            } => seal_and_roll(path, reason, claimed_last_id, failure_offset)?,
+            } => {
+                refuse_if_fail_closed(path, fail_closed, reason, failure_offset)?;
+                seal_and_roll(path, reason, claimed_last_id, failure_offset)?
+            }
         }
     };
 
