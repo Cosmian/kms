@@ -32,6 +32,7 @@ use pkcs11_sys::{
     CKO_DATA, CKO_PRIVATE_KEY, CKO_PROFILE, CKO_PUBLIC_KEY, CKO_SECRET_KEY,
 };
 use tracing::error;
+use zeroize::Zeroizing;
 
 use crate::{
     ModuleError, ModuleResult,
@@ -176,7 +177,10 @@ fn certificate_attribute(
         AttributeType::Trusted => Some(Attribute::Trusted(true)),
         AttributeType::SerialNumber => cert.serial_number().map(Attribute::SerialNumber).ok(),
         AttributeType::Subject => cert.subject().map(Attribute::Subject).ok(),
-        AttributeType::Value => cert.to_der().map(Attribute::Value).ok(),
+        AttributeType::Value => cert
+            .to_der()
+            .map(|der| Attribute::Value(Zeroizing::new(der)))
+            .ok(),
         AttributeType::Decrypt => Some(Attribute::Decrypt(true)),
         AttributeType::Modulus => Some(Attribute::Modulus(cert.public_key()?.rsa_modulus()?)),
         AttributeType::PublicExponent => Some(Attribute::PublicExponent(
@@ -219,7 +223,9 @@ fn sym_key_attribute(
         AttributeType::Value if !sym_key.protection().value_readable() => {
             return Err(ModuleError::AttributeSensitive);
         }
-        AttributeType::Value => Some(Attribute::Value(sym_key.raw_bytes()?.to_vec())),
+        AttributeType::Value => Some(Attribute::Value(Zeroizing::new(
+            sym_key.raw_bytes()?.to_vec(),
+        ))),
         // Oracle TDE requires CKA_WRAP=TRUE to verify master key usability
         AttributeType::Wrap => Some(Attribute::Wrap(true)),
         _ => {
@@ -306,7 +312,7 @@ fn private_key_attribute(
         AttributeType::Value => match private_key.algorithm() {
             KeyAlgorithm::Rsa => rsa_from_private_key(private_key)?
                 .private_key_to_der()
-                .map(Attribute::Value)
+                .map(|der| Attribute::Value(Zeroizing::new(der)))
                 .ok(),
             KeyAlgorithm::EccP256
             | KeyAlgorithm::Secp224k1
@@ -317,9 +323,9 @@ fn private_key_attribute(
             | KeyAlgorithm::Ed25519
             | KeyAlgorithm::X25519
             | KeyAlgorithm::X448
-            | KeyAlgorithm::Ed448 => {
-                Some(Attribute::Value(private_key.pkcs8_der_bytes()?.to_vec()))
-            }
+            | KeyAlgorithm::Ed448 => Some(Attribute::Value(Zeroizing::new(
+                private_key.pkcs8_der_bytes()?.to_vec(),
+            ))),
         },
         _ => {
             error!("private_key: type_ unimplemented: {type_:?}");
@@ -414,7 +420,7 @@ fn data_object_attribute(data: &dyn DataObject, type_: AttributeType) -> Option<
     match type_ {
         AttributeType::Class => Some(Attribute::Class(CKO_DATA)),
         AttributeType::Id => Some(Attribute::Id(data.remote_id().as_bytes().to_vec())),
-        AttributeType::Value => Some(Attribute::Value(data.value().to_vec())),
+        AttributeType::Value => Some(Attribute::Value(data.value())),
         AttributeType::Application => Some(Attribute::Application(data.application())),
         AttributeType::Private => Some(Attribute::Private(true)),
         // Return the actual object ID as label so callers (e.g. Oracle TDE) can
