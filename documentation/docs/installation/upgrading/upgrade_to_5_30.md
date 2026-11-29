@@ -53,7 +53,7 @@ The database upgrade needs no manual step except where a row below says so. The 
 | A new startup migration step, `StoredStateSync` (SQLite, PostgreSQL, MySQL/MariaDB, Redis-Findex), rewrites the lifecycle `State` stored in each object's attributes and key-block attributes to the value of the `objects.state` column. It scans every `objects` row once at the first 5.30 start and skips unparsable rows with a warning. API output is unchanged ([#1539](https://github.com/Cosmian/kms/pull/1539)). | No manual step. Allow a longer first start on a large database, and restore the pre-upgrade backup to go back to 5.29.0. |
 | For objects created before 5.13.0, Get Attributes reports `KeyFormatType` as the format a Get returns (`Raw` for symmetric keys, `PKCS1` for RSA keys) and `State` from the enforced object state (`Active`, `Destroyed`). No data changes. | Update the clients that compare these two attributes. |
 | Redis-Findex certificates re-certified on 5.12.x have their Findex entries rebuilt from the stored record, so Locate by a user tag that the record had already lost no longer finds them. | Locate those certificates by another attribute, or re-add the tag. |
-| KEK-wrapped objects are bound to their row (`x-cosmian-stored-uid`). With an RSA-OAEP key encryption key of 2048 bits, stored-key UIDs are limited to about 58 characters ([#1519](https://github.com/Cosmian/kms/issues/1519)). | Stop every 5.29.0 instance before starting 5.30; do not run both versions on one database. |
+| KEK-wrapped objects are bound to their row (`x-cosmian-stored-uid`). An RSA key encryption key wraps with `CKM_RSA_AES_KEY_WRAP`, so the UID length is not limited. Startup fails when a KEK-wrapped object cannot be bound to its row ([#1519](https://github.com/Cosmian/kms/issues/1519)). | Stop every 5.29.0 instance before starting 5.30; do not run both versions on one database. Fix the cause of a failed binding and restart, or restore the pre-upgrade backup. |
 | Split-key shares, derived keys, joined keys, `Certify` key pairs and KV secret versions are now stored wrapped under `key_encryption_key`. 5.29.0 cannot join shares created by 5.30 (COSMIAN-2026-062, [#1437](https://github.com/Cosmian/kms/issues/1437)). | Join or re-split before downgrading. |
 | Usage Limits accounting decrements the Count. | A downgrade is degraded (5.29.0 grants the full Total again) and a mixed-version operation is unsupported. |
 | An AES-GCM invocation counter (table `gcm_invocations`) limits a key to 2^32 invocations: `Encrypt`, `MAC` and GCM wrapping then answer `Permission_Denied`. | Rotate a key before it reaches the limit. A downgrade is degraded: encryptions 5.29.0 performs are not counted. |
@@ -134,7 +134,8 @@ The full list of changes is in the release notes.
 A 5.30 FIPS build enforces more of the FIPS 140-3 rules than 5.29.0:
 
 - a caller-supplied AES-GCM IV is refused (the server generates it);
-- HMAC generation with a key shorter than 112 bits is refused;
+- HMAC generation and verification with a key shorter than 112 bits are refused;
+- HKDF DeriveKey needs a base key of at least 14 bytes; TLS 1.2 clients must support Extended Master Secret; an RSA-PSS salt longer than the digest is refused (such a signature verifies as invalid);
 - PBKDF2 DeriveKey needs a salt of at least 16 bytes, at least 1000 iterations and an output of at least 14 bytes;
 - ML-KEM, ML-DSA, SLH-DSA, `X25519MLKEM768`, Ed25519 and Ed448 are now available (OpenSSL FIPS provider 3.5.9); `X448MLKEM1024`, `ConfigurableKEM` and standalone X25519/X448 stay non-FIPS;
 - the server refuses to start when the `default` provider is activated through `OPENSSL_CONF`;
@@ -144,7 +145,6 @@ A 5.30 FIPS build enforces more of the FIPS 140-3 rules than 5.29.0:
 
 | From 5.30 | What to do on an existing installation |
 |---|---|
-| HSM keys created without `Sensitive` are sensitive and non-extractable by default ([#1490](https://github.com/Cosmian/kms/issues/1490)). | Send `Sensitive=false` (`ckms ... --sensitive false`) for a key that must be exportable. |
 | HSM keys addressed by UID obey the KMIP algorithm policy, and retired HSM generations reject Encrypt, Sign and MAC. `SetAttribute RotateAutomatic` on HSM keys and rotation attributes in HSM `Create` and `CreateKeyPair` are rejected (COSMIAN-2026-058, COSMIAN-2026-059). | Address the current generation of a key, and stop sending rotation attributes for HSM keys. |
 | Waiting for a pooled HSM session ends after 30 s instead of waiting indefinitely ([#1528](https://github.com/Cosmian/kms/pull/1528)). | Size the HSM session pool for your peak concurrency. |
 | A FIPS AES-GCM Encrypt by HSM keyset name needs an HSM that can generate the IV; SoftHSM2 and Kryoptic cannot. | Use an HSM that generates the GCM IV, or keep the key in the KMS. |

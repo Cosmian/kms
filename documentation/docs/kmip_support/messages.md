@@ -29,6 +29,9 @@ along with any relevant result data or error messages.
 - `Undo` reverts earlier items (limit 1,000 items, else `Server_Limit_Exceeded`). Only items really reverted report
   `Operation Undone`; the others keep `Success`. Usage Limits consumed by an undone item stay consumed: its response
   is still returned.
+  An item the server cannot revert (`Destroy` with `remove`, `Create Split Key`, `Join Split Key`, `RNG Seed`, tag or
+  keyset handles, Covercrypt keys, a missing or forbidden target, an HSM creation) is refused before it runs with
+  `Operation_Not_Supported`, which undoes the earlier items.
 - A critical Message Extension fails every item with `Unknown_Message_Extension`.
 - A Hashed Password credential returns `Feature_Not_Supported`.
 - Maximum Response Size is applied to Query only: a Query response that would exceed it becomes `Response_Too_Large`.

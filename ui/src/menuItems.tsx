@@ -427,6 +427,7 @@ const covercryptSection: MenuItem = {
         },
         { key: "cc/encrypt", label: "Encrypt" },
         { key: "cc/decrypt", label: "Decrypt" },
+        { key: "cc/access-structure", label: "Access Structure" },
     ],
 };
 

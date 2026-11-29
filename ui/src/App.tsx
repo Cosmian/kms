@@ -24,6 +24,7 @@ import AwsExportKeyMaterialForm from "./actions/CloudProviders/AwsExportKeyMater
 import ImportAwsKekForm from "./actions/CloudProviders/AwsImportKek";
 import ExportAzureBYOKForm from "./actions/CloudProviders/AzureExportByok";
 import ImportAzureKekForm from "./actions/CloudProviders/AzureImportKek";
+import CovercryptAccessStructureForm from "./actions/Covercrypt/CovercryptAccessStructure";
 import CCDecryptForm from "./actions/Covercrypt/CovercryptDecrypt";
 import CCEncryptForm from "./actions/Covercrypt/CovercryptEncrypt";
 import CovercryptMasterKeyForm from "./actions/Covercrypt/CovercryptMasterKey";
@@ -438,6 +439,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                                 <Route path="keys/destroy" element={<DestroyForm objectType="covercrypt" />} />
                                 <Route path="encrypt" element={<CCEncryptForm />} />
                                 <Route path="decrypt" element={<CCDecryptForm />} />
+                                <Route path="access-structure" element={<CovercryptAccessStructureForm />} />
                             </Route>
                         )}
                         <Route path="secret-data">

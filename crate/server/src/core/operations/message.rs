@@ -608,7 +608,15 @@ pub(crate) async fn process_message(
                     None
                 };
 
+                // KMIP 2.1 Table 434: with Undo, an item the server cannot revert is refused
+                // before it runs; the failure undoes the earlier items
+                let refused = pre_state.as_ref().is_some_and(|p| !p.is_revertible());
                 let mut response_operation = match links_resolved {
+                    Ok(()) if refused => Err(KmsError::Kmip21Error(
+                        ErrorReason::Operation_Not_Supported,
+                        "this operation cannot be undone, so it is refused in an Undo batch"
+                            .to_owned(),
+                    )),
                     Ok(()) => {
                         Box::pin(process_operation(
                             kms,

@@ -1,6 +1,8 @@
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{BlockCipherMode, CryptographicUsageMask, State},
+        kmip_0::kmip_types::{
+            BlockCipherMode, CryptographicUsageMask, HashingAlgorithm, PaddingMethod, State,
+        },
         kmip_2_1::{
             KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
@@ -13,7 +15,11 @@ use cosmian_kms_server_database::reexport::{
             },
         },
     },
-    cosmian_kms_crypto::crypto::wrap::{key_data_to_wrap, wrap_object_with_key},
+    cosmian_kms_crypto::crypto::{
+        rsa::ckm_rsa_aes_key_wrap::AES_KWP_KEY_LENGTH,
+        symmetric::rfc5649::rfc5649_wrap,
+        wrap::{key_data_to_wrap, wrap_object_with_key},
+    },
     cosmian_kms_interfaces::{AtomicOperation, CryptoAlgorithm, EncryptedContent, KeyType},
 };
 use cosmian_logger::{debug, error, info, trace, warn};
@@ -147,6 +153,18 @@ pub(crate) async fn wrap_and_cache(
         .as_ref()
         .filter(|_| kms.params.key_wrapping_key.as_deref() == Some(wrapping_key_id.as_str()));
     let cryptographic_parameters = match configured {
+        // One RSA-OAEP block cannot hold every object bound to its row: a software RSA KEK
+        // wraps with CKM_RSA_AES_KEY_WRAP (padding None, same hash). HSM KEKs do it by size,
+        // see `wrap_using_crypto_oracle`.
+        Some(params)
+            if params.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA)
+                && !ObjectHandle::from(wrapping_key_id.as_str()).is_hsm() =>
+        {
+            Some(CryptographicParameters {
+                padding_method: Some(PaddingMethod::None),
+                ..params.clone()
+            })
+        }
         Some(params) => Some(params.clone()),
         None if ObjectHandle::from(wrapping_key_id.as_str()).is_hsm() => None,
         None => Some(CryptographicParameters {
@@ -197,7 +215,8 @@ const BIND_STORED_OBJECTS_LOCK: &str = "bind-stored-objects";
 /// rows that replica has not bound yet keep failing on read until it binds them.
 ///
 /// An object whose binding names another row was moved: it is left untouched and fails on read.
-/// Per-row errors are logged and skipped. Legacy rows are trusted as found: this cannot tell a
+/// A row that cannot be bound is logged and the scan goes on, then startup fails (the marker stays
+/// unset, so the next start retries). Legacy rows are trusted as found: this cannot tell a
 /// row moved before the first start of this version from a genuine one. After any run of a
 /// <= 5.29.x binary on the database, delete the marker to force a new scan.
 pub(crate) async fn bind_stored_objects(kms: &KMS) -> KResult<()> {
@@ -240,6 +259,7 @@ async fn bind_all_wrapped_by(kms: &KMS, kek: &str) -> KResult<()> {
     }
     let mut bound = 0_usize;
     let mut failed = 0_usize;
+    let mut first_failed: Option<String> = None;
     for uid in kms.database.find_all_wrapped_by(kek).await? {
         match bind_stored_object(kms, &uid).await {
             Ok(BindOutcome::Bound) => bound += 1,
@@ -249,14 +269,21 @@ async fn bind_all_wrapped_by(kms: &KMS, kek: &str) -> KResult<()> {
             }
             Err(e) => {
                 failed += 1;
+                first_failed.get_or_insert_with(|| uid.clone());
                 error!("cannot bind stored object {uid} to its row: {e}");
             }
         }
     }
     info!("bound {bound} stored objects to their row ({failed} failed)");
-    if failed == 0 {
-        kms.database.set_parameter(KEK_ROW_BOUND_PARAM, kek).await?;
+    if let Some(first) = first_failed {
+        // Unbound rows are refused on read: do not serve them. The next start retries.
+        return Err(KmsError::ServerError(format!(
+            "{failed} stored objects wrapped by the key encryption key {kek} could not be bound \
+             to their row (first: {first}; see the error log) and would be refused on read: fix \
+             the cause and restart, or restore the pre-upgrade backup"
+        )));
     }
+    kms.database.set_parameter(KEK_ROW_BOUND_PARAM, kek).await?;
     Ok(())
 }
 
@@ -786,27 +813,70 @@ async fn wrap_using_crypto_oracle(
     let crypto_oracle = lock.get(prefix).ok_or_else(|| {
         KmsError::InvalidRequest(format!("Encrypt: unknown crypto oracle prefix: {prefix}"))
     })?;
+    // One RSA-OAEP block holds fewer bytes than a TTLV-encoded object bound to its row
+    // (190 for RSA-2048 with SHA-256): wrap with CKM_RSA_AES_KEY_WRAP then, i.e. encrypt a
+    // random AES-256 key with the HSM and wrap the data with that key (AES-KWP).
+    let oaep = match &requested {
+        None | Some(CryptoAlgorithm::RsaOaepSha256) => Some((CryptoAlgorithm::RsaOaepSha256, 32)),
+        Some(CryptoAlgorithm::RsaOaepSha1) => Some((CryptoAlgorithm::RsaOaepSha1, 20)),
+        Some(_) => None,
+    };
+    let hybrid = if let Some((algorithm, hash_len)) = oaep
+        && let Some(metadata) = crypto_oracle.get_key_metadata(wrapping_key_uid).await?
+        && matches!(
+            metadata.key_type,
+            KeyType::RsaPrivateKey | KeyType::RsaPublicKey
+        )
+        && data_to_wrap.len() > (metadata.key_length_in_bits / 8).saturating_sub(2 * hash_len + 2)
+    {
+        let mut ephemeral = Zeroizing::new(vec![0_u8; AES_KWP_KEY_LENGTH]);
+        kms.rng.fill_bytes(&mut ephemeral)?;
+        Some((algorithm, ephemeral))
+    } else {
+        None
+    };
     let encrypted_content = crypto_oracle
         .encrypt(
             wrapping_key_uid,
-            data_to_wrap.as_slice(),
-            requested,
+            hybrid
+                .as_ref()
+                .map_or(data_to_wrap.as_slice(), |(_, ephemeral)| {
+                    ephemeral.as_slice()
+                }),
+            hybrid
+                .as_ref()
+                .map_or(requested, |(algorithm, _)| Some(algorithm.clone())),
             None,
             None,
         )
         .await;
-    if let Some(ref metrics) = kms.metrics {
+    if let Some(metrics) = &kms.metrics {
         let model =
             crate::core::uid_utils::hsm_model_from_prefix(&kms.params.hsm_instances, prefix);
         metrics.record_hsm_operation("Wrap", model, outcome_label(&encrypted_content));
     }
     let encrypted_content = encrypted_content?;
 
-    let wrapped_key = pack_wrapped(&encrypted_content);
+    let mut wrapped_key = pack_wrapped(&encrypted_content);
 
     // record the mode actually used, which may be the HSM default
     let mut key_wrapping_data = key_wrapping_specification.get_key_wrapping_data();
-    if let Some(algorithm) = &encrypted_content.cryptographic_algorithm {
+    if let Some((algorithm, ephemeral)) = &hybrid {
+        wrapped_key.extend(rfc5649_wrap(&data_to_wrap, ephemeral)?);
+        key_wrapping_data.encryption_key_information = Some(EncryptionKeyInformation {
+            unique_identifier: UniqueIdentifier::TextString(wrapping_key_uid.to_owned()),
+            cryptographic_parameters: Some(CryptographicParameters {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                padding_method: Some(PaddingMethod::None),
+                hashing_algorithm: Some(if *algorithm == CryptoAlgorithm::RsaOaepSha1 {
+                    HashingAlgorithm::SHA1
+                } else {
+                    HashingAlgorithm::SHA256
+                }),
+                ..CryptographicParameters::default()
+            }),
+        });
+    } else if let Some(algorithm) = &encrypted_content.cryptographic_algorithm {
         key_wrapping_data.encryption_key_information = Some(EncryptionKeyInformation {
             unique_identifier: UniqueIdentifier::TextString(wrapping_key_uid.to_owned()),
             cryptographic_parameters: Some(algorithm.to_kmip()),

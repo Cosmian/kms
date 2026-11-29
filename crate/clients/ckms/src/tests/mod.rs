@@ -11,6 +11,7 @@ mod audit;
 #[cfg(not(target_os = "windows"))]
 #[cfg(feature = "non-fips")]
 mod auth_tests;
+mod bench_cek_switch;
 mod certificates;
 #[cfg(feature = "non-fips")]
 mod cover_crypt;

@@ -453,16 +453,16 @@ mod tests {
         let rsa = openssl::rsa::Rsa::public_key_from_der_pkcs1(&pk_der).unwrap();
         let pkey = PKey::from_rsa(rsa).unwrap();
 
-        // Try SHA-256, MGF1=SHA-256, saltlen=DIGEST_LENGTH
+        // The vector's PSS salt is 222 bytes, longer than the SHA-256 digest: the pedantic FIPS
+        // provider (`rsa-pss-saltlen-check`) refuses it, so a FIPS build cannot verify it.
         let mut v = Verifier::new(MessageDigest::sha256(), &pkey).unwrap();
         v.set_rsa_padding(Padding::PKCS1_PSS).unwrap();
         v.set_rsa_mgf1_md(MessageDigest::sha256()).unwrap();
-        if !v.verify_oneshot(&sig, &data).unwrap() {
-            let mut v2 = Verifier::new(MessageDigest::sha256(), &pkey).unwrap();
-            v2.set_rsa_padding(Padding::PKCS1_PSS).unwrap();
-            v2.set_rsa_mgf1_md(MessageDigest::sha1()).unwrap();
-            assert!(v2.verify_oneshot(&sig, &data).unwrap());
-        }
+        let verified = v.verify_oneshot(&sig, &data).unwrap();
+        assert_eq!(
+            verified,
+            !cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::is_fips_build()
+        );
     }
 
     #[test]
@@ -491,7 +491,12 @@ mod tests {
         };
 
         let v = super::verify_signature(&pkey, &data, &sig, &cp, false).unwrap();
-        assert!(matches!(v, ValidityIndicator::Valid));
+        // The vector's 222-byte salt exceeds the digest length: a FIPS build refuses it.
+        if cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::is_fips_build() {
+            assert!(matches!(v, ValidityIndicator::Invalid));
+        } else {
+            assert!(matches!(v, ValidityIndicator::Valid));
+        }
     }
 
     /// Build a `SignatureVerify` carrying only the two mutually exclusive payload

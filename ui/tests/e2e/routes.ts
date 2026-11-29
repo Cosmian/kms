@@ -102,6 +102,7 @@ const CC_KEY_ROUTES: Route[] = [
     { name: "destroy", path: "/ui/cc/keys/destroy" },
     { name: "encrypt", path: "/ui/cc/encrypt" },
     { name: "decrypt", path: "/ui/cc/decrypt" },
+    { name: "access structure", path: "/ui/cc/access-structure" },
 ];
 
 // ── Certificate routes ───────────────────────────────────────────────────────

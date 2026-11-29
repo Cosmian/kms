@@ -161,5 +161,6 @@
     "cc/keys/revoke": "Révoquer",
     "cc/keys/destroy": "Détruire",
     "cc/encrypt": "Chiffrer",
-    "cc/decrypt": "Déchiffrer"
+    "cc/decrypt": "Déchiffrer",
+    "cc/access-structure": "Structure d'accès"
 }

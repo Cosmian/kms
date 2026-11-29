@@ -124,7 +124,7 @@
     <rect x="546" y="316" width="250" height="72" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
     <use href="#i-hsm" x="562" y="334" width="20" height="20"/>
     <text class="t" x="590" y="349">HSM</text>
-    <text class="s" x="590" y="365">keys sensitive by default</text>
+    <text class="s" x="590" y="365">GCM IV, session pool</text>
     <rect x="24" y="436" width="250" height="64" rx="10" fill="#fff8c5" stroke="#d4a72c" stroke-width="1.5" stroke-dasharray="6 4" filter="url(#sh)"/>
     <use href="#i-doc" x="40" y="450" width="20" height="20"/>
     <text class="t" x="68" y="465">Pre-upgrade backup</text>

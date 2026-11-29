@@ -73,7 +73,7 @@ policy; GMAC relies on the already allowed `GCM`.
   `MACData` must be sent on the Init part because it carries the IV. The server counts the GMACs of each key and
   fails `MAC` with `Permission_Denied` after 2^32 of them (NIST SP 800-38D §8.3).
 - **HMAC**: a FIPS build refuses to generate an HMAC with a key under 14 bytes (112 bits, NIST SP 800-131A r2);
-  verifying with such a legacy key stays possible.
+  the pedantic FIPS provider also refuses verification with such a key.
 
 ```bash
 ckms mac compute --mac-key-id <AES_KEY_ID> --mode cmac --data 6bc1bee22e409f96e93d7e117393172a

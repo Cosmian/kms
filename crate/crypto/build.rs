@@ -468,14 +468,15 @@ fn build_and_install_openssl(params: &OpensslBuildParams) -> Result<(), String> 
     Ok(())
 }
 
-/// Write `ssl/fipsmodule.cnf` with the `openssl fipsinstall` defaults, as the Nix release
-/// packages do. `make install_fips` writes the pedantic config of `util/mk-fipsmodule-cnf.pl`
-/// (every key check enabled), which refuses short HMAC/KDF keys and other inputs the
-/// released provider accepts. Also migrates existing pedantic trees: a config that already
-/// contains `hmac-key-check = 0` is left untouched, so the self-test runs once per tree.
+/// Write `ssl/fipsmodule.cnf` with `openssl fipsinstall -pedantic`: Security Policy #5586
+/// §2.4 requires the approved-mode settings (key checks, `security-checks`, ...) and §11.1
+/// forbids editing the file. `-self_test_oninstall` is not passed: `fipsinstall` rejects it
+/// after `-pedantic`, and a FIPS 140-3 module self-tests on every load. Trees written with
+/// the non-pedantic defaults (`hmac-key-check = 0`) are regenerated; a pedantic config is
+/// left untouched.
 fn write_fipsmodule_cnf(fips_prefix: &Path, mod_ext: &str) -> Result<(), String> {
     let cnf = fips_prefix.join("ssl/fipsmodule.cnf");
-    if fs::read_to_string(&cnf).is_ok_and(|c| c.contains("hmac-key-check = 0")) {
+    if fs::read_to_string(&cnf).is_ok_and(|c| c.contains("hmac-key-check = 1")) {
         return Ok(());
     }
     run_cmd(
@@ -483,7 +484,7 @@ fn write_fipsmodule_cnf(fips_prefix: &Path, mod_ext: &str) -> Result<(), String>
             .env_remove("OPENSSL_CONF")
             .env_remove("OPENSSL_MODULES")
             .arg("fipsinstall")
-            .arg("-self_test_oninstall")
+            .arg("-pedantic")
             .arg("-module")
             .arg(fips_prefix.join(format!("lib/ossl-modules/fips.{mod_ext}")))
             .arg("-out")

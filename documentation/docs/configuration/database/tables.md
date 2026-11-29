@@ -84,11 +84,11 @@ are not concerned. The binding covers the UID only: a database writer who can ch
 `read_access` rows, so binding the owner would protect nothing.
 
 The binding is only as strong as the integrity of the KEK wrapping. It holds with an AES KEK (AES key wrap,
-AES key wrap with padding, AES-GCM, including an HSM AES KEK). With an RSA-OAEP KEK, anyone who holds the
-public key can build a ciphertext, so the binding does not stop a database writer who forges one. The
-wrapped plaintext of a symmetric key is its key material and the binding only (168 bytes with a UUID):
-an RSA-OAEP KEK must accept it (190 bytes with a 2048-bit key and SHA-256), which limits the UID to about
-58 characters unless the KEK is longer.
+AES key wrap with padding, AES-GCM, including an HSM AES KEK). With an RSA KEK, anyone who holds the
+public key can build a ciphertext, so the binding does not stop a database writer who forges one.
+An RSA KEK wraps with `CKM_RSA_AES_KEY_WRAP` (RSA-OAEP of an ephemeral AES-256 key, then AES key wrap with
+padding), so neither the UID length nor the key type is limited. An HSM RSA KEK builds it from the HSM's RSA-OAEP,
+and uses plain RSA-OAEP while the object fits one block (190 bytes with a 2048-bit key and SHA-256).
 
 At every start with a KEK, the server wraps again, bound to their row, the objects wrapped by the KEK
 that carry no binding (query `select-ids-wrapped-by`). It trusts the rows it finds at that moment: it
@@ -109,6 +109,10 @@ are not bound.
   them again: do not run both versions at once on one database with a KEK (rolling upgrades are not supported).
 - To downgrade, stop every instance of this version, start the previous release, and bind again by
   starting this version when upgrading back.
+- A software RSA KEK wraps with `CKM_RSA_AES_KEY_WRAP`, which the previous release reads. An HSM RSA KEK keeps RSA-OAEP
+  for an object that fits one block; a larger object (long UID, RSA private key) is wrapped with
+  `CKM_RSA_AES_KEY_WRAP`, which the previous release cannot read from an HSM KEK: the previous release could not store
+  these objects, so a downgrade needs the pre-upgrade backup when such rows exist.
 
 ## read_access
 

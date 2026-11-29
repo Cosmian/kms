@@ -330,7 +330,7 @@ impl ObjectsStore for HsmStore {
                 usize::try_from(*key_length).map_err(|e| {
                     InterfaceError::InvalidRequest(format!("Invalid key length: {e}"))
                 })?,
-                attributes.sensitive.unwrap_or(true),
+                attributes.sensitive.unwrap_or(false),
                 tags,
             )
             .await?;
@@ -499,7 +499,7 @@ impl ObjectsStore for HsmStore {
                     .map_err(|e| {
                         InterfaceError::InvalidRequest(format!("Invalid key length: {e}"))
                     })?,
-                    attributes.sensitive.unwrap_or(true),
+                    attributes.sensitive.unwrap_or(false),
                     &tags,
                 )
                 .await?;
@@ -2442,6 +2442,37 @@ mod tests {
             found.first().map(|(uid, _, _)| uid.as_str()),
             Some("hsm::7::matching")
         );
+    }
+
+    /// KMIP 2.1 §4.55: a key created without `Sensitive` is not sensitive; an explicit value
+    /// is passed to the HSM unchanged.
+    #[tokio::test]
+    async fn test_create_key_sensitive_follows_the_request() {
+        for (requested, expected) in [(None, false), (Some(true), true), (Some(false), false)] {
+            let mut mock = MockHsm::new();
+            mock.expect_create_key()
+                .withf(move |_, _, _, _, sensitive, _| *sensitive == expected)
+                .times(1)
+                .returning(|_, _, _, _, _, _| Ok(()));
+            let store = HsmStore::new(Arc::new(mock), &["admin".to_owned()], "cosmian", "hsm");
+            let attributes = Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                sensitive: requested,
+                ..Attributes::default()
+            };
+            let object = build_sensitive_stub_object(&test_metadata("key", HashSet::new()));
+            let created = store
+                .create(
+                    Some("hsm::1::key".to_owned()),
+                    &UserId::from("admin"),
+                    &object,
+                    &attributes,
+                    &HashSet::new(),
+                )
+                .await;
+            assert!(created.is_ok(), "{requested:?}: {created:?}");
+        }
     }
 
     /// With granted uids, the store looks up only those keys (no device enumeration: the mock
