@@ -494,6 +494,13 @@ pub(super) async fn get_or_insert_parameter<DB: ObjectsStore>(db: &DB) -> DbResu
         db.get_parameter(name).await?.as_deref(),
         Some(stored.as_str())
     );
+    let replaced = Uuid::new_v4().to_string();
+    db.set_parameter(name, &replaced).await?;
+    assert_eq!(
+        db.get_parameter(name).await?.as_deref(),
+        Some(replaced.as_str()),
+        "set_parameter must overwrite an existing value"
+    );
     Ok(())
 }
 

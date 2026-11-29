@@ -19,7 +19,9 @@ use zeroize::Zeroizing;
 use crate::{
     core::{
         KMS,
-        wrapping::{STORED_UID_ATTR, bind_stored_objects, unwrap_object, wrap_object},
+        wrapping::{
+            KEK_ROW_BOUND_PARAM, STORED_UID_ATTR, bind_stored_objects, unwrap_object, wrap_object,
+        },
     },
     middlewares::UserId,
     result::KResult,
@@ -165,9 +167,44 @@ async fn test_bind_stored_objects_backfills_unbound_rows() -> KResult<()> {
     assert_stored_wrapped_by_kek(&kms, &uid_a, &kek_id).await;
     assert_eq!(unwrapped_key_bytes(&kms, &uid_a, &owner).await?, bytes_a);
     assert_not_bound(unwrapped_key_bytes(&kms, &uid_c, &owner).await, &uid_c);
+    // a moved row is deterministic: it does not keep the marker unset
+    assert_eq!(
+        kms.database.get_parameter(KEK_ROW_BOUND_PARAM).await?,
+        Some(kek_id.clone())
+    );
     // running it again changes nothing
     bind_stored_objects(&kms).await?;
     assert_eq!(unwrapped_key_bytes(&kms, &uid_a, &owner).await?, bytes_a);
+    Ok(())
+}
+
+/// The marker is written by a pass without errors, and then skips the scan: a row
+/// stored unbound afterwards is not touched until the marker is removed or differs.
+#[tokio::test]
+async fn test_bind_stored_objects_marker_skips_scan() -> KResult<()> {
+    let (kms, kek_id) = test_kms_with_kek("kek-owner", https_clap_config).await?;
+    let owner = UserId::from(OWNER);
+    let uid = create_aes_key(&kms, &owner).await?;
+    let bytes = unwrapped_key_bytes(&kms, &uid, &owner).await?;
+
+    let uid_c = create_aes_key(&kms, &owner).await?;
+    assert_eq!(kms.database.get_parameter(KEK_ROW_BOUND_PARAM).await?, None);
+    bind_stored_objects(&kms).await?;
+    assert_eq!(
+        kms.database.get_parameter(KEK_ROW_BOUND_PARAM).await?,
+        Some(kek_id.clone())
+    );
+
+    // with the marker, the scan is skipped; without it, it runs again
+    store_unbound(&kms, &uid_c, &kek_id, &owner).await?;
+    bind_stored_objects(&kms).await?;
+    assert_not_bound(unwrapped_key_bytes(&kms, &uid_c, &owner).await, &uid_c);
+    kms.database
+        .set_parameter(KEK_ROW_BOUND_PARAM, "other")
+        .await?;
+    bind_stored_objects(&kms).await?;
+    unwrapped_key_bytes(&kms, &uid_c, &owner).await?;
+    assert_eq!(unwrapped_key_bytes(&kms, &uid, &owner).await?, bytes);
     Ok(())
 }
 

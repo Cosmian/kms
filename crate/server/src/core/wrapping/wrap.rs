@@ -179,43 +179,109 @@ pub(crate) async fn wrap_and_cache(
     Ok(())
 }
 
+/// `parameters` marker holding the UID of the key encryption key under which every stored object
+/// is bound to its row. Written only after a pass that bound or confirmed every row.
+pub(crate) const KEK_ROW_BOUND_PARAM: &str = "kek_row_bound";
+
+/// Cluster lock serializing the binding pass across server replicas.
+const BIND_STORED_OBJECTS_LOCK: &str = "bind-stored-objects";
+
 /// Startup backfill of the row binding (see [`bind_to_row`]): wrap again, bound to their row,
 /// the objects wrapped by the server `key_encryption_key` before binding existed, so that unbound
 /// rows can then be refused on read.
 ///
+/// The scan is skipped once the [`KEK_ROW_BOUND_PARAM`] marker equals the current KEK UID: it is
+/// written only when no row hit an error, so a failed row is retried at the next start, and a new KEK
+/// UID reruns the pass once. Rows bound to another row are logged, not counted as failures: they
+/// never change, so they would otherwise force a full scan at every start. A cluster lock lets one replica run it; the others do not wait, so
+/// rows that replica has not bound yet keep failing on read until it binds them.
+///
 /// An object whose binding names another row was moved: it is left untouched and fails on read.
 /// Per-row errors are logged and skipped. Legacy rows are trusted as found: this cannot tell a
-/// row moved before the first start of this version from a genuine one.
+/// row moved before the first start of this version from a genuine one. After any run of a
+/// <= 5.29.x binary on the database, delete the marker to force a new scan.
 pub(crate) async fn bind_stored_objects(kms: &KMS) -> KResult<()> {
     let Some(kek) = kms.params.key_wrapping_key.as_deref() else {
         return Ok(());
     };
+    if marker_matches(kms, kek).await? {
+        info!("stored objects already bound for KEK {kek}: skipping the scan");
+        return Ok(());
+    }
+    let mut outcome = None;
+    let slot = &mut outcome;
+    let ran = kms
+        .database
+        .with_cron_lock(BIND_STORED_OBJECTS_LOCK, move || async move {
+            *slot = Some(bind_all_wrapped_by(kms, kek).await);
+        })
+        .await?;
+    if !ran {
+        info!("another server instance is binding stored objects: skipping");
+        return Ok(());
+    }
+    outcome.unwrap_or(Ok(()))
+}
+
+async fn marker_matches(kms: &KMS, kek: &str) -> KResult<bool> {
+    Ok(kms
+        .database
+        .get_parameter(KEK_ROW_BOUND_PARAM)
+        .await?
+        .as_deref()
+        == Some(kek))
+}
+
+/// Bind every object wrapped by `kek`; set the marker only if no row failed.
+async fn bind_all_wrapped_by(kms: &KMS, kek: &str) -> KResult<()> {
+    // A replica that held the lock may have just finished.
+    if marker_matches(kms, kek).await? {
+        return Ok(());
+    }
     let mut bound = 0_usize;
+    let mut failed = 0_usize;
     for uid in kms.database.find_all_wrapped_by(kek).await? {
         match bind_stored_object(kms, &uid).await {
-            Ok(true) => bound += 1,
-            Ok(false) => {}
-            Err(e) => error!("cannot bind stored object {uid} to its row: {e}"),
+            Ok(BindOutcome::Bound) => bound += 1,
+            Ok(BindOutcome::Unchanged) => {}
+            Ok(BindOutcome::Moved(bound_uid)) => {
+                warn!("stored object {uid} is bound to row {bound_uid}: left untouched");
+            }
+            Err(e) => {
+                failed += 1;
+                error!("cannot bind stored object {uid} to its row: {e}");
+            }
         }
     }
-    info!("bound {bound} stored objects to their row");
+    info!("bound {bound} stored objects to their row ({failed} failed)");
+    if failed == 0 {
+        kms.database.set_parameter(KEK_ROW_BOUND_PARAM, kek).await?;
+    }
     Ok(())
 }
 
-/// Bind one stored object to its row. Returns `false` when it already is.
-async fn bind_stored_object(kms: &KMS, uid: &str) -> KResult<bool> {
+/// Outcome of binding one stored object.
+enum BindOutcome {
+    Bound,
+    Unchanged,
+    /// Bound to another row: left untouched, fails on read. Deterministic, so not retried.
+    Moved(String),
+}
+
+/// Bind one stored object to its row.
+async fn bind_stored_object(kms: &KMS, uid: &str) -> KResult<BindOutcome> {
     let Some(owm) = kms.database.retrieve_object(uid).await? else {
-        return Ok(false);
+        return Ok(BindOutcome::Unchanged);
     };
     let user = UserId::from(kms.params.default_username.as_str());
     let mut object = owm.object().clone();
     if !is_wrapped_by_server_kek(kms, &object) {
-        return Ok(false);
+        return Ok(BindOutcome::Unchanged);
     }
     Box::pin(unwrap(&mut object, kms, &user, true)).await?;
     match take_row_binding(&mut object) {
-        Some(bound_uid) if bound_uid == uid => return Ok(false),
-        Some(bound_uid) => kms_bail!("the object is bound to row {bound_uid}"),
+        Some(bound_uid) if bound_uid == uid => return Ok(BindOutcome::Unchanged),
+        Some(bound_uid) => return Ok(BindOutcome::Moved(bound_uid)),
         None => {}
     }
     Box::pin(wrap_and_cache(
@@ -238,7 +304,7 @@ async fn bind_stored_object(kms: &KMS, uid: &str) -> KResult<bool> {
         }
     };
     kms.database.atomic(&user, &[operation]).await?;
-    Ok(true)
+    Ok(BindOutcome::Bound)
 }
 
 /// HSM algorithm requested by KMIP parameters; `None` = HSM default (AES-GCM / RSA-OAEP-SHA256).

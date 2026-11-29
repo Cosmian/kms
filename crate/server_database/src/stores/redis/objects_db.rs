@@ -276,6 +276,17 @@ impl ObjectsDB {
             .ok_or_else(|| db_error!("server parameter {name} vanished right after insertion"))
     }
 
+    /// Store or replace the server parameter `name`, sealed like [`Self::get_or_insert_parameter`].
+    pub(crate) async fn set_parameter(&self, name: &str, value: &str) -> DbResult<()> {
+        let aad = format!("\0kms-parameter\0{name}");
+        let sealed = self.seal(aad.as_bytes(), value.as_bytes())?;
+        self.mgr
+            .clone()
+            .set::<_, _, ()>(Self::parameter_key(name), sealed)
+            .await?;
+        Ok(())
+    }
+
     /// Unconditionally write an object. Test-only (seeds legacy objects): production
     /// writes go through the CAS script.
     #[cfg(test)]
