@@ -891,6 +891,7 @@ Crate path: `crate/server_database`
 | `warn` | `state sync: skipping object that failed to parse` | `src/stores/migrate.rs` | `uid` (object uid), `error` (JSON parse error) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `warn` | `state sync: skipping object with an invalid state column` | `src/stores/migrate.rs` | `uid` (object uid), `error` (state parse error) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `warn` | `state sync: skipping object with unparsable attributes` | `src/stores/sql/sqlite.rs` | `uid` (object uid) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
+| `info` | `Database written by a newer compatible KMS: leaving its schema untouched` | `src/stores/migrate.rs` | - | - |
 
 ### `cosmian_kms_crypto`
 

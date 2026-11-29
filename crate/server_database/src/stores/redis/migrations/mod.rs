@@ -144,6 +144,7 @@ impl Migrate for RedisWithFindex {
             .arg(REDIS_MIGRATION_LOCK_KEY)
             .arg(REDIS_KDF_SALT_KEY)
             .arg("db_version")
+            .arg("min_compatible_version")
             .arg("db_state")
             .arg(LIVE_COUNT_KEY)
             .arg(ACTIVE_KEY_COUNT_KEY);
