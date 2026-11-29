@@ -1365,6 +1365,9 @@ Crate path: `crate/clients/pkcs11/provider`
 | `debug` | `mac_verify: remote_id: {remote_id}, algorithm: {algorithm:?}` | `src/backend.rs` | `remote_id`, `algorithm` | - |
 | `trace` | `generate_key: {algorithm:?}-{key_length}, {label:?}, {mac_usage:?}` | `src/backend.rs` | `algorithm`, `key_length`, `label`, `mac_usage` | - |
 | `error` | `failed to initialize PKCS#11 runtime: {error}` | `src/lib.rs` | `error` | - |
+| `error` | `C_Login: Auth Verifier login failed for user '{user}': {e}` | `src/lib.rs` | `user` = user name taken from the `<user>:<password>` PIN; `e` = login error returned by the Auth Verifier | Wrong credentials or Auth Verifier unreachable. The password is never logged. |
+| `error` | `C_Login: Auth Verifier requires TOTP, not supported for PKCS#11 login` | `src/lib.rs` | - | The account has a second factor enabled; use an account without TOTP or log in with a bearer token as PIN. |
+| `error` | `C_Login: PIN has the form <user>:<password> but [http_config.cosmian_conf] is not set in ckms.toml` | `src/lib.rs` | - | Add `[http_config.cosmian_conf]` to `ckms.toml`, or pass a bearer token as PIN. |
 
 ### `cosmian_pkcs11_module`
 

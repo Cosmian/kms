@@ -19,6 +19,9 @@ Run `ckms configure` to create or update the file interactively.
 server_url = "http://0.0.0.0:9998"
 ```
 
+Sensitive values (`access_token`, `tls_client_pkcs12_password`, …) can be kept out of the file with
+`secret://` references; see [Client configuration (ckms.toml)](../configuration/secret_backends.md#client-configuration-ckmstoml).
+
 ## TLS client authentication
 
 ### With a PKCS#12 bundle

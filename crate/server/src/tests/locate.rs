@@ -17,7 +17,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_2_1::{
         extra::tagging::VENDOR_ID_COSMIAN,
         kmip_operations::{Create, CreateKeyPair, CreateKeyPairResponse, CreateResponse, Locate},
-        kmip_types::{CryptographicAlgorithm, UniqueIdentifier},
+        kmip_types::{CryptographicAlgorithm, Name, NameType, UniqueIdentifier},
     },
 };
 use cosmian_logger::log_init;
@@ -188,6 +188,88 @@ async fn test_locate_key_pair_and_sym_key() -> KResult<()> {
     )
     .await?;
     assert_eq!(res_sym.len(), 1);
+
+    Ok(())
+}
+
+/// Mirrors the requests sent by the EKM SQL Server provider: the KMIP `Name`
+/// attribute carries `PROVIDER_KEY_NAME` (and `<name>_pk` for the RSA public key).
+#[actix_web::test]
+async fn test_locate_ekm_named_rsa_key_pair_and_aes_key() -> KResult<()> {
+    let app = test_app(None).await;
+    let name = |value: &str| {
+        vec![Name {
+            name_value: value.to_owned(),
+            name_type: NameType::UninterpretedTextString,
+        }]
+    };
+
+    let mut common = Attributes {
+        cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+        cryptographic_length: Some(2048),
+        ..Default::default()
+    };
+    common.set_tags(VENDOR_ID_COSMIAN, vec!["my-rsa-key".to_owned()])?;
+    let pair: CreateKeyPairResponse = post_2_1(
+        &app,
+        CreateKeyPair {
+            common_attributes: Some(common),
+            private_key_attributes: Some(Attributes {
+                name: Some(name("my-rsa-key")),
+                cryptographic_usage_mask: Some(
+                    CryptographicUsageMask::Decrypt | CryptographicUsageMask::UnwrapKey,
+                ),
+                ..Default::default()
+            }),
+            public_key_attributes: Some(Attributes {
+                name: Some(name("my-rsa-key_pk")),
+                cryptographic_usage_mask: Some(
+                    CryptographicUsageMask::Encrypt | CryptographicUsageMask::WrapKey,
+                ),
+                ..Default::default()
+            }),
+            common_protection_storage_masks: None,
+            private_protection_storage_masks: None,
+            public_protection_storage_masks: None,
+        },
+    )
+    .await?;
+
+    let mut aes_attributes = Attributes {
+        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+        cryptographic_length: Some(256),
+        name: Some(name("my-aes-key")),
+        ..Default::default()
+    };
+    aes_attributes.set_tags(VENDOR_ID_COSMIAN, vec!["my-aes-key".to_owned()])?;
+    let aes: CreateResponse = post_2_1(
+        &app,
+        Create {
+            object_type: ObjectType::SymmetricKey,
+            attributes: aes_attributes,
+            protection_storage_masks: None,
+        },
+    )
+    .await?;
+
+    for (key_name, expected) in [
+        ("my-rsa-key", pair.private_key_unique_identifier),
+        ("my-rsa-key_pk", pair.public_key_unique_identifier),
+        ("my-aes-key", aes.unique_identifier),
+    ] {
+        let found: Vec<UniqueIdentifier> = post_2_1(
+            &app,
+            Locate {
+                attributes: Attributes {
+                    name: Some(name(key_name)),
+                    ..Default::default()
+                },
+                ..Locate::default()
+            },
+        )
+        .await?;
+        assert_eq!(found, vec![expected], "locate by name {key_name}");
+    }
 
     Ok(())
 }

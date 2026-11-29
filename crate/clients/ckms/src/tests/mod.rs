@@ -39,6 +39,7 @@ mod query;
 mod rbac_tests;
 mod rng;
 mod rsa;
+mod secret_backend_tests;
 mod secret_data;
 mod security;
 mod shared;

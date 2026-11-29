@@ -1,14 +1,15 @@
 use std::{collections::HashMap, fmt, io::Write as _, path::PathBuf};
 
 use clap::{CommandFactory, Parser, ValueEnum};
+use cosmian_kms_secret_backends::SecretBackendConfig;
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN;
 use serde::{Deserialize, Serialize};
 
 use super::{
     AuditConfig, AuthVerifierConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig, HttpConfig,
     IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig, RolesConfig,
-    ScepConfig, WorkspaceConfig, kv_config::KvConfig, logging::LoggingConfig,
-    secret_backends::SecretBackendConfig, ui_config::UiConfig, vault_config::VaultConfig,
+    ScepConfig, WorkspaceConfig, kv_config::KvConfig, logging::LoggingConfig, ui_config::UiConfig,
+    vault_config::VaultConfig,
 };
 use crate::{
     config::{AzureEkmConfig, ProxyConfig, SocketServerConfig, TlsConfig},
@@ -626,10 +627,11 @@ impl ClapConfig {
                     p.display()
                 ))
             })?;
-            super::secret_backends::resolve_config(
+            cosmian_kms_secret_backends::resolve_config(
                 &mut config_value,
                 &preliminary.secret_backends,
-            )?;
+            )
+            .map_err(|e| KmsError::ServerError(e.to_string()))?;
 
             let mut unknown_fields: Vec<String> = Vec::new();
             let config: Self = serde_ignored::deserialize(config_value, |path| {

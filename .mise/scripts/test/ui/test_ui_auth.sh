@@ -262,3 +262,22 @@ if [ "${RUST_EXIT}" -ne 0 ]; then
 fi
 
 echo "==> Rust auth-verifier integration test PASSED"
+
+# ── 7. PKCS#11 login/password via Auth Verifier ──────────────────────────────
+# The `C_Login` PIN "<user>:<password>" is checked by the running Auth Verifier
+# (realm kms, user kms-user / change_me provisioned above).
+echo "==> Running PKCS#11 Auth Verifier login test …"
+PKCS11_EXIT=0
+KMS_URL="http://localhost:${KMS_PORT}" AUTH_VERIFIER_URL="${AUTH_URL}" \
+  cargo test -p ckms "${FEATURES_FLAG[@]}" -- --ignored test_pkcs11_verify_with_auth_verifier_userpass || PKCS11_EXIT=$?
+
+if [ "${PKCS11_EXIT}" -ne 0 ]; then
+  echo "==> PKCS#11 Auth Verifier login test FAILED (exit code ${PKCS11_EXIT})"
+  echo "--- KMS server log (last 40 lines) ---"
+  tail -40 "${KMS_LOG}" || true
+  echo "--- Authentication Verifier log (last 40 lines) ---"
+  tail -40 "${AUTH_LOG}" || true
+  exit "${PKCS11_EXIT}"
+fi
+
+echo "==> PKCS#11 Auth Verifier login test PASSED"

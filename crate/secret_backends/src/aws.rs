@@ -4,7 +4,7 @@ use openssl::{hash::MessageDigest, pkey::PKey, sign::Signer};
 use time::{OffsetDateTime, macros::format_description};
 
 use super::{
-    AwsSsmBackendConfig, KResult, KmsError, SecretBackend,
+    AwsSsmBackendConfig, SecretBackend, SecretBackendError, SecretResult,
     common::{http_json, parse_uri, require_non_empty, resolve_async},
 };
 
@@ -24,16 +24,21 @@ impl AwsSsmBackend {
     }
 
     /// Build a SigV4-signed request and call the SSM `GetParameter` API.
-    async fn call_ssm(&self, region: &str, param: &str, uri: &str) -> KResult<serde_json::Value> {
+    async fn call_ssm(
+        &self,
+        region: &str,
+        param: &str,
+        uri: &str,
+    ) -> SecretResult<serde_json::Value> {
         let now = OffsetDateTime::now_utc();
         let dt = now
             .format(format_description!(
                 "[year][month][day]T[hour][minute][second]Z"
             ))
-            .map_err(|e| KmsError::ServerError(format!("AWS SSM: cannot format date: {e}")))?;
+            .map_err(|e| SecretBackendError(format!("AWS SSM: cannot format date: {e}")))?;
         let date = now
             .format(format_description!("[year][month][day]"))
-            .map_err(|e| KmsError::ServerError(format!("AWS SSM: cannot format date: {e}")))?;
+            .map_err(|e| SecretBackendError(format!("AWS SSM: cannot format date: {e}")))?;
         let host = format!("ssm.{region}.amazonaws.com");
         let body = serde_json::json!({"Name": param, "WithDecryption": true}).to_string();
         let payload_hash = sha256_hex(body.as_bytes())?;
@@ -82,26 +87,25 @@ impl AwsSsmBackend {
 
 // ─── SigV4 helpers (using OpenSSL) ───────────────────────────────────────────
 
-fn sha256_hex(data: &[u8]) -> KResult<String> {
+fn sha256_hex(data: &[u8]) -> SecretResult<String> {
     let digest = openssl::hash::hash(MessageDigest::sha256(), data)
-        .map_err(|e| KmsError::ServerError(format!("SHA-256 error: {e}")))?;
+        .map_err(|e| SecretBackendError(format!("SHA-256 error: {e}")))?;
     Ok(hex::encode(digest))
 }
 
-fn hmac_sha256(key: &[u8], data: &[u8]) -> KResult<Vec<u8>> {
-    let pkey =
-        PKey::hmac(key).map_err(|e| KmsError::ServerError(format!("HMAC key error: {e}")))?;
+fn hmac_sha256(key: &[u8], data: &[u8]) -> SecretResult<Vec<u8>> {
+    let pkey = PKey::hmac(key).map_err(|e| SecretBackendError(format!("HMAC key error: {e}")))?;
     let mut signer = Signer::new(MessageDigest::sha256(), &pkey)
-        .map_err(|e| KmsError::ServerError(format!("HMAC signer init error: {e}")))?;
+        .map_err(|e| SecretBackendError(format!("HMAC signer init error: {e}")))?;
     signer
         .update(data)
-        .map_err(|e| KmsError::ServerError(format!("HMAC update error: {e}")))?;
+        .map_err(|e| SecretBackendError(format!("HMAC update error: {e}")))?;
     signer
         .sign_to_vec()
-        .map_err(|e| KmsError::ServerError(format!("HMAC finalize error: {e}")))
+        .map_err(|e| SecretBackendError(format!("HMAC finalize error: {e}")))
 }
 
-fn signing_key(secret: &str, date: &str, region: &str, service: &str) -> KResult<Vec<u8>> {
+fn signing_key(secret: &str, date: &str, region: &str, service: &str) -> SecretResult<Vec<u8>> {
     let k = hmac_sha256(format!("AWS4{secret}").as_bytes(), date.as_bytes())?;
     let k = hmac_sha256(&k, region.as_bytes())?;
     let k = hmac_sha256(&k, service.as_bytes())?;
@@ -111,7 +115,7 @@ fn signing_key(secret: &str, date: &str, region: &str, service: &str) -> KResult
 // ─── SecretBackend impl ─────────────────────────────────────────────────────
 
 impl SecretBackend for AwsSsmBackend {
-    fn resolve(&self, uri: &str) -> KResult<String> {
+    fn resolve(&self, uri: &str) -> SecretResult<String> {
         require_non_empty(&self.access_key_id, "AWS_ACCESS_KEY_ID", "aws-ssm")?;
         require_non_empty(&self.secret_access_key, "AWS_SECRET_ACCESS_KEY", "aws-ssm")?;
 
@@ -133,9 +137,7 @@ impl SecretBackend for AwsSsmBackend {
                 .and_then(|p| p.get("Value"))
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| {
-                    KmsError::ServerError(format!(
-                        "AWS SSM missing Parameter.Value for {uri_owned}"
-                    ))
+                    SecretBackendError(format!("AWS SSM missing Parameter.Value for {uri_owned}"))
                 })
                 .map(str::to_owned)
         })

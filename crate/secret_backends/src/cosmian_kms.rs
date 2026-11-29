@@ -1,6 +1,6 @@
 //! Cosmian KMS secret backend (KMIP Get).
 
-use cosmian_kms_server_database::reexport::cosmian_kmip::{
+use cosmian_kmip::{
     kmip_2_1::{
         kmip_objects::Object,
         kmip_operations::{Get, GetResponse},
@@ -9,7 +9,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 };
 
 use super::{
-    CosmianKmsSecretConfig, KResult, KmsError, SecretBackend,
+    CosmianKmsSecretConfig, SecretBackend, SecretBackendError, SecretResult,
     common::{parse_uri, resolve_async},
 };
 
@@ -48,10 +48,9 @@ impl CosmianKmsBackend {
     }
 
     /// Send a KMIP Get request and extract the secret string from the response.
-    async fn fetch_object(&self, url: &str, id: &str, uri: &str) -> KResult<String> {
-        let req_ttlv = to_ttlv(&Get::from(id)).map_err(|e| {
-            KmsError::ServerError(format!("KMIP Get serialise error for {uri}: {e}"))
-        })?;
+    async fn fetch_object(&self, url: &str, id: &str, uri: &str) -> SecretResult<String> {
+        let req_ttlv = to_ttlv(&Get::from(id))
+            .map_err(|e| SecretBackendError(format!("KMIP Get serialise error for {uri}: {e}")))?;
 
         let mut builder = reqwest::Client::builder();
         if self.insecure_certs {
@@ -59,7 +58,7 @@ impl CosmianKmsBackend {
         }
         let client = builder
             .build()
-            .map_err(|e| KmsError::ServerError(format!("HTTP client build error: {e}")))?;
+            .map_err(|e| SecretBackendError(format!("HTTP client build error: {e}")))?;
 
         let endpoint = format!("{}/kmip/2_1", url.trim_end_matches('/'));
         let mut req = client.post(&endpoint).json(&req_ttlv);
@@ -68,39 +67,37 @@ impl CosmianKmsBackend {
         }
 
         let resp = req.send().await.map_err(|e| {
-            KmsError::ServerError(format!("Cosmian KMS request failed for {uri}: {e}"))
+            SecretBackendError(format!("Cosmian KMS request failed for {uri}: {e}"))
         })?;
         if !resp.status().is_success() {
-            return Err(KmsError::ServerError(format!(
+            return Err(SecretBackendError(format!(
                 "Cosmian KMS HTTP {} for {uri}",
                 resp.status()
             )));
         }
 
         let ttlv: TTLV = resp.json().await.map_err(|e| {
-            KmsError::ServerError(format!("Cosmian KMS response parse error for {uri}: {e}"))
+            SecretBackendError(format!("Cosmian KMS response parse error for {uri}: {e}"))
         })?;
         let get_resp: GetResponse = from_ttlv(&ttlv).map_err(|e| {
-            KmsError::ServerError(format!("Cosmian KMS deserialise error for {uri}: {e}"))
+            SecretBackendError(format!("Cosmian KMS deserialise error for {uri}: {e}"))
         })?;
         Self::extract_secret(get_resp.object, uri)
     }
 
     /// Extract a UTF-8 string from a `SecretData` or `OpaqueObject`.
-    fn extract_secret(object: Object, uri: &str) -> KResult<String> {
+    fn extract_secret(object: Object, uri: &str) -> SecretResult<String> {
         match object {
             Object::SecretData(sd) => {
                 let bytes = sd.key_block.key_bytes().map_err(|e| {
-                    KmsError::ServerError(format!("SecretData key_bytes error at {uri}: {e}"))
+                    SecretBackendError(format!("SecretData key_bytes error at {uri}: {e}"))
                 })?;
-                String::from_utf8(bytes.to_vec()).map_err(|e| {
-                    KmsError::ServerError(format!("SecretData non-UTF-8 at {uri}: {e}"))
-                })
+                String::from_utf8(bytes.to_vec())
+                    .map_err(|e| SecretBackendError(format!("SecretData non-UTF-8 at {uri}: {e}")))
             }
-            Object::OpaqueObject(o) => String::from_utf8(o.opaque_data_value).map_err(|e| {
-                KmsError::ServerError(format!("OpaqueObject non-UTF-8 at {uri}: {e}"))
-            }),
-            other => Err(KmsError::ServerError(format!(
+            Object::OpaqueObject(o) => String::from_utf8(o.opaque_data_value)
+                .map_err(|e| SecretBackendError(format!("OpaqueObject non-UTF-8 at {uri}: {e}"))),
+            other => Err(SecretBackendError(format!(
                 "Cosmian KMS object at {uri} has type {:?}; expected SecretData or OpaqueObject",
                 other.object_type()
             ))),
@@ -109,11 +106,11 @@ impl CosmianKmsBackend {
 }
 
 impl SecretBackend for CosmianKmsBackend {
-    fn resolve(&self, uri: &str) -> KResult<String> {
+    fn resolve(&self, uri: &str) -> SecretResult<String> {
         let (host_port, object_id) =
             parse_uri(uri, "cosmian-kms", "secret://<host>[:<port>]/<id>")?;
         if object_id.is_empty() {
-            return Err(KmsError::InvalidRequest(format!(
+            return Err(SecretBackendError(format!(
                 "cosmian-kms URI must have a non-empty object ID: {uri}"
             )));
         }

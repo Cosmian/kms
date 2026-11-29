@@ -367,6 +367,7 @@ supports two modes, controlled by `pkcs11_use_pin_as_access_token` in `ckms.toml
 |----------------------------------|----------|
 | `false` (default) | `C_Login` accepts any PIN without validation and returns `CKR_OK`. The value `hsm_identity_pass` is a self-documenting placeholder — any non-empty string works. KMS authentication uses credentials from `ckms.toml`. |
 | `true` | `C_Login` treats the PIN as a short-lived OIDC/JWT bearer token forwarded to the KMS REST API. No credentials are stored in `ckms.toml`; Oracle supplies the token at keystore-open time. |
+| `true` + `[http_config.cosmian_conf]` | `C_Login` treats a PIN of the form `"<user>:<password>"` as a login/password checked by the Cosmian Auth Verifier (realm from `cosmian_conf`) and uses the JWT it issues. A PIN without `:` is still a JWT. See [Auth Verifier login/password](#auth-verifier-loginpassword). |
 
 **Bearer token mode** (`pkcs11_use_pin_as_access_token = true`):
 
@@ -809,6 +810,7 @@ This mode keeps **zero credentials** in `ckms.toml`. Instead, when Oracle opens 
 | **0 — No auth** | none | library load | no-op |
 | **1 — Static token / TLS cert** | token or cert paths | library load | no-op |
 | **2 — OIDC dynamic token** | **none** (flag only) | `C_Login` call | validates + uses token |
+| **2b — Auth Verifier login** | **none** (flag + `[http_config.cosmian_conf]`) | `C_Login` call | PIN `<user>:<password>` → Auth Verifier login → uses the JWT |
 
 #### `ckms.toml` for mode 2
 
@@ -846,6 +848,42 @@ EOF
 - Each keystore open requires a fresh token from the IdP; expired tokens are rejected (`401 Unauthorized` from KMS → `C_Login` failure).
 - An empty `IDENTIFIED BY` string returns `CKR_PIN_INCORRECT` (Oracle: `ORA-28354`).
 - Use `ckms pkcs11 verify --token <JWT>` to test the full flow end-to-end; see [Verifying the library loads correctly](#verifying-the-library-loads-correctly).
+
+### Auth Verifier login/password
+
+This mode lets the DBA open the keystore with a **user name and password** checked by the Cosmian Auth Verifier, instead of a pre-issued JWT. The library logs in to the Auth Verifier at `C_Login`, receives a JWT and uses it as the bearer token toward the KMS. The password is not kept.
+
+`ckms.toml`:
+
+```toml
+pkcs11_use_pin_as_access_token = true
+
+[http_config]
+server_url = "https://kms.example.com:9998"
+
+[http_config.cosmian_conf]
+server_url = "https://auth.example.com"
+realm = "kms"
+```
+
+The KMS must be configured with an `[auth_verifier]` section for the same realm; see [Authentication](../../configuration/authentication.md).
+
+Oracle SQL (the double quotes are needed because of the `:`):
+
+```sql
+ADMINISTER KEY MANAGEMENT SET KEYSTORE OPEN IDENTIFIED BY "kms-user:password";
+```
+
+Rules:
+
+- The PIN is split on the **first** `:`: the password may contain `:`, the user name may not.
+- A PIN without `:` is still treated as a JWT (previous section).
+- The JWT lives as long as the realm session (`session_max_age_seconds`). After it expires, KMS operations fail until the keystore is closed and opened again.
+- TOTP is not supported. A realm that requires TOTP for the user is refused.
+- A wrong password, an empty user or password, or a missing `[http_config.cosmian_conf]` returns `CKR_PIN_INCORRECT`; the reason is written to the library log, without the password.
+- The Auth Verifier URL must use `https` (plain `http` only for `localhost`).
+
+Check the flow with `ckms pkcs11 verify --dll <path> --token "kms-user:password"`; see [Verifying the library loads correctly](#verifying-the-library-loads-correctly).
 
 ### TLS Client Certificate Authentication (Recommended for Production)
 

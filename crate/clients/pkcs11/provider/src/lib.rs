@@ -5,7 +5,10 @@ compile_error!(
 
 use std::{path::PathBuf, ptr::addr_of_mut, str::FromStr, sync::Once};
 
-use ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kms_client::KmsClient;
+use ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kms_client::{
+    KmsClient,
+    reexport::cosmian_http_client::{AuthVerifierLoginStep, HttpClientConfig, auth_verifier_login},
+};
 use cosmian_logger::reexport::tracing::Level;
 use cosmian_pkcs11_module::{
     ModuleError,
@@ -25,6 +28,53 @@ use crate::{
     kms_object::{get_kms_config, runtime},
     logging::initialize_logging,
 };
+
+/// Turn the `C_Login` PIN into the bearer token sent to the KMS.
+///
+/// A PIN without `:` is already a token (OIDC/JWT) and is used as is. A PIN `<user>:<password>`
+/// is checked by the Auth Verifier configured in `[http_config.cosmian_conf]`, and the JWT it
+/// issues is returned. The split is on the first `:`: passwords may contain `:`, user names may
+/// not. The PIN is never logged.
+pub(crate) fn pin_to_access_token(
+    http: &HttpClientConfig,
+    pin: &str,
+) -> Result<String, ModuleError> {
+    let Some((user, password)) = pin.split_once(':') else {
+        return Ok(pin.to_owned());
+    };
+    if user.is_empty() || password.is_empty() {
+        return Err(ModuleError::PinRequired);
+    }
+    let Some(conf) = http.cosmian_conf.as_ref() else {
+        cosmian_logger::error!(
+            "C_Login: PIN has the form <user>:<password> but [http_config.cosmian_conf] is not \
+             set in ckms.toml"
+        );
+        return Err(ModuleError::PinRequired);
+    };
+    let login = runtime()
+        .map_err(ModuleError::from)?
+        .block_on(auth_verifier_login(
+            conf,
+            user,
+            password,
+            http.accept_invalid_certs,
+            None,
+        ));
+    match login {
+        Ok(AuthVerifierLoginStep::Authenticated(jwt)) => Ok(jwt),
+        Ok(AuthVerifierLoginStep::TotpRequired) => {
+            cosmian_logger::error!(
+                "C_Login: Auth Verifier requires TOTP, not supported for PKCS#11 login"
+            );
+            Err(ModuleError::PinRequired)
+        }
+        Err(e) => {
+            cosmian_logger::error!("C_Login: Auth Verifier login failed for user '{user}': {e}");
+            Err(ModuleError::PinRequired)
+        }
+    }
+}
 
 /// Number of `CK_INTERFACE` entries `C_GetInterfaceList` publishes: the same "PKCS 11" function
 /// table under both the implemented Cryptoki version and `{3, 0}`. See `C_GetInterface` for why
@@ -234,7 +284,8 @@ fn ensure_backend_registered(registration: BackendRegistration) -> Result<(), CK
         register_pin_mode(true);
         register_login_fn(Box::new(move |token: &str| {
             let mut cfg = config.clone();
-            cfg.http_config.access_token = Some(token.to_owned());
+            let access_token = pin_to_access_token(&cfg.http_config, token)?;
+            cfg.http_config.access_token = Some(access_token);
             let _runtime_guard = runtime().map_err(ModuleError::from)?.enter();
             let kms_client =
                 KmsClient::new_with_config(cfg).map_err(|e| ModuleError::Backend(Box::new(e)))?;
@@ -425,6 +476,9 @@ pub unsafe extern "C" fn C_GetInterface(
         CKR_OK
     })
 }
+
+#[cfg(test)]
+mod pin_tests;
 
 #[cfg(test)]
 #[cfg(feature = "non-fips")]

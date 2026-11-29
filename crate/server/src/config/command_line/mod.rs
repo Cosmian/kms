@@ -17,7 +17,6 @@ mod ocsp_config;
 mod proxy_config;
 mod roles_config;
 mod scep_config;
-pub mod secret_backends;
 mod socket_server_config;
 mod tls_config;
 mod ui_config;
@@ -51,10 +50,6 @@ pub use ocsp_config::{NoncePolicyConfig, OcspConfig};
 pub use proxy_config::ProxyConfig;
 pub use roles_config::RolesConfig;
 pub use scep_config::ScepConfig;
-pub use secret_backends::{
-    AwsSsmBackendConfig, AzureKvBackendConfig, CosmianKmsSecretConfig, SecretBackendConfig,
-    SecretBackendKind, VaultBackendConfig,
-};
 pub use socket_server_config::SocketServerConfig;
 pub use tls_config::TlsConfig;
 pub use ui_config::{
