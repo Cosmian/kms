@@ -34,7 +34,7 @@ use super::tsa_ffi::{
     TS_RESP_CTX_set_signer_cert, TS_RESP_CTX_set_signer_digest, TS_RESP_CTX_set_signer_key,
     TS_RESP_create_response, TS_RESP_free, TS_RESP_get_token, TS_RESP_verify_response,
     TS_RESP_verify_token, TS_TST_INFO, TS_TST_INFO_free, TS_TST_INFO_get_time, TS_VERIFY_CTX,
-    TS_VERIFY_CTX_free, TS_VERIFY_CTX_set_flags, TS_VERIFY_CTX_set0_store, TS_VFY_IMPRINT,
+    TS_VERIFY_CTX_free, TS_VERIFY_CTX_set_flags, TS_VERIFY_CTX_set_store, TS_VFY_IMPRINT,
     TS_VFY_NONCE, TS_VFY_SIGNATURE, TS_VFY_SIGNER, TS_VFY_VERSION, X509_ALGOR_free, X509_ALGOR_new,
     X509_ALGOR_set_md, d2i_TS_REQ, d2i_TS_RESP, i2d_TS_REQ, i2d_TS_RESP,
 };
@@ -258,8 +258,10 @@ pub fn verify_token(
         let store_ptr = store.as_ptr();
         // The context takes ownership of the store reference: do not drop it here.
         std::mem::forget(store);
+        // `TS_VERIFY_CTX_set0_store` is OpenSSL 3.4+: the dynamic builds run against the
+        // system libcrypto (3.0 on Ubuntu 24.04), so use the older equivalent, deprecated in 3.4.
         // SAFETY: `ctx` is live and now owns `store_ptr`.
-        check(unsafe { TS_VERIFY_CTX_set0_store(ctx.ptr, store_ptr) })?;
+        check(unsafe { !TS_VERIFY_CTX_set_store(ctx.ptr, store_ptr).is_null() }.into())?;
     }
     // SAFETY: `ctx` and `token` are live.
     check(unsafe { TS_RESP_verify_token(ctx.ptr, token.as_ptr()) })?;

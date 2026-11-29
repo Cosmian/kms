@@ -89,10 +89,11 @@ unsafe extern "C" {
     pub(crate) fn TS_VERIFY_CTX_free(ctx: *mut TS_VERIFY_CTX);
     pub(crate) fn TS_VERIFY_CTX_set_flags(ctx: *mut TS_VERIFY_CTX, flags: c_int) -> c_int;
     /// Takes ownership of `store`.
-    pub(crate) fn TS_VERIFY_CTX_set0_store(
+    /// Returns `store`. Not `TS_VERIFY_CTX_set0_store`, which needs OpenSSL 3.4.
+    pub(crate) fn TS_VERIFY_CTX_set_store(
         ctx: *mut TS_VERIFY_CTX,
         store: *mut X509_STORE,
-    ) -> c_int;
+    ) -> *mut X509_STORE;
     pub(crate) fn TS_RESP_verify_response(ctx: *mut TS_VERIFY_CTX, resp: *mut TS_RESP) -> c_int;
     pub(crate) fn TS_RESP_verify_token(ctx: *mut TS_VERIFY_CTX, token: *mut PKCS7) -> c_int;
 
