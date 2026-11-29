@@ -256,7 +256,7 @@ mod tests {
             kmip_types::{
                 CryptographicParameters, RecommendedCurve, UniqueIdentifier, ValidityIndicator,
             },
-            requests::create_ec_key_pair_request,
+            requests::{EcKeyUsage, create_ec_key_pair_request},
         },
     };
 
@@ -303,6 +303,7 @@ mod tests {
                     None,
                     EMPTY_TAGS,
                     RecommendedCurve::P256,
+                    EcKeyUsage::Sign,
                     false,
                     None,
                 )
@@ -440,6 +441,7 @@ mod tests {
                     None,
                     ["audit-signing"],
                     RecommendedCurve::P256,
+                    EcKeyUsage::Sign,
                     false,
                     None,
                 )
