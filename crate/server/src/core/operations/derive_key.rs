@@ -48,7 +48,7 @@ use crate::{
         KMS,
         operations::{
             key_ops::crypto_op::ObjectLifecycleExt,
-            mac::{compute_hmac, hmac_algorithm_to_hashing},
+            mac::{compute_hmac, ensure_hmac_generation_key_length, hmac_algorithm_to_hashing},
         },
         retrieve_object_utils::user_has_permission,
         uid_utils::ObjectHandle,
@@ -359,6 +359,7 @@ async fn derive_key_symmetric(
                 .derivation_data
                 .as_deref()
                 .map_or(&[][..], Vec::as_slice);
+            ensure_hmac_generation_key_length(base_key_bytes)?;
             Zeroizing::new(compute_hmac(base_key_bytes, data, prf)?)
         }
         _ => kms_bail!(KmsError::InvalidRequest(format!(

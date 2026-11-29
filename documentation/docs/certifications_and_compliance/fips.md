@@ -45,6 +45,7 @@ Beyond the choice of algorithms, the FIPS build enforces these rules:
   (SP 800-131A r2); an HKDF `DeriveKey` needs a base key of at least 14 bytes (112 bits); a PBKDF2 `DeriveKey` needs
   a salt of at least 16 bytes, at least 1,000 iterations and a derived key of at least 14 bytes (SP 800-132).
 - **Pedantic provider configuration.** `fipsmodule.cnf` is generated with `openssl fipsinstall -pedantic` (Security
-  Policy #5586 approved mode): the module also refuses HMAC/KDF keys under 112 bits on verification, TLS 1.2 without
-  Extended Master Secret and truncated DRBG digests.
+  Policy #5586 approved mode): the module also refuses HMAC/KDF keys under 112 bits on verification, an RSA-PSS salt
+  longer than the digest on signing and verification (a signature made with the maximum salt by another
+  implementation is reported invalid), TLS 1.2 without Extended Master Secret and truncated DRBG digests.
 - **No AES-XTS** and no RSA PKCS#1 v1.5 encryption or SHA-1 signature.

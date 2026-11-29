@@ -440,7 +440,7 @@ fn aes_mac_mode(parameters: Option<&CryptographicParameters>) -> KResult<Option<
 
 /// NIST SP 800-131A r2 §10: a key under 112 bits is disallowed for HMAC generation (Table 9);
 /// the pedantic FIPS provider (`hmac-key-check`) also refuses verification with it.
-fn ensure_hmac_generation_key_length(key: &[u8]) -> KResult<()> {
+pub(super) fn ensure_hmac_generation_key_length(key: &[u8]) -> KResult<()> {
     const MIN_KEY_LENGTH: usize = 14;
     if !is_fips_build() {
         return Ok(());
