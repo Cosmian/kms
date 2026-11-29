@@ -42,6 +42,9 @@ If several KMS instances of the new version start concurrently against the same 
 
 Every migration step is safe to resume. If the KMS process or database stops before an upgrade finishes, start the new KMS binary again; it detects the unfinished run, skips steps that already completed, and finishes the remaining work.
 
+!!! warning "A failed 5.30 start on PostgreSQL is not a clean slate"
+    A 5.30 start that fails after it touched the database has already installed the triggers `trg_objects_state_derive`, `trg_object_state_events_apply` and `trg_object_state_event_tombstones_apply` (`ENABLE ALWAYS`). Either resume 5.30 forward, or restore the cold pre-upgrade backup before starting 5.29.x or earlier. Never point 5.29.x or earlier at the touched database unless the three triggers are dropped as described in [Deliberate PostgreSQL downgrade and return](../../configuration/database/tables.md#deliberate-postgresql-downgrade-and-return): otherwise the older release silently loses `Activate`, `Revoke` and `Destroy` state changes.
+
 ## Downgrades and recovery
 
 KMS binaries using the version-sequenced migration runner refuse startup when the database requires a newer release than the binary (see [db_version and min_compatible_version](#db_version-and-min_compatible_version)), before applying application schema or data migrations:
@@ -53,6 +56,12 @@ Database version X is newer than this KMS server version Y: refusing to start. U
 Older releases without the version-sequenced runner do not necessarily enforce this check. Do not treat an older binary starting successfully as proof that it can safely use an upgraded database.
 
 To revert to a previous KMS release, stop the new KMS instances, restore your pre-upgrade database backup, and start the previous KMS binary. Restoring that backup restores its earlier state: keys and other changes made after the backup are not retained. In-place down-migration is not currently supported.
+
+### Restoring after live traffic
+
+Keys that were revoked (including as compromised) or destroyed after the backup was taken come back `Active` when you restore it. Before reopening client traffic, replay the `Revoke` and `Destroy` operations recorded in the audit log after the backup time.
+
+Keep the audit events in a dedicated audit database, so that restoring the object store never rewinds the audit trail: the [PostgreSQL audit backend](../../configuration/audit-postgresql-backend.md) refuses to start when `--audit-postgres-url` points at the object database.
 
 !!! note "Resetting a test database"
     Starting the server with `--clear-database` (or `clear_database = true` under `[db]` in `kms.toml`) deletes all stored objects and resets the recorded database version to the running binary. Never use `--clear-database` on production data you intend to keep.
