@@ -1270,7 +1270,7 @@ Add an anarchical dimension to the access structure of an existing private maste
 ### Arguments
 ` <DIMENSION>` The name of the dimension to create
 
-`--attributes <ATTRIBUTES>` The name associated to each attributes of the new dimension. In case this dimension is hierarchical, the attributes are listed in increasing order
+`--attributes <ATTRIBUTES>` The attributes of the new dimension, as a JSON array of `{"name": <string>, "hint": <bool>}` objects (`hint`: hybridized encryption). In case this dimension is hierarchical, the attributes are listed in increasing order
 
 `--hierarchical <HIERARCHICAL>` Is this dimension hierarchical?
 
