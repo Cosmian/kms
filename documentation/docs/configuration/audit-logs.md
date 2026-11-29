@@ -75,7 +75,7 @@ The settings below apply to whichever backend you use:
 | `--audit-trusted-proxy-cidrs` | `KMS_AUDIT_TRUSTED_PROXY_CIDRS` | _(empty)_                      | Comma-separated CIDR blocks (e.g. `10.0.0.0/8,172.16.0.0/12`) of reverse proxies/load balancers allowed to set `client_ip` via `X-Forwarded-For`. See [Client IP and reverse proxies](#client-ip-and-reverse-proxies). |
 | `--audit-failure-mode`        | `KMS_AUDIT_FAILURE_MODE`        | `continue`                     | What to do when an event cannot be queued for the writer. `continue`: log the error, keep serving. `reject`: return HTTP 503. See [Audit failure mode](#audit-failure-mode).                                           |
 | `--audit-fail-closed`         | `KMS_AUDIT_FAIL_CLOSED`         | `false`                        | Refuse any operation whose audit record cannot be durably stored. See [Fail-closed audit](#fail-closed-audit).                                                                                                          |
-| `--audit-max-backlog`         | `KMS_AUDIT_MAX_BACKLOG`         | `1024`                         | Queued writer messages above which `/health` reports the audit pipeline as down. Between 1 and `--audit-channel-capacity`.                                                                                              |
+| `--audit-max-backlog`         | `KMS_AUDIT_MAX_BACKLOG`         | `0`                            | Queued writer messages at which `/health` reports the audit pipeline as down. `0` = `--audit-channel-capacity`, else between 1 and it.                                                                                              |
 
 If you see `AuditFileStore: channel full, dropping audit event` in the server log, raise
 `--audit-channel-capacity`. The dropped events are still accounted for: the next successful
@@ -142,9 +142,11 @@ cannot record:
    opened, aborts the start instead of being sealed and rolled over. Only a torn last line
    (interrupted write) is repaired.
 
-It supersedes `--audit-failure-mode`. `/health` reports an `audit` dependency as down when the
-writer has stopped or more than `--audit-max-backlog` messages (default `1024`, at most
-`--audit-channel-capacity`) are waiting: the node is then `DEGRADED` (HTTP 200 unless the probe
+It supersedes `--audit-failure-mode` and requires `--audit-enable` (the server refuses to start
+without it). A request rejected before it runs (for example by authentication) still gets an
+outcome record closing its intent. `/health` reports an `audit` dependency as down when the
+writer has stopped, the audit file reached `--audit-file-max-size-bytes` (every request is then
+refused), or `--audit-max-backlog` messages (default `0`: `--audit-channel-capacity`) are waiting: the node is then `DEGRADED` (HTTP 200 unless the probe
 uses `/health?strict=true`), or `DOWN` (HTTP 503) with `--audit-fail-closed`.
 
 !!! warning "Fail-closed trades availability for completeness"
@@ -160,10 +162,10 @@ attacker who can rewrite the log cannot forge. Setting `--audit-signing-key` ena
 
 | CLI flag                      | Environment variable            | Default   | Description                                                                                                  |
 | ----------------------------- | ------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------ |
-| `--audit-signing-key`         | `KMS_AUDIT_SIGNING_KEY`         | _(unset)_ | UID of the EC or RSA private key that signs checkpoints. It must be usable for Sign by `--default-username`. |
+| `--audit-signing-key`         | `KMS_AUDIT_SIGNING_KEY`         | _(unset)_ | UID of the EC private key that signs checkpoints (ECDSA, SHA-256; other key types are not supported). It must be usable for Sign by `--default-username`; the server refuses to start if it cannot sign. |
 | `--audit-checkpoint-events`   | `KMS_AUDIT_CHECKPOINT_EVENTS`   | `1000`    | Write a checkpoint after this many new events.                                                               |
 | `--audit-checkpoint-seconds`  | `KMS_AUDIT_CHECKPOINT_SECONDS`  | `300`     | Write a checkpoint at least this often when there are new events.                                            |
-| `--audit-tsa-url`             | `KMS_AUDIT_TSA_URL`             | _(unset)_ | RFC 3161 time-stamping authority; each checkpoint signature is timestamped through it.                       |
+| `--audit-tsa-url`             | `KMS_AUDIT_TSA_URL`             | _(unset)_ | RFC 3161 time-stamping authority (`http(s)://`, no credentials in the URL); each checkpoint signature is timestamped through it.                     |
 
 A checkpoint is an ordinary chained event, `audit:checkpoint`, whose `details` hold the anchored
 `head_id` and `head_hash`, the SHA-256 signature over them, and, with a TSA, the hex DER
@@ -178,7 +180,13 @@ ckms audit verify --path audit.jsonl --checkpoint-key audit-signing-key.pem --ts
 
 `--checkpoint-key` is the PEM public key. Verification checks each signature, that the anchored head
 is the event with that `row_hash` in the file (a log rewritten after the checkpoint fails), and the
-timestamp token; with `--tsa-ca` the token must also chain to that CA. A non-empty file with no
+timestamp token; with `--tsa-ca` the token must also chain to that CA, as of the time the token was
+issued, and every checkpoint must carry one (a recorded TSA failure does not excuse a missing token:
+that field is unsigned, so a stripped token could hide behind it; verify without `--tsa-ca` a log
+that lived through a TSA outage). Without `--tsa-ca` the tokens are not authenticated and a warning
+says so. Certificate revocation is not checked. `--checkpoint-key` takes one key: after a signing-key
+rotation, verify each segment with the key of its generation. Checkpoints are written for both audit
+backends, but `--checkpoint-key` verifies the file backend only. A non-empty file with no
 checkpoint at all fails (`NO CHECKPOINT`), and the output names the events after the last signed
 head, which no signature covers. A checkpoint cannot prove that the log was not truncated back to
 before an older checkpoint if the later ones are removed: keep the latest checkpoint outside the

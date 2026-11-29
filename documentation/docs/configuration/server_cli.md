@@ -1023,17 +1023,17 @@ Options:
           [env: KMS_AUDIT_FAIL_CLOSED=]
 
       --audit-max-backlog <AUDIT_MAX_BACKLOG>
-          Audit backlog (queued writer messages) above which `/health` reports the audit
+          Audit backlog (queued writer messages) at which `/health` reports the audit
           pipeline as down.
 
-          Must be between 1 and `--audit-channel-capacity`.
+          `0` (the default) means the full `--audit-channel-capacity`. Otherwise it must be
+          between 1 and `--audit-channel-capacity`.
 
           [env: KMS_AUDIT_MAX_BACKLOG=]
-          [default: 1024]
+          [default: 0]
 
       --audit-signing-key <AUDIT_SIGNING_KEY>
-          UID of the EC, RSA, Ed25519 or ML-DSA private key that signs checkpoints (SHA-256 for
-          EC and RSA).
+          UID of the EC private key that signs checkpoints (ECDSA, SHA-256).
 
           Setting it enables checkpoints. The key must be usable for Sign by the server's
           default username (`--default-username`). Verify with `ckms audit verify

@@ -28,12 +28,18 @@ use tokio::sync::oneshot;
 
 use super::AuditStore;
 use crate::{
-    config::AuditCheckpointParams, core::KMS, error::KmsError,
-    middlewares::hardened_client_builder, result::KResult,
+    config::AuditCheckpointParams,
+    core::KMS,
+    error::KmsError,
+    middlewares::{hardened_client_builder, read_body_capped},
+    result::KResult,
 };
 
 /// `user` recorded on checkpoint events.
 const CHECKPOINT_USER: &str = "system:audit-checkpoint";
+
+/// Maximum size of a TSA response (a `TimeStampResp` is typically a few KiB).
+const MAX_TSA_RESPONSE_BYTES: usize = 65_536;
 
 /// How often the committed head is compared to the last checkpoint.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -109,21 +115,21 @@ fn checkpoint_due(
     u64::try_from(new_events).unwrap_or(u64::MAX) >= every_events || since_attempt >= every
 }
 
-/// Signs `head`, timestamps the signature when a TSA is configured, and appends the event.
-async fn write_checkpoint(
+/// Signs `message` with the configured audit key (resolving keysets to the current
+/// generation) and returns the concrete key UID and the signature.
+async fn sign_message(
     kms: &KMS,
-    store: &AuditStore,
     params: &AuditCheckpointParams,
     signer: &UserId,
-    (head_id, head_hash): (i64, [u8; 32]),
-) -> KResult<()> {
+    message: Vec<u8>,
+) -> KResult<(String, Vec<u8>)> {
     let sign_request = Sign {
         unique_identifier: Some(UniqueIdentifier::TextString(params.signing_key.clone())),
         cryptographic_parameters: Some(CryptographicParameters {
             hashing_algorithm: Some(HashingAlgorithm::SHA256),
             ..Default::default()
         }),
-        data: Some(checkpoint_message(head_id, &head_hash).into()),
+        data: Some(message.into()),
         ..Default::default()
     };
     let signed = kms.sign(sign_request, signer).await?;
@@ -132,6 +138,43 @@ async fn write_checkpoint(
     let signature = signed.signature_data.ok_or_else(|| {
         KmsError::ServerError("audit checkpoint: Sign returned no signature".to_owned())
     })?;
+    Ok((signing_key_uid, signature))
+}
+
+/// Fails startup when the audit signing key cannot sign for the default user, instead of
+/// logging an error forever while the operator believes the log is checkpointed.
+///
+/// # Errors
+/// Returns an error if the Sign operation on `--audit-signing-key` fails.
+pub(crate) async fn validate_signing_key(kms: &KMS, params: &AuditCheckpointParams) -> KResult<()> {
+    let signer = UserId::from(kms.params.default_username.as_str());
+    // A distinct message: the probe signature must never be valid as a checkpoint signature.
+    sign_message(
+        kms,
+        params,
+        &signer,
+        b"cosmian-kms-audit-signing-key-probe".to_vec(),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| {
+        KmsError::ServerError(format!(
+            "audit: the audit signing key {} cannot sign: {e}",
+            params.signing_key
+        ))
+    })
+}
+
+/// Signs `head`, timestamps the signature when a TSA is configured, and appends the event.
+async fn write_checkpoint(
+    kms: &KMS,
+    store: &AuditStore,
+    params: &AuditCheckpointParams,
+    signer: &UserId,
+    (head_id, head_hash): (i64, [u8; 32]),
+) -> KResult<()> {
+    let (signing_key_uid, signature) =
+        sign_message(kms, params, signer, checkpoint_message(head_id, &head_hash)).await?;
 
     let (timestamp_token, timestamp_error) = match params.tsa_url.as_deref() {
         None => (None, None),
@@ -188,8 +231,9 @@ async fn request_timestamp(kms: &KMS, url: &str, imprint: &[u8; 32]) -> KResult<
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|e| tsa_error(&e))?
-        .bytes()
+        .map_err(|e| tsa_error(&e))?;
+    // A hostile TSA must not be able to stream an unbounded body into memory.
+    let response = read_body_capped(response, MAX_TSA_RESPONSE_BYTES)
         .await
         .map_err(|e| tsa_error(&e))?;
     tsa::token_from_response(&response, &request).map_err(|e| tsa_error(&e))

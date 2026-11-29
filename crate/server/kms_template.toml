@@ -732,7 +732,11 @@ enabled = false
 channel_capacity = 0
 trusted_proxy_cidrs = []
 failure_mode = "continue"
-
+# Refuse any operation whose audit record cannot be durably stored (requires `enabled = true`).
+fail_closed = false
+# Queued writer messages at which `/health` reports the audit pipeline as down
+# (0 = `channel_capacity`).
+max_backlog = 0
 
 [audit.file]
 
@@ -745,5 +749,12 @@ failure_mode = "continue"
 # instance_id = "kms-primary"
 
 [audit.checkpoint]
+# UID or keyset name of the EC private key that signs checkpoints (ECDSA, SHA-256).
+# Setting it enables signed checkpoints; the server refuses to start if the key cannot sign.
+# signing_key = "audit-signing-key"
+# Write a checkpoint after this many new events.
 every_events = 1000
+# Write a checkpoint at least this often (seconds) when there are new events.
 every_seconds = 300
+# RFC 3161 time-stamping authority (http:// or https://, no credentials in the URL).
+# tsa_url = "https://tsa.example.com/tsr"

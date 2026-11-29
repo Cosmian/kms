@@ -580,11 +580,15 @@ pub async fn start_kms_server(
     };
 
     // Background signed audit checkpoints (only with `--audit-signing-key`).
-    let audit_checkpoint_shutdown_tx = if kms_server.params.audit_checkpoint.is_some() {
-        Some(cron::spawn_audit_checkpoint_cron(kms_server.clone()))
-    } else {
-        None
-    };
+    let audit_checkpoint_shutdown_tx =
+        if let Some(checkpoint) = kms_server.params.audit_checkpoint.as_ref() {
+            crate::core::audit::validate_signing_key(&kms_server, checkpoint)
+                .await
+                .context("start KMS server: audit signing key")?;
+            Some(cron::spawn_audit_checkpoint_cron(kms_server.clone()))
+        } else {
+            None
+        };
 
     // Spawn background CRL refresh cron thread and retain shutdown signal.
     // Only spawned when kms_public_url is set (CDP endpoint is active) and

@@ -179,7 +179,37 @@ where
                 }
             }
 
-            let res = svc.call(req).await?;
+            let res = match svc.call(req).await {
+                Ok(res) => res,
+                Err(e) => {
+                    // The intent is already durable: close it with a failure outcome so it
+                    // is never left dangling (best effort - the request fails anyway).
+                    if fail_closed {
+                        let status = e.as_response_error().status_code();
+                        let req_ctx = RequestAuditContext {
+                            timestamp,
+                            user: UNAUTHENTICATED.to_owned(),
+                            client_ip,
+                            duration_ms: u64::try_from(start.elapsed().as_millis())
+                                .unwrap_or(u64::MAX),
+                            request_id: Some(request_id),
+                        };
+                        let op_ctx = OperationAuditContext {
+                            operation: default_operation,
+                            object_uid: None,
+                            algorithm: None,
+                        };
+                        let result = AuditResult::Failure(format!(
+                            "{} {}",
+                            status.as_u16(),
+                            status.canonical_reason().unwrap_or("Unknown")
+                        ));
+                        let draft = AuditEventDraft::build(&req_ctx, op_ctx, result);
+                        let _ = store.persist(vec![draft], true).await;
+                    }
+                    return Err(e);
+                }
+            };
 
             let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
             let status = res.status();

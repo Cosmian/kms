@@ -10,18 +10,19 @@
 
 use std::{
     ffi::{c_int, c_long},
+    marker::PhantomData,
     ptr,
 };
 
 use foreign_types::{ForeignType, ForeignTypeRef};
 use openssl::{
-    asn1::{Asn1Integer, Asn1Object},
+    asn1::{Asn1Integer, Asn1Object, Asn1Time},
     bn::BigNum,
     error::ErrorStack,
     hash::MessageDigest,
     pkcs7::Pkcs7,
     pkey::{PKeyRef, Private},
-    x509::{X509, X509Ref, store::X509StoreBuilder},
+    x509::{X509, X509Ref, store::X509StoreBuilder, verify::X509VerifyParam},
 };
 
 use super::tsa_ffi::{
@@ -64,22 +65,22 @@ impl<T> Drop for Owned<T> {
 }
 
 /// A read-only memory `BIO` over a slice that outlives it.
-struct MemBio(*mut openssl_sys::BIO);
+struct MemBio<'a>(*mut openssl_sys::BIO, PhantomData<&'a [u8]>);
 
-impl MemBio {
-    fn over(data: &[u8]) -> CryptoResult<Self> {
+impl<'a> MemBio<'a> {
+    fn over(data: &'a [u8]) -> CryptoResult<Self> {
         let len = c_int::try_from(data.len())
             .map_err(|e| crate::crypto_error!("time-stamp request is too large: {e}"))?;
-        // SAFETY: the BIO only reads `data`, which the caller keeps alive for the BIO's life.
+        // SAFETY: the BIO only reads `data`, which the `'a` lifetime keeps alive.
         let bio = unsafe { openssl_sys::BIO_new_mem_buf(data.as_ptr().cast(), len) };
         if bio.is_null() {
             return Err(ErrorStack::get().into());
         }
-        Ok(Self(bio))
+        Ok(Self(bio, PhantomData))
     }
 }
 
-impl Drop for MemBio {
+impl Drop for MemBio<'_> {
     fn drop(&mut self) {
         // SAFETY: the BIO is non-null, owned by `self` and freed exactly once.
         unsafe { openssl_sys::BIO_free_all(self.0) }
@@ -135,25 +136,34 @@ fn from_der<T>(
 
 /// Builds a v1 SHA-256 `TimeStampReq` asking for the TSA certificate.
 fn build_request(imprint: &[u8; 32], nonce: Option<&[u8; 8]>) -> CryptoResult<Owned<TS_REQ>> {
-    // SAFETY (whole function): every pointer passed is live and owned by a guard; the `set_*`
-    // functions copy their arguments, so the guards may be dropped afterwards.
+    // SAFETY: `TS_REQ_new` has no preconditions; the result is null-checked and owned by
+    // the guard.
     let req = Owned::new(unsafe { TS_REQ_new() }, TS_REQ_free)?;
+    // SAFETY: `req` is live.
     check(unsafe { TS_REQ_set_version(req.ptr, 1) })?;
 
+    // SAFETY: no preconditions; null-checked and owned by the guard.
     let msg_imprint: Owned<TS_MSG_IMPRINT> =
         Owned::new(unsafe { TS_MSG_IMPRINT_new() }, TS_MSG_IMPRINT_free)?;
+    // SAFETY: no preconditions; null-checked and owned by the guard.
     let alg = Owned::new(unsafe { X509_ALGOR_new() }, X509_ALGOR_free)?;
+    // SAFETY: `alg` is live and `sha256()` is a static `EVP_MD`.
     unsafe { X509_ALGOR_set_md(alg.ptr, MessageDigest::sha256().as_ptr()) };
+    // SAFETY: both pointers are live; the algorithm is copied.
     check(unsafe { TS_MSG_IMPRINT_set_algo(msg_imprint.ptr, alg.ptr) })?;
     let mut data = *imprint;
+    // SAFETY: `data` holds 32 readable bytes, which are copied.
     check(unsafe { TS_MSG_IMPRINT_set_msg(msg_imprint.ptr, data.as_mut_ptr(), 32) })?;
+    // SAFETY: both pointers are live; the imprint is copied.
     check(unsafe { TS_REQ_set_msg_imprint(req.ptr, msg_imprint.ptr) })?;
 
     if let Some(nonce) = nonce {
         let bn = BigNum::from_slice(nonce)?;
         let nonce = Asn1Integer::from_bn(&bn)?;
+        // SAFETY: both pointers are live; the nonce is copied.
         check(unsafe { TS_REQ_set_nonce(req.ptr, nonce.as_ptr()) })?;
     }
+    // SAFETY: `req` is live.
     check(unsafe { TS_REQ_set_cert_req(req.ptr, 1) })?;
     Ok(req)
 }
@@ -213,18 +223,22 @@ pub fn token_from_response(response_der: &[u8], request_der: &[u8]) -> CryptoRes
 /// (`YYYYMMDDHHMMSSZ`).
 ///
 /// With a non-empty `trusted_cas` the token signature and the TSA certificate chain are
-/// verified against them (TSA purpose); with an empty slice only the version and the
-/// imprint are checked.
+/// verified against them (TSA purpose), **as of the token's `genTime`** so that a token
+/// stays verifiable after the TSA certificate expires. Revocation is not checked.
+///
+/// With an empty slice only the version and the imprint are checked: the token is
+/// **unauthenticated** and anyone could have forged it. Callers must make that visible.
 ///
 /// # Errors
-/// Returns an error if the token is malformed, does not cover `imprint`, or fails
-/// signature/chain verification.
+/// Returns an error if the token is malformed (or has trailing bytes), does not cover
+/// `imprint`, or fails signature/chain verification.
 pub fn verify_token(
     token_der: &[u8],
     imprint: &[u8; 32],
     trusted_cas: &[X509],
 ) -> CryptoResult<String> {
     let token = Pkcs7::from_der(token_der)?;
+    let gen_time = gen_time(&token)?;
     let req = build_request(imprint, None)?;
     let mut flags = TS_VFY_VERSION | TS_VFY_IMPRINT;
     if !trusted_cas.is_empty() {
@@ -236,6 +250,10 @@ pub fn verify_token(
         for ca in trusted_cas {
             builder.add_cert(ca.clone())?;
         }
+        // Validate the chain when the token was issued, not "now".
+        let mut param = X509VerifyParam::new()?;
+        param.set_time(unix_time(&gen_time)?);
+        builder.set_param(&param)?;
         let store = builder.build();
         let store_ptr = store.as_ptr();
         // The context takes ownership of the store reference: do not drop it here.
@@ -245,7 +263,11 @@ pub fn verify_token(
     }
     // SAFETY: `ctx` and `token` are live.
     check(unsafe { TS_RESP_verify_token(ctx.ptr, token.as_ptr()) })?;
+    Ok(gen_time)
+}
 
+/// The `genTime` of a time-stamp token (`YYYYMMDDHHMMSS[.fff]Z`).
+fn gen_time(token: &Pkcs7) -> CryptoResult<String> {
     // SAFETY: `token` is live.
     let tst: Owned<TS_TST_INFO> = Owned::new(
         unsafe { PKCS7_to_TS_TST_INFO(token.as_ptr()) },
@@ -265,6 +287,19 @@ pub fn verify_token(
     String::from_utf8(text).map_err(|e| crate::crypto_error!("invalid genTime: {e}"))
 }
 
+/// Seconds since the Unix epoch of a `YYYYMMDDHHMMSS[.fff]Z` time (fraction dropped).
+fn unix_time(gen_time: &str) -> CryptoResult<i64> {
+    let whole = gen_time.split('.').next().unwrap_or(gen_time);
+    let whole = if whole.ends_with('Z') {
+        whole.to_owned()
+    } else {
+        format!("{whole}Z")
+    };
+    let time = Asn1Time::from_str(&whole)?;
+    let diff = Asn1Time::from_unix(0)?.diff(&time)?;
+    Ok(i64::from(diff.days) * 86_400 + i64::from(diff.secs))
+}
+
 /// A minimal RFC 3161 time-stamp responder: answers `request_der` with a token signed by
 /// `tsa_cert` / `tsa_key` (SHA-256) under `policy_oid`. For tests and test servers; it does
 /// not implement a TSA policy of its own.
@@ -279,14 +314,20 @@ pub fn respond(
 ) -> CryptoResult<Vec<u8>> {
     let policy = Asn1Object::from_str(policy_oid)?;
     let sha256 = MessageDigest::sha256();
-    // SAFETY (whole block): the context copies/up-refs the signer, key, digests and policy;
-    // all are live for the calls.
+    // SAFETY: `TS_RESP_CTX_new` has no preconditions; the result is null-checked and owned
+    // by the guard.
     let ctx: Owned<TS_RESP_CTX> = Owned::new(unsafe { TS_RESP_CTX_new() }, TS_RESP_CTX_free)?;
+    // SAFETY: `ctx` and `tsa_cert` are live; the context takes its own reference.
     check(unsafe { TS_RESP_CTX_set_signer_cert(ctx.ptr, tsa_cert.as_ptr()) })?;
+    // SAFETY: `ctx` and `tsa_key` are live; the context takes its own reference.
     check(unsafe { TS_RESP_CTX_set_signer_key(ctx.ptr, tsa_key.as_ptr()) })?;
+    // SAFETY: `ctx` is live; `sha256` is a static `EVP_MD`.
     check(unsafe { TS_RESP_CTX_set_signer_digest(ctx.ptr, sha256.as_ptr()) })?;
+    // SAFETY: as above.
     check(unsafe { TS_RESP_CTX_set_ess_cert_id_digest(ctx.ptr, sha256.as_ptr()) })?;
+    // SAFETY: `ctx` and `policy` are live; the context duplicates the policy OID.
     check(unsafe { TS_RESP_CTX_set_def_policy(ctx.ptr, policy.as_ptr()) })?;
+    // SAFETY: as for the digests above.
     check(unsafe { TS_RESP_CTX_add_md(ctx.ptr, sha256.as_ptr()) })?;
 
     let bio = MemBio::over(request_der)?;
@@ -426,5 +467,31 @@ mod tests {
         let req_b = request_der(&IMPRINT, &[8, 7, 6, 5, 4, 3, 2, 1]).unwrap();
 
         token_from_response(&resp_a, &req_b).unwrap_err();
+    }
+
+    #[test]
+    fn gen_time_converts_to_unix_time_with_or_without_fraction() {
+        assert_eq!(unix_time("20240101000000Z").unwrap(), 1_704_067_200);
+        assert_eq!(unix_time("20240101000000.512Z").unwrap(), 1_704_067_200);
+    }
+
+    #[test]
+    fn token_gen_time_is_the_issue_time() {
+        let pki = pki();
+        let (req, resp) = timestamp(&pki, &IMPRINT, NONCE);
+        let token = token_from_response(&resp, &req).unwrap();
+        let gen_time = verify_token(&token, &IMPRINT, std::slice::from_ref(&pki.ca)).unwrap();
+
+        let now = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        )
+        .unwrap();
+        assert!(
+            (now - unix_time(&gen_time).unwrap()).abs() < 120,
+            "{gen_time}"
+        );
     }
 }

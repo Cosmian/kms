@@ -1,6 +1,6 @@
 use std::{collections::HashMap, future::Future, sync::Arc};
 
-use cosmian_logger::{debug, info, warn};
+use cosmian_logger::{debug, error, info, warn};
 use tokio::sync::oneshot;
 
 use crate::core::{
@@ -249,7 +249,9 @@ pub fn spawn_audit_checkpoint_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
         {
             Ok(rt) => rt,
             Err(e) => {
-                debug!("[audit-checkpoint] Failed to build runtime: {}", e);
+                error!(
+                    "[audit-checkpoint] Failed to build runtime, audit checkpoints are NOT written: {e}"
+                );
                 return;
             }
         };

@@ -298,7 +298,6 @@ impl AuditStore {
             return false;
         }
         let (ack, ack_rx) = tokio::sync::oneshot::channel();
-        let drafts_len = u64::try_from(drafts.len()).unwrap_or(u64::MAX);
         let msg = WriterMsg::Durable { drafts, ack };
         let sent = if wait_for_room {
             self.sender.send(msg).await.is_ok()
@@ -306,7 +305,6 @@ impl AuditStore {
             match self.sender.try_send(msg) {
                 Ok(()) => true,
                 Err(mpsc::error::TrySendError::Full(_)) => {
-                    self.dropped_count.fetch_add(drafts_len, Ordering::Relaxed);
                     error!("AuditFileStore: channel full, audit record refused (fail-closed)");
                     false
                 }
@@ -319,6 +317,11 @@ impl AuditStore {
             }
         };
         sent && ack_rx.await.unwrap_or(false)
+    }
+
+    /// Whether the `--audit-file-max-size-bytes` cap was reached (nothing is written anymore).
+    pub(crate) fn is_size_limit_reached(&self) -> bool {
+        self.write_state.size_limit_reached.load(Ordering::Relaxed)
     }
 
     /// Number of writer messages queued and not yet processed.
@@ -555,6 +558,20 @@ mod tests {
         store.flush().await;
     }
 
+    /// Fail-closed start once the previous (dropped) store's writer task released the lock:
+    /// a lock refusal is a different error from the one the tests look for.
+    async fn start_fail_closed(path: &Path) -> crate::result::KResult<AuditStore> {
+        for _ in 0..100 {
+            match AuditStore::start_file_fail_closed(path, TEST_CAPACITY, None).await {
+                Err(e) if e.to_string().contains("audit log lock") => {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                result => return result,
+            }
+        }
+        AuditStore::start_file_fail_closed(path, TEST_CAPACITY, None).await
+    }
+
     /// Fail-closed startup refuses a tampered chain instead of sealing it and rolling.
     #[tokio::test]
     async fn fail_closed_file_start_refuses_tampered_chain() {
@@ -566,12 +583,12 @@ mod tests {
         lines[1] = lines[1].replace("alice", "mallory");
         std::fs::write(&path, lines.join("\n") + "\n").unwrap();
 
-        let err = AuditStore::start_file_fail_closed(&path, TEST_CAPACITY, None)
+        let err = start_fail_closed(&path)
             .await
             .err()
             .expect("a tampered chain must abort startup");
 
-        assert!(err.to_string().contains("refusing to start"), "{err}");
+        assert!(err.to_string().contains("is broken"), "{err}");
         let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
         let sealed = std::fs::read_dir(path.parent().unwrap())
             .unwrap()
@@ -601,7 +618,7 @@ mod tests {
         std::io::Write::write_all(&mut file, b"{\"id\":2,\"timest").unwrap();
         drop(file);
 
-        let store = AuditStore::start_file_fail_closed(&path, TEST_CAPACITY, None)
+        let store = start_fail_closed(&path)
             .await
             .expect("a torn tail must be repaired, not refused");
         assert!(store.persist(vec![make_draft()], true).await);
@@ -614,6 +631,23 @@ mod tests {
         );
         assert_eq!(events[2].operation, "audit:torn-write-recovered");
         assert_valid_chain(&events);
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// Fail-closed startup must fail (not wait forever) when a peer holds the file lock.
+    #[tokio::test]
+    async fn fail_closed_file_start_refuses_when_the_lock_is_held() {
+        let path = temp_path("fail_closed_locked");
+        std::fs::remove_file(&path).ok();
+        let holder = AuditStore::start(&path, TEST_CAPACITY).unwrap();
+        holder.flush().await;
+
+        let err = AuditStore::start_file_fail_closed(&path, TEST_CAPACITY, None)
+            .await
+            .err()
+            .expect("a held lock must abort fail-closed startup");
+        assert!(err.to_string().contains("audit log lock"), "{err}");
+        drop(holder);
         std::fs::remove_file(&path).ok();
     }
 

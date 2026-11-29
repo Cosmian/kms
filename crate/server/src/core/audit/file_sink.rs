@@ -18,6 +18,13 @@ use super::{SIZE_CAP_SENTINEL_OPERATION, recovery::recover_and_open};
 
 const LOCK_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// How long fail-closed startup waits for a peer to release the audit lock (rolling
+/// restart) before refusing to start.
+#[cfg(not(test))]
+const FAIL_CLOSED_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+#[cfg(test)]
+const FAIL_CLOSED_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
 const OPEN_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Cross-task state for the optional `max_size_bytes` write-stop cap.
@@ -144,19 +151,38 @@ impl AuditSink for FileSink {
 
     /// Waits for the exclusive lock, then recovers and opens the audit file. Every fault
     /// — lock contention, recovery/open, and stat — retries in place, so this never
-    /// returns `Err` in practice. With fail-closed audit, a broken chain (or any recovery
-    /// fault) is returned as an error instead.
+    /// returns `Err` in practice. With fail-closed audit, a broken chain, a recovery fault,
+    /// a lock fault other than contention, or contention lasting `FAIL_CLOSED_LOCK_WAIT`
+    /// (a rolling restart releases it sooner) is returned as an error instead.
     async fn resume(&mut self) -> InterfaceResult<ChainHead> {
         let lock_path = lock_file_path(&self.path);
         let mut lock_contended_logged = false;
+        let started = std::time::Instant::now();
         let lock = loop {
             match try_acquire_lock(&lock_path) {
                 Ok(lock) => break lock,
+                // Fail-closed: a lock fault that is not contention (EACCES, EROFS...) cannot
+                // resolve by waiting and must fail loudly rather than hang with no audit trail.
+                Err(e) if self.fail_closed && e.kind() != std::io::ErrorKind::WouldBlock => {
+                    return Err(InterfaceError::Default(format!(
+                        "audit: cannot acquire the audit log lock {} ({e}) — refusing to start \
+                         because --audit-fail-closed is set",
+                        lock_path.display()
+                    )));
+                }
                 // `try_acquire_lock` also fails for reasons unrelated to contention (EACCES,
                 // EROFS, directory-creation failure) — only `WouldBlock` means a peer holds
                 // the lock; anything else is a deployment fault and must be logged as such,
                 // not masked as the (benign, expected-in-HA) "held by another instance" case.
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if self.fail_closed && started.elapsed() >= FAIL_CLOSED_LOCK_WAIT {
+                        return Err(InterfaceError::Default(format!(
+                            "audit: the audit log lock {} is still held by another instance after \
+                             {}s — refusing to start because --audit-fail-closed is set",
+                            lock_path.display(),
+                            FAIL_CLOSED_LOCK_WAIT.as_secs()
+                        )));
+                    }
                     if lock_contended_logged {
                         debug!(
                             "AuditFileStore: still waiting on audit log lock {} ({e})",

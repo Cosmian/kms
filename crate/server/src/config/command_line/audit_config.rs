@@ -11,9 +11,6 @@ use serde::{Deserialize, Serialize};
 /// sustained load at 1 000 req/s on `NVMe` storage (one `fsync` ≈ 1 ms).
 pub(crate) const DEFAULT_AUDIT_CHANNEL_CAPACITY: usize = 4_096;
 
-/// Default `/health` backlog limit (queued writer messages).
-pub(crate) const DEFAULT_AUDIT_MAX_BACKLOG: usize = 1_024;
-
 /// Default number of events between two signed checkpoints.
 pub(crate) const DEFAULT_AUDIT_CHECKPOINT_EVENTS: u64 = 1_000;
 
@@ -214,17 +211,18 @@ pub struct AuditConfig {
     #[serde(rename = "fail_closed", default)]
     pub audit_fail_closed: bool,
 
-    /// Audit backlog (queued writer messages) above which `/health` reports the audit
+    /// Audit backlog (queued writer messages) at which `/health` reports the audit
     /// pipeline as down.
     ///
-    /// Must be between 1 and `--audit-channel-capacity`.
+    /// `0` (the default) means the full `--audit-channel-capacity`. Otherwise it must be
+    /// between 1 and `--audit-channel-capacity`.
     #[clap(
         long = "audit-max-backlog",
         env = "KMS_AUDIT_MAX_BACKLOG",
-        default_value_t = DEFAULT_AUDIT_MAX_BACKLOG,
+        default_value_t = 0,
         verbatim_doc_comment
     )]
-    #[serde(rename = "max_backlog", default = "default_max_backlog")]
+    #[serde(rename = "max_backlog")]
     pub audit_max_backlog: usize,
 
     #[clap(flatten)]
@@ -233,11 +231,10 @@ pub struct AuditConfig {
 }
 
 /// Configuration for periodic signed (and optionally timestamped) audit checkpoints.
-#[derive(Debug, Args, Deserialize, Serialize, Clone)]
+#[derive(Args, Deserialize, Serialize, Clone)]
 #[serde(default)]
 pub struct AuditCheckpointConfig {
-    /// UID of the EC, RSA, Ed25519 or ML-DSA private key that signs checkpoints (SHA-256 for
-    /// EC and RSA).
+    /// UID of the EC private key that signs checkpoints (ECDSA, SHA-256).
     ///
     /// Setting it enables checkpoints. The key must be usable for Sign by the server's
     /// default username (`--default-username`). Verify with `ckms audit verify
@@ -281,6 +278,34 @@ pub struct AuditCheckpointConfig {
     pub audit_tsa_url: Option<String>,
 }
 
+// Manual impl: a TSA URL may carry `user:password@` (rejected at validation, but the raw
+// config is debug-logged before that), so it must never be printed in plaintext.
+impl std::fmt::Debug for AuditCheckpointConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuditCheckpointConfig")
+            .field("audit_signing_key", &self.audit_signing_key)
+            .field("audit_checkpoint_events", &self.audit_checkpoint_events)
+            .field("audit_checkpoint_seconds", &self.audit_checkpoint_seconds)
+            .field(
+                "audit_tsa_url",
+                &self.audit_tsa_url.as_deref().map(redact_url_userinfo),
+            )
+            .finish()
+    }
+}
+
+/// Replaces the `user:password@` part of a URL authority with `***@`.
+fn redact_url_userinfo(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    match authority.rsplit_once('@') {
+        Some((_, host)) => format!("{scheme}://***@{host}{tail}"),
+        None => url.to_owned(),
+    }
+}
+
 impl Default for AuditCheckpointConfig {
     fn default() -> Self {
         Self {
@@ -312,14 +337,9 @@ const fn default_channel_capacity() -> usize {
     DEFAULT_AUDIT_CHANNEL_CAPACITY
 }
 
-/// Serde default helper for `AuditConfig::audit_max_backlog`.
-const fn default_max_backlog() -> usize {
-    DEFAULT_AUDIT_MAX_BACKLOG
-}
-
 #[cfg(test)]
 mod tests {
-    use super::AuditFileConfig;
+    use super::{AuditCheckpointConfig, AuditFileConfig};
 
     /// `max_size_bytes` must round-trip through TOML and only appear when set —
     /// `None` (the default, unlimited) is omitted like every other `Option` field
@@ -345,5 +365,19 @@ mod tests {
 
         let parsed: AuditFileConfig = toml::from_str(&set_toml).expect("must round-trip");
         assert_eq!(parsed.audit_file_max_size_bytes, Some(1_073_741_824));
+    }
+
+    #[test]
+    fn tsa_url_credentials_are_never_debug_printed() {
+        let config = AuditCheckpointConfig {
+            audit_tsa_url: Some("https://user:secret@tsa.example:8443/ts?x=1".to_owned()),
+            ..AuditCheckpointConfig::default()
+        };
+        let printed = format!("{config:?}");
+        assert!(!printed.contains("secret"), "{printed}");
+        assert!(
+            printed.contains("https://***@tsa.example:8443/ts?x=1"),
+            "{printed}"
+        );
     }
 }

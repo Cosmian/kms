@@ -10,7 +10,9 @@
 //! resumes normally, a corrupted one is left untouched and a fresh generation is started
 //! with a row-0 `audit:reanchor` event recording the failure and a digest of the sealed
 //! generation — see [`PgAuditSink::seal_and_roll`]. This mirrors the file backend's
-//! always-start policy (ADR-0006) for content corruption; connectivity, schema, and lock
+//! always-start policy (ADR-0006) for content corruption, unless fail-closed audit is enabled
+//! ([`PgAuditSink::set_fail_closed`]): then a corrupted generation aborts startup and is left
+//! untouched. Connectivity, schema, and lock
 //! failures still abort startup.
 //!
 //! Multi-writer safety
@@ -839,9 +841,11 @@ impl AuditSink for PgAuditSink {
             GenerationOutcome::Corrupt(failure) if self.fail_closed => {
                 Err(InterfaceError::Default(format!(
                     "audit: instance_id={} generation={generation} failed verification \
-                     (reason={:?}, first_failure_id={}) — refusing to start because \
+                     (reason={}, first_failure_id={}) — refusing to start because \
                      fail-closed audit is enabled; inspect it with `ckms audit verify`",
-                    self.instance_id, failure.reason, failure.first_failure_id
+                    self.instance_id,
+                    failure.reason.as_str(),
+                    failure.first_failure_id
                 )))
             }
             GenerationOutcome::Corrupt(failure) => self.seal_and_roll(generation, failure).await,

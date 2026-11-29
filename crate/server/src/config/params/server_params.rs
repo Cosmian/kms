@@ -675,16 +675,28 @@ impl ServerParams {
     /// Validates the audit fail-closed and checkpoint settings (only when audit is enabled).
     ///
     /// # Errors
-    /// Returns an error if `--audit-max-backlog` is outside `1..=--audit-channel-capacity`,
-    /// a TSA URL is set without a signing key or is not `http(s)://`, or a checkpoint
-    /// interval is 0.
+    /// Returns an error if `--audit-max-backlog` exceeds `--audit-channel-capacity`,
+    /// a TSA URL is set without a signing key, is not `http(s)://` or embeds credentials,
+    /// a checkpoint interval is 0, or fail-closed/checkpoint settings are set while audit
+    /// is disabled.
     fn resolve_audit_checkpoint(audit: &AuditConfig) -> KResult<Option<AuditCheckpointParams>> {
         if !audit.audit_enable {
+            // These settings would otherwise be silently inert.
+            if audit.audit_fail_closed
+                || audit.checkpoint.audit_signing_key.is_some()
+                || audit.checkpoint.audit_tsa_url.is_some()
+            {
+                return Err(KmsError::InvalidRequest(
+                    "--audit-fail-closed, --audit-signing-key and --audit-tsa-url require \
+                     --audit-enable"
+                        .to_owned(),
+                ));
+            }
             return Ok(None);
         }
-        if audit.audit_max_backlog < 1 || audit.audit_max_backlog > audit.audit_channel_capacity {
+        if audit.audit_max_backlog > audit.audit_channel_capacity {
             return Err(KmsError::InvalidRequest(
-                "--audit-max-backlog must be between 1 and --audit-channel-capacity".to_owned(),
+                "--audit-max-backlog must not exceed --audit-channel-capacity".to_owned(),
             ));
         }
         let cp = &audit.checkpoint;
@@ -702,13 +714,25 @@ impl ServerParams {
                     .to_owned(),
             ));
         }
-        if let Some(url) = cp.audit_tsa_url.as_deref()
-            && !url.starts_with("http://")
-            && !url.starts_with("https://")
-        {
-            return Err(KmsError::InvalidRequest(
-                "--audit-tsa-url must be an http:// or https:// URL".to_owned(),
-            ));
+        if let Some(url) = cp.audit_tsa_url.as_deref() {
+            let Some(rest) = url
+                .strip_prefix("http://")
+                .or_else(|| url.strip_prefix("https://"))
+            else {
+                return Err(KmsError::InvalidRequest(
+                    "--audit-tsa-url must be an http:// or https:// URL".to_owned(),
+                ));
+            };
+            // Credentials would leak into logs, `Debug` output and the audit chain.
+            if rest
+                .split(['/', '?', '#'])
+                .next()
+                .is_some_and(|a| a.contains('@'))
+            {
+                return Err(KmsError::InvalidRequest(
+                    "--audit-tsa-url must not contain credentials (user:password@)".to_owned(),
+                ));
+            }
         }
         Ok(Some(AuditCheckpointParams {
             signing_key,
@@ -1213,7 +1237,11 @@ impl ServerParams {
             } else {
                 conf.audit.audit_failure_mode
             },
-            audit_max_backlog: conf.audit.audit_max_backlog,
+            audit_max_backlog: if conf.audit.audit_max_backlog == 0 {
+                conf.audit.audit_channel_capacity
+            } else {
+                conf.audit.audit_max_backlog
+            },
             audit_checkpoint,
             crl_default_validity_days: conf.crl.crl_default_validity_days,
             crl_refresh_check_hours: conf.crl.crl_refresh_check_hours,
@@ -2051,12 +2079,18 @@ mod tests {
 
     #[test]
     fn audit_max_backlog_must_be_within_channel_capacity() {
-        for backlog in [0, 17] {
-            let mut conf = audit_conf();
-            conf.audit.audit_max_backlog = backlog;
-            let err = ServerParams::try_from(conf).expect_err("must be rejected");
-            assert!(err.to_string().contains("--audit-max-backlog"), "{err}");
-        }
+        let mut conf = audit_conf();
+        conf.audit.audit_max_backlog = 17;
+        let err = ServerParams::try_from(conf).expect_err("must be rejected");
+        assert!(err.to_string().contains("--audit-max-backlog"), "{err}");
+    }
+
+    #[test]
+    fn audit_max_backlog_zero_defaults_to_channel_capacity() {
+        let mut conf = audit_conf();
+        conf.audit.audit_max_backlog = 0;
+        let params = ServerParams::try_from(conf).expect("small capacity must still start");
+        assert_eq!(params.audit_max_backlog, 16);
     }
 
     #[test]
@@ -2074,6 +2108,23 @@ mod tests {
         conf.audit.checkpoint.audit_tsa_url = Some("ftp://tsa.example".to_owned());
         let err = ServerParams::try_from(conf).expect_err("ftp TSA URL");
         assert!(err.to_string().contains("http:// or https://"), "{err}");
+
+        let mut conf = audit_conf();
+        conf.audit.checkpoint.audit_signing_key = Some("audit-key".to_owned());
+        conf.audit.checkpoint.audit_tsa_url = Some("https://user:pw@tsa.example/ts".to_owned());
+        let err = ServerParams::try_from(conf).expect_err("TSA URL with credentials");
+        assert!(err.to_string().contains("credentials"), "{err}");
+
+        for set in [
+            |c: &mut ClapConfig| c.audit.audit_fail_closed = true,
+            |c: &mut ClapConfig| c.audit.checkpoint.audit_signing_key = Some("k".to_owned()),
+        ] {
+            let mut conf = audit_conf();
+            conf.audit.audit_enable = false;
+            set(&mut conf);
+            let err = ServerParams::try_from(conf).expect_err("inert without --audit-enable");
+            assert!(err.to_string().contains("require"), "{err}");
+        }
 
         let mut conf = audit_conf();
         conf.audit.checkpoint.audit_signing_key = Some("audit-key".to_owned());

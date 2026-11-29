@@ -355,11 +355,22 @@ fn kmip_socket_dependency(kms: &KMS) -> Option<DependencyHealth> {
     })
 }
 
-/// The audit writer must be alive and its queue below `--audit-max-backlog`.
-fn audit_check(stopped: bool, backlog: usize, max_backlog: usize) -> Result<(), String> {
+/// The audit writer must be alive, still allowed to write (size cap) and its queue below
+/// `--audit-max-backlog`.
+fn audit_check(
+    stopped: bool,
+    size_capped: bool,
+    backlog: usize,
+    max_backlog: usize,
+) -> Result<(), String> {
     if stopped {
         Err("the audit writer has stopped (details in the server log)".to_owned())
-    } else if backlog > max_backlog {
+    } else if size_capped {
+        Err(
+            "the audit file reached --audit-file-max-size-bytes: no record is written anymore"
+                .to_owned(),
+        )
+    } else if backlog >= max_backlog {
         Err(format!(
             "{backlog} audit writes waiting to be persisted (limit {max_backlog})"
         ))
@@ -376,6 +387,7 @@ fn audit_dependency(kms: &KMS) -> Option<DependencyHealth> {
             Instant::now(),
             audit_check(
                 store.is_writer_stopped(),
+                store.is_size_limit_reached(),
                 store.backlog(),
                 kms.params.audit_max_backlog,
             ),
@@ -519,14 +531,16 @@ mod tests {
 
     #[test]
     fn audit_check_reports_stopped_writer_and_backlog() {
-        assert!(audit_check(true, 0, 4).is_err());
-        assert!(audit_check(false, 5, 4).is_err());
-        assert_eq!(audit_check(false, 4, 4), Ok(()));
+        assert!(audit_check(true, false, 0, 4).is_err());
+        assert!(audit_check(false, true, 0, 4).is_err());
+        assert!(audit_check(false, false, 5, 4).is_err());
+        assert!(audit_check(false, false, 4, 4).is_err());
+        assert_eq!(audit_check(false, false, 3, 4), Ok(()));
     }
 
     #[test]
     fn audit_down_is_down_only_when_fail_closed() {
-        let audit_down = dependency("audit", Instant::now(), audit_check(true, 0, 4));
+        let audit_down = dependency("audit", Instant::now(), audit_check(true, false, 0, 4));
         assert_eq!(
             overall_status(HealthStatus::Up, &[], None, Some(&audit_down), true),
             HealthStatus::Down
