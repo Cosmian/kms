@@ -10,7 +10,8 @@
 #                       docker_ready, ensure_macos_sdk_env, ensure_macos_frameworks_ldflags,
 #                       setup_test_logging, run_isolated, run_pnpm, wait_for_command,
 #                       wait_for_port, compute_sha256
-#   Test helpers:       set_toml_value, build_test_deps, run_db_tests, check_and_test_db
+#   Test helpers:       set_toml_value, assert_contains, build_test_deps, run_db_tests,
+#                       check_and_test_db
 
 # ── Guard against double-sourcing ─────────────────────────────────────────────
 [ -n "${_MISE_COMMON_SH_LOADED:-}" ] && return 0
@@ -342,6 +343,17 @@ set_toml_value() {
   local file="$1" key="$2" value="$3"
   grep -qE "^${key} *= " "${file}" || print_error "key '${key}' missing in ${file}"
   sed -E "s|^(${key} *= *).*|\1${value}|" "${file}" >"${file}.tmp" && mv "${file}.tmp" "${file}"
+}
+
+# Assert that $1 matches extended case-insensitive regex $2; abort with $3 otherwise.
+assert_contains() {
+  if ! grep -Eqi "$2" <<<"$1"; then
+    echo "----- unexpected output -----" >&2
+    echo "$1" >&2
+    echo "------------------------------" >&2
+    print_error "FAIL: $3 (expected to match: $2)"
+  fi
+  print_success "PASS: $3"
 }
 
 build_test_deps() {
