@@ -16,6 +16,9 @@ readonly REDIS_IMAGE="redis:7.2@sha256:5b816bb37d9707a70f10ef5002ecf8ee431750d39
 # Test-only database password for ephemeral containers on the isolated network.
 readonly DB_PASSWORD="kms-upgrade-gate"
 readonly BASELINE_VERSION="5.9.0"
+MIN_COMPATIBLE_VERSION="$(sed -nE 's/^pub\(crate\) const MIN_COMPATIBLE_VERSION: &str = "([0-9]+\.[0-9]+\.[0-9]+)";$/\1/p' "${REPO_ROOT}/crate/server_database/src/stores/migrate.rs")"
+readonly MIN_COMPATIBLE_VERSION
+[ -n "${MIN_COMPATIBLE_VERSION}" ] || print_error "Cannot parse MIN_COMPATIBLE_VERSION from crate/server_database/src/stores/migrate.rs."
 
 VARIANT="fips"
 BACKEND_ARG="all"
@@ -540,7 +543,7 @@ run_upgrade_cell() {
     { [ -z "${KEK_ACTIVE}" ] || run_populate verify "${cell_dir}/populate-kek" "${legacy_state[@]}"; } &&
     run_populate verify "${cell_dir}/populate-new" &&
     stop_candidate "${backend}" "${cell_dir}/new-restart.log" &&
-    { version_lt "${old_version}" 5.30.0 || {
+    { version_lt "${old_version}" "${MIN_COMPATIBLE_VERSION}" || {
       { PHASE=compatible-rollback; } &&
         start_old "${old_image}" "${backend}" "${cand_target}" "${cell_dir}/old-compat.log" "${old_version}" &&
         run_py_verifier verify "${backend}" "${old_version}" "${seed}" \
