@@ -27,6 +27,7 @@ use openssl::{
 };
 use serde_json::{Map, Value, json};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
+use tracing::warn;
 
 use self::classify::{
     AlgorithmClass, QuantumSafety, classify_key, classify_public_key, classify_signature_algorithm,
@@ -94,7 +95,10 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
         ));
     }
 
-    let page_end = query.offset + query.limit;
+    let page_end = query
+        .offset
+        .checked_add(query.limit)
+        .ok_or_else(|| KmsError::InvalidRequest("offset and limit are too large".to_owned()))?;
     let mut search = Attributes::default();
     if !query.tags.is_empty() {
         search.set_tags(kms.vendor_id(), &query.tags)?;
@@ -160,9 +164,15 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
             && let Some(owm) = kms.database.retrieve_object(&uid).await?
             && let Object::Certificate(certificate) = owm.object()
         {
-            asset.certificate = X509::from_der(&certificate.certificate_value)
-                .ok()
-                .map(|x509| CertificateInfo::new(&x509));
+            asset.certificate = match X509::from_der(&certificate.certificate_value) {
+                Ok(x509) => Some(CertificateInfo::new(&x509)),
+                Err(e) => {
+                    warn!(
+                        "CBOM: certificate {uid} is not valid DER, classified from its attributes: {e}"
+                    );
+                    None
+                }
+            };
         }
         let component = asset.component(kms.vendor_id(), query.owner.as_deref(), &mut algorithms);
         *counts.entry(asset.safety().as_str()).or_default() += 1;
@@ -170,11 +180,12 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
     }
 
     let algorithm_components = algorithms.values().map(algorithm_component);
-    let components: Vec<Value> = algorithm_components.chain(assets.iter().cloned()).collect();
+    let asset_count = assets.len();
+    let components: Vec<Value> = algorithm_components.chain(assets).collect();
     let mut properties = vec![
         prop("cosmian:cbom-offset", &query.offset),
         prop("cosmian:cbom-limit", &query.limit),
-        prop("cosmian:cbom-assets", &assets.len()),
+        prop("cosmian:cbom-assets", &asset_count),
     ];
     if more {
         properties.push(prop("cosmian:cbom-next-offset", &page_end));
@@ -188,9 +199,16 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
     Ok(json!({
         "bomFormat": "CycloneDX",
         "specVersion": "1.6",
+        "serialNumber": format!("urn:uuid:{}", uuid::Uuid::new_v4()),
         "version": 1,
         "metadata": {
             "timestamp": OffsetDateTime::now_utc().format(&Rfc3339).ok(),
+            "component": {
+                "type": "application",
+                "bom-ref": "cosmian-kms",
+                "name": "cosmian-kms",
+                "version": env!("CARGO_PKG_VERSION"),
+            },
             "tools": { "components": [{
                 "type": "application",
                 "name": "cosmian-kms",
@@ -312,10 +330,12 @@ impl<'a> Asset<'a> {
         let algorithm = self
             .certificate
             .as_ref()
-            .map_or_else(|| self.algorithm.clone(), |c| c.key.clone());
+            .map_or(&self.algorithm, |c| &c.key);
         let algorithm_ref = algorithm.bom_ref();
-        let algorithm_name = algorithm.name.clone();
-        algorithms.entry(algorithm_ref.clone()).or_insert(algorithm);
+        let algorithm_name = algorithm.name.as_str();
+        algorithms
+            .entry(algorithm_ref.clone())
+            .or_insert_with(|| algorithm.clone());
         let safety = self.safety();
         let object_type = attributes
             .object_type
@@ -323,7 +343,7 @@ impl<'a> Asset<'a> {
 
         let mut properties = vec![
             prop("cosmian:object-type", &object_type),
-            prop("cosmian:algorithm", &algorithm_name),
+            prop("cosmian:algorithm", algorithm_name),
             prop("cosmian:state", &format!("{:?}", self.state)),
             prop("cosmian:quantum-safety", safety.as_str()),
             prop("cosmian:quantum-vulnerable", &safety.is_flagged()),
@@ -580,6 +600,17 @@ mod tests {
             .to_string())
     }
 
+    /// Self-signed ML-DSA-65 certificate (public data only), made with OpenSSL 3.6.
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn ml_dsa_certificate_is_safe() {
+        let pem = include_bytes!("test_mldsa65_cert.pem");
+        let info = CertificateInfo::new(&X509::from_pem(pem).unwrap());
+        assert_eq!(info.key.name, "ML-DSA-65");
+        assert_eq!(info.key.safety, QuantumSafety::Safe);
+        assert_eq!(info.signature_safety, QuantumSafety::Safe);
+    }
+
     fn query() -> CbomQuery {
         CbomQuery {
             owner: None,
@@ -730,6 +761,18 @@ mod tests {
                 Err(KmsError::InvalidRequest(_))
             ));
         }
+
+        // destroyed objects are omitted unless the state filter asks for them
+        kms.database.update_state(&tagged, State::Destroyed).await?;
+        assert_eq!(asset_refs(&cbom(&kms, &user, &query()).await?).len(), 2);
+        let destroyed = CbomQuery {
+            state: Some(State::Destroyed),
+            ..query()
+        };
+        assert_eq!(
+            asset_refs(&cbom(&kms, &user, &destroyed).await?),
+            [format!("asset-{tagged}")]
+        );
         Ok(())
     }
 

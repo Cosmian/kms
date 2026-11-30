@@ -4,16 +4,14 @@
 //! broken by Shor's algorithm (RSA, DSA, DH, elliptic curves, `EdDSA`) are *vulnerable*; the NIST
 //! post-quantum standards (ML-KEM, ML-DSA, SLH-DSA) and hash-based or code-based schemes are
 //! *safe*. Symmetric keys below 192 bits (AES-128, 3DES, ...) have their security margin halved
-//! by Grover's algorithm and are flagged *at risk*; Covercrypt is a hybrid whose classical
-//! partitions remain pre-quantum, so it is also *at risk*.
+//! by Grover's algorithm and are flagged *at risk*. Fixed hybrids that include an ML-KEM component
+//! (X25519MLKEM768, X448MLKEM1024) are *safe*: the post-quantum part protects the secret. Covercrypt
+//! is *at risk*: its attributes do not tell whether the post-quantum partitions are in use.
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::{
     CryptographicAlgorithm, RecommendedCurve,
 };
-use openssl::{
-    nid::Nid,
-    pkey::{Id, PKeyRef, Public},
-};
+use openssl::pkey::{Id, PKeyRef, Public};
 
 /// Quantum-safety verdict of one asset.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -310,12 +308,63 @@ pub(crate) fn classify_public_key(pkey: &PKeyRef<Public>) -> AlgorithmClass {
                 .map(str::to_owned);
             AlgorithmClass::vulnerable("ECDSA", "signature", curve)
         }
-        // Provider-only algorithms (ML-DSA, ML-KEM, SLH-DSA) have no `Id` constant.
-        other => classify_named(
-            Nid::from_raw(other.as_raw())
-                .long_name()
-                .unwrap_or_default(),
-        ),
+        // Provider-only algorithms (ML-DSA, ML-KEM, SLH-DSA) have no `Id` constant: name them
+        // from the algorithm OID of the SubjectPublicKeyInfo.
+        _ => pkey
+            .public_key_to_der()
+            .ok()
+            .and_then(|der| pqc_name_from_spki(&der))
+            .map_or_else(AlgorithmClass::unknown, |name| classify_named(&name)),
+    }
+}
+
+/// Read one DER element header: `(content, rest)`; lengths above 4 bytes are rejected.
+fn der_element(input: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (&first_len, rest) = input.get(1..)?.split_first()?;
+    let (len, rest) = if first_len < 0x80 {
+        (usize::from(first_len), rest)
+    } else {
+        let n = usize::from(first_len & 0x7f);
+        let bytes = rest.get(..n).filter(|_| (1..=4).contains(&n))?;
+        let len = bytes
+            .iter()
+            .fold(0_usize, |l, b| (l << 8) | usize::from(*b));
+        (len, rest.get(n..)?)
+    };
+    Some((rest.get(..len)?, rest.get(len..)?))
+}
+
+/// Name a NIST post-quantum public key (FIPS 203/204/205, OIDs `2.16.840.1.101.3.4.{3,4}.n`) from
+/// the algorithm OID of its DER `SubjectPublicKeyInfo`.
+fn pqc_name_from_spki(spki: &[u8]) -> Option<String> {
+    const NIST_ARC: [u8; 7] = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04];
+    const SLH_DSA: [&str; 12] = [
+        "SHA2-128s",
+        "SHA2-128f",
+        "SHA2-192s",
+        "SHA2-192f",
+        "SHA2-256s",
+        "SHA2-256f",
+        "SHAKE-128s",
+        "SHAKE-128f",
+        "SHAKE-192s",
+        "SHAKE-192f",
+        "SHAKE-256s",
+        "SHAKE-256f",
+    ];
+    let (spki, _) = der_element(spki)?;
+    let (algorithm, _) = der_element(spki)?;
+    let (oid, _) = der_element(algorithm)?;
+    let [group, n] = oid.strip_prefix(&NIST_ARC)?.try_into().ok()?;
+    match (group, n) {
+        (3, 17) => Some("ML-DSA-44".to_owned()),
+        (3, 18) => Some("ML-DSA-65".to_owned()),
+        (3, 19) => Some("ML-DSA-87".to_owned()),
+        (3, 20..=31) => Some(format!("SLH-DSA-{}", SLH_DSA.get(usize::from(n - 20))?)),
+        (4, 1) => Some("ML-KEM-512".to_owned()),
+        (4, 2) => Some("ML-KEM-768".to_owned()),
+        (4, 3) => Some("ML-KEM-1024".to_owned()),
+        _ => None,
     }
 }
 
@@ -346,6 +395,8 @@ pub(crate) fn classify_signature_algorithm(long_name: &str) -> QuantumSafety {
         || lower.contains("dsa")
         || lower.contains("ed25519")
         || lower.contains("ed448")
+        || lower.contains("sm2")
+        || lower.contains("gost")
     {
         QuantumSafety::Vulnerable
     } else {
@@ -465,6 +516,16 @@ mod tests {
         assert_eq!(
             classify_signature_algorithm("ML-DSA-65"),
             QuantumSafety::Safe
+        );
+        for name in ["SM2-with-SM3", "GOST R 34.10-2012 with GOST R 34.11-2012"] {
+            assert_eq!(
+                classify_signature_algorithm(name),
+                QuantumSafety::Vulnerable
+            );
+        }
+        assert_eq!(
+            classify_signature_algorithm("unknown"),
+            QuantumSafety::Unknown
         );
     }
 }
