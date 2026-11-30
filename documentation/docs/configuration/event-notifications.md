@@ -138,7 +138,7 @@ ckms events unsubscribe <ID>
 An empty filter matches everything; a subscription with tags matches an object carrying all of
 them. The REST endpoints are `POST|GET /events/subscriptions`, `DELETE
 /events/subscriptions/{id}`, `GET /events/dead_letters` and `DELETE /events/dead_letters/{id}`;
-see the [OpenAPI specification](../../../crate/server/documentation/openapi.yaml).
+see the [OpenAPI specification](../integrations/openapi.md) served at `/openapi.yaml`.
 
 Subscriptions and dead letters are stored in the database (tables `event_subscriptions` and
 `event_dead_letters`, see [Database tables](./database/tables.md)), so they are shared by the
