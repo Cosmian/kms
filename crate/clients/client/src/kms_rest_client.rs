@@ -90,8 +90,8 @@ fn next_cbom_offset(page: &serde_json::Value) -> Option<usize> {
 
 /// Append the components of `page` to `merged` (algorithms are shared between pages) and
 /// recompute the `cosmian:cbom-*` counters over the merged assets.
-fn merge_cbom_page(merged: &mut serde_json::Value, page: &serde_json::Value) {
-    let next = cbom_property(page, "cosmian:cbom-next-offset").map(str::to_owned);
+fn merge_cbom_page(merged: &mut serde_json::Value, mut page: serde_json::Value) {
+    let next = cbom_property(&page, "cosmian:cbom-next-offset").map(str::to_owned);
     let Some(components) = merged
         .get_mut("components")
         .and_then(serde_json::Value::as_array_mut)
@@ -101,14 +101,13 @@ fn merge_cbom_page(merged: &mut serde_json::Value, page: &serde_json::Value) {
     let bom_ref = |c: &serde_json::Value| c.get("bom-ref")?.as_str().map(str::to_owned);
     let mut seen: std::collections::HashSet<String> =
         components.iter().filter_map(bom_ref).collect();
-    let new_components = page
-        .get("components")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|c| bom_ref(c).is_some_and(|bom_ref| seen.insert(bom_ref)))
-        .cloned()
-        .collect::<Vec<_>>();
+    let new_components = match page.get_mut("components").map(serde_json::Value::take) {
+        Some(serde_json::Value::Array(components)) => components,
+        _ => Vec::new(),
+    }
+    .into_iter()
+    .filter(|c| bom_ref(c).is_some_and(|bom_ref| seen.insert(bom_ref)))
+    .collect::<Vec<_>>();
     components.extend(new_components);
     let assets = components
         .iter()
@@ -886,9 +885,13 @@ impl KmsClient {
         let mut request = request.clone();
         let mut merged = self.cbom_page(&request).await?;
         while let Some(next) = next_cbom_offset(&merged) {
+            // a cursor that does not advance would loop forever
+            if next <= request.offset {
+                break;
+            }
             request.offset = next;
             let page = self.cbom_page(&request).await?;
-            merge_cbom_page(&mut merged, &page);
+            merge_cbom_page(&mut merged, page);
         }
         Ok(merged)
     }
@@ -1273,7 +1276,7 @@ mod cbom_tests {
             json!({"bom-ref": "alg-rsa-2048", "cryptoProperties": {"assetType": "algorithm"}});
         let mut merged = page(Some("2"), &[alg.clone(), asset("a", "vulnerable")]);
         assert_eq!(next_cbom_offset(&merged), Some(2));
-        merge_cbom_page(&mut merged, &page(None, &[alg, asset("b", "safe")]));
+        merge_cbom_page(&mut merged, page(None, &[alg, asset("b", "safe")]));
         assert_eq!(merged["components"].as_array().map(Vec::len), Some(3));
         assert_eq!(next_cbom_offset(&merged), None);
         let props = merged["metadata"]["properties"].to_string();

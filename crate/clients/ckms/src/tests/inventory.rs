@@ -1,5 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use tempfile::TempDir;
 use test_kms_server::start_default_test_kms_server;
 #[cfg(feature = "non-fips")]
 use test_kms_server::start_default_test_kms_server_with_multi_crypto_officer_users;
@@ -71,7 +72,8 @@ async fn test_inventory_cbom_flags_and_filters() -> CosmianResult<()> {
         &["inventory", "cbom", "--tag", &tag, "--state", "Destroyed"],
     )?;
     assert_eq!(assets(&serde_json::from_str(&none)?).len(), 0);
-    let path = std::env::temp_dir().join(format!("{tag}.cbom.json"));
+    let dir = TempDir::new()?;
+    let path = dir.path().join("cbom.json");
     let path_str = path.to_string_lossy().into_owned();
     run_ckms(
         &conf,
@@ -86,7 +88,13 @@ async fn test_inventory_cbom_flags_and_filters() -> CosmianResult<()> {
     )?;
     let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
     assert_eq!(assets(&written).len(), 2);
-    std::fs::remove_file(&path)?;
+
+    // --owner: another owner is refused to a caller that is not a Crypto Officer
+    let stderr = run_ckms_expect_error(
+        &conf,
+        &["inventory", "cbom", "--owner", "somebody.else@acme.com"],
+    )?;
+    assert!(stderr.contains("Crypto Officer"), "{stderr}");
 
     let stderr = run_ckms_expect_error(&conf, &["inventory", "cbom", "--state", "Bogus"])?;
     assert!(stderr.contains("unknown state"), "{stderr}");
@@ -105,5 +113,12 @@ async fn test_inventory_cbom_requires_the_crypto_officer_role() -> CosmianResult
     let cbom: serde_json::Value =
         serde_json::from_str(&run_ckms(&officer, &["inventory", "cbom"])?)?;
     assert_eq!(cbom["bomFormat"], "CycloneDX");
+
+    // --owner narrows the officer's export to one owner's objects
+    let nobody = run_ckms(
+        &officer,
+        &["inventory", "cbom", "--owner", "nobody@example.com"],
+    )?;
+    assert_eq!(assets(&serde_json::from_str(&nobody)?).len(), 0);
     Ok(())
 }
