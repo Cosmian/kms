@@ -1,19 +1,14 @@
 #!/usr/bin/env bash
 # .mise/lib/audit_e2e.sh — Shared helpers for the file and PostgreSQL audit E2E scripts.
-# shellcheck disable=SC2154 # ckms_bin/ckms_conf are set by the sourcing script
 #
-# Source this after `ckms_bin` and `ckms_conf` (see kms_server.sh's
-# kms_write_ckms_conf) are set:
+# Source this and call kms_write_ckms_conf (setting KMS_CKMS_CONF) before running ops:
 #   source "${MISE_CONFIG_ROOT:-.}/.mise/lib/audit_e2e.sh"
 #
 # Provides:
-#   audit_ckms_json <args...>       — ckms with JSON output; exits (set -e) on failure
-#   audit_ckms <args...>            — ckms; exits (set -e) on failure
-#   audit_extract_uid               — pipe JSON output through this for unique_identifier
-#   audit_exercise_kmip_ops         — Create/Encrypt/Decrypt/Revoke/Destroy + 1 deliberate
+#   audit_exercise_kmip_ops          — Create/Encrypt/Decrypt/Revoke/Destroy + 1 deliberate
 #                                      Failure; sets AUDIT_SYM_UID
 #   audit_assert_events_jsonl <file> — event count, required fields, Success+Failure
-#                                       coverage, and per-operation lifecycle coverage
+#                                      coverage, and per-operation lifecycle coverage
 
 [ -n "${_MISE_AUDIT_E2E_SH_LOADED:-}" ] && return 0
 _MISE_AUDIT_E2E_SH_LOADED=1
@@ -34,32 +29,17 @@ fi
 # for it.
 AUDIT_NONEXISTENT_UID="00000000-0000-0000-0000-000000000000"
 
-# ── ckms invocation helpers ────────────────────────────────────────────────────
-# Callers must set `ckms_bin` and `ckms_conf` before calling these.
-
-audit_ckms_json() {
-  COSMIAN_KMS_CLI_FORMAT=json "${ckms_bin}" --conf-path "${ckms_conf}" "$@"
-}
-
-audit_ckms() {
-  "${ckms_bin}" --conf-path "${ckms_conf}" "$@"
-}
-
-audit_extract_uid() {
-  grep -o '"unique_identifier": *"[^"]*"' | head -1 | sed 's/"unique_identifier": *"//;s/"$//'
-}
-
 # ── KMIP operation sequence ────────────────────────────────────────────────────
 # Create -> Encrypt -> Decrypt (with plaintext round-trip check) -> Revoke ->
 # Destroy, plus one deliberate Failure (export of a nonexistent key). Sets
 # AUDIT_SYM_UID. Every expected-success step exits the script on failure via
-# audit_ckms/set -e — nothing here swallows an error.
+# ckms_run/set -e — nothing here swallows an error.
 audit_exercise_kmip_ops() {
   echo "==> Exercising KMIP operations..."
 
   local create_out
-  create_out=$(audit_ckms_json sym keys create --algorithm aes --number-of-bits 256)
-  AUDIT_SYM_UID=$(echo "${create_out}" | audit_extract_uid)
+  create_out=$(ckms_json sym keys create --algorithm aes --number-of-bits 256)
+  AUDIT_SYM_UID=$(echo "${create_out}" | extract_uid)
   echo "    Created AES-256 key: ${AUDIT_SYM_UID}"
 
   local tmpdir plaintext encrypted decrypted
@@ -69,15 +49,15 @@ audit_exercise_kmip_ops() {
   decrypted="${tmpdir}/decrypted.txt"
   echo "Hello, audit E2E test!" >"${plaintext}"
 
-  audit_ckms sym encrypt "${plaintext}" --key-id "${AUDIT_SYM_UID}" --output-file "${encrypted}"
+  ckms_run sym encrypt "${plaintext}" --key-id "${AUDIT_SYM_UID}" --output-file "${encrypted}"
   echo "    Encrypted."
-  audit_ckms sym decrypt "${encrypted}" --key-id "${AUDIT_SYM_UID}" --output-file "${decrypted}"
+  ckms_run sym decrypt "${encrypted}" --key-id "${AUDIT_SYM_UID}" --output-file "${decrypted}"
   echo "    Decrypted."
   cmp -s "${plaintext}" "${decrypted}" || print_error "decrypted plaintext does not match the original"
 
-  audit_ckms sym keys revoke "test cleanup" --key-id "${AUDIT_SYM_UID}"
+  ckms_run sym keys revoke "test cleanup" --key-id "${AUDIT_SYM_UID}"
   echo "    Revoked key."
-  audit_ckms sym keys destroy --key-id "${AUDIT_SYM_UID}"
+  ckms_run sym keys destroy --key-id "${AUDIT_SYM_UID}"
   echo "    Destroyed key."
   rm -rf "${tmpdir}"
 

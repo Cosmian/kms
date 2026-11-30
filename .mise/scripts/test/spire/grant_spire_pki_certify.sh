@@ -20,11 +20,13 @@ set -euo pipefail
 PKI_CA_TAG="${PKI_CA_TAG:-vault_pki_ca}"
 SPIRE_ENTITIES="${SPIRE_ENTITIES:-spire-server-a spire-server-b}"
 
-ckms() { "${CKMS_BIN}" --conf-path "${CKMS_CONF}" --accept-invalid-certs "$@"; }
+export KMS_CKMS_CONF="${CKMS_CONF}"
+# shellcheck source=.mise/lib/ckms.sh
+source "${MISE_CONFIG_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}/.mise/lib/ckms.sh"
 
 # Locate the CA *private* key by type: the key pair's public key also carries the
 # tag, and its UID is not guaranteed to follow a recognisable pattern.
-mapfile -t ca_sk_uids < <(ckms locate --tag "${PKI_CA_TAG}" --object-type PrivateKey |
+mapfile -t ca_sk_uids < <(ckms --accept-invalid-certs locate --tag "${PKI_CA_TAG}" --object-type PrivateKey |
   grep -vE '^(List of unique identifiers:|No object found\.)?$')
 if [[ "${#ca_sk_uids[@]}" -ne 1 ]]; then
   echo "ERROR: expected exactly one PKI CA private key tagged '${PKI_CA_TAG}'," \
@@ -34,6 +36,6 @@ fi
 ca_sk_uid="${ca_sk_uids[0]}"
 
 for entity in ${SPIRE_ENTITIES}; do
-  ckms access-rights grant "spire:${entity}" certify --object-uid "${ca_sk_uid}"
+  ckms --accept-invalid-certs access-rights grant "spire:${entity}" certify --object-uid "${ca_sk_uid}"
   echo "Granted certify on ${ca_sk_uid} to spire:${entity}"
 done

@@ -20,6 +20,7 @@ set -euo pipefail
 
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/ckms.sh"
 
 kms_init_env "${usage_variant:-fips}" "${usage_link:-static}"
 setup_test_logging
@@ -32,7 +33,6 @@ print_header "Step 1: Build KMS server + ckms CLI (${VARIANT_NAME})"
 kms_build_all
 
 WORKDIR="$(mktemp -d /tmp/kms-ocsp-test-XXXXXX)"
-CKMS_BIN="$(get_ckms_bin)"
 
 cleanup() {
   kms_stop
@@ -68,8 +68,6 @@ start_kms_ocsp() {
   kms_start_from_bin "$(get_kms_bin)"
   kms_write_ckms_conf >/dev/null
 }
-
-ckms() { "${CKMS_BIN}" --conf-path "${KMS_CKMS_CONF}" "$@"; }
 
 # Issue a self-signed CA certificate. Usage: issue_ca <cert-id>
 issue_ca() {

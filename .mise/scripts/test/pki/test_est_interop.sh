@@ -24,6 +24,8 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/../../common.sh"
 source "${SCRIPT_DIR}/../../../lib/kms_server.sh"
+# shellcheck source=.mise/lib/ckms.sh
+source "${MISE_CONFIG_ROOT:-$(get_repo_root "${SCRIPT_DIR}")}/.mise/lib/ckms.sh"
 
 init_build_env "$@"
 setup_test_logging
@@ -41,7 +43,6 @@ print_header "Step 1: Build KMS server + ckms CLI (${VARIANT:-fips})"
 kms_build_all
 
 WORKDIR="$(mktemp -d /tmp/kms-est-interop-XXXXXX)"
-CKMS_BIN="$(get_ckms_bin)"
 EST_PID=""
 # shellcheck disable=SC2329
 cleanup() {
@@ -53,8 +54,6 @@ cleanup() {
   rm -rf "${WORKDIR}"
 }
 trap cleanup EXIT
-
-ckms() { "${CKMS_BIN}" --conf-path "${KMS_CKMS_CONF}" "$@"; }
 
 print_header "Step 2: Install estclient"
 GOBIN="${WORKDIR}/bin" retry go install "${ESTCLIENT_MODULE}"

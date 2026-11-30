@@ -14,6 +14,8 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/../../../lib/common.sh"
 source "${SCRIPT_DIR}/../../../lib/kms_build.sh"
 source "${SCRIPT_DIR}/../../../lib/kms_server.sh"
+# shellcheck source=.mise/lib/ckms.sh
+source "${MISE_CONFIG_ROOT:-$(get_repo_root "${SCRIPT_DIR}")}/.mise/lib/ckms.sh"
 
 OUTPUT=""
 while [ $# -gt 0 ]; do
@@ -46,7 +48,7 @@ echo "==> Building KMS server + ckms CLI..."
 kms_build_all
 
 kms_bin=$(get_kms_bin)
-ckms_bin=$(get_ckms_bin)
+CKMS_BIN=$(get_ckms_bin)
 
 KMS_PORT="$(kms_pick_free_port)"
 kms_write_config "${KMS_PORT}" "$(mktemp -d /tmp/kms-audit-compat-live-XXXXXX)"
@@ -61,17 +63,7 @@ path = "${OUTPUT}"
 EOF
 
 kms_start_from_bin "${kms_bin}"
-ckms_conf=$(kms_write_ckms_conf)
-
-ckms_json() {
-  COSMIAN_KMS_CLI_FORMAT=json "${ckms_bin}" --conf-path "${ckms_conf}" "$@"
-}
-ckms_run() {
-  "${ckms_bin}" --conf-path "${ckms_conf}" "$@" >/dev/null
-}
-extract_uid() {
-  grep -o '"unique_identifier": *"[^"]*"' | head -1 | sed 's/"unique_identifier": *"//;s/"$//'
-}
+kms_write_ckms_conf >/dev/null
 
 echo "==> Driving KMIP operations (Create, Encrypt, Decrypt, Revoke, Destroy, 1 deliberate Failure)..."
 CREATE_OUT=$(ckms_json sym keys create --algorithm aes --number-of-bits 256)
@@ -85,15 +77,15 @@ echo "Hello, live audit compat fixture!" >"${PLAINTEXT}"
 
 # Every call below is expected to succeed (script exits on the first failure, see
 # `set -e`), except the deliberate Failure at the end which is explicitly allowed to fail.
-ckms_run sym encrypt "${PLAINTEXT}" --key-id "${SYM_UID}" --output-file "${ENCRYPTED}"
-ckms_run sym decrypt "${ENCRYPTED}" --key-id "${SYM_UID}" --output-file "${DECRYPTED}"
+ckms_run sym encrypt "${PLAINTEXT}" --key-id "${SYM_UID}" --output-file "${ENCRYPTED}" >/dev/null
+ckms_run sym decrypt "${ENCRYPTED}" --key-id "${SYM_UID}" --output-file "${DECRYPTED}" >/dev/null
 # KMIP forbids destroying an Active key directly; it must be revoked first.
-ckms_run sym keys revoke "audit fixture teardown" --key-id "${SYM_UID}"
-ckms_run sym keys destroy --key-id "${SYM_UID}"
+ckms_run sym keys revoke "audit fixture teardown" --key-id "${SYM_UID}" >/dev/null
+ckms_run sym keys destroy --key-id "${SYM_UID}" >/dev/null
 rm -rf "${TMPDIR_DATA}"
 
 # Deliberate Failure: export a non-existent key to produce a Failure result event
-ckms_run sym keys export --key-id "00000000-0000-0000-0000-000000000000" "$(mktemp -t audit-compat-export-XXXXXX)" || true
+ckms_run sym keys export --key-id "00000000-0000-0000-0000-000000000000" "$(mktemp -t audit-compat-export-XXXXXX)" >/dev/null || true
 
 echo "==> Waiting for audit events to flush..."
 previous_count=-1
@@ -112,7 +104,7 @@ if [ ! -s "${OUTPUT}" ]; then
 fi
 
 echo "==> Verifying hash chain integrity (ckms audit verify)..."
-if ! "${ckms_bin}" audit verify --path "${OUTPUT}" 2>&1; then
+if ! "${CKMS_BIN}" audit verify --path "${OUTPUT}" 2>&1; then
   echo "ERROR: generated fixture failed hash-chain verification." >&2
   exit 1
 fi
