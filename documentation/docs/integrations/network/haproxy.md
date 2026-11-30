@@ -100,10 +100,11 @@ Do not name an environment variable `PKCS11_PROVIDER_MODULE`: `pkcs11-provider` 
 
 ## Step 4 — Configure and start HAProxy
 
-HAProxy reads the certificate and the key from one `crt` file: concatenate the certificate and the URI block (the result holds no key material).
+HAProxy looks for the private key of `crt <file>` in `<file>.key` when the `crt` file holds none: install the certificate as the `crt` file and the URI block as its `.key` sibling (the pair holds no key material).
 
 ```bash
-cat haproxy-tls.crt haproxy-tls.key.pem > /etc/haproxy/tls/haproxy-tls.pem
+cp haproxy-tls.crt /etc/haproxy/tls/haproxy-tls.crt
+cp haproxy-tls.key.pem /etc/haproxy/tls/haproxy-tls.crt.key
 ```
 
 ```text
@@ -118,7 +119,7 @@ defaults
     timeout server  30s
 
 frontend https
-    bind 127.0.0.1:8443 ssl crt /etc/haproxy/tls/haproxy-tls.pem ssl-min-ver TLSv1.2 ssl-max-ver TLSv1.2 sigalgs RSA+SHA256
+    bind 127.0.0.1:8443 ssl crt /etc/haproxy/tls/haproxy-tls.crt ssl-min-ver TLSv1.2 ssl-max-ver TLSv1.2 sigalgs RSA+SHA256
     default_backend app
 
 backend app
