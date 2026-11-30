@@ -181,8 +181,8 @@ info = false
 # `aes-gcm`, `aes-key-wrap` (NIST SP 800-38F KW, RFC 3394), `aes-key-wrap-padding`
 # (NIST SP 800-38F KWP, RFC 5649) or `rsa-oaep` (SHA-256). The AES modes need an AES key
 # encryption key, `rsa-oaep` an RSA one. Unset: AES-GCM for an HSM AES key, RSA-OAEP
-# (SHA-256) for an HSM RSA key, AES-KWP for a software AES key; a software RSA key requires
-# `rsa-oaep`. Startup probing covers HSM AES keys only.
+# (SHA-256) for an HSM RSA key, AES-KWP for a software AES key, `CKM_RSA_AES_KEY_WRAP` (as
+# `rsa-oaep`) for a software RSA key. Startup probing covers HSM AES keys only.
 # key_encryption_key_wrapping_algorithm = "aes-key-wrap-padding"
 
 # Specifies which KMIP object types should be automatically unwrapped when retrieved.

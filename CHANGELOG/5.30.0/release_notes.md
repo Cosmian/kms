@@ -12,7 +12,7 @@ Full text of the `## [5.30.0]` entry of `CHANGELOG.md` as it was before it was c
 
 #### Database
 
-- Objects wrapped by the server `key_encryption_key` are bound to their database row: the wrapped plaintext carries the vendor attribute `x-cosmian-stored-uid` and an object whose binding is missing or names another row is refused. At every start with a `key_encryption_key` the server wraps the existing objects again, bound to their row (SQLite, PostgreSQL, MySQL, Redis-with-Findex), so no manual migration is needed. **Upgrade action:** stop every 5.29.0 instance before starting 5.30.0, because rows written by 5.29.0 are refused until the next restart of 5.30.0. With an RSA-OAEP `key_encryption_key`, the bound plaintext must fit one RSA-OAEP block: a 2048-bit KEK limits the UID of a stored key to about 58 characters; AES KEKs are not concerned ([#1519](https://github.com/Cosmian/kms/issues/1519))
+- Objects wrapped by the server `key_encryption_key` are bound to their database row: the wrapped plaintext carries the vendor attribute `x-cosmian-stored-uid` and an object whose binding is missing or names another row is refused. At every start with a `key_encryption_key` the server wraps the existing objects again, bound to their row (SQLite, PostgreSQL, MySQL, Redis-with-Findex), so no manual migration is needed. **Upgrade action:** stop every 5.29.0 instance before starting 5.30.0, because KEK-wrapped objects written by 5.29.0 after the first 5.30.0 start are refused until the `kek_row_bound` parameter is deleted and 5.30.0 restarted. A software RSA `key_encryption_key` wraps with `CKM_RSA_AES_KEY_WRAP`, so the UID length is not limited ([#1519](https://github.com/Cosmian/kms/issues/1519))
 
 ### 🔒 Security
 

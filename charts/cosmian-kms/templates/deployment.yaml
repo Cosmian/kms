@@ -18,9 +18,11 @@ metadata:
 spec:
   {{- with .Values.strategy }}
   strategy:
-    {{- toYaml . | nindent 4 }}
-    {{- if and (eq (.type | default "") "Recreate") (not .rollingUpdate) }}
+    {{- if eq (.type | default "") "Recreate" }}
+    type: Recreate
     rollingUpdate: null
+    {{- else }}
+    {{- toYaml . | nindent 4 }}
     {{- end }}
   {{- end }}
   {{- if not .Values.autoscaling.enabled }}
