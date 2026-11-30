@@ -94,17 +94,6 @@ issue_delegate() {
 # Export a certificate to PEM. Usage: export_pem <cert-id> <out-file>
 export_pem() { ckms certificates export "$2" --certificate-id "$1" --format pem >/dev/null; }
 
-# Assert that $1 (haystack) contains $2 (needle, extended-regex); else fail with $3.
-assert_contains() {
-  if ! grep -Eqi "$2" <<<"$1"; then
-    echo "----- unexpected output -----" >&2
-    echo "$1" >&2
-    echo "------------------------------" >&2
-    print_error "FAIL: $3 (expected to match: $2)"
-  fi
-  print_success "PASS: $3"
-}
-
 print_header "Step 2: OCSP disabled by default → 404"
 start_kms_ocsp "ocsp_enabled = false"
 GET_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" "${KMS_URL}/ocsp/AAA=")

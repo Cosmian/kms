@@ -155,16 +155,6 @@ est() {
   "${ESTCLIENT}" "${command}" -server "${SERVER}" -explicit "${WORKDIR}/tls-ca.crt" "$@"
 }
 
-assert_contains() {
-  if ! grep -Eqi "$2" <<<"$1"; then
-    echo "----- unexpected output -----" >&2
-    echo "$1" >&2
-    echo "-----------------------------" >&2
-    print_error "FAIL: $3 (expected to match: $2)"
-  fi
-  print_success "PASS: $3"
-}
-
 new_csr() { # <cn> <key-out> <csr-out>
   openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$1" -keyout "$2" -out "$3" 2>/dev/null
 }
