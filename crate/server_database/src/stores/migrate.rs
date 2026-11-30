@@ -27,6 +27,20 @@ pub(crate) const CERTIFICATE_SERIAL_TAG_BACKFILL_PARAM: &str = "certificate_seri
 /// Completion marker for the one-time sync of the stored JSON `State` with the lifecycle column.
 pub(crate) const STORED_STATE_SYNC_PARAM: &str = "stored_state_synced";
 
+/// Rows per `StoredStateSync` batch: bounds memory, and each committed batch survives a restart
+/// (already synced rows are skipped by `synced_state_json`).
+#[cfg(not(test))]
+pub(crate) const STATE_SYNC_BATCH: i64 = 1000;
+
+/// Small in tests so that the existing fixtures run several batches.
+#[cfg(test)]
+pub(crate) const STATE_SYNC_BATCH: i64 = 2;
+
+/// Whether a batch of `len` rows is the last one (shorter than [`STATE_SYNC_BATCH`]).
+pub(crate) fn is_last_state_sync_batch(len: usize) -> bool {
+    i64::try_from(len).is_ok_and(|len| len < STATE_SYNC_BATCH)
+}
+
 /// Oldest KMS release able to serve a database written by this binary. Bump only with an
 /// intentional breaking storage change (see the database-compatibility rules).
 pub(crate) const MIN_COMPATIBLE_VERSION: &str = "5.30.0";

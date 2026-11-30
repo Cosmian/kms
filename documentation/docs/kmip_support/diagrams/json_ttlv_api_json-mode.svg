@@ -92,15 +92,15 @@
     <text class="num" x="88" y="124" text-anchor="middle">1</text>
     <text class="lbl" x="535" y="148" text-anchor="middle">POST /kmip/2_1</text>
     <text class="lbl" x="535" y="164" text-anchor="middle">Create (JSON TTLV)</text>
-    <circle cx="368" cy="172" r="10" fill="#f14611"/>
-    <text class="num" x="368" y="176" text-anchor="middle">2</text>
+    <circle cx="373" cy="172" r="10" fill="#f14611"/>
+    <text class="num" x="373" y="176" text-anchor="middle">2</text>
     <text class="lbl" x="535" y="200" text-anchor="middle">CreateResponse</text>
     <text class="lbl" x="535" y="216" text-anchor="middle">(ObjectType, UniqueIdentifier)</text>
-    <circle cx="702" cy="224" r="10" fill="#f14611"/>
-    <text class="num" x="702" y="228" text-anchor="middle">3</text>
+    <circle cx="697" cy="224" r="10" fill="#f14611"/>
+    <text class="num" x="697" y="228" text-anchor="middle">3</text>
     <text class="lbl" x="250" y="252" text-anchor="middle">Prints request and response</text>
     <text class="lbl" x="250" y="268" text-anchor="middle">JSON TTLV, then the key UID</text>
-    <circle cx="412" cy="276" r="10" fill="#f14611"/>
-    <text class="num" x="412" y="280" text-anchor="middle">4</text>
+    <circle cx="407" cy="276" r="10" fill="#f14611"/>
+    <text class="num" x="407" y="280" text-anchor="middle">4</text>
   </g>
 </svg>

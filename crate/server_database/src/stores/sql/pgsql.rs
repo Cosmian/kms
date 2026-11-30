@@ -30,8 +30,9 @@ use crate::{
     migrate_block_cipher_mode_if_needed,
     stores::{
         migrate::{
-            DbParameters, MIGRATION_LOCK_TIMEOUT, Migrate, MigrationStep, certificate_serial_tag,
-            synced_state_json, wait_for_migration_lock,
+            DbParameters, MIGRATION_LOCK_TIMEOUT, Migrate, MigrationStep, STATE_SYNC_BATCH,
+            certificate_serial_tag, is_last_state_sync_batch, synced_state_json,
+            wait_for_migration_lock,
         },
         pgsql_queries,
         sql::{
@@ -552,43 +553,56 @@ impl PgPool {
         tx.commit().await.map_err(DbError::from)
     }
 
-    /// Same transactional shape as the wrapping-key backfill.
+    /// One transaction per batch (keyset pagination on `id`): the step is idempotent, so an
+    /// interrupted run resumes and the marker is set only after the last batch.
     async fn sync_stored_state(&self) -> DbResult<()> {
         let mut client = pg_get_client(&self.pool).await?;
-        let tx = client.transaction().await.map_err(DbError::from)?;
-        let update_stmt = tx
-            .prepare(get_pgsql_query!("update-object-state-json"))
-            .await
-            .map_err(DbError::from)?;
-        let rows = tx
-            .query(get_pgsql_query!("select-objects-state-sync"), &[])
-            .await
-            .map_err(DbError::from)?;
-        for row in &rows {
-            let id: String = row.try_get(0).map_err(DbError::from)?;
-            let object_json: String = row.try_get(1).map_err(DbError::from)?;
-            let Json(read_attributes): Json<serde_json::Value> =
-                row.try_get(2).map_err(DbError::from)?;
-            let state: String = row.try_get(3).map_err(DbError::from)?;
-            if let Some((object, attributes)) =
-                synced_state_json(&id, &state, &object_json, read_attributes.clone())
-            {
-                tx.execute(
-                    &update_stmt,
-                    &[
-                        &object,
-                        &Json(attributes),
-                        &id,
-                        &object_json,
-                        &Json(read_attributes),
-                        &state,
-                    ],
+        let mut after = String::new();
+        loop {
+            let tx = client.transaction().await.map_err(DbError::from)?;
+            let update_stmt = tx
+                .prepare(get_pgsql_query!("update-object-state-json"))
+                .await
+                .map_err(DbError::from)?;
+            let rows = tx
+                .query(
+                    get_pgsql_query!("select-objects-state-sync"),
+                    &[&after, &STATE_SYNC_BATCH],
                 )
                 .await
                 .map_err(DbError::from)?;
+            for row in &rows {
+                let id: String = row.try_get(0).map_err(DbError::from)?;
+                let object_json: String = row.try_get(1).map_err(DbError::from)?;
+                let Json(read_attributes): Json<serde_json::Value> =
+                    row.try_get(2).map_err(DbError::from)?;
+                let state: String = row.try_get(3).map_err(DbError::from)?;
+                if let Some((object, attributes)) =
+                    synced_state_json(&id, &state, &object_json, read_attributes.clone())
+                {
+                    tx.execute(
+                        &update_stmt,
+                        &[
+                            &object,
+                            &Json(attributes),
+                            &id,
+                            &object_json,
+                            &Json(read_attributes),
+                            &state,
+                        ],
+                    )
+                    .await
+                    .map_err(DbError::from)?;
+                }
+            }
+            tx.commit().await.map_err(DbError::from)?;
+            match rows.last() {
+                Some(last) if !is_last_state_sync_batch(rows.len()) => {
+                    after = last.try_get(0).map_err(DbError::from)?;
+                }
+                _ => return Ok(()),
             }
         }
-        tx.commit().await.map_err(DbError::from)
     }
 
     /// Same transactional shape as the wrapping-key backfill.

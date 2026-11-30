@@ -98,6 +98,37 @@ def check_svg(path: Path) -> list[str]:
         f"class .{c} used but not defined in <style>"
         for c in sorted(used - set(re.findall(r'\.([\w-]+)', css)))
     ]
+    if 'life' in used:
+        errors += check_step_badges(root, css)
+    return errors
+
+
+def check_step_badges(root: ET.Element, css: str) -> list[str]:
+    """Sequence diagrams: one standard badge per message (rules: diagrams.instructions.md)."""
+    errors: list[str] = []
+    messages = sum(
+        1 for e in root.iter(f"{SVG_NS}path") if 'edge' in e.get('class', '').split()
+    )
+    badges = [e for e in root.iter(f"{SVG_NS}circle") if e.get('r') == '10']
+    if len(badges) != messages:
+        errors.append(
+            f"sequence diagram: {len(badges)} step badges for {messages} messages"
+        )
+    if any(
+        local(c.tag) in ('circle', 'text')
+        for t in root.iter(f"{SVG_NS}text")
+        for c in t
+    ):
+        errors.append(
+            'step badge nested inside a <text> element (not drawn by browsers)'
+        )
+    if any(e.get('fill') != '#f14611' for e in badges):
+        errors.append('step badge must be r=10 fill #f14611')
+    if not re.search(
+        r'\.num\s*\{\s*font-size:\s*12px;\s*font-weight:\s*700;\s*fill:\s*#fff\s*;?\s*\}',
+        css,
+    ):
+        errors.append('.num must be font-size:12px;font-weight:700;fill:#fff')
     return errors
 
 

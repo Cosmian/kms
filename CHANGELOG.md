@@ -11,7 +11,7 @@ The complete text of this entry before it was summarised is kept in [release_not
 ### ⚠️ Breaking Changes
 
 - `vault_auth_verifier_url` receives standard Vault paths: the KMS calls `GET <url>/v1/auth/token/lookup-self` and forwards `/v1/auth/*` unchanged. **Upgrade action:** point it at an OpenBao/Vault server or at a Cosmian Auth Verifier that serves `/v1/auth/*`; upgrade an older Auth Verifier together with the KMS ([#863](https://github.com/Cosmian/kms/issues/863), [feat_kv-secret-store](CHANGELOG/5.30.0/feat_kv-secret-store.md))
-- Objects wrapped by the server `key_encryption_key` are bound to their database row (vendor attribute `x-cosmian-stored-uid`); the server re-wraps existing objects at start, so no manual migration is needed. **Upgrade action:** stop every 5.29.0 instance before starting 5.30.0; with an RSA-OAEP key encryption key, a 2048-bit KEK limits stored-key UIDs to about 58 characters ([#1519](https://github.com/Cosmian/kms/issues/1519), [fix_bind-sql-objects-to-row-1519](CHANGELOG/5.30.0/fix_bind-sql-objects-to-row-1519.md))
+- Objects wrapped by the server `key_encryption_key` are bound to their database row (vendor attribute `x-cosmian-stored-uid`); the server re-wraps existing objects at start, so no manual migration is needed. **Upgrade action:** stop every 5.29.0 instance before starting 5.30.0; KEK-wrapped objects a 5.29.0 node writes after the first 5.30.0 start are refused until the `kek_row_bound` database parameter is deleted and 5.30.0 restarted ([#1519](https://github.com/Cosmian/kms/issues/1519), [fix_bind-sql-objects-to-row-1519](CHANGELOG/5.30.0/fix_bind-sql-objects-to-row-1519.md))
 
 ### 🔒 Security
 

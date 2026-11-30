@@ -18,7 +18,7 @@ The **Eviden KMS** presents some unique features, such as:
 - **Databases**: [Oracle Database TDE](./documentation/docs/integrations/databases/oracle_tde.md), [Microsoft SQL Server External (EKM)](./documentation/docs/integrations/databases/ms_sql_server.md), [MongoDB](./documentation/docs/integrations/databases/mongodb.md), [MySQL Enterprise](./documentation/docs/integrations/databases/mysql.md), [PostgreSQL Percona](./documentation/docs/integrations/databases/percona.md), and [EDB Postgres Advanced Server TDE](./documentation/docs/integrations/databases/edb_postgres_tde.md).
 - **Disk encryption**: [Veracrypt](./documentation/docs/integrations/disk_encryption/veracrypt.md), [LUKS](./documentation/docs/integrations/disk_encryption/luks.md), and [Cryhod](./documentation/docs/integrations/disk_encryption/cryhod.md), all backed by the [PKCS#11 v3.0 provider module](./documentation/docs/integrations/pkcs11_provider.md).
 - **Big Data**: [Snowflake Native App](./documentation/docs/integrations/big_data/snowflake_native_app/index.md) and [PySpark/Databricks Python UDF](./documentation/docs/integrations/big_data/user_defined_function_for_pyspark_databricks_in_python/index.md) for large-scale data encryption.
-- **Storage integrations**: [VMware vCenter Trust Key Provider](./documentation/docs/integrations/storage/vcenter.md), [Synology DSM](./documentation/docs/integrations/storage/synology_dsm.md), [VAST Data](./documentation/docs/integrations/storage/vast_data.md), and [Veeam Backup & Replication](./documentation/docs/integrations/storage/veeam.md).
+- **Storage integrations**: [VMware vCenter Trust Key Provider](./documentation/docs/integrations/storage/vcenter.md), [Synology DSM](./documentation/docs/integrations/storage/synology_dsm.md), [VAST Data](./documentation/docs/integrations/storage/vast_data.md), [Veeam Backup & Replication](./documentation/docs/integrations/storage/veeam.md), [Dell Data Domain](./documentation/docs/integrations/storage/dell_data_domain.md), and [Dell SAN storage](./documentation/docs/integrations/storage/dell_san_storage.md).
 - **Container Orchestration**: [Kubernetes KMS Provider Plugin](./documentation/docs/integrations/kubernetes/index.md) — etcd Secrets encrypted at rest via the KMS v2 API.
 - **Infrastructure as Code**: [Terraform / OpenTofu Provider](./documentation/docs/integrations/terraform.md) — manage keys, certificates, and access rights as code; published on the [Terraform Registry](https://registry.terraform.io/providers/Cosmian/kms).
 - **Network appliances**: [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md).
@@ -234,6 +234,8 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | Synology DSM   | NAS volume encryption via KMIP ([docs](./documentation/docs/integrations/storage/synology_dsm.md))     | 1.2          | ✅      |
 | VAST Data      | Storage encryption EKM via KMIP ([docs](./documentation/docs/integrations/storage/vast_data.md))       | 1.4          | ✅      |
 | Veeam Backup   | Backup encryption key management via KMIP ([docs](./documentation/docs/integrations/storage/veeam.md)) | 1.4          | ✅      |
+| Dell Data Domain | DD Encryption external key manager via KMIP ([docs](./documentation/docs/integrations/storage/dell_data_domain.md)) | 1.2 | ✅ |
+| Dell SAN storage | PowerStore / PowerMax / Unity XT D@RE via KMIP, pending Dell E-Lab qualification ([docs](./documentation/docs/integrations/storage/dell_san_storage.md)) | 1.2 | 🚧 |
 
 ### 🗃️ Big Data
 

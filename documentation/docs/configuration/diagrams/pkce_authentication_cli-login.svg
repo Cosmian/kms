@@ -113,19 +113,19 @@
     <text class="num" x="53" y="328" text-anchor="middle">3</text>
     <text class="lbl" x="237" y="360" text-anchor="middle">Access and ID tokens</text>
     <text class="lbl" x="237" y="376" text-anchor="middle">(verifier matches the challenge)</text>
-    <circle cx="422" cy="384" r="10" fill="#f14611"/>
-    <text class="num" x="422" y="388" text-anchor="middle">4</text>
+    <circle cx="417" cy="384" r="10" fill="#f14611"/>
+    <text class="num" x="417" y="388" text-anchor="middle">4</text>
     <text class="lbl" x="567" y="420" text-anchor="middle">Request with Authorization: Bearer &lt;JWT&gt;</text>
     <circle cx="53" cy="428" r="10" fill="#f14611"/>
     <text class="num" x="53" y="432" text-anchor="middle">5</text>
     <text class="lbl" x="567" y="464" text-anchor="middle">Fetch the JWKS to verify the signature</text>
-    <circle cx="757" cy="472" r="10" fill="#f14611"/>
-    <text class="num" x="757" y="476" text-anchor="middle">6</text>
+    <circle cx="752" cy="472" r="10" fill="#f14611"/>
+    <text class="num" x="752" y="476" text-anchor="middle">6</text>
     <text class="lbl" x="567" y="508" text-anchor="middle">Signing keys (JWKS)</text>
-    <circle cx="378" cy="516" r="10" fill="#f14611"/>
-    <text class="num" x="378" y="520" text-anchor="middle">7</text>
+    <circle cx="383" cy="516" r="10" fill="#f14611"/>
+    <text class="num" x="383" y="520" text-anchor="middle">7</text>
     <text class="lbl" x="237" y="612" text-anchor="middle">Response</text>
-    <circle cx="757" cy="620" r="10" fill="#f14611"/>
-    <text class="num" x="757" y="624" text-anchor="middle">8</text>
+    <circle cx="752" cy="620" r="10" fill="#f14611"/>
+    <text class="num" x="752" y="624" text-anchor="middle">8</text>
   </g>
 </svg>

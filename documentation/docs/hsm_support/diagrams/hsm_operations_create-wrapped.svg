@@ -109,8 +109,6 @@
     <circle cx="95" cy="112" r="10" fill="#f14611"/>
     <text class="num" x="95" y="116" text-anchor="middle">1</text>
     <text class="lbl" x="368" y="172">Check grants</text>
-    <circle cx="290" cy="156" r="10" fill="#f14611"/>
-    <text class="num" x="290" y="160" text-anchor="middle">2</text>
     <text class="lbl" x="409.5" y="206" text-anchor="middle">Wrap the new key</text>
     <circle cx="295" cy="214" r="10" fill="#f14611"/>
     <text class="num" x="295" y="218" text-anchor="middle">3</text>
@@ -122,6 +120,8 @@
     <circle cx="295" cy="302" r="10" fill="#f14611"/>
     <text class="num" x="295" y="306" text-anchor="middle">5</text>
     <text class="lbl" x="214.5" y="338" text-anchor="middle">Unique identifier</text>
+    <circle cx="290" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="160" text-anchor="middle">2</text>
     <circle cx="329" cy="346" r="10" fill="#f14611"/>
     <text class="num" x="329" y="350" text-anchor="middle">6</text>
   </g>
