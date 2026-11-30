@@ -38,6 +38,8 @@ for the configuration and behavior specific to each.
 
 Enabling the pipeline is shared by both backends; each backend then needs its own path or URL.
 
+`cosmian_kms configure` (step 8) can write this section for you, including the signed checkpoints.
+
 === "TOML configuration file"
 
     ```toml

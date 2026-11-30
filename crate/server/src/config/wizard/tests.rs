@@ -12,6 +12,7 @@ use openssl::{nid::Nid, pkey::PKey, x509::X509};
 use tempfile::TempDir;
 
 use super::{
+    audit_wizard::{AuditBackend, AuditCheckpointAnswers, build_audit_config, validate_tsa_url},
     cert_gen::{CertGenOptions, generate_self_signed_pki},
     profile_wizard::{
         DeploymentProfile, NodeLocation, ProfileAnswers, allowed_databases, profile_notes,
@@ -457,4 +458,55 @@ fn test_profile_notes() {
         profile_notes(DeploymentProfile::SingleNode, RegionRole::Leader).len(),
         1
     );
+}
+
+/// The audit step yields a config that survives the TOML round trip with the signing key,
+/// intervals and TSA URL under `[audit.checkpoint]`.
+#[test]
+fn test_audit_wizard_checkpoint_round_trip() {
+    let audit = build_audit_config(
+        AuditBackend::Postgres {
+            url: "postgresql://u:p@h/audit".to_owned(),
+            instance_id: "kms-1".to_owned(),
+        },
+        Some(AuditCheckpointAnswers {
+            signing_key: "audit-key".to_owned(),
+            every_events: 10,
+            every_seconds: 20,
+            tsa_url: Some("https://tsa.example.com/tsr".to_owned()),
+        }),
+    );
+    let toml = toml::to_string_pretty(&ClapConfig {
+        audit,
+        ..ClapConfig::default()
+    })
+    .expect("serialize");
+    let back: ClapConfig = toml::from_str(&toml).expect("deserialize");
+    let cp = &back.audit.checkpoint;
+    assert!(back.audit.audit_enable);
+    assert_eq!(cp.audit_signing_key.as_deref(), Some("audit-key"));
+    assert_eq!(
+        (cp.audit_checkpoint_events, cp.audit_checkpoint_seconds),
+        (10, 20)
+    );
+    assert_eq!(
+        cp.audit_tsa_url.as_deref(),
+        Some("https://tsa.example.com/tsr")
+    );
+    assert_eq!(
+        back.audit.postgres.audit_instance_id.as_deref(),
+        Some("kms-1")
+    );
+    assert!(back.audit.file.audit_file_path.is_none());
+
+    let file_only = build_audit_config(AuditBackend::File(None), None);
+    assert!(file_only.audit_enable && file_only.checkpoint.audit_signing_key.is_none());
+}
+
+#[test]
+fn test_audit_wizard_tsa_url_validation() {
+    validate_tsa_url("https://tsa.example.com/tsr").expect("https accepted");
+    validate_tsa_url("http://tsa.example.com").expect("http accepted");
+    assert!(validate_tsa_url("ftp://tsa.example.com").is_err());
+    assert!(validate_tsa_url("https://user:pw@tsa.example.com/tsr").is_err());
 }
