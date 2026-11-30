@@ -51,6 +51,8 @@ const OID_SIGNING_TIME: &str = "1.2.840.113549.1.9.5";
 pub struct VerifiedSignature {
     /// The certificate of the first signer.
     pub signer: X509,
+    /// The certificates of all the signers, in message order (the first is `signer`).
+    pub signers: Vec<X509>,
     /// The `signingTime` signed attribute of the first signer (RFC 3339), if present.
     /// It is claimed by the signer: it is not a trusted timestamp.
     pub signing_time: Option<String>,
@@ -139,6 +141,8 @@ fn signer_infos(cms: &CmsContentInfo) -> CryptoResult<Vec<*mut CMS_SignerInfo>> 
     // SAFETY: `cms` is live; the returned stack is owned by it.
     let stack = unsafe { super::cms_ffi::CMS_get0_SignerInfos(cms.as_ptr()) };
     if stack.is_null() {
+        // `CMS_get0_SignerInfos` queued an error: do not leave it for the next operation
+        drop(openssl::error::ErrorStack::get());
         crypto_bail!("CMS: the message is not a SignedData");
     }
     // SAFETY: `stack` is a valid stack owned by `cms`.
@@ -169,6 +173,12 @@ pub enum SignatureScheme {
 }
 
 impl SignatureScheme {
+    /// Whether the scheme is an RSA one (PKCS#1 v1.5 or PSS), as opposed to ECDSA.
+    #[must_use]
+    pub const fn is_rsa(self) -> bool {
+        matches!(self, Self::RsaPkcs1v15 | Self::RsaPss)
+    }
+
     /// The scheme [`sign`] uses with a key of type `key`: RSASSA-PKCS1-v1_5 or ECDSA.
     #[must_use]
     pub const fn of_key(key: Id) -> Option<Self> {
@@ -189,6 +199,24 @@ pub struct SignerAlgorithms {
     pub scheme: SignatureScheme,
 }
 
+/// The signature scheme declared by the `SignerInfo` `si`.
+fn signature_scheme(si: *mut CMS_SignerInfo) -> CryptoResult<SignatureScheme> {
+    Ok(match signer_signature_algorithm(si) {
+        Nid::RSAENCRYPTION
+        | Nid::SHA256WITHRSAENCRYPTION
+        | Nid::SHA384WITHRSAENCRYPTION
+        | Nid::SHA512WITHRSAENCRYPTION => SignatureScheme::RsaPkcs1v15,
+        Nid::RSASSAPSS => SignatureScheme::RsaPss,
+        Nid::ECDSA_WITH_SHA256 | Nid::ECDSA_WITH_SHA384 | Nid::ECDSA_WITH_SHA512 => {
+            SignatureScheme::Ecdsa
+        }
+        other => crypto_bail!(
+            "CMS: the signature algorithm {} is not supported",
+            other.short_name().unwrap_or("unknown")
+        ),
+    })
+}
+
 /// The digest and signature scheme of every signer of a `SignedData`, read from the message
 /// without verifying it, so that they can be checked against a policy first.
 ///
@@ -200,21 +228,7 @@ pub fn signer_algorithms(der: &[u8]) -> CryptoResult<Vec<SignerAlgorithms>> {
     signer_infos(&cms)?
         .into_iter()
         .map(|si| {
-            let signature = signer_signature_algorithm(si);
-            let scheme = match signature {
-                Nid::RSAENCRYPTION
-                | Nid::SHA256WITHRSAENCRYPTION
-                | Nid::SHA384WITHRSAENCRYPTION
-                | Nid::SHA512WITHRSAENCRYPTION => SignatureScheme::RsaPkcs1v15,
-                Nid::RSASSAPSS => SignatureScheme::RsaPss,
-                Nid::ECDSA_WITH_SHA256 | Nid::ECDSA_WITH_SHA384 | Nid::ECDSA_WITH_SHA512 => {
-                    SignatureScheme::Ecdsa
-                }
-                other => crypto_bail!(
-                    "CMS: the signature algorithm {} is not supported",
-                    other.short_name().unwrap_or("unknown")
-                ),
-            };
+            let scheme = signature_scheme(si)?;
             Ok(SignerAlgorithms {
                 digest: signer_digest(si),
                 scheme,
@@ -302,22 +316,34 @@ pub fn verify(
         ));
     }
 
-    let mut first = None;
-    for &each in &signer_infos {
+    let mut signers = Vec::with_capacity(signer_infos.len());
+    let mut signing_time = None;
+    for (index, &each) in signer_infos.iter().enumerate() {
         let signer = signer_certificate(each)?;
         if let Err(reason) = ensure_signing_certificate(&signer) {
             return Ok(Err(reason.to_string()));
         }
-        if first.is_none() {
-            let signing_time = get_attr(each, OID_SIGNING_TIME)?.and_then(|time| rfc3339(&time));
-            first = Some((signer, signing_time));
+        // OpenSSL verifies an EC or DSA signature without looking at the declared algorithm:
+        // it must agree with the key, or a policy checked on the declared one would be moot.
+        let scheme = signature_scheme(each)?;
+        if SignatureScheme::of_key(signer.public_key()?.id())
+            .is_none_or(|expected| expected.is_rsa() != scheme.is_rsa())
+        {
+            return Ok(Err(
+                "the signature algorithm does not match the signer key".to_owned()
+            ));
         }
+        if index == 0 {
+            signing_time = get_attr(each, OID_SIGNING_TIME)?.and_then(|time| rfc3339(&time));
+        }
+        signers.push(signer);
     }
-    let Some((signer, signing_time)) = first else {
+    let Some(signer) = signers.first().cloned() else {
         crypto_bail!("CMS: the SignedData has no signer");
     };
     Ok(Ok(VerifiedSignature {
         signer,
+        signers,
         signing_time,
     }))
 }
@@ -672,10 +698,7 @@ mod tests {
         )
         .unwrap();
         let reason = verify(&mixed, None, &trusted).unwrap().unwrap_err();
-        assert!(
-            reason.contains("keyUsage") || reason.contains("sign"),
-            "{reason}"
-        );
+        assert!(reason.contains("keyUsage"), "{reason}");
     }
 
     #[test]

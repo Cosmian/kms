@@ -34,7 +34,10 @@ use openssl::{asn1::Asn1Time, hash::MessageDigest, nid::Nid, pkey::Id, symm::Cip
 use zeroize::Zeroizing;
 
 use super::{
-    CryptoOpSpec, algorithm_policy::enforce_kmip_algorithm_policy_for_request,
+    CryptoOpSpec,
+    algorithm_policy::{
+        enforce_kmip_algorithm_policy_for_public_key, enforce_kmip_algorithm_policy_for_request,
+    },
     check_role_permission,
 };
 use crate::{
@@ -139,6 +142,9 @@ fn signature_parameters(scheme: SignatureScheme, digest: Nid) -> KResult<Cryptog
 
 /// The policy for creating the signature `scheme` with `digest` (KMIP `Sign`).
 fn enforce_sign_policy(kms: &KMS, scheme: SignatureScheme, digest: Nid) -> KResult<()> {
+    if kms.params.kmip_policy.policy_id.is_none() {
+        return Ok(());
+    }
     enforce_algorithm_policy(
         kms,
         &Operation::Sign(Sign {
@@ -150,6 +156,9 @@ fn enforce_sign_policy(kms: &KMS, scheme: SignatureScheme, digest: Nid) -> KResu
 
 /// The policy for the signatures of a message being verified (KMIP `SignatureVerify`).
 fn enforce_verify_policy(kms: &KMS, signers: &[cms::SignerAlgorithms]) -> KResult<()> {
+    if kms.params.kmip_policy.policy_id.is_none() {
+        return Ok(());
+    }
     for signer in signers {
         enforce_algorithm_policy(
             kms,
@@ -186,6 +195,9 @@ fn key_transport_parameters(transport: KeyTransport) -> KResult<CryptographicPar
 /// a KMIP `Encrypt` when `create`, a `Decrypt` otherwise. The key transports are those CMS
 /// chooses (RSAES-OAEP with SHA-256) or those the message being opened declares.
 fn enforce_envelope_policy(kms: &KMS, create: bool, transports: &[KeyTransport]) -> KResult<()> {
+    if kms.params.kmip_policy.policy_id.is_none() {
+        return Ok(());
+    }
     let content = CryptographicParameters {
         cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
         block_cipher_mode: Some(BlockCipherMode::CBC),
@@ -489,11 +501,24 @@ pub(crate) async fn cms_verify(
     })?;
     enforce_verify_policy(kms, &signers)?;
     let ca = load_certificate(kms, ca_certificate_id, user, false).await?;
-    cms::verify(der, data, &[ca]).map_err(|e| {
+    let verified = cms::verify(der, data, &[ca]).map_err(|e| {
         // the OpenSSL error stack is for the server log, not for the caller
         debug!("CMS verify: invalid message: {e}");
         KmsError::InvalidRequest("CMS verify: the message is not a usable SignedData".to_owned())
-    })
+    })?;
+    if let Ok(verified) = &verified {
+        // the public key of every signer (size, curve) is checked like a `SignatureVerify` key
+        for signer in &verified.signers {
+            let key = signer.public_key()?;
+            enforce_kmip_algorithm_policy_for_public_key(
+                &kms.params,
+                "SignatureVerify",
+                &key,
+                None,
+            )?;
+        }
+    }
+    Ok(verified)
 }
 
 /// Create a CMS `EnvelopedData` of `data` for the certificates `recipient_ids`, which the caller
@@ -521,6 +546,11 @@ pub(crate) async fn cms_envelope(
     let mut recipients = Vec::with_capacity(recipient_ids.len());
     for uid in recipient_ids {
         recipients.push(load_certificate(kms, uid, user, true).await?);
+    }
+    for recipient in &recipients {
+        // the recipient key (size) is checked like the key of a KMIP `Encrypt`
+        let key = recipient.public_key()?;
+        enforce_kmip_algorithm_policy_for_public_key(&kms.params, "Encrypt", &key, None)?;
     }
     cms::envelope(&recipients, data, cipher)
         .map_err(|e| KmsError::InvalidRequest(format!("CMS envelope: {e}")))

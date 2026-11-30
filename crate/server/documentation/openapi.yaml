@@ -3889,6 +3889,8 @@ paths:
           description: The caller is not allowed to use the cryptographic operations
         '404':
           description: The CA certificate does not exist, or the caller has no right on it
+        '422':
+          description: A signature algorithm refused by the algorithm policy
 
   /v1/cms/envelope:
     post:
@@ -3954,7 +3956,7 @@ paths:
         '404':
           description: The key does not exist, or the caller has no right on it
         '422':
-          description: Decryption failed, or unusable key
+          description: Decryption failed, unusable key, or an algorithm refused by the algorithm policy
 
   /v1/crypto/mac:
     post:
