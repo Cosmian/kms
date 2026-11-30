@@ -74,6 +74,7 @@ KMIP_INTEROP = {
     'interop:kmip-go',
     'interop:kmipkit',
     'interop:mongodb',
+    'interop:nfs-ganesha',
     'interop:openbao-kmip',
     'interop:percona-pg-tde',
     'interop:pykmip',
@@ -161,6 +162,7 @@ FULL_SUITES = [
     *leg('interop:kmip-go', *BOTH),
     *leg('interop:kmipkit', 'non-fips'),
     *leg('interop:mongodb', 'non-fips'),
+    *leg('interop:nfs-ganesha', 'non-fips'),
     *leg('interop:openbao', *BOTH),
     *leg('interop:openbao-auth-verifier', *BOTH),
     *leg('interop:openbao-kmip', *BOTH),
@@ -477,6 +479,12 @@ class TestScripts(unittest.TestCase):
     def test_interop_script_runs_only_its_suite(self) -> None:
         self.assertEqual(
             run('.mise/scripts/test/interop/test_iris.sh'), {'interop:iris'}
+        )
+
+    def test_nfs_ganesha_files_run_only_its_suite(self) -> None:
+        self.assertEqual(
+            run('.mise/scripts/docker/nfs_ganesha/Dockerfile'),
+            {'interop:nfs-ganesha'},
         )
 
     def test_hsm_task_script(self) -> None:
@@ -964,6 +972,7 @@ UNIT_SAMPLES = {
     'interop:kmip-go': '.mise/tasks/test/interop/kmip-go',
     'interop:kmipkit': '.mise/tasks/test/interop/kmipkit',
     'interop:mongodb': '.mise/tasks/test/interop/mongodb',
+    'interop:nfs-ganesha': '.mise/tasks/test/interop/nfs-ganesha',
     'interop:openbao': '.mise/tasks/test/interop/openbao',
     'interop:openbao-auth-verifier': '.mise/tasks/test/interop/openbao-auth-verifier',
     'interop:openbao-kmip': '.mise/tasks/test/interop/openbao-kmip',
@@ -1406,6 +1415,7 @@ class Main(unittest.TestCase):
         _, tag = self.run_all('--event', 'tag')
         _, dispatch = self.run_all('--event', 'workflow_dispatch')
         self.assertEqual((len(tag), len(dispatch)), (74, 75))
+        self.assertEqual((len(tag), len(dispatch)), (70, 71))
 
     def test_fork_pr_without_secrets_drops_cloud_and_windows(self) -> None:
         self.run_main(
