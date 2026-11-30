@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{
@@ -204,6 +206,10 @@ pub(crate) const KEK_ROW_BOUND_PARAM: &str = "kek_row_bound";
 /// Cluster lock serializing the binding pass across server replicas.
 const BIND_STORED_OBJECTS_LOCK: &str = "bind-stored-objects";
 
+/// Maximum time a starting replica waits for another replica's row-binding pass.
+const BIND_LOCK_TIMEOUT: Duration = Duration::from_mins(31);
+const BIND_LOCK_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
 /// Startup backfill of the row binding (see [`bind_to_row`]): wrap again, bound to their row,
 /// the objects wrapped by the server `key_encryption_key` before binding existed, so that unbound
 /// rows can then be refused on read.
@@ -211,8 +217,9 @@ const BIND_STORED_OBJECTS_LOCK: &str = "bind-stored-objects";
 /// The scan is skipped once the [`KEK_ROW_BOUND_PARAM`] marker equals the current KEK UID: it is
 /// written only when no row hit an error, so a failed row is retried at the next start, and a new KEK
 /// UID reruns the pass once. Rows bound to another row are logged, not counted as failures: they
-/// never change, so they would otherwise force a full scan at every start. A cluster lock lets one replica run it; the others do not wait, so
-/// rows that replica has not bound yet keep failing on read until it binds them.
+/// never change, so they would otherwise force a full scan at every start. A cluster lock lets one
+/// replica run the scan while concurrent replicas wait for [`KEK_ROW_BOUND_PARAM`] (or take over
+/// the lock if the holder failed) before opening traffic.
 ///
 /// An object whose binding names another row was moved: it is left untouched and fails on read.
 /// A row that cannot be bound is logged and the scan goes on, then startup fails (the marker stays
@@ -227,19 +234,58 @@ pub(crate) async fn bind_stored_objects(kms: &KMS) -> KResult<()> {
         info!("stored objects already bound for KEK {kek}: skipping the scan");
         return Ok(());
     }
-    let mut outcome = None;
-    let slot = &mut outcome;
-    let ran = kms
-        .database
-        .with_cron_lock(BIND_STORED_OBJECTS_LOCK, move || async move {
-            *slot = Some(bind_all_wrapped_by(kms, kek).await);
-        })
-        .await?;
-    if !ran {
-        info!("another server instance is binding stored objects: skipping");
-        return Ok(());
-    }
-    outcome.unwrap_or(Ok(()))
+    wait_and_bind(
+        BIND_LOCK_TIMEOUT,
+        BIND_LOCK_POLL_INTERVAL,
+        async || marker_matches(kms, kek).await,
+        async || {
+            let mut outcome = None;
+            let slot = &mut outcome;
+            let ran = kms
+                .database
+                .with_cron_lock(BIND_STORED_OBJECTS_LOCK, move || async move {
+                    *slot = Some(bind_all_wrapped_by(kms, kek).await);
+                })
+                .await?;
+            if !ran {
+                return Ok(None);
+            }
+            Ok(outcome)
+        },
+    )
+    .await
+}
+
+pub(crate) async fn wait_and_bind(
+    max_wait: Duration,
+    poll_interval: Duration,
+    mut is_bound: impl AsyncFnMut() -> KResult<bool>,
+    mut try_bind_under_lock: impl AsyncFnMut() -> KResult<Option<KResult<()>>>,
+) -> KResult<()> {
+    let mut logged_wait = false;
+    tokio::time::timeout(max_wait, async {
+        loop {
+            if is_bound().await? {
+                return Ok(());
+            }
+            if let Some(outcome) = try_bind_under_lock().await? {
+                return outcome;
+            }
+            if !logged_wait {
+                info!("waiting for another server instance to finish binding stored objects");
+                logged_wait = true;
+            }
+            // Poll interval while another KMS replica holds the row-binding cluster lock.
+            tokio::time::sleep(poll_interval).await;
+        }
+    })
+    .await
+    .map_err(|error| {
+        KmsError::ServerError(format!(
+            "timed out after {max_wait:?} waiting for lock '{BIND_STORED_OBJECTS_LOCK}' while \
+             another KMS instance binds stored objects ({error})"
+        ))
+    })?
 }
 
 async fn marker_matches(kms: &KMS, kek: &str) -> KResult<bool> {
