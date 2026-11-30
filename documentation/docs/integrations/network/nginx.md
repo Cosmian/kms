@@ -91,10 +91,13 @@ activate = 1
 [pkcs11_sect]
 module = /path/to/ossl-modules/pkcs11.so
 pkcs11-module-path = /path/to/libcosmian_pkcs11.so
+pkcs11-module-quirks = no-operation-state
 activate = 1
 ```
 
 `module` is the `pkcs11-provider` OpenSSL module (`pkcs11.dylib` on macOS); `pkcs11-module-path` is the Eviden KMS PKCS#11 library. The library reads the KMS URL and credentials from the `ckms` configuration: set `CKMS_CONF` in nginx's environment if it is not `~/.cosmian/ckms.toml`.
+
+`pkcs11-module-quirks = no-operation-state` is required: `libcosmian_pkcs11` does not implement `C_GetOperationState`, and without the quirk `pkcs11-provider` 0.5 calls it whenever OpenSSL duplicates a signing context (every TLS 1.2 key exchange). The failed call leaves an error on the OpenSSL error queue, so nginx treats the pending handshake as failed and closes the connection (`SSL_do_handshake() failed ... Error returned by C_GetOperationState` in the nginx error log).
 
 Do not name an environment variable `PKCS11_PROVIDER_MODULE`: `pkcs11-provider` reads it and overrides `pkcs11-module-path` with its value.
 
