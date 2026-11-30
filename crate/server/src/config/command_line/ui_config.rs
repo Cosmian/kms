@@ -13,10 +13,9 @@ pub fn get_default_ui_dist_path() -> String {
     if let Some(path) = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|p| p.join("ui")))
+        && path.join("index.html").exists()
     {
-        if path.join("index.html").exists() {
-            return path.to_string_lossy().into_owned();
-        }
+        return path.to_string_lossy().into_owned();
     }
     std::env::var("LOCALAPPDATA").map_or_else(
         |_| String::from("C:\\ProgramData\\cosmian\\ui"),
