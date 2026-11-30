@@ -86,27 +86,29 @@ Possible values:  `"true", "false"`
 
 **`hash`** [[23]](#23-ckms-hash)  Hash arbitrary data.
 
-**`mac`** [[24]](#24-ckms-mac)  MAC utilities: compute or verify a MAC value.
+**`inventory`** [[24]](#24-ckms-inventory)  Export the inventory of the keys and certificates managed by the KMS
 
-**`rng`** [[25]](#25-ckms-rng)  RNG utilities: retrieve random bytes or seed RNG
+**`mac`** [[25]](#25-ckms-mac)  MAC utilities: compute or verify a MAC value.
 
-**`server`** [[26]](#26-ckms-server)  Server-related commands
+**`rng`** [[26]](#26-ckms-rng)  RNG utilities: retrieve random bytes or seed RNG
 
-**`rsa`** [[27]](#27-ckms-rsa)  Manage RSA keys. Encrypt and decrypt data using RSA keys
+**`server`** [[27]](#27-ckms-server)  Server-related commands
 
-**`opaque-object`** [[28]](#28-ckms-opaque-object)  Create, import, export, revoke and destroy Opaque Objects
+**`rsa`** [[28]](#28-ckms-rsa)  Manage RSA keys. Encrypt and decrypt data using RSA keys
 
-**`pkcs11`** [[29]](#29-ckms-pkcs11)  Verify PKCS#11 shared library integration
+**`opaque-object`** [[29]](#29-ckms-opaque-object)  Create, import, export, revoke and destroy Opaque Objects
 
-**`secret-data`** [[30]](#30-ckms-secret-data)  Create, import, export and destroy secret data
+**`pkcs11`** [[30]](#30-ckms-pkcs11)  Verify PKCS#11 shared library integration
 
-**`sym`** [[31]](#31-ckms-sym)  Manage symmetric keys. Encrypt and decrypt data
+**`secret-data`** [[31]](#31-ckms-secret-data)  Create, import, export and destroy secret data
 
-**`vault`** [[32]](#32-ckms-vault)  Vault-compatible `AppRole` identity management
+**`sym`** [[32]](#32-ckms-sym)  Manage symmetric keys. Encrypt and decrypt data
 
-**`markdown`** [[33]](#33-ckms-markdown)  Regenerate the CLI documentation in Markdown format
+**`vault`** [[33]](#33-ckms-vault)  Vault-compatible `AppRole` identity management
 
-**`configure`** [[34]](#34-ckms-configure)  Configure the KMS CLI (create ckms.toml)
+**`markdown`** [[34]](#34-ckms-markdown)  Regenerate the CLI documentation in Markdown format
+
+**`configure`** [[35]](#35-ckms-configure)  Configure the KMS CLI (create ckms.toml)
 
 ---
 
@@ -4182,7 +4184,40 @@ Possible values:  `"true", "false"`
 
 ---
 
-## 24 ckms mac
+## 24 ckms inventory
+
+Export the inventory of the keys and certificates managed by the KMS
+
+### Usage
+`ckms inventory <subcommand>`
+
+### Subcommands
+
+**`cbom`** [[24.1]](#241-ckms-inventory-cbom)  Export the keys and certificates the caller may see as a `CycloneDX` 1.6 CBOM
+
+---
+
+## 24.1 ckms inventory cbom
+
+Export the keys and certificates the caller may see as a `CycloneDX` 1.6 CBOM
+
+### Usage
+`ckms inventory cbom [options]`
+### Arguments
+`--owner <OWNER>` Only the objects owned by this user (another owner than yourself requires the Crypto Officer role)
+
+`--tag [-t] <TAGS>` Only the objects carrying this tag; repeat the option to require several tags
+
+`--state <STATE>` Only the objects in this KMIP state (`PreActive`, `Active`, `Deactivated`, `Compromised`, `Destroyed`, `Destroyed_Compromised`). Destroyed objects are omitted otherwise
+
+`--output-file [-o] <OUTPUT_FILE>` Write the CBOM to this file instead of the standard output
+
+
+
+
+---
+
+## 25 ckms mac
 
 MAC utilities: compute or verify a MAC value.
 
@@ -4191,13 +4226,13 @@ MAC utilities: compute or verify a MAC value.
 
 ### Subcommands
 
-**`compute`** [[24.1]](#241-ckms-mac-compute)  Compute a MAC over data with a MAC key
+**`compute`** [[25.1]](#251-ckms-mac-compute)  Compute a MAC over data with a MAC key
 
-**`verify`** [[24.2]](#242-ckms-mac-verify)  Verify a MAC over data with a MAC key
+**`verify`** [[25.2]](#252-ckms-mac-verify)  Verify a MAC over data with a MAC key
 
 ---
 
-## 24.1 ckms mac compute
+## 25.1 ckms mac compute
 
 Compute a MAC over data with a MAC key
 
@@ -4230,7 +4265,7 @@ Possible values:  `"true", "false"`
 
 ---
 
-## 24.2 ckms mac verify
+## 25.2 ckms mac verify
 
 Verify a MAC over data with a MAC key
 
@@ -4256,7 +4291,7 @@ Possible values:  `"sha1", "sha224", "sha256", "sha384", "sha512", "sha3-224", "
 
 ---
 
-## 25 ckms rng
+## 26 ckms rng
 
 RNG utilities: retrieve random bytes or seed RNG
 
@@ -4265,13 +4300,13 @@ RNG utilities: retrieve random bytes or seed RNG
 
 ### Subcommands
 
-**`retrieve`** [[25.1]](#251-ckms-rng-retrieve)  Retrieve cryptographically secure random bytes from the server RNG
+**`retrieve`** [[26.1]](#261-ckms-rng-retrieve)  Retrieve cryptographically secure random bytes from the server RNG
 
-**`seed`** [[25.2]](#252-ckms-rng-seed)  Seed the server RNG with provided hex-encoded bytes
+**`seed`** [[26.2]](#262-ckms-rng-seed)  Seed the server RNG with provided hex-encoded bytes
 
 ---
 
-## 25.1 ckms rng retrieve
+## 26.1 ckms rng retrieve
 
 Retrieve cryptographically secure random bytes from the server RNG
 
@@ -4284,7 +4319,7 @@ Retrieve cryptographically secure random bytes from the server RNG
 
 ---
 
-## 25.2 ckms rng seed
+## 26.2 ckms rng seed
 
 Seed the server RNG with provided hex-encoded bytes
 
@@ -4298,7 +4333,7 @@ Seed the server RNG with provided hex-encoded bytes
 
 ---
 
-## 26 ckms server
+## 27 ckms server
 
 Server-related commands
 
@@ -4307,15 +4342,15 @@ Server-related commands
 
 ### Subcommands
 
-**`version`** [[26.1]](#261-ckms-server-version)  Show server version information
+**`version`** [[27.1]](#271-ckms-server-version)  Show server version information
 
-**`discover-versions`** [[26.2]](#262-ckms-server-discover-versions)  Discover KMIP protocol versions supported by the server
+**`discover-versions`** [[27.2]](#272-ckms-server-discover-versions)  Discover KMIP protocol versions supported by the server
 
-**`query`** [[26.3]](#263-ckms-server-query)  Query server capabilities and metadata (KMIP Query)
+**`query`** [[27.3]](#273-ckms-server-query)  Query server capabilities and metadata (KMIP Query)
 
 ---
 
-## 26.1 ckms server version
+## 27.1 ckms server version
 
 Show server version information
 
@@ -4325,7 +4360,7 @@ Show server version information
 
 ---
 
-## 26.2 ckms server discover-versions
+## 27.2 ckms server discover-versions
 
 Discover KMIP protocol versions supported by the server
 
@@ -4335,7 +4370,7 @@ Discover KMIP protocol versions supported by the server
 
 ---
 
-## 26.3 ckms server query
+## 27.3 ckms server query
 
 Query server capabilities and metadata (KMIP Query)
 
@@ -4346,7 +4381,7 @@ Query server capabilities and metadata (KMIP Query)
 
 ---
 
-## 27 ckms rsa
+## 28 ckms rsa
 
 Manage RSA keys. Encrypt and decrypt data using RSA keys
 
@@ -4355,27 +4390,27 @@ Manage RSA keys. Encrypt and decrypt data using RSA keys
 
 ### Subcommands
 
-**`keys`** [[27.1]](#271-ckms-rsa-keys)  Create, destroy, import, and export RSA key pairs
+**`keys`** [[28.1]](#281-ckms-rsa-keys)  Create, destroy, import, and export RSA key pairs
 
-**`encrypt`** [[27.2]](#272-ckms-rsa-encrypt)  Encrypt a file with the given public key using either
-
- - `CKM_RSA_PKCS` a.k.a PKCS #1 RSA V1.5 as specified in PKCS#11 v2.40
- - `CKM_RSA_PKCS_OAEP` a.k.a PKCS #1 RSA OAEP as specified in PKCS#11 v2.40
- - `CKM_RSA_AES_KEY_WRAP` as specified in PKCS#11 v2.40
-
-**`decrypt`** [[27.3]](#273-ckms-rsa-decrypt)  Decrypt a file with the given private key using either
+**`encrypt`** [[28.2]](#282-ckms-rsa-encrypt)  Encrypt a file with the given public key using either
 
  - `CKM_RSA_PKCS` a.k.a PKCS #1 RSA V1.5 as specified in PKCS#11 v2.40
  - `CKM_RSA_PKCS_OAEP` a.k.a PKCS #1 RSA OAEP as specified in PKCS#11 v2.40
  - `CKM_RSA_AES_KEY_WRAP` as specified in PKCS#11 v2.40
 
-**`sign`** [[27.4]](#274-ckms-rsa-sign)  Digital signature supported is RSASSA-PSS
+**`decrypt`** [[28.3]](#283-ckms-rsa-decrypt)  Decrypt a file with the given private key using either
 
-**`sign-verify`** [[27.5]](#275-ckms-rsa-sign-verify)  Verify an RSASSA-PSS signature for a given data file
+ - `CKM_RSA_PKCS` a.k.a PKCS #1 RSA V1.5 as specified in PKCS#11 v2.40
+ - `CKM_RSA_PKCS_OAEP` a.k.a PKCS #1 RSA OAEP as specified in PKCS#11 v2.40
+ - `CKM_RSA_AES_KEY_WRAP` as specified in PKCS#11 v2.40
+
+**`sign`** [[28.4]](#284-ckms-rsa-sign)  Digital signature supported is RSASSA-PSS
+
+**`sign-verify`** [[28.5]](#285-ckms-rsa-sign-verify)  Verify an RSASSA-PSS signature for a given data file
 
 ---
 
-## 27.1 ckms rsa keys
+## 28.1 ckms rsa keys
 
 Create, destroy, import, and export RSA key pairs
 
@@ -4384,31 +4419,31 @@ Create, destroy, import, and export RSA key pairs
 
 ### Subcommands
 
-**`activate`** [[27.1.1]](#2711-ckms-rsa-keys-activate)  Activate a cryptographic object (key, certificate, etc.)
+**`activate`** [[28.1.1]](#2811-ckms-rsa-keys-activate)  Activate a cryptographic object (key, certificate, etc.)
 
-**`create`** [[27.1.2]](#2712-ckms-rsa-keys-create)  Create a new RSA key pair
+**`create`** [[28.1.2]](#2812-ckms-rsa-keys-create)  Create a new RSA key pair
 
-**`export`** [[27.1.3]](#2713-ckms-rsa-keys-export)  Export a key or secret data from the KMS
+**`export`** [[28.1.3]](#2813-ckms-rsa-keys-export)  Export a key or secret data from the KMS
 
-**`import`** [[27.1.4]](#2714-ckms-rsa-keys-import)  Import a secret data or a key in the KMS.
+**`import`** [[28.1.4]](#2814-ckms-rsa-keys-import)  Import a secret data or a key in the KMS.
 
-**`wrap`** [[27.1.5]](#2715-ckms-rsa-keys-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
+**`wrap`** [[28.1.5]](#2815-ckms-rsa-keys-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
 
-**`unwrap`** [[27.1.6]](#2716-ckms-rsa-keys-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
+**`unwrap`** [[28.1.6]](#2816-ckms-rsa-keys-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
-**`revoke`** [[27.1.7]](#2717-ckms-rsa-keys-revoke)  Revoke a public or private key
+**`revoke`** [[28.1.7]](#2817-ckms-rsa-keys-revoke)  Revoke a public or private key
 
-**`destroy`** [[27.1.8]](#2718-ckms-rsa-keys-destroy)  Destroy a public or private key
+**`destroy`** [[28.1.8]](#2818-ckms-rsa-keys-destroy)  Destroy a public or private key
 
-**`re-key`** [[27.1.9]](#2719-ckms-rsa-keys-re-key)  Rotate an existing asymmetric key pair, generating a new private/public key pair
+**`re-key`** [[28.1.9]](#2819-ckms-rsa-keys-re-key)  Rotate an existing asymmetric key pair, generating a new private/public key pair
 
-**`set-rotation-policy`** [[27.1.10]](#27110-ckms-rsa-keys-set-rotation-policy)  Set the automatic rotation policy on a key or key pair.
+**`set-rotation-policy`** [[28.1.10]](#28110-ckms-rsa-keys-set-rotation-policy)  Set the automatic rotation policy on a key or key pair.
 
-**`get-rotation-policy`** [[27.1.11]](#27111-ckms-rsa-keys-get-rotation-policy)  Get the automatic rotation policy for a key or key pair.
+**`get-rotation-policy`** [[28.1.11]](#28111-ckms-rsa-keys-get-rotation-policy)  Get the automatic rotation policy for a key or key pair.
 
 ---
 
-## 27.1.1 ckms rsa keys activate
+## 28.1.1 ckms rsa keys activate
 
 Activate a cryptographic object (key, certificate, etc.)
 
@@ -4423,7 +4458,7 @@ Activate a cryptographic object (key, certificate, etc.)
 
 ---
 
-## 27.1.2 ckms rsa keys create
+## 28.1.2 ckms rsa keys create
 
 Create a new RSA key pair
 
@@ -4462,7 +4497,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 27.1.3 ckms rsa keys export
+## 28.1.3 ckms rsa keys export
 
 Export a key or secret data from the KMS
 
@@ -4523,7 +4558,7 @@ Possible values:  `"aes-key-wrap-padding", "nist-key-wrap", "aes-gcm", "rsa-pkcs
 
 ---
 
-## 27.1.4 ckms rsa keys import
+## 28.1.4 ckms rsa keys import
 
 Import a secret data or a key in the KMS.
 
@@ -4571,7 +4606,7 @@ If the wrapping key is:
 
 ---
 
-## 27.1.5 ckms rsa keys wrap
+## 28.1.5 ckms rsa keys wrap
 
 Locally wrap a secret data or key in KMIP JSON TTLV format.
 
@@ -4596,7 +4631,7 @@ Locally wrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 27.1.6 ckms rsa keys unwrap
+## 28.1.6 ckms rsa keys unwrap
 
 Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
@@ -4619,7 +4654,7 @@ Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 27.1.7 ckms rsa keys revoke
+## 28.1.7 ckms rsa keys revoke
 
 Revoke a public or private key
 
@@ -4639,7 +4674,7 @@ Revoke a public or private key
 
 ---
 
-## 27.1.8 ckms rsa keys destroy
+## 28.1.8 ckms rsa keys destroy
 
 Destroy a public or private key
 
@@ -4661,7 +4696,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 27.1.9 ckms rsa keys re-key
+## 28.1.9 ckms rsa keys re-key
 
 Rotate an existing asymmetric key pair, generating a new private/public key pair
 
@@ -4674,7 +4709,7 @@ Rotate an existing asymmetric key pair, generating a new private/public key pair
 
 ---
 
-## 27.1.10 ckms rsa keys set-rotation-policy
+## 28.1.10 ckms rsa keys set-rotation-policy
 
 Set the automatic rotation policy on a key or key pair.
 
@@ -4693,7 +4728,7 @@ Set the automatic rotation policy on a key or key pair.
 
 ---
 
-## 27.1.11 ckms rsa keys get-rotation-policy
+## 28.1.11 ckms rsa keys get-rotation-policy
 
 Get the automatic rotation policy for a key or key pair.
 
@@ -4707,7 +4742,7 @@ Get the automatic rotation policy for a key or key pair.
 
 ---
 
-## 27.2 ckms rsa encrypt
+## 28.2 ckms rsa encrypt
 
 Encrypt a file with the given public key using either
 
@@ -4739,7 +4774,7 @@ Possible values:  `"sha1", "sha224", "sha256", "sha384", "sha512", "sha3-224", "
 
 ---
 
-## 27.3 ckms rsa decrypt
+## 28.3 ckms rsa decrypt
 
 Decrypt a file with the given private key using either
 
@@ -4771,7 +4806,7 @@ Possible values:  `"sha1", "sha224", "sha256", "sha384", "sha512", "sha3-224", "
 
 ---
 
-## 27.4 ckms rsa sign
+## 28.4 ckms rsa sign
 
 Digital signature supported is RSASSA-PSS
 
@@ -4795,7 +4830,7 @@ Possible values:  `"true", "false"`
 
 ---
 
-## 27.5 ckms rsa sign-verify
+## 28.5 ckms rsa sign-verify
 
 Verify an RSASSA-PSS signature for a given data file
 
@@ -4823,7 +4858,7 @@ Possible values:  `"true", "false"`
 
 ---
 
-## 28 ckms opaque-object
+## 29 ckms opaque-object
 
 Create, import, export, revoke and destroy Opaque Objects
 
@@ -4832,21 +4867,21 @@ Create, import, export, revoke and destroy Opaque Objects
 
 ### Subcommands
 
-**`activate`** [[28.1]](#281-ckms-opaque-object-activate)  Activate a cryptographic object (key, certificate, etc.)
+**`activate`** [[29.1]](#291-ckms-opaque-object-activate)  Activate a cryptographic object (key, certificate, etc.)
 
-**`create`** [[28.2]](#282-ckms-opaque-object-create)  Create (register) an `OpaqueObject` by importing raw bytes.
+**`create`** [[29.2]](#292-ckms-opaque-object-create)  Create (register) an `OpaqueObject` by importing raw bytes.
 
-**`export`** [[28.3]](#283-ckms-opaque-object-export)  Export a key or secret data from the KMS
+**`export`** [[29.3]](#293-ckms-opaque-object-export)  Export a key or secret data from the KMS
 
-**`import`** [[28.4]](#284-ckms-opaque-object-import)  Import a secret data or a key in the KMS.
+**`import`** [[29.4]](#294-ckms-opaque-object-import)  Import a secret data or a key in the KMS.
 
-**`revoke`** [[28.5]](#285-ckms-opaque-object-revoke)  Revoke an `OpaqueObject`
+**`revoke`** [[29.5]](#295-ckms-opaque-object-revoke)  Revoke an `OpaqueObject`
 
-**`destroy`** [[28.6]](#286-ckms-opaque-object-destroy)  Destroy an `OpaqueObject`
+**`destroy`** [[29.6]](#296-ckms-opaque-object-destroy)  Destroy an `OpaqueObject`
 
 ---
 
-## 28.1 ckms opaque-object activate
+## 29.1 ckms opaque-object activate
 
 Activate a cryptographic object (key, certificate, etc.)
 
@@ -4861,7 +4896,7 @@ Activate a cryptographic object (key, certificate, etc.)
 
 ---
 
-## 28.2 ckms opaque-object create
+## 29.2 ckms opaque-object create
 
 Create (register) an `OpaqueObject` by importing raw bytes.
 
@@ -4882,7 +4917,7 @@ Create (register) an `OpaqueObject` by importing raw bytes.
 
 ---
 
-## 28.3 ckms opaque-object export
+## 29.3 ckms opaque-object export
 
 Export a key or secret data from the KMS
 
@@ -4943,7 +4978,7 @@ Possible values:  `"aes-key-wrap-padding", "nist-key-wrap", "aes-gcm", "rsa-pkcs
 
 ---
 
-## 28.4 ckms opaque-object import
+## 29.4 ckms opaque-object import
 
 Import a secret data or a key in the KMS.
 
@@ -4991,7 +5026,7 @@ If the wrapping key is:
 
 ---
 
-## 28.5 ckms opaque-object revoke
+## 29.5 ckms opaque-object revoke
 
 Revoke an `OpaqueObject`
 
@@ -5011,7 +5046,7 @@ Revoke an `OpaqueObject`
 
 ---
 
-## 28.6 ckms opaque-object destroy
+## 29.6 ckms opaque-object destroy
 
 Destroy an `OpaqueObject`
 
@@ -5032,7 +5067,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 29 ckms pkcs11
+## 30 ckms pkcs11
 
 Verify PKCS#11 shared library integration
 
@@ -5041,15 +5076,15 @@ Verify PKCS#11 shared library integration
 
 ### Subcommands
 
-**`verify`** [[29.1]](#291-ckms-pkcs11-verify)  Load the PKCS#11 shared library and exercise the standard v3.1 API sequence
+**`verify`** [[30.1]](#301-ckms-pkcs11-verify)  Load the PKCS#11 shared library and exercise the standard v3.1 API sequence
 
-**`capabilities`** [[29.2]](#292-ckms-pkcs11-capabilities)  Report on the full PKCS#11 v2/v3 surface: all 442 real `CKM_*` mechanisms and all 92 `C_*` functions, each marked ✅/❌/⏭️/⬛, every row printed individually
+**`capabilities`** [[30.2]](#302-ckms-pkcs11-capabilities)  Report on the full PKCS#11 v2/v3 surface: all 442 real `CKM_*` mechanisms and all 92 `C_*` functions, each marked ✅/❌/⏭️/⬛, every row printed individually
 
-**`bench`** [[29.3]](#293-ckms-pkcs11-bench)  Benchmark the PKCS#11 provider's real Cryptoki C API: a concurrency-sweep load test, optional Criterion statistical micro-benchmarks, and an optional Ed25519 differential overhead ladder
+**`bench`** [[30.3]](#303-ckms-pkcs11-bench)  Benchmark the PKCS#11 provider's real Cryptoki C API: a concurrency-sweep load test, optional Criterion statistical micro-benchmarks, and an optional Ed25519 differential overhead ladder
 
 ---
 
-## 29.1 ckms pkcs11 verify
+## 30.1 ckms pkcs11 verify
 
 Load the PKCS#11 shared library and exercise the standard v3.1 API sequence
 
@@ -5066,7 +5101,7 @@ Load the PKCS#11 shared library and exercise the standard v3.1 API sequence
 
 ---
 
-## 29.2 ckms pkcs11 capabilities
+## 30.2 ckms pkcs11 capabilities
 
 Report on the full PKCS#11 v2/v3 surface: all 442 real `CKM_*` mechanisms and all 92 `C_*` functions, each marked ✅/❌/⏭️/⬛, every row printed individually
 
@@ -5087,7 +5122,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 29.3 ckms pkcs11 bench
+## 30.3 ckms pkcs11 bench
 
 Benchmark the PKCS#11 provider's real Cryptoki C API: a concurrency-sweep load test, optional Criterion statistical micro-benchmarks, and an optional Ed25519 differential overhead ladder
 
@@ -5143,7 +5178,7 @@ Possible values:  `"sanity", "quick", "normal"` [default: `"quick"`]
 
 ---
 
-## 30 ckms secret-data
+## 31 ckms secret-data
 
 Create, import, export and destroy secret data
 
@@ -5152,25 +5187,25 @@ Create, import, export and destroy secret data
 
 ### Subcommands
 
-**`activate`** [[30.1]](#301-ckms-secret-data-activate)  Activate a cryptographic object (key, certificate, etc.)
+**`activate`** [[31.1]](#311-ckms-secret-data-activate)  Activate a cryptographic object (key, certificate, etc.)
 
-**`create`** [[30.2]](#302-ckms-secret-data-create)  Create a new secret data
+**`create`** [[31.2]](#312-ckms-secret-data-create)  Create a new secret data
 
-**`export`** [[30.3]](#303-ckms-secret-data-export)  Export a key or secret data from the KMS
+**`export`** [[31.3]](#313-ckms-secret-data-export)  Export a key or secret data from the KMS
 
-**`import`** [[30.4]](#304-ckms-secret-data-import)  Import a secret data or a key in the KMS.
+**`import`** [[31.4]](#314-ckms-secret-data-import)  Import a secret data or a key in the KMS.
 
-**`wrap`** [[30.5]](#305-ckms-secret-data-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
+**`wrap`** [[31.5]](#315-ckms-secret-data-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
 
-**`unwrap`** [[30.6]](#306-ckms-secret-data-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
+**`unwrap`** [[31.6]](#316-ckms-secret-data-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
-**`revoke`** [[30.7]](#307-ckms-secret-data-revoke)  Revoke a secret data
+**`revoke`** [[31.7]](#317-ckms-secret-data-revoke)  Revoke a secret data
 
-**`destroy`** [[30.8]](#308-ckms-secret-data-destroy)  Destroy a secret data
+**`destroy`** [[31.8]](#318-ckms-secret-data-destroy)  Destroy a secret data
 
 ---
 
-## 30.1 ckms secret-data activate
+## 31.1 ckms secret-data activate
 
 Activate a cryptographic object (key, certificate, etc.)
 
@@ -5185,7 +5220,7 @@ Activate a cryptographic object (key, certificate, etc.)
 
 ---
 
-## 30.2 ckms secret-data create
+## 31.2 ckms secret-data create
 
 Create a new secret data
 
@@ -5218,7 +5253,7 @@ If the wrapping key is:
 
 ---
 
-## 30.3 ckms secret-data export
+## 31.3 ckms secret-data export
 
 Export a key or secret data from the KMS
 
@@ -5279,7 +5314,7 @@ Possible values:  `"aes-key-wrap-padding", "nist-key-wrap", "aes-gcm", "rsa-pkcs
 
 ---
 
-## 30.4 ckms secret-data import
+## 31.4 ckms secret-data import
 
 Import a secret data or a key in the KMS.
 
@@ -5327,7 +5362,7 @@ If the wrapping key is:
 
 ---
 
-## 30.5 ckms secret-data wrap
+## 31.5 ckms secret-data wrap
 
 Locally wrap a secret data or key in KMIP JSON TTLV format.
 
@@ -5352,7 +5387,7 @@ Locally wrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 30.6 ckms secret-data unwrap
+## 31.6 ckms secret-data unwrap
 
 Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
@@ -5375,7 +5410,7 @@ Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 30.7 ckms secret-data revoke
+## 31.7 ckms secret-data revoke
 
 Revoke a secret data
 
@@ -5395,7 +5430,7 @@ Revoke a secret data
 
 ---
 
-## 30.8 ckms secret-data destroy
+## 31.8 ckms secret-data destroy
 
 Destroy a secret data
 
@@ -5418,7 +5453,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 31 ckms sym
+## 32 ckms sym
 
 Manage symmetric keys. Encrypt and decrypt data
 
@@ -5427,15 +5462,15 @@ Manage symmetric keys. Encrypt and decrypt data
 
 ### Subcommands
 
-**`keys`** [[31.1]](#311-ckms-sym-keys)  Create, destroy, import, export, split and join symmetric keys
+**`keys`** [[32.1]](#321-ckms-sym-keys)  Create, destroy, import, export, split and join symmetric keys
 
-**`encrypt`** [[31.2]](#312-ckms-sym-encrypt)  Encrypt a file using a symmetric cipher
+**`encrypt`** [[32.2]](#322-ckms-sym-encrypt)  Encrypt a file using a symmetric cipher
 
-**`decrypt`** [[31.3]](#313-ckms-sym-decrypt)  Decrypt a file using a symmetric key.
+**`decrypt`** [[32.3]](#323-ckms-sym-decrypt)  Decrypt a file using a symmetric key.
 
 ---
 
-## 31.1 ckms sym keys
+## 32.1 ckms sym keys
 
 Create, destroy, import, export, split and join symmetric keys
 
@@ -5444,35 +5479,35 @@ Create, destroy, import, export, split and join symmetric keys
 
 ### Subcommands
 
-**`activate`** [[31.1.1]](#3111-ckms-sym-keys-activate)  Activate a cryptographic object (key, certificate, etc.)
+**`activate`** [[32.1.1]](#3211-ckms-sym-keys-activate)  Activate a cryptographic object (key, certificate, etc.)
 
-**`create`** [[31.1.2]](#3112-ckms-sym-keys-create)  Create a new symmetric key
+**`create`** [[32.1.2]](#3212-ckms-sym-keys-create)  Create a new symmetric key
 
-**`create-split-key`** [[31.1.3]](#3113-ckms-sym-keys-create-split-key)  Split an existing symmetric key into multiple shares using XOR-based split knowledge.
+**`create-split-key`** [[32.1.3]](#3213-ckms-sym-keys-create-split-key)  Split an existing symmetric key into multiple shares using XOR-based split knowledge.
 
-**`join-split-key`** [[31.1.4]](#3114-ckms-sym-keys-join-split-key)  Reconstruct a key from split-key shares using XOR-based split knowledge.
+**`join-split-key`** [[32.1.4]](#3214-ckms-sym-keys-join-split-key)  Reconstruct a key from split-key shares using XOR-based split knowledge.
 
-**`re-key`** [[31.1.5]](#3115-ckms-sym-keys-re-key)  Refresh an existing symmetric key
+**`re-key`** [[32.1.5]](#3215-ckms-sym-keys-re-key)  Refresh an existing symmetric key
 
-**`export`** [[31.1.6]](#3116-ckms-sym-keys-export)  Export a key or secret data from the KMS
+**`export`** [[32.1.6]](#3216-ckms-sym-keys-export)  Export a key or secret data from the KMS
 
-**`import`** [[31.1.7]](#3117-ckms-sym-keys-import)  Import a secret data or a key in the KMS.
+**`import`** [[32.1.7]](#3217-ckms-sym-keys-import)  Import a secret data or a key in the KMS.
 
-**`wrap`** [[31.1.8]](#3118-ckms-sym-keys-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
+**`wrap`** [[32.1.8]](#3218-ckms-sym-keys-wrap)  Locally wrap a secret data or key in KMIP JSON TTLV format.
 
-**`unwrap`** [[31.1.9]](#3119-ckms-sym-keys-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
+**`unwrap`** [[32.1.9]](#3219-ckms-sym-keys-unwrap)  Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
-**`revoke`** [[31.1.10]](#31110-ckms-sym-keys-revoke)  Revoke a symmetric key
+**`revoke`** [[32.1.10]](#32110-ckms-sym-keys-revoke)  Revoke a symmetric key
 
-**`destroy`** [[31.1.11]](#31111-ckms-sym-keys-destroy)  Destroy a symmetric key
+**`destroy`** [[32.1.11]](#32111-ckms-sym-keys-destroy)  Destroy a symmetric key
 
-**`set-rotation-policy`** [[31.1.12]](#31112-ckms-sym-keys-set-rotation-policy)  Set the automatic rotation policy on a key or key pair.
+**`set-rotation-policy`** [[32.1.12]](#32112-ckms-sym-keys-set-rotation-policy)  Set the automatic rotation policy on a key or key pair.
 
-**`get-rotation-policy`** [[31.1.13]](#31113-ckms-sym-keys-get-rotation-policy)  Get the automatic rotation policy for a key or key pair.
+**`get-rotation-policy`** [[32.1.13]](#32113-ckms-sym-keys-get-rotation-policy)  Get the automatic rotation policy for a key or key pair.
 
 ---
 
-## 31.1.1 ckms sym keys activate
+## 32.1.1 ckms sym keys activate
 
 Activate a cryptographic object (key, certificate, etc.)
 
@@ -5487,7 +5522,7 @@ Activate a cryptographic object (key, certificate, etc.)
 
 ---
 
-## 31.1.2 ckms sym keys create
+## 32.1.2 ckms sym keys create
 
 Create a new symmetric key
 
@@ -5532,7 +5567,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 31.1.3 ckms sym keys create-split-key
+## 32.1.3 ckms sym keys create-split-key
 
 Split an existing symmetric key into multiple shares using XOR-based split knowledge.
 
@@ -5553,7 +5588,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 31.1.4 ckms sym keys join-split-key
+## 32.1.4 ckms sym keys join-split-key
 
 Reconstruct a key from split-key shares using XOR-based split knowledge.
 
@@ -5569,7 +5604,7 @@ Reconstruct a key from split-key shares using XOR-based split knowledge.
 
 ---
 
-## 31.1.5 ckms sym keys re-key
+## 32.1.5 ckms sym keys re-key
 
 Refresh an existing symmetric key
 
@@ -5582,7 +5617,7 @@ Refresh an existing symmetric key
 
 ---
 
-## 31.1.6 ckms sym keys export
+## 32.1.6 ckms sym keys export
 
 Export a key or secret data from the KMS
 
@@ -5643,7 +5678,7 @@ Possible values:  `"aes-key-wrap-padding", "nist-key-wrap", "aes-gcm", "rsa-pkcs
 
 ---
 
-## 31.1.7 ckms sym keys import
+## 32.1.7 ckms sym keys import
 
 Import a secret data or a key in the KMS.
 
@@ -5691,7 +5726,7 @@ If the wrapping key is:
 
 ---
 
-## 31.1.8 ckms sym keys wrap
+## 32.1.8 ckms sym keys wrap
 
 Locally wrap a secret data or key in KMIP JSON TTLV format.
 
@@ -5716,7 +5751,7 @@ Locally wrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 31.1.9 ckms sym keys unwrap
+## 32.1.9 ckms sym keys unwrap
 
 Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
@@ -5739,7 +5774,7 @@ Locally unwrap a secret data or key in KMIP JSON TTLV format.
 
 ---
 
-## 31.1.10 ckms sym keys revoke
+## 32.1.10 ckms sym keys revoke
 
 Revoke a symmetric key
 
@@ -5759,7 +5794,7 @@ Revoke a symmetric key
 
 ---
 
-## 31.1.11 ckms sym keys destroy
+## 32.1.11 ckms sym keys destroy
 
 Destroy a symmetric key
 
@@ -5781,7 +5816,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 31.1.12 ckms sym keys set-rotation-policy
+## 32.1.12 ckms sym keys set-rotation-policy
 
 Set the automatic rotation policy on a key or key pair.
 
@@ -5800,7 +5835,7 @@ Set the automatic rotation policy on a key or key pair.
 
 ---
 
-## 31.1.13 ckms sym keys get-rotation-policy
+## 32.1.13 ckms sym keys get-rotation-policy
 
 Get the automatic rotation policy for a key or key pair.
 
@@ -5814,7 +5849,7 @@ Get the automatic rotation policy for a key or key pair.
 
 ---
 
-## 31.2 ckms sym encrypt
+## 32.2 ckms sym encrypt
 
 Encrypt a file using a symmetric cipher
 
@@ -5846,7 +5881,7 @@ Possible values:  `"chacha20-poly1305", "aes-gcm", "aes-xts", "aes-gcm-siv", "rf
 
 ---
 
-## 31.3 ckms sym decrypt
+## 32.3 ckms sym decrypt
 
 Decrypt a file using a symmetric key.
 
@@ -5878,7 +5913,7 @@ Possible values:  `"chacha20-poly1305", "aes-gcm", "aes-xts", "aes-gcm-siv", "rf
 
 ---
 
-## 32 ckms vault
+## 33 ckms vault
 
 Vault-compatible `AppRole` identity management
 
@@ -5887,11 +5922,11 @@ Vault-compatible `AppRole` identity management
 
 ### Subcommands
 
-**`approle`** [[32.1]](#321-ckms-vault-approle)  Manage Vault `AppRole` authentication roles and credentials
+**`approle`** [[33.1]](#331-ckms-vault-approle)  Manage Vault `AppRole` authentication roles and credentials
 
 ---
 
-## 32.1 ckms vault approle
+## 33.1 ckms vault approle
 
 Manage Vault `AppRole` authentication roles and credentials
 
@@ -5900,21 +5935,21 @@ Manage Vault `AppRole` authentication roles and credentials
 
 ### Subcommands
 
-**`create-role`** [[32.1.1]](#3211-ckms-vault-approle-create-role)  Create or update an `AppRole` role
+**`create-role`** [[33.1.1]](#3311-ckms-vault-approle-create-role)  Create or update an `AppRole` role
 
-**`list-roles`** [[32.1.2]](#3212-ckms-vault-approle-list-roles)  List all `AppRole` roles
+**`list-roles`** [[33.1.2]](#3312-ckms-vault-approle-list-roles)  List all `AppRole` roles
 
-**`get-role-id`** [[32.1.3]](#3213-ckms-vault-approle-get-role-id)  Retrieve the stable `role_id` for a role
+**`get-role-id`** [[33.1.3]](#3313-ckms-vault-approle-get-role-id)  Retrieve the stable `role_id` for a role
 
-**`generate-secret-id`** [[32.1.4]](#3214-ckms-vault-approle-generate-secret-id)  Generate a new secret ID for a role
+**`generate-secret-id`** [[33.1.4]](#3314-ckms-vault-approle-generate-secret-id)  Generate a new secret ID for a role
 
-**`destroy-secret-id`** [[32.1.5]](#3215-ckms-vault-approle-destroy-secret-id)  Destroy a secret ID by its accessor
+**`destroy-secret-id`** [[33.1.5]](#3315-ckms-vault-approle-destroy-secret-id)  Destroy a secret ID by its accessor
 
-**`delete-role`** [[32.1.6]](#3216-ckms-vault-approle-delete-role)  Permanently delete an `AppRole` role
+**`delete-role`** [[33.1.6]](#3316-ckms-vault-approle-delete-role)  Permanently delete an `AppRole` role
 
 ---
 
-## 32.1.1 ckms vault approle create-role
+## 33.1.1 ckms vault approle create-role
 
 Create or update an `AppRole` role
 
@@ -5950,7 +5985,7 @@ Possible values:  `"true", "false"` [default: `"true"`]
 
 ---
 
-## 32.1.2 ckms vault approle list-roles
+## 33.1.2 ckms vault approle list-roles
 
 List all `AppRole` roles
 
@@ -5973,7 +6008,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 32.1.3 ckms vault approle get-role-id
+## 33.1.3 ckms vault approle get-role-id
 
 Retrieve the stable `role_id` for a role
 
@@ -5999,7 +6034,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 32.1.4 ckms vault approle generate-secret-id
+## 33.1.4 ckms vault approle generate-secret-id
 
 Generate a new secret ID for a role
 
@@ -6029,7 +6064,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 32.1.5 ckms vault approle destroy-secret-id
+## 33.1.5 ckms vault approle destroy-secret-id
 
 Destroy a secret ID by its accessor
 
@@ -6057,7 +6092,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 32.1.6 ckms vault approle delete-role
+## 33.1.6 ckms vault approle delete-role
 
 Permanently delete an `AppRole` role
 
@@ -6085,7 +6120,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 33 ckms markdown
+## 34 ckms markdown
 
 Regenerate the CLI documentation in Markdown format
 
@@ -6099,7 +6134,7 @@ Regenerate the CLI documentation in Markdown format
 
 ---
 
-## 34 ckms configure
+## 35 ckms configure
 
 Configure the KMS CLI (create ckms.toml)
 
