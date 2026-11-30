@@ -162,5 +162,6 @@
     "cc/keys/destroy": "Destroy",
     "cc/encrypt": "Encrypt",
     "cc/decrypt": "Decrypt",
-    "cc/access-structure": "Access Structure"
+    "cc/access-structure": "Access Structure",
+    "events": "Events"
 }

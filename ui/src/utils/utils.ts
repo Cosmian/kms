@@ -204,6 +204,17 @@ export const postNoTTLVRequest = async (path: string, request: object, serverUrl
     return await response.json();
 };
 
+export const deleteNoTTLVRequest = async (path: string, serverUrl: string) => {
+    const response = await fetch(serverUrl + path, { method: "DELETE", credentials: "include" });
+
+    if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`${response.status}: ${stripHtml(errorText)}`);
+    }
+
+    return await response.json();
+};
+
 export const putNoContentRequest = async (path: string, request: object, serverUrl: string) => {
     const response = await fetch(serverUrl + path, {
         method: "PUT",
