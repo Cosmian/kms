@@ -353,3 +353,31 @@ async fn test_issue_746_name_attribute_on_secret_data() -> CosmianResult<()> {
 
     Ok(())
 }
+
+/// Regression test for GitHub issue #1558: deleting the only `Name` must drop
+/// the attribute instead of leaving an empty list that breaks `GetAttributes`.
+#[tokio::test]
+async fn test_issue_1558_delete_only_name_then_get_attributes() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let owner_conf = owner_config(ctx);
+
+    let secret_data_id = create_secret_data(
+        &owner_conf,
+        &CreateSecretDataAction {
+            secret_value: Some("c2VjcmV0".to_owned()),
+            secret_type: SecretDataType::Password,
+            ..Default::default()
+        },
+    )?;
+
+    let name_value = "issue-1558-name";
+    set_attribute(&owner_conf, &secret_data_id, &["--name", name_value])?;
+    delete_attributes(&owner_conf, &secret_data_id, &["--name", name_value])?;
+
+    let json = get_attributes(&owner_conf, &secret_data_id)?;
+    assert!(
+        json.get(Tag::Name.to_string()).is_none(),
+        "Name should be absent after deleting the only name"
+    );
+    Ok(())
+}
