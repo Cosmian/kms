@@ -555,6 +555,19 @@ vault_pki_ca_key_label = ""
 # Set to `0` to disable caching. Defaults to `30`.
 vault_token_cache_ttl_secs = 0
 
+# Several PKI mounts, each with its own CA key and issuance policy (TOML only). When present,
+# `vault_pki_mount` and `vault_pki_ca_key_label` are ignored. Each mount is served at
+# `/v1/<name>/root/sign-intermediate`; any other `/v1/<name>/` is a 404. Grant `certify` on the
+# CA private key of a mount to the identities allowed to use it.
+# [[vault_pki.mounts]]
+# name = "eu-prod"
+# ca_key_label = "ca-eu-prod"
+# allowed_trust_domains = ["eu.example.org"]
+# uri_san_patterns = ["spiffe://eu\\.example\\.org/.*"]
+# max_ttl_days = 30
+# allowed_algorithms = ["prime256v1", "secp384r1"]
+# name_constraints = true
+
 [kv]
 # Enable the Vault KV v2-compatible `/<kv_mount>/` scope.
 #

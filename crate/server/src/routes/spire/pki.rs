@@ -1,10 +1,12 @@
 //! SPIRE-compatible PKI engine — sign-intermediate.
 //!
 //! Route:
-//!   `POST /root/sign-intermediate` — sign a CSR with the configured CA key
+//!   `POST /root/sign-intermediate` — sign a CSR with the CA key of the mount
 //!
-//! The CA private key is located in the KMS by the tag `vault_pki_ca_key_label`
-//! configured in `ServerParams`, among keys **owned** by `default_username`.
+//! The mount (`/v1/<mount>/...`) selects a [`PkiMountPolicy`]: the CA private key is located
+//! in the KMS by its tag (`vault_pki_ca_key_label` for the legacy single mount, `ca_key_label`
+//! of a `[[vault_pki.mounts]]` entry), among keys **owned** by `default_username`, and the
+//! policy constrains the CSR. A path that is not a configured mount is a 404.
 //!
 //! Authorization: a valid Vault token only proves who the caller is. Signing an
 //! intermediate CA is a privileged operation, so the caller must also hold the
@@ -39,12 +41,16 @@ use cosmian_kms_server_database::reexport::{
     },
     cosmian_kms_crypto::openssl::kmip_certificate_to_openssl,
 };
-use cosmian_logger::{debug, trace};
+use cosmian_logger::{debug, trace, warn};
 use openssl::x509::X509;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    core::{KMS, retrieve_object_utils::user_has_permission},
+    core::{
+        KMS,
+        operations::certify::pki_mount::{PkiMountPolicy, csr_uri_sans},
+        retrieve_object_utils::user_has_permission,
+    },
     routes::spire::error::{SpireApiError, SpireResult},
 };
 
@@ -206,12 +212,12 @@ async fn find_ca_private_key_uid(
 
 // ── Route handler ─────────────────────────────────────────────────────────────
 
-/// `POST/PUT /root/sign-intermediate` — sign a CSR with the configured CA key.
+/// `POST/PUT /root/sign-intermediate` — sign a CSR with the CA key of the mount.
 ///
 /// Both methods accepted: the Vault Go SDK uses PUT (via `Logical().Write()`);
 /// direct clients may use POST. Body parsing is Content-Type-agnostic.
 ///
-/// The CA key is identified by `vault_pki_ca_key_label` in server config.
+/// The CA key and the issuance policy come from the mount the request was sent to.
 /// Returns the signed certificate PEM in a Vault-compatible response.
 ///
 /// Rejects requests with an empty `uri_sans` list (SPIFFE ID is required).
@@ -221,6 +227,7 @@ async fn find_ca_private_key_uid(
 pub(crate) async fn sign_intermediate(
     req: HttpRequest,
     kms: Data<Arc<KMS>>,
+    mount: Data<PkiMountPolicy>,
     body: Bytes,
 ) -> SpireResult<Json<SignIntermediateResponse>> {
     let user = kms.get_user(&req);
@@ -236,7 +243,7 @@ pub(crate) async fn sign_intermediate(
         ));
     }
 
-    let ca_label = &kms.params.vault.pki_ca_key_label;
+    let ca_label = &mount.ca_key_label;
     if ca_label.is_empty() {
         return Err(SpireApiError::InternalError(
             "vault_pki_ca_key_label is not configured on this KMS server".to_owned(),
@@ -262,11 +269,31 @@ pub(crate) async fn sign_intermediate(
     // The server sets basicConstraints (CA:TRUE, pathlen:0) itself; a CSR-supplied
     // basicConstraints would be copied into the certificate as a duplicate extension
     // that some relying parties resolve in the requester's favour (no pathlen).
-    reject_csr_basic_constraints(&body.csr)?;
+    let csr_der = csr_pem_to_der(&body.csr)?;
+    reject_csr_basic_constraints(&csr_der)?;
+
+    // Mount policy. The URI SANs that count are the CSR's: they are what `Certify` signs.
+    let csr_uris = csr_uri_sans(&csr_der).map_err(|e| SpireApiError::BadRequest(e.to_string()))?;
+    mount
+        .check_uri_sans(&csr_uris)
+        .and_then(|()| mount.check_uri_sans(&body.uri_sans))
+        .and_then(|()| mount.check_csr_extensions(&csr_der))
+        .and_then(|()| mount.check_csr_algorithm(&csr_der))
+        .map_err(|reason| {
+            warn!(
+                "vault pki: mount `{}` refused a CSR from `{user}`: {reason}",
+                mount.name
+            );
+            SpireApiError::BadRequest(reason)
+        })?;
+    let validity_days = mount
+        .effective_ttl_days(
+            body.ttl.as_deref(),
+            body.ttl.as_deref().and_then(parse_ttl_days),
+        )
+        .map_err(SpireApiError::BadRequest)?;
 
     // Build the Certify request
-    let csr_pem_bytes = body.csr.as_bytes().to_vec();
-
     // Activation Date now: the issued intermediate is Active immediately (KMIP 2.1 §4.57
     // transition 1); without it the certificate would start Pre-Active.
     let mut certify_attrs = Attributes {
@@ -282,26 +309,25 @@ pub(crate) async fn sign_intermediate(
     // it can sign SVIDs but not further intermediate CAs.  Without this,
     // OpenSSL's path-validation logic (and SPIRE's own validator) rejects the
     // certificate with "basic constraints are not valid".
-    certify_attrs.set_x509_extension_file(
-        kms.vendor_id(),
-        b"[v3_ca]\nbasicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,crlSign,digitalSignature\n"
-            .to_vec(),
+    let mut extensions = String::from(
+        "[v3_ca]\nbasicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,crlSign,digitalSignature\n",
     );
+    if let Some(name_constraints) = mount.name_constraints_extension() {
+        extensions.push_str(&name_constraints);
+    }
+    certify_attrs.set_x509_extension_file(kms.vendor_id(), extensions.into_bytes());
 
     // G4: forward TTL as requested_validity_days if provided
-    if let Some(ttl_str) = &body.ttl
-        && let Some(days) = parse_ttl_days(ttl_str)
-    {
+    if let Some(days) = validity_days {
         certify_attrs.set_requested_validity_days(kms.vendor_id(), days);
-        debug!(
-            "vault pki sign-intermediate: requested_validity_days={days} (from ttl='{ttl_str}')"
-        );
+        debug!("vault pki sign-intermediate: requested_validity_days={days}");
     }
 
     let certify_req = Certify {
         unique_identifier: None,
-        certificate_request_type: Some(CertificateRequestType::PEM),
-        certificate_request_value: Some(csr_pem_bytes),
+        // The DER that was vetted above is what gets signed: no second parse of the PEM.
+        certificate_request_type: Some(CertificateRequestType::PKCS10),
+        certificate_request_value: Some(csr_der),
         attributes: Some(certify_attrs),
         protection_storage_masks: None,
     };
@@ -385,16 +411,29 @@ async fn authorize_ca_use(kms: &KMS, ca_sk_uid: &str, user: &UserId) -> SpireRes
     )))
 }
 
-/// Reject a CSR that requests its own `basicConstraints` extension.
-fn reject_csr_basic_constraints(csr_pem: &str) -> SpireResult<()> {
-    use x509_parser::pem::parse_x509_pem;
+/// DER bytes of a PEM-encoded CSR: exactly one block, labelled as a certificate request.
+/// Another label or trailing data could make the vetted block differ from the signed one.
+fn csr_pem_to_der(csr_pem: &str) -> SpireResult<Vec<u8>> {
+    let (rest, pem) = x509_parser::pem::parse_x509_pem(csr_pem.as_bytes())
+        .map_err(|e| SpireApiError::BadRequest(format!("invalid CSR PEM: {e}")))?;
+    if !matches!(
+        pem.label.as_str(),
+        "CERTIFICATE REQUEST" | "NEW CERTIFICATE REQUEST"
+    ) || !rest.iter().all(u8::is_ascii_whitespace)
+    {
+        return Err(SpireApiError::BadRequest(
+            "csr must be a single PEM `CERTIFICATE REQUEST` block".to_owned(),
+        ));
+    }
+    Ok(pem.contents)
+}
 
+/// Reject a CSR that requests its own `basicConstraints` extension.
+fn reject_csr_basic_constraints(csr_der: &[u8]) -> SpireResult<()> {
     use crate::core::operations::certify::template::csr_basic_constraints;
 
-    let (_, pem) = parse_x509_pem(csr_pem.as_bytes())
-        .map_err(|e| SpireApiError::BadRequest(format!("invalid CSR PEM: {e}")))?;
-    let basic_constraints = csr_basic_constraints(&pem.contents)
-        .map_err(|e| SpireApiError::BadRequest(e.to_string()))?;
+    let basic_constraints =
+        csr_basic_constraints(csr_der).map_err(|e| SpireApiError::BadRequest(e.to_string()))?;
     if basic_constraints.is_some() {
         return Err(SpireApiError::BadRequest(
             "CSR must not request basicConstraints; the server sets CA:TRUE, pathlen:0".to_owned(),
@@ -463,7 +502,9 @@ async fn get_issuing_ca_pem(kms: &KMS, ca_sk_uid: &str) -> Result<String, SpireA
 mod tests {
     use serde::Deserialize;
 
-    use super::{deserialize_string_or_vec, parse_ttl_days, reject_csr_basic_constraints};
+    use super::{
+        csr_pem_to_der, deserialize_string_or_vec, parse_ttl_days, reject_csr_basic_constraints,
+    };
 
     fn csr_pem(with_basic_constraints: bool) -> String {
         use openssl::{
@@ -509,9 +550,10 @@ mod tests {
     /// must be rejected; a plain SPIFFE CSR is accepted.
     #[test]
     fn csr_basic_constraints_are_rejected() {
-        reject_csr_basic_constraints(&csr_pem(false)).unwrap();
-        assert!(reject_csr_basic_constraints(&csr_pem(true)).is_err());
-        assert!(reject_csr_basic_constraints("not a csr").is_err());
+        let der = |pem: &str| csr_pem_to_der(pem).unwrap();
+        reject_csr_basic_constraints(&der(&csr_pem(false))).unwrap();
+        assert!(reject_csr_basic_constraints(&der(&csr_pem(true))).is_err());
+        csr_pem_to_der("not a csr").unwrap_err();
     }
 
     #[test]
@@ -667,15 +709,19 @@ mod characterization_tests {
         crate::tests::test_utils::test_kms_with_config(config).await
     }
 
-    async fn kms_with_ca(with_certificate: bool) -> KResult<Arc<KMS>> {
-        let kms = Box::pin(kms_without_key()).await?;
+    /// Self-signed CA certificate with an RSA key pair tagged `label`, owned by the default user.
+    pub(super) async fn add_ca_certificate(
+        kms: &KMS,
+        label: &str,
+        common_name: &str,
+    ) -> KResult<()> {
         let owner = UserId::from(kms.params.default_username.as_str());
         let attributes = Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
             cryptographic_length: Some(2048),
-            certificate_attributes: Some(CertificateAttributes::parse_subject_line(
-                "C=FR, O=KMS Test, CN=Root CA",
-            )?),
+            certificate_attributes: Some(CertificateAttributes::parse_subject_line(&format!(
+                "C=FR, O=KMS Test, CN={common_name}"
+            ))?),
             vendor_attributes: Some(vec![VendorAttribute {
                 vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
                 attribute_name: VENDOR_ATTR_X509_EXTENSION.to_owned(),
@@ -685,24 +731,6 @@ mod characterization_tests {
             activation_date: Some(time::OffsetDateTime::now_utc()),
             ..Attributes::default()
         };
-        if !with_certificate {
-            // a tagged CA private key without any certificate
-            let pair = kms
-                .create_key_pair(
-                    create_rsa_key_pair_request(
-                        VENDOR_ID_COSMIAN,
-                        None,
-                        [LABEL],
-                        2048,
-                        false,
-                        None,
-                    )?,
-                    &owner,
-                )
-                .await?;
-            assert_ne!(pair.private_key_unique_identifier.to_string().len(), 0);
-            return Ok(kms);
-        }
         let cert_id = kms
             .certify(
                 Certify {
@@ -727,9 +755,34 @@ mod characterization_tests {
                 &sk_id,
                 owm.object(),
                 owm.attributes(),
-                Some(&HashSet::from([LABEL.to_owned()])),
+                Some(&HashSet::from([label.to_owned()])),
             )
             .await?;
+        Ok(())
+    }
+
+    async fn kms_with_ca(with_certificate: bool) -> KResult<Arc<KMS>> {
+        let kms = Box::pin(kms_without_key()).await?;
+        if with_certificate {
+            add_ca_certificate(&kms, LABEL, "Root CA").await?;
+        } else {
+            // a tagged CA private key without any certificate
+            let owner = UserId::from(kms.params.default_username.as_str());
+            let pair = kms
+                .create_key_pair(
+                    create_rsa_key_pair_request(
+                        VENDOR_ID_COSMIAN,
+                        None,
+                        [LABEL],
+                        2048,
+                        false,
+                        None,
+                    )?,
+                    &owner,
+                )
+                .await?;
+            assert_ne!(pair.private_key_unique_identifier.to_string().len(), 0);
+        }
         Ok(kms)
     }
 
@@ -737,6 +790,9 @@ mod characterization_tests {
         let app = actix_test::init_service(
             App::new()
                 .app_data(Data::new(kms.clone()))
+                .app_data(Data::new(
+                    kms.params.vault.pki_mounts.first().unwrap().clone(),
+                ))
                 .service(sign_intermediate),
         )
         .await;
@@ -842,5 +898,452 @@ mod characterization_tests {
             body.to_string(),
             r#"{"errors":["Invalid Request: No CertificateLink found in the public key"]}"#
         );
+    }
+}
+
+#[cfg(test)]
+mod mount_policy_tests {
+    //! Two PKI mounts, two CAs, two policies: the issued certificates are distinct and
+    //! constrained, and nothing crosses from one mount to the other.
+
+    use std::sync::Arc;
+
+    use actix_web::{
+        App, HttpMessage,
+        body::BoxBody,
+        dev::{ServiceRequest, ServiceResponse},
+        middleware::{Next, from_fn},
+        test as actix_test,
+        web::{self, Data},
+    };
+    use cosmian_kms_access::access::Access;
+    use cosmian_kms_interfaces::UserId;
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        KmipOperation, kmip_types::UniqueIdentifier,
+    };
+    use openssl::{
+        ec::{EcGroup, EcKey},
+        nid::Nid,
+        pkey::PKey,
+        rsa::Rsa,
+        stack::Stack,
+        x509::{X509, X509NameBuilder, X509ReqBuilder, extension::SubjectAlternativeName},
+    };
+    use serde_json::{Value, json};
+
+    use super::{characterization_tests::add_ca_certificate, sign_intermediate};
+    use crate::{
+        config::PkiMountConfig,
+        core::KMS,
+        middlewares::{AuthMethod, AuthenticatedUser},
+        result::KResult,
+        tests::test_utils::https_clap_config,
+    };
+
+    const EU: &str = "eu.example.org";
+    const US: &str = "us.example.org";
+    const USER_HEADER: &str = "x-test-user";
+
+    fn csr(uri: &str, rsa: bool) -> String {
+        let key = if rsa {
+            PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap()
+        } else {
+            let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+            PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap()
+        };
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_text("CN", "intermediate").unwrap();
+        let mut builder = X509ReqBuilder::new().unwrap();
+        builder.set_subject_name(&name.build()).unwrap();
+        builder.set_pubkey(&key).unwrap();
+        let mut extensions = Stack::new().unwrap();
+        let ctx = builder.x509v3_context(None);
+        extensions
+            .push(SubjectAlternativeName::new().uri(uri).build(&ctx).unwrap())
+            .unwrap();
+        builder.add_extensions(&extensions).unwrap();
+        builder
+            .sign(&key, openssl::hash::MessageDigest::sha256())
+            .unwrap();
+        String::from_utf8(builder.build().to_pem().unwrap()).unwrap()
+    }
+
+    fn mount(name: &str, label: &str, domain: &str) -> PkiMountConfig {
+        PkiMountConfig {
+            name: name.to_owned(),
+            ca_key_label: label.to_owned(),
+            allowed_trust_domains: vec![domain.to_owned()],
+            ..PkiMountConfig::default()
+        }
+    }
+
+    async fn inject_user(
+        req: ServiceRequest,
+        next: Next<BoxBody>,
+    ) -> Result<ServiceResponse<BoxBody>, actix_web::Error> {
+        if let Some(user) = req.headers().get(USER_HEADER).and_then(|v| v.to_str().ok()) {
+            req.extensions_mut().insert(AuthenticatedUser {
+                username: UserId::from(user),
+                auth_method: AuthMethod::DefaultUser,
+            });
+        }
+        next.call(req).await
+    }
+
+    /// KMS serving mounts `eu` (CA `ca-eu`, 30-day max, name constraints, EC only) and `us`
+    /// (CA `ca-us`, 90-day max, RSA only), like `start_kms_server` registers them.
+    async fn kms_with_two_mounts() -> KResult<Arc<KMS>> {
+        let mut config = https_clap_config();
+        config.vault_pki.mounts = vec![
+            PkiMountConfig {
+                max_ttl_days: Some(30),
+                allowed_algorithms: vec!["prime256v1".to_owned()],
+                name_constraints: true,
+                ..mount("eu", "ca-eu", EU)
+            },
+            PkiMountConfig {
+                max_ttl_days: Some(90),
+                allowed_algorithms: vec!["rsa".to_owned()],
+                uri_san_patterns: vec![format!("spiffe://{US}/.*")],
+                ..mount("us", "ca-us", US)
+            },
+        ];
+        let kms = Box::pin(crate::tests::test_utils::test_kms_with_config(config)).await?;
+        add_ca_certificate(&kms, "ca-eu", "CA EU").await?;
+        add_ca_certificate(&kms, "ca-us", "CA US").await?;
+        Ok(kms)
+    }
+
+    /// PUT `body` to `/v1/<mount>/root/sign-intermediate` as `user` (`None`: default user).
+    async fn call(kms: &Arc<KMS>, mount: &str, user: Option<&str>, body: &Value) -> (u16, Value) {
+        let mut app = App::new()
+            .app_data(Data::new(kms.clone()))
+            .wrap(from_fn(inject_user));
+        for policy in &kms.params.vault.pki_mounts {
+            app = app.service(
+                web::scope(&format!("/v1/{}", policy.name))
+                    .app_data(Data::new(policy.clone()))
+                    .service(sign_intermediate),
+            );
+        }
+        let app = actix_test::init_service(app).await;
+        let mut req = actix_test::TestRequest::put()
+            .uri(&format!("/v1/{mount}/root/sign-intermediate"))
+            .set_payload(body.to_string());
+        if let Some(user) = user {
+            req = req.insert_header((USER_HEADER, user));
+        }
+        let resp = actix_test::call_service(&app, req.to_request()).await;
+        let status = resp.status().as_u16();
+        let bytes = actix_test::read_body(resp).await;
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    fn certificate(body: &Value, field: &str) -> X509 {
+        let data = body.get("data").unwrap();
+        X509::from_pem(data.get(field).unwrap().as_str().unwrap().as_bytes()).unwrap()
+    }
+
+    fn cn(cert: &X509) -> String {
+        cert.subject_name()
+            .entries_by_nid(Nid::COMMONNAME)
+            .next()
+            .unwrap()
+            .data()
+            .to_string()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn two_mounts_issue_distinct_constrained_certificates() {
+        let kms = Box::pin(kms_with_two_mounts()).await.unwrap();
+        let eu_uri = format!("spiffe://{EU}");
+        let us_uri = format!("spiffe://{US}/ns/a");
+
+        // EU: P-256 key, 48h; signed by CA EU, 2 days, name-constrained to the EU domain.
+        let (status, eu) = call(
+            &kms,
+            "eu",
+            None,
+            &json!({"csr": csr(&eu_uri, false), "uri_sans": [eu_uri], "ttl": "48h"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{eu}");
+        let eu_cert = certificate(&eu, "certificate");
+        let eu_ca = certificate(&eu, "issuing_ca");
+        assert_eq!(cn(&eu_ca), "CA EU");
+        assert!(eu_cert.verify(&eu_ca.public_key().unwrap()).unwrap());
+        assert_eq!(
+            eu_cert.not_before().diff(eu_cert.not_after()).unwrap().days,
+            2
+        );
+        let der = eu_cert.to_der().unwrap();
+        let (_, parsed) = x509_parser::parse_x509_certificate(&der).unwrap();
+        assert_eq!(
+            parsed
+                .basic_constraints()
+                .unwrap()
+                .unwrap()
+                .value
+                .path_len_constraint,
+            Some(0)
+        );
+        let name_constraints = parsed
+            .iter_extensions()
+            .find_map(|ext| match ext.parsed_extension() {
+                x509_parser::extensions::ParsedExtension::NameConstraints(nc) => {
+                    Some((ext.critical, nc))
+                }
+                _ => None,
+            })
+            .expect("nameConstraints extension");
+        assert!(name_constraints.0, "nameConstraints must be critical");
+        assert!(format!("{:?}", name_constraints.1.permitted_subtrees).contains(EU));
+
+        // US: RSA key, no ttl (= the 90-day maximum); signed by CA US, no name constraints.
+        let (status, us) = call(
+            &kms,
+            "us",
+            None,
+            &json!({"csr": csr(&us_uri, true), "uri_sans": [us_uri]}),
+        )
+        .await;
+        assert_eq!(status, 200, "{us}");
+        let us_cert = certificate(&us, "certificate");
+        let us_ca = certificate(&us, "issuing_ca");
+        assert_eq!(cn(&us_ca), "CA US");
+        assert!(us_cert.verify(&us_ca.public_key().unwrap()).unwrap());
+        assert_eq!(
+            us_cert.not_before().diff(us_cert.not_after()).unwrap().days,
+            90
+        );
+        let der = us_cert.to_der().unwrap();
+        let (_, parsed) = x509_parser::parse_x509_certificate(&der).unwrap();
+        assert!(parsed.iter_extensions().all(|ext| !matches!(
+            ext.parsed_extension(),
+            x509_parser::extensions::ParsedExtension::NameConstraints(_)
+        )));
+
+        // Distinct issuers: a certificate never verifies under the other mount's CA.
+        assert!(!eu_cert.verify(&us_ca.public_key().unwrap()).unwrap());
+        assert!(!us_cert.verify(&eu_ca.public_key().unwrap()).unwrap());
+    }
+
+    #[tokio::test]
+    async fn mount_policies_refuse_requests_outside_their_policy() {
+        let kms = Box::pin(kms_with_two_mounts()).await.unwrap();
+        let eu_uri = format!("spiffe://{EU}");
+        let us_uri = format!("spiffe://{US}/ns/a");
+        let refused = |status: u16, body: &Value| {
+            assert_eq!(status, 400, "{body}");
+        };
+
+        // cross-mount: each trust domain only exists on its own mount
+        let (s, b) = call(
+            &kms,
+            "us",
+            None,
+            &json!({"csr": csr(&eu_uri, true), "uri_sans": [eu_uri]}),
+        )
+        .await;
+        refused(s, &b);
+        let (s, b) = call(
+            &kms,
+            "eu",
+            None,
+            &json!({"csr": csr(&us_uri, false), "uri_sans": [us_uri]}),
+        )
+        .await;
+        refused(s, &b);
+        // the body's `uri_sans` cannot be used to hide a foreign CSR identity, nor the reverse
+        let (s, b) = call(
+            &kms,
+            "eu",
+            None,
+            &json!({"csr": csr(&us_uri, false), "uri_sans": [eu_uri]}),
+        )
+        .await;
+        refused(s, &b);
+        let (s, b) = call(
+            &kms,
+            "eu",
+            None,
+            &json!({"csr": csr(&eu_uri, false), "uri_sans": [us_uri]}),
+        )
+        .await;
+        refused(s, &b);
+        // a URI SAN of the right domain but outside `uri_san_patterns`
+        let other = format!("spiffe://{US}");
+        let (s, b) = call(
+            &kms,
+            "us",
+            None,
+            &json!({"csr": csr(&other, true), "uri_sans": [other]}),
+        )
+        .await;
+        refused(s, &b);
+        // above the mount maximum, unparsable ttl, algorithm not allowed
+        let (s, b) = call(
+            &kms,
+            "eu",
+            None,
+            &json!({"csr": csr(&eu_uri, false), "uri_sans": [eu_uri], "ttl": "31d"}),
+        )
+        .await;
+        refused(s, &b);
+        let (s, b) = call(
+            &kms,
+            "eu",
+            None,
+            &json!({"csr": csr(&eu_uri, false), "uri_sans": [eu_uri], "ttl": "soon"}),
+        )
+        .await;
+        refused(s, &b);
+        let (s, b) = call(
+            &kms,
+            "eu",
+            None,
+            &json!({"csr": csr(&eu_uri, true), "uri_sans": [eu_uri]}),
+        )
+        .await;
+        refused(s, &b);
+        // CSR without any URI SAN while the body claims one
+        let (s, b) = call(
+            &kms,
+            "eu",
+            None,
+            &json!({"csr": csr_without_san(), "uri_sans": [eu_uri]}),
+        )
+        .await;
+        refused(s, &b);
+
+        // unknown mount: no route
+        let (s, _) = call(
+            &kms,
+            "nope",
+            None,
+            &json!({"csr": csr(&eu_uri, false), "uri_sans": [eu_uri]}),
+        )
+        .await;
+        assert_eq!(s, 404);
+    }
+
+    #[tokio::test]
+    async fn certify_grant_on_one_mount_ca_does_not_open_the_other() {
+        let kms = Box::pin(kms_with_two_mounts()).await.unwrap();
+        let owner = UserId::from(kms.params.default_username.as_str());
+        let eu_uri = format!("spiffe://{EU}");
+        let us_uri = format!("spiffe://{US}/ns/a");
+
+        // find the CA EU private key and grant `certify` on it to alice only
+        let uid = super::find_ca_private_key_uid(&kms, "ca-eu", &owner)
+            .await
+            .unwrap();
+        kms.grant_access(
+            &Access {
+                unique_identifier: Some(UniqueIdentifier::TextString(uid)),
+                user_id: "alice".to_owned(),
+                operation_types: vec![KmipOperation::Certify],
+            },
+            &owner,
+        )
+        .await
+        .unwrap();
+
+        let eu_body = json!({"csr": csr(&eu_uri, false), "uri_sans": [eu_uri]});
+        let (s, b) = call(&kms, "eu", Some("alice"), &eu_body).await;
+        assert_eq!(s, 200, "{b}");
+        let us_body = json!({"csr": csr(&us_uri, true), "uri_sans": [us_uri]});
+        let (s, _) = call(&kms, "us", Some("alice"), &us_body).await;
+        assert_eq!(s, 403);
+        let (s, _) = call(&kms, "us", Some("bob"), &us_body).await;
+        assert_eq!(s, 403);
+        let (s, b) = call(&kms, "us", None, &us_body).await;
+        assert_eq!(s, 200, "{b}");
+    }
+
+    /// A CSR with an allowed SAN plus a requester-chosen `crlDistributionPoints`.
+    #[expect(
+        deprecated,
+        reason = "no typed builder for crlDistributionPoints in rust-openssl"
+    )]
+    fn csr_with_cdp(uri: &str) -> String {
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+        let mut builder = X509ReqBuilder::new().unwrap();
+        builder.set_pubkey(&key).unwrap();
+        let mut extensions = Stack::new().unwrap();
+        let ctx = builder.x509v3_context(None);
+        extensions
+            .push(SubjectAlternativeName::new().uri(uri).build(&ctx).unwrap())
+            .unwrap();
+        extensions
+            .push(
+                openssl::x509::X509Extension::new_nid(
+                    None,
+                    Some(&ctx),
+                    Nid::CRL_DISTRIBUTION_POINTS,
+                    "URI:http://evil.example/crl",
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        builder.add_extensions(&extensions).unwrap();
+        builder
+            .sign(&key, openssl::hash::MessageDigest::sha256())
+            .unwrap();
+        String::from_utf8(builder.build().to_pem().unwrap()).unwrap()
+    }
+
+    /// The CSR that is vetted must be the CSR that is signed, and only vetted extensions pass.
+    #[tokio::test]
+    async fn mount_policies_cannot_be_bypassed_through_the_csr_encoding() {
+        let kms = Box::pin(kms_with_two_mounts()).await.unwrap();
+        let eu_uri = format!("spiffe://{EU}");
+        let us_uri = format!("spiffe://{US}/ns/a");
+        // allowed CSR relabelled as a certificate, followed by a foreign-domain CSR
+        let smuggled = format!(
+            "{}{}",
+            csr(&eu_uri, false).replace("CERTIFICATE REQUEST", "CERTIFICATE"),
+            csr(&us_uri, false)
+        );
+        let (s, b) = call(
+            &kms,
+            "eu",
+            None,
+            &json!({"csr": smuggled, "uri_sans": [eu_uri]}),
+        )
+        .await;
+        assert_eq!(s, 400, "{b}");
+        // two CSR blocks
+        let two = format!("{}{}", csr(&eu_uri, false), csr(&us_uri, false));
+        let (s, b) = call(&kms, "eu", None, &json!({"csr": two, "uri_sans": [eu_uri]})).await;
+        assert_eq!(s, 400, "{b}");
+        // requester-chosen CRL distribution point
+        let (s, b) = call(
+            &kms,
+            "eu",
+            None,
+            &json!({"csr": csr_with_cdp(&eu_uri), "uri_sans": [eu_uri]}),
+        )
+        .await;
+        assert_eq!(s, 400, "{b}");
+    }
+
+    fn csr_without_san() -> String {
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_text("CN", "intermediate").unwrap();
+        let mut builder = X509ReqBuilder::new().unwrap();
+        builder.set_subject_name(&name.build()).unwrap();
+        builder.set_pubkey(&key).unwrap();
+        builder
+            .sign(&key, openssl::hash::MessageDigest::sha256())
+            .unwrap();
+        String::from_utf8(builder.build().to_pem().unwrap()).unwrap()
     }
 }

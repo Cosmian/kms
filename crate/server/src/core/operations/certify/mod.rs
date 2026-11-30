@@ -1,6 +1,7 @@
 mod build_certificate;
 mod certify_op;
 mod issuer;
+pub(crate) mod pki_mount;
 mod resolve_issuer;
 mod resolve_subject;
 pub(crate) mod rfc9608;

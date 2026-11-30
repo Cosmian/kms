@@ -5940,9 +5940,14 @@ paths:
       tags: [Vault PKI]
       summary: Sign an intermediate CA CSR
       description: |
-        Sign a Certificate Signing Request (CSR) with the configured CA private key
-        (identified by `vault_pki_ca_key_label` in server config) and return the
-        signed certificate chain in Vault-compatible JSON.
+        Sign a Certificate Signing Request (CSR) with the CA private key of the mount
+        (`vault_pki_ca_key_label` for the default single mount, `ca_key_label` of a
+        `[[vault_pki.mounts]]` entry otherwise) and return the signed certificate chain
+        in Vault-compatible JSON. `/v1/pki/` stands for any configured mount name; a
+        path under no configured mount is a 404.
+
+        A mount may constrain the request: SPIFFE trust domains / URI SAN patterns of the
+        CSR, maximum `ttl`, accepted CSR key algorithms.
 
         The `ttl` field is parsed and forwarded to the KMS `Certify` operation as
         `requested_validity_days`. Supported formats: `"8760h"`, `"365d"`,
@@ -5978,7 +5983,9 @@ paths:
                   ca_chain:
                     - "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
         '400':
-          description: Missing or empty `uri_sans`, or `vault_pki_ca_key_label` not configured.
+          description: |
+            Missing or empty `uri_sans`, `vault_pki_ca_key_label` not configured, or the
+            request violates the mount policy (URI SAN, `ttl`, key algorithm).
         '500':
           description: Internal error (CSR parsing, CA key not found, Certify failure).
   # ── Vault Auth (transparent proxy) ─────────────────────────────────────────

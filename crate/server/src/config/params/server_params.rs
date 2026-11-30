@@ -24,7 +24,7 @@ use crate::{
             proxy_params::ProxyParams,
         },
     },
-    core::operations::certify::template::CertTemplate,
+    core::operations::certify::{pki_mount::PkiMountPolicy, template::CertTemplate},
     error::KmsError,
     result::{KResult, KResultHelper},
     routes::aws_xks::AwsXksParams,
@@ -132,6 +132,10 @@ pub struct VaultParams {
     /// KMIP Label of the KMS key to use as the intermediate CA signing key.
     /// The key must already exist in the KMS (create it with `ckms ec create` or similar).
     pub pki_ca_key_label: String,
+
+    /// PKI mounts actually served: the `[[vault_pki.mounts]]` entries, or the single
+    /// unconstrained mount made of `pki_mount` and `pki_ca_key_label` when there are none.
+    pub pki_mounts: Vec<PkiMountPolicy>,
 
     /// Lifetime of vault token validation cache entries in seconds.
     /// The KMS caches successful `lookup-self` responses for this duration
@@ -864,6 +868,17 @@ impl ServerParams {
             &conf.vault.pki_mount,
         )?;
 
+        let mut reserved_mounts = vec![conf.vault.transit_mount.as_str()];
+        if conf.kv.enabled {
+            reserved_mounts.push(kv_mount.as_str());
+        }
+        let pki_mounts = PkiMountPolicy::resolve_all(
+            &conf.vault_pki,
+            &conf.vault.pki_mount,
+            &conf.vault.pki_ca_key_label,
+            &reserved_mounts,
+        )?;
+
         // EST / SCEP enrollment: resolve and validate the referenced certificate templates.
         let resolve_template =
             |cfg_key: &str, name: Option<&str>| -> KResult<Option<CertTemplate>> {
@@ -1221,6 +1236,7 @@ impl ServerParams {
                 transit_mount: conf.vault.transit_mount,
                 pki_mount: conf.vault.pki_mount,
                 pki_ca_key_label: conf.vault.pki_ca_key_label,
+                pki_mounts,
                 token_cache_ttl_secs: conf.vault.token_cache_ttl_secs,
             },
             kv: KvParams {
@@ -1773,6 +1789,15 @@ impl fmt::Debug for ServerParams {
                 .field("vault_transit_mount", &self.vault.transit_mount)
                 .field("vault_pki_mount", &self.vault.pki_mount)
                 .field("vault_pki_ca_key_label", &self.vault.pki_ca_key_label)
+                .field(
+                    "vault_pki_mounts",
+                    &self
+                        .vault
+                        .pki_mounts
+                        .iter()
+                        .map(|m| (&m.name, &m.ca_key_label))
+                        .collect::<Vec<_>>(),
+                )
                 .field(
                     "vault_token_cache_ttl_secs",
                     &self.vault.token_cache_ttl_secs,

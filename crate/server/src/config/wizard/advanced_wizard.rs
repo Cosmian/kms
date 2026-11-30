@@ -2,6 +2,7 @@
 //!
 //! Covers: workspace paths, key management, vendor identification, Microsoft
 //! DKE, KMS public URL, KMIP policy, Google CSE, Azure EKM, AWS XKS, Vault KV,
+//! Vault API (transit and PKI mounts),
 //! and UI settings.
 
 #![expect(
@@ -21,7 +22,8 @@ use super::PromptResultExt;
 use crate::{
     config::{
         AzureEkmConfig, EstConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId, KvConfig,
-        ScepConfig, TlsConfig, UiConfig, WorkspaceConfig,
+        PkiMountConfig, ScepConfig, TlsConfig, UiConfig, VaultConfig, VaultPkiConfig,
+        WorkspaceConfig,
     },
     core::operations::certify::template::CertTemplate,
     error::KmsError,
@@ -47,6 +49,8 @@ pub struct AdvancedConfig {
     pub azure_ekm_config: AzureEkmConfig,
     pub aws_xks_config: AwsXksConfig,
     pub kv_config: KvConfig,
+    pub vault: VaultConfig,
+    pub vault_pki: VaultPkiConfig,
     pub est: EstConfig,
     pub scep: ScepConfig,
     pub templates: HashMap<String, CertTemplate>,
@@ -264,6 +268,9 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     // ── Vault KV ──────────────────────────────────────────────────────────────
     let kv_config = configure_kv(&theme)?;
 
+    // ── Vault-compatible API (transit + PKI mounts) ──────────────────────────
+    let (vault, vault_pki) = configure_vault(&theme)?;
+
     // ── UI dist path ──────────────────────────────────────────────────────────
     let ui_dist: String = Input::with_theme(&theme)
         .with_prompt("UI distribution folder path")
@@ -306,11 +313,125 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         azure_ekm_config,
         aws_xks_config,
         kv_config,
+        vault,
+        vault_pki,
         est,
         scep,
         templates,
         ui_config: ui,
     })
+}
+
+/// Comma-separated prompt, empty answer = empty list.
+fn prompt_list(theme: &ColorfulTheme, prompt: &str) -> KResult<Vec<String>> {
+    let answer: String = Input::with_theme(theme)
+        .with_prompt(prompt)
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    Ok(answer
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+fn configure_vault(theme: &ColorfulTheme) -> KResult<(VaultConfig, VaultPkiConfig)> {
+    let enabled = Confirm::with_theme(theme)
+        .with_prompt("Enable the Vault-compatible API (SPIRE transit and PKI engines)?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+    if !enabled {
+        return Ok((VaultConfig::default(), VaultPkiConfig::default()));
+    }
+
+    let auth_verifier_url: String = Input::with_theme(theme)
+        .with_prompt("Token verifier base URL (Cosmian Auth Verifier or OpenBao/Vault)")
+        .interact_text()
+        .prompt_err()?;
+    let mut vault = VaultConfig {
+        api_enabled: true,
+        auth_verifier_url: Some(auth_verifier_url),
+        transit_mount: "transit".to_owned(),
+        pki_mount: "pki".to_owned(),
+        pki_ca_key_label: "vault_pki_ca".to_owned(),
+        token_cache_ttl_secs: 30,
+        ..VaultConfig::default()
+    };
+
+    let per_mount = Confirm::with_theme(theme)
+        .with_prompt("Serve several PKI mounts, each with its own CA key and issuance policy?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+    let mut vault_pki = VaultPkiConfig::default();
+    if !per_mount {
+        vault.pki_ca_key_label = Input::with_theme(theme)
+            .with_prompt("Tag of the PKI CA private key (mount `pki`)")
+            .default(vault.pki_ca_key_label)
+            .interact_text()
+            .prompt_err()?;
+        return Ok((vault, vault_pki));
+    }
+
+    loop {
+        let name: String = Input::with_theme(theme)
+            .with_prompt("PKI mount name (URL path segment)")
+            .interact_text()
+            .prompt_err()?;
+        let ca_key_label: String = Input::with_theme(theme)
+            .with_prompt("Tag of the CA private key of this mount")
+            .interact_text()
+            .prompt_err()?;
+        let allowed_trust_domains = prompt_list(
+            theme,
+            "Allowed SPIFFE trust domains (comma-separated, empty = any)",
+        )?;
+        let uri_san_patterns = prompt_list(
+            theme,
+            "Allowed URI SAN regular expressions (comma-separated, empty = any)",
+        )?;
+        let max_ttl: String = Input::with_theme(theme)
+            .with_prompt("Maximum certificate validity in days (0 = unlimited)")
+            .default("0".to_owned())
+            .interact_text()
+            .prompt_err()?;
+        let max_ttl_days = max_ttl
+            .trim()
+            .parse::<u32>()
+            .map_err(|e| KmsError::ServerError(format!("invalid maximum validity: {e}")))?;
+        let allowed_algorithms = prompt_list(
+            theme,
+            "Allowed CSR key algorithms: rsa, prime256v1, secp384r1, secp521r1, ed25519 (empty = any)",
+        )?;
+        let name_constraints = !allowed_trust_domains.is_empty()
+            && Confirm::with_theme(theme)
+                .with_prompt(
+                    "Constrain the issued intermediate to these trust domains (nameConstraints)?",
+                )
+                .default(false)
+                .interact()
+                .prompt_err()?;
+        vault_pki.mounts.push(PkiMountConfig {
+            name,
+            ca_key_label,
+            allowed_trust_domains,
+            uri_san_patterns,
+            max_ttl_days: (max_ttl_days > 0).then_some(max_ttl_days),
+            allowed_algorithms,
+            name_constraints,
+        });
+        let more = Confirm::with_theme(theme)
+            .with_prompt("Add another PKI mount?")
+            .default(false)
+            .interact()
+            .prompt_err()?;
+        if !more {
+            return Ok((vault, vault_pki));
+        }
+    }
 }
 
 fn configure_kv(theme: &ColorfulTheme) -> KResult<KvConfig> {

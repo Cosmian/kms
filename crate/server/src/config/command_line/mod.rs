@@ -56,5 +56,5 @@ pub use ui_config::{
     AuthVerifierRuntimeConfig, OidcConfig, OidcDiscoveredEndpoints, OidcRuntimeConfig, UiConfig,
     get_default_ui_dist_path,
 };
-pub use vault_config::VaultConfig;
+pub use vault_config::{PkiMountConfig, VaultConfig, VaultPkiConfig};
 pub use workspace::WorkspaceConfig;

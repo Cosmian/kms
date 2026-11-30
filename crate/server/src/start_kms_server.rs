@@ -1810,18 +1810,24 @@ pub async fn prepare_kms_server(
                     .service(rotate_transit_key_put);
                 app = app.service(transit_scope);
 
-                let pki_mount = kms_server_for_http.params.vault.pki_mount.clone();
-                let pki_scope_path = format!("/v1/{pki_mount}");
-                let pki_scope = web::scope(&pki_scope_path)
-                    .wrap(spire_token_middleware(
-                        spire_cache.clone(),
-                        spire_auth_verifier_url.clone(),
-                        vault_http_client.clone(),
-                        spire_default_username.clone(),
-                    ))
-                    .wrap(Cors::default())
-                    .service(sign_intermediate);
-                app = app.service(pki_scope);
+                // One scope per PKI mount: the scope's `PkiMountPolicy` selects the CA key and
+                // the issuance policy; a path under no configured mount is a 404.
+                let mut pki_scope_paths = Vec::new();
+                for pki_mount in &kms_server_for_http.params.vault.pki_mounts {
+                    let pki_scope_path = format!("/v1/{}", pki_mount.name);
+                    let pki_scope = web::scope(&pki_scope_path)
+                        .app_data(web::Data::new(pki_mount.clone()))
+                        .wrap(spire_token_middleware(
+                            spire_cache.clone(),
+                            spire_auth_verifier_url.clone(),
+                            vault_http_client.clone(),
+                            spire_default_username.clone(),
+                        ))
+                        .wrap(Cors::default())
+                        .service(sign_intermediate);
+                    app = app.service(pki_scope);
+                    pki_scope_paths.push(pki_scope_path);
+                }
 
                 // Auth proxy scope: forward /v1/auth/* to the auth-verifier.
                 // SPIRE authenticates via AppRole login at vault_addr/v1/auth/approle/login,
@@ -1844,7 +1850,8 @@ pub async fn prepare_kms_server(
                 app = app.service(auth_scope);
 
                 info!(
-                    "Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {pki_scope_path}, auth proxy at /v1/auth"
+                    "Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {}, auth proxy at /v1/auth",
+                    pki_scope_paths.join(", ")
                 );
             } else {
                 warn!(
