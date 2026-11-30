@@ -10,20 +10,21 @@
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{
-            BlockCipherMode, CryptographicUsageMask, HashingAlgorithm, PaddingMethod, State,
+            BlockCipherMode, CryptographicUsageMask, HashingAlgorithm, MaskGenerator,
+            PaddingMethod, State,
         },
         kmip_2_1::{
             KmipOperation,
             kmip_objects::{Object, ObjectType},
-            kmip_operations::{Decrypt, Encrypt, Operation, Sign},
+            kmip_operations::{Decrypt, Encrypt, Operation, Sign, SignatureVerify},
             kmip_types::{
-                CryptographicAlgorithm, CryptographicParameters, OperationEnumeration,
-                UniqueIdentifier,
+                CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm,
+                OperationEnumeration, UniqueIdentifier,
             },
         },
     },
     cosmian_kms_crypto::openssl::{
-        cms::{self, VerifiedSignature},
+        cms::{self, KeyTransport, SignatureScheme, VerifiedSignature},
         kmip_certificate_to_openssl, kmip_private_key_to_openssl,
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
@@ -61,43 +62,142 @@ fn ensure_unique_identifier(id: &str) -> KResult<()> {
     Ok(())
 }
 
-/// The KMIP algorithm policy for the algorithms CMS chooses itself: the same checks as for a
-/// KMIP `Sign`, `Encrypt` or `Decrypt` naming them (a no-op without a configured policy).
+/// The KMIP algorithm policy for the algorithms of a CMS message, the ones CMS chooses and the
+/// ones a message being verified or opened declares: the same checks as for a KMIP `Sign`,
+/// `SignatureVerify`, `Encrypt` or `Decrypt` naming them (a no-op without a configured policy).
 fn enforce_algorithm_policy(kms: &KMS, operation: &Operation) -> KResult<()> {
     enforce_kmip_algorithm_policy_for_request(&kms.params, operation)
 }
 
-fn parameters(
-    algorithm: CryptographicAlgorithm,
-    mode: Option<BlockCipherMode>,
-    padding: Option<PaddingMethod>,
-    hash: Option<HashingAlgorithm>,
-) -> CryptographicParameters {
-    CryptographicParameters {
-        cryptographic_algorithm: Some(algorithm),
-        block_cipher_mode: mode,
-        padding_method: padding,
-        hashing_algorithm: hash,
-        ..CryptographicParameters::default()
-    }
+/// A digest of a CMS signature or of an OAEP key transport, as a KMIP hashing algorithm.
+fn hashing_algorithm(digest: Nid) -> KResult<HashingAlgorithm> {
+    Ok(match digest {
+        Nid::SHA1 => HashingAlgorithm::SHA1,
+        Nid::SHA224 => HashingAlgorithm::SHA224,
+        Nid::SHA256 => HashingAlgorithm::SHA256,
+        Nid::SHA384 => HashingAlgorithm::SHA384,
+        Nid::SHA512 => HashingAlgorithm::SHA512,
+        other => kms_bail!(KmsError::InvalidRequest(format!(
+            "CMS: the digest {} is not supported",
+            other.short_name().unwrap_or("unknown")
+        ))),
+    })
 }
 
-/// The policy for the AES-CBC content encryption and, when creating, the RSA-OAEP (SHA-256) key
-/// transport of an `EnvelopedData`.
-fn enforce_envelope_policy(kms: &KMS, create: bool) -> KResult<()> {
-    let content = parameters(
-        CryptographicAlgorithm::AES,
-        Some(BlockCipherMode::CBC),
-        Some(PaddingMethod::PKCS5),
-        None,
-    );
-    let transport = parameters(
-        CryptographicAlgorithm::RSA,
-        None,
-        create.then_some(PaddingMethod::OAEP),
-        create.then_some(HashingAlgorithm::SHA256),
-    );
-    for cryptographic_parameters in [Some(content), Some(transport)] {
+/// The KMIP parameters of a CMS signature: the algorithm, padding, digest and signature
+/// algorithm a KMIP `Sign` or `SignatureVerify` would name for it.
+fn signature_parameters(scheme: SignatureScheme, digest: Nid) -> KResult<CryptographicParameters> {
+    let hash = hashing_algorithm(digest)?;
+    let (algorithm, padding, signature) = match (scheme, hash) {
+        (SignatureScheme::RsaPkcs1v15, HashingAlgorithm::SHA256) => (
+            CryptographicAlgorithm::RSA,
+            Some(PaddingMethod::PKCS1v15),
+            DigitalSignatureAlgorithm::SHA256WithRSAEncryption,
+        ),
+        (SignatureScheme::RsaPkcs1v15, HashingAlgorithm::SHA384) => (
+            CryptographicAlgorithm::RSA,
+            Some(PaddingMethod::PKCS1v15),
+            DigitalSignatureAlgorithm::SHA384WithRSAEncryption,
+        ),
+        (SignatureScheme::RsaPkcs1v15, HashingAlgorithm::SHA512) => (
+            CryptographicAlgorithm::RSA,
+            Some(PaddingMethod::PKCS1v15),
+            DigitalSignatureAlgorithm::SHA512WithRSAEncryption,
+        ),
+        (SignatureScheme::RsaPss, _) => (
+            CryptographicAlgorithm::RSA,
+            Some(PaddingMethod::PSS),
+            DigitalSignatureAlgorithm::RSASSAPSS,
+        ),
+        (SignatureScheme::Ecdsa, HashingAlgorithm::SHA256) => (
+            CryptographicAlgorithm::ECDSA,
+            None,
+            DigitalSignatureAlgorithm::ECDSAWithSHA256,
+        ),
+        (SignatureScheme::Ecdsa, HashingAlgorithm::SHA384) => (
+            CryptographicAlgorithm::ECDSA,
+            None,
+            DigitalSignatureAlgorithm::ECDSAWithSHA384,
+        ),
+        (SignatureScheme::Ecdsa, HashingAlgorithm::SHA512) => (
+            CryptographicAlgorithm::ECDSA,
+            None,
+            DigitalSignatureAlgorithm::ECDSAWithSHA512,
+        ),
+        _ => kms_bail!(KmsError::InvalidRequest(
+            "CMS: the signature must use SHA-256, SHA-384 or SHA-512".to_owned()
+        )),
+    };
+    Ok(CryptographicParameters {
+        cryptographic_algorithm: Some(algorithm),
+        padding_method: padding,
+        hashing_algorithm: Some(hash),
+        digital_signature_algorithm: Some(signature),
+        ..CryptographicParameters::default()
+    })
+}
+
+/// The policy for creating the signature `scheme` with `digest` (KMIP `Sign`).
+fn enforce_sign_policy(kms: &KMS, scheme: SignatureScheme, digest: Nid) -> KResult<()> {
+    enforce_algorithm_policy(
+        kms,
+        &Operation::Sign(Sign {
+            cryptographic_parameters: Some(signature_parameters(scheme, digest)?),
+            ..Sign::default()
+        }),
+    )
+}
+
+/// The policy for the signatures of a message being verified (KMIP `SignatureVerify`).
+fn enforce_verify_policy(kms: &KMS, signers: &[cms::SignerAlgorithms]) -> KResult<()> {
+    for signer in signers {
+        enforce_algorithm_policy(
+            kms,
+            &Operation::SignatureVerify(SignatureVerify {
+                cryptographic_parameters: Some(signature_parameters(signer.scheme, signer.digest)?),
+                ..SignatureVerify::default()
+            }),
+        )?;
+    }
+    Ok(())
+}
+
+/// The KMIP parameters of the RSA key transport of one recipient: PKCS#1 v1.5, or OAEP with its
+/// hash and MGF1 hash.
+fn key_transport_parameters(transport: KeyTransport) -> KResult<CryptographicParameters> {
+    let mut parameters = CryptographicParameters {
+        cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+        ..CryptographicParameters::default()
+    };
+    match transport.oaep {
+        None => parameters.padding_method = Some(PaddingMethod::PKCS1v15),
+        Some((hash, mask_generation_hash)) => {
+            parameters.padding_method = Some(PaddingMethod::OAEP);
+            parameters.hashing_algorithm = Some(hashing_algorithm(hash)?);
+            parameters.mask_generator = Some(MaskGenerator::MFG1);
+            parameters.mask_generator_hashing_algorithm =
+                Some(hashing_algorithm(mask_generation_hash)?);
+        }
+    }
+    Ok(parameters)
+}
+
+/// The policy for the AES-CBC content encryption and the RSA key transport of an `EnvelopedData`:
+/// a KMIP `Encrypt` when `create`, a `Decrypt` otherwise. The key transports are those CMS
+/// chooses (RSAES-OAEP with SHA-256) or those the message being opened declares.
+fn enforce_envelope_policy(kms: &KMS, create: bool, transports: &[KeyTransport]) -> KResult<()> {
+    let content = CryptographicParameters {
+        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+        block_cipher_mode: Some(BlockCipherMode::CBC),
+        padding_method: Some(PaddingMethod::PKCS5),
+        ..CryptographicParameters::default()
+    };
+    let mut all = vec![content];
+    for transport in transports {
+        all.push(key_transport_parameters(*transport)?);
+    }
+    for parameters in all {
+        let cryptographic_parameters = Some(parameters);
         let operation = if create {
             Operation::Encrypt(Box::new(Encrypt {
                 cryptographic_parameters,
@@ -113,6 +213,12 @@ fn enforce_envelope_policy(kms: &KMS, create: bool) -> KResult<()> {
     }
     Ok(())
 }
+
+/// The key transport `cms::envelope` uses for an RSA recipient: RSAES-OAEP with SHA-256.
+const CREATED_KEY_TRANSPORT: KeyTransport = KeyTransport {
+    algorithm: Nid::RSAESOAEP,
+    oaep: Some((Nid::SHA256, Nid::SHA256)),
+};
 
 /// Marker type of the CMS signing operation: key selection is that of KMIP `Sign`.
 pub(crate) struct CmsSignOp;
@@ -311,21 +417,6 @@ pub(crate) async fn cms_sign(
     )
     .await?;
     ensure_unique_identifier(key_id)?;
-    let hash = match digest.type_() {
-        Nid::SHA384 => HashingAlgorithm::SHA384,
-        Nid::SHA512 => HashingAlgorithm::SHA512,
-        _ => HashingAlgorithm::SHA256,
-    };
-    enforce_algorithm_policy(
-        kms,
-        &Operation::Sign(Sign {
-            cryptographic_parameters: Some(CryptographicParameters {
-                hashing_algorithm: Some(hash),
-                ..CryptographicParameters::default()
-            }),
-            ..Sign::default()
-        }),
-    )?;
     let key = Box::pin(retrieve_object_for_operation(
         ObjectHandle::from(key_id),
         KmipOperation::Sign,
@@ -355,6 +446,14 @@ pub(crate) async fn cms_sign(
     let certificate = ensure_active_certificate(&certificate_owm, true)?;
     cms::ensure_signing_certificate(&certificate)
         .map_err(|e| KmsError::InvalidRequest(format!("CMS sign: {e}")))?;
+    let scheme = certificate
+        .public_key()
+        .ok()
+        .and_then(|public_key| SignatureScheme::of_key(public_key.id()))
+        .ok_or_else(|| {
+            KmsError::InvalidRequest("CMS sign: only RSA and EC keys can sign".to_owned())
+        })?;
+    enforce_sign_policy(kms, scheme, digest.type_())?;
     Box::pin(kms.perform_crypto_operation::<CmsSignOp>(
         CmsSignRequest {
             unique_identifier: UniqueIdentifier::TextString(key.id().to_owned()),
@@ -384,6 +483,11 @@ pub(crate) async fn cms_verify(
         &kms.params.crypto_officer,
     )
     .await?;
+    let signers = cms::signer_algorithms(der).map_err(|e| {
+        debug!("CMS verify: invalid message: {e}");
+        KmsError::InvalidRequest("CMS verify: the message is not a usable SignedData".to_owned())
+    })?;
+    enforce_verify_policy(kms, &signers)?;
     let ca = load_certificate(kms, ca_certificate_id, user, false).await?;
     cms::verify(der, data, &[ca]).map_err(|e| {
         // the OpenSSL error stack is for the server log, not for the caller
@@ -408,7 +512,7 @@ pub(crate) async fn cms_envelope(
         &kms.params.crypto_officer,
     )
     .await?;
-    enforce_envelope_policy(kms, true)?;
+    enforce_envelope_policy(kms, true, &[CREATED_KEY_TRANSPORT])?;
     if recipient_ids.is_empty() || recipient_ids.len() > MAX_RECIPIENTS {
         kms_bail!(KmsError::InvalidRequest(format!(
             "between 1 and {MAX_RECIPIENTS} recipient certificates are required"
@@ -440,13 +544,17 @@ pub(crate) async fn cms_open(
     )
     .await?;
     ensure_unique_identifier(key_id)?;
-    enforce_envelope_policy(kms, false)?;
-    cms::check_envelope(&der).map_err(|e| {
-        debug!("CMS open: invalid message: {e}");
-        KmsError::InvalidRequest(
-            "CMS open: the message is not an accepted EnvelopedData".to_owned(),
-        )
-    })?;
+    let not_accepted =
+        |e: cosmian_kms_server_database::reexport::cosmian_kms_crypto::CryptoError| {
+            debug!("CMS open: invalid message: {e}");
+            KmsError::InvalidRequest(
+                "CMS open: the message is not an accepted EnvelopedData".to_owned(),
+            )
+        };
+    cms::check_envelope(&der).map_err(not_accepted)?;
+    // The algorithms the message declares, checked before the key is used
+    let algorithms = cms::envelope_algorithms(&der).map_err(not_accepted)?;
+    enforce_envelope_policy(kms, false, &algorithms.key_transports)?;
     // The right to decrypt with the key is checked here, before the key or the message is used.
     let key = Box::pin(retrieve_object_for_operation(
         ObjectHandle::from(key_id),

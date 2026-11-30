@@ -12,6 +12,7 @@ use foreign_types::{ForeignType, ForeignTypeRef};
 use openssl::{
     cms::{CMSOptions, CmsContentInfo},
     hash::MessageDigest,
+    nid::Nid,
     pkey::{Id, PKeyRef, Private},
     stack::Stack,
     symm::Cipher,
@@ -27,13 +28,14 @@ use zeroize::Zeroizing;
 use super::{
     cms_ffi::{CMS_BINARY, CMS_NOSMIMECAP, CMS_SignerInfo},
     scep_cms::{
-        MemBio, SIGNER_DIGESTS, add_recipient, check_envelope_algorithms, get_attr, seal,
-        set_oaep_key_transport, signer_digest,
+        MemBio, SIGNER_DIGESTS, add_recipient, check_envelope_algorithms,
+        envelope_algorithms as parse_envelope_algorithms, get_attr, seal, set_oaep_key_transport,
+        signer_digest, signer_signature_algorithm,
     },
 };
 use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
 
-pub use super::scep_cms::MAX_RECIPIENTS;
+pub use super::scep_cms::{EnvelopeAlgorithms, KeyTransport, MAX_RECIPIENTS};
 
 /// Most signers, and most embedded certificates, of a `SignedData` to verify: each signer costs
 /// a signature check and a chain validation.
@@ -118,6 +120,109 @@ fn signer_certificate(si: *mut CMS_SignerInfo) -> CryptoResult<X509> {
     Ok(unsafe { X509Ref::from_ptr(signer) }.to_owned())
 }
 
+/// The `SignerInfo`s of the `SignedData` `cms` (1 to [`MAX_SIGNERS`]); the pointers are valid
+/// while `cms` is.
+#[expect(unsafe_code, reason = "OpenSSL CMS FFI")] // SAFETY: OpenSSL FFI; justified at each unsafe block
+fn signer_infos(cms: &CmsContentInfo) -> CryptoResult<Vec<*mut CMS_SignerInfo>> {
+    // SAFETY: `cms` is live; the returned stack is owned by it.
+    let stack = unsafe { super::cms_ffi::CMS_get0_SignerInfos(cms.as_ptr()) };
+    if stack.is_null() {
+        crypto_bail!("CMS: the message is not a SignedData");
+    }
+    // SAFETY: `stack` is a valid stack owned by `cms`.
+    let count = unsafe { openssl_sys::OPENSSL_sk_num(stack) };
+    if count < 1 {
+        crypto_bail!("CMS: the SignedData has no signer");
+    }
+    if usize::try_from(count).map_or(true, |count| count > MAX_SIGNERS) {
+        crypto_bail!("CMS: more than {MAX_SIGNERS} signers");
+    }
+    Ok((0..count)
+        // SAFETY: `index < count`.
+        .map(|index| {
+            unsafe { openssl_sys::OPENSSL_sk_value(stack, index) }.cast::<CMS_SignerInfo>()
+        })
+        .collect())
+}
+
+/// The signature scheme of a CMS signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignatureScheme {
+    /// RSASSA-PKCS1-v1_5 (RFC 8017 §8.2).
+    RsaPkcs1v15,
+    /// RSASSA-PSS (RFC 8017 §8.1).
+    RsaPss,
+    /// ECDSA (RFC 5753 §2.1.1).
+    Ecdsa,
+}
+
+impl SignatureScheme {
+    /// The scheme [`sign`] uses with a key of type `key`: RSASSA-PKCS1-v1_5 or ECDSA.
+    #[must_use]
+    pub const fn of_key(key: Id) -> Option<Self> {
+        match key {
+            Id::RSA => Some(Self::RsaPkcs1v15),
+            Id::EC => Some(Self::Ecdsa),
+            _ => None,
+        }
+    }
+}
+
+/// The algorithms of one signature of a `SignedData`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignerAlgorithms {
+    /// The digest (`sha256`, ...).
+    pub digest: Nid,
+    /// The signature scheme.
+    pub scheme: SignatureScheme,
+}
+
+/// The digest and signature scheme of every signer of a `SignedData`, read from the message
+/// without verifying it, so that they can be checked against a policy first.
+///
+/// # Errors
+/// Fails when `der` is not a `SignedData` with 1 to [`MAX_SIGNERS`] signers, or a signature uses
+/// an algorithm other than RSASSA-PKCS1-v1_5, RSASSA-PSS or ECDSA.
+pub fn signer_algorithms(der: &[u8]) -> CryptoResult<Vec<SignerAlgorithms>> {
+    let cms = CmsContentInfo::from_der(der)?;
+    signer_infos(&cms)?
+        .into_iter()
+        .map(|si| {
+            let signature = signer_signature_algorithm(si);
+            let scheme = match signature {
+                Nid::RSAENCRYPTION
+                | Nid::SHA256WITHRSAENCRYPTION
+                | Nid::SHA384WITHRSAENCRYPTION
+                | Nid::SHA512WITHRSAENCRYPTION => SignatureScheme::RsaPkcs1v15,
+                Nid::RSASSAPSS => SignatureScheme::RsaPss,
+                Nid::ECDSA_WITH_SHA256 | Nid::ECDSA_WITH_SHA384 | Nid::ECDSA_WITH_SHA512 => {
+                    SignatureScheme::Ecdsa
+                }
+                other => crypto_bail!(
+                    "CMS: the signature algorithm {} is not supported",
+                    other.short_name().unwrap_or("unknown")
+                ),
+            };
+            Ok(SignerAlgorithms {
+                digest: signer_digest(si),
+                scheme,
+            })
+        })
+        .collect()
+}
+
+/// The algorithms declared by an `EnvelopedData`: the key transport of every recipient and the
+/// content cipher, read without using any key.
+///
+/// # Errors
+/// Fails on malformed input, more than [`MAX_RECIPIENTS`] recipients, or a recipient that does
+/// not use key transport.
+pub fn envelope_algorithms(der: &[u8]) -> CryptoResult<EnvelopeAlgorithms> {
+    let cms = CmsContentInfo::from_der(der)?;
+    // Walk OpenSSL's DER re-encoding: senders may use BER (indefinite lengths).
+    parse_envelope_algorithms(&cms.to_der()?)
+}
+
 /// Verify a CMS `SignedData` against the trust anchors `trusted`.
 ///
 /// Every signature is checked, and the signer certificate chain up to one of `trusted` (a root,
@@ -138,19 +243,7 @@ pub fn verify(
     trusted: &[X509],
 ) -> CryptoResult<Result<VerifiedSignature, String>> {
     let mut cms = CmsContentInfo::from_der(der)?;
-    // SAFETY: `cms` is live; the returned stack is owned by it.
-    let stack = unsafe { super::cms_ffi::CMS_get0_SignerInfos(cms.as_ptr()) };
-    if stack.is_null() {
-        crypto_bail!("CMS: the message is not a SignedData");
-    }
-    // SAFETY: `stack` is a valid stack owned by `cms`.
-    let count = unsafe { openssl_sys::OPENSSL_sk_num(stack) };
-    if count < 1 {
-        crypto_bail!("CMS: the SignedData has no signer");
-    }
-    if usize::try_from(count).map_or(true, |count| count > MAX_SIGNERS) {
-        crypto_bail!("CMS: more than {MAX_SIGNERS} signers");
-    }
+    let signer_infos = signer_infos(&cms)?;
     // SAFETY: `cms` is live; the new stack is owned by the `Stack`, which frees it.
     let certificates = unsafe { super::cms_ffi::CMS_get1_certs(cms.as_ptr()) };
     if !certificates.is_null() {
@@ -160,11 +253,7 @@ pub fn verify(
             crypto_bail!("CMS: more than {MAX_CERTIFICATES} certificates");
         }
     }
-    // SAFETY: the stack holds at least one element.
-    let si = unsafe { openssl_sys::OPENSSL_sk_value(stack, 0) }.cast::<CMS_SignerInfo>();
-    for index in 0..count {
-        // SAFETY: `index < count`.
-        let si = unsafe { openssl_sys::OPENSSL_sk_value(stack, index) }.cast::<CMS_SignerInfo>();
+    for &si in &signer_infos {
         if !SIGNER_DIGESTS.contains(&signer_digest(si)) {
             crypto_bail!("CMS: a signer digest is not SHA-256, SHA-384 or SHA-512");
         }
@@ -202,9 +291,7 @@ pub fn verify(
     }
 
     let mut first = None;
-    for index in 0..count {
-        // SAFETY: `index < count`.
-        let each = unsafe { openssl_sys::OPENSSL_sk_value(stack, index) }.cast::<CMS_SignerInfo>();
+    for &each in &signer_infos {
         let signer = signer_certificate(each)?;
         if let Err(reason) = ensure_signing_certificate(&signer) {
             return Ok(Err(reason.to_string()));
@@ -214,7 +301,7 @@ pub fn verify(
     let Some(signer) = first else {
         crypto_bail!("CMS: the SignedData has no signer");
     };
-    let signing_time = get_attr(si, OID_SIGNING_TIME)?.and_then(|time| rfc3339(&time));
+    let signing_time = get_attr(signer_infos[0], OID_SIGNING_TIME)?.and_then(|time| rfc3339(&time));
     Ok(Ok(VerifiedSignature {
         signer,
         signing_time,

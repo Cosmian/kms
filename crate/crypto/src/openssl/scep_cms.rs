@@ -258,13 +258,35 @@ pub fn decrypt_envelope(
     Ok(cms.decrypt(key, cert)?)
 }
 
-/// Refuse an `EnvelopedData` whose algorithms are outside the allow-lists (AES-CBC content
-/// encryption, RSA key transport).
+/// The key-transport algorithm of one `KeyTransRecipientInfo`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyTransport {
+    /// `rsaEncryption` (PKCS#1 v1.5) or `id-RSAES-OAEP`.
+    pub algorithm: Nid,
+    /// For OAEP: the hash function and the MGF1 hash function (SHA-1 when the parameters omit
+    /// them, RFC 8017 appendix A.2.1); `None` for PKCS#1 v1.5.
+    pub oaep: Option<(Nid, Nid)>,
+}
+
+/// The algorithms an `EnvelopedData` declares.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnvelopeAlgorithms {
+    /// One entry per recipient.
+    pub key_transports: Vec<KeyTransport>,
+    /// The content-encryption algorithm (for example `aes-256-cbc`).
+    pub content_cipher: Nid,
+}
+
+/// Read the algorithms of an `EnvelopedData`, whose parts OpenSSL does not expose.
 ///
-/// OpenSSL has no getter for `contentEncryptionAlgorithm`, so the DER is walked (RFC 5652 §6.1):
-/// `ContentInfo { contentType, [0] EnvelopedData { version, [0] originatorInfo OPTIONAL,
-/// recipientInfos SET, encryptedContentInfo { contentType, contentEncryptionAlgorithm, … } } }`.
-pub(super) fn check_envelope_algorithms(der: &[u8]) -> CryptoResult<()> {
+/// The DER is walked (RFC 5652 §6.1): `ContentInfo { contentType, [0] EnvelopedData { version,
+/// [0] originatorInfo OPTIONAL, recipientInfos SET, encryptedContentInfo { contentType,
+/// contentEncryptionAlgorithm, … } } }`.
+///
+/// # Errors
+/// Fails on malformed input, on more than [`MAX_RECIPIENTS`] recipients, or on a recipient that
+/// does not use key transport.
+pub(super) fn envelope_algorithms(der: &[u8]) -> CryptoResult<EnvelopeAlgorithms> {
     let (_, content_info) = der_element(der)?;
     let (rest, content_type) = der_element(content_info.data)?;
     if oid_nid(&content_type)? != Nid::PKCS7_ENVELOPED {
@@ -279,10 +301,9 @@ pub(super) fn check_envelope_algorithms(der: &[u8]) -> CryptoResult<()> {
         (rest, recipient_infos) = der_element(rest)?;
     }
     let mut remaining = recipient_infos.data;
-    let mut recipients = 0_usize;
+    let mut key_transports = Vec::new();
     while !remaining.is_empty() {
-        recipients += 1;
-        if recipients > MAX_RECIPIENTS {
+        if key_transports.len() >= MAX_RECIPIENTS {
             crypto_bail!("CMS EnvelopedData: more than {MAX_RECIPIENTS} recipients");
         }
         let (next, recipient) = der_element(remaining)?;
@@ -293,13 +314,76 @@ pub(super) fn check_envelope_algorithms(der: &[u8]) -> CryptoResult<()> {
         let (r, _version) = der_element(recipient.data)?;
         let (r, _rid) = der_element(r)?;
         let (_, key_alg) = der_element(r)?;
-        ensure_allowed("key-transport", &key_alg, &ENVELOPE_KEY_TRANSPORTS)?;
+        key_transports.push(key_transport(&key_alg)?);
         remaining = next;
     }
     let (_, encrypted_content_info) = der_element(rest)?;
     let (r, _content_type) = der_element(encrypted_content_info.data)?;
     let (_, content_alg) = der_element(r)?;
-    ensure_allowed("content-encryption", &content_alg, &ENVELOPE_CIPHERS)
+    let (_, content_oid) = der_element(content_alg.data)?;
+    Ok(EnvelopeAlgorithms {
+        key_transports,
+        content_cipher: oid_nid(&content_oid)?,
+    })
+}
+
+/// A `keyEncryptionAlgorithm` `AlgorithmIdentifier`, with the `RSAES-OAEP-params` (RFC 8017
+/// appendix A.2.1: `[0]` hash function, `[1]` mask generation function, `[2]` label source) when
+/// it is OAEP.
+fn key_transport(alg: &Any<'_>) -> CryptoResult<KeyTransport> {
+    let (parameters, oid) = der_element(alg.data)?;
+    let algorithm = oid_nid(&oid)?;
+    if algorithm != Nid::RSAESOAEP {
+        return Ok(KeyTransport {
+            algorithm,
+            oaep: None,
+        });
+    }
+    // Defaults when a field is absent: SHA-1 and MGF1 with SHA-1.
+    let (mut hash, mut mgf_hash) = (Nid::SHA1, Nid::SHA1);
+    if !parameters.is_empty() {
+        let (_, parameters) = der_element(parameters)?;
+        let mut fields = parameters.data;
+        while !fields.is_empty() {
+            let (next, field) = der_element(fields)?;
+            // `[n] EXPLICIT AlgorithmIdentifier`: the field holds the SEQUENCE.
+            let (_, identifier) = der_element(field.data)?;
+            let (identifier_parameters, identifier_oid) = der_element(identifier.data)?;
+            match field.tag().0 {
+                0 => hash = oid_nid(&identifier_oid)?,
+                1 => {
+                    // MGF1: the parameters are the hash function's `AlgorithmIdentifier`.
+                    let (_, hash_identifier) = der_element(identifier_parameters)?;
+                    let (_, hash_oid) = der_element(hash_identifier.data)?;
+                    mgf_hash = oid_nid(&hash_oid)?;
+                }
+                _ => {}
+            }
+            fields = next;
+        }
+    }
+    Ok(KeyTransport {
+        algorithm,
+        oaep: Some((hash, mgf_hash)),
+    })
+}
+
+/// Refuse an `EnvelopedData` whose algorithms are outside the allow-lists (AES-CBC content
+/// encryption, RSA key transport).
+pub(super) fn check_envelope_algorithms(der: &[u8]) -> CryptoResult<()> {
+    let algorithms = envelope_algorithms(der)?;
+    for transport in &algorithms.key_transports {
+        ensure_allowed(
+            "key-transport",
+            transport.algorithm,
+            &ENVELOPE_KEY_TRANSPORTS,
+        )?;
+    }
+    ensure_allowed(
+        "content-encryption",
+        algorithms.content_cipher,
+        &ENVELOPE_CIPHERS,
+    )
 }
 
 /// The next DER element of `input` and the bytes after it.
@@ -315,10 +399,8 @@ fn oid_nid(element: &Any<'_>) -> CryptoResult<Nid> {
     Ok(nid_of(&oid.to_id_string()))
 }
 
-/// Fail unless the `AlgorithmIdentifier` `alg` names one of `allowed`.
-fn ensure_allowed(kind: &str, alg: &Any<'_>, allowed: &[Nid]) -> CryptoResult<()> {
-    let (_, oid) = der_element(alg.data)?;
-    let nid = oid_nid(&oid)?;
+/// Fail unless `nid` is one of `allowed`.
+fn ensure_allowed(kind: &str, nid: Nid, allowed: &[Nid]) -> CryptoResult<()> {
     if !allowed.contains(&nid) {
         crypto_bail!(
             "CMS {kind} algorithm {} is not allowed",
@@ -536,20 +618,44 @@ pub(super) fn signer_digest(si: *mut CMS_SignerInfo) -> Nid {
             ptr::null_mut(),
         );
     }
-    let mut digest_oid: *const openssl_sys::ASN1_OBJECT = ptr::null();
-    if !digest_alg.is_null() {
-        // SAFETY: `digest_alg` is the live `X509_ALGOR` of `si`; only the OID is requested.
+    algorithm_nid(digest_alg)
+}
+
+/// The signature algorithm of the `SignerInfo` `si` (`rsaEncryption`, `sha256WithRSAEncryption`,
+/// `id-RSASSA-PSS`, `ecdsa-with-SHA256`, ...).
+#[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
+pub(super) fn signer_signature_algorithm(si: *mut CMS_SignerInfo) -> Nid {
+    let mut signature_alg: *mut c_void = ptr::null_mut();
+    // SAFETY: `si` is live; only the signature out-parameter is requested (owned by `si`).
+    unsafe {
+        super::cms_ffi::CMS_SignerInfo_get0_algs(
+            si,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut signature_alg,
+        );
+    }
+    algorithm_nid(signature_alg)
+}
+
+/// The NID of the OID of an `X509_ALGOR` (`alg` may be null: `NID_undef`).
+#[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
+fn algorithm_nid(alg: *mut c_void) -> Nid {
+    let mut oid: *const openssl_sys::ASN1_OBJECT = ptr::null();
+    if !alg.is_null() {
+        // SAFETY: `alg` is a live `X509_ALGOR` owned by its `SignerInfo`; only the OID is requested.
         unsafe {
             openssl_sys::X509_ALGOR_get0(
-                &raw mut digest_oid,
+                &raw mut oid,
                 ptr::null_mut(),
                 ptr::null_mut(),
-                digest_alg.cast(),
+                alg.cast(),
             );
         }
     }
-    // SAFETY: `OBJ_obj2nid` accepts null (returns `NID_undef`); `digest_oid` is owned by `si`.
-    Nid::from_raw(unsafe { openssl_sys::OBJ_obj2nid(digest_oid) })
+    // SAFETY: `OBJ_obj2nid` accepts null (returns `NID_undef`); `oid` is owned by `alg`.
+    Nid::from_raw(unsafe { openssl_sys::OBJ_obj2nid(oid) })
 }
 
 /// Parse and verify a signed SCEP `pkiMessage`.
