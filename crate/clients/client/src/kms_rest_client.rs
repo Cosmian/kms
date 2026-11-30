@@ -24,6 +24,9 @@ use cosmian_kms_client_utils::reexport::{
         Access, AccessRightsObtainedResponse, ObjectOwnedResponse, SuccessResponse,
         UserAccessResponse,
     },
+    cosmian_kms_access::events::{
+        CreateEventSubscription, CreatedEventSubscription, EventDeadLetter, EventSubscription,
+    },
 };
 use cosmian_logger::{info, trace};
 use serde::Serialize;
@@ -825,6 +828,43 @@ impl KmsClient {
             Some(&CeremonyActivateRequest { share_ids }),
         )
         .await
+    }
+
+    /// Create an event notification subscription (Crypto Officers only).
+    pub async fn create_event_subscription(
+        &self,
+        subscription: &CreateEventSubscription,
+    ) -> Result<CreatedEventSubscription, KmsClientError> {
+        self.post_no_ttlv("/events/subscriptions", Some(subscription))
+            .await
+    }
+
+    /// List the event notification subscriptions (Crypto Officers only).
+    pub async fn list_event_subscriptions(&self) -> Result<Vec<EventSubscription>, KmsClientError> {
+        self.get_no_ttlv("/events/subscriptions", None::<&()>).await
+    }
+
+    /// Delete an event notification subscription and its dead letters (Crypto Officers only).
+    pub async fn delete_event_subscription(
+        &self,
+        id: &str,
+    ) -> Result<SuccessResponse, KmsClientError> {
+        self.delete_no_ttlv(&format!("/events/subscriptions/{id}"), &())
+            .await
+    }
+
+    /// List the events that could not be delivered, newest first (Crypto Officers only).
+    pub async fn list_event_dead_letters(&self) -> Result<Vec<EventDeadLetter>, KmsClientError> {
+        self.get_no_ttlv("/events/dead_letters", None::<&()>).await
+    }
+
+    /// Delete one dead letter (Crypto Officers only).
+    pub async fn delete_event_dead_letter(
+        &self,
+        id: &str,
+    ) -> Result<SuccessResponse, KmsClientError> {
+        self.delete_no_ttlv(&format!("/events/dead_letters/{id}"), &())
+            .await
     }
 
     /// This operation requests the version of the server
