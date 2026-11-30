@@ -48,7 +48,7 @@ echo "==> Building KMS server + ckms CLI..."
 kms_build_all
 
 kms_bin=$(get_kms_bin)
-CKMS_BIN=$(get_ckms_bin)
+ckms_bin=$(get_ckms_bin)
 
 KMS_PORT="$(kms_pick_free_port)"
 kms_write_config "${KMS_PORT}" "$(mktemp -d /tmp/kms-audit-compat-live-XXXXXX)"
@@ -77,15 +77,15 @@ echo "Hello, live audit compat fixture!" >"${PLAINTEXT}"
 
 # Every call below is expected to succeed (script exits on the first failure, see
 # `set -e`), except the deliberate Failure at the end which is explicitly allowed to fail.
-ckms_run sym encrypt "${PLAINTEXT}" --key-id "${SYM_UID}" --output-file "${ENCRYPTED}" >/dev/null
-ckms_run sym decrypt "${ENCRYPTED}" --key-id "${SYM_UID}" --output-file "${DECRYPTED}" >/dev/null
+ckms_run sym encrypt "${PLAINTEXT}" --key-id "${SYM_UID}" --output-file "${ENCRYPTED}"
+ckms_run sym decrypt "${ENCRYPTED}" --key-id "${SYM_UID}" --output-file "${DECRYPTED}"
 # KMIP forbids destroying an Active key directly; it must be revoked first.
-ckms_run sym keys revoke "audit fixture teardown" --key-id "${SYM_UID}" >/dev/null
-ckms_run sym keys destroy --key-id "${SYM_UID}" >/dev/null
+ckms_run sym keys revoke "audit fixture teardown" --key-id "${SYM_UID}"
+ckms_run sym keys destroy --key-id "${SYM_UID}"
 rm -rf "${TMPDIR_DATA}"
 
 # Deliberate Failure: export a non-existent key to produce a Failure result event
-ckms_run sym keys export --key-id "00000000-0000-0000-0000-000000000000" "$(mktemp -t audit-compat-export-XXXXXX)" >/dev/null || true
+ckms_run sym keys export --key-id "00000000-0000-0000-0000-000000000000" "$(mktemp -t audit-compat-export-XXXXXX)" || true
 
 echo "==> Waiting for audit events to flush..."
 previous_count=-1
@@ -104,7 +104,7 @@ if [ ! -s "${OUTPUT}" ]; then
 fi
 
 echo "==> Verifying hash chain integrity (ckms audit verify)..."
-if ! "${CKMS_BIN}" audit verify --path "${OUTPUT}" 2>&1; then
+if ! "${ckms_bin}" audit verify --path "${OUTPUT}" 2>&1; then
   echo "ERROR: generated fixture failed hash-chain verification." >&2
   exit 1
 fi

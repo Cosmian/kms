@@ -56,7 +56,7 @@ echo "==> Building KMS server + ckms CLI..."
 kms_build_all
 
 kms_bin=$(get_kms_bin)
-CKMS_BIN=$(get_ckms_bin)
+ckms_bin=$(get_ckms_bin)
 
 # ── Python venv ───────────────────────────────────────────────────────────────
 
@@ -122,7 +122,7 @@ fi
 # told how many messages to expect before the first packet arrives.
 
 CEF_EXPORT_FILE="$(mktemp -t kms-cef-XXXXXX.txt)"
-"${CKMS_BIN}" audit export \
+"${ckms_bin}" audit export \
   --path "${AUDIT_JSONL}" \
   --format cef \
   >"${CEF_EXPORT_FILE}" 2>/dev/null
