@@ -794,7 +794,11 @@ class WorkflowHygieneTest(unittest.TestCase):
                 i += 1
                 continue
             indent = len(m.group(1)) + (2 if m.group(2) else 0)
-            body = [] if m.group(3) in ('', '|', '|-', '|+', '>', '>-', '>+') else [m.group(3)]
+            body = (
+                []
+                if m.group(3) in ('', '|', '|-', '|+', '>', '>-', '>+')
+                else [m.group(3)]
+            )
             j = i + 1
             while j < len(lines) and (
                 not lines[j].strip() or len(lines[j]) - len(lines[j].lstrip()) > indent
@@ -822,7 +826,11 @@ class WorkflowHygieneTest(unittest.TestCase):
             if re.search(r'mise run package:', body)
             and re.search(r'GPG_SIGNING_KEY|import-gpg-key', body)
         ]
-        self.assertEqual(offenders, [], 'package build jobs must not hold the signing key (sign in a sign job)')
+        self.assertEqual(
+            offenders,
+            [],
+            'package build jobs must not hold the signing key (sign in a sign job)',
+        )
 
     def test_no_input_interpolation_in_run(self) -> None:
         expression = re.compile(r'\$\{\{\s*(inputs|github\.event\.inputs)\.')
@@ -832,7 +840,11 @@ class WorkflowHygieneTest(unittest.TestCase):
             for line, text in self.run_blocks(path)
             if expression.search(text)
         ]
-        self.assertEqual(offenders, [], 'pass inputs through `env:` instead of expanding them inside `run:`')
+        self.assertEqual(
+            offenders,
+            [],
+            'pass inputs through `env:` instead of expanding them inside `run:`',
+        )
 
 
 if __name__ == '__main__':
