@@ -7,8 +7,8 @@
 #                    \--plain HTTP--> local HTTP backend
 #
 #   1. A KMS (test_data fixtures) creates an RSA-2048 key pair and a self-signed server certificate.
-#   2. HAProxy's `crt` file is the certificate followed by a PEM block that contains only a `pkcs11:`
-#      URI (pkcs11_tls_provision_key_cert). No private key is on disk.
+#   2. HAProxy's `crt` file is the certificate; its `<crt>.key` sibling is a PEM block that contains
+#      only a `pkcs11:` URI (pkcs11_tls_provision_key_cert). No private key is on disk.
 #   3. curl completes a verified TLS handshake through HAProxy and receives the backend's response,
 #      and the KMS server log shows the KMIP `Sign` operation(s) that served the handshake.
 #   4. After the KMS is stopped, a new handshake fails: HAProxy cannot sign without the KMS.
@@ -91,9 +91,10 @@ wait_for_port 127.0.0.1 "${BACKEND_PORT}" 30
 OPENSSL_CONF_FILE="${WORK_DIR}/openssl-pkcs11.cnf"
 pkcs11_tls_write_openssl_conf "${OPENSSL_CONF_FILE}"
 
-# HAProxy takes one `crt` file holding the certificate and the key: here the certificate and the
-# pkcs11 URI block.
-cat "${PKI_DIR}/haproxy-tls.crt" "${PKI_DIR}/haproxy-tls.key.pem" >"${PKI_DIR}/haproxy-tls.pem"
+# HAProxy looks for the key of `crt <file>` in `<file>.key` when the certificate file holds none: the
+# `.key` file is the pkcs11 URI block. (A single file holding the certificate and the URI block was not
+# decoded on the Linux CI.)
+cp "${PKI_DIR}/haproxy-tls.key.pem" "${PKI_DIR}/haproxy-tls.crt.key"
 
 HAPROXY_PORT="$(kms_pick_free_port)"
 HAPROXY_CONF_FILE="${HAPROXY_DIR}/haproxy.cfg"
@@ -110,7 +111,7 @@ defaults
     timeout server 30s
 
 frontend https
-    bind 127.0.0.1:${HAPROXY_PORT} ssl crt ${PKI_DIR}/haproxy-tls.pem ssl-min-ver TLSv1.2 ssl-max-ver TLSv1.2 sigalgs RSA+SHA256
+    bind 127.0.0.1:${HAPROXY_PORT} ssl crt ${PKI_DIR}/haproxy-tls.crt ssl-min-ver TLSv1.2 ssl-max-ver TLSv1.2 sigalgs RSA+SHA256
     default_backend app
 
 backend app
@@ -126,7 +127,7 @@ PKCS11_PROVIDER_DEBUG="file:${HAPROXY_DIR}/provider.log" COSMIAN_PKCS11_LOGGING_
 HAPROXY_PID=$!
 wait_for_port 127.0.0.1 "${HAPROXY_PORT}" 30 || {
   cat "${HAPROXY_DIR}/haproxy.log" >&2 || true
-  grep -v "decoder.c\|store.c\|ctx_status" "${HAPROXY_DIR}/provider.log" | head -n 40 >&2 || true
+  grep -v "ctx_status" "${HAPROXY_DIR}/provider.log" | tail -n 80 >&2 || true
   exit 1
 }
 
