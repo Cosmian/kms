@@ -158,6 +158,7 @@ nav:
           - GnuPG:
               - OpenPGP keys: integrations/gnupg/openpgp.md
               - Smartcard (gnupg-pkcs11-scd): integrations/gnupg/smartcard.md
+              - Release and commit signing (git, apt, RPM; key in the KMS via PKCS#11): integrations/gnupg/release_signing.md
           - S/MIME Email encryption: integrations/smime.md
       - Secrets management:
           - OpenBao (auto-unseal and KV store): integrations/openbao.md
