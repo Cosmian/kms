@@ -1130,8 +1130,11 @@ async fn an_rsa_pss_signature_is_refused_by_a_policy_without_pss() -> KResult<()
                 "cms-signer.pem",
                 "-inkey",
                 "cms-signer.key",
+                // FIPS (SP 800-131A, FIPS 186-5): the salt is at most the digest length (SHA-256: 32)
                 "-keyopt",
                 "rsa_padding_mode:pss",
+                "-keyopt",
+                "rsa_pss_saltlen:32",
             ],
         );
         assert!(ok, "{text}");
