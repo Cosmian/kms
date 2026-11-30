@@ -831,6 +831,17 @@ Crate path: `crate/server`
 | `info` | `bound {bound} stored objects to their row ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`, `failed` | - |
 | `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `debug` | `Azure EKM: key '{key_name}' resolved to '{}' for user {user}` | `src/routes/azure_ekm/handlers.rs` | `key_name`, `user` | - |
+| `warn` | `[events] cannot build an event: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] cannot build the runtime, events are NOT delivered: {e}` | `src/core/events/mod.rs` | `e` | - |
+| `warn` | `[events] cannot derive the signing keys, events are NOT delivered: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] cannot load the subscriptions: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] cannot store a dead letter: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] event {} not delivered to {} after {attempts} attempt(s): {last_error}` | `src/core/events/dispatcher.rs` | `attempts`, `last_error` | - |
+| `warn` | `[events] ignoring subscription {}: bad definition: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] queue full or closed: {} event(s) dropped so far` | `src/core/events/mod.rs` | - | - |
+| `info` | `DELETE /events/subscriptions` | `src/routes/events.rs` | - | - |
+| `info` | `POST /events/subscriptions` | `src/routes/events.rs` | - | - |
+| `debug` | `[events] {} delivered to {}` | `src/core/events/dispatcher.rs` | - | - |
 
 ### `cosmian_kms_server_database`
 
@@ -904,6 +915,10 @@ Crate path: `crate/server_database`
 | `warn` | `state sync: skipping object with an invalid state column` | `src/stores/migrate.rs` | `uid` (object uid), `error` (state parse error) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `warn` | `state sync: skipping object with unparsable attributes` | `src/stores/sql/sqlite.rs` | `uid` (object uid) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `info` | `Database written by a newer compatible KMS: leaving its schema untouched` | `src/stores/migrate.rs` | - | - |
+| `warn` | `Failed to purge an old event dead letter: {e}` | `src/stores/redis/redis_with_findex.rs` | `e` | - |
+| `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/redis/redis_with_findex.rs` | `e` | - |
+| `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/sql/mysql.rs` | `e` | - |
+| `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/sql/pgsql.rs` | `e` | - |
 
 ### `cosmian_kms_crypto`
 

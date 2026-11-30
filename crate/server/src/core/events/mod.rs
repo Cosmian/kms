@@ -92,27 +92,45 @@ impl EventBus {
 impl KMS {
     /// Queue a lifecycle event of object `uid`; a no-op when events are disabled.
     /// `details` are extra `data` members and must never hold key material.
-    pub(crate) fn publish_event(
+    ///
+    /// The object type, algorithm and tags are read here, before the operation returns, so that a
+    /// later `Destroy --remove` cannot erase them. A failed read leaves them to the dispatcher.
+    pub(crate) async fn publish_event(
         &self,
         event_type: EventType,
         uid: &impl fmt::Display,
         actor: &UserId,
         details: &[(&str, String)],
     ) {
-        if let Some(bus) = self.events.get() {
-            bus.publish(EventDraft {
-                event_type,
-                uid: uid.to_string(),
-                actor: Some(actor.to_string()),
-                object_type: None,
-                algorithm: None,
-                tags: None,
-                details: details
-                    .iter()
-                    .map(|(k, v)| ((*k).to_owned(), Value::from(v.as_str())))
-                    .collect(),
-            });
-        }
+        let Some(bus) = self.events.get() else {
+            return;
+        };
+        let uid = uid.to_string();
+        let (object_type, algorithm) = match self.database.retrieve_state(&uid).await {
+            Ok(Some((_state, attributes))) => (
+                attributes.object_type.map(|t| format!("{t:?}")),
+                attributes.cryptographic_algorithm.map(|a| format!("{a:?}")),
+            ),
+            _ => (None, None),
+        };
+        let tags = self
+            .database
+            .retrieve_tags(&uid)
+            .await
+            .ok()
+            .map(|tags| tags.into_iter().collect());
+        bus.publish(EventDraft {
+            event_type,
+            uid,
+            actor: Some(actor.to_string()),
+            object_type,
+            algorithm,
+            tags,
+            details: details
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), Value::from(v.as_str())))
+                .collect(),
+        });
     }
 }
 

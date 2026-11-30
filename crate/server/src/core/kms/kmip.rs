@@ -35,7 +35,8 @@ impl KMS {
         let response = Box::pin(operations::activate(self, request, user))
             .instrument(span)
             .await?;
-        self.publish_event(EventType::Activated, &response.unique_identifier, user, &[]);
+        self.publish_event(EventType::Activated, &response.unique_identifier, user, &[])
+            .await;
         Ok(response)
     }
 
@@ -91,7 +92,8 @@ impl KMS {
         let response = Box::pin(operations::certify(self, request, user))
             .instrument(span)
             .await?;
-        self.publish_event(EventType::Created, &response.unique_identifier, user, &[]);
+        self.publish_event(EventType::Created, &response.unique_identifier, user, &[])
+            .await;
         Ok(response)
     }
 
@@ -105,7 +107,8 @@ impl KMS {
     /// Placeholder variable.
     pub(crate) async fn create(&self, request: Create, user: &UserId) -> KResult<CreateResponse> {
         let response = Box::pin(operations::create(self, request, user)).await?;
-        self.publish_event(EventType::Created, &response.unique_identifier, user, &[]);
+        self.publish_event(EventType::Created, &response.unique_identifier, user, &[])
+            .await;
         Ok(response)
     }
 
@@ -138,7 +141,7 @@ impl KMS {
             &response.private_key_unique_identifier,
             &response.public_key_unique_identifier,
         ] {
-            self.publish_event(EventType::Created, uid, user, &[]);
+            self.publish_event(EventType::Created, uid, user, &[]).await;
         }
         Ok(response)
     }
@@ -153,7 +156,7 @@ impl KMS {
     ) -> KResult<CreateSplitKeyResponse> {
         let response = Box::pin(operations::create_split_key(self, request, user)).await?;
         for uid in &response.unique_identifier {
-            self.publish_event(EventType::Created, uid, user, &[]);
+            self.publish_event(EventType::Created, uid, user, &[]).await;
         }
         Ok(response)
     }
@@ -256,7 +259,8 @@ impl KMS {
         let response = Box::pin(operations::derive_key(self, request, user))
             .instrument(span)
             .await?;
-        self.publish_event(EventType::Created, &response.unique_identifier, user, &[]);
+        self.publish_event(EventType::Created, &response.unique_identifier, user, &[])
+            .await;
         Ok(response)
     }
 
@@ -463,7 +467,8 @@ impl KMS {
         let response = Box::pin(operations::import(self, request, user))
             .instrument(span)
             .await?;
-        self.publish_event(EventType::Created, &response.unique_identifier, user, &[]);
+        self.publish_event(EventType::Created, &response.unique_identifier, user, &[])
+            .await;
         Ok(response)
     }
 
@@ -647,7 +652,8 @@ impl KMS {
         let response = Box::pin(operations::register(self, request, user))
             .instrument(span)
             .await?;
-        self.publish_event(EventType::Created, &response.unique_identifier, user, &[]);
+        self.publish_event(EventType::Created, &response.unique_identifier, user, &[])
+            .await;
         Ok(response)
     }
 
@@ -695,7 +701,8 @@ impl KMS {
             &response.private_key_unique_identifier,
             &response.public_key_unique_identifier,
         ] {
-            self.publish_event(EventType::Rotated, uid, user, &details);
+            self.publish_event(EventType::Rotated, uid, user, &details)
+                .await;
         }
         Ok(response)
     }
@@ -725,7 +732,8 @@ impl KMS {
             &response.unique_identifier,
             user,
             &details,
-        );
+        )
+        .await;
         Ok(response)
     }
 
@@ -754,7 +762,8 @@ impl KMS {
             &response.unique_identifier,
             user,
             &details,
-        );
+        )
+        .await;
         Ok(response)
     }
 
@@ -860,7 +869,8 @@ impl KMS {
             &response.unique_identifier,
             user,
             &[("reason_code", reason)],
-        );
+        )
+        .await;
         Ok(response)
     }
 }

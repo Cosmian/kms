@@ -109,7 +109,8 @@ pub(crate) async fn recursively_destroy_object(
                 )));
             }
             kms.database.delete(&uid).await?;
-            kms.publish_event(EventType::Destroyed, &uid, user, &[]);
+            kms.publish_event(EventType::Destroyed, &uid, user, &[])
+                .await;
             count += 1;
             info!(uid = uid, user = user.as_str(), "Destroyed object");
             continue;

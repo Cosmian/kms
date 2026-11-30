@@ -552,3 +552,80 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
     );
     Ok(())
 }
+
+/// Two instances share one database: a subscription made through the database is seen by both,
+/// and an operation is delivered once, by the instance that handled it (no duplicate).
+#[tokio::test]
+async fn instances_sharing_a_database_deliver_their_own_operations_once() -> KResult<()> {
+    let receiver = MockReceiver::start(|_| 200, Duration::ZERO).await;
+    let conf_a = events_config(None);
+    let mut conf_b = events_config(None);
+    conf_b.db.sqlite_path.clone_from(&conf_a.db.sqlite_path);
+    let kms_a = events_kms(conf_a).await?;
+    let kms_b = events_kms(conf_b).await?;
+    let row = EventSubscriptionRow {
+        id: "shared-subscription".to_owned(),
+        owner: "co@example.com".to_owned(),
+        definition: serde_json::to_string(&CreateEventSubscription {
+            url: receiver.url.clone(),
+            ..CreateEventSubscription::default()
+        })?,
+        created_at: 0,
+    };
+    kms_a.database.insert_event_subscription(&row).await?;
+    let owner = UserId::from("shared@example.com");
+
+    create_key(&kms_a, &owner, "a").await?;
+    wait_for("the event of instance A", || receiver.count() >= 1).await;
+    create_key(&kms_b, &owner, "b").await?;
+    wait_for("the event of instance B", || receiver.count() >= 2).await;
+    // Neither instance forwards the operation of the other one.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let events = receiver.events();
+    assert_eq!(events.len(), 2, "one delivery per operation");
+    let key = derive_subscription_secret(&hex::decode(SECRET_HEX).expect("hex"), &row.id)?;
+    let tags: BTreeSet<String> = events
+        .iter()
+        .map(|(headers, event, body)| {
+            let timestamp: i64 = headers["x-kms-timestamp"].parse().expect("timestamp");
+            assert_eq!(
+                headers["x-kms-signature"],
+                format!("sha256={}", sign(&key, timestamp, body).expect("sign"))
+            );
+            event["data"]["tags"][0].as_str().expect("tag").to_owned()
+        })
+        .collect();
+    assert_eq!(tags, BTreeSet::from(["a".to_owned(), "b".to_owned()]));
+    Ok(())
+}
+
+/// The object type and the tags of an event survive a `Destroy --remove` that follows at once.
+#[tokio::test]
+async fn event_keeps_its_object_type_and_tags_when_the_object_is_removed_at_once() -> KResult<()> {
+    let receiver = MockReceiver::start(|_| 200, Duration::from_millis(50)).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let owner = UserId::from("race@example.com");
+    let uid = create_key(&kms, &owner, "raced").await?;
+    activate(&kms, &owner, &uid).await?;
+    revoke(&kms, &owner, &uid).await?;
+    kms.destroy(
+        Destroy {
+            unique_identifier: Some(uid.clone()),
+            remove: true,
+            cascade: false,
+            expected_object_type: None,
+        },
+        &owner,
+    )
+    .await?;
+    wait_for("4 events", || receiver.count() >= 4).await;
+    for (_, event, _) in receiver.events() {
+        assert_eq!(event["data"]["object_type"], "SymmetricKey", "{event}");
+        assert_eq!(
+            event["data"]["tags"],
+            serde_json::json!(["raced"]),
+            "{event}"
+        );
+    }
+    Ok(())
+}

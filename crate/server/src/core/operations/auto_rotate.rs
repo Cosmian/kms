@@ -213,7 +213,8 @@ async fn finish_rotation(
                     ("replaces", uid.to_owned()),
                     ("automatic", "true".to_owned()),
                 ],
-            );
+            )
+            .await;
             // Re-arm the replacement key with the original rotation policy so that
             // auto-rotation continues indefinitely without operator intervention.
             // `set_rotation_metadata_from` zeroes `rotate_interval` to prevent
@@ -347,7 +348,8 @@ pub(crate) async fn dispatch_renewal_warnings(kms: &KMS, warned: &mut HashMap<St
                 ("days_remaining", days.to_string()),
                 ("threshold_days", threshold.to_string()),
             ],
-        );
+        )
+        .await;
 
         warned.insert(uid.clone(), threshold);
     }

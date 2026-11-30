@@ -368,7 +368,9 @@ The Redis-with-Findex backend stores the same documents in the hashes `events:su
   to the events of every region. On a deployment set up before these tables existed, add them on every
   node after upgrading: `SELECT spock.repset_add_table('default', 'event_subscriptions');` and the same
   for `event_dead_letters`. Rows have random primary keys, so concurrent inserts never conflict.
+- MySQL with Galera: both tables replicate synchronously like the others; no setup is needed.
 - Redis-with-Findex: not a multi-region backend; in a cluster the instances share the same Redis.
+- Cluster: both tables are in the shared database. The subscriptions are shared; the queue and the delivery of an event stay in the memory of the instance that handled the operation (at most once on a crash). A change made through another instance, or replicated from another region, is seen within 30 seconds. See [Several instances and regions](../event-notifications.md#several-instances-and-regions).
 
 **Downgrade.** SAFE. An older KMS ignores these tables (and Redis hashes) and delivers no event; no
 existing table or column changes.

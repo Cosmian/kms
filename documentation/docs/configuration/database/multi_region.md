@@ -71,7 +71,7 @@ database and is not part of this replication.
 | `crypto_officer_activations`, `crls` | Yes | Written by the leader region, read by every region |
 | `gcm_invocations` | Yes, with delta-apply | The AES-GCM counts of the regions add up |
 | `ui_session_revocations` | Yes | A Web UI logout is honored by every region |
-| `event_subscriptions`, `event_dead_letters` | Yes | A subscription applies to every region; random primary keys never conflict |
+| `event_subscriptions`, `event_dead_letters` | Yes | A subscription applies to every region and a dead letter is listed from every region; random primary keys never conflict. The region that handles an operation delivers its event (see [Several instances and regions](../event-notifications.md#several-instances-and-regions)) |
 | `cluster_nodes` | **No** | Heartbeats and elected leader are per region |
 
 `kms_migration_lock` and `kms_cron_locks` exist on MySQL only. The full list and the purpose of each table is in

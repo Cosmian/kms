@@ -114,10 +114,27 @@ error (never the URL), for `dead_letter_retention_days` days.
 Events wait in an in-memory queue of 4096 entries and are delivered by the node that served the
 operation. The queue is lost when the server stops, and when it is full new events are dropped
 with a warning: the notifications are best-effort and complement the [audit log](./audit-logs.md),
-which stays the complete record. The object type and tags of an event are read from the database
-when the event is built: an event of an object that a `Destroy` with `remove` deletes within
-milliseconds can carry a `null` object type and no tags, and then misses the subscriptions that filter
-on them.
+which stays the complete record. The object type, algorithm and tags of an event are read before
+the operation returns, so an object that a `Destroy` with `remove` deletes right after still
+reaches the subscriptions that filter on them.
+
+## Several instances and regions
+
+Several KMS instances can share one database (cluster mode) and several regions can run active-active
+(PostgreSQL with Spock, MySQL with Galera). The rules are the same in every topology:
+
+| What | Where it lives | Behavior |
+| --- | --- | --- |
+| Subscriptions | Database | Shared by every instance and region. An instance reloads them at most 30 seconds after a change made through another instance or replicated from another region, so a new subscription can miss the first seconds of events and a deleted one can still receive them for the same time |
+| Event queue and delivery | Memory of each instance | The instance that handled the operation queues and delivers its event. An operation is delivered once, never by two instances: no instance forwards or re-publishes the events of another, and the replication of an object between regions publishes nothing |
+| Retries | Memory of the delivering instance | At most once: an event waiting in the queue or in a retry when the instance stops is lost, and no dead letter is written for it |
+| Dead letters | Database | Written by the instance that failed to deliver, listed and deleted from any instance or region. Rows have random identifiers, so concurrent writes never conflict; the retention purge runs when a dead letter is written |
+| Webhooks of `kms.toml` | Configuration of each instance | Each instance delivers its own events to its own `webhook_urls`: use the same list everywhere |
+| Signing secret | Configuration of each instance | **Must be identical on every instance and region**. A subscription key is derived from it and the subscription identifier, so an instance with another secret signs with another key and the receiver rejects its deliveries |
+| `expiring` and automatic `rotated` events | The instance that holds the `auto-rotation` lock | Published by the scheduled job, which runs on one instance of the cluster and only in the leader region, so these events are not duplicated |
+
+A receiver must still tolerate a duplicate (a retry after a timeout whose request had been
+processed): de-duplicate on `X-KMS-Event-Id`.
 
 ## Manage subscriptions
 
