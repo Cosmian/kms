@@ -62,7 +62,7 @@ A signature made by the KMS is verified with OpenSSL, and the other way round:
 ```bash
 ckms certificates export --certificate-id <ca-cert-id> --format pem ca.pem
 ckms cms sign --key-id <private-key-id> --in data.bin --out data.p7s --detached
-openssl cms -verify -inform DER -in data.p7s -content data.bin -CAfile ca.pem -binary -out /dev/null
+openssl cms -verify -inform DER -in data.p7s -content data.bin -CAfile ca.pem -purpose any -binary -out /dev/null
 
 # an envelope made with OpenSSL is opened by the KMS (RSA-OAEP with SHA-256)
 openssl cms -encrypt -binary -aes-256-cbc -in data.bin -outform DER -out theirs.p7m \
