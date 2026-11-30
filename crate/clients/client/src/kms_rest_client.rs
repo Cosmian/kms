@@ -52,6 +52,108 @@ use crate::{
     http_client::HttpClient,
 };
 
+/// Filters and page of `GET /v1/inventory/cbom`; unset fields are not sent.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct CbomRequest {
+    /// Only objects owned by this user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Comma-separated tags the objects must all carry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<String>,
+    /// Only objects in this KMIP state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// Number of assets to skip.
+    pub offset: usize,
+    /// Page size; the server default and maximum apply when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+const CBOM_PROPERTY_PREFIX: &str = "cosmian:cbom-";
+
+fn cbom_property<'a>(page: &'a serde_json::Value, name: &str) -> Option<&'a str> {
+    page.pointer("/metadata/properties")?
+        .as_array()?
+        .iter()
+        .find(|p| p.get("name").and_then(serde_json::Value::as_str) == Some(name))
+        .and_then(|p| p.get("value")?.as_str())
+}
+
+/// Offset of the next page, when the server reports one.
+fn next_cbom_offset(page: &serde_json::Value) -> Option<usize> {
+    cbom_property(page, "cosmian:cbom-next-offset")?
+        .parse()
+        .ok()
+}
+
+/// Append the components of `page` to `merged` (algorithms are shared between pages) and
+/// recompute the `cosmian:cbom-*` counters over the merged assets.
+fn merge_cbom_page(merged: &mut serde_json::Value, page: &serde_json::Value) {
+    let next = cbom_property(page, "cosmian:cbom-next-offset").map(str::to_owned);
+    let Some(components) = merged
+        .get_mut("components")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    let bom_ref = |c: &serde_json::Value| c.get("bom-ref")?.as_str().map(str::to_owned);
+    let mut seen: std::collections::HashSet<String> =
+        components.iter().filter_map(bom_ref).collect();
+    let new_components = page
+        .get("components")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|c| bom_ref(c).is_some_and(|bom_ref| seen.insert(bom_ref)))
+        .cloned()
+        .collect::<Vec<_>>();
+    components.extend(new_components);
+    let assets = components
+        .iter()
+        .filter(|c| {
+            c.pointer("/cryptoProperties/assetType")
+                .and_then(serde_json::Value::as_str)
+                != Some("algorithm")
+        })
+        .collect::<Vec<_>>();
+    let count = |safety: &str| {
+        assets
+            .iter()
+            .filter(|c| {
+                c.get("properties")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|properties| {
+                        properties.iter().any(|p| {
+                            p.get("name").and_then(serde_json::Value::as_str)
+                                == Some("cosmian:quantum-safety")
+                                && p.get("value").and_then(serde_json::Value::as_str)
+                                    == Some(safety)
+                        })
+                    })
+            })
+            .count()
+    };
+    let mut properties = vec![serde_json::json!({
+        "name": "cosmian:cbom-assets",
+        "value": assets.len().to_string(),
+    })];
+    for safety in ["vulnerable", "at-risk", "safe", "unknown"] {
+        properties.push(serde_json::json!({
+            "name": format!("{CBOM_PROPERTY_PREFIX}{safety}"),
+            "value": count(safety).to_string(),
+        }));
+    }
+    // keep the cursor of the last page so the caller's loop sees the end
+    if let Some(next) = next {
+        properties.push(serde_json::json!({ "name": "cosmian:cbom-next-offset", "value": next }));
+    }
+    if let Some(slot) = merged.pointer_mut("/metadata/properties") {
+        *slot = serde_json::Value::Array(properties);
+    }
+}
+
 /// A struct implementing some of the 50+ operations a KMIP client should implement:
 /// <https://www.oasis-open.org/committees/tc_home.php?wg_abbrev=kmip>
 #[derive(Clone)]
@@ -770,6 +872,27 @@ impl KmsClient {
         self.get_no_ttlv("/access/owned", None::<&()>).await
     }
 
+    /// Fetch one page of the cryptographic inventory (`GET /v1/inventory/cbom`).
+    pub async fn cbom_page(
+        &self,
+        request: &CbomRequest,
+    ) -> Result<serde_json::Value, KmsClientError> {
+        self.get_no_ttlv("/v1/inventory/cbom", Some(request)).await
+    }
+
+    /// Fetch the whole cryptographic inventory as a single `CycloneDX` CBOM, following the
+    /// server pagination (`cosmian:cbom-next-offset`) and merging the pages.
+    pub async fn cbom(&self, request: &CbomRequest) -> Result<serde_json::Value, KmsClientError> {
+        let mut request = request.clone();
+        let mut merged = self.cbom_page(&request).await?;
+        while let Some(next) = next_cbom_offset(&merged) {
+            request.offset = next;
+            let page = self.cbom_page(&request).await?;
+            merge_cbom_page(&mut merged, &page);
+        }
+        Ok(merged)
+    }
+
     /// This operation requests the server to list all the object for
     /// which access rights have been obtained for the current user.
     pub async fn list_access_rights_obtained(
@@ -1123,4 +1246,48 @@ fn handle_error(
             text
         }
     )
+}
+
+#[cfg(test)]
+mod cbom_tests {
+    use serde_json::{Value, json};
+
+    use super::{merge_cbom_page, next_cbom_offset};
+
+    fn asset(id: &str, safety: &str) -> Value {
+        json!({"bom-ref": id, "cryptoProperties": {"assetType": "certificate"},
+               "properties": [{"name": "cosmian:quantum-safety", "value": safety}]})
+    }
+
+    fn page(next: Option<&str>, components: &[Value]) -> Value {
+        let properties: Vec<Value> = next
+            .into_iter()
+            .map(|n| json!({"name": "cosmian:cbom-next-offset", "value": n}))
+            .collect();
+        json!({"metadata": {"properties": properties}, "components": components})
+    }
+
+    #[test]
+    fn pages_are_merged_without_duplicate_algorithms() {
+        let alg =
+            json!({"bom-ref": "alg-rsa-2048", "cryptoProperties": {"assetType": "algorithm"}});
+        let mut merged = page(Some("2"), &[alg.clone(), asset("a", "vulnerable")]);
+        assert_eq!(next_cbom_offset(&merged), Some(2));
+        merge_cbom_page(&mut merged, &page(None, &[alg, asset("b", "safe")]));
+        assert_eq!(merged["components"].as_array().map(Vec::len), Some(3));
+        assert_eq!(next_cbom_offset(&merged), None);
+        let props = merged["metadata"]["properties"].to_string();
+        assert!(
+            props.contains("\"cosmian:cbom-assets\",\"value\":\"2\""),
+            "{props}"
+        );
+        assert!(
+            props.contains("\"cosmian:cbom-vulnerable\",\"value\":\"1\""),
+            "{props}"
+        );
+        assert!(
+            props.contains("\"cosmian:cbom-safe\",\"value\":\"1\""),
+            "{props}"
+        );
+    }
 }
