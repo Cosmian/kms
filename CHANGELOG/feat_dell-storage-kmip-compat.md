@@ -5,3 +5,4 @@
 ## Testing
 
 - Added the `dell_data_domain` and `dell_san_ktp` test vectors (KMIP 1.2, derived from Dell documentation, not live captures), including Application Specific Information over KMIP 1.x.
+- Added `ttlv_tests::integrations::dell_san`, replaying the `dell_san_ktp` vector requests (Username and Password credentials) over the KMIP socket on port 5696.
