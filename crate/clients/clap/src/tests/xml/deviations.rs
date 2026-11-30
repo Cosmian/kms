@@ -136,6 +136,15 @@ pub(crate) const REASON_DEVIATIONS: &[ReasonDeviation] = &[
                  \"invalid for the operation, for example not Active for an Encrypt\"; the 2.1 \
                  vectors of the same cases expect it",
     },
+    ReasonDeviation {
+        expected: ErrorReason::Cryptographic_Failure,
+        actual: ErrorReason::Invalid_Field,
+        positions: &[("TC-SJ-1-14", 3, 0), ("TC-SJ-1-20", 3, 0)],
+        reason: "JoinSplitKey of 2 shares of a 3-of-5 Shamir split: the server refuses it \
+                 before any computation, as Invalid Field (the list of shares is insufficient, \
+                 the same answer as the n-of-n XOR join), where the vector expects \
+                 Cryptographic Failure",
+    },
 ];
 
 const RANDOM_IV: &str = "RandomIV=true: the IV is server-random; the vector embeds the reference \
@@ -414,13 +423,15 @@ const ECDH_LITERAL_KEY: &str = "DeriveKey Asymmetric Key (ECDH) between freshly 
                                 key pairs expecting a literal AES key that is TC-DERIVEKEY-5's \
                                 PBKDF2 output (c5e478d5...): unreproducible by any server; this \
                                 server also only does X25519 agreement into Secret Data";
-const SPLIT_KEY_CREATE_POLYNOMIAL: &str = "M-of-N polynomial secret sharing (Split Key Method \
-                                           Polynomial Sharing GF (2^8)) is intentionally not \
-                                           implemented: CreateSplitKey is refused (Not Supported \
-                                           \"... is not yet implemented; only XOR (n-of-n) is \
-                                           supported\")";
-const SPLIT_KEY_SHARE_SENSITIVE: &str = "XOR CreateSplitKey succeeds, but the server marks every \
-                                         share Sensitive by design (create_split_key.rs, CWE-312) \
+const SPLIT_KEY_SHARE_ACTIVE: &str = "CreateSplitKey and JoinSplitKey pass (Shamir 3-of-5, the \
+                                      too-few-shares join answers Invalid Field, see \
+                                      REASON_DEVIATIONS); the vector then destroys a share \
+                                      that is Active, which the server refuses (Wrong Key \
+                                      Lifecycle State; 1.x: Permission Denied): an object must \
+                                      be deactivated before it is destroyed";
+const SPLIT_KEY_SHARE_SENSITIVE: &str = "CreateSplitKey (XOR or Shamir) succeeds, but the server \
+                                         marks every share Sensitive by design \
+                                         (create_split_key.rs, CWE-312) \
                                          so the vector's plain Get of a share is refused with \
                                          Result Reason Sensitive; KMIP 2.1 §4.55 says the server \
                                          SHALL default Sensitive to False: deliberate deviation \
@@ -711,23 +722,23 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
     // --- draft vectors: DERIVEKEY rows go here ---
     (
         "TC-SJ-1-14",
-        "is not yet implemented; only XOR",
-        SPLIT_KEY_CREATE_POLYNOMIAL,
+        "response mismatch at request[5]",
+        SPLIT_KEY_SHARE_ACTIVE,
     ),
     (
         "TC-SJ-1-20",
-        "is not yet implemented; only XOR",
-        SPLIT_KEY_CREATE_POLYNOMIAL,
+        "response mismatch at request[5]",
+        SPLIT_KEY_SHARE_ACTIVE,
     ),
     (
         "TC-SJ-2-14",
-        "is not yet implemented; only XOR",
-        SPLIT_KEY_CREATE_POLYNOMIAL,
+        "result_reason: Some(Sensitive)",
+        SPLIT_KEY_SHARE_SENSITIVE,
     ),
     (
         "TC-SJ-2-20",
-        "is not yet implemented; only XOR",
-        SPLIT_KEY_CREATE_POLYNOMIAL,
+        "result_reason: Sensitive",
+        SPLIT_KEY_SHARE_SENSITIVE,
     ),
     (
         "TC-SJ-4-14",
