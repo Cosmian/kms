@@ -4,9 +4,10 @@ use cosmian_kms_client::KmsClient;
 use self::{create_key_pair::CreateKeyPairAction, destroy_key::DestroyKeyAction};
 use crate::{
     actions::shared::{
-        ActivateKeyAction, ExportSecretDataOrKeyAction, GetRotationPolicyAction,
-        ImportSecretDataOrKeyAction, ReKeyKeyPairAction, RevokeKeyAction, SetRotationPolicyAction,
-        UnwrapSecretDataOrKeyAction, WrapSecretDataOrKeyAction, dispatch_run,
+        ActivateKeyAction, DisableKeyAction, EnableKeyAction, ExportSecretDataOrKeyAction,
+        GetRotationPolicyAction, ImportSecretDataOrKeyAction, ReKeyKeyPairAction, RevokeKeyAction,
+        SetRotationPolicyAction, UnwrapSecretDataOrKeyAction, WrapSecretDataOrKeyAction,
+        dispatch_run,
     },
     error::result::KmsCliResult,
 };
@@ -18,6 +19,8 @@ pub(crate) mod destroy_key;
 #[derive(Subcommand)]
 pub enum KeysCommands {
     Activate(ActivateKeyAction),
+    Disable(DisableKeyAction),
+    Enable(EnableKeyAction),
     Create(CreateKeyPairAction),
     Export(ExportSecretDataOrKeyAction),
     Import(ImportSecretDataOrKeyAction),
@@ -44,6 +47,8 @@ impl KeysCommands {
             kms_rest_client,
             [
                 Activate,
+                Disable,
+                Enable,
                 Create,
                 Export,
                 Import,

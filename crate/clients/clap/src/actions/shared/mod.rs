@@ -18,6 +18,7 @@ macro_rules! dispatch_run {
 pub(crate) use dispatch_run;
 
 mod activate;
+mod disable_key;
 pub(crate) mod export_key;
 mod get_key_uid;
 mod get_rotation_policy;
@@ -38,6 +39,7 @@ mod wrap_key;
 mod unwrap_key;
 
 pub use activate::ActivateKeyAction;
+pub use disable_key::{DisableKeyAction, EnableKeyAction};
 pub use export_key::ExportSecretDataOrKeyAction;
 pub(crate) use get_key_uid::get_key_uid;
 pub use get_rotation_policy::GetRotationPolicyAction;
