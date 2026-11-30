@@ -74,7 +74,11 @@ export const DARK_THEME: ThemeConfig = {
             primaryColor: D.onPrimary,
             dangerColor: D.onPrimary,
         },
+        /* Recessed fields: darker than the card so inputs read as interactive, not as static content */
+        Input: { colorBgContainer: D.bg },
+        InputNumber: { colorBgContainer: D.bg },
         Select: {
+            colorBgContainer: D.bg,
             optionSelectedBg: D.primary,
             optionSelectedColor: D.onPrimary,
             colorIcon: D.primary,

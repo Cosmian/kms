@@ -1,4 +1,4 @@
-import { Button, Card, Col, Form, Input, Modal, Row, Select, Space, Table, TableColumnsType, Tag, Tooltip } from "antd";
+import { Button, Card, Col, Form, Input, Modal, Row, Select, Space, Table, TableColumnsType, Tag, Tooltip, Typography } from "antd";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../../contexts/useAuth";
@@ -896,11 +896,13 @@ const LocateForm: React.FC = () => {
                                                     if (/^hsm[0-9]*::/.test(row.object_id)) {
                                                         return (
                                                             <Tooltip title={t("hsmNoDate")}>
-                                                                <span style={{ color: "#bbb", fontSize: "12px" }}>HSM</span>
+                                                                <Typography.Text type="secondary" style={{ fontSize: "12px" }}>
+                                                                    HSM
+                                                                </Typography.Text>
                                                             </Tooltip>
                                                         );
                                                     }
-                                                    return <span style={{ color: "#bbb" }}>—</span>;
+                                                    return <Typography.Text type="secondary">—</Typography.Text>;
                                                 }
                                                 const label = rotateDate
                                                     ? t("lastRotation")
@@ -912,7 +914,7 @@ const LocateForm: React.FC = () => {
                                                 return (
                                                     <Tooltip title={`${label}: ${formatUnixDate(dateValue)}`}>
                                                         <span style={{ fontSize: "12px", whiteSpace: "nowrap" }}>
-                                                            {rotateDate && <span style={{ color: "#1677ff" }}>↻ </span>}
+                                                            {rotateDate && "↻ "}
                                                             {formatUnixDate(dateValue)}
                                                         </span>
                                                     </Tooltip>

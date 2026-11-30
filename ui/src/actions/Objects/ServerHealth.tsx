@@ -152,13 +152,7 @@ const ServerHealth: React.FC = () => {
                             data-testid="auto-refresh"
                         />
                     </label>
-                    <Button
-                        type="primary"
-                        onClick={refresh}
-                        loading={isLoading}
-                        data-testid="submit-btn"
-                        className="bg-black-500 hover:bg-blue-700 border-0"
-                    >
+                    <Button type="primary" onClick={refresh} loading={isLoading} data-testid="submit-btn">
                         {t("serverHealth.refresh")}
                     </Button>
                 </Space>
