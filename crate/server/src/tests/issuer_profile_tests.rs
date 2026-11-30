@@ -448,6 +448,29 @@ async fn issuer_without_profile_is_unconstrained() -> KResult<()> {
     Ok(())
 }
 
+/// RFC 2986 §3: a CSR whose signature does not verify is refused by `Certify`, whether or not a
+/// profile is bound to the issuer; a genuine CSR (and the CSR-less public-key path) still works.
+#[tokio::test]
+async fn certify_refuses_a_csr_whose_signature_does_not_verify() -> KResult<()> {
+    let kms = kms_with_profile().await?;
+    let unprofiled = make_ca(&kms, None).await?;
+    let profiled = make_ca(&kms, Some(PROFILED)).await?;
+    let genuine = csr(GOOD, false);
+    // the last bytes of a PKCS#10 DER are the signature BIT STRING
+    let mut tampered = genuine.clone();
+    *tampered.last_mut().unwrap() ^= 0x01;
+    for ca in [&unprofiled, &profiled] {
+        assert_refused(
+            issue_csr(&kms, ca, tampered.clone(), None).await,
+            "signature of the certificate request is invalid",
+        );
+        issue_csr(&kms, ca, genuine.clone(), None).await?;
+        // no CSR needed: a public key and a subject name
+        issue_public_key(&kms, ca, GOOD).await?;
+    }
+    Ok(())
+}
+
 /// The binding must not depend on which certificate the caller names: tagging the CA
 /// certificate alone constrains an issuance that names only the CA key.
 #[tokio::test]

@@ -217,6 +217,12 @@ naming the violated constraint, and is recorded in the audit trail as a
 before. Tags selecting two different profiles are refused, and the Vault PKI mounts carry their
 own profile (a mount `ca_key_label` cannot also be an `[issuer_profiles]` key).
 
+`Certify` from a CSR verifies the CSR signature (proof of possession, RFC 2986 §3) whether or not a
+profile is bound, and refuses a CSR that does not verify. A caller that holds no CSR (for example a
+protocol front end that receives a public key and a subject) does not need a placeholder CSR:
+`Certify` accepts a registered public key plus a subject name, and the profile applies to it
+exactly as to a CSR.
+
 Adding a profile to a CA also applies to the renewal (`ReCertify`, auto-rotation) of the
 certificates it already signed: a certificate that does not comply is no longer renewed, and the
 renewal gets `default_validity_days`. A profile-bound CA signs RSA, EC and Ed25519 subject keys
