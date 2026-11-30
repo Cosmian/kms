@@ -319,7 +319,7 @@ files = '''
 | ^\.mise/lib/(softhsm2|pkcs11_helpers|pkcs11_tls)\.sh$
 | ^\.mise/scripts/test/pkcs11/(test_pkcs11_conformance\.sh|pkcs11_raw_abi_check\.py|test_gnupg\.sh|test_gnupg_smartcard\.sh
                        |gnupg_pkcs11_scd_driver\.py|test_luks\.sh|test_openssh\.sh|test_hsm_kek_pkcs11_comprehensive\.sh
-                       |test_pkcs11_check\.sh|requirements-pkcs11-check\.(in|txt)|test_veracrypt\.sh|test_nginx\.sh|test_stunnel\.sh)$
+                       |test_pkcs11_check\.sh|requirements-pkcs11-check\.(in|txt)|test_veracrypt\.sh|test_nginx\.sh|test_stunnel\.sh|test_haproxy\.sh)$
 | ^crate/server/src/core/operations/pkcs11\.rs$
 '''
 # Every pkcs11 leaf is non-FIPS only.

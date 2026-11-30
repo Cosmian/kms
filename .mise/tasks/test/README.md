@@ -1526,12 +1526,13 @@ sequenceDiagram
 
 ## 10. Client & Protocol Integrations
 
-**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:interop:pykmip`, `test:pkcs11:stunnel`, `test:pkcs11:veracrypt`
+**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:haproxy`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:interop:pykmip`, `test:pkcs11:stunnel`, `test:pkcs11:veracrypt`
 
 | Task | Client / Protocol | FIPS? | Notes |
 |------|-------------------|-------|-------|
 | `jose` | JOSE REST API + jwcrypto | no | Nix shell, KMS server |
 | `kmip-go` | ovh/kmip-go (KMIP 1.0–1.4) | no | Go toolchain, binary TTLV |
+| `haproxy` | HAProxy TLS, key held by the KMS via pkcs11-provider ([`test_haproxy.sh`](../../scripts/test/pkcs11/test_haproxy.sh)) | no | WITH_HAPROXY=1 (haproxy, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `luks` | LUKS disk encryption PKCS#11 | no | WITH_LUKS=1, HSM |
 | `nginx` | nginx TLS, key held by the KMS via pkcs11-provider ([`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh)) | no | WITH_NGINX=1 (nginx, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `openssh` | OpenSSH PKCS#11 | no | WITH_OPENSSH=1, HSM |
@@ -1555,6 +1556,7 @@ graph TB
         OpenSSH["ssh-keygen<br/>ssh-agent"]
         Nginx["nginx<br/>pkcs11-provider"]
         Stunnel["stunnel<br/>pkcs11-provider"]
+        HAProxy["HAProxy<br/>pkcs11-provider"]
         PyKMIP["PyKMIP client<br/>Synology DSM"]
         VeraCrypt["VeraCrypt<br/>volume mount"]
     end
@@ -1566,6 +1568,7 @@ graph TB
     KMS16 <--> |PKCS#11| OpenSSH
     KMS16 <--> |PKCS#11| Nginx
     KMS16 <--> |PKCS#11| Stunnel
+    KMS16 <--> |PKCS#11| HAProxy
     KMS16 <--> |KMIP JSON| PyKMIP
     KMS16 <--> |PKCS#11| VeraCrypt
 ```
@@ -1642,6 +1645,37 @@ sequenceDiagram
     Prov-->>Stunnel: signature
     Stunnel->>Back: plain HTTP request
     Back-->>Curl: HTTP 200 via stunnel
+    Test->>Test: assert Sign logged by the KMS
+    Test->>KMS: stop
+    Test->>Curl: new handshake must fail
+```
+
+### `test:pkcs11:haproxy`
+
+[`test_haproxy.sh`](../../scripts/test/pkcs11/test_haproxy.sh) follows the same steps as `test:pkcs11:stunnel` with HAProxy in front of a local Python HTTP backend: the `crt` file of the HAProxy `bind` line is the certificate followed by a PEM block that holds only a `pkcs11:` URI, `curl --cacert` completes a TLS 1.2 handshake and reads the backend's response, the KMS log shows at least one new KMIP `Sign`, and a handshake fails once the KMS is stopped. HAProxy is started in the foreground without `-W` and `-D` and the script checks that it has no child process, because `libcosmian_pkcs11` does not survive `fork()` (#1583). RSA PKCS#1 v1.5 is forced with `ssl-min-ver`/`ssl-max-ver TLSv1.2` and `sigalgs RSA+SHA256` on the `bind` line (#1584).
+
+```mermaid
+sequenceDiagram
+    participant Test as test_haproxy.sh
+    participant KMS as KMS server
+    participant HAProxy as HAProxy (one process, threads)
+    participant Prov as pkcs11-provider<br/>libcosmian_pkcs11
+    participant Curl as curl
+    participant Back as HTTP backend
+
+    Test->>KMS: build + start from fixtures
+    Test->>KMS: create RSA-2048 key pair + certificate
+    Test->>Back: start python http.server
+    Test->>HAProxy: start in foreground (no -W, no -D) with crt file = certificate + pkcs11 URI block
+    HAProxy->>Prov: load key by URI
+    Test->>Test: assert HAProxy has no child process
+    Curl->>HAProxy: TLS 1.2 handshake
+    HAProxy->>Prov: sign ServerKeyExchange
+    Prov->>KMS: KMIP Sign
+    KMS-->>Prov: signature
+    Prov-->>HAProxy: signature
+    HAProxy->>Back: plain HTTP request
+    Back-->>Curl: HTTP 200 via HAProxy
     Test->>Test: assert Sign logged by the KMS
     Test->>KMS: stop
     Test->>Curl: new handshake must fail
