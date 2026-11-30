@@ -35,13 +35,24 @@ pub const DEFAULT_COSMIAN_KMS_CONF: &str = "/etc/cosmian/kms.toml";
 #[cfg(test)]
 const TEST_DEFAULT_CONF_PATH_ENV_VAR: &str = "COSMIAN_KMS_TEST_DEFAULT_CONF_PATH";
 
-// On Windows, we need to resolve %LOCALAPPDATA% at runtime
+// On Windows, resolve the default configuration file at runtime. The installer puts
+// `kms.toml` next to `cosmian_kms.exe` and the service is started with `-c` pointing at it;
+// looking there first lets a console run of the installed binary find the same file. (The
+// `%LOCALAPPDATA%` of the `LocalSystem` account that runs the service is
+// `C:\Windows\System32\config\systemprofile\AppData\Local`, so it cannot be the common default.)
 #[cfg(target_os = "windows")]
 #[must_use]
 pub fn get_default_config_path() -> String {
     #[cfg(test)]
     if let Ok(overridden) = std::env::var(TEST_DEFAULT_CONF_PATH_ENV_VAR) {
         return overridden;
+    }
+    if let Some(path) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("kms.toml")))
+        .filter(|path| path.is_file())
+    {
+        return path.to_string_lossy().into_owned();
     }
     std::env::var("LOCALAPPDATA").map_or_else(
         |_| String::from("C:\\ProgramData\\cosmian\\kms.toml"),
