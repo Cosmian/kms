@@ -1526,7 +1526,7 @@ sequenceDiagram
 
 ## 10. Client & Protocol Integrations
 
-**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:luks`, `test:pkcs11:openssh`, `test:interop:pykmip`, `test:pkcs11:veracrypt`
+**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:luks`, `test:pkcs11:openssh`, `test:interop:pykmip`, `test:interop:python-client`, `test:pkcs11:veracrypt`
 
 | Task | Client / Protocol | FIPS? | Notes |
 |------|-------------------|-------|-------|
@@ -1535,6 +1535,7 @@ sequenceDiagram
 | `luks` | LUKS disk encryption PKCS#11 | no | WITH_LUKS=1, HSM |
 | `openssh` | OpenSSH PKCS#11 | no | WITH_OPENSSH=1, HSM |
 | `pykmip` | PyKMIP + Synology DSM | no | WITH_PYTHON=1 |
+| `python-client` | `cosmian-kms` Python wheel (PyO3, maturin) + pytest | no | WITH_PYTHON=1, hash-locked `requirements-python-client.txt` |
 | `veracrypt` | VeraCrypt PKCS#11 | no | `veracrypt` binary on PATH |
 
 ### Architecture Overview

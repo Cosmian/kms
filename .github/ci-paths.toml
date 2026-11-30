@@ -444,6 +444,15 @@ sets = ["kmip_wire", "interop_shared", "ci_setup"]
 files = '^\.mise/tasks/test/interop/pykmip$ | ^\.mise/scripts/test/interop/test_pykmip\.sh$ | ^\.mise/scripts/pykmip/'
 variants = ["non-fips"]
 
+[units."interop:python-client"]
+sets = ["kmip_wire", "interop_shared", "ci_setup"]
+files = '''
+  ^crate/clients/(python/|client/)
+| ^\.mise/tasks/test/interop/python-client$
+| ^\.mise/scripts/test/interop/(test_python_client\.sh|requirements-python-client\.(in|txt))$
+'''
+variants = ["non-fips"]
+
 [units."interop:ssh-secrets"]
 sets = ["interop_shared", "pg_store", "mysql_store"]
 files = '''
