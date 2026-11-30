@@ -128,3 +128,6 @@ different key, unknown key, no key (the caveat above). Expected output:
 ```
 
 The test needs Docker; the first run builds the image (a few minutes), later runs reuse it.
+The image is reproducible: the Ubuntu base image is pinned by digest, Ganesha by tag and commit
+SHA, and the Ceph packages by exact version from the immutable `debian-21.2.0` repository. Only
+the Ubuntu build dependencies are taken, unpinned, from the signed Ubuntu archive.
