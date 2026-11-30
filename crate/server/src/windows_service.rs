@@ -6,9 +6,9 @@
 //! Actix-web server by:
 //!
 //! 1. Registering a service entry point with [`service_dispatcher::start`].
-//! 2. Subscribing for `Stop` / `Interrogate` control events.
+//! 2. Subscribing for `Stop` / `Shutdown` / `Interrogate` control events.
 //! 3. Reporting `Running` once the HTTP server is ready.
-//! 4. On `Stop`, triggering a graceful Actix shutdown via the `ServerHandle`.
+//! 4. On `Stop` or host `Shutdown`, triggering a graceful Actix shutdown via the `ServerHandle`.
 
 use std::{ffi::OsString, sync::Arc, time::Duration};
 
@@ -75,7 +75,9 @@ async fn run_service_async() -> crate::result::KResult<()> {
     // Register the SCM event handler.
     let event_handler = move |control_event| -> ServiceControlHandlerResult {
         match control_event {
-            ServiceControl::Stop => {
+            // `Shutdown`: the host is going down. Treat it like `Stop` so in-flight requests
+            // finish and the SQLite WAL is checkpointed instead of being killed mid-write.
+            ServiceControl::Stop | ServiceControl::Shutdown => {
                 let _ = stop_tx.send(());
                 ServiceControlHandlerResult::NoError
             }
@@ -171,7 +173,7 @@ async fn run_service_async() -> crate::result::KResult<()> {
     //  1. Waits for the ServerHandle from start_kms_server.
     //  2. Reports Running to the SCM.
     //  3. Waits for the SCM Stop signal.
-    //  4. Calls handle.stop(false) to trigger immediate Actix shutdown.
+    //  4. Calls handle.stop(true) to trigger a graceful Actix shutdown.
     //
     // We use a plain thread because the event loop is single-threaded
     // (LocalSet) and we cannot spawn_blocking from it.
@@ -188,7 +190,7 @@ async fn run_service_async() -> crate::result::KResult<()> {
         let _status = status_handle_clone.set_service_status(ServiceStatus {
             service_type: ServiceType::OWN_PROCESS,
             current_state: ServiceState::Running,
-            controls_accepted: ServiceControlAccept::STOP,
+            controls_accepted: ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
             exit_code: ServiceExitCode::Win32(0),
             checkpoint: 0,
             wait_hint: Duration::default(),
@@ -206,18 +208,22 @@ async fn run_service_async() -> crate::result::KResult<()> {
             controls_accepted: ServiceControlAccept::empty(),
             exit_code: ServiceExitCode::Win32(0),
             checkpoint: 1,
-            wait_hint: Duration::from_secs(10),
+            // Actix's default graceful shutdown timeout (`HttpServer::shutdown_timeout`, not
+            // overridden in start_kms_server) is 30 s.
+            wait_hint: Duration::from_secs(30),
             process_id: None,
         });
 
-        // Trigger Actix shutdown (immediate, not graceful).
+        // Trigger a graceful Actix shutdown: workers stop accepting connections and finish
+        // in-flight requests (up to the shutdown timeout) so the database pool is released
+        // cleanly.
         // `ServerHandle::stop(graceful)` sends a stop command and returns a
         // future that resolves once the server loop exits.  We just need to
         // send the stop signal — the main task (start_kms_server) will observe
         // the server exit and proceed to report Stopped.
         // We do NOT await the future here because it depends on the server's
         // event loop (running on the main LocalSet) processing the stop.
-        drop(server_handle.stop(false));
+        drop(server_handle.stop(true));
     });
 
     // Run the KMS server on the current (local) task.
@@ -225,12 +231,18 @@ async fn run_service_async() -> crate::result::KResult<()> {
     let result =
         crate::start_kms_server::start_kms_server(server_params, Some(handle_tx), None, None).await;
 
-    // Report Stopped
+    // Report Stopped. A startup/runtime failure must not look like a clean stop: a non-zero
+    // exit code lets the SCM apply the recovery actions configured with `sc failure`.
+    let exit_code = if result.is_ok() {
+        ServiceExitCode::Win32(0)
+    } else {
+        ServiceExitCode::ServiceSpecific(1)
+    };
     let _status = status_handle.set_service_status(ServiceStatus {
         service_type: ServiceType::OWN_PROCESS,
         current_state: ServiceState::Stopped,
         controls_accepted: ServiceControlAccept::empty(),
-        exit_code: ServiceExitCode::Win32(0),
+        exit_code,
         checkpoint: 0,
         wait_hint: Duration::default(),
         process_id: None,

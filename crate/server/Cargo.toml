@@ -451,6 +451,16 @@ target = "README.md"
 src = "../../pkg/kms.toml"
 target = "kms.toml"
 
+# Windows installer helpers: point kms.toml at the install dir's data/logs, and remove the
+# install dir from PATH at uninstall without freezing %VAR% entries (see installer.nsi)
+[[package.metadata.packager.resources]]
+src = "../../pkg/windows/finalize_config.ps1"
+target = "finalize_config.ps1"
+
+[[package.metadata.packager.resources]]
+src = "../../pkg/windows/remove_path_entry.ps1"
+target = "remove_path_entry.ps1"
+
 # UI dist files (from project-root ui/dist/)
 [[package.metadata.packager.resources]]
 src = "../../ui/dist"

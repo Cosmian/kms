@@ -484,6 +484,7 @@ sets = ["windows"]
 files = '''
   ^crate/hsm/
 | ^crate/server/src/tests/
+| ^crate/test_kms_server/src/(hsm_startup_tests|test_server)\.rs$
 | ^\.mise/tasks/test/hsm/(idemia-sphere-simulator|other)$
 | ^\.mise/scripts/windows/(test_hsm_idemia|test_hsm_other|hsm_common|prepare_windows_fips_provider)\.ps1$
 | ^\.mise/scripts/test/hsm/pkcs11_fips_iv_shim\.c$
