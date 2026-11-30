@@ -64,10 +64,18 @@ describe("buildCreateSplitKeyRequest", () => {
         expect(uid?.value).toBe("my-key");
     });
 
-    test("always uses XOR method", () => {
-        const req = buildCreateSplitKeyRequest("k", 5);
-        const method = req.value.find((v) => v.tag === "SplitKeyMethod");
-        expect(method?.value).toBe("XOR");
+    test("uses XOR when no threshold is given or the threshold equals n", () => {
+        for (const req of [buildCreateSplitKeyRequest("k", 5), buildCreateSplitKeyRequest("k", 5, 5)]) {
+            const method = req.value.find((v) => v.tag === "SplitKeyMethod");
+            expect(method?.value).toBe("XOR");
+        }
+    });
+
+    test("uses Shamir PolynomialSharingGf28 with the threshold when it is below n", () => {
+        const req = buildCreateSplitKeyRequest("k", 5, 3);
+        expect(req.value.find((v) => v.tag === "SplitKeyMethod")?.value).toBe("PolynomialSharingGf28");
+        expect(req.value.find((v) => v.tag === "SplitKeyParts")?.value).toBe(5);
+        expect(req.value.find((v) => v.tag === "SplitKeyThreshold")?.value).toBe(3);
     });
 });
 
