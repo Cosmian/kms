@@ -683,3 +683,93 @@ async fn encrypt_decrypt_round_trip_with_aad() -> KResult<()> {
     assert_eq!(STANDARD.decode(dec.plaintext).unwrap(), plaintext);
     Ok(())
 }
+
+/// Issue #1363: a disabled XKS key is reported `DISABLED`, refused by encrypt and decrypt with
+/// `InvalidStateException`, and works again once enabled.
+#[tokio::test]
+async fn disabled_key_is_refused_with_invalid_state_and_works_after_enable() -> KResult<()> {
+    use super::error::{XksErrorName, kms_error_to_xks_reply};
+    use crate::core::operations::disable_key::{KeyDisableRequest, set_keys_disabled};
+
+    let kms = test_kms().await?;
+    let key_id = "xks-key-disabled";
+    provision_xks_key(&kms, key_id, "arn:aws:iam::1:role/Creator").await?;
+    let enc = encrypt_inner(
+        http_req(),
+        encrypt_request("arn:aws:iam::1:role/Alice", b"before"),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await?;
+
+    let officer = UserId::from(kms.params.default_username.as_str());
+    let toggle = |disabled| {
+        set_keys_disabled(
+            &kms,
+            KeyDisableRequest {
+                unique_identifier: Some(key_id.to_owned()),
+                tags: None,
+            },
+            disabled,
+            &officer,
+        )
+    };
+    toggle(true).await?;
+
+    let md = get_key_metadata_inner(
+        http_req(),
+        metadata_request("arn:aws:iam::1:role/Stranger", "GetKeyMetadata"),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await
+    .expect("metadata of a disabled key");
+    assert_eq!(md.keyStatus, "DISABLED");
+
+    let refused = encrypt_inner(
+        http_req(),
+        encrypt_request("arn:aws:iam::1:role/Alice", b"after"),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await
+    .err()
+    .expect("a disabled key must not encrypt");
+    assert!(matches!(
+        kms_error_to_xks_reply(refused, "Encrypt").errorName,
+        XksErrorName::InvalidState
+    ));
+    let refused = decrypt_inner(
+        http_req(),
+        decrypt_request("arn:aws:iam::1:role/Bob", &enc),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await
+    .err()
+    .expect("a disabled key must not decrypt");
+    assert!(matches!(
+        kms_error_to_xks_reply(refused, "Decrypt").errorName,
+        XksErrorName::InvalidState
+    ));
+
+    toggle(false).await?;
+    let md = get_key_metadata_inner(
+        http_req(),
+        metadata_request("arn:aws:iam::1:role/Stranger", "GetKeyMetadata"),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await
+    .expect("metadata");
+    assert_eq!(md.keyStatus, "ENABLED");
+    let dec = decrypt_inner(
+        http_req(),
+        decrypt_request("arn:aws:iam::1:role/Bob", &enc),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await?;
+    assert_eq!(STANDARD.decode(dec.plaintext).unwrap(), b"before");
+    Ok(())
+}

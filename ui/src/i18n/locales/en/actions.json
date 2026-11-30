@@ -807,6 +807,25 @@
         "success": "{{objectId}} has been activated.",
         "responseTitle": "{{labelCap}} activate response"
     },
+    "objectsDisable": {
+        "disableTitle": "Disable a key (kill-switch)",
+        "enableTitle": "Enable a disabled key",
+        "disableIntro": "Instantly freezes the key: every cryptographic use (encrypt, decrypt, sign, MAC, wrap, unwrap, export of key material) and every cloud proxy request is refused. The key material and lifecycle state are not changed.",
+        "enableIntro": "Lifts the freeze set by the kill-switch: the key can be used again.",
+        "officerOnly": "When a Crypto Officer is configured, only an active Crypto Officer can disable or enable keys.",
+        "identification": "Key identification (required)",
+        "objectIdLabel": "Key ID",
+        "objectIdHelp": "The unique identifier of the key",
+        "enterObjectId": "Enter key ID",
+        "tagsHelp": "Alternative to Key ID: every key carrying all these tags is affected (bulk)",
+        "disableSubmit": "Disable key(s)",
+        "enableSubmit": "Enable key(s)",
+        "missingIdentifier": "Missing key identifier or tags.",
+        "disableSuccess": "{{count}} object(s) disabled: {{ids}}",
+        "enableSuccess": "{{count}} object(s) enabled: {{ids}}",
+        "disableResponseTitle": "Disable response",
+        "enableResponseTitle": "Enable response"
+    },
     "objectsReKey": {
         "titleSymmetric": "Re-Key a symmetric key",
         "descSymmetric": "Refresh an existing symmetric key, generating a new key value.",

@@ -61,7 +61,10 @@ use self::{
     },
 };
 use crate::{
-    core::{KMS, operations::check_role_permission},
+    core::{
+        KMS,
+        operations::{check_role_permission, disable_key::ensure_enabled},
+    },
     middlewares::UserId,
     routes::parse_duration_secs,
 };
@@ -453,6 +456,8 @@ async fn get_secret(
             "version {version} is not available"
         )));
     }
+    // A disabled secret is never returned (it is stored as a separate object per version).
+    ensure_enabled(&version_owm)?;
     // The serde message could quote the secret: only its category is kept.
     let secret_object = kms
         .get_unwrapped(version_owm.id(), version_owm.object(), &user)

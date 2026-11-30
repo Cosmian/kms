@@ -53,6 +53,7 @@ import GeneratePassword from "./actions/Secrets/GeneratePassword";
 import SshCa from "./actions/Secrets/SshCa";
 import SshCertificate from "./actions/Secrets/SshCertificate";
 import ActivateForm from "./actions/Objects/ObjectsActivate";
+import DisableForm from "./actions/Objects/ObjectsDisable";
 import DestroyForm from "./actions/Objects/ObjectsDestroy";
 import ObjectsReKeyForm from "./actions/Objects/ObjectsReKey";
 import ObjectsOwnedList from "./actions/Objects/ObjectsOwned";
@@ -340,6 +341,8 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="keys/import" element={<KeyImportForm key_type="symmetric" />} />
                             <Route path="keys/rekey" element={<ObjectsReKeyForm keyType="symmetric" />} />
                             <Route path="keys/activate" element={<ActivateForm objectType="symmetric" />} />
+                            <Route path="keys/disable" element={<DisableForm action="disable" />} />
+                            <Route path="keys/enable" element={<DisableForm action="enable" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="symmetric" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="symmetric" />} />
                             <Route path="encrypt" element={<SymmetricEncryptForm />} />
@@ -352,6 +355,8 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="keys/import" element={<KeyImportForm key_type="rsa" />} />
                             <Route path="keys/rekey" element={<ObjectsReKeyForm keyType="rsa" />} />
                             <Route path="keys/activate" element={<ActivateForm objectType="rsa" />} />
+                            <Route path="keys/disable" element={<DisableForm action="disable" />} />
+                            <Route path="keys/enable" element={<DisableForm action="enable" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="rsa" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="rsa" />} />
                             <Route path="encrypt" element={<RsaEncryptForm />} />
@@ -365,6 +370,8 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="keys/import" element={<KeyImportForm key_type="ec" />} />
                             <Route path="keys/rekey" element={<ObjectsReKeyForm keyType="ec" />} />
                             <Route path="keys/activate" element={<ActivateForm objectType="ec" />} />
+                            <Route path="keys/disable" element={<DisableForm action="disable" />} />
+                            <Route path="keys/enable" element={<DisableForm action="enable" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="ec" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="ec" />} />
                             <Route path="encrypt" element={<ECEncryptForm />} />
@@ -378,6 +385,8 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="keys/import" element={<KeyImportForm key_type="pqc" />} />
                             <Route path="keys/rekey" element={<ObjectsReKeyForm keyType="pqc" />} />
                             <Route path="keys/activate" element={<ActivateForm objectType="pqc" />} />
+                            <Route path="keys/disable" element={<DisableForm action="disable" />} />
+                            <Route path="keys/enable" element={<DisableForm action="enable" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="pqc" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="pqc" />} />
                             <Route path="encapsulate" element={<PqcEncapsulateForm />} />
@@ -435,6 +444,8 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                                 <Route path="keys/export" element={<KeyExportForm key_type={"covercrypt"} />} />
                                 <Route path="keys/import" element={<KeyImportForm key_type={"covercrypt"} />} />
                                 <Route path="keys/activate" element={<ActivateForm objectType="covercrypt" />} />
+                                <Route path="keys/disable" element={<DisableForm action="disable" />} />
+                                <Route path="keys/enable" element={<DisableForm action="enable" />} />
                                 <Route path="keys/revoke" element={<RevokeForm objectType="covercrypt" />} />
                                 <Route path="keys/destroy" element={<DestroyForm objectType="covercrypt" />} />
                                 <Route path="encrypt" element={<CCEncryptForm />} />

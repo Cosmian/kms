@@ -145,6 +145,7 @@ Three rules shape everything else:
 | Data | Written by | Convergence |
 | ---- | ---------- | ----------- |
 | Object payload, attributes, tags | any region | Whole-row last-update-wins (Spock `last_update_wins`) |
+| Disabled flag (`x-cosmian-disabled`, `_disabled` tag) | any region | Part of the object row: whole-row last-update-wins; a disable and an enable of one key racing across regions keeps the later commit |
 | Object lifecycle `State` | any region | Deterministic join over an insert-only event log (see below) |
 | Grants (`read_access`) | any region | Whole-row last-update-wins; a concurrent grant and revoke on the same object and user can drop one side |
 | CRLs (`crls`) | leader only | Replicated to followers, which serve it from the public CDP endpoint |

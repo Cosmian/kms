@@ -4,7 +4,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_2_1::{
         KmipOperation,
         attribute_policy::AttributeEditPolicy,
-        extra::tagging::VENDOR_ID_COSMIAN,
+        extra::{VENDOR_ATTR_DISABLED, tagging::VENDOR_ID_COSMIAN},
         kmip_attributes::{Attribute, Attributes},
         kmip_types::Tag,
     },
@@ -76,7 +76,9 @@ pub(crate) fn is_server_vendor_attribute(
         || (vendor_identification == VENDOR_ID_COSMIAN
             && matches!(
                 attribute_name,
-                "x-cosmian-split-key-source" | "x-cosmian-share-wrapping-key"
+                "x-cosmian-split-key-source"
+                    | "x-cosmian-share-wrapping-key"
+                    | VENDOR_ATTR_DISABLED
             ))
 }
 

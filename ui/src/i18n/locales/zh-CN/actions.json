@@ -807,6 +807,25 @@
         "success": "{{objectId}} 已被激活。",
         "responseTitle": "{{labelCap}} 激活响应"
     },
+    "objectsDisable": {
+        "disableTitle": "禁用密钥（紧急开关）",
+        "enableTitle": "启用已禁用的密钥",
+        "disableIntro": "立即冻结密钥：所有加密操作（加密、解密、签名、MAC、封装、解封装、导出密钥材料）以及所有云代理请求都将被拒绝。密钥材料和生命周期状态不会改变。",
+        "enableIntro": "解除紧急开关设置的冻结：密钥可再次使用。",
+        "officerOnly": "配置了加密官（Crypto Officer）时，只有处于激活状态的加密官才能禁用或启用密钥。",
+        "identification": "密钥标识（必填）",
+        "objectIdLabel": "密钥 ID",
+        "objectIdHelp": "密钥的唯一标识符",
+        "enterObjectId": "输入密钥 ID",
+        "tagsHelp": "可替代密钥 ID：带有所有这些标签的密钥都会受影响（批量）",
+        "disableSubmit": "禁用密钥",
+        "enableSubmit": "启用密钥",
+        "missingIdentifier": "缺少密钥标识符或标签。",
+        "disableSuccess": "已禁用 {{count}} 个对象：{{ids}}",
+        "enableSuccess": "已启用 {{count}} 个对象：{{ids}}",
+        "disableResponseTitle": "禁用响应",
+        "enableResponseTitle": "启用响应"
+    },
     "objectsReKey": {
         "titleSymmetric": "重新生成对称密钥",
         "descSymmetric": "刷新现有对称密钥，生成新的密钥值。",

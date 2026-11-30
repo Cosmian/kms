@@ -28,7 +28,8 @@ use super::create_split_key::{
 };
 use crate::{
     core::{
-        KMS, retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
+        KMS, operations::disable_key::ensure_enabled,
+        retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
         wrapping::wrap_and_cache,
     },
     error::KmsError,
@@ -216,6 +217,7 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
                                  wrapped shares."
                             ))
                         })?;
+                    ensure_enabled(&wrap_owm)?;
                     let wrap_object = kms
                         .get_unwrapped(wrap_owm.id(), wrap_owm.object(), user)
                         .await?;

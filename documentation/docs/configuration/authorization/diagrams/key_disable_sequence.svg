@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="280" viewBox="0 0 720 280" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Disabling and enabling a key</title>
+  <desc id="d">The Crypto Officer disables a key in the KMS. A Decrypt from an application or cloud proxy is then refused because the key is disabled. After the Crypto Officer enables the key, the same Decrypt returns the plaintext.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .box{fill:#f6f8fa;stroke:#57606a;stroke-width:1.2}
+    </style>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect class="box" x="20" y="16" width="170" height="44" rx="10"/>
+  <text class="t" x="105" y="43" text-anchor="middle">Crypto Officer</text>
+  <rect class="box" x="275" y="16" width="170" height="44" rx="10"/>
+  <text class="t" x="360" y="43" text-anchor="middle">KMS</text>
+  <rect class="box" x="530" y="16" width="170" height="44" rx="10"/>
+  <text class="t" x="615" y="43" text-anchor="middle">Application or proxy</text>
+  <line class="life" x1="105" y1="60" x2="105" y2="268"/>
+  <line class="life" x1="360" y1="60" x2="360" y2="268"/>
+  <line class="life" x1="615" y1="60" x2="615" y2="268"/>
+  <line class="edge" x1="105" y1="92" x2="356" y2="92" marker-end="url(#ah)"/>
+  <text class="lbl" x="230" y="84" text-anchor="middle">disable key</text>
+  <line class="edge" x1="615" y1="128" x2="364" y2="128" marker-end="url(#ah)"/>
+  <text class="lbl" x="490" y="120" text-anchor="middle">Decrypt</text>
+  <line class="edge ret" x1="364" y1="156" x2="611" y2="156" marker-end="url(#ah)"/>
+  <text class="lbl" x="490" y="148" text-anchor="middle">refused: key is disabled</text>
+  <line class="edge" x1="105" y1="192" x2="356" y2="192" marker-end="url(#ah)"/>
+  <text class="lbl" x="230" y="184" text-anchor="middle">enable key</text>
+  <line class="edge" x1="615" y1="228" x2="364" y2="228" marker-end="url(#ah)"/>
+  <text class="lbl" x="490" y="220" text-anchor="middle">Decrypt</text>
+  <line class="edge ret" x1="364" y1="256" x2="611" y2="256" marker-end="url(#ah)"/>
+  <text class="lbl" x="490" y="248" text-anchor="middle">plaintext</text>
+</svg>

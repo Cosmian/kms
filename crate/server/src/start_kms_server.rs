@@ -82,7 +82,7 @@ use crate::{
         azure_ekm, cli_archive_download, cli_archive_exists, cluster, crl, csr, est,
         get_hsm_status, get_server_info, get_version,
         google_cse::{self, GoogleCseConfig},
-        health, jose, jwks,
+        health, jose, jwks, key_disable,
         kmip::{self, handle_ttlv_bytes},
         kv, ms_dke, ocsp, root_redirect, scep,
         spire::{
@@ -2177,6 +2177,8 @@ pub async fn prepare_kms_server(
             .service(ssh::generate_password)
             .service(crl::get_crl)
             .service(csr::post_csr)
+            .service(key_disable::disable_keys)
+            .service(key_disable::enable_keys)
             .service(access::get_crypto_officer_status)
             .service(access::disable_crypto_officer)
             .service(access::activate_crypto_officer_ceremony)

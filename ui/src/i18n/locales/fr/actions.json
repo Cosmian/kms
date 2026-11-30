@@ -807,6 +807,25 @@
         "success": "{{objectId}} a été activé(e).",
         "responseTitle": "Réponse d'activation {{labelCap}}"
     },
+    "objectsDisable": {
+        "disableTitle": "Désactiver une clé (kill-switch)",
+        "enableTitle": "Réactiver une clé désactivée",
+        "disableIntro": "Gèle immédiatement la clé : toute utilisation cryptographique (chiffrement, déchiffrement, signature, MAC, wrap, unwrap, export du matériel de clé) et toute requête des proxys cloud sont refusées. Le matériel de clé et l'état du cycle de vie ne sont pas modifiés.",
+        "enableIntro": "Lève le gel posé par le kill-switch : la clé peut de nouveau être utilisée.",
+        "officerOnly": "Lorsqu'un Crypto Officer est configuré, seul un Crypto Officer actif peut désactiver ou réactiver des clés.",
+        "identification": "Identification de la clé (obligatoire)",
+        "objectIdLabel": "ID de la clé",
+        "objectIdHelp": "L'identifiant unique de la clé",
+        "enterObjectId": "Saisir l'ID de la clé",
+        "tagsHelp": "Alternative à l'ID de la clé : toutes les clés portant l'ensemble de ces tags sont concernées (en masse)",
+        "disableSubmit": "Désactiver la ou les clés",
+        "enableSubmit": "Réactiver la ou les clés",
+        "missingIdentifier": "Identifiant de clé ou tags manquants.",
+        "disableSuccess": "{{count}} objet(s) désactivé(s) : {{ids}}",
+        "enableSuccess": "{{count}} objet(s) réactivé(s) : {{ids}}",
+        "disableResponseTitle": "Réponse de désactivation",
+        "enableResponseTitle": "Réponse de réactivation"
+    },
     "objectsReKey": {
         "titleSymmetric": "Régénérer une clé symétrique",
         "descSymmetric": "Rafraîchir une clé symétrique existante en générant une nouvelle valeur de clé.",

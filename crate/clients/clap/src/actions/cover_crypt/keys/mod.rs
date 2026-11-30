@@ -9,8 +9,9 @@ use self::{
 };
 use crate::{
     actions::shared::{
-        ActivateKeyAction, ExportSecretDataOrKeyAction, ImportSecretDataOrKeyAction,
-        RevokeKeyAction, UnwrapSecretDataOrKeyAction, WrapSecretDataOrKeyAction, dispatch_run,
+        ActivateKeyAction, DisableKeyAction, EnableKeyAction, ExportSecretDataOrKeyAction,
+        ImportSecretDataOrKeyAction, RevokeKeyAction, UnwrapSecretDataOrKeyAction,
+        WrapSecretDataOrKeyAction, dispatch_run,
     },
     error::result::KmsCliResult,
 };
@@ -24,6 +25,8 @@ pub(crate) mod rekey;
 #[derive(Subcommand)]
 pub enum KeysCommands {
     Activate(ActivateKeyAction),
+    Disable(DisableKeyAction),
+    Enable(EnableKeyAction),
     CreateMasterKeyPair(CreateMasterKeyPairAction),
     CreateUserKey(CreateUserKeyAction),
     Export(ExportSecretDataOrKeyAction),
@@ -56,6 +59,8 @@ impl KeysCommands {
             kms_rest_client,
             [
                 Activate,
+                Disable,
+                Enable,
                 CreateUserKey,
                 Export,
                 Import,

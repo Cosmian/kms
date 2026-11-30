@@ -140,6 +140,13 @@ impl ObjectWithMetadata {
 
     // ─── Lifecycle predicates ────────────────────────────────────────────────
 
+    /// Whether the object is administratively disabled (reversible kill-switch): the flag lives
+    /// in the external attributes, which every store persists and every retrieval returns.
+    #[must_use]
+    pub fn is_disabled(&self) -> bool {
+        self.attributes.is_disabled()
+    }
+
     /// Determine the effective KMIP state based on stored state and time-based
     /// transitions (activation / deactivation).
     ///

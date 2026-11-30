@@ -31,6 +31,8 @@ tags:
     description: KMIP 2.1 and 1.4 protocol over JSON/TTLV — create, get, destroy, encrypt, decrypt, and all other KMIP operations
   - name: Access
     description: Access-control and permission management for KMS objects
+  - name: Keys
+    description: Reversible key disable (emergency kill-switch) and enable
   - name: Server
     description: Server information and HSM status
   - name: Certificates
@@ -1966,6 +1968,31 @@ components:
       example:
         target_user: alice@example.com
 
+    KeyDisableRequest:
+      type: object
+      description: Exactly one of `unique_identifier` or `tags` must be given.
+      properties:
+        unique_identifier:
+          type: string
+          description: The object to disable or enable.
+        tags:
+          type: array
+          items:
+            type: string
+          description: Every object carrying all these tags is disabled or enabled.
+      example:
+        tags: [project-x]
+
+    KeyDisableResponse:
+      type: object
+      required: [unique_identifiers]
+      properties:
+        unique_identifiers:
+          type: array
+          items:
+            type: string
+          description: The objects whose flag was written (already in the requested state - still listed).
+
     CeremonyActivateRequest:
       type: object
       required: [share_ids]
@@ -2489,6 +2516,75 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
+
+  /keys/disable:
+    post:
+      tags: [Keys]
+      summary: Disable (freeze) objects - reversible kill-switch
+      description: >
+        Freezes one object by `unique_identifier`, or every object carrying all the given `tags`
+        (bulk kill-switch). A disabled object is refused by every cryptographic use (Encrypt,
+        Decrypt, Sign, MAC, wrap/unwrap, derive, Get/Export of key material, Covercrypt user-key
+        creation) and by the AWS XKS, Azure EKM, Google CSE and MS DKE proxies; its key
+        material and lifecycle state are untouched. Attribute reads/writes and Activate, Revoke
+        and Destroy remain available. The state survives restarts, is mirrored by the `_disabled`
+        system tag (`Locate` by tag) and is audit-logged. When a Crypto Officer list is
+        configured, only an active Crypto Officer may call; otherwise the object owner or a
+        holder of the `Revoke` right.
+      operationId: disableKeys
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeyDisableRequest'
+      responses:
+        '200':
+          description: The flag was written on every listed object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KeyDisableResponse'
+        '401':
+          description: A Crypto Officer is configured and the caller is not an active Crypto Officer
+        '422':
+          description: >
+            Neither or both of `unique_identifier` and `tags` were given, no object was found
+            (or none the caller may act on), or a target is an HSM key, which cannot store the flag
+
+  /keys/enable:
+    post:
+      tags: [Keys]
+      summary: Enable objects frozen by disable
+      description: >
+        Undoes `/keys/disable` for one object or every object carrying all the given `tags`.
+        Same authorization as `/keys/disable`.
+      operationId: enableKeys
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeyDisableRequest'
+      responses:
+        '200':
+          description: The flag was written on every listed object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KeyDisableResponse'
+        '401':
+          description: A Crypto Officer is configured and the caller is not an active Crypto Officer
+        '422':
+          description: >
+            Neither or both of `unique_identifier` and `tags` were given, no object was found
+            (or none the caller may act on), or a target is an HSM key, which cannot store the flag
 
   /access/crypto_officer/ceremony/activate:
     post:

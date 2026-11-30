@@ -151,6 +151,7 @@
     - [Authorizing users with access rights]()
         - [Ownership and access rights](configuration/authorization.md)
         - [Role Management and Key Ceremony](configuration/authorization/key_ceremony.md)
+        - [Disabling a key (kill-switch)](configuration/authorization/key_disable.md)
     - [Enabling TLS](configuration/tls.md)
     - [Obtaining TLS Certificates](configuration/certificates.md)
     - [Observability]()

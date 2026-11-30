@@ -17,6 +17,7 @@ mod certificates;
 mod cover_crypt;
 mod custom_headers_tests;
 mod derive_key;
+mod disable;
 mod discover_versions;
 mod elliptic_curve;
 mod error_messages;
