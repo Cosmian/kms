@@ -97,6 +97,7 @@ import { useBranding } from "./contexts/useBranding";
 import { useAppLocale } from "./i18n/useAppLocale";
 import LoginPage from "./pages/LoginPage";
 import NotFoundPage from "./pages/NotFoundPage";
+import { DARK_PALETTE } from "./theme/darkTokens";
 import { AuthMethod, fetchAuthMethods, fetchWhoAmI, getNoTTLVRequest, shouldAutoLoginWithCert } from "./utils/utils";
 import init, * as wasmModule from "./wasm/pkg";
 
@@ -106,6 +107,7 @@ type AppContentProps = {
     wasmError: boolean;
 };
 
+const D = DARK_PALETTE;
 const LS_DARKMODE_KEY = "darkMode";
 const initialDarkMode = localStorage.getItem(LS_DARKMODE_KEY);
 
@@ -598,35 +600,40 @@ function App() {
     const darkTheme: ThemeConfig = {
         algorithm: theme.darkAlgorithm,
         token: {
-            colorPrimary: "#f14611" /* Cosmian primary orange — eviden.css --cosmian-accent (bright accent on dark) */,
-            colorInfo: "#4fa8d8" /* mdBook dark-theme link blue — ≥ 4.5:1 on #161923 (WCAG AA) */,
-            colorTextBase: "#bcbdd0" /* mdBook navy --fg */,
-            colorTextSecondary: "#9fa0b8" /* explicit — prevents algorithm deriving ~#666979 (only 2.84:1 on card bg) */,
-            colorBgBase: "#161923" /* mdBook navy --bg hsl(226,23%,11%) — black background */,
-            colorBgLayout: "#161923",
-            colorBgContainer: "#1f2432" /* elevated card surface */,
-            colorBgElevated: "#282d3f" /* mdBook navy --sidebar-bg */,
-            colorBorder: "#5a6278",
-            colorSplit: "#3a4155",
-            colorError: "#ff6b6b" /* light red (>= 4.5:1 on #161923) */,
+            colorPrimary: D.primary,
+            colorTextLightSolid: D.onPrimary /* text on primary/error fills */,
+            colorInfo: D.link,
+            colorLink: D.link,
+            colorLinkHover: D.primaryLight,
+            colorTextBase: D.text,
+            colorTextSecondary: D.textSecondary,
+            colorTextDescription: D.textSecondary /* form help text */,
+            colorTextPlaceholder: D.textPlaceholder,
+            colorTextDisabled: D.textDisabled,
+            colorBgBase: D.bg,
+            colorBgLayout: D.bg,
+            colorBgContainer: D.card,
+            colorBgElevated: D.elevated,
+            colorBorder: D.border,
+            colorSplit: D.split,
+            colorError: D.error,
             fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
         },
         components: {
             Layout: {
-                headerBg: "#161923",
+                headerBg: D.bg,
                 footerPadding: "5px 50px",
-                /* Sider collapse trigger: matches sidebar surface with readable icon (≥4.5:1 on #282d3f) */
-                triggerBg: "#282d3f",
-                triggerColor: "#c8c9db",
+                triggerBg: D.elevated,
+                triggerColor: D.menuText,
             },
             Menu: {
-                darkItemBg: "#282d3f" /* mdBook navy --sidebar-bg */,
-                darkItemColor: "#c8c9db" /* mdBook navy --sidebar-fg */,
-                darkItemHoverBg: "#2d334f",
-                darkItemHoverColor: "#f14611",
-                darkItemSelectedBg: "#3a4155",
-                darkItemSelectedColor: "#f97850" /* lighter orange for contrast on selected bg */,
-                darkSubMenuItemBg: "#1f2432",
+                darkItemBg: D.elevated,
+                darkItemColor: D.menuText,
+                darkItemHoverBg: D.menuHover,
+                darkItemHoverColor: D.primaryLight,
+                darkItemSelectedBg: D.menuSelected,
+                darkItemSelectedColor: D.primaryLighter,
+                darkSubMenuItemBg: D.card,
             },
             Form: {
                 itemMarginBottom: 40,
@@ -636,12 +643,12 @@ function App() {
                 dangerShadow: "none",
             },
             Select: {
-                optionSelectedBg: "#f14611",
-                optionSelectedColor: "#161923" /* dark ink on bright orange (>= 4.5:1) */,
-                colorIcon: "#f14611",
+                optionSelectedBg: D.primary,
+                optionSelectedColor: D.onPrimary,
+                colorIcon: D.primary,
             },
             Card: {
-                colorBgContainer: "#1f2432",
+                colorBgContainer: D.card,
                 borderRadiusLG: 8,
             },
             Switch: {
