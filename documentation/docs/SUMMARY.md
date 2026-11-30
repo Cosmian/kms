@@ -167,6 +167,7 @@
         - [Audit events reference](configuration/audit-events.md)
         - [CEF export](configuration/cef-export.md)
         - [SIEM integration](configuration/siems.md)
+    - [Event notifications](configuration/event-notifications.md)
     - [User interface](configuration/ui.md)
     - [UI branding](configuration/ui_branding.md)
     - [Custom OpenSSL build](configuration/openssl_override.md)

@@ -27,6 +27,7 @@ pub(crate) mod csr;
 pub(crate) mod enrollment;
 pub(crate) mod enrollment_guard;
 pub(crate) mod est;
+pub(crate) mod events;
 pub mod google_cse;
 pub mod health;
 pub(crate) mod jose;

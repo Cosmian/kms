@@ -24,9 +24,8 @@ doctest = false
 cosmian_kmip = { workspace = true }
 hex = { workspace = true, features = ["serde"] }
 serde = { workspace = true }
+serde_json = { workspace = true }
 sha2 = { workspace = true }
 time = { workspace = true, features = ["serde-human-readable"] }
 uuid = { workspace = true, features = ["v4", "serde"] }
 
-[dev-dependencies]
-serde_json = { workspace = true }

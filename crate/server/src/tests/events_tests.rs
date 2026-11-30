@@ -1,0 +1,554 @@
+//! Key lifecycle event notifications: delivery to an in-process mock receiver, retry,
+//! non-blocking, dead letters, subscription filters, payload content and authorization.
+
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use actix_web::{test::TestRequest, web::Data};
+use cosmian_kms_access::events::{
+    CreateEventSubscription, CreatedEventSubscription, EventSubscription,
+};
+use cosmian_kms_interfaces::EventSubscriptionRow;
+use cosmian_kms_server_database::reexport::cosmian_kmip::{
+    kmip_0::kmip_types::{RevocationReason, RevocationReasonCode},
+    kmip_2_1::{
+        extra::tagging::VENDOR_ID_COSMIAN,
+        kmip_operations::{Activate, Destroy, ReKey, Revoke},
+        kmip_types::{CryptographicAlgorithm, UniqueIdentifier},
+        requests::symmetric_key_create_request,
+    },
+};
+use serde_json::Value;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+};
+
+use crate::{
+    config::{ClapConfig, EventsConfig},
+    core::{
+        KMS,
+        events::{self, derive_subscription_secret, sign},
+    },
+    middlewares::UserId,
+    result::KResult,
+    routes::events as routes,
+    tests::test_utils::{https_clap_config, test_kms_with_config},
+};
+
+const SECRET_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+struct Received {
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+/// A webhook receiver answering `status(n)` to its `n`-th request after `delay`.
+struct MockReceiver {
+    url: String,
+    received: Arc<Mutex<Vec<Received>>>,
+    responded: Arc<AtomicUsize>,
+}
+
+impl MockReceiver {
+    async fn start(status: impl Fn(usize) -> u16 + Send + Sync + 'static, delay: Duration) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}/hook", listener.local_addr().expect("addr"));
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let responded = Arc::new(AtomicUsize::new(0));
+        let status = Arc::new(status);
+        let (r, d) = (received.clone(), responded.clone());
+        tokio::spawn(async move {
+            let counter = Arc::new(AtomicUsize::new(0));
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let (r, d, status, counter) =
+                    (r.clone(), d.clone(), status.clone(), counter.clone());
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0_u8; 4096];
+                    let (head_len, content_length) = loop {
+                        let n = socket.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&buf[..pos]).to_lowercase();
+                            let len = head
+                                .lines()
+                                .find_map(|l| l.strip_prefix("content-length:"))
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                                .unwrap_or(0);
+                            break (pos + 4, len);
+                        }
+                    };
+                    while buf.len() < head_len + content_length {
+                        let n = socket.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                    }
+                    let headers = String::from_utf8_lossy(&buf[..head_len])
+                        .lines()
+                        .filter_map(|l| l.split_once(": "))
+                        .map(|(k, v)| (k.to_lowercase(), v.to_owned()))
+                        .collect();
+                    r.lock().expect("lock").push(Received {
+                        headers,
+                        body: buf[head_len..head_len + content_length].to_vec(),
+                    });
+                    let n = counter.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(delay).await;
+                    let code = status(n);
+                    let reply = format!(
+                        "HTTP/1.1 {code} X\r\nContent-Length: 0\r\nConnection: close\r\n\
+                         Location: http://127.0.0.1:1/redirected\r\n\r\n"
+                    );
+                    drop(socket.write_all(reply.as_bytes()).await);
+                    d.fetch_add(1, Ordering::SeqCst);
+                });
+            }
+        });
+        Self {
+            url,
+            received,
+            responded,
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.received.lock().expect("lock").len()
+    }
+
+    /// The JSON events received, with their headers.
+    fn events(&self) -> Vec<(HashMap<String, String>, Value, Vec<u8>)> {
+        self.received
+            .lock()
+            .expect("lock")
+            .iter()
+            .map(|r| {
+                (
+                    r.headers.clone(),
+                    serde_json::from_slice(&r.body).expect("JSON body"),
+                    r.body.clone(),
+                )
+            })
+            .collect()
+    }
+}
+
+async fn wait_for(what: &str, cond: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if cond() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timeout waiting for {what}");
+}
+
+fn events_config(webhook: Option<&str>) -> ClapConfig {
+    let mut conf = https_clap_config();
+    conf.events = EventsConfig {
+        events_enable: true,
+        events_signing_secret: Some(SECRET_HEX.to_owned()),
+        events_webhook_urls: webhook.map(str::to_owned).into_iter().collect(),
+        events_allow_insecure_targets: true,
+        events_max_attempts: 3,
+        events_retry_initial_delay_ms: 10,
+        events_request_timeout_seconds: 5,
+        events_dead_letter_retention_days: 1,
+    };
+    conf
+}
+
+async fn events_kms(conf: ClapConfig) -> KResult<Arc<KMS>> {
+    let kms = test_kms_with_config(conf).await?;
+    events::start(&kms);
+    Ok(kms)
+}
+
+async fn create_key(kms: &KMS, owner: &UserId, tag: &str) -> KResult<UniqueIdentifier> {
+    let mut request = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        [tag],
+        false,
+        None,
+    )?;
+    // Pre-Active, so that Activate has something to do.
+    request.attributes.activation_date = None;
+    Ok(kms.create(request, owner).await?.unique_identifier)
+}
+
+async fn activate(kms: &KMS, owner: &UserId, uid: &UniqueIdentifier) -> KResult<()> {
+    kms.activate(
+        Activate {
+            unique_identifier: uid.clone(),
+        },
+        owner,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn revoke(kms: &KMS, owner: &UserId, uid: &UniqueIdentifier) -> KResult<()> {
+    kms.revoke(
+        Revoke {
+            unique_identifier: Some(uid.clone()),
+            revocation_reason: RevocationReason {
+                revocation_reason_code: RevocationReasonCode::Unspecified,
+                revocation_message: Some("a free text that stays on the server".to_owned()),
+            },
+            compromise_occurrence_date: None,
+            cascade: false,
+        },
+        owner,
+    )
+    .await?;
+    Ok(())
+}
+
+fn event_types(events: &[(HashMap<String, String>, Value, Vec<u8>)]) -> BTreeSet<String> {
+    events
+        .iter()
+        .map(|(_, e, _)| e["type"].as_str().expect("type").to_owned())
+        .collect()
+}
+
+/// Every lifecycle operation is delivered once, signed, as a `CloudEvent` without secrets.
+#[tokio::test]
+async fn lifecycle_events_are_delivered_signed_and_without_secrets() -> KResult<()> {
+    let receiver = MockReceiver::start(|_| 200, Duration::ZERO).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let owner = UserId::from("events_owner@example.com");
+
+    let uid = create_key(&kms, &owner, "prod").await?;
+    activate(&kms, &owner, &uid).await?;
+    let new_uid = kms
+        .rekey(
+            ReKey {
+                unique_identifier: Some(uid.clone()),
+                offset: None,
+                attributes: None,
+                protection_storage_masks: None,
+            },
+            &owner,
+        )
+        .await?
+        .unique_identifier;
+    revoke(&kms, &owner, &new_uid).await?;
+    // Events are completed from the database asynchronously: let them be built before `remove` deletes the row.
+    wait_for("4 events", || receiver.count() >= 4).await;
+    kms.destroy(
+        Destroy {
+            unique_identifier: Some(new_uid.clone()),
+            remove: true,
+            cascade: false,
+            expected_object_type: None,
+        },
+        &owner,
+    )
+    .await?;
+
+    wait_for("5 events", || receiver.count() >= 5).await;
+    let events = receiver.events();
+    assert_eq!(receiver.count(), 5, "exactly one delivery per operation");
+    let expected: BTreeSet<String> = ["created", "activated", "rotated", "revoked", "destroyed"]
+        .iter()
+        .map(|t| format!("com.cosmian.kms.object.{t}"))
+        .collect();
+    assert_eq!(event_types(&events), expected);
+
+    let key = derive_subscription_secret(&hex::decode(SECRET_HEX).expect("hex"), "config:0")?;
+    let allowed: BTreeSet<&str> = [
+        "uid",
+        "event",
+        "object_type",
+        "algorithm",
+        "tags",
+        "actor",
+        "replaces",
+        "reason_code",
+    ]
+    .into_iter()
+    .collect();
+    for (headers, event, body) in &events {
+        assert_eq!(event["specversion"], "1.0");
+        assert!(event["id"].is_string() && event["time"].is_string());
+        assert_eq!(event["data"]["actor"], "events_owner@example.com");
+        // The Destroy `remove` deletes the row: the type and tags were captured beforehand.
+        assert_eq!(event["data"]["object_type"], "SymmetricKey");
+        // The replacement key made by Re-key does not inherit the tags.
+        if event["subject"] == uid.to_string() {
+            assert_eq!(event["data"]["tags"], serde_json::json!(["prod"]));
+        } else {
+            assert!(event["data"]["tags"].is_array());
+        }
+        let keys: BTreeSet<&str> = event["data"]
+            .as_object()
+            .expect("data")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert!(
+            keys.is_subset(&allowed),
+            "unexpected data members: {keys:?}"
+        );
+        // Signature over `timestamp.body`.
+        let timestamp: i64 = headers["x-kms-timestamp"].parse().expect("timestamp");
+        assert_eq!(
+            headers["x-kms-signature"],
+            format!("sha256={}", sign(&key, timestamp, body)?)
+        );
+        assert_eq!(headers["x-kms-event-id"], event["id"].as_str().expect("id"));
+        // No secret, revocation message or URL in the payload.
+        let text = String::from_utf8_lossy(body);
+        for secret in [SECRET_HEX, "a free text", "/hook"] {
+            assert!(!text.contains(secret), "payload leaks `{secret}`");
+        }
+    }
+    let revoked = events
+        .iter()
+        .find(|(_, e, _)| e["type"].as_str().is_some_and(|t| t.ends_with(".revoked")))
+        .expect("revoked");
+    assert_eq!(revoked.1["data"]["reason_code"], "Unspecified");
+    let rotated = events
+        .iter()
+        .find(|(_, e, _)| e["type"].as_str().is_some_and(|t| t.ends_with(".rotated")))
+        .expect("rotated");
+    assert_eq!(rotated.1["data"]["replaces"], uid.to_string());
+    Ok(())
+}
+
+/// A 5xx is retried with the same event id; the operation is not affected.
+#[tokio::test]
+async fn delivery_is_retried_on_server_errors() -> KResult<()> {
+    let receiver = MockReceiver::start(|n| if n < 2 { 503 } else { 200 }, Duration::ZERO).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    create_key(&kms, &UserId::from("retry@example.com"), "t").await?;
+
+    wait_for("3 attempts", || {
+        receiver.responded.load(Ordering::SeqCst) >= 3
+    })
+    .await;
+    let events = receiver.events();
+    assert_eq!(events.len(), 3);
+    assert!(
+        events
+            .iter()
+            .all(|(h, _, _)| h["x-kms-event-id"] == events[0].0["x-kms-event-id"])
+    );
+    assert_eq!(kms.database.list_event_dead_letters(10).await?.len(), 0);
+    Ok(())
+}
+
+/// A receiver that answers slowly never delays the operation.
+#[tokio::test]
+async fn slow_receiver_does_not_block_the_operation() -> KResult<()> {
+    let receiver = MockReceiver::start(|_| 200, Duration::from_secs(5)).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let owner = UserId::from("slow@example.com");
+
+    let uid = create_key(&kms, &owner, "t").await?;
+    activate(&kms, &owner, &uid).await?;
+    assert_eq!(
+        receiver.responded.load(Ordering::SeqCst),
+        0,
+        "the operations returned before the receiver answered"
+    );
+    wait_for("the deliveries", || receiver.count() >= 2).await;
+    Ok(())
+}
+
+/// After the last attempt the event is stored as a dead letter, without the URL.
+#[tokio::test]
+async fn undeliverable_event_becomes_a_dead_letter() -> KResult<()> {
+    let receiver = MockReceiver::start(|_| 500, Duration::ZERO).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let uid = create_key(&kms, &UserId::from("dead@example.com"), "t").await?;
+
+    let mut letters = Vec::new();
+    for _ in 0..500 {
+        letters = kms.database.list_event_dead_letters(10).await?;
+        if !letters.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(letters.len(), 1);
+    assert_eq!(letters[0].attempts, 3);
+    assert_eq!(letters[0].subscription_id, "config:0");
+    assert_eq!(letters[0].last_error, "HTTP 500");
+    assert!(letters[0].event.contains(&uid.to_string()));
+    assert_eq!(receiver.count(), 3);
+    Ok(())
+}
+
+/// A redirect is a failure: it is never followed (the receiver is hit once).
+#[tokio::test]
+async fn redirects_are_not_followed() -> KResult<()> {
+    let receiver = MockReceiver::start(|_| 307, Duration::ZERO).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    create_key(&kms, &UserId::from("redirect@example.com"), "t").await?;
+
+    wait_for("a dead letter", || {
+        // `list_event_dead_letters` is async; the receiver count is the sync signal.
+        receiver.responded.load(Ordering::SeqCst) >= 1
+    })
+    .await;
+    let mut letters = Vec::new();
+    for _ in 0..500 {
+        letters = kms.database.list_event_dead_letters(10).await?;
+        if !letters.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(letters.len(), 1);
+    assert_eq!(letters[0].last_error, "HTTP 307");
+    assert_eq!(letters[0].attempts, 1, "a redirect is not retried");
+    assert_eq!(receiver.count(), 1);
+    Ok(())
+}
+
+/// A stored subscription only receives the events of its filter, signed with its own key.
+#[tokio::test]
+async fn subscription_filters_event_type_and_tags() -> KResult<()> {
+    let receiver = MockReceiver::start(|_| 200, Duration::ZERO).await;
+    let kms = events_kms(events_config(None)).await?;
+    let owner = UserId::from("filter@example.com");
+    let row = EventSubscriptionRow {
+        id: "sub-1".to_owned(),
+        owner: "co".to_owned(),
+        definition: serde_json::to_string(&CreateEventSubscription {
+            url: receiver.url.clone(),
+            event_types: vec!["revoked".to_owned()],
+            object_types: vec!["SymmetricKey".to_owned()],
+            tags: vec!["prod".to_owned()],
+        })?,
+        created_at: 0,
+    };
+    kms.database.insert_event_subscription(&row).await?;
+    kms.events.get().expect("events").refresh();
+
+    let prod = create_key(&kms, &owner, "prod").await?;
+    let dev = create_key(&kms, &owner, "dev").await?;
+    for uid in [&prod, &dev] {
+        activate(&kms, &owner, uid).await?;
+        revoke(&kms, &owner, uid).await?;
+    }
+    wait_for("the matching event", || receiver.count() >= 1).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let events = receiver.events();
+    assert_eq!(
+        events.len(),
+        1,
+        "only the revocation of the `prod` key matches"
+    );
+    assert_eq!(events[0].1["subject"], prod.to_string());
+    let key = derive_subscription_secret(&hex::decode(SECRET_HEX).expect("hex"), "sub-1")?;
+    let timestamp: i64 = events[0].0["x-kms-timestamp"].parse().expect("timestamp");
+    assert_eq!(
+        events[0].0["x-kms-signature"],
+        format!("sha256={}", sign(&key, timestamp, &events[0].2)?)
+    );
+    Ok(())
+}
+
+/// Subscriptions are reserved to Crypto Officers; unsafe URLs are refused.
+#[tokio::test]
+async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
+    macro_rules! app {
+        ($kms:expr) => {
+            actix_web::test::init_service(
+                actix_web::App::new()
+                    .app_data(Data::new($kms.clone()))
+                    .service(routes::create_subscription)
+                    .service(routes::list_subscriptions)
+                    .service(routes::delete_subscription),
+            )
+            .await
+        };
+    }
+    let post = |url: &str| {
+        TestRequest::post()
+            .uri("/events/subscriptions")
+            .set_json(CreateEventSubscription {
+                url: url.to_owned(),
+                ..CreateEventSubscription::default()
+            })
+            .to_request()
+    };
+
+    // Not a Crypto Officer.
+    let mut conf = events_config(None);
+    conf.events.events_allow_insecure_targets = false;
+    let kms = events_kms(conf).await?;
+    let app = app!(kms);
+    let response = actix_web::test::call_service(
+        &app,
+        TestRequest::get().uri("/events/subscriptions").to_request(),
+    )
+    .await;
+    assert_eq!(response.status(), actix_web::http::StatusCode::UNAUTHORIZED);
+
+    // Crypto Officer.
+    let mut conf = events_config(None);
+    conf.events.events_allow_insecure_targets = false;
+    conf.default_username = "co@example.com".to_owned();
+    conf.roles.crypto_officer_users = Some(vec!["co@example.com".to_owned()]);
+    let kms = events_kms(conf).await?;
+    let app = app!(kms);
+    for bad in [
+        "http://example.com/hook",
+        "https://169.254.169.254/latest",
+        "https://user:pw@example.com/hook",
+        "ftp://example.com/hook",
+    ] {
+        let response = actix_web::test::call_service(&app, post(bad)).await;
+        assert_eq!(
+            response.status(),
+            actix_web::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "{bad}"
+        );
+    }
+    let created: CreatedEventSubscription =
+        actix_web::test::call_and_read_body_json(&app, post("https://example.com/hook")).await;
+    assert_eq!(created.signing_secret.len(), 64);
+    let listed: Vec<EventSubscription> = actix_web::test::call_and_read_body_json(
+        &app,
+        TestRequest::get().uri("/events/subscriptions").to_request(),
+    )
+    .await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, created.subscription.id);
+    let delete = || {
+        TestRequest::delete()
+            .uri(&format!(
+                "/events/subscriptions/{}",
+                created.subscription.id
+            ))
+            .to_request()
+    };
+    assert!(
+        actix_web::test::call_service(&app, delete())
+            .await
+            .status()
+            .is_success()
+    );
+    assert_eq!(
+        actix_web::test::call_service(&app, delete()).await.status(),
+        actix_web::http::StatusCode::UNPROCESSABLE_ENTITY
+    );
+    Ok(())
+}

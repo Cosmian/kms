@@ -18,9 +18,9 @@ use cosmian_kms_crypto::{
     reexport::cosmian_crypto_core::reexport::rand_core::RngCore,
 };
 use cosmian_kms_interfaces::{
-    AtomicOperation, DestroyedFilter, FindOptions, GCM_MAX_INVOCATIONS, InterfaceError,
-    InterfaceResult, KeyInventoryBucket, ObjectWithMetadata, ObjectsStore, PermissionsStore,
-    UserId,
+    AtomicOperation, DestroyedFilter, EventDeadLetterRow, EventSubscriptionRow, FindOptions,
+    GCM_MAX_INVOCATIONS, InterfaceError, InterfaceResult, KeyInventoryBucket, ObjectWithMetadata,
+    ObjectsStore, PermissionsStore, UserId,
 };
 use cosmian_logger::log_init;
 use time::OffsetDateTime;
@@ -1825,5 +1825,68 @@ pub(super) async fn ui_session_revocation_test<DB: PermissionsStore>(db: &DB) ->
     db.revoke_ui_session(&revoked, now + 3600, now).await?;
     assert!(db.is_ui_session_revoked(&revoked).await?);
     assert!(!db.is_ui_session_revoked(&other).await?);
+    Ok(())
+}
+
+/// Subscriptions are stored and listed oldest first; deleting one also deletes its dead
+/// letters; dead letters are listed newest first, bounded by the limit, and purged by age.
+pub(super) async fn event_notifications_test<DB: PermissionsStore>(db: &DB) -> DbResult<()> {
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let tag = Uuid::new_v4().simple().to_string();
+    let subscription = |n: i64| EventSubscriptionRow {
+        id: format!("{tag}-s{n}"),
+        owner: "alice".to_owned(),
+        definition: format!(r#"{{"url":"https://example.com/{n}"}}"#),
+        created_at: now + n,
+    };
+    let dead_letter = |n: i64, subscription_id: &str, failed_at: i64| EventDeadLetterRow {
+        id: format!("{tag}-d{n}"),
+        subscription_id: subscription_id.to_owned(),
+        event: format!(r#"{{"id":"{n}"}}"#),
+        attempts: 5,
+        last_error: "HTTP 503".to_owned(),
+        failed_at,
+    };
+    let ours = |rows: Vec<EventSubscriptionRow>| -> Vec<EventSubscriptionRow> {
+        rows.into_iter()
+            .filter(|r| r.id.starts_with(&tag))
+            .collect()
+    };
+
+    db.insert_event_subscription(&subscription(2)).await?;
+    db.insert_event_subscription(&subscription(1)).await?;
+    assert_eq!(
+        ours(db.list_event_subscriptions().await?),
+        vec![subscription(1), subscription(2)]
+    );
+
+    // Dead letters of s1 (two) and s2 (one); the oldest one is purged by the next insert.
+    let old = now - 10_000;
+    db.insert_event_dead_letter(&dead_letter(1, &subscription(1).id, old), 0)
+        .await?;
+    db.insert_event_dead_letter(&dead_letter(2, &subscription(1).id, now), 0)
+        .await?;
+    db.insert_event_dead_letter(&dead_letter(3, &subscription(2).id, now + 1), now - 5_000)
+        .await?;
+    let letters: Vec<String> = db
+        .list_event_dead_letters(1_000)
+        .await?
+        .into_iter()
+        .filter(|l| l.id.starts_with(&tag))
+        .map(|l| l.id)
+        .collect();
+    assert_eq!(letters, vec![format!("{tag}-d3"), format!("{tag}-d2")]);
+    assert_eq!(db.list_event_dead_letters(1).await?.len(), 1);
+
+    // Deleting a subscription deletes its dead letters only.
+    assert!(db.delete_event_subscription(&subscription(1).id).await?);
+    assert!(!db.delete_event_subscription(&subscription(1).id).await?);
+    assert_eq!(
+        ours(db.list_event_subscriptions().await?),
+        vec![subscription(2)]
+    );
+    assert!(!db.delete_event_dead_letter(&format!("{tag}-d2")).await?);
+    assert!(db.delete_event_dead_letter(&format!("{tag}-d3")).await?);
+    assert!(db.delete_event_subscription(&subscription(2).id).await?);
     Ok(())
 }

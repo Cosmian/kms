@@ -19,8 +19,9 @@ use cosmian_kms_crypto::{
     reexport::cosmian_crypto_core::{FixedSizeCBytes, Secret, SymmetricKey, kdf256},
 };
 use cosmian_kms_interfaces::{
-    AtomicOperation, GCM_MAX_INVOCATIONS, InterfaceError, InterfaceResult, KeyInventoryBucket,
-    ObjectHandle, ObjectWithMetadata, ObjectsStore, PermissionsStore, UserId,
+    AtomicOperation, EventDeadLetterRow, EventSubscriptionRow, GCM_MAX_INVOCATIONS, InterfaceError,
+    InterfaceResult, KeyInventoryBucket, ObjectHandle, ObjectWithMetadata, ObjectsStore,
+    PermissionsStore, UserId,
 };
 use cosmian_logger::{debug, error, trace, warn};
 use cosmian_sse_memories::{ADDRESS_LENGTH, Address, RedisMemory};
@@ -70,6 +71,11 @@ const GCM_INVOCATIONS_KEY_PREFIX: &str = "gcm_invocations::";
 fn gcm_invocations_key(uid: &str) -> String {
     format!("{GCM_INVOCATIONS_KEY_PREFIX}{uid}")
 }
+
+/// Redis hash holding the event subscriptions (field = id, value = JSON row).
+const EVENT_SUBSCRIPTIONS_KEY: &str = "events:subscriptions";
+/// Redis hash holding the event dead letters (field = id, value = JSON row).
+const EVENT_DEAD_LETTERS_KEY: &str = "events:dead_letters";
 
 /// Returns `true` when an object's state counts toward the live-object total.
 ///
@@ -360,6 +366,57 @@ fn has_all_keywords<'a>(
 }
 
 impl RedisWithFindex {
+    /// `HSET key field value`.
+    async fn hset(&self, key: &str, field: &str, value: &str) -> InterfaceResult<()> {
+        redis::cmd("HSET")
+            .arg(key)
+            .arg(field)
+            .arg(value)
+            .query_async::<()>(&mut self.mgr.clone())
+            .await
+            .map_err(|e| InterfaceError::Default(format!("Redis HSET {key} failed: {e}")))
+    }
+
+    /// `HVALS key`.
+    async fn hvalues(&self, key: &str) -> InterfaceResult<Vec<String>> {
+        redis::cmd("HVALS")
+            .arg(key)
+            .query_async(&mut self.mgr.clone())
+            .await
+            .map_err(|e| InterfaceError::Default(format!("Redis HVALS {key} failed: {e}")))
+    }
+
+    /// `HDEL key field`; whether the field existed.
+    async fn hdel(&self, key: &str, field: &str) -> InterfaceResult<bool> {
+        let removed: u64 = redis::cmd("HDEL")
+            .arg(key)
+            .arg(field)
+            .query_async(&mut self.mgr.clone())
+            .await
+            .map_err(|e| InterfaceError::Default(format!("Redis HDEL {key} failed: {e}")))?;
+        Ok(removed > 0)
+    }
+
+    /// All the stored event dead letters, unordered; unreadable entries are skipped.
+    async fn event_dead_letters(&self) -> InterfaceResult<Vec<EventDeadLetterRow>> {
+        Ok(self
+            .hvalues(EVENT_DEAD_LETTERS_KEY)
+            .await?
+            .iter()
+            .filter_map(|json| {
+                let v: serde_json::Value = serde_json::from_str(json).ok()?;
+                Some(EventDeadLetterRow {
+                    id: v.get("id")?.as_str()?.to_owned(),
+                    subscription_id: v.get("subscription_id")?.as_str()?.to_owned(),
+                    event: v.get("event")?.as_str()?.to_owned(),
+                    attempts: v.get("attempts")?.as_i64()?,
+                    last_error: v.get("last_error")?.as_str()?.to_owned(),
+                    failed_at: v.get("failed_at")?.as_i64()?,
+                })
+            })
+            .collect())
+    }
+
     /// Run a full key scan and replace the cached snapshot with it.
     async fn refresh_key_scan(&self) -> DbResult<KeyScan> {
         let scan = self.objects_db.scan_keys().await?;
@@ -1996,6 +2053,88 @@ impl PermissionsStore for RedisWithFindex {
                 InterfaceError::Default(format!("Failed to read UI session revocation: {e}"))
             })?;
         Ok(exists > 0)
+    }
+
+    async fn insert_event_subscription(&self, row: &EventSubscriptionRow) -> InterfaceResult<()> {
+        let value = serde_json::json!({
+            "id": row.id,
+            "owner": row.owner,
+            "definition": row.definition,
+            "created_at": row.created_at,
+        })
+        .to_string();
+        self.hset(EVENT_SUBSCRIPTIONS_KEY, &row.id, &value).await
+    }
+
+    async fn list_event_subscriptions(&self) -> InterfaceResult<Vec<EventSubscriptionRow>> {
+        let mut rows: Vec<EventSubscriptionRow> = self
+            .hvalues(EVENT_SUBSCRIPTIONS_KEY)
+            .await?
+            .iter()
+            .filter_map(|json| {
+                let v: serde_json::Value = serde_json::from_str(json).ok()?;
+                Some(EventSubscriptionRow {
+                    id: v.get("id")?.as_str()?.to_owned(),
+                    owner: v.get("owner")?.as_str()?.to_owned(),
+                    definition: v.get("definition")?.as_str()?.to_owned(),
+                    created_at: v.get("created_at")?.as_i64()?,
+                })
+            })
+            .collect();
+        rows.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+        Ok(rows)
+    }
+
+    async fn delete_event_subscription(&self, id: &str) -> InterfaceResult<bool> {
+        for letter in self.event_dead_letters().await? {
+            if letter.subscription_id == id {
+                self.hdel(EVENT_DEAD_LETTERS_KEY, &letter.id).await?;
+            }
+        }
+        self.hdel(EVENT_SUBSCRIPTIONS_KEY, id).await
+    }
+
+    async fn insert_event_dead_letter(
+        &self,
+        row: &EventDeadLetterRow,
+        purge_before: i64,
+    ) -> InterfaceResult<()> {
+        let value = serde_json::json!({
+            "id": row.id,
+            "subscription_id": row.subscription_id,
+            "event": row.event,
+            "attempts": row.attempts,
+            "last_error": row.last_error,
+            "failed_at": row.failed_at,
+        })
+        .to_string();
+        self.hset(EVENT_DEAD_LETTERS_KEY, &row.id, &value).await?;
+        // Housekeeping only: a failed purge must not lose the dead letter just written.
+        match self.event_dead_letters().await {
+            Ok(letters) => {
+                for letter in letters.iter().filter(|l| l.failed_at < purge_before) {
+                    if let Err(e) = self.hdel(EVENT_DEAD_LETTERS_KEY, &letter.id).await {
+                        warn!("Failed to purge an old event dead letter: {e}");
+                    }
+                }
+            }
+            Err(e) => warn!("Failed to purge old event dead letters: {e}"),
+        }
+        Ok(())
+    }
+
+    async fn list_event_dead_letters(
+        &self,
+        limit: i64,
+    ) -> InterfaceResult<Vec<EventDeadLetterRow>> {
+        let mut rows = self.event_dead_letters().await?;
+        rows.sort_by(|a, b| b.failed_at.cmp(&a.failed_at).then_with(|| a.id.cmp(&b.id)));
+        rows.truncate(usize::try_from(limit).unwrap_or(0));
+        Ok(rows)
+    }
+
+    async fn delete_event_dead_letter(&self, id: &str) -> InterfaceResult<bool> {
+        self.hdel(EVENT_DEAD_LETTERS_KEY, id).await
     }
 
     async fn activate_crypto_officer_ceremony(

@@ -285,6 +285,7 @@ pub fn run_configure_wizard() -> KResult<()> {
         azure_ekm_config: advanced.azure_ekm_config,
         aws_xks_config: advanced.aws_xks_config,
         kv: advanced.kv_config,
+        events: advanced.events,
         est: advanced.est,
         scep: advanced.scep,
         templates: advanced.templates,

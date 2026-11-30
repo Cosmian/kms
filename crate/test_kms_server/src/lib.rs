@@ -9,7 +9,7 @@ pub use test_server::{
     TestClientOptions, TestsContext, hsm_config_path, start_ceremony_test_kms_server,
     start_default_test_kms_server, start_default_test_kms_server_with_cert_auth,
     start_default_test_kms_server_with_crypto_officer_users,
-    start_default_test_kms_server_with_hsm_and_kek,
+    start_default_test_kms_server_with_events, start_default_test_kms_server_with_hsm_and_kek,
     start_default_test_kms_server_with_hsm_and_kek_for_vectors,
     start_default_test_kms_server_with_hsm_for_vectors,
     start_default_test_kms_server_with_hsm_kek_uncreated_for_vectors,

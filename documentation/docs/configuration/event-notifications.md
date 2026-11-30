@@ -1,0 +1,142 @@
+# Key lifecycle event notifications
+
+The server can push key and certificate lifecycle events to HTTPS webhooks, so that API
+gateways, workload brokers or SIEM pipelines learn about a rotation or a revocation without
+polling. Each event is a [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md)
+JSON document, signed with HMAC-SHA256.
+
+Notifications are disabled by default. They are published after the operation succeeded and
+never block or fail it: a slow or unreachable receiver only delays its own delivery.
+
+```mermaid
+sequenceDiagram
+    participant C as KMIP client
+    participant K as KMS operation
+    participant Q as Event queue
+    participant D as Dispatcher
+    participant W as Webhook
+    C->>K: Revoke
+    K-->>C: RevokeResponse
+    K->>Q: revoked event
+    Q->>D: event
+    D->>W: POST signed CloudEvent
+    W-->>D: 503
+    D->>W: retry with backoff
+    W-->>D: 200
+```
+
+## Events
+
+| Event type | Published when |
+| --- | --- |
+| `com.cosmian.kms.object.created` | Create, Create Key Pair, Create Split Key, Register, Import, Certify and Derive Key produced an object |
+| `com.cosmian.kms.object.activated` | Activate succeeded |
+| `com.cosmian.kms.object.rotated` | Re-key, Re-key Key Pair or Re-certify (manual or automatic) produced a replacement; `data.replaces` is the replaced object |
+| `com.cosmian.kms.object.revoked` | Revoke succeeded; `data.reason_code` is the KMIP revocation reason code |
+| `com.cosmian.kms.object.destroyed` | Destroy succeeded, with or without `--remove` |
+| `com.cosmian.kms.object.expiring` | The scheduled-rotation check found a key whose next rotation is due in 30, 7 or 1 days; `data.days_remaining` and `data.threshold_days` say when |
+
+A payload carries the object identifier and its metadata, never key material:
+
+```json
+{
+  "specversion": "1.0",
+  "id": "5b0e8f3e-5c61-4f0b-a54d-0f6d5b7c9c1a",
+  "source": "urn:cosmian:kms",
+  "type": "com.cosmian.kms.object.revoked",
+  "subject": "3f2c1a9e-...",
+  "time": "2026-11-30T10:15:00Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "uid": "3f2c1a9e-...",
+    "event": "revoked",
+    "object_type": "SymmetricKey",
+    "algorithm": "AES",
+    "tags": ["prod"],
+    "actor": "alice@example.com",
+    "reason_code": "KeyCompromise"
+  }
+}
+```
+
+`tags` lists the user tags only. The free-text revocation message is never sent.
+
+## Enable the notifications
+
+Set a signing secret of at least 32 random bytes (hex-encoded) and enable the feature in
+`kms.toml`:
+
+```toml
+[events]
+enabled = true
+# prefer the KMS_EVENTS_SIGNING_SECRET environment variable
+signing_secret = "<64 or more hex characters>"
+webhook_urls = ["https://events.example.com/kms"]
+```
+
+The options are listed in the [server command line](./server_cli.md) under `--events-*`. The
+server refuses to start when the secret is missing or too short, when a numeric option is 0, or
+when a webhook URL is unsafe. `--events-webhook-url` / `webhook_urls` receive every event;
+subscriptions (below) can filter.
+
+## Webhook URL rules
+
+A webhook URL must use `https`, carry no credentials and must not target a loopback,
+private, link-local, multicast or internal address (`localhost`, `*.local`, `*.internal`). The
+host name is resolved at delivery time and every returned address is checked again, so a DNS
+record that later points to a private address is refused. Redirects are never followed and the
+proxy settings are ignored. `--events-allow-insecure-targets` lifts these rules, for tests only.
+
+## Verify a delivery
+
+Each delivery is a `POST` with `Content-Type: application/cloudevents+json` and the headers:
+
+| Header | Value |
+| --- | --- |
+| `X-KMS-Signature` | `sha256=` followed by the hex HMAC-SHA256 of `<X-KMS-Timestamp>.<body>` |
+| `X-KMS-Timestamp` | Unix seconds of this attempt |
+| `X-KMS-Event-Id` | The CloudEvent `id`; identical on every retry, use it to de-duplicate |
+| `X-KMS-Subscription-Id` | The subscription id, or `config:<n>` for the `n`-th configured webhook |
+
+The HMAC key is the signing secret of the subscription, returned once by `ckms events
+subscribe`. The key of a webhook set in `kms.toml` is `HMAC-SHA256(signing_secret,
+"cosmian-kms-events-v1:config:<n>")`. Reject a delivery whose timestamp is older than a few
+minutes. Delivery is at least once: a receiver can see the same event twice.
+
+## Retries and undelivered events
+
+A delivery that fails with a network error, a timeout, `408`, `429` or a `5xx` status is retried
+up to `max_attempts` times (default 5), with a delay that starts at `retry_initial_delay_ms` and
+doubles up to 5 minutes. Any other status, such as a redirect or `4xx`, fails at once. After the
+last failure the event is stored as a **dead letter**, with the number of attempts and the last
+error (never the URL), for `dead_letter_retention_days` days.
+
+Events wait in an in-memory queue of 4096 entries and are delivered by the node that served the
+operation. The queue is lost when the server stops, and when it is full new events are dropped
+with a warning: the notifications are best-effort and complement the [audit log](./audit-logs.md),
+which stays the complete record.
+
+## Manage subscriptions
+
+Subscriptions are managed by [Crypto Officers](./authorization.md) only (a user listed in
+`crypto_officer_users`), with the CLI, the Web UI (menu **Events**) or the REST API.
+
+```bash
+# every revoked or destroyed SymmetricKey carrying the tag prod
+ckms events subscribe --url https://events.example.com/kms \
+  --event-type revoked --event-type destroyed --object-type SymmetricKey --tag prod
+
+ckms events list
+ckms events dead-letters list
+ckms events dead-letters delete <ID>
+ckms events unsubscribe <ID>
+```
+
+An empty filter matches everything; a subscription with tags matches an object carrying all of
+them. The REST endpoints are `POST|GET /events/subscriptions`, `DELETE
+/events/subscriptions/{id}`, `GET /events/dead_letters` and `DELETE /events/dead_letters/{id}`;
+see the [OpenAPI specification](../../../crate/server/documentation/openapi.yaml).
+
+Subscriptions and dead letters are stored in the database (tables `event_subscriptions` and
+`event_dead_letters`, see [Database tables](./database/tables.md)), so they are shared by the
+nodes of a cluster. The webhook URL is stored in clear text: do not put a token in it.

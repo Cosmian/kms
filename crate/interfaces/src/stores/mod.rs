@@ -9,4 +9,4 @@ pub use objects_store::{
     AtomicOperation, DestroyedFilter, FindOptions, GCM_MAX_INVOCATIONS, KeyInventoryBucket,
     ObjectsStore,
 };
-pub use permissions_store::PermissionsStore;
+pub use permissions_store::{EventDeadLetterRow, EventSubscriptionRow, PermissionsStore};

@@ -463,6 +463,9 @@ pub struct ServerParams {
     /// Signed checkpoint settings; `None` when no signing key is configured.
     pub audit_checkpoint: Option<AuditCheckpointParams>,
 
+    /// Key lifecycle event notifications; `None` when `--events-enable` is not set.
+    pub events: Option<EventsParams>,
+
     // ── CRL lifecycle ─────────────────────────────────────────────────────────
     /// Default CRL validity period in days.
     ///
@@ -504,6 +507,36 @@ pub struct AuditCheckpointParams {
     pub every: std::time::Duration,
     /// Optional RFC 3161 TSA URL.
     pub tsa_url: Option<String>,
+}
+
+/// Resolved settings of the event notifications (validated by `core::events::resolve_params`).
+#[derive(Clone)]
+pub struct EventsParams {
+    /// Key of the webhook signatures (see `--events-signing-secret`).
+    pub signing_secret: zeroize::Zeroizing<Vec<u8>>,
+    /// Webhooks of the configuration file, receiving every event.
+    pub webhook_urls: Vec<String>,
+    /// `http://` and private-address webhooks are allowed.
+    pub allow_insecure_targets: bool,
+    /// Delivery attempts per event and webhook.
+    pub max_attempts: u32,
+    /// Delay before the first retry; doubles on each retry.
+    pub retry_initial_delay: Duration,
+    /// Timeout of one delivery attempt.
+    pub request_timeout: Duration,
+    /// How long a dead letter is kept.
+    pub dead_letter_retention: Duration,
+}
+
+impl fmt::Debug for EventsParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The signing secret is never printed.
+        f.debug_struct("EventsParams")
+            .field("webhooks", &self.webhook_urls.len())
+            .field("allow_insecure_targets", &self.allow_insecure_targets)
+            .field("max_attempts", &self.max_attempts)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Resolved audit storage backend — one variant per backend, all values already
@@ -857,6 +890,7 @@ impl ServerParams {
         let audit_backend =
             Self::resolve_audit_backend(&conf.audit, &conf.workspace, main_db_params.as_ref())?;
         let audit_checkpoint = Self::resolve_audit_checkpoint(&conf.audit)?;
+        let events = crate::core::events::resolve_params(&conf.events)?;
         let kv_mount = resolve_kv_mount(
             conf.kv.enabled,
             &conf.kv.mount,
@@ -1243,6 +1277,7 @@ impl ServerParams {
                 conf.audit.audit_max_backlog
             },
             audit_checkpoint,
+            events,
             crl_default_validity_days: conf.crl.crl_default_validity_days,
             crl_refresh_check_hours: conf.crl.crl_refresh_check_hours,
             crl_refresh_overlap_hours: conf.crl.crl_refresh_overlap_hours,
@@ -1756,6 +1791,7 @@ impl fmt::Debug for ServerParams {
         debug_struct.field("audit_failure_mode", &self.audit_failure_mode);
         debug_struct.field("audit_max_backlog", &self.audit_max_backlog);
         debug_struct.field("audit_checkpoint", &self.audit_checkpoint);
+        debug_struct.field("events_enabled", &self.events.is_some());
 
         // Vault API fields
         debug_struct.field("vault_api_enabled", &self.vault.api_enabled);

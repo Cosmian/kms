@@ -175,3 +175,14 @@ database_url = "redis://0.0.0.0:6379"
 # preventing forgery via direct database writes and protecting participant identities.
 # Generate with: openssl rand -hex 32
 ## ceremony_secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+# Key lifecycle event notifications: CloudEvents 1.0 JSON posted to HTTPS webhooks,
+# signed with HMAC-SHA256 (X-KMS-Signature). Generate the secret with: openssl rand -hex 32
+# [events]
+# enabled = true
+# signing_secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+# webhook_urls = ["https://events.example.com/kms"]
+# max_attempts = 5
+# retry_initial_delay_ms = 1000
+# request_timeout_seconds = 10
+# dead_letter_retention_days = 30

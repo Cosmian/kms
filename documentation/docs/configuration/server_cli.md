@@ -1059,6 +1059,56 @@ Options:
 
           [env: KMS_AUDIT_TSA_URL=]
 
+      --events-enable
+          Publish key and certificate lifecycle events (created, activated, rotated, revoked,
+          destroyed, expiring) to webhooks. Requires `--events-signing-secret`.
+
+          [env: KMS_EVENTS_ENABLE=]
+
+      --events-signing-secret <EVENTS_SIGNING_SECRET>
+          Hex-encoded secret of at least 32 bytes that signs the webhook payloads
+          (HMAC-SHA256, `X-KMS-Signature` header). The signing key of an API subscription is
+          derived from it, so no signing key is stored in the database. Generate with
+          `openssl rand -hex 32`.
+
+          [env: KMS_EVENTS_SIGNING_SECRET=]
+
+      --events-webhook-url <EVENTS_WEBHOOK_URLS>
+          Webhook URLs that receive every event, in addition to the subscriptions created
+          through the API. Payloads are signed with the signing secret itself.
+
+          [env: KMS_EVENTS_WEBHOOK_URL=]
+
+      --events-allow-insecure-targets
+          Allow `http://` webhooks and webhooks on private, loopback or link-local addresses.
+          Off by default: a webhook is a server-side request and must not reach internal services.
+
+          [env: KMS_EVENTS_ALLOW_INSECURE_TARGETS=]
+
+      --events-max-attempts <EVENTS_MAX_ATTEMPTS>
+          Delivery attempts per event and webhook before the event is dead-lettered.
+
+          [env: KMS_EVENTS_MAX_ATTEMPTS=]
+          [default: 5]
+
+      --events-retry-initial-delay-ms <EVENTS_RETRY_INITIAL_DELAY_MS>
+          Delay before the first retry (milliseconds); it doubles on every retry, up to 60 s.
+
+          [env: KMS_EVENTS_RETRY_INITIAL_DELAY_MS=]
+          [default: 1000]
+
+      --events-request-timeout-seconds <EVENTS_REQUEST_TIMEOUT_SECONDS>
+          Timeout of one delivery attempt (seconds).
+
+          [env: KMS_EVENTS_REQUEST_TIMEOUT_SECONDS=]
+          [default: 10]
+
+      --events-dead-letter-retention-days <EVENTS_DEAD_LETTER_RETENTION_DAYS>
+          Days a dead letter is kept in the database.
+
+          [env: KMS_EVENTS_DEAD_LETTER_RETENTION_DAYS=]
+          [default: 30]
+
       --crl-default-validity-days <CRL_DEFAULT_VALIDITY_DAYS>
           Default CRL validity period in days for CA certificates managed by this server.
 

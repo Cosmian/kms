@@ -20,8 +20,8 @@ use strum::IntoEnumIterator;
 use super::PromptResultExt;
 use crate::{
     config::{
-        AzureEkmConfig, EstConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId, KvConfig,
-        ScepConfig, TlsConfig, UiConfig, WorkspaceConfig,
+        AzureEkmConfig, EstConfig, EventsConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId,
+        KvConfig, ScepConfig, TlsConfig, UiConfig, WorkspaceConfig,
     },
     core::operations::certify::template::CertTemplate,
     error::KmsError,
@@ -47,6 +47,7 @@ pub struct AdvancedConfig {
     pub azure_ekm_config: AzureEkmConfig,
     pub aws_xks_config: AwsXksConfig,
     pub kv_config: KvConfig,
+    pub events: EventsConfig,
     pub est: EstConfig,
     pub scep: ScepConfig,
     pub templates: HashMap<String, CertTemplate>,
@@ -264,6 +265,9 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     // ── Vault KV ──────────────────────────────────────────────────────────────
     let kv_config = configure_kv(&theme)?;
 
+    // ── Key lifecycle events ──────────────────────────────────────────────────
+    let events = configure_events(&theme)?;
+
     // ── UI dist path ──────────────────────────────────────────────────────────
     let ui_dist: String = Input::with_theme(&theme)
         .with_prompt("UI distribution folder path")
@@ -306,10 +310,45 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         azure_ekm_config,
         aws_xks_config,
         kv_config,
+        events,
         est,
         scep,
         templates,
         ui_config: ui,
+    })
+}
+
+fn configure_events(theme: &ColorfulTheme) -> KResult<EventsConfig> {
+    let enabled = Confirm::with_theme(theme)
+        .with_prompt("Push key lifecycle events (CloudEvents) to HTTPS webhooks?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+
+    if !enabled {
+        return Ok(EventsConfig::default());
+    }
+
+    let secret: String = Input::with_theme(theme)
+        .with_prompt("Events signing secret: >=32 random bytes as hex, e.g. `openssl rand -hex 32`")
+        .interact_text()
+        .prompt_err()?;
+    let webhook: String = Input::with_theme(theme)
+        .with_prompt("Webhook URL receiving every event (blank: use `ckms events` subscriptions)")
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    let webhook = webhook.trim();
+
+    Ok(EventsConfig {
+        events_enable: true,
+        events_signing_secret: Some(secret.trim().to_owned()),
+        events_webhook_urls: if webhook.is_empty() {
+            Vec::new()
+        } else {
+            vec![webhook.to_owned()]
+        },
+        ..EventsConfig::default()
     })
 }
 

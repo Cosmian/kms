@@ -15,8 +15,9 @@ use cosmian_kmip::{
     kmip_2_1::{KmipOperation, kmip_attributes::Attributes, kmip_objects::Object},
 };
 use cosmian_kms_interfaces::{
-    AtomicOperation, FindOptions, GCM_MAX_INVOCATIONS, InterfaceError, InterfaceResult,
-    KeyInventoryBucket, ObjectWithMetadata, ObjectsStore, PermissionsStore, UserId,
+    AtomicOperation, EventDeadLetterRow, EventSubscriptionRow, FindOptions, GCM_MAX_INVOCATIONS,
+    InterfaceError, InterfaceResult, KeyInventoryBucket, ObjectWithMetadata, ObjectsStore,
+    PermissionsStore, UserId,
 };
 use cosmian_logger::reexport::tracing;
 use rusqlite::{OptionalExtension, Row, params_from_iter};
@@ -308,6 +309,8 @@ impl SqlitePool {
             get_sqlite_query!("create-table-ui_session_revocations"),
             get_sqlite_query!("create-table-gcm_invocations"),
             get_sqlite_query!("create-table-cluster-nodes"),
+            get_sqlite_query!("create-table-event_subscriptions"),
+            get_sqlite_query!("create-table-event_dead_letters"),
         ];
         let cleanup = [
             get_sqlite_query!("clean-table-objects"),
@@ -316,6 +319,8 @@ impl SqlitePool {
             get_sqlite_query!("clean-table-crls"),
             get_sqlite_query!("clean-table-ui_session_revocations"),
             get_sqlite_query!("clean-table-gcm_invocations"),
+            get_sqlite_query!("clean-table-event_subscriptions"),
+            get_sqlite_query!("clean-table-event_dead_letters"),
         ];
         let purge_gcm_invocations = get_sqlite_query!("purge-orphan-gcm-invocations");
         let tombstone_revoked_co =
@@ -1803,6 +1808,134 @@ impl PermissionsStore for SqlitePool {
             )
             .await?;
         Ok(found.is_some())
+    }
+
+    async fn insert_event_subscription(&self, row: &EventSubscriptionRow) -> InterfaceResult<()> {
+        let sql: &'static str = get_sqlite_query!("insert-event-subscription");
+        let row = row.clone();
+        self.writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                    c.execute(
+                        sql,
+                        rusqlite::params![row.id, row.owner, row.definition, row.created_at],
+                    )?;
+                    Ok(())
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn list_event_subscriptions(&self) -> InterfaceResult<Vec<EventSubscriptionRow>> {
+        let sql: &'static str = get_sqlite_query!("list-event-subscriptions");
+        Ok(self
+            .reader()
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<Vec<EventSubscriptionRow>, rusqlite::Error> {
+                    let mut stmt = c.prepare_cached(sql)?;
+                    stmt.query_map([], |r| {
+                        Ok(EventSubscriptionRow {
+                            id: r.get(0)?,
+                            owner: r.get(1)?,
+                            definition: r.get(2)?,
+                            created_at: r.get(3)?,
+                        })
+                    })?
+                    .collect()
+                },
+            )
+            .await?)
+    }
+
+    async fn delete_event_subscription(&self, id: &str) -> InterfaceResult<bool> {
+        let delete_sql: &'static str = get_sqlite_query!("delete-event-subscription");
+        let dead_letters_sql: &'static str =
+            get_sqlite_query!("delete-event-dead-letters-of-subscription");
+        let id = id.to_owned();
+        Ok(self
+            .writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<bool, rusqlite::Error> {
+                    let tx = c.transaction()?;
+                    let deleted = tx.execute(delete_sql, rusqlite::params![id])?;
+                    tx.execute(dead_letters_sql, rusqlite::params![id])?;
+                    tx.commit()?;
+                    Ok(deleted > 0)
+                },
+            )
+            .await?)
+    }
+
+    async fn insert_event_dead_letter(
+        &self,
+        row: &EventDeadLetterRow,
+        purge_before: i64,
+    ) -> InterfaceResult<()> {
+        let insert_sql: &'static str = get_sqlite_query!("insert-event-dead-letter");
+        let purge_sql: &'static str = get_sqlite_query!("purge-event-dead-letters");
+        let row = row.clone();
+        self.writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                    let tx = c.transaction()?;
+                    tx.execute(
+                        insert_sql,
+                        rusqlite::params![
+                            row.id,
+                            row.subscription_id,
+                            row.event,
+                            row.attempts,
+                            row.last_error,
+                            row.failed_at
+                        ],
+                    )?;
+                    tx.execute(purge_sql, rusqlite::params![purge_before])?;
+                    tx.commit()?;
+                    Ok(())
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn list_event_dead_letters(
+        &self,
+        limit: i64,
+    ) -> InterfaceResult<Vec<EventDeadLetterRow>> {
+        let sql: &'static str = get_sqlite_query!("list-event-dead-letters");
+        Ok(self
+            .reader()
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<Vec<EventDeadLetterRow>, rusqlite::Error> {
+                    let mut stmt = c.prepare_cached(sql)?;
+                    stmt.query_map(rusqlite::params![limit], |r| {
+                        Ok(EventDeadLetterRow {
+                            id: r.get(0)?,
+                            subscription_id: r.get(1)?,
+                            event: r.get(2)?,
+                            attempts: r.get(3)?,
+                            last_error: r.get(4)?,
+                            failed_at: r.get(5)?,
+                        })
+                    })?
+                    .collect()
+                },
+            )
+            .await?)
+    }
+
+    async fn delete_event_dead_letter(&self, id: &str) -> InterfaceResult<bool> {
+        let sql: &'static str = get_sqlite_query!("delete-event-dead-letter");
+        let id = id.to_owned();
+        Ok(self
+            .writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<bool, rusqlite::Error> {
+                    Ok(c.execute(sql, rusqlite::params![id])? > 0)
+                },
+            )
+            .await?)
     }
 }
 
