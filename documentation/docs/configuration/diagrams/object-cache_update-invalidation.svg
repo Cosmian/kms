@@ -11,6 +11,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -85,8 +86,14 @@
   <g id="labels">
     <text class="lbl" x="275.0" y="88" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">update_object(&quot;key-1&quot;,</text>
     <text class="lbl" x="275.0" y="104" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">new_obj, new_attrs)</text>
+    <circle cx="118" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="116" text-anchor="middle">1</text>
     <text class="lbl" x="545.0" y="148" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">invalidate(&quot;key-1&quot;)</text>
+    <circle cx="388" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="160" text-anchor="middle">2</text>
     <text class="lbl" x="454.0" y="204" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">persist to backing store</text>
+    <circle cx="388" cy="200" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="204" text-anchor="middle">3</text>
     <text class="nt" x="680" y="264" text-anchor="middle">Entry removed, next get() is miss</text>
   </g>
 </svg>

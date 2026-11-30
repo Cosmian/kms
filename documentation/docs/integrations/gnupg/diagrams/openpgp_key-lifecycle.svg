@@ -10,6 +10,7 @@
       .edge{fill:none;stroke:#57606a;stroke-width:1.6}
       .ret{stroke-dasharray:5 4}
       .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -103,19 +104,47 @@
   <g id="labels">
     <text class="lbl" x="211.0" y="88" text-anchor="middle">pgp keys create</text>
     <text class="lbl" x="211.0" y="104" text-anchor="middle">(Ed25519, tag pgp-ci)</text>
+    <circle cx="89.5" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="116" text-anchor="middle">1</text>
     <text class="lbl" x="410.0" y="148" text-anchor="middle">Create PGPKey</text>
+    <circle cx="288.5" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="160" text-anchor="middle">2</text>
     <text class="lbl" x="211.0" y="192" text-anchor="middle">pgp export</text>
     <text class="lbl" x="211.0" y="208" text-anchor="middle">(pgp-secret)</text>
+    <circle cx="89.5" cy="216" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="220" text-anchor="middle">3</text>
     <text class="lbl" x="410.0" y="252" text-anchor="middle">Export</text>
+    <circle cx="288.5" cy="260" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="264" text-anchor="middle">4</text>
     <text class="lbl" x="211" y="296" text-anchor="middle">transferable secret key</text>
+    <circle cx="531.5" cy="304" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="308" text-anchor="middle">5</text>
     <text class="lbl" x="410.0" y="340" text-anchor="middle">import the exported key</text>
+    <circle cx="89.5" cy="348" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="352" text-anchor="middle">6</text>
     <text class="lbl" x="211.0" y="384" text-anchor="middle">pgp sign</text>
+    <circle cx="89.5" cy="392" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="396" text-anchor="middle">7</text>
     <text class="lbl" x="410.0" y="428" text-anchor="middle">Sign</text>
+    <circle cx="288.5" cy="436" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="440" text-anchor="middle">8</text>
     <text class="lbl" x="211" y="472" text-anchor="middle">detached signature</text>
+    <circle cx="531.5" cy="480" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="484" text-anchor="middle">9</text>
     <text class="lbl" x="410.0" y="516" text-anchor="middle">verify the signature</text>
+    <circle cx="89.5" cy="524" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="528" text-anchor="middle">10</text>
     <text class="lbl" x="211.0" y="560" text-anchor="middle">pgp encrypt</text>
+    <circle cx="89.5" cy="568" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="572" text-anchor="middle">11</text>
     <text class="lbl" x="410.0" y="604" text-anchor="middle">Encrypt</text>
+    <circle cx="288.5" cy="612" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="616" text-anchor="middle">12</text>
     <text class="lbl" x="211" y="648" text-anchor="middle">PKESK + SEIPD message</text>
+    <circle cx="531.5" cy="656" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="660" text-anchor="middle">13</text>
     <text class="lbl" x="410.0" y="692" text-anchor="middle">decrypt the message</text>
+    <circle cx="89.5" cy="700" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="704" text-anchor="middle">14</text>
   </g>
 </svg>

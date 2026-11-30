@@ -82,20 +82,20 @@
     <circle cx="178" cy="114" r="10" fill="#f14611"/>
     <text class="num" x="178" y="118" text-anchor="middle">1</text>
     <text class="lbl" x="410" y="142" text-anchor="middle">Correlation Value (16 random bytes)</text>
-    <circle cx="642" cy="150" r="10" fill="#f14611"/>
-    <text class="num" x="642" y="154" text-anchor="middle">2</text>
+    <circle cx="637" cy="150" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="154" text-anchor="middle">2</text>
     <text class="lbl" x="407" y="186" text-anchor="middle">Mac: Data, Correlation Value</text>
     <circle cx="178" cy="194" r="10" fill="#f14611"/>
     <text class="num" x="178" y="198" text-anchor="middle">3</text>
     <text class="lbl" x="410" y="222" text-anchor="middle">Correlation Value</text>
-    <circle cx="642" cy="230" r="10" fill="#f14611"/>
-    <text class="num" x="642" y="234" text-anchor="middle">4</text>
+    <circle cx="637" cy="230" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="234" text-anchor="middle">4</text>
     <text class="lbl" x="407" y="266" text-anchor="middle">Mac: Data, Correlation Value, Final Indicator</text>
     <circle cx="178" cy="274" r="10" fill="#f14611"/>
     <text class="num" x="178" y="278" text-anchor="middle">5</text>
     <text class="lbl" x="410" y="302" text-anchor="middle">MACData</text>
-    <circle cx="642" cy="310" r="10" fill="#f14611"/>
-    <text class="num" x="642" y="314" text-anchor="middle">6</text>
+    <circle cx="637" cy="310" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="314" text-anchor="middle">6</text>
     <text class="s" x="410" y="354" text-anchor="middle">The Final Indicator closes the stream</text>
   </g>
 </svg>
