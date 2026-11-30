@@ -41,10 +41,11 @@ carry binary fields as base64url without padding ([RFC 4648], Section 5). The bo
   (SHA-256) when creating an envelope, and to the key itself. It is **not** applied to the
   key-transport scheme and OAEP hash found in a message being opened, nor to the RSASSA-PKCS#1
   v1.5 signature scheme. With the default ANSSI policy, which excludes CBC, envelopes are refused.
-- **Open** uses the certificate linked to the key to select the recipient, so a key that is not a
-  recipient is always refused. A key with no linked certificate is tried against every recipient
-  and, because OpenSSL answers a failed key transport with a random content key, can return
-  garbage instead of an error about once in 256 attempts.
+- **Open** needs the recipient certificate linked to the private key: it selects the recipient
+  of the message, so a key that is not a recipient is always refused. Without it OpenSSL answers
+  a failed key transport with a random content key, and the CBC padding is valid about once in
+  256 attempts, which would return garbage instead of an error. A key with no linked certificate
+  is refused with `400`.
 - Identifiers are unique identifiers: tags (`["tag"]`) are refused, as a tag lookup could pick any
   of several objects.
 

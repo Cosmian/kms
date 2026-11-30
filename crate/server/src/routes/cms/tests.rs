@@ -27,7 +27,7 @@ use cosmian_kms_server_database::reexport::{
         kmip_2_1::{
             KmipOperation,
             kmip_attributes::Attributes,
-            kmip_operations::Certify,
+            kmip_operations::{Certify, CreateKeyPair},
             kmip_types::{CertificateAttributes, CryptographicAlgorithm, UniqueIdentifier},
         },
         time_normalize,
@@ -529,6 +529,54 @@ async fn a_key_that_is_not_a_recipient_never_opens_the_message() -> KResult<()> 
             .await
             .unwrap_err();
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_key_without_a_linked_certificate_cannot_open_a_message() -> KResult<()> {
+    let kms = make_kms(None).await?;
+    let owner = owner(&kms);
+    let pair = kms
+        .create_key_pair(
+            CreateKeyPair {
+                common_attributes: Some(Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                    cryptographic_length: Some(2048),
+                    ..Attributes::default()
+                }),
+                private_key_attributes: Some(Attributes {
+                    cryptographic_usage_mask: Some(CryptographicUsageMask::Decrypt),
+                    ..Attributes::default()
+                }),
+                public_key_attributes: Some(Attributes {
+                    cryptographic_usage_mask: Some(CryptographicUsageMask::Encrypt),
+                    ..Attributes::default()
+                }),
+                common_protection_storage_masks: None,
+                private_protection_storage_masks: None,
+                public_protection_storage_masks: None,
+            },
+            &owner,
+        )
+        .await?;
+    let sealed = crate::core::operations::cms::cms_envelope(
+        &kms,
+        &[SIGNER.to_owned()],
+        b"x",
+        openssl::symm::Cipher::aes_256_cbc(),
+        &owner,
+    )
+    .await?;
+    let error = Box::pin(cms_open(
+        &kms,
+        &pair.private_key_unique_identifier.to_string(),
+        sealed,
+        &owner,
+    ))
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("no linked certificate"), "{error}");
     Ok(())
 }
 

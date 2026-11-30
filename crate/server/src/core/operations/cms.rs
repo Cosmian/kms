@@ -186,9 +186,9 @@ pub(crate) struct CmsOpenOp;
 pub(crate) struct CmsOpenRequest {
     unique_identifier: UniqueIdentifier,
     cms: Vec<u8>,
-    /// The certificate linked to the key, when there is one: it makes a key that is not a
-    /// recipient fail every time instead of about 255 times in 256.
-    certificate: Option<X509>,
+    /// The certificate linked to the key: it selects the recipient, so a key that is not one is
+    /// always refused.
+    certificate: X509,
 }
 
 impl CryptoOpSpec for CmsOpenOp {
@@ -229,7 +229,7 @@ impl CryptoOpSpec for CmsOpenOp {
             ));
         }
         // One error for every failure of the decryption: no padding oracle.
-        cms::open(&request.cms, &key, request.certificate.as_ref()).map_err(|e| {
+        cms::open(&request.cms, &key, &request.certificate).map_err(|e| {
             debug!("CMS open failed: {e}");
             KmsError::CryptographicError("CMS open: decryption failed".to_owned())
         })
@@ -455,27 +455,29 @@ pub(crate) async fn cms_open(
         user,
     ))
     .await?;
-    // The certificate is public data, found on behalf of the key owner and not checked for
-    // validity (old data stays readable). A key without a linked certificate is opened without
-    // the recipient check.
-    let certificate = if key.object().object_type() == ObjectType::PrivateKey {
-        match Box::pin(retrieve_certificate_for_private_key(
-            &key,
-            KmipOperation::Get,
-            kms,
-            key.owner_id(),
-        ))
-        .await
-        {
-            Ok(owm) => Some(kmip_certificate_to_openssl(owm.object())?),
-            Err(e) => {
-                debug!("CMS open: no certificate linked to the key: {e}");
-                None
-            }
-        }
-    } else {
-        None
-    };
+    if key.object().object_type() != ObjectType::PrivateKey {
+        kms_bail!(KmsError::InvalidRequest(
+            "CMS open: recipient_private_key_id is not a private key".to_owned()
+        ));
+    }
+    // The certificate linked to the key selects the recipient (see `cms::open`). It is public
+    // data, found on behalf of the key owner and not checked for validity (old data stays
+    // readable). A key without a linked certificate cannot be used.
+    let certificate_owm = Box::pin(retrieve_certificate_for_private_key(
+        &key,
+        KmipOperation::Get,
+        kms,
+        key.owner_id(),
+    ))
+    .await
+    .map_err(|e| {
+        debug!("CMS open: no certificate for the key: {e}");
+        KmsError::InvalidRequest(
+            "CMS open: the private key has no linked certificate, which names the recipient"
+                .to_owned(),
+        )
+    })?;
+    let certificate = kmip_certificate_to_openssl(certificate_owm.object())?;
     Box::pin(kms.perform_crypto_operation::<CmsOpenOp>(
         CmsOpenRequest {
             unique_identifier: UniqueIdentifier::TextString(key_id.to_owned()),
