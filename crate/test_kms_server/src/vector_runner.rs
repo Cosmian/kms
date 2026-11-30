@@ -2492,6 +2492,20 @@ ObjectType = "SymmetricKey"
 
     #[cfg(feature = "non-fips")]
     #[tokio::test]
+    async fn test_vec_dell_data_domain() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/dell_data_domain").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_vec_dell_san_ktp() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/dell_san_ktp").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
     async fn test_vec_veeam() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/integrations/veeam").await
@@ -3371,6 +3385,18 @@ ObjectType = "SymmetricKey"
     async fn test_integration_veeam() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/integrations/veeam").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_dell_data_domain() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/dell_data_domain").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_dell_san_ktp() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/dell_san_ktp").await
     }
 
     #[tokio::test]
