@@ -100,8 +100,8 @@ Each delivery is a `POST` with `Content-Type: application/cloudevents+json` and 
 
 The HMAC key is the signing secret of the subscription, returned once by `ckms events
 subscribe`. The key of a webhook set in `kms.toml` is `HMAC-SHA256(signing_secret,
-"cosmian-kms-events-v1:config:<n>")`. Reject a delivery whose timestamp is older than a few
-minutes. Delivery is at least once: a receiver can see the same event twice.
+"cosmian-kms-events-v1:config:<n>")`. Compare the signature in constant time and reject a
+delivery whose timestamp is older than a few minutes. Delivery is at least once: a receiver can see the same event twice.
 
 ## Retries and undelivered events
 
@@ -114,7 +114,10 @@ error (never the URL), for `dead_letter_retention_days` days.
 Events wait in an in-memory queue of 4096 entries and are delivered by the node that served the
 operation. The queue is lost when the server stops, and when it is full new events are dropped
 with a warning: the notifications are best-effort and complement the [audit log](./audit-logs.md),
-which stays the complete record.
+which stays the complete record. The object type and tags of an event are read from the database
+when the event is built: an event of an object that a `Destroy` with `remove` deletes within
+milliseconds can carry a `null` object type and no tags, and then misses the subscriptions that filter
+on them.
 
 ## Manage subscriptions
 
