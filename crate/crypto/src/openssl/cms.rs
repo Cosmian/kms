@@ -29,8 +29,9 @@ use super::{
     cms_ffi::{CMS_BINARY, CMS_NOSMIMECAP, CMS_SignerInfo},
     scep_cms::{
         MemBio, SIGNER_DIGESTS, add_recipient, check_envelope_algorithms,
-        envelope_algorithms as parse_envelope_algorithms, get_attr, seal, set_oaep_key_transport,
-        signer_digest, signer_signature_algorithm,
+        envelope_algorithms as parse_envelope_algorithms, get_attr, hash_and_mgf1, seal,
+        set_oaep_key_transport, signer_digest, signer_signature_algorithm,
+        signer_signature_parameters,
     },
 };
 use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
@@ -197,6 +198,8 @@ pub struct SignerAlgorithms {
     pub digest: Nid,
     /// The signature scheme.
     pub scheme: SignatureScheme,
+    /// The hash of the MGF1 mask generation function of an RSASSA-PSS signature.
+    pub pss_mgf1: Option<Nid>,
 }
 
 /// The signature scheme declared by the `SignerInfo` `si`.
@@ -229,9 +232,15 @@ pub fn signer_algorithms(der: &[u8]) -> CryptoResult<Vec<SignerAlgorithms>> {
         .into_iter()
         .map(|si| {
             let scheme = signature_scheme(si)?;
+            let pss_mgf1 = if scheme == SignatureScheme::RsaPss {
+                Some(hash_and_mgf1(&signer_signature_parameters(si))?.1)
+            } else {
+                None
+            };
             Ok(SignerAlgorithms {
                 digest: signer_digest(si),
                 scheme,
+                pss_mgf1,
             })
         })
         .collect()
@@ -710,7 +719,8 @@ mod tests {
             signers,
             [SignerAlgorithms {
                 digest: Nid::SHA384,
-                scheme: SignatureScheme::RsaPkcs1v15
+                scheme: SignatureScheme::RsaPkcs1v15,
+                pss_mgf1: None
             }]
         );
         let der = envelope(&[cert], b"x", Cipher::aes_128_cbc()).unwrap();

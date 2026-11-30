@@ -89,7 +89,12 @@ fn hashing_algorithm(digest: Nid) -> KResult<HashingAlgorithm> {
 
 /// The KMIP parameters of a CMS signature: the algorithm, padding, digest and signature
 /// algorithm a KMIP `Sign` or `SignatureVerify` would name for it.
-fn signature_parameters(scheme: SignatureScheme, digest: Nid) -> KResult<CryptographicParameters> {
+fn signature_parameters(signer: cms::SignerAlgorithms) -> KResult<CryptographicParameters> {
+    let cms::SignerAlgorithms {
+        digest,
+        scheme,
+        pss_mgf1,
+    } = signer;
     let hash = hashing_algorithm(digest)?;
     let (algorithm, padding, signature) = match (scheme, hash) {
         (SignatureScheme::RsaPkcs1v15, HashingAlgorithm::SHA256) => (
@@ -131,11 +136,18 @@ fn signature_parameters(scheme: SignatureScheme, digest: Nid) -> KResult<Cryptog
             "CMS: the signature must use SHA-256, SHA-384 or SHA-512".to_owned()
         )),
     };
+    // RSASSA-PSS: the hash of the MGF1 mask generation function is policed like the OAEP one
+    let (mask_generator, mask_generator_hashing_algorithm) = match pss_mgf1 {
+        Some(mgf1) => (Some(MaskGenerator::MFG1), Some(hashing_algorithm(mgf1)?)),
+        None => (None, None),
+    };
     Ok(CryptographicParameters {
         cryptographic_algorithm: Some(algorithm),
         padding_method: padding,
         hashing_algorithm: Some(hash),
         digital_signature_algorithm: Some(signature),
+        mask_generator,
+        mask_generator_hashing_algorithm,
         ..CryptographicParameters::default()
     })
 }
@@ -148,7 +160,11 @@ fn enforce_sign_policy(kms: &KMS, scheme: SignatureScheme, digest: Nid) -> KResu
     enforce_algorithm_policy(
         kms,
         &Operation::Sign(Sign {
-            cryptographic_parameters: Some(signature_parameters(scheme, digest)?),
+            cryptographic_parameters: Some(signature_parameters(cms::SignerAlgorithms {
+                digest,
+                scheme,
+                pss_mgf1: None,
+            })?),
             ..Sign::default()
         }),
     )
@@ -163,7 +179,7 @@ fn enforce_verify_policy(kms: &KMS, signers: &[cms::SignerAlgorithms]) -> KResul
         enforce_algorithm_policy(
             kms,
             &Operation::SignatureVerify(SignatureVerify {
-                cryptographic_parameters: Some(signature_parameters(signer.scheme, signer.digest)?),
+                cryptographic_parameters: Some(signature_parameters(*signer)?),
                 ..SignatureVerify::default()
             }),
         )?;
