@@ -6,6 +6,7 @@ use cosmian_kms_access::audit::{
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         creation_time,
+        kmip_0::kmip_types::ErrorReason,
         kmip_2_1::{
             extra::{
                 VENDOR_ATTR_X509_EXTENSION,
@@ -80,19 +81,21 @@ pub(crate) async fn build_and_sign_certificate(
             .map_err(refuse)
     };
     if let Subject::X509Req(_, csr) = subject {
-        let public_key = csr.public_key()?;
-        if !csr.verify(&public_key)? {
-            // RFC 2986 §3: the requester must prove possession of the private key
-            return Err(KmsError::InvalidRequest(
-                "Certify: the signature of the certificate request is invalid".to_owned(),
-            ));
+        // RFC 2986 §3: the requester must prove possession of the private key
+        let invalid_csr = |error: &dyn std::fmt::Display| {
+            KmsError::Kmip21Error(
+                ErrorReason::Invalid_CSR,
+                format!("Certify: invalid certificate request: {error}"),
+            )
+        };
+        let public_key = csr.public_key().map_err(|e| invalid_csr(&e))?;
+        if !csr.verify(&public_key).map_err(|e| invalid_csr(&e))? {
+            return Err(invalid_csr(&"the signature does not verify"));
         }
-    }
-    if profile.is_some()
-        && let Subject::X509Req(_, csr) = subject
-    {
-        // `Certify` copies every CSR extension into the certificate: only vetted ones pass.
-        check_requested_extensions(&csr.to_der()?).map_err(refuse)?;
+        if profile.is_some() {
+            // `Certify` copies every CSR extension into the certificate: only vetted ones pass.
+            check_requested_extensions(&csr.to_der()?).map_err(refuse)?;
+        }
     }
     // recover the attributes
     let mut attributes = request.attributes.unwrap_or_default();

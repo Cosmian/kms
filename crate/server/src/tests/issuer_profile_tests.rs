@@ -462,12 +462,30 @@ async fn certify_refuses_a_csr_whose_signature_does_not_verify() -> KResult<()> 
     for ca in [&unprofiled, &profiled] {
         assert_refused(
             issue_csr(&kms, ca, tampered.clone(), None).await,
-            "signature of the certificate request is invalid",
+            "the signature does not verify",
         );
         issue_csr(&kms, ca, genuine.clone(), None).await?;
         // no CSR needed: a public key and a subject name
         issue_public_key(&kms, ca, GOOD).await?;
     }
+    Ok(())
+}
+
+/// The proof-of-possession check must not reject genuine CSRs of other key types.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn certify_accepts_a_genuine_ed25519_csr() -> KResult<()> {
+    let kms = kms_with_profile().await?;
+    let ca = make_ca(&kms, None).await?;
+    let key = PKey::generate_ed25519().unwrap();
+    let mut name = X509NameBuilder::new().unwrap();
+    name.append_entry_by_text("CN", "host.example.org").unwrap();
+    let mut builder = X509ReqBuilder::new().unwrap();
+    builder.set_subject_name(&name.build()).unwrap();
+    builder.set_pubkey(&key).unwrap();
+    builder.sign(&key, MessageDigest::null()).unwrap();
+    let csr_der = builder.build().to_der().unwrap();
+    issue_csr(&kms, &ca, csr_der, None).await?;
     Ok(())
 }
 
