@@ -63,10 +63,20 @@ pub struct VerifiedSignature {
 /// # Errors
 /// Fails when the key does not match the certificate, or OpenSSL cannot sign with this key
 /// and digest.
-#[expect(unsafe_code, reason = "OpenSSL CMS FFI")] // SAFETY: OpenSSL FFI; justified at each unsafe block
 pub fn sign(
     signer: &X509Ref,
     key: &PKeyRef<Private>,
+    data: &[u8],
+    detached: bool,
+    digest: MessageDigest,
+) -> CryptoResult<Vec<u8>> {
+    sign_with(&[(signer, key)], data, detached, digest)
+}
+
+/// [`sign`] with several signers, which share `digest`.
+#[expect(unsafe_code, reason = "OpenSSL CMS FFI")] // SAFETY: OpenSSL FFI; justified at each unsafe block
+fn sign_with(
+    signers: &[(&X509Ref, &PKeyRef<Private>)],
     data: &[u8],
     detached: bool,
     digest: MessageDigest,
@@ -76,21 +86,23 @@ pub fn sign(
         flags |= CMSOptions::DETACHED;
     }
     let cms = CmsContentInfo::sign::<Private>(None, None, None, None, flags)?;
-    // SAFETY: `cms`, `signer` and `key` are live; `digest` wraps a static `EVP_MD`.
-    let si = unsafe {
-        super::cms_ffi::CMS_add1_signer(
-            cms.as_ptr(),
-            signer.as_ptr(),
-            key.as_ptr(),
-            digest.as_ptr(),
-            CMS_BINARY | CMS_NOSMIMECAP,
-        )
-    };
-    if si.is_null() {
-        return Err(openssl::error::ErrorStack::get().into());
+    for (signer, key) in signers {
+        // SAFETY: `cms`, `signer` and `key` are live; `digest` wraps a static `EVP_MD`.
+        let si = unsafe {
+            super::cms_ffi::CMS_add1_signer(
+                cms.as_ptr(),
+                signer.as_ptr(),
+                key.as_ptr(),
+                digest.as_ptr(),
+                CMS_BINARY | CMS_NOSMIMECAP,
+            )
+        };
+        if si.is_null() {
+            return Err(openssl::error::ErrorStack::get().into());
+        }
     }
     let content = MemBio::over(data)?;
-    // SAFETY: `cms` is a partial `SignedData` with its signer added; `content` outlives the call.
+    // SAFETY: `cms` is a partial `SignedData` with its signers added; `content` outlives the call.
     let ok =
         unsafe { super::cms_ffi::CMS_final(cms.as_ptr(), content.0, ptr::null_mut(), CMS_BINARY) };
     if ok != 1 {
@@ -296,12 +308,14 @@ pub fn verify(
         if let Err(reason) = ensure_signing_certificate(&signer) {
             return Ok(Err(reason.to_string()));
         }
-        first.get_or_insert(signer);
+        if first.is_none() {
+            let signing_time = get_attr(each, OID_SIGNING_TIME)?.and_then(|time| rfc3339(&time));
+            first = Some((signer, signing_time));
+        }
     }
-    let Some(signer) = first else {
+    let Some((signer, signing_time)) = first else {
         crypto_bail!("CMS: the SignedData has no signer");
     };
-    let signing_time = get_attr(signer_infos[0], OID_SIGNING_TIME)?.and_then(|time| rfc3339(&time));
     Ok(Ok(VerifiedSignature {
         signer,
         signing_time,
@@ -625,6 +639,69 @@ mod tests {
             .unwrap_err();
         let der = sign(&signer, &signer_key, b"x", false, MessageDigest::sha256()).unwrap();
         verify(&der, None, &[signer]).unwrap().unwrap();
+    }
+
+    #[test]
+    fn every_signer_needs_a_signing_certificate() {
+        let rsa = || PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        let usage = |build: fn(&mut KeyUsageExtension) -> &mut KeyUsageExtension| {
+            let mut extension = KeyUsageExtension::new();
+            build(&mut extension).critical();
+            extension.build().unwrap()
+        };
+        let (first, first_key) = ca_with("first", rsa(), Some(usage(|k| k.digital_signature())));
+        let (second, second_key) = ca_with("second", rsa(), Some(usage(|k| k.digital_signature())));
+        let (encrypter, encrypter_key) =
+            ca_with("encrypter", rsa(), Some(usage(|k| k.key_encipherment())));
+        let trusted = [first.clone(), second.clone(), encrypter.clone()];
+        let both = sign_with(
+            &[(&first, &first_key), (&second, &second_key)],
+            b"x",
+            false,
+            MessageDigest::sha256(),
+        )
+        .unwrap();
+        verify(&both, None, &trusted).unwrap().unwrap();
+        assert_eq!(signer_algorithms(&both).unwrap().len(), 2);
+        // the second signer's certificate may not sign: the signature is valid but refused
+        let mixed = sign_with(
+            &[(&first, &first_key), (&encrypter, &encrypter_key)],
+            b"x",
+            false,
+            MessageDigest::sha256(),
+        )
+        .unwrap();
+        let reason = verify(&mixed, None, &trusted).unwrap().unwrap_err();
+        assert!(
+            reason.contains("keyUsage") || reason.contains("sign"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn the_declared_algorithms_are_read_from_the_messages() {
+        let (cert, key) = ca("a");
+        let der = sign(&cert, &key, b"x", false, MessageDigest::sha384()).unwrap();
+        let signers = signer_algorithms(&der).unwrap();
+        assert_eq!(
+            signers,
+            [SignerAlgorithms {
+                digest: Nid::SHA384,
+                scheme: SignatureScheme::RsaPkcs1v15
+            }]
+        );
+        let der = envelope(&[cert], b"x", Cipher::aes_128_cbc()).unwrap();
+        let algorithms = envelope_algorithms(&der).unwrap();
+        assert_eq!(algorithms.content_cipher, Nid::AES_128_CBC);
+        assert_eq!(
+            algorithms.key_transports,
+            [KeyTransport {
+                algorithm: Nid::RSAESOAEP,
+                oaep: Some((Nid::SHA256, Nid::SHA256))
+            }]
+        );
+        signer_algorithms(&der).unwrap_err();
+        envelope_algorithms(b"not asn1").unwrap_err();
     }
 
     #[test]

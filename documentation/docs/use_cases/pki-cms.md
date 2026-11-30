@@ -37,10 +37,12 @@ carry binary fields as base64url without padding ([RFC 4648], Section 5). The bo
   step of the decryption failed. The content encryption is AES-CBC, which is not authenticated:
   sign before encrypting when integrity matters. Only `EnvelopedData` with the algorithms above
   and at most 64 recipients is accepted, checked before the key is used.
-- The KMIP algorithm policy is applied to the hash of a signature, to AES-CBC and to RSA-OAEP
-  (SHA-256) when creating an envelope, and to the key itself. It is **not** applied to the
-  key-transport scheme and OAEP hash found in a message being opened, nor to the RSASSA-PKCS#1
-  v1.5 signature scheme. With the default ANSSI policy, which excludes CBC, envelopes are refused.
+- Every operation goes through the same KMIP algorithm policy as a KMIP `Sign`, `Encrypt` or
+  `Decrypt` naming the algorithms: the signature scheme (RSASSA-PKCS#1 v1.5 or PSS, ECDSA) and
+  its hash, the key-transport scheme (RSA-OAEP, PKCS#1 v1.5) with its OAEP and MGF1 hashes, and
+  the content cipher (AES-CBC) are read from the message being verified or opened as well as
+  chosen when signing or enveloping, and the key itself is checked. A refused algorithm answers
+  `422`. With the default ANSSI policy, which excludes CBC, envelopes are refused.
 - **Open** needs the recipient certificate linked to the private key: it selects the recipient
   of the message, so a key that is not a recipient is always refused. Without it OpenSSL answers
   a failed key transport with a random content key, and the CBC padding is valid about once in

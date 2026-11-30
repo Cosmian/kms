@@ -23,19 +23,29 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use cosmian_kms_access::access::Access;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::CryptographicUsageMask,
+        kmip_0::kmip_types::{
+            BlockCipherMode, CryptographicUsageMask, HashingAlgorithm, MaskGenerator, PaddingMethod,
+        },
         kmip_2_1::{
             KmipOperation,
             kmip_attributes::Attributes,
             kmip_operations::{Certify, CreateKeyPair},
-            kmip_types::{CertificateAttributes, CryptographicAlgorithm, UniqueIdentifier},
+            kmip_types::{
+                CertificateAttributes, CryptographicAlgorithm, DigitalSignatureAlgorithm,
+                UniqueIdentifier,
+            },
         },
         time_normalize,
     },
-    cosmian_kms_crypto::openssl::kmip_private_key_to_openssl,
+    cosmian_kms_crypto::openssl::{kmip_certificate_to_openssl, kmip_private_key_to_openssl},
     cosmian_kms_interfaces::ObjectHandle,
 };
-use openssl::hash::MessageDigest;
+use openssl::{
+    hash::MessageDigest,
+    pkey::{PKey, Private},
+    symm::Cipher,
+    x509::X509,
+};
 use serde_json::{Value, json};
 
 use super::{envelope, json_config, open, sign, verify};
@@ -45,7 +55,7 @@ use crate::{
         KMS,
         certificate::retrieve_issuer_private_key_and_certificate,
         operations::{
-            cms::{cms_open, cms_sign},
+            cms::{cms_envelope, cms_open, cms_sign, cms_verify},
             disable_key::{KeyDisableRequest, set_keys_disabled},
         },
     },
@@ -53,6 +63,7 @@ use crate::{
     result::KResult,
     tests::test_utils::{https_clap_config, test_kms_with_config},
 };
+use cosmian_kms_server_database::reexport::cosmian_kms_crypto::openssl::cms as crypto_cms;
 
 const SIGNER: &str = "cms-signer";
 const OTHER: &str = "cms-other";
@@ -99,8 +110,13 @@ async fn certify(kms: &KMS, uid: &str, owner: &UserId) -> KResult<()> {
 
 /// A KMS with the self-signed certificates `cms-signer` and `cms-other` (default user).
 async fn make_kms(tsa_uid: Option<&str>) -> KResult<Arc<KMS>> {
+    make_kms_with_config(config(tsa_uid)).await
+}
+
+/// [`make_kms`] with the configuration `conf`.
+async fn make_kms_with_config(conf: ClapConfig) -> KResult<Arc<KMS>> {
     cosmian_logger::log_init(None);
-    let kms = Box::pin(test_kms_with_config(config(tsa_uid))).await?;
+    let kms = Box::pin(test_kms_with_config(conf)).await?;
     let owner = UserId::from(kms.params.default_username.as_str());
     certify(&kms, SIGNER, &owner).await?;
     certify(&kms, OTHER, &owner).await?;
@@ -862,5 +878,312 @@ async fn malformed_requests_are_rejected() -> KResult<()> {
     )
     .await;
     assert!(status.is_client_error(), "{status}");
+    Ok(())
+}
+
+// --- KMIP algorithm policy on every CMS operation ---------------------------------------------
+
+/// A policy that restricts one parameter family of a `CUSTOM` KMIP policy.
+type Policy = fn(&mut crate::config::KmipPolicyConfig);
+
+/// The operations a policy refuses.
+#[derive(Debug, PartialEq, Eq)]
+struct Refused {
+    sign: bool,
+    verify: bool,
+    envelope: bool,
+    open: bool,
+}
+
+/// The certificate and private key of the KMS object `uid`.
+async fn material(kms: &KMS, uid: &str) -> KResult<(X509, PKey<Private>)> {
+    let (key, cert) = Box::pin(retrieve_issuer_private_key_and_certificate(
+        None,
+        Some(ObjectHandle::from(uid)),
+        kms,
+        &owner(kms),
+    ))
+    .await?;
+    Ok((
+        kmip_certificate_to_openssl(cert.object())?,
+        kmip_private_key_to_openssl(key.object())?,
+    ))
+}
+
+/// Which of the four operations `policy` refuses, with messages built outside the policy
+/// (RSASSA-PKCS1-v1_5 with SHA-256, and RSAES-OAEP SHA-256 with AES-256-CBC).
+async fn refused_by(policy: Option<Policy>) -> KResult<Refused> {
+    let mut conf = config(None);
+    if let Some(policy) = policy {
+        conf.kmip_policy.policy_id = Some("CUSTOM".to_owned());
+        policy(&mut conf.kmip_policy);
+    }
+    let kms = make_kms_with_config(conf).await?;
+    let owner = owner(&kms);
+    let key = key_uid(&kms, SIGNER).await?;
+    let (cert, private_key) = material(&kms, SIGNER).await?;
+    let signed = crypto_cms::sign(&cert, &private_key, b"x", false, MessageDigest::sha256())?;
+    let sealed = crypto_cms::envelope(std::slice::from_ref(&cert), b"x", Cipher::aes_256_cbc())?;
+    let digest = MessageDigest::sha256();
+    Ok(Refused {
+        sign: Box::pin(cms_sign(&kms, &key, b"x".to_vec(), false, digest, &owner))
+            .await
+            .is_err(),
+        verify: cms_verify(&kms, &signed, None, SIGNER, &owner)
+            .await
+            .is_err(),
+        envelope: cms_envelope(
+            &kms,
+            &[SIGNER.to_owned()],
+            b"x",
+            Cipher::aes_256_cbc(),
+            &owner,
+        )
+        .await
+        .is_err(),
+        open: Box::pin(cms_open(&kms, &key, sealed, &owner))
+            .await
+            .is_err(),
+    })
+}
+
+const fn works() -> Refused {
+    Refused {
+        sign: false,
+        verify: false,
+        envelope: false,
+        open: false,
+    }
+}
+
+#[tokio::test]
+async fn without_a_policy_and_with_a_policy_allowing_the_algorithms_everything_works() -> KResult<()>
+{
+    assert_eq!(refused_by(None).await?, works());
+    assert_eq!(
+        refused_by(Some(|policy| {
+            let list = &mut policy.allowlists;
+            list.hashes = Some(vec![HashingAlgorithm::SHA256]);
+            list.mgf_hashes = Some(vec![HashingAlgorithm::SHA256]);
+            list.mask_generators = Some(vec![MaskGenerator::MFG1]);
+            list.block_cipher_modes = Some(vec![BlockCipherMode::CBC]);
+            list.padding_methods = Some(vec![
+                PaddingMethod::PKCS1v15,
+                PaddingMethod::OAEP,
+                PaddingMethod::PKCS5,
+            ]);
+            list.signature_algorithms =
+                Some(vec![DigitalSignatureAlgorithm::SHA256WithRSAEncryption]);
+        }))
+        .await?,
+        works()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_policy_without_pkcs1v15_refuses_the_pkcs1v15_signature_scheme() -> KResult<()> {
+    assert_eq!(
+        refused_by(Some(|policy| {
+            policy.allowlists.padding_methods =
+                Some(vec![PaddingMethod::OAEP, PaddingMethod::PKCS5]);
+        }))
+        .await?,
+        Refused {
+            sign: true,
+            verify: true,
+            ..works()
+        }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_policy_without_oaep_refuses_the_key_transport() -> KResult<()> {
+    assert_eq!(
+        refused_by(Some(|policy| {
+            policy.allowlists.padding_methods =
+                Some(vec![PaddingMethod::PKCS1v15, PaddingMethod::PKCS5]);
+        }))
+        .await?,
+        Refused {
+            envelope: true,
+            open: true,
+            ..works()
+        }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_policy_without_cbc_refuses_the_content_cipher() -> KResult<()> {
+    assert_eq!(
+        refused_by(Some(|policy| {
+            policy.allowlists.block_cipher_modes = Some(vec![BlockCipherMode::GCM]);
+        }))
+        .await?,
+        Refused {
+            envelope: true,
+            open: true,
+            ..works()
+        }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_policy_without_sha256_refuses_every_operation_using_it() -> KResult<()> {
+    assert_eq!(
+        refused_by(Some(|policy| {
+            policy.allowlists.hashes =
+                Some(vec![HashingAlgorithm::SHA384, HashingAlgorithm::SHA512]);
+        }))
+        .await?,
+        Refused {
+            sign: true,
+            verify: true,
+            envelope: true,
+            open: true
+        }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_policy_without_the_mgf1_hash_refuses_the_key_transport() -> KResult<()> {
+    assert_eq!(
+        refused_by(Some(|policy| {
+            policy.allowlists.mgf_hashes = Some(vec![HashingAlgorithm::SHA512]);
+        }))
+        .await?,
+        Refused {
+            envelope: true,
+            open: true,
+            ..works()
+        }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_policy_without_the_signature_algorithm_refuses_signing_and_verifying() -> KResult<()> {
+    assert_eq!(
+        refused_by(Some(|policy| {
+            policy.allowlists.signature_algorithms =
+                Some(vec![DigitalSignatureAlgorithm::SHA384WithRSAEncryption]);
+        }))
+        .await?,
+        Refused {
+            sign: true,
+            verify: true,
+            ..works()
+        }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_endpoint_answers_422_when_the_policy_refuses() -> KResult<()> {
+    let mut conf = config(None);
+    conf.kmip_policy.policy_id = Some("CUSTOM".to_owned());
+    conf.kmip_policy.allowlists.padding_methods = Some(vec![PaddingMethod::OAEP]);
+    let kms = make_kms_with_config(conf).await?;
+    let app = app!(kms);
+    let key = key_uid(&kms, SIGNER).await?;
+    let (status, body) = post(
+        &app,
+        "/v1/cms/sign",
+        &json!({"signing_key_id": key, "data": b64(b"x")}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    Ok(())
+}
+
+/// The RSASSA-PSS signature of the `openssl` command is verified by default and refused by a
+/// policy that does not allow PSS.
+#[tokio::test]
+async fn an_rsa_pss_signature_is_refused_by_a_policy_without_pss() -> KResult<()> {
+    let verify_with = |policy: Option<Policy>| async move {
+        let mut conf = config(None);
+        if let Some(policy) = policy {
+            conf.kmip_policy.policy_id = Some("CUSTOM".to_owned());
+            policy(&mut conf.kmip_policy);
+        }
+        let kms = make_kms_with_config(conf).await?;
+        let dir = workdir(&kms, &[SIGNER]).await?;
+        std::fs::write(dir.path().join("data.bin"), b"x").unwrap();
+        let (ok, text) = openssl(
+            dir.path(),
+            &[
+                "cms",
+                "-sign",
+                "-binary",
+                "-nodetach",
+                "-in",
+                "data.bin",
+                "-outform",
+                "DER",
+                "-out",
+                "pss.der",
+                "-signer",
+                "cms-signer.pem",
+                "-inkey",
+                "cms-signer.key",
+                "-keyopt",
+                "rsa_padding_mode:pss",
+            ],
+        );
+        assert!(ok, "{text}");
+        let der = std::fs::read(dir.path().join("pss.der")).unwrap();
+        KResult::Ok(cms_verify(&kms, &der, None, SIGNER, &owner(&kms)).await)
+    };
+    let default = verify_with(None).await?;
+    default?.unwrap();
+    let refused = verify_with(Some(|policy| {
+        policy.allowlists.padding_methods = Some(vec![
+            PaddingMethod::PKCS1v15,
+            PaddingMethod::OAEP,
+            PaddingMethod::PKCS5,
+        ]);
+    }))
+    .await?;
+    refused.unwrap_err();
+    Ok(())
+}
+
+/// The PKCS#1 v1.5 key transport that OpenSSL chooses by default is opened only when the policy
+/// allows it (non-FIPS builds only: FIPS builds never accept it).
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn a_pkcs1v15_key_transport_is_refused_by_a_policy_without_pkcs1v15() -> KResult<()> {
+    let open_with = |policy: Option<Policy>| async move {
+        let mut conf = config(None);
+        if let Some(policy) = policy {
+            conf.kmip_policy.policy_id = Some("CUSTOM".to_owned());
+            policy(&mut conf.kmip_policy);
+        }
+        let kms = make_kms_with_config(conf).await?;
+        let (cert, _) = material(&kms, SIGNER).await?;
+        let mut certs = openssl::stack::Stack::<X509>::new().unwrap();
+        certs.push(cert).unwrap();
+        let sealed = openssl::cms::CmsContentInfo::encrypt(
+            &certs,
+            b"x",
+            Cipher::aes_256_cbc(),
+            openssl::cms::CMSOptions::BINARY,
+        )
+        .unwrap()
+        .to_der()
+        .unwrap();
+        let key = key_uid(&kms, SIGNER).await?;
+        KResult::Ok(Box::pin(cms_open(&kms, &key, sealed, &owner(&kms))).await)
+    };
+    assert_eq!(open_with(None).await??.as_slice(), b"x");
+    let refused = open_with(Some(|policy| {
+        policy.allowlists.padding_methods = Some(vec![PaddingMethod::OAEP, PaddingMethod::PKCS5]);
+    }))
+    .await?;
+    refused.unwrap_err();
     Ok(())
 }

@@ -786,6 +786,22 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn oaep_without_parameters_means_sha1() {
+        // AlgorithmIdentifier { id-RSAES-OAEP } without parameters (RFC 8017 appendix A.2.1)
+        let der = [
+            0x30, 0x0b, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x07,
+        ];
+        let (_, alg) = der_element(&der).unwrap();
+        assert_eq!(
+            key_transport(&alg).unwrap(),
+            KeyTransport {
+                algorithm: Nid::RSAESOAEP,
+                oaep: Some((Nid::SHA1, Nid::SHA1))
+            }
+        );
+    }
+
     fn self_signed(cn: &str) -> (X509, PKey<Private>) {
         let key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
         let mut name = X509NameBuilder::new().unwrap();
