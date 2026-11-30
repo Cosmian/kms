@@ -821,3 +821,45 @@ async fn test_sqlite_compatible_rollback_keeps_newer_db_version() -> DbResult<()
     );
     Ok(())
 }
+
+/// A crashed newer upgrade (`db_version` still at 5.30.0, `upgrading_to = 5.31.0`) is refused
+/// untouched by 5.30.0, then resumed and cleared by 5.31.0.
+#[tokio::test]
+async fn test_sqlite_crashed_newer_upgrade_refused_until_resumed() -> DbResult<()> {
+    let (_directory, path) = copy_fixture("5.29.0")?;
+    let (pool, _) = SqlitePool::instantiate_at_version(&path, false, Some(1), "5.30.0").await?;
+    drop(pool);
+
+    seed_parameters(
+        &path,
+        &[("db_state", "\"upgrading\""), ("upgrading_to", "5.31.0")],
+    )?;
+    let before_refusal = fs::read(&path)?;
+    let error = SqlitePool::instantiate_at_version(&path, false, Some(1), "5.30.0")
+        .await
+        .err()
+        .ok_or_else(|| db_error!("5.30.0 must refuse a crashed 5.31.0 upgrade"))?;
+    db_ensure!(
+        error.to_string().contains("5.31.0") && error.to_string().contains("mid-migration"),
+        "Unexpected error: {error}"
+    );
+    db_ensure!(
+        fs::read(&path)? == before_refusal,
+        "Refusing a crashed 5.31.0 upgrade modified the SQLite file"
+    );
+
+    let (pool, applied) =
+        SqlitePool::instantiate_at_version(&path, false, Some(1), "5.31.0").await?;
+    expect_steps(&applied, &[])?;
+    assert_ready(&pool, "5.31.0").await?;
+    db_ensure!(
+        DbParameters::get_parameter(&pool, "upgrading_to")
+            .await?
+            .is_none(),
+        "Resuming 5.31.0 must delete upgrading_to"
+    );
+    drop(pool);
+
+    let (pool, _) = SqlitePool::instantiate_at_version(&path, false, Some(1), "5.30.0").await?;
+    assert_ready(&pool, "5.31.0").await
+}

@@ -1252,6 +1252,13 @@ impl DbParameters for MySqlPool {
             .map_err(DbError::from)?;
         Ok(())
     }
+
+    async fn delete_parameter(&self, name: &str) -> DbResult<()> {
+        let mut conn = self.get_configured_conn().await?;
+        let sql = get_mysql_query!("delete-parameter");
+        conn.exec_drop(sql, (name,)).await.map_err(DbError::from)?;
+        Ok(())
+    }
 }
 
 impl Migrate for MySqlPool {

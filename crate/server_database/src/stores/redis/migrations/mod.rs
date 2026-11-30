@@ -13,7 +13,7 @@ use crate::{
         RedisWithFindex,
         migrate::{
             DbParameters, MIGRATION_LOCK_TIMEOUT, MIGRATION_STEPS, Migrate, MigrationStep,
-            wait_for_migration_lock,
+            UPGRADING_TO_PARAM, wait_for_migration_lock,
         },
         redis::{
             objects_db::{ACTIVE_KEY_COUNT_KEY, LIVE_COUNT_KEY},
@@ -119,6 +119,18 @@ impl DbParameters for RedisWithFindex {
 
         Ok(())
     }
+
+    async fn delete_parameter(&self, name: &str) -> DbResult<()> {
+        redis::cmd("DEL")
+            .arg(name)
+            .query_async::<()>(&mut self.mgr.clone())
+            .await
+            .map_err(|e| {
+                DbError::DatabaseError(format!("Failed to delete database parameter '{name}': {e}"))
+            })?;
+
+        Ok(())
+    }
 }
 
 impl Migrate for RedisWithFindex {
@@ -142,6 +154,7 @@ impl Migrate for RedisWithFindex {
             .arg(REDIS_KDF_SALT_KEY)
             .arg("db_version")
             .arg("min_compatible_version")
+            .arg(UPGRADING_TO_PARAM)
             .arg("db_state")
             .arg(LIVE_COUNT_KEY)
             .arg(ACTIVE_KEY_COUNT_KEY);

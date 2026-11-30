@@ -1668,6 +1668,13 @@ impl DbParameters for PgPool {
             .map_err(DbError::from)?;
         Ok(())
     }
+
+    async fn delete_parameter(&self, name: &str) -> DbResult<()> {
+        let client = pg_get_client(&self.pool).await?;
+        let sql = get_pgsql_query!("delete-parameter");
+        client.execute(sql, &[&name]).await.map_err(DbError::from)?;
+        Ok(())
+    }
 }
 
 impl Migrate for PgPool {

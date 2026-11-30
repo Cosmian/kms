@@ -1372,6 +1372,26 @@ impl DbParameters for SqlitePool {
         })
         .await
     }
+
+    async fn delete_parameter(&self, name: &str) -> DbResult<()> {
+        let delete_param: &'static str = get_sqlite_query!("delete-parameter");
+        retry_on_transient_lock(|| {
+            let name = name.to_owned();
+            async move {
+                self.writer
+                    .call(
+                        move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                            let tx = c.transaction()?;
+                            tx.execute(delete_param, rusqlite::params![name])?;
+                            tx.commit()?;
+                            Ok(())
+                        },
+                    )
+                    .await
+            }
+        })
+        .await
+    }
 }
 
 impl Migrate for SqlitePool {
