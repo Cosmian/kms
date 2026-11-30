@@ -2681,13 +2681,16 @@ Manage certificates. Create, import, destroy and revoke. Encrypt and decrypt dat
 - a PKCS12 file containing a certificate, a private key and possibly a chain (pkcs12)
 - the Mozilla Common CA Database (CCADB - fetched by the CLI before import) (ccadb)
 
-**`revoke`** [[13.9]](#139-ckms-certificates-revoke)  Revoke a certificate
+**`list-expiring`** [[13.9]](#139-ckms-certificates-list-expiring)  List the certificates that expire soon, soonest first: the certificates you own or hold a
+grant on (all of them for a Crypto Officer). Already expired certificates are listed too.
 
-**`destroy`** [[13.10]](#1310-ckms-certificates-destroy)  Destroy a certificate
+**`revoke`** [[13.10]](#1310-ckms-certificates-revoke)  Revoke a certificate
 
-**`set-rotation-policy`** [[13.11]](#1311-ckms-certificates-set-rotation-policy)  Set the automatic rotation policy on a certificate (interval, offset, keyset name)
+**`destroy`** [[13.11]](#1311-ckms-certificates-destroy)  Destroy a certificate
 
-**`validate`** [[13.12]](#1312-ckms-certificates-validate)  Validate a certificate
+**`set-rotation-policy`** [[13.12]](#1312-ckms-certificates-set-rotation-policy)  Set the automatic rotation policy on a certificate (interval, offset, keyset name)
+
+**`validate`** [[13.13]](#1313-ckms-certificates-validate)  Validate a certificate
 
 ---
 
@@ -2929,7 +2932,29 @@ Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-k
 
 ---
 
-## 13.9 ckms certificates revoke
+## 13.9 ckms certificates list-expiring
+
+List the certificates that expire soon, soonest first: the certificates you own or hold a
+grant on (all of them for a Crypto Officer). Already expired certificates are listed too.
+
+### Usage
+`ckms certificates list-expiring [options]`
+### Arguments
+`--days <DAYS>` List the certificates whose `notAfter` is within this number of days
+
+`--issuer <ISSUER_UID>` Only the certificates issued by this CA certificate (its unique identifier)
+
+`--subject-contains <TEXT>` Only the certificates whose subject contains this text (case-insensitive)
+
+`--page <PAGE>` Page number, starting at 1
+
+`--page-size <PAGE_SIZE>` Certificates per page (at most 1000)
+
+
+
+---
+
+## 13.10 ckms certificates revoke
 
 Revoke a certificate
 
@@ -2949,7 +2974,7 @@ Revoke a certificate
 
 ---
 
-## 13.10 ckms certificates destroy
+## 13.11 ckms certificates destroy
 
 Destroy a certificate
 
@@ -2971,7 +2996,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 13.11 ckms certificates set-rotation-policy
+## 13.12 ckms certificates set-rotation-policy
 
 Set the automatic rotation policy on a certificate (interval, offset, keyset name)
 
@@ -2990,7 +3015,7 @@ Set the automatic rotation policy on a certificate (interval, offset, keyset nam
 
 ---
 
-## 13.12 ckms certificates validate
+## 13.13 ckms certificates validate
 
 Validate a certificate
 
