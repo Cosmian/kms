@@ -262,30 +262,28 @@ pub(crate) async fn wait_and_bind(
     mut is_bound: impl AsyncFnMut() -> KResult<bool>,
     mut try_bind_under_lock: impl AsyncFnMut() -> KResult<Option<KResult<()>>>,
 ) -> KResult<()> {
+    let start = tokio::time::Instant::now();
     let mut logged_wait = false;
-    tokio::time::timeout(max_wait, async {
-        loop {
-            if is_bound().await? {
-                return Ok(());
-            }
-            if let Some(outcome) = try_bind_under_lock().await? {
-                return outcome;
-            }
-            if !logged_wait {
-                info!("waiting for another server instance to finish binding stored objects");
-                logged_wait = true;
-            }
-            // Poll interval while another KMS replica holds the row-binding cluster lock.
-            tokio::time::sleep(poll_interval).await;
+    loop {
+        if is_bound().await? {
+            return Ok(());
         }
-    })
-    .await
-    .map_err(|error| {
-        KmsError::ServerError(format!(
-            "timed out after {max_wait:?} waiting for lock '{BIND_STORED_OBJECTS_LOCK}' while \
-             another KMS instance binds stored objects ({error})"
-        ))
-    })?
+        if let Some(outcome) = try_bind_under_lock().await? {
+            return outcome;
+        }
+        if start.elapsed() >= max_wait {
+            return Err(KmsError::ServerError(format!(
+                "timed out after {max_wait:?} waiting for lock '{BIND_STORED_OBJECTS_LOCK}' \
+                 while another KMS instance binds stored objects"
+            )));
+        }
+        if !logged_wait {
+            info!("waiting for another server instance to finish binding stored objects");
+            logged_wait = true;
+        }
+        // Poll interval while another KMS replica holds the row-binding cluster lock.
+        tokio::time::sleep(poll_interval).await;
+    }
 }
 
 async fn marker_matches(kms: &KMS, kek: &str) -> KResult<bool> {

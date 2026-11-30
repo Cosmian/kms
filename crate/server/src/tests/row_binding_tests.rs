@@ -484,5 +484,18 @@ async fn test_wait_and_bind_waits_for_peer_and_fails_closed() -> KResult<()> {
         timeout_err.contains("timed out") && timeout_err.contains("bind-stored-objects"),
         "{timeout_err}"
     );
+
+    // 4. An acquired scan that runs longer than `max_wait` must never be cancelled mid-flight.
+    wait_and_bind(
+        Duration::from_millis(10),
+        Duration::from_millis(5),
+        async || Ok(false),
+        async || {
+            // Simulate a long active scan exceeding the peer-wait deadline once acquired.
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            Ok(Some(Ok(())))
+        },
+    )
+    .await?;
     Ok(())
 }
