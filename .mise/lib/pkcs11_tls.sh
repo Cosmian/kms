@@ -143,6 +143,10 @@ pkcs11_tls_provision_key_cert() {
 # pointed at libcosmian_pkcs11 (which reads the KMS URL from CKMS_CONF). Hand it to the server
 # process only (OPENSSL_CONF=<outfile> <server> ...): never export it to the whole test script.
 # Usage: pkcs11_tls_write_openssl_conf <outfile>
+# `pkcs11-module-quirks = no-operation-state`: libcosmian_pkcs11 has no C_GetOperationState. Without the quirk,
+# pkcs11-provider 0.5 calls it whenever OpenSSL duplicates a signing context (every TLS 1.2 ServerKeyExchange)
+# and leaves its error on the OpenSSL error queue; SSL_get_error() then reports the pending handshake as a
+# fatal SSL error and nginx drops the connection (seen on Linux/nix CI, not on macOS).
 pkcs11_tls_write_openssl_conf() {
   local outfile="$1" provider_module pkcs11_lib
   provider_module="$(pkcs11_tls_find_provider)"
@@ -163,6 +167,7 @@ activate = 1
 [pkcs11_sect]
 module = ${provider_module}
 pkcs11-module-path = ${pkcs11_lib}
+pkcs11-module-quirks = no-operation-state
 activate = 1
 EOF
 }
