@@ -32,6 +32,36 @@ const MAX_LOCATE_ITEMS: i32 = 1000;
 /// unbounded offset would make every Locate scan and discard that many rows.
 const MAX_LOCATE_OFFSET_ITEMS: usize = 1_000_000;
 
+/// HSM uids `user` may see, or `None` when no restriction applies (HSM administrator, or no HSM).
+///
+/// HSMs record no per-user permissions: a user who is not an HSM admin only sees the HSM
+/// keys granted to them. Resolving those grants first lets the HSM store look up just these
+/// keys, so every store returns only visible rows and a query limit never under-fills a page.
+pub(crate) async fn hsm_granted_uids(
+    kms: &KMS,
+    user: &UserId,
+) -> KResult<Option<Arc<BTreeSet<String>>>> {
+    let is_hsm_admin = kms
+        .params
+        .hsm_instances
+        .iter()
+        .any(|inst| inst.admin.iter().any(|a| a == "*" || a == user));
+    if is_hsm_admin || kms.params.hsm_instances.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Arc::new(
+        kms.database
+            .list_user_operations_granted(user)
+            .await?
+            .into_iter()
+            .filter(|(uid, (_, _, ops))| {
+                !ops.is_empty() && ObjectHandle::from(uid.as_str()).is_hsm()
+            })
+            .map(|(uid, _)| uid)
+            .collect::<BTreeSet<_>>(),
+    )))
+}
+
 pub(crate) async fn locate(
     kms: &KMS,
     request: Locate,
@@ -89,32 +119,10 @@ pub(crate) async fn locate(
             unique_identifier: None,
         });
     }
-    let is_hsm_admin = kms
-        .params
-        .hsm_instances
-        .iter()
-        .any(|inst| inst.admin.iter().any(|a| a == "*" || a == user));
     let query_limit = offset.checked_add(effective_max).ok_or_else(|| {
         KmsError::InvalidRequest("OffsetItems and MaximumItems are too large".to_owned())
     })?;
-    // HSMs record no per-user permissions: a user who is not an HSM admin only sees the HSM
-    // keys granted to them. Resolving those grants first lets the HSM store look up just these
-    // keys, so every store returns only visible rows and `query_limit` never under-fills a page.
-    let hsm_granted_uids = if is_hsm_admin || kms.params.hsm_instances.is_empty() {
-        None
-    } else {
-        Some(Arc::new(
-            kms.database
-                .list_user_operations_granted(user)
-                .await?
-                .into_iter()
-                .filter(|(uid, (_, _, ops))| {
-                    !ops.is_empty() && ObjectHandle::from(uid.as_str()).is_hsm()
-                })
-                .map(|(uid, _)| uid)
-                .collect::<BTreeSet<_>>(),
-        ))
-    };
+    let hsm_granted_uids = hsm_granted_uids(kms, user).await?;
     let find_options = FindOptions {
         limit: Some(query_limit),
         destroyed: if include_destroyed {
