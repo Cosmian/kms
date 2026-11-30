@@ -115,7 +115,7 @@ fn sign_with(
 
 /// The certificate of a verified signer, which OpenSSL located among the message's certificates.
 #[expect(unsafe_code, reason = "OpenSSL CMS FFI")] // SAFETY: OpenSSL FFI; justified at each unsafe block
-fn signer_certificate(si: *mut CMS_SignerInfo) -> CryptoResult<X509> {
+pub(super) fn signer_certificate(si: *mut CMS_SignerInfo) -> CryptoResult<X509> {
     let mut signer: *mut openssl_sys::X509 = ptr::null_mut();
     // SAFETY: `si` is live; only the `signer` out-parameter is requested.
     unsafe {
@@ -137,7 +137,7 @@ fn signer_certificate(si: *mut CMS_SignerInfo) -> CryptoResult<X509> {
 /// The `SignerInfo`s of the `SignedData` `cms` (1 to [`MAX_SIGNERS`]); the pointers are valid
 /// while `cms` is.
 #[expect(unsafe_code, reason = "OpenSSL CMS FFI")] // SAFETY: OpenSSL FFI; justified at each unsafe block
-fn signer_infos(cms: &CmsContentInfo) -> CryptoResult<Vec<*mut CMS_SignerInfo>> {
+pub(super) fn signer_infos(cms: &CmsContentInfo) -> CryptoResult<Vec<*mut CMS_SignerInfo>> {
     // SAFETY: `cms` is live; the returned stack is owned by it.
     let stack = unsafe { super::cms_ffi::CMS_get0_SignerInfos(cms.as_ptr()) };
     if stack.is_null() {
@@ -200,7 +200,7 @@ pub struct SignerAlgorithms {
 }
 
 /// The signature scheme declared by the `SignerInfo` `si`.
-fn signature_scheme(si: *mut CMS_SignerInfo) -> CryptoResult<SignatureScheme> {
+pub(super) fn signature_scheme(si: *mut CMS_SignerInfo) -> CryptoResult<SignatureScheme> {
     Ok(match signer_signature_algorithm(si) {
         Nid::RSAENCRYPTION
         | Nid::SHA256WITHRSAENCRYPTION

@@ -96,6 +96,17 @@ unsafe extern "C" {
     /// `CMS_get0_content` — pointer to the encapsulated content (`*ptr` null when detached).
     pub(crate) fn CMS_get0_content(cms: *mut CMS_ContentInfo) -> *mut *mut ASN1_OCTET_STRING;
 
+    /// `CMS_get0_eContentType` — the encapsulated content type of a `SignedData` (owned by
+    /// `cms`, do **not** free).
+    pub(crate) fn CMS_get0_eContentType(cms: *mut CMS_ContentInfo) -> *const ASN1_OBJECT;
+
+    /// `CMS_set1_eContentType` — set the encapsulated content type of a (partial) `SignedData`
+    /// (the object is copied). Returns 1 on success.
+    pub(crate) fn CMS_set1_eContentType(
+        cms: *mut CMS_ContentInfo,
+        oid: *const ASN1_OBJECT,
+    ) -> c_int;
+
     /// `CMS_add1_recipient_cert` — add a recipient to a (partial) `EnvelopedData`.
     ///
     /// Returns the new `CMS_RecipientInfo` (owned by `cms`, do **not** free) or null on error.
