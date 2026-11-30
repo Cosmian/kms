@@ -287,9 +287,15 @@ shared libraries here: `/usr/local/cosmian/lib/ossl-modules`.
     https://package.cosmian.com/kms/5.30.0/windows/x86_64/non-fips/static-openssl/cosmian-kms-server-non-fips-static-openssl_5.30.0_x86_64.exe
     ```
 
-    Run the installer to install Eviden KMS Server. The installer will:
-    - Install the KMS server with integrated web UI
-    - Set up the configuration file at `C:\Users\<username>\AppData\Local\Eviden KMS Server\kms.toml`
+    Run the installer to install Cosmian KMS Server (it needs Administrator rights). The installer will:
+    - Install the KMS server with integrated web UI in `C:\Program Files\Cosmian KMS Server`
+      (the directory is fixed: `/D=` is ignored, because the service runs as `LocalSystem` and its
+      directory must not be writable by standard users)
+    - Set up the configuration file at `C:\Program Files\Cosmian KMS Server\kms.toml`
+    - Store the SQLite database in `C:\Program Files\Cosmian KMS Server\data` and the rolling logs in
+      `C:\Program Files\Cosmian KMS Server\logs`; `data`, `logs` and `kms.toml` are readable only by
+      `SYSTEM` and Administrators
+    - Register and start the `CosmianKMS` Windows service (automatic start, restarted after a failure)
 
     After installation, you can run the server:
 
@@ -298,7 +304,7 @@ shared libraries here: `/usr/local/cosmian/lib/ossl-modules`.
     ```
 
     - The KMS UI is available at `http://localhost:9998/ui`
-    - The server uses the configuration file located at `C:\Users\<username>\AppData\Local\Eviden KMS Server\kms.toml`
+    - The server uses the configuration file located at `C:\Program Files\Cosmian KMS Server\kms.toml`
     - See the [server configuration](../configuration/server_configuration_file.md) for more information
 
     A FIPS 140-3 server installer is also available:
@@ -312,3 +318,40 @@ shared libraries here: `/usr/local/cosmian/lib/ossl-modules`.
     `OPENSSL_CONF_INCLUDE` in its own environment (no machine-wide variables are set). To run the
     server from a console, use `<install dir>\openssl\cosmian_kms_fips.cmd -c <install dir>\kms.toml`
     instead of `cosmian_kms`: the FIPS server refuses to start without the provider.
+
+    #### Windows service
+
+    ```powershell
+    sc query CosmianKMS          # state
+    Restart-Service CosmianKMS   # after editing kms.toml (elevated PowerShell)
+    sc stop CosmianKMS
+    sc start CosmianKMS
+    ```
+
+    A fresh installation listens on `127.0.0.1:9998` only: the server refuses to start unauthenticated on
+    another address. To accept remote clients, edit `hostname` in the `[http]` section of `kms.toml`,
+    configure an authentication method (or, for development only, set `insecure_allow_unauthenticated = true`),
+    restart the service, and open the port:
+
+    ```powershell
+    netsh advfirewall firewall add rule name="Cosmian KMS" dir=in action=allow protocol=TCP localport=9998
+    ```
+
+    The server speaks plain HTTP unless TLS is configured in `kms.toml`.
+
+    #### Silent install, upgrade and uninstall
+
+    ```powershell
+    .\cosmian-kms-server-non-fips-static-openssl_5.30.0_x86_64.exe /S      # silent install
+    .\cosmian-kms-server-non-fips-static-openssl_5.30.0_x86_64.exe /S /NS  # also skip the shortcuts
+    & "C:\Program Files\Cosmian KMS Server\uninstall.exe" /S              # uninstall
+    ```
+
+    - **Upgrade**: run the new installer over the existing one. Your `kms.toml` is kept, the new default
+      configuration is written to `kms.toml.new`, and a copy of `kms.toml`, `data` and `logs` is made in
+      `<previous install dir>.upgrade-backup` while the old version is replaced (removed once restored). Installations
+      made by earlier versions in `%LOCALAPPDATA%\Cosmian KMS Server` are moved to the new directory, and a
+      database that the old service created in `C:\Windows\System32\cosmian-kms\sqlite-data` is copied to
+      `C:\Program Files\Cosmian KMS Server\data\sqlite-data` (the original is left untouched).
+    - **Uninstall**: removes the service, the binaries and the logs, but **keeps** `data` (the key database).
+      Delete `C:\Program Files\Cosmian KMS Server\data` manually to remove all keys.

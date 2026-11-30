@@ -247,18 +247,35 @@ A KMS built without the `non-fips` feature only lets a token seal AES-GCM when t
 (FIPS 140-3 IG C.H). The `FIPS` simulator does not, so the KMS refuses an HSM-held AES-GCM `key_encryption_key`
 at startup (set `key_encryption_key_wrapping_algorithm` to a key-wrap algorithm on a token that offers one).
 
-The FIPS-build tests therefore run on Windows with:
+On Windows, a FIPS KMS loads the OpenSSL FIPS provider (`fips.dll`, 3.5.9, built by
+`.mise/scripts/windows/prepare_windows_fips_provider.ps1`) through `OPENSSL_CONF` / `OPENSSL_MODULES`. The simulator's
+SoftHSM2 backend runs its own (mingw) OpenSSL in the same process and would read the same `OPENSSL_CONF`, load the
+same `fips.dll` a second time and fail at login (`CKR_PIN_INCORRECT`, reported by the KMS as
+`Failed logging in. Return code: 160` on the first HSM operation). A FIPS KMS therefore removes `OPENSSL_CONF` from the
+`msvcrt.dll` environment before it loads a PKCS#11 library: an msvcrt-based backend then uses its default OpenSSL
+configuration, while the KMS keeps its FIPS one. Libraries built against the UCRT are not affected by this.
 
-- the **OpenSSL FIPS provider** (`fips.dll`, 3.5.9), built by `.mise/scripts/windows/prepare_windows_fips_provider.ps1`
-  and activated for the KMS through `OPENSSL_CONF` / `OPENSSL_MODULES`;
-- a **PKCS#11 IV shim** (`.mise/scripts/test/hsm/pkcs11_fips_iv_shim.c`) in front of the simulator, which plays a FIPS
-  module that generates the AES-GCM IV and refuses a caller IV. It also sets `SHIM_BACKEND_ISOLATE_OPENSSL`: the
-  SoftHSM2 backend runs OpenSSL in the same process and must not load the KMS's FIPS provider a second time
-  (SoftHSM2 then fails with `CKR_PIN_INCORRECT`). The shim logs each call to the file named by
-  `FIPS_IV_SHIM_MARKER`, which the scripts check (every GCM init got a zero IV buffer and returned a generated IV).
+The FIPS-build tests also use a **PKCS#11 IV shim** (`.mise/scripts/test/hsm/pkcs11_fips_iv_shim.c`) in front of the
+simulator, which plays a FIPS module that generates the AES-GCM IV and refuses a caller IV. The shim logs each call
+to the file named by `FIPS_IV_SHIM_MARKER`, which the scripts check (every GCM init got a zero IV buffer and returned
+a generated IV).
 
 This proves the KMS FIPS-mode policy and wiring on Windows; it does not make the build a validated module
-deployment. Without the shim, the simulator is only used to prove the refusal.
+deployment.
+
+### KMS build and simulator level
+
+The KMS build and the simulator `SECURITY_LEVEL` are independent. What the tests assert for each combination:
+
+| KMS build | Simulator | HSM-held KEK, `aes-gcm` (default) | HSM-held KEK, `aes-key-wrap` | Key-level HSM tests |
+|---|---|---|---|---|
+| non-FIPS | `NON_FIPS` | starts (KMS-chosen IV) | starts | every step runs |
+| FIPS | `FIPS` | refused: the IV must be generated inside the HSM (starts behind the IV shim) | refused: `AesKeyWrap` not offered | AES-KW and raw RSA/ECDSA steps skipped |
+| non-FIPS | `FIPS` | starts (the simulator forwards the KMS-chosen IV to SoftHSM2) | refused: `AesKeyWrap` not offered | AES-KW and raw RSA/ECDSA steps skipped |
+| FIPS | `NON_FIPS` | refused: the IV must be generated inside the HSM | starts | AES-KW and raw RSA/ECDSA steps run, AES-GCM refused |
+
+In all four, `cosmian_kms.exe` starts with `hsm_model = "idemia_sphere"` and no shim, and creates, uses (AES-CBC) and
+destroys an HSM-resident key.
 
 ## Testing
 
@@ -266,17 +283,23 @@ On a Windows host, with the simulator package in `<PACKAGE_DIR>`:
 
 ```powershell
 $env:IDEMIA_SIM_PACKAGE_DIR = '<PACKAGE_DIR>'
-.\.mise\scripts\windows\test_hsm_idemia.ps1          # NON_FIPS simulator, --features non-fips
-.\.mise\scripts\windows\test_hsm_idemia.ps1 -Fips    # FIPS simulator, FIPS build, IV shim
+.\.mise\scripts\windows\test_hsm_idemia.ps1                                  # non-FIPS build, NON_FIPS simulator
+.\.mise\scripts\windows\test_hsm_idemia.ps1 -Fips                            # FIPS build, FIPS simulator
+.\.mise\scripts\windows\test_hsm_idemia.ps1 -SimulatorLevel FIPS             # non-FIPS build, FIPS simulator
+.\.mise\scripts\windows\test_hsm_idemia.ps1 -Fips -SimulatorLevel NON_FIPS   # FIPS build, NON_FIPS simulator
 .\.mise\scripts\windows\test_hsm_other.ps1 [-Fips]   # hsm_model = other: SoftHSM2 behind the IV shim
 ```
 
 or, from Git Bash, `mise run test:hsm:idemia-sphere-simulator --variant <fips|non-fips>` and
 `mise run test:hsm:other --variant <fips|non-fips>` (on Windows these dispatch to the scripts above). The
-`test_hsm_idemia.ps1` script stages the simulator at the matching `SECURITY_LEVEL`, then runs the loader tests,
-the server HSM tests, the HSM test vectors, the KMS startup with an HSM-held KEK, the shared-server suite twice
-(without and with `KMS_HSM_KEK`), and finally starts `cosmian_kms.exe` with `hsm_model = "idemia_sphere"`. In
-`-Fips` mode it ends with the check that a module that does not generate the IV is refused.
+`test_hsm_idemia.ps1` script (re-)stages the simulator at the requested `SECURITY_LEVEL` (default: the one matching
+the build) and exports it as `HSM_SECURITY_LEVEL`. With a matching level it runs the loader tests, the server HSM
+tests, the HSM test vectors, the KMS startup with an HSM-held AES-GCM KEK and with an AES-KW KEK, the shared-server
+suite twice (without and with `KMS_HSM_KEK`), and starts `cosmian_kms.exe` with `hsm_model = "idemia_sphere"` and a
+KMIP smoke (create, AES-CBC encrypt/decrypt, destroy). In `-Fips` mode it then starts it again behind the IV shim and
+ends with the check that a module that does not generate the IV is refused. With the other level it runs the loader
+tests, the server HSM tests, both KEK startups and the `cosmian_kms.exe` start with its KMIP smoke, all without the
+shim.
 
 The Windows CI leg `windows-hsm-idemia` (`.github/workflows/test-group.yml`) runs both scripts for the `non-fips`
-and `fips` variants.
+and `fips` variants, then `test_hsm_idemia.ps1` once more against the other simulator level.

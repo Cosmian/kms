@@ -31,7 +31,7 @@ The wizard guides you step-by-step through all configuration sections:
 | 10/10 | **Advanced**           | Workspace paths, KEK, MS DKE, KMIP policy, Google CSE, Azure EKM, AWS XKS, Web UI                                                                                                 |
 
 At the end the wizard writes the resulting TOML file to the default system path
-(`/etc/cosmian/kms.toml` on Linux/macOS, `C:\ProgramData\Cosmian\kms.toml` on Windows)
+(`/etc/cosmian/kms.toml` on Linux/macOS, `%LOCALAPPDATA%\Cosmian KMS Server\kms.toml` on Windows)
 and prints the command to start the server:
 
 ```bash
@@ -68,7 +68,7 @@ Configuration file loading precedence:
 
 1. Command line flag `-c/--config <FILE>` (highest precedence). If the file does not exist, the server exits with an error.
 2. Environment variable `COSMIAN_KMS_CONF` (must point to an existing file).
-3. Default system path: `/etc/cosmian/kms.toml` (Linux/macOS) or `C:\\ProgramData\\Cosmian\\kms.toml` (Windows).
+3. Default system path: `/etc/cosmian/kms.toml` (Linux/macOS). On Windows: `kms.toml` in the directory of `cosmian_kms.exe` if it exists (this is where the installer puts it), else `%LOCALAPPDATA%\Cosmian KMS Server\kms.toml`, and `C:\ProgramData\cosmian\kms.toml` as a last resort when `LOCALAPPDATA` is not set.
 4. If none of the above files is found, the server falls back to parsing the [command line arguments](./server_cli.md) and environment variables.
 
 > **Important:** If a configuration file is found via the default system path (rule 3) **and** extra
