@@ -47,6 +47,10 @@ unsafe extern "C" {
     /// The returned stack is owned by `cms`; do **not** free.
     pub(crate) fn CMS_get0_SignerInfos(cms: *mut CMS_ContentInfo) -> *mut OPENSSL_STACK;
 
+    /// `CMS_get1_certs` — the certificates of a `SignedData` as a new `STACK_OF(X509)` the caller
+    /// owns (wrap it in `openssl::stack::Stack` to free it), or null when there are none.
+    pub(crate) fn CMS_get1_certs(cms: *mut CMS_ContentInfo) -> *mut OPENSSL_STACK;
+
     /// `CMS_SignerInfo_get0_algs` — retrieve the signer key / certificate / algorithms.
     ///
     /// The signer certificate is only populated after a successful `CMS_verify`.

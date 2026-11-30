@@ -35,6 +35,10 @@ use super::{
 };
 use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
 
+/// Most `RecipientInfo`s accepted in an `EnvelopedData` to open: OpenSSL tries every one of them
+/// with the private key, so the count bounds the work of one request.
+pub const MAX_RECIPIENTS: usize = 64;
+
 /// Content-encryption algorithms accepted in a `pkcsPKIEnvelope`: the `AES` capability of
 /// RFC 8894 §3.5.2. DES, 3DES and RC2 are refused even when a loaded provider implements them.
 /// Protocol transport, outside the KMIP algorithm policy (like TLS): RFC 8894 defines only CBC
@@ -275,7 +279,12 @@ pub(super) fn check_envelope_algorithms(der: &[u8]) -> CryptoResult<()> {
         (rest, recipient_infos) = der_element(rest)?;
     }
     let mut remaining = recipient_infos.data;
+    let mut recipients = 0_usize;
     while !remaining.is_empty() {
+        recipients += 1;
+        if recipients > MAX_RECIPIENTS {
+            crypto_bail!("CMS EnvelopedData: more than {MAX_RECIPIENTS} recipients");
+        }
         let (next, recipient) = der_element(remaining)?;
         // KeyTransRecipientInfo is the only untagged choice; kari/kekri/pwri/ori are [1]..[4].
         if recipient.class() != Class::Universal {

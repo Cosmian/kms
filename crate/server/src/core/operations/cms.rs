@@ -9,11 +9,17 @@
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{CryptographicUsageMask, State},
+        kmip_0::kmip_types::{
+            BlockCipherMode, CryptographicUsageMask, HashingAlgorithm, PaddingMethod, State,
+        },
         kmip_2_1::{
             KmipOperation,
             kmip_objects::{Object, ObjectType},
-            kmip_types::{OperationEnumeration, UniqueIdentifier},
+            kmip_operations::{Decrypt, Encrypt, Operation, Sign},
+            kmip_types::{
+                CryptographicAlgorithm, CryptographicParameters, OperationEnumeration,
+                UniqueIdentifier,
+            },
         },
     },
     cosmian_kms_crypto::openssl::{
@@ -23,9 +29,13 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use cosmian_logger::debug;
-use openssl::{asn1::Asn1Time, hash::MessageDigest, pkey::Id, symm::Cipher, x509::X509};
+use openssl::{asn1::Asn1Time, hash::MessageDigest, nid::Nid, pkey::Id, symm::Cipher, x509::X509};
+use zeroize::Zeroizing;
 
-use super::{CryptoOpSpec, check_role_permission};
+use super::{
+    CryptoOpSpec, algorithm_policy::enforce_kmip_algorithm_policy_for_request,
+    check_role_permission,
+};
 use crate::{
     core::{
         KMS, ObjectHandle, certificate::retrieve_certificate_for_private_key,
@@ -37,8 +47,72 @@ use crate::{
     result::KResult,
 };
 
-/// Most recipients of one `EnvelopedData`.
-pub(crate) const MAX_RECIPIENTS: usize = 64;
+/// Most recipients of one `EnvelopedData` created or opened.
+pub(crate) use cosmian_kms_server_database::reexport::cosmian_kms_crypto::openssl::cms::MAX_RECIPIENTS;
+
+/// The REST routes take an identifier, never tags: a tag lookup picks one of several matching
+/// objects arbitrarily, which is not acceptable for a trust anchor, a recipient or a key.
+fn ensure_unique_identifier(id: &str) -> KResult<()> {
+    if id.trim_start().starts_with('[') {
+        kms_bail!(KmsError::InvalidRequest(
+            "CMS: tags are not accepted, use a unique identifier".to_owned()
+        ));
+    }
+    Ok(())
+}
+
+/// The KMIP algorithm policy for the algorithms CMS chooses itself: the same checks as for a
+/// KMIP `Sign`, `Encrypt` or `Decrypt` naming them (a no-op without a configured policy).
+fn enforce_algorithm_policy(kms: &KMS, operation: &Operation) -> KResult<()> {
+    enforce_kmip_algorithm_policy_for_request(&kms.params, operation)
+}
+
+fn parameters(
+    algorithm: CryptographicAlgorithm,
+    mode: Option<BlockCipherMode>,
+    padding: Option<PaddingMethod>,
+    hash: Option<HashingAlgorithm>,
+) -> CryptographicParameters {
+    CryptographicParameters {
+        cryptographic_algorithm: Some(algorithm),
+        block_cipher_mode: mode,
+        padding_method: padding,
+        hashing_algorithm: hash,
+        ..CryptographicParameters::default()
+    }
+}
+
+/// The policy for the AES-CBC content encryption and, when creating, the RSA-OAEP (SHA-256) key
+/// transport of an `EnvelopedData`.
+fn enforce_envelope_policy(kms: &KMS, create: bool) -> KResult<()> {
+    let content = parameters(
+        CryptographicAlgorithm::AES,
+        Some(BlockCipherMode::CBC),
+        Some(PaddingMethod::PKCS5),
+        None,
+    );
+    let transport = parameters(
+        CryptographicAlgorithm::RSA,
+        None,
+        create.then_some(PaddingMethod::OAEP),
+        create.then_some(HashingAlgorithm::SHA256),
+    );
+    for cryptographic_parameters in [Some(content), Some(transport)] {
+        let operation = if create {
+            Operation::Encrypt(Box::new(Encrypt {
+                cryptographic_parameters,
+                ..Encrypt::default()
+            }))
+        } else {
+            Operation::Decrypt(Box::new(Decrypt {
+                cryptographic_parameters,
+                ..Decrypt::default()
+            }))
+        };
+        enforce_algorithm_policy(kms, &operation)?;
+    }
+    Ok(())
+}
 
 /// Marker type of the CMS signing operation: key selection is that of KMIP `Sign`.
 pub(crate) struct CmsSignOp;
@@ -116,7 +190,7 @@ pub(crate) struct CmsOpenRequest {
 
 impl CryptoOpSpec for CmsOpenOp {
     type Request = CmsOpenRequest;
-    type Response = Vec<u8>;
+    type Response = Zeroizing<Vec<u8>>;
 
     const KMIP_OP: KmipOperation = KmipOperation::Decrypt;
     const OP_NAME: &'static str = "Decrypt";
@@ -178,6 +252,7 @@ async fn load_certificate(
     user: &UserId,
     check_validity: bool,
 ) -> KResult<X509> {
+    ensure_unique_identifier(uid)?;
     let owm = Box::pin(retrieve_object_for_operation(
         ObjectHandle::from(uid),
         KmipOperation::Get,
@@ -232,6 +307,22 @@ pub(crate) async fn cms_sign(
         &kms.params.crypto_officer,
     )
     .await?;
+    ensure_unique_identifier(key_id)?;
+    let hash = match digest.type_() {
+        Nid::SHA384 => HashingAlgorithm::SHA384,
+        Nid::SHA512 => HashingAlgorithm::SHA512,
+        _ => HashingAlgorithm::SHA256,
+    };
+    enforce_algorithm_policy(
+        kms,
+        &Operation::Sign(Sign {
+            cryptographic_parameters: Some(CryptographicParameters {
+                hashing_algorithm: Some(hash),
+                ..CryptographicParameters::default()
+            }),
+            ..Sign::default()
+        }),
+    )?;
     let key = Box::pin(retrieve_object_for_operation(
         ObjectHandle::from(key_id),
         KmipOperation::Sign,
@@ -259,6 +350,8 @@ pub(crate) async fn cms_sign(
     ))
     .await?;
     let certificate = ensure_active_certificate(&certificate_owm, true)?;
+    cms::ensure_signing_certificate(&certificate)
+        .map_err(|e| KmsError::InvalidRequest(format!("CMS sign: {e}")))?;
     Box::pin(kms.perform_crypto_operation::<CmsSignOp>(
         CmsSignRequest {
             unique_identifier: UniqueIdentifier::TextString(key.id().to_owned()),
@@ -309,6 +402,7 @@ pub(crate) async fn cms_envelope(
         &kms.params.crypto_officer,
     )
     .await?;
+    enforce_envelope_policy(kms, true)?;
     if recipient_ids.is_empty() || recipient_ids.len() > MAX_RECIPIENTS {
         kms_bail!(KmsError::InvalidRequest(format!(
             "between 1 and {MAX_RECIPIENTS} recipient certificates are required"
@@ -331,7 +425,7 @@ pub(crate) async fn cms_open(
     key_id: &str,
     der: Vec<u8>,
     user: &UserId,
-) -> KResult<Vec<u8>> {
+) -> KResult<Zeroizing<Vec<u8>>> {
     check_role_permission(
         kms,
         user.as_str(),
@@ -339,6 +433,8 @@ pub(crate) async fn cms_open(
         &kms.params.crypto_officer,
     )
     .await?;
+    ensure_unique_identifier(key_id)?;
+    enforce_envelope_policy(kms, false)?;
     cms::check_envelope(&der)
         .map_err(|e| KmsError::InvalidRequest(format!("CMS open: invalid message: {e}")))?;
     Box::pin(kms.perform_crypto_operation::<CmsOpenOp>(

@@ -2,6 +2,7 @@
 //! without padding (RFC 4648 §5).
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 /// `POST /v1/cms/sign`.
 #[derive(Debug, Deserialize)]
@@ -51,13 +52,13 @@ pub(crate) struct VerifyResponse {
 }
 
 /// `POST /v1/cms/envelope`.
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EnvelopeRequest {
     /// Unique identifiers of the recipient certificates.
     pub(crate) recipient_certificate_ids: Vec<String>,
     /// The content to encrypt (base64url).
-    pub(crate) data: String,
+    pub(crate) data: Zeroizing<String>,
     /// `AES-256-CBC` (default), `AES-192-CBC` or `AES-128-CBC`.
     pub(crate) content_encryption_algorithm: Option<String>,
 }
@@ -73,8 +74,8 @@ pub(crate) struct OpenRequest {
 }
 
 /// Response of `POST /v1/cms/open`.
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 pub(crate) struct OpenResponse {
     /// The decrypted content (base64url).
-    pub(crate) data: String,
+    pub(crate) data: Zeroizing<String>,
 }

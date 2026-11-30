@@ -12,11 +12,17 @@ use foreign_types::{ForeignType, ForeignTypeRef};
 use openssl::{
     cms::{CMSOptions, CmsContentInfo},
     hash::MessageDigest,
-    pkey::{PKeyRef, Private},
+    pkey::{Id, PKeyRef, Private},
     stack::Stack,
     symm::Cipher,
     x509::{X509, X509PurposeId, X509Ref, store::X509StoreBuilder, verify::X509VerifyFlags},
 };
+
+use x509_parser::{
+    extensions::KeyUsage,
+    prelude::{FromDer, X509Certificate},
+};
+use zeroize::Zeroizing;
 
 use super::{
     cms_ffi::{CMS_BINARY, CMS_NOSMIMECAP, CMS_SignerInfo},
@@ -25,7 +31,15 @@ use super::{
         set_oaep_key_transport, signer_digest,
     },
 };
-use crate::{crypto_bail, error::result::CryptoResult};
+use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
+
+pub use super::scep_cms::MAX_RECIPIENTS;
+
+/// Most signers, and most embedded certificates, of a `SignedData` to verify: each signer costs
+/// a signature check and a chain validation.
+pub const MAX_SIGNERS: usize = 8;
+/// See [`MAX_SIGNERS`].
+pub const MAX_CERTIFICATES: usize = 64;
 
 /// OID of the `signingTime` signed attribute (RFC 5652 §11.3).
 const OID_SIGNING_TIME: &str = "1.2.840.113549.1.9.5";
@@ -113,6 +127,18 @@ pub fn verify(
     if count < 1 {
         crypto_bail!("CMS: the SignedData has no signer");
     }
+    if usize::try_from(count).map_or(true, |count| count > MAX_SIGNERS) {
+        crypto_bail!("CMS: more than {MAX_SIGNERS} signers");
+    }
+    // SAFETY: `cms` is live; the new stack is owned by the `Stack`, which frees it.
+    let certificates = unsafe { super::cms_ffi::CMS_get1_certs(cms.as_ptr()) };
+    if !certificates.is_null() {
+        // SAFETY: `certificates` is a new `STACK_OF(X509)` that nobody else owns.
+        let certificates = unsafe { Stack::<X509>::from_ptr(certificates.cast()) };
+        if certificates.len() > MAX_CERTIFICATES {
+            crypto_bail!("CMS: more than {MAX_CERTIFICATES} certificates");
+        }
+    }
     // SAFETY: the stack holds at least one element.
     let si = unsafe { openssl_sys::OPENSSL_sk_value(stack, 0) }.cast::<CMS_SignerInfo>();
     for index in 0..count {
@@ -170,6 +196,9 @@ pub fn verify(
     }
     // SAFETY: `signer` is a valid X509 owned by `cms`; `to_owned` takes a reference.
     let signer = unsafe { X509Ref::from_ptr(signer) }.to_owned();
+    if let Err(reason) = ensure_signing_certificate(&signer) {
+        return Ok(Err(reason.to_string()));
+    }
     let signing_time = get_attr(si, OID_SIGNING_TIME)?.and_then(|time| rfc3339(&time));
     Ok(Ok(VerifiedSignature {
         signer,
@@ -208,16 +237,56 @@ fn rfc3339(time: &[u8]) -> Option<String> {
     ))
 }
 
-/// Build a CMS `EnvelopedData` of `plaintext`, readable by each of `recipients` (RFC 5652 §6).
-///
-/// The content is encrypted with `cipher`; an RSA recipient gets RSAES-OAEP (SHA-256) key
-/// transport, an elliptic-curve recipient ECDH key agreement.
+/// RFC 5280 §4.2.1.3: when the certificate has a `keyUsage` extension it must allow `purpose`.
+fn ensure_key_usage(
+    certificate: &X509Ref,
+    purpose: &str,
+    allowed: impl Fn(&KeyUsage) -> bool,
+) -> CryptoResult<()> {
+    let der = certificate.to_der()?;
+    let (_, parsed) = X509Certificate::from_der(&der)
+        .map_err(|e| crypto_error!("CMS: unparsable certificate: {e}"))?;
+    match parsed.key_usage() {
+        Ok(Some(extension)) if !allowed(extension.value) => {
+            crypto_bail!("CMS: the certificate keyUsage does not allow {purpose}")
+        }
+        Ok(_) => Ok(()),
+        Err(e) => crypto_bail!("CMS: invalid certificate keyUsage extension: {e}"),
+    }
+}
+
+/// Fail unless the `keyUsage` of `certificate`, when present, allows `digitalSignature` or
+/// `nonRepudiation`/`contentCommitment` (RFC 5280 §4.2.1.3).
 ///
 /// # Errors
-/// Fails without recipient, or when OpenSSL cannot address a recipient.
+/// Fails when the extension forbids signing or cannot be parsed.
+pub fn ensure_signing_certificate(certificate: &X509Ref) -> CryptoResult<()> {
+    ensure_key_usage(certificate, "signing", |usage| {
+        usage.digital_signature() || usage.non_repudiation()
+    })
+}
+
+/// Build a CMS `EnvelopedData` of `plaintext`, readable by each of `recipients` (RFC 5652 §6).
+///
+/// The content is encrypted with `cipher`; each recipient gets RSAES-OAEP (SHA-256) key
+/// transport. Only RSA recipients are accepted: OpenSSL's ECDH key agreement defaults to a SHA-1
+/// KDF, and [`open`] could not open the result.
+///
+/// # Errors
+/// Fails without recipient, with more than [`MAX_RECIPIENTS`], with a recipient that is not an
+/// RSA certificate allowing key encipherment, or when OpenSSL cannot address a recipient.
 pub fn envelope(recipients: &[X509], plaintext: &[u8], cipher: Cipher) -> CryptoResult<Vec<u8>> {
     if recipients.is_empty() {
         crypto_bail!("CMS envelope: at least one recipient is required");
+    }
+    if recipients.len() > MAX_RECIPIENTS {
+        crypto_bail!("CMS envelope: more than {MAX_RECIPIENTS} recipients");
+    }
+    for recipient in recipients {
+        if recipient.public_key()?.id() != Id::RSA {
+            crypto_bail!("CMS envelope: only RSA recipient certificates are supported");
+        }
+        ensure_key_usage(recipient, "key encipherment", KeyUsage::key_encipherment)?;
     }
     // With `CMS_PARTIAL` OpenSSL returns before `CMS_final`: the empty stack and data are unused.
     let certs = Stack::<X509>::new()?;
@@ -251,8 +320,10 @@ pub fn check_envelope(der: &[u8]) -> CryptoResult<()> {
 /// Fails when `key` opens no recipient or the content cannot be decrypted. OpenSSL substitutes
 /// a random content key when the key transport fails, so this reveals nothing about which
 /// step failed.
-pub fn open(der: &[u8], key: &PKeyRef<Private>) -> CryptoResult<Vec<u8>> {
-    Ok(CmsContentInfo::from_der(der)?.decrypt_without_cert_check(key)?)
+pub fn open(der: &[u8], key: &PKeyRef<Private>) -> CryptoResult<Zeroizing<Vec<u8>>> {
+    Ok(Zeroizing::new(
+        CmsContentInfo::from_der(der)?.decrypt_without_cert_check(key)?,
+    ))
 }
 
 #[cfg(test)]
@@ -260,19 +331,35 @@ mod tests {
     use openssl::{
         asn1::Asn1Time,
         bn::BigNum,
+        ec::{EcGroup, EcKey},
         hash::MessageDigest,
         nid::Nid,
         pkey::PKey,
         rsa::Rsa,
         symm::Cipher,
-        x509::{X509Builder, X509NameBuilder, extension::BasicConstraints},
+        x509::{
+            X509Builder, X509Extension, X509NameBuilder,
+            extension::{BasicConstraints, KeyUsage as KeyUsageExtension},
+        },
     };
 
     use super::*;
 
     /// A self-signed CA certificate (RSA 2048) with its key.
     fn ca(common_name: &str) -> (X509, PKey<Private>) {
-        let key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        ca_with(
+            common_name,
+            PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap(),
+            None,
+        )
+    }
+
+    /// A self-signed certificate of `key`, with an optional `keyUsage` extension.
+    fn ca_with(
+        common_name: &str,
+        key: PKey<Private>,
+        key_usage: Option<X509Extension>,
+    ) -> (X509, PKey<Private>) {
         let mut name = X509NameBuilder::new().unwrap();
         name.append_entry_by_nid(Nid::COMMONNAME, common_name)
             .unwrap();
@@ -293,6 +380,9 @@ mod tests {
         builder
             .append_extension(BasicConstraints::new().critical().ca().build().unwrap())
             .unwrap();
+        if let Some(key_usage) = key_usage {
+            builder.append_extension(key_usage).unwrap();
+        }
         builder.sign(&key, MessageDigest::sha256()).unwrap();
         (builder.build(), key)
     }
@@ -360,8 +450,8 @@ mod tests {
         ] {
             let der = envelope(&recipients, b"secret", cipher).unwrap();
             check_envelope(&der).unwrap();
-            assert_eq!(open(&der, &key_a).unwrap(), b"secret");
-            assert_eq!(open(&der, &key_b).unwrap(), b"secret");
+            assert_eq!(open(&der, &key_a).unwrap().as_slice(), b"secret");
+            assert_eq!(open(&der, &key_b).unwrap().as_slice(), b"secret");
         }
         let stranger = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
         let der = envelope(&recipients, b"secret", Cipher::aes_256_cbc()).unwrap();
@@ -381,6 +471,75 @@ mod tests {
         // AES-GCM makes OpenSSL build an AuthEnvelopedData (RFC 5083), which is not accepted
         check_envelope(&der).unwrap_err();
         check_envelope(b"\x30\x03\x02\x01\x00").unwrap_err();
+    }
+
+    #[test]
+    fn key_usage_is_enforced_when_present() {
+        let rsa = || PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        let usage = |build: fn(&mut KeyUsageExtension) -> &mut KeyUsageExtension| {
+            let mut extension = KeyUsageExtension::new();
+            build(&mut extension).critical();
+            extension.build().unwrap()
+        };
+        let (signer, signer_key) = ca_with("s", rsa(), Some(usage(|k| k.digital_signature())));
+        let (encrypter, encrypter_key) = ca_with("e", rsa(), Some(usage(|k| k.key_encipherment())));
+        // a certificate that may only sign is not an envelope recipient, and the other way round
+        envelope(std::slice::from_ref(&signer), b"x", Cipher::aes_256_cbc()).unwrap_err();
+        envelope(
+            std::slice::from_ref(&encrypter),
+            b"x",
+            Cipher::aes_256_cbc(),
+        )
+        .unwrap();
+        ensure_signing_certificate(&signer).unwrap();
+        ensure_signing_certificate(&encrypter).unwrap_err();
+        let der = sign(
+            &encrypter,
+            &encrypter_key,
+            b"x",
+            false,
+            MessageDigest::sha256(),
+        )
+        .unwrap();
+        verify(&der, None, std::slice::from_ref(&encrypter))
+            .unwrap()
+            .unwrap_err();
+        let der = sign(&signer, &signer_key, b"x", false, MessageDigest::sha256()).unwrap();
+        verify(&der, None, &[signer]).unwrap().unwrap();
+    }
+
+    #[test]
+    fn only_rsa_recipients_are_accepted() {
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+        let (cert, _) = ca_with("ec", key, None);
+        envelope(&[cert], b"x", Cipher::aes_256_cbc()).unwrap_err();
+    }
+
+    #[test]
+    fn too_many_recipients_are_refused() {
+        let (cert, _) = ca("a");
+        envelope(&vec![cert; MAX_RECIPIENTS + 1], b"x", Cipher::aes_256_cbc()).unwrap_err();
+    }
+
+    /// OpenSSL's default RSA key transport (PKCS#1 v1.5) is refused in FIPS builds before the
+    /// recipients are counted: the count is exercised with it in non-FIPS builds only.
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn check_envelope_refuses_too_many_recipient_infos() {
+        use openssl::stack::Stack;
+
+        let (cert, _) = ca("a");
+        let mut certs = Stack::<X509>::new().unwrap();
+        for _ in 0..=MAX_RECIPIENTS {
+            certs.push(cert.clone()).unwrap();
+        }
+        let der = CmsContentInfo::encrypt(&certs, b"x", Cipher::aes_256_cbc(), CMSOptions::BINARY)
+            .unwrap()
+            .to_der()
+            .unwrap();
+        let error = check_envelope(&der).unwrap_err().to_string();
+        assert!(error.contains("recipients"), "{error}");
     }
 
     #[test]

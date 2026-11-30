@@ -25,6 +25,7 @@ use actix_web::{
 use cosmian_logger::trace;
 use openssl::{hash::MessageDigest, symm::Cipher, x509::X509Ref};
 use x509_parser::prelude::{FromDer, X509Certificate};
+use zeroize::Zeroizing;
 
 use self::models::{
     CmsResponse, EnvelopeRequest, OpenRequest, OpenResponse, SignRequest, VerifyRequest,
@@ -74,17 +75,85 @@ fn content_cipher(name: Option<&str>) -> Result<Cipher, CryptoApiError> {
     }
 }
 
-/// The subject of `certificate` as an RFC 4514 style string.
+fn hex_upper(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .flat_map(|byte| [byte >> 4, byte & 0x0f])
+        .filter_map(|nibble| char::from_digit(u32::from(nibble), 16))
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+/// RFC 4514 §2.4: escape a value (special characters, a leading `#` or space, a trailing space,
+/// and control characters as `\XX`).
+fn escape_rdn_value(value: &str) -> String {
+    let last = value.chars().count().saturating_sub(1);
+    let mut out = String::with_capacity(value.len());
+    for (i, c) in value.chars().enumerate() {
+        match c {
+            '"' | '+' | ',' | ';' | '<' | '>' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '#' | ' ' if i == 0 || (c == ' ' && i == last) => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if c.is_control() => {
+                let mut buf = [0_u8; 4];
+                for byte in c.encode_utf8(&mut buf).bytes() {
+                    out.push('\\');
+                    out.push_str(&hex_upper(&[byte]));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The subject of `certificate` as an RFC 4514 string: RDNs in reverse order, `+` between the
+/// attributes of a multi-valued RDN. Attribute types without a short name of RFC 4514 §3 are
+/// written as their dotted OID with a `#` hex value (shortcut: the content octets, not the full
+/// BER encoding of RFC 4514 §2.4).
 fn subject(certificate: &X509Ref) -> String {
-    certificate
-        .to_der()
-        .ok()
-        .and_then(|der| {
-            X509Certificate::from_der(&der)
-                .ok()
-                .map(|(_, parsed)| parsed.subject().to_string())
-        })
-        .unwrap_or_default()
+    let Some(der) = certificate.to_der().ok() else {
+        return String::new();
+    };
+    let Ok((_, parsed)) = X509Certificate::from_der(&der) else {
+        return String::new();
+    };
+    let mut rdns = Vec::new();
+    for rdn in parsed.subject().iter_rdn() {
+        let attributes: Vec<String> = rdn
+            .iter()
+            .map(|attribute| {
+                let oid = attribute.attr_type().to_id_string();
+                let name = match oid.as_str() {
+                    "2.5.4.3" => "CN",
+                    "2.5.4.6" => "C",
+                    "2.5.4.7" => "L",
+                    "2.5.4.8" => "ST",
+                    "2.5.4.9" => "STREET",
+                    "2.5.4.10" => "O",
+                    "2.5.4.11" => "OU",
+                    "0.9.2342.19200300.100.1.1" => "UID",
+                    "0.9.2342.19200300.100.1.25" => "DC",
+                    other => other,
+                };
+                attribute.as_str().map_or_else(
+                    |_| {
+                        let hex = hex_upper(attribute.attr_value().data).to_lowercase();
+                        format!("{name}=#{hex}")
+                    },
+                    |value| format!("{name}={}", escape_rdn_value(value)),
+                )
+            })
+            .collect();
+        rdns.push(attributes.join("+"));
+    }
+    rdns.reverse();
+    rdns.join(",")
 }
 
 /// `POST /v1/cms/sign` — RFC 5652 §5 `SignedData`, signed by a KMS private key.
@@ -160,9 +229,12 @@ pub(crate) async fn envelope(
     let user = kms.get_user(&req);
     let body = body.into_inner();
     trace!(user = user.as_str(), "POST /v1/cms/envelope");
-    audit(&req, None);
+    audit(
+        &req,
+        body.recipient_certificate_ids.first().map(String::as_str),
+    );
     let cipher = content_cipher(body.content_encryption_algorithm.as_deref())?;
-    let data = b64_decode("data", &body.data)?;
+    let data = Zeroizing::new(b64_decode("data", &body.data)?);
     let der = cms_envelope(&kms, &body.recipient_certificate_ids, &data, cipher, &user).await?;
     Ok(Json(CmsResponse {
         cms: b64_encode(&der),
@@ -189,6 +261,6 @@ pub(crate) async fn open(
             other => CryptoApiError::from(other),
         })?;
     Ok(Json(OpenResponse {
-        data: b64_encode(&data),
+        data: Zeroizing::new(b64_encode(&data)),
     }))
 }

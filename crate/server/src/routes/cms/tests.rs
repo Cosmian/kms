@@ -40,10 +40,14 @@ use serde_json::{Value, json};
 
 use super::{envelope, json_config, open, sign, verify};
 use crate::{
+    config::{ClapConfig, TspConfig},
     core::{
         KMS,
         certificate::retrieve_issuer_private_key_and_certificate,
-        operations::cms::{cms_open, cms_sign},
+        operations::{
+            cms::{cms_open, cms_sign},
+            disable_key::{KeyDisableRequest, set_keys_disabled},
+        },
     },
     middlewares::UserId,
     result::KResult,
@@ -52,6 +56,20 @@ use crate::{
 
 const SIGNER: &str = "cms-signer";
 const OTHER: &str = "cms-other";
+
+fn config(tsa_uid: Option<&str>) -> ClapConfig {
+    let mut conf = https_clap_config();
+    if let Some(uid) = tsa_uid {
+        conf.tsp = TspConfig {
+            enabled: true,
+            signing_key_uid: Some(uid.to_owned()),
+            policy_oid: Some("1.3.6.1.4.1.99999.1".to_owned()),
+            accuracy_seconds: 1,
+            include_tsa_name: true,
+        };
+    }
+    conf
+}
 
 /// Create a self-signed RSA 2048 certificate `uid` and its key for the default user.
 async fn certify(kms: &KMS, uid: &str, owner: &UserId) -> KResult<()> {
@@ -80,9 +98,9 @@ async fn certify(kms: &KMS, uid: &str, owner: &UserId) -> KResult<()> {
 }
 
 /// A KMS with the self-signed certificates `cms-signer` and `cms-other` (default user).
-async fn make_kms() -> KResult<Arc<KMS>> {
+async fn make_kms(tsa_uid: Option<&str>) -> KResult<Arc<KMS>> {
     cosmian_logger::log_init(None);
-    let kms = Box::pin(test_kms_with_config(https_clap_config())).await?;
+    let kms = Box::pin(test_kms_with_config(config(tsa_uid))).await?;
     let owner = UserId::from(kms.params.default_username.as_str());
     certify(&kms, SIGNER, &owner).await?;
     certify(&kms, OTHER, &owner).await?;
@@ -215,7 +233,7 @@ async fn workdir(kms: &KMS, uids: &[&str]) -> KResult<tempfile::TempDir> {
 
 #[tokio::test]
 async fn openssl_verifies_what_the_endpoint_signs_attached_and_detached() -> KResult<()> {
-    let kms = make_kms().await?;
+    let kms = make_kms(None).await?;
     let app = app!(kms);
     let dir = workdir(&kms, &[SIGNER]).await?;
     let key = key_uid(&kms, SIGNER).await?;
@@ -255,7 +273,7 @@ async fn openssl_verifies_what_the_endpoint_signs_attached_and_detached() -> KRe
 
 #[tokio::test]
 async fn the_endpoint_verifies_what_openssl_signs_and_detects_tampering() -> KResult<()> {
-    let kms = make_kms().await?;
+    let kms = make_kms(None).await?;
     let app = app!(kms);
     let dir = workdir(&kms, &[SIGNER, OTHER]).await?;
     let content = b"signed by the openssl command";
@@ -331,7 +349,7 @@ async fn the_endpoint_verifies_what_openssl_signs_and_detects_tampering() -> KRe
 
 #[tokio::test]
 async fn sign_with_the_endpoint_then_verify_with_the_endpoint() -> KResult<()> {
-    let kms = make_kms().await?;
+    let kms = make_kms(None).await?;
     let app = app!(kms);
     let key = key_uid(&kms, SIGNER).await?;
     let (_, signed) = post(
@@ -362,7 +380,7 @@ async fn sign_with_the_endpoint_then_verify_with_the_endpoint() -> KResult<()> {
 #[tokio::test]
 async fn openssl_decrypts_what_the_endpoint_envelopes_and_the_endpoint_opens_openssl() -> KResult<()>
 {
-    let kms = make_kms().await?;
+    let kms = make_kms(None).await?;
     let app = app!(kms);
     let dir = workdir(&kms, &[SIGNER, OTHER]).await?;
     let content = b"a secret for two recipients\n\x00\x01";
@@ -455,7 +473,7 @@ async fn openssl_decrypts_what_the_endpoint_envelopes_and_the_endpoint_opens_ope
 
 #[tokio::test]
 async fn a_wrong_key_or_a_tampered_envelope_gets_one_uniform_error() -> KResult<()> {
-    let kms = make_kms().await?;
+    let kms = make_kms(None).await?;
     let app = app!(kms);
     let (_, env) = post(
         &app,
@@ -490,7 +508,7 @@ async fn a_wrong_key_or_a_tampered_envelope_gets_one_uniform_error() -> KResult<
 
 #[tokio::test]
 async fn the_sign_and_decrypt_rights_on_the_key_are_needed() -> KResult<()> {
-    let kms = make_kms().await?;
+    let kms = make_kms(None).await?;
     let owner = owner(&kms);
     let mallory = UserId::from("mallory@example.com");
     let key = key_uid(&kms, SIGNER).await?;
@@ -537,15 +555,122 @@ async fn the_sign_and_decrypt_rights_on_the_key_are_needed() -> KResult<()> {
     )
     .await?;
     assert_eq!(
-        Box::pin(cms_open(&kms, &key, sealed, &mallory)).await?,
+        Box::pin(cms_open(&kms, &key, sealed, &mallory))
+            .await?
+            .as_slice(),
         b"x"
     );
     Ok(())
 }
 
 #[tokio::test]
+async fn a_disabled_key_is_refused_by_sign_and_open_and_works_again_once_enabled() -> KResult<()> {
+    let kms = make_kms(None).await?;
+    let app = app!(kms);
+    let key = key_uid(&kms, SIGNER).await?;
+    let (_, env) = post(
+        &app,
+        "/v1/cms/envelope",
+        &json!({"recipient_certificate_ids": [SIGNER], "data": b64(b"secret")}),
+    )
+    .await;
+    let officer = owner(&kms);
+    let toggle = |disabled| {
+        set_keys_disabled(
+            &kms,
+            KeyDisableRequest {
+                unique_identifier: Some(key.clone()),
+                tags: None,
+            },
+            disabled,
+            &officer,
+        )
+    };
+    toggle(true).await?;
+    let (status, body) = post(
+        &app,
+        "/v1/cms/sign",
+        &json!({"signing_key_id": key, "data": b64(b"x")}),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK, "{body}");
+    assert!(body.to_string().contains("disabled"), "{body}");
+    let (status, body) = post(
+        &app,
+        "/v1/cms/open",
+        &json!({"recipient_private_key_id": key, "cms": env["cms"]}),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK, "{body}");
+    assert!(body.to_string().contains("disabled"), "{body}");
+    toggle(false).await?;
+    let (status, body) = post(
+        &app,
+        "/v1/cms/sign",
+        &json!({"signing_key_id": key, "data": b64(b"x")}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = post(
+        &app,
+        "/v1/cms/open",
+        &json!({"recipient_private_key_id": key, "cms": env["cms"]}),
+    )
+    .await;
+    assert_eq!(
+        (status, unb64(&body, "data")),
+        (StatusCode::OK, b"secret".to_vec())
+    );
+    Ok(())
+}
+
+/// The key reserved by `[tsp]` signs time-stamp tokens only: CMS must not turn it into a signing
+/// (or RSA decryption) oracle for the holder of a `Sign`/`Decrypt` right.
+#[tokio::test]
+async fn the_key_reserved_for_the_timestamping_authority_is_refused() -> KResult<()> {
+    let kms = make_kms(Some(SIGNER)).await?;
+    let app = app!(kms);
+    let key = key_uid(&kms, SIGNER).await?;
+    let (_, env) = post(
+        &app,
+        "/v1/cms/envelope",
+        &json!({"recipient_certificate_ids": [SIGNER], "data": b64(b"secret")}),
+    )
+    .await;
+    for (uri, body) in [
+        (
+            "/v1/cms/sign",
+            json!({"signing_key_id": key, "data": b64(b"x")}),
+        ),
+        (
+            "/v1/cms/open",
+            json!({"recipient_private_key_id": key, "cms": env["cms"]}),
+        ),
+    ] {
+        let (status, answer) = post(&app, uri, &body).await;
+        assert_ne!(status, StatusCode::OK, "{answer}");
+        assert!(
+            answer
+                .to_string()
+                .contains("reserved for the Timestamping Authority"),
+            "{answer}"
+        );
+    }
+    // the other key is an ordinary key
+    let other = key_uid(&kms, OTHER).await?;
+    let (status, body) = post(
+        &app,
+        "/v1/cms/sign",
+        &json!({"signing_key_id": other, "data": b64(b"x")}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn malformed_requests_are_rejected() -> KResult<()> {
-    let kms = make_kms().await?;
+    let kms = make_kms(None).await?;
     let app = app!(kms);
     let key = key_uid(&kms, SIGNER).await?;
     let good_data = b64(b"x");
@@ -608,6 +733,24 @@ async fn malformed_requests_are_rejected() -> KResult<()> {
         (
             "/v1/cms/open",
             json!({"recipient_private_key_id": key, "cms": ""}),
+        ),
+        // tags are ambiguous: only unique identifiers are accepted
+        (
+            "/v1/cms/sign",
+            json!({"signing_key_id": "[\"tag\"]", "data": good_data}),
+        ),
+        (
+            "/v1/cms/envelope",
+            json!({"recipient_certificate_ids": ["[\"tag\"]"], "data": good_data}),
+        ),
+        (
+            "/v1/cms/open",
+            json!({"recipient_private_key_id": "[\"tag\"]", "cms": not_signed_data}),
+        ),
+        // more recipients than the cap
+        (
+            "/v1/cms/envelope",
+            json!({"recipient_certificate_ids": vec![SIGNER; 65], "data": good_data}),
         ),
     ] {
         let (status, answer) = post(&app, uri, &body).await;
