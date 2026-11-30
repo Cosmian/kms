@@ -35,6 +35,10 @@ use super::{
 };
 use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
 
+/// Most `RecipientInfo`s accepted in an `EnvelopedData` to open: OpenSSL tries every one of them
+/// with the private key, so the count bounds the work of one request.
+pub const MAX_RECIPIENTS: usize = 64;
+
 /// Content-encryption algorithms accepted in a `pkcsPKIEnvelope`: the `AES` capability of
 /// RFC 8894 §3.5.2. DES, 3DES and RC2 are refused even when a loaded provider implements them.
 /// Protocol transport, outside the KMIP algorithm policy (like TLS): RFC 8894 defines only CBC
@@ -49,7 +53,7 @@ const ENVELOPE_KEY_TRANSPORTS: [Nid; 1] = [Nid::RSAESOAEP];
 const ENVELOPE_KEY_TRANSPORTS: [Nid; 2] = [Nid::RSAENCRYPTION, Nid::RSAESOAEP];
 /// Signer digest algorithms accepted on a `pkiMessage` (RFC 8894 §3.5.2 `SHA-256`/`SHA-512`,
 /// plus SHA-384); SHA-1 and MD5 are refused even when a loaded provider still verifies them.
-const SIGNER_DIGESTS: [Nid; 3] = [Nid::SHA256, Nid::SHA384, Nid::SHA512];
+pub(super) const SIGNER_DIGESTS: [Nid; 3] = [Nid::SHA256, Nid::SHA384, Nid::SHA512];
 
 /// OID of the SCEP `transactionID` signed attribute (RFC 8894 §3.2.1.1).
 pub const OID_TRANSACTION_ID: &str = "2.16.840.1.113733.1.9.7";
@@ -161,12 +165,23 @@ pub fn envelope_for_recipient(recipient: &X509Ref, plaintext: &[u8]) -> CryptoRe
 }
 
 /// Add `recipient` to the partial `EnvelopedData` `cms` and encrypt `plaintext` into it.
-#[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
 fn seal_envelope(
     cms: &CmsContentInfo,
     recipient: &X509Ref,
     plaintext: &[u8],
 ) -> CryptoResult<Vec<u8>> {
+    add_recipient(cms, recipient, set_response_key_transport)?;
+    seal(cms, plaintext)
+}
+
+/// Add `recipient` to the partial `EnvelopedData` `cms`. For an RSA recipient, `key_transport`
+/// chooses the padding of the key transport.
+#[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
+pub(super) fn add_recipient(
+    cms: &CmsContentInfo,
+    recipient: &X509Ref,
+    key_transport: fn(&mut PkeyCtxRef<Public>) -> CryptoResult<()>,
+) -> CryptoResult<()> {
     let rsa = recipient.public_key()?.id() == Id::RSA;
     // `CMS_KEY_PARAM` keeps the RSA recipient's key context so that its padding can be chosen.
     let flags = if rsa { openssl_sys::CMS_KEY_PARAM } else { 0 };
@@ -181,14 +196,20 @@ fn seal_envelope(
         // SAFETY: `ri` is a live key-transport RecipientInfo added with `CMS_KEY_PARAM`.
         let pctx = unsafe { super::cms_ffi::CMS_RecipientInfo_get0_pkey_ctx(ri) };
         if pctx.is_null() {
-            crypto_bail!("SCEP envelope: the RSA recipient has no key context");
+            crypto_bail!("CMS envelope: the RSA recipient has no key context");
         }
         // SAFETY: `pctx` is owned by `ri` (itself owned by `cms`, borrowed for this whole
         // function) and no other reference to it exists.
-        set_response_key_transport(unsafe { PkeyCtxRef::<Public>::from_ptr_mut(pctx) })?;
+        key_transport(unsafe { PkeyCtxRef::<Public>::from_ptr_mut(pctx) })?;
     }
+    Ok(())
+}
+
+/// Encrypt `plaintext` into the partial `EnvelopedData` `cms`, whose recipients are all added.
+#[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
+pub(super) fn seal(cms: &CmsContentInfo, plaintext: &[u8]) -> CryptoResult<Vec<u8>> {
     let data = MemBio::over(plaintext)?;
-    // SAFETY: `cms` is a partial structure with its recipient added; `data` outlives the call.
+    // SAFETY: `cms` is a partial structure with its recipients added; `data` outlives the call.
     let ok =
         unsafe { super::cms_ffi::CMS_final(cms.as_ptr(), data.0, ptr::null_mut(), CMS_BINARY) };
     if ok != 1 {
@@ -198,12 +219,17 @@ fn seal_envelope(
 }
 
 /// RSAES-OAEP (SHA-256, MGF1-SHA-256) key transport: the only FIPS-approved RSA choice.
-#[cfg(not(feature = "non-fips"))]
-fn set_response_key_transport(ctx: &mut PkeyCtxRef<Public>) -> CryptoResult<()> {
+pub(super) fn set_oaep_key_transport(ctx: &mut PkeyCtxRef<Public>) -> CryptoResult<()> {
     ctx.set_rsa_padding(Padding::PKCS1_OAEP)?;
     ctx.set_rsa_oaep_md(openssl::md::Md::sha256())?;
     ctx.set_rsa_mgf1_md(openssl::md::Md::sha256())?;
     Ok(())
+}
+
+/// RSAES-OAEP key transport: the only FIPS-approved RSA choice.
+#[cfg(not(feature = "non-fips"))]
+fn set_response_key_transport(ctx: &mut PkeyCtxRef<Public>) -> CryptoResult<()> {
+    set_oaep_key_transport(ctx)
 }
 
 /// PKCS#1 v1.5 key transport, which every SCEP client can decrypt.
@@ -232,16 +258,39 @@ pub fn decrypt_envelope(
     Ok(cms.decrypt(key, cert)?)
 }
 
-/// Refuse a `pkcsPKIEnvelope` whose algorithms are outside the SCEP allow-lists.
+/// The key-transport algorithm of one `KeyTransRecipientInfo`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyTransport {
+    /// `rsaEncryption` (PKCS#1 v1.5) or `id-RSAES-OAEP`.
+    pub algorithm: Nid,
+    /// For OAEP: the hash function and the MGF1 hash function (SHA-1 when the parameters omit
+    /// them, RFC 8017 appendix A.2.1); `None` for PKCS#1 v1.5.
+    pub oaep: Option<(Nid, Nid)>,
+}
+
+/// The algorithms an `EnvelopedData` declares.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnvelopeAlgorithms {
+    /// One entry per recipient.
+    pub key_transports: Vec<KeyTransport>,
+    /// The content-encryption algorithm (for example `aes-256-cbc`).
+    pub content_cipher: Nid,
+}
+
+/// Read the algorithms of an `EnvelopedData`, whose parts OpenSSL does not expose.
 ///
-/// OpenSSL has no getter for `contentEncryptionAlgorithm`, so the DER is walked (RFC 5652 §6.1):
-/// `ContentInfo { contentType, [0] EnvelopedData { version, [0] originatorInfo OPTIONAL,
-/// recipientInfos SET, encryptedContentInfo { contentType, contentEncryptionAlgorithm, … } } }`.
-fn check_envelope_algorithms(der: &[u8]) -> CryptoResult<()> {
+/// The DER is walked (RFC 5652 §6.1): `ContentInfo { contentType, [0] EnvelopedData { version,
+/// [0] originatorInfo OPTIONAL, recipientInfos SET, encryptedContentInfo { contentType,
+/// contentEncryptionAlgorithm, … } } }`.
+///
+/// # Errors
+/// Fails on malformed input, on more than [`MAX_RECIPIENTS`] recipients, or on a recipient that
+/// does not use key transport.
+pub(super) fn envelope_algorithms(der: &[u8]) -> CryptoResult<EnvelopeAlgorithms> {
     let (_, content_info) = der_element(der)?;
     let (rest, content_type) = der_element(content_info.data)?;
     if oid_nid(&content_type)? != Nid::PKCS7_ENVELOPED {
-        crypto_bail!("SCEP pkcsPKIEnvelope is not a CMS EnvelopedData");
+        crypto_bail!("CMS EnvelopedData: the content is not an EnvelopedData");
     }
     let (_, explicit) = der_element(rest)?;
     let (_, enveloped) = der_element(explicit.data)?;
@@ -252,44 +301,165 @@ fn check_envelope_algorithms(der: &[u8]) -> CryptoResult<()> {
         (rest, recipient_infos) = der_element(rest)?;
     }
     let mut remaining = recipient_infos.data;
+    let mut key_transports = Vec::new();
     while !remaining.is_empty() {
+        if key_transports.len() >= MAX_RECIPIENTS {
+            crypto_bail!("CMS EnvelopedData: more than {MAX_RECIPIENTS} recipients");
+        }
         let (next, recipient) = der_element(remaining)?;
         // KeyTransRecipientInfo is the only untagged choice; kari/kekri/pwri/ori are [1]..[4].
         if recipient.class() != Class::Universal {
-            crypto_bail!("SCEP pkcsPKIEnvelope recipients must use RSA key transport");
+            crypto_bail!("CMS EnvelopedData: recipients must use RSA key transport");
         }
         let (r, _version) = der_element(recipient.data)?;
         let (r, _rid) = der_element(r)?;
         let (_, key_alg) = der_element(r)?;
-        ensure_allowed("key-transport", &key_alg, &ENVELOPE_KEY_TRANSPORTS)?;
+        key_transports.push(key_transport(&key_alg)?);
         remaining = next;
     }
     let (_, encrypted_content_info) = der_element(rest)?;
     let (r, _content_type) = der_element(encrypted_content_info.data)?;
     let (_, content_alg) = der_element(r)?;
-    ensure_allowed("content-encryption", &content_alg, &ENVELOPE_CIPHERS)
+    let (_, content_oid) = der_element(content_alg.data)?;
+    Ok(EnvelopeAlgorithms {
+        key_transports,
+        content_cipher: oid_nid(&content_oid)?,
+    })
+}
+
+/// The hash and the MGF1 hash of `RSAES-OAEP-params` or `RSASSA-PSS-params` (RFC 8017 appendix
+/// A.2.1, A.2.3), as the DER of the `AlgorithmIdentifier` parameters, empty for the defaults:
+/// SHA-1 and MGF1 with SHA-1.
+pub(super) fn hash_and_mgf1(parameters: &[u8]) -> CryptoResult<(Nid, Nid)> {
+    let (mut hash, mut mgf_hash) = (Nid::SHA1, Nid::SHA1);
+    if !parameters.is_empty() {
+        let (_, parameters) = der_element(parameters)?;
+        let mut fields = parameters.data;
+        while !fields.is_empty() {
+            let (next, field) = der_element(fields)?;
+            // `[0]` hash and `[1]` mask generation function are `EXPLICIT AlgorithmIdentifier`s;
+            // the other fields (salt length, trailer, label) do not matter here.
+            let tag = field.tag().0;
+            if tag > 1 {
+                fields = next;
+                continue;
+            }
+            let (_, identifier) = der_element(field.data)?;
+            let (identifier_parameters, identifier_oid) = der_element(identifier.data)?;
+            if tag == 0 {
+                hash = oid_nid(&identifier_oid)?;
+            } else {
+                // MGF1: the parameters are the hash function's `AlgorithmIdentifier`.
+                let (_, hash_identifier) = der_element(identifier_parameters)?;
+                let (_, hash_oid) = der_element(hash_identifier.data)?;
+                mgf_hash = oid_nid(&hash_oid)?;
+            }
+            fields = next;
+        }
+    }
+    Ok((hash, mgf_hash))
+}
+
+/// The DER of the parameters of the signature algorithm of `si` (the `RSASSA-PSS-params`), empty
+/// when it has none or they are not a `SEQUENCE`.
+#[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
+pub(super) fn signer_signature_parameters(si: *mut CMS_SignerInfo) -> Vec<u8> {
+    let mut signature_alg: *mut c_void = ptr::null_mut();
+    // SAFETY: `si` is live; only the signature out-parameter is requested (owned by `si`).
+    unsafe {
+        super::cms_ffi::CMS_SignerInfo_get0_algs(
+            si,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut signature_alg,
+        );
+    }
+    if signature_alg.is_null() {
+        return Vec::new();
+    }
+    let mut parameter_type = 0;
+    let mut value: *const c_void = ptr::null();
+    // SAFETY: `signature_alg` is a live `X509_ALGOR` owned by `si`; only the parameters are requested.
+    unsafe {
+        openssl_sys::X509_ALGOR_get0(
+            ptr::null_mut(),
+            &raw mut parameter_type,
+            &raw mut value,
+            signature_alg.cast(),
+        );
+    }
+    if parameter_type != openssl_sys::V_ASN1_SEQUENCE || value.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: for a `SEQUENCE` parameter `value` is an `ASN1_STRING` owned by the algorithm; its
+    // data and length are valid while `si` lives and are copied out here.
+    unsafe {
+        let string = value.cast::<openssl_sys::ASN1_STRING>();
+        let length = openssl_sys::ASN1_STRING_length(string);
+        let data = openssl_sys::ASN1_STRING_get0_data(string);
+        match usize::try_from(length) {
+            Ok(length) if !data.is_null() => std::slice::from_raw_parts(data, length).to_vec(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// A `keyEncryptionAlgorithm` `AlgorithmIdentifier`, with the `RSAES-OAEP-params` (RFC 8017
+/// appendix A.2.1: `[0]` hash function, `[1]` mask generation function, `[2]` label source) when
+/// it is OAEP.
+fn key_transport(alg: &Any<'_>) -> CryptoResult<KeyTransport> {
+    let (parameters, oid) = der_element(alg.data)?;
+    let algorithm = oid_nid(&oid)?;
+    if algorithm != Nid::RSAESOAEP {
+        return Ok(KeyTransport {
+            algorithm,
+            oaep: None,
+        });
+    }
+    let (hash, mgf_hash) = hash_and_mgf1(parameters)?;
+    Ok(KeyTransport {
+        algorithm,
+        oaep: Some((hash, mgf_hash)),
+    })
+}
+
+/// Refuse an `EnvelopedData` whose algorithms are outside the allow-lists (AES-CBC content
+/// encryption, RSA key transport).
+pub(super) fn check_envelope_algorithms(der: &[u8]) -> CryptoResult<()> {
+    let algorithms = envelope_algorithms(der)?;
+    for transport in &algorithms.key_transports {
+        ensure_allowed(
+            "key-transport",
+            transport.algorithm,
+            &ENVELOPE_KEY_TRANSPORTS,
+        )?;
+    }
+    ensure_allowed(
+        "content-encryption",
+        algorithms.content_cipher,
+        &ENVELOPE_CIPHERS,
+    )
 }
 
 /// The next DER element of `input` and the bytes after it.
 fn der_element(input: &[u8]) -> CryptoResult<(&[u8], Any<'_>)> {
-    Any::from_der(input).map_err(|e| crypto_error!("malformed SCEP pkcsPKIEnvelope: {e}"))
+    Any::from_der(input).map_err(|e| crypto_error!("malformed CMS EnvelopedData: {e}"))
 }
 
 /// The NID of an `OBJECT IDENTIFIER` element.
 fn oid_nid(element: &Any<'_>) -> CryptoResult<Nid> {
     let oid = element
         .as_oid()
-        .map_err(|e| crypto_error!("malformed SCEP pkcsPKIEnvelope: {e}"))?;
+        .map_err(|e| crypto_error!("malformed CMS EnvelopedData: {e}"))?;
     Ok(nid_of(&oid.to_id_string()))
 }
 
-/// Fail unless the `AlgorithmIdentifier` `alg` names one of `allowed`.
-fn ensure_allowed(kind: &str, alg: &Any<'_>, allowed: &[Nid]) -> CryptoResult<()> {
-    let (_, oid) = der_element(alg.data)?;
-    let nid = oid_nid(&oid)?;
+/// Fail unless `nid` is one of `allowed`.
+fn ensure_allowed(kind: &str, nid: Nid, allowed: &[Nid]) -> CryptoResult<()> {
     if !allowed.contains(&nid) {
         crypto_bail!(
-            "SCEP {kind} algorithm {} is not allowed",
+            "CMS {kind} algorithm {} is not allowed",
             nid.short_name().unwrap_or("unknown")
         );
     }
@@ -297,7 +467,7 @@ fn ensure_allowed(kind: &str, alg: &Any<'_>, allowed: &[Nid]) -> CryptoResult<()
 }
 
 /// Owned memory BIO; `'a` is the lifetime of the buffer a read-only BIO reads from.
-struct MemBio<'a>(*mut openssl_sys::BIO, PhantomData<&'a [u8]>);
+pub(super) struct MemBio<'a>(pub(super) *mut openssl_sys::BIO, PhantomData<&'a [u8]>);
 
 impl MemBio<'static> {
     #[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
@@ -314,7 +484,7 @@ impl MemBio<'static> {
 impl<'a> MemBio<'a> {
     /// A read-only BIO over `data`.
     #[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
-    fn over(data: &'a [u8]) -> CryptoResult<Self> {
+    pub(super) fn over(data: &'a [u8]) -> CryptoResult<Self> {
         let len = c_int::try_from(data.len())?;
         // SAFETY: the BIO only reads `len` bytes from `data`, which outlives it (enforced by `'a`).
         let p = unsafe { openssl_sys::BIO_new_mem_buf(data.as_ptr().cast::<c_void>(), len) };
@@ -465,7 +635,7 @@ pub fn build_signed_pkimessage(
 
 /// Read one string-typed signed attribute from a `SignerInfo`.
 #[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
-fn get_attr(si: *mut CMS_SignerInfo, oid: &str) -> CryptoResult<Option<Vec<u8>>> {
+pub(super) fn get_attr(si: *mut CMS_SignerInfo, oid: &str) -> CryptoResult<Option<Vec<u8>>> {
     let obj = Asn1Object::from_str(oid).map_err(|e| crypto_error!("invalid OID {oid}: {e}"))?;
     // SAFETY: `si` is a live SignerInfo and `obj` a valid object.
     let idx = unsafe { super::cms_ffi::CMS_signed_get_attr_by_OBJ(si, obj.as_ptr(), -1) };
@@ -488,6 +658,60 @@ fn parse_decimal_u8(oid_name: &str, v: &[u8]) -> CryptoResult<u8> {
 fn parse_nonce(name: &str, v: &[u8]) -> CryptoResult<[u8; NONCE_LEN]> {
     <[u8; NONCE_LEN]>::try_from(v)
         .map_err(|e| crypto_error!("SCEP attribute {name} must be {NONCE_LEN} bytes: {e}"))
+}
+
+/// The digest algorithm of the `SignerInfo` `si`.
+#[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
+pub(super) fn signer_digest(si: *mut CMS_SignerInfo) -> Nid {
+    let mut digest_alg: *mut c_void = ptr::null_mut();
+    // SAFETY: `si` is live; only the digest out-parameter is requested (owned by `si`).
+    unsafe {
+        super::cms_ffi::CMS_SignerInfo_get0_algs(
+            si,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut digest_alg,
+            ptr::null_mut(),
+        );
+    }
+    algorithm_nid(digest_alg)
+}
+
+/// The signature algorithm of the `SignerInfo` `si` (`rsaEncryption`, `sha256WithRSAEncryption`,
+/// `id-RSASSA-PSS`, `ecdsa-with-SHA256`, ...).
+#[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
+pub(super) fn signer_signature_algorithm(si: *mut CMS_SignerInfo) -> Nid {
+    let mut signature_alg: *mut c_void = ptr::null_mut();
+    // SAFETY: `si` is live; only the signature out-parameter is requested (owned by `si`).
+    unsafe {
+        super::cms_ffi::CMS_SignerInfo_get0_algs(
+            si,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut signature_alg,
+        );
+    }
+    algorithm_nid(signature_alg)
+}
+
+/// The NID of the OID of an `X509_ALGOR` (`alg` may be null: `NID_undef`).
+#[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
+fn algorithm_nid(alg: *mut c_void) -> Nid {
+    let mut oid: *const openssl_sys::ASN1_OBJECT = ptr::null();
+    if !alg.is_null() {
+        // SAFETY: `alg` is a live `X509_ALGOR` owned by its `SignerInfo`; only the OID is requested.
+        unsafe {
+            openssl_sys::X509_ALGOR_get0(
+                &raw mut oid,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                alg.cast(),
+            );
+        }
+    }
+    // SAFETY: `OBJ_obj2nid` accepts null (returns `NID_undef`); `oid` is owned by `alg`.
+    Nid::from_raw(unsafe { openssl_sys::OBJ_obj2nid(oid) })
 }
 
 /// Parse and verify a signed SCEP `pkiMessage`.
@@ -517,31 +741,7 @@ pub fn parse_signed_pkimessage(der: &[u8]) -> CryptoResult<ParsedPkiMessage> {
     // SAFETY: index 0 < count.
     let si = unsafe { openssl_sys::OPENSSL_sk_value(stack, 0) }.cast::<CMS_SignerInfo>();
 
-    let mut digest_alg: *mut c_void = ptr::null_mut();
-    // SAFETY: `si` is live; only the digest out-parameter is requested (owned by `si`).
-    unsafe {
-        super::cms_ffi::CMS_SignerInfo_get0_algs(
-            si,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            &raw mut digest_alg,
-            ptr::null_mut(),
-        );
-    }
-    let mut digest_oid: *const openssl_sys::ASN1_OBJECT = ptr::null();
-    if !digest_alg.is_null() {
-        // SAFETY: `digest_alg` is the live `X509_ALGOR` of `si`; only the OID is requested.
-        unsafe {
-            openssl_sys::X509_ALGOR_get0(
-                &raw mut digest_oid,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                digest_alg.cast(),
-            );
-        }
-    }
-    // SAFETY: `OBJ_obj2nid` accepts null (returns `NID_undef`); `digest_oid` is owned by `si`.
-    let digest = Nid::from_raw(unsafe { openssl_sys::OBJ_obj2nid(digest_oid) });
+    let digest = signer_digest(si);
     if !SIGNER_DIGESTS.contains(&digest) {
         crypto_bail!(
             "SCEP pkiMessage digest algorithm {} is not allowed (SHA-256, SHA-384 or SHA-512 \
@@ -641,6 +841,22 @@ mod tests {
     use openssl_sys::CMS_PARTIAL;
 
     use super::*;
+
+    #[test]
+    fn oaep_without_parameters_means_sha1() {
+        // AlgorithmIdentifier { id-RSAES-OAEP } without parameters (RFC 8017 appendix A.2.1)
+        let der = [
+            0x30, 0x0b, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x07,
+        ];
+        let (_, alg) = der_element(&der).unwrap();
+        assert_eq!(
+            key_transport(&alg).unwrap(),
+            KeyTransport {
+                algorithm: Nid::RSAESOAEP,
+                oaep: Some((Nid::SHA1, Nid::SHA1))
+            }
+        );
+    }
 
     fn self_signed(cn: &str) -> (X509, PKey<Private>) {
         let key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();

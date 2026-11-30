@@ -2107,6 +2107,57 @@
         "responseTitle": "Résultat de l'horodatage",
         "success": "Réponse d'horodatage téléchargée sous {{filename}}"
     },
+    "certificateCms": {
+        "title": "CMS (RFC 5652)",
+        "intro": "Signer et vérifier des SignedData CMS, chiffrer et ouvrir des EnvelopedData CMS avec des clés détenues par le KMS. Les clés ne quittent jamais le serveur. Interopérable avec 'openssl cms'.",
+        "uploadText": "Cliquez ou déposez un fichier dans cette zone",
+        "responseTitle": "Résultat CMS",
+        "sign": {
+            "tab": "Signer",
+            "intro": "Signer un fichier avec une clé privée du KMS ; son certificat est inclus dans le SignedData.",
+            "keyId": "ID de la clé privée de signature",
+            "pleaseEnterKeyId": "Veuillez saisir l'ID de la clé privée",
+            "inputFile": "Fichier à signer",
+            "pleaseSelectFile": "Veuillez sélectionner un fichier",
+            "detached": "Signature détachée",
+            "detachedHelp": "Le contenu n'est pas inclus : il devra être fourni pour vérifier.",
+            "submit": "Signer",
+            "success": "SignedData téléchargé sous {{filename}}"
+        },
+        "verify": {
+            "tab": "Vérifier",
+            "intro": "Vérifier un SignedData par rapport à un certificat d'AC de confiance du KMS. La révocation n'est pas vérifiée.",
+            "caCertificateId": "ID du certificat d'AC de confiance",
+            "pleaseEnterCaCertificateId": "Veuillez saisir l'ID du certificat d'AC",
+            "inputFile": "Fichier SignedData (DER)",
+            "pleaseSelectFile": "Veuillez sélectionner un fichier",
+            "contentFile": "Contenu signé (signature détachée uniquement)",
+            "submit": "Vérifier",
+            "valid": "Signature vérifiée. Signataire : {{signer}}. Date de signature : {{time}}.",
+            "invalid": "La signature n'est pas valide ou son signataire n'est pas de confiance."
+        },
+        "envelope": {
+            "tab": "Enveloppe",
+            "intro": "Chiffrer un fichier pour un ou plusieurs certificats du KMS (EnvelopedData).",
+            "certificateIds": "IDs des certificats destinataires",
+            "certificateIdsHelp": "Séparez plusieurs identifiants par des virgules ou des espaces",
+            "pleaseEnterCertificateIds": "Veuillez saisir au moins un ID de certificat",
+            "inputFile": "Fichier à chiffrer",
+            "pleaseSelectFile": "Veuillez sélectionner un fichier",
+            "submit": "Chiffrer",
+            "success": "EnvelopedData téléchargé sous {{filename}}"
+        },
+        "open": {
+            "tab": "Ouvrir",
+            "intro": "Déchiffrer un EnvelopedData avec une clé privée RSA du KMS.",
+            "keyId": "ID de la clé privée du destinataire",
+            "pleaseEnterKeyId": "Veuillez saisir l'ID de la clé privée",
+            "inputFile": "Fichier EnvelopedData (DER)",
+            "pleaseSelectFile": "Veuillez sélectionner un fichier",
+            "submit": "Déchiffrer",
+            "success": "Contenu téléchargé sous {{filename}}"
+        }
+    },
     "certificateGenerateCrl": {
         "title": "Télécharger la CRL",
         "alertMessage": "La CRL est téléchargée depuis le point de distribution public.",

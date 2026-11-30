@@ -1,0 +1,23 @@
+## Features
+
+### Server
+- CMS (RFC 5652) REST endpoints with keys that never leave the KMS ([#1140](https://github.com/Cosmian/kms/issues/1140)): `POST /v1/cms/sign` builds a `SignedData` (attached or detached; SHA-256, SHA-384 or SHA-512) with a KMS private key and the certificate linked to it, `POST /v1/cms/verify` checks signatures and the signer chain against a trusted CA certificate of the KMS, `POST /v1/cms/envelope` builds an `EnvelopedData` (AES-128/192/256-CBC, RSAES-OAEP key transport) for KMS certificates, and `POST /v1/cms/open` opens one with a KMS RSA private key. Signing and opening go through the same checks as KMIP `Sign` and `Decrypt` (rights, state, usage mask, usage limits, algorithm policy). Bodies are JSON, bounded to 8 MiB; opening answers one uniform error for every decryption failure. Results interoperate with `openssl cms`.
+- New reusable `cosmian_kms_crypto::openssl::cms` module (sign, verify, envelope, open) for the CMC endpoint ([#1141](https://github.com/Cosmian/kms/issues/1141)).
+
+- Every CMS operation is checked by the KMIP algorithm policy like a KMIP `Sign`, `Encrypt` or `Decrypt`: signature scheme and hash, key-transport scheme with its OAEP/MGF1 hashes and content cipher (AES-CBC), read from the message being verified or opened as well as chosen when signing or enveloping; the keys of recipients and signers are checked as well; refused algorithms answer `422`.
+
+### Clients
+- `ckms cms sign|verify|envelope|open`.
+- Web UI: Certificates > CMS.
+
+## Testing
+
+- Server: structures made by the endpoint are verified and decrypted by `openssl cms`, and structures made by `openssl cms` are verified and opened by the endpoint; tamper detection, wrong key, missing `sign` or `decrypt` right, malformed requests.
+- `ckms`: `cms sign|verify|envelope|open` against the shared test server.
+
+## Documentation
+
+- New page "CMS signatures and envelopes (RFC 5652)" under PKI Support.
+
+---
+Closes #1140

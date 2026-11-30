@@ -12,6 +12,7 @@ import AttributeGetForm from "./actions/Attributes/AttributeGet";
 import AttributeModifyForm from "./actions/Attributes/AttributeModify";
 import AttributeSetForm from "./actions/Attributes/AttributeSet";
 import CertificateCertifyForm from "./actions/Certificates/CertificateCertify";
+import CertificateCmsForm from "./actions/Certificates/CertificateCms";
 import CertificateDecryptForm from "./actions/Certificates/CertificateDecrypt";
 import CertificateEncryptForm from "./actions/Certificates/CertificateEncrypt";
 import CertificateExportForm from "./actions/Certificates/CertificateExport";
@@ -500,6 +501,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="certs/generate-crl" element={<CertificateGenerateCrlForm />} />
                             <Route path="certs/generate-csr" element={<CertificateGenerateCsrForm />} />
                             <Route path="certs/timestamp" element={<CertificateTimestampForm />} />
+                            <Route path="certs/cms" element={<CertificateCmsForm />} />
                             <Route path="encrypt" element={<CertificateEncryptForm />} />
                             <Route path="decrypt" element={<CertificateDecryptForm />} />
                             <Route path="certs/certify" element={<CertificateCertifyForm />} />
