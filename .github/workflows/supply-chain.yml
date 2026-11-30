@@ -43,6 +43,7 @@ jobs:
           for f in \
             .mise/scripts/test/pkcs11/requirements-pkcs11-check.txt \
             .mise/scripts/test/interop/requirements-jose.txt \
+            .mise/scripts/test/interop/requirements-mongodb-csfle.txt \
             .mise/scripts/test/obs/requirements-cef.txt \
             .mise/scripts/test/obs/requirements-audit-compat.txt \
             .mise/scripts/docs/requirements.txt; do
