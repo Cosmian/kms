@@ -1652,13 +1652,14 @@ sequenceDiagram
 
 ## 10. Client & Protocol Integrations
 
-**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:luks`, `test:pkcs11:openssh`, `test:interop:pykmip`, `test:pkcs11:veracrypt`
+**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:interop:pykmip`, `test:pkcs11:veracrypt`
 
 | Task | Client / Protocol | FIPS? | Notes |
 |------|-------------------|-------|-------|
 | `jose` | JOSE REST API + jwcrypto | no | Nix shell, KMS server |
 | `kmip-go` | ovh/kmip-go (KMIP 1.0–1.4) | no | Go toolchain, binary TTLV |
 | `luks` | LUKS disk encryption PKCS#11 | no | WITH_LUKS=1, HSM |
+| `nginx` | nginx TLS, key held by the KMS via pkcs11-provider ([`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh)) | no | WITH_NGINX=1 (nginx, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `openssh` | OpenSSH PKCS#11 | no | WITH_OPENSSH=1, HSM |
 | `pykmip` | PyKMIP + Synology DSM | no | WITH_PYTHON=1 |
 | `veracrypt` | VeraCrypt PKCS#11 | no | `veracrypt` binary on PATH |
@@ -1677,6 +1678,7 @@ graph TB
         KMIPGO["ovh/kmip-go<br/>binary TTLV"]
         LUKS2["cryptsetup<br/>LUKS format"]
         OpenSSH["ssh-keygen<br/>ssh-agent"]
+        Nginx["nginx<br/>pkcs11-provider"]
         PyKMIP["PyKMIP client<br/>Synology DSM"]
         VeraCrypt["VeraCrypt<br/>volume mount"]
     end
@@ -1686,6 +1688,7 @@ graph TB
     KMS16 <--> |TCP 5696 KMIP| KMIPGO
     KMS16 <--> |PKCS#11| LUKS2
     KMS16 <--> |PKCS#11| OpenSSH
+    KMS16 <--> |PKCS#11| Nginx
     KMS16 <--> |KMIP JSON| PyKMIP
     KMS16 <--> |PKCS#11| VeraCrypt
 ```
@@ -1709,6 +1712,34 @@ sequenceDiagram
     JOSE->>KMS: sign / verify / encrypt / decrypt
     KMS-->>JOSE: JOSE response
     Test->>JOSE: assert jwcrypto interop
+```
+
+### `test:pkcs11:nginx`
+
+[`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh) starts a plain-HTTP KMS from the `test_data` fixtures `server/auth/none.toml` and `client/default.toml` (only the port, host and `sqlite_path` / `server_url` values change), creates an RSA-2048 key pair and a self-signed `localhost` certificate with `ckms`, and starts nginx with the certificate file and, as `ssl_certificate_key`, a PEM file that holds only a `pkcs11:` URI. The OpenSSL configuration that loads `pkcs11-provider` is passed to the nginx process only. The test asserts that the key directory holds no `PRIVATE KEY`, that `curl --cacert` completes a TLS 1.2 handshake and gets nginx's response, that the KMS log shows at least one new KMIP `Sign`, and that, once the KMS is stopped, a new handshake fails. nginx runs with `master_process off` and TLS 1.2 (RSA PKCS#1 v1.5): see the constraints in the script header. The helper functions live in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) and are shared by the other PKCS#11 TLS tests.
+
+```mermaid
+sequenceDiagram
+    participant Test as test_nginx.sh
+    participant KMS as KMS server
+    participant Nginx as nginx
+    participant Prov as pkcs11-provider<br/>libcosmian_pkcs11
+    participant Curl as curl
+
+    Test->>KMS: build + start from fixtures
+    Test->>KMS: create RSA-2048 key pair + certificate
+    Test->>Nginx: start with certificate file + pkcs11 URI key file
+    Nginx->>Prov: load key by URI
+    Prov->>KMS: locate key attributes
+    Curl->>Nginx: TLS 1.2 handshake
+    Nginx->>Prov: sign ServerKeyExchange
+    Prov->>KMS: KMIP Sign
+    KMS-->>Prov: signature
+    Prov-->>Nginx: signature
+    Nginx-->>Curl: handshake done + HTTP 200
+    Test->>Test: assert Sign logged by the KMS
+    Test->>KMS: stop
+    Test->>Curl: new handshake must fail
 ```
 
 ---

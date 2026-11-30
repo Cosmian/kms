@@ -144,6 +144,7 @@
       - [Terraform / OpenTofu Provider](integrations/terraform.md)
     - [Network appliances]()
       - [FortiGate / FortiOS](integrations/fortigate.md)
+      - [Nginx (TLS key in the KMS via PKCS#11)](integrations/network/nginx.md)
     - [SSH access]()
       - [OpenSSH](integrations/openssh.md)
       - [SSH certificates](integrations/ssh_certificates_and_secret_rotation.md)
