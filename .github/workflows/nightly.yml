@@ -19,6 +19,13 @@ on:
   schedule:
     - cron: 0 0 * * * # Daily at midnight
 
+# One run at a time, every ref and event. Runs wait in FIFO order (queue: max) and are never
+# cancelled, so a tag release build queued behind a branch run is not dropped.
+concurrency:
+  group: nightly-packaging
+  cancel-in-progress: false
+  queue: max
+
 # All jobs are restricted to the upstream repository: they need secrets
 # (e.g. PAT_TOKEN to push commits, signing credentials) that forks do not
 # have, so on a fork `actions/checkout` fails immediately on the missing token.
