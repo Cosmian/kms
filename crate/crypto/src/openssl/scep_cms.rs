@@ -327,6 +327,84 @@ pub(super) fn envelope_algorithms(der: &[u8]) -> CryptoResult<EnvelopeAlgorithms
     })
 }
 
+/// The hash and the MGF1 hash of `RSAES-OAEP-params` or `RSASSA-PSS-params` (RFC 8017 appendix
+/// A.2.1, A.2.3), as the DER of the `AlgorithmIdentifier` parameters, empty for the defaults:
+/// SHA-1 and MGF1 with SHA-1.
+pub(super) fn hash_and_mgf1(parameters: &[u8]) -> CryptoResult<(Nid, Nid)> {
+    let (mut hash, mut mgf_hash) = (Nid::SHA1, Nid::SHA1);
+    if !parameters.is_empty() {
+        let (_, parameters) = der_element(parameters)?;
+        let mut fields = parameters.data;
+        while !fields.is_empty() {
+            let (next, field) = der_element(fields)?;
+            // `[0]` hash and `[1]` mask generation function are `EXPLICIT AlgorithmIdentifier`s;
+            // the other fields (salt length, trailer, label) do not matter here.
+            let tag = field.tag().0;
+            if tag > 1 {
+                fields = next;
+                continue;
+            }
+            let (_, identifier) = der_element(field.data)?;
+            let (identifier_parameters, identifier_oid) = der_element(identifier.data)?;
+            if tag == 0 {
+                hash = oid_nid(&identifier_oid)?;
+            } else {
+                // MGF1: the parameters are the hash function's `AlgorithmIdentifier`.
+                let (_, hash_identifier) = der_element(identifier_parameters)?;
+                let (_, hash_oid) = der_element(hash_identifier.data)?;
+                mgf_hash = oid_nid(&hash_oid)?;
+            }
+            fields = next;
+        }
+    }
+    Ok((hash, mgf_hash))
+}
+
+/// The DER of the parameters of the signature algorithm of `si` (the `RSASSA-PSS-params`), empty
+/// when it has none or they are not a `SEQUENCE`.
+#[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
+pub(super) fn signer_signature_parameters(si: *mut CMS_SignerInfo) -> Vec<u8> {
+    let mut signature_alg: *mut c_void = ptr::null_mut();
+    // SAFETY: `si` is live; only the signature out-parameter is requested (owned by `si`).
+    unsafe {
+        super::cms_ffi::CMS_SignerInfo_get0_algs(
+            si,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut signature_alg,
+        );
+    }
+    if signature_alg.is_null() {
+        return Vec::new();
+    }
+    let mut parameter_type = 0;
+    let mut value: *const c_void = ptr::null();
+    // SAFETY: `signature_alg` is a live `X509_ALGOR` owned by `si`; only the parameters are requested.
+    unsafe {
+        openssl_sys::X509_ALGOR_get0(
+            ptr::null_mut(),
+            &raw mut parameter_type,
+            &raw mut value,
+            signature_alg.cast(),
+        );
+    }
+    if parameter_type != openssl_sys::V_ASN1_SEQUENCE || value.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: for a `SEQUENCE` parameter `value` is an `ASN1_STRING` owned by the algorithm; its
+    // data and length are valid while `si` lives and are copied out here.
+    unsafe {
+        let string = value.cast::<openssl_sys::ASN1_STRING>();
+        let length = openssl_sys::ASN1_STRING_length(string);
+        let data = openssl_sys::ASN1_STRING_get0_data(string);
+        match usize::try_from(length) {
+            Ok(length) if !data.is_null() => std::slice::from_raw_parts(data, length).to_vec(),
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// A `keyEncryptionAlgorithm` `AlgorithmIdentifier`, with the `RSAES-OAEP-params` (RFC 8017
 /// appendix A.2.1: `[0]` hash function, `[1]` mask generation function, `[2]` label source) when
 /// it is OAEP.
@@ -339,29 +417,7 @@ fn key_transport(alg: &Any<'_>) -> CryptoResult<KeyTransport> {
             oaep: None,
         });
     }
-    // Defaults when a field is absent: SHA-1 and MGF1 with SHA-1.
-    let (mut hash, mut mgf_hash) = (Nid::SHA1, Nid::SHA1);
-    if !parameters.is_empty() {
-        let (_, parameters) = der_element(parameters)?;
-        let mut fields = parameters.data;
-        while !fields.is_empty() {
-            let (next, field) = der_element(fields)?;
-            // `[n] EXPLICIT AlgorithmIdentifier`: the field holds the SEQUENCE.
-            let (_, identifier) = der_element(field.data)?;
-            let (identifier_parameters, identifier_oid) = der_element(identifier.data)?;
-            match field.tag().0 {
-                0 => hash = oid_nid(&identifier_oid)?,
-                1 => {
-                    // MGF1: the parameters are the hash function's `AlgorithmIdentifier`.
-                    let (_, hash_identifier) = der_element(identifier_parameters)?;
-                    let (_, hash_oid) = der_element(hash_identifier.data)?;
-                    mgf_hash = oid_nid(&hash_oid)?;
-                }
-                _ => {}
-            }
-            fields = next;
-        }
-    }
+    let (hash, mgf_hash) = hash_and_mgf1(parameters)?;
     Ok(KeyTransport {
         algorithm,
         oaep: Some((hash, mgf_hash)),

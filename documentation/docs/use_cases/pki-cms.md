@@ -39,7 +39,7 @@ carry binary fields as base64url without padding ([RFC 4648], Section 5). The bo
   and at most 64 recipients is accepted, checked before the key is used.
 - Every operation goes through the same KMIP algorithm policy as a KMIP `Sign`, `Encrypt` or
   `Decrypt` naming the algorithms: the signature scheme (RSASSA-PKCS#1 v1.5 or PSS, ECDSA) and
-  its hash, the key-transport scheme (RSA-OAEP, PKCS#1 v1.5) with its OAEP and MGF1 hashes, and
+  its hash, the key-transport scheme (RSA-OAEP, PKCS#1 v1.5) with its OAEP and MGF1 hashes (also for an RSASSA-PSS signature), and
   the content cipher (AES-CBC, the only one accepted) are read from the message being verified
   or opened (the cipher is fixed) as well as chosen when signing or enveloping. The key (type,
   size, curve) is checked for the signing and decryption keys, for every recipient certificate
@@ -47,8 +47,7 @@ carry binary fields as base64url without padding ([RFC 4648], Section 5). The bo
   declared algorithm does not match the signer key type is refused. A refused algorithm
   answers `422`. Without a configured policy no algorithm check is added. The default ANSSI
   policy excludes CBC and PKCS#1 v1.5, so with it envelopes and RSA signatures (which CMS
-  creates with PKCS#1 v1.5) are refused and only ECDSA signing works. Limitation: the MGF1
-  hash of an RSASSA-PSS signature is not checked by the policy (its hash is).
+  creates with PKCS#1 v1.5) are refused and only ECDSA signing works.
 - **Open** needs the recipient certificate linked to the private key: it selects the recipient
   of the message, so a key that is not a recipient is always refused. Without it OpenSSL answers
   a failed key transport with a random content key, and the CBC padding is valid about once in

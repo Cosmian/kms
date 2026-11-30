@@ -29,15 +29,17 @@ use cosmian_kms_server_database::reexport::{
         kmip_2_1::{
             KmipOperation,
             kmip_attributes::Attributes,
-            kmip_operations::{Certify, CreateKeyPair},
+            kmip_operations::{Certify, CreateKeyPair, Import},
             kmip_types::{
                 CertificateAttributes, CryptographicAlgorithm, DigitalSignatureAlgorithm,
-                UniqueIdentifier,
+                RecommendedCurve, UniqueIdentifier,
             },
         },
         time_normalize,
     },
-    cosmian_kms_crypto::openssl::{kmip_certificate_to_openssl, kmip_private_key_to_openssl},
+    cosmian_kms_crypto::openssl::{
+        kmip_certificate_to_openssl, kmip_private_key_to_openssl, openssl_certificate_to_kmip,
+    },
     cosmian_kms_interfaces::ObjectHandle,
 };
 use openssl::{
@@ -50,7 +52,7 @@ use serde_json::{Value, json};
 
 use super::{envelope, json_config, open, sign, verify};
 use crate::{
-    config::{ClapConfig, TspConfig},
+    config::{ClapConfig, RsaKeySize, TspConfig},
     core::{
         KMS,
         certificate::retrieve_issuer_private_key_and_certificate,
@@ -115,12 +117,17 @@ async fn make_kms(tsa_uid: Option<&str>) -> KResult<Arc<KMS>> {
 
 /// [`make_kms`] with the configuration `conf`.
 async fn make_kms_with_config(conf: ClapConfig) -> KResult<Arc<KMS>> {
-    cosmian_logger::log_init(None);
-    let kms = Box::pin(test_kms_with_config(conf)).await?;
+    let kms = bare_kms(conf).await?;
     let owner = UserId::from(kms.params.default_username.as_str());
     certify(&kms, SIGNER, &owner).await?;
     certify(&kms, OTHER, &owner).await?;
     Ok(kms)
+}
+
+/// A KMS with the configuration `conf` and no object.
+async fn bare_kms(conf: ClapConfig) -> KResult<Arc<KMS>> {
+    cosmian_logger::log_init(None);
+    Box::pin(test_kms_with_config(conf)).await
 }
 
 fn owner(kms: &KMS) -> UserId {
@@ -1155,6 +1162,57 @@ async fn an_rsa_pss_signature_is_refused_by_a_policy_without_pss() -> KResult<()
     Ok(())
 }
 
+/// An RSASSA-PSS signature with MGF1-SHA-1 (the digest is SHA-256) is refused by a policy that
+/// does not allow SHA-1 as a mask generation hash, and accepted without that policy.
+#[tokio::test]
+async fn an_rsa_pss_signature_with_a_refused_mgf1_hash_is_refused() -> KResult<()> {
+    let verify_with = |policy: Option<Policy>| async move {
+        let mut conf = config(None);
+        if let Some(policy) = policy {
+            conf.kmip_policy.policy_id = Some("CUSTOM".to_owned());
+            policy(&mut conf.kmip_policy);
+        }
+        let kms = make_kms_with_config(conf).await?;
+        let dir = workdir(&kms, &[SIGNER]).await?;
+        std::fs::write(dir.path().join("data.bin"), b"x").unwrap();
+        let (ok, text) = openssl(
+            dir.path(),
+            &[
+                "cms",
+                "-sign",
+                "-binary",
+                "-nodetach",
+                "-in",
+                "data.bin",
+                "-outform",
+                "DER",
+                "-out",
+                "pss.der",
+                "-signer",
+                "cms-signer.pem",
+                "-inkey",
+                "cms-signer.key",
+                "-keyopt",
+                "rsa_padding_mode:pss",
+                "-keyopt",
+                "rsa_pss_saltlen:32",
+                "-keyopt",
+                "rsa_mgf1_md:sha1",
+            ],
+        );
+        assert!(ok, "{text}");
+        let der = std::fs::read(dir.path().join("pss.der")).unwrap();
+        KResult::Ok(cms_verify(&kms, &der, None, SIGNER, &owner(&kms)).await)
+    };
+    verify_with(None).await??.unwrap();
+    let refused = verify_with(Some(|policy| {
+        policy.allowlists.mgf_hashes = Some(vec![HashingAlgorithm::SHA256]);
+    }))
+    .await?;
+    refused.unwrap_err();
+    Ok(())
+}
+
 /// The PKCS#1 v1.5 key transport that OpenSSL chooses by default is opened only when the policy
 /// allows it (non-FIPS builds only: FIPS builds never accept it).
 #[cfg(feature = "non-fips")]
@@ -1188,5 +1246,132 @@ async fn a_pkcs1v15_key_transport_is_refused_by_a_policy_without_pkcs1v15() -> K
     }))
     .await?;
     refused.unwrap_err();
+    Ok(())
+}
+
+// --- public-key policy on recipients and signers ----------------------------------------------
+
+/// A self-signed certificate of `key` that may sign and encrypt.
+fn self_signed(key: &PKey<Private>) -> X509 {
+    use openssl::{
+        asn1::Asn1Time,
+        bn::BigNum,
+        x509::{X509Name, extension::KeyUsage},
+    };
+    let mut name = X509Name::builder().unwrap();
+    name.append_entry_by_text("CN", "inline").unwrap();
+    let name = name.build();
+    let mut builder = X509::builder().unwrap();
+    builder.set_version(2).unwrap();
+    let serial = BigNum::from_u32(7).unwrap().to_asn1_integer().unwrap();
+    builder.set_serial_number(&serial).unwrap();
+    builder.set_subject_name(&name).unwrap();
+    builder.set_issuer_name(&name).unwrap();
+    builder.set_pubkey(key).unwrap();
+    builder
+        .set_not_before(&Asn1Time::days_from_now(0).unwrap())
+        .unwrap();
+    builder
+        .set_not_after(&Asn1Time::days_from_now(30).unwrap())
+        .unwrap();
+    let usage = KeyUsage::new()
+        .critical()
+        .digital_signature()
+        .key_encipherment()
+        .build()
+        .unwrap();
+    builder.append_extension(usage).unwrap();
+    builder.sign(key, MessageDigest::sha256()).unwrap();
+    builder.build()
+}
+
+/// A certificate that is not a KMS object is imported as `uid`: a policy on key sizes or curves
+/// would refuse to create it in the KMS.
+async fn import_certificate(kms: &KMS, uid: &str, certificate: &X509) -> KResult<()> {
+    kms.import(
+        Import {
+            unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
+            object_type: cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_objects::ObjectType::Certificate,
+            replace_existing: None,
+            key_wrap_type: None,
+            attributes: Attributes {
+                activation_date: Some(time_normalize()?),
+                ..Attributes::default()
+            },
+            object: openssl_certificate_to_kmip(certificate)?,
+        },
+        &UserId::from(kms.params.default_username.as_str()),
+    )
+    .await?;
+    Ok(())
+}
+
+/// A recipient or signer key that the policy refuses is refused by the envelope and the verify
+/// endpoints, and accepted without that policy: the check is on the key of the certificate.
+async fn assert_certificate_key_policy(
+    key: PKey<Private>,
+    policy: fn(&mut crate::config::KmipPolicyConfig),
+) -> KResult<()> {
+    let certificate = self_signed(&key);
+    let signed = crypto_cms::sign(&certificate, &key, b"x", false, MessageDigest::sha256())?;
+    for refused in [false, true] {
+        let mut conf = config(None);
+        if refused {
+            conf.kmip_policy.policy_id = Some("CUSTOM".to_owned());
+            policy(&mut conf.kmip_policy);
+        }
+        let kms = bare_kms(conf).await?;
+        import_certificate(&kms, "inline", &certificate).await?;
+        let owner = owner(&kms);
+        let recipient = [String::from("inline")];
+        let sealed = cms_envelope(&kms, &recipient, b"x", Cipher::aes_256_cbc(), &owner).await;
+        let verified = cms_verify(&kms, &signed, None, "inline", &owner).await;
+        if refused {
+            sealed.unwrap_err();
+            verified.unwrap_err();
+        } else {
+            sealed?;
+            verified?.unwrap();
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_policy_on_rsa_key_sizes_refuses_recipient_and_signer_certificates() -> KResult<()> {
+    assert_certificate_key_policy(
+        PKey::from_rsa(openssl::rsa::Rsa::generate(2048).unwrap()).unwrap(),
+        |policy| {
+            policy.allowlists.rsa_key_sizes = Some(vec![RsaKeySize::Rsa3072]);
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_policy_on_curves_refuses_the_signer_certificate() -> KResult<()> {
+    use openssl::{
+        ec::{EcGroup, EcKey},
+        nid::Nid,
+    };
+    let group = EcGroup::from_curve_name(Nid::SECP384R1).unwrap();
+    let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+    let certificate = self_signed(&key);
+    let signed = crypto_cms::sign(&certificate, &key, b"x", false, MessageDigest::sha256())?;
+    for refused in [false, true] {
+        let mut conf = config(None);
+        if refused {
+            conf.kmip_policy.policy_id = Some("CUSTOM".to_owned());
+            conf.kmip_policy.allowlists.curves = Some(vec![RecommendedCurve::P256]);
+        }
+        let kms = bare_kms(conf).await?;
+        import_certificate(&kms, "inline", &certificate).await?;
+        let verified = cms_verify(&kms, &signed, None, "inline", &owner(&kms)).await;
+        if refused {
+            verified.unwrap_err();
+        } else {
+            verified?.unwrap();
+        }
+    }
     Ok(())
 }
