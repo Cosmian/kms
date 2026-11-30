@@ -100,6 +100,7 @@
   - [Network appliances]()
     - [FortiGate / FortiOS](integrations/fortigate.md)
     - [Nginx (TLS key in the KMS via PKCS#11)](integrations/network/nginx.md)
+    - [stunnel (TLS key in the KMS via PKCS#11)](integrations/network/stunnel.md)
   - [SSH, OpenPGP and email]()
     - [OpenSSH](integrations/openssh.md)
     - [SSH certificates and external secret rotation](integrations/ssh_certificates_and_secret_rotation.md)
