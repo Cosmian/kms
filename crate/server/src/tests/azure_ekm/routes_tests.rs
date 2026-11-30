@@ -246,9 +246,12 @@ async fn assert_cannot_decrypt(
             &UserId::from(OWNER),
         )
         .await;
+    // A key mismatch (not a lifecycle-state refusal): the previous generation is deactivated,
+    // yet the failure is the cipher's integrity check.
+    let err = res.expect_err("the previous generation must not open the new wrap");
     assert!(
-        res.is_err(),
-        "the previous generation must not open the new wrap"
+        err.to_string().contains("Cryptographic_Failure"),
+        "unexpected error: {err}"
     );
     Ok(())
 }
