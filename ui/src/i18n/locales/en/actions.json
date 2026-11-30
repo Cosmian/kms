@@ -2093,6 +2093,20 @@
         "result": "Key successfully reconstructed from {{count}} shares.\nReconstructed key UID: {{uid}}",
         "resultFallback": "Join operation completed. Response: {{response}}"
     },
+    "certificateTimestamp": {
+        "title": "Timestamp",
+        "intro": "Request an RFC 3161 time-stamp from the KMS Timestamping Authority. The file is hashed (SHA-256) in your browser: only the hash is sent to the KMS.",
+        "note": "The Timestamping Authority must be enabled on the server (tsp_enabled). You need the Sign permission on the TSA key. Verify the downloaded response with 'ckms tsp verify' or 'openssl ts -verify'.",
+        "inputFile": "File to time-stamp",
+        "pleaseSelectFile": "Please select a file",
+        "uploadText": "Click or drag a file to this area",
+        "outputFile": "Output file name",
+        "outputFileHelp": "Defaults to the file name followed by .tsr",
+        "enterOutputFile": "Enter the output file name",
+        "submit": "Request time-stamp",
+        "responseTitle": "Time-stamp result",
+        "success": "Time-stamp response downloaded as {{filename}}"
+    },
     "certificateGenerateCrl": {
         "title": "Download CRL",
         "alertMessage": "The CRL is downloaded from the public distribution point.",
