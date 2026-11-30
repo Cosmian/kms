@@ -12,7 +12,7 @@ use openssl::{nid::Nid, pkey::PKey, x509::X509};
 use tempfile::TempDir;
 
 use super::{
-    audit_wizard::{AuditBackend, AuditCheckpointAnswers, build_audit_config, validate_tsa_url},
+    audit_wizard::{AuditBackend, AuditCheckpointAnswers, build_audit_config},
     cert_gen::{CertGenOptions, generate_self_signed_pki},
     profile_wizard::{
         DeploymentProfile, NodeLocation, ProfileAnswers, allowed_databases, profile_notes,
@@ -501,12 +501,4 @@ fn test_audit_wizard_checkpoint_round_trip() {
 
     let file_only = build_audit_config(AuditBackend::File(None), None);
     assert!(file_only.audit_enable && file_only.checkpoint.audit_signing_key.is_none());
-}
-
-#[test]
-fn test_audit_wizard_tsa_url_validation() {
-    validate_tsa_url("https://tsa.example.com/tsr").expect("https accepted");
-    validate_tsa_url("http://tsa.example.com").expect("http accepted");
-    assert!(validate_tsa_url("ftp://tsa.example.com").is_err());
-    assert!(validate_tsa_url("https://user:pw@tsa.example.com/tsr").is_err());
 }

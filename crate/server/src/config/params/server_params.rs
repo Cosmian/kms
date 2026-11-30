@@ -23,6 +23,7 @@ use crate::{
             OpenTelemetryConfig, kmip_policy_params::KmipAllowlistsParams,
             proxy_params::ProxyParams,
         },
+        validate_tsa_url,
     },
     core::operations::certify::template::CertTemplate,
     error::KmsError,
@@ -715,24 +716,8 @@ impl ServerParams {
             ));
         }
         if let Some(url) = cp.audit_tsa_url.as_deref() {
-            let Some(rest) = url
-                .strip_prefix("http://")
-                .or_else(|| url.strip_prefix("https://"))
-            else {
-                return Err(KmsError::InvalidRequest(
-                    "--audit-tsa-url must be an http:// or https:// URL".to_owned(),
-                ));
-            };
-            // Credentials would leak into logs, `Debug` output and the audit chain.
-            if rest
-                .split(['/', '?', '#'])
-                .next()
-                .is_some_and(|a| a.contains('@'))
-            {
-                return Err(KmsError::InvalidRequest(
-                    "--audit-tsa-url must not contain credentials (user:password@)".to_owned(),
-                ));
-            }
+            validate_tsa_url(url)
+                .map_err(|e| KmsError::InvalidRequest(format!("--audit-tsa-url {e}")))?;
         }
         Ok(Some(AuditCheckpointParams {
             signing_key,

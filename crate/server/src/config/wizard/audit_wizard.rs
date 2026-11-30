@@ -6,7 +6,9 @@ use dialoguer::{Confirm, Input, Select, theme::ColorfulTheme};
 
 use super::PromptResultExt;
 use crate::{
-    config::{AuditCheckpointConfig, AuditConfig, AuditFileConfig, AuditPostgresConfig},
+    config::{
+        AuditCheckpointConfig, AuditConfig, AuditFileConfig, AuditPostgresConfig, validate_tsa_url,
+    },
     result::KResult,
 };
 
@@ -63,27 +65,55 @@ pub(super) fn build_audit_config(
     }
 }
 
-/// Same rule as the server (`resolve_audit_checkpoint`): `http(s)://`, no credentials.
-pub(super) fn validate_tsa_url(url: &str) -> Result<(), String> {
-    let rest = url
-        .strip_prefix("http://")
-        .or_else(|| url.strip_prefix("https://"))
-        .ok_or("the TSA URL must be an http:// or https:// URL")?;
-    if rest
-        .split(['/', '?', '#'])
-        .next()
-        .is_some_and(|a| a.contains('@'))
-    {
-        return Err("the TSA URL must not contain credentials (user:password@)".to_owned());
-    }
-    Ok(())
-}
-
+/// Trimmed value, or `None` when blank.
 fn non_blank(s: &str) -> Option<String> {
     let s = s.trim();
     (!s.is_empty()).then(|| s.to_owned())
 }
 
+/// Prompts for the signed-checkpoint settings (key, intervals, optional TSA).
+fn configure_checkpoint(theme: &ColorfulTheme) -> KResult<AuditCheckpointAnswers> {
+    let defaults = AuditCheckpointConfig::default();
+    let signing_key: String = Input::with_theme(theme)
+        .with_prompt("UID of the EC private key that signs checkpoints")
+        .interact_text()
+        .prompt_err()?;
+    let every_events: u64 = Input::with_theme(theme)
+        .with_prompt("Checkpoint after this many events")
+        .default(defaults.audit_checkpoint_events)
+        .validate_with(|v: &u64| (*v > 0).then_some(()).ok_or("must be greater than 0"))
+        .interact_text()
+        .prompt_err()?;
+    let every_seconds: u64 = Input::with_theme(theme)
+        .with_prompt("Checkpoint at least every N seconds")
+        .default(defaults.audit_checkpoint_seconds)
+        .validate_with(|v: &u64| (*v > 0).then_some(()).ok_or("must be greater than 0"))
+        .interact_text()
+        .prompt_err()?;
+    let tsa_url: String = Input::with_theme(theme)
+        .with_prompt("RFC 3161 TSA URL (leave blank for no timestamp)")
+        .allow_empty(true)
+        .validate_with(|v: &String| {
+            if v.trim().is_empty() {
+                Ok(())
+            } else {
+                validate_tsa_url(v.trim()).map_err(|e| format!("the TSA URL {e}"))
+            }
+        })
+        .interact_text()
+        .prompt_err()?;
+    Ok(AuditCheckpointAnswers {
+        signing_key: signing_key.trim().to_owned(),
+        every_events,
+        every_seconds,
+        tsa_url: non_blank(&tsa_url),
+    })
+}
+
+/// Prompts for the `[audit]` section; audit stays disabled unless the user opts in.
+///
+/// # Errors
+/// Returns an error if a prompt fails.
 pub(crate) fn configure_audit() -> KResult<AuditConfig> {
     let theme = ColorfulTheme::default();
 
@@ -131,41 +161,7 @@ pub(crate) fn configure_audit() -> KResult<AuditConfig> {
         .interact()
         .prompt_err()?;
     let checkpoint = if sign {
-        let defaults = AuditCheckpointConfig::default();
-        let signing_key: String = Input::with_theme(&theme)
-            .with_prompt("UID of the EC private key that signs checkpoints")
-            .interact_text()
-            .prompt_err()?;
-        let every_events: u64 = Input::with_theme(&theme)
-            .with_prompt("Checkpoint after this many events")
-            .default(defaults.audit_checkpoint_events)
-            .validate_with(|v: &u64| (*v > 0).then_some(()).ok_or("must be greater than 0"))
-            .interact_text()
-            .prompt_err()?;
-        let every_seconds: u64 = Input::with_theme(&theme)
-            .with_prompt("Checkpoint at least every N seconds")
-            .default(defaults.audit_checkpoint_seconds)
-            .validate_with(|v: &u64| (*v > 0).then_some(()).ok_or("must be greater than 0"))
-            .interact_text()
-            .prompt_err()?;
-        let tsa_url: String = Input::with_theme(&theme)
-            .with_prompt("RFC 3161 TSA URL (leave blank for no timestamp)")
-            .allow_empty(true)
-            .validate_with(|v: &String| {
-                if v.trim().is_empty() {
-                    Ok(())
-                } else {
-                    validate_tsa_url(v.trim())
-                }
-            })
-            .interact_text()
-            .prompt_err()?;
-        Some(AuditCheckpointAnswers {
-            signing_key: signing_key.trim().to_owned(),
-            every_events,
-            every_seconds,
-            tsa_url: non_blank(&tsa_url),
-        })
+        Some(configure_checkpoint(&theme)?)
     } else {
         None
     };

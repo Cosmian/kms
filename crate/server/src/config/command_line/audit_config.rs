@@ -294,6 +294,23 @@ impl std::fmt::Debug for AuditCheckpointConfig {
     }
 }
 
+/// Checks a TSA URL: `http(s)://` only, and no `user:password@` (credentials would leak into
+/// logs, `Debug` output and the audit chain). Shared by the server and the configuration wizard.
+pub fn validate_tsa_url(url: &str) -> Result<(), &'static str> {
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+        .ok_or("must be an http:// or https:// URL")?;
+    if rest
+        .split(['/', '?', '#'])
+        .next()
+        .is_some_and(|a| a.contains('@'))
+    {
+        return Err("must not contain credentials (user:password@)");
+    }
+    Ok(())
+}
+
 /// Replaces the `user:password@` part of a URL authority with `***@`.
 fn redact_url_userinfo(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
