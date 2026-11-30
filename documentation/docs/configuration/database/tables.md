@@ -90,11 +90,12 @@ An RSA KEK wraps with `CKM_RSA_AES_KEY_WRAP` (RSA-OAEP of an ephemeral AES-256 k
 padding), so neither the UID length nor the key type is limited. An HSM RSA KEK builds it from the HSM's RSA-OAEP,
 and uses plain RSA-OAEP while the object fits one block (190 bytes with a 2048-bit key and SHA-256).
 
-At every start with a KEK, the server wraps again, bound to their row, the objects wrapped by the KEK
-that carry no binding (query `select-ids-wrapped-by`). It trusts the rows it finds at that moment: it
-cannot tell a ciphertext moved before the first start of this version from a genuine row. An object
-bound to another row is left unchanged and fails on read. Without a KEK, objects are stored in clear and
-are not bound.
+On the first start with a KEK (or after `key_encryption_key` changes), the server wraps again, bound to
+their row, the objects wrapped by the KEK that carry no binding (query `select-ids-wrapped-by`), then
+records `kek_row_bound` = KEK UID so later restarts skip the scan. Concurrent replicas wait for that
+marker before serving traffic. The scan trusts the rows it finds at that moment: it cannot tell a
+ciphertext moved before the first start of this version from a genuine row. An object bound to another row
+is left unchanged and fails on read. Without a KEK, objects are stored in clear and are not bound.
 
 **Downgrade (row binding).** BREAKING for mixed-version operation, DEGRADED for a downgrade (verdict of
 `/kms-db-compat`; the change needs the approval given in
@@ -105,10 +106,14 @@ are not bound.
   unwrapped key value keeps the attribute `x-cosmian-stored-uid`. The previous release does not reattach
   the stored attributes to a key value that has attributes, so a bound object that is itself used by the
   previous release to wrap or unwrap other keys is refused with a missing usage mask.
-- Rows the previous release writes carry no binding. This version refuses them until it is restarted, which binds
-  them again: do not run both versions at once on one database with a KEK (rolling upgrades are not supported).
-- To downgrade, stop every instance of this version, start the previous release, and bind again by
-  starting this version when upgrading back.
+- Rows the previous release writes carry no binding. Once `kek_row_bound` is set, this version skips the
+  startup scan and refuses those rows with `key material is not bound to this row` until `kek_row_bound` is
+  deleted (`DELETE FROM parameters WHERE name = 'kek_row_bound';` on SQLite, PostgreSQL and MySQL,
+  `DEL kms::parameter::kek_row_bound` on Redis-with-Findex) and this version is restarted: do not run both
+  versions at once on one database with a KEK (rolling upgrades are not supported).
+- To downgrade, stop every instance of this version and start the previous release. Before upgrading back,
+  stop the previous release and delete `kek_row_bound` (see above) if the previous release wrote any
+  KEK-wrapped objects, so starting this version binds them.
 - A software RSA KEK wraps with `CKM_RSA_AES_KEY_WRAP`, which the previous release reads. An HSM RSA KEK keeps RSA-OAEP
   for an object that fits one block; a larger object (long UID, RSA private key) is wrapped with
   `CKM_RSA_AES_KEY_WRAP`, which the previous release cannot read from an HSM KEK: the previous release could not store
@@ -165,7 +170,7 @@ Known parameters:
 | `attributes_jsonb_converted` | PostgreSQL-only marker recording that `objects.attributes` was converted to `jsonb`. |
 | `min_compatible_version` | Oldest KMS release able to serve this database; startup is refused only when it is newer than the binary (`db_version` is the fallback when it is absent). Never lowered. |
 | `wrapping_key_id_backfilled` | One-time marker recording that the `objects.wrapping_key_id` backfill completed. |
-| `kek_row_bound` | UID of the `key_encryption_key` under which every stored object is bound to its database row. Written only by a startup pass that hit no error (rows bound to another row are logged, not retried), so the scan is skipped while the UID is unchanged and rerun after a KEK change. Delete it to force a new scan (for example after an older server ran on the database). |
+| `kek_row_bound` | UID of the `key_encryption_key` under which every stored object is bound to its database row. Written only by a startup pass that hit no error (rows bound to another row are logged, not retried), so the scan is skipped while the UID is unchanged and rerun after a KEK change. On Redis-Findex it is stored AES-256-GCM encrypted under `kms::parameter::kek_row_bound`. Delete it (`DELETE FROM parameters WHERE name = 'kek_row_bound';` on SQL, `DEL kms::parameter::kek_row_bound` on Redis-Findex) to force a new scan after an older server ran on the database. |
 | `certificate_serial_tag_backfilled` | One-time marker recording that the `_serial=<HEX>` tag backfill for existing certificates completed. |
 | `stored_state_synced` | One-time marker recording that the `StoredStateSync` startup step (lifecycle `State` written into the stored attributes and key-block attributes) completed. |
 | `kv_metadata_uid_key` | Hex-encoded 32-byte key initialized by the leader region at startup; followers only read it after replication. It derives internal identifiers for the [KV secret store](../secret_backends.md#internal-record-identifiers) and SSH CA/role records. On Redis-Findex it is stored AES-256-GCM encrypted under `kms::parameter::kv_metadata_uid_key`. |
