@@ -27,10 +27,12 @@ This document explains how to install and configure the Cosmian EKM SQL Server p
 | Windows Server 2016+ or Windows 10/11 | x64 |
 | SQL Server 2016+ (any edition) with EKM support | Standard or Enterprise; Express does not support EKM |
 | Eviden KMS 5.x | Must run on the same machine (or be network-reachable) |
-| Signed `cosmian_ekm_sql_server.dll` | See the [KMS repository](https://github.com/Cosmian/kms) for build instructions |
+| Signed `cosmian_ekm_sql_server.dll` | Download the pre-built signed DLL, or build and sign it following [BUILD.md](https://github.com/Cosmian/ekm_sql_server/blob/main/BUILD.md) |
 | EKM provider ≥ 0.2.0 | Required for Auth Verifier login/password and for KMIP key names |
 | PowerShell 5.1 (elevated) | For the setup scripts |
 | `sqlcmd` on the system `PATH` | Part of SQL Server Tools or installable standalone |
+
+The PowerShell scripts used below (`scripts\Initialize-EkmEnvironment.ps1`, `New-EkmCertificate.ps1`, `Sign-EkmDll.ps1`, `Deploy-EkmDll.ps1`, `Prepare-Integration-Tests.ps1`) live in the [ekm_sql_server](https://github.com/Cosmian/ekm_sql_server) repository. Run them from a checkout of that repository: the DLL path defaults to `target\release\...` relative to it; override it with `-DllPath`.
 
 ---
 
@@ -56,9 +58,9 @@ cosmian_kms_server.exe --config kms_server.toml
 
 The KMS must be configured with:
 
-- TLS certificate trusted by this machine (or `accept_invalid_certs = true` in
-  `config.toml` during development)
-- A client certificate entry **or** an `[auth_verifier]` section matching the credential identity
+- A TLS certificate trusted by the SQL Server machine, installed in `LocalMachine\Root`. The provider has no CA-file setting; `accept_invalid_certs = true` in `config.toml` disables the verification and is for development only.
+- For mTLS logins: verification of client certificates, with `clients_ca_cert_file` in the `[tls]` section (see [TLS](../../configuration/tls.md)).
+- For Auth Verifier logins: an `[auth_verifier]` section (see [Authentication](../../configuration/authentication.md)).
 
 Verify the KMS is reachable:
 
@@ -73,9 +75,15 @@ Test-NetConnection -ComputerName localhost -Port 9998
 ```powershell
 # Creates directories and grants ACLs to the SQL Server service account
 scripts\Initialize-EkmEnvironment.ps1
+
+# Creates and trusts the self-signed code-signing certificate "CN=Cosmian EKM Dev".
+# Skip it when you sign with a CA-issued code-signing certificate.
+scripts\New-EkmCertificate.ps1
 ```
 
-This is a one-time operation per machine.
+For a named instance, pass the service account to the first script: `-SqlServiceAccount "NT SERVICE\MSSQL`$MyInstance"`.
+
+`Initialize-EkmEnvironment.ps1` creates `C:\Program Files\Cosmian\EKM\`, `C:\ProgramData\Cosmian\EKM\` and its `logs\` subdirectory, and grants the service account `Modify` on the data directory. This is a one-time operation per machine.
 
 ---
 
@@ -107,8 +115,23 @@ server_url = "https://auth.example.com"   # https, except for localhost
 realm = "kms"
 ```
 
-Copy the mTLS client certificate and key files to the paths referenced above, and
-copy the KMS CA certificate so TLS verification succeeds.
+Copy the mTLS client certificate and key files to the paths referenced above, and install the KMS CA certificate in the Windows trust store (`LocalMachine\Root`) so TLS verification succeeds.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `max_age_seconds` | 1800 | Idle lifetime of an EKM session; every access resets it |
+| `stale_collector_period_seconds` | 120 | Period of the sweep that evicts expired sessions |
+| `[kms] server_url` | | URL of the KMS |
+| `[kms] accept_invalid_certs` | `false` | Disables KMS certificate verification; development only |
+| `[[kms.certificates]] username` | | Credential `IDENTITY` this entry applies to (matched case-insensitively) |
+| `[[kms.certificates]] client_cert`, `client_key` | | PEM client certificate and key. The certificate Subject CN or SAN must equal `username`, otherwise the provider reports `certificate CN/SAN mismatch` |
+| `[kms.auth_verifier] server_url`, `realm` | | Auth Verifier used for logins that have no certificate entry |
+
+!!! note "When changes take effect"
+    The session settings (`max_age_seconds`, `stale_collector_period_seconds`) are read once, when the first session opens. The `[kms]` settings are re-read for each operation, but KMS clients are cached per login for the lifetime of the DLL: **restart SQL Server after changing certificate or credential paths.**
+
+!!! warning "Invalid `config.toml`"
+    If `config.toml` cannot be parsed, the provider silently falls back to its defaults (no KMS configured) and logs a `WARNING` in `C:\ProgramData\Cosmian\EKM\logs\`.
 
 ---
 
@@ -133,20 +156,31 @@ RECONFIGURE;
 scripts\Deploy-EkmDll.ps1
 ```
 
-This script:
+This script, in order:
 
 1. Verifies the DLL's Authenticode signature.
-2. Stops the `MSSQLSERVER` service.
-3. Copies the DLL to `C:\Program Files\Cosmian\EKM\cosmian_ekm_sql_server.dll`.
-4. Starts the `MSSQLSERVER` service.
-5. Registers (or re-registers) `CosmianEKM` as a cryptographic provider.
+2. Checks the installation directory.
+3. Stops the SQL Server service (`MSSQLSERVER` by default).
+4. Copies the DLL to `C:\Program Files\Cosmian\EKM\cosmian_ekm_sql_server.dll`.
+5. Starts the SQL Server service.
+6. Drops and re-creates the `CosmianEKM` cryptographic provider. Registration runs last and is hard-wired to `sqlcmd -S localhost`, i.e. the default instance only.
 
-To deploy to a named instance or skip the service restart:
+| Flag | Effect |
+|------|--------|
+| `-DllPath` | DLL to deploy (default: `target\release\cosmian_ekm_sql_server.dll` of the repository checkout) |
+| `-SqlServiceName` | SQL Server service to stop and start, for example `"MSSQL`$MyInstance"` |
+| `-SkipServiceRestart` | Neither stops nor starts SQL Server; the copy fails if the DLL is locked by a running instance |
+| `-SkipRegistration` | Skips step 6 |
 
 ```powershell
-scripts\Deploy-EkmDll.ps1 -SqlServiceName "MSSQL`$MyInstance"
-scripts\Deploy-EkmDll.ps1 -SkipServiceRestart   # register only
+scripts\Deploy-EkmDll.ps1 -SqlServiceName "MSSQL`$MyInstance" -SkipRegistration
+scripts\Deploy-EkmDll.ps1 -SkipRegistration
 ```
+
+!!! warning "Re-deploying after the first registration"
+    Once credentials, logins or keys depend on the provider, always use `-SkipRegistration`: re-registration drops the provider, which SQL Server refuses while dependents exist. For a named instance use `-SkipRegistration` as well and register by hand ([section 7](#7-register-the-provider)).
+
+Replacing the DLL needs a SQL Server restart (the file is locked while SQL Server runs); no re-registration is needed.
 
 ---
 
@@ -159,11 +193,13 @@ CREATE CRYPTOGRAPHIC PROVIDER CosmianEKM
 FROM FILE = 'C:\Program Files\Cosmian\EKM\cosmian_ekm_sql_server.dll';
 ```
 
-Verify:
+Verify (`dll_path` shows the registered DLL):
 
 ```sql
-SELECT name, is_enabled FROM sys.cryptographic_providers WHERE name = 'CosmianEKM';
+SELECT name, dll_path, is_enabled FROM sys.cryptographic_providers WHERE name = 'CosmianEKM';
 ```
+
+A failed `CREATE CRYPTOGRAPHIC PROVIDER` (`Msg 33029`) leaves no catalog entry; see [Troubleshooting](#msg-33029-when-running-create-cryptographic-provider).
 
 ---
 
@@ -192,7 +228,7 @@ section for the same realm (see [Authentication](../../configuration/authenticat
 ```sql
 CREATE CREDENTIAL Cosmian_EKM_Cred
 WITH IDENTITY = 'kms-user',   -- Auth Verifier user
-     SECRET   = 'P@ssw0rd'    -- Auth Verifier password
+     SECRET   = '<PASSWORD>'  -- Auth Verifier password
 FOR CRYPTOGRAPHIC PROVIDER CosmianEKM;
 ```
 
@@ -211,6 +247,11 @@ ALTER LOGIN [HOSTNAME\YourLogin] ADD CREDENTIAL Cosmian_EKM_Cred;
 
     If any of the three differ, authentication to the KMS fails. This does not apply to the
     Auth Verifier mode.
+
+Further rules:
+
+- Auth Verifier mode does not support TOTP-enabled users (the provider returns `TOTP not supported`).
+- A login whose credential `IDENTITY` has no certificate entry, while `[kms.auth_verifier]` is not configured, is refused.
 
 ---
 
@@ -234,15 +275,24 @@ WITH ALGORITHM = AES_256,
      CREATION_DISPOSITION = CREATE_NEW;
 ```
 
-The provider (version 0.2.0 or later) gives each KMS object the KMIP `Name` attribute
-`PROVIDER_KEY_NAME`, and the same value as a tag. For an asymmetric key the private key is named
-`my-rsa-key` and the public key `my-rsa-key_pk`. Keys created by older providers carry only the tag.
+The provider (version 0.2.0 or later) gives each KMS object the KMIP `Name` attribute `PROVIDER_KEY_NAME`, and the same value as a tag. For an asymmetric key the private key is named `my-rsa-key` and the public key `my-rsa-key_pk`; both carry the tag `my-rsa-key`. Keys created by older providers carry only the tag.
+
+The thumbprint SQL Server shows for a key is the UID of the KMS object (for an RSA key, of the private key; the public key UID is `<private UID>_pk`), not the name.
+
+### Supported algorithms
+
+| `ALGORITHM` | KMS object |
+|-------------|------------|
+| `RSA_2048`, `RSA_3072`, `RSA_4096` | RSA key pair |
+| `AES_128`, `AES_192`, `AES_256` | AES symmetric key |
+
+Key material never leaves the KMS: RSA keys wrap and unwrap with RSA-OAEP-SHA256 on the KMS (public key `<private UID>_pk` encrypts, private key decrypts), and AES keys encrypt with AES-CBC (the provider prepends the 16-byte IV to the ciphertext).
+
+`DROP ASYMMETRIC KEY` and `DROP SYMMETRIC KEY` revoke, then destroy, the KMS object(s) of the key.
 
 ### Activate the keys in the KMS
 
-Keys created through the EKM provider start in the KMIP `Pre-Active` state (the KMS default after Create)
-and must be activated before use. Find the UID the KMS assigned to each key with
-`ckms locate --tag <PROVIDER_KEY_NAME>`, or by name in the Web UI, then activate it:
+Keys created through the EKM provider start in the KMIP `Pre-Active` state (the KMS default after Create) and must be activated before use; until then, SQL Server operations on the key fail with an encryption error from the provider. Find the UID the KMS assigned to each key with `ckms locate --tag <PROVIDER_KEY_NAME>`, or by name in the Web UI, then activate it. For an asymmetric key the tag matches both the private and the public key; locating by KMIP Name (`my-rsa-key` for the private key, `my-rsa-key_pk` for the public key) tells them apart. A name is not a UID: the activation commands below need the UID.
 
 ```bash
 # Symmetric key
@@ -312,12 +362,64 @@ State 3 means fully encrypted.
 
 ## 12. Run integration tests
 
+The integration tests live in the `ekm_sql_server` repository and run against a real SQL Server and KMS. Prerequisites:
+
+- The KMS runs on `https://localhost:9998` with mTLS (a `clients_ca_cert_file` that signs the test client certificate).
+- `scripts\New-EkmCertificate.ps1` and `scripts\Initialize-EkmEnvironment.ps1` have been run once.
+- The `WIN_LOGIN` constant in `tests/integration.rs` is set to your Windows login (`DOMAIN\user`).
+- `config.test.toml` has been edited: its certificate paths point at the author's checkout. `Prepare-Integration-Tests.ps1` installs it as the active configuration and **overwrites** `config.toml`.
+
 ```powershell
 # All-in-one: build + sign + deploy + copy test config
 scripts\Prepare-Integration-Tests.ps1
 
-# Then run the tests
+# Then run the tests, sequentially
 cargo test --test integration -- --test-threads=1
+```
+
+The tests are `t00` to `t13` followed by `t99`; `t99_cleanup` drops every object the suite created. See [tests.md](https://github.com/Cosmian/ekm_sql_server/blob/main/tests.md) for the description of each test.
+
+---
+
+## 13. Uninstall
+
+Remove the objects in dependency order; SQL Server refuses to drop a provider, credential or key that is still referenced. Adapt the names to the ones you used (this page uses `MyRsaKey`, `MyAesKey`, `ColKey`, `Cosmian_TDE_Login`, `Cosmian_TDE_Cred` and `Cosmian_EKM_Cred`).
+
+```sql
+-- 1. Decrypt and remove TDE
+ALTER DATABASE MyDatabase SET ENCRYPTION OFF;
+-- wait until sys.dm_database_encryption_keys no longer reports the database as encrypted
+USE MyDatabase;
+DROP DATABASE ENCRYPTION KEY;
+
+USE master;
+
+-- 2. Symmetric keys protected by the EKM asymmetric key
+DROP SYMMETRIC KEY ColKey;
+
+-- 3. Credential mappings, then the logins created from the EKM key
+ALTER LOGIN [HOSTNAME\YourLogin] DROP CREDENTIAL Cosmian_EKM_Cred;
+ALTER LOGIN Cosmian_TDE_Login DROP CREDENTIAL Cosmian_TDE_Cred;
+DROP LOGIN Cosmian_TDE_Login;
+
+-- 4. Credentials
+DROP CREDENTIAL Cosmian_TDE_Cred;
+DROP CREDENTIAL Cosmian_EKM_Cred;
+
+-- 5. EKM keys (revokes and destroys the objects on the KMS)
+DROP ASYMMETRIC KEY MyRsaKey;
+DROP SYMMETRIC KEY MyAesKey;
+
+-- 6. The provider
+DROP CRYPTOGRAPHIC PROVIDER CosmianEKM;
+```
+
+Then remove the DLL:
+
+```powershell
+Stop-Service MSSQLSERVER -Force
+Remove-Item 'C:\Program Files\Cosmian\EKM\cosmian_ekm_sql_server.dll'
+Start-Service MSSQLSERVER
 ```
 
 ---
@@ -347,3 +449,43 @@ The SQL Server service account needs `Modify` rights on
 
 If the DLL is replaced, SQL Server must be restarted to reload it.  Run
 `Deploy-EkmDll.ps1` (which handles the restart automatically).
+
+### Msg 33029 when running `CREATE CRYPTOGRAPHIC PROVIDER`
+
+SQL Server reports `Msg 33029` with a provider error code (`3`, `0` or `1`) when the provider information structure returned by the DLL is invalid, or when the DLL is unsigned or its signature is not trusted. A failed `CREATE CRYPTOGRAPHIC PROVIDER` leaves no entry in `sys.cryptographic_providers`. Use a provider 0.2.0 or later, sign the DLL, and check:
+
+```powershell
+(Get-AuthenticodeSignature 'C:\Program Files\Cosmian\EKM\cosmian_ekm_sql_server.dll').Status   # must be Valid
+```
+
+### PowerShell refuses to run the scripts
+
+Allow locally created scripts to run:
+
+```powershell
+Set-ExecutionPolicy RemoteSigned -Scope LocalMachine
+```
+
+### No log file is written
+
+The SQL Server service account lacks write access to `C:\ProgramData\Cosmian\EKM\logs\`. Re-run `scripts\Initialize-EkmEnvironment.ps1` (add `-SqlServiceAccount` for a named instance).
+
+### Finding which call failed
+
+Every `SqlCrypt*` entry point of the provider logs an `INFO` line when SQL Server calls it. The last function logged before an error is the failing step.
+
+### `certificate CN/SAN mismatch`
+
+The Subject CN or a SAN of the client certificate does not equal the credential `IDENTITY` (compared with the `username` of the `[[kms.certificates]]` entry). See the three-place match in [section 8](#8-create-a-credential-and-map-it-to-a-login).
+
+### `no client certificate configured for user`
+
+The credential `IDENTITY` has no `[[kms.certificates]]` entry (`username` is matched case-insensitively) and `[kms.auth_verifier]` is not configured. Add one of the two to `config.toml`.
+
+### Authentication failure in Auth Verifier mode
+
+Check, in this order: the password in the credential `SECRET`, the `realm` of `[kms.auth_verifier]`, that the KMS runs with an `[auth_verifier]` section for the same realm, and that the user is not TOTP-enabled (`TOTP not supported`).
+
+### Provider ignores `config.toml`
+
+An unparseable `config.toml` makes the provider silently fall back to its defaults, which have no KMS configured, and log a `WARNING` in the EKM log file. Fix the TOML syntax and restart SQL Server.
