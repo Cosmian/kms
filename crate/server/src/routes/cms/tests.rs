@@ -383,7 +383,9 @@ async fn openssl_decrypts_what_the_endpoint_envelopes_and_the_endpoint_opens_ope
     let kms = make_kms(None).await?;
     let app = app!(kms);
     let dir = workdir(&kms, &[SIGNER, OTHER]).await?;
-    let content = b"a secret for two recipients\n\x00\x01";
+    // no newline: `openssl cms -decrypt` writes `-out` in text mode on Windows, which turns `\n` into
+    // `\r\n`
+    let content = b"a secret for two recipients\x00\x01";
     let signer_key = key_uid(&kms, SIGNER).await?;
     let other_key = key_uid(&kms, OTHER).await?;
 
