@@ -19,7 +19,7 @@ Read these before deploying: they describe what the current provider stack suppo
 
 - A running Eviden KMS (see the [Quick-start guide](../../quick_start.md)) and `ckms` configured for it.
 - `libcosmian_pkcs11.so` (Linux) or `libcosmian_pkcs11.dylib` (macOS).
-- HAProxy built with OpenSSL 3 and `pkcs11-provider` built against the same OpenSSL 3 major version. Tested: HAProxy 3.0.5 and `pkcs11-provider` 0.5, macOS arm64 (nixpkgs).
+- HAProxy built with OpenSSL 3 and `pkcs11-provider` built against the same OpenSSL 3 major version. Tested: HAProxy 3.0.5 and `pkcs11-provider` 0.5, macOS arm64 and Linux (nixpkgs). On Linux, link HAProxy with the distribution's OpenSSL, not with quictls: quictls installs `libssl.so.81.3`, so `libcosmian_pkcs11.so` would pull in a second, incompatible `libssl.so.3` and `dlopen` fails with ``version `OPENSSL_3.4.0' not found``.
 
 ---
 
@@ -141,4 +141,4 @@ Under systemd, use `Type=simple` with `ExecStart=/usr/sbin/haproxy -f /etc/hapro
 mise run test:pkcs11:haproxy --variant non-fips
 ```
 
-The task runs inside the nix shell (`WITH_HAPROXY=1` adds HAProxy, curl and `pkcs11-provider`). It starts a KMS from the `test_data` fixtures and a local HTTP backend, runs the steps above with the helper functions of `.mise/lib/pkcs11_tls.sh`, and asserts that no `PRIVATE KEY` is written to disk, that HAProxy has no child process, that `curl` completes a verified handshake through HAProxy, that the KMS logged a new `Sign` operation, and that a new handshake fails once the KMS is stopped. See the [test task reference](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).
+The task runs inside the nix shell (`WITH_HAPROXY=1` adds HAProxy (built with OpenSSL, not quictls), curl and `pkcs11-provider`). It starts a KMS from the `test_data` fixtures and a local HTTP backend, runs the steps above with the helper functions of `.mise/lib/pkcs11_tls.sh`, and asserts that no `PRIVATE KEY` is written to disk, that HAProxy has no child process, that `curl` completes a verified handshake through HAProxy, that the KMS logged a new `Sign` operation, and that a new handshake fails once the KMS is stopped. See the [test task reference](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).

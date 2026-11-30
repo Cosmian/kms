@@ -126,7 +126,7 @@ PKCS11_PROVIDER_DEBUG="file:${HAPROXY_DIR}/provider.log" COSMIAN_PKCS11_LOGGING_
 HAPROXY_PID=$!
 wait_for_port 127.0.0.1 "${HAPROXY_PORT}" 30 || {
   cat "${HAPROXY_DIR}/haproxy.log" >&2 || true
-  grep -v "decoder.c\|store.c\|ctx_status" "${HAPROXY_DIR}/provider.log" | head -n 40 >&2 || true
+  grep -v "ctx_status" "${HAPROXY_DIR}/provider.log" | tail -n 80 >&2 || true
   exit 1
 }
 
