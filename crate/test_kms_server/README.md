@@ -139,7 +139,7 @@ replays the steps sequentially.
 | KMIP Operations | `certify_validate` | Creates an EC key pair, self-signs a certificate, validates it, then cleans up | 9 |
 | KMIP Operations | `check` | Creates a key, checks its usage mask, activates it, checks again | 4 |
 | KMIP Operations | `create_split_key_sensitive` | A share created with Sensitive=false reports Sensitive=false; with Sensitive omitted the share stays Sensitive=true (KMIP 2.1 section 4.55: initially set by Client or Server). | 6 |
-| KMIP Operations | `create_split_key_sss` | Creates an AES-256 symmetric key, splits it into 2 shares using XOR-based split knowledge | 14 |
+| KMIP Operations | `create_split_key_sss` | Creates an AES-256 symmetric key, splits it into 3 shares with Shamir 2-of-3 sharing, rejects 1 share and joins 2 | 15 |
 | KMIP Operations | `create_split_key_xor` | Creates an AES-256 symmetric key, splits it into 2 shares using XOR splitting (both shares | 12 |
 | KMIP Operations | `crl_validation_lifecycle` | Full CRL validation: create CA+EE cert chain, generate empty CRL (valid), revoke EE cert, regenerate CRL, validate again (invalid due to revocation in CRL) | 16 |
 | KMIP Operations | `deactivation_date_state_guard` | KMIP 2.1 section 4.18: Deactivation Date can be set on a Pre-Active or Active object only. SetAttribute succeeds while Active; after Revoke (Deactivated) SetAttribute and ModifyAttribute fail with Wrong_Key_Lifecycle_State. | 7 |
