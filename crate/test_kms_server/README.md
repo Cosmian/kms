@@ -65,7 +65,7 @@ under `test_data/vectors/` containing a `manifest.toml` and one JSON step file
 per KMIP operation. The vector runner uses singleton shared servers and
 replays the steps sequentially.
 
-**732 vectors** across 16 categories (including KAT):
+**734 vectors** across 16 categories (including KAT):
 
 | Category | Vector Directory Name | KMIP Operations | Steps |
 |----------|-----------------------|-----------------|-------|
@@ -307,12 +307,12 @@ replays the steps sequentially.
 | HSM / Resident Encrypt | `hsm/resident_rsa2048_encrypt_oaep_sha1` | Creates an RSA-2048 keypair on the HSM, then attempts to encrypt with RSA-OAEP-SHA1. | 6 |
 | HSM / Resident Encrypt | `hsm/resident_rsa2048_encrypt_oaep_sha256` | Creates an RSA-2048 keypair on the HSM, then attempts to encrypt with RSA-OAEP-SHA256. | 6 |
 | HSM / Resident Encrypt | `hsm/resident_rsa2048_encrypt_pkcs1v15` | Creates an RSA-2048 keypair on the HSM, then encrypts with RSA-PKCS#1v1.5 | 7 |
-| HSM / Resident Encrypt | `hsm/resident_rsa2048_encrypt_pkcs1v15_fips_simulator` | Creates an RSA-2048 keypair on the HSM, then checks the FIPS-level Idemia simulator refuses RSA-PKCS#1v1.5 encryption | 6 |
+| HSM / Resident Encrypt | `hsm/resident_rsa2048_encrypt_pkcs1v15_fips_simulator` | Counterpart of resident_rsa2048_encrypt_pkcs1v15 for the Idemia simulator in SECURITY_LEVEL=FIPS | 6 |
 | HSM / Resident Negative | `hsm/resident_rsa2048_sign_dsa_rejected` | Creates an RSA-2048 keypair on the HSM then attempts to sign using DSAWithSHA256. | 6 |
 | HSM / Resident Negative | `hsm/resident_rsa2048_sign_ecdsa_rejected` | Creates an RSA-2048 keypair on the HSM then attempts to sign using ECDSAWithSHA256. | 6 |
 | HSM / Resident Sign | `hsm/resident_rsa2048_sign_pkcs1v15` | Creates an RSA-2048 keypair on the HSM and signs with raw PKCS#1 v1.5 | 6 |
 | HSM / Resident Sign | `hsm/resident_rsa2048_sign_sha1` | Creates an RSA-2048 keypair on the HSM and signs with SHA1WithRSA (CKM_SHA1_RSA_PKCS). | 6 |
-| HSM / Resident Sign | `hsm/resident_rsa2048_sign_sha1_fips_simulator` | Creates an RSA-2048 keypair on the HSM and checks the FIPS-level Idemia simulator refuses SHA1WithRSA (CKM_SHA1_RSA_PKCS). | 6 |
+| HSM / Resident Sign | `hsm/resident_rsa2048_sign_sha1_fips_simulator` | Counterpart of resident_rsa2048_sign_sha1 for the Idemia simulator in SECURITY_LEVEL=FIPS | 6 |
 | HSM / Resident Sign | `hsm/resident_rsa2048_sign_sha256` | Creates an RSA-2048 keypair on the HSM and signs with SHA256WithRSA (CKM_SHA256_RSA_PKCS). | 6 |
 | HSM / Resident Sign | `hsm/resident_rsa2048_sign_sha384` | Creates an RSA-2048 keypair on the HSM and signs with SHA384WithRSA (CKM_SHA384_RSA_PKCS). | 6 |
 | HSM / Resident Sign | `hsm/resident_rsa2048_sign_sha512` | Creates an RSA-2048 keypair on the HSM and signs with SHA512WithRSA (CKM_SHA512_RSA_PKCS). | 6 |
