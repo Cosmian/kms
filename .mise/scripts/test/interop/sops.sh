@@ -148,6 +148,7 @@ CURRENT_TEST_STEP="OpenPGP certificate certification"
   --subject-name "CN=SOPS PKCS#11 CI" \
   --days 1095 \
   --tag gnupg-card >/dev/null
+CURRENT_TEST_STEP="OpenPGP smartcard setup (gpg-agent + gnupg-pkcs11-scd)"
 cat >"${GNUPGHOME}/gnupg-pkcs11-scd.conf" <<EOF
 providers cosmian
 provider-cosmian-library ${PKCS11_LIB}
