@@ -293,7 +293,7 @@ activate_key() {
   kmip_post "{\"tag\":\"Activate\",\"type\":\"Structure\",\"value\":[{\"tag\":\"UniqueIdentifier\",\"type\":\"TextString\",\"value\":\"${uid}\"}]}"
 }
 
-extract_uid() {
+kmip_extract_uid() {
   # Extract UniqueIdentifier from the KMIP JSON response.
   # Use perl for portability (macOS awk lacks some gawk features).
   perl -0777 -ne 'if (m/"tag"\s*:\s*"UniqueIdentifier".*?"value"\s*:\s*"([^"]+)"/s) { print "$1\n"; }'
@@ -621,7 +621,7 @@ EOF
       fi
       exit 1
     fi
-    uid=$(printf '%s' "${resp}" | extract_uid)
+    uid=$(printf '%s' "${resp}" | kmip_extract_uid)
     if [ -z "${uid}" ]; then
       echo "Failed to parse unique identifier from Create response (iteration ${i})." >&2
       echo "Response was: ${resp}" >&2
@@ -697,13 +697,13 @@ EOF
   # "wrapping_key_id": the server encrypts its material at rest with the KEK,
   # so every subsequent Encrypt call triggers get_unwrapped() → cache metrics.
   echo "Building wrapped-key scenario for kms.cache.operations.total..."
-  cache_kek_uid=$(create_aes_key | extract_uid)
+  cache_kek_uid=$(create_aes_key | kmip_extract_uid)
   if [ -z "${cache_kek_uid}" ]; then
     echo "ERROR: failed to create KEK for cache scenario" >&2
     exit 1
   fi
   activate_key "${cache_kek_uid}" >/dev/null
-  cache_data_uid=$(create_aes_key_wrapped_by "${cache_kek_uid}" | extract_uid)
+  cache_data_uid=$(create_aes_key_wrapped_by "${cache_kek_uid}" | kmip_extract_uid)
   if [ -z "${cache_data_uid}" ]; then
     echo "ERROR: failed to create wrapped data key for cache scenario" >&2
     exit 1
@@ -738,7 +738,7 @@ EOF
   # Deactivates in 3 days: inside every window (7, 30 and 90 days).
   expiring_date=$(perl -MPOSIX -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(time + 3 * 86400))')
   expiring_resp=$(create_aes_key_deactivating_at "${expiring_date}")
-  if [ -z "$(printf '%s' "${expiring_resp}" | extract_uid)" ]; then
+  if [ -z "$(printf '%s' "${expiring_resp}" | kmip_extract_uid)" ]; then
     print_error "Create of the expiring AES key failed: ${expiring_resp}"
   fi
 

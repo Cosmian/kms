@@ -52,13 +52,7 @@ echo "==> Building KMS server + ckms CLI..."
 kms_build_all
 
 kms_bin=$(get_kms_bin)
-ckms_bin=$(get_ckms_bin)
-
-# From rule://test-configs section 3: fails when the key is absent from the fixture.
-set_toml_value() { # <file> <key> <already-quoted-value>
-  grep -qE "^$2 *= " "$1" || print_error "key '$2' missing in $1"
-  sed -E "s|^($2 *= *).*|\1$3|" "$1" >"$1.tmp" && mv "$1.tmp" "$1"
-}
+CKMS_BIN=$(get_ckms_bin)
 
 # Complete fixtures from test_data, only scalar values changed. kms_stop (the EXIT trap) removes
 # _KMS_TMP_DIR and _KMS_SQLITE_DIR.
@@ -78,10 +72,9 @@ set_toml_value "${KMS_CONFIG_FILE}" url "\"${KMS_AUDIT_POSTGRES_URL}\""
 set_toml_value "${KMS_CONFIG_FILE}" instance_id "\"${INSTANCE_ID}\""
 
 kms_start_from_bin "${kms_bin}"
-# shellcheck disable=SC2034 # consumed by the audit_e2e.sh helpers sourced above
-ckms_conf="${_KMS_TMP_DIR}/ckms.toml"
-cp "${REPO_ROOT}/test_data/configs/client/plain_owner.toml" "${ckms_conf}"
-set_toml_value "${ckms_conf}" server_url "\"${KMS_URL}\""
+export KMS_CKMS_CONF="${_KMS_TMP_DIR}/ckms.toml"
+cp "${REPO_ROOT}/test_data/configs/client/plain_owner.toml" "${KMS_CKMS_CONF}"
+set_toml_value "${KMS_CKMS_CONF}" server_url "\"${KMS_URL}\""
 
 # ── Exercise KMIP operations ──────────────────────────────────────────────────
 
@@ -101,7 +94,7 @@ export_jsonl="$(mktemp -t audit-pg-e2e-export-XXXXXX.jsonl)"
 deadline=$((SECONDS + 30))
 destroy_seen=false
 while [ "${SECONDS}" -lt "${deadline}" ]; do
-  "${ckms_bin}" audit export \
+  "${CKMS_BIN}" audit export \
     --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
     --audit-instance-id "${INSTANCE_ID}" \
     >"${export_jsonl}" 2>/dev/null || true
@@ -135,7 +128,7 @@ fi
 deadline=$((SECONDS + 10))
 failure_seen=false
 while [ "${SECONDS}" -lt "${deadline}" ]; do
-  "${ckms_bin}" audit export \
+  "${CKMS_BIN}" audit export \
     --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
     --audit-instance-id "${INSTANCE_ID}" \
     >"${export_jsonl}" 2>/dev/null || true
@@ -171,7 +164,7 @@ rm -f "${export_jsonl}"
 # ── GUARD: ckms audit verify against the PostgreSQL backend ─────────────────
 
 echo "==> Verifying the PostgreSQL audit chain (instance_id=${INSTANCE_ID})..."
-verify_out=$("${ckms_bin}" audit verify \
+verify_out=$("${CKMS_BIN}" audit verify \
   --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
   --audit-instance-id "${INSTANCE_ID}")
 echo "${verify_out}"
@@ -184,7 +177,7 @@ echo "GUARD OK: PostgreSQL audit chain verified for instance_id=${INSTANCE_ID}."
 # ── GUARD: verify rejects an unknown instance_id (no vacuous success) ───────
 
 echo "==> Verifying that an unknown instance_id is rejected, not vacuously verified..."
-if "${ckms_bin}" audit verify \
+if "${CKMS_BIN}" audit verify \
   --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
   --audit-instance-id "${INSTANCE_ID}-does-not-exist" >/dev/null 2>&1; then
   echo "ERROR: ckms audit verify succeeded for an instance_id that was never seeded." >&2
@@ -222,7 +215,7 @@ echo "==> Restarting KMS: it must seal generation 0 and start generation 1..."
 kms_start_from_bin "${kms_bin}"
 
 export_jsonl="$(mktemp -t audit-pg-e2e-roll-XXXXXX.jsonl)"
-"${ckms_bin}" audit export \
+"${CKMS_BIN}" audit export \
   --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
   --audit-instance-id "${INSTANCE_ID}" \
   >"${export_jsonl}"
@@ -247,7 +240,7 @@ echo "GUARD OK: restart sealed generation 0 and recorded an audit:reanchor into 
 
 echo "==> Verifying across generations (generation 0 must fail, generation 1 must pass)..."
 set +e
-verify_out=$("${ckms_bin}" audit verify \
+verify_out=$("${CKMS_BIN}" audit verify \
   --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
   --audit-instance-id "${INSTANCE_ID}" 2>&1)
 verify_rc=$?
@@ -272,10 +265,10 @@ echo "==> Creating the checkpoint signing key and a decoy key..."
 cp_dir="${_KMS_TMP_DIR}/checkpoint"
 mkdir -p "${cp_dir}"
 _pub_uid() { python3 -c 'import json,sys; print(json.load(sys.stdin)["public_key_unique_identifier"])'; }
-signer_pub_uid=$(audit_ckms_json ec keys create --curve nist-p256 audit-pg-checkpoint-signer | _pub_uid)
-decoy_pub_uid=$(audit_ckms_json ec keys create --curve nist-p256 | _pub_uid)
-audit_ckms ec keys export --key-id "${signer_pub_uid}" --key-format pkcs8-pem "${cp_dir}/signer.pem"
-audit_ckms ec keys export --key-id "${decoy_pub_uid}" --key-format pkcs8-pem "${cp_dir}/decoy.pem"
+signer_pub_uid=$(ckms_json ec keys create --curve nist-p256 audit-pg-checkpoint-signer | _pub_uid)
+decoy_pub_uid=$(ckms_json ec keys create --curve nist-p256 | _pub_uid)
+ckms ec keys export --key-id "${signer_pub_uid}" --key-format pkcs8-pem "${cp_dir}/signer.pem"
+ckms ec keys export --key-id "${decoy_pub_uid}" --key-format pkcs8-pem "${cp_dir}/decoy.pem"
 
 echo "==> Restarting KMS with signed checkpoints (one per new event)..."
 kill "${KMS_PID}" 2>/dev/null || true
@@ -299,7 +292,7 @@ export_jsonl="$(mktemp -t audit-pg-e2e-checkpoint-XXXXXX.jsonl)"
 deadline=$((SECONDS + 40))
 checkpoint_seen=false
 while [ "${SECONDS}" -lt "${deadline}" ]; do
-  "${ckms_bin}" audit export \
+  "${CKMS_BIN}" audit export \
     --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
     --audit-instance-id "${INSTANCE_ID_CP}" \
     >"${export_jsonl}" 2>/dev/null || true
@@ -332,7 +325,7 @@ wait "${KMS_PID}" 2>/dev/null || true
 KMS_PID=""
 
 echo "==> Verifying the checkpoints with the signing key (instance_id=${INSTANCE_ID_CP})..."
-verify_out=$("${ckms_bin}" audit verify \
+verify_out=$("${CKMS_BIN}" audit verify \
   --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
   --audit-instance-id "${INSTANCE_ID_CP}" \
   --checkpoint-key "${cp_dir}/signer.pem" 2>&1) || {
@@ -349,7 +342,7 @@ echo "GUARD OK: PostgreSQL checkpoints verified with the signing key."
 
 echo "==> Verifying with another key must fail..."
 set +e
-verify_out=$("${ckms_bin}" audit verify \
+verify_out=$("${CKMS_BIN}" audit verify \
   --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
   --audit-instance-id "${INSTANCE_ID_CP}" \
   --checkpoint-key "${cp_dir}/decoy.pem" 2>&1)

@@ -48,7 +48,7 @@ echo "==> Building KMS server + ckms CLI..."
 kms_build_all
 
 kms_bin=$(get_kms_bin)
-ckms_bin=$(get_ckms_bin)
+CKMS_BIN=$(get_ckms_bin)
 
 # ── Start KMS server with audit logging ───────────────────────────────────────
 
@@ -68,8 +68,7 @@ path = "${AUDIT_JSONL}"
 EOF
 
 kms_start_from_bin "${kms_bin}"
-# shellcheck disable=SC2034 # consumed by the sourced audit_e2e.sh helpers
-ckms_conf=$(kms_write_ckms_conf)
+kms_write_ckms_conf >/dev/null
 
 # ── Exercise KMIP operations ──────────────────────────────────────────────────
 
@@ -86,7 +85,7 @@ audit_lines=$(grep -c . "${AUDIT_JSONL}" || true)
 # ── GUARD 2: hash chain must be valid ─────────────────────────────────────────
 
 echo "==> Running ckms audit verify --path ${AUDIT_JSONL}..."
-if ! "${ckms_bin}" audit verify --path "${AUDIT_JSONL}" 2>&1; then
+if ! "${CKMS_BIN}" audit verify --path "${AUDIT_JSONL}" 2>&1; then
   echo "ERROR: ckms audit verify failed — tamper-evident hash chain is broken." >&2
   echo "       Hash chain verification failed — chain is NOT intact." >&2
   exit 1
@@ -110,7 +109,7 @@ with open('${TAMPERED_JSONL}', 'w') as f:
     f.writelines(lines)
 "
 
-if "${ckms_bin}" audit verify --path "${TAMPERED_JSONL}" >/dev/null 2>&1; then
+if "${CKMS_BIN}" audit verify --path "${TAMPERED_JSONL}" >/dev/null 2>&1; then
   echo "ERROR: ckms audit verify succeeded on tampered audit log — tampering was NOT detected!" >&2
   rm -f "${TAMPERED_JSONL}"
   exit 1

@@ -51,7 +51,7 @@ echo "==> Building KMS server + ckms CLI..."
 kms_build_all
 
 kms_bin=$(get_kms_bin)
-ckms_bin=$(get_ckms_bin)
+CKMS_BIN=$(get_ckms_bin)
 
 # ── Start KMS server with audit logging ───────────────────────────────────────
 
@@ -71,19 +71,7 @@ path = "${AUDIT_JSONL}"
 EOF
 
 kms_start_from_bin "${kms_bin}"
-ckms_conf=$(kms_write_ckms_conf)
-
-# ── Helper functions ──────────────────────────────────────────────────────────
-
-ckms_json() {
-  COSMIAN_KMS_CLI_FORMAT=json "${ckms_bin}" --conf-path "${ckms_conf}" "$@"
-}
-ckms_run() {
-  "${ckms_bin}" --conf-path "${ckms_conf}" "$@"
-}
-extract_uid() {
-  grep -o '"unique_identifier": *"[^"]*"' | head -1 | sed 's/"unique_identifier": *"//;s/"$//'
-}
+kms_write_ckms_conf >/dev/null
 
 # ── Exercise KMIP operations ──────────────────────────────────────────────────
 
@@ -129,7 +117,7 @@ fi
 
 CEF_EXPORT="$(mktemp -t kms-cef-XXXXXX.txt)"
 echo "==> Exporting audit log as CEF..."
-"${ckms_bin}" audit export \
+"${CKMS_BIN}" audit export \
   --path "${AUDIT_JSONL}" \
   --format cef \
   >"${CEF_EXPORT}" 2>/dev/null
