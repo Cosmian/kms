@@ -2005,7 +2005,7 @@ sequenceDiagram
 
 **Description:** Helm chart lint, template validation, and optional E2E deployment on a live Kubernetes cluster.
 
-The optional live E2E deployment explicitly sets `kms.insecureAllowUnauthenticated=true` for the temporary test instance; static rendering still checks the secure default (`false`).
+The optional live E2E deployment explicitly sets `kms.insecureAllowUnauthenticated=true` for the temporary test instance; static rendering still checks the secure default (`false`). Static rendering checks the default `Recreate` update strategy (with `rollingUpdate: null`) and a `RollingUpdate` override.
 
 #### Architecture Overview
 
@@ -2041,7 +2041,7 @@ sequenceDiagram
     Test->>Helm: helm lint --strict
     Helm->>Chart: validate structure
     Chart-->>Helm: OK
-    Test->>Helm: helm template (defaults, TLS, Ingress, minimal, NetworkPolicy)
+    Test->>Helm: helm template (defaults, update strategy, TLS, Ingress, minimal, NetworkPolicy)
     Helm->>Chart: render manifests
     Chart-->>Helm: valid YAML
     alt --e2e
