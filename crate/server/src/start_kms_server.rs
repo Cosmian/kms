@@ -550,6 +550,9 @@ pub async fn start_kms_server(
     crate::openssl_providers::init_openssl_providers()
         .context("OpenSSL: unable to load the required provider")?;
 
+    // Refuse a bad configuration before the database is migrated.
+    check_startup_params(&server_params)?;
+
     // Instantiate KMS
     let kms_server = Arc::new(
         KMS::instantiate(server_params.clone())
@@ -1011,14 +1014,15 @@ pub async fn prepare_kms_server(
     // ── Startup security guards ──────────────────────────────────────────────
 
     // Warn loudly if the `insecure` feature flag is compiled in.
-    #[cfg(feature = "insecure")]
-    {
+    if AUTH_BYPASS_ALLOWED {
         cosmian_logger::error!(
             "SECURITY: KMS compiled with 'insecure' feature — ALL JWT and Auth Verifier signature \
              validation is DISABLED. Any syntactically valid token is accepted without signature \
              verification. This binary MUST NOT be used in production."
         );
     }
+
+    check_startup_params(&kms_server.params)?;
 
     // Warn if accept_invalid_certs is enabled for auth-verifier or vault connections.
     if kms_server
@@ -1065,16 +1069,12 @@ pub async fn prepare_kms_server(
     }
 
     // Validate session salt entropy when UI is enabled.
-    if kms_server.params.ui.enable {
-        if let Some(salt) = &kms_server.params.ui.session_salt {
-            decode_session_salt(salt)?;
-        } else {
-            cosmian_logger::warn!(
-                "UI is enabled but ui_session_salt is not set. A random salt will be generated \
-                 per process, which invalidates existing sessions on restart. Set a persistent \
-                 salt for production use."
-            );
-        }
+    if kms_server.params.ui.enable && kms_server.params.ui.session_salt.is_none() {
+        cosmian_logger::warn!(
+            "UI is enabled but ui_session_salt is not set. A random salt will be generated \
+             per process, which invalidates existing sessions on restart. Set a persistent \
+             salt for production use."
+        );
     }
 
     let tls_config = if let Some(tls_params) = &kms_server.params.tls_params {
@@ -1113,15 +1113,12 @@ pub async fn prepare_kms_server(
             // Security guard: all JWKS URIs must use HTTPS to prevent credential exposure and
             // MITM attacks on the public-key material used to verify bearer tokens.
             // In `insecure` builds (dev / integration tests with a local HTTP JWKS mock) this
-            // check is compiled out to allow http:// URIs.
-            #[cfg(not(feature = "insecure"))]
-            {
-                validate_jwks_uris_are_https(&idp_jwks_uris)?;
-                if enable_google_cse_authentication {
-                    validate_jwks_uris_are_https(&google_cse::list_jwks_uri(
-                        google_cse_whitelist.map(<[String]>::to_vec),
-                    ))?;
-                }
+            // check is skipped to allow http:// URIs.
+            validate_jwks_uris_are_https(&idp_jwks_uris)?;
+            if enable_google_cse_authentication {
+                validate_jwks_uris_are_https(&google_cse::list_jwks_uri(
+                    google_cse_whitelist.map(<[String]>::to_vec),
+                ))?;
             }
 
             let mut built_jwt_configurations =
@@ -1188,19 +1185,8 @@ pub async fn prepare_kms_server(
             // tokens, same as for the other JWT identity providers above.
             // When `accept_invalid_certs` is set (dev/test only) the operator explicitly
             // acknowledges insecure transport, so the scheme check is also skipped.
-            #[cfg(not(feature = "insecure"))]
             if !auth_verifier_cfg.auth_verifier_accept_invalid_certs {
                 validate_jwks_uris_are_https(std::slice::from_ref(&jwks_uri))?;
-            }
-            require_https_or_loopback(
-                auth_verifier_cfg
-                    .auth_verifier_url
-                    .as_deref()
-                    .unwrap_or_default(),
-                "auth_verifier_url",
-            )?;
-            if let Some(explicit_jwks_uri) = auth_verifier_cfg.auth_verifier_jwks_uri.as_deref() {
-                require_https_or_loopback(explicit_jwks_uri, "auth_verifier_jwks_uri")?;
             }
 
             let proxy_params = kms_server.params.proxy_params.clone();
@@ -1238,17 +1224,7 @@ pub async fn prepare_kms_server(
     // any credential is rejected instead of running as `default_username`.
     let use_vault_token_auth =
         kms_server.params.vault.api_enabled && kms_server.params.vault.auth_verifier_url.is_some();
-    let use_any_auth = use_vault_token_auth
-        || use_jwt_auth
-        || use_cert_auth
-        || use_api_token_auth
-        || use_auth_verifier;
-    reject_auth_bypasses(&kms_server.params)?;
-    check_unauthenticated_bind(
-        &kms_server.params.http_hostname,
-        use_any_auth,
-        kms_server.params.unauthenticated_bind == UnauthenticatedBind::AllowAny,
-    )?;
+    let use_any_auth = any_auth_configured(&kms_server.params);
     if !use_any_auth {
         cosmian_logger::warn!(
             "SECURITY: no authentication method is configured: every request is served as the \
@@ -1408,8 +1384,7 @@ pub async fn prepare_kms_server(
     }
     if let Some(auth_verifier_config) = kms_server.params.auth_verifier_config.as_ref() {
         auth_verifier_config
-            .validate_realm()
-            .and_then(|()| auth_verifier_config.validate_saml())
+            .validate_saml()
             .map_err(KmsError::ServerError)?;
     }
 
@@ -1466,9 +1441,6 @@ pub async fn prepare_kms_server(
 
     // Pre-build the reqwest client for auth-verifier token validation.
     // Must be done here (outside the HttpServer closure) so that `?` propagates properly.
-    if let Some(vault_url) = &kms_server.params.vault.auth_verifier_url {
-        require_https_or_loopback(vault_url.as_str(), "vault_auth_verifier_url")?;
-    }
     let vault_http_client: Arc<reqwest::Client> =
         {
             let accept_invalid_certs = kms_server.params.vault.auth_verifier_accept_invalid_certs;
@@ -2300,15 +2272,65 @@ fn check_unauthenticated_bind(hostname: &str, use_any_auth: bool, allow: bool) -
     )))
 }
 
+/// Whether any authentication method is configured (mTLS, JWT/OIDC, API token, Auth Verifier, or
+/// the `X-Vault-Token` proxy). `X-Vault-Token` counts as configured authentication on every
+/// scope: a request without any credential is rejected instead of running as `default_username`.
+fn any_auth_configured(params: &ServerParams) -> bool {
+    (params.vault.api_enabled && params.vault.auth_verifier_url.is_some())
+        || params
+            .identity_provider_configurations
+            .as_ref()
+            .is_some_and(|c| !c.is_empty())
+        || params
+            .tls_params
+            .as_ref()
+            .is_some_and(|t| t.clients_ca_cert_pem.is_some())
+        || params.api_token_id.is_some()
+        || params.auth_verifier_config.is_some()
+}
+
+/// Startup refusals introduced in 5.30 that read only `params`. They run before
+/// `KMS::instantiate`, so a refused configuration leaves the database untouched (no migration,
+/// no KEK row binding) and the previous release still opens it.
+fn check_startup_params(params: &ServerParams) -> KResult<()> {
+    if params.ui.enable
+        && let Some(salt) = &params.ui.session_salt
+    {
+        decode_session_salt(salt)?;
+    }
+    if let Some(cfg) = &params.auth_verifier_config {
+        cfg.validate_realm().map_err(KmsError::ServerError)?;
+        require_https_or_loopback(
+            cfg.auth_verifier_url.as_deref().unwrap_or_default(),
+            "auth_verifier_url",
+        )?;
+        if let Some(jwks_uri) = cfg.auth_verifier_jwks_uri.as_deref() {
+            require_https_or_loopback(jwks_uri, "auth_verifier_jwks_uri")?;
+        }
+    }
+    reject_auth_bypasses(params)?;
+    check_unauthenticated_bind(
+        &params.http_hostname,
+        any_auth_configured(params),
+        params.unauthenticated_bind == UnauthenticatedBind::AllowAny,
+    )?;
+    if let Some(vault_url) = &params.vault.auth_verifier_url {
+        require_https_or_loopback(vault_url.as_str(), "vault_auth_verifier_url")?;
+    }
+    Ok(())
+}
+
 /// Validate that every JWKS URI in `uris` uses the `https` scheme.
 ///
 /// Prevents the KMS from starting with an HTTP JWKS endpoint, which would expose
 /// JWT public-key material to interception and allow MITM-based algorithm confusion.
 ///
-/// This check is compiled out by the `insecure` feature flag so that integration
+/// This check is skipped in `insecure` builds so that integration
 /// tests can point the server at a local HTTP mock JWKS server.
-#[cfg(not(feature = "insecure"))]
 fn validate_jwks_uris_are_https(uris: &[String]) -> KResult<()> {
+    if AUTH_BYPASS_ALLOWED {
+        return Ok(());
+    }
     for uri in uris {
         let scheme = url::Url::parse(uri)
             .map(|u| u.scheme().to_owned())
@@ -3284,6 +3306,45 @@ mod tests {
             check_unauthenticated_bind(hostname, true, false).unwrap();
         }
         check_unauthenticated_bind("0.0.0.0", false, true).unwrap();
+    }
+
+    /// A configuration refused by the 5.30 startup guards must leave the database untouched (no
+    /// migration, no KEK binding): the previous release must still be able to open it.
+    #[tokio::test]
+    async fn refused_configuration_leaves_the_database_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let sqlite_path = dir.path().join("kms-data");
+        let mut config = https_clap_config();
+        config.tls = crate::config::TlsConfig::default();
+        config.socket_server.start = false;
+        config.google_cse_config.disable_tokens_validation = false;
+        config.http.hostname = "0.0.0.0".to_owned();
+        config.db.sqlite_path = sqlite_path.clone();
+        let params = ServerParams::try_from(config).unwrap();
+
+        let error = Box::pin(start_kms_server(Arc::new(params), None, None, None))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("no authentication method is configured"),
+            "unexpected error: {error}"
+        );
+        assert!(!sqlite_path.join("kms.db").exists());
+    }
+
+    /// The admin realm `_` is refused with the other 5.30 startup checks, before the database
+    /// is migrated (it used to be refused after `KMS::instantiate`).
+    #[test]
+    fn check_startup_params_refuses_the_admin_realm() {
+        let mut config = https_clap_config();
+        config.tls = crate::config::TlsConfig::default();
+        config.google_cse_config.disable_tokens_validation = false;
+        config.auth_verifier.auth_verifier_url = Some("https://127.0.0.1:9".to_owned());
+        config.auth_verifier.auth_verifier_realm = Some("_".to_owned());
+        let params = ServerParams::try_from(config).unwrap();
+        let error = check_startup_params(&params).unwrap_err().to_string();
+        assert!(error.contains("admin realm"), "unexpected error: {error}");
     }
 
     /// Every response carries HSTS, `Referrer-Policy` and `nosniff`; the UI (index page and static
