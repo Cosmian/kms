@@ -22,8 +22,8 @@ The **Eviden KMS** presents some unique features, such as:
 - **Container Orchestration**: [Kubernetes KMS Provider Plugin](./documentation/docs/integrations/kubernetes/index.md) — etcd Secrets encrypted at rest via the KMS v2 API.
 - **Infrastructure as Code**: [Terraform / OpenTofu Provider](./documentation/docs/integrations/terraform.md) — manage keys, certificates, and access rights as code; published on the [Terraform Registry](https://registry.terraform.io/providers/Cosmian/kms).
 - **Network appliances**: [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md).
-- **SSH, OpenPGP and email**: [OpenSSH](./documentation/docs/integrations/openssh.md), [SSH certificates and external secret rotation](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md), [GnuPG / OpenPGP keys](./documentation/docs/integrations/gnupg/openpgp.md) (create, import, export, encrypt, decrypt, sign, verify; non-FIPS builds), [GnuPG smartcard](./documentation/docs/integrations/gnupg/smartcard.md), and [S/MIME email encryption](./documentation/docs/integrations/smime.md).
-- **Secrets management**: [OpenBao auto-unseal and KV store](./documentation/docs/integrations/openbao.md), [SOPS](./documentation/docs/integrations/sops.md) with Vault Transit or OpenPGP, and [HashiCorp Vault auto-unseal](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md).
+- **SSH, OpenPGP and email**: [OpenSSH](./documentation/docs/integrations/openssh.md), [SSH certificates](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md), [GnuPG / OpenPGP keys](./documentation/docs/integrations/gnupg/openpgp.md) (create, import, export, encrypt, decrypt, sign, verify; non-FIPS builds), [GnuPG smartcard](./documentation/docs/integrations/gnupg/smartcard.md), and [S/MIME email encryption](./documentation/docs/integrations/smime.md).
+- **Secrets management**: [OpenBao auto-unseal and KV store](./documentation/docs/integrations/openbao.md), [SOPS](./documentation/docs/integrations/sops.md) with Vault Transit or OpenPGP, [HashiCorp Vault auto-unseal](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md), and [External secret rotation](./documentation/docs/integrations/external_secret_rotation.md).
 - **Zero Trust M2M**: [SPIRE / SPIFFE](./documentation/docs/integrations/spire_spiffe.md).
 - **KMIP clients and conformance**: [PyKMIP](./documentation/docs/integrations/pykmip.md) and [ovh/kmip-go compliance tests](./documentation/docs/integrations/kmip_go.md).
 - **Security and standards**: [FIPS 140-3](./documentation/docs/certifications_and_compliance/fips.md), [KMIP 1.0-2.1 binary and JSON TTLV support](./documentation/docs/kmip_support/introduction/index.md), [state-of-the-art authentication mechanisms](./documentation/docs/configuration/authentication.md), and native compatibility with network appliances such as [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md).
@@ -267,7 +267,7 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | Product             | Integration                                                                                                    | KMIP Version | Status |
 | ------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
 | OpenSSH             | Certificate-based authentication ([docs](./documentation/docs/integrations/openssh.md))                        | —            | ✅      |
-| SSH certificates    | KMS-managed SSH CA and external secret rotation ([docs](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md)) | — | ✅ |
+| SSH certificates    | KMS-managed SSH CA and short-lived user certificates ([docs](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md)) | — | ✅ |
 | GnuPG / OpenPGP     | OpenPGP keys (`PGPKey`): create, import, export, encrypt, decrypt, sign, verify; non-FIPS only ([docs](./documentation/docs/integrations/gnupg/openpgp.md)) | 2.1 | ✅      |
 | GnuPG smartcard     | KMS RSA keys as a GnuPG smartcard via gnupg-pkcs11-scd ([docs](./documentation/docs/integrations/gnupg/smartcard.md)) | —            | ✅      |
 | S/MIME              | Email encryption ([docs](./documentation/docs/integrations/smime.md))                                          | —            | ✅      |
@@ -279,6 +279,7 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | OpenBao             | KMIP auto-unseal with the `seal "kmip"` stanza ([docs](./documentation/docs/integrations/openbao.md))          | 1.2–1.4      | ✅      |
 | SOPS                | Encrypted configuration with Vault Transit or OpenPGP key sources ([docs](./documentation/docs/integrations/sops.md)) | — | ✅      |
 | HashiCorp Vault     | Auto-unseal with `seal "transit"` on the KMS Transit engine ([docs](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md)) | —            | ✅      |
+| External secret rotation | Generate a password and publish it to KV v2 after updating the external system ([docs](./documentation/docs/integrations/external_secret_rotation.md)) | — | ✅ |
 
 ### 🪪 Zero Trust M2M (SPIRE / SPIFFE)
 

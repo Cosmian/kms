@@ -71,12 +71,13 @@ The **Eviden KMS** is a high-performance, [**source available**](https://github.
     - [FortiGate / FortiOS](./integrations/fortigate.md)
 - **SSH, OpenPGP and email**:
     - [OpenSSH](./integrations/openssh.md)
-    - [SSH certificates and external secret rotation](./integrations/ssh_certificates_and_secret_rotation.md)
+    - [SSH certificates](./integrations/ssh_certificates_and_secret_rotation.md)
     - [GnuPG: OpenPGP keys](./integrations/gnupg/openpgp.md) — OpenPGP (RFC 4880 / RFC 9580 v4) key create, import, export, encrypt, decrypt, sign and verify via KMIP `PGPKey` objects (non-FIPS builds) — and [GnuPG smartcard (gnupg-pkcs11-scd)](./integrations/gnupg/smartcard.md)
     - [S/MIME email encryption](./integrations/smime.md)
 - **Secrets management**:
     - [OpenBao auto-unseal and KV store](./integrations/openbao.md)
     - [HashiCorp Vault auto-unseal](./integrations/hashicorp_vault_auto_unseal.md)
+    - [External secret rotation](./integrations/external_secret_rotation.md)
 - **Zero Trust M2M**:
     - [SPIRE / SPIFFE (Zero-Trust M2M)](./integrations/spire_spiffe.md)
 - **KMIP clients and conformance**:
