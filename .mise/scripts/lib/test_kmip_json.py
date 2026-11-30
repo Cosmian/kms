@@ -6,11 +6,14 @@ Run: python3 .mise/scripts/lib/test_kmip_json.py
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -114,6 +117,22 @@ class KmipJsonTest(unittest.TestCase):
         self.assertEqual(raised.exception.operation, 'Fail')
         with self.assertRaises(TimeoutError):
             kj.wait_ready('http://127.0.0.1:1', 1)
+
+    def test_cli(self) -> None:
+        out, err = io.StringIO(), io.StringIO()
+        create = json.dumps(kj.request('Create', 'k'))
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(kj.main(['wait-ready', '--url', self.url, '--timeout', '5']), 0)
+            self.assertEqual(kj.main(['post', '--url', self.url, create]), 0)
+            self.assertEqual(kj.main(['post', '--url', self.url, '{"tag": "Fail"}']), 1)
+            with mock.patch('sys.stdin', io.StringIO(json.dumps(RESPONSE))):
+                self.assertEqual(kj.main(['find', 'UniqueIdentifier']), 0)
+            with mock.patch('sys.stdin', io.StringIO(json.dumps(RESPONSE))):
+                self.assertEqual(kj.main(['find', 'Missing']), 1)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(json.loads(lines[0])['tag'], 'CreateResponse')
+        self.assertEqual(lines[1:], ['uid-1', 'uid-2'])
+        self.assertIn('ItemNotFound', err.getvalue())
 
 
 if __name__ == '__main__':

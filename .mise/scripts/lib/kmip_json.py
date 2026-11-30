@@ -623,7 +623,7 @@ def load_vector(path: str | Path, variables: dict[str, str] | None = None) -> JS
             raise KeyError(f'{path}: no value for placeholder {match.group(0)}')
         value = source[name]
         # Values are embedded in JSON string literals: escape them as JSON would.
-        return (value.encode().hex() if kind == 'hex:' else json.dumps(value)[1:-1])
+        return value.encode().hex() if kind == 'hex:' else json.dumps(value)[1:-1]
 
     return json.loads(_PLACEHOLDER.sub(substitute, Path(path).read_text()))
 
@@ -670,14 +670,14 @@ def wait_ready(
     status (an empty body is rejected, which proves the KMIP endpoint is serving).
     Raises `TimeoutError` with the last connection error."""
     context = _ssl_context(cert, key, cacert)
+    probe = urllib.request.Request(
+        url.rstrip('/') + '/kmip/2_1',
+        data=b'{}',
+        headers={'Content-Type': 'application/json'},
+        method='POST',
+    )
     deadline, last_error = time.monotonic() + timeout, 'no attempt'
     while time.monotonic() < deadline:
-        probe = urllib.request.Request(
-            url.rstrip('/') + '/kmip/2_1',
-            data=b'{}',
-            headers={'Content-Type': 'application/json'},
-            method='POST',
-        )
         try:
             urllib.request.urlopen(probe, context=context, timeout=5).close()
             return
@@ -691,10 +691,9 @@ def wait_ready(
 
 def _read_json_arg(arg: str) -> Any:
     """JSON from a literal, `@file`, or `-` (stdin)."""
-    text = sys.stdin.read() if arg == '-' else (
-        Path(arg[1:]).read_text() if arg.startswith('@') else arg
-    )
-    return json.loads(text)
+    if arg == '-':
+        return json.load(sys.stdin)
+    return json.loads(Path(arg[1:]).read_text() if arg.startswith('@') else arg)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -715,13 +714,11 @@ def main(argv: list[str] | None = None) -> int:
     find.add_argument('tag')
     find.add_argument('--first', action='store_true', help='print only the first value')
     args = parser.parse_args(argv)
-    tls = {'cert': getattr(args, 'cert', None), 'key': getattr(args, 'key', None),
-           'cacert': getattr(args, 'cacert', None)}
+    tls = {k: getattr(args, k, None) for k in ('cert', 'key', 'cacert')}
     try:
         if args.command == 'post':
-            response = post(args.url, _read_json_arg(args.request),
-                            envelope=args.envelope, **tls)
-            print(json.dumps(response))
+            request_json = _read_json_arg(args.request)
+            print(json.dumps(post(args.url, request_json, envelope=args.envelope, **tls)))
         elif args.command == 'wait-ready':
             wait_ready(args.url, args.timeout, **tls)
         else:

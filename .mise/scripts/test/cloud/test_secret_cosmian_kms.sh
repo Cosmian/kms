@@ -54,16 +54,17 @@ cleanup() {
 trap cleanup EXIT
 
 # ── Write KMS config ─────────────────────────────────────────────────────────
-cat >"${KMS_CONF_PATH}" <<EOF
-[http]
-hostname = "${KMS_HOST}"
-port = ${KMS_PORT}
-
-[db]
-database_type = "sqlite"
-sqlite_path = "${SQLITE_PATH}"
-clear_database = true
-EOF
+# Complete fixture (rule 4.20); only scalar values of existing keys vary.
+REPO_ROOT=$(get_repo_root "${SCRIPT_DIR}")
+set_toml_value() { # <file> <key> <already-quoted-value>
+  grep -qE "^$2 *= " "$1" || { echo "ERROR: key '$2' missing in $1" >&2; return 1; }
+  sed -E "s|^($2 *= *).*|\1$3|" "$1" >"$1.tmp" && mv "$1.tmp" "$1"
+}
+cp "${REPO_ROOT}/test_data/configs/server/auth/none.toml" "${KMS_CONF_PATH}"
+set_toml_value "${KMS_CONF_PATH}" hostname "\"${KMS_HOST}\""
+set_toml_value "${KMS_CONF_PATH}" port "${KMS_PORT}"
+set_toml_value "${KMS_CONF_PATH}" sqlite_path "\"${SQLITE_PATH}\""
+set_toml_value "${KMS_CONF_PATH}" clear_database true
 
 # ── Build & start KMS server ─────────────────────────────────────────────────
 echo "Building KMS server..."
@@ -141,7 +142,7 @@ REGISTER_PAYLOAD=$(
 EOF
 )
 
-KMIP_JSON="${SCRIPT_DIR}/../../lib/kmip_json.py"
+KMIP_JSON="${REPO_ROOT}/.mise/scripts/lib/kmip_json.py"
 REGISTER_RESPONSE=$(printf '%s' "${REGISTER_PAYLOAD}" | python3 "${KMIP_JSON}" post --url "${KMS_URL}" -)
 
 echo "Register response: ${REGISTER_RESPONSE}"
