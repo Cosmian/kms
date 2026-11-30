@@ -1737,46 +1737,11 @@ pub async fn prepare_kms_server(
         }
 
         if enable_azure_ekm {
-            if kms_server.params.azure_ekm.disable_client_auth {
-                warn!(
-                    "Azure EKM client authentication is disabled, this should only be done in tests, and won't work for production environments."
-                );
-            }
-
-            let base_path = kms_server
-                .params
-                .azure_ekm
-                .path_prefix
-                .as_ref()
-                .map_or_else(
-                    // for unknown reasons, an "azure-ekm" base path will get compiled to "azure_ekm" in the binary, but underscores go against the path specs.
-                    || "/azureekm".to_owned(),
-                    |prefix| format!("/azureekm/{prefix}"),
-                );
-
-            info!("azure EKM API enabled at {}", base_path);
-
-            let azure_ekm_scope = web::scope(&base_path)
-                .app_data(azure_ekm::ekm_json_config())
-                .wrap(Condition::new(
-                    !kms_server.params.azure_ekm.disable_client_auth,
-                    ensure_auth_middleware(kms_server_for_http.clone(), use_cert_auth),
-                ))
-                .wrap(Condition::new(
-                    !kms_server.params.azure_ekm.disable_client_auth && use_cert_auth,
-                    from_fn(tls_auth_fn),
-                ))
-                .wrap(audit_middleware)
-                .wrap(
-                    // EKM is a server-to-server mTLS API: deny all browser cross-origin requests.
-                    Cors::default(),
-                )
-                .service(azure_ekm::get_proxy_info)
-                .service(azure_ekm::get_key_metadata)
-                .service(azure_ekm::wrap_key)
-                .service(azure_ekm::unwrap_key);
-
-            app = app.service(azure_ekm_scope);
+            app = app.service(azure_ekm::scope(
+                &kms_server_for_http,
+                use_cert_auth,
+                audit_middleware,
+            ));
         }
 
         #[cfg(feature = "non-fips")]
