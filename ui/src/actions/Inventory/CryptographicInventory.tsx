@@ -89,6 +89,7 @@ const CryptographicInventory: React.FC = () => {
                     <Button
                         onClick={() => document && downloadFile(JSON.stringify(document, null, 2), "cbom.cdx.json", "application/json")}
                         disabled={!document}
+                        data-testid="inventory-download"
                     >
                         {t("inventory.download")}
                     </Button>
@@ -104,12 +105,14 @@ const CryptographicInventory: React.FC = () => {
                 <Card>
                     <Space wrap>
                         <Input
+                            data-testid="inventory-owner"
                             placeholder={t("inventory.filterOwner")}
                             value={owner}
                             onChange={(e) => setOwner(e.target.value)}
                             style={{ width: 240 }}
                         />
                         <Input
+                            data-testid="inventory-tags"
                             placeholder={t("inventory.filterTags")}
                             value={tags}
                             onChange={(e) => setTags(e.target.value)}
@@ -117,6 +120,7 @@ const CryptographicInventory: React.FC = () => {
                         />
                         <Select
                             allowClear
+                            data-testid="inventory-state"
                             placeholder={t("inventory.filterState")}
                             value={state}
                             onChange={setState}

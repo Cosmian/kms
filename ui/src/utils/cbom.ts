@@ -57,7 +57,15 @@ export const countBySafety = (document: CbomDocument): Record<QuantumSafety, num
 /** Append `page` to `merged`: algorithm components are shared between pages, so each `bom-ref` is kept once. */
 export const mergeCbomPages = (merged: CbomDocument, page: CbomDocument): CbomDocument => {
     const seen = new Set(merged.components.map((c) => c["bom-ref"]));
-    return { ...merged, components: [...merged.components, ...page.components.filter((c) => !seen.has(c["bom-ref"]))] };
+    const components = [...merged.components, ...page.components.filter((c) => !seen.has(c["bom-ref"]))];
+    const counts = countBySafety({ ...merged, components });
+    const properties: CbomProperty[] = [
+        { name: "cosmian:cbom-assets", value: String(cbomAssets({ ...merged, components }).length) },
+        ...SAFETIES.map((safety) => ({ name: `cosmian:cbom-${safety}`, value: String(counts[safety]) })),
+    ];
+    const next = property(page.metadata?.properties, "cosmian:cbom-next-offset");
+    if (next !== undefined) properties.push({ name: "cosmian:cbom-next-offset", value: next });
+    return { ...merged, components, metadata: { ...merged.metadata, properties } };
 };
 
 const nextOffset = (page: CbomDocument): number | undefined => {
@@ -80,7 +88,9 @@ export const fetchCbom = async (
         return `/v1/inventory/cbom?${query.toString()}`;
     };
     let merged = await request(path(0), serverUrl);
-    for (let next = nextOffset(merged); next !== undefined;) {
+    let current = 0;
+    for (let next = nextOffset(merged); next !== undefined && next > current;) {
+        current = next;
         const page = await request(path(next), serverUrl);
         merged = mergeCbomPages(merged, page);
         next = nextOffset(page);

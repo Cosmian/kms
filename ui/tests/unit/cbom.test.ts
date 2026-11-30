@@ -32,6 +32,15 @@ test("algorithm components are not counted as assets", () => {
 test("pages are merged without duplicating shared algorithms", () => {
     const merged = mergeCbomPages(page([algorithm("alg"), asset("a", "safe")], 1), page([algorithm("alg"), asset("b", "at-risk")]));
     expect(merged.components.map((c) => c["bom-ref"])).toEqual(["alg", "a", "b"]);
+    // the merged document carries its own counters and no cursor: it is complete
+    const props = Object.fromEntries((merged.metadata?.properties ?? []).map((p) => [p.name, p.value]));
+    expect(props).toEqual({
+        "cosmian:cbom-assets": "2",
+        "cosmian:cbom-vulnerable": "0",
+        "cosmian:cbom-at-risk": "1",
+        "cosmian:cbom-safe": "1",
+        "cosmian:cbom-unknown": "0",
+    });
 });
 
 test("fetchCbom follows the next-offset cursor and sends the filters", async () => {
