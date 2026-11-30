@@ -3853,7 +3853,9 @@ paths:
         '400':
           description: Malformed request
         '403':
-          description: The caller has no right to sign with the key
+          description: The caller is not allowed to use the cryptographic operations
+        '404':
+          description: The key does not exist, or the caller has no right on it
         '422':
           description: Unusable key (disabled, not Active, reserved, wrong usage) or unsupported algorithm
 
@@ -3889,7 +3891,7 @@ paths:
       tags: [CMS]
       summary: Create a CMS EnvelopedData (RFC 5652 §6)
       description: |
-        Encrypts the data for each recipient certificate (RSAES-OAEP SHA-256 key transport for RSA, ECDH for EC).
+        Encrypts the data for each recipient certificate (RSA only, RSAES-OAEP SHA-256 key transport, at most 64 recipients).
         The content is encrypted with AES-CBC, which is not authenticated: sign before encrypting when integrity matters.
       operationId: cmsEnvelope
       security:
@@ -3938,7 +3940,9 @@ paths:
         '400':
           description: Malformed request, or a message that is not an accepted EnvelopedData
         '403':
-          description: The caller has no right to decrypt with the key
+          description: The caller is not allowed to use the cryptographic operations
+        '404':
+          description: The key does not exist, or the caller has no right on it
         '422':
           description: Decryption failed, or unusable key
 

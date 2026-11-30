@@ -24,16 +24,21 @@ carry binary fields as base64url without padding ([RFC 4648], Section 5). The bo
   algorithm policy and usage limits apply. The signing key must be an RSA or
   elliptic-curve key held by the KMS (not in an HSM) whose certificate is linked to it.
 - **Envelope** needs the `get` right on every recipient certificate, which must be Active and
-  within its validity period. An RSA recipient receives the content key wrapped with RSAES-OAEP
-  (SHA-256); an elliptic-curve recipient uses ECDH where the build allows it.
+  within its validity period. Only RSA recipients are supported: the content key is wrapped with
+  RSAES-OAEP (SHA-256). At most 64 recipients are accepted, and a recipient certificate whose
+  `keyUsage` extension is present must allow `keyEncipherment` or `dataEncipherment`.
 - **Verify** checks every signature, then the signer certificate chain against the trusted CA
   certificate `ca_certificate_id` (a root or an intermediate CA, or the certificate itself for a
   self-signed signer). Revocation is **not** checked, and `signing_time` is claimed by the signer: it is
   not a trusted time-stamp. A signature that does not verify answers `200` with `valid: false`; a
   body that is not a usable `SignedData` answers `400`.
-- **Open** answers one uniform error for every decryption failure (wrong key, tampered or
-  malformed message) so the endpoint is not a padding oracle. Only `EnvelopedData` with the
-  algorithms above is accepted, and is checked before the key is used.
+- **Open** answers one uniform `422` for a failed decryption (wrong key, tampered content), and
+  `400` for a message that is not a usable `EnvelopedData`, so the answer does not reveal which
+  step of the decryption failed. The content encryption is AES-CBC, which is not authenticated:
+  sign before encrypting when integrity matters. Only `EnvelopedData` with the algorithms above
+  and at most 64 recipients is accepted, checked before the key is used.
+- Identifiers are unique identifiers: tags (`["tag"]`) are refused, as a tag lookup could pick any
+  of several objects.
 
 ## `ckms cms`
 
