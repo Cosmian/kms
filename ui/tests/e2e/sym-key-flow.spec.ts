@@ -7,6 +7,7 @@
  *   • import  (round-trip: export then import the same file)
  *   • activate (rejected when already Active; succeeds on a Pre-Active key)
  *   • activate from the Locate table (Pre-Active row)
+ *   • disable / enable (reversible kill-switch)
  *   • revoke  (requires a live key)
  *   • destroy (requires a revoked key)
  *   • navigate: encrypt, decrypt pages
@@ -100,6 +101,18 @@ test.describe("Symmetric key", () => {
         await page.fill('input[placeholder="Enter key ID"]', keyId);
         const destroyText = await submitAndWaitForResponse(page);
         expect(destroyText).toMatch(/destroyed/i);
+    });
+
+    test("disable then enable a sym key (kill-switch)", async ({ page }) => {
+        const keyId = await createSymKey(page);
+
+        await gotoAndWait(page, "/ui/sym/keys/disable");
+        await page.fill('input[placeholder="Enter key ID"]', keyId);
+        expect(await submitAndWaitForResponse(page)).toMatch(/disabled/i);
+
+        await gotoAndWait(page, "/ui/sym/keys/enable");
+        await page.fill('input[placeholder="Enter key ID"]', keyId);
+        expect(await submitAndWaitForResponse(page)).toMatch(/enabled/i);
     });
 
     test("activate an already-active sym key is rejected", async ({ page }) => {

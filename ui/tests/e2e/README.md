@@ -63,6 +63,8 @@ graph LR
 
 Also covers Activate of a Pre-Active key, from the Activate page and from the Locate results table.
 
+Also covers Disable then Enable of a key (reversible kill-switch).
+
 ### symmetric-encrypt-decrypt
 
 ```mermaid
