@@ -1,3 +1,4 @@
+use cosmian_kms_base_hsm::test_helpers::idemia_simulator_is_fips;
 use cosmian_logger::info;
 
 use crate::{error::KmsError, result::KResult};
@@ -90,33 +91,20 @@ pub(crate) fn hsm_lacks_aes_key_wrap_pad() -> bool {
     get_hsm_model().as_deref() == Some("idemia_sphere")
 }
 
-/// The Idemia simulator in `SECURITY_LEVEL=FIPS` (the one a FIPS build is tested against) offers
-/// no `CKM_AES_KEY_WRAP` either: AES-KW is not a mechanism it advertises as approved, so the
-/// server refuses AES-KW on its slots. Its non-FIPS profile (the `non-fips` build) offers it.
-#[cfg(not(feature = "non-fips"))]
+/// The Idemia simulator in `SECURITY_LEVEL=FIPS` offers no `CKM_AES_KEY_WRAP` either: AES-KW is
+/// not a mechanism it advertises as approved, so the server refuses AES-KW on its slots. Its
+/// `NON_FIPS` profile offers it. Keyed on the simulator level, not on the KMS build: the Windows
+/// driver runs both builds against both levels.
 pub(crate) fn hsm_lacks_aes_key_wrap() -> bool {
-    get_hsm_model().as_deref() == Some("idemia_sphere")
-}
-
-/// See the FIPS variant: the non-FIPS simulator profile offers AES-KW.
-#[cfg(feature = "non-fips")]
-pub(crate) const fn hsm_lacks_aes_key_wrap() -> bool {
-    false
+    get_hsm_model().as_deref() == Some("idemia_sphere") && idemia_simulator_is_fips()
 }
 
 /// The Idemia simulator in `SECURITY_LEVEL=FIPS` lists raw `CKM_RSA_PKCS` and `CKM_ECDSA` but
 /// rejects them at use (`FIPS REJECTED: ... not permitted in FIPS mode`): the KMS signs a
-/// `DigestInfo` / digest through them (RSA and EC sub-CA), so those tests fail there. Its non-FIPS
-/// profile accepts both.
-#[cfg(not(feature = "non-fips"))]
+/// `DigestInfo` / digest through them (RSA and EC sub-CA), so those tests fail there. Its
+/// `NON_FIPS` profile accepts both, whatever the KMS build.
 pub(crate) fn hsm_rejects_raw_signing_mechanisms() -> bool {
-    get_hsm_model().as_deref() == Some("idemia_sphere")
-}
-
-/// See the FIPS variant: the non-FIPS simulator profile accepts the raw signing mechanisms.
-#[cfg(feature = "non-fips")]
-pub(crate) const fn hsm_rejects_raw_signing_mechanisms() -> bool {
-    false
+    get_hsm_model().as_deref() == Some("idemia_sphere") && idemia_simulator_is_fips()
 }
 
 /// Checks the refusal of an AES-GCM encryption inside a token that cannot generate the IV.

@@ -8,8 +8,8 @@ All configuration examples can be used by:
 2. Starting the server with: `cosmian_kms_server -c kms.toml` or using the environment variable `COSMIAN_KMS_CONF=kms.toml`
 
 > **Note on default path:** If no `-c` flag or `COSMIAN_KMS_CONF` variable is set, the server
-> automatically loads `/etc/cosmian/kms.toml` (Linux/macOS) or
-> `C:\ProgramData\Cosmian\kms.toml` (Windows) when it exists. If that file is present and you
+> automatically loads `/etc/cosmian/kms.toml` (Linux/macOS) or, on Windows, the `kms.toml` next to
+> `cosmian_kms.exe` (else `%LOCALAPPDATA%\Cosmian KMS Server\kms.toml`) when it exists. If that file is present and you
 > also pass command-line arguments, the server **exits with an error** to prevent your arguments
 > from being silently ignored.
 

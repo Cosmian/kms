@@ -73,9 +73,11 @@ async fn test_startup_with_hsm_kek_softhsm2() {
     test_hsm_kek_startup("softhsm2").await;
 }
 
-#[cfg(feature = "non-fips")]
+/// Idemia simulator (either security level, either KMS build): the KMS boots with its KEK held in
+/// the HSM and wrapping with AES-GCM. In a FIPS build the simulator is reached through the IV
+/// shim, which generates the IV (`test_hsm_idemia.ps1` asserts it did).
 #[tokio::test]
-#[ignore = "Requires the Idemia HSM simulator — invoked by mise run test:hsm:idemia-sphere-simulator"]
+#[ignore = "Requires the Idemia HSM simulator — invoked by test_hsm_idemia.ps1"]
 async fn test_startup_with_hsm_kek_idemia_sphere_simulator() {
     test_hsm_kek_startup("idemia_sphere").await;
 }
@@ -216,27 +218,6 @@ async fn test_startup_with_hsm_kek_other_without_iv_generation() {
     require_hsm_env("other");
     let result = start_default_test_kms_server_with_hsm_and_kek_for_vectors().await;
     assert_fips_startup_result(result, true);
-}
-
-/// FIPS build on the Idemia simulator in `SECURITY_LEVEL=FIPS`: it forwards `CKM_AES_GCM`
-/// without generating an IV, so the AES-GCM KEK is refused at startup.
-#[cfg(not(feature = "non-fips"))]
-#[tokio::test]
-#[ignore = "Requires the Idemia HSM simulator — invoked by test_hsm_idemia.ps1"]
-async fn test_startup_with_hsm_kek_idemia_sphere_simulator() {
-    crate::init_test_logging();
-    require_hsm_env("idemia_sphere");
-    let result = start_default_test_kms_server_with_hsm_and_kek_for_vectors().await;
-    assert_fips_startup_result(result, true);
-}
-
-/// FIPS build on the Idemia simulator (`SECURITY_LEVEL=FIPS`) behind the IV shim, which plays the
-/// module that generates the AES-GCM IV: the AES-GCM KEK boots and the IV is HSM-generated.
-#[cfg(not(feature = "non-fips"))]
-#[tokio::test]
-#[ignore = "Requires the Idemia HSM simulator behind the IV shim — invoked by test_hsm_idemia.ps1"]
-async fn test_startup_with_hsm_kek_idemia_sphere_simulator_iv_layer() {
-    test_hsm_kek_startup("idemia_sphere").await;
 }
 
 /// Non-FIPS build, `hsm_model = "other"` module that generates its own AES-GCM IVs and refuses the

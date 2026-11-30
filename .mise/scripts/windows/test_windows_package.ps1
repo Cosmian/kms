@@ -9,7 +9,11 @@
     2. package layout (and, for the FIPS variant, the OpenSSL FIPS provider files),
     3. FIPS variant: the service environment holds OPENSSL_CONF / OPENSSL_MODULES /
        OPENSSL_CONF_INCLUDE pointing into the install directory,
-    4. the service runs and answers GET /version (the FIPS server proves it loaded fips.dll),
+    4. the service runs and answers GET /version (the FIPS server proves it loaded fips.dll);
+       a fresh install binds 127.0.0.1, so no unauthenticated opt-in is needed,
+    4b. the install lives under Program Files, standard users cannot write the binary and
+       cannot read data, logs or kms.toml, the database is created in <dir>\data (not in
+       %SystemRoot%\System32\cosmian-kms), and the service restarts on failure,
     5. FIPS variant: without OPENSSL_* the server must refuse to start (fail closed),
     6. FIPS variant: openssl\cosmian_kms_fips.cmd starts a working server on its own,
     7. a silent reinstall over the running install keeps the edited kms.toml and writes the
@@ -148,6 +152,68 @@ function Assert-ServiceAnswers {
     Write-Host "OK: GET /version -> $($resp.StatusCode): $($resp.Content)"
 }
 
+# Files of the legacy 5.x database location (%SystemRoot%\System32\cosmian-kms): name -> last write time.
+function Get-LegacySystem32Snapshot {
+    $legacy = Join-Path $env:SystemRoot "System32\cosmian-kms"
+    $snapshot = @{}
+    if (Test-Path -LiteralPath $legacy) {
+        foreach ($f in Get-ChildItem -LiteralPath $legacy -Recurse -File -Force) {
+            $snapshot[$f.FullName] = $f.LastWriteTimeUtc
+        }
+    }
+    return $snapshot
+}
+
+# Principals that must not write the service binary nor read its data (well-known SIDs: no
+# dependency on localized names).
+$UnprivilegedSids = @("S-1-5-32-545", "S-1-5-11", "S-1-1-0") # Users, Authenticated Users, Everyone
+
+# $WriteOnly: only write-like rights are forbidden (directory and binary, which standard users
+# may read); otherwise any allow rule for those principals is forbidden (data, logs, kms.toml).
+function Assert-NoUnprivilegedAccess {
+    param([string]$Path, [switch]$WriteOnly)
+    $rights = [System.Security.AccessControl.FileSystemRights]
+    $writeMask = $rights::WriteData -bor $rights::AppendData -bor $rights::WriteAttributes -bor
+        $rights::WriteExtendedAttributes -bor $rights::Delete -bor $rights::DeleteSubdirectoriesAndFiles -bor
+        $rights::ChangePermissions -bor $rights::TakeOwnership
+    foreach ($rule in (Get-Acl -LiteralPath $Path).Access) {
+        if ($rule.AccessControlType -ne "Allow") { continue }
+        $sid = $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
+        if ($sid -notin $UnprivilegedSids) { continue }
+        if (-not $WriteOnly -or (($rule.FileSystemRights -band $writeMask) -ne 0)) {
+            throw "$Path grants $($rule.FileSystemRights) to $($rule.IdentityReference) (must not for standard users)"
+        }
+    }
+}
+
+# The service runs as LocalSystem: its files must not be user-writable, and its key database,
+# logs and configuration must not be user-readable. The database must be created under the
+# install directory, not relative to the SCM's working directory (System32).
+function Assert-InstallLocationAndData {
+    param([string]$Dir, [hashtable]$LegacyBefore)
+    Write-Step "Install location, ACLs and data directory"
+    if (-not $Dir.StartsWith($env:ProgramFiles, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "installed in '$Dir', expected a directory under $env:ProgramFiles"
+    }
+    Assert-NoUnprivilegedAccess -Path $Dir -WriteOnly
+    Assert-NoUnprivilegedAccess -Path (Join-Path $Dir "cosmian_kms.exe") -WriteOnly
+    foreach ($rel in @("data", "logs", "kms.toml")) {
+        Assert-NoUnprivilegedAccess -Path (Join-Path $Dir $rel)
+    }
+    Assert-File (Join-Path $Dir "data\sqlite-data\kms.db")
+    $after = Get-LegacySystem32Snapshot
+    foreach ($path in $after.Keys) {
+        if (-not $LegacyBefore.ContainsKey($path) -or $LegacyBefore[$path] -ne $after[$path]) {
+            throw "the service wrote to the legacy location $path instead of $Dir\data"
+        }
+    }
+    $qc = (& sc.exe qc $ServiceName | Out-String)
+    if ($qc -notmatch "AUTO_START") { throw "service $ServiceName is not AUTO_START:`n$qc" }
+    $qfailure = (& sc.exe qfailure $ServiceName | Out-String)
+    if ($qfailure -notmatch "FAILURE_ACTIONS") { throw "service $ServiceName has no recovery actions:`n$qfailure" }
+    Write-Host "OK: install location, ACLs, data directory and recovery actions"
+}
+
 # A reinstall over an existing install must keep the operator's kms.toml (not overwrite it with
 # the packaged template) and drop the template next to it as kms.toml.new.
 function Assert-ReinstallKeepsConfig {
@@ -245,21 +311,15 @@ function Remove-KmsPackage {
 }
 
 $installedDir = $null
+$legacyBefore = Get-LegacySystem32Snapshot
 try {
     Install-KmsPackage
     $installedDir = Get-InstalledKmsDir
     Write-Host "Installed in $installedDir"
     Assert-PackageLayout -Dir $installedDir -Variant $Variant
     if ($Variant -eq "fips") { Assert-ServiceEnvironment -Dir $installedDir }
-    # The packaged kms.toml binds 0.0.0.0 with no auth, which the server refuses to start with:
-    # opt in to unauthenticated mode for this smoke test only, then restart the service.
-    $config = Join-Path $installedDir "kms.toml"
-    $content = Get-Content -LiteralPath $config -Raw
-    $patched = $content -replace '(?m)^# insecure_allow_unauthenticated = false\r?$', 'insecure_allow_unauthenticated = true'
-    if ($patched -eq $content) { throw "kms.toml no longer carries the insecure_allow_unauthenticated placeholder" }
-    Set-Content -LiteralPath $config -Value $patched -NoNewline
-    Restart-Service $ServiceName -Force
     Assert-ServiceAnswers -Dir $installedDir
+    Assert-InstallLocationAndData -Dir $installedDir -LegacyBefore $legacyBefore
     if ($Variant -eq "fips") {
         Assert-FailsClosedWithoutProvider -Dir $installedDir
         Assert-LauncherWorks -Dir $installedDir

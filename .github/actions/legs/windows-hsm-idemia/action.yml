@@ -53,6 +53,18 @@ runs:
         $fips = $env:VARIANT -eq 'fips'
         if ($fips) { .\.mise\scripts\windows\test_hsm_other.ps1 -Fips } else { .\.mise\scripts\windows\test_hsm_other.ps1 }
 
+    # Cross cell: the same KMS build against a simulator staged at the other security level (fips
+    # leg: FIPS KMS on a NON_FIPS simulator; non-fips leg: non-FIPS KMS on a FIPS simulator). The
+    # script re-stages the simulator, which changes the slot id exported above: run it last.
+    - name: Cross-level HSM tests (KMS build vs the other simulator level)
+      shell: pwsh
+      env:
+        VARIANT: ${{ inputs.variant }}
+      run: |
+        $ErrorActionPreference = "Stop"
+        $fips = $env:VARIANT -eq 'fips'
+        if ($fips) { .\.mise\scripts\windows\test_hsm_idemia.ps1 -Fips -SimulatorLevel NON_FIPS } else { .\.mise\scripts\windows\test_hsm_idemia.ps1 -SimulatorLevel FIPS }
+
     - name: Upload logs on failure (windows-hsm-idemia)
       if: failure()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -62,3 +74,5 @@ runs:
           C:\Idemia_HSM_Simulator\log\HSM_simulator.log
           ${{ runner.temp }}\kms-idemia-test\kms.log
           ${{ runner.temp }}\kms-idemia-test\kms.log.err
+          ${{ runner.temp }}\kms-idemia-test-raw-*\kms.log
+          ${{ runner.temp }}\kms-idemia-test-raw-*\kms.log.err

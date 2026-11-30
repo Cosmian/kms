@@ -10,9 +10,10 @@
 # OPENSSL_MODULES. Those variables must NOT be set for the loader tests (they use a plain
 # OpenSSL) and are therefore handed only to the KMS steps, with Invoke-WithEnv.
 # An OpenSSL-based PKCS#11 backend (SoftHSM2, also behind the Idemia simulator) running in the
-# same process would load that same fips.dll twice and fail (SoftHSM2 answers CKR_PIN_INCORRECT),
-# so every KMS step reaches its HSM through the IV shim, which sets
-# SHIM_BACKEND_ISOLATE_OPENSSL (see .mise\scripts\test\hsm\pkcs11_fips_iv_shim.c).
+# same process may load that same fips.dll twice and fail (SoftHSM2 answers CKR_PIN_INCORRECT),
+# so the shim-based KMS steps set SHIM_BACKEND_ISOLATE_OPENSSL (see
+# .mise\scripts\test\hsm\pkcs11_fips_iv_shim.c). The "raw" steps of test_hsm_idemia.ps1 give the
+# KMS only Get-FipsOpenSslEnv and load the simulator directly, as a production deployment does.
 # ============================================================================
 
 . (Join-Path $PSScriptRoot "common.ps1")
@@ -83,13 +84,15 @@ function Assert-HsmGeneratedIvs {
     if ($zero -ne $generated) { throw "$zero zero-IV GCM inits but $generated generated IVs in $Path" }
 }
 
-# Start a real cosmian_kms.exe with the given TOML, wait for GET /version, then stop it.
+# Start a real cosmian_kms.exe with the given TOML, wait for GET /version, run $AfterStart (e.g. a
+# KMIP smoke) while the server is still up, then stop it.
 function Test-RealKmsStart {
     param(
         [string]$ConfFile,
         [int]$Port,
         [string]$LogFile,
-        [hashtable]$ExtraEnv = @{}
+        [hashtable]$ExtraEnv = @{},
+        [scriptblock]$AfterStart = $null
     )
     $kmsExe = Join-Path $RepoRoot "target\debug\cosmian_kms.exe"
     if (-not (Test-Path $kmsExe)) { throw "KMS binary not found at $kmsExe" }
@@ -97,11 +100,23 @@ function Test-RealKmsStart {
         $kms = Start-Process -FilePath $kmsExe -ArgumentList "-c", $ConfFile -PassThru -NoNewWindow `
             -RedirectStandardOutput $LogFile -RedirectStandardError "$LogFile.err"
         try {
-            $resp = Wait-ForHttp "http://127.0.0.1:$Port/version" 60 $kms
+            try {
+                $resp = Wait-ForHttp "http://127.0.0.1:$Port/version" 60 $kms
+            } catch {
+                if (Test-Path "$LogFile.err") { Get-Content "$LogFile.err" | Select-Object -First 40 | Write-Host }
+                throw "cosmian_kms.exe did not answer on http://127.0.0.1:$Port/version: $_"
+            }
             Write-Host "GET /version -> 200: $($resp.Content)"
-        } catch {
-            if (Test-Path "$LogFile.err") { Get-Content "$LogFile.err" | Select-Object -First 40 | Write-Host }
-            throw "cosmian_kms.exe did not answer on http://127.0.0.1:$Port/version: $_"
+            if ($null -ne $AfterStart) {
+                try {
+                    & $AfterStart
+                } catch {
+                    foreach ($log in @($LogFile, "$LogFile.err")) {
+                        if (Test-Path $log) { Get-Content $log | Select-Object -Last 40 | Write-Host }
+                    }
+                    throw "cosmian_kms.exe started on port $Port but the post-start check failed: $_"
+                }
+            }
         } finally {
             if (-not $kms.HasExited) {
                 Stop-Process -Id $kms.Id -Force -ErrorAction SilentlyContinue
@@ -109,6 +124,85 @@ function Test-RealKmsStart {
             }
         }
     }
+}
+
+# POST one KMIP 2.1 JSON TTLV request to a running KMS; an HTTP error is rethrown with its body.
+function Invoke-KmipJson {
+    param([int]$Port, [string]$Operation, [string]$Body)
+    try {
+        return Invoke-RestMethod -Uri "http://127.0.0.1:$Port/kmip/2_1" -Method Post `
+            -ContentType "application/json" -Body $Body -TimeoutSec 60
+    } catch {
+        $detail = if ($_.ErrorDetails -and $_.ErrorDetails.Message) { $_.ErrorDetails.Message } else { $_.Exception.Message }
+        throw "KMIP $Operation failed: $detail"
+    }
+}
+
+# Value of the first ByteString TTLV item tagged $Tag in a parsed JSON TTLV response, or $null.
+function Find-TtlvByteString {
+    param($Node, [string]$Tag)
+    if ($null -eq $Node) { return $null }
+    if ($Node -is [System.Array]) {
+        foreach ($child in $Node) {
+            $found = Find-TtlvByteString -Node $child -Tag $Tag
+            if ($null -ne $found) { return $found }
+        }
+        return $null
+    }
+    if ($Node -isnot [System.Management.Automation.PSCustomObject]) { return $null }
+    $props = @($Node.PSObject.Properties.Name)
+    if (($props -contains "tag") -and ($props -contains "type") -and $Node.tag -eq $Tag -and $Node.type -eq "ByteString") {
+        return [string]$Node.value
+    }
+    if ($props -contains "value") { return Find-TtlvByteString -Node $Node.value -Tag $Tag }
+    return $null
+}
+
+# KMIP smoke against a running KMS whose HSM is on slot $Slot: Create an HSM-resident AES-256 key,
+# Encrypt / Decrypt with AES-CBC (FIPS-approved without an HSM-generated IV), check the plaintext,
+# Destroy the key. The requests are those of the resident_aes256_encrypt_cbc HSM test vector,
+# with a fresh key id.
+function Invoke-HsmKmipSmoke {
+    param([int]$Port, [string]$Slot)
+    $dir = Join-Path $RepoRoot "test_data\vectors\hsm\resident_aes256_encrypt_cbc"
+    $id = "smoke_$([guid]::NewGuid().ToString('N'))"
+    $uid = "hsm::${Slot}::$id"
+    $plaintext = "48656C6C6F20576F726C642066726F6D20484D53207465737421"
+    $requests = @{}
+    foreach ($step in @("step1_create_key", "step2_encrypt", "step3_decrypt", "step4_destroy")) {
+        $raw = Get-Content -Raw -LiteralPath (Join-Path $dir "$step.json")
+        $requests[$step] = $raw.Replace('{{$HSM_SLOT_ID}}', $Slot).Replace("vec_aes256_cbc", $id)
+    }
+    $created = $false
+    $failure = $null
+    try {
+        Invoke-KmipJson -Port $Port -Operation "Create" -Body $requests["step1_create_key"] | Out-Null
+        $created = $true
+        Write-Host "KMIP Create -> $uid"
+        $encrypted = Invoke-KmipJson -Port $Port -Operation "Encrypt" -Body $requests["step2_encrypt"]
+        $ciphertext = Find-TtlvByteString -Node $encrypted -Tag "Data"
+        $nonce = Find-TtlvByteString -Node $encrypted -Tag "IVCounterNonce"
+        if (-not $ciphertext -or -not $nonce) {
+            throw "the Encrypt response lacks Data or IVCounterNonce: $($encrypted | ConvertTo-Json -Depth 20 -Compress)"
+        }
+        Write-Host "KMIP Encrypt (AES-256-CBC) -> $($ciphertext.Length / 2) bytes, IV $nonce"
+        $decryptBody = $requests["step3_decrypt"].Replace("{{ciphertext}}", $ciphertext).Replace("{{nonce}}", $nonce)
+        $decrypted = Invoke-KmipJson -Port $Port -Operation "Decrypt" -Body $decryptBody
+        $recovered = Find-TtlvByteString -Node $decrypted -Tag "Data"
+        if ($recovered -ne $plaintext) { throw "Decrypt returned '$recovered', expected '$plaintext'" }
+        Write-Host "KMIP Decrypt -> $recovered (expected plaintext)"
+    } catch {
+        $failure = $_
+    }
+    if ($created) {
+        try {
+            Invoke-KmipJson -Port $Port -Operation "Destroy" -Body $requests["step4_destroy"] | Out-Null
+            Write-Host "KMIP Destroy -> $uid"
+        } catch {
+            if ($null -eq $failure) { $failure = $_ } else { Write-Host "cleanup: $_" }
+        }
+    }
+    if ($null -ne $failure) { throw $failure }
 }
 
 # Write a minimal KMS TOML (SQLite, plain HTTP on 127.0.0.1) for a real-binary start.
@@ -137,15 +231,34 @@ hostname = "127.0.0.1"
     return $confFile
 }
 
+# SECURITY_LEVEL of the staged Idemia simulator cfg, or $null when it is not staged.
+function Get-SimulatorSecurityLevel {
+    $cfg = "C:\Idemia_HSM_Simulator\rooky-simulator.cfg"
+    if (-not (Test-Path -LiteralPath $cfg)) { return $null }
+    $line = Select-String -LiteralPath $cfg -Pattern '^\s*SECURITY_LEVEL\s*=\s*(\S+)' | Select-Object -First 1
+    if (-not $line) { return $null }
+    return $line.Matches[0].Groups[1].Value
+}
+
 # The Idemia simulator cfg is fixed at staging time: the variant must match it.
 function Assert-SimulatorSecurityLevel {
     param([string]$Expected)
-    $cfg = "C:\Idemia_HSM_Simulator\rooky-simulator.cfg"
-    $line = Select-String -LiteralPath $cfg -Pattern '^\s*SECURITY_LEVEL\s*=\s*(\S+)' | Select-Object -First 1
-    if (-not $line) { throw "no SECURITY_LEVEL in $cfg" }
-    $actual = $line.Matches[0].Groups[1].Value
+    $actual = Get-SimulatorSecurityLevel
+    if (-not $actual) { throw "no SECURITY_LEVEL in C:\Idemia_HSM_Simulator\rooky-simulator.cfg" }
     if ($actual -ne $Expected) {
         throw "the staged simulator runs SECURITY_LEVEL=$actual but this run needs ${Expected}: re-stage it with prepare_idemia_hsm.ps1 -SecurityLevel $Expected"
+    }
+}
+
+# Build the OpenSSL FIPS provider if needed and return the environment a FIPS KMS needs to load
+# it (OPENSSL_CONF / OPENSSL_MODULES), with no shim variable: a KMS step given only this reaches
+# its PKCS#11 library directly, as in production.
+function Get-FipsOpenSslEnv {
+    & (Join-Path $RepoRoot ".mise\scripts\windows\prepare_windows_fips_provider.ps1") | Out-Null
+    $fipsEnv = Read-DotEnv (Join-Path $RepoRoot ".openssl-fips\env")
+    return @{
+        OPENSSL_CONF    = $fipsEnv["OPENSSL_CONF"]
+        OPENSSL_MODULES = $fipsEnv["OPENSSL_MODULES"]
     }
 }
 
@@ -155,14 +268,9 @@ function Assert-SimulatorSecurityLevel {
 # the same fips.dll twice). $Backend is merged in, e.g. @{ SHIM_BACKEND_LIB = <backend dll> }.
 function Initialize-FipsHsmEnv {
     param([string]$ShimDir, [hashtable]$Backend)
-    & (Join-Path $RepoRoot ".mise\scripts\windows\prepare_windows_fips_provider.ps1") | Out-Null
-    $fipsEnv = Read-DotEnv (Join-Path $RepoRoot ".openssl-fips\env")
+    $base = Get-FipsOpenSslEnv
     New-IvShims -OutDir $ShimDir | Out-Null
-    $base = @{
-        OPENSSL_CONF                 = $fipsEnv["OPENSSL_CONF"]
-        OPENSSL_MODULES              = $fipsEnv["OPENSSL_MODULES"]
-        SHIM_BACKEND_ISOLATE_OPENSSL = "1"
-    }
+    $base["SHIM_BACKEND_ISOLATE_OPENSSL"] = "1"
     foreach ($name in $Backend.Keys) { $base[$name] = $Backend[$name] }
     return $base
 }

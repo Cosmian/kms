@@ -1197,10 +1197,15 @@ pub fn aes_cbc_multi_part(slot: &Arc<SlotManager>) -> HResult<()> {
 /// Outcome of a test step run against a token that may refuse a mechanism it still advertises
 /// (a `SECURITY_LEVEL=FIPS` simulator lists every mechanism of its backend but rejects the
 /// non-approved ones at use with `CKR_MECHANISM_INVALID`): that refusal turns the step into a
-/// logged skip, any other error is returned.
+/// logged skip, any other error is returned. The refusal reaches the caller either as the
+/// session's "does not support mechanism" message or as the raw return code name (e.g. at
+/// `C_EncryptInit`).
 pub fn skip_when_mechanism_refused(step: &str, result: HResult<()>) -> HResult<()> {
     match result {
-        Err(e) if e.to_string().contains("does not support mechanism") => {
+        Err(e)
+            if e.to_string().contains("does not support mechanism")
+                || e.to_string().contains("CKR_MECHANISM_INVALID") =>
+        {
             info!("Skipping {step}: the token refuses the mechanism ({e})");
             Ok(())
         }

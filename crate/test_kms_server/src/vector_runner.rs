@@ -5219,12 +5219,29 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/hsm/resident_rsa2048_encrypt_oaep_sha1").await
     }
 
+    /// Whether the HSM under test is the Idemia simulator in `SECURITY_LEVEL=FIPS`
+    /// (`test_hsm_idemia.ps1` exports `HSM_SECURITY_LEVEL`). Its FIPS profile offers neither raw
+    /// `CKM_RSA_PKCS` at use nor `CKM_SHA1_RSA_PKCS`, whatever the KMS build; the vectors that
+    /// need them run a counterpart asserting the HSM refusal instead.
+    #[cfg(feature = "non-fips")]
+    fn idemia_simulator_is_fips() -> bool {
+        std::env::var("HSM_MODEL").as_deref() == Ok("idemia_sphere")
+            && std::env::var("HSM_SECURITY_LEVEL").as_deref() == Ok("FIPS")
+    }
+
     // SP 800-131A r2 Table 5: RSA PKCS#1 v1.5 encryption is disallowed, so a FIPS build refuses it.
     #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_vec_hsm_resident_rsa2048_encrypt_pkcs1v15() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        run_test_vector("test_data/vectors/hsm/resident_rsa2048_encrypt_pkcs1v15").await
+        if idemia_simulator_is_fips() {
+            run_test_vector(
+                "test_data/vectors/hsm/resident_rsa2048_encrypt_pkcs1v15_fips_simulator",
+            )
+            .await
+        } else {
+            run_test_vector("test_data/vectors/hsm/resident_rsa2048_encrypt_pkcs1v15").await
+        }
     }
 
     // ── HSM Resident: Signing ────────────────────────────────────────────
@@ -5239,7 +5256,11 @@ ObjectType = "SymmetricKey"
     #[cfg(feature = "non-fips")]
     async fn test_vec_hsm_resident_rsa2048_sign_sha1() -> Result<(), KmsClientError> {
         crate::init_test_logging();
-        run_test_vector("test_data/vectors/hsm/resident_rsa2048_sign_sha1").await
+        if idemia_simulator_is_fips() {
+            run_test_vector("test_data/vectors/hsm/resident_rsa2048_sign_sha1_fips_simulator").await
+        } else {
+            run_test_vector("test_data/vectors/hsm/resident_rsa2048_sign_sha1").await
+        }
     }
 
     #[tokio::test]

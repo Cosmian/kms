@@ -291,22 +291,22 @@ Set `NO_PROXY` before running the CLI:
 ```bash
 # Linux / macOS
 export NO_PROXY="kms-host"
-ckms kms locate
+ckms locate
 
 # Windows (PowerShell)
 $env:NO_PROXY = "kms-host"
-cosmian.exe kms locate
+ckms.exe locate
 ```
 
 ### Option 2 — CLI flags (one-off, requires `--proxy-url`)
 
 `--proxy-exclusion-list` only takes effect when `--proxy-url` is also supplied:
 
-```bash
-cosmian.exe \
-  --proxy-url="http://corp-proxy.example.com:8080" \
-  --proxy-exclusion-list="kms-host" \
-  kms locate
+```powershell
+ckms.exe `
+  --proxy-url="http://corp-proxy.example.com:8080" `
+  --proxy-exclusion-list="kms-host" `
+  locate
 ```
 
 Equivalent environment variables (persist for the shell session):

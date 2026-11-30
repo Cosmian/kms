@@ -250,6 +250,11 @@ formats = ["nsis", "dmg"]
 src = "../../../README.md"
 target = "README.md"
 
+# Windows uninstaller helper: remove the install dir from the user PATH without freezing %VAR% entries
+[[package.metadata.packager.resources]]
+src = "../../../pkg/windows/remove_path_entry.ps1"
+target = "remove_path_entry.ps1"
+
 # PKCS#11 provider DLL (Windows only).
 # On macOS, cargo-packager only builds the DMG format; the dylib is embedded
 # into the .app bundle by package_dmg.sh after cargo-packager creates the app,

@@ -218,10 +218,11 @@ jobs:
           }
 
       # Real silent install, service start and uninstall (the windows-2022 runner is elevated).
-      # Not enabled for non-fips: existing publishing must not gain a new failure mode.
+      # Also checks the install location, ACLs and data directory of the service.
       - name: Install and smoke-test the installer
-        if: inputs.variant == 'fips'
         shell: pwsh
+        env:
+          VARIANT: ${{ inputs.variant }}
         run: |
           $installer = Get-ChildItem installers -Recurse -Filter "cosmian-kms-server*.exe" | Select-Object -First 1
-          .\.mise\scripts\windows\test_windows_package.ps1 -Installer $installer.FullName -Variant fips
+          .\.mise\scripts\windows\test_windows_package.ps1 -Installer $installer.FullName -Variant $env:VARIANT

@@ -106,7 +106,7 @@
      https://package.cosmian.com/kms/5.30.0/windows/x86_64/non-fips/static-openssl/cosmian-kms-cli-non-fips-static-openssl_5.30.0_x86_64.exe
     ```
 
-    Run the installer and add the installation directory to your PATH, then run:
+    The installer adds `%LOCALAPPDATA%\Cosmian KMS CLI` to your user `PATH`; open a new terminal, then run:
 
     ```console title="On local machine"
     ckms --version

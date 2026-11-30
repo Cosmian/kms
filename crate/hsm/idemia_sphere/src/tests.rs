@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use cosmian_kms_base_hsm::{
     HResult,
-    test_helpers::{get_hsm_password, get_hsm_slot_id},
+    test_helpers::{get_hsm_password, get_hsm_slot_id, idemia_simulator_is_fips},
     tests_shared as shared,
 };
 
@@ -27,37 +27,27 @@ fn cfg() -> HResult<shared::HsmTestConfig> {
 }
 
 /// Runs a step that exercises a mechanism a `SECURITY_LEVEL=FIPS` simulator rejects at use (e.g.
-/// raw `CKM_RSA_PKCS`) although it lists it. With the `non-fips` feature the simulator runs its
-/// non-FIPS profile and the step must pass.
-#[cfg(feature = "non-fips")]
-fn non_fips_only_step(_name: &str, result: HResult<()>) -> HResult<()> {
-    result
-}
-
-/// See the `non-fips` variant.
-#[cfg(not(feature = "non-fips"))]
+/// raw `CKM_RSA_PKCS`) although it lists it: skipped on such a refusal there. On a `NON_FIPS`
+/// simulator the step must pass, whatever the KMS build.
 fn non_fips_only_step(name: &str, result: HResult<()>) -> HResult<()> {
-    shared::skip_when_mechanism_refused(name, result)
+    if idemia_simulator_is_fips() {
+        shared::skip_when_mechanism_refused(name, result)
+    } else {
+        result
+    }
 }
 
-/// AES key wrap is mandatory with the `non-fips` feature (the simulator then runs its non-FIPS
-/// profile). Without it, a `SECURITY_LEVEL=FIPS` simulator offers no AES-KW/KWP, so the step is
-/// skipped when the slot's mechanism list does not offer them.
-#[cfg(feature = "non-fips")]
+/// AES key wrap is mandatory on a `NON_FIPS` simulator. A `SECURITY_LEVEL=FIPS` simulator offers
+/// no AES-KW/KWP, so the step is skipped when the slot's mechanism list does not offer them.
 fn aes_key_wrap_step(
     slot: &std::sync::Arc<cosmian_kms_base_hsm::SlotManager>,
     slot_id: usize,
 ) -> HResult<()> {
-    shared::aes_key_wrap(slot, slot_id)
-}
-
-/// See the `non-fips` variant.
-#[cfg(not(feature = "non-fips"))]
-fn aes_key_wrap_step(
-    slot: &std::sync::Arc<cosmian_kms_base_hsm::SlotManager>,
-    slot_id: usize,
-) -> HResult<()> {
-    shared::aes_key_wrap_if_offered(slot, slot_id)
+    if idemia_simulator_is_fips() {
+        shared::aes_key_wrap_if_offered(slot, slot_id)
+    } else {
+        shared::aes_key_wrap(slot, slot_id)
+    }
 }
 
 /// To run all the tests, try something like
@@ -85,7 +75,7 @@ fn test_hsm_idemia_sphere_all() -> HResult<()> {
     shared::generate_rsa_keypair(&slot)?;
     shared::generate_ec_keypair(&slot)?;
     shared::rsa_key_wrap(&slot, shared::TEST_RSA_OAEP_DIGEST)?;
-    shared::rsa_pkcs_encrypt(&slot)?;
+    non_fips_only_step("rsa_pkcs_encrypt", shared::rsa_pkcs_encrypt(&slot))?;
     shared::aes_gcm_encrypt_token_without_iv_generation(&slot)?;
     aes_key_wrap_step(&slot, cfg.slot_id_for_tests)?;
     shared::aes_cbc_encrypt(&slot)?;
