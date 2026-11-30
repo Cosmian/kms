@@ -68,6 +68,7 @@ ADMIN_CKMS_CONF=""
 ckms_approle() {
   "$(get_ckms_bin)" --conf-path "${ADMIN_CKMS_CONF}" --accept-invalid-certs vault approle "$@" \
     --auth-verifier-url "https://localhost:8443" \
+    --auth-verifier-ca-cert "${TEST_DATA}/certs/ca.crt" \
     --admin-user admin --admin-password change_me
 }
 
