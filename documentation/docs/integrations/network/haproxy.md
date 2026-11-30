@@ -19,7 +19,7 @@ Read these before deploying: they describe what the current provider stack suppo
 
 - A running Eviden KMS (see the [Quick-start guide](../../quick_start.md)) and `ckms` configured for it.
 - `libcosmian_pkcs11.so` (Linux) or `libcosmian_pkcs11.dylib` (macOS).
-- HAProxy built with OpenSSL 3 and `pkcs11-provider` built against the same OpenSSL 3 major version. Tested: HAProxy 3.0.5 and `pkcs11-provider` 0.5, macOS arm64 (nixpkgs).
+- HAProxy built with OpenSSL 3 and `pkcs11-provider` built against the same OpenSSL 3 major version. Tested: HAProxy 3.0.5 and `pkcs11-provider` 0.5, macOS arm64 and Linux (nixpkgs). On Linux, link HAProxy with the distribution's OpenSSL, not with quictls: quictls installs `libssl.so.81.3`, so `libcosmian_pkcs11.so` would pull in a second, incompatible `libssl.so.3` and `dlopen` fails with ``version `OPENSSL_3.4.0' not found``.
 
 ---
 
@@ -100,11 +100,10 @@ Do not name an environment variable `PKCS11_PROVIDER_MODULE`: `pkcs11-provider` 
 
 ## Step 4 — Configure and start HAProxy
 
-HAProxy looks for the private key of `crt <file>` in `<file>.key` when the `crt` file holds none: install the certificate as the `crt` file and the URI block as its `.key` sibling (the pair holds no key material).
+HAProxy reads the certificate and the key from one `crt` file: concatenate the certificate and the URI block (the result holds no key material).
 
 ```bash
-cp haproxy-tls.crt /etc/haproxy/tls/haproxy-tls.crt
-cp haproxy-tls.key.pem /etc/haproxy/tls/haproxy-tls.crt.key
+cat haproxy-tls.crt haproxy-tls.key.pem > /etc/haproxy/tls/haproxy-tls.pem
 ```
 
 ```text
@@ -119,7 +118,7 @@ defaults
     timeout server  30s
 
 frontend https
-    bind 127.0.0.1:8443 ssl crt /etc/haproxy/tls/haproxy-tls.crt ssl-min-ver TLSv1.2 ssl-max-ver TLSv1.2 sigalgs RSA+SHA256
+    bind 127.0.0.1:8443 ssl crt /etc/haproxy/tls/haproxy-tls.pem ssl-min-ver TLSv1.2 ssl-max-ver TLSv1.2 sigalgs RSA+SHA256
     default_backend app
 
 backend app
@@ -142,4 +141,4 @@ Under systemd, use `Type=simple` with `ExecStart=/usr/sbin/haproxy -f /etc/hapro
 mise run test:pkcs11:haproxy --variant non-fips
 ```
 
-The task runs inside the nix shell (`WITH_HAPROXY=1` adds HAProxy, curl and `pkcs11-provider`). It starts a KMS from the `test_data` fixtures and a local HTTP backend, runs the steps above with the helper functions of `.mise/lib/pkcs11_tls.sh`, and asserts that no `PRIVATE KEY` is written to disk, that HAProxy has no child process, that `curl` completes a verified handshake through HAProxy, that the KMS logged a new `Sign` operation, and that a new handshake fails once the KMS is stopped. See the [test task reference](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).
+The task runs inside the nix shell (`WITH_HAPROXY=1` adds HAProxy (built with OpenSSL, not quictls), curl and `pkcs11-provider`). It starts a KMS from the `test_data` fixtures and a local HTTP backend, runs the steps above with the helper functions of `.mise/lib/pkcs11_tls.sh`, and asserts that no `PRIVATE KEY` is written to disk, that HAProxy has no child process, that `curl` completes a verified handshake through HAProxy, that the KMS logged a new `Sign` operation, and that a new handshake fails once the KMS is stopped. See the [test task reference](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).

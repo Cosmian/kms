@@ -196,7 +196,10 @@ pkgs.mkShell {
   # stunnel PKCS#11 TLS test: stunnel terminates TLS with a key held by the KMS through pkcs11-provider
   ++ pkgs.lib.optionals withStunnel [ pkgs.stunnel ]
   # HAProxy PKCS#11 TLS test: HAProxy terminates TLS with a key held by the KMS through pkcs11-provider
-  ++ pkgs.lib.optionals withHaproxy [ pkgs.haproxy ]
+  # (built with nixpkgs' OpenSSL like nginx and stunnel: the default quictls build has the soname libssl.so.81.3, so the
+  # libssl.so.3 that libcosmian_pkcs11.so needs would be loaded from OpenSSL 3.6.5 on top of the provider's libcrypto 3.3.2
+  # and dlopen would fail with "version `OPENSSL_3.4.0' not found")
+  ++ pkgs.lib.optionals withHaproxy [ (pkgs.haproxy.override { sslLibrary = "openssl"; }) ]
   ++ pkgs.lib.optionals withPkcs11Tls [
     pkgs.curl
     pkcs11Provider
