@@ -51,7 +51,7 @@ Crate path: `crate/server`
 | `error` | `{}` | `src/start_kms_server.rs` | - | Catch-all error log. Inspect the formatted value for the actual error. |
 | `warn` | `Activate: object {} is already Active, rejecting` | `src/core/operations/activate.rs` | - | - |
 | `warn` | `AWS XKS create: key {uid} already exists (ignoring creation).` | `src/routes/aws_xks/key_metadata.rs` | `uid`: KMIP object UID | - |
-| `warn` | `Azure EKM client authentication is disabled, this should only be done in tests, and won't work for production environments.` | `src/start_kms_server.rs` | - | - |
+| `warn` | `Azure EKM client authentication is disabled, this should only be done in tests, and won't work for production environments.` | `src/routes/azure_ekm/mod.rs` | - | - |
 | `warn` | `Fetch JWKS: {e}` | `src/middlewares/jwt/jwks.rs` | `e`: caught error | - |
 | `warn` | `Socket server: connection failed: {e}` | `src/socket_server.rs` | `e`: caught error | - |
 | `warn` | `UI folder invalid or Linux default detected, falling back to: {fallback:#?}` | `src/config/params/server_params.rs` | `fallback`: fallback UI folder path | - |
@@ -62,7 +62,7 @@ Crate path: `crate/server`
 | `info` | `AUTHENTICATION token: {:?}` | `src/routes/google_cse/jwt.rs` | - | - |
 | `info` | `AUTHORIZATION token headers: {:?}` | `src/routes/google_cse/jwt.rs` | - | - |
 | `info` | `AUTHORIZATION token: {:?}` | `src/routes/google_cse/jwt.rs` | - | - |
-| `info` | `azure EKM API enabled at {}` | `src/start_kms_server.rs` | - | - |
+| `info` | `azure EKM API enabled at {}` | `src/routes/azure_ekm/mod.rs` | - | - |
 | `info` | `Command line / file config: {clap_config:#?}` | `src/main.rs` | `clap_config`: parsed CLI configuration | - |
 | `info` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
 | `info` | `Created Object of type {:?}` | `src/core/operations/create.rs` | - | - |
@@ -830,17 +830,7 @@ Crate path: `crate/server`
 | `info` | `another server instance is binding stored objects: skipping` | `src/core/wrapping/wrap.rs` | - | - |
 | `info` | `bound {bound} stored objects to their row ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`, `failed` | - |
 | `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
-| `warn` | `[events] cannot build an event: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
-| `warn` | `[events] cannot build the runtime, events are NOT delivered: {e}` | `src/core/events/mod.rs` | `e` | - |
-| `warn` | `[events] cannot derive the signing keys, events are NOT delivered: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
-| `warn` | `[events] cannot load the subscriptions: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
-| `warn` | `[events] cannot store a dead letter: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
-| `warn` | `[events] event {} not delivered to {} after {attempts} attempt(s): {last_error}` | `src/core/events/dispatcher.rs` | `attempts`, `last_error` | - |
-| `warn` | `[events] ignoring subscription {}: bad definition: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
-| `warn` | `[events] queue full or closed: {} event(s) dropped so far` | `src/core/events/mod.rs` | - | - |
-| `info` | `DELETE /events/subscriptions` | `src/routes/events.rs` | - | - |
-| `info` | `POST /events/subscriptions` | `src/routes/events.rs` | - | - |
-| `debug` | `[events] {} delivered to {}` | `src/core/events/dispatcher.rs` | - | - |
+| `debug` | `Azure EKM: key '{key_name}' resolved to '{}' for user {user}` | `src/routes/azure_ekm/handlers.rs` | `key_name`, `user` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -914,10 +904,6 @@ Crate path: `crate/server_database`
 | `warn` | `state sync: skipping object with an invalid state column` | `src/stores/migrate.rs` | `uid` (object uid), `error` (state parse error) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `warn` | `state sync: skipping object with unparsable attributes` | `src/stores/sql/sqlite.rs` | `uid` (object uid) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `info` | `Database written by a newer compatible KMS: leaving its schema untouched` | `src/stores/migrate.rs` | - | - |
-| `warn` | `Failed to purge an old event dead letter: {e}` | `src/stores/redis/redis_with_findex.rs` | `e` | - |
-| `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/redis/redis_with_findex.rs` | `e` | - |
-| `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/sql/mysql.rs` | `e` | - |
-| `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/sql/pgsql.rs` | `e` | - |
 
 ### `cosmian_kms_crypto`
 

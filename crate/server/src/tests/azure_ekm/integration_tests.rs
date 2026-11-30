@@ -1,12 +1,13 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
+use actix_web::{body::to_bytes, web::Data};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use cosmian_kms_client_utils::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{CryptographicUsageMask, RevocationReason, RevocationReasonCode},
     kmip_2_1::{
         extra::tagging::EMPTY_TAGS,
         kmip_attributes::Attributes,
-        kmip_operations::Revoke,
+        kmip_operations::{ReKey, ReKeyKeyPair, Revoke},
         kmip_types::{CryptographicAlgorithm, UniqueIdentifier},
         requests::{
             create_rsa_key_pair_request, create_symmetric_key_kmip_object, import_object_request,
@@ -15,7 +16,7 @@ use cosmian_kms_client_utils::reexport::cosmian_kmip::{
     },
 };
 use cosmian_kms_server_database::reexport::{
-    cosmian_kmip::kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN,
+    cosmian_kmip::kmip_2_1::{KmipOperation, extra::tagging::VENDOR_ID_COSMIAN},
     cosmian_kms_crypto::{
         crypto::KmsRng, reexport::cosmian_crypto_core::reexport::rand_core::RngCore,
     },
@@ -27,7 +28,7 @@ use crate::{
     middlewares::UserId,
     result::KResult,
     routes::azure_ekm::{
-        handlers::{unwrap_key_handler, wrap_key_handler},
+        handlers::{get_key_metadata_handler, unwrap_key_handler, wrap_key_handler},
         models::{RequestContext, UnwrapKeyRequest, WrapAlgorithm, WrapKeyRequest},
     },
     tests::test_utils::test_kms,
@@ -648,5 +649,302 @@ async fn test_wrap_unwrap_refuse_deactivated_key_with_key_disabled() -> KResult<
         unwrap_err.to_string().contains("KeyDisabled"),
         "unexpected error: {unwrap_err}"
     );
+    Ok(())
+}
+
+fn wrap_request(alg: WrapAlgorithm, plaintext: &[u8]) -> WrapKeyRequest {
+    WrapKeyRequest {
+        request_context: RequestContext {
+            request_id: Some("test-rekey".to_owned()),
+            correlation_id: "test-rekey-corr".to_owned(),
+            pool_name: "test-pool".to_owned(),
+        },
+        alg,
+        value: URL_SAFE_NO_PAD.encode(plaintext),
+    }
+}
+
+fn unwrap_request(alg: WrapAlgorithm, wrapped: String) -> UnwrapKeyRequest {
+    UnwrapKeyRequest {
+        request_context: RequestContext {
+            request_id: Some("test-rekey".to_owned()),
+            correlation_id: "test-rekey-corr".to_owned(),
+            pool_name: "test-pool".to_owned(),
+        },
+        alg,
+        value: wrapped,
+    }
+}
+
+/// Azure keeps calling the id it registered: after Re-Key, wrap must use the new generation
+/// and unwrap must still open data wrapped by any older generation, for a grantee that was
+/// only ever granted the registered key.
+#[tokio::test]
+async fn test_wrap_unwrap_follow_rekey_aes() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("ekm_owner");
+    let grantee = UserId::from("mhsm.managedhsmclient.azure.net");
+    let kek_id = kms
+        .create(
+            symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                EMPTY_TAGS,
+                false,
+                None,
+            )?,
+            &owner,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    kms.database
+        .grant_operations(
+            &kek_id,
+            &grantee,
+            HashSet::from([
+                KmipOperation::Get,
+                KmipOperation::Encrypt,
+                KmipOperation::Decrypt,
+            ]),
+        )
+        .await?;
+
+    let alg = WrapAlgorithm::A256KW;
+    let dek1 = [0x11_u8; 16];
+    let dek2 = [0x22_u8; 16];
+    let wrapped1 = wrap_key_handler(&kms, &kek_id, &grantee, wrap_request(alg.clone(), &dek1))
+        .await
+        .expect("wrap before Re-Key")
+        .value;
+
+    let new_uid = kms
+        .rekey(
+            ReKey {
+                unique_identifier: Some(UniqueIdentifier::TextString(kek_id.clone())),
+                ..ReKey::default()
+            },
+            &owner,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    assert_ne!(new_uid, kek_id);
+
+    let wrapped2 = wrap_key_handler(&kms, &kek_id, &grantee, wrap_request(alg.clone(), &dek2))
+        .await
+        .expect("wrap through the registered id after Re-Key")
+        .value;
+    // Wrapped by the new generation: the owner can open it through the new id directly.
+    let direct = unwrap_key_handler(
+        &kms,
+        &new_uid,
+        &owner,
+        unwrap_request(alg.clone(), wrapped2.clone()),
+    )
+    .await
+    .expect("new generation must open the new wrap");
+    assert_eq!(URL_SAFE_NO_PAD.decode(direct.value)?, dek2);
+
+    // Second hop, then both generations' wraps still open through the registered id.
+    kms.rekey(
+        ReKey {
+            unique_identifier: Some(UniqueIdentifier::TextString(new_uid)),
+            ..ReKey::default()
+        },
+        &owner,
+    )
+    .await?;
+    for (wrapped, expected) in [(wrapped1, dek1), (wrapped2, dek2)] {
+        let unwrapped = unwrap_key_handler(
+            &kms,
+            &kek_id,
+            &grantee,
+            unwrap_request(alg.clone(), wrapped),
+        )
+        .await
+        .expect("unwrap through the registered id after two Re-Keys");
+        assert_eq!(URL_SAFE_NO_PAD.decode(unwrapped.value)?, expected);
+    }
+
+    let stranger = UserId::from("ekm_stranger");
+    let err = wrap_key_handler(&kms, &kek_id, &stranger, wrap_request(alg, &dek1))
+        .await
+        .expect_err("a user without grant must not use the lineage");
+    assert!(err.to_string().contains("KeyNotFound"), "unexpected: {err}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_wrap_unwrap_follow_rekey_rsa_key_pair() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("ekm_owner");
+    let private_id = kms
+        .create_key_pair(
+            create_rsa_key_pair_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                Vec::<String>::new(),
+                2048,
+                false,
+                None,
+            )?,
+            &owner,
+        )
+        .await?
+        .private_key_unique_identifier
+        .to_string();
+
+    let alg = WrapAlgorithm::RsaOaep256;
+    let dek1 = [0x33_u8; 32];
+    let dek2 = [0x44_u8; 32];
+    let wrapped1 = wrap_key_handler(&kms, &private_id, &owner, wrap_request(alg.clone(), &dek1))
+        .await
+        .expect("wrap before Re-Key Key Pair")
+        .value;
+
+    kms.rekey_keypair(
+        ReKeyKeyPair {
+            private_key_unique_identifier: Some(UniqueIdentifier::TextString(private_id.clone())),
+            ..ReKeyKeyPair::default()
+        },
+        &owner,
+    )
+    .await?;
+
+    let wrapped2 = wrap_key_handler(&kms, &private_id, &owner, wrap_request(alg.clone(), &dek2))
+        .await
+        .expect("wrap through the registered id after Re-Key Key Pair")
+        .value;
+    for (wrapped, expected) in [(wrapped1, dek1), (wrapped2, dek2)] {
+        let unwrapped = unwrap_key_handler(
+            &kms,
+            &private_id,
+            &owner,
+            unwrap_request(alg.clone(), wrapped),
+        )
+        .await
+        .expect("unwrap through the registered id after Re-Key Key Pair");
+        assert_eq!(URL_SAFE_NO_PAD.decode(unwrapped.value)?, expected);
+    }
+    Ok(())
+}
+
+/// A caller that holds a grant on the key but not every needed operation (wrap needs `Get`,
+/// which also acts as a wildcard for the other operations) is told it is unauthorized, whereas a caller without any grant gets `KeyNotFound` (no existence leak).
+#[tokio::test]
+async fn test_wrap_with_partial_grant_is_unauthorized() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("ekm_owner");
+    let grantee = UserId::from("ekm_encrypt_only");
+    let kek_id = kms
+        .create(
+            symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                EMPTY_TAGS,
+                false,
+                None,
+            )?,
+            &owner,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    kms.database
+        .grant_operations(&kek_id, &grantee, HashSet::from([KmipOperation::Encrypt]))
+        .await?;
+
+    let err = wrap_key_handler(
+        &kms,
+        &kek_id,
+        &grantee,
+        wrap_request(WrapAlgorithm::A256KW, &[0x55_u8; 16]),
+    )
+    .await
+    .expect_err("a grantee without Get must not wrap");
+    assert!(
+        err.to_string().contains("Unauthorized"),
+        "unexpected: {err}"
+    );
+    Ok(())
+}
+
+/// `/metadata` called with the registered id reports the newest generation's public key
+/// after Re-Key Key Pair, for a grantee that only holds a grant on the registered key.
+#[tokio::test]
+async fn test_metadata_follows_rekey_rsa_key_pair() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("ekm_owner");
+    let grantee = UserId::from("mhsm.managedhsmclient.azure.net");
+    let private_id = kms
+        .create_key_pair(
+            create_rsa_key_pair_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                Vec::<String>::new(),
+                2048,
+                false,
+                None,
+            )?,
+            &owner,
+        )
+        .await?
+        .private_key_unique_identifier
+        .to_string();
+    kms.database
+        .grant_operations(&private_id, &grantee, HashSet::from([KmipOperation::Get]))
+        .await?;
+
+    let metadata_modulus = |key: String, user: UserId| {
+        let kms = Data::new(kms.clone());
+        async move {
+            let response = get_key_metadata_handler(key, user, kms).await?;
+            assert!(
+                response.status().is_success(),
+                "status: {}",
+                response.status()
+            );
+            let body = to_bytes(response.into_body())
+                .await
+                .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?;
+            let json: serde_json::Value = serde_json::from_slice(&body)?;
+            KResult::Ok(json["n"].as_str().unwrap_or_default().to_owned())
+        }
+    };
+
+    let before = metadata_modulus(private_id.clone(), grantee.clone()).await?;
+    assert_ne!(before, "");
+
+    let new_private_id = kms
+        .rekey_keypair(
+            ReKeyKeyPair {
+                private_key_unique_identifier: Some(UniqueIdentifier::TextString(
+                    private_id.clone(),
+                )),
+                ..ReKeyKeyPair::default()
+            },
+            &owner,
+        )
+        .await?
+        .private_key_unique_identifier
+        .to_string();
+
+    let after = metadata_modulus(private_id, grantee).await?;
+    let new_generation = metadata_modulus(new_private_id, owner).await?;
+    assert_ne!(after, before, "the modulus must be the rotated key's");
+    assert_eq!(after, new_generation);
     Ok(())
 }
