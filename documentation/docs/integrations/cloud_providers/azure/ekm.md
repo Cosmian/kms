@@ -261,6 +261,10 @@ az keyvault role assignment create \
   --scope /keys/<azure-key-name>
 ```
 
+### Rotate the key
+
+After a KMIP `Re-Key` (or `Re-Key Key Pair`), keep using the `--external-key-id` registered in Azure: no new Azure key or role assignment is needed. The `/azureekm` routes follow the key's Replacement Object links, so `wrapkey` and `metadata` use the newest generation and `unwrapkey` still opens data wrapped by older generations. The grant on the registered key covers its rotation lineage on these routes only; the replacement keys themselves stay owned by the original key owner. For an RSA key, `metadata` returns the new public key after rotation.
+
 ## Testing the integration
 
 For testing purposes or for debugging, you can temporarily disable client authentication by commenting out the following configuration fields. This requires a KMS built with the `insecure` feature (`cargo build -p cosmian_kms_server --features insecure`): the official release binaries and images refuse to start with `azure_ekm_disable_client_auth = true`.
