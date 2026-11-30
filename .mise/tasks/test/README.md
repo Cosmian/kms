@@ -1456,13 +1456,14 @@ sequenceDiagram
 
 ## 9. Database TDE Integrations
 
-**Tasks:** `test:interop:ase`, `test:interop:db2`, `test:interop:edb-tde`, `test:pkg:docker-oracle`, `test:interop:iris`
+**Tasks:** `test:interop:ase`, `test:interop:db2`, `test:interop:edb-tde`, `test:interop:scylladb`, `test:pkg:docker-oracle`, `test:interop:iris`
 
 | Task | Database | Protocol | FIPS? | Requirement |
 |------|----------|----------|-------|-------------|
 | `ase` | SAP ASE | KMIP | no | Docker (builds the `cosmian-ase-kmip` image on the fly) |
 | `db2` | IBM Db2 LUW | KMIP | no | Docker |
 | `edb-tde` | EDB Postgres | KMIP | no | Docker + EDB_SUBSCRIPTION_TOKEN |
+| `scylladb` | ScyllaDB (table + commitlog encryption at rest) | KMIP | yes | Docker, image `scylladb` of `docker-compose.yml` (no licence key); KMS fixture `test_data/configs/server/auth/cert.toml` |
 | `docker-oracle` | Oracle | TDE | no | Docker, non-fips amd64 only; `DOCKER_IMAGE_NAME`, `ORACLE_KMS_DEMO_USER_PASS`, `COSMIAN_HSM_PIN` |
 | `iris` | InterSystems IRIS | mTLS | no | Docker |
 
@@ -1480,6 +1481,7 @@ graph TB
         ASE["SAP ASE<br/>Docker"]
         DB2["IBM Db2<br/>Docker"]
         EDB["EDB Postgres<br/>Docker"]
+        Scylla["ScyllaDB<br/>Docker"]
         Oracle["Oracle<br/>Docker"]
         IRIS["InterSystems IRIS<br/>Docker"]
     end
@@ -1489,11 +1491,13 @@ graph TB
     TestScripts2 --> ASE
     TestScripts2 --> DB2
     TestScripts2 --> EDB
+    TestScripts2 --> Scylla
     TestScripts2 --> Oracle
     TestScripts2 --> IRIS
     KMS15 <--> |KMIP / mTLS| ASE
     KMS15 <--> |KMIP| DB2
     KMS15 <--> |KMIP| EDB
+    KMS15 <--> |KMIP / mTLS| Scylla
     KMS15 <--> |TDE| Oracle
     KMS15 <--> |mTLS| IRIS
 ```
@@ -1520,6 +1524,32 @@ sequenceDiagram
     DB-->>Test: success
     Test->>DB: verify data readable with TDE key
     DB-->>Test: plaintext confirmed
+```
+
+### `test:interop:scylladb`
+
+[Task](interop/scylladb): accepts `--variant fips|non-fips` (default `fips`) and `--link static|dynamic`. It builds the KMS with the `insecure` feature (the `test_data/configs/server/auth/cert.toml` fixture sets `google_cse_disable_tokens_validation`), starts it on two free ports (HTTPS and KMIP socket, mTLS), then starts the `scylladb` image of `docker-compose.yml` (`scylladb/scylla`) with `kmserver.acme.com` mapped to the Docker host. It first writes a secret with no encryption configured and asserts the greps see it in the commitlog and the SSTables (control). It then configures the KMS as `kmip_hosts` entry and as `system_info_encryption` key provider, restarts, creates a table `WITH scylla_encryption_options` using the `KmipKeyProviderFactory` plus an unencrypted control table, and asserts: a key was created in the KMS (`Create`), the secret is absent from the commitlog and from the SSTables of the encrypted table but present in those of the control table, the encrypted table is readable after a restart that fetches the key again (`Get`, `GetAttributes`), and the node refuses to start (`Startup failed ... Connection refused`) once the KMS is stopped.
+
+```mermaid
+sequenceDiagram
+    participant Task as scylladb task
+    participant KMS as Cosmian KMS
+    participant DB as ScyllaDB
+
+    Task->>KMS: build with insecure feature and start with mTLS fixture
+    Task->>DB: docker run, write control secret
+    DB-->>Task: secret visible in commitlog and SSTable
+    Task->>DB: add kmip_hosts and system_info_encryption, restart
+    DB->>KMS: KMIP Locate, Create, Activate
+    Task->>DB: create encrypted table, insert secret
+    DB-->>Task: no secret in commitlog or encrypted SSTable
+    Task->>DB: restart and read
+    DB->>KMS: KMIP Locate, Get, GetAttributes
+    DB-->>Task: encrypted table readable
+    Task->>KMS: stop
+    Task->>DB: restart and read
+    DB-->>Task: key unreachable, table not served
+    Task->>DB: remove container
 ```
 
 ---
