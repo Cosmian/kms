@@ -55,7 +55,35 @@ kms_build_all
 WORK_DIR="$(mktemp -d /tmp/kms-nginx-pkcs11-XXXXXX)"
 PKI_DIR="${WORK_DIR}/pki"
 NGINX_PID=""
+# On failure, print everything needed to diagnose a CI-only failure before the work dir is removed.
+dump_diagnostics() {
+  local prefix="${NGINX_PREFIX:-}"
+  echo "=== nginx diagnostics ===" >&2
+  if [ -n "${NGINX_PID}" ]; then
+    if kill -0 "${NGINX_PID}" 2>/dev/null; then echo "nginx (pid ${NGINX_PID}) is still running" >&2; else echo "nginx (pid ${NGINX_PID}) is NOT running (crashed?)" >&2; fi
+  fi
+  if [ -n "${prefix}" ]; then
+    local f
+    for f in stdout.log error.log; do
+      echo "--- nginx ${f}" >&2
+      tail -n 60 "${prefix}/${f}" >&2 || true
+    done
+    echo "--- pkcs11-provider log" >&2
+    grep -v "decoder.c\|store.c\|ctx_status" "${prefix}/provider.log" | tail -n 60 >&2 || true
+  fi
+  echo "--- cosmian-pkcs11 log" >&2
+  tail -n 40 "${HOME}/.cosmian/cosmian-pkcs11.log" >&2 || true
+  echo "--- KMS log (tail)" >&2
+  tail -n 30 "${KMS_LOG_FILE:-/dev/null}" >&2 || true
+  echo "--- OpenSSL config for nginx" >&2
+  cat "${OPENSSL_CONF_FILE:-/dev/null}" >&2 || true
+  echo "--- nginx -V / libcosmian_pkcs11 dynamic dependencies" >&2
+  nginx -V >&2 || true
+  readelf -d "$(get_cosmian_pkcs11_lib)" 2>/dev/null | grep -E "NEEDED|RUNPATH|RPATH" >&2 || true
+}
 cleanup() {
+  local status=$?
+  if [ "${status}" -ne 0 ]; then dump_diagnostics; fi
   if [ -n "${NGINX_PID}" ]; then kill "${NGINX_PID}" 2>/dev/null || true; fi
   kms_stop || true
   rm -rf "${WORK_DIR}"
@@ -86,7 +114,7 @@ cat >"${NGINX_CONF_FILE}" <<EOF
 daemon off;
 master_process off;
 pid ${NGINX_PREFIX}/nginx.pid;
-error_log ${NGINX_PREFIX}/error.log warn;
+error_log ${NGINX_PREFIX}/error.log info;
 events {}
 http {
   access_log off;
@@ -113,18 +141,18 @@ PKCS11_PROVIDER_DEBUG="file:${NGINX_PREFIX}/provider.log" COSMIAN_PKCS11_LOGGING
   nginx -p "${NGINX_PREFIX}" -c "${NGINX_CONF_FILE}" -e "${NGINX_PREFIX}/error.log" \
   >"${NGINX_PREFIX}/stdout.log" 2>&1 &
 NGINX_PID=$!
-wait_for_port 127.0.0.1 "${NGINX_PORT}" 30 || {
-  cat "${NGINX_PREFIX}/stdout.log" "${NGINX_PREFIX}/error.log" >&2 || true
-  grep -v "decoder.c\|store.c\|ctx_status" "${NGINX_PREFIX}/provider.log" | head -n 40 >&2 || true
-  exit 1
-}
+wait_for_port 127.0.0.1 "${NGINX_PORT}" 30
 
 # ── TLS handshake served by the KMS ──────────────────────────────────────────
 sign_ops() { { grep -c '\[Sign\]' "${KMS_LOG_FILE}" || true; }; }
 signs_before="$(sign_ops)"
 
-response="$(curl --silent --show-error --max-time 30 --cacert "${PKI_DIR}/nginx-tls.crt" \
-  "https://localhost:${NGINX_PORT}/")"
+if ! response="$(curl --silent --show-error --max-time 30 --cacert "${PKI_DIR}/nginx-tls.crt" \
+  "https://localhost:${NGINX_PORT}/")"; then
+  echo "ERROR: TLS handshake with nginx failed; verbose retry:" >&2
+  curl --verbose --max-time 30 --cacert "${PKI_DIR}/nginx-tls.crt" "https://localhost:${NGINX_PORT}/" >&2 || true
+  exit 1
+fi
 echo "nginx answered: ${response}"
 [ "${response}" = "hello from nginx, TLS key held by the KMS" ]
 
