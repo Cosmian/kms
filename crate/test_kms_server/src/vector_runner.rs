@@ -4930,11 +4930,10 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/access_control/crypto_officer_role_allowed_ops").await
     }
 
-    // ── Split-key (XOR) round-trip vectors ──────────────────────────
+    // ── Split-key (XOR and Shamir) round-trip vectors ──────────────────────────
 
     #[cfg(feature = "non-fips")]
     #[tokio::test]
-    #[ignore = "test vector data not yet generated — run with RECORD_VECTORS=1"]
     async fn test_vec_create_split_key_sss() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/create_split_key_sss").await

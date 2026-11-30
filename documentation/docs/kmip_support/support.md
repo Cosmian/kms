@@ -113,6 +113,21 @@ The following table shows operation support across all KMIP versions.
   checked.
 - Tickets and constraints are held in memory only: they are lost on restart and not shared
   between server instances.
+- **Create Split Key / Join Split Key** support two Split Key Methods: `XOR` (n-of-n, every
+  share is required; the default) and `Polynomial Sharing GF 2^8` (Shamir M-of-N: any
+  `Split Key Threshold` of the `Split Key Parts` shares rebuild the key, with
+  2 ≤ threshold ≤ parts ≤ 255). `Polynomial Sharing GF 2^16` and `Prime Field` are refused
+  with `Feature Not Supported`, as is a Prime Field Size. The share with Key Part Identifier
+  `i` holds the polynomials evaluated at `x = i` over GF(2^8) with the AES field polynomial
+  `x^8 + x^4 + x^3 + x + 1` (0x11B, FIPS 197), byte by byte; shares have the length of the
+  key. Fewer than the threshold shares are refused; when more than the threshold are joined,
+  a share inconsistent with the others is refused (a corrupted share among exactly the
+  threshold shares cannot be detected and yields a wrong key). In a Crypto Officer ceremony
+  every share is always required. Secret sharing is not a FIPS-approved function: it is
+  plain arithmetic on key material drawn from the DRBG, available in FIPS builds like `XOR`.
+  To bound CPU use, shares × threshold × key length must not exceed 2^24 (a 255-of-255 split
+  accepts keys up to 258 bytes; a 32-byte key never reaches the limit), and at most 255
+  shares can be joined.
 
 PKCS#11 needs an HSM and a configured Crypto Officer; Query lists it only when both are configured.
 

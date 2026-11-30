@@ -233,8 +233,9 @@ pub(crate) async fn create_split_key(
                  (matches crypto_officer_users count)"
             );
             total_parts = n_co_i32;
-            threshold = n_co_i32; // n-of-n
         }
+        // Ceremonies are dual control: every share is required whatever the method.
+        threshold = total_parts;
     }
     // Safe: total_parts is validated to 2..=255 above; u32 conversion is lossless.
     let total_parts_u32 = u32::try_from(total_parts).map_err(|e| {
@@ -252,23 +253,35 @@ pub(crate) async fn create_split_key(
         )));
     }
 
+    let split_err = |e: cosmian_kms_crypto::crypto::split_key::SplitKeyError| match e {
+        cosmian_kms_crypto::crypto::split_key::SplitKeyError::Rng(_) => {
+            KmsError::ServerError(format!("CreateSplitKey error: {e}"))
+        }
+        _ => KmsError::InvalidRequest(format!("CreateSplitKey error: {e}")),
+    };
     let raw_shares: Vec<Zeroizing<Vec<u8>>> = match request.split_key_method {
         SplitKeyMethod::XOR => {
             cosmian_kms_crypto::crypto::split_key::xor_split(key_bytes, total_parts_u32, &kms.rng)
-                .map_err(|e| match e {
-                cosmian_kms_crypto::crypto::split_key::SplitKeyError::Rng(_) => {
-                    KmsError::ServerError(format!("CreateSplitKey error: {e}"))
-                }
-                _ => KmsError::InvalidRequest(format!("CreateSplitKey error: {e}")),
-            })?
+                .map_err(split_err)?
         }
-        SplitKeyMethod::PolynomialSharingGf28
-        | SplitKeyMethod::PolynomialSharingGf216
-        | SplitKeyMethod::PolynomialSharingPrimeField => {
+        SplitKeyMethod::PolynomialSharingGf28 => {
+            let threshold_u32 = u32::try_from(threshold).map_err(|e| {
+                KmsError::InvalidRequest(format!(
+                    "CreateSplitKey: split_key_threshold out of valid range: {e}"
+                ))
+            })?;
+            cosmian_kms_crypto::crypto::split_key::shamir_split(
+                key_bytes,
+                threshold_u32,
+                total_parts_u32,
+                &kms.rng,
+            )
+            .map_err(split_err)?
+        }
+        SplitKeyMethod::PolynomialSharingGf216 | SplitKeyMethod::PolynomialSharingPrimeField => {
             kms_bail!(KmsError::NotSupported(format!(
-                "CreateSplitKey: split_key_method {:?} (M-of-N polynomial sharing) is not yet \
-                 implemented; only XOR (n-of-n) is supported. Use split_key_method=XOR with \
-                 split_key_threshold == split_key_parts.",
+                "CreateSplitKey: split_key_method {:?} is not supported; use XOR (n-of-n) or \
+                 PolynomialSharingGf28 (M-of-N).",
                 request.split_key_method
             )));
         }
@@ -1222,6 +1235,98 @@ mod tests {
             Err(KmsError::Kmip21Error(ErrorReason::Invalid_Object_Type, _)) => Ok(()),
             other => Err(KmsError::Default(format!(
                 "Secret Data generation must be refused: {other:?}"
+            ))),
+        }
+    }
+
+    /// Shamir M-of-N (`PolynomialSharingGf28`): any M shares rebuild the same key, fewer are
+    /// refused, and XOR keeps rejecting a threshold below the share count.
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn create_split_key_shamir_threshold_round_trip() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::{
+            Get, JoinSplitKey,
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("split-shamir@example.com");
+        let split = |method: SplitKeyMethod| CreateSplitKey {
+            object_type: ObjectType::SplitKey,
+            unique_identifier: None,
+            split_key_parts: 3,
+            split_key_threshold: 2,
+            split_key_method: method,
+            attributes: Some(Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                ..Attributes::default()
+            }),
+            prime_field_size: None,
+            protection_storage_masks: None,
+        };
+
+        match kms
+            .create_split_key(split(SplitKeyMethod::XOR), &user)
+            .await
+        {
+            Err(KmsError::InvalidRequest(_)) => {}
+            other => {
+                return Err(KmsError::Default(format!(
+                    "XOR with threshold < parts must be refused: {other:?}"
+                )));
+            }
+        }
+
+        let shares = kms
+            .create_split_key(split(SplitKeyMethod::PolynomialSharingGf28), &user)
+            .await?
+            .unique_identifier;
+        assert_eq!(shares.len(), 3);
+
+        let join = |uids: Vec<UniqueIdentifier>| JoinSplitKey {
+            object_type: ObjectType::SymmetricKey,
+            unique_identifier: uids,
+            secret_data_type: None,
+            attributes: None,
+            protection_storage_masks: None,
+        };
+        let mut rebuilt = Vec::new();
+        for subset in [[0, 1], [0, 2], [1, 2]] {
+            let uids = subset
+                .iter()
+                .filter_map(|&i| shares.get(i).cloned())
+                .collect();
+            let joined = kms
+                .join_split_key(join(uids), &user)
+                .await?
+                .unique_identifier;
+            let got = kms
+                .get(
+                    Get {
+                        unique_identifier: Some(joined),
+                        ..Get::default()
+                    },
+                    &user,
+                )
+                .await?;
+            rebuilt.push(extract_key_bytes_ref(&got.object)?.to_vec());
+        }
+        assert_eq!(rebuilt.first().map(Vec::len), Some(32));
+        assert!(rebuilt.iter().all(|r| Some(r) == rebuilt.first()));
+
+        // All three shares are consistent too.
+        kms.join_split_key(join(shares.clone()), &user).await?;
+        // One share is below the threshold.
+        match kms
+            .join_split_key(join(shares.into_iter().take(1).collect()), &user)
+            .await
+        {
+            Err(KmsError::InvalidRequest(m)) if m.contains("requires between 2 and 3") => Ok(()),
+            other => Err(KmsError::Default(format!(
+                "joining fewer than M shares must be refused: {other:?}"
             ))),
         }
     }

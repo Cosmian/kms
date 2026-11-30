@@ -39,10 +39,10 @@ use crate::{
 
 /// Reconstructed shares returned by [`retrieve_and_reconstruct_shares`].
 ///
-/// The `secret` field holds the XOR-reconstructed raw key material and is
+/// The `secret` field holds the reconstructed raw key material and is
 /// automatically zeroized on drop.
 pub(crate) struct ReconstructedShares {
-    /// XOR-reconstructed secret — zeroized on drop.
+    /// Reconstructed secret — zeroized on drop.
     pub secret: Zeroizing<Vec<u8>>,
     /// SHA-256 hex fingerprint of the reconstructed secret.
     pub key_hash: String,
@@ -54,9 +54,11 @@ pub(crate) struct ReconstructedShares {
     pub cryptographic_algorithm: Option<CryptographicAlgorithm>,
     pub cryptographic_length: Option<i32>,
     pub split_key_method: SplitKeyMethod,
+    /// `true` when every share is required (threshold == total parts), as in a ceremony.
+    pub all_shares_required: bool,
 }
 
-/// Retrieve all share objects, validate consistency, and XOR-reconstruct the secret.
+/// Retrieve all share objects, validate consistency, and reconstruct the secret.
 ///
 /// Performs all validations shared by [`join_split_key`] and the Crypto Officer
 /// ceremony activation endpoint:
@@ -65,8 +67,10 @@ pub(crate) struct ReconstructedShares {
 /// - All objects must be `SplitKey` objects.
 /// - All shares must declare the same `split_key_method`.
 /// - All shares must come from the same source key (cross-key mixing rejected).
-/// - Exactly `total_parts` shares must be provided (n-of-n).
-/// - `key_part_identifiers` must be the complete set `{1, …, n}`.
+/// - XOR (n-of-n): exactly `total_parts` shares, whose `key_part_identifiers` form the
+///   complete set `{1, …, n}`.
+/// - Polynomial sharing (M-of-N): all shares declare the same threshold M, and between M and
+///   `total_parts` distinct shares are provided (identifiers within `1..=total_parts`).
 pub(crate) async fn retrieve_and_reconstruct_shares(
     kms: &KMS,
     share_uid_strings: &[String],
@@ -75,6 +79,12 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
     if share_uid_strings.is_empty() {
         kms_bail!(KmsError::InvalidRequest(
             "at least one share UID must be provided".to_owned()
+        ));
+    }
+    // Every UID costs a database read: at most one share per Key Part Identifier (1..=255).
+    if share_uid_strings.len() > 255 {
+        kms_bail!(KmsError::InvalidRequest(
+            "at most 255 shares can be joined".to_owned()
         ));
     }
 
@@ -112,11 +122,20 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
     let cryptographic_algorithm = first_sk.key_block.cryptographic_algorithm;
     let cryptographic_length = first_sk.key_block.cryptographic_length;
 
-    // Enforce XOR n-of-n: all shares must be provided.
+    let threshold = first_sk.split_key_threshold;
+    let is_xor = method == SplitKeyMethod::XOR;
+
+    // XOR is n-of-n: all shares must be provided. Polynomial sharing needs at least M.
     let shares_count = i32::try_from(owms.len()).unwrap_or(i32::MAX);
-    if shares_count != total_parts {
+    if is_xor && shares_count != total_parts {
         kms_bail!(KmsError::InvalidRequest(format!(
             "XOR n-of-n requires all {total_parts} shares; {} provided",
+            owms.len()
+        )));
+    }
+    if !is_xor && (shares_count < threshold || shares_count > total_parts) {
+        kms_bail!(KmsError::InvalidRequest(format!(
+            "{method:?} requires between {threshold} and {total_parts} shares; {} provided",
             owms.len()
         )));
     }
@@ -125,12 +144,13 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
     let mut part_ids: HashSet<i32> = HashSet::new();
     for owm in &owms {
         if let Object::SplitKey(sk) = owm.object() {
-            if sk.split_key_parts != total_parts {
+            if sk.split_key_parts != total_parts || sk.split_key_threshold != threshold {
                 kms_bail!(KmsError::InvalidRequest(format!(
-                    "share {} has inconsistent split_key_parts \
-                     (expected {total_parts}, got {})",
+                    "share {} has inconsistent split_key_parts/split_key_threshold \
+                     (expected {total_parts}/{threshold}, got {}/{})",
                     owm.id(),
                     sk.split_key_parts,
+                    sk.split_key_threshold,
                 )));
             }
             if sk.split_key_method != method {
@@ -148,11 +168,12 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
             }
         }
     }
-    // Verify completeness: key_part_identifiers must form {1, 2, ..., total_parts}
+    // Identifiers must lie in {1, ..., total_parts}; XOR additionally needs all of them.
     let expected: HashSet<i32> = (1..=total_parts).collect();
-    if part_ids != expected {
+    if (is_xor && part_ids != expected) || !part_ids.is_subset(&expected) {
         kms_bail!(KmsError::InvalidRequest(format!(
-            "key_part_identifiers {part_ids:?} do not form the expected complete set {expected:?}"
+            "key_part_identifiers {part_ids:?} do not form the expected {} set {expected:?}",
+            if is_xor { "complete" } else { "valid" }
         )));
     }
 
@@ -181,11 +202,12 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
         }
     }
 
-    // Extract raw share bytes and XOR-reconstruct the secret.
+    // Extract raw share bytes and reconstruct the secret.
     // If a share carries the `x-cosmian-share-wrapping-key` vendor attribute,
     // the stored bytes are AES-KW (RFC 5649) wrapped — retrieve the wrapping key from
-    // the DB and unwrap before feeding the plaintext bytes into the XOR reconstruction.
+    // the DB and unwrap before feeding the plaintext bytes into the reconstruction.
     let mut raw_shares: Vec<Zeroizing<Vec<u8>>> = Vec::with_capacity(owms.len());
+    let mut part_ids_in_order: Vec<i32> = Vec::with_capacity(owms.len());
     for owm in &owms {
         // Shares are stored wrapped by the server key encryption key when one is configured.
         let share_object = kms.get_unwrapped(owm.id(), owm.object(), user).await?;
@@ -234,6 +256,7 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
                 _ => Zeroizing::new(stored_bytes),
             };
 
+            part_ids_in_order.push(sk.key_part_identifier);
             raw_shares.push(share_bytes);
         }
     }
@@ -241,12 +264,41 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
     let secret: Zeroizing<Vec<u8>> = match method {
         SplitKeyMethod::XOR => cosmian_kms_crypto::crypto::split_key::xor_join(&raw_shares)
             .map_err(|e| KmsError::InvalidRequest(format!("reconstruction error: {e}")))?,
-        SplitKeyMethod::PolynomialSharingGf28
-        | SplitKeyMethod::PolynomialSharingGf216
-        | SplitKeyMethod::PolynomialSharingPrimeField => {
+        SplitKeyMethod::PolynomialSharingGf28 => {
+            // The Key Part Identifier is the Shamir abscissa (checked above to be in 1..=255).
+            let labelled = part_ids_in_order
+                .iter()
+                .zip(raw_shares)
+                .map(|(id, share)| {
+                    u8::try_from(*id).map(|x| (x, share)).map_err(|e| {
+                        KmsError::InvalidRequest(format!("invalid key_part_identifier: {e}"))
+                    })
+                })
+                .collect::<KResult<Vec<_>>>()?;
+            let threshold = u32::try_from(threshold).map_err(|e| {
+                KmsError::InvalidRequest(format!("invalid split_key_threshold: {e}"))
+            })?;
+            cosmian_kms_crypto::crypto::split_key::shamir_join(threshold, &labelled).map_err(
+                |e| {
+                    if matches!(
+                        e,
+                        cosmian_kms_crypto::crypto::split_key::SplitKeyError::InconsistentShares(_)
+                    ) {
+                        tracing::error!(
+                            target: "audit",
+                            user = %user,
+                            shares = ?share_uid_strings,
+                            "JoinSplitKey: inconsistent Shamir share rejected: {e}",
+                        );
+                    }
+                    KmsError::InvalidRequest(format!("reconstruction error: {e}"))
+                },
+            )?
+        }
+        SplitKeyMethod::PolynomialSharingGf216 | SplitKeyMethod::PolynomialSharingPrimeField => {
             kms_bail!(KmsError::NotSupported(format!(
-                "JoinSplitKey: split_key_method {method:?} (M-of-N polynomial sharing) is not \
-                 yet implemented; only XOR (n-of-n) is supported."
+                "JoinSplitKey: split_key_method {method:?} is not supported; shares were \
+                 created with XOR or PolynomialSharingGf28."
             )));
         }
     };
@@ -270,12 +322,14 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
         cryptographic_algorithm,
         cryptographic_length,
         split_key_method: method,
+        all_shares_required: threshold == total_parts,
     })
 }
 
 /// `JoinSplitKey` operation handler.
 ///
-/// Reconstructs a key from all n split-key share objects (XOR n-of-n) and **always**
+/// Reconstructs a key from split-key share objects (all n for XOR, any M of N for
+/// polynomial sharing) and **always**
 /// stores the result as a new Managed Cryptographic Object owned by the requesting user.
 ///
 /// When all shares carry the `x-cosmian-crypto-officer-ceremony` vendor attribute
@@ -548,6 +602,13 @@ pub(crate) async fn perform_crypto_officer_ceremony_activation(
     }
 
     let reconstructed = retrieve_and_reconstruct_shares(kms, share_ids, user).await?;
+
+    // Dual control: a ceremony key is always split n-of-n.
+    if !reconstructed.all_shares_required {
+        kms_bail!(KmsError::Unauthorized(
+            "Ceremony activation rejected: the shares were not split n-of-n.".to_owned()
+        ));
+    }
 
     if !reconstructed.all_ceremony_tagged {
         kms_bail!(KmsError::Unauthorized(
