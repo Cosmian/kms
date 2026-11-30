@@ -1526,7 +1526,7 @@ sequenceDiagram
 
 ## 10. Client & Protocol Integrations
 
-**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:haproxy`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:interop:pykmip`, `test:pkcs11:stunnel`, `test:pkcs11:veracrypt`
+**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:haproxy`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:interop:pykmip`, `test:pkcs11:strongswan`, `test:pkcs11:stunnel`, `test:pkcs11:veracrypt`
 
 | Task | Client / Protocol | FIPS? | Notes |
 |------|-------------------|-------|-------|
@@ -1537,6 +1537,7 @@ sequenceDiagram
 | `nginx` | nginx TLS, key held by the KMS via pkcs11-provider ([`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh)) | no | WITH_NGINX=1 (nginx, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `openssh` | OpenSSH PKCS#11 | no | WITH_OPENSSH=1, HSM |
 | `pykmip` | PyKMIP + Synology DSM | no | WITH_PYTHON=1 |
+| `strongswan` | strongSwan IKEv2 SA between two peers in network namespaces, keys held by the KMS via the `pkcs11` plugin ([`test_strongswan.sh`](../../scripts/test/pkcs11/test_strongswan.sh)) | no | Docker (Linux container with strongSwan, `iproute2`, `socat`, Rust toolchain; built from [`strongswan/Dockerfile`](../../scripts/test/pkcs11/strongswan/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `stunnel` | stunnel TLS, key held by the KMS via pkcs11-provider ([`test_stunnel.sh`](../../scripts/test/pkcs11/test_stunnel.sh)) | no | WITH_STUNNEL=1 (stunnel, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `veracrypt` | VeraCrypt PKCS#11 | no | `veracrypt` binary on PATH |
 
@@ -1679,6 +1680,35 @@ sequenceDiagram
     Test->>Test: assert Sign logged by the KMS
     Test->>KMS: stop
     Test->>Curl: new handshake must fail
+```
+
+### `test:pkcs11:strongswan`
+
+[`test_strongswan.sh`](../../scripts/test/pkcs11/test_strongswan.sh) proves that two strongSwan peers establish an IKEv2 SA authenticated with certificates whose private keys exist only in the KMS. The KMS runs on the host; strongSwan runs in a privileged Linux container (network namespaces are Linux-only) built from [`strongswan/Dockerfile`](../../scripts/test/pkcs11/strongswan/Dockerfile), which also compiles `libcosmian_pkcs11.so` for Linux ([`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the `kms-strongswan-cache` volume). [`strongswan_peers.sh`](../../scripts/test/pkcs11/strongswan/strongswan_peers.sh) builds a bridge, two namespaces (`left` 10.99.0.2, `right` 10.99.0.3), a `socat` relay from the bridge address to the host KMS, and one `charon-systemd` per namespace with the `pkcs11` plugin and a `token` secret. The test asserts that no `PRIVATE KEY` is on disk, that no charon has a child process (#1583), that the left peer reaches ESTABLISHED/INSTALLED with `RSA_EMSA_PKCS1_SHA2_256` (RSA-PSS is not advertised, #1584), that the KMS log shows new `Sign` operations, that pings cross the ESP tunnel, and that no new IKE SA can be established once the KMS is stopped. The leaf is skipped when no Docker daemon is reachable (a failure in CI).
+
+```mermaid
+sequenceDiagram
+    participant Test as test_strongswan.sh
+    participant KMS as KMS server (host)
+    participant Ctr as Linux container
+    participant L as charon left (netns)
+    participant R as charon right (netns)
+
+    Test->>KMS: build + start from fixtures
+    Test->>KMS: create two RSA-2048 key pairs + certificates
+    Test->>Ctr: build libcosmian_pkcs11.so, start container
+    Ctr->>Ctr: bridge, two namespaces, socat relay to the KMS
+    Ctr->>L: start charon-systemd, load token secret
+    Ctr->>R: start charon-systemd, load token secret
+    Test->>L: swanctl --initiate
+    L->>R: IKE_SA_INIT
+    L->>KMS: KMIP Sign (IKE_AUTH)
+    L->>R: IKE_AUTH
+    R->>KMS: KMIP Sign (IKE_AUTH)
+    R-->>L: IKE_AUTH, CHILD_SA installed
+    Test->>Test: assert Sign logged, ping crosses ESP
+    Test->>KMS: stop
+    Test->>L: new initiate must fail
 ```
 
 ---
