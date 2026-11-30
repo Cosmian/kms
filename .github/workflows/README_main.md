@@ -8,7 +8,7 @@ Packaging and releases are described in [README_nightly.md](README_nightly.md).
 
 |Trigger|Runs|Cancelled by a newer push|
 |---|---|---|
-|`pull_request`|everything except the upstream-only jobs on fork PRs|yes, per PR branch|
+|`pull_request`|everything except the upstream-only jobs on fork PRs (the database legs, none of which needs a secret, run on fork PRs)|yes, per PR branch|
 |tag push (`**`)|everything, plus real `cargo publish` and the production documentation deploy|no|
 |`schedule` (daily 03:00 UTC, default branch)|everything the nightly set contains (see below)|no|
 |`workflow_dispatch`|same as `schedule`|no|
