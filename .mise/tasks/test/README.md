@@ -1652,7 +1652,7 @@ sequenceDiagram
 
 ## 10. Client & Protocol Integrations
 
-**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:interop:pykmip`, `test:pkcs11:veracrypt`
+**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:interop:pykmip`, `test:pkcs11:stunnel`, `test:pkcs11:veracrypt`
 
 | Task | Client / Protocol | FIPS? | Notes |
 |------|-------------------|-------|-------|
@@ -1662,6 +1662,7 @@ sequenceDiagram
 | `nginx` | nginx TLS, key held by the KMS via pkcs11-provider ([`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh)) | no | WITH_NGINX=1 (nginx, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `openssh` | OpenSSH PKCS#11 | no | WITH_OPENSSH=1, HSM |
 | `pykmip` | PyKMIP + Synology DSM | no | WITH_PYTHON=1 |
+| `stunnel` | stunnel TLS, key held by the KMS via pkcs11-provider ([`test_stunnel.sh`](../../scripts/test/pkcs11/test_stunnel.sh)) | no | WITH_STUNNEL=1 (stunnel, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `veracrypt` | VeraCrypt PKCS#11 | no | `veracrypt` binary on PATH |
 
 ### Architecture Overview
@@ -1679,6 +1680,7 @@ graph TB
         LUKS2["cryptsetup<br/>LUKS format"]
         OpenSSH["ssh-keygen<br/>ssh-agent"]
         Nginx["nginx<br/>pkcs11-provider"]
+        Stunnel["stunnel<br/>pkcs11-provider"]
         PyKMIP["PyKMIP client<br/>Synology DSM"]
         VeraCrypt["VeraCrypt<br/>volume mount"]
     end
@@ -1689,6 +1691,7 @@ graph TB
     KMS16 <--> |PKCS#11| LUKS2
     KMS16 <--> |PKCS#11| OpenSSH
     KMS16 <--> |PKCS#11| Nginx
+    KMS16 <--> |PKCS#11| Stunnel
     KMS16 <--> |KMIP JSON| PyKMIP
     KMS16 <--> |PKCS#11| VeraCrypt
 ```
@@ -1737,6 +1740,36 @@ sequenceDiagram
     KMS-->>Prov: signature
     Prov-->>Nginx: signature
     Nginx-->>Curl: handshake done + HTTP 200
+    Test->>Test: assert Sign logged by the KMS
+    Test->>KMS: stop
+    Test->>Curl: new handshake must fail
+```
+
+### `test:pkcs11:stunnel`
+
+[`test_stunnel.sh`](../../scripts/test/pkcs11/test_stunnel.sh) follows the same steps as `test:pkcs11:nginx` with stunnel in front of a local Python HTTP backend: the `key` of the stunnel service is a PEM file that holds only a `pkcs11:` URI, `curl --cacert` completes a TLS 1.2 handshake and reads the backend's response, the KMS log shows at least one new KMIP `Sign`, and a handshake fails once the KMS is stopped. The script refuses a fork-model stunnel build (`stunnel -version` must report `Threading:PTHREAD`) because `libcosmian_pkcs11` does not survive `fork()`. stunnel 5.73 has no signature-algorithm option, so RSA PKCS#1 v1.5 is forced by a `SignatureAlgorithms` entry in the `system_default` `ssl_conf` section appended to the OpenSSL configuration handed to stunnel only. The helpers in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) are reused unchanged.
+
+```mermaid
+sequenceDiagram
+    participant Test as test_stunnel.sh
+    participant KMS as KMS server
+    participant Stunnel as stunnel (threads)
+    participant Prov as pkcs11-provider<br/>libcosmian_pkcs11
+    participant Curl as curl
+    participant Back as HTTP backend
+
+    Test->>KMS: build + start from fixtures
+    Test->>KMS: create RSA-2048 key pair + certificate
+    Test->>Back: start python http.server
+    Test->>Stunnel: start with certificate file + pkcs11 URI key file
+    Stunnel->>Prov: load key by URI
+    Curl->>Stunnel: TLS 1.2 handshake
+    Stunnel->>Prov: sign ServerKeyExchange
+    Prov->>KMS: KMIP Sign
+    KMS-->>Prov: signature
+    Prov-->>Stunnel: signature
+    Stunnel->>Back: plain HTTP request
+    Back-->>Curl: HTTP 200 via stunnel
     Test->>Test: assert Sign logged by the KMS
     Test->>KMS: stop
     Test->>Curl: new handshake must fail

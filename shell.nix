@@ -56,6 +56,9 @@ let
   # Nginx / PKCS#11 TLS tests (nginx, stunnel, HAProxy, ...): OpenSSL 3 pkcs11-provider + nginx + curl.
   # The provider's test suite needs opensc (pcsc, Linux-only) and is not needed to use the module.
   withNginx = (builtins.getEnv "WITH_NGINX") == "1";
+  # stunnel PKCS#11 TLS test: same provider as nginx, plus stunnel
+  withStunnel = (builtins.getEnv "WITH_STUNNEL") == "1";
+  withPkcs11Tls = withNginx || withStunnel;
   pkcs11Provider = pkgs.pkcs11-provider.overrideAttrs (_: {
     doCheck = false;
     nativeCheckInputs = [ ];
@@ -199,8 +202,10 @@ pkgs.mkShell {
   # IRIS mTLS test + Vault secret backend test: include docker CLI
   ++ pkgs.lib.optionals withDocker [ pkgs.docker ]
   # Nginx PKCS#11 TLS test: nginx terminates TLS with a key held by the KMS through pkcs11-provider
-  ++ pkgs.lib.optionals withNginx [
-    pkgs.nginx
+  ++ pkgs.lib.optionals withNginx [ pkgs.nginx ]
+  # stunnel PKCS#11 TLS test: stunnel terminates TLS with a key held by the KMS through pkcs11-provider
+  ++ pkgs.lib.optionals withStunnel [ pkgs.stunnel ]
+  ++ pkgs.lib.optionals withPkcs11Tls [
     pkgs.curl
     pkcs11Provider
   ];
@@ -211,8 +216,8 @@ pkgs.mkShell {
     # Unset any OpenSSL variables that might be set by Nix before we configure them
     unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR OPENSSL_CONF OPENSSL_MODULES || true
 
-    # Nginx PKCS#11 TLS test: location of the OpenSSL 3 pkcs11-provider module (read by .mise/lib/pkcs11_tls.sh)
-    if [ "''${WITH_NGINX:-}" = "1" ]; then
+    # Nginx/stunnel PKCS#11 TLS tests: location of the OpenSSL 3 pkcs11-provider module (read by .mise/lib/pkcs11_tls.sh)
+    if [ "''${WITH_NGINX:-}" = "1" ] || [ "''${WITH_STUNNEL:-}" = "1" ]; then
       export PKCS11_TLS_PROVIDER_MODULE="${pkcs11Provider}/lib/ossl-modules/pkcs11${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}"
     fi
 

@@ -21,7 +21,7 @@ The **Eviden KMS** presents some unique features, such as:
 - **Storage integrations**: [VMware vCenter Trust Key Provider](./documentation/docs/integrations/storage/vcenter.md), [Synology DSM](./documentation/docs/integrations/storage/synology_dsm.md), [VAST Data](./documentation/docs/integrations/storage/vast_data.md), [Veeam Backup & Replication](./documentation/docs/integrations/storage/veeam.md), [Dell Data Domain](./documentation/docs/integrations/storage/dell_data_domain.md), and [Dell SAN storage](./documentation/docs/integrations/storage/dell_san_storage.md).
 - **Container Orchestration**: [Kubernetes KMS Provider Plugin](./documentation/docs/integrations/kubernetes/index.md) — etcd Secrets encrypted at rest via the KMS v2 API.
 - **Infrastructure as Code**: [Terraform / OpenTofu Provider](./documentation/docs/integrations/terraform.md) — manage keys, certificates, and access rights as code; published on the [Terraform Registry](https://registry.terraform.io/providers/Cosmian/kms).
-- **Network appliances**: [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md) and [Nginx](./documentation/docs/integrations/network/nginx.md) (TLS private key held by the KMS via PKCS#11).
+- **Network appliances**: [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md), [Nginx](./documentation/docs/integrations/network/nginx.md) and [stunnel](./documentation/docs/integrations/network/stunnel.md) (TLS private key held by the KMS via PKCS#11).
 - **SSH access**: [OpenSSH](./documentation/docs/integrations/openssh.md) and [SSH certificates](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md).
 - **Content signing and encryption**: [GnuPG / OpenPGP keys](./documentation/docs/integrations/gnupg/openpgp.md) (create, import, export, encrypt, decrypt, sign, verify; non-FIPS builds), [GnuPG smartcard](./documentation/docs/integrations/gnupg/smartcard.md), and [S/MIME email encryption](./documentation/docs/integrations/smime.md).
 - **Secrets management**: [OpenBao auto-unseal and KV store](./documentation/docs/integrations/openbao.md), [SOPS](./documentation/docs/integrations/sops.md) with Vault Transit or OpenPGP, [HashiCorp Vault auto-unseal](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md), and [External secret rotation](./documentation/docs/integrations/external_secret_rotation.md).
@@ -264,6 +264,7 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | ------------------- | ------------------------------------------------------------------------------ | ------------ | ------ |
 | FortiGate / FortiOS | External KMS via KMIP 1.0–1.4 ([docs](./documentation/docs/integrations/fortigate.md)) | 1.0          | ✅      |
 | Nginx               | TLS private key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/network/nginx.md)) | —            | ✅      |
+| stunnel             | TLS private key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/network/stunnel.md)) | —            | ✅      |
 
 ### 🔑 SSH Access
 
