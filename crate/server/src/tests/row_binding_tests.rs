@@ -1,12 +1,12 @@
 //! Objects wrapped by the server key encryption key are bound to their database row.
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{BlockCipherMode, PaddingMethod},
+    kmip_0::kmip_types::{BlockCipherMode, PaddingMethod, RevocationReason, RevocationReasonCode},
     kmip_2_1::{
         extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
         kmip_data_structures::{KeyValue, KeyWrappingSpecification},
         kmip_objects::Object,
-        kmip_operations::Import,
+        kmip_operations::{Destroy, Import, Revoke},
         kmip_types::{
             CryptographicAlgorithm, CryptographicParameters, EncodingOption,
             EncryptionKeyInformation, UniqueIdentifier,
@@ -352,5 +352,52 @@ async fn test_bind_stored_objects_fails_on_unbindable_row() -> KResult<()> {
         .to_string();
     assert!(error.contains(&uid), "{error}");
     assert_eq!(kms.database.get_parameter(KEK_ROW_BOUND_PARAM).await?, None);
+    Ok(())
+}
+
+/// A destroyed KEK-wrapped object zeroizes key material to an empty structure, leaving no
+/// ciphertext to unwrap; it must be skipped by the binding scan and allow the marker to be set.
+#[tokio::test]
+async fn test_bind_stored_objects_skips_destroyed_objects() -> KResult<()> {
+    let (kms, kek_id) = test_kms_with_kek("kek-owner", https_clap_config).await?;
+    let owner = UserId::from(OWNER);
+    let uid = create_aes_key(&kms, &owner).await?;
+
+    // Revoke then destroy the key via KMIP operations
+    kms.revoke(
+        Revoke {
+            unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+            revocation_reason: RevocationReason {
+                revocation_reason_code: RevocationReasonCode::CessationOfOperation,
+                revocation_message: None,
+            },
+            compromise_occurrence_date: None,
+            cascade: false,
+        },
+        &owner,
+    )
+    .await?;
+    kms.destroy(
+        Destroy {
+            unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+            expected_object_type: None,
+            cascade: false,
+            remove: false,
+        },
+        &owner,
+    )
+    .await?;
+
+    // Invalidate the marker to force a startup scan
+    kms.database
+        .set_parameter(KEK_ROW_BOUND_PARAM, "other")
+        .await?;
+
+    // Binding pass must succeed and record the marker
+    bind_stored_objects(&kms).await?;
+    assert_eq!(
+        kms.database.get_parameter(KEK_ROW_BOUND_PARAM).await?,
+        Some(kek_id)
+    );
     Ok(())
 }

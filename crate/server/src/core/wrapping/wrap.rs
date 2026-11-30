@@ -302,7 +302,9 @@ async fn bind_stored_object(kms: &KMS, uid: &str) -> KResult<BindOutcome> {
     };
     let user = UserId::from(kms.params.default_username.as_str());
     let mut object = owm.object().clone();
-    if !is_wrapped_by_server_kek(kms, &object) {
+    if !is_wrapped_by_server_kek(kms, &object)
+        || matches!(owm.state(), State::Destroyed | State::Destroyed_Compromised)
+    {
         return Ok(BindOutcome::Unchanged);
     }
     Box::pin(unwrap(&mut object, kms, &user, true)).await?;
