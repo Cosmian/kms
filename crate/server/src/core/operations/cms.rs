@@ -382,8 +382,11 @@ pub(crate) async fn cms_verify(
     )
     .await?;
     let ca = load_certificate(kms, ca_certificate_id, user, false).await?;
-    cms::verify(der, data, &[ca])
-        .map_err(|e| KmsError::InvalidRequest(format!("CMS verify: invalid message: {e}")))
+    cms::verify(der, data, &[ca]).map_err(|e| {
+        // the OpenSSL error stack is for the server log, not for the caller
+        debug!("CMS verify: invalid message: {e}");
+        KmsError::InvalidRequest("CMS verify: the message is not a usable SignedData".to_owned())
+    })
 }
 
 /// Create a CMS `EnvelopedData` of `data` for the certificates `recipient_ids`, which the caller
@@ -435,8 +438,12 @@ pub(crate) async fn cms_open(
     .await?;
     ensure_unique_identifier(key_id)?;
     enforce_envelope_policy(kms, false)?;
-    cms::check_envelope(&der)
-        .map_err(|e| KmsError::InvalidRequest(format!("CMS open: invalid message: {e}")))?;
+    cms::check_envelope(&der).map_err(|e| {
+        debug!("CMS open: invalid message: {e}");
+        KmsError::InvalidRequest(
+            "CMS open: the message is not an accepted EnvelopedData".to_owned(),
+        )
+    })?;
     Box::pin(kms.perform_crypto_operation::<CmsOpenOp>(
         CmsOpenRequest {
             unique_identifier: UniqueIdentifier::TextString(key_id.to_owned()),

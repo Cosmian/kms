@@ -24,6 +24,7 @@ use actix_web::{
 };
 use cosmian_logger::trace;
 use openssl::{hash::MessageDigest, symm::Cipher, x509::X509Ref};
+use x509_parser::asn1_rs::ToDer;
 use x509_parser::prelude::{FromDer, X509Certificate};
 use zeroize::Zeroizing;
 
@@ -114,8 +115,7 @@ fn escape_rdn_value(value: &str) -> String {
 
 /// The subject of `certificate` as an RFC 4514 string: RDNs in reverse order, `+` between the
 /// attributes of a multi-valued RDN. Attribute types without a short name of RFC 4514 §3 are
-/// written as their dotted OID with a `#` hex value (shortcut: the content octets, not the full
-/// BER encoding of RFC 4514 §2.4).
+/// written as their dotted OID with the `#` hex of the BER encoding of the value.
 fn subject(certificate: &X509Ref) -> String {
     let Some(der) = certificate.to_der().ok() else {
         return String::new();
@@ -141,13 +141,16 @@ fn subject(certificate: &X509Ref) -> String {
                     "0.9.2342.19200300.100.1.25" => "DC",
                     other => other,
                 };
-                attribute.as_str().map_or_else(
-                    |_| {
-                        let hex = hex_upper(attribute.attr_value().data).to_lowercase();
-                        format!("{name}=#{hex}")
-                    },
-                    |value| format!("{name}={}", escape_rdn_value(value)),
-                )
+                // RFC 4514 §2.4: a dotted-decimal type, or a value that is not a string, is
+                // written as `#` and the hex of the BER encoding of the value
+                let known = name != oid;
+                match attribute.as_str() {
+                    Ok(value) if known => format!("{name}={}", escape_rdn_value(value)),
+                    _ => {
+                        let der = attribute.attr_value().to_der_vec().unwrap_or_default();
+                        format!("{name}=#{}", hex_upper(&der).to_lowercase())
+                    }
+                }
             })
             .collect();
         rdns.push(attributes.join("+"));

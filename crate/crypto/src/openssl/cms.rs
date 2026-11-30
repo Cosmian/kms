@@ -97,6 +97,27 @@ pub fn sign(
     Ok(cms.to_der()?)
 }
 
+/// The certificate of a verified signer, which OpenSSL located among the message's certificates.
+#[expect(unsafe_code, reason = "OpenSSL CMS FFI")] // SAFETY: OpenSSL FFI; justified at each unsafe block
+fn signer_certificate(si: *mut CMS_SignerInfo) -> CryptoResult<X509> {
+    let mut signer: *mut openssl_sys::X509 = ptr::null_mut();
+    // SAFETY: `si` is live; only the `signer` out-parameter is requested.
+    unsafe {
+        super::cms_ffi::CMS_SignerInfo_get0_algs(
+            si,
+            ptr::null_mut(),
+            &raw mut signer,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        );
+    }
+    if signer.is_null() {
+        crypto_bail!("CMS: the signer certificate is not in the message");
+    }
+    // SAFETY: `signer` is a valid X509 owned by the message; `to_owned` takes a reference.
+    Ok(unsafe { X509Ref::from_ptr(signer) }.to_owned())
+}
+
 /// Verify a CMS `SignedData` against the trust anchors `trusted`.
 ///
 /// Every signature is checked, and the signer certificate chain up to one of `trusted` (a root,
@@ -180,25 +201,19 @@ pub fn verify(
         ));
     }
 
-    let mut signer: *mut openssl_sys::X509 = ptr::null_mut();
-    // SAFETY: `si` is live; only the `signer` out-parameter is requested.
-    unsafe {
-        super::cms_ffi::CMS_SignerInfo_get0_algs(
-            si,
-            ptr::null_mut(),
-            &raw mut signer,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
+    let mut first = None;
+    for index in 0..count {
+        // SAFETY: `index < count`.
+        let each = unsafe { openssl_sys::OPENSSL_sk_value(stack, index) }.cast::<CMS_SignerInfo>();
+        let signer = signer_certificate(each)?;
+        if let Err(reason) = ensure_signing_certificate(&signer) {
+            return Ok(Err(reason.to_string()));
+        }
+        first.get_or_insert(signer);
     }
-    if signer.is_null() {
-        crypto_bail!("CMS: the signer certificate is not in the message");
-    }
-    // SAFETY: `signer` is a valid X509 owned by `cms`; `to_owned` takes a reference.
-    let signer = unsafe { X509Ref::from_ptr(signer) }.to_owned();
-    if let Err(reason) = ensure_signing_certificate(&signer) {
-        return Ok(Err(reason.to_string()));
-    }
+    let Some(signer) = first else {
+        crypto_bail!("CMS: the SignedData has no signer");
+    };
     let signing_time = get_attr(si, OID_SIGNING_TIME)?.and_then(|time| rfc3339(&time));
     Ok(Ok(VerifiedSignature {
         signer,

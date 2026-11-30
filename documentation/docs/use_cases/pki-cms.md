@@ -26,7 +26,7 @@ carry binary fields as base64url without padding ([RFC 4648], Section 5). The bo
 - **Envelope** needs the `get` right on every recipient certificate, which must be Active and
   within its validity period. Only RSA recipients are supported: the content key is wrapped with
   RSAES-OAEP (SHA-256). At most 64 recipients are accepted, and a recipient certificate whose
-  `keyUsage` extension is present must allow `keyEncipherment` or `dataEncipherment`.
+  `keyUsage` extension is present must allow `keyEncipherment`.
 - **Verify** checks every signature, then the signer certificate chain against the trusted CA
   certificate `ca_certificate_id` (a root or an intermediate CA, or the certificate itself for a
   self-signed signer). Revocation is **not** checked, and `signing_time` is claimed by the signer: it is
@@ -37,6 +37,10 @@ carry binary fields as base64url without padding ([RFC 4648], Section 5). The bo
   step of the decryption failed. The content encryption is AES-CBC, which is not authenticated:
   sign before encrypting when integrity matters. Only `EnvelopedData` with the algorithms above
   and at most 64 recipients is accepted, checked before the key is used.
+- The KMIP algorithm policy is applied to the hash of a signature, to AES-CBC and to RSA-OAEP
+  (SHA-256) when creating an envelope, and to the key itself. It is **not** applied to the
+  key-transport scheme and OAEP hash found in a message being opened, nor to the RSASSA-PKCS#1
+  v1.5 signature scheme. With the default ANSSI policy, which excludes CBC, envelopes are refused.
 - Identifiers are unique identifiers: tags (`["tag"]`) are refused, as a tag lookup could pick any
   of several objects.
 

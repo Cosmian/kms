@@ -3885,6 +3885,10 @@ paths:
                 $ref: '#/components/schemas/CmsVerifyResponse'
         '400':
           description: Malformed request or message
+        '403':
+          description: The caller is not allowed to use the cryptographic operations
+        '404':
+          description: The CA certificate does not exist, or the caller has no right on it
 
   /v1/cms/envelope:
     post:
@@ -3912,6 +3916,12 @@ paths:
                 $ref: '#/components/schemas/CmsResponse'
         '400':
           description: Malformed request, or a recipient certificate that is not Active or valid
+        '403':
+          description: The caller is not allowed to use the cryptographic operations
+        '404':
+          description: A recipient certificate does not exist, or the caller has no right on it
+        '422':
+          description: Unsupported content encryption algorithm, or refused by the algorithm policy
 
   /v1/cms/open:
     post:
