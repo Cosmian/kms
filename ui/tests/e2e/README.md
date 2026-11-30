@@ -699,6 +699,37 @@ Playwright authenticates as `owner.client@acme.com` (a CO candidate) via the
 certificates. A browser without the certificate installed fails at the TLS handshake —
 this is expected security behaviour. Playwright resolves it automatically.
 
+### events-subscriptions
+
+```mermaid
+graph LR
+    A[Events page — CO + events server] --> B[Subscribe: URL + revoked]
+    B --> C[Signing secret shown once: 64 hex]
+    C --> D[Subscription listed]
+    D --> E[Delete + confirm → row gone]
+    A --> F[Private URL 169.254.169.254]
+    F --> G[Refused: private, loopback, link-local or internal]
+```
+
+**Requires a server with `[events] enabled = true` and the client certificate user as
+Crypto Officer** — tests are skipped unless `PLAYWRIGHT_EVENTS_SERVER=true`.
+
+Run with:
+
+```bash
+pnpm -C ui build:vite
+# Complete config: the no-ceremony RBAC fixture + the Crypto Officer + [events]
+sed 's#^crypto_officer_require_ceremony = false#&\ncrypto_officer_users = ["owner.client@acme.com"]#' \
+  test_data/configs/server/rbac/crypto_officer_users.toml > /tmp/events-e2e.toml
+printf '\n[events]\nenabled = true\nsigning_secret = "%s"\n' "$(openssl rand -hex 32)" >> /tmp/events-e2e.toml
+cargo run -p cosmian_kms_server --features non-fips -- -c /tmp/events-e2e.toml &
+
+cd ui
+CI=true PLAYWRIGHT_BASE_URL=https://127.0.0.1:10005 PLAYWRIGHT_KMS_URL=https://127.0.0.1:10005 \
+PLAYWRIGHT_EVENTS_SERVER=true \
+  pnpm run test:e2e tests/e2e/events-subscriptions.spec.ts
+```
+
 ### attributes-flow
 
 ```mermaid

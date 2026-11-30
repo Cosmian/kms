@@ -75,7 +75,7 @@ const EventSubscriptions: React.FC = () => {
 
     const deleteButton = (path: string) => (
         <Popconfirm title={t("events.confirmDelete")} onConfirm={() => remove(path)}>
-            <Button danger size="small">
+            <Button danger size="small" data-testid="events-delete">
                 {t("events.delete")}
             </Button>
         </Popconfirm>
@@ -109,7 +109,7 @@ const EventSubscriptions: React.FC = () => {
                         <Form.Item name="tags" label={t("events.tags")} help={t("events.tagsHelp")}>
                             <Select mode="tags" tokenSeparators={[","]} />
                         </Form.Item>
-                        <Button type="primary" htmlType="submit" loading={isLoading} className="bg-primary">
+                        <Button type="primary" htmlType="submit" loading={isLoading} className="bg-primary" data-testid="events-submit">
                             {t("events.subscribe")}
                         </Button>
                     </Form>
@@ -117,6 +117,7 @@ const EventSubscriptions: React.FC = () => {
 
                 <Card title={t("events.subscriptions")} extra={<Button onClick={refresh}>{t("events.refresh")}</Button>}>
                     <Table
+                        data-testid="events-subscriptions"
                         dataSource={subscriptions}
                         rowKey="id"
                         loading={isLoading}
