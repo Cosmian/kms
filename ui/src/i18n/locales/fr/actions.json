@@ -2093,6 +2093,20 @@
         "result": "Clé reconstituée avec succès à partir de {{count}} parts.\nIdentifiant de la clé reconstituée : {{uid}}",
         "resultFallback": "Opération de reconstitution terminée. Réponse : {{response}}"
     },
+    "certificateTimestamp": {
+        "title": "Horodatage",
+        "intro": "Demande un horodatage RFC 3161 à l'autorité d'horodatage du KMS. Le fichier est haché (SHA-256) dans votre navigateur : seule l'empreinte est envoyée au KMS.",
+        "note": "L'autorité d'horodatage doit être activée sur le serveur (tsp_enabled). La permission Sign sur la clé de l'autorité est requise. Vérifiez la réponse téléchargée avec 'ckms tsp verify' ou 'openssl ts -verify'.",
+        "inputFile": "Fichier à horodater",
+        "pleaseSelectFile": "Veuillez sélectionner un fichier",
+        "uploadText": "Cliquez ou déposez un fichier dans cette zone",
+        "outputFile": "Nom du fichier de sortie",
+        "outputFileHelp": "Par défaut, le nom du fichier suivi de .tsr",
+        "enterOutputFile": "Saisissez le nom du fichier de sortie",
+        "submit": "Demander un horodatage",
+        "responseTitle": "Résultat de l'horodatage",
+        "success": "Réponse d'horodatage téléchargée sous {{filename}}"
+    },
     "certificateGenerateCrl": {
         "title": "Télécharger la CRL",
         "alertMessage": "La CRL est téléchargée depuis le point de distribution public.",

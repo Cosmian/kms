@@ -55,6 +55,7 @@ use crate::{
             rekey::versioned_update_op,
         },
         otel_metrics::outcome_label,
+        retrieve_object_utils::ensure_not_reserved_for_tsa,
         uid_utils::{
             KeysetVersion, ObjectHandle, as_keyset_ref, parse_keyset_identifier,
             resolve_keyset_to_single_uid, resolve_uids, walk_keyset_chain,
@@ -591,6 +592,7 @@ impl KMS {
         // Algorithm policy enforcement only inspects `KeyBlock`/`Attributes` metadata
         // (algorithm, length, curve), which is identical whether the key is wrapped or
         // not, so it can run once on `owm`, before any unwrapping takes place.
+        ensure_not_reserved_for_tsa(self, owm, Op::KMIP_OP).await?;
         enforce_kmip_algorithm_policy_for_retrieved_key(&self.params, Op::OP_NAME, owm.id(), owm)?;
         owm.enforce_usage_limits(data_len)?;
 
@@ -714,6 +716,7 @@ impl KMS {
                 continue;
             }
 
+            ensure_not_reserved_for_tsa(self, &owm, Op::KMIP_OP).await?;
             Op::check_keyset_walk(&owm, request)?;
 
             let result = if let ObjectHandle::Hsm { prefix, .. } = hsm {

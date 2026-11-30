@@ -47,6 +47,7 @@ mod security;
 mod shared;
 mod ssh;
 mod symmetric;
+mod tsp;
 pub(crate) mod utils;
 mod vendor_id;
 

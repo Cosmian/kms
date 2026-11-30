@@ -98,7 +98,7 @@ use crate::{
                 encrypt_with_transit_key_put, rotate_transit_key, rotate_transit_key_put,
             },
         },
-        ssh, swagger,
+        ssh, swagger, tsp,
         ui_auth::{configure_auth_routes, get_ui_config},
     },
     socket_server::{SocketServer, SocketServerParams},
@@ -2179,6 +2179,7 @@ pub async fn prepare_kms_server(
             .service(csr::post_csr)
             .service(key_disable::disable_keys)
             .service(key_disable::enable_keys)
+            .service(tsp::tsp_post)
             .service(access::get_crypto_officer_status)
             .service(access::disable_crypto_officer)
             .service(access::activate_crypto_officer_ceremony)

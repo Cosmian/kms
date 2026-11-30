@@ -46,7 +46,7 @@ use crate::{
             linked_id_str, retrieve_certificate_for_private_key,
             retrieve_private_key_for_certificate,
         },
-        retrieve_object_utils::retrieve_object_for_operation,
+        retrieve_object_utils::{ensure_tsa_key_is_not_exported, retrieve_object_for_operation},
         uid_utils::{ObjectHandle, from_request},
         wrapping::wrap_object,
     },
@@ -485,6 +485,8 @@ async fn post_process_private_key(
         owm.id(),
         operation_type
     );
+    // Both the plain and the PKCS#12 export of a private key come through here.
+    ensure_tsa_key_is_not_exported(kms, owm).await?;
     // determine if the user wants a PKCS#12
     #[cfg(feature = "non-fips")]
     let is_pkcs12 = request.key_format_type == Some(KeyFormatType::PKCS12) || {
@@ -1608,6 +1610,8 @@ async fn post_process_pkcs7(
             user,
         ))
         .await?;
+        // The PKCS#7 is signed with the private key: not with the reserved TSA key
+        ensure_tsa_key_is_not_exported(kms, &private_key_owm).await?;
         let private_key_object = if private_key_owm.object().is_wrapped() {
             Box::pin(kms.get_unwrapped(private_key_owm.id(), private_key_owm.object(), user))
                 .await

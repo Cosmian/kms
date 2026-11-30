@@ -11,6 +11,7 @@ nav:
       - Revocation & CRL Distribution: use_cases/pki-revocation.md
       - Delegated sub-CA with an HSM key: use_cases/pki-sub-ca-csr.md
       - OCSP Responder: use_cases/pki-ocsp.md
+      - Timestamping Authority (RFC 3161): use_cases/pki-tsa.md
       - Device enrollment:
           - Overview: use_cases/pki-enrollment.md
           - EST (RFC 7030): use_cases/pki-enrollment-est.md

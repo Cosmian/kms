@@ -4,7 +4,7 @@ mod certify_pqc;
 // CKM_RSA_AES_KEY_WRAP (refused with "not meant to wrap keys" in a FIPS build).
 #[cfg(feature = "non-fips")]
 pub(crate) mod encrypt;
-mod export;
+pub(crate) mod export;
 mod generate_csr;
 pub(crate) mod import;
 pub(crate) mod validate;

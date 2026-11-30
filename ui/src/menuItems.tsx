@@ -309,6 +309,7 @@ const baseMenu: MenuItem[] = [
                     { key: "certificates/certs/validate", label: "Validate" },
                     { key: "certificates/certs/generate-crl", label: "Download CRL" },
                     { key: "certificates/certs/generate-csr", label: "Generate CSR" },
+                    { key: "certificates/certs/timestamp", label: "Timestamp" },
                 ],
             },
             { key: "certificates/encrypt", label: "Encrypt" },
