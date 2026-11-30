@@ -329,7 +329,6 @@ pub fn get_crypto_algorithms() -> Result<JsValue, JsValue> {
     #[cfg(feature = "non-fips")]
     {
         variants.push(CryptographicAlgorithm::CoverCrypt);
-        variants.push(CryptographicAlgorithm::CoverCryptBulk);
     }
 
     if ec_list.iter().any(|o| o.value == "ed25519") {
