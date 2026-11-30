@@ -3,8 +3,8 @@
   "@id": "https://package.cosmian.com/kms/openvex/cosmian-kms",
   "author": "Cosmian KMS security team <tech@cosmian.com>",
   "role": "Document Creator",
-  "timestamp": "2026-11-25T12:48:00Z",
-  "version": 5,
+  "timestamp": "2026-11-30T09:00:00Z",
+  "version": 6,
   "tooling": "Hand-curated; checked by `mise run sbom:validate`. Bump version and timestamp on every change.",
   "statements": [
     {
@@ -22,6 +22,13 @@
       "products": [{ "@id": "pkg:cargo/crypto-bigint@0.5.5" }],
       "status": "under_investigation",
       "status_notes": "Scope: crypto-bigint 0.5.5 as compiled into the Cosmian KMS server and ckms. No 0.5.x patch exists (fixed in >= 0.7.6, which the workspace uses for 0.7.x). FIPS builds reach it only via elliptic-curve 0.13 (p256/p384) from jsonwebtoken 10.4 for JWT ES256/ES384 signature verification over public inputs. Non-FIPS builds also reach it via pgp 0.21 -> cx448 0.1.1, used for OpenPGP X448/Ed448 secret-key operations (crate/crypto/src/crypto/openpgp/mod.rs: component_session_key falls back to pgp DecryptionKey::decrypt for non-RSA keys); exploitability of that path is not yet assessed."
+    },
+    {
+      "vulnerability": { "name": "RUSTSEC-2026-0620" },
+      "products": [{ "@id": "pkg:cargo/curve25519-dalek@4.1.3" }],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "Scope: curve25519-dalek 4.1.3 as compiled into the Cosmian KMS server and ckms (all variants). The faulty code is the AVX-512 backend, which in 4.0.0-4.1.3 is compiled only with the nightly-only --cfg curve25519_dalek_backend=\"unstable_avx512\". No Cosmian build sets it: releases use a stable toolchain and either the default or the simd (AVX2) backend, both unaffected. Reached via ed25519-dalek (jsonwebtoken 10.4) and cosmian_crypto_core 11 (Covercrypt, non-FIPS)."
     }
   ]
 }

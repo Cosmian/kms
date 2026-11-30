@@ -35,6 +35,8 @@ pub(crate) async fn jwt_conf_with_token_in_secret_store() -> CosmianResult<Strin
 
     let template = load_client_config("jwt.toml", target);
     let mut conf = ClientConfig::from_toml(&template)?;
+    // The fixture URL host is 0.0.0.0, which Windows refuses to connect to (os error 10049).
+    conf.kms_config.http_config.server_url = format!("http://localhost:{}", target.server_port);
     conf.kms_config.http_config.access_token = Some(format!(
         "secret://localhost:{}/{secret_id}",
         store.server_port
