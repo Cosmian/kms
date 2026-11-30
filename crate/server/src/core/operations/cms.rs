@@ -186,6 +186,9 @@ pub(crate) struct CmsOpenOp;
 pub(crate) struct CmsOpenRequest {
     unique_identifier: UniqueIdentifier,
     cms: Vec<u8>,
+    /// The certificate linked to the key, when there is one: it makes a key that is not a
+    /// recipient fail every time instead of about 255 times in 256.
+    certificate: Option<X509>,
 }
 
 impl CryptoOpSpec for CmsOpenOp {
@@ -226,7 +229,7 @@ impl CryptoOpSpec for CmsOpenOp {
             ));
         }
         // One error for every failure of the decryption: no padding oracle.
-        cms::open(&request.cms, &key).map_err(|e| {
+        cms::open(&request.cms, &key, request.certificate.as_ref()).map_err(|e| {
             debug!("CMS open failed: {e}");
             KmsError::CryptographicError("CMS open: decryption failed".to_owned())
         })
@@ -444,10 +447,40 @@ pub(crate) async fn cms_open(
             "CMS open: the message is not an accepted EnvelopedData".to_owned(),
         )
     })?;
+    // The right to decrypt with the key is checked here, before the key or the message is used.
+    let key = Box::pin(retrieve_object_for_operation(
+        ObjectHandle::from(key_id),
+        KmipOperation::Decrypt,
+        kms,
+        user,
+    ))
+    .await?;
+    // The certificate is public data, found on behalf of the key owner and not checked for
+    // validity (old data stays readable). A key without a linked certificate is opened without
+    // the recipient check.
+    let certificate = if key.object().object_type() == ObjectType::PrivateKey {
+        match Box::pin(retrieve_certificate_for_private_key(
+            &key,
+            KmipOperation::Get,
+            kms,
+            key.owner_id(),
+        ))
+        .await
+        {
+            Ok(owm) => Some(kmip_certificate_to_openssl(owm.object())?),
+            Err(e) => {
+                debug!("CMS open: no certificate linked to the key: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     Box::pin(kms.perform_crypto_operation::<CmsOpenOp>(
         CmsOpenRequest {
             unique_identifier: UniqueIdentifier::TextString(key_id.to_owned()),
             cms: der,
+            certificate,
         },
         user,
     ))

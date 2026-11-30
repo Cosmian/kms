@@ -486,10 +486,12 @@ async fn a_wrong_key_or_a_tampered_envelope_gets_one_uniform_error() -> KResult<
     let der = unb64(&env, "cms");
     let wrong_key = key_uid(&kms, OTHER).await?;
     let right_key = key_uid(&kms, SIGNER).await?;
-    // the last bytes are the encrypted content: damage its padding
+    // The last 32 bytes are the two blocks of the encrypted content. CBC: flipping the last bit
+    // of the next-to-last block's last byte flips the last bit of the padding byte, which is
+    // then never a valid padding (a random damage is valid about once in 256 attempts).
     let mut tampered = der.clone();
-    let last = tampered.len() - 1;
-    tampered[last] ^= 0xff;
+    let at = tampered.len() - 17;
+    tampered[at] ^= 0x01;
     let mut answers = Vec::new();
     for (key, cms) in [(&wrong_key, &der), (&right_key, &tampered)] {
         let (status, body) = post(
@@ -505,6 +507,28 @@ async fn a_wrong_key_or_a_tampered_envelope_gets_one_uniform_error() -> KResult<
         assert_eq!(body["error"], "decryption_failed", "{body}");
     }
     assert_eq!(answers[0], answers[1]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_key_that_is_not_a_recipient_never_opens_the_message() -> KResult<()> {
+    let kms = make_kms(None).await?;
+    let owner = owner(&kms);
+    let wrong_key = key_uid(&kms, OTHER).await?;
+    let sealed = crate::core::operations::cms::cms_envelope(
+        &kms,
+        &[SIGNER.to_owned()],
+        b"for the signer only",
+        openssl::symm::Cipher::aes_256_cbc(),
+        &owner,
+    )
+    .await?;
+    // OpenSSL alone would answer garbage about once in 256 attempts (random content key)
+    for _ in 0..512 {
+        Box::pin(cms_open(&kms, &wrong_key, sealed.clone(), &owner))
+            .await
+            .unwrap_err();
+    }
     Ok(())
 }
 

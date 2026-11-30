@@ -328,17 +328,28 @@ pub fn check_envelope(der: &[u8]) -> CryptoResult<()> {
     check_envelope_algorithms(&cms.to_der()?)
 }
 
-/// Decrypt a CMS `EnvelopedData` with the RSA private key `key`: every recipient is tried, no
-/// certificate is needed. The caller should have run [`check_envelope`] first.
+/// Decrypt a CMS `EnvelopedData` with the RSA private key `key`. The caller should have run
+/// [`check_envelope`] first.
+///
+/// With the `certificate` of `key`, only the `RecipientInfo` that names it is used, so a key that
+/// is not a recipient is refused every time. Without it, every recipient is tried and OpenSSL
+/// answers a failed key transport with a random content key (RFC 3218 §2.3.2 countermeasure):
+/// the CBC padding is then valid about once in 256 attempts and garbage is returned instead of
+/// an error.
 ///
 /// # Errors
-/// Fails when `key` opens no recipient or the content cannot be decrypted. OpenSSL substitutes
-/// a random content key when the key transport fails, so this reveals nothing about which
-/// step failed.
-pub fn open(der: &[u8], key: &PKeyRef<Private>) -> CryptoResult<Zeroizing<Vec<u8>>> {
-    Ok(Zeroizing::new(
-        CmsContentInfo::from_der(der)?.decrypt_without_cert_check(key)?,
-    ))
+/// Fails when `key` opens no recipient or the content cannot be decrypted. The error does not
+/// reveal which step failed.
+pub fn open(
+    der: &[u8],
+    key: &PKeyRef<Private>,
+    certificate: Option<&X509>,
+) -> CryptoResult<Zeroizing<Vec<u8>>> {
+    let cms = CmsContentInfo::from_der(der)?;
+    Ok(Zeroizing::new(match certificate {
+        Some(certificate) => cms.decrypt(key, certificate)?,
+        None => cms.decrypt_without_cert_check(key)?,
+    }))
 }
 
 #[cfg(test)]
@@ -457,7 +468,7 @@ mod tests {
     fn envelope_round_trip_for_several_ciphers_and_recipients() {
         let (cert_a, key_a) = ca("a");
         let (cert_b, key_b) = ca("b");
-        let recipients = [cert_a, cert_b];
+        let recipients = [cert_a.clone(), cert_b.clone()];
         for cipher in [
             Cipher::aes_128_cbc(),
             Cipher::aes_192_cbc(),
@@ -465,13 +476,28 @@ mod tests {
         ] {
             let der = envelope(&recipients, b"secret", cipher).unwrap();
             check_envelope(&der).unwrap();
-            assert_eq!(open(&der, &key_a).unwrap().as_slice(), b"secret");
-            assert_eq!(open(&der, &key_b).unwrap().as_slice(), b"secret");
+            assert_eq!(
+                open(&der, &key_a, Some(&cert_a)).unwrap().as_slice(),
+                b"secret"
+            );
+            assert_eq!(
+                open(&der, &key_b, Some(&cert_b)).unwrap().as_slice(),
+                b"secret"
+            );
         }
-        let stranger = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
-        let der = envelope(&recipients, b"secret", Cipher::aes_256_cbc()).unwrap();
-        open(&der, &stranger).unwrap_err();
         envelope(&[], b"secret", Cipher::aes_256_cbc()).unwrap_err();
+    }
+
+    /// Without the certificate OpenSSL answers a key that is not a recipient with garbage about
+    /// once in 256 attempts; with it, the refusal is certain.
+    #[test]
+    fn a_key_that_is_not_a_recipient_is_always_refused_with_its_certificate() {
+        let (cert_a, _) = ca("a");
+        let (stranger_cert, stranger_key) = ca("stranger");
+        let der = envelope(&[cert_a], b"secret", Cipher::aes_256_cbc()).unwrap();
+        for _ in 0..512 {
+            open(&der, &stranger_key, Some(&stranger_cert)).unwrap_err();
+        }
     }
 
     #[test]
