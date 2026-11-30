@@ -52,7 +52,7 @@ echo "==> Building KMS server + ckms CLI..."
 kms_build_all
 
 kms_bin=$(get_kms_bin)
-CKMS_BIN=$(get_ckms_bin)
+ckms_bin=$(get_ckms_bin)
 
 # Complete fixtures from test_data, only scalar values changed. kms_stop (the EXIT trap) removes
 # _KMS_TMP_DIR and _KMS_SQLITE_DIR.
@@ -94,7 +94,7 @@ export_jsonl="$(mktemp -t audit-pg-e2e-export-XXXXXX.jsonl)"
 deadline=$((SECONDS + 30))
 destroy_seen=false
 while [ "${SECONDS}" -lt "${deadline}" ]; do
-  "${CKMS_BIN}" audit export \
+  "${ckms_bin}" audit export \
     --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
     --audit-instance-id "${INSTANCE_ID}" \
     >"${export_jsonl}" 2>/dev/null || true
@@ -128,7 +128,7 @@ fi
 deadline=$((SECONDS + 10))
 failure_seen=false
 while [ "${SECONDS}" -lt "${deadline}" ]; do
-  "${CKMS_BIN}" audit export \
+  "${ckms_bin}" audit export \
     --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
     --audit-instance-id "${INSTANCE_ID}" \
     >"${export_jsonl}" 2>/dev/null || true
@@ -164,7 +164,7 @@ rm -f "${export_jsonl}"
 # ── GUARD: ckms audit verify against the PostgreSQL backend ─────────────────
 
 echo "==> Verifying the PostgreSQL audit chain (instance_id=${INSTANCE_ID})..."
-verify_out=$("${CKMS_BIN}" audit verify \
+verify_out=$("${ckms_bin}" audit verify \
   --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
   --audit-instance-id "${INSTANCE_ID}")
 echo "${verify_out}"
@@ -177,7 +177,7 @@ echo "GUARD OK: PostgreSQL audit chain verified for instance_id=${INSTANCE_ID}."
 # ── GUARD: verify rejects an unknown instance_id (no vacuous success) ───────
 
 echo "==> Verifying that an unknown instance_id is rejected, not vacuously verified..."
-if "${CKMS_BIN}" audit verify \
+if "${ckms_bin}" audit verify \
   --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
   --audit-instance-id "${INSTANCE_ID}-does-not-exist" >/dev/null 2>&1; then
   echo "ERROR: ckms audit verify succeeded for an instance_id that was never seeded." >&2
@@ -215,7 +215,7 @@ echo "==> Restarting KMS: it must seal generation 0 and start generation 1..."
 kms_start_from_bin "${kms_bin}"
 
 export_jsonl="$(mktemp -t audit-pg-e2e-roll-XXXXXX.jsonl)"
-"${CKMS_BIN}" audit export \
+"${ckms_bin}" audit export \
   --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
   --audit-instance-id "${INSTANCE_ID}" \
   >"${export_jsonl}"
@@ -240,7 +240,7 @@ echo "GUARD OK: restart sealed generation 0 and recorded an audit:reanchor into 
 
 echo "==> Verifying across generations (generation 0 must fail, generation 1 must pass)..."
 set +e
-verify_out=$("${CKMS_BIN}" audit verify \
+verify_out=$("${ckms_bin}" audit verify \
   --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
   --audit-instance-id "${INSTANCE_ID}" 2>&1)
 verify_rc=$?

@@ -5,10 +5,10 @@
 #   source "${MISE_CONFIG_ROOT:-.}/.mise/lib/audit_e2e.sh"
 #
 # Provides:
-#   audit_exercise_kmip_ops          — Create/Encrypt/Decrypt/Revoke/Destroy + 1 deliberate
+#   audit_exercise_kmip_ops         — Create/Encrypt/Decrypt/Revoke/Destroy + 1 deliberate
 #                                      Failure; sets AUDIT_SYM_UID
 #   audit_assert_events_jsonl <file> — event count, required fields, Success+Failure
-#                                      coverage, and per-operation lifecycle coverage
+#                                       coverage, and per-operation lifecycle coverage
 
 [ -n "${_MISE_AUDIT_E2E_SH_LOADED:-}" ] && return 0
 _MISE_AUDIT_E2E_SH_LOADED=1
