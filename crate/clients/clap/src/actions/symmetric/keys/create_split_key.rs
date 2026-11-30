@@ -17,10 +17,13 @@ use crate::{
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
-/// Split an existing symmetric key into multiple shares using XOR-based split knowledge.
+/// Split an existing symmetric key into multiple shares (split knowledge).
 ///
-/// The key is split into `--total-parts` shares using XOR (n-of-n). All shares are
-/// required to reconstruct the original key — there is no configurable threshold.
+/// The key is split into `--total-parts` (alias `--parts`) shares. With the default `xor`
+/// method all shares are required to reconstruct the key (n-of-n). With
+/// `--method polynomial-gf28` (Shamir sharing over GF(2^8)), any `--threshold` of the shares
+/// rebuild the key (M-of-N). Giving a `--threshold` below `--total-parts` selects
+/// `polynomial-gf28` when no `--method` is given.
 ///
 /// By default this is a **generic split**: all shares are owned by the calling user.
 ///
@@ -41,6 +44,7 @@ use crate::{
 ///
 /// Example:
 ///   `ckms sym keys create-split-key --key-id <KEY_UID> --total-parts 3`
+///   `ckms sym keys create-split-key --key-id <KEY_UID> --parts 5 --threshold 3`
 ///   `ckms sym keys create-split-key --key-id <KEY_UID> --ceremony`
 #[derive(Parser)]
 #[clap(verbatim_doc_comment)]
@@ -49,16 +53,22 @@ pub struct CreateSplitKeyAction {
     #[clap(long = "key-id", short = 'k', required = true)]
     pub key_id: String,
 
-    /// Total number of share objects to create (n >= 2). All shares are required to
-    /// reconstruct the key (XOR n-of-n, no configurable threshold). Ignored when
+    /// Total number of share objects to create (N >= 2, at most 255). Ignored when
     /// ceremony mode is enabled for an eligible Crypto Officer candidate (or by the
     /// server's global `require_ceremony` setting); otherwise the requested count is used.
-    #[clap(long, short = 'p', default_value = "2")]
+    #[clap(long, short = 'p', visible_alias = "parts", default_value = "2")]
     pub total_parts: i32,
 
-    /// The splitting method. Accepted value: `xor` (XOR n-of-n, all shares required).
-    #[clap(long, short = 'm', default_value = "xor")]
-    pub method: SplitKeyMethodArg,
+    /// Number of shares (M, 2 <= M <= N) required to reconstruct the key.
+    /// Defaults to `--total-parts` (all shares required).
+    #[clap(long, short = 't')]
+    pub threshold: Option<i32>,
+
+    /// The splitting method. Accepted values: `xor` (n-of-n, all shares required) and
+    /// `polynomial-gf28` (Shamir M-of-N, alias `shamir`). Defaults to `xor`, or to
+    /// `polynomial-gf28` when `--threshold` is below `--total-parts`.
+    #[clap(long, short = 'm')]
+    pub method: Option<SplitKeyMethodArg>,
 
     /// Stamp the `x-cosmian-crypto-officer-ceremony` vendor attribute on the key
     /// before splitting. When ceremony mode is enabled for an eligible Crypto Officer
@@ -73,6 +83,7 @@ pub struct CreateSplitKeyAction {
 #[derive(Clone, Debug)]
 pub enum SplitKeyMethodArg {
     Xor,
+    PolynomialGf28,
 }
 
 impl std::str::FromStr for SplitKeyMethodArg {
@@ -81,7 +92,10 @@ impl std::str::FromStr for SplitKeyMethodArg {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().replace('_', "-").as_str() {
             "xor" => Ok(Self::Xor),
-            other => Err(format!("unknown split key method `{other}`. Accepted: xor")),
+            "polynomial-gf28" | "polynomial-sharing-gf28" | "shamir" => Ok(Self::PolynomialGf28),
+            other => Err(format!(
+                "unknown split key method `{other}`. Accepted: xor, polynomial-gf28"
+            )),
         }
     }
 }
@@ -90,6 +104,7 @@ impl From<&SplitKeyMethodArg> for SplitKeyMethod {
     fn from(arg: &SplitKeyMethodArg) -> Self {
         match arg {
             SplitKeyMethodArg::Xor => Self::XOR,
+            SplitKeyMethodArg::PolynomialGf28 => Self::PolynomialSharingGf28,
         }
     }
 }
@@ -131,12 +146,18 @@ impl CreateSplitKeyAction {
             false
         };
 
+        let threshold = self.threshold.unwrap_or(self.total_parts);
+        let method = match &self.method {
+            Some(method) => SplitKeyMethod::from(method),
+            None if threshold < self.total_parts => SplitKeyMethod::PolynomialSharingGf28,
+            None => SplitKeyMethod::XOR,
+        };
         let request = CreateSplitKey {
             object_type: kmip_objects::ObjectType::SymmetricKey,
             unique_identifier: Some(UniqueIdentifier::TextString(self.key_id.clone())),
             split_key_parts: self.total_parts,
-            split_key_threshold: self.total_parts, /* XOR n-of-n: threshold always equals total parts */
-            split_key_method: SplitKeyMethod::from(&self.method),
+            split_key_threshold: threshold,
+            split_key_method: method,
             prime_field_size: None,
             attributes: None,
             protection_storage_masks: None,
@@ -183,15 +204,17 @@ impl CreateSplitKeyAction {
             }
         };
         let share_count = response.unique_identifier.len();
+        // A ceremony split is always n-of-n, whatever threshold was requested.
+        let detail = if self.ceremony {
+            " — ceremony mode: shares distributed to CO candidates, all required".to_owned()
+        } else if threshold < self.total_parts {
+            format!(" — any {threshold} of them reconstruct the key")
+        } else {
+            " — all required to reconstruct the key".to_owned()
+        };
         let mut stdout = console::Stdout::new(&format!(
-            "Key {} successfully split into {} share(s) (XOR n-of-n){}.",
+            "Key {} successfully split into {share_count} share(s){detail}.",
             self.key_id,
-            share_count,
-            if self.ceremony {
-                " — ceremony mode: shares distributed to CO candidates"
-            } else {
-                ""
-            },
         ));
         stdout.set_unique_identifiers(&response.unique_identifier);
         stdout.write()?;
