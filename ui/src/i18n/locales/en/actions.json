@@ -2225,6 +2225,24 @@
         "roleSaved": "Role {{name}} saved",
         "roleResponseTitle": "Signing role"
     },
+    "certificateExpiry": {
+        "title": "Certificate expiry",
+        "intro": "List the certificates you can see that expire within a number of days, soonest first. Red: a week or less (or expired), orange: a month or less, yellow: later.",
+        "filters": "Filters",
+        "days": "Expires within (days)",
+        "daysHelp": "Certificates already expired are listed too.",
+        "issuer": "Issuer certificate ID",
+        "subjectContains": "Subject contains",
+        "list": "List certificates",
+        "results": "Certificates ({{total}})",
+        "colUid": "ID",
+        "colSubject": "Subject",
+        "colExpiry": "Expires",
+        "colDays": "Days left",
+        "colIssuer": "Issuer",
+        "colState": "State",
+        "responseTitle": "Response"
+    },
     "events": {
         "title": "Event notifications",
         "intro": "Push key lifecycle events (created, activated, rotated, revoked, destroyed, expiring) as signed CloudEvents to HTTPS webhooks instead of polling the server.",

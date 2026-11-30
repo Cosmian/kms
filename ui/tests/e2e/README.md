@@ -218,7 +218,20 @@ graph LR
     C --> D[Navigate Export]
     D --> E[Navigate Revoke]
     E --> F[Navigate Destroy]
+    F --> G[Navigate Expiry]
 ```
+
+### certificate-expiry
+
+```mermaid
+graph LR
+    A[Expiry page] --> B[Window 3650 days]
+    B --> C[Search]
+    C --> D[Result table + total, no error]
+```
+
+Needs no events configuration: the page lists the certificates the caller can see
+(`GET /certificates`).
 
 ### cert-lifecycle
 

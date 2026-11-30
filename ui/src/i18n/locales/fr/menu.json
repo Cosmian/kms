@@ -124,6 +124,7 @@
     "certificates/certs/revoke": "Révoquer",
     "certificates/certs/destroy": "Détruire",
     "certificates/certs/validate": "Valider",
+    "certificates/certs/expiry": "Expiration",
     "certificates/certs/generate-crl": "Télécharger la CRL",
     "certificates/certs/generate-csr": "Générer une CSR",
     "certificates/encrypt": "Chiffrer",

@@ -2225,6 +2225,24 @@
         "roleSaved": "角色 {{name}} 已保存",
         "roleResponseTitle": "签名角色"
     },
+    "certificateExpiry": {
+        "title": "证书到期",
+        "intro": "列出您可见的、在指定天数内到期的证书，按到期时间由近到远排序。红色：一周内（或已过期），橙色：一个月内，黄色：更晚。",
+        "filters": "筛选",
+        "days": "到期天数内",
+        "daysHelp": "已过期的证书也会列出。",
+        "issuer": "颁发者证书 ID",
+        "subjectContains": "主题包含",
+        "list": "列出证书",
+        "results": "证书（{{total}}）",
+        "colUid": "ID",
+        "colSubject": "主题",
+        "colExpiry": "到期时间",
+        "colDays": "剩余天数",
+        "colIssuer": "颁发者",
+        "colState": "状态",
+        "responseTitle": "响应"
+    },
     "events": {
         "title": "事件通知",
         "intro": "将密钥生命周期事件（创建、激活、轮换、吊销、销毁、即将过期）以签名的 CloudEvents 推送到 HTTPS Webhook，无需轮询服务器。",

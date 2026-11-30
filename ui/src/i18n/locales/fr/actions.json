@@ -2225,6 +2225,24 @@
         "roleSaved": "Rôle {{name}} enregistré",
         "roleResponseTitle": "Rôle de signature"
     },
+    "certificateExpiry": {
+        "title": "Expiration des certificats",
+        "intro": "Liste les certificats visibles qui expirent dans un nombre de jours donné, du plus proche au plus lointain. Rouge : une semaine ou moins (ou expiré), orange : un mois ou moins, jaune : plus tard.",
+        "filters": "Filtres",
+        "days": "Expire dans (jours)",
+        "daysHelp": "Les certificats déjà expirés sont aussi listés.",
+        "issuer": "ID du certificat émetteur",
+        "subjectContains": "Le sujet contient",
+        "list": "Lister les certificats",
+        "results": "Certificats ({{total}})",
+        "colUid": "ID",
+        "colSubject": "Sujet",
+        "colExpiry": "Expire le",
+        "colDays": "Jours restants",
+        "colIssuer": "Émetteur",
+        "colState": "État",
+        "responseTitle": "Réponse"
+    },
     "events": {
         "title": "Notifications d'événements",
         "intro": "Pousse les événements du cycle de vie des clés (création, activation, rotation, révocation, destruction, expiration) sous forme de CloudEvents signés vers des webhooks HTTPS, sans interrogation du serveur.",

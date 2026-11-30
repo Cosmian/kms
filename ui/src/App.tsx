@@ -21,6 +21,7 @@ import CertificateGenerateCsrForm from "./actions/Certificates/CertificateGenera
 import CertificateImportForm from "./actions/Certificates/CertificateImport";
 import CertificateReCertifyForm from "./actions/Certificates/CertificateReCertify";
 import CertificateValidateForm from "./actions/Certificates/CertificateValidate";
+import CertificateExpiryForm from "./actions/Certificates/CertificateExpiry";
 import AwsExportKeyMaterialForm from "./actions/CloudProviders/AwsExportKeyMaterial";
 import ImportAwsKekForm from "./actions/CloudProviders/AwsImportKek";
 import ExportAzureBYOKForm from "./actions/CloudProviders/AzureExportByok";
@@ -487,6 +488,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="certs/revoke" element={<RevokeForm objectType="certificate" />} />
                             <Route path="certs/destroy" element={<DestroyForm objectType="certificate" />} />
                             <Route path="certs/validate" element={<CertificateValidateForm />} />
+                            <Route path="certs/expiry" element={<CertificateExpiryForm />} />
                             <Route path="certs/generate-crl" element={<CertificateGenerateCrlForm />} />
                             <Route path="certs/generate-csr" element={<CertificateGenerateCsrForm />} />
                             <Route path="encrypt" element={<CertificateEncryptForm />} />
