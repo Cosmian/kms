@@ -1,0 +1,90 @@
+# CMS signatures and envelopes (RFC 5652)
+
+The KMS creates and checks **Cryptographic Message Syntax** ([RFC 5652]) structures with keys that
+never leave it: a `SignedData` signed by a KMS private key, and an `EnvelopedData` that only the
+holder of a KMS RSA private key can open. Both are the formats behind S/MIME, `.p7s`/`.p7m` files,
+and document or firmware signing, and are interoperable with `openssl cms`.
+
+## Endpoints
+
+All endpoints take and return JSON on the main KMS listener, authenticate like `/v1/crypto/*`, and
+carry binary fields as base64url without padding ([RFC 4648], Section 5). The body is limited to
+8 MiB (about 6 MiB of content).
+
+| Endpoint | Request fields | Answer |
+|---|---|---|
+| `POST /v1/cms/sign` | `signing_key_id`, `data`, `detached` (default `false`), `hash_algorithm` (`SHA-256` default, `SHA-384`, `SHA-512`) | `cms`: DER `SignedData` carrying the certificate linked to the key |
+| `POST /v1/cms/verify` | `cms`, `data` (detached signatures only), `ca_certificate_id` | `valid`, `signer_subject`, `signing_time` |
+| `POST /v1/cms/envelope` | `recipient_certificate_ids`, `data`, `content_encryption_algorithm` (`AES-256-CBC` default, `AES-192-CBC`, `AES-128-CBC`) | `cms`: DER `EnvelopedData` |
+| `POST /v1/cms/open` | `recipient_private_key_id`, `cms` | `data`: the decrypted content |
+
+- **Sign** and **open** are subject to the checks of KMIP `Sign` and `Decrypt`: the caller needs
+  the `sign` (respectively `decrypt`) right on the key, the key must be Active (open also accepts
+  Deactivated and Compromised keys, like `Decrypt`) and carry the matching usage mask, and the
+  algorithm policy and usage limits apply. The signing key must be an RSA or
+  elliptic-curve key held by the KMS (not in an HSM) whose certificate is linked to it.
+- **Envelope** needs the `get` right on every recipient certificate, which must be Active and
+  within its validity period. An RSA recipient receives the content key wrapped with RSAES-OAEP
+  (SHA-256); an elliptic-curve recipient uses ECDH where the build allows it.
+- **Verify** checks every signature, then the signer certificate chain against the trusted CA
+  certificate `ca_certificate_id` (a root or an intermediate CA, or the certificate itself for a
+  self-signed signer). Revocation is **not** checked, and `signing_time` is claimed by the signer: it is
+  not a trusted time-stamp. A signature that does not verify answers `200` with `valid: false`; a
+  body that is not a usable `SignedData` answers `400`.
+- **Open** answers one uniform error for every decryption failure (wrong key, tampered or
+  malformed message) so the endpoint is not a padding oracle. Only `EnvelopedData` with the
+  algorithms above is accepted, and is checked before the key is used.
+
+## `ckms cms`
+
+```bash
+# Sign (attached) and verify
+ckms cms sign --key-id <private-key-id> --in document.pdf --out document.pdf.p7s
+ckms cms verify --cms document.pdf.p7s --ca-certificate-id <ca-cert-id>
+
+# Detached signature
+ckms cms sign --key-id <private-key-id> --in document.pdf --out document.pdf.p7s --detached
+ckms cms verify --cms document.pdf.p7s --in document.pdf --ca-certificate-id <ca-cert-id>
+
+# Encrypt for one or several certificates, and open with the private key
+ckms cms envelope --recipient-cert-id <cert-id> --in secret.bin --out secret.p7m
+ckms cms open --key-id <private-key-id> --in secret.p7m --out secret.bin
+```
+
+The private key needs the `sign` and `decrypt` usages: a key pair created by `ckms certificates
+certify --generate-key-pair` gets them with `ckms attributes set --id <key-id> --key-usage sign
+--key-usage decrypt`.
+
+## Interoperability with `openssl cms`
+
+A signature made by the KMS is verified with OpenSSL, and the other way round:
+
+```bash
+ckms certificates export --certificate-id <ca-cert-id> --format pem ca.pem
+ckms cms sign --key-id <private-key-id> --in data.bin --out data.p7s --detached
+openssl cms -verify -inform DER -in data.p7s -content data.bin -CAfile ca.pem -binary -out /dev/null
+
+# an envelope made with OpenSSL is opened by the KMS (RSA-OAEP with SHA-256)
+openssl cms -encrypt -binary -aes-256-cbc -in data.bin -outform DER -out theirs.p7m \
+  -recip cert.pem -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+ckms cms open --key-id <private-key-id> --in theirs.p7m --out data.out
+```
+
+An envelope made by the KMS is decrypted with
+`openssl cms -decrypt -inform DER -in secret.p7m -inkey key.pem -recip cert.pem`.
+
+## Web UI
+
+**Certificates > CMS** offers the four operations as tabs. Files are read in the browser and
+sent to the KMS; the result is downloaded.
+
+## REST example
+
+```bash
+curl --cacert kms-ca.pem -H "Authorization: Bearer <TOKEN>" -H "Content-Type: application/json" \
+  -d '{"signing_key_id":"<private-key-id>","data":"'"$(base64 < data.bin | tr '+/' '-_' | tr -d '=\n')"'"}' \
+  https://kms.example.com:9998/v1/cms/sign
+```
+
+[RFC 5652]: https://www.rfc-editor.org/rfc/rfc5652
+[RFC 4648]: https://www.rfc-editor.org/rfc/rfc4648
