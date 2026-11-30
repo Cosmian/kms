@@ -382,6 +382,8 @@ sequenceDiagram
 
 All four tasks delegate to the same underlying test harness; only the target backend changes.
 
+`test:cloud:secret-cosmian-kms` registers its secret and reads the returned `UniqueIdentifier` through `.mise/scripts/lib/kmip_json.py` (`post`, `find`), the shared KMIP JSON-TTLV helper.
+
 ### Architecture Overview
 
 ```mermaid
@@ -1564,6 +1566,8 @@ graph TB
     KMS16 <--> |PKCS#11| VeraCrypt
 ```
 
+`test:interop:jose` posts its KMIP `Get` requests and extracts key material through `.mise/scripts/lib/kmip_json.py` (`post`, `find`), the shared KMIP JSON-TTLV helper.
+
 ### Sequence Diagram (JOSE example; others analogous)
 
 ```mermaid
@@ -2212,6 +2216,7 @@ sequenceDiagram
 - Release images before 5.17.0 only accept a PKCS#12 server identity; Redis releases before 5.29.0 may leave a Findex tag that the stored record lost, which `populate_db.sh verify --legacy-locate` tolerates.
 - Redis-findex databases written before 5.12.0 are refused by design and skipped.
 - `.mise/scripts/test/db/populate_db.sh` (bash + `ckms` + curl) fills each old DB with every object kind and operation and re-verifies it; per-version coverage lands in `coverage-<backend>[-new].tsv`.
+- `verify_db_upgrade.py` and `generate_db_migration_fixtures.sh` (bulk and Redis junk seeding) send their KMIP JSON-TTLV through the shared stdlib helper `.mise/scripts/lib/kmip_json.py` (transport, response search, payload builders, cross-version attribute normalization); the task first runs its self-check `python3 .mise/scripts/lib/test_kmip_json.py`.
 - CI: the `db:upgrade` leg (`ci-paths.toml`) runs every release on schedule, tag and dispatch only, never on PRs; the `packaging-docker.yml` image gate runs `--new-image ... --old-version nightly`.
 
 Each cell seeds the database through `/kmip/2_1` and `/access/grant` over mTLS. `verify_db_upgrade.py seed` uses the same recipes for the deterministic `mig_*`/`bulk_*` set and seeded-random `rnd_*` layer, validates the old server, and writes one snapshot containing attributes, user tags, material digests, grants, Locate results, ciphertexts, signatures, and explicit optional-feature skips. `verify` checks the candidate and its restart; post-upgrade canary data is added to that snapshot without changing the pre-upgrade expectations. The old server then checks the untouched cold backup, including the canary's absence.

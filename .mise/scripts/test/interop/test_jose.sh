@@ -20,6 +20,7 @@ init_build_env "$@"
 setup_test_logging
 
 HELPER="${SCRIPT_DIR}/jose_interop_helper.py"
+KMIP_JSON="${SCRIPT_DIR}/../../lib/kmip_json.py"
 
 # ── Configuration ────────────────────────────────────────────────────────────
 KMS_PORT=9990
@@ -61,28 +62,15 @@ json_bool() {
   printf '%s' "$1" | grep -oE "\"$2\":(true|false)" | head -1 | sed 's/.*://'
 }
 
-# Extract a TextString value by KMIP tag name from a JSON-TTLV response.
-kmip_tag() {
-  printf '%s' "$1" |
-    grep -o "\"tag\":\"$2\",\"type\":\"TextString\",\"value\":\"[^\"]*\"" |
-    grep -o '"value":"[^"]*"' |
-    sed 's/"value":"//;s/"$//'
-}
-
 # Extract a ByteString value (hex-encoded key material) from a JSON-TTLV response.
 kmip_bytestring() {
-  printf '%s' "$1" |
-    grep -o "\"tag\":\"$2\",\"type\":\"ByteString\",\"value\":\"[^\"]*\"" |
-    grep -o '"value":"[^"]*"' |
-    sed 's/"value":"//;s/"$//'
+  printf '%s' "$1" | python3 "${KMIP_JSON}" find "$2"
 }
 
 # POST JSON to the KMIP 2.1 endpoint and return the full response body.
 # NOTE: Only used for key EXPORT (Get), never for key creation.
 kmip_post() {
-  curl -sS -X POST "${KMS_URL}/kmip/2_1" \
-    -H "Content-Type: application/json" \
-    -d "$1"
+  python3 "${KMIP_JSON}" post --url "${KMS_URL}" "$1"
 }
 
 # POST JSON to /v1/crypto/<endpoint> and return the full response body.

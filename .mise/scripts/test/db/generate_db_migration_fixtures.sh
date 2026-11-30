@@ -192,36 +192,14 @@ start_db() {
 }
 
 populate_bulk_kmip() {
-  python3 - "$1" <<'PY'
-import json
+  python3 - "$1" "${REPO_ROOT}/.mise/scripts/lib" <<'PY'
 import sys
-import urllib.request
+from functools import partial
 
-url = f"http://127.0.0.1:{sys.argv[1]}/kmip/2_1"
+sys.path.insert(0, sys.argv[2])
+from kmip_json import post, tag_attribute as tag_attr
 
-
-def kmip(payload: dict) -> dict:
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return json.loads(resp.read().decode())
-
-
-def tag_attr(tags: list[str]) -> dict:
-    return {
-        "tag": "Attribute",
-        "value": [
-            {"tag": "VendorIdentification", "type": "TextString", "value": "cosmian"},
-            {"tag": "AttributeName", "type": "TextString", "value": "tag"},
-            {"tag": "AttributeValue", "type": "TextString", "value": json.dumps(tags)},
-        ],
-    }
-
-
+kmip = partial(post, f"http://127.0.0.1:{sys.argv[1]}")
 active_date = {"tag": "ActivationDate", "type": "DateTime", "value": "2024-01-01T00:00:00Z"}
 
 for uid, bits, tags in [
@@ -624,57 +602,20 @@ generate_sql_fixture() {
 populate_redis_junk() {
   local kms_address
   kms_address="$(docker port "${KMS_NAME}" 9998/tcp)"
-  python3 - "${kms_address##*:}" <<'PY'
-import json
+  python3 - "${kms_address##*:}" "${REPO_ROOT}/.mise/scripts/lib" <<'PY'
 import sys
-import urllib.request
 
-url = f"http://127.0.0.1:{sys.argv[1]}/kmip/2_1"
-active_date = {"tag": "ActivationDate", "type": "DateTime", "value": "2024-01-01T00:00:00Z"}
+sys.path.insert(0, sys.argv[2])
+from kmip_json import build_import, post
 
-
-def import_opaque(uid: str, tags: list[str]) -> None:
-    payload = {
-        "tag": "Import",
-        "value": [
-            {"tag": "UniqueIdentifier", "type": "TextString", "value": uid},
-            {"tag": "ObjectType", "type": "Enumeration", "value": "OpaqueObject"},
-            {"tag": "ReplaceExisting", "type": "Boolean", "value": False},
-            {"tag": "Attributes", "value": [
-                {"tag": "ObjectType", "type": "Enumeration", "value": "OpaqueObject"},
-                active_date,
-                {
-                    "tag": "Attribute",
-                    "value": [
-                        {"tag": "VendorIdentification", "type": "TextString", "value": "cosmian"},
-                        {"tag": "AttributeName", "type": "TextString", "value": "tag"},
-                        {"tag": "AttributeValue", "type": "TextString", "value": json.dumps(tags)},
-                    ],
-                },
-            ]},
-            {"tag": "OpaqueObject", "value": [
-                {"tag": "OpaqueDataType", "type": "Enumeration", "value": "Unknown"},
-                {"tag": "OpaqueDataValue", "type": "ByteString", "value": "01020304"},
-            ]},
-        ],
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        resp.read()
-
-
+url = f"http://127.0.0.1:{sys.argv[1]}"
 for uid, tags in [
     ("junk_bad_json", ["junk", "_cert"]),
     ("junk_wrong_shape_json", ["junk"]),
     ("junk_bad_cert_der", ["junk", "_cert"]),
     ("junk_non_cert_tagged_cert", ["junk", "_cert"]),
 ]:
-    import_opaque(uid, tags)
+    post(url, build_import(uid, "OpaqueObject", "01020304", tags))
 PY
   fixture_ckms sym keys create --number-of-bits 256 --algorithm aes --tag junk junk_missing_kek
   fixture_ckms sym keys create --number-of-bits 128 --algorithm aes --tag junk \
