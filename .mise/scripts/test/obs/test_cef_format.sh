@@ -51,7 +51,7 @@ echo "==> Building KMS server + ckms CLI..."
 kms_build_all
 
 kms_bin=$(get_kms_bin)
-CKMS_BIN=$(get_ckms_bin)
+ckms_bin=$(get_ckms_bin)
 
 # ── Start KMS server with audit logging ───────────────────────────────────────
 
@@ -117,7 +117,7 @@ fi
 
 CEF_EXPORT="$(mktemp -t kms-cef-XXXXXX.txt)"
 echo "==> Exporting audit log as CEF..."
-"${CKMS_BIN}" audit export \
+"${ckms_bin}" audit export \
   --path "${AUDIT_JSONL}" \
   --format cef \
   >"${CEF_EXPORT}" 2>/dev/null

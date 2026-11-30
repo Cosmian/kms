@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # .mise/lib/ckms.sh — Shared ckms CLI invocation helpers.
 #
-# Reads CKMS_BIN (defaults to get_ckms_bin) and KMS_CKMS_CONF (set by kms_write_ckms_conf).
+# Reads CKMS_BIN (set by kms_build_cli / kms_build_all) and KMS_CKMS_CONF (set by kms_write_ckms_conf).
 #
 # Provides:
 #   ckms <args...>          — run ckms with --conf-path "${KMS_CKMS_CONF}"
@@ -18,13 +18,9 @@ if [ -z "${_MISE_COMMON_SH_LOADED:-}" ]; then
   # shellcheck source=.mise/lib/common.sh
   source "${_CKMS_LIB_DIR}/common.sh"
 fi
-if [ -z "${_MISE_KMS_BUILD_SH_LOADED:-}" ]; then
-  # shellcheck source=.mise/lib/kms_build.sh
-  source "${_CKMS_LIB_DIR}/kms_build.sh"
-fi
 
 ckms() {
-  "${CKMS_BIN:-$(get_ckms_bin)}" --conf-path "${KMS_CKMS_CONF:?}" "$@"
+  "${CKMS_BIN:?}" --conf-path "${KMS_CKMS_CONF:?}" "$@"
 }
 
 ckms_run() {
@@ -36,10 +32,9 @@ ckms_json() {
 }
 
 ckms_run_fail() {
-  local bin="${CKMS_BIN:-$(get_ckms_bin)}"
-  : "${KMS_CKMS_CONF:?}"
-  [ -x "${bin}" ] || print_error "ckms binary not found: ${bin}"
-  if "${bin}" --conf-path "${KMS_CKMS_CONF}" "$@" 2>/dev/null; then
+  : "${CKMS_BIN:?}" "${KMS_CKMS_CONF:?}"
+  [ -x "${CKMS_BIN}" ] || print_error "ckms binary not found: ${CKMS_BIN}"
+  if "${CKMS_BIN}" --conf-path "${KMS_CKMS_CONF}" "$@" 2>/dev/null; then
     print_error "expected ckms command to fail: $*"
   fi
 }

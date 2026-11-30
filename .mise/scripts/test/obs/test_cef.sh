@@ -49,7 +49,7 @@ echo "==> Building KMS server + ckms CLI..."
 kms_build_all
 
 kms_bin=$(get_kms_bin)
-CKMS_BIN=$(get_ckms_bin)
+ckms_bin=$(get_ckms_bin)
 
 # ── Start KMS server with audit logging ───────────────────────────────────────
 
@@ -160,7 +160,7 @@ fi
 
 echo "==> Exporting audit events as CEF (kms-version=${KMS_VERSION})..."
 CEF_OUTPUT="$(mktemp -t cef-export-XXXXXX.txt)"
-"${CKMS_BIN}" audit export \
+"${ckms_bin}" audit export \
   --path "${AUDIT_JSONL}" \
   --format cef \
   --kms-version "${KMS_VERSION}" \
