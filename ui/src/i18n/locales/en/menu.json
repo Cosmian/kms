@@ -142,6 +142,7 @@
     "access-rights/crypto-officer": "Crypto Officer",
     "hsm-status": "HSM Status",
     "server-health": "Server Health",
+    "inventory": "Inventory",
     "kv-secrets": "Secrets (KV)",
     "hyperscalers": "Hyperscalers",
     "azure": "Azure",

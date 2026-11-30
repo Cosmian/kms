@@ -2224,5 +2224,31 @@
         "saveRole": "Save role",
         "roleSaved": "Role {{name}} saved",
         "roleResponseTitle": "Signing role"
+    },
+    "inventory": {
+        "title": "Cryptographic Inventory",
+        "intro": "Inventory (CycloneDX CBOM) of the keys and certificates you can see, with a quantum-vulnerability verdict per asset (NIST IR 8547): vulnerable (RSA, ECC, DH), at risk (AES-128, hybrid schemes) or safe (ML-KEM, ML-DSA, SLH-DSA, AES-192/256). Key material is never exported.",
+        "refresh": "Refresh",
+        "download": "Download CBOM",
+        "filterOwner": "Owner",
+        "filterTags": "Tags (comma-separated)",
+        "filterState": "State",
+        "errorLoading": "Error loading the inventory: {{error}}",
+        "colName": "Name",
+        "colType": "Type",
+        "colAlgorithm": "Algorithm",
+        "colState": "State",
+        "colQuantum": "Quantum safety",
+        "colTags": "Tags",
+        "colHsm": "HSM",
+        "yes": "Yes",
+        "no": "No",
+        "countTotal": "Assets",
+        "safety": {
+            "vulnerable": "Vulnerable",
+            "at-risk": "At risk",
+            "safe": "Safe",
+            "unknown": "Unknown"
+        }
     }
 }

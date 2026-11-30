@@ -776,6 +776,20 @@ graph LR
     K["Proxy 503, own body"] --> L["Red marker<br/>Layout still renders"]
 ```
 
+### inventory-flow
+
+Tests the Cryptographic Inventory page (`/ui/inventory`, `GET /v1/inventory/cbom`). The first test
+reads the real server; the
+others mock the endpoint to reach states a plain test server cannot produce (several pages, a
+quantum-vulnerable mix, a refusal).
+
+```mermaid
+graph LR
+    A[Real server] --> B["Page lists the assets<br/>Counts add up"]
+    C["Mocked two pages"] --> D["Pages merged<br/>Verdict counts per asset"]
+    E["Mocked 401"] --> F["Error alert shown<br/>Layout still renders"]
+```
+
 ### sitemap
 
 ```mermaid
