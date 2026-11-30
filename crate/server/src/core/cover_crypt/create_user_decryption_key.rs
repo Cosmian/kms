@@ -58,6 +58,10 @@ pub(crate) async fn create_user_decryption_key(
         if owm.state() != State::Active && owm.state() != State::PreActive {
             continue;
         }
+        // A disabled master key derives no user key.
+        if owm.is_disabled() {
+            continue;
+        }
 
         if owm.object().object_type() != ObjectType::PrivateKey {
             continue;

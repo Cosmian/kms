@@ -650,3 +650,82 @@ async fn test_wrap_unwrap_refuse_deactivated_key_with_key_disabled() -> KResult<
     );
     Ok(())
 }
+
+/// Issue #1363: a key disabled by the kill-switch is refused with `KeyDisabled` by wrap and
+/// unwrap, and works again (same ciphertext) once enabled.
+#[tokio::test]
+async fn test_wrap_unwrap_refuse_admin_disabled_key_until_enabled() -> KResult<()> {
+    use crate::core::operations::disable_key::{KeyDisableRequest, set_keys_disabled};
+
+    log_init(option_env!("RUST_LOG"));
+    let kms = test_kms().await?;
+    let owner = UserId::from("ekm_owner");
+    let kek_id = kms
+        .create(
+            symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                EMPTY_TAGS,
+                false,
+                None,
+            )?,
+            &owner,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    let value =
+        URL_SAFE_NO_PAD.encode(hex::decode("00112233445566778899AABBCCDDEEFF").expect("hex"));
+    let request_context = || RequestContext {
+        request_id: Some("test-disabled".to_owned()),
+        correlation_id: "test-disabled-corr".to_owned(),
+        pool_name: "test-pool".to_owned(),
+    };
+    let wrap = || WrapKeyRequest {
+        request_context: request_context(),
+        alg: WrapAlgorithm::A256KWP,
+        value: value.clone(),
+    };
+    let toggle = |disabled| {
+        set_keys_disabled(
+            &kms,
+            KeyDisableRequest {
+                unique_identifier: Some(kek_id.clone()),
+                tags: None,
+            },
+            disabled,
+            &owner,
+        )
+    };
+
+    let wrapped = wrap_key_handler(&kms, &kek_id, &owner, wrap())
+        .await
+        .expect("an enabled key wraps");
+    toggle(true).await?;
+
+    let wrap_err = wrap_key_handler(&kms, &kek_id, &owner, wrap())
+        .await
+        .expect_err("a disabled key must not wrap");
+    assert!(wrap_err.to_string().contains("KeyDisabled"), "{wrap_err}");
+    let unwrap_request = || UnwrapKeyRequest {
+        request_context: request_context(),
+        alg: WrapAlgorithm::A256KWP,
+        value: wrapped.value.clone(),
+    };
+    let unwrap_err = unwrap_key_handler(&kms, &kek_id, &owner, unwrap_request())
+        .await
+        .expect_err("a disabled key must not unwrap");
+    assert!(
+        unwrap_err.to_string().contains("KeyDisabled"),
+        "{unwrap_err}"
+    );
+
+    toggle(false).await?;
+    let unwrapped = unwrap_key_handler(&kms, &kek_id, &owner, unwrap_request())
+        .await
+        .expect("an enabled key unwraps");
+    assert_eq!(unwrapped.value, value);
+    Ok(())
+}

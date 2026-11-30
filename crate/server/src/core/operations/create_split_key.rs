@@ -21,8 +21,10 @@ use zeroize::Zeroizing;
 
 use crate::{
     core::{
-        KMS, operations::export_get::check_extractable_and_sensitive,
-        retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
+        KMS,
+        operations::{disable_key::ensure_enabled, export_get::check_extractable_and_sensitive},
+        retrieve_object_utils::retrieve_object_for_operation,
+        uid_utils::ObjectHandle,
         wrapping::wrap_and_cache,
     },
     error::KmsError,
@@ -322,6 +324,9 @@ pub(crate) async fn create_split_key(
     } else {
         None
     };
+    if let Some(owm) = &wrap_owm {
+        ensure_enabled(owm)?;
+    }
     let wrap_object = match &wrap_owm {
         Some(owm) => Some(kms.get_unwrapped(owm.id(), owm.object(), user).await?),
         None => None,

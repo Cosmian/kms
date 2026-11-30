@@ -12,6 +12,7 @@ mod decrypt;
 pub(crate) mod derive_key;
 mod destroy;
 pub(crate) mod digest;
+pub(crate) mod disable_key;
 mod discover_versions;
 mod dispatch;
 mod encrypt;

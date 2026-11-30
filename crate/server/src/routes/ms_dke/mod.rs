@@ -284,6 +284,102 @@ mod tests {
 }
 
 #[cfg(test)]
+mod disabled_key_tests {
+    //! Issue #1363: the DKE decrypt proxy refuses a key disabled by the kill-switch.
+
+    use actix_web::test::TestRequest;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::{HashingAlgorithm, PaddingMethod},
+        kmip_2_1::{
+            extra::tagging::{SYSTEM_TAG_PUBLIC_KEY, VENDOR_ID_COSMIAN},
+            kmip_operations::Encrypt,
+            kmip_types::{CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier},
+            requests::create_rsa_key_pair_request,
+        },
+    };
+
+    use super::{Algorithm, EncryptedData, internal_decrypt};
+    use crate::{
+        core::operations::disable_key::{KeyDisableRequest, set_keys_disabled},
+        error::KmsError,
+        middlewares::UserId,
+        result::KResult,
+        tests::test_utils::test_kms,
+    };
+
+    #[tokio::test]
+    #[expect(clippy::panic_in_result_fn, reason = "test assertions")]
+    async fn disabled_key_is_refused_until_enabled() -> KResult<()> {
+        let kms = test_kms().await?;
+        let user = UserId::from(kms.params.default_username.as_str());
+        kms.create_key_pair(
+            create_rsa_key_pair_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                ["dke_disable"],
+                2048,
+                false,
+                None,
+            )
+            .map_err(|e| KmsError::InvalidRequest(e.to_string()))?,
+            &user,
+        )
+        .await?;
+        let encrypted = kms
+            .encrypt(
+                Encrypt {
+                    unique_identifier: Some(UniqueIdentifier::TextString(serde_json::to_string(
+                        &["dke_disable", SYSTEM_TAG_PUBLIC_KEY],
+                    )?)),
+                    cryptographic_parameters: Some(CryptographicParameters {
+                        cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                        padding_method: Some(PaddingMethod::OAEP),
+                        hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                        ..CryptographicParameters::default()
+                    }),
+                    data: Some(b"dke secret".to_vec().into()),
+                    ..Encrypt::default()
+                },
+                &user,
+            )
+            .await?
+            .data
+            .expect("ciphertext");
+        let ciphertext = || EncryptedData {
+            alg: Algorithm::RsaOaep256,
+            value: STANDARD.encode(&encrypted),
+        };
+        let decrypt = || {
+            internal_decrypt(
+                "dke_disable",
+                ciphertext(),
+                TestRequest::default().to_http_request(),
+                &kms,
+            )
+        };
+        let toggle = |disabled| {
+            set_keys_disabled(
+                &kms,
+                KeyDisableRequest {
+                    unique_identifier: None,
+                    tags: Some(vec!["dke_disable".to_owned()]),
+                },
+                disabled,
+                &user,
+            )
+        };
+
+        assert_eq!(STANDARD.decode(decrypt().await?.value)?, b"dke secret");
+        toggle(true).await?;
+        assert!(decrypt().await.is_err(), "a disabled key must not decrypt");
+        toggle(false).await?;
+        assert_eq!(STANDARD.decode(decrypt().await?.value)?, b"dke secret");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod characterization_tests {
     //! Characterization of `big_int_to_u32` at BASE.
 

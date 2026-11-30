@@ -62,6 +62,7 @@ use crate::{
         },
         operations::{
             certify::{IssuerKey, load_issuer_key},
+            disable_key::ensure_enabled,
             generate_crl::{is_revoked, kmip_reason_to_crl_reason},
         },
     },
@@ -639,6 +640,7 @@ fn retrieve_signer_cert_and_key<'a>(
             .ok_or_else(|| {
                 KmsError::ItemNotFound(format!("OCSP signer private key not found: {key_uid}"))
             })?;
+        ensure_enabled(&key_owm)?;
         // The key may be wrapped at rest (server `key_encryption_key` or a user KEK), or live in
         // an HSM. The responder is unauthenticated, so load it on behalf of the key's owner.
         let signer_key = Box::pin(load_issuer_key(

@@ -22,6 +22,7 @@ use cosmian_logger::{debug, warn};
 use crate::{
     core::{
         KMS,
+        operations::disable_key::ensure_enabled,
         otel_metrics::outcome_label,
         uid_utils::ObjectHandle,
         wrapping::{
@@ -271,6 +272,7 @@ async fn authorized_kms_unwrapping_key(
             return Err(not_accessible());
         }
     }
+    ensure_enabled(&unwrapping_key)?;
     // check active state
     if unwrapping_key.state() != State::Active {
         return Err(KmsError::NotSupported(format!(

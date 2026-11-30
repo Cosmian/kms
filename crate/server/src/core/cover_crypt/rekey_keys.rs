@@ -23,7 +23,11 @@ use cosmian_logger::trace;
 
 use super::KMS;
 use crate::{
-    core::cover_crypt::locate_usk, error::KmsError, kms_bail, middlewares::UserId, result::KResult,
+    core::{cover_crypt::locate_usk, operations::disable_key::ensure_enabled},
+    error::KmsError,
+    kms_bail,
+    middlewares::UserId,
+    result::KResult,
 };
 
 /// KMIP `ReKey` for `CoverCrypt` master keys can be one of these actions:
@@ -298,6 +302,12 @@ async fn update_all_active_usk(
     let res = locate_usk(kmip_server, msk_uid, None, Some(State::Active), owner).await?;
 
     if let Some(uids) = &res {
+        // All-or-nothing: a disabled user key refuses `Get`, so stop before any key is replaced.
+        for usk_uid in uids {
+            if let Some(owm) = kmip_server.database.retrieve_object_arc(usk_uid).await? {
+                ensure_enabled(&owm)?;
+            }
+        }
         let mut handler = UserDecryptionKeysHandler::instantiate(cover_crypt, msk);
         for usk_uid in uids {
             update_usk(&mut handler, usk_uid, kmip_server, owner).await?;

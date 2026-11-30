@@ -287,7 +287,12 @@ pub(crate) async fn get_key_metadata_inner(
         }
     };
 
-    let key_status = "ENABLED".to_owned();
+    let key_status = if response.attributes.is_disabled() {
+        "DISABLED"
+    } else {
+        "ENABLED"
+    }
+    .to_owned();
     Ok(GetKeyMetadataResponse {
         keySpec: key_spec,
         keyUsage: key_usage,

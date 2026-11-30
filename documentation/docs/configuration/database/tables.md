@@ -114,6 +114,10 @@ are not bound.
   `CKM_RSA_AES_KEY_WRAP`, which the previous release cannot read from an HSM KEK: the previous release could not store
   these objects, so a downgrade needs the pre-upgrade backup when such rows exist.
 
+**Downgrade (key disable).** DEGRADED for a disabled key. Disabling a key stores the vendor attribute `x-cosmian-disabled` (vendor `cosmian`) in the `attributes` column and in the key block attributes, plus the system tag `_disabled`. No table, column or index changes and the key material is never modified. An older KMS ignores the attribute: it does not refuse a disabled key, so a downgrade silently re-enables every disabled key. Enable the keys first (`ckms ... disable`/`enable --tag _disabled` lists them) or accept that they are usable again. Mixed-version operation is not supported while a key is disabled: an older instance serving the same database ignores the flag.
+
+**Replication (key disable).** The flag is part of the `objects` row (attributes and tags), so it is visible to every instance of a cluster as soon as it is committed. An instance caches objects in memory; it revalidates a cached object at most every 2 seconds against the database and drops it when its state, `sensitive` flag or disabled flag changed, so a disable takes effect on every cluster node within about 2 seconds. Conflict class: last-update-wins on the `objects` row, accepted because disable and enable are both explicit administrator decisions on one key (the later commit wins). Under Spock or Galera the flag crosses regions with the row, so a region can still use a disabled key for the replication lag; do not claim cross-region immediacy. No new table: nothing to add to the replication set.
+
 ## read_access
 
 Stores the operations that a given user is allowed to perform on a given object.

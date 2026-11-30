@@ -146,6 +146,12 @@ pub(crate) async fn get_key_metadata_handler(
             if matches!(e, KmsError::Unauthorized(_)) {
                 return Ok(AzureEkmErrorReply::unauthorized(&key_name).into());
             }
+            if matches!(
+                e,
+                KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, _)
+            ) {
+                return Ok(AzureEkmErrorReply::key_disabled(&key_name).into());
+            }
             // Otherwise, it's an internal error
             Ok(AzureEkmErrorReply::internal_error(format!("Failed to retrieve key: {e}")).into())
         }

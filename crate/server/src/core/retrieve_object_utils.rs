@@ -12,7 +12,7 @@ use cosmian_logger::{trace, warn};
 use time::OffsetDateTime;
 
 use crate::{
-    core::{KMS, uid_utils::ObjectHandle},
+    core::{KMS, operations::disable_key::disabled_error, uid_utils::ObjectHandle},
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -48,6 +48,8 @@ pub(crate) async fn retrieve_object_for_operation(
         .into_values();
     // A snapshot re-read after persisting an automatic lifecycle transition is re-validated next.
     let mut refreshed_owm: Option<Arc<ObjectWithMetadata>> = None;
+    // A disabled match is skipped like an unauthorized one; refused only if no other candidate fits.
+    let mut disabled_refusal: Option<KmsError> = None;
     while let Some((mut owm, refreshed)) = refreshed_owm
         .take()
         .map(|owm| (owm, true))
@@ -112,6 +114,26 @@ pub(crate) async fn retrieve_object_for_operation(
                 "User {user} has permission for operation {operation_type:?} on object {}",
                 owm.id()
             );
+            // Administrative disable (kill-switch): once the caller is known to be authorized,
+            // refuse every operation but attribute reads/writes and lifecycle changes, so an
+            // officer can still inspect, enable, revoke or destroy the object. Fail closed:
+            // an operation not listed here is refused.
+            if owm.is_disabled()
+                && !matches!(
+                    operation_type,
+                    KmipOperation::GetAttributes
+                        | KmipOperation::AddAttribute
+                        | KmipOperation::ModifyAttribute
+                        | KmipOperation::SetAttribute
+                        | KmipOperation::DeleteAttribute
+                        | KmipOperation::Activate
+                        | KmipOperation::Revoke
+                        | KmipOperation::Destroy
+                )
+            {
+                disabled_refusal.get_or_insert_with(|| disabled_error(owm.id()));
+                continue;
+            }
             // Compute effective state with lifecycle precedence:
             // - If the DB marks the object as Destroyed / Destroyed_Compromised / Compromised / Deactivated,
             //   NEVER override it with attribute-level values.
@@ -201,10 +223,12 @@ pub(crate) async fn retrieve_object_for_operation(
         );
     }
 
-    Err(KmsError::Kmip21Error(
-        ErrorReason::Object_Not_Found,
-        format!("object not found for identifier {object_handle}"),
-    ))
+    Err(disabled_refusal.unwrap_or_else(|| {
+        KmsError::Kmip21Error(
+            ErrorReason::Object_Not_Found,
+            format!("object not found for identifier {object_handle}"),
+        )
+    }))
 }
 
 /// KMIP 2.1 §4.57 time-based transition due on an object in `state`: `PreActive` → Active once
