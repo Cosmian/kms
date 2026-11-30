@@ -43,6 +43,7 @@ pub(crate) mod ssh;
 pub mod swagger;
 #[cfg(feature = "non-fips")]
 pub(crate) mod tokenize;
+pub(crate) mod tsp;
 pub mod ui_auth;
 mod utils;
 

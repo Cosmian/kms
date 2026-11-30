@@ -19,6 +19,7 @@ mod roles_config;
 mod scep_config;
 mod socket_server_config;
 mod tls_config;
+mod tsp_config;
 mod ui_config;
 mod vault_config;
 mod workspace;
@@ -52,6 +53,7 @@ pub use roles_config::RolesConfig;
 pub use scep_config::ScepConfig;
 pub use socket_server_config::SocketServerConfig;
 pub use tls_config::TlsConfig;
+pub use tsp_config::TspConfig;
 pub use ui_config::{
     AuthVerifierRuntimeConfig, OidcConfig, OidcDiscoveredEndpoints, OidcRuntimeConfig, UiConfig,
     get_default_ui_dist_path,

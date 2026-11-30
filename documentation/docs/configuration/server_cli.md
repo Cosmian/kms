@@ -1286,6 +1286,39 @@ Options:
           `allow_any_identity = true`): the enrollment secret authenticates a class of devices,
           not the name a device asks for.
 
+      --tsp-enabled
+          Enable the Timestamping Authority endpoint at `POST /tsp`.
+
+          When `false` (default) the `/tsp` route returns 404.
+
+      --tsp-signing-key-uid <TSP_SIGNING_KEY_UID>
+          UID of the TSA certificate in the KMS, or of its private key (an RSA or elliptic-curve
+          key held by the KMS, not in an HSM). Must be set when `tsp_enabled = true`.
+
+          The certificate must have an extended key usage whose only purpose is `timeStamping`,
+          marked critical (RFC 3161 §2.3), for example one issued with
+          `extendedKeyUsage = critical, timeStamping`, and be linked to the private key. The
+          `sign` right on the private key is required of every caller; grant it to the users of
+          the TSA.
+
+      --tsp-policy-oid <TSP_POLICY_OID>
+          TSA policy OID, in dotted form, put in every token (RFC 3161 §2.4.2).
+
+          A request that names another policy is refused. Use an OID of an arc you own.
+          Must be set when `tsp_enabled = true`.
+
+      --tsp-accuracy-seconds <TSP_ACCURACY_SECONDS>
+          `accuracy.seconds` put in every token: how far the TSA clock may differ from UTC
+          (RFC 3161 §2.4.2). `0` leaves the field out.
+
+          [default: 1]
+
+      --tsp-include-tsa-name <TSP_INCLUDE_TSA_NAME>
+          Put the subject of the TSA certificate in the token (`TSTInfo.tsa`, RFC 3161 §2.4.2).
+
+          [default: true]
+          [possible values: true, false]
+
   -h, --help
           Print help (see a summary with '-h')
 

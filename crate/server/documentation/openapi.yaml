@@ -2867,6 +2867,58 @@ paths:
         '500':
           description: Internal server error — signing failed
 
+  /tsp:
+    post:
+      tags: [Certificates]
+      summary: RFC 3161 Timestamping Authority
+      description: |
+        Answers an RFC 3161 `TimeStampReq` (HTTP binding: RFC 3161 §3.4) with a
+        `TimeStampResp` carrying a token signed by the TSA key `tsp_signing_key_uid`. The
+        token echoes the request nonce, carries the configured policy OID, accuracy and a
+        unique serial number, and its `ESSCertIDv2` uses SHA-256 (RFC 5816). SHA-256,
+        SHA-384 and SHA-512 imprints are accepted, SHA-1 is not.
+
+        A request the TSA refuses (malformed, unaccepted hash algorithm or policy) is
+        answered with HTTP 200 and a `TimeStampResp` whose status is `rejection`.
+
+        The caller needs the `Sign` permission on the TSA private key. The endpoint is
+        served only when `tsp_enabled = true`.
+      operationId: timestamp
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/timestamp-query:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: A DER `TimeStampResp` (granted, or rejected with a failure info)
+          content:
+            application/timestamp-reply:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Request body unreadable
+        '401':
+          description: Unauthorized — missing or invalid credentials, or role not permitted
+        '404':
+          description: TSA disabled (`tsp_enabled = false`, the default)
+        '413':
+          description: Request larger than 64 KiB
+        '415':
+          description: Content-Type is not `application/timestamp-query`
+        '422':
+          description: >-
+            The caller lacks the `Sign` permission on the TSA key, the key is not Active or not
+            an RSA or elliptic-curve key, or its certificate is not a valid TSA certificate
+        '500':
+          description: Internal server error — signing failed
+
   # ── REST Crypto API ──────────────────────────────────────────────────────────
 
   /public/certificates/{issuer_id}/crl:

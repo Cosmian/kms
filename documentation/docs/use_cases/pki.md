@@ -20,6 +20,7 @@ storing, validating, and revoking certificates for both **classical** and
 | [RFC 9608](https://datatracker.ietf.org/doc/html/rfc9608) | No Revocation Available extension | All self-signed end-entity certs |
 | [RFC 6960](https://www.rfc-editor.org/rfc/rfc6960) | Online Certificate Status Protocol (OCSP) | Real-time certificate status |
 | [RFC 9654](https://www.rfc-editor.org/rfc/rfc9654) | OCSP Nonce Extension | OCSP request/response freshness |
+| [RFC 3161](https://www.rfc-editor.org/rfc/rfc3161) | Time-Stamp Protocol (TSA), with [RFC 5816](https://www.rfc-editor.org/rfc/rfc5816) | [Timestamping Authority](pki-tsa.md) |
 
 ### Not supported
 
