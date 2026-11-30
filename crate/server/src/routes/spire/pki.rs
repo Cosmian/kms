@@ -925,7 +925,7 @@ mod mount_policy_tests {
         pkey::PKey,
         rsa::Rsa,
         stack::Stack,
-        x509::{X509, X509NameBuilder, X509ReqBuilder, extension::SubjectAlternativeName},
+        x509::{X509, X509NameBuilder, X509Req, X509ReqBuilder, extension::SubjectAlternativeName},
     };
     use serde_json::{Value, json};
 
@@ -1329,6 +1329,67 @@ mod mount_policy_tests {
         )
         .await;
         assert_eq!(s, 400, "{b}");
+    }
+
+    /// The profile of a mount is the same `CertTemplate` as an `[issuer_profiles]` entry, so it also
+    /// binds a plain KMIP `Certify` signed by the mount's CA key (not only `sign-intermediate`).
+    #[tokio::test]
+    async fn mount_profile_binds_kmip_certify_signed_by_the_mount_ca_key() {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_attributes::Attributes,
+            kmip_operations::Certify,
+            kmip_types::{CertificateRequestType, LinkType, LinkedObjectIdentifier},
+        };
+
+        let kms = kms_with_two_mounts().await.unwrap();
+        let owner = UserId::from(kms.params.default_username.as_str());
+        let ca_key = super::find_ca_private_key_uid(&kms, "ca-eu", &owner)
+            .await
+            .unwrap();
+        let certify = |csr_pem: String| {
+            let kms = kms.clone();
+            let owner = owner.clone();
+            let ca_key = ca_key.clone();
+            async move {
+                let mut attributes = Attributes::default();
+                attributes.set_link(
+                    LinkType::PrivateKeyLink,
+                    LinkedObjectIdentifier::TextString(ca_key),
+                );
+                kms.certify(
+                    Certify {
+                        certificate_request_type: Some(CertificateRequestType::PKCS10),
+                        certificate_request_value: Some(
+                            X509Req::from_pem(csr_pem.as_bytes())
+                                .unwrap()
+                                .to_der()
+                                .unwrap(),
+                        ),
+                        attributes: Some(attributes),
+                        ..Certify::default()
+                    },
+                    &owner,
+                )
+                .await
+            }
+        };
+        certify(csr(&format!("spiffe://{EU}/ok"), false))
+            .await
+            .unwrap();
+        // the refusal reason distinguishes the two violations (so neither test case is vacuous)
+        let error = certify(csr(&format!("spiffe://{US}/other"), false))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(!error.contains("algorithm"), "{error}");
+        let error = certify(csr(&format!("spiffe://{EU}/ok"), true))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("public key algorithm 'rsa' is not allowed"),
+            "{error}"
+        );
     }
 
     fn csr_without_san() -> String {

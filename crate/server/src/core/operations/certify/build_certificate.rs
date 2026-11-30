@@ -79,6 +79,15 @@ pub(crate) async fn build_and_sign_certificate(
             .map_or(Ok(()), |profile| profile.check_certificate(certificate))
             .map_err(refuse)
     };
+    if let Subject::X509Req(_, csr) = subject {
+        let public_key = csr.public_key()?;
+        if !csr.verify(&public_key)? {
+            // RFC 2986 §3: the requester must prove possession of the private key
+            return Err(KmsError::InvalidRequest(
+                "Certify: the signature of the certificate request is invalid".to_owned(),
+            ));
+        }
+    }
     if profile.is_some()
         && let Subject::X509Req(_, csr) = subject
     {

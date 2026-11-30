@@ -2082,3 +2082,75 @@ async fn est_simpleenroll_refuses_an_unverifiable_tls_unique() -> KResult<()> {
     assert!(String::from_utf8_lossy(&body).contains("tls-unique"));
     Ok(())
 }
+
+/// The issuance profile bound to the CA (`[issuer_profiles]`) applies to EST and SCEP on top of
+/// the endpoint template: a CA profile forbidding `clientAuth` refuses what the `iot_device`
+/// template allows, and a compliant profile changes nothing.
+#[tokio::test]
+async fn issuer_profile_applies_to_est_and_scep_enrollment() -> KResult<()> {
+    const TAG: &str = "enrollment-ca";
+    let profile = |ekus: &[&str]| CertTemplate {
+        name: "ca_profile".to_owned(),
+        allowed_ekus: ekus.iter().map(|e| (*e).to_owned()).collect(),
+        max_validity_days: 365,
+        default_validity_days: 90,
+        subject_cn_regex: Some(r"[a-z0-9-]+\.iot\.example".to_owned()),
+        ..CertTemplate::default()
+    };
+    for (ekus, accepted) in [(&["serverAuth"][..], false), (&["clientAuth"][..], true)] {
+        let (kms, ca) = make_kms_with(true, true, true, |c| {
+            c.templates.insert("ca_profile".to_owned(), profile(ekus));
+            c.issuer_profiles
+                .insert(TAG.to_owned(), "ca_profile".to_owned());
+        })
+        .await?;
+        // bind the profile: tag the private key of the enrollment CA
+        let owner = UserId::from(kms.params.default_username.as_str());
+        let (ca_key, _) = Box::pin(retrieve_issuer_private_key_and_certificate(
+            None,
+            Some(ObjectHandle::from(CA_UID)),
+            &kms,
+            &owner,
+        ))
+        .await?;
+        let mut tags = kms.database.retrieve_tags(ca_key.id()).await?;
+        tags.insert(TAG.to_owned());
+        kms.database
+            .update_object(
+                ca_key.id(),
+                ca_key.object(),
+                ca_key.attributes(),
+                Some(&tags),
+            )
+            .await?;
+        let app = app!(kms);
+        let key = rsa_key(2048);
+
+        let (status, body, _) = est_enroll(
+            &app,
+            &csr(&key, "dev1.iot.example"),
+            Some(basic_auth("testuser", "testpass")),
+        )
+        .await;
+        let outcome = scep_roundtrip(
+            &app,
+            &ca,
+            (&self_signed(&key, "dev1.iot.example"), &key),
+            &pkcs_req_csr(&key, "dev1.iot.example", CHALLENGE),
+            MESSAGE_TYPE_PKCS_REQ,
+            "TX-PROFILE",
+            false,
+        )
+        .await;
+        if accepted {
+            assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+            assert_eq!(outcome.attrs.pki_status, Some(PKI_STATUS_SUCCESS));
+        } else {
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+            assert!(String::from_utf8_lossy(&body).contains("extended key usage"));
+            assert_eq!(outcome.attrs.pki_status, Some(PKI_STATUS_FAILURE));
+            assert!(outcome.certificate.is_none());
+        }
+    }
+    Ok(())
+}

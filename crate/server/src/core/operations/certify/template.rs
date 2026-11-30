@@ -713,6 +713,7 @@ impl CertTemplate {
         let (_, parsed) = X509Certificate::from_der(&der)
             .map_err(|e| invalid(format!("certificate cannot be validated: {e}")))?;
         let (mut is_ca, mut signs_certificates) = (false, false);
+        let (mut key_cert_sign, mut name_constraints) = (false, false);
         for ext in parsed.extensions() {
             match ext.parsed_extension() {
                 ParsedExtension::ParseError { .. } => {
@@ -723,10 +724,18 @@ impl CertTemplate {
                 }
                 ParsedExtension::BasicConstraints(bc) => is_ca |= bc.ca,
                 ParsedExtension::KeyUsage(ku) => {
+                    key_cert_sign |= ku.key_cert_sign();
                     signs_certificates |= ku.key_cert_sign() || ku.crl_sign();
                 }
+                ParsedExtension::NameConstraints(_) => name_constraints = true,
                 _ => {}
             }
+        }
+        // RFC 5280 §4.2.1.9 (keyCertSign needs cA) and §4.2.1.10 (nameConstraints: CA only)
+        if !is_ca && (key_cert_sign || name_constraints) {
+            return Err(invalid(
+                "keyCertSign and nameConstraints require basicConstraints CA:TRUE".to_owned(),
+            ));
         }
         if !self.allow_ca && (is_ca || signs_certificates) {
             return Err(invalid(format!(
