@@ -34,7 +34,7 @@ sequenceDiagram
 | `com.cosmian.kms.object.rotated` | Re-key, Re-key Key Pair or Re-certify (manual or automatic) produced a replacement; `data.replaces` is the replaced object |
 | `com.cosmian.kms.object.revoked` | Revoke succeeded; `data.reason_code` is the KMIP revocation reason code |
 | `com.cosmian.kms.object.destroyed` | Destroy succeeded, with or without `--remove` |
-| `com.cosmian.kms.object.expiring` | The scheduled-rotation check found a key whose next rotation is due in 30, 7 or 1 days; `data.days_remaining` and `data.threshold_days` say when |
+| `com.cosmian.kms.object.expiring` | A key's next scheduled rotation is due in 30, 7 or 1 days, or an active certificate enters an [expiry warning window](#certificate-expiry-warnings); `data.days_remaining` and `data.threshold_days` say when |
 
 A payload carries the object identifier and its metadata, never key material:
 
@@ -135,6 +135,58 @@ Several KMS instances can share one database (cluster mode) and several regions 
 
 A receiver must still tolerate a duplicate (a retry after a timeout whose request had been
 processed): de-duplicate on `X-KMS-Event-Id`.
+
+## Certificate expiry warnings
+
+When events are enabled, a scan runs every `--events-certificate-expiry-scan-hours` hours
+(default 24; 0 disables it) and publishes one `expiring` event per active or pre-active
+certificate that entered one of the `--events-certificate-expiry-warning-days` windows
+(default 30, 7 and 1 days) since the previous scan. Each threshold fires once per certificate:
+the only state is the time of the previous scan, stored in the database, so the warnings are
+not repeated after a restart and are published once per cluster (one node scans at a time, in
+the leader region of a multi-region deployment). A certificate that skips a window while the
+server is stopped gets one warning, for the most urgent window it reached. A certificate issued already inside a window (a short-lived
+certificate) is announced only when it enters a later window, so that short-lived certificates
+do not flood the subscribers; the very first scan of a server announces every certificate in a
+window. Already expired
+certificates are not announced: list them with the discovery endpoint.
+
+The event goes through the same webhooks, subscriptions, retries and dead letters as every other
+event: subscribe with `--event-type expiring --object-type Certificate`. Its `data` holds
+`subject`, `expiry` (the `notAfter` date), `days_remaining`, `threshold_days` and, when known,
+`issuer_uid`. The scan also logs a `certificate.expiry.warning` line for the log and SIEM
+pipeline, whether or not a webhook is configured.
+
+### List the certificates by expiry window
+
+`GET /certificates` lists the certificates the caller owns or holds a grant on (all of them for a
+[Crypto Officer](./authorization.md)), soonest expiry first. It does not need `--events-enable`
+and never returns the certificate or any key material.
+
+```bash
+curl -s --cert client.pem --key client.key \
+  "https://kms.example.com:9998/certificates?expiring_before=2027-01-01T00:00:00Z&subject_contains=device&page_size=20"
+```
+
+```json
+{
+  "total": 142,
+  "certificates": [
+    {
+      "uid": "3f2c1a9e-...",
+      "subject": "C=FR,O=Cosmian,CN=device-1",
+      "expiry": "2026-12-14T08:00:00Z",
+      "days_remaining": 14,
+      "issuer_uid": "a1b2c3d4-...",
+      "state": "Active"
+    }
+  ]
+}
+```
+
+Filters: `expiring_before` (RFC 3339, expired certificates included), `issuer` (UID of the CA
+certificate), `subject_contains` (case-insensitive), `page` (from 1) and `page_size`
+(default 50, at most 1000).
 
 ## Manage subscriptions
 

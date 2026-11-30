@@ -79,8 +79,8 @@ use crate::{
     routes::{
         access,
         aws_xks::{self, AWS_XKS_SERVICE_USER},
-        azure_ekm, cli_archive_download, cli_archive_exists, cluster, crl, csr, est, events,
-        get_hsm_status, get_server_info, get_version,
+        azure_ekm, certificates, cli_archive_download, cli_archive_exists, cluster, crl, csr, est,
+        events, get_hsm_status, get_server_info, get_version,
         google_cse::{self, GoogleCseConfig},
         health, jose, jwks,
         kmip::{self, handle_ttlv_bytes},
@@ -616,6 +616,15 @@ pub async fn start_kms_server(
             None
         };
 
+    // Spawn the certificate expiry scan (needs `--events-enable`) and retain shutdown signal.
+    let certificate_expiry_shutdown_tx = kms_server
+        .params
+        .events
+        .as_ref()
+        .map(|events| events.certificate_expiry_scan_interval)
+        .filter(|interval| !interval.is_zero())
+        .map(|interval| cron::spawn_certificate_expiry_cron(kms_server.clone(), interval));
+
     // Handle Google RSA Keypair for CSE Kacls migration
     if server_params.google_cse.enable {
         handle_google_cse_rsa_keypair(&kms_server, &server_params)
@@ -659,6 +668,9 @@ pub async fn start_kms_server(
     }
     // Signal the KV TTL-expiry cron thread to stop
     if let Some(tx) = kv_ttl_shutdown_tx {
+        let _ = tx.send(());
+    }
+    if let Some(tx) = certificate_expiry_shutdown_tx {
         let _ = tx.send(());
     }
     if let Some(ss_command_tx) = ss_command_tx {
@@ -2124,6 +2136,7 @@ pub async fn prepare_kms_server(
             .service(events::delete_subscription)
             .service(events::list_dead_letters)
             .service(events::delete_dead_letter)
+            .service(certificates::list)
             .service(
                 web::resource("/download-cli")
                     .route(web::get().to(cli_archive_download))

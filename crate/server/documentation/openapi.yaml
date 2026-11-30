@@ -804,6 +804,41 @@ components:
               type: string
               description: Hex HMAC-SHA256 key of this subscription's deliveries; shown once
 
+    CertificatePage:
+      type: object
+      required: [total, certificates]
+      properties:
+        total:
+          type: integer
+          description: Certificates matching the filters, over all pages
+        certificates:
+          type: array
+          items:
+            $ref: '#/components/schemas/CertificateExpiry'
+
+    CertificateExpiry:
+      type: object
+      required: [uid, subject, expiry, days_remaining, state]
+      properties:
+        uid:
+          type: string
+        subject:
+          type: string
+          description: Subject DN, e.g. `C=FR,O=Cosmian,CN=device-1`
+        expiry:
+          type: string
+          format: date-time
+          description: The certificate `notAfter`
+        days_remaining:
+          type: integer
+          description: Whole days until expiry; negative once expired
+        issuer_uid:
+          type: string
+          description: UID of the issuing CA certificate, when linked
+        state:
+          type: string
+          description: KMIP state (e.g. Active)
+
     EventDeadLetter:
       type: object
       required: [id, subscription_id, event, attempts, last_error, failed_at]
@@ -2807,6 +2842,58 @@ paths:
                     type: [string, 'null']
 
   # ── Certificates ─────────────────────────────────────────────────────────────
+
+  /certificates:
+    get:
+      tags: [Certificates]
+      summary: List the certificates by expiry window
+      description: |
+        Certificate inventory, soonest expiry first. A user sees the certificates they own or
+        hold a grant on; a Crypto Officer sees all of them. Never returns the certificate or
+        any key material. Already expired certificates match `expiring_before`.
+      operationId: listCertificates
+      security:
+        - bearerAuth: []
+        - mtls: []
+      parameters:
+        - name: expiring_before
+          in: query
+          schema:
+            type: string
+            format: date-time
+          description: Only the certificates whose `notAfter` is not later than this RFC 3339 date
+        - name: issuer
+          in: query
+          schema:
+            type: string
+          description: UID of the issuing CA certificate
+        - name: subject_contains
+          in: query
+          schema:
+            type: string
+          description: Case-insensitive text the subject must contain
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 50
+      responses:
+        '200':
+          description: One page of certificates
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificatePage'
+        '400':
+          description: Invalid date or page parameters
 
   /certificates/{issuer_id}/crl:
     get:

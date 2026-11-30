@@ -2,6 +2,7 @@ mod activate;
 mod attributes;
 mod auto_rotate;
 pub(crate) mod batch_undo;
+pub(crate) mod certificate_expiry;
 pub(crate) mod certify;
 mod check;
 pub(crate) mod constraints;
