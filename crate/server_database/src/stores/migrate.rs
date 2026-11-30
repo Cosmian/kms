@@ -344,18 +344,28 @@ async fn run_bootstrap(
     let stored_min_compatible = db.get_min_compatible_version().await?;
     let stored_state = db.get_db_state().await?;
     let stored_upgrading_to = db.get_parameter(UPGRADING_TO_PARAM).await?;
-    let recorded_pair = stored_version
-        .as_deref()
-        .map(|version| Ok::<_, DbError>((version, version.parse::<Version>()?)))
-        .transpose()?;
+    let recorded_pair = match stored_version.as_deref() {
+        Some(version) => Some((version, version.parse::<Version>()?, false)),
+        None if db.has_data().await? => {
+            let baseline = unversioned_baseline(db)?;
+            Some((baseline, baseline.parse::<Version>()?, true))
+        }
+        None => None,
+    };
 
-    if let Some((recorded, recorded_version)) = recorded_pair {
+    if let Some((recorded, recorded_version, from_baseline)) = recorded_pair {
         refuse_if_incompatible(
             stored_min_compatible.as_deref().or(Some(recorded)),
             target,
             target_version,
         )?;
         check_minimum_recorded(recorded, recorded_version, db_min_recorded(db))?;
+        if from_baseline {
+            tracing::info!(
+                baseline = recorded,
+                "Unversioned database with data; assuming the migration baseline"
+            );
+        }
     }
     if stored_state == Some(DbState::Upgrading) {
         refuse_if_newer_migration_interrupted(
@@ -367,9 +377,9 @@ async fn run_bootstrap(
         tracing::warn!("Interrupted database migration detected; resuming");
     }
 
-    let newer_writer = recorded_pair.is_some_and(|(_, recorded)| recorded > target_version);
+    let newer_writer = recorded_pair.is_some_and(|(_, recorded, _)| recorded > target_version);
     let mut marked_upgrading = false;
-    if let Some((recorded, recorded_version)) = recorded_pair {
+    if let Some((recorded, recorded_version, _)) = recorded_pair {
         if newer_writer {
             tracing::info!(
                 recorded = %recorded,
@@ -389,38 +399,14 @@ async fn run_bootstrap(
         db.ensure_schema(false).await?;
     }
 
-    let recorded_version = match recorded_pair {
-        Some((_, recorded_version)) => recorded_version,
-        None if !db.has_data().await? => {
-            stamp_versions(db, false, stored_min_compatible.as_deref(), target).await?;
-            if stored_upgrading_to.is_some() {
-                db.delete_parameter(UPGRADING_TO_PARAM).await?;
-            }
-            db.set_db_state(DbState::Ready).await?;
-            return Ok(Vec::new());
+    let Some((_, recorded_version, _)) = recorded_pair else {
+        stamp_versions(db, false, stored_min_compatible.as_deref(), target).await?;
+        if stored_upgrading_to.is_some() {
+            db.delete_parameter(UPGRADING_TO_PARAM).await?;
         }
-        None => {
-            let baseline = unversioned_baseline(db)?;
-            let baseline_version = baseline.parse::<Version>()?;
-            refuse_if_incompatible(
-                stored_min_compatible.as_deref().or(Some(baseline)),
-                target,
-                target_version,
-            )?;
-            check_minimum_recorded(baseline, baseline_version, db_min_recorded(db))?;
-            tracing::info!(
-                baseline,
-                "Unversioned database with data; assuming the migration baseline"
-            );
-            baseline_version
-        }
+        db.set_db_state(DbState::Ready).await?;
+        return Ok(Vec::new());
     };
-
-    if recorded_version < target_version && !marked_upgrading {
-        db.set_parameter(UPGRADING_TO_PARAM, target).await?;
-        db.set_db_state(DbState::Upgrading).await?;
-        marked_upgrading = true;
-    }
 
     let applied = apply_pending_steps(db, recorded_version, target_version).await?;
     stamp_versions(db, newer_writer, stored_min_compatible.as_deref(), target).await?;
@@ -917,6 +903,46 @@ mod tests {
             database.get_parameter(UPGRADING_TO_PARAM).await?.is_none()
                 && versions(&database).await? == ("5.31.0".to_owned(), "5.30.0".to_owned()),
             "Resumed 5.31.0 upgrade must complete cleanly"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_unversioned_populated_schema_failure_records_upgrading_to() -> DbResult<()> {
+        // Simulates a populated 5.15-5.29 SQL database (`db_version` absent) whose first 5.31.0
+        // start fails inside `ensure_schema`: `upgrading_to` must already be set so 5.30.0 refuses.
+        let database = InMemoryMigrationBackend::default();
+        database.fail_schema.set(true);
+
+        let schema_err = database
+            .bootstrap(false, "5.31.0")
+            .await
+            .err()
+            .ok_or_else(|| db_error!("Injected schema failure must abort 5.31.0"))?;
+        db_ensure!(
+            schema_err.to_string().contains("Injected schema DDL"),
+            "Unexpected: {schema_err}"
+        );
+        db_ensure!(
+            database.get_db_version().await?.is_none()
+                && database.get_parameter(UPGRADING_TO_PARAM).await?.as_deref() == Some("5.31.0")
+                && database.get_db_state().await? == Some(DbState::Upgrading),
+            "Unversioned populated DB must persist upgrading_to before DDL"
+        );
+        let schema_runs = database.schema_runs.get();
+
+        let error = database
+            .bootstrap(false, "5.30.0")
+            .await
+            .err()
+            .ok_or_else(|| db_error!("5.30.0 must refuse crashed unversioned 5.31.0 upgrade"))?;
+        db_ensure!(
+            error.to_string().contains("5.31.0") && error.to_string().contains("mid-migration"),
+            "Unexpected: {error}"
+        );
+        db_ensure!(
+            database.schema_runs.get() == schema_runs,
+            "Refusal must precede DDL"
         );
         Ok(())
     }

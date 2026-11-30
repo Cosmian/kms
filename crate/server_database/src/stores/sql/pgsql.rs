@@ -1661,6 +1661,18 @@ impl DbParameters for PgPool {
 
     async fn set_parameter(&self, name: &str, value: &str) -> DbResult<()> {
         let client = pg_get_client(&self.pool).await?;
+        let parameters_exist: bool = client
+            .query_one(pgsql_query("has-table-parameters")?, &[])
+            .await
+            .map_err(DbError::from)?
+            .try_get(0)
+            .map_err(DbError::from)?;
+        if !parameters_exist {
+            client
+                .batch_execute(pgsql_query("create-table-parameters")?)
+                .await
+                .map_err(DbError::from)?;
+        }
         let sql = pgsql_query("upsert-parameter")?;
         client
             .execute(sql, &[&name, &value])
@@ -1671,7 +1683,7 @@ impl DbParameters for PgPool {
 
     async fn delete_parameter(&self, name: &str) -> DbResult<()> {
         let client = pg_get_client(&self.pool).await?;
-        let sql = get_pgsql_query!("delete-parameter");
+        let sql = pgsql_query("delete-parameter")?;
         client.execute(sql, &[&name]).await.map_err(DbError::from)?;
         Ok(())
     }
@@ -1686,6 +1698,15 @@ impl Migrate for PgPool {
 
     async fn has_data(&self) -> DbResult<bool> {
         let client = pg_get_client(&self.pool).await?;
+        let table_exists: bool = client
+            .query_one(pgsql_query("has-table-objects")?, &[])
+            .await
+            .map_err(DbError::from)?
+            .try_get(0)
+            .map_err(DbError::from)?;
+        if !table_exists {
+            return Ok(false);
+        }
         Ok(client
             .query_opt(pgsql_query("has-objects")?, &[])
             .await

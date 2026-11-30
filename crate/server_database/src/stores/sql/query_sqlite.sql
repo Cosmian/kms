@@ -100,6 +100,9 @@ SELECT 1 FROM objects WHERE id=$1 LIMIT 1;
 -- name: has-table-parameters
 SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'parameters');
 
+-- name: has-table-objects
+SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'objects');
+
 -- name: has-objects
 SELECT 1 FROM objects LIMIT 1;
 

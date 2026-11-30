@@ -1,6 +1,6 @@
 //! Redis migration metadata, lease lock, and runner wiring.
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use cosmian_logger::reexport::tracing;
 use redis::Script;
@@ -27,9 +27,33 @@ pub(crate) const REDIS_MIGRATION_LOCK_KEY: &str = "kms_db_migration_lock";
 
 /// Lease duration (30 minutes) for [`REDIS_MIGRATION_LOCK_KEY`].
 ///
-/// The lease is not renewed; this limit is safe because every registered migration step is
-/// idempotent and gated by a completion marker.
+/// While a migration holds the lease, every metadata write fences against its token so an expired
+/// holder cannot overwrite a successor's version, state, or `upgrading_to` marker.
 pub(crate) const REDIS_MIGRATION_LOCK_LEASE_MS: u64 = 1_800_000;
+
+static FENCED_SET_PARAMETER_SCRIPT: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r#"
+if redis.call("GET", KEYS[1]) ~= ARGV[1] then
+    return 0
+end
+redis.call("SET", KEYS[2], ARGV[2])
+return 1
+"#,
+    )
+});
+
+static FENCED_DEL_PARAMETER_SCRIPT: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r#"
+if redis.call("GET", KEYS[1]) ~= ARGV[1] then
+    return 0
+end
+redis.call("DEL", KEYS[2])
+return 1
+"#,
+    )
+});
 
 static RELEASE_MIGRATION_LOCK_SCRIPT: LazyLock<Script> = LazyLock::new(|| {
     Script::new(
@@ -70,6 +94,7 @@ return 1
 pub(crate) struct RedisMigrationLock {
     mgr: redis::aio::ConnectionManager,
     token: String,
+    active_token: Arc<Mutex<Option<String>>>,
     released: bool,
 }
 
@@ -79,6 +104,10 @@ impl Drop for RedisMigrationLock {
             return;
         }
         self.released = true;
+        *self
+            .active_token
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let mut mgr = self.mgr.clone();
             let token = std::mem::take(&mut self.token);
@@ -96,6 +125,15 @@ impl Drop for RedisMigrationLock {
     }
 }
 
+impl RedisWithFindex {
+    fn active_migration_token(&self) -> Option<String> {
+        self.migration_lock_token
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
 impl DbParameters for RedisWithFindex {
     async fn get_parameter(&self, name: &str) -> DbResult<Option<String>> {
         redis::cmd("GET")
@@ -108,10 +146,32 @@ impl DbParameters for RedisWithFindex {
     }
 
     async fn set_parameter(&self, name: &str, value: &str) -> DbResult<()> {
+        let mut mgr = self.mgr.clone();
+        if let Some(token) = self.active_migration_token() {
+            let ok: i32 = FENCED_SET_PARAMETER_SCRIPT
+                .key(REDIS_MIGRATION_LOCK_KEY)
+                .key(name)
+                .arg(&token)
+                .arg(value)
+                .invoke_async(&mut mgr)
+                .await
+                .map_err(|e| {
+                    DbError::DatabaseError(format!(
+                        "Failed to set database parameter '{name}': {e}"
+                    ))
+                })?;
+            if ok == 0 {
+                return Err(DbError::DatabaseError(format!(
+                    "Redis migration lock '{REDIS_MIGRATION_LOCK_KEY}' expired or was replaced \
+                     before setting parameter '{name}'"
+                )));
+            }
+            return Ok(());
+        }
         redis::cmd("SET")
             .arg(name)
             .arg(value)
-            .query_async::<()>(&mut self.mgr.clone())
+            .query_async::<()>(&mut mgr)
             .await
             .map_err(|e| {
                 DbError::DatabaseError(format!("Failed to set database parameter '{name}': {e}"))
@@ -121,9 +181,30 @@ impl DbParameters for RedisWithFindex {
     }
 
     async fn delete_parameter(&self, name: &str) -> DbResult<()> {
+        let mut mgr = self.mgr.clone();
+        if let Some(token) = self.active_migration_token() {
+            let ok: i32 = FENCED_DEL_PARAMETER_SCRIPT
+                .key(REDIS_MIGRATION_LOCK_KEY)
+                .key(name)
+                .arg(&token)
+                .invoke_async(&mut mgr)
+                .await
+                .map_err(|e| {
+                    DbError::DatabaseError(format!(
+                        "Failed to delete database parameter '{name}': {e}"
+                    ))
+                })?;
+            if ok == 0 {
+                return Err(DbError::DatabaseError(format!(
+                    "Redis migration lock '{REDIS_MIGRATION_LOCK_KEY}' expired or was replaced \
+                     before deleting parameter '{name}'"
+                )));
+            }
+            return Ok(());
+        }
         redis::cmd("DEL")
             .arg(name)
-            .query_async::<()>(&mut self.mgr.clone())
+            .query_async::<()>(&mut mgr)
             .await
             .map_err(|e| {
                 DbError::DatabaseError(format!("Failed to delete database parameter '{name}': {e}"))
@@ -191,14 +272,23 @@ impl Migrate for RedisWithFindex {
             },
         )
         .await?;
+        *self
+            .migration_lock_token
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(token.clone());
         Ok(RedisMigrationLock {
             mgr: self.mgr.clone(),
             token,
+            active_token: Arc::clone(&self.migration_lock_token),
             released: false,
         })
     }
 
     async fn release_migration_lock(&self, mut lock: Self::MigrationLock) -> DbResult<()> {
+        *lock
+            .active_token
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
         let removed: i32 = RELEASE_MIGRATION_LOCK_SCRIPT
             .key(REDIS_MIGRATION_LOCK_KEY)
             .arg(&lock.token)

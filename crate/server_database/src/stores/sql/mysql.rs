@@ -1246,6 +1246,16 @@ impl DbParameters for MySqlPool {
 
     async fn set_parameter(&self, name: &str, value: &str) -> DbResult<()> {
         let mut conn = self.get_configured_conn().await?;
+        if conn
+            .query_first::<mysql_async::Row, _>(mysql_query("has-table-parameters")?)
+            .await
+            .map_err(DbError::from)?
+            .is_none()
+        {
+            conn.query_drop(mysql_query("create-table-parameters")?)
+                .await
+                .map_err(DbError::from)?;
+        }
         let sql = mysql_query("upsert-parameter")?;
         conn.exec_drop(sql, (name, value))
             .await
@@ -1255,7 +1265,7 @@ impl DbParameters for MySqlPool {
 
     async fn delete_parameter(&self, name: &str) -> DbResult<()> {
         let mut conn = self.get_configured_conn().await?;
-        let sql = get_mysql_query!("delete-parameter");
+        let sql = mysql_query("delete-parameter")?;
         conn.exec_drop(sql, (name,)).await.map_err(DbError::from)?;
         Ok(())
     }
@@ -1270,6 +1280,14 @@ impl Migrate for MySqlPool {
 
     async fn has_data(&self) -> DbResult<bool> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
+        if conn
+            .query_first::<mysql_async::Row, _>(mysql_query("has-table-objects")?)
+            .await
+            .map_err(DbError::from)?
+            .is_none()
+        {
+            return Ok(false);
+        }
         Ok(conn
             .query_first::<mysql_async::Row, _>(mysql_query("has-objects")?)
             .await

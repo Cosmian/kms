@@ -822,10 +822,31 @@ async fn test_sqlite_compatible_rollback_keeps_newer_db_version() -> DbResult<()
     Ok(())
 }
 
-/// A crashed newer upgrade (`db_version` still at 5.30.0, `upgrading_to = 5.31.0`) is refused
-/// untouched by 5.30.0, then resumed and cleared by 5.31.0.
+/// A crashed newer upgrade (`db_version` absent on an unversioned 5.29.0 database or still at
+/// 5.30.0, `upgrading_to = 5.31.0`) is refused untouched by 5.30.0, then resumed by 5.31.0.
 #[tokio::test]
 async fn test_sqlite_crashed_newer_upgrade_refused_until_resumed() -> DbResult<()> {
+    // 1. Unversioned 5.29.0 fixture (`db_version` absent) left mid-upgrade by 5.31.0.
+    let (_unver_dir, unver_path) = copy_fixture("5.29.0")?;
+    seed_parameters(
+        &unver_path,
+        &[("db_state", "\"upgrading\""), ("upgrading_to", "5.31.0")],
+    )?;
+    let before_unver = fs::read(&unver_path)?;
+    let unver_err = SqlitePool::instantiate_at_version(&unver_path, false, Some(1), "5.30.0")
+        .await
+        .err()
+        .ok_or_else(|| db_error!("5.30.0 must refuse crashed 5.31.0 upgrade on unversioned DB"))?;
+    db_ensure!(
+        unver_err.to_string().contains("5.31.0") && unver_err.to_string().contains("mid-migration"),
+        "Unexpected error: {unver_err}"
+    );
+    db_ensure!(
+        fs::read(&unver_path)? == before_unver,
+        "Refusing an unversioned crashed upgrade modified the SQLite file"
+    );
+
+    // 2. Versioned 5.30.0 database left mid-upgrade by 5.31.0.
     let (_directory, path) = copy_fixture("5.29.0")?;
     let (pool, _) = SqlitePool::instantiate_at_version(&path, false, Some(1), "5.30.0").await?;
     drop(pool);
