@@ -12,7 +12,7 @@ use cosmian_kms_client::{
             KeyFormatType, LinkType, LinkedObjectIdentifier, RecommendedCurve, UniqueIdentifier,
             ValidityIndicator,
         },
-        requests::{build_validate_certificate_request, create_ec_key_pair_request},
+        requests::{EcKeyUsage, build_validate_certificate_request, create_ec_key_pair_request},
     },
     reexport::{
         cosmian_kms_access::access::Access,
@@ -157,6 +157,7 @@ async fn issue_cert(
         None,
         Vec::<String>::new(),
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )
@@ -358,6 +359,7 @@ async fn test_crl_validation_lifecycle() {
         None,
         Vec::<String>::new(),
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )

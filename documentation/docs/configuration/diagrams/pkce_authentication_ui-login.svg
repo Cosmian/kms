@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="724" viewBox="0 0 820 724" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Web UI login with the authorization code flow and PKCE</title>
+  <desc id="d">The browser opens /ui/login, the KMS creates a PKCE verifier and challenge and redirects to the IdP. After the user signs in, the IdP redirects to /ui/callback with a code, the KMS exchanges the code and the verifier for tokens and validates the ID token, then opens a session.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="10" y="16" width="150" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="345" y="16" width="150" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="680" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="85" y1="68" x2="85" y2="712"/>
+    <line class="life" x1="420" y1="68" x2="420" y2="712"/>
+    <line class="life" x1="745" y1="68" x2="745" y2="712"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M85 116H415" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M415 268H85" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M85 312H745" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M745 416H85" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M85 460H415" marker-end="url(#ah)"/>
+    <path class="edge" d="M425 520H740" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M740 580H425" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M415 684H85" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="415" y="450" width="10" height="244" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="740" y="510" width="10" height="80" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.2"/>
+    <rect x="415" y="106" width="10" height="172" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="10" y="16" width="150" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="10" y="16" width="150" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="30" y="34" width="20" height="20"/>
+    <text class="t" x="56" y="48" text-anchor="start">Web browser</text>
+    <rect x="345" y="16" width="150" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="345" y="16" width="150" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="369" y="34" width="20" height="20"/>
+    <text class="t" x="395" y="48" text-anchor="start">Eviden KMS</text>
+    <rect x="680" y="16" width="130" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="680" y="16" width="130" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-shield" x="721" y="34" width="20" height="20"/>
+    <text class="t" x="747" y="48" text-anchor="start">IdP</text>
+    <rect x="436" y="132" width="222" height="60" rx="6" class="note" stroke-width="1.2"/>
+    <text class="s" x="547" y="152" text-anchor="middle">32-byte random verifier,</text>
+    <text class="s" x="547" y="168" text-anchor="middle">SHA-256 challenge (S256)</text>
+    <text class="s" x="547" y="184" text-anchor="middle">kept in the KMS session cookie</text>
+    <rect x="65" y="328" width="700" height="28" rx="6" class="note" stroke-width="1.2"/>
+    <text class="s" x="415" y="348" text-anchor="middle">User authenticates at the IdP</text>
+    <rect x="436" y="596" width="248" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <text class="s" x="560" y="616" text-anchor="middle">ID token checked: aud = client_id,</text>
+    <text class="s" x="560" y="632" text-anchor="middle">email claim identifies the user</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="252" y="108" text-anchor="middle">GET /ui/login</text>
+    <circle cx="63" cy="116" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="120" text-anchor="middle">1</text>
+    <text class="lbl" x="252" y="228" text-anchor="middle">302 to the IdP authorization endpoint:</text>
+    <text class="lbl" x="252" y="244" text-anchor="middle">response_type=code, scope=openid email,</text>
+    <text class="lbl" x="252" y="260" text-anchor="middle">code_challenge_method=S256</text>
+    <circle cx="442" cy="268" r="10" fill="#f14611"/>
+    <text class="num" x="442" y="272" text-anchor="middle">2</text>
+    <text class="lbl" x="582" y="304" text-anchor="middle">Authorization request + code_challenge</text>
+    <circle cx="63" cy="312" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="316" text-anchor="middle">3</text>
+    <text class="lbl" x="252" y="392" text-anchor="middle">302 to &lt;KMS_PUBLIC_URL&gt;/ui/callback</text>
+    <text class="lbl" x="252" y="408" text-anchor="middle">with the authorization code</text>
+    <circle cx="767" cy="416" r="10" fill="#f14611"/>
+    <text class="num" x="767" y="420" text-anchor="middle">4</text>
+    <text class="lbl" x="252" y="452" text-anchor="middle">GET /ui/callback?code=...</text>
+    <circle cx="63" cy="460" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="464" text-anchor="middle">5</text>
+    <text class="lbl" x="582" y="496" text-anchor="middle">Token request: code + code_verifier</text>
+    <text class="lbl" x="582" y="512" text-anchor="middle">(client_id, optional client_secret in the form body)</text>
+    <circle cx="398" cy="520" r="10" fill="#f14611"/>
+    <text class="num" x="398" y="524" text-anchor="middle">6</text>
+    <text class="lbl" x="582" y="556" text-anchor="middle">Access and ID tokens</text>
+    <text class="lbl" x="582" y="572" text-anchor="middle">(verifier matches the challenge)</text>
+    <circle cx="767" cy="580" r="10" fill="#f14611"/>
+    <text class="num" x="767" y="584" text-anchor="middle">7</text>
+    <text class="lbl" x="252" y="676" text-anchor="middle">Session cookie: user logged in</text>
+    <circle cx="442" cy="684" r="10" fill="#f14611"/>
+    <text class="num" x="442" y="688" text-anchor="middle">8</text>
+  </g>
+</svg>

@@ -3,6 +3,8 @@
 Inspect and verify the KMS audit trail, reading directly from its storage backend: the
 JSONL file or a `PostgreSQL` database. No running KMS server is required.
 
+![ckms audit reads the audit trail from a JSONL file or PostgreSQL](diagrams/audit_overview.svg)
+
 ## Choosing the audit source
 
 `export` and `verify` read from exactly one source: a JSONL file (`--path`) or a PostgreSQL
@@ -119,6 +121,8 @@ ckms audit export \
 Verify the SHA-256 hash chain of the audit trail — a JSONL file (or directory of files), or
 every instance's chain in a `PostgreSQL` audit database.
 
+![ckms audit verify checks the hash chain of a JSONL audit log](diagrams/audit_verify-chain.svg)
+
 Checks that:
 
 1. Each event's `row_hash` matches a freshly computed hash of its fields.
@@ -161,6 +165,18 @@ instance's chain.
 
 `--verbose` Print a summary line for every event even when the chain is valid.
 _Default: false._
+
+`--prev-hash <HEX>` `row_hash` (64 hex characters) of the last event of the preceding file. Seeds
+the chain so a rotated file that does not start at the genesis can be verified. Single `--path`
+file only.
+
+`--checkpoint-key <PEM>` PEM public key of the server's `--audit-signing-key`. Verifies every
+`audit:checkpoint` event: its signature, the head it anchors, and its RFC 3161 timestamp token.
+`--path` sources only. See
+[Signed checkpoints and timestamps](../configuration/audit-logs.md#signed-checkpoints-and-timestamps).
+
+`--tsa-ca <PEM>` With `--checkpoint-key`, the trusted time-stamping authority CA certificate(s) the
+timestamp tokens must chain to. Without it a token is only checked against the signature it covers.
 
 #### Exit codes
 

@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="456" viewBox="0 0 820 456" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">An AWS service uses an XKS key through AWS KMS and the Eviden KMS</title>
+  <desc id="d">An AWS service asks AWS KMS to use an external key. AWS KMS sends a SigV4-signed XKS request to Eviden KMS, which verifies the signature, runs the operation under its reserved XKS service identity and returns the result.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="16" width="144" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="338" y="16" width="152" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="672" y="16" width="136" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="84" y1="68" x2="84" y2="440"/>
+    <line class="life" x1="414" y1="68" x2="414" y2="440"/>
+    <line class="life" x1="740" y1="68" x2="740" y2="440"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M84 92H413" marker-end="url(#ah)"/>
+    <path class="edge" d="M414 152H739" marker-end="url(#ah)"/>
+    <path class="edge" d="M740 196H712Q704 196 704 204V216Q704 224 712 224H739" marker-end="url(#ah)"/>
+    <path class="edge" d="M740 248H712Q704 248 704 256V268Q704 276 712 276H739" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M740 372H415" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M414 416H85" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="16" width="144" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="16" width="144" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <use href="#i-cloud" x="29.2" y="33" width="20" height="20"/>
+    <text class="t" x="55.2" y="47">AWS service</text>
+    <rect x="338" y="16" width="152" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="338" y="16" width="152" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-cloud" x="374.4" y="28" width="20" height="20"/>
+    <text class="t" x="400.4" y="42">AWS KMS</text>
+    <text class="s" x="414" y="58" text-anchor="middle">external key store</text>
+    <rect x="672" y="16" width="136" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="672" y="16" width="136" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="689" y="28" width="20" height="20"/>
+    <text class="t" x="715" y="42">Eviden KMS</text>
+    <text class="s" x="740" y="58" text-anchor="middle">XKS proxy</text>
+    <rect x="394" y="300" width="366" height="48" rx="6" class="note" stroke-width="1.2"/>
+    <text class="s" x="577" y="320" text-anchor="middle">awsPrincipalArn is only logged for audit,</text>
+    <text class="s" x="577" y="336" text-anchor="middle">never used as an authorization gate</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="249" y="84" text-anchor="middle">use the external key</text>
+    <circle cx="62" cy="92" r="10" fill="#f14611"/>
+    <text class="num" x="62" y="96" text-anchor="middle">1</text>
+    <text class="lbl" x="577" y="128" text-anchor="middle">HTTPS XKS request</text>
+    <text class="lbl" x="577" y="144" text-anchor="middle">Encrypt, Decrypt, GetKeyMetadata</text>
+    <circle cx="392" cy="152" r="10" fill="#f14611"/>
+    <text class="num" x="392" y="156" text-anchor="middle">2</text>
+    <text class="lbl" x="694" y="214" text-anchor="end">verify SigV4 with the shared</text>
+    <text class="lbl" x="694" y="230" text-anchor="end">access key id and secret</text>
+    <circle cx="762" cy="196" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="200" text-anchor="middle">3</text>
+    <text class="lbl" x="694" y="266" text-anchor="end">run as the XKS service identity</text>
+    <text class="lbl" x="694" y="282" text-anchor="end">(Encrypt, Decrypt, GetAttributes)</text>
+    <circle cx="762" cy="248" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="252" text-anchor="middle">4</text>
+    <text class="lbl" x="577" y="364" text-anchor="middle">result</text>
+    <circle cx="762" cy="372" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="376" text-anchor="middle">5</text>
+    <text class="lbl" x="249" y="408" text-anchor="middle">result</text>
+  </g>
+</svg>

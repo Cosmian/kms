@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use cosmian_kms_access::access::{CryptoOfficerConfig, Role, RoleDecision};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_operations::DiscoverVersions,
+    kmip_0::{kmip_operations::DiscoverVersions, kmip_types::ErrorReason},
     kmip_2_1::{
         kmip_operations::{
             Activate, AddAttribute, Certify, Check, Create, CreateKeyPair, CreateSplitKey, Decrypt,
@@ -14,7 +14,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         },
         kmip_types::OperationEnumeration,
     },
-    ttlv::{TTLV, from_ttlv},
+    ttlv::{TTLV, TTLValue, from_ttlv},
 };
 
 use crate::{
@@ -199,6 +199,22 @@ fn parse_operation(tag: &str) -> KResult<OperationEnumeration> {
     }
 }
 
+/// A bare operation has no batch: Enumeration and Integer Linked Object Identifiers designate nothing.
+fn reject_batch_relative_links(ttlv: &TTLV) -> KResult<()> {
+    if ttlv.tag == "LinkedObjectIdentifier" && !matches!(ttlv.value, TTLValue::TextString(_)) {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            "Enumeration and Integer Linked Object Identifiers are only valid inside a batched \
+             Request Message"
+                .to_owned()
+        ));
+    }
+    if let TTLValue::Structure(children) = &ttlv.value {
+        children.iter().try_for_each(reject_batch_relative_links)?;
+    }
+    Ok(())
+}
+
 async fn dispatch_inner(
     kms: &KMS,
     ttlv: TTLV,
@@ -212,6 +228,7 @@ async fn dispatch_inner(
     let operation = parse_operation(operation_tag)?;
     // Enforce role-based access control before any other check.
     check_role_permission(kms, user, operation, &kms.params.crypto_officer).await?;
+    reject_batch_relative_links(&ttlv)?;
 
     // For operations where the request carries algorithm choices, validate them
     // before executing any cryptographic action.  Skip entirely when no policy
@@ -569,5 +586,35 @@ mod tests {
             &kms.params.crypto_officer,
         )
         .await
+    }
+
+    /// A bare operation is not in a batch: a batch-relative Linked Object Identifier is refused.
+    #[tokio::test]
+    async fn bare_operation_rejects_batch_relative_link() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_attributes::Attribute,
+            kmip_types::{Link, LinkType, LinkedObjectIdentifier, UniqueIdentifier},
+        };
+
+        let kms = test_kms().await?;
+        let request = AddAttribute {
+            unique_identifier: UniqueIdentifier::TextString("any".to_owned()),
+            new_attribute: Attribute::Link(Link {
+                link_type: LinkType::ParentLink,
+                linked_object_identifier: LinkedObjectIdentifier::Index(0),
+            }),
+        };
+        match dispatch(
+            &kms,
+            to_ttlv(&request)?,
+            &UserId::from("dispatch-link@example.com"),
+        )
+        .await
+        {
+            Err(KmsError::Kmip21Error(ErrorReason::Invalid_Field, _)) => Ok(()),
+            other => Err(KmsError::Default(format!(
+                "a batch-relative link must be refused outside a batch: {other:?}"
+            ))),
+        }
     }
 }

@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="900" viewBox="0 0 820 900" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">SQL connection pool: server startup and an end-to-end operation</title>
+  <desc id="d">At startup the KMS initializes the connection pool, which opens connections to the SQL database, and the KMS verifies the schema and migration markers. Then a client request is authenticated, authorized and served through a pooled connection, and the response is returned.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="183" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="219" y="16" width="183" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="418" y="16" width="183" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="617" y="16" width="183" height="68" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="111.5" y1="84" x2="111.5" y2="876"/>
+    <line class="life" x1="310.5" y1="84" x2="310.5" y2="876"/>
+    <line class="life" x1="509.5" y1="84" x2="509.5" y2="876"/>
+    <line class="life" x1="708.5" y1="84" x2="708.5" y2="876"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M310.5 180L509.5 180" marker-end="url(#ah)"/>
+    <path class="edge" d="M509.5 224L708.5 224" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M708.5 268L509.5 268" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M310.5 328L708.5 328" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M708.5 372L310.5 372" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M111.5 536L310.5 536" marker-end="url(#ah)"/>
+    <path class="edge" d="M310.5 580L338.5 580Q346.5 580 346.5 588L346.5 594Q346.5 602 338.5 602L312.5 602" marker-end="url(#ah)"/>
+    <path class="edge" d="M310.5 632L509.5 632" marker-end="url(#ah)"/>
+    <path class="edge" d="M509.5 692L708.5 692" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M708.5 736L509.5 736" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M509.5 796L310.5 796" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M310.5 840L111.5 840" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="290.5" y="100" width="438" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="146.7" y="404" width="327.6" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="91.5" y="456" width="637" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="183" height="68" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="183" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="35" y="42" width="20" height="20"/>
+    <text class="t" x="63" y="49">KMS Client</text>
+    <text class="s" x="63" y="65">(CLI / REST / KMIP)</text>
+    <rect x="219" y="16" width="183" height="68" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="219" y="16" width="183" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="232" y="42" width="20" height="20"/>
+    <text class="t" x="260" y="57">Eviden KMS Server</text>
+    <rect x="418" y="16" width="183" height="68" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="418" y="16" width="183" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-gear" x="430" y="42" width="20" height="20"/>
+    <text class="t" x="458" y="41">Connection Pool</text>
+    <text class="s" x="458" y="57">deadpool-postgres /</text>
+    <text class="s" x="458" y="73">mysql_async / SQLite</text>
+    <rect x="617" y="16" width="183" height="68" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="617" y="16" width="183" height="4" fill="#2b8a94" clip-path="url(#c4)"/>
+    <use href="#i-db" x="628" y="42" width="20" height="20"/>
+    <text class="t" x="656" y="41">SQL Database</text>
+    <text class="s" x="656" y="57">PostgreSQL / MySQL /</text>
+    <text class="s" x="656" y="73">SQLite</text>
+  </g>
+  <g id="labels">
+    <rect x="112" y="817" width="198" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="506" y="713" width="205" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="496" y="653" width="226" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="98" y="497" width="226" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="294" y="141" width="233" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <text class="nt" x="510" y="122" text-anchor="middle">Server Startup &amp; Pool Initialization</text>
+    <text class="lbl" x="410.0" y="156" text-anchor="middle">Initialize pool with credentials</text>
+    <text class="lbl" x="410.0" y="172" text-anchor="middle">&amp; TLS options</text>
+    <circle cx="288" cy="180" r="10" fill="#f14611"/>
+    <text class="num" x="288" y="184" text-anchor="middle">1</text>
+    <text class="lbl" x="609.0" y="216" text-anchor="middle">Open initial connection(s)</text>
+    <circle cx="488" cy="224" r="10" fill="#f14611"/>
+    <text class="num" x="488" y="228" text-anchor="middle">2</text>
+    <text class="lbl" x="609.0" y="260" text-anchor="middle">Connection established</text>
+    <circle cx="730" cy="268" r="10" fill="#f14611"/>
+    <text class="num" x="730" y="272" text-anchor="middle">3</text>
+    <text class="lbl" x="509.5" y="304" text-anchor="middle">Verify schema &amp; migration markers</text>
+    <text class="lbl" x="509.5" y="320" text-anchor="middle">(parameters table)</text>
+    <circle cx="288" cy="328" r="10" fill="#f14611"/>
+    <text class="num" x="288" y="332" text-anchor="middle">4</text>
+    <text class="lbl" x="509.5" y="364" text-anchor="middle">Migration state OK (ready)</text>
+    <circle cx="730" cy="372" r="10" fill="#f14611"/>
+    <text class="num" x="730" y="376" text-anchor="middle">5</text>
+    <text class="nt" x="310" y="426" text-anchor="middle">KMS is operational and ready to serve requests</text>
+    <text class="nt" x="410" y="478" text-anchor="middle">End-to-End Operation (e.g. Create / Locate / Rekey)</text>
+    <text class="lbl" x="211.0" y="512" text-anchor="middle">Request operation (e.g., Create</text>
+    <text class="lbl" x="211.0" y="528" text-anchor="middle">AES key via REST/KMIP)</text>
+    <circle cx="90" cy="536" r="10" fill="#f14611"/>
+    <text class="num" x="90" y="540" text-anchor="middle">6</text>
+    <text class="lbl" x="354.5" y="584">Authenticate client &amp; authorize operation</text>
+    <circle cx="288" cy="580" r="10" fill="#f14611"/>
+    <text class="num" x="288" y="584" text-anchor="middle">7</text>
+    <text class="lbl" x="410.0" y="624" text-anchor="middle">Acquire pooled connection</text>
+    <circle cx="288" cy="632" r="10" fill="#f14611"/>
+    <text class="num" x="288" y="636" text-anchor="middle">8</text>
+    <text class="lbl" x="609.0" y="668" text-anchor="middle">Execute parameterized SQL query</text>
+    <text class="lbl" x="609.0" y="684" text-anchor="middle">(INSERT/SELECT)</text>
+    <circle cx="488" cy="692" r="10" fill="#f14611"/>
+    <text class="num" x="488" y="696" text-anchor="middle">9</text>
+    <text class="lbl" x="609.0" y="728" text-anchor="middle">Query result / rows affected</text>
+    <circle cx="730" cy="736" r="10" fill="#f14611"/>
+    <text class="num" x="730" y="740" text-anchor="middle">10</text>
+    <text class="lbl" x="410.0" y="772" text-anchor="middle">Return result &amp; release</text>
+    <text class="lbl" x="410.0" y="788" text-anchor="middle">connection to pool</text>
+    <circle cx="532" cy="796" r="10" fill="#f14611"/>
+    <text class="num" x="532" y="800" text-anchor="middle">11</text>
+    <text class="lbl" x="211.0" y="832" text-anchor="middle">Return KMIP / REST response</text>
+    <circle cx="332" cy="840" r="10" fill="#f14611"/>
+    <text class="num" x="332" y="844" text-anchor="middle">12</text>
+  </g>
+</svg>

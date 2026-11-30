@@ -387,7 +387,7 @@ replays the steps sequentially.
 | Negative / CreateKeyPair | `negative/create_key_pair/invalid_attribute_value` | Tests that Create Key Pair rejects an RSA Cryptographic Length of 0 with Invalid_Attribute_Value (KMIP 2.1 Table 192) | 1 |
 | Negative / CreateKeyPair | `negative/create_key_pair/invalid_field` | Tests that Create Key Pair rejects a request without a Cryptographic Algorithm with Invalid_Field (KMIP 2.1 Table 192) | 1 |
 | Negative / Protocol | `negative/create_split_key_item_not_found` | A CreateSplitKey request for a Unique Identifier that does not exist fails with Item_Not_Found (KMIP 2.1 Table 195) | 1 |
-| Negative / Protocol | `negative/create_split_key_no_unique_identifier` | A CreateSplitKey request without a Unique Identifier asks the server to generate the key to split, which is not supported: Feature_Not_Supported (KMIP 2.1 Table 195) | 1 |
+| Negative / Protocol | `negative/create_split_key_no_unique_identifier` | A CreateSplitKey request without a Unique Identifier asks the server to generate the key to split; without a Cryptographic Algorithm attribute it fails with Invalid_Field (KMIP 2.1 §6.1.12) | 1 |
 | Negative / Protocol | `negative/create_split_key_object_type_mismatch` | A CreateSplitKey request whose Object Type is neither Split Key nor the type of the key to split fails with Invalid_Object_Type (KMIP 2.1 Table 195) | 2 |
 | Negative / Protocol | `negative/create_split_key_parts_less_than_threshold` | A CreateSplitKey request where split_key_parts < split_key_threshold must be rejected. | 3 |
 | Negative / Protocol | `negative/create_split_key_threshold_too_low` | A CreateSplitKey request with split_key_threshold = 1 must be rejected by the server. | 3 |

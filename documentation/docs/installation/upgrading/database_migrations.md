@@ -2,7 +2,9 @@
 
 When you start a newer KMS binary against an existing database, the server checks the stored database version and applies any required schema or data updates automatically before opening its HTTP and KMIP ports. Once the update completes, the server records the new version and begins serving requests. Subsequent restarts at the same version start immediately without re-running completed steps.
 
-For KMIP protocol and client behavior changes when upgrading to 5.30, see [Upgrading from 5.x to 5.30](./upgrade_5_to_5_30.md).
+For KMIP protocol and client behavior changes when upgrading to 5.30, see [Upgrading to 5.30](./upgrade_to_5_30.md).
+
+![KMS startup: the stored database version decides what happens](diagrams/database_migrations_overview.svg)
 
 ## Supported source versions
 
@@ -28,6 +30,8 @@ The lifecycle column is the source of truth for an object's state; the `State` i
 
 If several KMS instances of the new version start concurrently against the same database, one instance runs the migration while the others wait before opening their HTTP and KMIP listeners (retrying for up to 31 minutes). As soon as the first instance finishes, the waiting instances observe the updated database version and start serving traffic.
 
+![Concurrent KMS instances: one migrates, the others wait](diagrams/database_migrations_concurrent-start.svg)
+
 !!! warning "Deployment requirements during upgrades"
     - **PostgreSQL behind PgBouncer**: connect to PostgreSQL directly or use `session` pool mode. `transaction` pool mode cannot hold the startup coordination lock across statements.
     - **MySQL Galera and Percona XtraDB Cluster**: point all starting KMS instances at the same database node during the upgrade. Startup coordination on MySQL-family clusters is local to a single node.
@@ -38,9 +42,12 @@ If several KMS instances of the new version start concurrently against the same 
 
 Every migration step is safe to resume. If the KMS process or database stops before an upgrade finishes, start the new KMS binary again; it detects the unfinished run, skips steps that already completed, and finishes the remaining work.
 
+!!! warning "A failed 5.30 start on PostgreSQL is not a clean slate"
+    A 5.30 start that fails after it touched the database has already installed the triggers `trg_objects_state_derive`, `trg_object_state_events_apply` and `trg_object_state_event_tombstones_apply` (`ENABLE ALWAYS`). Either resume 5.30 forward, or restore the cold pre-upgrade backup before starting 5.29.x or earlier. Never point 5.29.x or earlier at the touched database unless the three triggers are dropped as described in [Deliberate PostgreSQL downgrade and return](../../configuration/database/tables.md#deliberate-postgresql-downgrade-and-return): otherwise the older release silently loses `Activate`, `Revoke` and `Destroy` state changes.
+
 ## Downgrades and recovery
 
-KMS binaries using the version-sequenced migration runner refuse startup when the recorded database version is newer than the binary, before applying application schema or data migrations:
+KMS binaries using the version-sequenced migration runner refuse startup when the database requires a newer release than the binary (see [db_version and min_compatible_version](#db_version-and-min_compatible_version)), before applying application schema or data migrations:
 
 ```text
 Database version X is newer than this KMS server version Y: refusing to start. Upgrade the KMS server to X or later.
@@ -50,8 +57,22 @@ Older releases without the version-sequenced runner do not necessarily enforce t
 
 To revert to a previous KMS release, stop the new KMS instances, restore your pre-upgrade database backup, and start the previous KMS binary. Restoring that backup restores its earlier state: keys and other changes made after the backup are not retained. In-place down-migration is not currently supported.
 
+### Restoring after live traffic
+
+Keys that were revoked (including as compromised) or destroyed after the backup was taken come back `Active` when you restore it. Before reopening client traffic, replay the `Revoke` and `Destroy` operations recorded in the audit log after the backup time.
+
+Keep the audit events in a dedicated audit database, so that restoring the object store never rewinds the audit trail: the [PostgreSQL audit backend](../../configuration/audit-postgresql-backend.md) refuses to start when `--audit-postgres-url` points at the object database.
+
 !!! note "Resetting a test database"
     Starting the server with `--clear-database` (or `clear_database = true` under `[db]` in `kms.toml`) deletes all stored objects and resets the recorded database version to the running binary. Never use `--clear-database` on production data you intend to keep.
+
+### db_version and min_compatible_version
+
+The database records two versions. `db_version` is the newest KMS that wrote it and never decreases. `min_compatible_version` is the oldest KMS able to serve it: it is the compatibility floor of the release that last wrote the database (5.30.0 for every 5.30.x), and only a release that makes an intentional breaking storage change raises it.
+
+Startup is refused only when `min_compatible_version` is newer than the binary. A database without `min_compatible_version` (written before it existed) is refused whenever `db_version` is newer, exactly as before. A 5.30.x patch rollback, or any rollback to a release inside the compatibility window, therefore starts: `db_version` stays at the newer release and the older binary leaves the newer schema untouched (no DDL, no purge).
+
+A newer release that stopped in the middle of a migration (state `upgrading`) is always refused by an older binary, even inside the compatibility window: resume the migration with the newer release, or restore the pre-upgrade backup.
 
 ## Clustered MySQL databases created before 5.14.0
 

@@ -689,14 +689,17 @@ def verify_against_snapshot(
     old_version: str = 'unknown',
 ) -> None:
     """Check the same snapshot on the candidate, its restart, and the untouched backup."""
-    if phase in ('candidate-restart', 'restore') and 'candidate' not in snapshot:
+    if (
+        phase in ('candidate-restart', 'compatible-rollback', 'restore')
+        and 'candidate' not in snapshot
+    ):
         raise ValueError('Snapshot has no post-upgrade canary')
     for uid, baseline in snapshot['objects'].items():
         attributes = extract_normalized_attributes(
             owner.kmip(build_get_attributes(uid))
         )
         expected = baseline['attributes']
-        if phase == 'candidate-restart' and uid == MUTATED_UID:
+        if phase in ('candidate-restart', 'compatible-rollback') and uid == MUTATED_UID:
             expected = {
                 **expected,
                 'namevalue': snapshot['candidate']['name_values'],
@@ -746,7 +749,7 @@ def verify_against_snapshot(
     check_grantee_denials(owner, grantee)
     if mutate:
         mutate_candidate(owner, snapshot)
-    elif phase == 'candidate-restart':
+    elif phase in ('candidate-restart', 'compatible-rollback'):
         decrypt_and_check(owner, snapshot['candidate'])
         check_rewrap(owner, snapshot)
     elif phase == 'restore':
@@ -809,7 +812,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument('--new-version', default='candidate')
     parser.add_argument(
         '--phase',
-        choices=('candidate', 'candidate-restart', 'restore'),
+        choices=('candidate', 'candidate-restart', 'compatible-rollback', 'restore'),
         default='candidate',
     )
     parser.add_argument('--mutate', action='store_true')

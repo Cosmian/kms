@@ -2,17 +2,20 @@ use std::sync::Arc;
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{CryptographicUsageMask, State},
+        kmip_0::kmip_types::{CryptographicUsageMask, HashingAlgorithm, PaddingMethod, State},
         kmip_2_1::{
             KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
             kmip_data_structures::{KeyBlock, KeyValue},
             kmip_objects::{Object, ObjectType},
-            kmip_types::LinkType,
+            kmip_types::{CryptographicAlgorithm, LinkType},
         },
     },
-    cosmian_kms_crypto::crypto::wrap::{decode_unwrapped_key, unwrap_key_block},
-    cosmian_kms_interfaces::ObjectWithMetadata,
+    cosmian_kms_crypto::crypto::{
+        symmetric::rfc5649::rfc5649_unwrap,
+        wrap::{decode_unwrapped_key, unwrap_key_block},
+    },
+    cosmian_kms_interfaces::{CryptoAlgorithm, ObjectWithMetadata},
 };
 use cosmian_logger::{debug, warn};
 
@@ -373,16 +376,40 @@ async fn unwrap_using_crypto_oracle(
     };
 
     // decrypt the wrapped key
-    let requested = requested_hsm_algorithm(
-        key_wrapping_data
-            .encryption_key_information
-            .as_ref()
-            .and_then(|e| e.cryptographic_parameters.as_ref()),
-    )?;
+    let params = key_wrapping_data
+        .encryption_key_information
+        .as_ref()
+        .and_then(|e| e.cryptographic_parameters.as_ref());
+    // CKM_RSA_AES_KEY_WRAP (RSA, padding None): `c ‖ wk`, see `wrap_using_crypto_oracle`
+    let hybrid = params.filter(|p| {
+        p.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA)
+            && p.padding_method == Some(PaddingMethod::None)
+    });
+    let requested = match hybrid {
+        Some(p) if p.hashing_algorithm == Some(HashingAlgorithm::SHA1) => {
+            Some(CryptoAlgorithm::RsaOaepSha1)
+        }
+        Some(_) => Some(CryptoAlgorithm::RsaOaepSha256),
+        None => requested_hsm_algorithm(params)?,
+    };
     let lock = kms.crypto_oracles.read().await;
     let crypto_oracle = lock.get(prefix).ok_or_else(|| {
         KmsError::InvalidRequest(format!("Encrypt: unknown crypto oracle prefix: {prefix}"))
     })?;
+    let (wrapped_key, wk) = if hybrid.is_some() {
+        let bits = crypto_oracle
+            .get_key_metadata(unwrapping_key_uid)
+            .await?
+            .ok_or_else(|| {
+                KmsError::InvalidRequest(format!("unwrap: HSM key {unwrapping_key_uid} not found"))
+            })?
+            .key_length_in_bits;
+        wrapped_key.split_at_checked(bits / 8).ok_or_else(|| {
+            KmsError::InvalidRequest("unwrap: CKM_RSA_AES_KEY_WRAP ciphertext too short".to_owned())
+        })?
+    } else {
+        (wrapped_key.as_slice(), [].as_slice())
+    };
     let plaintext: KResult<_> = match crypto_oracle
         .decrypt(unwrapping_key_uid, wrapped_key, requested.clone(), None)
         .await
@@ -408,6 +435,11 @@ async fn unwrap_using_crypto_oracle(
         metrics.record_hsm_operation("Unwrap", model, outcome_label(&plaintext));
     }
     let plaintext = plaintext?;
+    let plaintext = if hybrid.is_some() {
+        rfc5649_unwrap(wk, &plaintext)?
+    } else {
+        plaintext
+    };
 
     // decode the unwrapped key
     let key_value = decode_unwrapped_key(

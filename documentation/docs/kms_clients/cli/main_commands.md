@@ -167,6 +167,18 @@ Verify the SHA-256 hash chain of the audit file
 
 Possible values:  `"true", "false"` [default: `"false"`]
 
+`--prev-hash <PREV_HASH>` `row_hash` (64 hex characters) of the last event of the preceding segment; seeds the
+chain so a rotated file that does not start at the genesis can be verified.
+Applies to a single `--path` file only.
+
+`--checkpoint-key <CHECKPOINT_KEY>` PEM public key of the checkpoint signing key (`--audit-signing-key` on the server).
+Verifies every `audit:checkpoint` event: its signature, the head it anchors, and its
+RFC 3161 token. File sources only.
+
+`--tsa-ca <TSA_CA>` PEM file with the trusted time-stamping authority CA certificate(s). Without it a
+checkpoint's RFC 3161 token is only checked against the signature it covers, not
+against a TSA identity.
+
 
 
 
@@ -1258,7 +1270,7 @@ Add an anarchical dimension to the access structure of an existing private maste
 ### Arguments
 ` <DIMENSION>` The name of the dimension to create
 
-`--attributes <ATTRIBUTES>` The name associated to each attributes of the new dimension. In case this dimension is hierarchical, the attributes are listed in increasing order
+`--attributes <ATTRIBUTES>` The attributes of the new dimension, as a JSON array of `{"name": <string>, "hint": <bool>}` objects (`hint`: hybridized encryption). In case this dimension is hierarchical, the attributes are listed in increasing order
 
 `--hierarchical <HIERARCHICAL>` Is this dimension hierarchical?
 
@@ -3097,7 +3109,7 @@ Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "
 
 ` <PRIVATE_KEY_ID>` The unique id of the private key; a random uuid is generated if not specified
 
-`--sensitive <SENSITIVE>` Sensitive: `--sensitive` (or `--sensitive true`) makes the private key non-exportable; `--sensitive false` explicitly allows its export, including on an HSM, where keys are sensitive (non-extractable) by default
+`--sensitive <SENSITIVE>` Sensitive: `--sensitive` (or `--sensitive true`) makes the private key non-exportable; omitting it or `--sensitive false` leaves it exportable, including on an HSM
 
 Possible values:  `"true", "false"`
 
@@ -4425,7 +4437,7 @@ Create a new RSA key pair
 
 ` <PRIVATE_KEY_ID>` The unique id of the private key; a random uuid is generated if not specified
 
-`--sensitive <SENSITIVE>` Sensitive: `--sensitive` (or `--sensitive true`) makes the private key non-exportable; `--sensitive false` explicitly allows its export, including on an HSM, where keys are sensitive (non-extractable) by default
+`--sensitive <SENSITIVE>` Sensitive: `--sensitive` (or `--sensitive true`) makes the private key non-exportable; omitting it or `--sensitive false` leaves it exportable, including on an HSM
 
 Possible values:  `"true", "false"`
 
@@ -5048,7 +5060,7 @@ Load the PKCS#11 shared library and exercise the standard v3.1 API sequence
 
 `--conf <PATH>` Explicit path to `ckms.toml`. When set, the `CKMS_CONF` environment variable is written before the library is loaded so that the provider picks up this configuration file
 
-`--token <JWT>` Bearer token (OIDC/JWT) to pass to `C_Login`. Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`
+`--token <PIN>` Value passed as the `C_Login` PIN: a bearer token (OIDC/JWT), or `<user>:<password>` when `[http_config.cosmian_conf]` is set (Auth Verifier login). Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`
 
 
 
@@ -5065,7 +5077,7 @@ Report on the full PKCS#11 v2/v3 surface: all 442 real `CKM_*` mechanisms and al
 
 `--conf <PATH>` Explicit path to `ckms.toml`. When set, the `CKMS_CONF` environment variable is written before the library is loaded so that the provider picks up this configuration file
 
-`--token <JWT>` ****** (OIDC/JWT) to pass to `C_Login`. Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`
+`--token <PIN>` Value passed as the `C_Login` PIN: a bearer token (OIDC/JWT), or `<user>:<password>` when `[http_config.cosmian_conf]` is set (Auth Verifier login). Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`
 
 `--keep-keys <KEEP_KEYS>` Do not destroy the KMS test keys provisioned for this run
 
@@ -5086,7 +5098,7 @@ Benchmark the PKCS#11 provider's real Cryptoki C API: a concurrency-sweep load t
 
 `--conf <PATH>` Explicit path to `ckms.toml`. When set, the `CKMS_CONF` environment variable is written before the library is loaded so that the provider picks up this configuration file
 
-`--token <JWT>` Bearer token (OIDC/JWT) to pass to `C_Login`. Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`. Accepted for interface parity with other `ckms pkcs11` subcommands
+`--token <PIN>` Value passed as the `C_Login` PIN: a bearer token (OIDC/JWT), or `<user>:<password>` when `[http_config.cosmian_conf]` is set (Auth Verifier login). Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`. Accepted for interface parity with other `ckms pkcs11` subcommands
 
 `--mode <MODE>` Which operation family to benchmark
 
@@ -5495,7 +5507,7 @@ Possible values:  `"chacha20", "aes", "sha3", "shake"` [default: `"aes"`]
 
 ` <KEY_ID>` The unique id of the key; a random uuid is generated if not specified
 
-`--sensitive <SENSITIVE>` Sensitive: `--sensitive` (or `--sensitive true`) makes the key non-exportable; `--sensitive false` explicitly allows its export, including on an HSM, where keys are sensitive (non-extractable) by default
+`--sensitive <SENSITIVE>` Sensitive: `--sensitive` (or `--sensitive true`) makes the key non-exportable; omitting it or `--sensitive false` leaves it exportable, including on an HSM
 
 Possible values:  `"true", "false"`
 

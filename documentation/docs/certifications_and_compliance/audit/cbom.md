@@ -14,6 +14,8 @@ designed to support:
 - **Supply chain security**: record implementing libraries (e.g. OpenSSL, RustCrypto) with their
   versions alongside the algorithms they provide.
 
+![generate_cbom.py builds the CycloneDX CBOM from Cargo.lock and the Rust sources](diagrams/cbom_overview.svg)
+
 ## CBOM artifact
 
 The Eviden KMS CBOM is generated from the actual source code and `Cargo.lock`, ensuring it

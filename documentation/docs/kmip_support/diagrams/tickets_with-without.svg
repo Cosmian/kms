@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="268" viewBox="0 0 820 268" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">A ticket adds a check, it does not replace authentication</title>
+  <desc id="d">Without a ticket a request goes through transport authentication, authorization and the operation. With a ticket, a Ticket check is inserted after transport authentication and before authorization.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="344" y="188" width="132" height="56" rx="10"/>
+    </clipPath>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="788" height="112" rx="14" fill="#ffffff" stroke="#8c959f"/>
+    <text class="zl" x="28" y="36" fill="#8c959f">WITHOUT TICKET</text>
+    <rect class="zone" x="16" y="148" width="788" height="112" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="28" y="168" fill="#f14611">WITH TICKET</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M164 84L188 84" marker-end="url(#ah)"/>
+    <path class="edge" d="M320 84L500 84" marker-end="url(#ah)"/>
+    <path class="edge" d="M632 84L656 84" marker-end="url(#ah)"/>
+    <path class="edge" d="M164 216L188 216" marker-end="url(#ah)"/>
+    <path class="edge" d="M320 216L344 216" marker-end="url(#ah)"/>
+    <path class="edge" d="M476 216L500 216" marker-end="url(#ah)"/>
+    <path class="edge" d="M632 216L656 216" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="32" y="56" width="132" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="98" y="89" text-anchor="middle">Request</text>
+    <rect x="188" y="56" width="132" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="254" y="81" text-anchor="middle">Transport</text>
+    <text class="t" x="254" y="97" text-anchor="middle">authentication</text>
+    <rect x="500" y="56" width="132" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="566" y="89" text-anchor="middle">Authorization</text>
+    <rect x="656" y="56" width="132" height="56" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="722" y="89" text-anchor="middle">Operation</text>
+    <rect x="32" y="188" width="132" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="98" y="213" text-anchor="middle">Request</text>
+    <text class="t" x="98" y="229" text-anchor="middle">with Ticket</text>
+    <rect x="188" y="188" width="132" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="254" y="213" text-anchor="middle">Transport</text>
+    <text class="t" x="254" y="229" text-anchor="middle">authentication</text>
+    <rect x="344" y="188" width="132" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="344" y="188" width="132" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="410" y="223" text-anchor="middle">Ticket check</text>
+    <rect x="500" y="188" width="132" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="566" y="221" text-anchor="middle">Authorization</text>
+    <rect x="656" y="188" width="132" height="56" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="722" y="221" text-anchor="middle">Operation</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

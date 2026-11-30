@@ -537,6 +537,9 @@ pub(crate) async fn process_message(
     // The ID Placeholder lasts for this RequestMessage only. Operations that create or
     // select one object update it; a following operation may omit its Unique Identifier.
     let mut id_placeholder: Option<UniqueIdentifier> = None;
+    // Unique Identifiers returned by the earlier successful items, for the batch-relative
+    // (Enumeration and Integer) Linked Object Identifiers.
+    let mut returned: ReturnedIds = Vec::new();
 
     for input in request_items {
         let item_index = response_items.len();
@@ -577,6 +580,13 @@ pub(crate) async fn process_message(
                 // 1) Resolve ID placeholder across operations in the batch
                 resolve_id_placeholder_for_operation(&mut request_operation, &id_placeholder);
 
+                // Linked Object Identifiers designating earlier items become Text Strings
+                let links_resolved = resolve_batch_relative_links(
+                    &mut request_operation,
+                    &returned,
+                    &id_placeholder,
+                );
+
                 // Capture whether this batch item explicitly requested attributes (used for KMIP 1.x shaping)
                 let get_attrs_explicit_refs = get_attrs_has_explicit_refs(&request_operation);
 
@@ -584,7 +594,7 @@ pub(crate) async fn process_message(
                 expand_kmip2_get_attributes_request(&mut request_operation, kmip_version);
 
                 // 3) With Undo, snapshot what the operation may change before running it
-                let pre_state = if undo_mode {
+                let pre_state = if undo_mode && links_resolved.is_ok() {
                     Some(
                         batch_undo::capture(
                             kms,
@@ -598,13 +608,26 @@ pub(crate) async fn process_message(
                     None
                 };
 
-                let mut response_operation = Box::pin(process_operation(
-                    kms,
-                    user,
-                    request_operation,
-                    Some(request_header.protocol_version),
-                ))
-                .await;
+                // KMIP 2.1 Table 434: with Undo, an item the server cannot revert is refused
+                // before it runs; the failure undoes the earlier items
+                let refused = pre_state.as_ref().is_some_and(|p| !p.is_revertible());
+                let mut response_operation = match links_resolved {
+                    Ok(()) if refused => Err(KmsError::Kmip21Error(
+                        ErrorReason::Operation_Not_Supported,
+                        "this operation cannot be undone, so it is refused in an Undo batch"
+                            .to_owned(),
+                    )),
+                    Ok(()) => {
+                        Box::pin(process_operation(
+                            kms,
+                            user,
+                            request_operation,
+                            Some(request_header.protocol_version),
+                        ))
+                        .await
+                    }
+                    Err(error) => Err(error),
+                };
 
                 if ephemeral && let Ok(payload) = &mut response_operation {
                     clear_ephemeral_response(payload);
@@ -683,6 +706,7 @@ pub(crate) async fn process_message(
         }
         let mut next_placeholder = id_placeholder.clone();
         update_id_placeholder_from_response(&mut next_placeholder, &response_message_batch_item);
+        let item_ids = returned_unique_identifiers(&response_message_batch_item);
 
         let mut response_item = to_versioned(response_message_batch_item, kmip_version)?;
 
@@ -709,6 +733,7 @@ pub(crate) async fn process_message(
         let failed = status_of(&response_item) == ResultStatusEnumeration::OperationFailed;
         if !failed {
             id_placeholder = next_placeholder;
+            returned.extend(item_ids);
         } else if operation == OperationEnumeration::Check {
             // A failed Check empties the ID Placeholder (KMIP 2.1 §6.1.7)
             id_placeholder = None;
@@ -1303,6 +1328,190 @@ fn update_id_placeholder_from_response(
     }
 }
 
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+    kmip_attributes::{Attribute, Attributes},
+    kmip_types::LinkedObjectIdentifier,
+};
+
+/// Unique Identifiers returned by an item, in response order, each with the Unique Identifier
+/// Enumeration value designating it (KMIP 2.1 batch-relative identifiers).
+type ReturnedIds = Vec<(
+    Option<UniqueIdentifierEnumeration>,
+    v21types::UniqueIdentifier,
+)>;
+
+fn returned_unique_identifiers(item: &V21ResponseMessageBatchItem) -> ReturnedIds {
+    use UniqueIdentifierEnumeration as E;
+    let one = |designator, uid: &v21types::UniqueIdentifier| vec![(Some(designator), uid.clone())];
+    // The enumeration designates the first identifier only
+    let first_designated = |designator, uids: &[v21types::UniqueIdentifier]| -> ReturnedIds {
+        uids.iter()
+            .enumerate()
+            .map(|(i, uid)| ((i == 0).then_some(designator), uid.clone()))
+            .collect()
+    };
+    match &item.response_payload {
+        Some(Operation::CertifyResponse(r)) => one(E::Certify, &r.unique_identifier),
+        Some(Operation::CreateResponse(r)) => one(E::Create, &r.unique_identifier),
+        Some(Operation::CreateKeyPairResponse(r)) => vec![
+            (
+                Some(E::CreateKeyPairPrivateKey),
+                r.private_key_unique_identifier.clone(),
+            ),
+            (
+                Some(E::CreateKeyPairPublicKey),
+                r.public_key_unique_identifier.clone(),
+            ),
+        ],
+        Some(Operation::CreateSplitKeyResponse(r)) => {
+            first_designated(E::CreateSplitKey, &r.unique_identifier)
+        }
+        Some(Operation::DeriveKeyResponse(r)) => one(E::DeriveKey, &r.unique_identifier),
+        Some(Operation::ExportResponse(r)) => vec![(None, r.unique_identifier.clone())],
+        Some(Operation::ImportResponse(r)) => one(E::Import, &r.unique_identifier),
+        Some(Operation::JoinSplitKeyResponse(r)) => one(E::JoinSplitKey, &r.unique_identifier),
+        Some(Operation::LocateResponse(r)) => first_designated(
+            E::Locate,
+            r.unique_identifier.as_deref().unwrap_or_default(),
+        ),
+        Some(Operation::ReCertifyResponse(r)) => one(E::Recertify, &r.unique_identifier),
+        Some(Operation::ReKeyResponse(r)) => one(E::Rekey, &r.unique_identifier),
+        Some(Operation::ReKeyKeyPairResponse(r)) => vec![
+            (
+                Some(E::RekeyKeyPairPrivateKey),
+                r.private_key_unique_identifier.clone(),
+            ),
+            (
+                Some(E::RekeyKeyPairPublicKey),
+                r.public_key_unique_identifier.clone(),
+            ),
+        ],
+        Some(Operation::RegisterResponse(r)) => one(E::Register, &r.unique_identifier),
+        _ => Vec::new(),
+    }
+}
+
+fn attributes_links(
+    attributes: &mut Attributes,
+) -> impl Iterator<Item = &mut LinkedObjectIdentifier> {
+    attributes
+        .link
+        .iter_mut()
+        .flatten()
+        .map(|link| &mut link.linked_object_identifier)
+}
+
+fn optional_attributes_links(
+    attributes: &mut Option<Attributes>,
+) -> impl Iterator<Item = &mut LinkedObjectIdentifier> {
+    attributes.iter_mut().flat_map(attributes_links)
+}
+
+const fn attribute_link(attribute: &mut Attribute) -> Option<&mut LinkedObjectIdentifier> {
+    match attribute {
+        Attribute::Link(link) => Some(&mut link.linked_object_identifier),
+        _ => None,
+    }
+}
+
+/// Replace the Enumeration and Integer Linked Object Identifiers of `operation` by the
+/// Unique Identifier they designate among `returned` (earlier successful items).
+/// They only mean something inside a Request Message: stored links are always Text Strings.
+fn resolve_batch_relative_links(
+    operation: &mut Operation,
+    returned: &ReturnedIds,
+    id_placeholder: &Option<v21types::UniqueIdentifier>,
+) -> KResult<()> {
+    let mut links: Vec<&mut LinkedObjectIdentifier> = Vec::new();
+    match operation {
+        Operation::Create(r) => links.extend(attributes_links(&mut r.attributes)),
+        Operation::CreateKeyPair(r) => {
+            links.extend(optional_attributes_links(&mut r.common_attributes));
+            links.extend(optional_attributes_links(&mut r.private_key_attributes));
+            links.extend(optional_attributes_links(&mut r.public_key_attributes));
+        }
+        Operation::Register(r) => links.extend(attributes_links(&mut r.attributes)),
+        Operation::Import(r) => links.extend(attributes_links(&mut r.attributes)),
+        Operation::Certify(r) => links.extend(optional_attributes_links(&mut r.attributes)),
+        Operation::DeriveKey(r) => links.extend(attributes_links(&mut r.attributes)),
+        Operation::ReKey(r) => links.extend(optional_attributes_links(&mut r.attributes)),
+        Operation::ReCertify(r) => links.extend(optional_attributes_links(&mut r.attributes)),
+        Operation::ReKeyKeyPair(r) => {
+            links.extend(optional_attributes_links(&mut r.common_attributes));
+            links.extend(optional_attributes_links(&mut r.private_key_attributes));
+            links.extend(optional_attributes_links(&mut r.public_key_attributes));
+        }
+        Operation::CreateSplitKey(r) => links.extend(optional_attributes_links(&mut r.attributes)),
+        Operation::JoinSplitKey(r) => links.extend(optional_attributes_links(&mut r.attributes)),
+        Operation::Locate(r) => links.extend(attributes_links(&mut r.attributes)),
+        Operation::AddAttribute(r) => links.extend(attribute_link(&mut r.new_attribute)),
+        Operation::SetAttribute(r) => links.extend(attribute_link(&mut r.new_attribute)),
+        Operation::ModifyAttribute(r) => {
+            links.extend(r.current_attribute.iter_mut().filter_map(attribute_link));
+            links.extend(attribute_link(&mut r.new_attribute));
+        }
+        Operation::DeleteAttribute(r) => {
+            links.extend(r.current_attribute.iter_mut().filter_map(attribute_link));
+        }
+        _ => {}
+    }
+    links
+        .into_iter()
+        .try_for_each(|link| resolve_batch_relative_link(link, returned, id_placeholder))
+}
+
+fn resolve_batch_relative_link(
+    link: &mut LinkedObjectIdentifier,
+    returned: &ReturnedIds,
+    id_placeholder: &Option<v21types::UniqueIdentifier>,
+) -> KResult<()> {
+    use UniqueIdentifierEnumeration as E;
+    let designated = match &*link {
+        LinkedObjectIdentifier::TextString(_) => return Ok(()),
+        LinkedObjectIdentifier::Enumeration(E::IDPlaceholder) => id_placeholder.as_ref(),
+        LinkedObjectIdentifier::Enumeration(designator) => {
+            // A key pair is designated by its private key, as the ID Placeholder is
+            let wanted = match designator {
+                E::CreateKeyPair => E::CreateKeyPairPrivateKey,
+                E::RekeyKeyPair => E::RekeyKeyPairPrivateKey,
+                other => *other,
+            };
+            returned
+                .iter()
+                .rev()
+                .find(|(designator, _)| *designator == Some(wanted))
+                .map(|(_, uid)| uid)
+        }
+        // Zero-based from the first returned identifier; negative counts back from this item
+        LinkedObjectIdentifier::Index(n) => {
+            let index = if *n >= 0 {
+                usize::try_from(*n).ok()
+            } else {
+                usize::try_from(n.unsigned_abs())
+                    .ok()
+                    .and_then(|back| returned.len().checked_sub(back))
+            };
+            index
+                .and_then(|index| returned.get(index))
+                .map(|(_, uid)| uid)
+        }
+    };
+    let resolved = designated
+        .and_then(v21types::UniqueIdentifier::as_str)
+        .ok_or_else(|| {
+            KmsError::Kmip21Error(
+                ErrorReason::Invalid_Field,
+                format!(
+                    "Linked Object Identifier {link} does not designate an object returned \
+                     earlier in this batch"
+                ),
+            )
+        })?
+        .to_owned();
+    *link = LinkedObjectIdentifier::TextString(resolved);
+    Ok(())
+}
+
 /// Marks a successful item as `Operation Undone` once its effects were reverted. The payload
 /// is kept, as in the OASIS test case BL-M-2-21.
 fn mark_undone(item: &mut ResponseMessageBatchItemVersioned) {
@@ -1555,20 +1764,26 @@ mod batch_tests {
                 RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
                 ResponseMessageBatchItemVersioned,
             },
-            kmip_types::{CryptographicUsageMask, ProtocolVersion, ResultStatusEnumeration},
+            kmip_types::{
+                BatchErrorContinuationOption, CryptographicUsageMask, ErrorReason, ProtocolVersion,
+                ResultStatusEnumeration,
+            },
         },
         kmip_1_4,
         kmip_2_1::{
             extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
-            kmip_attributes::Attributes,
+            kmip_attributes::{Attribute, Attributes},
             kmip_messages::RequestMessageBatchItem,
             kmip_objects::ObjectType,
-            kmip_operations::{Certify, Get, GetAttributes, Operation, Register},
-            kmip_types::{
-                CertificateAttributes, LinkType, LinkedObjectIdentifier, RecommendedCurve,
-                UniqueIdentifier,
+            kmip_operations::{
+                AddAttribute, Certify, Create, Get, GetAttributes, Operation, Register,
             },
-            requests::create_ec_key_pair_request,
+            kmip_types::{
+                CertificateAttributes, CryptographicAlgorithm, Link, LinkType,
+                LinkedObjectIdentifier, RecommendedCurve, UniqueIdentifier,
+                UniqueIdentifierEnumeration,
+            },
+            requests::{EcKeyUsage, create_ec_key_pair_request},
         },
         time_normalize,
     };
@@ -1620,6 +1835,7 @@ mod batch_tests {
             None,
             EMPTY_TAGS,
             RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
             false,
             None,
         )?;
@@ -1739,6 +1955,7 @@ mod batch_tests {
             None,
             EMPTY_TAGS,
             RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
             false,
             None,
         )?;
@@ -1936,6 +2153,142 @@ mod batch_tests {
         };
         assert_eq!(get.object_type, ObjectType14::Certificate);
         assert_eq!(get.unique_identifier, certify.unique_identifier);
+        Ok(())
+    }
+
+    fn versioned(operation: Operation) -> RequestMessageBatchItemVersioned {
+        RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(operation)))
+    }
+
+    fn create_aes() -> Operation {
+        Operation::Create(Box::new(Create {
+            object_type: ObjectType::SymmetricKey,
+            attributes: Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                ..Attributes::default()
+            },
+            protection_storage_masks: None,
+        }))
+    }
+
+    /// Adds a link to the object designated by the ID Placeholder (the last one created).
+    fn link_placeholder(link_type: LinkType, target: LinkedObjectIdentifier) -> Operation {
+        Operation::AddAttribute(AddAttribute {
+            unique_identifier: UniqueIdentifier::Enumeration(
+                UniqueIdentifierEnumeration::IDPlaceholder,
+            ),
+            new_attribute: Attribute::Link(Link {
+                link_type,
+                linked_object_identifier: target,
+            }),
+        })
+    }
+
+    /// KMIP 2.1 Unique Identifier encodings: Enumeration and Integer Linked Object Identifiers
+    /// designate earlier items of the batch, and are stored as the Unique Identifier they resolve to.
+    #[tokio::test]
+    async fn batch_relative_links_resolve_2_1() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let items = vec![
+            create_aes(),
+            create_aes(),
+            create_aes(),
+            // returned: [A, B, C]; -3 counts back from this item to A
+            link_placeholder(LinkType::ParentLink, LinkedObjectIdentifier::Index(-3)),
+            link_placeholder(LinkType::ChildLink, LinkedObjectIdentifier::Index(1)),
+            link_placeholder(
+                LinkType::ReplacementObjectLink,
+                LinkedObjectIdentifier::Enumeration(UniqueIdentifierEnumeration::Create),
+            ),
+        ]
+        .into_iter()
+        .map(versioned)
+        .collect();
+
+        let response = message(&kms, batch(2, 1, items)?, &owner).await?;
+        let mut created = Vec::new();
+        for item in &response.batch_item {
+            let ResponseMessageBatchItemVersioned::V21(item) = item else {
+                return Err(KmsError::ServerError(format!(
+                    "unexpected item: {response}"
+                )));
+            };
+            assert_eq!(
+                item.result_status,
+                ResultStatusEnumeration::Success,
+                "{:?}",
+                item.result_message
+            );
+            if let Some(Operation::CreateResponse(create)) = &item.response_payload {
+                created.push(create.unique_identifier.clone());
+            }
+        }
+        let [a, b, c] = created.as_slice() else {
+            return Err(KmsError::ServerError(format!(
+                "expected 3 keys: {response}"
+            )));
+        };
+        let attributes = kms
+            .get_attributes(
+                GetAttributes {
+                    unique_identifier: Some(c.clone()),
+                    attribute_reference: None,
+                },
+                &owner,
+            )
+            .await?
+            .attributes;
+        for (link_type, expected) in [
+            (LinkType::ParentLink, a),
+            (LinkType::ChildLink, b),
+            (LinkType::ReplacementObjectLink, c),
+        ] {
+            assert_eq!(
+                attributes.get_link(link_type),
+                Some(LinkedObjectIdentifier::TextString(expected.to_string())),
+                "{link_type:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A batch-relative identifier that designates nothing fails its item with Invalid Field.
+    #[tokio::test]
+    async fn unresolvable_batch_relative_link_fails_with_invalid_field() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let items = vec![
+            create_aes(),
+            link_placeholder(
+                LinkType::ParentLink,
+                LinkedObjectIdentifier::Enumeration(UniqueIdentifierEnumeration::Certify),
+            ),
+            link_placeholder(LinkType::ParentLink, LinkedObjectIdentifier::Index(5)),
+        ]
+        .into_iter()
+        .map(versioned)
+        .collect();
+        let mut request = batch(2, 1, items)?;
+        request.request_header.batch_error_continuation_option =
+            Some(BatchErrorContinuationOption::Continue);
+
+        let response = message(&kms, request, &owner).await?;
+        let [
+            _,
+            ResponseMessageBatchItemVersioned::V21(by_enumeration),
+            ResponseMessageBatchItemVersioned::V21(by_index),
+        ] = response.batch_item.as_slice()
+        else {
+            return Err(KmsError::ServerError(format!(
+                "unexpected response: {response}"
+            )));
+        };
+        for item in [by_enumeration, by_index] {
+            assert_eq!(item.result_status, ResultStatusEnumeration::OperationFailed);
+            assert_eq!(item.result_reason, Some(ErrorReason::Invalid_Field));
+        }
         Ok(())
     }
 }

@@ -14,7 +14,13 @@ use test_kms_server::{AUTH0_TOKEN, start_default_test_kms_server_with_jwt_auth};
 
 #[cfg(all(feature = "non-fips", not(target_os = "windows")))]
 use crate::tests::utils::force_save_kms_cli_config;
-use crate::tests::utils::{ckms_bin, load_client_config, recover_cmd_logs};
+use crate::{
+    config::CKMS_SECRET_BACKEND_ENV,
+    tests::{
+        secret_backend_tests::jwt_conf_with_token_in_secret_store,
+        utils::{ckms_bin, load_client_config, recover_cmd_logs},
+    },
+};
 
 // ---------------------------------------------------------------------------
 // Ensure the PKCS#11 cdylib is built before tests run
@@ -157,6 +163,101 @@ async fn test_pkcs11_verify_with_jwt_auth() {
         stdout.contains("All checks passed"),
         "Expected 'All checks passed' in stdout.\nstdout: {stdout}"
     );
+}
+
+/// Verify that `ckms pkcs11 verify` resolves an `access_token = "secret://…"` of `ckms.toml`
+/// from another KMS when `CKMS_SECRET_BACKEND=cosmian-kms`, and fails without it.
+#[tokio::test]
+async fn test_pkcs11_verify_access_token_from_cosmian_kms_secret_backend() {
+    ensure_pkcs11_lib();
+
+    let conf_path = jwt_conf_with_token_in_secret_store()
+        .await
+        .expect("secret store and config");
+    let dll_path = pkcs11_lib_path();
+
+    let verify = |with_backend: bool| {
+        let mut cmd = ckms_bin();
+        cmd.args([
+            "pkcs11",
+            "verify",
+            "--dll",
+            dll_path.to_str().expect("dll path is UTF-8"),
+            "--conf",
+            &conf_path,
+        ]);
+        if with_backend {
+            cmd.env(CKMS_SECRET_BACKEND_ENV, "cosmian-kms");
+        } else {
+            cmd.env_remove(CKMS_SECRET_BACKEND_ENV);
+        }
+        recover_cmd_logs(&mut cmd)
+    };
+
+    let output = verify(true);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("All checks passed"),
+        "ckms pkcs11 verify failed.\nstdout: {stdout}\nstderr: {stderr}"
+    );
+
+    assert!(
+        !verify(false).status.success(),
+        "the unresolved secret:// reference must not authenticate"
+    );
+}
+
+/// Login/password through a real Auth Verifier (`C_Login` PIN `<user>:<password>`).
+/// Run by `.mise/scripts/test/ui/test_ui_auth.sh`, which provisions realm `kms`, the user
+/// `kms-user` / `change_me` and a KMS with `[auth_verifier]`.
+#[tokio::test]
+#[ignore = "needs KMS_URL and AUTH_VERIFIER_URL (see .mise/scripts/test/ui/test_ui_auth.sh)"]
+async fn test_pkcs11_verify_with_auth_verifier_userpass() {
+    ensure_pkcs11_lib();
+
+    let kms_url = env::var("KMS_URL").expect("KMS_URL must be set");
+    let auth_verifier_url = env::var("AUTH_VERIFIER_URL").expect("AUTH_VERIFIER_URL must be set");
+    let conf_path =
+        env::temp_dir().join(format!("pkcs11_auth_verifier_{}.toml", std::process::id()));
+    std::fs::write(
+        &conf_path,
+        format!(
+            "pkcs11_use_pin_as_access_token = true\n\n[http_config]\nserver_url = \"{kms_url}\"\n\
+             accept_invalid_certs = true\n\n[http_config.cosmian_conf]\n\
+             server_url = \"{auth_verifier_url}\"\nrealm = \"kms\"\n"
+        ),
+    )
+    .expect("write ckms.toml");
+    let dll_path = pkcs11_lib_path();
+
+    let verify = |pin: &str| {
+        let mut cmd = ckms_bin();
+        cmd.args([
+            "pkcs11",
+            "verify",
+            "--dll",
+            dll_path.to_str().expect("dll path is UTF-8"),
+            "--conf",
+            conf_path.to_str().expect("conf path is UTF-8"),
+            "--token",
+            pin,
+        ]);
+        recover_cmd_logs(&mut cmd)
+    };
+
+    let output = verify("kms-user:change_me");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("All checks passed"),
+        "ckms pkcs11 verify failed.\nstdout: {stdout}\nstderr: {stderr}"
+    );
+
+    let output = verify("kms-user:wrong");
+    assert!(!output.status.success(), "a wrong password must be refused");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("C_Login"), "stderr: {stderr}");
 }
 
 /// Verify that `ckms pkcs11 verify` FAILS when no KMS server is reachable.

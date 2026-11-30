@@ -208,9 +208,6 @@ pub async fn ckms_main() -> CosmianResult<()> {
 
     trace!("Configuration: {config:#?}");
 
-    // Instantiate the KMS client
-    let kms_rest_client = KmsClient::new_with_config(config.kms_config.clone())?;
-
     match &cli.command {
         CliCommands::Markdown(action) => {
             action.process(&Cli::command())?;
@@ -221,25 +218,41 @@ pub async fn ckms_main() -> CosmianResult<()> {
             return Ok(());
         }
         CliCommands::Kms(kms_actions) => {
+            // `secret://` values are resolved in memory only, and only here: `configure`
+            // must keep working when a secret backend is unreachable.
+            let resolved = config.resolve_secrets()?;
+            let kms_rest_client = KmsClient::new_with_config(resolved.kms_config.clone())?;
             let new_kms_config = Box::pin(kms_actions.process(kms_rest_client)).await?;
             // Only Login/Logout change the config: persist their credentials, never the
             // one-off command-line overrides.
-            if config.kms_config != new_kms_config {
-                let saved = &mut saved_config.kms_config.http_config;
-                let new = new_kms_config.http_config;
-                saved.access_token = new.access_token;
-                saved.vault_token = new.vault_token;
-                if let (Some(saved_oauth), Some(new_oauth)) =
-                    (saved.oauth2_conf.as_mut(), new.oauth2_conf)
-                {
-                    saved_oauth.refresh_token = new_oauth.refresh_token;
-                }
+            if resolved.kms_config != new_kms_config {
+                merge_persisted(
+                    &mut saved_config.kms_config.http_config,
+                    &resolved.kms_config.http_config,
+                    new_kms_config.http_config,
+                );
                 saved_config.save(cli.conf_path.clone())?;
             }
         }
     }
 
     Ok(())
+}
+
+/// Copies into `saved` only what a command changed (`new` vs `old`): a value resolved from
+/// `secret://` must never replace its reference in the saved file.
+fn merge_persisted(saved: &mut HttpClientConfig, old: &HttpClientConfig, new: HttpClientConfig) {
+    if new.access_token != old.access_token {
+        saved.access_token = new.access_token;
+    }
+    if new.vault_token != old.vault_token {
+        saved.vault_token = new.vault_token;
+    }
+    if let (Some(saved_oauth), Some(new_oauth)) = (saved.oauth2_conf.as_mut(), new.oauth2_conf)
+        && old.oauth2_conf.as_ref().map(|o| &o.refresh_token) != Some(&new_oauth.refresh_token)
+    {
+        saved_oauth.refresh_token = new_oauth.refresh_token;
+    }
 }
 
 /// Authentication method offered by the configure wizard (order matches the prompt items).
@@ -611,7 +624,30 @@ fn run_configure_wizard(mut config: ClientConfig) -> CosmianResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::AuthChoice;
+    use cosmian_kms_cli_actions::reexport::cosmian_kms_client::reexport::cosmian_http_client::HttpClientConfig;
+
+    use super::{AuthChoice, merge_persisted};
+
+    fn config(access: &str, vault: &str) -> HttpClientConfig {
+        HttpClientConfig {
+            access_token: Some(access.to_owned()),
+            vault_token: Some(vault.to_owned()),
+            ..HttpClientConfig::default()
+        }
+    }
+
+    #[test]
+    fn merge_persisted_keeps_secret_references_and_copies_changes() {
+        let old = config("resolved-jwt", "resolved-vault");
+        // Only the vault token changed: the `secret://` access token stays a reference.
+        let mut saved = config("secret://kms/jwt", "secret://kms/vault");
+        merge_persisted(&mut saved, &old, config("resolved-jwt", "new-vault"));
+        assert_eq!(saved.access_token.as_deref(), Some("secret://kms/jwt"));
+        assert_eq!(saved.vault_token.as_deref(), Some("new-vault"));
+        // A new access token (`ckms login`) replaces the reference.
+        merge_persisted(&mut saved, &old, config("new-jwt", "resolved-vault"));
+        assert_eq!(saved.access_token.as_deref(), Some("new-jwt"));
+    }
 
     #[test]
     fn auth_choice_from_index_follows_the_prompt_order() {

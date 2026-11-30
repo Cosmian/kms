@@ -7,7 +7,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
     kmip_operations::{Sign, SignResponse, SignatureVerify},
     kmip_types::ValidityIndicator,
-    requests::{create_ec_key_pair_request, create_rsa_key_pair_request},
+    requests::{EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request},
 };
 use cosmian_logger::log_init;
 
@@ -243,8 +243,9 @@ async fn test_sign_ec_curve(curve: RecommendedCurve, test_name: &str) -> KResult
         None,       // private_key_id
         EMPTY_TAGS, // tags
         curve,      // curve
-        false,      // sensitive
-        None,       // wrapping_key_id
+        EcKeyUsage::SignAndKeyAgreement,
+        false, // sensitive
+        None,  // wrapping_key_id
     )?;
     let response = kms.create_key_pair(request, &owner).await?;
 

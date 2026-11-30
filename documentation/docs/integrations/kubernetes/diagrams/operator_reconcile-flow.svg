@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="288" viewBox="0 0 820 288" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMSSecret reconciliation: from CRD to application pod</title>
+  <desc id="d">The KMSSecret CRD is reconciled by the cosmian-kms-operator controller. The controller issues a KMIP Get to Eviden KMS, receives the secret value, creates or updates a Kubernetes Secret, which the application pod consumes through a volume mount or an environment variable.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="270" y="40" width="190" height="72" rx="10"/>
+    </clipPath>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-k8s" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/>
+        <path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M156 76L270 76" marker-end="url(#ah)"/>
+    <path class="edge" d="M330 112L330 216" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M400 216L400 112" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M460 76L580 76" marker-end="url(#ah)"/>
+    <path class="edge" d="M655 96L655 216" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="40" width="140" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="23" y="58" width="20" height="20"/>
+    <text class="t" x="51" y="73">KMSSecret CRD</text>
+    <rect x="270" y="40" width="190" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="270" y="40" width="190" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-gear" x="278" y="68" width="20" height="20"/>
+    <text class="t" x="306" y="75">Controller</text>
+    <text class="s" x="306" y="91">(cosmian-kms-operator)</text>
+    <rect x="270" y="216" width="190" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-kms" x="313" y="234" width="20" height="20"/>
+    <text class="t" x="341" y="249">Eviden KMS</text>
+    <rect x="580" y="40" width="150" height="56" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="603" y="58" width="20" height="20"/>
+    <text class="t" x="631" y="73">k8s Secret</text>
+    <rect x="580" y="216" width="150" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-k8s" x="584" y="234" width="20" height="20"/>
+    <text class="t" x="612" y="249">Application Pod</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="174" y="65" width="78" height="22" rx="9"/>
+    <text class="lbl" x="213" y="81" text-anchor="middle" fill="#1a1a1a">reconcile</text>
+    <rect class="pill" x="294" y="139" width="71" height="22" rx="9"/>
+    <text class="lbl" x="330" y="155" text-anchor="middle" fill="#1a1a1a">KMIP Get</text>
+    <rect class="pill" x="350" y="175" width="99" height="22" rx="9"/>
+    <text class="lbl" x="400" y="191" text-anchor="middle" fill="#1a1a1a">secret value</text>
+    <rect class="pill" x="467" y="65" width="106" height="22" rx="9"/>
+    <text class="lbl" x="520" y="81" text-anchor="middle" fill="#1a1a1a">create/update</text>
+    <rect class="pill" x="571" y="145" width="168" height="22" rx="9"/>
+    <text class="lbl" x="655" y="161" text-anchor="middle" fill="#1a1a1a">volume mount / env var</text>
+  </g>
+</svg>

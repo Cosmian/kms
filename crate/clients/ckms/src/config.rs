@@ -4,12 +4,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use clap::Parser;
 use cosmian_config_utils::{ConfigUtils, location};
 use cosmian_kms_cli_actions::reexport::cosmian_kms_client::{KmsClientConfig, create_private_file};
+use cosmian_kms_secret_backends::{
+    AwsSsmBackendConfig, AzureKvBackendConfig, CosmianKmsSecretConfig, SecretBackendConfig,
+    SecretBackendKind, VaultBackendConfig, resolve_config,
+};
 use cosmian_logger::debug;
 use serde::{Deserialize, Serialize};
 
 use crate::error::CosmianError;
+
+/// Selects the backend that resolves `secret://` values of `ckms.toml`.
+pub const CKMS_SECRET_BACKEND_ENV: &str = "CKMS_SECRET_BACKEND";
 
 pub const CKMS_CONF_ENV: &str = "CKMS_CONF";
 pub(crate) const CKMS_CONF_DEFAULT_SYSTEM_PATH: &str = "/etc/cosmian/ckms.toml";
@@ -106,6 +114,61 @@ impl ClientConfig {
         }
         written
     }
+
+    /// Return a copy of this configuration where every `secret://` string is replaced by the
+    /// value fetched from the backend selected with the `CKMS_SECRET_BACKEND` environment
+    /// variable (credentials come from the same env vars as the server: `VAULT_ADDR`,
+    /// `VAULT_TOKEN`, `AWS_*`, `AZURE_*`, `COSMIAN_KMS_SECRET_TOKEN`, ...).
+    /// Without a selected backend the configuration is returned unchanged.
+    ///
+    /// # Errors
+    /// Return an error if the environment is invalid or a secret cannot be fetched.
+    pub fn resolve_secrets(&self) -> Result<Self, CosmianError> {
+        let env = ClientSecretEnv::try_parse_from(["ckms"])
+            .map_err(|e| CosmianError::Configuration(e.to_string()))?;
+        self.resolve_secrets_with(&SecretBackendConfig {
+            backend: env.backend,
+            vault: env.vault,
+            aws: env.aws,
+            azure: env.azure,
+            cosmian_kms: env.cosmian_kms,
+        })
+    }
+
+    /// Same as [`Self::resolve_secrets`] with explicit backend settings.
+    ///
+    /// # Errors
+    /// Return an error if a secret cannot be fetched or the resolved TOML is not a valid config.
+    pub fn resolve_secrets_with(
+        &self,
+        backends: &SecretBackendConfig,
+    ) -> Result<Self, CosmianError> {
+        if backends.backend.is_none() {
+            return Ok(self.clone());
+        }
+        let mut value = toml::Value::try_from(self)
+            .map_err(|e| CosmianError::Configuration(format!("Cannot serialize config: {e}")))?;
+        resolve_config(&mut value, backends)
+            .map_err(|e| CosmianError::Configuration(e.to_string()))?;
+        value.try_into().map_err(|e| {
+            CosmianError::Configuration(format!("Invalid config after secret resolution: {e}"))
+        })
+    }
+}
+
+/// Environment-only parser for the secret backend settings of the client.
+#[derive(Parser)]
+struct ClientSecretEnv {
+    #[clap(long, env = CKMS_SECRET_BACKEND_ENV, value_enum)]
+    backend: Option<SecretBackendKind>,
+    #[command(flatten)]
+    vault: VaultBackendConfig,
+    #[command(flatten)]
+    aws: AwsSsmBackendConfig,
+    #[command(flatten)]
+    azure: AzureKvBackendConfig,
+    #[command(flatten)]
+    cosmian_kms: CosmianKmsSecretConfig,
 }
 
 impl ConfigUtils for ClientConfig {}
@@ -289,6 +352,77 @@ mod tests {
             "unknown key in [http_config] must be rejected"
         );
         drop(std::fs::remove_file(tmp_str));
+    }
+
+    #[test]
+    fn resolve_secrets_without_backend_is_identity() {
+        use cosmian_kms_secret_backends::SecretBackendConfig;
+
+        let mut config = ClientConfig::default();
+        config.kms_config.http_config.access_token = Some("secret://secret/kms/token".to_owned());
+        let resolved = config
+            .resolve_secrets_with(&SecretBackendConfig::default())
+            .expect("resolve");
+        assert_eq!(resolved, config);
+    }
+
+    #[test]
+    fn resolve_secrets_with_vault_backend() {
+        use std::{
+            io::{Read as _, Write as _},
+            net::TcpListener,
+        };
+
+        use cosmian_kms_secret_backends::{
+            SecretBackendConfig, SecretBackendKind, VaultBackendConfig,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let vault_addr = format!("http://{}", listener.local_addr().expect("local addr"));
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buf = [0_u8; 4096];
+            let read = stream.read(&mut buf).expect("read");
+            let body = r#"{"data":{"data":{"value":"resolved-token"}}}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).expect("write");
+            String::from_utf8_lossy(&buf[..read]).into_owned()
+        });
+
+        let mut config = ClientConfig::default();
+        config.kms_config.http_config.access_token = Some("secret://secret/kms/token".to_owned());
+        let backends = SecretBackendConfig {
+            backend: Some(SecretBackendKind::Vault),
+            vault: VaultBackendConfig {
+                vault_addr,
+                vault_token: "t".to_owned(),
+            },
+            ..SecretBackendConfig::default()
+        };
+
+        let resolved = config.resolve_secrets_with(&backends).expect("resolve");
+        assert_eq!(
+            resolved.kms_config.http_config.access_token.as_deref(),
+            Some("resolved-token")
+        );
+        // the source configuration keeps its reference
+        assert_eq!(
+            config.kms_config.http_config.access_token.as_deref(),
+            Some("secret://secret/kms/token")
+        );
+        let request = server.join().expect("mock server");
+        assert!(
+            request.starts_with("GET /v1/secret/data/kms/token "),
+            "{request}"
+        );
+        assert!(
+            request.to_ascii_lowercase().contains("x-vault-token: t"),
+            "{request}"
+        );
     }
 
     #[cfg(unix)]

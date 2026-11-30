@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="476" viewBox="0 0 820 476" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Same key read through KMIP 1.2 and 1.4 sessions</title>
+  <desc id="d">Within one protocol-version note, a KMIP 1.2 client calls GetAttributeList on a key and the list ends with Fresh, without Always Sensitive. A KMIP 1.4 client calls GetAttributeList on the same key and the list includes Fresh, Always Sensitive and Extractable.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="290" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="140" y1="68" x2="140" y2="452"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="452"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="452"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 148L680 148" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 208L140 208" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M410 304L680 304" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 364L410 364" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="120" y="84" width="580" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="154" y="240" width="175.8" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="424" y="396" width="182.4" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="61" y="34" width="20" height="20"/>
+    <text class="t" x="89" y="49">Client (KMIP 1.2)</text>
+    <rect x="290" y="16" width="240" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="290" y="16" width="240" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-app" x="331" y="34" width="20" height="20"/>
+    <text class="t" x="359" y="49">Client (KMIP 1.4)</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="628" y="34" width="20" height="20"/>
+    <text class="t" x="656" y="49">Eviden KMS</text>
+  </g>
+  <g id="labels">
+    <text class="nt" x="410" y="106" text-anchor="middle">Same key — two protocol versions</text>
+    <rect x="289.7" y="129" width="240.6" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="410.0" y="140" text-anchor="middle">GetAttributeList(uid)  [v1.2 wire]</text>
+    <rect x="296.6" y="173" width="226.8" height="15" fill="#fff" fill-opacity=".92"/>
+    <rect x="375.95" y="189" width="68.1" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="410.0" y="184" text-anchor="middle">[Unique Identifier, Object Type,</text>
+    <text class="lbl" x="410.0" y="200" text-anchor="middle">…, Fresh]</text>
+    <text class="nt" x="242" y="262" text-anchor="middle">Always Sensitive absent</text>
+    <rect x="424.7" y="285" width="240.6" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="545.0" y="296" text-anchor="middle">GetAttributeList(uid)  [v1.4 wire]</text>
+    <rect x="448.85" y="329" width="192.3" height="15" fill="#fff" fill-opacity=".92"/>
+    <rect x="490.25" y="345" width="109.5" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="545.0" y="340" text-anchor="middle">[… Fresh, Always Sensitive,</text>
+    <text class="lbl" x="545.0" y="356" text-anchor="middle">Extractable, …]</text>
+    <text class="nt" x="515" y="418" text-anchor="middle">Always Sensitive present</text>
+  </g>
+</svg>

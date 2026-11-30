@@ -55,6 +55,16 @@ pub(crate) async fn create_key_pair(
             || request.public_protection_storage_masks.is_some(),
     )?;
     kms.enforce_create_permission(owner).await?;
+    for attrs in [
+        &request.common_attributes,
+        &request.private_key_attributes,
+        &request.public_key_attributes,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        super::attributes::policy::reject_server_vendor_attributes(attrs)?;
+    }
 
     // generate uids and create the key pair and tags
     let sk_uid = request
@@ -591,7 +601,7 @@ mod tests {
                 CryptographicAlgorithm, CryptographicDomainParameters, RecommendedCurve,
                 UniqueIdentifier, UsageLimits, UsageLimitsUnit,
             },
-            requests::{create_ec_key_pair_request, create_rsa_key_pair_request},
+            requests::{EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request},
         },
     };
 
@@ -683,6 +693,7 @@ mod tests {
             None,
             EMPTY_TAGS,
             RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
             false,
             None,
         )?;

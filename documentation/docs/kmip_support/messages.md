@@ -17,6 +17,8 @@ For every request message sent, the server returns a response message containing
 operation,
 along with any relevant result data or error messages.
 
+![KMIP messages: three entry points, one batch of items run in order](diagrams/messages_overview.svg)
+
 ## Batch semantics
 
 - A `BatchCount` that differs from the number of items, or a message with zero items, returns `Invalid_Message`.
@@ -27,6 +29,9 @@ along with any relevant result data or error messages.
 - `Undo` reverts earlier items (limit 1,000 items, else `Server_Limit_Exceeded`). Only items really reverted report
   `Operation Undone`; the others keep `Success`. Usage Limits consumed by an undone item stay consumed: its response
   is still returned.
+  An item the server cannot revert (`Destroy` with `remove`, `Create Split Key`, `Join Split Key`, `RNG Seed`, tag or
+  keyset handles, Covercrypt keys, a missing or forbidden target, an HSM creation) is refused before it runs with
+  `Operation_Not_Supported`, which undoes the earlier items.
 - A critical Message Extension fails every item with `Unknown_Message_Extension`.
 - A Hashed Password credential returns `Feature_Not_Supported`.
 - Maximum Response Size is applied to Query only: a Query response that would exceed it becomes `Response_Too_Large`.
@@ -35,6 +40,8 @@ along with any relevant result data or error messages.
 - A message-level error fails every item with that reason.
 - The ID Placeholder lives for one message. A failed Check empties it.
 - The Client Correlation Value is echoed in the response header.
+
+![Batch processing: validate the message, run the items in order, answer once](diagrams/messages_batch.svg)
 
 ## Request and response example
 

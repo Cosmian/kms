@@ -16,7 +16,8 @@
 //!
 //! [`AuditSink::resume`] does not mandate a single recovery policy, but every backend is
 //! expected to always start rather than fail closed on **content** corruption (a tampered
-//! or malformed row) (see ADR-0006). A backend whose storage can be torn mid-write (an
+//! or malformed row), unless the operator enabled fail-closed audit (`--audit-fail-closed`),
+//! in which case content corruption aborts startup (see ADR-0006). A backend whose storage can be torn mid-write (an
 //! appended file, killed mid-`fsync`) recovers a trustworthy prefix and truncates the
 //! rest; a backend whose writes are atomic (a single `INSERT`) has no torn-write case and
 //! instead seals the corrupted evidence aside and starts a fresh chain. Only truly

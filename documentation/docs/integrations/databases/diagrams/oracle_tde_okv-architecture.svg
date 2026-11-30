@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="516" viewBox="0 0 820 516" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Oracle Key Vault integration: TDE master key protected by an HSM wallet</title>
+  <desc id="d">The Oracle Database okvclient.jar connects to the Oracle Key Vault endpoint. Inside Oracle Key Vault, the TDE master key sits in a wallet protected by the HSM and reached through the Eviden HSM client (KMS client and libcosmian_pkcs11.so). The KMS client calls the Eviden KMS server over REST, which uses the HSM holding the wallet encryption key.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="56" y="432" width="190" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="360" height="124" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="28" y="36" fill="#1565c0">ORACLE DATABASE</text>
+    <rect class="zone" x="16" y="200" width="788" height="176" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="28" y="220" fill="#6e7781">ORACLE KEY VAULT</text>
+    <rect class="zone" x="40" y="236" width="420" height="124" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="52" y="256" fill="#f14611">EVIDEN HSM CLIENT</text>
+    <rect class="zone" x="500" y="236" width="288" height="124" rx="14" fill="#eceff1" stroke="#37474f"/>
+    <text class="zl" x="512" y="256" fill="#37474f">WALLET PROTECTED BY HSM</text>
+    <rect class="zone" x="380" y="416" width="300" height="84" rx="14" fill="#eceff1" stroke="#37474f"/>
+    <text class="zl" x="392" y="436" fill="#37474f">HSM</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M110 116L110 200" marker-end="url(#ah)"/>
+    <path class="edge" d="M524 302L460 302" marker-end="url(#ah)"/>
+    <path class="edge" d="M151 328L151 432" marker-end="url(#ah)"/>
+    <path class="edge" d="M246 458L380 458" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="40" y="56" width="140" height="60" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="110" y="91" text-anchor="middle">okvclient.jar</text>
+    <rect x="204" y="56" width="152" height="60" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="280" y="75" text-anchor="middle">Encryption Keys</text>
+    <text class="s" x="280" y="91" text-anchor="middle">encrypted by</text>
+    <text class="s" x="280" y="107" text-anchor="middle">TDE Master Key</text>
+    <rect x="56" y="276" width="190" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-kms" x="72" y="292" width="20" height="20"/>
+    <text class="t" x="100" y="307">Eviden KMS client</text>
+    <rect x="262" y="276" width="184" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="264" y="292" width="20" height="20"/>
+    <text class="t" x="292" y="307">libcosmian_pkcs11.so</text>
+    <rect x="524" y="276" width="240" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="577" y="292" width="20" height="20"/>
+    <text class="t" x="605" y="307">TDE Master Key</text>
+    <rect x="56" y="432" width="190" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="56" y="432" width="190" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="72" y="450" width="20" height="20"/>
+    <text class="t" x="100" y="465">Eviden KMS Server</text>
+    <rect x="404" y="448" width="252" height="44" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="436" y="460" width="20" height="20"/>
+    <text class="t" x="464" y="475">Wallet Encryption Key</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="60" y="157" width="99" height="22" rx="9"/>
+    <text class="lbl" x="110" y="173" text-anchor="middle" fill="#1a1a1a">OKV endpoint</text>
+    <rect class="pill" x="116" y="397" width="71" height="22" rx="9"/>
+    <text class="lbl" x="151" y="413" text-anchor="middle" fill="#1a1a1a">REST API</text>
+  </g>
+</svg>

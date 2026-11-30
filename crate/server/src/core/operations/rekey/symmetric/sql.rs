@@ -685,4 +685,46 @@ mod tests {
         assert_eq!(decrypt_with(&kms, &user, before).await?, b"kept".to_vec());
         Ok(())
     }
+
+    /// KMIP 2.1 Table 307 does not list Wrong Key Lifecycle State: re-keying a Pre-Active key
+    /// is refused with Permission Denied.
+    #[tokio::test]
+    async fn rekey_of_pre_active_key_is_permission_denied() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::{
+            kmip_0::kmip_types::ErrorReason, time_normalize,
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_pre_active_user@example.com");
+        let mut request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )
+        .map_err(|e| KmsError::InvalidRequest(e.to_string()))?;
+        request.attributes.activation_date = Some(time_normalize()? + time::Duration::hours(1));
+        let uid = kms.create(request, &user).await?.unique_identifier;
+
+        let result = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(uid),
+                    ..ReKey::default()
+                },
+                &user,
+            )
+            .await;
+        assert!(
+            matches!(
+                result,
+                Err(KmsError::Kmip21Error(ErrorReason::Permission_Denied, _))
+            ),
+            "{result:?}"
+        );
+        Ok(())
+    }
 }

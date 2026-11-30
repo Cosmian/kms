@@ -4,6 +4,8 @@ The Eviden KMS is a full-featured X.509 certificate authority capable of issuing
 storing, validating, and revoking certificates for both **classical** and
 **post-quantum** algorithms.
 
+![PKI in the KMS: issuing, storing, revoking and publishing certificate status](diagrams/pki_overview.svg)
+
 ## Supported standards
 
 | Standard | Description | Scope |
@@ -174,6 +176,8 @@ The server will:
 2. Issue an X.509 certificate signed by the ML-DSA-44 CA.
 3. Automatically add a **critical** `keyUsage` extension with `keyEncipherment`
    only (per RFC 9935).
+
+![Issuing an ML-KEM-512 certificate signed by an ML-DSA-44 CA](diagrams/pki_ml-kem-leaf.svg)
 
 ### SLH-DSA-SHA2-128s self-signed certificate
 

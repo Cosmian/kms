@@ -6,6 +6,8 @@ Redis-with-Findex combines application-level encryption with encrypted, searchab
 !!! warning "Non-FIPS only"
     Redis-with-Findex is gated behind the `non-fips` feature and is **not available in FIPS mode**.
 
+![Redis with Findex: keys derived in the KMS, only ciphertext in Redis](diagrams/redis_overview.svg)
+
 ## Configuration
 
 Redis-with-Findex requires the database URL and a master password:
@@ -31,7 +33,7 @@ Redis-with-Findex requires the database URL and a master password:
 
 The corresponding environment variables are `KMS_DATABASE_TYPE`, `KMS_DATABASE_URL` (also `KMS_REDIS_URL`), `KMS_REDIS_MASTER_PASSWORD`, and `KMS_REDIS_FINDEX_LABEL`.
 
-For the full database configuration reference, including TLS, clearing, and migration, see [Databases](./configuration.md).
+For the other backends, see [Databases](./configuration.md); clearing and migration are described in [Database maintenance](./maintenance.md).
 
 !!! note "Clearing the database"
     When `clear_database` is set, the KMS issues a `FLUSHDB` to Redis on startup, deleting all keys in the selected Redis database.
@@ -59,7 +61,7 @@ It is the database selected to [run the Eviden KMS in the cloud or any other zer
 ## How encryption keys are derived
 
 1. A **master password** is provided at startup (`redis_master_password`).
-2. A 32-byte **master key** is derived from the password using **Argon2** (salt `rediswithfindex_`).
+2. A 32-byte **master key** is derived from the password using **Argon2** with a 16-byte salt stored in the database (`kms_kdf_salt`): random for a database created by this version, the legacy fixed salt `rediswithfindex_` for a database created by an older version.
 3. A **database key** is derived from the master key (salt `db`) and is used to encrypt the object and permission data with AES-256-GCM.
 4. The master key is also used by the Findex encryption layer to encrypt the searchable indexes.
 
@@ -69,31 +71,7 @@ The master password never leaves the KMS server; only the derived keys are used 
 
 The sequence diagram below shows how the Eviden KMS connects to Redis, initializes cryptographic keys in memory, and performs encrypted storage and indexing operations:
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Client as KMS Client (CLI / REST / KMIP)
-    participant KMS as Eviden KMS Server (Enclave / Confidential VM)
-    participant Findex as Cosmian Findex Engine
-    participant Redis as Redis Server (Remote / Untrusted)
-
-    Note over KMS,Redis: Startup & In-Memory Key Derivation
-    KMS->>KMS: Derive Master Key via Argon2 (salt: rediswithfindex_)
-    KMS->>KMS: Derive Database Key via Master Key (AES-256-GCM)
-    KMS->>Redis: TCP / TLS Connect & AUTH
-    Redis-->>KMS: Connection established
-    KMS->>Redis: Check metadata keys (db_state, db_version)
-    Redis-->>KMS: State: ready
-
-    Note over Client,Redis: Storing an Object (e.g. Create Key)
-    Client->>KMS: Create AES key request
-    KMS->>KMS: Encrypt object data with DB Key (AES-256-GCM)
-    KMS->>Findex: Generate encrypted search tokens for tags & attributes
-    Findex-->>KMS: Encrypted index entries
-    KMS->>Redis: SET encrypted object by UID & update Findex keys
-    Redis-->>KMS: OK (Redis never sees plaintext key material or search terms)
-    KMS-->>Client: Key created (returns UID)
-```
+![Redis with Findex: startup key derivation and encrypted object storage](diagrams/redis_startup-and-store.svg)
 
 ### Concurrent writes
 
@@ -120,9 +98,12 @@ Instead it stores:
 | Ceremony records | Encrypted records under key names obfuscated with the master key |
 | Server parameters | AES-256-GCM encrypted under the database key at `kms::parameter::<name>` (e.g. the KV/SSH identifier key); the first value written wins across replicas |
 | Web UI session revocations | `ui_session_revoked:<sid>` keys with a time-to-live equal to the session's remaining lifetime |
+| KDF salt | `kms_kdf_salt`: 16 non-secret random bytes, the salt of the master-key derivation (see above); not removed when the database is cleared |
 
 ## Migration
 
 Redis-with-Findex databases created on KMS `5.12.0` or later upgrade in place at server startup. Databases created before `5.12.0` are refused at startup and must be exported from the old KMS and imported into a fresh Redis database on the new release.
+
+**Downgrade.** A database that already holds data keeps the legacy fixed salt (recorded in `kms_kdf_salt` on first start), so it can still be opened by an older KMS. A database created empty by this version uses a random salt: an older KMS derives a different master key from the same password and cannot read it. Do not roll a database created by this version back to an older release.
 
 For full upgrade procedures and multi-instance startup behavior, see [Database Migrations](../../installation/upgrading/database_migrations.md).

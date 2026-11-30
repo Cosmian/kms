@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="264" viewBox="0 0 820 264" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Smartcard key objects: public key, private key and X.509 certificate</title>
+  <desc id="d">The public key points to the private key (tag gnupg-card, CKA_ID equal to the KMS key id) through a PrivateKeyLink. The X.509 certificate (same tag and CKA_ID) is certified from the public key and inherits the PrivateKeyLink to the private key.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="16" y="152" width="200" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="592" y="88" width="212" height="96" rx="10"/>
+    </clipPath>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+        <path d="M7 8h8M7 11h4"/>
+        <circle cx="17" cy="15.5" r="2.6"/>
+        <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M184 56L690 56Q698 56 698 64L698 88" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M216 200L690 200Q698 200 698 192L698 184" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="24" width="168" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="48" y="46" width="20" height="20"/>
+    <text class="t" x="76" y="61">Public key</text>
+    <rect x="16" y="152" width="200" height="96" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="152" width="200" height="4" fill="#37474f" clip-path="url(#c1)"/>
+    <use href="#i-cert" x="37" y="192" width="20" height="20"/>
+    <text class="t" x="65" y="191">X.509 certificate</text>
+    <text class="s" x="65" y="207">tag gnupg-card</text>
+    <text class="s" x="65" y="223">CKA_ID = KMS key id</text>
+    <rect x="592" y="88" width="212" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="592" y="88" width="212" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-key" x="621" y="128" width="20" height="20"/>
+    <text class="t" x="649" y="127">Private key</text>
+    <text class="s" x="649" y="143">tag gnupg-card</text>
+    <text class="s" x="649" y="159">CKA_ID = KMS key id</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="384" y="45" width="113" height="22" rx="9"/>
+    <text class="lbl" x="441" y="61" text-anchor="middle" fill="#1a1a1a">PrivateKeyLink</text>
+    <rect class="pill" x="349" y="181" width="216" height="38" rx="9"/>
+    <text class="lbl" x="457" y="197" text-anchor="middle" fill="#1a1a1a">certified from the public key</text>
+    <text class="lbl" x="457" y="213" text-anchor="middle" fill="#1a1a1a">inherits PrivateKeyLink</text>
+  </g>
+</svg>

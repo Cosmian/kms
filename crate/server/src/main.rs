@@ -1,12 +1,15 @@
 use std::{io::Write as _, sync::Arc};
 
 use cosmian_kms_server::{
-    config::{ClapConfig, OpenTelemetryConfig, ServerParams, wizard::run_configure_wizard},
+    config::{
+        ClapConfig, OpenTelemetryConfig, ServerParams, secret_flags_on_command_line,
+        wizard::run_configure_wizard,
+    },
     core::KMS,
     openssl_providers::{cpu_features_info, safe_openssl_version_info},
     result::{KResult, KResultHelper},
 };
-use cosmian_logger::{TelemetryConfig, TracingConfig, info, tracing_init};
+use cosmian_logger::{TelemetryConfig, TracingConfig, info, tracing_init, warn};
 use dotenvy::dotenv;
 
 /// Get the default `RUST_LOG` configuration if not set
@@ -213,6 +216,15 @@ async fn run() -> KResult<()> {
     info!("OpenSSL version: {ossl_version}, in {ossl_dir}, number: {ossl_number:x}");
     info!("{}", cpu_features_info());
 
+    // Secrets given as flags are visible in the process list: the flag names are logged, never
+    // their values.
+    for flag in secret_flags_on_command_line(std::env::args_os()) {
+        warn!(
+            "secret passed on the command line via {flag}: it is visible in the process list; \
+             use the KMS_* environment variable or the config file"
+        );
+    }
+
     // For an explanation of OpenSSL providers,
     //  https://docs.openssl.org/3.1/man7/crypto/#openssl-providers
 
@@ -341,6 +353,7 @@ mod tests {
                     "[kacls_url_2]".to_owned(),
                 ]),
                 migration_key: None,
+                privileged_users: Some(vec!["[admin_email_1]".to_owned()]),
             },
             azure_ekm_config: AzureEkmConfig {
                 enable: false,
@@ -473,6 +486,7 @@ ui_oidc_logout_url = "[logout url]"
 google_cse_enable = false
 google_cse_disable_tokens_validation = false
 google_cse_incoming_url_whitelist = ["[kacls_url_1]", "[kacls_url_2]"]
+google_cse_privileged_users = ["[admin_email_1]"]
 
 [azure_ekm_config]
 azure_ekm_enable = false
@@ -528,10 +542,16 @@ enabled = false
 channel_capacity = 0
 trusted_proxy_cidrs = []
 failure_mode = "continue"
+fail_closed = false
+max_backlog = 0
 
 [audit.file]
 
 [audit.postgres]
+
+[audit.checkpoint]
+every_events = 1000
+every_seconds = 300
 
 [crl]
 crl_default_validity_days = 7

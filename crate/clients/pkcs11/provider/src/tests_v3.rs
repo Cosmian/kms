@@ -299,6 +299,11 @@ fn test_key_algorithm_from_attributes_eddsa_bare_algorithm() {
             KeyAlgorithm::Secp256k1,
         ),
         (
+            CryptographicAlgorithm::ECDSA,
+            RecommendedCurve::P256,
+            KeyAlgorithm::EccP256,
+        ),
+        (
             CryptographicAlgorithm::ECDH,
             RecommendedCurve::P384,
             KeyAlgorithm::EccP384,

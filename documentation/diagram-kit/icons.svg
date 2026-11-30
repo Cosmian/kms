@@ -1,0 +1,184 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 480 300" role="img" aria-labelledby="t">
+  <title id="t">Eviden KMS diagram icon kit</title>
+  <defs>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-cache" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13.5 3L5.5 13.5h6L10.5 21l8-10.5h-6z"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-smartcard" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="5.5" width="18" height="13" rx="2"/>
+        <rect x="6" y="9.5" width="4.5" height="3.5" rx=".8"/>
+        <path d="M6 16h6M14 10h4M14 13h4"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+        <path d="M7 8h8M7 11h4"/>
+        <circle cx="17" cy="15.5" r="2.6"/>
+        <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-lb" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="9.5" width="5" height="5" rx="1"/>
+        <path d="M8 12h4M12 5.5v13M12 5.5h4M12 12h4M12 18.5h4"/>
+        <rect x="16" y="3.5" width="5" height="4" rx="1"/>
+        <rect x="16" y="10" width="5" height="4" rx="1"/>
+        <rect x="16" y="16.5" width="5" height="4" rx="1"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 7v5l3.2 2"/>
+      </g>
+    </symbol>
+    <symbol id="i-k8s" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/>
+        <path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>
+      </g>
+    </symbol>
+    <symbol id="i-network" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="5" r="2.2"/>
+        <circle cx="5" cy="19" r="2.2"/>
+        <circle cx="19" cy="19" r="2.2"/>
+        <path d="M12 7.2v4.3M12 11.5L6.4 17M12 11.5l5.6 5.5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#57606a" text-anchor="middle">
+    <use href="#i-user" x="30" y="16" width="40" height="40"/>
+    <text x="50" y="72">i-user</text>
+    <use href="#i-terminal" x="120" y="16" width="40" height="40"/>
+    <text x="140" y="72">i-terminal</text>
+    <use href="#i-app" x="210" y="16" width="40" height="40"/>
+    <text x="230" y="72">i-app</text>
+    <use href="#i-server" x="300" y="16" width="40" height="40"/>
+    <text x="320" y="72">i-server</text>
+    <use href="#i-kms" x="390" y="16" width="40" height="40"/>
+    <text x="410" y="72">i-kms</text>
+    <use href="#i-db" x="30" y="86" width="40" height="40"/>
+    <text x="50" y="142">i-db</text>
+    <use href="#i-cache" x="120" y="86" width="40" height="40"/>
+    <text x="140" y="142">i-cache</text>
+    <use href="#i-hsm" x="210" y="86" width="40" height="40"/>
+    <text x="230" y="142">i-hsm</text>
+    <use href="#i-smartcard" x="300" y="86" width="40" height="40"/>
+    <text x="320" y="142">i-smartcard</text>
+    <use href="#i-key" x="390" y="86" width="40" height="40"/>
+    <text x="410" y="142">i-key</text>
+    <use href="#i-lock" x="30" y="156" width="40" height="40"/>
+    <text x="50" y="212">i-lock</text>
+    <use href="#i-cert" x="120" y="156" width="40" height="40"/>
+    <text x="140" y="212">i-cert</text>
+    <use href="#i-cloud" x="210" y="156" width="40" height="40"/>
+    <text x="230" y="212">i-cloud</text>
+    <use href="#i-shield" x="300" y="156" width="40" height="40"/>
+    <text x="320" y="212">i-shield</text>
+    <use href="#i-gear" x="390" y="156" width="40" height="40"/>
+    <text x="410" y="212">i-gear</text>
+    <use href="#i-lb" x="30" y="226" width="40" height="40"/>
+    <text x="50" y="282">i-lb</text>
+    <use href="#i-doc" x="120" y="226" width="40" height="40"/>
+    <text x="140" y="282">i-doc</text>
+    <use href="#i-clock" x="210" y="226" width="40" height="40"/>
+    <text x="230" y="282">i-clock</text>
+    <use href="#i-k8s" x="300" y="226" width="40" height="40"/>
+    <text x="320" y="282">i-k8s</text>
+    <use href="#i-network" x="390" y="226" width="40" height="40"/>
+    <text x="410" y="282">i-network</text>
+  </g>
+</svg>

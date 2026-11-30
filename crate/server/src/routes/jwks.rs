@@ -191,7 +191,7 @@ async fn discover_eligible_public_keys(
 /// Returns `Ok(None)` for key types not representable in RFC 7517
 /// (e.g., Ed448, which is absent from the `jsonwebtoken` crate's
 /// `EllipticCurve` enum).
-fn object_to_jwk(
+pub(crate) fn object_to_jwk(
     uid: &str,
     object: &Object,
     attributes: &Attributes,

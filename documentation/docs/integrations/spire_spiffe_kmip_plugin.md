@@ -18,6 +18,8 @@
 > spire-server from the SPIRE fork, starts KMS with the binary KMIP TCP socket,
 > and validates the SPIRE + KMS stack end-to-end with mTLS.
 
+![SPIRE KMIP KeyManager plugin: key custody in Eviden KMS over KMIP](diagrams/spire_spiffe_kmip_plugin_architecture.svg)
+
 ## Architecture overview
 
 SPIRE delegates one role to the KMIP server:
@@ -32,54 +34,9 @@ SPIRE's X.509 CA certificate is self-signed with the KMIP-held CA key.
 The plugin authenticates with a **mTLS client certificate**, which Eviden KMS requires on
 its KMIP socket.
 
-```mermaid
-flowchart LR
-    subgraph SPIRE["SPIRE Server"]
-        KM["KeyManager plugin kmip<br/>(key custody: stores and<br/>uses CA + JWT keys)"]
-    end
-
-    subgraph KMS["Eviden KMS"]
-        direction TB
-        TCP["KMIP socket :5696<br/>(binary TTLV, mTLS)"]
-        Keys[("SPIRE key pairs<br/>(x-spire-* attributes)")]
-        TCP --> Keys
-    end
-
-    subgraph Workloads["Workloads"]
-        direction TB
-        SA["SPIRE Agent"]
-        WL["AI agent / service"]
-        SA --> WL
-    end
-
-    KM -- "KMIP 1.4<br/>CreateKeyPair, Sign, Locate" --> TCP
-    SPIRE -- "SVIDs" --> SA
-```
-
 ## End-to-end flow
 
-```mermaid
-sequenceDiagram
-    participant KMS as Eviden KMS<br/>:5696 (KMIP binary<br/>TTLV / TCP)
-    participant Server as SPIRE Server<br/>(kmip KeyManager)
-    participant Agent as SPIRE Agent
-    participant Workload as Workload<br/>(e.g. AI agent)
-
-    Server->>KMS: 1a. Configure KeyManager<br/>KMIP Locate (x-spire-server-id, x-spire-trust-domain)<br/>→ recover existing keys on restart
-    KMS-->>Server: [] (empty on first start)
-
-    Server->>KMS: 1b. GenerateKey (x509-CA-A)<br/>KMIP CreateKeyPair (EC P-256)<br/>+ Activate<br/>+ custom attrs: x-spire-server-id, x-spire-key-id, x-spire-key-type
-    KMS-->>Server: PrivateKeyUID + PublicKeyUID
-
-    Server->>KMS: 1c. GetPublicKey<br/>KMIP Get (transparent key format, PublicKeyUID)
-    KMS-->>Server: DER-encoded PKIX public key
-
-    Note over Server,Agent: 2. SPIRE Agent attests<br/>(join_token / x509pop / k8s_psat)
-    Agent-->>Workload: 3. Workload API (unix socket)<br/>fetch X.509-SVID or JWT-SVID
-
-    Server->>KMS: 4. SignData (SVID signing, periodic)<br/>KMIP Sign (DigestedData, ECDSAWithSHA256)
-    KMS-->>Server: ECDSA signature
-```
+![KMIP KeyManager plugin: key creation, public key and signing flow](diagrams/spire_spiffe_kmip_plugin_key-lifecycle.svg)
 
 Step 1 happens automatically every time the SPIRE server starts or rotates a key.
 Steps 2–4 are the ongoing SVID issuance lifecycle.
@@ -233,66 +190,11 @@ spire-server run -config /etc/spire/server.conf
 
 ### KeyManager — key creation and recovery
 
-```mermaid
-sequenceDiagram
-    participant S as SPIRE Server
-    participant KM as kmip<br/>KeyManager
-    participant KMS as KMIP Server
-
-    Note over S,KMS: On Configure (startup / reconfigure)
-    S->>KM: Configure(kmip_addr, server_id, mTLS)
-    KM->>KMS: KMIP Locate<br/>(Name: spire-server-id:<server_id>)
-    KMS-->>KM: [uid1, uid2, ...] (existing keys)
-    loop for each recovered UID
-        KM->>KMS: KMIP GetAttributes (Name)
-        KMS-->>KM: spire-key-id, spire-key-type
-        KM->>KMS: KMIP GetAttributes (PublicKeyLink)
-        KMS-->>KM: pub_uid
-        KM->>KMS: KMIP Get (transparent key, pub_uid)
-        KMS-->>KM: DER-encoded PKIX public key
-    end
-    KM-->>S: Configure OK (N keys recovered)
-
-    Note over S,KMS: On GenerateKey (key rotation / first start)
-    S->>KM: GenerateKey(keyId="x509-CA-A", type=EC_P256)
-    KM->>KMS: KMIP CreateKeyPair (EC P-256)
-    KMS-->>KM: PrivateKeyUID + PublicKeyUID
-    KM->>KMS: KMIP Activate (PrivateKeyUID)
-    KM->>KMS: KMIP Activate (PublicKeyUID)
-    KM->>KMS: KMIP AddAttribute × 3<br/>(Name: spire-server-id, spire-key-id, spire-key-type)
-    KM->>KMS: KMIP Get (transparent key, PublicKeyUID)
-    KMS-->>KM: DER-encoded PKIX public key
-    KM-->>S: GenerateKeyResponse(PublicKey)
-    Note over KM: schedule Destroy for old key (background)
-
-    Note over S,KMS: On SignData
-    S->>KM: SignData(keyId, digest, SHA256/ECDSA)
-    KM->>KMS: KMIP Sign<br/>(PrivateKeyUID, DigestedData,<br/>ECDSAWithSHA256)
-    KMS-->>KM: DER-encoded ECDSA signature
-    KM-->>S: SignDataResponse(signature)
-```
+![kmip KeyManager plugin: Configure, GenerateKey and SignData calls](diagrams/spire_spiffe_kmip_plugin_configure-generate-sign.svg)
 
 ### Key recovery after SPIRE server restart
 
-```mermaid
-sequenceDiagram
-    participant S as SPIRE Server (restarted)
-    participant KM as kmip KeyManager
-    participant KMS as KMIP Server
-
-    S->>KM: Configure(server_id="spire-prod-server")
-    KM->>KMS: KMIP Locate<br/>(Name: spire-server-id:spire-prod-server)
-    KMS-->>KM: [uid-of-x509-CA-A, uid-of-jwt-signer-0]
-    loop for each uid
-        KM->>KMS: KMIP GetAttributes (Name)
-        KMS-->>KM: spire-key-id, spire-key-type
-        KM->>KMS: KMIP GetAttributes (PublicKeyLink)
-        KMS-->>KM: pub_uid
-        KM->>KMS: KMIP Get (transparent key, pub_uid)
-        KMS-->>KM: PKIX public key bytes
-    end
-    KM-->>S: 2 keys recovered — no key re-creation needed
-```
+![Restart recovery: the plugin rediscovers keys without re-creating them](diagrams/spire_spiffe_kmip_plugin_restart-recovery.svg)
 
 ---
 

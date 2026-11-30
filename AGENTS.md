@@ -55,6 +55,7 @@ The following files in `.github/instructions/` are automatically applied by agen
 | `test-task-readme.instructions.md` | `.mise/tasks/test/**`, `.mise/scripts/test/**` | `.mise/tasks/test/README.md` is the only test-task doc: update the affected task entries and their Mermaid diagrams on every task or script change; sync rule 4.21 |
 | `database-compatibility.instructions.md` | `crate/server_database/**`, `crate/kmip/src/kmip_0/kmip_types.rs`, `crate/kmip/src/kmip_2_1/kmip_attributes.rs`, `crate/kmip/src/kmip_2_1/kmip_objects.rs`, `crate/kmip/src/kmip_2_1/kmip_types.rs` | Sync rule 4.18 — upgrade, downgrade (N-1), round-trip and mixed-version rules for SQL / Redis-with-Findex / persisted KMIP serde changes |
 | `database-replication.instructions.md` | `crate/server_database/**`, `crate/interfaces/src/stores/**`, `**/*.sql` | Cluster (several KMS instances on one database) and multi-region (PostgreSQL Spock, MySQL Galera) decisions to take whenever a database change adds, alters or relies on stored data |
+| `diagrams.instructions.md` | `documentation/docs/**/diagrams/*.svg`, `documentation/diagram-kit/**`, `.mise/scripts/bench/architecture/*.svg` | Hand-authored SVG diagrams for the mdBook docs: design tokens, layout rules, accessibility, self-contained SVG, render check |
 
 Eviden KMS is a high-performance, source available **FIPS 140-3** compliant Key
 Management System written in **Rust**. It implements **KMIP 2.1 and 1.4** over HTTP/TLS
@@ -355,8 +356,8 @@ Run after each task, when diff > 200 lines, or before marking the last todo "com
 
 Run **`/kms-changelog`** — it reads the branch name, determines the correct file path, and guides the entry format.
 
-> Branch files (`CHANGELOG/<branch-name-with-slashes-as-underscores>.md`) are ephemeral. At release time `/kms-changelog consolidate <version>` merges them into the hand-maintained root `CHANGELOG.md` and deletes them. Outside a release, **do not edit the root `CHANGELOG.md`**.
-> The `Security` section of a branch file or of `CHANGELOG.md` lists only issues present in the previous release; a vulnerability introduced and fixed within the same release is never listed. Every Security bullet cites a `COSMIAN-YYYY-NNN` id that exists in `SECURITY.md`; anything without one goes to Bug Fixes, Build or Features.
+> Branch files (`CHANGELOG/<branch-name-with-slashes-as-underscores>.md`) are working documents. At release time `/kms-changelog consolidate <version>` merges them into the hand-maintained root `CHANGELOG.md` and archives them into `CHANGELOG/<version>/`. Outside a release, **do not edit the root `CHANGELOG.md`**.
+> The `Security` section of a branch file or of `CHANGELOG.md` lists only issues present in the previous release; a vulnerability introduced and fixed within the same release is never listed. Every Security bullet cites a `COSMIAN-YYYY-NNN` id that exists in `SECURITY.md`; anything without one goes to Bug Fixes, Build or Features. In the root `CHANGELOG.md` every `COSMIAN-YYYY-NNN` id is a link `[COSMIAN-YYYY-NNN](SECURITY.md#<anchor>)` whose anchor is copied from the `SECURITY.md` table of contents (branch files keep the plain id).
 
 Write an entry for any user- or operator-observable change (feature, bug fix, security, behavioural change, breaking change). Skip internal-only changes (formatting, CI, test-only refactors). When in doubt, write one. See the `/kms-changelog` skill for the full criteria and entry format.
 
@@ -402,7 +403,7 @@ Prompts matching `.github/copilot-instructions.md` § Automatic skill routing ru
 | `/kms-test-config` | When a test/script needs a KMS or Auth Verifier config — reuse or add a complete fixture in `test_data`; `audit` finds partial inline configs |
 | `/kms-db-compat [base-ref]` | When a change touches `crate/server_database/`, `*.sql` or persisted KMIP types — upgrade/downgrade (N-1) verdict per change, SQLite proof in both directions |
 | `/ckms-subcommand-test` | **After adding any new `ckms` subcommand or flag (mandatory: no clap action without `ckms` binary tests)** — generates test file, covers happy path + errors + CO-gating, registers module, runs `cargo test -p ckms --features non-fips` |
-| `/kms-changelog` | Writing the branch CHANGELOG entry; `/kms-changelog consolidate <version>` at release time merges `CHANGELOG/*.md` into the root `CHANGELOG.md` entry, then deletes them |
+| `/kms-changelog` | Writing the branch CHANGELOG entry; `/kms-changelog consolidate <version>` at release time merges `CHANGELOG/*.md` into the root `CHANGELOG.md` entry, then archives them into `CHANGELOG/<version>/` |
 | `/openapi-endpoint` | When adding a new REST endpoint (full rule 4.2 flow) |
 | `/threat-model` | Full STRIDE-A threat model or incremental update |
 | `/code-quality [path]` | Full code quality audit — duplication, patterns, Clippy, CI |
@@ -413,6 +414,7 @@ Prompts matching `.github/copilot-instructions.md` § Automatic skill routing ru
 | `/rust-async-refactor [path]` | Detect sequential `.await` chains, blocking calls on async paths |
 | `/rust-best-practices` | Generic idiom baseline for writing, reviewing, or refactoring Rust (adapted from BeautifulRust) plus a KMS patterns reference |
 | `/docs-writer` | For documentation pages (Diátaxis framework) |
+| `/docs-diagrams` | Introduction SVG diagram + sequence diagrams for every mdBook page |
 | `/adr` | For architectural decisions |
 | `/playwright-kms` | For E2E test creation |
 | `/react-ant-patterns` | React 19 + Ant Design 5 + Tailwind 4 patterns |

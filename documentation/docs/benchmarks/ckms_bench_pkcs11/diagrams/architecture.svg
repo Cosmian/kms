@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="536" viewBox="0 0 780 536" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Benchmark architecture</title>
+  <desc id="d">The ckms PKCS#11 bench calls the cosmian_pkcs11.so provider on the local machine. The provider reaches the KMS server over HTTP, where KMIP 2.1 hands requests to software crypto (OpenSSL 3.6.5), and also reaches a SoftHSM2 PKCS#11 slot that holds the test keys.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="290" y="172" width="200" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="98" y="328" width="200" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="98" y="448" width="200" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="482" y="328" width="200" height="56" rx="10"/>
+    </clipPath>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="270" y="16" width="240" height="228" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="282" y="36" fill="#1565c0">LOCAL MACHINE</text>
+    <rect class="zone" x="16" y="292" width="364" height="228" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="28" y="312" fill="#f14611">KMS SERVER</text>
+    <rect class="zone" x="400" y="292" width="364" height="228" rx="14" fill="#eceff1" stroke="#37474f"/>
+    <text class="zl" x="412" y="312" fill="#37474f">SOFTHSM2</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M390 108L390 172" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M390 228L390 260Q390 268 382 268L206 268Q198 268 198 276L198 328" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M390 228L390 260Q390 268 398 268L574 268Q582 268 582 276L582 328" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M198 384L198 448" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M582 384L582 448" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="290" y="52" width="200" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="311" y="70" width="20" height="20"/>
+    <text class="t" x="339" y="85">ckms pkcs11 bench</text>
+    <rect x="290" y="172" width="200" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="290" y="172" width="200" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-lock" x="311" y="192" width="20" height="20"/>
+    <text class="t" x="339" y="199">cosmian_pkcs11.so</text>
+    <text class="s" x="339" y="215">(PKCS#11 Provider)</text>
+    <rect x="98" y="328" width="200" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="98" y="328" width="200" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="151" y="348" width="20" height="20"/>
+    <text class="t" x="179" y="355">KMIP 2.1</text>
+    <text class="s" x="179" y="371">(HTTP/TLS)</text>
+    <rect x="98" y="448" width="200" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="98" y="448" width="200" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-gear" x="127" y="468" width="20" height="20"/>
+    <text class="t" x="155" y="475">Software Crypto</text>
+    <text class="s" x="155" y="491">(OpenSSL 3.6.5)</text>
+    <rect x="482" y="328" width="200" height="56" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="482" y="328" width="200" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-hsm" x="522" y="348" width="20" height="20"/>
+    <text class="t" x="550" y="363">PKCS#11 Slot</text>
+    <rect x="482" y="448" width="200" height="56" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="534" y="466" width="20" height="20"/>
+    <text class="t" x="562" y="481">Test Keys</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="316" y="129" width="147" height="22" rx="9"/>
+    <text class="lbl" x="390" y="145" text-anchor="middle" fill="#1a1a1a">C_Initialize/C_Sign</text>
+    <rect class="pill" x="272" y="257" width="44" height="22" rx="9"/>
+    <text class="lbl" x="294" y="273" text-anchor="middle" fill="#1a1a1a">HTTP</text>
+    <rect class="pill" x="454" y="257" width="64" height="22" rx="9"/>
+    <text class="lbl" x="486" y="273" text-anchor="middle" fill="#1a1a1a">PKCS#11</text>
+  </g>
+</svg>

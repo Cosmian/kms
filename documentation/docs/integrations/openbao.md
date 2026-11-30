@@ -1,5 +1,7 @@
 # OpenBao and Eviden KMS
 
+![Two independent uses of Eviden KMS with OpenBao](diagrams/openbao_overview.svg)
+
 ## Does the KMS replace OpenBao?
 
 **No.** Eviden KMS is a KMIP key-management server. [OpenBao](https://openbao.org/) is a secrets manager with its own storage, policies, auth methods and dynamic secrets. The KMS does not run OpenBao and does not implement the whole OpenBao or Vault API. The two products work together in two independent ways:
@@ -13,39 +15,7 @@ Enabling the Vault-compatible API (`vault_api_enabled = true`, needed for Part 2
 
 Part 1 is about **protecting OpenBao**. Part 2 is about **replacing OpenBao's KV storage with the KMS for your clients**. They do not depend on each other, and you can use both: an OpenBao unsealed by the KMS can also be the token verifier for the KMS KV store.
 
-<div style="display: flex; gap: 1rem; align-items: center">
-
-<div style="flex: 1 1 0; min-width: 0">
-
-```mermaid
-flowchart LR
-    subgraph Unseal["Part 1: auto-unseal"]
-        Bao1["OpenBao<br/>stores its own secrets"]
-        KMS1["Eviden KMS<br/>holds the seal key"]
-        Bao1 -- "KMIP Encrypt, Decrypt<br/>master key only" --> KMS1
-    end
-    subgraph Store["Part 2: KV v2 store"]
-        Cli["bao CLI or<br/>Vault client"]
-        KMS2["Eviden KMS<br/>stores the secrets"]
-        Ver["Token verifier<br/>OpenBao/Vault or<br/>Cosmian Auth Verifier"]
-        Cli -- "KV v2 API<br/>X-Vault-Token" --> KMS2
-        KMS2 -- "lookup-self<br/>token check only" --> Ver
-    end
-    Unseal ~~~ Store
-```
-
-</div>
-
-<div style="flex: 1 1 0; min-width: 0">
-
-```mermaid
-flowchart LR
-    Bao["OpenBao<br/>seal kmip"] -- "KMIP 1.4 over TCP/TLS<br/>Encrypt, Decrypt (AES-GCM)" --> KMS["Eviden KMS<br/>socket_server :5696<br/>mTLS"]
-```
-
-</div>
-
-</div>
+![OpenBao seal kmip connecting to the Eviden KMS KMIP socket](diagrams/openbao_seal-kmip.svg)
 
 ## What is OpenBao
 
@@ -107,14 +77,11 @@ seal "kmip" {
 
 `server_name` must match a subject alternative name of the KMS certificate. Initialize with `bao operator init`: OpenBao then returns recovery keys instead of unseal keys and unseals itself at every start by calling the KMS.
 
-### HashiCorp Vault is not supported for auto-unseal
+### HashiCorp Vault has no KMIP seal
 
 `seal "kmip"` exists only in OpenBao. HashiCorp Vault has no KMIP seal: its seal types are the cloud KMS ones (AliCloud, AWS, Azure, GCP, OCI), `transit`, and `pkcs11` (Vault Enterprise only). Vault's KMIP support is an Enterprise secrets engine, which makes Vault a KMIP server, not a client of one. Pointing Vault at the KMS KMIP socket therefore cannot work, and `test:interop:openbao-kmip` runs OpenBao only.
 
-Unsealing Vault with the KMS needs a different integration, not yet implemented:
-
-- **`seal "transit"`** (all Vault editions): the KMS Vault-compatible Transit emulation would need `encrypt/{name}` and `decrypt/{name}` routes and a symmetric key type. Today it only creates asymmetric keys and signs (see [SPIRE and SPIFFE](spire_spiffe.md)).
-- **`seal "pkcs11"`** (Vault Enterprise): requires a PKCS#11 library in front of the KMS and a Vault Enterprise image.
+HashiCorp Vault auto-unseals with the KMS through its `seal "transit"` (all Vault editions) or `seal "pkcs11"` (Vault Enterprise) instead: see [HashiCorp Vault auto-unseal](hashicorp_vault_auto_unseal.md).
 
 ### Automated test
 
@@ -128,7 +95,7 @@ These checks apply to the non-FIPS variant. In the FIPS variant the test instead
 
 ## Part 2 — Use the KMS as a KV v2 secret store
 
-Here the KMS **is** the secret store. `bao` and Vault clients read and write secrets on the KMS KV v2 API, and the secrets are stored as KMIP `SecretData` objects, with KMIP access rights. No secret is stored in an OpenBao server. The supported operations, mount and access-right rules are described in [Vault-compatible KV Secret Store](../configuration/secret_backends.md#vault-compatible-kv-secret-store). Partial updates (`kv patch`) and version-targeted delete/undelete/destroy are not implemented.
+Here the KMS **is** the secret store. `bao` and Vault clients read and write secrets on the KMS KV v2 API, and the secrets are stored as KMIP `SecretData` objects, with KMIP access rights. No secret is stored in an OpenBao server. The supported operations, mount and access-right rules are described in [Vault-compatible KV Secret Store](../configuration/secret_backends.md#vault-compatible-kv-secret-store). Partial updates (`kv patch`) and version-targeted delete/undelete/destroy are not implemented. To publish credentials rotated outside the KMS to this store, see [SSH certificates and external secret rotation](ssh_certificates_and_secret_rotation.md#rotate-an-external-credential-and-publish-it-to-kv).
 
 Enable the store in the KMS configuration:
 
@@ -167,18 +134,7 @@ Other methods on these paths are refused as unsupported, and the routes for `kv 
 
 OpenBao only issues and validates tokens. The user logs in to OpenBao with any of its auth methods, then sends the token to the KMS. The KMS validates it against OpenBao, caches the result for `vault_token_cache_ttl_secs` (30 s by default), and reads or writes the secret in its own database.
 
-```mermaid
-sequenceDiagram
-    participant User as bao CLI
-    participant Bao as OpenBao server
-    participant KMS as Eviden KMS
-    User->>Bao: bao login (any OpenBao auth method)
-    Bao-->>User: token
-    User->>KMS: bao kv get kv/app<br/>X-Vault-Token
-    KMS->>Bao: GET /v1/auth/token/lookup-self
-    Bao-->>KMS: entity, policies
-    KMS-->>User: secret (KMIP access rights checked)
-```
+![KV read authorized by an OpenBao token lookup](diagrams/openbao_token-lookup.svg)
 
 ```toml
 [vault]
@@ -204,18 +160,6 @@ bao login -method=userpass username=<USER>
 bao kv get kv/app
 ```
 
-```mermaid
-sequenceDiagram
-    participant User as bao CLI
-    participant KMS as Eviden KMS
-    participant AV as Auth verifier
-    User->>KMS: bao login -method=approle<br/>POST /v1/auth/approle/login
-    KMS->>AV: forward /v1/auth/approle/login
-    AV-->>KMS: token
-    KMS-->>User: token
-    User->>KMS: bao kv get kv/app<br/>X-Vault-Token
-    KMS->>AV: GET /v1/auth/token/lookup-self (cached)
-    KMS-->>User: secret
-```
+![AppRole login and KV read through the auth verifier](diagrams/openbao_approle-login.svg)
 
 Clients that are not `bao` or `vault` can skip the token and use native KMS authentication (JWT, mTLS, API token) on the same routes.

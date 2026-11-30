@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="324" viewBox="0 0 820 324" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">generate_cbom.py builds the CycloneDX CBOM from Cargo.lock and the Rust sources</title>
+  <desc id="d">The generator reads library versions from Cargo.lock through cargo metadata, scans the Rust sources under crate/ to confirm each algorithm is referenced, and uses its built-in algorithm catalogue. It writes cbom/cbom.cdx.json, a CycloneDX 1.6 file that can be uploaded to Dependency-Track or any CycloneDX platform.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c4">
+      <rect x="244" y="112" width="164" height="100" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="440" y="108" width="190" height="108" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="658" y="108" width="150" height="108" rx="10"/>
+    </clipPath>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M212 66L220 66Q228 66 228 74L228 154Q228 162 236 162L244 162" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M212 162L244 162" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M212 258L220 258Q228 258 228 250L228 170Q228 162 236 162L244 162" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M408 162L440 162" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M630 162L658 162" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="24" width="200" height="84" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="26" y="34" width="20" height="20"/>
+    <text class="t" x="54" y="46">Cargo.lock</text>
+    <text class="s" x="54" y="62">cargo metadata</text>
+    <text class="s" x="54" y="78">--features non-fips:</text>
+    <text class="s" x="54" y="94">library versions</text>
+    <rect x="12" y="120" width="200" height="84" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="26" y="130" width="20" height="20"/>
+    <text class="t" x="54" y="142">Rust sources</text>
+    <text class="s" x="54" y="158">under crate/: confirm</text>
+    <text class="s" x="54" y="174">each algorithm is</text>
+    <text class="s" x="54" y="190">actively referenced</text>
+    <rect x="12" y="216" width="200" height="84" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="26" y="234" width="20" height="20"/>
+    <text class="t" x="54" y="246">Algorithm catalogue</text>
+    <text class="s" x="54" y="262">inside the script,</text>
+    <text class="s" x="54" y="278">maintained by hand</text>
+    <rect x="244" y="112" width="164" height="100" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="244" y="112" width="164" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-gear" x="316" y="126" width="20" height="20"/>
+    <text class="t" x="326" y="166" text-anchor="middle">generate_cbom.py</text>
+    <text class="s" x="326" y="182" text-anchor="middle">emits CycloneDX 1.6</text>
+    <text class="s" x="326" y="198" text-anchor="middle">CBOM JSON</text>
+    <rect x="440" y="108" width="190" height="108" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="440" y="108" width="190" height="4" fill="#2b8a94" clip-path="url(#c5)"/>
+    <use href="#i-doc" x="525" y="118" width="20" height="20"/>
+    <text class="t" x="535" y="158" text-anchor="middle">cbom/cbom.cdx.json</text>
+    <text class="s" x="535" y="174" text-anchor="middle">CycloneDX 1.6 JSON:</text>
+    <text class="s" x="535" y="190" text-anchor="middle">algorithms, libraries,</text>
+    <text class="s" x="535" y="206" text-anchor="middle">FIPS status</text>
+    <rect x="658" y="108" width="150" height="108" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="658" y="108" width="150" height="4" fill="#6e7781" clip-path="url(#c6)"/>
+    <use href="#i-server" x="723" y="118" width="20" height="20"/>
+    <text class="t" x="733" y="158" text-anchor="middle">Dependency-Track</text>
+    <text class="s" x="733" y="174" text-anchor="middle">or any CycloneDX</text>
+    <text class="s" x="733" y="190" text-anchor="middle">platform (curl POST</text>
+    <text class="s" x="733" y="206" text-anchor="middle">/api/v1/bom)</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

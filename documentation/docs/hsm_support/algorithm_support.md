@@ -11,6 +11,8 @@ vendor-specific behavioral quirks captured in each model's `HsmCapabilities`
 The [Idemia SPHERE](idemia_sphere.md) model has no column: the Idemia HSM Simulator in `NON_FIPS` mode forwards
 every call to SoftHSM2, so it has the SoftHSM2 profile, and `test_hsm_idemia_sphere_all` runs the same shared steps.
 
+![One BaseHsm implementation, per-model capability profiles, ten PKCS#11 back ends](diagrams/algorithm_support_overview.svg)
+
 Legend:
 
 - ✅ **Proven** — exercised by the shared cross-backend test suite

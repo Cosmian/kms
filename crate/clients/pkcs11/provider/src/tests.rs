@@ -16,7 +16,7 @@ use ckms::{
                     Tag, UniqueIdentifier,
                 },
                 requests::{
-                    self, create_ec_key_pair_request, create_rsa_key_pair_request,
+                    self, EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request,
                     create_symmetric_key_kmip_object, import_object_request,
                 },
             },
@@ -726,6 +726,7 @@ pub(crate) async fn create_ec_ssh_keypair(
         None,
         [COSMIAN_PKCS11_SSH_KEY_TAG],
         curve,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )

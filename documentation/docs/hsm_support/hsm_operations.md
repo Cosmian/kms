@@ -10,6 +10,8 @@ The HSM's slot-local object-handle and OAEP hash caches are documented in
 The current implementation reads key metadata from PKCS#11 on demand; it has
 no `KeyMetadataCache`.
 
+![HSM keys live in the HSM; KMS keys are stored wrapped by an HSM key](diagrams/hsm_operations_overview.svg)
+
 ## HSM keys
 
 HSM keys are prefixed keys. They are created with a unique identifier that is prefixed by the `hsm` keyword and the
@@ -137,6 +139,8 @@ KMS Keys can be created wrapped by an HSM key, either manually or automatically.
 To create a KMS key wrapped by an HSM key, the `--wrapping-key-id` argument must be used to specify the unique
 identifier of the HSM key.
 
+![Creating a KMS key wrapped by an HSM key](diagrams/hsm_operations_create-wrapped.svg)
+
 The user creating the key must be the HSM admin (see above) or have been granted the `Encrypt` operation on the HSM key.
 
 !!! note Server-level `key_encryption_key` is accessible to all users
@@ -234,6 +238,8 @@ The decision order, the build/HSM matrix, sequence diagrams for every case and t
 The symmetric key created above can now be used to encrypt and decrypt data, and the KMS will transparently unwrap the
 key using the HSM key.
 
+![First use of a key wrapped by an HSM key, then cached](diagrams/hsm_operations_use-wrapped.svg)
+
 This unwrapping will happen once, and the unwrapped symmetric key will be cached in memory for later operations; no
 clear-text symmetric key will be stored in the KMS database.
 
@@ -281,6 +287,8 @@ The decrypted file is available at "/tmp/large.recovered.bin"
 
 If a KMS key was exported in wrapped KMIP JSON TTLV format (for example, via `ckms sym keys export` without `--unwrap`),
 it can later be unwrapped using `ckms sym keys unwrap`.
+
+![Unwrapping an exported key with an HSM key, server-side](diagrams/hsm_operations_unwrap-file.svg)
 
 When the unwrapping key is an HSM key (identified by the `hsm::` prefix), the KMS performs the unwrap
 **server-side** using its crypto oracle: the wrapped file is imported to the KMS with `key_wrap_type=NotWrapped`,
@@ -363,9 +371,10 @@ The EC key pair has been created.
       Private key unique identifier: hsm::4::my_ec_key
 ```
 
-HSM keys are sensitive by default (`CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=false`): private and symmetric
-key material cannot be exported, and the KMS holds only a metadata stub. This applies even when no `--sensitive`
-flag is given. Pass `--sensitive false` explicitly only if you intentionally need an extractable key.
+HSM keys follow the KMIP `Sensitive` attribute, which is `False` when the client omits it (KMIP 2.1 section 4.55):
+a key created without `--sensitive` is extractable (`CKA_EXTRACTABLE=true`). Pass `--sensitive` (or
+`--sensitive true`) for a key whose private or symmetric material must never leave the HSM
+(`CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=false`): the KMS then holds only a metadata stub.
 `--sensitive` takes an optional value, so do not put it directly before the key identifier argument
 (`ckms ... keys create --sensitive hsm::4::my_key` is rejected): place it before another option.
 

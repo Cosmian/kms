@@ -84,8 +84,8 @@ async fn test_hsm_all() {
     Box::pin(export_key_bytes::test_hsm_export_key_bytes())
         .await
         .unwrap();
-    info!("HSM: default_key_is_sensitive");
-    Box::pin(export_key_bytes::test_hsm_default_key_is_sensitive())
+    info!("HSM: default_key_is_not_sensitive");
+    Box::pin(export_key_bytes::test_hsm_default_key_is_not_sensitive())
         .await
         .unwrap();
     info!("HSM: non_extractable_key_bytes");

@@ -89,6 +89,7 @@ clap-config-fallback = { workspace = true }
 cosmian_kms_access = { workspace = true }
 cosmian_kms_base_hsm = { workspace = true }
 cosmian_kms_interfaces = { workspace = true }
+cosmian_kms_secret_backends = { workspace = true }
 cosmian_kms_server_database = { workspace = true }
 cosmian_logger = { workspace = true }
 crypt2pay_pkcs11_loader = { workspace = true }

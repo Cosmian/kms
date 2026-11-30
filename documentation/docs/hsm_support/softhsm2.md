@@ -2,6 +2,8 @@
 
 The SoftHSMv2 integration is supported on **Linux (x86_64)**.
 
+![Eviden KMS reaches a SoftHSMv2 token through its PKCS#11 library](diagrams/softhsm2_overview.svg)
+
 ## SoftHSMv2 library setup
 
 To use SoftHSMv2 with the KMS, the library must first be installed.

@@ -5,9 +5,11 @@ It applies to the SQL backends: **SQLite**, **PostgreSQL**, **MySQL**, **MariaDB
 
 The Redis-with-Findex backend does not use relational tables; see [Redis with Findex](./redis.md).
 
+![Database tables and the relations between them](diagrams/tables_schema-relations.svg)
+
 ## Overview
 
-The KMS object-store schema has nine tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock` and `kms_cron_locks` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
+The KMS object-store schema has nine tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
 
 | Table | Purpose |
 | ----- | ------- |
@@ -22,71 +24,13 @@ The KMS object-store schema has nine tables shared by all SQL backends, plus `ob
 | `cluster_nodes` | Recent node heartbeats, KMS version, and elected leader |
 | `object_state_events`, `object_state_event_tombstones` | Insert-only object lifecycle log from which `objects.state` is derived (PostgreSQL only) |
 | `kms_migration_lock` | Startup migration coordination row (MySQL, MariaDB, and Percona XtraDB Cluster only) |
-| `kms_cron_locks` | Scheduled-job row locks (MySQL, MariaDB, and Percona XtraDB Cluster only, when `GET_LOCK` is refused) |
+| `kms_cron_locks` | Row locks of the previous release's scheduled jobs when `GET_LOCK` is refused; no longer used (MySQL, MariaDB, and Percona XtraDB Cluster only) |
+| `kms_cron_leases` | Scheduled-job TTL leases (MySQL, MariaDB, and Percona XtraDB Cluster only, when `GET_LOCK` is refused) |
 
-Every PostgreSQL deployment, single- or multi-region, keeps the lifecycle state of objects in the two insert-only tables `object_state_events` and `object_state_event_tombstones`, created at startup, from which `ENABLE ALWAYS` triggers derive `objects.state`. In a multi-region active-active deployment they make the state converge across regions (see [Multi-region active-active PostgreSQL](./configuration.md#multi-region-active-active-postgresql-spock--pgedge--bdr)).
+Every PostgreSQL deployment, single- or multi-region, keeps the lifecycle state of objects in the two insert-only tables `object_state_events` and `object_state_event_tombstones`, created at startup, from which `ENABLE ALWAYS` triggers derive `objects.state`. In a multi-region active-active deployment they make the state converge across regions (see [Multi-region active-active PostgreSQL](./postgresql_multi_region.md)).
 The links between tables are **logical** relationships (enforced by the application, not by SQL foreign-key constraints).
 
 On a multi-region deployment, which of these tables are replicated, and how Spock (PostgreSQL) or Galera (MySQL) selects them, is explained in [Which tables are replicated](multi_region.md#which-tables-are-replicated).
-
-```mermaid
-erDiagram
-    OBJECTS ||--o{ READ_ACCESS : "grants (read_access.id = objects.id)"
-    OBJECTS ||--o{ TAGS : "tagged (tags.id = objects.id)"
-    OBJECTS ||--o{ OBJECTS : "wraps (objects.wrapping_key_id = objects.id)"
-    OBJECTS ||--o| CRLS : "signs (crls.issuer_id = objects.id)"
-    OBJECTS ||--o| GCM_INVOCATIONS : "counted (gcm_invocations.object_id = objects.id)"
-    PARAMETERS {
-        string name PK
-        string value
-    }
-    OBJECTS {
-        string id PK
-        string object
-        string attributes
-        string state
-        string owner
-        string wrapping_key_id FK
-        bigint version
-    }
-    READ_ACCESS {
-        string id PK,FK
-        string userid PK
-        string permissions
-    }
-    TAGS {
-        string id PK,FK
-        string tag PK
-    }
-    CRLS {
-        string issuer_id PK
-        bytes  crl_der
-        int    crl_number
-        string generated_at
-        string next_update
-    }
-    GCM_INVOCATIONS {
-        string object_id PK
-        bigint count
-    }
-    CRYPTO_OFFICER_ACTIVATIONS {
-        int id PK
-        timestamp activated_at
-        text sealed_record
-        timestamp revoked_at
-        varchar revoked_by
-    }
-    CLUSTER_NODES {
-        string node_id PK
-        string version
-        int last_heartbeat
-        boolean is_leader
-    }
-    UI_SESSION_REVOCATIONS {
-        string sid PK
-        bigint expires_at
-    }
-```
 
 ## objects
 
@@ -140,11 +84,11 @@ are not concerned. The binding covers the UID only: a database writer who can ch
 `read_access` rows, so binding the owner would protect nothing.
 
 The binding is only as strong as the integrity of the KEK wrapping. It holds with an AES KEK (AES key wrap,
-AES key wrap with padding, AES-GCM, including an HSM AES KEK). With an RSA-OAEP KEK, anyone who holds the
-public key can build a ciphertext, so the binding does not stop a database writer who forges one. The
-wrapped plaintext of a symmetric key is its key material and the binding only (168 bytes with a UUID):
-an RSA-OAEP KEK must accept it (190 bytes with a 2048-bit key and SHA-256), which limits the UID to about
-58 characters unless the KEK is longer.
+AES key wrap with padding, AES-GCM, including an HSM AES KEK). With an RSA KEK, anyone who holds the
+public key can build a ciphertext, so the binding does not stop a database writer who forges one.
+An RSA KEK wraps with `CKM_RSA_AES_KEY_WRAP` (RSA-OAEP of an ephemeral AES-256 key, then AES key wrap with
+padding), so neither the UID length nor the key type is limited. An HSM RSA KEK builds it from the HSM's RSA-OAEP,
+and uses plain RSA-OAEP while the object fits one block (190 bytes with a 2048-bit key and SHA-256).
 
 At every start with a KEK, the server wraps again, bound to their row, the objects wrapped by the KEK
 that carry no binding (query `select-ids-wrapped-by`). It trusts the rows it finds at that moment: it
@@ -165,6 +109,10 @@ are not bound.
   them again: do not run both versions at once on one database with a KEK (rolling upgrades are not supported).
 - To downgrade, stop every instance of this version, start the previous release, and bind again by
   starting this version when upgrading back.
+- A software RSA KEK wraps with `CKM_RSA_AES_KEY_WRAP`, which the previous release reads. An HSM RSA KEK keeps RSA-OAEP
+  for an object that fits one block; a larger object (long UID, RSA private key) is wrapped with
+  `CKM_RSA_AES_KEY_WRAP`, which the previous release cannot read from an HSM KEK: the previous release could not store
+  these objects, so a downgrade needs the pre-upgrade backup when such rows exist.
 
 ## read_access
 
@@ -215,10 +163,14 @@ Known parameters:
 | `db_state` | Database migration state (`"ready"` or `"upgrading"`). |
 | `db_version` | KMS version the database was last migrated to. |
 | `attributes_jsonb_converted` | PostgreSQL-only marker recording that `objects.attributes` was converted to `jsonb`. |
+| `min_compatible_version` | Oldest KMS release able to serve this database; startup is refused only when it is newer than the binary (`db_version` is the fallback when it is absent). Never lowered. |
 | `wrapping_key_id_backfilled` | One-time marker recording that the `objects.wrapping_key_id` backfill completed. |
+| `kek_row_bound` | UID of the `key_encryption_key` under which every stored object is bound to its database row. Written only by a startup pass that hit no error (rows bound to another row are logged, not retried), so the scan is skipped while the UID is unchanged and rerun after a KEK change. Delete it to force a new scan (for example after an older server ran on the database). |
 | `certificate_serial_tag_backfilled` | One-time marker recording that the `_serial=<HEX>` tag backfill for existing certificates completed. |
 | `stored_state_synced` | One-time marker recording that the `StoredStateSync` startup step (lifecycle `State` written into the stored attributes and key-block attributes) completed. |
 | `kv_metadata_uid_key` | Hex-encoded 32-byte key initialized by the leader region at startup; followers only read it after replication. It derives internal identifiers for the [KV secret store](../secret_backends.md#internal-record-identifiers) and SSH CA/role records. On Redis-Findex it is stored AES-256-GCM encrypted under `kms::parameter::kv_metadata_uid_key`. |
+
+**Downgrade (`min_compatible_version`).** SAFE for a rollback inside the compatibility window: the older binary starts, leaves `db_version` and the schema untouched, and ignores the parameter. A KMS that predates the parameter ignores it and keeps refusing on `db_version`. **Replication.** The parameter lives in `parameters`, in the shared database, and is stamped under the migration lock; `name` is the primary key, so concurrent starts of different versions in a cluster resolve by last write, and the stamping never lowers an existing value. Operators of an upgraded Spock deployment need to run nothing: the table already exists and is replicated.
 
 **Downgrade (`stored_state_synced`).** DEGRADED, cosmetic. An older KMS reads the lifecycle state from the `objects.state` column (the stored attribute `State` only matters while the column is `PreActive`) and ignores the marker, so the rewritten JSON is harmless. The database keeps `db_version` at this version, so the step does not run again on a later upgrade, and state JSON that the older KMS let lag stays as it is. The swapped-role gate run (`mise run test:db:upgrade --backend sqlite --old-kms <this build> --new-kms <5.29.0 build>`) fails at the first `GetAttributes` of `mig_kek` with `one or more objects already exist`; it fails identically when the old server is the unmodified `develop` build, so the failure is not caused by this step (its cause was not investigated), and the run cannot confirm the state-JSON rewrite on its own. The claim above comes from reading the 5.29.0 read path, not from a passing downgrade run.
 
@@ -234,13 +186,25 @@ Used on MySQL, MariaDB, and Percona XtraDB Cluster to serialize startup migratio
 
 ## `kms_cron_locks`
 
-Used on MySQL, MariaDB, and Percona XtraDB Cluster when the server refuses `GET_LOCK` (Galera): a scheduled job holds its row `FOR UPDATE NOWAIT` in an open transaction. Created at startup (`CREATE TABLE IF NOT EXISTS`).
+Used by KMS versions before 6.0 on MySQL, MariaDB, and Percona XtraDB Cluster when the server refuses `GET_LOCK` (Galera): a scheduled job held its row `FOR UPDATE NOWAIT` in an open transaction, which excluded only the KMS nodes connected to the same database node. The current KMS no longer reads or writes it (see [`kms_cron_leases`](#kms_cron_leases)) but still creates it at startup (`CREATE TABLE IF NOT EXISTS`).
 
 | Column | Type | Description |
 | ------ | ---- | ----------- |
 | `name` | `VARCHAR(128)` | Primary key: the job lock name. |
 
 **Downgrade.** An older KMS ignores this table; the only effect is that its scheduled jobs run on every node, as before this table existed.
+
+## `kms_cron_leases`
+
+Used on MySQL, MariaDB, and Percona XtraDB Cluster when the server refuses `GET_LOCK` (Galera). A scheduled job takes a committed, replicated lease on its row, so the job runs on one KMS node of the whole cluster, whichever database node it is connected to. The running job renews the lease every 100 seconds; a holder that dies loses it after 300 seconds. Times come from the clock (`CURRENT_TIMESTAMP(6)`) of the database node running each statement: keep the Galera nodes NTP-synchronised. Created at startup (`CREATE TABLE IF NOT EXISTS`).
+
+| Column | Type | Description |
+| ------ | ---- | ----------- |
+| `name` | `VARCHAR(128)` | Primary key: the job lock name. |
+| `holder` | `VARCHAR(64)` | Random identifier of the lease holder (a new one per acquisition). |
+| `expires_at` | `DATETIME(6)` | Instant after which another node may take the lease over. |
+
+**Downgrade.** SAFE. An older KMS ignores this table; its scheduled jobs then use `kms_cron_locks` again (one node per database node, as before). During a rolling upgrade, nodes of different versions do not exclude each other: the coordination is degraded until every node runs 6.0.
 
 ## crypto_officer_activations
 
@@ -268,7 +232,7 @@ reactivate the role. Restrict write access to this table and audit its changes. 
 
 ## `object_state_events` and `object_state_event_tombstones`
 
-PostgreSQL only. Insert-only lifecycle log from which `objects.state` is derived by `ENABLE ALWAYS` triggers (see [State conflict resolution](./configuration.md#multi-region-active-active-postgresql-spock--pgedge--bdr)). Both tables have a UUID primary key and are never updated.
+PostgreSQL only. Insert-only lifecycle log from which `objects.state` is derived by `ENABLE ALWAYS` triggers (see [State conflict resolution](./postgresql_multi_region.md#state-conflict-resolution-lifecycle-event-log)). Both tables have a UUID primary key and are never updated.
 
 | Column | Type | Description |
 | ------ | ---- | ----------- |

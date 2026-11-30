@@ -15,6 +15,8 @@ All configuration examples can be used by:
 
 For complete documentation on all available configuration options, see the [Configuration file](server_configuration_file.md) reference.
 
+![Ways to select kms.toml and the configuration areas the server reads](diagrams/configurations_overview.svg)
+
 ## Quick Start Configurations
 
 ### [basic-http](#basic-http) {#basic-http}

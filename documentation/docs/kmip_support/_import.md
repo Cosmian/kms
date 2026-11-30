@@ -1,5 +1,7 @@
 # Import
 
+![Import: request checks, optional unwrap and the stored object](diagrams/import_overview.svg)
+
 ## Specification
 
 This operation requests the server to Import a Managed Object specified by its Unique Identifier.
@@ -273,6 +275,8 @@ In the JSON TTLV Request, please note:
 
 Importing a wrapped Covercrypt user key after unwrapping it with symmetric key
 `027cced1-ff2b-4bd3-a200-db1041583bdc` using RFC 5649.
+
+![Wrapped Covercrypt user key: export wrapped, then import with unwrapping](diagrams/import_unwrap.svg)
 
 Corresponding [KMS CLI](../kms_clients/index.md) command:
 

@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="816" viewBox="0 0 820 816" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">EDB Postgres TDE: wrapping and unwrapping the cluster key</title>
+  <desc id="d">During initdb Postgres generates a cluster DEK and calls the edb_tde_kmip_client.py encrypt command, which sends a KMIP Encrypt request to the Eviden KMS; the wrapped DEK is written to pg_encryption/key.bin. On every server start Postgres reads key.bin and calls the decrypt command, which sends a KMIP Decrypt request, before mounting the cluster.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+    <feOffset in="b" dy="1" result="o"/>
+    <feComponentTransfer in="o" result="a">
+      <feFuncA type="linear" slope=".18"/>
+    </feComponentTransfer>
+    <feMerge>
+      <feMergeNode in="a"/>
+      <feMergeNode in="SourceGraphic"/>
+    </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1"><rect x="15.5" y="16" width="137" height="52" rx="10"/></clipPath>
+    <clipPath id="c2"><rect x="211.5" y="16" width="177" height="52" rx="10"/></clipPath>
+    <clipPath id="c3"><rect x="417.5" y="16" width="197" height="52" rx="10"/></clipPath>
+    <clipPath id="c4"><rect x="660" y="16" width="144" height="52" rx="10"/></clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="84" y1="68" x2="84" y2="796"/>
+    <line class="life" x1="300" y1="68" x2="300" y2="796"/>
+    <line class="life" x1="516" y1="68" x2="516" y2="796"/>
+    <line class="life" x1="732" y1="68" x2="732" y2="796"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M300 148L328 148Q336 148 336 156L336 164Q336 172 328 172L302 172" marker-end="url(#ah)"/>
+    <path class="edge" d="M300 232L516 232" marker-end="url(#ah)"/>
+    <path class="edge" d="M516 276L732 276" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M732 320L516 320" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M516 364L300 364" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M300 408L84 408" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M84 496L300 496" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M300 556L516 556" marker-end="url(#ah)"/>
+    <path class="edge" d="M516 616L732 616" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M732 660L516 660" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M516 704L300 704" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M300 748L328 748Q336 748 336 756L336 764Q336 772 328 772L302 772" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="64" y="92" width="688" height="28" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="64" y="440" width="688" height="28" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="15.5" y="16" width="137" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="15.5" y="16" width="137" height="4" fill="#2b8a94" clip-path="url(#c1)"/>
+    <use href="#i-doc" x="25.5" y="34" width="20" height="20"/>
+    <text class="t" x="53.5" y="40">key.bin</text>
+    <text class="s" x="53.5" y="56">pg_encryption</text>
+    <rect x="211.5" y="16" width="177" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="211.5" y="16" width="177" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-db" x="221.5" y="34" width="20" height="20"/>
+    <text class="t" x="249.5" y="40">Postgres</text>
+    <text class="s" x="249.5" y="56">EDB Advanced Server</text>
+    <rect x="417.5" y="16" width="197" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="417.5" y="16" width="197" height="4" fill="#1565c0" clip-path="url(#c3)"/>
+    <use href="#i-terminal" x="427.5" y="34" width="20" height="20"/>
+    <text class="t" x="455.5" y="40">KMIP client script</text>
+    <text class="s" x="455.5" y="56">edb_tde_kmip_client.py</text>
+    <rect x="660" y="16" width="144" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="660" y="16" width="144" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-kms" x="670" y="34" width="20" height="20"/>
+    <text class="t" x="698" y="40">Eviden KMS</text>
+    <text class="s" x="698" y="56">KMIP over mTLS</text>
+  </g>
+  <g id="labels">
+    <text class="s" x="408" y="110" text-anchor="middle">initdb --data-encryption</text>
+    <text class="lbl" x="352" y="152">Generate the cluster DEK</text>
+    <circle cx="278" cy="148" r="10" fill="#f14611"/>
+    <text class="num" x="278" y="152" text-anchor="middle">1</text>
+    <text class="lbl" x="408" y="208" text-anchor="middle">encrypt (DEK) via</text>
+    <text class="lbl" x="408" y="224" text-anchor="middle">PGDATAKEYWRAPCMD</text>
+    <circle cx="278" cy="232" r="10" fill="#f14611"/>
+    <text class="num" x="278" y="236" text-anchor="middle">2</text>
+    <text class="lbl" x="624" y="268" text-anchor="middle">KMIP Encrypt(DEK)</text>
+    <circle cx="494" cy="276" r="10" fill="#f14611"/>
+    <text class="num" x="494" y="280" text-anchor="middle">3</text>
+    <text class="lbl" x="624" y="312" text-anchor="middle">IV + ciphertext</text>
+    <circle cx="754" cy="320" r="10" fill="#f14611"/>
+    <text class="num" x="754" y="324" text-anchor="middle">4</text>
+    <text class="lbl" x="408" y="356" text-anchor="middle">[IV][ciphertext]</text>
+    <circle cx="538" cy="364" r="10" fill="#f14611"/>
+    <text class="num" x="538" y="368" text-anchor="middle">5</text>
+    <text class="lbl" x="192" y="400" text-anchor="middle">Write the wrapped DEK</text>
+    <circle cx="322" cy="408" r="10" fill="#f14611"/>
+    <text class="num" x="322" y="412" text-anchor="middle">6</text>
+    <text class="s" x="408" y="458" text-anchor="middle">Every subsequent server start</text>
+    <text class="lbl" x="192" y="488" text-anchor="middle">[IV][ciphertext]</text>
+    <circle cx="62" cy="496" r="10" fill="#f14611"/>
+    <text class="num" x="62" y="500" text-anchor="middle">7</text>
+    <text class="lbl" x="408" y="532" text-anchor="middle">decrypt</text>
+    <text class="lbl" x="408" y="548" text-anchor="middle">(PGDATAKEYUNWRAPCMD)</text>
+    <circle cx="278" cy="556" r="10" fill="#f14611"/>
+    <text class="num" x="278" y="560" text-anchor="middle">8</text>
+    <text class="lbl" x="624" y="592" text-anchor="middle">KMIP Decrypt(CT,</text>
+    <text class="lbl" x="624" y="608" text-anchor="middle">IVCounterNonce = IV)</text>
+    <circle cx="494" cy="616" r="10" fill="#f14611"/>
+    <text class="num" x="494" y="620" text-anchor="middle">9</text>
+    <text class="lbl" x="624" y="652" text-anchor="middle">DEK</text>
+    <circle cx="754" cy="660" r="10" fill="#f14611"/>
+    <text class="num" x="754" y="664" text-anchor="middle">10</text>
+    <text class="lbl" x="408" y="696" text-anchor="middle">DEK</text>
+    <circle cx="538" cy="704" r="10" fill="#f14611"/>
+    <text class="num" x="538" y="708" text-anchor="middle">11</text>
+    <text class="lbl" x="352" y="752">Mount the cluster</text>
+    <circle cx="278" cy="748" r="10" fill="#f14611"/>
+    <text class="num" x="278" y="752" text-anchor="middle">12</text>
+  </g>
+</svg>

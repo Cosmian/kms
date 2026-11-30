@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="500" viewBox="0 0 820 500" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Runtime request: the KMS unwraps its key with the HSM key</title>
+  <desc id="d">An application sends an encryption or decryption request to the KMS. The KMS fetches the wrapped key from its database, has the HSM key unwrap it, performs the operation and returns the response. It then caches the unwrapped key in memory so that later requests skip the HSM.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="49" y="16" width="137" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="247" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="435" y="16" width="145" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="637" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="117" y1="68" x2="117" y2="414"/>
+    <line class="life" x1="312" y1="68" x2="312" y2="414"/>
+    <line class="life" x1="507" y1="68" x2="507" y2="414"/>
+    <line class="life" x1="702" y1="68" x2="702" y2="414"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M117 112H307" marker-end="url(#ah)"/>
+    <path class="edge" d="M317 156H502" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M502 200H317" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M317 244H697" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M697 288H317" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M312 332H348Q356 332 356 340V348Q356 356 348 356H317" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M307 390H122" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="49" y="428" width="718" height="56" rx="6" stroke-width="1.2"/>
+    <rect x="49" y="16" width="137" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="49" y="16" width="137" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="61.2" y="34" width="20" height="20"/>
+    <rect x="247" y="16" width="130" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="247" y="16" width="130" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="260" y="34" width="20" height="20"/>
+    <rect x="435" y="16" width="145" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="435" y="16" width="145" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="447.4" y="34" width="20" height="20"/>
+    <rect x="637" y="16" width="130" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="637" y="16" width="130" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-hsm" x="676.6" y="34" width="20" height="20"/>
+    <rect x="307" y="100" width="10" height="302" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="502" y="144" width="10" height="68" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.2"/>
+    <rect x="697" y="232" width="10" height="68" fill="#eceff1" stroke="#37474f" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="131" y="47" text-anchor="middle">Application</text>
+    <text class="t" x="326" y="47" text-anchor="middle">Eviden KMS</text>
+    <text class="t" x="521" y="47" text-anchor="middle">KMS database</text>
+    <text class="t" x="716" y="47" text-anchor="middle">HSM</text>
+    <text class="lbl" x="212" y="104" text-anchor="middle">Encrypt / decrypt request</text>
+    <circle cx="95" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="95" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="409.5" y="148" text-anchor="middle">Fetch the wrapped key</text>
+    <circle cx="295" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="295" y="160" text-anchor="middle">2</text>
+    <text class="lbl" x="409.5" y="192" text-anchor="middle">Wrapped key</text>
+    <circle cx="524" cy="200" r="10" fill="#f14611"/>
+    <text class="num" x="524" y="204" text-anchor="middle">3</text>
+    <text class="lbl" x="507" y="236" text-anchor="middle">Unwrap with the HSM key</text>
+    <circle cx="295" cy="244" r="10" fill="#f14611"/>
+    <text class="num" x="295" y="248" text-anchor="middle">4</text>
+    <text class="lbl" x="507" y="280" text-anchor="middle">Unwrapped key</text>
+    <circle cx="719" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="719" y="292" text-anchor="middle">5</text>
+    <text class="lbl" x="368" y="348">Encrypt / decrypt</text>
+    <circle cx="290" cy="332" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="336" text-anchor="middle">6</text>
+    <text class="lbl" x="214.5" y="382" text-anchor="middle">Response</text>
+    <circle cx="329" cy="390" r="10" fill="#f14611"/>
+    <text class="num" x="329" y="394" text-anchor="middle">7</text>
+    <text class="nt" x="64" y="448">Steps 2 to 5 run once per key: the unwrapped key is cached in the KMS memory (step 6 reuses it).</text>
+    <text class="nt" x="64" y="464">Later requests skip the database and the HSM until the cache entry expires.</text>
+    <text class="nt" x="64" y="480">The cache eviction time is configurable (unwrapped_cache_max_age, default 15 minutes).</text>
+  </g>
+</svg>

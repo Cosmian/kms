@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="184" viewBox="0 0 820 184" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Re-certified certificate: old Deactivated, new Active, linked both ways</title>
+  <desc id="d">The old certificate Cert 0 (Deactivated) points to the new certificate Cert 1 (Active) through ReplacementObjectLink, and Cert 1 points back to Cert 0 through ReplacedObjectLink.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+        <path d="M7 8h8M7 11h4"/>
+        <circle cx="17" cy="15.5" r="2.6"/>
+        <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M300 76L520 76" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M640 112L640 136Q640 144 632 144L188 144Q180 144 180 136L180 112" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="100" y="40" width="200" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cert" x="144" y="66" width="20" height="20"/>
+    <text class="t" x="172" y="73">Cert₀ (old)</text>
+    <text class="s" x="172" y="89">Deactivated</text>
+    <rect x="520" y="40" width="200" height="72" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cert" x="564" y="66" width="20" height="20"/>
+    <text class="t" x="592" y="73">Cert₁ (new)</text>
+    <text class="s" x="592" y="89">Active</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="330" y="65" width="161" height="22" rx="9"/>
+    <text class="lbl" x="410" y="81" text-anchor="middle" fill="#1a1a1a">ReplacementObjectLink</text>
+    <rect class="pill" x="340" y="133" width="140" height="22" rx="9"/>
+    <text class="lbl" x="410" y="149" text-anchor="middle" fill="#1a1a1a">ReplacedObjectLink</text>
+  </g>
+</svg>

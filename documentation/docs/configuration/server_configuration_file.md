@@ -3,6 +3,8 @@
 The KMS server can be configured using a TOML file. When a configuration file is provided,
 the [command line arguments](./server_cli.md) are ignored (except `--help` / `--version`).
 
+![The KMS loads one TOML file, created by the wizard or by hand](diagrams/server_configuration_file_overview.svg)
+
 ## Interactive configuration wizard
 
 The fastest way to create a valid configuration file is the built-in interactive wizard:
@@ -10,6 +12,8 @@ The fastest way to create a valid configuration file is the built-in interactive
 ```bash
 cosmian_kms configure
 ```
+
+![Interactive wizard: questions, optional PKI, kms.toml written](diagrams/server_configuration_file_wizard.svg)
 
 The wizard guides you step-by-step through all configuration sections:
 
@@ -394,10 +398,10 @@ hostname = "0.0.0.0"
 rust_log = "info,cosmian_kms=info"
 
 # The OTLP collector URL for gRPC
-# (for instance, <https://localhost:4317>)
+# (for instance, <http://localhost:4317>)
 # If not set, the telemetry system will not be initialized.
-# Must use https:// in production.
-# Use --otlp-allow-insecure to permit plaintext http:// connections.
+# https:// is not supported by this build: use a local or sidecar collector.
+# Plaintext http:// connections require --otlp-allow-insecure.
 # otlp = "http://localhost:4317"
 
 # Do not log to stdout
@@ -468,6 +472,9 @@ google_cse_enable = false
 
 # PEM PKCS8 RSA private key used to ensure consistency of certificate handling and privileged unwrap operations across server restarts and multiple server instances. If not provided, a random key will be generated at server startup
 # google_cse_migration_key = "<google_cse_existing_migration_key>"
+
+# Emails (`IdP` `email`/`google_email` claim) allowed to call privilegedwrap, privilegedunwrap and privilegedprivatekeydecrypt. Empty: only whitelisted KACLS migration tokens are accepted on privilegedunwrap
+# google_cse_privileged_users = ["[admin_email_1]", "[admin_email_2]"]
 
 [azure_ekm_config]
 # This setting turns on/off the endpoints handling Azure EKM features
@@ -816,7 +823,11 @@ enabled = false
 channel_capacity = 0
 trusted_proxy_cidrs = []
 failure_mode = "continue"
-
+# Refuse any operation whose audit record cannot be durably stored (requires `enabled = true`).
+fail_closed = false
+# Queued writer messages at which `/health` reports the audit pipeline as down
+# (0 = `channel_capacity`).
+max_backlog = 0
 
 [audit.file]
 
@@ -827,6 +838,17 @@ failure_mode = "continue"
 # Identifies this KMS instance's audit hash chain. Required when `url` is set; must be stable
 # across restarts and unique per KMS instance sharing the audit database.
 # instance_id = "kms-primary"
+
+[audit.checkpoint]
+# UID or keyset name of the EC private key that signs checkpoints (ECDSA, SHA-256).
+# Setting it enables signed checkpoints; the server refuses to start if the key cannot sign.
+# signing_key = "audit-signing-key"
+# Write a checkpoint after this many new events.
+every_events = 1000
+# Write a checkpoint at least this often (seconds) when there are new events.
+every_seconds = 300
+# RFC 3161 time-stamping authority (http:// or https://, no credentials in the URL).
+# tsa_url = "https://tsa.example.com/tsr"
 ```
 
 ---
@@ -835,6 +857,8 @@ failure_mode = "continue"
 
 Cross-Origin Resource Sharing (CORS) controls which browser origins are allowed
 to make requests to the KMS HTTP API.
+
+![CORS check of a browser request against the allow-list](diagrams/server_configuration_file_cors.svg)
 
 When `cors_allowed_origins` is **not** set in the configuration file, CLI, or
 environment, the server builds the allowed-origins list automatically:
@@ -883,6 +907,10 @@ cors_allowed_origins = ["http://127.0.0.1:5173", "https://app.example.com"]
 The same list can be provided via the environment variable
 `KMS_CORS_ALLOWED_ORIGINS` (comma-separated) or the CLI flag
 `--cors-allowed-origins`.
+
+The public `GET /health` and `GET /version` endpoints answer these origins too:
+the Web UI reads them from the browser, so they must be readable when the UI is
+served from another origin.
 
 !!! warning "Security implications"
 Every origin in `cors_allowed_origins` can issue **authenticated**

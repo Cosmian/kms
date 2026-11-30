@@ -4,6 +4,8 @@ Characteristics of the Trustway Proteccio HSM ("Proteccio 4") benchmarked from t
 Values were read on 2026-10-13 with `nethsmstatus` and the client configuration in
 `/etc/proteccio/`, without logging in. Addresses, serial numbers and host names are anonymized.
 
+![Proteccio HSM benchmark setup: KMS host with libnethsm.so, one Proteccio HSM](diagrams/proteccio_hsms_overview.svg)
+
 | Field | Value |
 | --- | --- |
 | Benchmark report | [ckms_bench_hsm_delegated_proteccio](ckms_bench_hsm_delegated_proteccio/report.md) |

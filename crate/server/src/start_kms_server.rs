@@ -18,7 +18,10 @@ use actix_files::Files;
 use actix_web::{
     App, HttpRequest, HttpResponse, HttpServer, Scope,
     body::MessageBody,
-    dev::{ServerHandle, ServiceFactory, ServiceRequest, ServiceResponse, Transform},
+    dev::{
+        HttpServiceFactory, ServerHandle, ServiceFactory, ServiceRequest, ServiceResponse,
+        Transform,
+    },
     middleware::{Condition, DefaultHeaders, from_fn},
     web::{self, Data, JsonConfig, PayloadConfig},
 };
@@ -235,6 +238,9 @@ pub async fn handle_google_cse_rsa_keypair(
     Ok(())
 }
 
+/// Server parameter set once [`migrate_aws_xks_key_access`] has completed.
+const AWS_XKS_KEY_ACCESS_MIGRATED_PARAM: &str = "aws_xks_key_access_migrated";
+
 /// One-time, idempotent migration that grants the reserved AWS XKS service identity access
 /// to XKS keys created by earlier KMS versions.
 ///
@@ -248,8 +254,10 @@ pub async fn handle_google_cse_rsa_keypair(
 /// without the reserved identity grant. Ownership is deliberately left untouched:
 /// operators keep full administrative control of the keys.
 ///
-/// The grant is additive and safe to re-run on every startup: `CreateKey` applies the same
-/// grant for new keys, and re-granting existing permissions is a no-op.
+/// The migration runs once per database: its completion is recorded in the server parameter
+/// [`AWS_XKS_KEY_ACCESS_MIGRATED_PARAM`], so that tagging an object `aws-xks` later does not
+/// get it re-granted at every restart. `CreateKey` applies the same grant for new keys, and
+/// re-granting existing permissions is a no-op.
 ///
 /// # Errors
 ///
@@ -260,6 +268,14 @@ pub(crate) async fn migrate_aws_xks_key_access(kms_server: &Arc<KMS>) -> KResult
     // `grant_access` refuses to let an owner grant themselves, and the owner already has
     // every right, so there is nothing to do.
     if default_username == AWS_XKS_SERVICE_USER {
+        return Ok(());
+    }
+    if kms_server
+        .database
+        .get_parameter(AWS_XKS_KEY_ACCESS_MIGRATED_PARAM)
+        .await?
+        .is_some()
+    {
         return Ok(());
     }
 
@@ -321,6 +337,13 @@ pub(crate) async fn migrate_aws_xks_key_access(kms_server: &Arc<KMS>) -> KResult
              identity `{AWS_XKS_SERVICE_USER}`"
         );
     }
+
+    // Recorded only after a complete run: an error above returns first, so a partial run is
+    // retried. Later `aws-xks` tags are never re-granted (a user could tag any object).
+    kms_server
+        .database
+        .get_or_insert_parameter(AWS_XKS_KEY_ACCESS_MIGRATED_PARAM, "true")
+        .await?;
 
     Ok(())
 }
@@ -556,6 +579,17 @@ pub async fn start_kms_server(
         None
     };
 
+    // Background signed audit checkpoints (only with `--audit-signing-key`).
+    let audit_checkpoint_shutdown_tx =
+        if let Some(checkpoint) = kms_server.params.audit_checkpoint.as_ref() {
+            crate::core::audit::validate_signing_key(&kms_server, checkpoint)
+                .await
+                .context("start KMS server: audit signing key")?;
+            Some(cron::spawn_audit_checkpoint_cron(kms_server.clone()))
+        } else {
+            None
+        };
+
     // Spawn background CRL refresh cron thread and retain shutdown signal.
     // Only spawned when kms_public_url is set (CDP endpoint is active) and
     // crl_refresh_check_hours > 0.
@@ -608,6 +642,9 @@ pub async fn start_kms_server(
     if let Some(tx) = metrics_shutdown_tx {
         let _ = tx.send(());
     }
+    if let Some(tx) = audit_checkpoint_shutdown_tx {
+        let _ = tx.send(());
+    }
     // Signal the auto-rotation cron thread to stop
     if let Some(tx) = auto_rotation_shutdown_tx {
         let _ = tx.send(());
@@ -656,13 +693,13 @@ fn start_socket_server(
     let tokio_handle = Handle::current();
     let socket_server_handle = socket_server.start_threaded(
         kms_server.clone(),
-        move |username, request, kms_server| {
+        move |username, client_ip, request, kms_server| {
             trace!("request: {username} ({} bytes)", request.len());
             // Handle the TTLV bytes received from the socket server
             // tokio: run async code in the current thread
             tokio_handle.block_on(async {
                 // Handle the TTLV bytes
-                handle_ttlv_bytes(&UserId::from(username), request, &kms_server).await
+                handle_ttlv_bytes(&UserId::from(username), client_ip, request, &kms_server).await
             })
         },
         command_receiver,
@@ -703,13 +740,27 @@ async fn start_http_kms_server(
     server.await.map_err(Into::into)
 }
 
+/// Content-Security-Policy of the Web UI (index page and static assets). `wasm-unsafe-eval` is
+/// needed by the WASM module and `unsafe-inline` styles by Ant Design. There is no `form-action`
+/// directive: the SAML POST binding auto-submits a form to the identity provider.
+const UI_CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self' \
+    'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src \
+    'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+
 /// This function handles a request to an inner path of the static UI and redirects
 /// it to the index.html file, so that the routing renders the appropriate component
 fn spa_index_handler(req: &HttpRequest, ui_index_html_folder: &PathBuf) -> HttpResponse {
     let index_html_path = PathBuf::from(ui_index_html_folder).join("index.html");
     info!("Serving index.html from {}", index_html_path.display());
     match actix_files::NamedFile::open(index_html_path) {
-        Ok(file) => file.into_response(req),
+        Ok(file) => {
+            let mut response = file.into_response(req);
+            response.headers_mut().insert(
+                actix_web::http::header::CONTENT_SECURITY_POLICY,
+                actix_web::http::header::HeaderValue::from_static(UI_CONTENT_SECURITY_POLICY),
+            );
+            response
+        }
         Err(e) => {
             error!("Failed to open index.html: {e:?}");
             HttpResponse::InternalServerError().finish()
@@ -1042,7 +1093,7 @@ pub async fn prepare_kms_server(
     // against keys fetched from X's JWKS, never against a key published by another
     // configured identity provider (cross-issuer token forgery).
     let proxy_params = kms_server.params.proxy_params.as_ref();
-    let (jwt_configurations, google_cse_jwks_manager) =
+    let (jwt_configurations, google_cse_jwks_manager, google_cse_migration_authentication) =
         if let Some(identity_provider_configurations) =
             &kms_server.params.identity_provider_configurations
         {
@@ -1089,12 +1140,14 @@ pub async fn prepare_kms_server(
                 });
             }
 
+            let mut migration_configurations = Vec::new();
             let google_cse_jwks_manager = if enable_google_cse_authentication {
-                // Add the whitelisted external KACLS issuers, each bound to its own JWKS
+                // The whitelisted external KACLS issuers, each bound to its own JWKS. They are
+                // kept out of `built_jwt_configurations`: that list authenticates the KMIP API,
+                // which must never accept a KACLS migration token.
                 if let Some(white_list) = google_cse_whitelist {
-                    built_jwt_configurations.extend(
-                        google_cse::list_jwt_configurations(white_list, proxy_params).await?,
-                    );
+                    migration_configurations =
+                        google_cse::list_jwt_configurations(white_list, proxy_params).await?;
                 }
                 // Google-operated token issuers only (no IdP or whitelisted KACLS keys)
                 Some(Arc::new(
@@ -1103,9 +1156,13 @@ pub async fn prepare_kms_server(
             } else {
                 None
             };
-            (Arc::new(built_jwt_configurations), google_cse_jwks_manager)
+            (
+                Arc::new(built_jwt_configurations),
+                google_cse_jwks_manager,
+                Arc::new(migration_configurations),
+            )
         } else {
-            (Arc::new(Vec::new()), None)
+            (Arc::new(Vec::new()), None, Arc::new(Vec::new()))
         };
 
     // Determine if Client Cert Auth should be used for authentication.
@@ -1186,6 +1243,7 @@ pub async fn prepare_kms_server(
         || use_cert_auth
         || use_api_token_auth
         || use_auth_verifier;
+    reject_auth_bypasses(&kms_server.params)?;
     check_unauthenticated_bind(
         &kms_server.params.http_hostname,
         use_any_auth,
@@ -1211,6 +1269,13 @@ pub async fn prepare_kms_server(
             "SECURITY: rate_limit_per_second is not set: request rate limiting is disabled."
         );
     }
+    if kms_server.audit_store.is_none() {
+        cosmian_logger::warn!(
+            "SECURITY: audit logging is disabled: KMIP (HTTP and socket) and provider requests \
+             are not recorded. Enable it with --audit-enable (KMS_AUDIT_ENABLE) for production \
+             deployments."
+        );
+    }
 
     // Determine the address to bind the server to.
     let address = format!(
@@ -1234,6 +1299,7 @@ pub async fn prepare_kms_server(
         }
         let google_cse_config = GoogleCseConfig {
             authentication: jwt_configurations.clone(),
+            migration_authentication: google_cse_migration_authentication,
             authorization: google_cse::jwt_authorization_config(&jwks_manager),
         };
         // Only log google_cse_config on error - removed trace statement
@@ -1254,10 +1320,10 @@ pub async fn prepare_kms_server(
         validate_aws_xks_reserved_identity_config(&kms_server.params)?;
         // Grant the reserved XKS service identity usage on XKS keys created by earlier
         // versions. Run on a dedicated background thread with its own current-thread
-        // runtime instead of blocking HTTP server startup: the migration has no durable
-        // completion marker and scans every tagged key serially, so an installation with
-        // many XKS keys would otherwise incur a repeated, unbounded startup delay on every
-        // restart. A dedicated thread is required because the store traits are `?Send`
+        // runtime instead of blocking HTTP server startup: the migration scans every tagged
+        // key serially on its first run (it is then recorded as done), so an installation with
+        // many XKS keys would otherwise incur an unbounded startup delay on that run. A
+        // dedicated thread is required because the store traits are `?Send`
         // (see `PermissionsStore`/`ObjectsStore`), so the migration future cannot be
         // spawned onto the main multi-threaded runtime. The migration is additive and
         // idempotent (see `migrate_aws_xks_key_access`), so running it concurrently with
@@ -1487,6 +1553,9 @@ pub async fn prepare_kms_server(
             .rate_limit_per_second
             .map_or(u32::MAX, |rps| rps.saturating_mul(3)),
     );
+    if rate_limit_enabled {
+        rate_limiter_config.spawn_purge_task();
+    }
 
     // Create the `HttpServer` instance.
     let server = HttpServer::new(move || {
@@ -1501,7 +1570,13 @@ pub async fn prepare_kms_server(
                 DefaultHeaders::new()
                     // Prevent the UI from being embedded in a foreign frame (clickjacking)
                     .add(("X-Frame-Options", "DENY"))
-                    .add(("Content-Security-Policy", "frame-ancestors 'none'")),
+                    .add(("Content-Security-Policy", "frame-ancestors 'none'"))
+                    // Ignored by browsers over plain HTTP (RFC 6797 §8.1), so it is always sent
+                    .add(("Strict-Transport-Security", "max-age=31536000"))
+                    // `same-origin`, not `no-referrer`: with `no-referrer` browsers send `Origin: null`
+                    // on same-origin form POSTs (the UI logout), which the `/ui` CORS layer refuses.
+                    .add(("Referrer-Policy", "same-origin"))
+                    .add(("X-Content-Type-Options", "nosniff")),
             )
             .app_data(ui_session_cookie.clone())
             .app_data(login_as_limiter.clone())
@@ -1575,10 +1650,17 @@ pub async fn prepare_kms_server(
                 ));
         }
 
+        let audit_middleware = AuditMiddleware::new(
+            kms_server_for_http.audit_store.clone(),
+            kms_server_for_http.params.audit_trusted_proxy_cidrs.clone(),
+            kms_server_for_http.params.audit_failure_mode.clone(),
+            kms_server_for_http.params.audit_fail_closed(),
+        );
         if kms_server_for_http.params.google_cse_routes_enabled() {
             // The scope for the Google Client-Side Encryption endpoints served from /google_cse
             let google_cse_scope = web::scope("/google_cse")
                 .app_data(Data::new(google_cse_jwt_config.clone()))
+                .wrap(audit_middleware.clone())
                 .wrap(Cors::permissive())
                 .service(google_cse::digest)
                 .service(google_cse::private_key_sign)
@@ -1626,7 +1708,8 @@ pub async fn prepare_kms_server(
                         spire_default_username.clone(),
                     ),
                 ))
-                .wrap(Cors::permissive())
+                .wrap(audit_middleware.clone())
+                .wrap(ms_dke_cors())
                 .service(ms_dke::version)
                 .service(ms_dke::get_key)
                 .service(ms_dke::decrypt);
@@ -1643,6 +1726,7 @@ pub async fn prepare_kms_server(
                 )
                 .wrap(Cors::permissive())
                 .wrap(aws_xks::Sigv4MWare::new(kms_server.clone()))
+                .wrap(audit_middleware.clone())
                 .service(aws_xks::get_health_status)
                 .service(aws_xks::get_key_metadata)
                 .service(aws_xks::encrypt)
@@ -1682,6 +1766,7 @@ pub async fn prepare_kms_server(
                     !kms_server.params.azure_ekm.disable_client_auth && use_cert_auth,
                     from_fn(tls_auth_fn),
                 ))
+                .wrap(audit_middleware)
                 .wrap(
                     // EKM is a server-to-server mTLS API: deny all browser cross-origin requests.
                     Cors::default(),
@@ -1889,6 +1974,7 @@ pub async fn prepare_kms_server(
                 "/pgp{_:.*}",
                 "/fpe{_:.*}",
                 "/mac{_:.*}",
+                "/fpe{_:.*}",
                 "/cc{_:.*}",
                 "/secret-data{_:.*}",
                 "/opaque-object{_:.*}",
@@ -1903,6 +1989,8 @@ pub async fn prepare_kms_server(
                 "/rotation-policy{_:.*}",
                 "/hsm-status",
                 "/kv-secrets{_:.*}",
+                "/hsm-status{_:.*}",
+                "/server-health{_:.*}",
                 "/ssh-certificate{_:.*}",
                 "/ssh-ca{_:.*}",
                 "/generate-password{_:.*}",
@@ -1927,6 +2015,7 @@ pub async fn prepare_kms_server(
                         kms_server_for_http.audit_store.clone(),
                         kms_server_for_http.params.audit_trusted_proxy_cidrs.clone(),
                         kms_server_for_http.params.audit_failure_mode.clone(),
+                        kms_server_for_http.params.audit_fail_closed(),
                     )),
                 );
             // Add all SPA routes
@@ -1940,12 +2029,21 @@ pub async fn prepare_kms_server(
                     ),
                 );
             }
+            // `DefaultHeaders` of the inner scope run first, so the UI policy wins over the global
+            // `frame-ancestors 'none'` one (DefaultHeaders never overwrites a present header).
             auth_routes = auth_routes.service(
-                Files::new("/", ui_index_folder)
-                    .index_file("index.html")
-                    .use_last_modified(true)
-                    .use_etag(true)
-                    .prefer_utf8(true),
+                web::scope("")
+                    .wrap(DefaultHeaders::new().add((
+                        actix_web::http::header::CONTENT_SECURITY_POLICY,
+                        UI_CONTENT_SECURITY_POLICY,
+                    )))
+                    .service(
+                        Files::new("/", ui_index_folder)
+                            .index_file("index.html")
+                            .use_last_modified(true)
+                            .use_etag(true)
+                            .prefer_utf8(true),
+                    ),
             );
             // Add the auth_routes to the main app
             app = app.service(auth_routes);
@@ -1962,8 +2060,7 @@ pub async fn prepare_kms_server(
         // browser cannot satisfy for static assets.
         app = app
             .service(root_redirect::root_redirect_to_ui)
-            .service(health::get_health)
-            .service(get_version)
+            .service(public_endpoints(&kms_server_for_http.params.cors_allowed_origins))
             // Public CRL distribution point (no authentication, RFC 5280 §3).
             // Registered directly on the app (not in a scope) so it takes priority over
             // the default catch-all scope without interfering with other routes.
@@ -2024,6 +2121,7 @@ pub async fn prepare_kms_server(
                 kms_server_for_http.audit_store.clone(),
                 kms_server_for_http.params.audit_trusted_proxy_cidrs.clone(),
                 kms_server_for_http.params.audit_failure_mode.clone(),
+                kms_server_for_http.params.audit_fail_closed(),
             ))
             .wrap(allowed_origins_cors(&kms_server_for_http.params.cors_allowed_origins))
             .service(jose::encrypt_handler)
@@ -2054,6 +2152,7 @@ pub async fn prepare_kms_server(
                 kms_server_for_http.audit_store.clone(),
                 kms_server_for_http.params.audit_trusted_proxy_cidrs.clone(),
                 kms_server_for_http.params.audit_failure_mode.clone(),
+                kms_server_for_http.params.audit_fail_closed(),
             ))
             // CORS: same-origin plus `cors_allowed_origins` (see `allowed_origins_cors`).
             // Enterprise-integration scopes (Google CSE, MS DKE, AWS XKS) have their own
@@ -2225,6 +2324,39 @@ fn validate_jwks_uris_are_https(uris: &[String]) -> KResult<()> {
     Ok(())
 }
 
+/// CORS policy of the `/ms_dke` scope: Office DKE clients are native applications that send no
+/// browser `Origin`, so every cross-origin browser request is refused (the policy Azure EKM uses).
+fn ms_dke_cors() -> Cors {
+    Cors::default()
+}
+
+/// Whether the authentication bypass settings are allowed: `insecure` builds only.
+#[cfg(feature = "insecure")]
+const AUTH_BYPASS_ALLOWED: bool = true;
+/// Whether the authentication bypass settings are allowed: `insecure` builds only.
+#[cfg(not(feature = "insecure"))]
+const AUTH_BYPASS_ALLOWED: bool = false;
+
+/// Refuse the settings that switch a cloud-provider endpoint's authentication off, unless the
+/// KMS is built with the `insecure` feature.
+fn reject_auth_bypasses(params: &ServerParams) -> KResult<()> {
+    if AUTH_BYPASS_ALLOWED {
+        return Ok(());
+    }
+    let bypass = |setting: &str| {
+        KmsError::ServerError(format!(
+            "{setting} requires a KMS built with the `insecure` feature"
+        ))
+    };
+    if params.google_cse.enable && params.google_cse.disable_tokens_validation {
+        return Err(bypass("google_cse_disable_tokens_validation"));
+    }
+    if params.azure_ekm.enable && params.azure_ekm.disable_client_auth {
+        return Err(bypass("azure_ekm_disable_client_auth"));
+    }
+    Ok(())
+}
+
 /// CORS policy for the scopes that accept session cookies (KMIP, `/v1/crypto`, `/tokenize`):
 /// same-origin plus the configured `cors_allowed_origins`, with credentials. Any method and
 /// header is allowed for those origins so browser clients (WASM `application/octet-stream`
@@ -2238,6 +2370,21 @@ fn allowed_origins_cors(allowed_origins: &[String]) -> Cors {
             .allow_any_header()
             .supports_credentials(),
         |cors, origin| cors.allowed_origin(origin),
+    )
+}
+
+/// `GET /health` and `GET /version`: public (no authentication), and read by the Web UI from the
+/// browser. When the UI is served from another origin (development, E2E tests) they must answer
+/// it like the other UI endpoints; without the CORS headers the browser blocks the answer, and
+/// the footer cannot show the version or the health.
+pub(crate) fn public_endpoints(cors_allowed_origins: &[String]) -> impl HttpServiceFactory + use<> {
+    (
+        web::resource("/health")
+            .wrap(allowed_origins_cors(cors_allowed_origins))
+            .route(web::get().to(health::get_health)),
+        web::resource("/version")
+            .wrap(allowed_origins_cors(cors_allowed_origins))
+            .route(web::get().to(get_version)),
     )
 }
 
@@ -2355,6 +2502,7 @@ fn kv_scope(
         kms.audit_store.clone(),
         kms.params.audit_trusted_proxy_cidrs.clone(),
         kms.params.audit_failure_mode.clone(),
+        kms.params.audit_fail_closed(),
     ))
     .wrap(allowed_origins_cors(&kms.params.cors_allowed_origins))
 }
@@ -2375,6 +2523,8 @@ mod tests {
         config.http.hostname = "127.0.0.1".to_owned();
         config.ui_config.enable = true;
         config.ui_config.index_html_folder = Some(ui_dir.path().display().to_string());
+        // No CSE endpoint is called: the bypass setting would only make the server refuse to start
+        config.google_cse_config.disable_tokens_validation = false;
         let kms = crate::tests::test_utils::test_kms_with_config(config)
             .await
             .unwrap();
@@ -2528,6 +2678,91 @@ mod tests {
                 "Error message must identify the offending URI, got: {msg}"
             );
         }
+    }
+
+    /// F-013: the authentication bypass settings need a KMS built with the `insecure` feature.
+    #[cfg(not(feature = "insecure"))]
+    #[test]
+    fn reject_auth_bypasses_requires_insecure_build() {
+        let mut params = ServerParams::default();
+        reject_auth_bypasses(&params).unwrap();
+
+        params.google_cse.enable = true;
+        reject_auth_bypasses(&params).unwrap();
+        params.google_cse.disable_tokens_validation = true;
+        let error = reject_auth_bypasses(&params).unwrap_err().to_string();
+        assert!(
+            error.contains(
+                "google_cse_disable_tokens_validation requires a KMS built with the `insecure` \
+                 feature"
+            ),
+            "{error}"
+        );
+
+        // A disabled integration is not refused
+        params.google_cse.enable = false;
+        reject_auth_bypasses(&params).unwrap();
+
+        params.azure_ekm.disable_client_auth = true;
+        reject_auth_bypasses(&params).unwrap();
+        params.azure_ekm.enable = true;
+        let error = reject_auth_bypasses(&params).unwrap_err().to_string();
+        assert!(
+            error.contains(
+                "azure_ekm_disable_client_auth requires a KMS built with the `insecure` feature"
+            ),
+            "{error}"
+        );
+    }
+
+    /// F-026: a browser page of another origin gets no `Access-Control-Allow-Origin` from the
+    /// `/ms_dke` scope, for the preflight or the request itself.
+    #[actix_web::test]
+    async fn ms_dke_scope_denies_cross_origin_requests() {
+        use actix_web::{http::header, test};
+
+        let kms = crate::tests::test_utils::test_kms().await.unwrap();
+        let allow_origin_of = async |cors: Cors, request: test::TestRequest| {
+            let app = test::init_service(
+                App::new()
+                    .app_data(Data::new(kms.clone()))
+                    .service(web::scope("/ms_dke").wrap(cors).service(ms_dke::decrypt)),
+            )
+            .await;
+            // a CORS refusal is a service error: it carries no CORS header either
+            test::try_call_service(&app, request.to_request())
+                .await
+                .ok()
+                .and_then(|response| {
+                    response
+                        .headers()
+                        .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                        .cloned()
+                })
+        };
+        let preflight = || {
+            test::TestRequest::default()
+                .method(actix_web::http::Method::OPTIONS)
+                .uri("/ms_dke/key/id/decrypt")
+                .insert_header((header::ORIGIN, "https://evil.example"))
+                .insert_header((header::ACCESS_CONTROL_REQUEST_METHOD, "POST"))
+        };
+        let post = || {
+            test::TestRequest::post()
+                .uri("/ms_dke/key/id/decrypt")
+                .insert_header((header::ORIGIN, "https://evil.example"))
+                .set_json(serde_json::json!({"alg": "RSA-OAEP-256", "value": "AAAA"}))
+        };
+
+        // control: the previous permissive policy does grant the foreign origin
+        assert!(
+            allow_origin_of(Cors::permissive(), preflight())
+                .await
+                .is_some()
+        );
+
+        assert_eq!(allow_origin_of(ms_dke_cors(), preflight()).await, None);
+        assert_eq!(allow_origin_of(ms_dke_cors(), post()).await, None);
     }
 
     fn sample_aws_xks_params() -> aws_xks::AwsXksParams {
@@ -2789,6 +3024,66 @@ mod tests {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
+    /// `/health` and `/version` are read by the Web UI from the browser: when it is served from
+    /// another origin (development, E2E tests) they must answer that origin like the other UI
+    /// endpoints. Another origin gets no CORS headers, and callers without an `Origin` header
+    /// (load balancers, `curl`) are not affected.
+    #[actix_web::test]
+    async fn health_and_version_answer_the_cors_origins_of_the_web_ui() {
+        use actix_web::{
+            http::{StatusCode, header},
+            test,
+        };
+
+        let kms = crate::tests::test_utils::test_kms()
+            .await
+            .expect("test KMS");
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(kms))
+                .service(public_endpoints(&["http://ui.example".to_owned()])),
+        )
+        .await;
+
+        for path in ["/health", "/version"] {
+            let allowed = test::TestRequest::get()
+                .uri(path)
+                .insert_header((header::ORIGIN, "http://ui.example"))
+                .to_request();
+            let response = test::call_service(&app, allowed).await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                response.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+                Some(&header::HeaderValue::from_static("http://ui.example")),
+                "{path}"
+            );
+            assert_eq!(
+                response
+                    .headers()
+                    .get(header::ACCESS_CONTROL_ALLOW_CREDENTIALS),
+                Some(&header::HeaderValue::from_static("true")),
+                "{path}"
+            );
+
+            let other = test::TestRequest::get()
+                .uri(path)
+                .insert_header((header::ORIGIN, "http://other.example"))
+                .to_request();
+            let response = test::call_service(&app, other).await;
+            assert!(
+                response
+                    .headers()
+                    .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                    .is_none(),
+                "{path}: another origin must not be able to read the answer"
+            );
+
+            let no_origin = test::TestRequest::get().uri(path).to_request();
+            let response = test::call_service(&app, no_origin).await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+        }
+    }
+
     /// Security regression (S24): the KV JSON extractor accepts any Content-Type for Vault
     /// clients, so a write carried by the ambient UI session cookie must use a non-safelisted
     /// Content-Type; a same-site sibling origin cannot forge one without a CORS preflight.
@@ -2935,6 +3230,8 @@ mod tests {
         config.socket_server.start = false;
         config.vault.api_enabled = true;
         config.vault.auth_verifier_url = Some("http://127.0.0.1:9".to_owned());
+        // No CSE endpoint is called: the bypass setting would only make the server refuse to start
+        config.google_cse_config.disable_tokens_validation = false;
         let kms = crate::tests::test_utils::test_kms_with_config(config)
             .await
             .unwrap();
@@ -2987,6 +3284,79 @@ mod tests {
             check_unauthenticated_bind(hostname, true, false).unwrap();
         }
         check_unauthenticated_bind("0.0.0.0", false, true).unwrap();
+    }
+
+    /// Every response carries HSTS, `Referrer-Policy` and `nosniff`; the UI (index page and static
+    /// assets) overrides the global `frame-ancestors`-only CSP with its own script/style policy,
+    /// while API responses keep the minimal one.
+    #[actix_web::test]
+    async fn test_security_headers_present() {
+        use reqwest::header::{
+            CONTENT_SECURITY_POLICY, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY,
+            X_CONTENT_TYPE_OPTIONS,
+        };
+
+        let ui_dir = tempfile::tempdir().unwrap();
+        std::fs::write(ui_dir.path().join("index.html"), "<html></html>").unwrap();
+        std::fs::write(ui_dir.path().join("app.js"), "// asset").unwrap();
+
+        let mut config = https_clap_config();
+        config.tls = crate::config::TlsConfig::default();
+        config.http.hostname = "127.0.0.1".to_owned();
+        config.socket_server.start = false;
+        config.ui_config.enable = true;
+        config.ui_config.index_html_folder = Some(ui_dir.path().to_string_lossy().into_owned());
+        // No CSE endpoint is called: the bypass setting would only make the server refuse to start
+        config.google_cse_config.disable_tokens_validation = false;
+        let kms = crate::tests::test_utils::test_kms_with_config(config)
+            .await
+            .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = Box::pin(prepare_kms_server(kms, Some(listener)))
+            .await
+            .unwrap();
+        let handle = server.handle();
+        actix_web::rt::spawn(server);
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let header = |response: &reqwest::Response, name: &reqwest::header::HeaderName| {
+            response
+                .headers()
+                .get(name)
+                .map(|v| v.to_str().unwrap().to_owned())
+        };
+
+        let version = client.get(format!("{base}/version")).send().await.unwrap();
+        assert_eq!(version.status(), reqwest::StatusCode::OK);
+        assert_eq!(
+            header(&version, &STRICT_TRANSPORT_SECURITY).as_deref(),
+            Some("max-age=31536000")
+        );
+        assert_eq!(
+            header(&version, &REFERRER_POLICY).as_deref(),
+            Some("same-origin")
+        );
+        assert_eq!(
+            header(&version, &X_CONTENT_TYPE_OPTIONS).as_deref(),
+            Some("nosniff")
+        );
+        let api_csp = header(&version, &CONTENT_SECURITY_POLICY).unwrap();
+        assert!(!api_csp.contains("default-src"), "{api_csp}");
+
+        for path in ["/ui/login", "/ui/app.js"] {
+            let response = client.get(format!("{base}{path}")).send().await.unwrap();
+            assert_eq!(response.status(), reqwest::StatusCode::OK, "{path}");
+            let csp = header(&response, &CONTENT_SECURITY_POLICY).unwrap();
+            assert!(csp.contains("default-src 'self'"), "{path}: {csp}");
+            assert!(csp.contains("'wasm-unsafe-eval'"), "{path}: {csp}");
+            assert_eq!(
+                header(&response, &STRICT_TRANSPORT_SECURITY).as_deref(),
+                Some("max-age=31536000"),
+                "{path}"
+            );
+        }
+        handle.stop(false).await;
     }
 }
 

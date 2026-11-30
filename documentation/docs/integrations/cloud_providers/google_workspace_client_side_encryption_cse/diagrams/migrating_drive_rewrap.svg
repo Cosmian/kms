@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="568" viewBox="0 0 820 568" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Google Drive migration: rewrap through privilegedunwrap</title>
+  <desc id="d">Google calls rewrap on the new Eviden KMS with the wrapped key and the original KACLS URL. The KMS validates the authorization token, signs a kacls-migration JWT with google_cse_rsa and calls privilegedunwrap on the original KACLS, which verifies the JWT against the new KMS public keys at /google_cse/certs. The KMS re-wraps the key with its own google_cse key and returns it with the resource key hash.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+    <feOffset in="b" dy="1" result="o"/>
+    <feComponentTransfer in="o" result="a">
+      <feFuncA type="linear" slope=".18"/>
+    </feComponentTransfer>
+    <feMerge>
+      <feMergeNode in="a"/>
+      <feMergeNode in="SourceGraphic"/>
+    </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1"><rect x="16" y="16" width="130" height="52" rx="10"/></clipPath>
+    <clipPath id="c2"><rect x="338" y="16" width="130" height="52" rx="10"/></clipPath>
+    <clipPath id="c3"><rect x="646" y="16" width="158" height="52" rx="10"/></clipPath>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="81" y1="68" x2="81" y2="548"/>
+    <line class="life" x1="403" y1="68" x2="403" y2="548"/>
+    <line class="life" x1="725" y1="68" x2="725" y2="548"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M81 136L403 136" marker-end="url(#ah)"/>
+    <path class="edge" d="M403 180L431 180Q439 180 439 188L439 196Q439 204 431 204L405 204" marker-end="url(#ah)"/>
+    <path class="edge" d="M403 264L725 264" marker-end="url(#ah)"/>
+    <path class="edge" d="M725 324L403 324" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M403 368L725 368" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M725 412L403 412" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M403 456L431 456Q439 456 439 464L439 472Q439 480 431 480L405 480" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M403 524L81 524" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="16" width="130" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="16" width="130" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <use href="#i-cloud" x="26" y="34" width="20" height="20"/>
+    <text class="t" x="54" y="40">Google</text>
+    <text class="s" x="54" y="56">Drive, Docs</text>
+    <rect x="338" y="16" width="130" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="338" y="16" width="130" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="348" y="34" width="20" height="20"/>
+    <text class="t" x="376" y="40">New KACLS</text>
+    <text class="s" x="376" y="56">Eviden KMS</text>
+    <rect x="646" y="16" width="158" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="646" y="16" width="158" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-server" x="656" y="34" width="20" height="20"/>
+    <text class="t" x="684" y="40">Original KACLS</text>
+    <text class="s" x="684" y="56">holds the data</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="242" y="96" text-anchor="middle">POST /google_cse/rewrap:</text>
+    <text class="lbl" x="242" y="112" text-anchor="middle">authorization JWT, wrapped key,</text>
+    <text class="lbl" x="242" y="128" text-anchor="middle">original KACLS URL</text>
+    <circle cx="59" cy="136" r="10" fill="#f14611"/>
+    <text class="num" x="59" y="140" text-anchor="middle">1</text>
+    <text class="lbl" x="455" y="184">Validate token (role migrator)</text>
+    <text class="lbl" x="455" y="200">Read google_cse_rsa</text>
+    <circle cx="381" cy="180" r="10" fill="#f14611"/>
+    <text class="num" x="381" y="184" text-anchor="middle">2</text>
+    <text class="lbl" x="564" y="240" text-anchor="middle">POST /privilegedunwrap with a JWT</text>
+    <text class="lbl" x="564" y="256" text-anchor="middle">(audience kacls-migration)</text>
+    <circle cx="381" cy="264" r="10" fill="#f14611"/>
+    <text class="num" x="381" y="268" text-anchor="middle">3</text>
+    <text class="lbl" x="564" y="300" text-anchor="middle">GET /google_cse/certs</text>
+    <text class="lbl" x="564" y="316" text-anchor="middle">(verify the JWT signature)</text>
+    <circle cx="747" cy="324" r="10" fill="#f14611"/>
+    <text class="num" x="747" y="328" text-anchor="middle">4</text>
+    <text class="lbl" x="564" y="360" text-anchor="middle">JWKS with the new KACLS public key</text>
+    <circle cx="381" cy="368" r="10" fill="#f14611"/>
+    <text class="num" x="381" y="372" text-anchor="middle">5</text>
+    <text class="lbl" x="564" y="404" text-anchor="middle">Unwrapped key</text>
+    <circle cx="747" cy="412" r="10" fill="#f14611"/>
+    <text class="num" x="747" y="416" text-anchor="middle">6</text>
+    <text class="lbl" x="455" y="460">Re-wrap with the google_cse key</text>
+    <text class="lbl" x="455" y="476">Compute resource key hash</text>
+    <circle cx="381" cy="456" r="10" fill="#f14611"/>
+    <text class="num" x="381" y="460" text-anchor="middle">7</text>
+    <text class="lbl" x="242" y="516" text-anchor="middle">Wrapped key + resource key hash</text>
+    <circle cx="425" cy="524" r="10" fill="#f14611"/>
+    <text class="num" x="425" y="528" text-anchor="middle">8</text>
+  </g>
+</svg>

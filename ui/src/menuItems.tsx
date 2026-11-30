@@ -11,6 +11,7 @@ import {
     InboxOutlined,
     KeyOutlined,
     LockOutlined,
+    MedicineBoxOutlined,
     SafetyCertificateOutlined,
     SearchOutlined,
     SolutionOutlined,
@@ -338,6 +339,12 @@ const baseMenu: MenuItem[] = [
         collapsedlabel: "HSM",
     },
     {
+        key: "server-health",
+        label: "Server Health",
+        icon: <MedicineBoxOutlined />,
+        collapsedlabel: "Health",
+    },
+    {
         key: "kv-secrets",
         feature: "kv",
         label: "Secrets (KV)",
@@ -420,6 +427,7 @@ const covercryptSection: MenuItem = {
         },
         { key: "cc/encrypt", label: "Encrypt" },
         { key: "cc/decrypt", label: "Decrypt" },
+        { key: "cc/access-structure", label: "Access Structure" },
     ],
 };
 

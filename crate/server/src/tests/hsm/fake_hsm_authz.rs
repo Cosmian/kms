@@ -60,6 +60,8 @@ const VICTIM: &str = "victim@acme.com";
 const HSM_KEY: &str = "hsm::0::wrapping_key";
 /// Server KEK, configured as `key_encryption_key`.
 const HSM_KEK: &str = "hsm::0::kek";
+/// RSA-2048 server KEK of the fake HSM.
+const HSM_RSA_KEK: &str = "hsm::0::rsa_kek";
 /// Bare keyset name (= `rotate_name`) of an HSM keyset, and its single member.
 const HSM_KEYSET: &str = "hsm::0::keyset";
 const HSM_KEYSET_MEMBER: &str = "hsm::0::keyset_g1";
@@ -68,6 +70,22 @@ struct FakeKey {
     bytes: Zeroizing<Vec<u8>>,
     rotate_name: Option<String>,
     rotate_generation: Option<i32>,
+}
+
+/// Bytes held by one RSA-2048 OAEP (SHA-256) block.
+const RSA_OAEP_CAPACITY: usize = 190;
+
+/// The fake RSA key is the 256-byte key: its length is the RSA modulus size.
+fn is_rsa(key: &FakeKey) -> bool {
+    key.bytes.len() == 256
+}
+
+fn key_type(key_id: &[u8], key: &FakeKey) -> KeyType {
+    match (is_rsa(key), key_id.ends_with(b"_pk")) {
+        (false, _) => KeyType::AesKey,
+        (true, false) => KeyType::RsaPrivateKey,
+        (true, true) => KeyType::RsaPublicKey,
+    }
 }
 
 /// In-memory AES-only HSM with a single slot (0).
@@ -94,6 +112,22 @@ impl FakeHsm {
                 ..plain(3)
             },
         );
+        keys.insert(
+            b"rsa_kek".to_vec(),
+            FakeKey {
+                bytes: Zeroizing::new(vec![4; 256]),
+                rotate_name: None,
+                rotate_generation: None,
+            },
+        );
+        keys.insert(
+            b"rsa_kek_pk".to_vec(),
+            FakeKey {
+                bytes: Zeroizing::new(vec![4; 256]),
+                rotate_name: None,
+                rotate_generation: None,
+            },
+        );
         Self { keys, fail_encrypt }
     }
 }
@@ -116,7 +150,10 @@ impl HSM for FakeHsm {
         &self,
         _slot_id: usize,
     ) -> InterfaceResult<Vec<CryptoAlgorithm>> {
-        Ok(vec![CryptoAlgorithm::AesGcm])
+        Ok(vec![
+            CryptoAlgorithm::AesGcm,
+            CryptoAlgorithm::RsaOaepSha256,
+        ])
     }
 
     async fn create_key<'a>(
@@ -172,7 +209,7 @@ impl HSM for FakeHsm {
     async fn encrypt<'a>(
         &'a self,
         _slot_id: usize,
-        _key_id: &'a [u8],
+        key_id: &'a [u8],
         _algorithm: CryptoAlgorithm,
         data: &'a [u8],
         _iv_counter_nonce: &'a [u8],
@@ -181,6 +218,22 @@ impl HSM for FakeHsm {
             return Err(InterfaceError::Default(
                 "simulated AES-GCM mechanism unavailable".to_owned(),
             ));
+        }
+        if self.keys.get(key_id).is_some_and(is_rsa) {
+            // RSA-OAEP with SHA-256 holds 256 - 2 * 32 - 2 bytes; the fake block is `len ‖ !data`
+            if data.len() > RSA_OAEP_CAPACITY {
+                return Err(InterfaceError::Default(
+                    "simulated RSA-OAEP: data too long for one block".to_owned(),
+                ));
+            }
+            let mut block = vec![0_u8; 256];
+            block[0] =
+                u8::try_from(data.len()).map_err(|e| InterfaceError::Default(e.to_string()))?;
+            block[1..=data.len()].copy_from_slice(&bitwise_not(data));
+            return Ok(EncryptedContent {
+                ciphertext: block,
+                ..EncryptedContent::default()
+            });
         }
         Ok(EncryptedContent {
             ciphertext: bitwise_not(data),
@@ -191,10 +244,17 @@ impl HSM for FakeHsm {
     async fn decrypt(
         &self,
         _slot_id: usize,
-        _key_id: &[u8],
+        key_id: &[u8],
         _algorithm: CryptoAlgorithm,
         data: &[u8],
     ) -> InterfaceResult<Zeroizing<Vec<u8>>> {
+        if self.keys.get(key_id).is_some_and(is_rsa) {
+            let len = usize::from(*data.first().unwrap_or(&0));
+            let message = data.get(1..=len).ok_or_else(|| {
+                InterfaceError::Default("simulated RSA-OAEP: invalid block".to_owned())
+            })?;
+            return Ok(Zeroizing::new(bitwise_not(message)));
+        }
         Ok(Zeroizing::new(bitwise_not(data)))
     }
 
@@ -203,7 +263,7 @@ impl HSM for FakeHsm {
         _slot_id: usize,
         key_id: &[u8],
     ) -> InterfaceResult<Option<KeyType>> {
-        Ok(self.keys.contains_key(key_id).then_some(KeyType::AesKey))
+        Ok(self.keys.get(key_id).map(|key| key_type(key_id, key)))
     }
 
     async fn get_key_metadata(
@@ -212,7 +272,7 @@ impl HSM for FakeHsm {
         key_id: &[u8],
     ) -> InterfaceResult<Option<KeyMetadata>> {
         Ok(self.keys.get(key_id).map(|key| KeyMetadata {
-            key_type: KeyType::AesKey,
+            key_type: key_type(key_id, key),
             key_length_in_bits: key.bytes.len() * 8,
             sensitive: false,
             id: String::from_utf8_lossy(key_id).into_owned(),
@@ -781,11 +841,7 @@ async fn test_db_kek_alias_is_no_decryption_oracle() -> KResult<()> {
         let kek = format!("kek-{}", Uuid::new_v4());
         let kms = kms_with_db_kek(&kek, rsa).await?;
         let (wrapped, secret) = victim_key(&kms).await?;
-        let mut alias_objects = vec![a_certificate()?];
-        // RSA-OAEP cannot wrap an RSA private key at rest: no own key pair with an RSA KEK
-        if !rsa {
-            alias_objects.push(own_public_key(&kms, OUTSIDER).await?);
-        }
+        let alias_objects = vec![a_certificate()?, own_public_key(&kms, OUTSIDER).await?];
         for alias_object in &alias_objects {
             assert_kek_alias_is_no_oracle(&kms, &kek, &wrapped, alias_object).await?;
         }
@@ -920,6 +976,57 @@ async fn test_unwrapped_cache_hit_is_authorized_like_a_miss() -> KResult<()> {
 
         grant(&kms, HSM_KEY, OUTSIDER, KmipOperation::Decrypt).await?;
         encrypt(&kms, OUTSIDER, &uid).await?;
+    }
+    Ok(())
+}
+
+/// An HSM RSA-2048 KEK wraps with plain RSA-OAEP while the bound object fits one block, and
+/// with `CKM_RSA_AES_KEY_WRAP` (RSA-OAEP of an ephemeral AES key + AES-KWP) beyond: a 100-character
+/// UID exceeds the 190 bytes of one block.
+#[tokio::test]
+async fn test_hsm_rsa_kek_wraps_objects_larger_than_an_oaep_block() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::PaddingMethod;
+
+    let mut conf = https_clap_config();
+    conf.key_encryption_key = Some(HSM_RSA_KEK.to_owned());
+    conf.db.disable_unwrapped_cache = true;
+    let kms = kms_with_fake_hsm_conf(conf).await?;
+    let long_uid = "u".repeat(100);
+    let mut uids = Vec::new();
+    for uid in [None, Some(UniqueIdentifier::TextString(long_uid.clone()))] {
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            uid,
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        uids.push(
+            kms.create(request, &UserId::from(OUTSIDER))
+                .await?
+                .unique_identifier
+                .to_string(),
+        );
+    }
+    for (uid, expected) in uids.iter().zip([PaddingMethod::OAEP, PaddingMethod::None]) {
+        let stored = kms
+            .database
+            .retrieve_object_arc(uid)
+            .await?
+            .ok_or_else(|| KmsError::ItemNotFound(uid.clone()))?;
+        let padding = stored
+            .object()
+            .key_block()?
+            .key_wrapping_data
+            .as_ref()
+            .and_then(|data| data.encryption_key_information.as_ref())
+            .and_then(|info| info.cryptographic_parameters.as_ref())
+            .and_then(|parameters| parameters.padding_method);
+        assert_eq!(padding, Some(expected), "{uid}");
+        // the unwrapped cache is disabled: this unwraps the stored key with the HSM
+        encrypt(&kms, OUTSIDER, uid).await?;
     }
     Ok(())
 }

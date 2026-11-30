@@ -8,6 +8,8 @@ can optionally require a **split-key ceremony**: instead of one person activatin
 role alone, the key that grants it is split across several people, and all of them must
 cooperate to activate it.
 
+![Crypto Officer and Operator roles: CryptoOfficer is a superset of Operator](diagrams/key_ceremony_role-model.svg)
+
 ---
 
 ## Table of Contents
@@ -35,16 +37,6 @@ cooperate to activate it.
 ---
 
 ## The Officer/Operator two roles model
-
-```mermaid
-graph TB
-    subgraph "Role model"
-        CO["🔐 CryptoOfficer<br/>Lifecycle: Create, Import, Certify,<br/>Activate, Revoke, Destroy, ReKey,<br/>Get, Export, Attribute management<br/>+ ownership bypass on all objects<br/>+ all Operator operations (incl. crypto use)"]
-        Op["👤 Operator (default)<br/>Crypto use: Encrypt, Decrypt,<br/>Sign, MAC, Hash,<br/>GetAttributes, Locate, Validate"]
-    end
-
-    CO -. "superset of" .- Op
-```
 
 | Role              | Config key                 | Allowed KMIP operations                                                                                                                                                       | Can access other users' objects? |
 | ----------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------: |
@@ -108,7 +100,7 @@ CO.
 The diagram below follows a ceremony with three custodians, Alice, Bob, and Carol,
 (which is also the minimum the KMS accepts).
 
-![Split-key ceremony overview](crypto_officer_ceremony.png)
+![Three-custodian split-key ceremony activating a CryptoOfficer](diagrams/key_ceremony_walkthrough.svg)
 
 Alice creates the master key and splits it into three shares; the KMS destroys the
 original immediately, so from that point on not even Alice can recover it alone. Bob and
@@ -134,18 +126,12 @@ A sensitive or non-extractable key cannot be split (`CreateSplitKey` is refused 
 `Not_Extractable`), because the shares hold the plaintext key. Create the ceremony key without
 `--sensitive`.
 
-```mermaid
-sequenceDiagram
-    actor Candidate as CO candidate
-    participant KMS
+With `crypto_officer_require_ceremony`, only a CO candidate (or the configured
+`default_username`, the provisioning identity) triggers this ceremony split. Any other caller
+holding the `Create` right gets an ordinary split: the shares are theirs and the source key
+is kept.
 
-    Candidate->>KMS: Create(AES-256) → key_id
-    Candidate->>KMS: SetAttribute(key_id, ceremony=true)
-    Candidate->>KMS: CreateSplitKey(key_id)
-    KMS-->>Candidate: share_1, share_2, ..., share_n
-
-    Note over Candidate: Distribute shares out-of-band,<br/>ask each CO to grant GET access
-```
+![CO candidate creates a ceremony key and receives its split shares](diagrams/key_ceremony_share-distribution.svg)
 
 ### Phase 2: Activate Crypto Officer Role (JoinSplitKey)
 
@@ -177,18 +163,7 @@ is now an **active CryptoOfficer**.
     is written. Pick based on whether you need the reconstructed key as a managed object
     afterward.
 
-```mermaid
-sequenceDiagram
-    actor Alice as Alice (CO candidate)
-    actor Bob as Bob
-    actor Carol as Carol
-    participant KMS
-
-    Bob->>KMS: GrantAccess(share_1 → Alice, Get)
-    Carol->>KMS: GrantAccess(share_3 → Alice, Get)
-    Alice->>KMS: JoinSplitKey([share_1, share_2, share_3])
-    KMS-->>Alice: Activated, CryptoOfficer role is now ACTIVE
-```
+![Alice joins the split key and becomes an active Crypto Officer](diagrams/key_ceremony_join-split-key.svg)
 
 ## Revoking
 

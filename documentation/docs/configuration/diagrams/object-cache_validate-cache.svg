@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="368" viewBox="0 0 820 368" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Cache validation after an external mutation</title>
+  <desc id="d">After another process mutated key-1, the Database validates the cache entry. The ObjectCache compares fingerprints and invalidates the entry, so the next get triggers a fresh database fetch.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-cache" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13.5 3L5.5 13.5h6L10.5 21l8-10.5h-6z"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="140" y1="68" x2="140" y2="344"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="344"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 148L680 148" marker-end="url(#ah)"/>
+    <path class="edge" d="M680 192L652 192Q644 192 644 200L644 206Q644 214 652 214L678 214" marker-end="url(#ah)"/>
+    <path class="edge" d="M680 246L652 246Q644 246 644 254L644 260Q644 268 652 268L678 268" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="25.7" y="84" width="228.6" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="417.6" y="288" width="248.4" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#2b8a94" clip-path="url(#c1)"/>
+    <use href="#i-db" x="96" y="34" width="20" height="20"/>
+    <text class="t" x="124" y="49">Database</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#2b8a94" clip-path="url(#c2)"/>
+    <use href="#i-cache" x="624" y="34" width="20" height="20"/>
+    <text class="t" x="652" y="49">ObjectCache</text>
+  </g>
+  <g id="labels">
+    <text class="nt" x="140" y="106" text-anchor="middle">Another process mutated &quot;key-1&quot;</text>
+    <text class="lbl" x="410.0" y="140" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">validate_cache(&quot;key-1&quot;, current_db_object)</text>
+    <text class="lbl" x="636" y="196" text-anchor="end" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">fingerprint(cached) != fingerprint(current)?</text>
+    <text class="lbl" x="636" y="250" text-anchor="end" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">invalidate(&quot;key-1&quot;)</text>
+    <text class="nt" x="542" y="310" text-anchor="middle">Next get() triggers fresh DB fetch</text>
+  </g>
+</svg>

@@ -4,6 +4,8 @@ The Thales Luna SA HSM client (v10.9.3) is supported on **Linux (x86_64, Debian/
 
 This guide covers installation, configuration, and verification of PKCS#11 communication with Thales Luna SA appliances.
 
+![Eviden KMS reaches Thales Luna SA appliances through the Luna Client over NTLS](diagrams/luna_overview.svg)
+
 ## System Requirements
 
 ### Hardware
@@ -200,6 +202,8 @@ Expected output (or similar):
 
 ## Certificate Setup
 
+![Luna client setup: files, client certificate and partition check](diagrams/luna_client-setup.svg)
+
 ### Step 1: Deploy Server Certificates
 
 Server certificates authenticate the HSM appliances. Copy them from the pre-configured directory:
@@ -388,10 +392,9 @@ KMS_HSM_PASSWORD='<partition-password>' ./cosmian_kms \
   to the directory of the one to use with `ChrystokiConfigurationPath=<directory>`.
 - **Sensitive keys**: Luna rejects an explicit `CKA_SENSITIVE=false` with
   `CKR_ATTRIBUTE_VALUE_INVALID`. The KMS therefore omits `CKA_SENSITIVE` on Luna and sets only
-  `CKA_EXTRACTABLE`: HSM keys are sensitive by default, so a key created without `--sensitive`
-  or with `--sensitive` gets `CKA_EXTRACTABLE=false` (it cannot be wrapped); only a key created
-  with `--sensitive false` gets `CKA_EXTRACTABLE=true` (it can be wrapped) and Luna's default
-  `CKA_SENSITIVE` value.
+  `CKA_EXTRACTABLE`: a key created with `--sensitive` gets `CKA_EXTRACTABLE=false` (it cannot be
+  wrapped); a key created without it or with `--sensitive false` gets `CKA_EXTRACTABLE=true` (it
+  can be wrapped) and Luna's default `CKA_SENSITIVE` value.
 - **AES-GCM**: the KMS uses classic `C_EncryptInit` AES-GCM (the PKCS#11 3.0 message API fails on
   Luna). In FIPS mode Luna generates the IV and appends it to the output; the KMS uses that IV with
   firmware 7.9.3 or later (96-bit IV) and rejects the 16-byte IV of older firmware.

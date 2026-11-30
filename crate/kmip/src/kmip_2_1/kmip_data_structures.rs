@@ -570,7 +570,9 @@ impl KeyBlock {
     ///
     /// # Errors
     ///
-    /// Returns a `KmipError` if the attribute value is invalid or unsupported.
+    /// Returns a `KmipError` if the attribute value is invalid, or if the link is an
+    /// Enumeration or Integer: those designate an item of a Request Message and the server
+    /// resolves them before storing, so a stored key block has no batch to resolve them in.
     ///
     /// # Returns
     ///
@@ -597,12 +599,16 @@ impl KeyBlock {
             .map_or(Ok(None), |link| match &link.linked_object_identifier {
                 // If the linked object identifier is a text string, return it
                 LinkedObjectIdentifier::TextString(s) => Ok(Some(s.clone())),
-                LinkedObjectIdentifier::Enumeration(_) => Err(KmipError::NotSupported(
-                    "Link Enumeration not yet supported".to_owned(),
-                )),
-                LinkedObjectIdentifier::Index(_) => Err(KmipError::NotSupported(
-                    "Link Index not yet supported".to_owned(),
-                )),
+                LinkedObjectIdentifier::Enumeration(_) | LinkedObjectIdentifier::Index(_) => {
+                    Err(KmipError::InvalidKmip21Value(
+                        ErrorReason::Invalid_Field,
+                        format!(
+                            "{link_type}: batch-relative Linked Object Identifier {} must be \
+                             resolved in its Request Message before use",
+                            link.linked_object_identifier
+                        ),
+                    ))
+                }
             })
     }
 

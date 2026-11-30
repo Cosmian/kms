@@ -26,7 +26,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
             AttributeReference, CryptographicAlgorithm, CryptographicParameters,
             DigitalSignatureAlgorithm, RecommendedCurve, Tag, UniqueIdentifier, ValidityIndicator,
         },
-        requests::{create_ec_key_pair_request, symmetric_key_create_request},
+        requests::{EcKeyUsage, create_ec_key_pair_request, symmetric_key_create_request},
     },
 };
 use cosmian_logger::log_init;
@@ -483,6 +483,7 @@ where
         None,
         EMPTY_TAGS,
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;

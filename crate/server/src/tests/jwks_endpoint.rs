@@ -10,8 +10,8 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_operations::{CreateKeyPair, CreateKeyPairResponse, CreateResponse, RevokeResponse},
         kmip_types::{CryptographicAlgorithm, RecommendedCurve},
         requests::{
-            build_revoke_key_request, create_ec_key_pair_request, create_rsa_key_pair_request,
-            symmetric_key_create_request,
+            EcKeyUsage, build_revoke_key_request, create_ec_key_pair_request,
+            create_rsa_key_pair_request, symmetric_key_create_request,
         },
     },
 };
@@ -224,6 +224,7 @@ async fn test_jwks_ec_p256_verify_key_present() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;
@@ -283,6 +284,7 @@ async fn test_jwks_ec_p384_verify_key_present() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::P384,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;
@@ -522,6 +524,7 @@ async fn test_jwks_deactivated_key_included() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;
@@ -576,6 +579,7 @@ async fn test_jwks_compromised_key_excluded() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;

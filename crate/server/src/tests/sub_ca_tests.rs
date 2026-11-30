@@ -408,7 +408,8 @@ async fn csr_generation_refuses_an_exhausted_usage_limit() -> KResult<()> {
 #[tokio::test]
 async fn csr_for_a_database_ed25519_key() -> KResult<()> {
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
-        kmip_types::RecommendedCurve, requests::create_ec_key_pair_request,
+        kmip_types::RecommendedCurve,
+        requests::{EcKeyUsage, create_ec_key_pair_request},
     };
     let kms = make_kms().await?;
     let owner = user("pki-admin@example.com");
@@ -419,6 +420,7 @@ async fn csr_for_a_database_ed25519_key() -> KResult<()> {
                 None,
                 EMPTY_TAGS,
                 RecommendedCurve::CURVEED25519,
+                EcKeyUsage::SignAndKeyAgreement,
                 false,
                 None,
             )?,
@@ -441,7 +443,8 @@ async fn csr_for_a_database_ed25519_key() -> KResult<()> {
 #[tokio::test]
 async fn csr_generation_refuses_an_x25519_key() -> KResult<()> {
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
-        kmip_types::RecommendedCurve, requests::create_ec_key_pair_request,
+        kmip_types::RecommendedCurve,
+        requests::{EcKeyUsage, create_ec_key_pair_request},
     };
 
     let kms = make_kms().await?;
@@ -453,6 +456,7 @@ async fn csr_generation_refuses_an_x25519_key() -> KResult<()> {
                 None,
                 EMPTY_TAGS,
                 RecommendedCurve::CURVE25519,
+                EcKeyUsage::SignAndKeyAgreement,
                 false,
                 None,
             )?,

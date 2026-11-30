@@ -1,5 +1,7 @@
 # Re-Key
 
+![Re-Key: a replacement symmetric key linked to the existing key](diagrams/re-key_overview.svg)
+
 ## Specification
 
 This request is used to generate a replacement key for an existing symmetric key. It is analogous to the Create operation, except that attributes of the replacement key are copied from the existing key, with the exception of the attributes listed in Re-key Attribute Requirements.

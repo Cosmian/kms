@@ -54,7 +54,7 @@ repos:
     rev: v1.31.1
     hooks:
       - id: typos
-        exclude: ui/src/i18n/locales/fr/|ui/src/i18n/locales/zh-CN/|documentation/docs/images/google_cse.drawio.svg|crate/test_server/src/test_jwt.rs|crate/pkcs11/documentation/veracrypt_ckms.svg|crate/server/src/tests/google_cse/|documentation/docs/pkcs11/images|documentation/docs/kms_clients/pkcs11/images|crate/server/resources|documentation/docs/algorithms.md|crate/server/src/tests/certificates/chain/root/ca/|documentation/docs/pki/smime.md|documentation/docs/hsms/proteccio.md|crate/crypto/src/crypto/rsa/ckm_rsa_aes_key_wrap.rs|crate/clients/ckms/src/tests/shared/export_import.rs|ui/src/Locate.tsx|kmip/|.mise/scripts/oracle/README_HSM.md|crate/pkcs11/documentation/veracrypt_ckms.svg|documentation/docs/pkcs11/images|nix/signing-keys/cosmian-kms-public.asc|sbom/|documentation/docs/certifications_and_compliance/cryptographic_algorithms/benchmarks/|crate/clients/clap/src/tests/shared/export_import.rs|crate/crypto/src/crypto/fpe/ff1.rs|documentation/docs/benchmarks/|.mise/scripts/bench/bench_run_flamegraph.sh|docs.instructions.md|crate/server/src/tests/jose/rfc_vectors.rs|crate/clients/cng/src/key.rs
+        exclude: ui/src/i18n/locales/fr/|ui/src/i18n/locales/zh-CN/|crate/test_server/src/test_jwt.rs|crate/pkcs11/documentation/veracrypt_ckms.svg|crate/server/src/tests/google_cse/|documentation/docs/pkcs11/images|documentation/docs/kms_clients/pkcs11/images|crate/server/resources|documentation/docs/algorithms.md|crate/server/src/tests/certificates/chain/root/ca/|documentation/docs/pki/smime.md|documentation/docs/hsms/proteccio.md|crate/crypto/src/crypto/rsa/ckm_rsa_aes_key_wrap.rs|crate/clients/ckms/src/tests/shared/export_import.rs|ui/src/Locate.tsx|kmip/|.mise/scripts/oracle/README_HSM.md|crate/pkcs11/documentation/veracrypt_ckms.svg|documentation/docs/pkcs11/images|nix/signing-keys/cosmian-kms-public.asc|sbom/|documentation/docs/certifications_and_compliance/cryptographic_algorithms/benchmarks/|crate/clients/clap/src/tests/shared/export_import.rs|crate/crypto/src/crypto/fpe/ff1.rs|documentation/docs/benchmarks/|.mise/scripts/bench/bench_run_flamegraph.sh|docs.instructions.md|crate/server/src/tests/jose/rfc_vectors.rs|crate/clients/cng/src/key.rs
 
   # ── Whitespace / line-endings ─────────────────────────────────────────
   - repo: https://github.com/Lucas-C/pre-commit-hooks
@@ -74,7 +74,6 @@ repos:
       - id: fix-smartquotes
       - id: fix-ligatures
       - id: fix-spaces
-        exclude: documentation/docs/images/google_cse.drawio.svg
       - id: forbid-bidi-controls
       - id: macro-expand
 
@@ -374,7 +373,7 @@ repos:
       # ── Core server crates ────────────────────────────────────────────
       - id: test-cosmian_kms_server
         name: cargo test cosmian_kms_server
-        entry: cargo test -p cosmian_kms_server --lib --features non-fips --quiet
+        entry: cargo test -p cosmian_kms_server --lib --features non-fips,insecure --quiet
         language: system
         files: ^crate/server/
         pass_filenames: false
@@ -601,7 +600,7 @@ repos:
         name: cargo test workspace (Cargo.lock / Cargo.toml changed)
         entry: >-
           bash -c 'ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true;
-          cargo test --lib --workspace --features non-fips --quiet'
+          cargo test --lib --workspace --features non-fips,cosmian_kms_server/insecure --quiet'
         language: system
         files: ^Cargo\.(lock|toml)$
         pass_filenames: false
@@ -613,7 +612,7 @@ repos:
         name: cargo test workspace (fips, manual)
         entry: >-
           bash -c 'ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true;
-          cargo test --lib --workspace --quiet'
+          cargo test --lib --workspace --features cosmian_kms_server/insecure --quiet'
         language: system
         types: [rust]
         pass_filenames: false
@@ -693,6 +692,18 @@ repos:
         pass_filenames: false
         # Deleting a skill must re-check stale references; pre-commit never matches deleted files.
         always_run: true
+      - id: check-svg-diagrams
+        name: Check mdBook SVG diagrams (no Mermaid, self-contained, accessible)
+        entry: python3 .mise/scripts/docs/check_svg_diagrams.py
+        language: system
+        pass_filenames: false
+        files: ^documentation/docs/
+      - id: check-svg-diagram-coverage
+        name: Check every mdBook page opens with an introduction SVG diagram
+        entry: python3 .mise/scripts/docs/check_svg_diagrams.py --coverage
+        language: system
+        pass_filenames: false
+        files: ^documentation/docs/.*\.md$
       - id: update-log-index
         name: Update log call-site index (smart — only on log macro changes)
         description: |

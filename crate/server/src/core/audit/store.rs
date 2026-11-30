@@ -26,21 +26,27 @@ use std::{
 };
 
 use cosmian_kms_access::audit::AuditEventDraft;
-use cosmian_kms_interfaces::AuditSink;
+use cosmian_kms_interfaces::{AuditSink, ChainHead};
 use cosmian_logger::error;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use super::{
     file_sink::{AuditWriteState, FileSink},
-    writer::writer_loop,
+    writer::{CommittedHead, writer_loop},
 };
 use crate::{error::KmsError, result::KResult};
 
 /// Message sent to the writer task over the channel.
-pub(super) enum WriterMsg {
+pub(crate) enum WriterMsg {
     /// A draft event to persist. Boxed so the `Flush` variant (a bare `oneshot::Sender`)
     /// doesn't force every enum instance to reserve `AuditEventDraft`'s full size.
     Event(Box<AuditEventDraft>),
+    /// Drafts to persist in order; `ack` receives `true` only if every one was durably
+    /// written (fail-closed mode awaits it).
+    Durable {
+        drafts: Vec<AuditEventDraft>,
+        ack: tokio::sync::oneshot::Sender<bool>,
+    },
     /// A synchronization barrier: the writer acknowledges once every message
     /// enqueued before this one has been written (and, for `File`, `fsync`'d).
     /// Used by tests to await the writer's progress deterministically instead
@@ -58,6 +64,8 @@ pub(crate) struct AuditStore {
     dropped_count: Arc<AtomicU64>,
     /// Set by the writer once the configured `max_size_bytes` cap is reached.
     write_state: Arc<AuditWriteState>,
+    /// Last durably written `(id, row_hash)`, published by the writer task.
+    head: watch::Receiver<CommittedHead>,
 }
 
 impl AuditStore {
@@ -88,6 +96,7 @@ impl AuditStore {
         }
 
         let (tx, rx) = mpsc::channel::<WriterMsg>(channel_capacity);
+        let (head_tx, head_rx) = watch::channel((-1, [0_u8; 32]));
         let dropped_count = Arc::new(AtomicU64::new(0));
         let dropped_count_for_writer = Arc::clone(&dropped_count);
         let write_state = Arc::new(AuditWriteState::new(max_size_bytes));
@@ -95,7 +104,7 @@ impl AuditStore {
         let path = path.to_path_buf();
 
         tokio::spawn(async move {
-            let mut sink = FileSink::new(path, write_state_for_writer);
+            let mut sink = FileSink::new(path, write_state_for_writer, false);
             match sink.resume().await {
                 Ok(chain_head) => {
                     writer_loop(
@@ -104,6 +113,7 @@ impl AuditStore {
                         chain_head.prev_hash,
                         rx,
                         dropped_count_for_writer,
+                        head_tx,
                     )
                     .await;
                 }
@@ -120,6 +130,7 @@ impl AuditStore {
             sender: tx,
             dropped_count,
             write_state,
+            head: head_rx,
         })
     }
 
@@ -140,6 +151,7 @@ impl AuditStore {
         url: &str,
         instance_id: &str,
         channel_capacity: usize,
+        fail_closed: bool,
     ) -> KResult<Self> {
         if channel_capacity == 0 {
             return Err(KmsError::ServerError(
@@ -154,35 +166,87 @@ impl AuditStore {
                     "audit: cannot connect to the PostgreSQL audit backend: {e}"
                 ))
             })?;
+        sink.set_fail_closed(fail_closed);
         let chain_head = sink.resume().await.map_err(|e| {
             KmsError::ServerError(format!(
                 "audit: cannot resume the PostgreSQL audit chain: {e}"
             ))
         })?;
 
-        let (tx, rx) = mpsc::channel::<WriterMsg>(channel_capacity);
-        let dropped_count = Arc::new(AtomicU64::new(0));
-        let dropped_count_for_writer = Arc::clone(&dropped_count);
         // The PostgreSQL backend has no size-cap concept; `AuditWriteState::default()`
         // (`max_size_bytes: None`) makes `enqueue()`'s fast pre-check a permanent no-op.
-        let write_state = Arc::new(AuditWriteState::default());
+        Ok(Self::spawn_writer(
+            sink,
+            chain_head,
+            channel_capacity,
+            Arc::new(AuditWriteState::default()),
+        ))
+    }
 
+    /// Like [`Self::start_with_max_size`], but synchronous about recovery: the lock is
+    /// acquired and the chain verified before returning, and a broken chain aborts startup
+    /// (`--audit-fail-closed`). Torn-tail repair is still allowed.
+    ///
+    /// # Errors
+    /// Returns an error if `channel_capacity` is 0 or the existing chain is broken.
+    pub(crate) async fn start_file_fail_closed(
+        path: &Path,
+        channel_capacity: usize,
+        max_size_bytes: Option<u64>,
+    ) -> KResult<Self> {
+        if channel_capacity == 0 {
+            return Err(KmsError::ServerError(
+                "audit: channel_capacity must be at least 1".to_owned(),
+            ));
+        }
+        let write_state = Arc::new(AuditWriteState::new(max_size_bytes));
+        let mut sink = FileSink::new(path.to_path_buf(), Arc::clone(&write_state), true);
+        let chain_head = sink
+            .resume()
+            .await
+            .map_err(|e| KmsError::ServerError(format!("audit: {e}")))?;
+        Ok(Self::spawn_writer(
+            sink,
+            chain_head,
+            channel_capacity,
+            write_state,
+        ))
+    }
+
+    /// Creates the channel and spawns the writer task owning `sink`, resumed at `head`.
+    fn spawn_writer<S: AuditSink + 'static>(
+        sink: S,
+        head: ChainHead,
+        channel_capacity: usize,
+        write_state: Arc<AuditWriteState>,
+    ) -> Self {
+        let (tx, rx) = mpsc::channel::<WriterMsg>(channel_capacity);
+        let (head_tx, head_rx) = watch::channel((-1, [0_u8; 32]));
+        let dropped_count = Arc::new(AtomicU64::new(0));
+        let dropped_count_for_writer = Arc::clone(&dropped_count);
         tokio::spawn(async move {
             writer_loop(
                 sink,
-                chain_head.next_id,
-                chain_head.prev_hash,
+                head.next_id,
+                head.prev_hash,
                 rx,
                 dropped_count_for_writer,
+                head_tx,
             )
             .await;
         });
-
-        Ok(Self {
+        Self {
             sender: tx,
             dropped_count,
             write_state,
-        })
+            head: head_rx,
+        }
+    }
+
+    /// `(id, row_hash)` of the last event durably written by the writer (`(-1, zeros)` while
+    /// the chain is empty or the writer has not resumed yet).
+    pub(crate) fn committed_head(&self) -> CommittedHead {
+        *self.head.borrow()
     }
 
     /// Enqueues one or more draft events for writing.  Non-blocking: if the channel is
@@ -221,6 +285,54 @@ impl AuditStore {
         }
         all_queued
     }
+
+    /// Durably persists `drafts` (in order) and returns `true` only if every one was
+    /// written (file `fsync` / PostgreSQL commit) — the fail-closed write-ahead primitive.
+    ///
+    /// With `wait_for_room == false` a full channel refuses immediately (`false`) instead
+    /// of queueing: the request must not run if its intent record cannot even be queued.
+    /// With `true` the call waits for room (the operation already ran; its outcome is
+    /// awaited, never dropped).
+    pub(crate) async fn persist(&self, drafts: Vec<AuditEventDraft>, wait_for_room: bool) -> bool {
+        if self.write_state.size_limit_reached.load(Ordering::Relaxed) {
+            return false;
+        }
+        let (ack, ack_rx) = tokio::sync::oneshot::channel();
+        let msg = WriterMsg::Durable { drafts, ack };
+        let sent = if wait_for_room {
+            self.sender.send(msg).await.is_ok()
+        } else {
+            match self.sender.try_send(msg) {
+                Ok(()) => true,
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    error!("AuditFileStore: channel full, audit record refused (fail-closed)");
+                    false
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    error!(
+                        "AuditFileStore: writer task has stopped, audit record refused (fail-closed)"
+                    );
+                    false
+                }
+            }
+        };
+        sent && ack_rx.await.unwrap_or(false)
+    }
+
+    /// Whether the `--audit-file-max-size-bytes` cap was reached (nothing is written anymore).
+    pub(crate) fn is_size_limit_reached(&self) -> bool {
+        self.write_state.size_limit_reached.load(Ordering::Relaxed)
+    }
+
+    /// Number of writer messages queued and not yet processed.
+    pub(crate) fn backlog(&self) -> usize {
+        self.sender.max_capacity() - self.sender.capacity()
+    }
+
+    /// Whether the writer task has stopped (its receiver is gone).
+    pub(crate) fn is_writer_stopped(&self) -> bool {
+        self.sender.is_closed()
+    }
 }
 
 /// Test-only constructors and barriers on `AuditStore`.
@@ -253,12 +365,22 @@ impl AuditStore {
     /// Every `try_send` returns `TrySendError::Closed` so `enqueue()` always
     /// returns `false` — no race with a live writer draining the channel.
     pub(crate) fn new_disconnected() -> Self {
-        let (sender, _rx) = mpsc::channel::<WriterMsg>(1);
-        Self {
-            sender,
-            dropped_count: Arc::new(AtomicU64::new(0)),
-            write_state: Arc::new(AuditWriteState::default()),
-        }
+        Self::new_stalled(1).0
+    }
+
+    /// Creates a store whose channel nothing drains while the returned receiver is held:
+    /// the channel saturates after `capacity` messages. Dropping the receiver closes it.
+    pub(crate) fn new_stalled(capacity: usize) -> (Self, mpsc::Receiver<WriterMsg>) {
+        let (sender, rx) = mpsc::channel::<WriterMsg>(capacity);
+        (
+            Self {
+                sender,
+                dropped_count: Arc::new(AtomicU64::new(0)),
+                write_state: Arc::new(AuditWriteState::default()),
+                head: watch::channel((-1, [0_u8; 32])).1,
+            },
+            rx,
+        )
     }
 }
 
@@ -278,14 +400,19 @@ mod tests {
         AuditSink, ChainHead, InterfaceError, InterfaceResult, WriteOutcome,
     };
     use time::OffsetDateTime;
-    use tokio::sync::mpsc;
+    use tokio::sync::{mpsc, watch};
 
     use super::{AuditStore, WriterMsg};
     use crate::core::audit::{
         SIZE_CAP_SENTINEL_OPERATION,
         file_sink::lock_file_path,
-        writer::{write_draft_to_chain, writer_loop},
+        writer::{CommittedHead, Persisted, write_draft_to_chain, writer_loop},
     };
+
+    /// Head sender for tests that run `writer_loop` directly and ignore the head.
+    fn test_head_tx() -> watch::Sender<CommittedHead> {
+        watch::channel((-1, [0_u8; 32])).0
+    }
 
     /// Small channel capacity used in all tests.  Large enough for the ≤5-event
     /// functional tests; small enough to fill quickly in the saturation test.
@@ -419,6 +546,130 @@ mod tests {
         let store = AuditStore::new_disconnected();
         store.flush().await;
         assert!(!store.enqueue(std::iter::once(make_draft())));
+    }
+
+    async fn write_events(path: &Path, operations: &[&str]) {
+        let store = AuditStore::start(path, TEST_CAPACITY).unwrap();
+        for operation in operations {
+            let mut draft = make_draft();
+            (*operation).clone_into(&mut draft.operation);
+            assert!(store.enqueue(std::iter::once(draft)));
+        }
+        store.flush().await;
+    }
+
+    /// Fail-closed start once the previous (dropped) store's writer task released the lock:
+    /// a lock refusal is a different error from the one the tests look for.
+    async fn start_fail_closed(path: &Path) -> crate::result::KResult<AuditStore> {
+        for _ in 0..100 {
+            match AuditStore::start_file_fail_closed(path, TEST_CAPACITY, None).await {
+                Err(e) if e.to_string().contains("audit log lock") => {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                result => return result,
+            }
+        }
+        AuditStore::start_file_fail_closed(path, TEST_CAPACITY, None).await
+    }
+
+    /// Fail-closed startup refuses a tampered chain instead of sealing it and rolling.
+    #[tokio::test]
+    async fn fail_closed_file_start_refuses_tampered_chain() {
+        let path = temp_path("fail_closed_tampered");
+        std::fs::remove_file(&path).ok();
+        write_events(&path, &["Create", "Encrypt", "Decrypt"]).await;
+        let content = std::fs::read_to_string(&path).unwrap();
+        let mut lines: Vec<String> = content.lines().map(str::to_owned).collect();
+        lines[1] = lines[1].replace("alice", "mallory");
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+
+        let err = start_fail_closed(&path)
+            .await
+            .err()
+            .expect("a tampered chain must abort startup");
+
+        assert!(err.to_string().contains("is broken"), "{err}");
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let sealed = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.starts_with(&stem) && name.contains(".corrupt.")
+            })
+            .count();
+        assert_eq!(
+            sealed, 0,
+            "the evidence must stay in place, not be sealed aside"
+        );
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// A torn tail was never acknowledged: fail-closed startup still repairs it.
+    #[tokio::test]
+    async fn fail_closed_file_start_accepts_torn_tail() {
+        let path = temp_path("fail_closed_torn");
+        std::fs::remove_file(&path).ok();
+        write_events(&path, &["Create", "Encrypt"]).await;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        std::io::Write::write_all(&mut file, b"{\"id\":2,\"timest").unwrap();
+        drop(file);
+
+        let store = start_fail_closed(&path)
+            .await
+            .expect("a torn tail must be repaired, not refused");
+        assert!(store.persist(vec![make_draft()], true).await);
+
+        let events = read_events(&path);
+        // The repair is recorded as the next event, then the persisted draft follows.
+        assert_eq!(
+            events.iter().map(|e| e.id).collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
+        assert_eq!(events[2].operation, "audit:torn-write-recovered");
+        assert_valid_chain(&events);
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// Fail-closed startup must fail (not wait forever) when a peer holds the file lock.
+    #[tokio::test]
+    async fn fail_closed_file_start_refuses_when_the_lock_is_held() {
+        let path = temp_path("fail_closed_locked");
+        std::fs::remove_file(&path).ok();
+        let holder = AuditStore::start(&path, TEST_CAPACITY).unwrap();
+        holder.flush().await;
+
+        let err = AuditStore::start_file_fail_closed(&path, TEST_CAPACITY, None)
+            .await
+            .err()
+            .expect("a held lock must abort fail-closed startup");
+        assert!(err.to_string().contains("audit log lock"), "{err}");
+        drop(holder);
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// A durable write is acknowledged only once the row is on disk, and a size-capped
+    /// sink refuses it.
+    #[tokio::test]
+    async fn persist_acknowledges_durable_write_and_refuses_when_capped() {
+        let path = temp_path("persist_durable");
+        std::fs::remove_file(&path).ok();
+        let store = AuditStore::start(&path, TEST_CAPACITY).unwrap();
+        assert!(store.persist(vec![make_draft(), make_draft()], false).await);
+        assert_eq!(read_events(&path).len(), 2);
+        std::fs::remove_file(&path).ok();
+
+        let capped_path = temp_path("persist_capped");
+        std::fs::remove_file(&capped_path).ok();
+        let capped = AuditStore::start_with_max_size(&capped_path, TEST_CAPACITY, Some(1)).unwrap();
+        assert!(
+            !capped.persist(vec![make_draft()], false).await,
+            "a size-cap sentinel written in place of the draft must refuse it"
+        );
+        std::fs::remove_file(&capped_path).ok();
     }
 
     /// When the channel fills and a later event is enqueued, the writer emits a
@@ -1098,8 +1349,9 @@ mod tests {
         // Fail exactly the 3rd write call (0-based index 2).
         let sink = FaultySink::new(|idx| idx == 2);
 
-        let handle =
-            tokio::spawn(async move { writer_loop(sink, 0, [0_u8; 32], rx, dropped_count).await });
+        let handle = tokio::spawn(async move {
+            writer_loop(sink, 0, [0_u8; 32], rx, dropped_count, test_head_tx()).await
+        });
 
         for _ in 0..5 {
             tx.send(WriterMsg::Event(Box::new(make_draft())))
@@ -1139,8 +1391,9 @@ mod tests {
         // Call 0: 1st draft fails. Call 1: sentinel for it fails (2nd draft held back).
         let sink = FaultySink::new(|idx| idx < 2);
 
-        let handle =
-            tokio::spawn(async move { writer_loop(sink, 0, [0_u8; 32], rx, dropped_count).await });
+        let handle = tokio::spawn(async move {
+            writer_loop(sink, 0, [0_u8; 32], rx, dropped_count, test_head_tx()).await
+        });
 
         for _ in 0..3 {
             tx.send(WriterMsg::Event(Box::new(make_draft())))
@@ -1169,8 +1422,9 @@ mod tests {
         let sink = FaultySink::new(|_| true);
 
         let counter = Arc::clone(&dropped_count);
-        let handle =
-            tokio::spawn(async move { writer_loop(sink, 0, [0_u8; 32], rx, counter).await });
+        let handle = tokio::spawn(async move {
+            writer_loop(sink, 0, [0_u8; 32], rx, counter, test_head_tx()).await
+        });
 
         for _ in 0..3 {
             tx.send(WriterMsg::Event(Box::new(make_draft())))
@@ -1242,9 +1496,9 @@ mod tests {
         let draft = make_draft();
         let mut prev_hash = [0_u8; 32];
 
-        let (next_id, written) = write_draft_to_chain(&mut sink, draft, 0, &mut prev_hash).await;
+        let (next_id, persisted) = write_draft_to_chain(&mut sink, draft, 0, &mut prev_hash).await;
 
-        assert!(written);
+        assert!(matches!(persisted, Persisted::Draft));
         assert_eq!(
             next_id, 6,
             "must continue past the resynced position, not the original one"
@@ -1257,6 +1511,20 @@ mod tests {
         assert_eq!(sink.events[0].id, 5);
         assert_eq!(sink.events[0].prev_hash, [0x42_u8; 32]);
         assert_eq!(prev_hash, sink.events[0].row_hash);
+    }
+
+    #[tokio::test]
+    async fn committed_head_follows_durable_writes() {
+        let path = temp_path("committed_head");
+        std::fs::remove_file(&path).ok();
+        let store = AuditStore::start(&path, TEST_CAPACITY).unwrap();
+
+        assert!(store.persist(vec![make_draft(), make_draft()], true).await);
+
+        let events = read_events(&path);
+        assert_eq!(events.len(), 2);
+        assert_eq!(store.committed_head(), (1, events[1].row_hash));
+        std::fs::remove_file(&path).ok();
     }
 }
 
@@ -1347,7 +1615,7 @@ mod live_postgres_tests {
         let reader = PgAuditReader::connect(&url).await.unwrap();
         let sealed_before = reader.events_page(&instance_id, 0, -1).await.unwrap();
 
-        let store = AuditStore::start_postgres(&url, &instance_id, TEST_CAPACITY)
+        let store = AuditStore::start_postgres(&url, &instance_id, TEST_CAPACITY, false)
             .await
             .expect("start_postgres() must recover content corruption, not abort startup");
 
@@ -1403,7 +1671,7 @@ mod live_postgres_tests {
         let instance_id = unique_instance_id("eviction");
         let url = audit_url();
 
-        let store = AuditStore::start_postgres(&url, &instance_id, 1)
+        let store = AuditStore::start_postgres(&url, &instance_id, 1, false)
             .await
             .unwrap();
 

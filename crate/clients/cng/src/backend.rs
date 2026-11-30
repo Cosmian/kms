@@ -62,6 +62,7 @@ static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLo
 /// Mirrors `get_kms_client_with_path` in the PKCS#11 provider.
 pub fn get_kms_client(explicit_conf: Option<PathBuf>) -> KspResult<KmsClient> {
     let config = ClientConfig::load(explicit_conf)
+        .and_then(|c| c.resolve_secrets())
         .map_err(|e| KspError::Backend(format!("Failed to load ckms.toml: {e}")))?;
     KmsClient::new_with_config(config.kms_config)
         .map_err(|e: KmsClientError| KspError::Backend(format!("Failed to create KMS client: {e}")))

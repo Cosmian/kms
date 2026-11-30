@@ -164,7 +164,7 @@ pub(crate) struct KmsObject {
 /// Load the `KmsClientConfig` from `ckms.toml` without creating a `KmsClient`.
 /// Used by `C_GetFunctionList` when OIDC-pin mode is active (mode 2).
 pub(crate) fn get_kms_config(conf_path: Option<PathBuf>) -> Pkcs11Result<KmsClientConfig> {
-    Ok(ClientConfig::load(conf_path)?.kms_config)
+    Ok(ClientConfig::load(conf_path)?.resolve_secrets()?.kms_config)
 }
 
 pub(crate) fn locate_kms_objects(
@@ -1601,13 +1601,15 @@ pub(crate) fn key_algorithm_from_attributes(attributes: &Attributes) -> Pkcs11Re
         CryptographicAlgorithm::AES => KeyAlgorithm::Aes256,
         CryptographicAlgorithm::RSA => KeyAlgorithm::Rsa,
         // KMIP 2.1 assigns Ed25519/Ed448 their own dedicated CryptographicAlgorithm
-        // values (distinct from the generic EC/ECDH used for NIST/SECG curves) — see
-        // crate/kmip/src/kmip_2_1/requests/create_key_pair.rs::build_algorithm_from_curve.
+        // values (distinct from the generic EC/ECDSA/ECDH used for NIST/SECG curves) — see
+        // crate/kmip/src/kmip_2_1/requests/create_key_pair.rs::build_algorithm.
         // The curve itself is unambiguous from the algorithm alone, so no domain
-        // parameters lookup is needed here (unlike the EC/ECDH branch below).
+        // parameters lookup is needed here (unlike the EC/ECDSA/ECDH branch below).
         CryptographicAlgorithm::Ed25519 => KeyAlgorithm::Ed25519,
         CryptographicAlgorithm::Ed448 => KeyAlgorithm::Ed448,
-        CryptographicAlgorithm::ECDH | CryptographicAlgorithm::EC => {
+        CryptographicAlgorithm::ECDH
+        | CryptographicAlgorithm::EC
+        | CryptographicAlgorithm::ECDSA => {
             let curve = attributes
                 .cryptographic_domain_parameters
                 .ok_or_else(|| {

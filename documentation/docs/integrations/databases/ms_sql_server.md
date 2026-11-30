@@ -6,40 +6,13 @@ The Windows DLL is a SQL Server EKM provider that forwards key operations to the
 
 The Windows DLL is available in a separate project on [GitHub](https://github.com/Cosmian/ekm_sql_server); pre-built signed DLLs are available for [download](https://package.cosmian.com).
 
+![SQL Server EKM provider DLL forwards key operations to Eviden KMS over mTLS](diagrams/ms_sql_server_overview.svg)
+
 ## Architecture & Workflow
 
 The sequence diagram below shows how SQL Server interacts with the Cosmian EKM Provider DLL (`cosmian_ekm_sql_server.dll`), which forwards KMIP/REST operations over TLS to the Eviden KMS, persisting key state in the configured KMS database backend:
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant MSSQL as Microsoft SQL Server
-    participant EKM as EKM Provider DLL (cosmian_ekm_sql_server.dll)
-    participant KMS as Eviden KMS Server
-    participant DB as KMS Database Backend (PostgreSQL / MySQL / SQLite / Redis)
-
-    Note over MSSQL,EKM: Initialization & Authentication
-    MSSQL->>EKM: Open provider & authenticate credential (mapped KMS username)
-    EKM->>EKM: Load config.toml & client certificate
-    EKM-->>MSSQL: Provider ready
-
-    Note over MSSQL,DB: Asymmetric / Symmetric Key Provisioning
-    MSSQL->>EKM: CREATE ASYMMETRIC KEY ... FROM PROVIDER [CosmianEKM]
-    EKM->>KMS: POST /kmip (KMIP Create KeyPair / Key)
-    KMS->>DB: Store key pair & attributes in DB
-    DB-->>KMS: Key UID persisted
-    KMS-->>EKM: KMIP Response with key UID
-    EKM-->>MSSQL: Key handle returned to SQL Server
-
-    Note over MSSQL,DB: TDE / Column Encryption Key Operations
-    MSSQL->>EKM: Encrypt / Decrypt DEK using EKM Key
-    EKM->>KMS: POST /kmip (KMIP Encrypt / Decrypt Request)
-    KMS->>DB: Retrieve wrapping key via ObjectCache / DB
-    DB-->>KMS: Key material retrieved
-    KMS->>KMS: Perform crypto operation
-    KMS-->>EKM: KMIP Encrypt/Decrypt Response (ciphertext / unwrapped DEK)
-    EKM-->>MSSQL: Result returned to SQL Server Engine
-```
+![SQL Server EKM: authentication, key provisioning and TDE key operations](diagrams/ms_sql_server_ekm-sequence.svg)
 
 ## Deployment Guide
 
@@ -55,6 +28,7 @@ This document explains how to install and configure the Cosmian EKM SQL Server p
 | SQL Server 2016+ (any edition) with EKM support | Standard or Enterprise; Express does not support EKM |
 | Eviden KMS 5.x | Must run on the same machine (or be network-reachable) |
 | Signed `cosmian_ekm_sql_server.dll` | See the [KMS repository](https://github.com/Cosmian/kms) for build instructions |
+| EKM provider ≥ 0.2.0 | Required for Auth Verifier login/password and for KMIP key names |
 | PowerShell 5.1 (elevated) | For the setup scripts |
 | `sqlcmd` on the system `PATH` | Part of SQL Server Tools or installable standalone |
 
@@ -84,7 +58,7 @@ The KMS must be configured with:
 
 - TLS certificate trusted by this machine (or `accept_invalid_certs = true` in
   `config.toml` during development)
-- At least one client certificate entry matching the SQL Server credential identity
+- A client certificate entry **or** an `[auth_verifier]` section matching the credential identity
 
 Verify the KMS is reachable:
 
@@ -122,6 +96,15 @@ accept_invalid_certs = false          # set true only for local dev
 username = "admin"
 client_cert = 'C:\ProgramData\Cosmian\EKM\admin.cert.pem'
 client_key  = 'C:\ProgramData\Cosmian\EKM\admin.key.pem'
+```
+
+To authenticate with an Auth Verifier user and password instead of a client certificate
+(see [section 8](#8-create-a-credential-and-map-it-to-a-login)), add:
+
+```toml
+[kms.auth_verifier]
+server_url = "https://auth.example.com"   # https, except for localhost
+realm = "kms"
 ```
 
 Copy the mTLS client certificate and key files to the paths referenced above, and
@@ -186,28 +169,48 @@ SELECT name, is_enabled FROM sys.cryptographic_providers WHERE name = 'CosmianEK
 
 ## 8. Create a credential and map it to a login
 
-Each SQL Server login that uses EKM keys must have a credential that maps to a
-KMS identity (the `username` in `config.toml`).
+Each SQL Server login that uses EKM keys must have a credential. The credential tells the
+provider how to authenticate to the KMS; two modes exist.
+
+**mTLS** (the `IDENTITY` has a `[[kms.certificates]]` entry): the provider presents the client
+certificate. `SECRET` is ignored.
 
 ```sql
--- Create the credential
 CREATE CREDENTIAL Cosmian_EKM_Cred
 WITH IDENTITY = 'admin',      -- must match [[kms.certificates]] username
      SECRET   = 'unused'
 FOR CRYPTOGRAPHIC PROVIDER CosmianEKM;
+```
 
--- Map to a Windows login (adjust the login name)
+**Auth Verifier** (the `IDENTITY` has no certificate entry and `[kms.auth_verifier]` is set):
+`IDENTITY` and `SECRET` are the user name and password of an Auth Verifier user in the configured
+realm. The provider checks them at every EKM session open and uses the JWT it receives toward the
+KMS; a wrong password makes SQL Server report an authentication failure. Keep the realm session
+lifetime at least equal to `max_age_seconds`. The KMS must be started with an `[auth_verifier]`
+section for the same realm (see [Authentication](../../configuration/authentication.md)).
+
+```sql
+CREATE CREDENTIAL Cosmian_EKM_Cred
+WITH IDENTITY = 'kms-user',   -- Auth Verifier user
+     SECRET   = 'P@ssw0rd'    -- Auth Verifier password
+FOR CRYPTOGRAPHIC PROVIDER CosmianEKM;
+```
+
+Then map the credential to a Windows login (adjust the login name):
+
+```sql
 ALTER LOGIN [HOSTNAME\YourLogin] ADD CREDENTIAL Cosmian_EKM_Cred;
 ```
 
-!!! warning "The credential `IDENTITY` must match in three places"
+!!! warning "mTLS mode: the credential `IDENTITY` must match in three places"
     The same value must be used for:
 
     1. the `IDENTITY` of the SQL Server credential (`CREATE CREDENTIAL ... WITH IDENTITY`),
     2. the `username` of the `[[kms.certificates]]` entry in `config.toml` on the SQL Server host,
     3. the Common Name (CN) of the client mTLS certificate presented to the KMS.
 
-    If any of the three differ, authentication to the KMS fails.
+    If any of the three differ, authentication to the KMS fails. This does not apply to the
+    Auth Verifier mode.
 
 ---
 
@@ -231,11 +234,15 @@ WITH ALGORITHM = AES_256,
      CREATION_DISPOSITION = CREATE_NEW;
 ```
 
+The provider (version 0.2.0 or later) gives each KMS object the KMIP `Name` attribute
+`PROVIDER_KEY_NAME`, and the same value as a tag. For an asymmetric key the private key is named
+`my-rsa-key` and the public key `my-rsa-key_pk`. Keys created by older providers carry only the tag.
+
 ### Activate the keys in the KMS
 
 Keys created through the EKM provider start in the KMIP `Pre-Active` state (the KMS default after Create)
-and must be activated before use. Find the UID the KMS assigned to each key (Web UI, or
-`ckms locate --tag <tag>` if the provider tags it), then activate it:
+and must be activated before use. Find the UID the KMS assigned to each key with
+`ckms locate --tag <PROVIDER_KEY_NAME>`, or by name in the Web UI, then activate it:
 
 ```bash
 # Symmetric key
@@ -275,7 +282,7 @@ CREATE LOGIN Cosmian_TDE_Login FROM ASYMMETRIC KEY MyRsaKey;
 
 -- Credential for unattended access
 CREATE CREDENTIAL Cosmian_TDE_Cred
-WITH IDENTITY = 'admin', SECRET = 'unused'
+WITH IDENTITY = 'admin', SECRET = 'unused'   -- mTLS mode; Auth Verifier mode: its user and password
 FOR CRYPTOGRAPHIC PROVIDER CosmianEKM;
 ALTER LOGIN Cosmian_TDE_Login ADD CREDENTIAL Cosmian_TDE_Cred;
 
@@ -287,6 +294,9 @@ ENCRYPTION BY SERVER ASYMMETRIC KEY MyRsaKey;
 
 ALTER DATABASE MyDatabase SET ENCRYPTION ON;
 ```
+
+The credential identity rules of [section 8](#8-create-a-credential-and-map-it-to-a-login) apply
+unchanged: use either the mTLS identity or the Auth Verifier user and password.
 
 Monitor encryption progress:
 

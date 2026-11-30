@@ -1,5 +1,7 @@
 # Installation
 
+<!-- diagrams: none: per-OS package download and install commands only, included into index.md after its introduction -->
+
 === "Debian/Ubuntu (amd64)"
 
     Download package and install it:

@@ -6,8 +6,8 @@ applyTo: "**/*.md"
 
 # Mermaid diagram conventions
 
-These rules prevent rendering errors in the mdBook documentation site, VS Code preview,
-and GitHub preview. The bundled Mermaid version uses `marked.js` internally to parse
+These rules prevent rendering errors in VS Code and GitHub previews of Markdown outside `documentation/docs/`; the mdBook uses SVG diagrams instead (`diagrams.instructions.md`).
+The bundled Mermaid version uses `marked.js` internally to parse
 node and edge label content; breaking its constraints silently corrupts diagrams.
 
 ## Line breaks

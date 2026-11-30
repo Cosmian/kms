@@ -41,6 +41,7 @@ base64 = { workspace = true }
 clap = { workspace = true, features = ["help", "env", "std", "usage", "error-context", "derive", "cargo"] }
 cosmian_config_utils = { workspace = true }
 cosmian_kms_cli_actions = { workspace = true }
+cosmian_kms_secret_backends = { workspace = true }
 cosmian_logger = { workspace = true }
 dialoguer = { workspace = true, features = ["fuzzy-select", "password", "editor"] }
 hex = { workspace = true }
@@ -49,6 +50,7 @@ serde_json = { workspace = true }
 strum = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
+toml = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 

@@ -316,7 +316,7 @@ sequenceDiagram
 
 | Task | Cloud | FIPS? | Credential requirement |
 |------|-------|-------|------------------------|
-| `azure-ekm` | Azure EKM | no | Nix shell; runs the plain + mTLS scripts against a local KMS |
+| `azure-ekm` | Azure EKM | no | Nix shell; runs the plain (KMS built with the `insecure` feature, client auth disabled) + mTLS scripts against a local KMS |
 | `google-cse` | Google CSE | yes | OAuth client + service account key |
 | `google-cse-remote` | Google CSE (cse.cosmian.com, cse.test.cosmian.com) | no | Local only, skipped in CI: `~/.cosmian/cse.cosmian.com.toml` or `CKMS_CSE_CONF` (KMS OAuth `refresh_token` + `gmail_api_conf`) |
 | `gcp-cmek` | GCP CMEK wrapping | yes | Nix shell; `cargo test tests::gcp_cmek --ignored` against a local KMS |
@@ -958,7 +958,7 @@ The scenario checks that `bao operator init` completes with seal type `kmip` (no
 
 In the `fips` variant the scenario cannot succeed by design: OpenBao picks the AES-GCM IV itself and ignores the one the server returns, and a FIPS KMS refuses a caller-supplied AES-GCM IV (FIPS 140-3 IG C.H). The task then asserts that `bao operator init` fails and that the KMS log holds that refusal for the `openbao-seal` identity, and stops before the unseal and audit steps.
 
-To run it by hand: `mise run test:interop:openbao-kmip --variant non-fips`. The KMS must listen with `[socket_server]` and `clients_ca_cert_file` set, and OpenBao must trust the CA that signed the KMS certificate (`server_name` must match a SAN of that certificate).
+To run it by hand: `mise run test:interop:openbao-kmip --variant non-fips`. The KMS is built with the `insecure` feature because the `cert.toml` fixture sets `google_cse_disable_tokens_validation`, which a KMS built without it refuses to start with. The KMS must listen with `[socket_server]` and `clients_ca_cert_file` set, and OpenBao must trust the CA that signed the KMS certificate (`server_name` must match a SAN of that certificate).
 
 HashiCorp Vault is deliberately not covered: it has no `seal "kmip"` stanza, so `BAO_IMAGE` must not be pointed at a Vault image. Its seals are the cloud KMS ones, `transit` (the KMS Transit emulation has no `encrypt`/`decrypt` routes) and Enterprise-only `pkcs11`; supporting Vault needs a different KMS integration, see [OpenBao and Eviden KMS](../../../documentation/docs/integrations/openbao.md#hashicorp-vault-is-not-supported-for-auto-unseal).
 
@@ -1678,6 +1678,8 @@ sequenceDiagram
 
 **Description:** Kubernetes KMS Provider Plugin — etcd Secret encryption. Deploys KMS in-cluster, creates a KEK, installs the plugin binary on the Minikube node as a systemd service, and verifies etcd Secret encryption. gRPC is used only between kube-apiserver and the plugin (KMS v2 API over a unix socket); the plugin talks to the KMS over plain HTTP, or over HTTPS with client certificates when the task runs with `--mtls`.
 
+The plugin configuration written on the node sets `allowed_peer_uids` (kube-apiserver UID: `0` for the kubeadm static pod, `65532` for a distroless non-root image) and `socket_gid: 65532`; the plugin refuses a non-root peer UID without a socket group. The test asserts the created socket has GID `65532` and mode `0660`.
+
 The test deployment explicitly sets `kms.insecureAllowUnauthenticated=true` for its initial HTTP-only stage; the chart default remains `false`.
 
 #### Architecture Overview
@@ -1717,6 +1719,7 @@ sequenceDiagram
     KMS-->>Test: KEK UID
     Test->>Node: install plugin binary + config
     Test->>Node: systemctl start plugin
+    Test->>Node: assert socket group 65532, mode 0660
     Test->>Node: enable etcd encryption on kube-apiserver
     Test->>API: kubectl create secret
     API->>Plugin: gRPC Encrypt (unix socket)
@@ -1778,6 +1781,8 @@ sequenceDiagram
 
 **Description:** KMS CSI Provider — Secrets Store CSI Driver integration. DaemonSet in kube-system mounts secrets as volumes.
 
+The provider ConfigMap lists the four KMS UIDs created by the test under `allowed_uids_by_namespace.default` (required, fail closed); the Secrets Store CSI Driver supplies the pod namespace through `podInfoOnMount`.
+
 The test-only KMS deployment opts into unauthenticated access with `kms.insecureAllowUnauthenticated=true`.
 
 #### Architecture Overview
@@ -1818,7 +1823,7 @@ sequenceDiagram
 
     Test->>KMS: deploy + create secrets + keys
     Test->>Driver: helm install secrets-store-csi-driver
-    Test->>Provider: kubectl apply DaemonSet
+    Test->>Provider: kubectl apply ConfigMap (allowed_uids_by_namespace) + DaemonSet
     Provider->>KMS: fetch secret value
     KMS-->>Provider: plaintext
     Test->>Pod: kubectl apply pod
@@ -2236,7 +2241,7 @@ sequenceDiagram
 - Default: every release >= 5.9.0 (Docker images `ghcr.io/cosmian/kms-fips:<ver>` in `fips` mode, `ghcr.io/cosmian/kms:<ver>` in `non-fips` mode) is upgraded to this branch's cargo-built server (`--old-version all`). `--old-version nightly` tests `5.9.0`, the latest release (`N-1`) and 2 deterministic round-robin middle releases.
 - `--new-image` (or `DOCKER_IMAGE_NAME`) replaces the branch build by a candidate Docker image.
 - `--old-kms <path>` replaces the release images by one local binary (>= 5.17.0); with `--new-kms` this is the SQLite upgrade/downgrade proof of `/kms-db-compat`.
-- 4 phases per cell: seed the old server, verify on the candidate (plus mutation), verify after a candidate restart, verify the untouched cold backup with the old server.
+- 4 phases per cell: seed the old server, verify on the candidate (plus mutation), verify after a candidate restart, verify the untouched cold backup with the old server. For old releases >= 5.30.0, a `compatible-rollback` phase runs between the candidate restart and the restore: the old server starts on the candidate-written database and must serve it unchanged (patch rollback inside the compatibility window).
 - With `ckms` (always, in the task), each cell also creates an AES-256 key encryption key (`upgrade-gate-kek`) on the old server, restarts it with that KEK configured (the `key_encryption_key` positional argument) and fills it again (`populate-kek`), so those objects are wrapped at rest. The candidate, its restart and the restore-phase old server all run with the same KEK, and verify those objects; the candidate also creates KEK-wrapped objects (`populate-new`). Exporting a wrapped private key in a requested format is refused by every release, so those Get/Export calls are recorded as SKIP.
 - Release images before 5.17.0 only accept a PKCS#12 server identity; Redis releases before 5.29.0 may leave a Findex tag that the stored record lost, which `populate_db.sh verify --legacy-locate` tolerates.
 - Redis-findex databases written before 5.12.0 are refused by design and skipped.

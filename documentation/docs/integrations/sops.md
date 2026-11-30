@@ -8,6 +8,8 @@ without an additional key-service sidecar:
 - **OpenPGP** (`pgp`) uses GnuPG and the KMS PKCS#11 provider through
   [`gnupg-pkcs11-scd`](https://github.com/alonbl/gnupg-pkcs11-scd).
 
+![SOPS key sources backed by Eviden KMS: Vault Transit and OpenPGP](diagrams/sops_overview.svg)
+
 ## Vault Transit
 
 The Vault Transit source uses the KMS Transit `encrypt` and `decrypt` endpoints delivered for

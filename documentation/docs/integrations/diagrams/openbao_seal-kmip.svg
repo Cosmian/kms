@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="120" viewBox="0 0 700 120" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">OpenBao seal kmip connecting to the Eviden KMS KMIP socket</title>
+  <desc id="d">OpenBao with the kmip seal sends KMIP 1.4 over TCP and TLS, using Encrypt and Decrypt with AES-GCM, to the Eviden KMS socket server on port 5696 with mutual TLS.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="460" y="24" width="224" height="72" rx="10"/>
+    </clipPath>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M176 60L460 60" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="32" width="160" height="56" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="52" y="50" width="20" height="20"/>
+    <text class="t" x="80" y="57">OpenBao</text>
+    <text class="s" x="80" y="73">seal kmip</text>
+    <rect x="460" y="24" width="224" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="460" y="24" width="224" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="495" y="52" width="20" height="20"/>
+    <text class="t" x="523" y="51">Eviden KMS</text>
+    <text class="s" x="523" y="67">socket_server :5696</text>
+    <text class="s" x="523" y="83">mTLS</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="220" y="41" width="195" height="38" rx="9"/>
+    <text class="lbl" x="318" y="57" text-anchor="middle" fill="#1a1a1a">KMIP 1.4 over TCP/TLS</text>
+    <text class="lbl" x="318" y="73" text-anchor="middle" fill="#1a1a1a">Encrypt, Decrypt (AES-GCM)</text>
+  </g>
+</svg>

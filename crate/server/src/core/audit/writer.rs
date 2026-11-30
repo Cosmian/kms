@@ -7,87 +7,152 @@ use std::sync::{Arc, atomic::AtomicU64};
 use cosmian_kms_access::audit::{AuditEventDraft, AuditResult, audit_now};
 use cosmian_kms_interfaces::{AuditSink, WriteOutcome};
 use cosmian_logger::{debug, error};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use super::{SIZE_CAP_SENTINEL_OPERATION, store::WriterMsg};
+
+/// `(id, row_hash)` of the last durably written event; `(-1, [0; 32])` for an empty chain.
+pub(crate) type CommittedHead = (i64, [u8; 32]);
 
 /// Minimum interval between capacity warnings.
 const CAPPED_DEBUG_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Consumes queued events and returns the sink after shutdown synchronisation.
 pub(super) async fn writer_loop<S: AuditSink>(
-    mut sink: S,
-    mut next_id: i64,
-    mut prev_hash: [u8; 32],
+    sink: S,
+    next_id: i64,
+    prev_hash: [u8; 32],
     mut rx: mpsc::Receiver<WriterMsg>,
     dropped_count: Arc<AtomicU64>,
+    head_tx: watch::Sender<CommittedHead>,
 ) -> S {
-    let mut last_capped_log: Option<std::time::Instant> = None;
+    let mut chain = ChainWriter {
+        sink,
+        next_id,
+        prev_hash,
+        dropped_count,
+        head_tx,
+        last_capped_log: None,
+    };
 
+    chain.publish_head();
     while let Some(msg) = rx.recv().await {
-        // `WriterMsg::Flush` only exists in test builds (see `store.rs`): in production
-        // `WriterMsg` has the single `Event` variant, so the irrefutable `let` below
-        // extracts exactly the draft that the test-build `match` arm does.
-        #[cfg(test)]
-        let draft = match msg {
-            WriterMsg::Event(draft) => *draft,
-            WriterMsg::Flush(ack) => {
-                // Every prior message has already been written above; simply
-                // acknowledge. Ignore a dropped receiver (caller stopped waiting).
-                let _ = ack.send(());
-                continue;
+        match msg {
+            WriterMsg::Event(draft) => {
+                chain.write_one(*draft).await;
+                chain.publish_head();
             }
-        };
-        #[cfg(not(test))]
-        let WriterMsg::Event(draft) = msg;
-        #[cfg(not(test))]
-        let draft = *draft;
+            WriterMsg::Durable { drafts, ack } => {
+                let mut all_ok = true;
+                for draft in drafts {
+                    all_ok &= chain.write_one(draft).await;
+                }
+                // Published before the ack so a requester sees its own records in the head.
+                chain.publish_head();
+                // The requester may have stopped waiting; the records are written regardless.
+                let _ = ack.send(all_ok);
+            }
+            // Every prior message has already been written above; simply acknowledge.
+            // Ignore a dropped receiver (caller stopped waiting).
+            #[cfg(test)]
+            WriterMsg::Flush(ack) => {
+                let _ = ack.send(());
+            }
+        }
+    }
 
-        if sink.is_write_capacity_exceeded() {
+    if let Err(e) = chain.sink.final_sync().await {
+        error!("AuditFileStore: final sync failed: {e}");
+    }
+    debug!("AuditFileStore: writer loop exited (channel closed)");
+    chain.sink
+}
+
+/// What [`write_draft_to_chain`] durably stored.
+pub(super) enum Persisted {
+    /// The requested draft.
+    Draft,
+    /// The size-cap sentinel, written instead of the draft.
+    SizeCapSentinel,
+    /// Nothing: the event is lost.
+    Nothing,
+}
+
+/// Sink plus the chain head owned by the writer task.
+struct ChainWriter<S: AuditSink> {
+    sink: S,
+    next_id: i64,
+    prev_hash: [u8; 32],
+    dropped_count: Arc<AtomicU64>,
+    head_tx: watch::Sender<CommittedHead>,
+    last_capped_log: Option<std::time::Instant>,
+}
+
+impl<S: AuditSink> ChainWriter<S> {
+    /// Publishes the last durably written `(id, row_hash)` to `AuditStore::committed_head`.
+    fn publish_head(&self) {
+        let head = (self.next_id.saturating_sub(1), self.prev_hash);
+        self.head_tx.send_if_modified(|current| {
+            let changed = *current != head;
+            *current = head;
+            changed
+        });
+    }
+
+    /// Writes one draft (preceded by an eviction sentinel when drops occurred) and returns
+    /// `true` only if the draft itself was durably stored.
+    async fn write_one(&mut self, draft: AuditEventDraft) -> bool {
+        if self.sink.is_write_capacity_exceeded() {
             let now = std::time::Instant::now();
-            let should_log = last_capped_log
+            let should_log = self
+                .last_capped_log
                 .is_none_or(|logged_at| now.duration_since(logged_at) >= CAPPED_DEBUG_LOG_INTERVAL);
             if should_log {
                 debug!(
                     "AuditFileStore: sink '{}' is at capacity — event dropped",
-                    sink.name()
+                    self.sink.name()
                 );
-                last_capped_log = Some(now);
+                self.last_capped_log = Some(now);
             }
-            continue;
+            return false;
         }
 
         // Emit a sentinel before the real event if any drops occurred since the last write.
-        let n_dropped = dropped_count.swap(0, std::sync::atomic::Ordering::Relaxed);
+        let n_dropped = self
+            .dropped_count
+            .swap(0, std::sync::atomic::Ordering::Relaxed);
         if n_dropped > 0 {
             let sentinel = make_eviction_sentinel(n_dropped);
-            let written;
-            (next_id, written) =
-                write_draft_to_chain(&mut sink, sentinel, next_id, &mut prev_hash).await;
-            if !written {
+            let (next_id, persisted) =
+                write_draft_to_chain(&mut self.sink, sentinel, self.next_id, &mut self.prev_hash)
+                    .await;
+            self.next_id = next_id;
+            if matches!(persisted, Persisted::Nothing) {
                 // Nothing may be chained before the loss is: count this event too and retry later.
-                dropped_count.fetch_add(
+                self.dropped_count.fetch_add(
                     n_dropped.saturating_add(1),
                     std::sync::atomic::Ordering::Relaxed,
                 );
-                continue;
+                return false;
             }
         }
-        if !sink.is_write_capacity_exceeded() {
-            let written;
-            (next_id, written) =
-                write_draft_to_chain(&mut sink, draft, next_id, &mut prev_hash).await;
-            if !written {
-                dropped_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if self.sink.is_write_capacity_exceeded() {
+            return false;
+        }
+        let (next_id, persisted) =
+            write_draft_to_chain(&mut self.sink, draft, self.next_id, &mut self.prev_hash).await;
+        self.next_id = next_id;
+        match persisted {
+            Persisted::Draft => true,
+            // A size-cap sentinel replaced the event: the event itself is lost.
+            Persisted::SizeCapSentinel => false,
+            Persisted::Nothing => {
+                self.dropped_count
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                false
             }
         }
     }
-
-    if let Err(e) = sink.final_sync().await {
-        error!("AuditFileStore: final sync failed: {e}");
-    }
-    debug!("AuditFileStore: writer loop exited (channel closed)");
-    sink
 }
 
 /// Writes one draft and advances the chain head only on success. If the sink reports
@@ -96,14 +161,14 @@ pub(super) async fn writer_loop<S: AuditSink>(
 /// lost), the same draft is retried at the corrected position instead of being dropped
 /// or permanently wedging the chain on a slot nothing will ever fill again.
 ///
-/// Returns the next chain id and whether the draft (or the size-cap sentinel replacing
-/// it) was persisted; `false` means the event is lost and the caller must account for it.
+/// Returns the next chain id and what was persisted: the draft itself, the size-cap
+/// sentinel replacing it, or nothing (the event is lost and the caller must account for it).
 pub(super) async fn write_draft_to_chain<S: AuditSink>(
     sink: &mut S,
     draft: AuditEventDraft,
     next_id: i64,
     prev_hash: &mut [u8; 32],
-) -> (i64, bool) {
+) -> (i64, Persisted) {
     // A resync can only ever move `id` forward, and the composite primary key means at
     // most one is ever expected per draft; this bound only guarantees termination
     // against a pathologically/adversarially pre-filled range of slots.
@@ -125,7 +190,12 @@ pub(super) async fn write_draft_to_chain<S: AuditSink>(
                     );
                     id
                 });
-                return (next, true);
+                let persisted = if writing_size_cap_sentinel {
+                    Persisted::SizeCapSentinel
+                } else {
+                    Persisted::Draft
+                };
+                return (next, persisted);
             }
             Ok(WriteOutcome::CapacityReached) if !writing_size_cap_sentinel => {
                 draft = make_size_cap_sentinel();
@@ -133,7 +203,7 @@ pub(super) async fn write_draft_to_chain<S: AuditSink>(
             }
             Ok(WriteOutcome::CapacityReached) => {
                 error!("AuditFileStore: sink rejected size-cap sentinel at id={id}");
-                return (id, false);
+                return (id, Persisted::Nothing);
             }
             Ok(WriteOutcome::Resynced(head)) => {
                 id = head.next_id;
@@ -146,12 +216,12 @@ pub(super) async fn write_draft_to_chain<S: AuditSink>(
             Err(e) => {
                 error!("AuditFileStore: failed to write event id={id}: {e} — event dropped");
                 // Reuse this chain position after a failed write.
-                return (id, false);
+                return (id, Persisted::Nothing);
             }
         }
     }
     error!("AuditFileStore: exhausted resync attempts at id={id} — event dropped");
-    (id, false)
+    (id, Persisted::Nothing)
 }
 
 /// Builds a chained sentinel recording events dropped by channel saturation or failed writes.

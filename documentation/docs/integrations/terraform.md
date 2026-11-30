@@ -13,6 +13,8 @@ with full GitOps support.
 | **License** | Mozilla Public License 2.0 |
 | **KMS version** | Eviden KMS ≥ 5.0 |
 
+![Terraform or OpenTofu manages Eviden KMS objects through the kms provider](diagrams/terraform_overview.svg)
+
 ## Requirements
 
 - [Terraform](https://developer.hashicorp.com/terraform/downloads) ≥ 1.0 or
@@ -265,6 +267,8 @@ terraform import kms_certificate.internal_ca cccc0000-0000-0000-0000-00000000000
 
 The following configuration creates a 256-bit AES key and a 4096-bit RSA signing pair, then
 grants `alice@example.com` decrypt rights on the AES key:
+
+![terraform apply creating a key, a key pair and an access right](diagrams/terraform_apply.svg)
 
 ```hcl
 terraform {

@@ -21,7 +21,11 @@ The **Eviden KMS** presents some unique features, such as:
 - **Storage integrations**: [VMware vCenter Trust Key Provider](./documentation/docs/integrations/storage/vcenter.md), [Synology DSM](./documentation/docs/integrations/storage/synology_dsm.md), [VAST Data](./documentation/docs/integrations/storage/vast_data.md), and [Veeam Backup & Replication](./documentation/docs/integrations/storage/veeam.md).
 - **Container Orchestration**: [Kubernetes KMS Provider Plugin](./documentation/docs/integrations/kubernetes/index.md) — etcd Secrets encrypted at rest via the KMS v2 API.
 - **Infrastructure as Code**: [Terraform / OpenTofu Provider](./documentation/docs/integrations/terraform.md) — manage keys, certificates, and access rights as code; published on the [Terraform Registry](https://registry.terraform.io/providers/Cosmian/kms).
-- **Other integrations**: [OpenSSH](./documentation/docs/integrations/openssh.md), [OpenBao auto-unseal and KV store](./documentation/docs/integrations/openbao.md), [SOPS](./documentation/docs/integrations/sops.md) with Vault Transit or OpenPGP, [S/MIME email encryption](./documentation/docs/integrations/smime.md), [GnuPG / OpenPGP keys](./documentation/docs/integrations/gnupg/openpgp.md) (create, import, export, encrypt, decrypt, sign, verify; non-FIPS builds) and [GnuPG smartcard](./documentation/docs/integrations/gnupg/smartcard.md), [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md), [HashiCorp Vault auto-unseal](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md), and [SPIRE / SPIFFE Zero-Trust M2M](./documentation/docs/integrations/spire_spiffe.md).
+- **Network appliances**: [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md).
+- **SSH, OpenPGP and email**: [OpenSSH](./documentation/docs/integrations/openssh.md), [SSH certificates and external secret rotation](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md), [GnuPG / OpenPGP keys](./documentation/docs/integrations/gnupg/openpgp.md) (create, import, export, encrypt, decrypt, sign, verify; non-FIPS builds), [GnuPG smartcard](./documentation/docs/integrations/gnupg/smartcard.md), and [S/MIME email encryption](./documentation/docs/integrations/smime.md).
+- **Secrets management**: [OpenBao auto-unseal and KV store](./documentation/docs/integrations/openbao.md), [SOPS](./documentation/docs/integrations/sops.md) with Vault Transit or OpenPGP, and [HashiCorp Vault auto-unseal](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md).
+- **Zero Trust M2M**: [SPIRE / SPIFFE](./documentation/docs/integrations/spire_spiffe.md).
+- **KMIP clients and conformance**: [PyKMIP](./documentation/docs/integrations/pykmip.md) and [ovh/kmip-go compliance tests](./documentation/docs/integrations/kmip_go.md).
 - **Security and standards**: [FIPS 140-3](./documentation/docs/certifications_and_compliance/fips.md), [KMIP 1.0-2.1 binary and JSON TTLV support](./documentation/docs/kmip_support/introduction/index.md), [state-of-the-art authentication mechanisms](./documentation/docs/configuration/authentication.md), and native compatibility with network appliances such as [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md).
 - **HSM support**: [Utimaco, SmartCard-HSM/Nitrokey HSM 2, Proteccio, Crypt2pay, AWS CloudHSM, and others](./documentation/docs/hsm_support/introduction/index.md), with KMS keys wrapped by HSMs.
 - **Operations**: full-featured [CLI and graphical clients](https://docs.cosmian.com/key_management_system/kms_clients/index.html), [high-availability mode](./documentation/docs/installation/high_availability_mode.md) with [cluster coordination](./documentation/docs/installation/cluster_coordination.md), [automatic database migrations](./documentation/docs/installation/upgrading/database_migrations.md), [confidential cloud deployment](./documentation/docs/installation/marketplace_guide.md), [OpenTelemetry integration](./documentation/docs/configuration/logging.md), [OpenAPI 3.1 spec with Swagger UI](./documentation/docs/integrations/openapi.md) for interactive API exploration, and [scheduled key auto-rotation](./documentation/docs/kmip_support/key_rotation/auto_rotation_policy.md).
@@ -250,19 +254,43 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
 | Terraform / OpenTofu | Keys, key pairs, certificates, and access rights as IaC ([docs](./documentation/docs/integrations/terraform.md), [registry](https://registry.terraform.io/providers/Cosmian/kms)) | ✅      |
 
-### 🔗 Other Integrations
+### 🌐 Network Appliances
+
+| Product             | Integration                                                                    | KMIP Version | Status |
+| ------------------- | ------------------------------------------------------------------------------ | ------------ | ------ |
+| FortiGate / FortiOS | External KMS via KMIP 1.0–1.4 ([docs](./documentation/docs/integrations/fortigate.md)) | 1.0          | ✅      |
+
+### 🔑 SSH, OpenPGP and Email
 
 | Product             | Integration                                                                                                    | KMIP Version | Status |
 | ------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
-| FortiGate / FortiOS | External KMS via KMIP 1.0–1.4 ([docs](./documentation/docs/integrations/fortigate.md))                         | 1.0          | ✅      |
 | OpenSSH             | Certificate-based authentication ([docs](./documentation/docs/integrations/openssh.md))                        | —            | ✅      |
 | SSH certificates    | KMS-managed SSH CA and external secret rotation ([docs](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md)) | — | ✅ |
-| OpenBao             | KMIP auto-unseal with the `seal "kmip"` stanza ([docs](./documentation/docs/integrations/openbao.md))          | 1.2–1.4      | ✅      |
-| SOPS                | Encrypted configuration with Vault Transit or OpenPGP key sources ([docs](./documentation/docs/integrations/sops.md)) | — | 🚧      |
-| S/MIME              | Email encryption ([docs](./documentation/docs/integrations/smime.md))                                          | —            | ✅      |
 | GnuPG / OpenPGP     | OpenPGP keys (`PGPKey`): create, import, export, encrypt, decrypt, sign, verify; non-FIPS only ([docs](./documentation/docs/integrations/gnupg/openpgp.md)) | 2.1 | ✅      |
 | GnuPG smartcard     | KMS RSA keys as a GnuPG smartcard via gnupg-pkcs11-scd ([docs](./documentation/docs/integrations/gnupg/smartcard.md)) | —            | ✅      |
+| S/MIME              | Email encryption ([docs](./documentation/docs/integrations/smime.md))                                          | —            | ✅      |
+
+### 🔐 Secrets Management
+
+| Product             | Integration                                                                                                    | KMIP Version | Status |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
+| OpenBao             | KMIP auto-unseal with the `seal "kmip"` stanza ([docs](./documentation/docs/integrations/openbao.md))          | 1.2–1.4      | ✅      |
+| SOPS                | Encrypted configuration with Vault Transit or OpenPGP key sources ([docs](./documentation/docs/integrations/sops.md)) | — | 🚧      |
+| HashiCorp Vault     | Auto-unseal with `seal "transit"` on the KMS Transit engine ([docs](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md)) | —            | ✅      |
+
+### 🪪 Zero Trust M2M (SPIRE / SPIFFE)
+
+| Product                 | Integration                                                                                                    | KMIP Version | Status |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
+| SPIRE / SPIFFE          | KMS as SPIRE upstream CA and key manager through the Vault-compatible API ([docs](./documentation/docs/integrations/spire_spiffe.md)) | —            | ✅      |
+| SPIRE KeyManager plugin | Native KMIP KeyManager plugin, merged in SPIRE upstream, not yet in a tagged SPIRE release ([docs](./documentation/docs/integrations/spire_spiffe_kmip_plugin.md)) | 1.4          | ✅      |
+
+### 🧪 KMIP Clients and Conformance
+
+| Product             | Integration                                                                                                    | KMIP Version | Status |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
 | PyKMIP              | PyKMIP-compatible interface for testing and Synology DSM ([docs](./documentation/docs/integrations/pykmip.md)) | 1.2          | ✅      |
+| ovh/kmip-go         | Independent KMIP conformance test suite ([docs](./documentation/docs/integrations/kmip_go.md))                 | 1.0–1.4      | ✅      |
 
 ---
 

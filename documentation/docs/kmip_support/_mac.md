@@ -1,5 +1,7 @@
 # Mac
 
+![Mac: key check, algorithm selection and MAC computation](diagrams/mac_overview.svg)
+
 ## Specification
 
 This operation requests the server to perform a Message Authentication Code (MAC) operation on provided data using a specified MAC key and algorithm.
@@ -71,7 +73,7 @@ policy; GMAC relies on the already allowed `GCM`.
   `MACData` must be sent on the Init part because it carries the IV. The server counts the GMACs of each key and
   fails `MAC` with `Permission_Denied` after 2^32 of them (NIST SP 800-38D §8.3).
 - **HMAC**: a FIPS build refuses to generate an HMAC with a key under 14 bytes (112 bits, NIST SP 800-131A r2);
-  verifying with such a legacy key stays possible.
+  the pedantic FIPS provider also refuses verification with such a key.
 
 ```bash
 ckms mac compute --mac-key-id <AES_KEY_ID> --mode cmac --data 6bc1bee22e409f96e93d7e117393172a
@@ -146,6 +148,8 @@ ckms mac --mac-key-id 027cced1-ff2b-4bd3-a200-db1041583bdc --algorithm sha3-512 
 Computing MAC for a large file in multiple parts using HMAC-SHA-256. The Init response returns a 16-byte random
 Correlation Value; every later part sends it back unchanged. The MAC shown is the one of the
 `hmac_sha256_multi_part` test vector, computed with that vector's key.
+
+![Stream MAC: Init, middle and Final parts with a Correlation Value](diagrams/mac_stream.svg)
 
 Corresponding [KMS CLI](../kms_clients/index.md) commands:
 

@@ -586,6 +586,15 @@ impl Database {
         .await
     }
 
+    /// Store or replace the server-internal parameter `name` in the main database.
+    pub async fn set_parameter(&self, name: &'static str, value: &str) -> DbResult<()> {
+        self.record("set_parameter", async move {
+            let db = self.get_object_store("").await?;
+            Ok(db.set_parameter(name, value).await?)
+        })
+        .await
+    }
+
     pub async fn list_uids_for_tags(&self, tags: &HashSet<String>) -> DbResult<HashSet<String>> {
         self.record("list_uids_for_tags", async move {
             let db_map = self.objects.read().await;

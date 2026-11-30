@@ -1091,6 +1091,33 @@ pub(super) fn test_message_enforce_enum() {
     );
 }
 
+/// KMIP 2.1 Unique Identifier encodings: a TTLV Integer is a batch index (negative counts back)
+/// whatever its value, only a TTLV Enumeration designates an operation.
+#[test]
+fn test_linked_object_identifier_integer_is_an_index() {
+    let link = |kind: &str, value: &str| {
+        let json = format!(
+            r#"{{"tag":"Link","type":"Structure","value":[
+              {{"tag":"LinkType","type":"Enumeration","value":"ParentLink"}},
+              {{"tag":"LinkedObjectIdentifier","type":"{kind}","value":{value}}}]}}"#
+        );
+        let ttlv = serde_json::from_str::<TTLV>(&json).unwrap();
+        from_ttlv::<Link>(&ttlv).map(|l| l.linked_object_identifier)
+    };
+    for index in [-1_i64, 0, 1, 2, 17, 18] {
+        assert_eq!(
+            link("Integer", &index.to_string()).unwrap(),
+            LinkedObjectIdentifier::Index(index)
+        );
+    }
+    assert_eq!(
+        link("Enumeration", "\"Create\"").unwrap(),
+        LinkedObjectIdentifier::Enumeration(
+            crate::kmip_2_1::kmip_types::UniqueIdentifierEnumeration::Create
+        )
+    );
+}
+
 #[test]
 fn test_serde_attribute() {
     log_init(option_env!("RUST_LOG"));

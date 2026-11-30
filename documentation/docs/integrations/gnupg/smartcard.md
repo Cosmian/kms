@@ -10,6 +10,8 @@ See the [PKCS#11 provider module](../pkcs11_provider.md) reference page for the 
 Cryptoki versions supported by the library. For OpenPGP keys held and used directly by the KMS
 (no smartcard emulation), see [OpenPGP key support](openpgp.md).
 
+![GnuPG smartcard chain from gpg to the KMS through PKCS#11](diagrams/smartcard_architecture.svg)
+
 ---
 
 ## How it works
@@ -21,35 +23,7 @@ Cryptoki versions supported by the library. For OpenPGP keys held and used direc
 4. When GnuPG signs or decrypts, `gnupg-pkcs11-scd` calls `C_Sign` / `C_Decrypt` through the
    library, which forwards the request to the KMS.
 
-```mermaid
-flowchart LR
-    GPG["gpg"] --> AGENT["gpg-agent"]
-    AGENT -- "Assuan protocol" --> SCD["gnupg-pkcs11-scd<br/>replaces scdaemon"]
-    SCD -- "PKCS11 API" --> LIB["libcosmian_pkcs11"]
-    LIB -- "KMIP over HTTPS" --> KMS["Eviden KMS<br/>private keys never leave"]
-    KMS -.-> HSM[("HSM-resident KEK<br/>optional, wraps keys at rest")]
-```
-
-```mermaid
-sequenceDiagram
-    participant G as gpg-agent
-    participant S as gnupg-pkcs11-scd
-    participant P as libcosmian_pkcs11
-    participant K as Eviden KMS
-
-    G->>S: LEARN --force
-    S->>P: C_FindObjects (certificates and private keys)
-    P->>K: Locate objects tagged gnupg-card
-    K-->>P: certificate and private key
-    P-->>S: objects with matching CKA_ID
-    S-->>G: key fingerprint and subject
-    G->>S: SETDATA digest, then PKSIGN
-    S->>P: C_Sign with CKM_RSA_PKCS (DigestInfo)
-    P->>K: Sign (pre-computed digest)
-    K-->>P: RSA signature
-    P-->>S: signature
-    S-->>G: signature
-```
+![Smartcard flow: LEARN and PKSIGN from gpg-agent to the KMS](diagrams/smartcard_learn-and-sign.svg)
 
 ---
 
@@ -66,11 +40,7 @@ key with `ckms certificates certify --public-key-id-to-certify` inherits that pu
 its private key, and both the certificate's and the private key's `CKA_ID` are the private key's
 KMS unique identifier.
 
-```mermaid
-flowchart LR
-    PK["Public key"] -- "PrivateKeyLink" --> SK["Private key<br/>tag gnupg-card<br/>CKA_ID = KMS key id"]
-    CERT["X.509 certificate<br/>tag gnupg-card<br/>CKA_ID = KMS key id"] -- "certified from the public key<br/>inherits PrivateKeyLink" --> SK
-```
+![Smartcard key objects: public key, private key and X.509 certificate](diagrams/smartcard_key-objects.svg)
 
 ---
 

@@ -1,0 +1,258 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1298" viewBox="0 0 820 1298" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">SPIRE with Eviden KMS: setup and SVID flow from admin to workload</title>
+  <desc id="d">The platform admin creates the PKI CA key in the KMS, logs in to auth-verifier, creates the SPIRE server AppRole and obtains role_id and secret_id. The SPIRE server logs in via the KMS proxy, gets its intermediate CA signed, the SPIRE agent attests, and the AI agent workload fetches and validates a JWT-SVID without ever calling the KMS.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="8" y="16" width="130" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="143" y="16" width="130" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="278" y="16" width="130" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="412" y="16" width="130" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="547" y="16" width="130" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="682" y="16" width="130" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c7">
+      <rect x="8" y="1170" width="130" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c8">
+      <rect x="143" y="1170" width="130" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c9">
+      <rect x="278" y="1170" width="130" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c10">
+      <rect x="412" y="1170" width="130" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c11">
+      <rect x="547" y="1170" width="130" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c12">
+      <rect x="682" y="1170" width="130" height="112" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="73" y1="128" x2="73" y2="1146"/>
+    <line class="life" x1="207.8" y1="128" x2="207.8" y2="1146"/>
+    <line class="life" x1="342.6" y1="128" x2="342.6" y2="1146"/>
+    <line class="life" x1="477.4" y1="128" x2="477.4" y2="1146"/>
+    <line class="life" x1="612.2" y1="128" x2="612.2" y2="1146"/>
+    <line class="life" x1="747" y1="128" x2="747" y2="1146"/>
+    <line class="life" x1="73" y1="1146" x2="73" y2="1170"/>
+    <line class="life" x1="207.8" y1="1146" x2="207.8" y2="1170"/>
+    <line class="life" x1="342.6" y1="1146" x2="342.6" y2="1170"/>
+    <line class="life" x1="477.4" y1="1146" x2="477.4" y2="1170"/>
+    <line class="life" x1="612.2" y1="1146" x2="612.2" y2="1170"/>
+    <line class="life" x1="747" y1="1146" x2="747" y2="1170"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M73 180L342.6 180" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M342.6 224L73 224" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M73 284L207.8 284" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M207.8 328L73 328" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M73 404L207.8 404" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M207.8 448L73 448" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M477.4 576L342.6 576" marker-end="url(#ah)"/>
+    <path class="edge" d="M342.6 620L207.8 620" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M207.8 664L477.4 664" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M477.4 740L342.6 740" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M342.6 852L477.4 852" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M612.2 980L747 980" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M747 1024L719 1024Q711 1024 711 1032L711 1038Q711 1046 719 1046L745 1046" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="53" y="480" width="444.4" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="356.6" y="772" width="235.2" height="48" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="407.4" y="884" width="274.8" height="48" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="415.4" y="1074" width="393.6" height="48" rx="6" stroke-width="1.2"/>
+    <rect x="8" y="16" width="130" height="112" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="16" width="130" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="63" y="53" width="20" height="20"/>
+    <text class="t" x="73" y="90" text-anchor="middle">Platform Admin</text>
+    <rect x="143" y="16" width="130" height="112" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="143" y="16" width="130" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-shield" x="198" y="37" width="20" height="20"/>
+    <text class="t" x="208" y="74" text-anchor="middle">auth-verifier</text>
+    <text class="s" x="208" y="90" text-anchor="middle">(/login + /auth/*</text>
+    <text class="s" x="208" y="106" text-anchor="middle">admin API)</text>
+    <rect x="278" y="16" width="130" height="112" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="278" y="16" width="130" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="333" y="21" width="20" height="20"/>
+    <text class="t" x="343" y="58" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="343" y="74" text-anchor="middle">vault_addr</text>
+    <text class="s" x="343" y="90" text-anchor="middle">/v1/auth/* proxy</text>
+    <text class="s" x="343" y="106" text-anchor="middle">+ /v1/transit/*,</text>
+    <text class="s" x="343" y="122" text-anchor="middle">/v1/pki/*</text>
+    <rect x="412" y="16" width="130" height="112" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="412" y="16" width="130" height="4" fill="#6e7781" clip-path="url(#c4)"/>
+    <use href="#i-server" x="467" y="53" width="20" height="20"/>
+    <text class="t" x="477" y="90" text-anchor="middle">SPIRE Server</text>
+    <rect x="547" y="16" width="130" height="112" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="547" y="16" width="130" height="4" fill="#6e7781" clip-path="url(#c5)"/>
+    <use href="#i-server" x="602" y="53" width="20" height="20"/>
+    <text class="t" x="612" y="90" text-anchor="middle">SPIRE Agent</text>
+    <rect x="682" y="16" width="130" height="112" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="682" y="16" width="130" height="4" fill="#1565c0" clip-path="url(#c6)"/>
+    <use href="#i-app" x="737" y="45" width="20" height="20"/>
+    <text class="t" x="747" y="82" text-anchor="middle">AI Agent Workload</text>
+    <text class="s" x="747" y="98" text-anchor="middle">(e.g. Mistral agent)</text>
+    <rect x="8" y="1170" width="130" height="112" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="1170" width="130" height="4" fill="#1565c0" clip-path="url(#c7)"/>
+    <use href="#i-user" x="63" y="1207" width="20" height="20"/>
+    <text class="t" x="73" y="1244" text-anchor="middle">Platform Admin</text>
+    <rect x="143" y="1170" width="130" height="112" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="143" y="1170" width="130" height="4" fill="#f14611" clip-path="url(#c8)"/>
+    <use href="#i-shield" x="198" y="1191" width="20" height="20"/>
+    <text class="t" x="208" y="1228" text-anchor="middle">auth-verifier</text>
+    <text class="s" x="208" y="1244" text-anchor="middle">(/login + /auth/*</text>
+    <text class="s" x="208" y="1260" text-anchor="middle">admin API)</text>
+    <rect x="278" y="1170" width="130" height="112" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="278" y="1170" width="130" height="4" fill="#f14611" clip-path="url(#c9)"/>
+    <use href="#i-kms" x="333" y="1175" width="20" height="20"/>
+    <text class="t" x="343" y="1212" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="343" y="1228" text-anchor="middle">vault_addr</text>
+    <text class="s" x="343" y="1244" text-anchor="middle">/v1/auth/* proxy</text>
+    <text class="s" x="343" y="1260" text-anchor="middle">+ /v1/transit/*,</text>
+    <text class="s" x="343" y="1276" text-anchor="middle">/v1/pki/*</text>
+    <rect x="412" y="1170" width="130" height="112" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="412" y="1170" width="130" height="4" fill="#6e7781" clip-path="url(#c10)"/>
+    <use href="#i-server" x="467" y="1207" width="20" height="20"/>
+    <text class="t" x="477" y="1244" text-anchor="middle">SPIRE Server</text>
+    <rect x="547" y="1170" width="130" height="112" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="547" y="1170" width="130" height="4" fill="#6e7781" clip-path="url(#c11)"/>
+    <use href="#i-server" x="602" y="1207" width="20" height="20"/>
+    <text class="t" x="612" y="1244" text-anchor="middle">SPIRE Agent</text>
+    <rect x="682" y="1170" width="130" height="112" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="682" y="1170" width="130" height="4" fill="#1565c0" clip-path="url(#c12)"/>
+    <use href="#i-app" x="737" y="1199" width="20" height="20"/>
+    <text class="t" x="747" y="1236" text-anchor="middle">AI Agent Workload</text>
+    <text class="s" x="747" y="1252" text-anchor="middle">(e.g. Mistral agent)</text>
+  </g>
+  <g id="labels">
+    <rect x="133.8" y="143" width="148" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="207.8" y="156" text-anchor="middle">0. Create PKI CA key</text>
+    <rect x="51" y="159" width="313.6" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="207.8" y="172" text-anchor="middle">ckms certificates certify --tag vault_pki_ca</text>
+    <rect x="71.7" y="203" width="272.2" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="207.8" y="216" text-anchor="middle">200 OK (key stored, tag: vault_pki_ca)</text>
+    <rect x="45.7" y="247" width="189.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="140.4" y="260" text-anchor="middle">1a. Admin login (directly)</text>
+    <rect x="25" y="263" width="230.8" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="140.4" y="276" text-anchor="middle">POST /login?realm=_ (HTTP Basic)</text>
+    <text class="lbl" x="140.4" y="320" text-anchor="middle">session cookie</text>
+    <rect x="7" y="351" width="458.5" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="236.25" y="364" text-anchor="middle">1b. Create the SPIRE server AppRole, read role_id, mint secret_id</text>
+    <rect x="58.75" y="367" width="355" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="236.25" y="380" text-anchor="middle">POST .../role/{name} · GET .../role/{name}/role-id</text>
+    <rect x="127.75" y="383" width="217" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="236.25" y="396" text-anchor="middle">POST .../role/{name}/secret-id</text>
+    <rect x="69.85" y="427" width="141.1" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="140.4" y="440" text-anchor="middle">role_id + secret_id</text>
+    <text class="nt" x="275" y="502" text-anchor="middle">Admin configures SPIRE with the role_id + secret_id</text>
+    <rect x="349.8" y="523" width="120.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="410" y="536" text-anchor="middle">2. AppRole login</text>
+    <rect x="311.85" y="539" width="196.3" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="410" y="552" text-anchor="middle">POST /v1/auth/approle/login</text>
+    <rect x="336" y="555" width="148" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="410" y="568" text-anchor="middle">{role_id, secret_id}</text>
+    <rect x="180.5" y="599" width="189.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="275.2" y="612" text-anchor="middle">proxy /v1/auth/* → /auth/*</text>
+    <text class="lbl" x="342.6" y="656" text-anchor="middle">Vault token (hvs.xxxx)</text>
+    <rect x="325.65" y="687" width="168.7" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="410" y="700" text-anchor="middle">3. Sign intermediate CA</text>
+    <rect x="284.25" y="703" width="251.5" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="410" y="716" text-anchor="middle">POST /v1/pki/root/sign-intermediate</text>
+    <rect x="301.5" y="719" width="217" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="410" y="732" text-anchor="middle">(X-Vault-Token, CSR, uri_sans)</text>
+    <text class="nt" x="474" y="794" text-anchor="middle">validate X-Vault-Token via AuthV</text>
+    <text class="nt" x="474" y="810" text-anchor="middle">(30 s cache), KMIP Certify</text>
+    <rect x="329.1" y="831" width="161.8" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="410" y="844" text-anchor="middle">signed cert + ca_chain</text>
+    <text class="nt" x="545" y="906" text-anchor="middle">4. SPIRE Agent attests to SPIRE Server</text>
+    <text class="nt" x="545" y="922" text-anchor="middle">(join_token in this demo)</text>
+    <rect x="574.55" y="943" width="210.1" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="679.6" y="956" text-anchor="middle">5. Workload API (unix socket)</text>
+    <rect x="626.3" y="959" width="106.6" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="679.6" y="972" text-anchor="middle">fetch JWT-SVID</text>
+    <rect x="546.2" y="1015" width="161.8" height="36" rx="4" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="703.0" y="1028" text-anchor="end">6. Validate SPIFFE ID,</text>
+    <text class="lbl" x="703.0" y="1044" text-anchor="end">trust domain, expiry</text>
+    <text class="nt" x="612" y="1096" text-anchor="middle">The workload&#x27;s identity is its SPIFFE SVID —</text>
+    <text class="nt" x="612" y="1112" text-anchor="middle">it never calls the KMS and holds no AppRole credentials.</text>
+  </g>
+</svg>

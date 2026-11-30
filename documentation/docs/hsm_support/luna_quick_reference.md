@@ -1,11 +1,15 @@
 # Thales Luna HSM Quick Reference
 
+![prepare_luna.sh installs the Luna Client so the KMS reaches a Luna appliance](diagrams/luna_quick_reference_overview.svg)
+
 ## Installation
 
 `.github/reusable_scripts/prepare_luna.sh` installs the Luna Client runtime (PKCS#11 library, STC soft
 token, `vtl`, `lunacm`) and its NTLS configuration on Debian/Ubuntu, on a host or in a container
 image. The Thales Luna Client is proprietary: pass the Thales tarball and the files delivered by
 the HSM administrator.
+
+![prepare_luna.sh run: install the Luna Client and verify partitions](diagrams/luna_quick_reference_prepare-script.svg)
 
 ```bash
 sudo apt-get install -y rpm2cpio cpio unzip
@@ -55,7 +59,7 @@ hsm_slot     = [0]                       # From vtl verify output
 hsm_password = ["<partition-password>"]  # Or the KMS_HSM_PASSWORD environment variable
 ```
 
-HSM keys are created sensitive by default (`ckms ... keys create`; do not pass `--sensitive false`) on partitions where
+Create HSM keys with `--sensitive` (`ckms ... keys create --sensitive`) on partitions where
 *Allow private key wrapping* is off.
 
 ## Kubernetes and logging

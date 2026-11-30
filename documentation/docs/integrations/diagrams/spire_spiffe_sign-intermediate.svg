@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="456" viewBox="0 0 820 456" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">SPIRE server logs in with AppRole and gets its intermediate CA signed</title>
+  <desc id="d">The SPIRE server posts role_id and secret_id to the KMS, which proxies to auth-verifier and returns a Vault token. The server then requests sign-intermediate with the token; the KMS validates the token through auth-verifier (30 s cache), performs a KMIP Certify and returns the certificate chain.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="8" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="290" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="572" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="128" y1="68" x2="128" y2="432"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="432"/>
+    <line class="life" x1="692" y1="68" x2="692" y2="432"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M128 120L410 120" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 164L692 164" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M692 208L128 208" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M128 284L410 284" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M410 396L128 396" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="424" y="316" width="321" height="48" rx="6" stroke-width="1.2"/>
+    <rect x="8" y="16" width="240" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="16" width="240" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <use href="#i-server" x="68" y="34" width="20" height="20"/>
+    <text class="t" x="96" y="49">SPIRE Server</text>
+    <rect x="290" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="290" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="358" y="34" width="20" height="20"/>
+    <text class="t" x="386" y="49">Eviden KMS</text>
+    <rect x="572" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="572" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-shield" x="629" y="34" width="20" height="20"/>
+    <text class="t" x="657" y="49">auth-verifier</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="269.0" y="96" text-anchor="middle">POST /v1/auth/approle/login</text>
+    <text class="lbl" x="269.0" y="112" text-anchor="middle">{role_id, secret_id}</text>
+    <text class="lbl" x="551.0" y="156" text-anchor="middle">proxy /v1/auth/*</text>
+    <text class="lbl" x="410.0" y="200" text-anchor="middle">{&quot;auth&quot;:{&quot;client_token&quot;:&quot;hvs.xxxx&quot;, ...}}</text>
+    <text class="lbl" x="269.0" y="244" text-anchor="middle">POST /v1/pki/root/sign-intermediate</text>
+    <text class="lbl" x="269.0" y="260" text-anchor="middle">X-Vault-Token: hvs.xxxx</text>
+    <text class="lbl" x="269.0" y="276" text-anchor="middle">{csr, uri_sans, common_name, ttl}</text>
+    <text class="nt" x="584" y="338" text-anchor="middle">validate X-Vault-Token via AuthV (30 s cache)</text>
+    <text class="nt" x="584" y="354" text-anchor="middle">KMIP Certify using vault_pki_ca_key_label</text>
+    <rect x="98.4" y="375" width="341.2" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="269" y="388" text-anchor="middle">{&quot;data&quot;:{&quot;certificate&quot;,&quot;issuing_ca&quot;,&quot;ca_chain&quot;}}</text>
+  </g>
+</svg>

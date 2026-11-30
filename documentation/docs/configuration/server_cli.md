@@ -488,6 +488,11 @@ Options:
 
           [env: KMS_GOOGLE_CSE_MIGRATION_KEY=]
 
+      --google-cse-privileged-users <GOOGLE_CSE_PRIVILEGED_USERS>
+          Emails (`IdP` `email`/`google_email` claim) allowed to call privilegedwrap, privilegedunwrap and privilegedprivatekeydecrypt. Empty: only whitelisted KACLS migration tokens are accepted on privilegedunwrap
+
+          [env: KMS_GOOGLE_CSE_PRIVILEGED_USERS=]
+
       --azure-ekm-enable
           This setting turns on/off the endpoints handling Azure EKM features
 
@@ -550,10 +555,10 @@ Options:
 
       --otlp <OTLP>
           The OTLP collector URL for gRPC
-          (for instance, <https://localhost:4317>)
+          (for instance, <http://localhost:4317>)
           If not set, the telemetry system will not be initialized.
-          Must use https:// in production.
-          Use --otlp-allow-insecure to permit plaintext http:// connections.
+          https:// is not supported by this build: use a local or sidecar collector.
+          Plaintext http:// connections require --otlp-allow-insecure.
 
           [env: KMS_OTLP_URL=]
 
@@ -1005,6 +1010,54 @@ Options:
 
           [env: KMS_AUDIT_FAILURE_MODE=]
           [default: continue]
+
+      --audit-fail-closed
+          Fail-closed audit: refuse any operation whose audit record cannot be stored.
+
+          When set, every request first writes an `audit:intent` record and waits for it
+          to be durably stored (file `fsync` / PostgreSQL commit). If that fails, the server
+          returns HTTP 503 / KMIP `OperationFailed` and runs nothing. The outcome record is
+          then awaited too. The server refuses to start on a broken audit hash chain.
+          This supersedes `--audit-failure-mode`.
+
+          [env: KMS_AUDIT_FAIL_CLOSED=]
+
+      --audit-max-backlog <AUDIT_MAX_BACKLOG>
+          Audit backlog (queued writer messages) at which `/health` reports the audit
+          pipeline as down.
+
+          `0` (the default) means the full `--audit-channel-capacity`. Otherwise it must be
+          between 1 and `--audit-channel-capacity`.
+
+          [env: KMS_AUDIT_MAX_BACKLOG=]
+          [default: 0]
+
+      --audit-signing-key <AUDIT_SIGNING_KEY>
+          UID of the EC private key that signs checkpoints (ECDSA, SHA-256).
+
+          Setting it enables checkpoints. The key must be usable for Sign by the server's
+          default username (`--default-username`). Verify with `ckms audit verify
+          --checkpoint-key <public key PEM>`.
+
+          [env: KMS_AUDIT_SIGNING_KEY=]
+
+      --audit-checkpoint-events <AUDIT_CHECKPOINT_EVENTS>
+          Write a checkpoint after this many audit events.
+
+          [env: KMS_AUDIT_CHECKPOINT_EVENTS=]
+          [default: 1000]
+
+      --audit-checkpoint-seconds <AUDIT_CHECKPOINT_SECONDS>
+          Write a checkpoint at least this often (seconds) when new events exist.
+
+          [env: KMS_AUDIT_CHECKPOINT_SECONDS=]
+          [default: 300]
+
+      --audit-tsa-url <AUDIT_TSA_URL>
+          URL of an RFC 3161 time-stamping authority; each checkpoint signature is
+          timestamped through it. Requires `--audit-signing-key`.
+
+          [env: KMS_AUDIT_TSA_URL=]
 
       --crl-default-validity-days <CRL_DEFAULT_VALIDITY_DAYS>
           Default CRL validity period in days for CA certificates managed by this server.

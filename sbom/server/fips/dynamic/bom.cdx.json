@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:fd5b2427-f9f7-4a87-bd25-54a43976ceb7",
+  "serialNumber": "urn:uuid:17282228-02ae-4dee-9af6-04dfc09bcd59",
   "metadata": {
-    "timestamp": "2026-11-27T11:11:23.500264+00:00",
+    "timestamp": "2026-11-30T07:12:04.759990+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,19 +24,19 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/n86j578nax13gjvrc5h2cdymam11hzvj-cosmian-kms-server-dynamic-5.29.0.drv",
+      "bom-ref": "/nix/store/aljrk299wkhyaq1pc072x91yviqb77n4-cosmian-kms-server-dynamic-5.30.0.drv",
       "name": "cosmian-kms-server-dynamic",
-      "version": "5.29.0",
-      "purl": "pkg:nix/cosmian-kms-server-dynamic@5.29.0",
-      "cpe": "cpe:2.3:a:cosmian-kms-server-dynamic:cosmian-kms-server-dynamic:5.29.0:*:*:*:*:*:*:*",
+      "version": "5.30.0",
+      "purl": "pkg:nix/cosmian-kms-server-dynamic@5.30.0",
+      "cpe": "cpe:2.3:a:cosmian-kms-server-dynamic:cosmian-kms-server-dynamic:5.30.0:*:*:*:*:*:*:*",
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/2z44qmm235w2faawa8yjlbim25kjcjzb-cosmian-kms-server-dynamic-5.29.0"
+          "value": "/nix/store/kqags4z76a954mvwh0pbjkwmnmrgs7wn-cosmian-kms-server-dynamic-5.30.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/n86j578nax13gjvrc5h2cdymam11hzvj-cosmian-kms-server-dynamic-5.29.0.drv"
+          "value": "/nix/store/aljrk299wkhyaq1pc072x91yviqb77n4-cosmian-kms-server-dynamic-5.30.0.drv"
         }
       ]
     }
@@ -163,7 +163,7 @@
     },
     {
       "type": "library",
-      "bom-ref": "/nix/store/agm5k2anhb4v4px13lac7bcsa7g7kh7a-openssl-3.6.5.drv",
+      "bom-ref": "/nix/store/szr0655b6z79plwvrmsjw871pcybcd9r-openssl-3.6.5.drv",
       "name": "openssl",
       "version": "3.6.5",
       "purl": "pkg:nix/openssl@3.6.5",
@@ -171,11 +171,11 @@
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/d7da8bvb5535wiw8iqcpapbik1drligb-openssl-3.6.5"
+          "value": "/nix/store/l6yd47vm4zwc9mmgs99kdhmy1cwy7m2z-openssl-3.6.5"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/agm5k2anhb4v4px13lac7bcsa7g7kh7a-openssl-3.6.5.drv"
+          "value": "/nix/store/szr0655b6z79plwvrmsjw871pcybcd9r-openssl-3.6.5.drv"
         },
         {
           "name": "cosmian:sbom:cpe_match",
@@ -25072,9 +25072,9 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/n86j578nax13gjvrc5h2cdymam11hzvj-cosmian-kms-server-dynamic-5.29.0.drv",
+      "ref": "/nix/store/aljrk299wkhyaq1pc072x91yviqb77n4-cosmian-kms-server-dynamic-5.30.0.drv",
       "dependsOn": [
-        "/nix/store/agm5k2anhb4v4px13lac7bcsa7g7kh7a-openssl-3.6.5.drv"
+        "/nix/store/szr0655b6z79plwvrmsjw871pcybcd9r-openssl-3.6.5.drv"
       ]
     },
     {
@@ -25093,7 +25093,7 @@
       "ref": "/nix/store/f4gxp7xg2w1y7i9cr1844a2jfb8d3yrk-libunistring-1.0.drv"
     },
     {
-      "ref": "/nix/store/agm5k2anhb4v4px13lac7bcsa7g7kh7a-openssl-3.6.5.drv",
+      "ref": "/nix/store/szr0655b6z79plwvrmsjw871pcybcd9r-openssl-3.6.5.drv",
       "dependsOn": [
         "/nix/store/9lj1q8k38i7k8z4isnhb5j1h4n2hhjzm-glibc-2.34-210.drv"
       ]

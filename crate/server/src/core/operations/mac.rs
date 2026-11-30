@@ -438,8 +438,8 @@ fn aes_mac_mode(parameters: Option<&CryptographicParameters>) -> KResult<Option<
     Ok(Some(mode))
 }
 
-/// NIST SP 800-131A r2 §10: a key under 112 bits is disallowed for HMAC generation (Table 9),
-/// while verification with such a legacy key stays acceptable.
+/// NIST SP 800-131A r2 §10: a key under 112 bits is disallowed for HMAC generation (Table 9);
+/// the pedantic FIPS provider (`hmac-key-check`) also refuses verification with it.
 fn ensure_hmac_generation_key_length(key: &[u8]) -> KResult<()> {
     const MIN_KEY_LENGTH: usize = 14;
     if !is_fips_build() {
@@ -862,7 +862,7 @@ mod tests {
     }
 
     /// A FIPS build refuses to generate an HMAC with a key under 112 bits (NIST SP 800-131A r2
-    /// Table 9); verification with such a legacy key stays possible.
+    /// Table 9); the pedantic provider (`hmac-key-check`) also refuses verification.
     #[cfg(not(feature = "non-fips"))]
     #[tokio::test]
     async fn test_server_hmac_generation_needs_a_112_bit_key() -> KResult<()> {
@@ -1365,7 +1365,11 @@ mod tests {
                 .unwrap()
         {
             let computed = compute_hmac(&v.key, &v.msg, v.hash);
-            if v.valid {
+            if cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::is_fips_build()
+                && v.key.len() < 14
+            {
+                assert!(computed.is_err(), "{} ({})", v.id, v.source);
+            } else if v.valid {
                 let computed = computed.unwrap_or_else(|e| panic!("{} ({}): {e}", v.id, v.source));
                 assert_eq!(
                     computed.get(..v.tag.len()),

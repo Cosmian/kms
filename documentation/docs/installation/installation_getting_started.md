@@ -12,12 +12,16 @@ If you wish to change the database configuration, please refer to the [database 
 
 For high availability and scalability, refer to the [High Availability Guide](./high_availability_mode.md).
 
+![Installing Eviden KMS: verified release packages or container images](diagrams/installation_getting_started_overview.svg)
+
 ## Verifying release signatures
 
 All Eviden KMS release packages (DEB, RPM, APK, DMG) are GPG-signed.
 Each package is accompanied by a `.asc` signature file that can be used to verify its authenticity and integrity.
 For Alpine `.apk` packages this is the only authenticity check: they are not signed with an `abuild` key,
 so `apk` must be run with `--allow-untrusted` and cannot verify them itself.
+
+![Verifying the GPG signature of a downloaded release package](diagrams/installation_getting_started_signature-check.svg)
 
 ### Import the Eviden public key**
 

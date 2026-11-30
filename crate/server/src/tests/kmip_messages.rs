@@ -17,7 +17,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
             CryptographicAlgorithm, CryptographicParameters, OperationEnumeration,
             RecommendedCurve, UniqueIdentifier,
         },
-        requests::{create_ec_key_pair_request, symmetric_key_create_request},
+        requests::{EcKeyUsage, create_ec_key_pair_request, symmetric_key_create_request},
     },
     ttlv::to_ttlv,
 };
@@ -556,6 +556,7 @@ async fn test_kmip_messages() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::CURVE25519,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;

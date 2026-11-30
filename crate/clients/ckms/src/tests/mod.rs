@@ -7,9 +7,11 @@ mod ensure_binary;
 #[cfg(all(feature = "non-fips", not(target_os = "windows")))]
 mod access;
 mod attributes;
+mod audit;
 #[cfg(not(target_os = "windows"))]
 #[cfg(feature = "non-fips")]
 mod auth_tests;
+mod bench_cek_switch;
 mod certificates;
 #[cfg(feature = "non-fips")]
 mod cover_crypt;
@@ -38,6 +40,7 @@ mod query;
 mod rbac_tests;
 mod rng;
 mod rsa;
+mod secret_backend_tests;
 mod secret_data;
 mod security;
 mod shared;

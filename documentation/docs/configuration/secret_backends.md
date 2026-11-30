@@ -3,23 +3,13 @@
 Store sensitive configuration values — database passwords, API keys, tokens — in
 an external secret manager instead of plain text in the KMS TOML config file.
 
+![KMS resolves secret:// URIs from one external backend at startup](diagrams/secret_backends_overview.svg)
+
 ## How it works
 
-```mermaid
-sequenceDiagram
-    participant Operator
-    participant KMS Server
-    participant Secret Backend
+![Secret URI resolution at server startup](diagrams/secret_backends_uri-resolution.svg)
 
-    Operator->>KMS Server: cosmian_kms --backend vault -c kms.toml
-    KMS Server->>KMS Server: Parse TOML, find secret:// URIs
-    KMS Server->>Secret Backend: Resolve each secret:// URI
-    Secret Backend-->>KMS Server: Return plaintext value
-    KMS Server->>KMS Server: Replace URIs with values, apply config
-    KMS Server->>Operator: Server ready
-```
-
-1. In your `kms.toml`, replace any sensitive value with a `secret://...` URI.
+1. In your `kms.toml` (or, for the clients, `ckms.toml` — see [Client configuration](#client-configuration-ckmstoml)), replace any sensitive value with a `secret://...` URI.
 2. Start the KMS with `--backend <backend>` (or set `KMS_SECRET_BACKEND` env var).
 3. At startup the KMS resolves every `secret://` URI **once**, then applies the config normally.
 
@@ -185,7 +175,47 @@ cosmian_kms --backend cosmian-kms -c /etc/cosmian/kms.toml
 
 ---
 
+## Client configuration (ckms.toml)
+
+The same `secret://` URIs work in `ckms.toml`, for `ckms`, for the PKCS#11 library
+(Oracle TDE, SAP ASE, …) and for the CNG key storage provider.
+
+- Select the backend with the `CKMS_SECRET_BACKEND` environment variable
+  (`vault | aws-ssm | azure-kv | cosmian-kms`). There is no command-line flag, and
+  `KMS_SECRET_BACKEND` only applies to the server.
+- The backend credentials use the same environment variables as the server
+  (`VAULT_ADDR`, `VAULT_TOKEN`, `AWS_*`, `AZURE_*`, `COSMIAN_KMS_SECRET_TOKEN`, …).
+
+```toml
+[http_config]
+server_url = "https://kms.example.com"
+access_token = "secret://secret/kms/ckms#token"
+tls_client_pkcs12_path = "/path/to/client.p12"
+tls_client_pkcs12_password = "secret://secret/kms/ckms#p12_password"
+```
+
+```bash
+export CKMS_SECRET_BACKEND=vault
+export VAULT_ADDR=https://vault.example.com:8200
+export VAULT_TOKEN=...
+ckms sym keys create
+```
+
+Values are resolved in memory each time the configuration is loaded and are never written back:
+fields a command does not change keep their `secret://` references in the file. `ckms logout`
+and a token obtained by `ckms login` replace the value of the field they change (`access_token`,
+`refresh_token`). When `CKMS_SECRET_BACKEND` is unset, `secret://` strings are used
+as they are. A secret that cannot be fetched is an error (for the PKCS#11 library,
+`CKR_FUNCTION_FAILED` with the reason in the library log).
+
+For the PKCS#11 library running inside Oracle, set these variables in the Oracle process
+environment: see [Making variables persistent for the Oracle Database process](../integrations/databases/oracle_tde.md#making-variables-persistent-for-the-oracle-database-process-linux).
+
+---
+
 ## Vault-compatible KV Secret Store
+
+For an end-to-end walkthrough with the `bao` CLI, see [OpenBao, Part 2](../integrations/openbao.md#part-2--use-the-kms-as-a-kv-v2-secret-store). To publish credentials rotated outside the KMS to this store, see [SSH certificates and external secret rotation](../integrations/ssh_certificates_and_secret_rotation.md#rotate-an-external-credential-and-publish-it-to-kv).
 
 The KMS can expose a Vault KV v2-compatible secret store backed by KMIP `SecretData` objects. Enable it in the server configuration:
 
@@ -250,19 +280,7 @@ The `BAO_TOKEN` is a Vault token that a verifier configured with `vault_auth_ver
 - Machines: `BAO_ADDR=<KMS> bao write auth/approle/login role_id=<ROLE_ID> secret_id=<SECRET_ID>`.
 - The KMS identity is `spire:userpass:<realm>:<user>` for users and `spire:<role>` for AppRoles.
 
-```mermaid
-sequenceDiagram
-    participant User as bao CLI
-    participant Kms as Eviden KMS
-    participant Verifier as Auth Verifier or OpenBao
-    User->>Kms: POST /v1/auth/userpass/login/alice
-    Kms->>Verifier: forwarded unchanged
-    Verifier-->>User: token (through the KMS)
-    User->>Kms: PUT /v1/kv/data/app<br/>X-Vault-Token
-    Kms->>Verifier: GET /v1/auth/token/lookup-self
-    Verifier-->>Kms: entity_id
-    Kms-->>User: 200
-```
+![OpenBao-compatible login and KV request proxied through the KMS](diagrams/secret_backends_token-proxy.svg)
 
 The OpenBao CLI integration test runs in CI with both FIPS and non-FIPS builds. It covers the operations listed above, but does not claim full Vault KV v2 API parity. Partial updates (`kv patch`) and version-targeted delete/undelete/destroy operations are not implemented.
 

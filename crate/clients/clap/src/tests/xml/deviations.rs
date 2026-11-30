@@ -155,6 +155,12 @@ const DIGEST_KFT_10: &str = "SERVER BUG: KMIP 1.0 Digest (Table 58) is Hashing A
 /// Accepted single-check deviations. Add a row only with a concrete cause; a row that a
 /// passing vector does not use fails the run.
 pub(crate) const DEVIATIONS: &[Deviation] = &[
+    dev(
+        "TC-PGP-1-14",
+        3,
+        "get_attribute_list.names",
+        PGP_REGISTER_USAGE_MASK,
+    ),
     dev("CS-BC-M-13-13", 1, "encrypt.iv", RANDOM_IV),
     dev("CS-BC-M-13-14", 1, "encrypt.iv", RANDOM_IV),
     dev("CS-BC-M-13-20", 1, "encrypt.iv", RANDOM_IV),
@@ -461,9 +467,13 @@ const PKCS12_PASSWORD_LINK: &str = "DEVIATION: Register of a PKCS#12 private key
                                     are also expected flat (as TC-IMPEXP-5-20)";
 const PGP_ALT_NAMES: &str = "registers a PGP Key with four Alternative Name instances (KMIP 2.1 \
                              Table 32: multiple instances permitted); the library Attributes hold \
-                             one (2.x: \"duplicate field `AlternativeName`\") and Register of a \
-                             PGP Key is refused (\"Register is not yet supported for objects of \
-                             type : PGPKey\")";
+                             one (2.x: \"duplicate field `AlternativeName`\")";
+const PGP_REGISTER_USAGE_MASK: &str = "the server gives a registered PGP Key a Cryptographic Usage \
+                                       Mask when the request has none (pgp_ops, as for Import); \
+                                       the vector's Get Attribute List does not list it";
+const PGP_REGISTER_GET_1X: &str = "Register of a PGP Key succeeds, but Get of it in KMIP 1.4 \
+                                    fails: the server cannot encode the OpenPGP Key Format Type \
+                                    in KMIP 1.x";
 const OTP: &str = "One Time Pad scenario: TC-OTP-SETUP-n-13 registers a OneTimePad Secret Data, \
                    each TC-OTP-n first Locates it by name (the SETUP file runs after it, and a \
                    Locate expectation may not introduce placeholders), then Encrypts with it: the \
@@ -980,8 +990,8 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
     ("TC-PKCS12-2-20", "password object", PKCS12_PASSWORD_LINK),
     (
         "TC-PGP-1-14",
-        "Register is not yet supported for objects of type : PGPKey",
-        PGP_ALT_NAMES,
+        "Key Format Type: OpenPgpSecretKey, is not supported in KMIP 1.4",
+        PGP_REGISTER_GET_1X,
     ),
     (
         "TC-PGP-1-20",

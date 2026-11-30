@@ -7,6 +7,8 @@ Eviden provides two deployment modes for Oracle TDE integration:
 1. **Oracle Key Vault + HSM Mode**: Uses Oracle Key Vault as an intermediary with HSM as Root-of-Trust
 2. **Direct HSM Mode**: Direct communication between Oracle Database and HSM via PKCS#11 interface
 
+![Oracle TDE reaches Eviden KMS and the HSM in two modes](diagrams/oracle_tde_overview.svg)
+
 ## Mode 1: Oracle Key Vault + HSM Integration
 
 **Oracle Key Vault** centralizes encryption key management, offering secure storage and distribution for Oracle databases and enterprise applications. It uses `wallets` to the crucial TDE `master key` which acts as the `Key-Encryption-Key (KEK)` for TDE. The `master key` is stored in a `wallet` that is protected by a password. This `wallet` provides a secure and centralized location for managing encryption keys.
@@ -25,31 +27,7 @@ What Eviden provides is:
 
 <div align="center">
 
-```mermaid
-graph TD
-    subgraph oracle_db[Oracle Database]
-        okvclient[okvclient.jar]
-        dek[Encryption Keys
-        encrypted by
-        TDE Master Key]
-    end
-    okvclient -- OKV endpoint --> OKV
-    subgraph OKV[Oracle Key Vault]
-        subgraph hsm_client[Eviden HSM client]
-            kms_client[Eviden KMS client]
-            pkcs11_lib[libcosmian_pkcs11.so]
-        end
-        subgraph wallet[Wallet protected by HSM]
-            tde[TDE Master Key]
-        end
-        tde --> hsm_client
-    end
-    kms_client -- REST API --> KMS[Eviden KMS Server]
-    KMS --> HSM
-    subgraph HSM[HSM]
-        kek[Wallet Encryption Key]
-    end
-```
+![Oracle Key Vault integration: TDE master key protected by an HSM wallet](diagrams/oracle_tde_okv-architecture.svg)
 
 </div>
 
@@ -109,63 +87,14 @@ This approach eliminates Oracle Key Vault from the architecture, reducing comple
 
 <div align="center">
 
-```mermaid
-graph TD
-    subgraph oracle_server[Oracle Database Server]
-        subgraph oracle_db[Oracle Database]
-            tde_engine[TDE Engine]
-            dek[Data Encryption Keys
-            encrypted by
-            TDE Master Key]
-        end
-        pkcs11[Eviden PKCS#11 Library
-        libcosmian_pkcs11.so]
-    end
-    tde_engine -- PKCS#11 --> pkcs11
-    pkcs11 -- REST API --> KMS[Eviden KMS Server]
-    KMS --> HSM
-    subgraph HSM[HSM]
-        master_key[TDE Master Key]
-    end
-```
+![Oracle TDE with the Eviden PKCS#11 library and an HSM-held master key](diagrams/oracle_tde_pkcs11-architecture.svg)
 
 </div>
 ### Direct PKCS#11 End-to-End Workflow
 
 The sequence diagram below shows how Oracle TDE interacts with `libcosmian_pkcs11.so`, which translates PKCS#11 calls into KMIP requests over HTTPS (`/kmip` or `/kmip/2_1`) to Eviden KMS, persisting key state in the KMS database backend:
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant ORA as Oracle Database (TDE Engine)
-    participant P11 as cosmian_pkcs11 (libcosmian_pkcs11.so)
-    participant KMS as Eviden KMS Server
-    participant DB as KMS Database Backend (PostgreSQL / MySQL / SQLite / Redis)
-
-    Note over ORA,P11: Keystore Initialization
-    ORA->>P11: C_Initialize & C_OpenSession
-    P11->>P11: Read ckms.toml (KMS URL, credentials)
-    P11-->>ORA: CKR_OK
-    ORA->>P11: C_Login (User PIN)
-    P11-->>ORA: CKR_OK
-
-    Note over ORA,DB: TDE Master Key Creation & Management
-    ORA->>P11: C_GenerateKey (AES-256 Master Key, CKA_LABEL="ORACLE_TDE_...")
-    P11->>KMS: POST /kmip (KMIP Create Request: AES-256 SymmetricKey)
-    KMS->>DB: Store encrypted key & attributes
-    DB-->>KMS: Key UID persisted
-    KMS-->>P11: KMIP Create Response (Unique Identifier)
-    P11-->>ORA: PKCS#11 Object Handle (CKR_OK)
-
-    Note over ORA,DB: Column / Tablespace Encryption Key Wrapping
-    ORA->>P11: C_EncryptInit & C_Encrypt (Wrap DEK with Master Key)
-    P11->>KMS: POST /kmip (KMIP Encrypt Request with key UID and DEK)
-    KMS->>DB: Fetch Master Key (via ObjectCache / DB)
-    DB-->>KMS: Encrypted Master Key
-    KMS->>KMS: Encrypt DEK
-    KMS-->>P11: KMIP Encrypt Response (Ciphertext data)
-    P11-->>ORA: Encrypted DEK stored in Oracle dictionary
-```
+![Oracle TDE with PKCS#11: keystore initialization, master key and DEK wrapping](diagrams/oracle_tde_pkcs11-sequence.svg)
 
 ### Direct HSM Configuration
 
@@ -438,6 +367,7 @@ supports two modes, controlled by `pkcs11_use_pin_as_access_token` in `ckms.toml
 |----------------------------------|----------|
 | `false` (default) | `C_Login` accepts any PIN without validation and returns `CKR_OK`. The value `hsm_identity_pass` is a self-documenting placeholder — any non-empty string works. KMS authentication uses credentials from `ckms.toml`. |
 | `true` | `C_Login` treats the PIN as a short-lived OIDC/JWT bearer token forwarded to the KMS REST API. No credentials are stored in `ckms.toml`; Oracle supplies the token at keystore-open time. |
+| `true` + `[http_config.cosmian_conf]` | `C_Login` treats a PIN of the form `"<user>:<password>"` as a login/password checked by the Cosmian Auth Verifier (realm from `cosmian_conf`) and uses the JWT it issues. A PIN without `:` is still a JWT. See [Auth Verifier login/password](#auth-verifier-loginpassword). |
 
 **Bearer token mode** (`pkcs11_use_pin_as_access_token = true`):
 
@@ -880,6 +810,7 @@ This mode keeps **zero credentials** in `ckms.toml`. Instead, when Oracle opens 
 | **0 — No auth** | none | library load | no-op |
 | **1 — Static token / TLS cert** | token or cert paths | library load | no-op |
 | **2 — OIDC dynamic token** | **none** (flag only) | `C_Login` call | validates + uses token |
+| **2b — Auth Verifier login** | **none** (flag + `[http_config.cosmian_conf]`) | `C_Login` call | PIN `<user>:<password>` → Auth Verifier login → uses the JWT |
 
 #### `ckms.toml` for mode 2
 
@@ -917,6 +848,42 @@ EOF
 - Each keystore open requires a fresh token from the IdP; expired tokens are rejected (`401 Unauthorized` from KMS → `C_Login` failure).
 - An empty `IDENTIFIED BY` string returns `CKR_PIN_INCORRECT` (Oracle: `ORA-28354`).
 - Use `ckms pkcs11 verify --token <JWT>` to test the full flow end-to-end; see [Verifying the library loads correctly](#verifying-the-library-loads-correctly).
+
+### Auth Verifier login/password
+
+This mode lets the DBA open the keystore with a **user name and password** checked by the Cosmian Auth Verifier, instead of a pre-issued JWT. The library logs in to the Auth Verifier at `C_Login`, receives a JWT and uses it as the bearer token toward the KMS. The password is not kept.
+
+`ckms.toml`:
+
+```toml
+pkcs11_use_pin_as_access_token = true
+
+[http_config]
+server_url = "https://kms.example.com:9998"
+
+[http_config.cosmian_conf]
+server_url = "https://auth.example.com"
+realm = "kms"
+```
+
+The KMS must be configured with an `[auth_verifier]` section for the same realm; see [Authentication](../../configuration/authentication.md).
+
+Oracle SQL (the double quotes are needed because of the `:`):
+
+```sql
+ADMINISTER KEY MANAGEMENT SET KEYSTORE OPEN IDENTIFIED BY "kms-user:password";
+```
+
+Rules:
+
+- The PIN is split on the **first** `:`: the password may contain `:`, the user name may not.
+- A PIN without `:` is still treated as a JWT (previous section).
+- The JWT lives as long as the realm session (`session_max_age_seconds`). After it expires, KMS operations fail until the keystore is closed and opened again.
+- TOTP is not supported. A realm that requires TOTP for the user is refused.
+- A wrong password, an empty user or password, or a missing `[http_config.cosmian_conf]` returns `CKR_PIN_INCORRECT`; the reason is written to the library log, without the password.
+- The Auth Verifier URL must use `https` (plain `http` only for `localhost`).
+
+Check the flow with `ckms pkcs11 verify --dll <path> --token "kms-user:password"`; see [Verifying the library loads correctly](#verifying-the-library-loads-correctly).
 
 ### TLS Client Certificate Authentication (Recommended for Production)
 

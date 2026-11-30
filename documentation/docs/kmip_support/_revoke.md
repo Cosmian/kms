@@ -1,5 +1,7 @@
 # Revoke
 
+![Revoke: permission check, state transition by reason, stored reason for CRLs](diagrams/revoke_overview.svg)
+
 ## Specification
 
 This operation requests the server to revoke a Managed Cryptographic Object or an Opaque Object.

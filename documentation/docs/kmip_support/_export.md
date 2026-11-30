@@ -1,5 +1,7 @@
 # Export
 
+![Export: object lookup, permission check and formatted response](diagrams/export_overview.svg)
+
 ## Specification
 
 This operation requests that the server returns a Managed Object specified by its Unique Identifier, together with its

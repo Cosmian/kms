@@ -2279,24 +2279,22 @@ async fn repro_issue_909_get_on_star_bypasses_import_gate() -> KResult<()> {
     Ok(())
 }
 
-/// An Undo batch never "undoes" a Crypto Officer ceremony split: the split removes the
-/// source key, so deleting the shares would lose the key. The item keeps `Success` and
-/// its shares are kept.
+/// An Undo batch refuses a Crypto Officer ceremony split before it runs: the split removes the
+/// source key, so it cannot be reverted. The source key is untouched.
 #[cfg(feature = "non-fips")]
 #[tokio::test]
-async fn test_undo_keeps_ceremony_split_key_shares() -> KResult<()> {
+async fn test_undo_refuses_ceremony_split_key() -> KResult<()> {
     use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_0::{
             kmip_messages::{
                 RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
                 ResponseMessageBatchItemVersioned,
             },
-            kmip_types::{BatchErrorContinuationOption, ProtocolVersion, ResultStatusEnumeration},
+            kmip_types::{
+                BatchErrorContinuationOption, ErrorReason, ProtocolVersion, ResultStatusEnumeration,
+            },
         },
-        kmip_2_1::{
-            kmip_messages::RequestMessageBatchItem,
-            kmip_operations::{Get, Operation},
-        },
+        kmip_2_1::{kmip_messages::RequestMessageBatchItem, kmip_operations::Operation},
     };
 
     let provisioner = "admin";
@@ -2304,9 +2302,6 @@ async fn test_undo_keeps_ceremony_split_key_shares() -> KResult<()> {
     let kms = ceremony_kms(officers.iter().map(|o| (*o).to_owned()).collect()).await?;
     let key_uid = create_key(&kms, provisioner).await?;
 
-    let item = |operation| {
-        RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(operation)))
-    };
     let response = kms
         .message(
             RequestMessage {
@@ -2315,48 +2310,41 @@ async fn test_undo_keeps_ceremony_split_key_shares() -> KResult<()> {
                         protocol_version_major: 2,
                         protocol_version_minor: 1,
                     },
-                    batch_count: 2,
+                    batch_count: 1,
                     batch_error_continuation_option: Some(BatchErrorContinuationOption::Undo),
                     ..Default::default()
                 },
-                batch_item: vec![
-                    item(Operation::CreateSplitKey(Box::new(CreateSplitKey {
-                        object_type: ObjectType::SymmetricKey,
-                        unique_identifier: Some(UniqueIdentifier::TextString(key_uid)),
-                        split_key_parts: 3,
-                        split_key_threshold: 3,
-                        split_key_method: SplitKeyMethod::XOR,
-                        prime_field_size: None,
-                        attributes: None,
-                        protection_storage_masks: None,
-                    }))),
-                    item(Operation::Get(Get {
-                        unique_identifier: Some(UniqueIdentifier::TextString(
-                            "undo-ceremony-missing".to_owned(),
-                        )),
-                        ..Default::default()
-                    })),
-                ],
+                batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
+                    RequestMessageBatchItem::new(Operation::CreateSplitKey(Box::new(
+                        CreateSplitKey {
+                            object_type: ObjectType::SymmetricKey,
+                            unique_identifier: Some(UniqueIdentifier::TextString(key_uid.clone())),
+                            split_key_parts: 3,
+                            split_key_threshold: 3,
+                            split_key_method: SplitKeyMethod::XOR,
+                            prime_field_size: None,
+                            attributes: None,
+                            protection_storage_masks: None,
+                        },
+                    ))),
+                ))],
             },
             &UserId::from(provisioner),
         )
         .await?;
 
-    let Some(ResponseMessageBatchItemVersioned::V21(split)) = response.batch_item.first() else {
-        panic!("expected a KMIP 2.1 response item");
+    let [ResponseMessageBatchItemVersioned::V21(split)] = response.batch_item.as_slice() else {
+        panic!("expected one KMIP 2.1 response item");
     };
-    assert_eq!(split.result_status, ResultStatusEnumeration::Success);
-    let Some(Operation::CreateSplitKeyResponse(shares)) = &split.response_payload else {
-        panic!("expected a Create Split Key response");
-    };
-    assert_eq!(shares.unique_identifier.len(), 3);
-    for share in &shares.unique_identifier {
-        let share = uid_string(share)?;
-        assert!(
-            kms.database.retrieve_object(&share).await?.is_some(),
-            "share {share} must be kept"
-        );
-    }
+    assert_eq!(
+        split.result_status,
+        ResultStatusEnumeration::OperationFailed
+    );
+    assert_eq!(
+        split.result_reason,
+        Some(ErrorReason::Operation_Not_Supported)
+    );
+    assert!(kms.database.retrieve_object(&key_uid).await?.is_some());
     Ok(())
 }
 
@@ -2448,6 +2436,45 @@ async fn test_ceremony_verification_fails_secure_on_ceremony_keys_mismatch() -> 
     assert!(
         !kms_b.is_crypto_officer(&UserId::from(alice)).await?,
         "a ceremony_keys mismatch must be treated as 'not an active CO', not a hard error"
+    );
+    Ok(())
+}
+
+/// Under a global `require_ceremony`, only CO candidates (and the `default_username`
+/// provisioning identity) get a ceremony split: a user who merely holds the `Create` right gets
+/// an ordinary split that they own, and cannot route a key they know through the ceremony.
+///
+/// Guards: #1500 R-04
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_global_ceremony_non_candidate_split_is_ordinary() -> KResult<()> {
+    let candidates = ["alice@example.com", "carol@example.com", "dave@example.com"];
+    let mallory = "mallory@example.com";
+    let kms = ceremony_kms(candidates.iter().map(|c| (*c).to_owned()).collect()).await?;
+
+    // Mallory holds the global `Create` grant that `enforce_create_permission` accepts.
+    kms.database
+        .grant_operations(
+            "*",
+            &UserId::from(mallory),
+            std::collections::HashSet::from([KmipOperation::Create]),
+        )
+        .await?;
+
+    let key_uid = create_key(&kms, mallory).await?;
+    let share_uids = Box::pin(split_key(&kms, mallory, &key_uid, 3)).await?;
+    assert_eq!(share_uids.len(), 3);
+    for share_uid in &share_uids {
+        let owm = kms
+            .database
+            .retrieve_object(share_uid)
+            .await?
+            .ok_or_else(|| KmsError::ItemNotFound(share_uid.clone()))?;
+        assert_eq!(owm.owner(), mallory, "an ordinary split keeps the shares");
+    }
+    assert!(
+        kms.database.retrieve_object(&key_uid).await?.is_some(),
+        "an ordinary split does not destroy the source key"
     );
     Ok(())
 }

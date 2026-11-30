@@ -3,10 +3,10 @@ use std::{fmt::Display, path::PathBuf};
 use clap::Args;
 use clap_config_fallback::ConfigArgs;
 use cosmian_kms_server_database::MainDbParams;
-#[cfg(feature = "non-fips")]
-use cosmian_kms_server_database::redis_master_key_from_password;
 use serde::{Deserialize, Serialize};
 use url::Url;
+#[cfg(feature = "non-fips")]
+use zeroize::Zeroizing;
 
 use super::workspace::WorkspaceConfig;
 use crate::{
@@ -248,8 +248,8 @@ impl Display for MainDBConfig {
                     f,
                     "redis-findex: {}, password: [****]",
                     self.database_url
-                        .as_ref()
-                        .map_or("[INVALID URL]", |url| url.as_str()),
+                        .as_deref()
+                        .map_or_else(|| "[INVALID URL]".to_owned(), mask_db_url_password),
                 ),
                 unknown => write!(f, "Unknown database type: {unknown}"),
             }?;
@@ -308,10 +308,9 @@ impl MainDBConfig {
                         "redis-master-password",
                         "KMS_REDIS_MASTER_PASSWORD",
                     )?;
-                    // Generate the symmetric key from the master password
-                    let master_key = redis_master_key_from_password(&redis_master_password)
-                        .context("db:init")?;
-                    MainDbParams::RedisFindex(url, master_key)
+                    // The key is derived from the password by the database layer, which holds
+                    // the per-database salt.
+                    MainDbParams::RedisFindex(url, Zeroizing::new(redis_master_password))
                 }
                 unknown => kms_bail!("Unknown database type: {unknown}"),
             });
@@ -501,5 +500,19 @@ mod tests {
             url, masked,
             "Invalid URL must be returned unchanged without panic"
         );
+    }
+
+    /// The Redis URL password never reaches the startup `Debug`/`Display` dumps.
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn redis_url_password_is_masked() {
+        let cfg = MainDBConfig {
+            database_type: Some("redis-findex".to_owned()),
+            database_url: Some("redis://:redis-secret@localhost:6379".to_owned()),
+            ..Default::default()
+        };
+        let dump = format!("{cfg:?}");
+        assert!(!dump.contains("redis-secret"), "{dump}");
+        assert!(dump.contains("redis://:****@localhost:6379"), "{dump}");
     }
 }

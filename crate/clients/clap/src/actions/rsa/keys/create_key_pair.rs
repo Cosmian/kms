@@ -43,8 +43,7 @@ pub struct CreateKeyPairAction {
     pub private_key_id: Option<String>,
 
     /// Sensitive: `--sensitive` (or `--sensitive true`) makes the private key non-exportable;
-    /// `--sensitive false` explicitly allows its export, including on an HSM, where keys
-    /// are sensitive (non-extractable) by default.
+    /// omitting it or `--sensitive false` leaves it exportable, including on an HSM.
     #[clap(long = "sensitive", num_args = 0..=1, default_missing_value = "true")]
     pub sensitive: Option<bool>,
 

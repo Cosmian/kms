@@ -19,6 +19,9 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+# Hand-authored overview diagram, copied to <out_dir>/diagrams/ and embedded in the report introduction.
+OVERVIEW_SVG = Path(__file__).resolve().parent / 'architecture' / 'jose_cek_switch.svg'
+
 COPIED = (
     'cek_switch_summary.json',
     'cek_switch_timeline.json',
@@ -315,6 +318,8 @@ def main(argv: list[str]) -> int:
         f"| CPU | {env.get('cpu_model', '-')} ({env.get('cpu_logical_cores', '?')} logical cores) |",
         f"| Command | `{env.get('command') or '-'}` |",
         '',
+        '![JOSE CEK switch benchmark: ckms bench, N KMS servers, one shared HSM token](diagrams/report_overview.svg)',
+        '',
         '## Scenario',
         '',
         'A relay service receives JWEs from a producer application and sends each to the KMS: `POST /v1/crypto/decrypt` '
@@ -351,6 +356,8 @@ def main(argv: list[str]) -> int:
     if len(runs) >= 2:
         md += comparison(runs)
     (out_dir / 'report.md').write_text('\n'.join(md))
+    (out_dir / 'diagrams').mkdir(exist_ok=True)
+    shutil.copy2(OVERVIEW_SVG, out_dir / 'diagrams' / 'report_overview.svg')
 
     for r in runs:
         dest = out_dir / r['label']

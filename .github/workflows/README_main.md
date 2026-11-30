@@ -84,6 +84,8 @@ A leaf that fails only when grouped (port, Docker or environment leak) or only i
 |`xks-remote`|no legs|run (upstream repository only)|
 |Linux "No Nix" legs|run|run|
 
+Separately, `packaging-kubernetes.yml` runs the full Kubernetes Minikube E2E matrix on pull requests that touch Kubernetes code, charts, or their build/test infrastructure. Package and chart publishing remain restricted to tags and manual runs.
+
 The DB scoping also applies locally: `mise run test:db:psql`, `test:db:mysql`, `test:db:percona`, `test:db:mariadb` and `test:db:redis` no longer run DB-independent server, crypto and KMIP unit tests. Use `test:db:sqlite` for the full workspace suite.
 
 A nightly failure notifies only the GitHub user who last edited the `main.yml` cron line.
@@ -123,7 +125,7 @@ from that PR's merge ref.
 |`windows-vs-ninja`|none|Puts Visual Studio's Ninja on PATH so vcpkg does not download it|`test-group.yml`|
 |`legs/<unit>`|per unit (secrets and `variant`)|The unit's own steps of a `test-group.yml` leg (13 units), plus `legs/db` (database service environment of the `db:*` legs)|`test-group.yml`|
 |`docker-login-ghcr`|`github-token`|Logs in to ghcr.io|`packaging-docker.yml`|
-|`import-gpg-key`|`gpg-private-key`, `passphrase`|Imports the package-signing key and lists it|`packaging.yml`, `packaging-apk.yml`, `packaging-kubernetes.yml`|
+|`import-gpg-key`|`gpg-private-key`, `passphrase`|Imports the package-signing key and lists it; used only by the isolated `sign-*` jobs (build jobs hold no signing secret)|`packaging.yml`, `packaging-apk.yml`, `packaging-kubernetes.yml`|
 |`setup-helm-minikube`|none|Installs Helm and starts Minikube (docker driver, Kubernetes v1.32.0)|`packaging-docker.yml`|
 |`push-package-cosmian`|`subdir`, `files` or `directory`, `version-dir`, `known-hosts`, `ssh-private-key`|Uploads with a write-only restricted rsync key (`.mise/scripts/release/push_package.sh`) to `package.cosmian.com` under the branch (or tag, or `version-dir`) directory; output `remote-dir`|`packaging.yml`, `packaging-apk.yml`, `packaging-kubernetes.yml`, `benchmark.yml`, `flamegraph.yml`|
 

@@ -182,6 +182,7 @@ pub(crate) fn https_clap_config_opts(kms_public_url: Option<String>) -> ClapConf
             disable_tokens_validation: true,
             incoming_url_whitelist: None,
             migration_key: None,
+            privileged_users: None,
         },
         http: HttpConfig::default(),
         jwks_endpoint: crate::config::JwksEndpointConfig {
@@ -369,10 +370,9 @@ pub(crate) async fn test_app(
     let mut app = App::new()
         .app_data(Data::new(kms_server.clone()))
         .service(routes::root_redirect::root_redirect_to_ui)
-        .service(routes::health::get_health)
+        .service(crate::start_kms_server::public_endpoints(&[]))
         .service(routes::cluster::get_cluster_status)
         .service(web::scope("/.well-known").service(routes::jwks::get_jwks))
-        .service(routes::get_version)
         .service(routes::kmip::kmip_2_1_json)
         .service(routes::kmip::kmip)
         .service(routes::access::list_owned_objects)
@@ -482,10 +482,9 @@ pub(crate) async fn test_app_with_kms(
     let mut app = App::new()
         .app_data(Data::new(kms_server.clone()))
         .service(routes::root_redirect::root_redirect_to_ui)
-        .service(routes::health::get_health)
+        .service(crate::start_kms_server::public_endpoints(&[]))
         .service(routes::cluster::get_cluster_status)
         .service(web::scope("/.well-known").service(routes::jwks::get_jwks))
-        .service(routes::get_version)
         .service(routes::kmip::kmip_2_1_json)
         .service(routes::kmip::kmip)
         .service(routes::access::list_owned_objects)
@@ -530,15 +529,16 @@ pub(crate) async fn test_app_with_kms(
     test::init_service(app).await
 }
 
-/// Serve the `privilegedunwrap` endpoint of `kms` on a real loopback HTTP socket and return
-/// its KACLS URL (`http://127.0.0.1:<port>/google_cse`). `privilegedunwrap` is the only call
+/// Serve the `privilegedunwrap` endpoint of `kms` on the loopback HTTP `listener` and return
+/// its KACLS URL (`http://127.0.0.1:<port>/google_cse`), which must be `kms`'s public URL
+/// plus `/google_cse`. `privilegedunwrap` is the only call
 /// an original KACLS receives during a migration. Must run inside an actix runtime
 /// (`#[actix_web::test]`).
 pub(crate) fn spawn_google_cse_http_server(
     kms: Arc<KMS>,
     google_cse_config: Option<routes::google_cse::GoogleCseConfig>,
+    listener: std::net::TcpListener,
 ) -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("cannot bind loopback port");
     let port = listener.local_addr().expect("no local address").port();
     let server = actix_web::HttpServer::new(move || {
         App::new().app_data(Data::new(kms.clone())).service(
@@ -572,6 +572,18 @@ pub(crate) async fn test_app_with_audit(
     impl Service<Request, Response = ServiceResponse<impl MessageBody>, Error = actix_web::Error>,
     Arc<KMS>,
 ) {
+    test_app_with_audit_mode(store, failure_mode, false).await
+}
+
+/// [`test_app_with_audit`] with explicit `--audit-fail-closed` behaviour of the middleware.
+pub(crate) async fn test_app_with_audit_mode(
+    store: AuditStore,
+    failure_mode: AuditFailureMode,
+    fail_closed: bool,
+) -> (
+    impl Service<Request, Response = ServiceResponse<impl MessageBody>, Error = actix_web::Error>,
+    Arc<KMS>,
+) {
     let clap_config = https_clap_config();
     let server_params =
         Arc::new(ServerParams::try_from(clap_config).expect("cannot create server params"));
@@ -590,11 +602,15 @@ pub(crate) async fn test_app_with_audit(
 
     let mut app = App::new()
         .app_data(Data::new(kms_server.clone()))
-        .wrap(AuditMiddleware::new(Some(store), vec![], failure_mode))
+        .wrap(AuditMiddleware::new(
+            Some(store),
+            vec![],
+            failure_mode,
+            fail_closed,
+        ))
         .service(routes::root_redirect::root_redirect_to_ui)
-        .service(routes::health::get_health)
+        .service(crate::start_kms_server::public_endpoints(&[]))
         .service(web::scope("/.well-known").service(routes::jwks::get_jwks))
-        .service(routes::get_version)
         .service(routes::kmip::kmip_2_1_json)
         .service(routes::kmip::kmip)
         .service(routes::access::list_owned_objects)
@@ -676,6 +692,7 @@ pub(crate) async fn test_app_with_audit_and_auth(
             Some(store.clone()),
             vec![],
             AuditFailureMode::default(),
+            false,
         ));
 
     (test::init_service(app).await, store)

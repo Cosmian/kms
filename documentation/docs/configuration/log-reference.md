@@ -233,7 +233,6 @@ Crate path: `crate/server`
 | `trace` | `All certificates have been sorted` | `src/core/operations/validate.rs` | — | ×2 in this file |
 | `trace` | `Already an unwrapped key` | `src/core/kms/other_kms_methods.rs` | — | — |
 | `trace` | `Attribute: Object type {:?} does not have attributes (nor key block)` | `src/core/operations/attributes/add.rs` | — | — |
-| `trace` | `authentication token validated for {authentication_email}` | `src/routes/google_cse/jwt.rs` | `authentication_email` — … | — |
 | `trace` | `authorization token validated successfully` | `src/routes/google_cse/jwt.rs` | — | — |
 | `trace` | `build_pkcs12_for_private_key: {} with format: {:?}` | `src/core/operations/export_get.rs` | — | — |
 | `trace` | `building chain from leaf certificate:  {}` | `src/core/operations/export_get.rs` | — | — |
@@ -262,7 +261,7 @@ Crate path: `crate/server`
 | `trace` | `ECB encrypt: plaintext_len={}, padding_method={padding_method:?}` | `src/core/operations/encrypt.rs` | `padding_method` — … | — |
 | `trace` | `effective RSA CP -> padding={:?} hashing={:?} mgf1={:?} label_len={}` | `src/core/operations/decrypt.rs` | — | — |
 | `trace` | `encrypt result: ciphertext_len={}, tag_len={}` | `src/core/operations/encrypt.rs` | — | — |
-| `trace` | `entering` | `src/routes/google_cse/jwt.rs` | — | — |
+| `trace` | `entering` | `src/routes/google_cse/jwt.rs` | — | ×2 in this file |
 | `trace` | `Entering get_key_and_cipher` | `src/core/operations/encrypt.rs` | — | — |
 | `trace` | `Entering import KMIP operation: uid={}, object_type={}` | `src/core/operations/import.rs` | — | — |
 | `trace` | `export_get_private_key: {} for operation: {}` | `src/core/operations/export_get.rs` | — | — |
@@ -581,8 +580,6 @@ Crate path: `crate/server`
 | `error` | `AuditFileStore: writer task has stopped, audit event dropped` | `src/core/audit/store.rs` | - | Channel closed; `enqueue` silently drops the event |
 | `debug` | `AuditFileStore: resuming at id={next_id}, prev_hash={}` | `src/core/audit/recovery.rs` | `next_id`, `prev_hash` | `prev_hash` is truncated to its first 8 bytes (hex) |
 | `debug` | `AuditFileStore: writer loop exited (channel closed)` | `src/core/audit/writer.rs` | - | Graceful shutdown complete |
-| `error` | `audit: event not queued — rejecting response (reject mode)` | `src/middlewares/audit/mod.rs` | - | Audit failure in reject mode: single event failed to queue (channel full or closed). HTTP response is 503 ServiceUnavailable. |
-| `error` | `audit: event(s) not queued — rejecting response (reject mode)` | `src/middlewares/audit/mod.rs` | - | Audit failure in reject mode: batch request (one or more events) failed to queue. HTTP response is 503 ServiceUnavailable. |
 | `error` | `AuditFileStore: audit log lock {} held by another instance ({e}) —                          buffering events until it is released` | `src/core/audit/file_sink.rs` | `e`: lock acquisition error | Normal in HA deployments: another KMS instance holds the audit log lock. Events buffered (up to channel capacity) and file open will retry periodically. |
 | `error` | `AuditFileStore: sealed corrupted audit log as {} (reason={}, sha256={sha256_hex},          size={size}, claimed_last_id={claimed_last_id:?}, failure_offset={failure_offset}) —          starting a fresh chain` | `src/core/audit/recovery.rs` | `sha256_hex`: SHA256 of sealed file<br>`size`: file size in bytes<br>`claimed_last_id`: last event ID if readable<br>`failure_offset`: byte offset where corruption detected | **Security:** Corrupted log sealed as forensic evidence with RFC3339 timestamp. New chain started at id=0 (`audit:reanchor` event). Offline verification: run `ckms audit verify` on the live log (or its containing directory) — it cross-checks the sealed file's SHA-256 through the live log's reanchor event; running it directly on the sealed file fails chain verification instead, since the sealed file is an intentionally broken chain. |
 | `error` | `AuditFileStore: torn write recovered — discarded {bytes_discarded} byte(s) at offset          {discard_offset} (process likely killed mid-write); resuming chain at id={next_id}` | `src/core/audit/recovery.rs` | `bytes_discarded`: incomplete bytes dropped<br>`discard_offset`: offset in file<br>`next_id`: resuming event ID | Process killed mid-write (crash/SIGKILL). Incomplete event discarded; hash chain preserved. |
@@ -814,7 +811,25 @@ Crate path: `crate/server`
 | `error` | `cannot bind stored object {uid} to its row: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `e` | - |
 | `warn` | `failed to bind dependant {dep_uid} to its row: {e}, skipping` | `src/core/operations/rekey/common.rs` | `dep_uid`, `e` | - |
 | `warn` | `SECURITY: no key_encryption_key is configured: objects are stored without server-side KEK wrapping and are not bound to their database row. Configure a KEK for production deployments.` | `src/start_kms_server.rs` | - | - |
-| `info` | `bound {bound} stored objects to their row` | `src/core/wrapping/wrap.rs` | `bound` | - |
+| `warn` | `SECURITY: audit logging is disabled: KMIP (HTTP and socket) and provider requests are not recorded. Enable it with --audit-enable (KMS_AUDIT_ENABLE) for production deployments.` | `src/start_kms_server.rs` | - | Enable audit logging for production deployments, see [Audit logging](./audit-logs.md). |
+| `debug` | `KACLS migration token validation skipped: {e}` | `src/routes/google_cse/jwt.rs` | `e` | - |
+| `trace` | `authentication token validated for {email}` | `src/routes/google_cse/jwt.rs` | `email` | - |
+| `warn` | `HSM instance '{}': hsm_admin "*" grants HSM administration to every authenticated user` | `src/core/kms/mod.rs` | - | - |
+| `warn` | `secret passed on the command line via {flag}: it is visible in the process list; use the KMS_* environment variable or the config file` | `src/main.rs` | `flag` | - |
+| `error` | `[audit-checkpoint] cannot write the checkpoint at id={}: {e}` | `src/core/audit/checkpoint.rs` | `e` | - |
+| `error` | `[audit-checkpoint] timestamp authority failure: {e}` | `src/core/audit/checkpoint.rs` | `e` | - |
+| `error` | `audit: event not recorded — rejecting response` | `src/middlewares/audit/mod.rs` | - | - |
+| `error` | `audit: event(s) not recorded — rejecting response` | `src/middlewares/audit/mod.rs` | - | - |
+| `error` | `audit: intent record not persisted — refusing request (fail-closed)` | `src/middlewares/audit/mod.rs` | - | - |
+| `error` | `audit: intent record not persisted — refusing request (fail-closed)` | `src/routes/kmip/handlers.rs` | - | - |
+| `error` | `AuditFileStore: channel full, audit record refused (fail-closed)` | `src/core/audit/store.rs` | - | - |
+| `error` | `AuditFileStore: writer task has stopped, audit record refused (fail-closed)` | `src/core/audit/store.rs` | - | - |
+| `debug` | `[audit-checkpoint] shutdown signal received` | `src/core/audit/checkpoint.rs` | - | - |
+| `error` | `[audit-checkpoint] Failed to build runtime, audit checkpoints are NOT written: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `stored object {uid} is bound to row {bound_uid}: left untouched` | `src/core/wrapping/wrap.rs` | `uid`, `bound_uid` | - |
+| `info` | `another server instance is binding stored objects: skipping` | `src/core/wrapping/wrap.rs` | - | - |
+| `info` | `bound {bound} stored objects to their row ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`, `failed` | - |
+| `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -868,7 +883,8 @@ Crate path: `crate/server_database`
 | `warn` | `serial tag backfill: skipping object that failed to deserialize` | `src/stores/sql/pgsql.rs` | `uid` (object uid), `error` (deserialization error) | One-time startup backfill of `_serial=` tags; the certificate stays untagged. |
 | `warn` | `serial tag backfill: skipping object {id} that failed to deserialize: {e}` | `src/stores/sql/mysql.rs` | `id` (object uid), `e` (deserialization error) | One-time startup backfill of `_serial=` tags; the certificate stays untagged. |
 | `warn` | `serial tag backfill: skipping object {uid} that failed to decrypt or deserialize: {e}` | `src/stores/redis/redis_with_findex.rs` | `uid` (object uid), `e` (error) | One-time startup backfill of `_serial=` tags; the certificate stays untagged. |
-| `warn` | `The database refuses GET_LOCK ({}): scheduled jobs use row locks in kms_cron_locks, which exclude only the KMS nodes connected to the same database node` | `src/stores/sql/mysql.rs` | `{}` (database error message) | Galera (Percona XtraDB Cluster, MariaDB Galera); logged once per process. |
+| `info` | `GET_LOCK refused (Galera/PXC strict mode): using committed leases in kms_cron_leases` | `src/stores/sql/mysql.rs` | - | Galera (Percona XtraDB Cluster, MariaDB Galera); logged once per process. |
+| `error` | `cron lock '{lock_name}' renewal failed, the job keeps running: {e}` | `src/core/mod.rs` | `lock_name`, `e` | The lease in `kms_cron_leases` was lost or could not be renewed; another node may run the same job. |
 | `warn` | `Failed to release database migration lock` | `src/stores/migrate.rs` | - | - |
 | `warn` | `Failed to release Redis migration lock on drop` | `src/stores/redis/migrations/mod.rs` | - | - |
 | `warn` | `Interrupted database migration detected; resuming` | `src/stores/migrate.rs` | - | - |
@@ -886,6 +902,7 @@ Crate path: `crate/server_database`
 | `warn` | `state sync: skipping object that failed to parse` | `src/stores/migrate.rs` | `uid` (object uid), `error` (JSON parse error) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `warn` | `state sync: skipping object with an invalid state column` | `src/stores/migrate.rs` | `uid` (object uid), `error` (state parse error) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `warn` | `state sync: skipping object with unparsable attributes` | `src/stores/sql/sqlite.rs` | `uid` (object uid) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
+| `info` | `Database written by a newer compatible KMS: leaving its schema untouched` | `src/stores/migrate.rs` | - | - |
 
 ### `cosmian_kms_crypto`
 
@@ -894,9 +911,6 @@ Crate path: `crate/crypto`
 
 | Level   | Message                                                                                                                                                                                                                                | File                                                | Variables                                                                         | Notes           |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------- | --------------- |
-| `error` | `Error verifying ({:?}) signature: {:?}, data: {:?}, error: {err:?}`                                                                                                                                                                   | `src/crypto/rsa/verify.rs`                          | `err`: error detail                                                               | -               |
-| `error` | `Error verifying digest ({:?}) signature: {:?}, data: {:?}, error: {err:?}`                                                                                                                                                            | `src/crypto/rsa/verify.rs`                          | `err`: error detail                                                               | ×2 in this file |
-| `error` | `Error verifying raw ({:?}) signature: {:?}, data: {:?}, error: {err:?}`                                                                                                                                                               | `src/crypto/rsa/verify.rs`                          | `err`: error detail                                                               | -               |
 | `warn`  | `test_openssl_cli_compat: openssl CLI call failed, skipping test: {output:#?}`                                                                                                                                                         | `src/crypto/rsa/ckm_rsa_aes_key_wrap.rs`            | `output`: output                                                                  | -               |
 | `warn`  | `test_openssl_cli_compat: openssl CLI not found, skipping test`                                                                                                                                                                        | `src/crypto/rsa/ckm_rsa_aes_key_wrap.rs`            | -                                                                                 | -               |
 | `warn`  | `test_openssl_cli_compat: openssl CLI output is not valid UTF-8`                                                                                                                                                                       | `src/crypto/rsa/ckm_rsa_aes_key_wrap.rs`            | -                                                                                 | -               |
@@ -954,6 +968,9 @@ Crate path: `crate/crypto`
 | `debug` | `Encrypted data with auth data {}, len (Plain/Enc): {}/{}` | `src/crypto/cover_crypt/encryption.rs` | - | - |
 | `trace` | `authenticated_encryption_additional_data: {}` | `src/crypto/cover_crypt/encryption.rs` | - | - |
 | `trace` | `decrypt: ad: {}` | `src/crypto/cover_crypt/decryption.rs` | - | - |
+| `error` | `Error verifying ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}` | `src/crypto/rsa/verify.rs` | `err` | - |
+| `error` | `Error verifying digest ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}` | `src/crypto/rsa/verify.rs` | `err` | ×2 in this file |
+| `error` | `Error verifying raw ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}` | `src/crypto/rsa/verify.rs` | `err` | - |
 
 ### `cosmian_kmip`
 
@@ -1348,6 +1365,9 @@ Crate path: `crate/clients/pkcs11/provider`
 | `debug` | `mac_verify: remote_id: {remote_id}, algorithm: {algorithm:?}` | `src/backend.rs` | `remote_id`, `algorithm` | - |
 | `trace` | `generate_key: {algorithm:?}-{key_length}, {label:?}, {mac_usage:?}` | `src/backend.rs` | `algorithm`, `key_length`, `label`, `mac_usage` | - |
 | `error` | `failed to initialize PKCS#11 runtime: {error}` | `src/lib.rs` | `error` | - |
+| `error` | `C_Login: Auth Verifier login failed for user '{user}': {e}` | `src/lib.rs` | `user` = user name taken from the `<user>:<password>` PIN; `e` = login error returned by the Auth Verifier | Wrong credentials or Auth Verifier unreachable. The password is never logged. |
+| `error` | `C_Login: Auth Verifier requires TOTP, not supported for PKCS#11 login` | `src/lib.rs` | - | The account has a second factor enabled; use an account without TOTP or log in with a bearer token as PIN. |
+| `error` | `C_Login: PIN has the form <user>:<password> but [http_config.cosmian_conf] is not set in ckms.toml` | `src/lib.rs` | - | Add `[http_config.cosmian_conf]` to `ckms.toml`, or pass a bearer token as PIN. |
 
 ### `cosmian_pkcs11_module`
 

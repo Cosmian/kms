@@ -8,15 +8,19 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{CryptographicUsageMask, RevocationReason, RevocationReasonCode},
         kmip_2_1::{
+            KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
             kmip_attributes::{Attribute, Attributes},
             kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
             kmip_objects::{Object, PrivateKey, PublicKey, SymmetricKey},
             kmip_operations::{Destroy, Import, ImportResponse, Operation, Revoke, SetAttribute},
-            kmip_types::{KeyFormatType, Link, LinkType, LinkedObjectIdentifier, UniqueIdentifier},
+            kmip_types::{
+                KeyFormatType, Link, LinkType, LinkedObjectIdentifier, RecommendedCurve,
+                UniqueIdentifier,
+            },
             requests::{
-                create_ec_key_pair_request, create_rsa_key_pair_request, import_object_request,
-                symmetric_key_create_request,
+                EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request,
+                import_object_request, symmetric_key_create_request,
             },
         },
     },
@@ -41,6 +45,7 @@ use super::{
 use crate::{
     core::{
         KMS, ObjectHandle, operations::algorithm_policy::enforce_kmip_algorithm_policy_for_request,
+        retrieve_object_utils::retrieve_object_for_operation,
     },
     middlewares::UserId,
     routes::jwks::JWKS_TAG,
@@ -167,6 +172,35 @@ pub(crate) async fn delete_key(
     Ok(HttpResponse::NoContent().finish())
 }
 
+/// Public JWK members (`x`, `y`, `n`, `e`) of the generated public key `kid_public`.
+///
+/// All `None` for a curve without a JWK form (e.g. Ed448, secp256k1).
+async fn public_jwk_members(
+    kms: &KMS,
+    user: &UserId,
+    kid_public: &str,
+) -> Result<[Option<String>; 4], CryptoApiError> {
+    let owm = Box::pin(retrieve_object_for_operation(
+        ObjectHandle::from(kid_public),
+        KmipOperation::Get,
+        kms,
+        user,
+    ))
+    .await
+    .map_err(CryptoApiError::from)?;
+    let Some(jwk) = crate::routes::jwks::object_to_jwk(kid_public, owm.object(), owm.attributes())
+        .map_err(CryptoApiError::from)?
+    else {
+        return Ok([None, None, None, None]);
+    };
+    let member = |name: &str| {
+        jwk.get(name)
+            .and_then(serde_json::Value::as_str)
+            .map(ToOwned::to_owned)
+    };
+    Ok([member("x"), member("y"), member("n"), member("e")])
+}
+
 // ─── Internal: symmetric key generation ─────────────────────────────────────
 
 async fn generate_symmetric_key(
@@ -250,22 +284,29 @@ async fn generate_ec_key_pair(
     } else {
         &[]
     };
+    // ECDH-ES* algorithms agree on a key, every other algorithm signs; without an `alg` the
+    // key can do both.
+    let usage = match alg {
+        Some("ECDH-ES" | "ECDH-ES+A128KW" | "ECDH-ES+A256KW") => EcKeyUsage::KeyAgreement,
+        Some(_) => EcKeyUsage::Sign,
+        None => EcKeyUsage::SignAndKeyAgreement,
+    };
     let mut create_req = create_ec_key_pair_request(
         kms.vendor_id(),
         None, // auto-generate UID
         tags,
         recommended_curve,
+        usage,
         false, // not sensitive
         None,  // no wrapping key
     )
-    .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
+    .map_err(|e| CryptoApiError::BadRequest(e.to_string()))?;
 
-    // `create_ec_key_pair_request` defaults P-curve keys to a combined
-    // Sign|Verify|ECDH usage mask (suitable for the ES256/384/512 signature
-    // algorithms). For ECDH-ES* key-agreement algorithms this is wrong: it
-    // would let JWKS publishing treat the key as a signature key (`use=sig`,
-    // `alg=ES256/384`) instead of a pure encryption/key-agreement key. Override
-    // the usage mask on every attribute set to the KeyAgreement-only mask in
+    // The builder sets the algorithm and, in FIPS builds, the usage masks from the intended
+    // usage. In non-FIPS builds it leaves the masks Unrestricted: for ECDH-ES*
+    // key-agreement algorithms that would let JWKS publishing treat the key as a signature
+    // key (`use=sig`, `alg=ES256/384`) instead of a pure encryption/key-agreement key, so
+    // override the usage mask on every attribute set to the KeyAgreement-only mask in
     // that case.
     if let Some(alg) = alg
         && matches!(alg, "ECDH-ES" | "ECDH-ES+A128KW" | "ECDH-ES+A256KW")
@@ -295,6 +336,7 @@ async fn generate_ec_key_pair(
 
     let kid = resp.private_key_unique_identifier.to_string();
     let kid_public = resp.public_key_unique_identifier.to_string();
+    let [x, y, n, e] = public_jwk_members(kms, user, &kid_public).await?;
 
     let key_ops = alg.map_or_else(
         || vec!["sign".to_owned(), "verify".to_owned()],
@@ -308,10 +350,10 @@ async fn generate_ec_key_pair(
         alg: alg.map(ToOwned::to_owned),
         crv: Some(crv.to_owned()),
         key_ops,
-        x: None,
-        y: None,
-        n: None,
-        e: None,
+        x,
+        y,
+        n,
+        e,
     })
 }
 
@@ -390,6 +432,7 @@ async fn generate_rsa_key_pair(
 
     let kid = resp.private_key_unique_identifier.to_string();
     let kid_public = resp.public_key_unique_identifier.to_string();
+    let [x, y, n, e] = public_jwk_members(kms, user, &kid_public).await?;
 
     let key_ops = alg.map_or_else(
         || vec!["sign".to_owned(), "verify".to_owned()],
@@ -403,10 +446,10 @@ async fn generate_rsa_key_pair(
         alg: alg.map(ToOwned::to_owned),
         crv: None,
         key_ops,
-        x: None,
-        y: None,
-        n: None,
-        e: None,
+        x,
+        y,
+        n,
+        e,
     })
 }
 
@@ -451,9 +494,24 @@ async fn generate_okp_key_pair(
     } else {
         &[]
     };
-    let mut create_req =
-        create_ec_key_pair_request(kms.vendor_id(), None, tags, recommended_curve, false, None)
-            .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
+    let usage = if matches!(
+        recommended_curve,
+        RecommendedCurve::CURVE25519 | RecommendedCurve::CURVE448
+    ) {
+        EcKeyUsage::KeyAgreement
+    } else {
+        EcKeyUsage::Sign
+    };
+    let mut create_req = create_ec_key_pair_request(
+        kms.vendor_id(),
+        None,
+        tags,
+        recommended_curve,
+        usage,
+        false,
+        None,
+    )
+    .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
 
     // `create_ec_key_pair_request` assigns CryptographicUsageMask::Unrestricted to
     // both keys on the non-FIPS path (see build_mask_from_curve), which would leave
@@ -488,6 +546,7 @@ async fn generate_okp_key_pair(
 
     let kid = resp.private_key_unique_identifier.to_string();
     let kid_public = resp.public_key_unique_identifier.to_string();
+    let [x, y, n, e] = public_jwk_members(kms, user, &kid_public).await?;
 
     let key_ops = alg.map_or_else(
         || vec!["sign".to_owned(), "verify".to_owned()],
@@ -501,10 +560,10 @@ async fn generate_okp_key_pair(
         alg: alg.map(ToOwned::to_owned),
         crv: Some(crv.to_owned()),
         key_ops,
-        x: None,
-        y: None,
-        n: None,
-        e: None,
+        x,
+        y,
+        n,
+        e,
     })
 }
 

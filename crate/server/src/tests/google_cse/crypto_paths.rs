@@ -23,21 +23,21 @@ use openssl::{
 };
 use serde_json::Value;
 
-use super::{DUMMY_TOKEN, import_google_cse_symmetric_key_with_access};
+use super::{DUMMY_TOKEN, import_google_cse_symmetric_key_with_access, privileged_test_app};
 use crate::{
     error::KmsError,
     routes::google_cse::operations::{
         PrivateKeyDecryptRequest, PrivateKeySignRequest, PrivilegedPrivateKeyDecryptRequest,
         PrivilegedUnwrapRequest, PrivilegedWrapRequest, UnwrapRequest, WrapRequest,
     },
-    tests::test_utils::{self, post_json_raw},
+    tests::test_utils::post_json_raw,
 };
 
 const DEK: [u8; 32] = [7; 32];
 
 async fn app()
 -> impl Service<Request, Response = ServiceResponse<impl MessageBody>, Error = actix_web::Error> {
-    let app = test_utils::test_app(Some("http://127.0.0.1/".to_owned())).await;
+    let app = privileged_test_app().await;
     import_google_cse_symmetric_key_with_access(&app)
         .await
         .unwrap();
@@ -737,4 +737,24 @@ async fn privileged_unwrap_wrong_resource_name() {
 
     let reply = post_json_raw(&app, unwrap("res-b"), "/google_cse/privilegedunwrap").await;
     assert_failed(&reply, "");
+}
+
+/// A FIPS build must refuse SHA-1 RSA signatures on `privatekeysign`.
+#[cfg(not(feature = "non-fips"))]
+#[tokio::test]
+async fn private_key_sign_sha1_rejected_on_fips_build() {
+    let app = app().await;
+    let rsa = Rsa::generate(2048).unwrap();
+    let wrapped = wrap_bytes(&app, &rsa.private_key_to_der().unwrap()).await;
+    let digest = hash(MessageDigest::sha1(), b"message").unwrap();
+
+    for algorithm in ["SHA1withRSA", "SHA1withRSA/PSS"] {
+        let reply = post_json_raw(
+            &app,
+            sign_request(algorithm, &digest, wrapped.clone()),
+            "/google_cse/privatekeysign",
+        )
+        .await;
+        assert_failed(&reply, "SHA-1");
+    }
 }

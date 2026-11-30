@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="352" viewBox="0 0 820 352" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">ckms google uses the Gmail service account configured in ckms.toml</title>
+  <desc id="d">The ckms google subcommands read gmail_api_conf and server_url from ckms.toml. They call the KMS, obtain a token for the service account from token_uri and call the Gmail API to manage identities and key pairs.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="16" y="128" width="220" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="300" y="136" width="170" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="540" y="24" width="264" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="540" y="136" width="264" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="540" y="248" width="264" height="80" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M236 176L300 176" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M470 176L505 176"/>
+    <path class="edge hot" d="M505 176L505 72Q505 64 513 64L540 64" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M505 176L540 176" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M505 176L505 280Q505 288 513 288L540 288" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="128" width="220" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="128" width="220" height="4" fill="#2b8a94" clip-path="url(#c1)"/>
+    <use href="#i-doc" x="30" y="143" width="20" height="20"/>
+    <text class="t" x="58" y="158">ckms.toml</text>
+    <text class="s" x="30" y="180">[http_config] server_url</text>
+    <text class="s" x="30" y="196">[gmail_api_conf]</text>
+    <text class="s" x="30" y="212">service account fields</text>
+    <rect x="300" y="136" width="170" height="80" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="300" y="136" width="170" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-terminal" x="314" y="151" width="20" height="20"/>
+    <text class="t" x="342" y="166">ckms google</text>
+    <text class="s" x="314" y="188">key-pairs</text>
+    <text class="s" x="314" y="204">identities</text>
+    <rect x="540" y="24" width="264" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="540" y="24" width="264" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="554" y="39" width="20" height="20"/>
+    <text class="t" x="582" y="54">Eviden KMS</text>
+    <text class="s" x="554" y="76">encrypts, decrypts and stores</text>
+    <text class="s" x="554" y="92">S/MIME elements</text>
+    <rect x="540" y="136" width="264" height="80" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="540" y="136" width="264" height="4" fill="#6e7781" clip-path="url(#c4)"/>
+    <use href="#i-cloud" x="554" y="151" width="20" height="20"/>
+    <text class="t" x="582" y="166">Gmail API</text>
+    <text class="s" x="554" y="188">identities and key pairs</text>
+    <text class="s" x="554" y="204">gmail.googleapis.com</text>
+    <rect x="540" y="248" width="264" height="80" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="540" y="248" width="264" height="4" fill="#6e7781" clip-path="url(#c5)"/>
+    <use href="#i-cloud" x="554" y="263" width="20" height="20"/>
+    <text class="t" x="582" y="278">Google token endpoint</text>
+    <text class="s" x="554" y="300">token_uri of</text>
+    <text class="s" x="554" y="316">gmail_api_conf</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>
