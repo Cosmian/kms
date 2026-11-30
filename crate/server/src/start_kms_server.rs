@@ -79,7 +79,7 @@ use crate::{
     routes::{
         access,
         aws_xks::{self, AWS_XKS_SERVICE_USER},
-        azure_ekm, cli_archive_download, cli_archive_exists, cluster, crl, csr, est,
+        azure_ekm, cli_archive_download, cli_archive_exists, cluster, cms, crl, csr, est,
         get_hsm_status, get_server_info, get_version,
         google_cse::{self, GoogleCseConfig},
         health, jose, jwks, key_disable,
@@ -2136,6 +2136,28 @@ pub async fn prepare_kms_server(
             .service(jose::remove_tags_handler)
             .service(jose::list_tags_handler);
         app = app.service(crypto_scope);
+
+        // REST CMS API (RFC 5652) — /v1/cms/*: same authentication, audit and CORS as /v1/crypto
+        let cms_scope = wrap_native_auth(
+            web::scope("/v1/cms").app_data(cms::json_config()),
+            ensure_auth_middleware(
+                kms_server_for_http.clone(),
+                use_any_auth,
+            ),
+            &native_auth,
+        )
+            .wrap(AuditMiddleware::new(
+                kms_server_for_http.audit_store.clone(),
+                kms_server_for_http.params.audit_trusted_proxy_cidrs.clone(),
+                kms_server_for_http.params.audit_failure_mode.clone(),
+                kms_server_for_http.params.audit_fail_closed(),
+            ))
+            .wrap(allowed_origins_cors(&kms_server_for_http.params.cors_allowed_origins))
+            .service(cms::sign)
+            .service(cms::verify)
+            .service(cms::envelope)
+            .service(cms::open);
+        app = app.service(cms_scope);
 
         // The default scope serves from the root / the KMIP, permissions, and TEE endpoints
         let default_scope = wrap_native_auth(

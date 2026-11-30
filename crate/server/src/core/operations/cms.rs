@@ -1,0 +1,352 @@
+//! Cryptographic Message Syntax (RFC 5652) operations over KMS-held keys: `SignedData` creation
+//! and verification, `EnvelopedData` creation and opening.
+//!
+//! Signing and opening run through [`KMS::perform_crypto_operation`] as the KMIP `Sign` and
+//! `Decrypt` operations do: the caller needs the same role and the same right on the key, and the
+//! same checks apply (key state, disabled key, usage mask, usage limits, algorithm policy,
+//! the key reserved by the timestamping authority). The private key is used in the server and
+//! never leaves it; an HSM key, which cannot be loaded, is refused.
+
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::{
+        kmip_0::kmip_types::{CryptographicUsageMask, State},
+        kmip_2_1::{
+            KmipOperation,
+            kmip_objects::{Object, ObjectType},
+            kmip_types::{OperationEnumeration, UniqueIdentifier},
+        },
+    },
+    cosmian_kms_crypto::openssl::{
+        cms::{self, VerifiedSignature},
+        kmip_certificate_to_openssl, kmip_private_key_to_openssl,
+    },
+    cosmian_kms_interfaces::ObjectWithMetadata,
+};
+use cosmian_logger::debug;
+use openssl::{asn1::Asn1Time, hash::MessageDigest, pkey::Id, symm::Cipher, x509::X509};
+
+use super::{CryptoOpSpec, check_role_permission};
+use crate::{
+    core::{
+        KMS, ObjectHandle, certificate::retrieve_certificate_for_private_key,
+        retrieve_object_utils::retrieve_object_for_operation,
+    },
+    error::KmsError,
+    kms_bail,
+    middlewares::UserId,
+    result::KResult,
+};
+
+/// Most recipients of one `EnvelopedData`.
+pub(crate) const MAX_RECIPIENTS: usize = 64;
+
+/// Marker type of the CMS signing operation: key selection is that of KMIP `Sign`.
+pub(crate) struct CmsSignOp;
+
+/// A CMS signing request.
+pub(crate) struct CmsSignRequest {
+    unique_identifier: UniqueIdentifier,
+    certificate: X509,
+    data: Vec<u8>,
+    detached: bool,
+    digest: MessageDigest,
+}
+
+impl CryptoOpSpec for CmsSignOp {
+    type Request = CmsSignRequest;
+    type Response = Vec<u8>;
+
+    const KMIP_OP: KmipOperation = KmipOperation::Sign;
+    const OP_NAME: &'static str = "Sign";
+
+    fn unique_identifier(request: &Self::Request) -> Option<&UniqueIdentifier> {
+        Some(&request.unique_identifier)
+    }
+
+    fn usage_data_len(request: &Self::Request) -> usize {
+        request.data.len()
+    }
+
+    fn is_key_eligible(owm: &ObjectWithMetadata, _vendor_id: &str) -> bool {
+        matches!(owm.object(), Object::PrivateKey { .. })
+            && owm.has_usage_mask(CryptographicUsageMask::Sign, false)
+    }
+
+    fn execute_local(
+        _kms: &KMS,
+        owm: &ObjectWithMetadata,
+        request: &Self::Request,
+        _user: &UserId,
+    ) -> KResult<Self::Response> {
+        let key = kmip_private_key_to_openssl(owm.object())?;
+        if !request.certificate.public_key()?.public_eq(&key) {
+            kms_bail!(KmsError::InvalidRequest(
+                "CMS sign: the certificate linked to the key does not match it".to_owned()
+            ));
+        }
+        Ok(cms::sign(
+            &request.certificate,
+            &key,
+            &request.data,
+            request.detached,
+            request.digest,
+        )?)
+    }
+
+    fn execute_oracle(
+        _kms: &KMS,
+        _request: &Self::Request,
+        _uid: &str,
+        _prefix: &str,
+    ) -> impl Future<Output = KResult<Self::Response>> + Send {
+        std::future::ready(Err(KmsError::NotSupported(
+            "CMS: HSM keys cannot be used, their key material cannot be loaded".to_owned(),
+        )))
+    }
+}
+
+/// Marker type of the CMS opening operation: key selection is that of KMIP `Decrypt`.
+pub(crate) struct CmsOpenOp;
+
+/// A request to open a CMS `EnvelopedData`.
+pub(crate) struct CmsOpenRequest {
+    unique_identifier: UniqueIdentifier,
+    cms: Vec<u8>,
+}
+
+impl CryptoOpSpec for CmsOpenOp {
+    type Request = CmsOpenRequest;
+    type Response = Vec<u8>;
+
+    const KMIP_OP: KmipOperation = KmipOperation::Decrypt;
+    const OP_NAME: &'static str = "Decrypt";
+
+    fn unique_identifier(request: &Self::Request) -> Option<&UniqueIdentifier> {
+        Some(&request.unique_identifier)
+    }
+
+    fn usage_data_len(request: &Self::Request) -> usize {
+        request.cms.len()
+    }
+
+    /// Decrypt processes protected data: Active, Deactivated and Compromised keys (KMIP 2.1 §3.31).
+    fn accepted_states() -> &'static [State] {
+        &[State::Active, State::Deactivated, State::Compromised]
+    }
+
+    fn is_key_eligible(owm: &ObjectWithMetadata, _vendor_id: &str) -> bool {
+        matches!(owm.object(), Object::PrivateKey { .. })
+            && owm.has_usage_mask(CryptographicUsageMask::Decrypt, false)
+    }
+
+    fn execute_local(
+        _kms: &KMS,
+        owm: &ObjectWithMetadata,
+        request: &Self::Request,
+        _user: &UserId,
+    ) -> KResult<Self::Response> {
+        let key = kmip_private_key_to_openssl(owm.object())?;
+        if key.id() != Id::RSA {
+            kms_bail!(KmsError::NotSupported(
+                "CMS open: only RSA private keys are supported".to_owned()
+            ));
+        }
+        // One error for every failure of the decryption: no padding oracle.
+        cms::open(&request.cms, &key).map_err(|e| {
+            debug!("CMS open failed: {e}");
+            KmsError::CryptographicError("CMS open: decryption failed".to_owned())
+        })
+    }
+
+    fn execute_oracle(
+        _kms: &KMS,
+        _request: &Self::Request,
+        _uid: &str,
+        _prefix: &str,
+    ) -> impl Future<Output = KResult<Self::Response>> + Send {
+        std::future::ready(Err(KmsError::NotSupported(
+            "CMS: HSM keys cannot be used, their key material cannot be loaded".to_owned(),
+        )))
+    }
+}
+
+/// The certificate `uid` the caller may `Get`, as an OpenSSL certificate. It must be Active and,
+/// when `check_validity`, within its validity period.
+async fn load_certificate(
+    kms: &KMS,
+    uid: &str,
+    user: &UserId,
+    check_validity: bool,
+) -> KResult<X509> {
+    let owm = Box::pin(retrieve_object_for_operation(
+        ObjectHandle::from(uid),
+        KmipOperation::Get,
+        kms,
+        user,
+    ))
+    .await?;
+    ensure_active_certificate(&owm, check_validity)
+}
+
+fn ensure_active_certificate(owm: &ObjectWithMetadata, check_validity: bool) -> KResult<X509> {
+    if owm.object().object_type() != ObjectType::Certificate {
+        kms_bail!(KmsError::InvalidRequest(format!(
+            "{} is not a certificate",
+            owm.id()
+        )));
+    }
+    if owm.effective_state() != State::Active {
+        kms_bail!(KmsError::InvalidRequest(format!(
+            "the certificate {} is not Active",
+            owm.id()
+        )));
+    }
+    let certificate = kmip_certificate_to_openssl(owm.object())?;
+    if check_validity {
+        let now = Asn1Time::days_from_now(0)?;
+        if certificate.not_before() > now || certificate.not_after() < now {
+            kms_bail!(KmsError::InvalidRequest(format!(
+                "the certificate {} is not valid at this time",
+                owm.id()
+            )));
+        }
+    }
+    Ok(certificate)
+}
+
+/// Create a CMS `SignedData` over `data` with the private key `key_id`, which must have a
+/// linked certificate (embedded in the result).
+pub(crate) async fn cms_sign(
+    kms: &KMS,
+    key_id: &str,
+    data: Vec<u8>,
+    detached: bool,
+    digest: MessageDigest,
+    user: &UserId,
+) -> KResult<Vec<u8>> {
+    // The REST routes skip the KMIP dispatch gate: apply the role check here
+    check_role_permission(
+        kms,
+        user.as_str(),
+        OperationEnumeration::Sign,
+        &kms.params.crypto_officer,
+    )
+    .await?;
+    let key = Box::pin(retrieve_object_for_operation(
+        ObjectHandle::from(key_id),
+        KmipOperation::Sign,
+        kms,
+        user,
+    ))
+    .await?;
+    if key.object().object_type() != ObjectType::PrivateKey {
+        kms_bail!(KmsError::InvalidRequest(
+            "CMS sign: signing_key_id is not a private key".to_owned()
+        ));
+    }
+    if ObjectHandle::from(key.id()).is_hsm() {
+        kms_bail!(KmsError::NotSupported(
+            "CMS: HSM keys cannot be used, their key material cannot be loaded".to_owned()
+        ));
+    }
+    // The certificate is public data: found on behalf of the key owner, as the signer certificate
+    // of a Sign grantee who has no right on the certificate.
+    let certificate_owm = Box::pin(retrieve_certificate_for_private_key(
+        &key,
+        KmipOperation::Get,
+        kms,
+        key.owner_id(),
+    ))
+    .await?;
+    let certificate = ensure_active_certificate(&certificate_owm, true)?;
+    Box::pin(kms.perform_crypto_operation::<CmsSignOp>(
+        CmsSignRequest {
+            unique_identifier: UniqueIdentifier::TextString(key.id().to_owned()),
+            certificate,
+            data,
+            detached,
+            digest,
+        },
+        user,
+    ))
+    .await
+}
+
+/// Verify a CMS `SignedData` against the trusted CA certificate `ca_certificate_id`: see
+/// [`cms::verify`] for the checks and the two kinds of failure.
+pub(crate) async fn cms_verify(
+    kms: &KMS,
+    der: &[u8],
+    data: Option<&[u8]>,
+    ca_certificate_id: &str,
+    user: &UserId,
+) -> KResult<Result<VerifiedSignature, String>> {
+    check_role_permission(
+        kms,
+        user.as_str(),
+        OperationEnumeration::SignatureVerify,
+        &kms.params.crypto_officer,
+    )
+    .await?;
+    let ca = load_certificate(kms, ca_certificate_id, user, false).await?;
+    cms::verify(der, data, &[ca])
+        .map_err(|e| KmsError::InvalidRequest(format!("CMS verify: invalid message: {e}")))
+}
+
+/// Create a CMS `EnvelopedData` of `data` for the certificates `recipient_ids`, which the caller
+/// must be able to `Get`.
+pub(crate) async fn cms_envelope(
+    kms: &KMS,
+    recipient_ids: &[String],
+    data: &[u8],
+    cipher: Cipher,
+    user: &UserId,
+) -> KResult<Vec<u8>> {
+    check_role_permission(
+        kms,
+        user.as_str(),
+        OperationEnumeration::Encrypt,
+        &kms.params.crypto_officer,
+    )
+    .await?;
+    if recipient_ids.is_empty() || recipient_ids.len() > MAX_RECIPIENTS {
+        kms_bail!(KmsError::InvalidRequest(format!(
+            "between 1 and {MAX_RECIPIENTS} recipient certificates are required"
+        )));
+    }
+    let mut recipients = Vec::with_capacity(recipient_ids.len());
+    for uid in recipient_ids {
+        recipients.push(load_certificate(kms, uid, user, true).await?);
+    }
+    cms::envelope(&recipients, data, cipher)
+        .map_err(|e| KmsError::InvalidRequest(format!("CMS envelope: {e}")))
+}
+
+/// Open a CMS `EnvelopedData` with the RSA private key `key_id`.
+///
+/// A message that is not an `EnvelopedData` of the supported algorithms is refused before the
+/// key is used, whatever the key; every later failure is the same error.
+pub(crate) async fn cms_open(
+    kms: &KMS,
+    key_id: &str,
+    der: Vec<u8>,
+    user: &UserId,
+) -> KResult<Vec<u8>> {
+    check_role_permission(
+        kms,
+        user.as_str(),
+        OperationEnumeration::Decrypt,
+        &kms.params.crypto_officer,
+    )
+    .await?;
+    cms::check_envelope(&der)
+        .map_err(|e| KmsError::InvalidRequest(format!("CMS open: invalid message: {e}")))?;
+    Box::pin(kms.perform_crypto_operation::<CmsOpenOp>(
+        CmsOpenRequest {
+            unique_identifier: UniqueIdentifier::TextString(key_id.to_owned()),
+            cms: der,
+        },
+        user,
+    ))
+    .await
+}

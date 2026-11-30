@@ -48,6 +48,8 @@ tags:
       the `[templates.<name>]` certificate templates.
   - name: REST Crypto API
     description: Simplified JWE/JWS/HMAC REST API built on top of KMIP keys
+  - name: CMS
+    description: Cryptographic Message Syntax (RFC 5652) SignedData and EnvelopedData built with KMS-held keys
   - name: Google CSE
     description: Google Workspace Client-Side Encryption (CSE) KACLS endpoints
   - name: AWS XKS
@@ -465,6 +467,93 @@ components:
           type: string
           description: Recovered plaintext as base64url
 
+    CmsSignRequest:
+      type: object
+      additionalProperties: false
+      required: [signing_key_id, data]
+      properties:
+        signing_key_id:
+          type: string
+          description: Unique identifier of the signing private key. Its certificate is linked to it and embedded in the result.
+        data:
+          type: string
+          description: Content to sign (base64url, no padding).
+        detached:
+          type: boolean
+          default: false
+          description: Omit the content from the SignedData.
+        hash_algorithm:
+          type: string
+          enum: [SHA-256, SHA-384, SHA-512]
+          default: SHA-256
+    CmsResponse:
+      type: object
+      required: [cms]
+      properties:
+        cms:
+          type: string
+          description: DER ContentInfo (base64url, no padding).
+    CmsVerifyRequest:
+      type: object
+      additionalProperties: false
+      required: [cms, ca_certificate_id]
+      properties:
+        cms:
+          type: string
+          description: DER SignedData (base64url).
+        data:
+          type: string
+          description: Signed content (base64url). Required for a detached signature.
+        ca_certificate_id:
+          type: string
+          description: Unique identifier of the trusted CA certificate (root or intermediate). Revocation is not checked.
+    CmsVerifyResponse:
+      type: object
+      required: [valid]
+      properties:
+        valid:
+          type: boolean
+        signer_subject:
+          type: string
+        signing_time:
+          type: string
+          description: signingTime claimed by the signer (RFC 3339); not a trusted timestamp.
+    CmsEnvelopeRequest:
+      type: object
+      additionalProperties: false
+      required: [recipient_certificate_ids, data]
+      properties:
+        recipient_certificate_ids:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items:
+            type: string
+        data:
+          type: string
+          description: Content to encrypt (base64url).
+        content_encryption_algorithm:
+          type: string
+          enum: [AES-256-CBC, AES-192-CBC, AES-128-CBC]
+          default: AES-256-CBC
+    CmsOpenRequest:
+      type: object
+      additionalProperties: false
+      required: [recipient_private_key_id, cms]
+      properties:
+        recipient_private_key_id:
+          type: string
+          description: Unique identifier of the recipient RSA private key.
+        cms:
+          type: string
+          description: DER EnvelopedData (base64url).
+    CmsOpenResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: string
+          description: Decrypted content (base64url).
     SignRequest:
       type: object
       required: [kid, alg, data]
@@ -3736,6 +3825,122 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/VerifyResponse'
+
+  /v1/cms/sign:
+    post:
+      tags: [CMS]
+      summary: Create a CMS SignedData (RFC 5652 §5)
+      description: |
+        Signs the data with a KMS private key, subject to the same checks as the KMIP Sign operation.
+        The private key never leaves the server; HSM keys are not supported. The JSON body is limited to 8 MiB.
+      operationId: cmsSign
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CmsSignRequest'
+      responses:
+        '200':
+          description: The DER SignedData
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CmsResponse'
+        '400':
+          description: Malformed request
+        '403':
+          description: The caller has no right to sign with the key
+        '422':
+          description: Unusable key (disabled, not Active, reserved, wrong usage) or unsupported algorithm
+
+  /v1/cms/verify:
+    post:
+      tags: [CMS]
+      summary: Verify a CMS SignedData
+      description: |
+        Verifies every signature and the signer certificate chain up to the given trusted CA certificate.
+        A signature that does not verify answers 200 with `valid` false; input that is not a usable SignedData answers 400.
+      operationId: cmsVerify
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CmsVerifyRequest'
+      responses:
+        '200':
+          description: Verification result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CmsVerifyResponse'
+        '400':
+          description: Malformed request or message
+
+  /v1/cms/envelope:
+    post:
+      tags: [CMS]
+      summary: Create a CMS EnvelopedData (RFC 5652 §6)
+      description: |
+        Encrypts the data for each recipient certificate (RSAES-OAEP SHA-256 key transport for RSA, ECDH for EC).
+        The content is encrypted with AES-CBC, which is not authenticated: sign before encrypting when integrity matters.
+      operationId: cmsEnvelope
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CmsEnvelopeRequest'
+      responses:
+        '200':
+          description: The DER EnvelopedData
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CmsResponse'
+        '400':
+          description: Malformed request, or a recipient certificate that is not Active or valid
+
+  /v1/cms/open:
+    post:
+      tags: [CMS]
+      summary: Open a CMS EnvelopedData
+      description: |
+        Decrypts with a KMS RSA private key, subject to the same checks as the KMIP Decrypt operation.
+        Only AES-CBC content encryption and RSA key transport are accepted. Every decryption failure gives the same 422 answer.
+      operationId: cmsOpen
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CmsOpenRequest'
+      responses:
+        '200':
+          description: The decrypted content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CmsOpenResponse'
+        '400':
+          description: Malformed request, or a message that is not an accepted EnvelopedData
+        '403':
+          description: The caller has no right to decrypt with the key
+        '422':
+          description: Decryption failed, or unusable key
 
   /v1/crypto/mac:
     post:

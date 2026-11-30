@@ -1,4 +1,5 @@
 mod certificate;
+pub mod cms;
 pub(crate) mod cms_ffi;
 pub mod crl;
 pub mod csr_attrs;
