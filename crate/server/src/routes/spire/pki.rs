@@ -47,8 +47,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     core::{
-        KMS,
-        operations::certify::pki_mount::{PkiMountPolicy, csr_uri_sans},
+        KMS, operations::certify::pki_mount::PkiMountPolicy,
         retrieve_object_utils::user_has_permission,
     },
     routes::spire::error::{SpireApiError, SpireResult},
@@ -272,13 +271,12 @@ pub(crate) async fn sign_intermediate(
     let csr_der = csr_pem_to_der(&body.csr)?;
     reject_csr_basic_constraints(&csr_der)?;
 
-    // Mount policy. The URI SANs that count are the CSR's: they are what `Certify` signs.
-    let csr_uris = csr_uri_sans(&csr_der).map_err(|e| SpireApiError::BadRequest(e.to_string()))?;
+    // Mount policy (the mount's issuance profile, which `Certify` enforces again on the signed
+    // certificate). The CSR is what `Certify` signs: its URI SANs and extensions are the ones
+    // that count, the body's `uri_sans` are checked too.
     mount
-        .check_uri_sans(&csr_uris)
-        .and_then(|()| mount.check_uri_sans(&body.uri_sans))
-        .and_then(|()| mount.check_csr_extensions(&csr_der))
-        .and_then(|()| mount.check_csr_algorithm(&csr_der))
+        .check_uri_sans(&body.uri_sans)
+        .and_then(|()| mount.check_csr(&csr_der))
         .map_err(|reason| {
             warn!(
                 "vault pki: mount `{}` refused a CSR from `{user}`: {reason}",

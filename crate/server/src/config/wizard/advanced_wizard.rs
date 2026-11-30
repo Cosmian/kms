@@ -54,6 +54,7 @@ pub struct AdvancedConfig {
     pub est: EstConfig,
     pub scep: ScepConfig,
     pub templates: HashMap<String, CertTemplate>,
+    pub issuer_profiles: HashMap<String, String>,
     pub ui_config: UiConfig,
 }
 
@@ -296,7 +297,8 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     ui.enable = true;
 
     // ── EST / SCEP enrollment ─────────────────────────────────────────────────
-    let (est, scep, templates) = configure_enrollment(&theme, tls)?;
+    let (est, scep, mut templates) = configure_enrollment(&theme, tls)?;
+    let issuer_profiles = configure_issuer_profiles(&theme, &mut templates)?;
 
     Ok(AdvancedConfig {
         workspace,
@@ -318,8 +320,81 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         est,
         scep,
         templates,
+        issuer_profiles,
         ui_config: ui,
     })
+}
+
+/// Bind certificate issuance profiles to CA key tags: every `Certify` / `ReCertify` signed by an
+/// issuer carrying the tag is checked against the profile (one `[templates.<name>]` section per
+/// binding). The server re-validates every value at startup.
+fn configure_issuer_profiles(
+    theme: &ColorfulTheme,
+    templates: &mut HashMap<String, CertTemplate>,
+) -> KResult<HashMap<String, String>> {
+    let mut issuer_profiles = HashMap::new();
+    while Confirm::with_theme(theme)
+        .with_prompt(if issuer_profiles.is_empty() {
+            "Bind a certificate issuance profile to a CA key tag (enforced on every Certify)?"
+        } else {
+            "Bind another issuance profile?"
+        })
+        .default(false)
+        .interact()
+        .prompt_err()?
+    {
+        let tag: String = Input::with_theme(theme)
+            .with_prompt("Tag of the CA private key or certificate")
+            .interact_text()
+            .prompt_err()?;
+        let tag = tag.trim().to_owned();
+        let ekus = prompt_list(
+            theme,
+            "Allowed Extended Key Usages, comma-separated (empty = clientAuth)",
+        )?;
+        let max_validity: u32 = Input::with_theme(theme)
+            .with_prompt("Maximum certificate validity in days")
+            .default(365)
+            .interact_text()
+            .prompt_err()?;
+        let cn_regex: String = Input::with_theme(theme)
+            .with_prompt("Regular expression every subject CN must match, anchored (`.*` = any)")
+            .interact_text()
+            .prompt_err()?;
+        let san_dns_regex: String = Input::with_theme(theme)
+            .with_prompt(
+                "Regular expression every DNS SAN must match, anchored (empty = refuse DNS SANs)",
+            )
+            .allow_empty(true)
+            .interact_text()
+            .prompt_err()?;
+        let allow_ca = Confirm::with_theme(theme)
+            .with_prompt("Let this issuer sign CA certificates (CA:TRUE)?")
+            .default(false)
+            .interact()
+            .prompt_err()?;
+        let name = format!("issuer_{}", templates.len());
+        let defaults = CertTemplate::default();
+        templates.insert(
+            name.clone(),
+            CertTemplate {
+                name: name.clone(),
+                allowed_ekus: if ekus.is_empty() {
+                    defaults.allowed_ekus
+                } else {
+                    ekus
+                },
+                max_validity_days: max_validity,
+                default_validity_days: max_validity.min(defaults.default_validity_days),
+                subject_cn_regex: Some(cn_regex.trim().to_owned()),
+                san_dns_regex: Some(san_dns_regex.trim().to_owned()).filter(|r| !r.is_empty()),
+                allow_ca,
+                ..CertTemplate::default()
+            },
+        );
+        issuer_profiles.insert(tag, name);
+    }
+    Ok(issuer_profiles)
 }
 
 /// Comma-separated prompt, empty answer = empty list.

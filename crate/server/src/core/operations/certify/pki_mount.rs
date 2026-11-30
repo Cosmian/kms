@@ -1,31 +1,27 @@
 //! Per-mount PKI policy of the Vault-compatible API (`[[vault_pki.mounts]]`).
 //!
-//! A [`PkiMountPolicy`] binds one mount to one CA key and constrains what a CSR submitted to
-//! that mount may obtain: SPIFFE trust domains / URI SAN patterns, validity and public key
-//! algorithm. The checks read the **CSR itself**: `Certify` copies its subject and SANs into
-//! the certificate, so the request body fields cannot be trusted for policy decisions.
+//! A [`PkiMountPolicy`] binds one mount to one CA key and resolves its constraints (SPIFFE trust
+//! domains / URI SAN patterns, validity, public key algorithm) to a [`CertTemplate`], the
+//! issuance profile type shared with EST / SCEP and `[issuer_profiles]`. That profile is bound
+//! to the CA key, so every `Certify` signed by it (this API or KMIP) is checked against it. The
+//! CSR checks read the **CSR itself**: `Certify` copies its subject and SANs into the
+//! certificate, so the request body fields cannot be trusted for policy decisions.
 
-use openssl::{pkey::Id, x509::X509Req};
+use openssl::x509::X509Req;
 use regex::Regex;
-use x509_parser::prelude::{FromDer, GeneralName, ParsedExtension, X509CertificationRequest};
 
-use super::template::{
-    canonical_curve, check_requested_extensions, ensure_extension_requests_readable,
-};
+use super::template::{ALGORITHMS, CertTemplate, canonical_curve};
 use crate::{
     config::{PkiMountConfig, VaultPkiConfig},
     error::KmsError,
     result::KResult,
 };
 
-/// Accepted values of `allowed_algorithms` (EC curves are in their canonical form).
-const ALGORITHMS: &[&str] = &["rsa", "prime256v1", "secp384r1", "secp521r1", "ed25519"];
-
 /// Other fixed scopes under `/v1/` (Vault auth proxy, `/v1/crypto`, KV UI mounts, secrets).
 const RESERVED_V1_SCOPES: &[&str] = &["auth", "crypto", "secrets", "ssh", "sys"];
 
-/// Smallest RSA modulus a configured mount signs (BSI TR-02102-1 / ANSSI baseline).
-const MIN_RSA_BITS: u32 = 2048;
+/// Validity of a mount without `max_ttl_days`, as the profile maximum (`i32::MAX` days).
+const UNLIMITED_VALIDITY_DAYS: u32 = i32::MAX.unsigned_abs();
 
 /// Validated policy of one PKI mount. Reusable by any issuance path that needs a CA key
 /// plus constraints; the route-specific parts live in `routes::spire::pki`.
@@ -35,14 +31,12 @@ pub struct PkiMountPolicy {
     pub name: String,
     /// KMIP tag of the CA private key.
     pub ca_key_label: String,
-    trust_domains: Vec<String>,
-    uri_san_patterns: Vec<Regex>,
+    /// The issuance profile of the mount; `None` for the unconstrained legacy mount, which
+    /// keeps its historical CSR handling.
+    pub profile: Option<CertTemplate>,
     /// Maximum validity in days, when limited.
     pub max_ttl_days: Option<u32>,
-    allowed_algorithms: Vec<String>,
     name_constraints: bool,
-    /// The unconstrained legacy mount: keeps its historical CSR handling.
-    legacy: bool,
 }
 
 impl PkiMountPolicy {
@@ -53,12 +47,9 @@ impl PkiMountPolicy {
         Self {
             name: name.to_owned(),
             ca_key_label: ca_key_label.to_owned(),
-            trust_domains: vec![],
-            uri_san_patterns: vec![],
+            profile: None,
             max_ttl_days: None,
-            allowed_algorithms: vec![],
             name_constraints: false,
-            legacy: true,
         }
     }
 
@@ -144,15 +135,19 @@ impl PkiMountPolicy {
                 "mount `{name}`: `max_ttl_days` must be at least 1"
             )));
         }
+        // Compile each raw pattern: wrapped only, `a)|(.*` would compile and match anything.
         let uri_san_patterns = config
             .uri_san_patterns
             .iter()
             .map(|p| {
-                Regex::new(&format!("^(?:{p})$")).map_err(|e| {
-                    server_error(format!(
-                        "mount `{name}`: invalid uri_san_patterns `{p}`: {e}"
-                    ))
-                })
+                Regex::new(p)
+                    .and_then(|_| Regex::new(&format!("^(?:{p})$")))
+                    .map(|_| format!("(?:{p})"))
+                    .map_err(|e| {
+                        server_error(format!(
+                            "mount `{name}`: invalid uri_san_patterns `{p}`: {e}"
+                        ))
+                    })
             })
             .collect::<KResult<Vec<_>>>()?;
         let allowed_algorithms = config
@@ -170,30 +165,45 @@ impl PkiMountPolicy {
                 }
             })
             .collect::<KResult<Vec<_>>>()?;
+        let profile = CertTemplate {
+            name: format!("vault_pki mount {name}"),
+            allowed_algorithms: if allowed_algorithms.is_empty() {
+                ALGORITHMS.iter().map(|a| (*a).to_owned()).collect()
+            } else {
+                allowed_algorithms
+            },
+            // The mount constrains URIs and key algorithms; the other names and the EKUs were
+            // never constrained.
+            allowed_ekus: vec!["anyExtendedKeyUsage".to_owned()],
+            allow_any_identity: true,
+            allow_ca: true,
+            san_uri_regex: (!uri_san_patterns.is_empty()).then(|| uri_san_patterns.join("|")),
+            san_uri_trust_domains: config.allowed_trust_domains.clone(),
+            max_validity_days: config.max_ttl_days.unwrap_or(UNLIMITED_VALIDITY_DAYS),
+            default_validity_days: config.max_ttl_days.unwrap_or(365),
+            ..CertTemplate::default()
+        };
+        profile.validate().map_err(server_error)?;
         Ok(Self {
             name: name.to_owned(),
             ca_key_label: config.ca_key_label.trim().to_owned(),
-            trust_domains: config.allowed_trust_domains.clone(),
-            uri_san_patterns,
+            profile: Some(profile),
             max_ttl_days: config.max_ttl_days,
-            allowed_algorithms,
             name_constraints: config.name_constraints,
-            legacy: false,
         })
     }
 
     /// `nameConstraints` line for the extension file of the issued certificate, if enabled.
     #[must_use]
     pub fn name_constraints_extension(&self) -> Option<String> {
-        self.name_constraints.then(|| {
-            let permitted = self
-                .trust_domains
-                .iter()
-                .map(|d| format!("permitted;URI:{d}"))
-                .collect::<Vec<_>>()
-                .join(",");
-            format!("nameConstraints=critical,{permitted}\n")
-        })
+        let profile = self.profile.as_ref().filter(|_| self.name_constraints)?;
+        let permitted = profile
+            .san_uri_trust_domains
+            .iter()
+            .map(|d| format!("permitted;URI:{d}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        Some(format!("nameConstraints=critical,{permitted}\n"))
     }
 
     /// Validity to request, in days: `requested` (from the `ttl` of the request, `None` when
@@ -222,123 +232,38 @@ impl PkiMountPolicy {
         }
     }
 
-    /// Check URI SANs (of the CSR or of the request body) against the trust domains and
-    /// patterns. A mount with neither accepts anything.
+    /// Check URI SANs (of the request body) against the trust domains and patterns. A mount
+    /// with neither accepts anything.
     ///
     /// # Errors
     /// A message for the client naming the first offending URI, or the absence of any.
     pub fn check_uri_sans(&self, uris: &[String]) -> Result<(), String> {
-        if self.trust_domains.is_empty() && self.uri_san_patterns.is_empty() {
-            return Ok(());
-        }
-        if uris.is_empty() {
-            return Err(format!(
-                "mount `{}` requires a URI SAN (SPIFFE ID)",
-                self.name
-            ));
-        }
-        for uri in uris {
-            if !self.trust_domains.is_empty() {
-                let allowed = uri
-                    .strip_prefix("spiffe://")
-                    .map(|rest| rest.split_once('/').map_or(rest, |(domain, _)| domain))
-                    .is_some_and(|domain| self.trust_domains.iter().any(|d| d == domain));
-                if !allowed {
-                    return Err(format!(
-                        "URI SAN `{uri}` is not in a trust domain allowed by mount `{}`",
-                        self.name
-                    ));
-                }
-            }
-            if !self.uri_san_patterns.is_empty()
-                && !self.uri_san_patterns.iter().any(|re| re.is_match(uri))
-            {
-                return Err(format!(
-                    "URI SAN `{uri}` matches no uri_san_patterns of mount `{}`",
-                    self.name
-                ));
-            }
-        }
-        Ok(())
+        self.profile
+            .as_ref()
+            .map_or(Ok(()), |profile| profile.check_uris(uris))
+            .map_err(reason)
     }
 
-    /// Refuse a CSR (DER) requesting extensions a configured mount does not vet: `Certify`
-    /// copies every one into the certificate (e.g. a `crlDistributionPoints` of the requester).
+    /// Refuse a CSR (DER) the mount profile does not accept. `Certify` enforces the same
+    /// profile on the certificate it signs; this gives the client its own error first.
     ///
     /// # Errors
-    /// A message for the client naming the offending extension.
-    pub fn check_csr_extensions(&self, csr_der: &[u8]) -> Result<(), String> {
-        if self.legacy {
+    /// A message for the client naming the violated constraint.
+    pub fn check_csr(&self, csr_der: &[u8]) -> Result<(), String> {
+        let Some(profile) = &self.profile else {
             return Ok(());
-        }
-        check_requested_extensions(csr_der).map_err(|e| e.to_string())
-    }
-
-    /// Check the public key of the CSR (DER): its algorithm against `allowed_algorithms`, and,
-    /// on a configured mount, an RSA modulus of at least [`MIN_RSA_BITS`].
-    ///
-    /// # Errors
-    /// A message for the client when the CSR is unreadable or its key not allowed.
-    pub fn check_csr_algorithm(&self, csr_der: &[u8]) -> Result<(), String> {
-        if self.legacy {
-            return Ok(());
-        }
-        let key = X509Req::from_der(csr_der)
-            .and_then(|csr| csr.public_key())
-            .map_err(|e| format!("invalid CSR: {e}"))?;
-        if key.id() == Id::RSA && key.bits() < MIN_RSA_BITS {
-            return Err(format!(
-                "CSR RSA key is smaller than {MIN_RSA_BITS} bits, refused by mount `{}`",
-                self.name
-            ));
-        }
-        let algorithm = match key.id() {
-            Id::RSA => "rsa".to_owned(),
-            Id::ED25519 => "ed25519".to_owned(),
-            Id::EC => key
-                .ec_key()
-                .ok()
-                .and_then(|ec| ec.group().curve_name())
-                .and_then(|nid| nid.short_name().ok())
-                .map(canonical_curve)
-                .unwrap_or_default(),
-            _ => String::new(),
         };
-        if self.allowed_algorithms.is_empty() || self.allowed_algorithms.contains(&algorithm) {
-            Ok(())
-        } else {
-            Err(format!(
-                "CSR public key algorithm is not allowed by mount `{}` (allowed: {})",
-                self.name,
-                self.allowed_algorithms.join(", ")
-            ))
-        }
+        let csr = X509Req::from_der(csr_der).map_err(|e| format!("invalid CSR: {e}"))?;
+        profile.validate_csr(&csr).map(|_| ()).map_err(reason)
     }
 }
 
-/// URI SANs requested by a DER PKCS#10 CSR.
-///
-/// # Errors
-/// Refuses an unparsable CSR, and one whose extension requests this parser cannot read
-/// (`Certify` would still copy them, bypassing the check).
-pub(crate) fn csr_uri_sans(csr_der: &[u8]) -> KResult<Vec<String>> {
-    let (_, csr) = X509CertificationRequest::from_der(csr_der)
-        .map_err(|e| KmsError::InvalidRequest(format!("invalid CSR: {e}")))?;
-    ensure_extension_requests_readable(&csr)?;
-    Ok(csr
-        .requested_extensions()
-        .into_iter()
-        .flatten()
-        .filter_map(|ext| match ext {
-            ParsedExtension::SubjectAlternativeName(san) => Some(&san.general_names),
-            _ => None,
-        })
-        .flatten()
-        .filter_map(|name| match name {
-            GeneralName::URI(uri) => Some((*uri).to_owned()),
-            _ => None,
-        })
-        .collect())
+/// Client message of a profile refusal.
+fn reason(e: KmsError) -> String {
+    match e {
+        KmsError::InvalidRequest(message) => message,
+        other => other.to_string(),
+    }
 }
 
 fn server_error(msg: impl std::fmt::Display) -> KmsError {

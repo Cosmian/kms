@@ -127,6 +127,7 @@ pub(crate) async fn certify_for_owner(
         &subject,
         request,
         kms.params.kms_public_url.as_deref(),
+        user,
     ))
     .await?;
     // KMIP 2.1 §4.57 transition 1: a new object starts Pre-Active unless the request
