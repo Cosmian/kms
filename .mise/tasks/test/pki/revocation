@@ -114,16 +114,6 @@ issue_leaf() {
 
 export_pem() { ckms certificates export "$2" --certificate-id "$1" --format pem >/dev/null; }
 
-assert_contains() {
-  if ! grep -Eqi "$2" <<<"$1"; then
-    echo "----- unexpected output -----" >&2
-    echo "$1" >&2
-    echo "------------------------------" >&2
-    print_error "FAIL: $3 (expected to match: $2)"
-  fi
-  print_success "PASS: $3"
-}
-
 # `ckms certificates validate` prints "Valid" / "Invalid" / "Unknown" on stdout.
 assert_validate() {
   local expected="$1" cert_id="$2" label="$3"

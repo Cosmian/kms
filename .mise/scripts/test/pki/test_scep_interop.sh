@@ -127,16 +127,6 @@ CA_SK_UID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["Pri
 ckms access-rights grant "[enrollment-service]" -i "${CA_UID}" certify >/dev/null
 ckms access-rights grant "[enrollment-service]" -i "${CA_SK_UID}" certify >/dev/null
 
-assert_contains() {
-  if ! grep -Eqi "$2" <<<"$1"; then
-    echo "----- unexpected output -----" >&2
-    echo "$1" >&2
-    echo "-----------------------------" >&2
-    print_error "FAIL: $3 (expected to match: $2)"
-  fi
-  print_success "PASS: $3"
-}
-
 print_header "Scenario 1: GetCACaps"
 CAPS=$(curl -fsS "${SCEP_URL}?operation=GetCACaps")
 [ "${CAPS}" = "$(printf 'POSTPKIOperation\nSHA-256\nAES\nRenewal')" ] ||
