@@ -2107,6 +2107,57 @@
         "responseTitle": "Time-stamp result",
         "success": "Time-stamp response downloaded as {{filename}}"
     },
+    "certificateCms": {
+        "title": "CMS (RFC 5652)",
+        "intro": "Sign and verify CMS SignedData, encrypt and open CMS EnvelopedData with keys held by the KMS. The keys never leave the server. Interoperable with 'openssl cms'.",
+        "uploadText": "Click or drag a file to this area",
+        "responseTitle": "CMS result",
+        "sign": {
+            "tab": "Sign",
+            "intro": "Sign a file with a KMS private key; its certificate is embedded in the SignedData.",
+            "keyId": "Signing private key ID",
+            "pleaseEnterKeyId": "Please enter the private key ID",
+            "inputFile": "File to sign",
+            "pleaseSelectFile": "Please select a file",
+            "detached": "Detached signature",
+            "detachedHelp": "Do not embed the content: it must then be supplied to verify.",
+            "submit": "Sign",
+            "success": "SignedData downloaded as {{filename}}"
+        },
+        "verify": {
+            "tab": "Verify",
+            "intro": "Verify a SignedData against a trusted CA certificate of the KMS. Revocation is not checked.",
+            "caCertificateId": "Trusted CA certificate ID",
+            "pleaseEnterCaCertificateId": "Please enter the CA certificate ID",
+            "inputFile": "SignedData file (DER)",
+            "pleaseSelectFile": "Please select a file",
+            "contentFile": "Signed content (detached signature only)",
+            "submit": "Verify",
+            "valid": "Signature verified. Signer: {{signer}}. Signing time: {{time}}.",
+            "invalid": "The signature is not valid or its signer is not trusted."
+        },
+        "envelope": {
+            "tab": "Envelope",
+            "intro": "Encrypt a file for one or several certificates of the KMS (EnvelopedData).",
+            "certificateIds": "Recipient certificate IDs",
+            "certificateIdsHelp": "Separate several identifiers with commas or spaces",
+            "pleaseEnterCertificateIds": "Please enter at least one certificate ID",
+            "inputFile": "File to encrypt",
+            "pleaseSelectFile": "Please select a file",
+            "submit": "Encrypt",
+            "success": "EnvelopedData downloaded as {{filename}}"
+        },
+        "open": {
+            "tab": "Open",
+            "intro": "Decrypt an EnvelopedData with a KMS RSA private key.",
+            "keyId": "Recipient private key ID",
+            "pleaseEnterKeyId": "Please enter the private key ID",
+            "inputFile": "EnvelopedData file (DER)",
+            "pleaseSelectFile": "Please select a file",
+            "submit": "Decrypt",
+            "success": "Content downloaded as {{filename}}"
+        }
+    },
     "certificateGenerateCrl": {
         "title": "Download CRL",
         "alertMessage": "The CRL is downloaded from the public distribution point.",

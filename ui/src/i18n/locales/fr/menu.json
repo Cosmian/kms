@@ -135,6 +135,7 @@
     "certificates/certs/generate-crl": "Télécharger la CRL",
     "certificates/certs/generate-csr": "Générer une CSR",
     "certificates/certs/timestamp": "Horodatage",
+    "certificates/certs/cms": "CMS",
     "certificates/encrypt": "Chiffrer",
     "certificates/decrypt": "Déchiffrer",
     "attributes": "Attributs",

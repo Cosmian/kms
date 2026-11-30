@@ -124,6 +124,7 @@ export const CERT_ROUTES: Route[] = [
     { name: "revoke", path: "/ui/certificates/certs/revoke" },
     { name: "destroy", path: "/ui/certificates/certs/destroy" },
     { name: "timestamp", path: "/ui/certificates/certs/timestamp" },
+    { name: "cms", path: "/ui/certificates/certs/cms" },
     { name: "validate", path: "/ui/certificates/certs/validate" },
     { name: "encrypt", path: "/ui/certificates/encrypt" },
     { name: "decrypt", path: "/ui/certificates/decrypt" },

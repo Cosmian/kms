@@ -2107,6 +2107,57 @@
         "responseTitle": "时间戳结果",
         "success": "时间戳响应已下载为 {{filename}}"
     },
+    "certificateCms": {
+        "title": "CMS (RFC 5652)",
+        "intro": "使用 KMS 持有的密钥对 CMS SignedData 进行签名和验证，对 CMS EnvelopedData 进行加密和解密。密钥永远不会离开服务器。可与 'openssl cms' 互操作。",
+        "uploadText": "点击或将文件拖到此区域",
+        "responseTitle": "CMS 结果",
+        "sign": {
+            "tab": "签名",
+            "intro": "使用 KMS 私钥对文件签名；其证书将嵌入 SignedData。",
+            "keyId": "签名私钥 ID",
+            "pleaseEnterKeyId": "请输入私钥 ID",
+            "inputFile": "待签名文件",
+            "pleaseSelectFile": "请选择文件",
+            "detached": "分离签名",
+            "detachedHelp": "不嵌入内容：验证时必须提供内容。",
+            "submit": "签名",
+            "success": "SignedData 已下载为 {{filename}}"
+        },
+        "verify": {
+            "tab": "验证",
+            "intro": "根据 KMS 中受信任的 CA 证书验证 SignedData。不检查吊销状态。",
+            "caCertificateId": "受信任的 CA 证书 ID",
+            "pleaseEnterCaCertificateId": "请输入 CA 证书 ID",
+            "inputFile": "SignedData 文件 (DER)",
+            "pleaseSelectFile": "请选择文件",
+            "contentFile": "已签名内容（仅分离签名）",
+            "submit": "验证",
+            "valid": "签名已验证。签名者：{{signer}}。签名时间：{{time}}。",
+            "invalid": "签名无效或签名者不受信任。"
+        },
+        "envelope": {
+            "tab": "封装",
+            "intro": "为 KMS 中的一个或多个证书加密文件 (EnvelopedData)。",
+            "certificateIds": "接收方证书 ID",
+            "certificateIdsHelp": "多个标识符用逗号或空格分隔",
+            "pleaseEnterCertificateIds": "请至少输入一个证书 ID",
+            "inputFile": "待加密文件",
+            "pleaseSelectFile": "请选择文件",
+            "submit": "加密",
+            "success": "EnvelopedData 已下载为 {{filename}}"
+        },
+        "open": {
+            "tab": "打开",
+            "intro": "使用 KMS RSA 私钥解密 EnvelopedData。",
+            "keyId": "接收方私钥 ID",
+            "pleaseEnterKeyId": "请输入私钥 ID",
+            "inputFile": "EnvelopedData 文件 (DER)",
+            "pleaseSelectFile": "请选择文件",
+            "submit": "解密",
+            "success": "内容已下载为 {{filename}}"
+        }
+    },
     "certificateGenerateCrl": {
         "title": "下载 CRL",
         "alertMessage": "CRL 从公共分发点下载。",
