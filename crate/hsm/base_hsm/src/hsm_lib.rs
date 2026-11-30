@@ -311,6 +311,7 @@ impl HsmLib {
     where
         P: AsRef<std::ffi::OsStr>,
     {
+        isolate_backend_openssl_env();
         #[expect(unsafe_code, reason = "dynamic library loading and PKCS#11 symbol FFI")]
         unsafe {
             let library = Library::new(path)?;
@@ -771,6 +772,134 @@ impl Drop for HsmLib {
             drop(self.finalize());
             drop(self.library.take());
         }
+    }
+}
+
+/// Hides the KMS's `OPENSSL_CONF` from an msvcrt-based (mingw-built) PKCS#11 library about to be
+/// loaded in-process.
+///
+/// A FIPS KMS on Windows activates the OpenSSL FIPS provider (`fips.dll`) through
+/// `OPENSSL_CONF`. An OpenSSL-based PKCS#11 library in the same process (`SoftHSM2`, also the
+/// backend of the Idemia SPHERE simulator) reads that variable too, loads the very same
+/// `fips.dll` with its own libcrypto, and the shared module state breaks it: `SoftHSM2` then
+/// answers `CKR_PIN_INCORRECT` at login. A mingw-built library reads its environment from
+/// `msvcrt.dll`'s private copy, so the variable is removed there only; `_putenv` also updates the
+/// process environment, which is restored right after, so the KMS (whose provider was loaded at
+/// startup) keeps seeing it. The library then falls back to OpenSSL's default configuration.
+/// Libraries built against the UCRT or MSVC runtime, or not based on OpenSSL, are unaffected.
+#[cfg(all(windows, not(feature = "non-fips")))]
+fn isolate_backend_openssl_env() {
+    let Some(conf) = std::env::var_os("OPENSSL_CONF") else {
+        return;
+    };
+    if let Err(e) = msvcrt_putenv(c"OPENSSL_CONF=") {
+        warn!("could not hide OPENSSL_CONF from msvcrt-based PKCS#11 libraries: {e}");
+    }
+    restore_process_env("OPENSSL_CONF", &conf);
+}
+
+/// See the Windows FIPS variant: elsewhere the KMS and the PKCS#11 library share one C runtime
+/// environment, or no FIPS provider is configured, and there is nothing to isolate.
+#[cfg(not(all(windows, not(feature = "non-fips"))))]
+const fn isolate_backend_openssl_env() {}
+
+/// Calls `_putenv(assignment)` in `msvcrt.dll`, which stays loaded so that the change persists
+/// until the PKCS#11 library binds to it.
+#[cfg(all(windows, not(feature = "non-fips")))]
+#[expect(
+    unsafe_code,
+    reason = "loading msvcrt.dll and calling its `_putenv` through FFI"
+)]
+fn msvcrt_putenv(assignment: &'static std::ffi::CStr) -> HResult<()> {
+    // SAFETY: msvcrt.dll is a Windows system library; loading it runs no initializer with
+    // preconditions on the caller.
+    let crt = unsafe { Library::new("msvcrt.dll") }?;
+    // SAFETY: every msvcrt.dll exports `_putenv` as `int _putenv(const char *)` (cdecl, which is
+    // the C ABI on x64).
+    let put_env = unsafe {
+        *crt.get::<unsafe extern "C" fn(*const std::ffi::c_char) -> std::ffi::c_int>(b"_putenv\0")?
+    };
+    // Keep msvcrt.dll loaded: unloading it could drop the edited environment copy.
+    std::mem::forget(crt);
+    // SAFETY: `assignment` is a NUL-terminated `'static` string, and `put_env` points into
+    // msvcrt.dll, which is never unloaded (see above). `_putenv` serializes on msvcrt's
+    // environment lock.
+    let rc = unsafe { put_env(assignment.as_ptr()) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(crate::HError::Default(format!(
+            "msvcrt _putenv({assignment:?}) failed with {rc}"
+        )))
+    }
+}
+
+/// Sets `name` back to `value` in the process environment after msvcrt's `_putenv` removed it
+/// there too.
+#[cfg(all(windows, not(feature = "non-fips")))]
+#[expect(
+    unsafe_code,
+    reason = "`std::env::set_var` is an unsafe function since edition 2024"
+)]
+fn restore_process_env(name: &str, value: &std::ffi::OsStr) {
+    // SAFETY: on Windows `set_var` goes through `SetEnvironmentVariableW`, which the OS serializes;
+    // the standard library documents it as always safe to call there, even with other threads
+    // running.
+    unsafe { std::env::set_var(name, value) };
+}
+
+#[cfg(all(test, windows, not(feature = "non-fips")))]
+mod backend_openssl_env_tests {
+    use std::ffi::{CStr, c_char};
+
+    use libloading::Library;
+
+    use super::{isolate_backend_openssl_env, msvcrt_putenv, restore_process_env};
+    use crate::HResult;
+
+    /// `getenv(name)` as seen by an msvcrt-based (mingw) library.
+    #[expect(unsafe_code, reason = "calling msvcrt's `getenv` through FFI")]
+    fn msvcrt_getenv(name: &CStr) -> HResult<Option<String>> {
+        // SAFETY: see `msvcrt_putenv`.
+        let crt = unsafe { Library::new("msvcrt.dll") }?;
+        // SAFETY: every msvcrt.dll exports `char *getenv(const char *)`.
+        let get_env = unsafe {
+            crt.get::<unsafe extern "C" fn(*const c_char) -> *const c_char>(b"getenv\0")?
+        };
+        // SAFETY: `name` is NUL-terminated; a non-NULL result points to a NUL-terminated string
+        // owned by msvcrt, copied before `crt` is dropped.
+        let value = unsafe {
+            let raw = get_env(name.as_ptr());
+            (!raw.is_null()).then(|| CStr::from_ptr(raw).to_string_lossy().into_owned())
+        };
+        Ok(value)
+    }
+
+    /// The mingw `SoftHSM2` behind the Idemia simulator must not see the FIPS KMS's
+    /// `OPENSSL_CONF`, while the KMS process environment keeps it.
+    #[test]
+    fn isolate_backend_openssl_env_hides_openssl_conf_from_msvcrt_only() {
+        let saved = std::env::var_os("OPENSSL_CONF");
+        // msvcrt took its environment copy when it was first loaded: plant the variable in it
+        // (its `_putenv` also sets the process environment), as a FIPS KMS started with it has.
+        msvcrt_putenv(c"OPENSSL_CONF=C:\\x").expect("msvcrt _putenv");
+        let planted = msvcrt_getenv(c"OPENSSL_CONF").expect("msvcrt getenv");
+        assert_eq!(planted.as_deref(), Some("C:\\x"));
+        assert_eq!(std::env::var("OPENSSL_CONF").ok().as_deref(), Some("C:\\x"));
+
+        isolate_backend_openssl_env();
+
+        let hidden = msvcrt_getenv(c"OPENSSL_CONF").expect("msvcrt getenv");
+        let kms_view = std::env::var("OPENSSL_CONF").ok();
+        match saved {
+            Some(value) => restore_process_env("OPENSSL_CONF", &value),
+            None => msvcrt_putenv(c"OPENSSL_CONF=").expect("msvcrt _putenv"),
+        }
+        assert!(
+            hidden.as_deref().is_none_or(str::is_empty),
+            "msvcrt still sees OPENSSL_CONF={hidden:?}"
+        );
+        assert_eq!(kms_view.as_deref(), Some("C:\\x"));
     }
 }
 
