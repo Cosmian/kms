@@ -51,6 +51,13 @@ let
   withAws = (builtins.getEnv "WITH_AWS") == "1";
   # IRIS mTLS test / Vault secret backend test: Docker CLI must be available inside the nix-shell to pull and run containers
   withDocker = (builtins.getEnv "WITH_DOCKER") == "1";
+  # Nginx / PKCS#11 TLS tests (nginx, stunnel, HAProxy, ...): OpenSSL 3 pkcs11-provider + nginx + curl.
+  # The provider's test suite needs opensc (pcsc, Linux-only) and is not needed to use the module.
+  withNginx = (builtins.getEnv "WITH_NGINX") == "1";
+  pkcs11Provider = pkgs.pkcs11-provider.overrideAttrs (_: {
+    doCheck = false;
+    nativeCheckInputs = [ ];
+  });
 
   rustToolchain =
     if withWasm then
@@ -178,13 +185,24 @@ pkgs.mkShell {
   # AWS secret backend test: include awscli2 for SSM parameter management
   ++ pkgs.lib.optionals withAws [ pkgs.awscli2 ]
   # IRIS mTLS test + Vault secret backend test: include docker CLI
-  ++ pkgs.lib.optionals withDocker [ pkgs.docker ];
+  ++ pkgs.lib.optionals withDocker [ pkgs.docker ]
+  # Nginx PKCS#11 TLS test: nginx terminates TLS with a key held by the KMS through pkcs11-provider
+  ++ pkgs.lib.optionals withNginx [
+    pkgs.nginx
+    pkgs.curl
+    pkcs11Provider
+  ];
 
   shellHook = ''
     set -eo pipefail
 
     # Unset any OpenSSL variables that might be set by Nix before we configure them
     unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR OPENSSL_CONF OPENSSL_MODULES || true
+
+    # Nginx PKCS#11 TLS test: location of the OpenSSL 3 pkcs11-provider module (read by .mise/lib/pkcs11_tls.sh)
+    if [ "''${WITH_NGINX:-}" = "1" ]; then
+      export PKCS11_TLS_PROVIDER_MODULE="${pkcs11Provider}/lib/ossl-modules/pkcs11${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}"
+    fi
 
     # Add softhsm2 binaries to PATH when WITH_HSM=1
     if [ "''${WITH_HSM:-}" = "1" ]; then
