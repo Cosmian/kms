@@ -688,7 +688,7 @@ async fn the_key_is_exportable_when_the_tsa_is_disabled() -> KResult<()> {
 }
 
 /// A TSA certificate able to issue certificates (`cA`, `keyCertSign` or `cRLSign`) is refused;
-/// the KMS never issues one itself, so the certificates are built with `openssl`.
+/// the certificates are built with `openssl` to control the extensions precisely.
 #[tokio::test]
 async fn a_ca_capable_certificate_is_refused_as_tsa_certificate() {
     use openssl::{

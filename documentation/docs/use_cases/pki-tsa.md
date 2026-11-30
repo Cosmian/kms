@@ -61,8 +61,9 @@ Equivalent CLI flags: `--tsp-enabled`, `--tsp-signing-key-uid`, `--tsp-policy-oi
 
 `tsp_signing_key_uid` is the UID of the TSA certificate, or of its private key. The certificate
 must carry an extended key usage whose only purpose is `timeStamping`, marked **critical**
-([RFC 3161], Section 2.3, "Identification of the TSA"), and match the private key. The KMS checks
-this on every request and refuses a certificate that does not comply.
+([RFC 3161], Section 2.3, "Identification of the TSA"), and match the private key. It must not be a CA certificate
+(`cA`, `keyCertSign` and `cRLSign` are refused). The KMS checks this on every request and
+refuses a certificate that does not comply.
 
 ## Provision a TSA key
 
@@ -139,7 +140,7 @@ imprint and nonce but does not verify the signature: verify the `.tsr` with `ckm
   service (EST/SCEP, OCSP, SPIRE or SSH CA).
 - Setting `tsp_signing_key_uid` to the private key UID (not the certificate UID) makes the
   reservation independent of the links between the key and its certificate, which an owner can
-  edit. Find it with `ckms locate --object-type private-key`.
+  edit. Find it with `ckms locate --object-type PrivateKey --certificate-id tsa-cert`.
 - The TSA stops issuing tokens when its certificate is revoked, deactivated or disabled, and when
   its private key is disabled (RFC 3161 §4).
 - The time in a token is the KMS host clock. Keep the host synchronized to a trusted source and

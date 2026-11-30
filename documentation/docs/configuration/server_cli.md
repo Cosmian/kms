@@ -1299,7 +1299,8 @@ Options:
           marked critical (RFC 3161 §2.3), for example one issued with
           `extendedKeyUsage = critical, timeStamping`, and be linked to the private key. The
           `sign` right on the private key is required of every caller; grant it to the users of
-          the TSA.
+          the TSA. The certificate must not be a CA certificate: `cA`, `keyCertSign` and
+          `cRLSign` are refused.
 
       --tsp-policy-oid <TSP_POLICY_OID>
           TSA policy OID, in dotted form, put in every token (RFC 3161 §2.4.2).
