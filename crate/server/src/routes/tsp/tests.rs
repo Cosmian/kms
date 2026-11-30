@@ -27,10 +27,10 @@ use cosmian_kms_server_database::reexport::{
             KmipOperation,
             extra::{VENDOR_ATTR_X509_EXTENSION, tagging::VENDOR_ID_COSMIAN},
             kmip_attributes::Attributes,
-            kmip_operations::{Certify, Decrypt, DeleteAttribute, Revoke, Sign},
+            kmip_operations::{Certify, Decrypt, DeleteAttribute, Export, Get, Revoke, Sign},
             kmip_types::{
-                AttributeReference, CertificateAttributes, CryptographicAlgorithm, Tag,
-                UniqueIdentifier, VendorAttribute, VendorAttributeValue,
+                AttributeReference, CertificateAttributes, CryptographicAlgorithm, KeyFormatType,
+                LinkType, Tag, UniqueIdentifier, VendorAttribute, VendorAttributeValue,
             },
         },
         time_normalize,
@@ -38,11 +38,16 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_interfaces::ObjectHandle,
 };
 
-use super::{next_serial, signer::load_tsa_signer, tsp_post};
+use super::{
+    next_serial,
+    signer::{check_timestamping_certificate, load_tsa_signer},
+    tsp_post,
+};
 use crate::{
     config::{ClapConfig, ServerParams, TspConfig},
     core::{
-        KMS, certificate::retrieve_issuer_private_key_and_certificate,
+        KMS,
+        certificate::{linked_id_str, retrieve_issuer_private_key_and_certificate},
         operations::generate_csr::generate_csr,
     },
     middlewares::UserId,
@@ -570,6 +575,191 @@ async fn csr_and_jose_sign_are_refused_on_the_tsa_key() -> KResult<()> {
         "{body}"
     );
     Ok(())
+}
+
+/// Reading the TSA private key would let anyone forge tokens offline: `Get`, `Export` (plain,
+/// and as a PKCS#12 of the certificate) refuse it whatever the rights, while the certificate
+/// stays exportable.
+#[tokio::test]
+async fn the_tsa_private_key_cannot_be_exported() -> KResult<()> {
+    let kms = make_kms(true, TSA_EXT).await?;
+    let owner = UserId::from(kms.params.default_username.as_str());
+    let mallory = UserId::from("mallory@example.com");
+    let (key, _) = Box::pin(retrieve_issuer_private_key_and_certificate(
+        None,
+        Some(ObjectHandle::from(TSA_UID)),
+        &kms,
+        &owner,
+    ))
+    .await?;
+    // the PKCS#7 of the certificate is built from the public key linked to it, then the private key
+    let public_key = key
+        .attributes()
+        .get_link(LinkType::PublicKeyLink)
+        .map(|link| linked_id_str(&link).into_owned())
+        .expect("the TSA private key is linked to its public key");
+    for uid in [key.id(), TSA_UID, public_key.as_str()] {
+        kms.grant_access(
+            &Access {
+                unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+                user_id: mallory.to_string(),
+                operation_types: vec![KmipOperation::Get, KmipOperation::Export],
+            },
+            &owner,
+        )
+        .await?;
+    }
+    for user in [&owner, &mallory] {
+        let refused = |what: &str, err: String| {
+            assert!(
+                err.contains("reserved for the Timestamping Authority"),
+                "{user}: {what}: {err}"
+            );
+        };
+        let export = Export {
+            unique_identifier: Some(UniqueIdentifier::TextString(key.id().to_owned())),
+            ..Export::default()
+        };
+        refused(
+            "export",
+            Box::pin(kms.export(export, user))
+                .await
+                .unwrap_err()
+                .to_string(),
+        );
+        refused(
+            "get",
+            Box::pin(kms.get(Get::from(key.id()), user))
+                .await
+                .unwrap_err()
+                .to_string(),
+        );
+        // the certificate exported as a PKCS#12 carries the private key
+        let pkcs12 = Export {
+            unique_identifier: Some(UniqueIdentifier::TextString(TSA_UID.to_owned())),
+            key_format_type: Some(KeyFormatType::PKCS12),
+            ..Export::default()
+        };
+        refused(
+            "pkcs12",
+            Box::pin(kms.export(pkcs12, user))
+                .await
+                .unwrap_err()
+                .to_string(),
+        );
+        let pkcs7 = Export {
+            unique_identifier: Some(UniqueIdentifier::TextString(TSA_UID.to_owned())),
+            key_format_type: Some(KeyFormatType::PKCS7),
+            ..Export::default()
+        };
+        refused(
+            "pkcs7",
+            Box::pin(kms.export(pkcs7, user))
+                .await
+                .unwrap_err()
+                .to_string(),
+        );
+        // the certificate itself is public
+        let certificate = Export {
+            unique_identifier: Some(UniqueIdentifier::TextString(TSA_UID.to_owned())),
+            ..Export::default()
+        };
+        Box::pin(kms.export(certificate, user)).await?;
+    }
+    // The TSA itself still signs
+    load_tsa_signer(&kms, TSA_UID, &owner).await?;
+    Ok(())
+}
+
+/// With the TSA disabled the key is exportable like any other key.
+#[tokio::test]
+async fn the_key_is_exportable_when_the_tsa_is_disabled() -> KResult<()> {
+    let kms = make_kms(false, TSA_EXT).await?;
+    let owner = UserId::from(kms.params.default_username.as_str());
+    let (key, _) = Box::pin(retrieve_issuer_private_key_and_certificate(
+        None,
+        Some(ObjectHandle::from(TSA_UID)),
+        &kms,
+        &owner,
+    ))
+    .await?;
+    Box::pin(kms.get(Get::from(key.id()), &owner)).await?;
+    Ok(())
+}
+
+/// A TSA certificate able to issue certificates (`cA`, `keyCertSign` or `cRLSign`) is refused;
+/// the KMS never issues one itself, so the certificates are built with `openssl`.
+#[tokio::test]
+async fn a_ca_capable_certificate_is_refused_as_tsa_certificate() {
+    use openssl::{
+        asn1::Asn1Time,
+        bn::BigNum,
+        hash::MessageDigest,
+        pkey::PKey,
+        rsa::Rsa,
+        x509::{
+            X509, X509Extension, X509NameBuilder,
+            extension::{BasicConstraints, ExtendedKeyUsage, KeyUsage},
+        },
+    };
+
+    let build = |ca: bool, key_usage: Option<X509Extension>| {
+        let key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_text("CN", "Test TSA").unwrap();
+        let name = name.build();
+        let mut builder = X509::builder().unwrap();
+        builder.set_version(2).unwrap();
+        let serial = BigNum::from_u32(1).unwrap().to_asn1_integer().unwrap();
+        builder.set_serial_number(&serial).unwrap();
+        builder.set_subject_name(&name).unwrap();
+        builder.set_issuer_name(&name).unwrap();
+        builder.set_pubkey(&key).unwrap();
+        builder
+            .set_not_before(&Asn1Time::days_from_now(0).unwrap())
+            .unwrap();
+        builder
+            .set_not_after(&Asn1Time::days_from_now(30).unwrap())
+            .unwrap();
+        let mut basic = BasicConstraints::new();
+        basic.critical();
+        if ca {
+            basic.ca();
+        }
+        builder.append_extension(basic.build().unwrap()).unwrap();
+        builder
+            .append_extension(
+                ExtendedKeyUsage::new()
+                    .critical()
+                    .time_stamping()
+                    .build()
+                    .unwrap(),
+            )
+            .unwrap();
+        if let Some(key_usage) = key_usage {
+            builder.append_extension(key_usage).unwrap();
+        }
+        builder.sign(&key, MessageDigest::sha256()).unwrap();
+        builder.build()
+    };
+    check_timestamping_certificate(&build(false, None))
+        .expect("a non-CA TSA certificate is accepted");
+    for (ca, key_usage) in [
+        (true, None),
+        (
+            false,
+            Some(KeyUsage::new().critical().key_cert_sign().build().unwrap()),
+        ),
+        (
+            false,
+            Some(KeyUsage::new().critical().crl_sign().build().unwrap()),
+        ),
+    ] {
+        let error = check_timestamping_certificate(&build(ca, key_usage))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("must not be a CA certificate"), "{error}");
+    }
 }
 
 #[tokio::test]

@@ -127,10 +127,19 @@ imprint and nonce but does not verify the signature: verify the `.tsr` with `ckm
   key used exclusively for time-stamps: while `tsp_enabled` is true, the KMS refuses KMIP `Sign`
   and `Decrypt` (the RSA private-key operation is a signature over chosen bytes), unwrapping,
   JOSE, SSH CA and certificate-signing-request use of the TSA private key, whatever rights the
-  caller holds. It does **not** refuse `Get`/`Export` of the key, `Certify`/`ReCertify` and CRL
-  signing with it as issuer (the TSA certificate is renewed that way), or ECDH `Derive`: grant
-  those rights on the TSA key to nobody, and never configure it as the key of another service
-  (EST/SCEP, OCSP, SPIRE or SSH CA).
+  caller holds. For the same reason the private key never leaves the KMS: `Get` and `Export` of it
+  (plain, wrapped, or inside a PKCS#12 export of the certificate) are refused, and so is a PKCS#7
+  export of the certificate, which is signed with the key. ECDH `DeriveKey` only accepts X25519
+  keys, never the RSA or EC key of a TSA. The TSA certificate and the public key stay exportable.
+- The TSA certificate must not be a CA certificate: the KMS refuses `basicConstraints` `cA`,
+  `keyCertSign` and `cRLSign` on it. `Certify`/`ReCertify` and CRL signing with the TSA key as
+  issuer remain allowed, because a self-signed TSA certificate is renewed that way; they never
+  reveal the key, and a non-CA TSA certificate cannot vouch for other certificates. Grant no
+  right on the TSA key to anyone but its operator, and never configure it as the key of another
+  service (EST/SCEP, OCSP, SPIRE or SSH CA).
+- Setting `tsp_signing_key_uid` to the private key UID (not the certificate UID) makes the
+  reservation independent of the links between the key and its certificate, which an owner can
+  edit. Find it with `ckms locate --object-type private-key`.
 - The TSA stops issuing tokens when its certificate is revoked, deactivated or disabled, and when
   its private key is disabled (RFC 3161 §4).
 - The time in a token is the KMS host clock. Keep the host synchronized to a trusted source and

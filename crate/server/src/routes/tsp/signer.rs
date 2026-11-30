@@ -49,7 +49,7 @@ pub(super) struct TsaSigner {
 
 /// Check RFC 3161 §2.3: the certificate carries the `id-kp-timeStamping` extended key usage
 /// as its only purpose, and the extension is critical.
-fn check_timestamping_certificate(certificate: &X509) -> KResult<()> {
+pub(super) fn check_timestamping_certificate(certificate: &X509) -> KResult<()> {
     let der = certificate.to_der()?;
     let (_, parsed) = X509Certificate::from_der(&der)
         .map_err(|e| KmsError::InvalidRequest(format!("TSA certificate: {e}")))?;
@@ -72,6 +72,23 @@ fn check_timestamping_certificate(certificate: &X509) -> KResult<()> {
         kms_bail!(KmsError::InvalidRequest(
             "the TSA certificate must have a critical extendedKeyUsage whose only purpose is \
              timeStamping (RFC 3161 §2.3)"
+                .to_owned()
+        ));
+    }
+    // The TSA key must not be able to issue certificates: a CA-capable TSA certificate would
+    // let anyone allowed to certify with it mint other time-stamping certificates.
+    let is_ca = parsed
+        .basic_constraints()
+        .map_err(|e| KmsError::InvalidRequest(format!("TSA certificate: basicConstraints: {e}")))?
+        .is_some_and(|bc| bc.value.ca);
+    let can_sign_certificates = parsed
+        .key_usage()
+        .map_err(|e| KmsError::InvalidRequest(format!("TSA certificate: keyUsage: {e}")))?
+        .is_some_and(|ku| ku.value.key_cert_sign() || ku.value.crl_sign());
+    if is_ca || can_sign_certificates {
+        kms_bail!(KmsError::InvalidRequest(
+            "the TSA certificate must not be a CA certificate (basicConstraints cA, keyCertSign \
+             or cRLSign)"
                 .to_owned()
         ));
     }

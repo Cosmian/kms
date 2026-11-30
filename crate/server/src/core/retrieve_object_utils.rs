@@ -267,11 +267,6 @@ async fn retrieve_object(
 /// and unwrapping with the TSA private key, whatever the caller's rights; the TSA signs through
 /// `routes::tsp`, which does not go through this check.
 ///
-/// The reserved key is the one named by `tsp_signing_key_uid`, the private key linked from the
-/// TSA certificate that UID names, or a private key whose own `CertificateLink` names it. The certificate's `PrivateKeyLink` is the link the TSA
-/// itself follows and does not change when the certificate is renewed, unlike the key's
-/// `CertificateLink`.
-///
 /// # Errors
 /// `InvalidRequest` when `object` is the reserved key and `operation` is `Sign` or `Decrypt`.
 pub(crate) async fn ensure_not_reserved_for_tsa(
@@ -279,13 +274,34 @@ pub(crate) async fn ensure_not_reserved_for_tsa(
     object: &ObjectWithMetadata,
     operation: KmipOperation,
 ) -> KResult<()> {
+    if matches!(operation, KmipOperation::Sign | KmipOperation::Decrypt) {
+        ensure_tsa_key_is_not_exported(kms, object).await?;
+    }
+    Ok(())
+}
+
+/// The reserved TSA private key never leaves the KMS: while `tsp_enabled`, refuse `Get`/`Export`
+/// of its material (plain, wrapped, or inside a PKCS#12) and the PKCS#7 export of the
+/// certificate, which is signed with it, whatever the caller's rights. Anyone able to read the
+/// key could forge time-stamp tokens offline with any `genTime`. The TSA certificate and the
+/// public key are not affected.
+///
+/// # Errors
+/// `InvalidRequest` when `object` is the reserved key.
+///
+/// The reserved key is the one named by `tsp_signing_key_uid`, the private key linked from the
+/// TSA certificate that UID names, or a private key whose own `CertificateLink` names it. The
+/// certificate's `PrivateKeyLink` is the link the TSA itself follows and does not change when
+/// the certificate is renewed, unlike the key's `CertificateLink`.
+pub(crate) async fn ensure_tsa_key_is_not_exported(
+    kms: &KMS,
+    object: &ObjectWithMetadata,
+) -> KResult<()> {
     let tsp = &kms.params.tsp;
     let Some(uid) = tsp.signing_key_uid.as_deref().filter(|_| tsp.enabled) else {
         return Ok(());
     };
-    if !matches!(operation, KmipOperation::Sign | KmipOperation::Decrypt)
-        || object.object().object_type() != ObjectType::PrivateKey
-    {
+    if object.object().object_type() != ObjectType::PrivateKey {
         return Ok(());
     }
     // Compare with the stored identifiers: the lookup of the configured UID may be

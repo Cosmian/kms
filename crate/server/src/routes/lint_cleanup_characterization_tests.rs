@@ -149,6 +149,11 @@ est_require_client_cert = true
 [scep]
 scep_enabled = false
 scep_allow_renewal_without_challenge = false
+
+[tsp]
+tsp_enabled = false
+tsp_accuracy_seconds = 1
+tsp_include_tsa_name = true
 "#;
 
 #[cfg(not(windows))]
