@@ -71,6 +71,7 @@ KMIP_INTEROP = {
     'interop:kmip-go',
     'interop:kmipkit',
     'interop:openbao-kmip',
+    'interop:percona-pg-tde',
     'interop:pykmip',
 }
 
@@ -157,6 +158,7 @@ FULL_SUITES = [
     *leg('interop:openbao', *BOTH),
     *leg('interop:openbao-auth-verifier', *BOTH),
     *leg('interop:openbao-kmip', *BOTH),
+    *leg('interop:percona-pg-tde', 'fips'),
     *leg('interop:pykmip', 'non-fips'),
     *leg('interop:sops', 'non-fips'),
     *leg('interop:ssh-secrets', *BOTH),
@@ -872,6 +874,7 @@ UNIT_SAMPLES = {
     'interop:openbao': '.mise/tasks/test/interop/openbao',
     'interop:openbao-auth-verifier': '.mise/tasks/test/interop/openbao-auth-verifier',
     'interop:openbao-kmip': '.mise/tasks/test/interop/openbao-kmip',
+    'interop:percona-pg-tde': '.mise/tasks/test/interop/percona-pg-tde',
     'interop:pykmip': '.mise/tasks/test/interop/pykmip',
     'interop:sops': '.mise/tasks/test/interop/sops',
     'interop:ssh-secrets': '.mise/tasks/test/interop/ssh-secrets',

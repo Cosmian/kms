@@ -439,6 +439,11 @@ sets = ["kmip_wire", "interop_shared"]
 files = '^\.mise/tasks/test/interop/openbao-kmip$ | ^\.mise/scripts/test/interop/openbao/'
 variants = ["fips", "non-fips"]
 
+[units."interop:percona-pg-tde"]
+sets = ["kmip_wire", "interop_shared"]
+files = '^\.mise/tasks/test/interop/percona-pg-tde$'
+variants = ["fips"]
+
 [units."interop:pykmip"]
 sets = ["kmip_wire", "interop_shared", "ci_setup"]
 files = '^\.mise/tasks/test/interop/pykmip$ | ^\.mise/scripts/test/interop/test_pykmip\.sh$ | ^\.mise/scripts/pykmip/'

@@ -1494,13 +1494,14 @@ sequenceDiagram
 
 ## 9. Database TDE Integrations
 
-**Tasks:** `test:interop:ase`, `test:interop:db2`, `test:interop:edb-tde`, `test:pkg:docker-oracle`, `test:interop:iris`
+**Tasks:** `test:interop:ase`, `test:interop:db2`, `test:interop:edb-tde`, `test:interop:percona-pg-tde`, `test:pkg:docker-oracle`, `test:interop:iris`
 
 | Task | Database | Protocol | FIPS? | Requirement |
 |------|----------|----------|-------|-------------|
 | `ase` | SAP ASE | KMIP | no | Docker (builds the `cosmian-ase-kmip` image on the fly) |
 | `db2` | IBM Db2 LUW | KMIP | no | Docker |
 | `edb-tde` | EDB Postgres | KMIP | no | Docker + EDB_SUBSCRIPTION_TOKEN |
+| `percona-pg-tde` | Percona PostgreSQL 17 (`pg_tde`) | KMIP | yes | Docker, image `percona-pg-tde` of `docker-compose.yml`; KMS fixture `test_data/configs/server/auth/cert.toml` |
 | `docker-oracle` | Oracle | TDE | no | Docker, non-fips amd64 only; `DOCKER_IMAGE_NAME`, `ORACLE_KMS_DEMO_USER_PASS`, `COSMIAN_HSM_PIN` |
 | `iris` | InterSystems IRIS | mTLS | no | Docker |
 
@@ -1518,6 +1519,7 @@ graph TB
         ASE["SAP ASE<br/>Docker"]
         DB2["IBM Db2<br/>Docker"]
         EDB["EDB Postgres<br/>Docker"]
+        PgTde["Percona pg_tde<br/>Docker"]
         Oracle["Oracle<br/>Docker"]
         IRIS["InterSystems IRIS<br/>Docker"]
     end
@@ -1527,11 +1529,13 @@ graph TB
     TestScripts2 --> ASE
     TestScripts2 --> DB2
     TestScripts2 --> EDB
+    TestScripts2 --> PgTde
     TestScripts2 --> Oracle
     TestScripts2 --> IRIS
     KMS15 <--> |KMIP / mTLS| ASE
     KMS15 <--> |KMIP| DB2
     KMS15 <--> |KMIP| EDB
+    KMS15 <--> |KMIP / mTLS| PgTde
     KMS15 <--> |TDE| Oracle
     KMS15 <--> |mTLS| IRIS
 ```
@@ -1558,6 +1562,31 @@ sequenceDiagram
     DB-->>Test: success
     Test->>DB: verify data readable with TDE key
     DB-->>Test: plaintext confirmed
+```
+
+### `test:interop:percona-pg-tde`
+
+[Task](interop/percona-pg-tde): accepts `--variant fips|non-fips` (default `fips`) and `--link static|dynamic`. It builds the KMS with the `insecure` feature (the `test_data/configs/server/auth/cert.toml` fixture sets `google_cse_disable_tokens_validation`), starts it on two free ports (HTTPS and KMIP socket, mTLS), then starts the `percona-pg-tde` image of `docker-compose.yml` (`percona/percona-distribution-postgresql:17`) with `kmserver.acme.com` mapped to the Docker host. Inside the container it runs `initdb`, registers the KMS as a `pg_tde` KMIP key provider, creates a principal key and asserts: the principal key reached the KMS (`Register`), `tde_heap` is encrypted on disk while a control `heap` table is not, the table is readable after a restart that re-fetches the key (`Get` + `GetAttributes`), and the table is unreadable once the KMS is stopped. The exit trap stops the KMS and removes the container. The captured `pg_tde` 2.2 requests are replayed by the Rust test `test_postgres_pg_tde_2_2` (`crate/server/src/tests/ttlv_tests/integrations/postgres.rs`).
+
+```mermaid
+sequenceDiagram
+    participant Task as percona-pg-tde task
+    participant KMS as Cosmian KMS
+    participant PG as PostgreSQL 17 with pg_tde
+
+    Task->>KMS: build with insecure feature and start with mTLS fixture
+    Task->>PG: docker run, initdb, start
+    Task->>PG: add KMIP key provider, create principal key
+    PG->>KMS: KMIP Locate, Register
+    Task->>PG: create tde_heap and control heap tables
+    PG-->>Task: tde file has no plaintext, control file has it
+    Task->>PG: restart
+    PG->>KMS: KMIP Locate, Get, GetAttributes
+    PG-->>Task: encrypted table readable
+    Task->>KMS: stop
+    Task->>PG: restart and read
+    PG-->>Task: key unreachable, table not served
+    Task->>PG: remove container
 ```
 
 ---
