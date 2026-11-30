@@ -94,6 +94,7 @@ updates:
     directories:
       - /.mise/scripts/docker/ase
       - /.mise/scripts/test/pkcs11/strongswan
+      - /.mise/scripts/test/pkcs11/pam_pkcs11
       # /.mise/scripts/edb_tde is excluded: its base image is on the private docker.enterprisedb.com
       # registry (no credentials for Dependabot -> private_source_authentication_failure).
     schedule:

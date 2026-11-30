@@ -22,6 +22,7 @@ The **Eviden KMS** presents some unique features, such as:
 - **Container Orchestration**: [Kubernetes KMS Provider Plugin](./documentation/docs/integrations/kubernetes/index.md) — etcd Secrets encrypted at rest via the KMS v2 API.
 - **Infrastructure as Code**: [Terraform / OpenTofu Provider](./documentation/docs/integrations/terraform.md) — manage keys, certificates, and access rights as code; published on the [Terraform Registry](https://registry.terraform.io/providers/Cosmian/kms).
 - **Network appliances**: [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md), [Nginx](./documentation/docs/integrations/network/nginx.md), [stunnel](./documentation/docs/integrations/network/stunnel.md) and [HAProxy](./documentation/docs/integrations/network/haproxy.md) (TLS private key held by the KMS via PKCS#11) and [strongSwan IPsec/IKEv2](./documentation/docs/integrations/network/strongswan.md) (peer authentication key held by the KMS via PKCS#11).
+- **Operating system login**: [PAM smart-card login with pam_pkcs11](./documentation/docs/integrations/os/pam_pkcs11.md) (user certificate and private key held by the KMS via PKCS#11).
 - **SSH, OpenPGP and email**: [OpenSSH](./documentation/docs/integrations/openssh.md), [SSH certificates and external secret rotation](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md), [GnuPG / OpenPGP keys](./documentation/docs/integrations/gnupg/openpgp.md) (create, import, export, encrypt, decrypt, sign, verify; non-FIPS builds), [GnuPG smartcard](./documentation/docs/integrations/gnupg/smartcard.md), and [S/MIME email encryption](./documentation/docs/integrations/smime.md).
 - **Secrets management**: [OpenBao auto-unseal and KV store](./documentation/docs/integrations/openbao.md) and [HashiCorp Vault auto-unseal](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md).
 - **Zero Trust M2M**: [SPIRE / SPIFFE](./documentation/docs/integrations/spire_spiffe.md).
@@ -263,6 +264,12 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | stunnel             | TLS private key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/network/stunnel.md)) | —            | ✅      |
 | HAProxy             | TLS private key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/network/haproxy.md)) | —            | ✅      |
 | strongSwan          | IPsec/IKEv2 peer key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/network/strongswan.md)) | —            | ✅      |
+
+### 💻 Operating System Login
+
+| Product             | Integration                                                                    | KMIP Version | Status |
+| ------------------- | ------------------------------------------------------------------------------ | ------------ | ------ |
+| pam_pkcs11          | PAM smart-card login, certificate and key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/os/pam_pkcs11.md)) | —            | ✅      |
 
 ### 🔑 SSH, OpenPGP and Email
 

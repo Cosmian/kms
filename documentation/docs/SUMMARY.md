@@ -103,6 +103,8 @@
     - [stunnel (TLS key in the KMS via PKCS#11)](integrations/network/stunnel.md)
     - [HAProxy (TLS key in the KMS via PKCS#11)](integrations/network/haproxy.md)
     - [strongSwan IPsec/IKEv2 (peer key in the KMS via PKCS#11)](integrations/network/strongswan.md)
+  - [Operating system]()
+    - [PAM smart-card login (pam_pkcs11, certificate and key in the KMS via PKCS#11)](integrations/os/pam_pkcs11.md)
   - [SSH, OpenPGP and email]()
     - [OpenSSH](integrations/openssh.md)
     - [SSH certificates and external secret rotation](integrations/ssh_certificates_and_secret_rotation.md)

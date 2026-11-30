@@ -1526,7 +1526,7 @@ sequenceDiagram
 
 ## 10. Client & Protocol Integrations
 
-**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:haproxy`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:interop:pykmip`, `test:pkcs11:strongswan`, `test:pkcs11:stunnel`, `test:pkcs11:veracrypt`
+**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:haproxy`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:pkcs11:pam-pkcs11`, `test:interop:pykmip`, `test:pkcs11:strongswan`, `test:pkcs11:stunnel`, `test:pkcs11:veracrypt`
 
 | Task | Client / Protocol | FIPS? | Notes |
 |------|-------------------|-------|-------|
@@ -1536,6 +1536,7 @@ sequenceDiagram
 | `luks` | LUKS disk encryption PKCS#11 | no | WITH_LUKS=1, HSM |
 | `nginx` | nginx TLS, key held by the KMS via pkcs11-provider ([`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh)) | no | WITH_NGINX=1 (nginx, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `openssh` | OpenSSH PKCS#11 | no | WITH_OPENSSH=1, HSM |
+| `pam-pkcs11` | PAM smart-card login (`pam_pkcs11` + `pamtester`), certificates and keys held by the KMS ([`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh)) | no | Docker (Linux container with `libpam-pkcs11`, `pamtester`, `libfaketime`, Rust toolchain; built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `pykmip` | PyKMIP + Synology DSM | no | WITH_PYTHON=1 |
 | `strongswan` | strongSwan IKEv2 SA between two peers in network namespaces, keys held by the KMS via the `pkcs11` plugin ([`test_strongswan.sh`](../../scripts/test/pkcs11/test_strongswan.sh)) | no | Docker (Linux container with strongSwan, `iproute2`, `socat`, Rust toolchain; built from [`strongswan/Dockerfile`](../../scripts/test/pkcs11/strongswan/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `stunnel` | stunnel TLS, key held by the KMS via pkcs11-provider ([`test_stunnel.sh`](../../scripts/test/pkcs11/test_stunnel.sh)) | no | WITH_STUNNEL=1 (stunnel, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
@@ -1709,6 +1710,30 @@ sequenceDiagram
     Test->>Test: assert Sign logged, ping crosses ESP
     Test->>KMS: stop
     Test->>L: new initiate must fail
+```
+
+### `test:pkcs11:pam-pkcs11`
+
+[`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh) proves that a PAM smart-card login works when the certificate and the private key are held by the KMS. The KMS runs on the host; `pamtester`, `pam_pkcs11` and `libcosmian_pkcs11.so` (built for Linux by the strongSwan [`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the shared `kms-strongswan-cache` volume) run in a Linux container built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile). [`pam_pkcs11_run.sh`](../../scripts/test/pkcs11/pam_pkcs11/pam_pkcs11_run.sh) writes a PAM service whose only module is `pam_pkcs11` (chain verified against a trust directory, `subject` mapper, signature of a random challenge). The test asserts a login that succeeds with a KMIP `Sign` in the KMS log, then refusals for: a login without certificate, an unmapped certificate, an untrusted certificate, an expired certificate (`faketime`), a revoked certificate, a revoked private key and a stopped KMS.
+
+```mermaid
+sequenceDiagram
+    participant Test as test_pam_pkcs11.sh
+    participant KMS as KMS server (host)
+    participant Ctr as Linux container
+    participant PAM as pamtester + pam_pkcs11
+
+    Test->>KMS: build + start from fixtures
+    Test->>KMS: create RSA-2048 key pairs + certificates
+    Test->>Ctr: build libcosmian_pkcs11.so, configure PAM
+    Test->>PAM: authenticate alice
+    PAM->>KMS: list certificates, KMIP Sign (challenge)
+    PAM-->>Test: success, Sign logged
+    Test->>PAM: unmapped, untrusted, expired, revoked logins
+    PAM-->>Test: refused
+    Test->>KMS: stop
+    Test->>PAM: authenticate alice
+    PAM-->>Test: refused
 ```
 
 ---
