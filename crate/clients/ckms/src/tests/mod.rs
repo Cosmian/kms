@@ -13,6 +13,7 @@ mod audit;
 mod auth_tests;
 mod bench_cek_switch;
 mod certificates;
+mod cms;
 #[cfg(feature = "non-fips")]
 mod cover_crypt;
 mod custom_headers_tests;

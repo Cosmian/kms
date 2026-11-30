@@ -5,6 +5,7 @@ pub mod aws;
 pub mod azure;
 pub mod bench;
 pub mod certificates;
+pub mod cms;
 pub mod cng;
 pub(crate) mod cng_verify;
 pub mod console;
