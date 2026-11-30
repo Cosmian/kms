@@ -1,21 +1,63 @@
+import { theme } from "antd";
 import { describe, expect, it } from "vitest";
-import { DARK_CONTRAST_PAIRS } from "../../src/theme/darkTokens";
+import { DARK_THEME } from "../../src/theme/darkTokens";
 
-const luminance = (hex: string): number => {
-    const [r, g, b] = [1, 3, 5].map((i) => {
-        const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+type Rgb = [number, number, number];
+
+/** Parses #rrggbb or rgba(r,g,b,a) and composites it over `over`. */
+const resolve = (color: string, over: Rgb): Rgb => {
+    if (color.startsWith("#")) {
+        return [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)) as Rgb;
+    }
+    const [r, g, b, a = 1] = (color.match(/[\d.]+/g) ?? []).map(Number);
+    return [r, g, b].map((c, i) => c * a + over[i] * (1 - a)) as Rgb;
+};
+
+const luminance = (rgb: Rgb): number => {
+    const [r, g, b] = rgb.map((v) => {
+        const c = v / 255;
         return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 
 const contrast = (fg: string, bg: string): number => {
-    const [hi, lo] = [luminance(fg), luminance(bg)].sort((a, b) => b - a);
+    const back = resolve(bg, [0, 0, 0]);
+    const [hi, lo] = [luminance(resolve(fg, back)), luminance(back)].sort((a, b) => b - a);
     return (hi + 0.05) / (lo + 0.05);
 };
 
+// Resolved AntD tokens: the dark algorithm re-derives seeds (e.g. colorPrimary), so test the result.
+const t = theme.getDesignToken(DARK_THEME);
+const c = DARK_THEME.components ?? {};
+const surfaces = { page: t.colorBgLayout, card: t.colorBgContainer, elevated: t.colorBgElevated };
+
+/** [name, foreground, background, minimum ratio]: 4.5 text, 3 UI components / disabled. */
+const pairs: Array<[string, string, string, number]> = [
+    ...Object.entries(surfaces).flatMap(([s, bg]): Array<[string, string, string, number]> => [
+        [`text on ${s}`, t.colorText, bg, 4.5],
+        [`secondary text on ${s}`, t.colorTextSecondary, bg, 4.5],
+        [`help text on ${s}`, t.colorTextDescription, bg, 4.5],
+        [`placeholder on ${s}`, t.colorTextPlaceholder, bg, 4.5],
+        [`link on ${s}`, t.colorLink, bg, 4.5],
+        [`link hover on ${s}`, t.colorLinkHover, bg, 4.5],
+        [`primary as text on ${s}`, t.colorPrimary, bg, 4.5],
+        [`error on ${s}`, t.colorError, bg, 4.5],
+        [`disabled text on ${s}`, t.colorTextDisabled, bg, 3],
+        [`border on ${s}`, t.colorBorder, bg, 3],
+    ]),
+    ["primary button label", String(c.Button?.primaryColor), t.colorPrimary, 4.5],
+    ["primary button label (hover)", String(c.Button?.primaryColor), t.colorPrimaryHover, 4.5],
+    ["danger button label", String(c.Button?.dangerColor), t.colorError, 4.5],
+    ["select selected option", String(c.Select?.optionSelectedColor), String(c.Select?.optionSelectedBg), 4.5],
+    ["menu item", String(c.Menu?.darkItemColor), String(c.Menu?.darkItemBg), 4.5],
+    ["menu item hover", String(c.Menu?.darkItemHoverColor), String(c.Menu?.darkItemHoverBg), 4.5],
+    ["menu item selected", String(c.Menu?.darkItemSelectedColor), String(c.Menu?.darkItemSelectedBg), 4.5],
+    ["sider trigger icon", String(c.Layout?.triggerColor), String(c.Layout?.triggerBg), 4.5],
+];
+
 describe("dark theme WCAG AA contrast", () => {
-    it.each(DARK_CONTRAST_PAIRS.map((p) => [...p]))("%s (%s on %s) >= %s:1", (_name, fg, bg, min) => {
-        expect(contrast(fg as string, bg as string)).toBeGreaterThanOrEqual(min as number);
+    it.each(pairs)("%s (%s on %s) >= %s:1", (_name, fg, bg, min) => {
+        expect(contrast(fg, bg)).toBeGreaterThanOrEqual(min);
     });
 });

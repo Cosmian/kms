@@ -97,7 +97,7 @@ import { useBranding } from "./contexts/useBranding";
 import { useAppLocale } from "./i18n/useAppLocale";
 import LoginPage from "./pages/LoginPage";
 import NotFoundPage from "./pages/NotFoundPage";
-import { DARK_PALETTE } from "./theme/darkTokens";
+import { DARK_THEME } from "./theme/darkTokens";
 import { AuthMethod, fetchAuthMethods, fetchWhoAmI, getNoTTLVRequest, shouldAutoLoginWithCert } from "./utils/utils";
 import init, * as wasmModule from "./wasm/pkg";
 
@@ -107,7 +107,6 @@ type AppContentProps = {
     wasmError: boolean;
 };
 
-const D = DARK_PALETTE;
 const LS_DARKMODE_KEY = "darkMode";
 const initialDarkMode = localStorage.getItem(LS_DARKMODE_KEY);
 
@@ -597,75 +596,14 @@ function App() {
         },
     };
 
-    const darkTheme: ThemeConfig = {
-        algorithm: theme.darkAlgorithm,
-        token: {
-            colorPrimary: D.primary,
-            colorTextLightSolid: D.onPrimary /* text on primary/error fills */,
-            colorInfo: D.link,
-            colorLink: D.link,
-            colorLinkHover: D.primaryLight,
-            colorTextBase: D.text,
-            colorTextSecondary: D.textSecondary,
-            colorTextDescription: D.textSecondary /* form help text */,
-            colorTextPlaceholder: D.textPlaceholder,
-            colorTextDisabled: D.textDisabled,
-            colorBgBase: D.bg,
-            colorBgLayout: D.bg,
-            colorBgContainer: D.card,
-            colorBgElevated: D.elevated,
-            colorBorder: D.border,
-            colorSplit: D.split,
-            colorError: D.error,
-            fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-        },
-        components: {
-            Layout: {
-                headerBg: D.bg,
-                footerPadding: "5px 50px",
-                triggerBg: D.elevated,
-                triggerColor: D.menuText,
-            },
-            Menu: {
-                darkItemBg: D.elevated,
-                darkItemColor: D.menuText,
-                darkItemHoverBg: D.menuHover,
-                darkItemHoverColor: D.primaryLight,
-                darkItemSelectedBg: D.menuSelected,
-                darkItemSelectedColor: D.primaryLighter,
-                darkSubMenuItemBg: D.card,
-            },
-            Form: {
-                itemMarginBottom: 40,
-            },
-            Button: {
-                primaryShadow: "none",
-                dangerShadow: "none",
-            },
-            Select: {
-                optionSelectedBg: D.primary,
-                optionSelectedColor: D.onPrimary,
-                colorIcon: D.primary,
-            },
-            Card: {
-                colorBgContainer: D.card,
-                borderRadiusLG: 8,
-            },
-            Switch: {
-                trackHeight: 32,
-                handleSize: 28,
-            },
-        },
-    };
-
     return (
         <BrowserRouter basename="/ui">
             <ConfigProvider
                 locale={antdLocale}
                 theme={{
-                    ...(isDarkMode ? darkTheme : lightTheme),
+                    ...(isDarkMode ? DARK_THEME : lightTheme),
                     token: {
-                        ...((isDarkMode ? darkTheme : lightTheme).token ?? {}),
+                        ...((isDarkMode ? DARK_THEME : lightTheme).token ?? {}),
                         ...(isDarkMode ? branding.tokens?.dark : branding.tokens?.light),
                     },
                 }}

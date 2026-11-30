@@ -1,53 +1,91 @@
+import { theme, type ThemeConfig } from "antd";
+
 /**
- * Dark-theme palette: single source of truth for App.tsx (AntD `darkTheme`) and
- * the WCAG AA contrast test (`tests/unit/dark-theme-contrast.test.ts`).
- * Every foreground/background pair a screen can render must be listed in
- * `DARK_CONTRAST_PAIRS`; add the pair there when adding a token.
+ * Dark-theme palette and AntD config: single source of truth for App.tsx and the
+ * WCAG AA contrast test (`tests/unit/dark-theme-contrast.test.ts`), which checks the
+ * *resolved* AntD tokens (the dark algorithm re-derives seeds such as `colorPrimary`).
  */
-export const DARK_PALETTE = {
+const DARK_PALETTE = {
     bg: "#161923" /* mdBook navy --bg: page/layout */,
     card: "#1f2432" /* elevated card surface */,
     elevated: "#282d3f" /* mdBook navy --sidebar-bg: sider, popups */,
     menuHover: "#2d334f",
     menuSelected: "#3a4155",
     text: "#bcbdd0" /* mdBook navy --fg */,
-    textSecondary: "#9fa0b8" /* help/description text; AntD would derive ~#666979 (2.84:1) */,
-    textPlaceholder: "#9fa0b8" /* AntD would derive ~#464a5a (1.75:1) */,
+    textSecondary: "#9fa0b8" /* help/description text; AntD derives ~#666979 (2.84:1) */,
+    textPlaceholder: "#9fa0b8" /* AntD derives ~#464a5a (1.75:1) */,
     textDisabled: "#8c90a6" /* exempt from WCAG, kept readable */,
     menuText: "#c8c9db",
-    link: "#4fa8d8" /* mdBook dark link blue */,
-    primary: "#ff6a3a" /* Cosmian orange, lightened to reach 4.5:1 as text on cards */,
-    onPrimary: "#161923" /* ink on primary fills */,
-    primaryLight: "#ff8a63" /* menu hover / lighter accent */,
+    link: "#6cc0ee" /* seed (AntD derives ~#5fa6cd, 5.1:1 on elevated) */,
+    primary: "#ff9a75" /* seed: AntD derives ~#dc8666 (>= 4.5:1 as text on every surface) */,
+    onPrimary: "#161923" /* ink on primary/danger fills (white would be < 4.5:1) */,
+    primaryLight: "#ff9d7b" /* menu hover / link hover */,
     primaryLighter: "#ff9873" /* selected menu item */,
-    error: "#ff6b6b",
-    border: "#7a829a" /* input/control borders: 3:1 non-text contrast */,
+    error: "#ff8f8f" /* seed: AntD derives ~#dc7d7d */,
+    border: "#7a829a" /* control borders: 3:1 non-text contrast */,
     split: "#3a4155" /* decorative dividers (exempt) */,
 } as const;
 
-/** [name, foreground, background, minimum ratio] — 4.5 for text, 3 for UI components. */
-export const DARK_CONTRAST_PAIRS: ReadonlyArray<readonly [string, string, string, number]> = (() => {
-    const p = DARK_PALETTE;
-    const surfaces = [p.bg, p.card, p.elevated] as const;
-    const out: Array<[string, string, string, number]> = [];
-    for (const bg of surfaces) {
-        out.push(
-            ["text", p.text, bg, 4.5],
-            ["textSecondary", p.textSecondary, bg, 4.5],
-            ["textPlaceholder", p.textPlaceholder, bg, 4.5],
-            ["textDisabled", p.textDisabled, bg, 3],
-            ["link", p.link, bg, 4.5],
-            ["primary as text", p.primary, bg, 4.5],
-            ["error", p.error, bg, 4.5],
-            ["border", p.border, bg, 3],
-        );
-    }
-    out.push(
-        ["onPrimary on primary fill", p.onPrimary, p.primary, 4.5],
-        ["menu text", p.menuText, p.elevated, 4.5],
-        ["menu hover", p.primaryLight, p.menuHover, 4.5],
-        ["menu selected", p.primaryLighter, p.menuSelected, 4.5],
-        ["on error fill", p.onPrimary, p.error, 4.5],
-    );
-    return out;
-})();
+const D = DARK_PALETTE;
+
+export const DARK_THEME: ThemeConfig = {
+    algorithm: theme.darkAlgorithm,
+    token: {
+        colorPrimary: D.primary,
+        colorInfo: D.link,
+        colorLink: D.link,
+        colorLinkHover: D.primaryLight,
+        colorTextBase: D.text,
+        colorTextSecondary: D.textSecondary,
+        colorTextDescription: D.textSecondary /* form help text */,
+        colorTextPlaceholder: D.textPlaceholder,
+        colorTextDisabled: D.textDisabled,
+        colorBgBase: D.bg,
+        colorBgLayout: D.bg,
+        colorBgContainer: D.card,
+        colorBgElevated: D.elevated,
+        colorBorder: D.border,
+        colorSplit: D.split,
+        colorError: D.error,
+        fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+    },
+    components: {
+        Layout: {
+            headerBg: D.bg,
+            footerPadding: "5px 50px",
+            triggerBg: D.elevated,
+            triggerColor: D.menuText,
+        },
+        Menu: {
+            darkItemBg: D.elevated,
+            darkItemColor: D.menuText,
+            darkItemHoverBg: D.menuHover,
+            darkItemHoverColor: D.primaryLight,
+            darkItemSelectedBg: D.menuSelected,
+            darkItemSelectedColor: D.primaryLighter,
+            darkSubMenuItemBg: D.card,
+        },
+        Form: {
+            itemMarginBottom: 40,
+        },
+        Button: {
+            primaryShadow: "none",
+            dangerShadow: "none",
+            primaryColor: D.onPrimary,
+            dangerColor: D.onPrimary,
+        },
+        Select: {
+            optionSelectedBg: D.primary,
+            optionSelectedColor: D.onPrimary,
+            colorIcon: D.primary,
+        },
+        Card: {
+            colorBgContainer: D.card,
+            borderRadiusLG: 8,
+        },
+        Switch: {
+            trackHeight: 32,
+            handleSize: 28,
+        },
+    },
+};
