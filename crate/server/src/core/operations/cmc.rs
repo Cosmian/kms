@@ -1,0 +1,538 @@
+//! CMC (Certificate Management over CMS, RFC 5272) requests: certification requests and
+//! revocation requests, answered with a Full PKI Response.
+//!
+//! Issuance and revocation run through the KMIP `Certify` and `Revoke` operations as the
+//! authenticated caller: the caller needs the same roles and rights, and the same checks apply
+//! (issuer `certify` right, algorithm policy, the `create` right), plus the kill-switch on the
+//! CA. The CA configured in `[cmc]` is the issuer of every certificate and signs the response.
+//!
+//! What the CMC layer adds is the proof of possession of each certification request (see
+//! [`cosmian_kms_crypto::openssl::cmc`]); the identity of the requester is the authenticated
+//! KMS user, not the signer certificate of the CMS message.
+use std::collections::HashSet;
+
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::{
+        kmip_0::kmip_types::{RevocationReason, RevocationReasonCode},
+        kmip_2_1::{
+            kmip_attributes::Attributes,
+            kmip_objects::ObjectType,
+            kmip_operations::{Certify, Register, Revoke},
+            kmip_types::{
+                CertificateAttributes, CertificateRequestType, KeyFormatType, LinkType,
+                LinkedObjectIdentifier, OperationEnumeration, UniqueIdentifier,
+            },
+        },
+        time_normalize,
+    },
+    cosmian_kms_crypto::{
+        crypto::KmsRng,
+        openssl::{
+            cmc::{
+                CmcMessage, CmcRequest, Control, FAIL_BAD_ALG, FAIL_BAD_CERT_ID, FAIL_BAD_IDENTITY,
+                FAIL_BAD_REQUEST, FAIL_INTERNAL_CA_ERROR, FAIL_POP_FAILED, FAIL_POP_REQUIRED,
+                OID_CMC_RECIPIENT_NONCE, OID_CMC_REVOKE_REQUEST, OID_CMC_SENDER_NONCE,
+                OID_CMC_TRANSACTION_ID, Rejection, ResponseBody, STATUS_FAILED, STATUS_NO_SUPPORT,
+                STATUS_SUCCESS, StatusInfo, VerifiedRequest, build_full_response,
+                certification_request, parse_request, parse_revoke_request, verified_pkcs10,
+            },
+            cms::{SignatureScheme, signer_algorithms},
+            kmip_certificate_to_openssl, openssl_public_key_to_kmip,
+            scep_cms::certs_only_der,
+        },
+    },
+    cosmian_kms_interfaces::ObjectWithMetadata,
+};
+use cosmian_logger::{debug, warn};
+use openssl::{
+    nid::Nid,
+    pkey::{PKey, Private},
+    x509::X509,
+};
+use x509_parser::{prelude::FromDer, x509::X509Name};
+
+use super::{
+    certify::certify,
+    check_role_permission,
+    cms::{enforce_sign_policy, enforce_verify_policy},
+    revoke::revoke_operation,
+};
+use crate::{
+    core::{KMS, certificate::find_ca_issued_certificates},
+    error::KmsError,
+    middlewares::UserId,
+    result::{KResult, KResultHelper},
+    routes::enrollment::{load_ca_signing_material_as, log_safe},
+};
+
+/// Longest `transactionId` and `senderNonce` control value echoed in a response.
+const MAX_ECHOED_VALUE: usize = 64;
+/// Length of the `senderNonce` of a response (RFC 5272 §6.6: at least 8 octets).
+const NONCE_LEN: usize = 16;
+
+/// DER tags of the control values the server echoes.
+const TAG_INTEGER: u8 = 0x02;
+const TAG_OCTET_STRING: u8 = 0x04;
+
+/// The answer to a CMC request.
+#[derive(Debug)]
+pub(crate) enum CmcOutcome {
+    /// The request could not be read: not a CMS `SignedData` of a CMC request, a signature that
+    /// does not verify, or a malformed `PKIData`. Nothing was processed.
+    Malformed,
+    /// A response to send back.
+    Response {
+        /// The DER of the response.
+        der: Vec<u8>,
+        /// `true` for a Simple PKI Response (a certificate-only `SignedData`), `false` for a
+        /// Full PKI Response.
+        simple: bool,
+    },
+}
+
+/// The text of a failure status. Only fixed texts reach the client: the cause is logged.
+const fn failure_text(fail_info: u8) -> &'static str {
+    match fail_info {
+        FAIL_BAD_ALG => "an algorithm is not accepted",
+        FAIL_BAD_CERT_ID => "no such certificate",
+        FAIL_BAD_IDENTITY => "the request is not authorized",
+        FAIL_POP_REQUIRED => "a proof of possession by signature is required",
+        FAIL_POP_FAILED => "the proof of possession failed",
+        FAIL_INTERNAL_CA_ERROR => "the CA could not process the request",
+        _ => "the request is refused",
+    }
+}
+
+fn failure(body_part_ids: Vec<u32>, rejection: &Rejection) -> StatusInfo {
+    StatusInfo {
+        status: rejection.status,
+        body_part_ids,
+        message: Some(failure_text(rejection.fail_info).to_owned()),
+        fail_info: Some(rejection.fail_info),
+    }
+}
+
+/// The rejection to report for an error of `Certify` or `Revoke`.
+fn refusal(error: &KmsError) -> Rejection {
+    let fail_info = match error {
+        KmsError::Unauthorized(_) => FAIL_BAD_IDENTITY,
+        KmsError::UnsupportedAlgorithm(_) => FAIL_BAD_ALG,
+        KmsError::InvalidRequest(_)
+        | KmsError::Kmip21Error(..)
+        | KmsError::NotSupported(_)
+        | KmsError::ItemNotFound(_) => FAIL_BAD_REQUEST,
+        _ => FAIL_INTERNAL_CA_ERROR,
+    };
+    Rejection {
+        status: STATUS_FAILED,
+        fail_info,
+        reason: error.to_string(),
+    }
+}
+
+/// Process the CMC request `request` (a DER `SignedData`) for `user`.
+///
+/// The CA `ca_uid` is loaded first, which requires the `certify` right on it: a caller without it
+/// learns nothing about the request.
+///
+/// # Errors
+/// Fails when the caller may not use the CA or its key is unusable. A request that is refused
+/// as a whole or in part is answered, not failed.
+pub(crate) async fn cmc_process(
+    kms: &KMS,
+    ca_uid: &str,
+    request: &[u8],
+    user: &UserId,
+) -> KResult<CmcOutcome> {
+    check_role_permission(
+        kms,
+        user.as_str(),
+        OperationEnumeration::Certify,
+        &kms.params.crypto_officer,
+    )
+    .await?;
+    let (ca_object, ca_key) = Box::pin(load_ca_signing_material_as(kms, ca_uid, user)).await?;
+    let ca = kmip_certificate_to_openssl(ca_object.object())?;
+
+    // the algorithm policy applies before any signature is checked, as for `cms_verify`
+    let signers = match signer_algorithms(request) {
+        Ok(signers) => signers,
+        Err(e) => {
+            warn!("CMC: request refused: {}", log_safe(&e.to_string()));
+            return Ok(CmcOutcome::Malformed);
+        }
+    };
+    enforce_verify_policy(kms, &signers)?;
+    let scheme = SignatureScheme::of_key(ca_key.id()).ok_or_else(|| {
+        KmsError::NotSupported("CMC: the CA key must be an RSA or an EC key".to_owned())
+    })?;
+    enforce_sign_policy(kms, scheme, Nid::SHA256)?;
+    let CmcRequest { signer, message } = match parse_request(request) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            warn!("CMC: request refused: {}", log_safe(&e.to_string()));
+            return Ok(CmcOutcome::Malformed);
+        }
+    };
+    debug!("CMC: request signed by {:?}", signer.subject_name());
+
+    let nonce = {
+        let mut nonce = [0_u8; NONCE_LEN];
+        KmsRng::new().fill_public_bytes(&mut nonce)?;
+        nonce
+    };
+    match message {
+        CmcMessage::Simple(csr) => {
+            // RFC 5272 §3.1: a Simple PKI Request is answered by a Simple PKI Response on
+            // success, a Full PKI Response on failure
+            let outcome = match verified_pkcs10(&csr) {
+                Ok(csr) => issue(kms, ca_uid, &VerifiedRequest::Pkcs10(csr), user).await,
+                Err(rejection) => Err(rejection),
+            };
+            match outcome {
+                Ok(certificate) => Ok(CmcOutcome::Response {
+                    der: certs_only_der(&[certificate])?,
+                    simple: true,
+                }),
+                Err(rejection) => full_response(
+                    &ca,
+                    &ca_key,
+                    &[],
+                    &ResponseBody {
+                        sender_nonce: Some(&nonce),
+                        statuses: vec![failure(vec![1], &rejection)],
+                        ..ResponseBody::default()
+                    },
+                ),
+            }
+        }
+        CmcMessage::Full(data) => {
+            let mut transaction_id = None;
+            let mut recipient_nonce = None;
+            let mut revocations = Vec::new();
+            let mut refused_controls = Vec::new();
+            for control in &data.controls {
+                match control.oid.as_str() {
+                    OID_CMC_TRANSACTION_ID
+                        if transaction_id.is_none() && echoable(control, TAG_INTEGER) =>
+                    {
+                        transaction_id = Some(control.value.as_slice());
+                    }
+                    OID_CMC_SENDER_NONCE
+                        if recipient_nonce.is_none() && echoable(control, TAG_OCTET_STRING) =>
+                    {
+                        recipient_nonce = Some(control.value.as_slice());
+                    }
+                    // a recipientNonce answers a message of the server: nothing to check here
+                    OID_CMC_RECIPIENT_NONCE => {}
+                    OID_CMC_REVOKE_REQUEST => revocations.push(control),
+                    _ => refused_controls.push(control.body_part_id),
+                }
+            }
+            let mut body = ResponseBody {
+                transaction_id,
+                recipient_nonce,
+                sender_nonce: Some(&nonce),
+                statuses: Vec::new(),
+            };
+            let mut certificates = Vec::new();
+            if !refused_controls.is_empty() {
+                // RFC 5272 §3.2.1.1: an unrecognized control fails the request
+                body.statuses.push(StatusInfo {
+                    status: STATUS_NO_SUPPORT,
+                    body_part_ids: refused_controls,
+                    message: Some("a control is not supported".to_owned()),
+                    fail_info: Some(FAIL_BAD_REQUEST),
+                });
+            } else if data.requests.is_empty() && revocations.is_empty() {
+                body.statuses.push(failure(
+                    vec![0],
+                    &Rejection {
+                        status: STATUS_FAILED,
+                        fail_info: FAIL_BAD_REQUEST,
+                        reason: "the PKIData carries no request".to_owned(),
+                    },
+                ));
+            } else {
+                for tagged in &data.requests {
+                    let outcome = match certification_request(&tagged.certification) {
+                        Ok(verified) => issue(kms, ca_uid, &verified, user).await,
+                        Err(rejection) => Err(rejection),
+                    };
+                    body.statuses.push(match outcome {
+                        Ok(certificate) => {
+                            certificates.push(certificate);
+                            StatusInfo {
+                                status: STATUS_SUCCESS,
+                                body_part_ids: vec![tagged.body_part_id],
+                                message: None,
+                                fail_info: None,
+                            }
+                        }
+                        Err(rejection) => {
+                            warn!(
+                                "CMC: request {} refused: {}",
+                                tagged.body_part_id,
+                                log_safe(&rejection.reason)
+                            );
+                            failure(vec![tagged.body_part_id], &rejection)
+                        }
+                    });
+                }
+                for control in revocations {
+                    body.statuses.push(
+                        match revoke(kms, &ca_object, &ca, &control.value, user).await {
+                            Ok(()) => StatusInfo {
+                                status: STATUS_SUCCESS,
+                                body_part_ids: vec![control.body_part_id],
+                                message: None,
+                                fail_info: None,
+                            },
+                            Err(rejection) => {
+                                warn!(
+                                    "CMC: revocation {} refused: {}",
+                                    control.body_part_id,
+                                    log_safe(&rejection.reason)
+                                );
+                                failure(vec![control.body_part_id], &rejection)
+                            }
+                        },
+                    );
+                }
+            }
+            full_response(&ca, &ca_key, &certificates, &body)
+        }
+    }
+}
+
+/// Whether the value of `control` can be echoed: one element of DER type `tag`, of bounded size.
+fn echoable(control: &Control, tag: u8) -> bool {
+    control.value.first() == Some(&tag) && control.value.len() <= MAX_ECHOED_VALUE
+}
+
+fn full_response(
+    ca: &X509,
+    ca_key: &PKey<Private>,
+    certificates: &[X509],
+    body: &ResponseBody<'_>,
+) -> KResult<CmcOutcome> {
+    Ok(CmcOutcome::Response {
+        der: build_full_response(ca, ca_key, certificates, body)?,
+        simple: false,
+    })
+}
+
+/// The subject attributes `Certify` takes, from the DER `Name` of a CRMF request.
+///
+/// The KMIP attributes carry only CN, O, OU, C, ST, L and e-mail, each once, one per RDN: a
+/// subject outside that is refused rather than silently altered.
+fn subject_attributes(name_der: &[u8]) -> Result<CertificateAttributes, Rejection> {
+    let bad = |reason: &str| Rejection {
+        status: STATUS_FAILED,
+        fail_info: FAIL_BAD_REQUEST,
+        reason: reason.to_owned(),
+    };
+    let (rest, name) =
+        X509Name::from_der(name_der).map_err(|e| bad(&format!("unreadable subject: {e}")))?;
+    if !rest.is_empty() {
+        return Err(bad("trailing bytes after the subject"));
+    }
+    let mut attributes = CertificateAttributes::default();
+    for rdn in name.iter_rdn() {
+        let mut values = rdn.iter();
+        let (Some(attribute), None) = (values.next(), values.next()) else {
+            return Err(bad("a multi-valued RDN is not supported"));
+        };
+        let value = attribute
+            .as_str()
+            .map_err(|e| bad(&format!("a subject attribute is not a string: {e}")))?
+            .to_owned();
+        let field = match attribute.attr_type().to_id_string().as_str() {
+            "2.5.4.3" => &mut attributes.certificate_subject_cn,
+            "2.5.4.10" => &mut attributes.certificate_subject_o,
+            "2.5.4.11" => &mut attributes.certificate_subject_ou,
+            "2.5.4.6" => &mut attributes.certificate_subject_c,
+            "2.5.4.8" => &mut attributes.certificate_subject_st,
+            "2.5.4.7" => &mut attributes.certificate_subject_l,
+            "1.2.840.113549.1.9.1" => &mut attributes.certificate_subject_email,
+            _ => return Err(bad("a subject attribute is not supported")),
+        };
+        if !field.is_empty() || value.is_empty() {
+            return Err(bad("a subject attribute is empty or repeated"));
+        }
+        *field = value;
+    }
+    if attributes == CertificateAttributes::default() {
+        return Err(bad("the subject is empty"));
+    }
+    Ok(attributes)
+}
+
+/// Issue a certificate for a verified request through `Certify`, signed by the CA.
+///
+/// A PKCS#10 request is certified as such. A CRMF key is first registered as a public key owned
+/// by the caller (which needs the `create` right), then certified under the requested subject.
+async fn issue(
+    kms: &KMS,
+    ca_uid: &str,
+    request: &VerifiedRequest,
+    user: &UserId,
+) -> Result<X509, Rejection> {
+    let mut attributes = Attributes::default();
+    attributes.set_link(
+        LinkType::CertificateLink,
+        LinkedObjectIdentifier::TextString(ca_uid.to_owned()),
+    );
+    let (unique_identifier, request_type, request_value) = match request {
+        VerifiedRequest::Pkcs10(csr) => (
+            None,
+            Some(CertificateRequestType::PKCS10),
+            Some(csr.clone()),
+        ),
+        VerifiedRequest::PublicKey {
+            subject,
+            public_key,
+        } => {
+            attributes.certificate_attributes = Some(subject_attributes(subject)?);
+            let uid = register_public_key(kms, public_key, user)
+                .await
+                .map_err(|e| refusal(&e))?;
+            (Some(UniqueIdentifier::TextString(uid)), None, None)
+        }
+    };
+    let issue = async {
+        // usable as soon as it is issued: without an Activation Date Certify leaves it Pre-Active
+        attributes.activation_date = Some(time_normalize()?);
+        let response = Box::pin(certify(
+            kms,
+            Certify {
+                unique_identifier,
+                certificate_request_type: request_type,
+                certificate_request_value: request_value,
+                attributes: Some(attributes),
+                protection_storage_masks: None,
+            },
+            user,
+        ))
+        .await?;
+        let uid = response.unique_identifier.to_string();
+        let issued = kms
+            .database
+            .retrieve_object(&uid)
+            .await
+            .context("retrieve the issued certificate")?
+            .ok_or_else(|| KmsError::ItemNotFound(format!("issued certificate {uid} not found")))?;
+        Ok::<X509, KmsError>(kmip_certificate_to_openssl(issued.object())?)
+    };
+    issue.await.map_err(|e| refusal(&e))
+}
+
+/// Register the DER `SubjectPublicKeyInfo` `spki` as a public key of `user`; returns its UID.
+async fn register_public_key(kms: &KMS, spki: &[u8], user: &UserId) -> KResult<String> {
+    let key = PKey::public_key_from_der(spki)?;
+    let object = openssl_public_key_to_kmip(&key, KeyFormatType::PKCS8, None)?;
+    let response = kms
+        .register(
+            Register {
+                object_type: ObjectType::PublicKey,
+                attributes: Attributes::default(),
+                object,
+                protection_storage_masks: None,
+            },
+            user,
+        )
+        .await?;
+    Ok(response.unique_identifier.to_string())
+}
+
+/// The KMIP revocation reason of an RFC 5280 §5.3.1 `CRLReason`.
+const fn revocation_reason(crl_reason: u8) -> Option<RevocationReasonCode> {
+    Some(match crl_reason {
+        0 => RevocationReasonCode::Unspecified,
+        1 => RevocationReasonCode::KeyCompromise,
+        2 => RevocationReasonCode::CACompromise,
+        3 => RevocationReasonCode::AffiliationChanged,
+        4 => RevocationReasonCode::Superseded,
+        5 => RevocationReasonCode::CessationOfOperation,
+        6 => RevocationReasonCode::CertificateHold,
+        8 => RevocationReasonCode::RemoveFromCRL,
+        9 => RevocationReasonCode::PrivilegeWithdrawn,
+        10 => RevocationReasonCode::AaCompromise,
+        _ => return None,
+    })
+}
+
+/// Revoke the certificate a `RevokeRequest` (the DER `value` of the control) names, if the CA
+/// issued it and the caller may revoke it.
+async fn revoke(
+    kms: &KMS,
+    ca_object: &ObjectWithMetadata,
+    ca: &X509,
+    value: &[u8],
+    user: &UserId,
+) -> Result<(), Rejection> {
+    let bad = |fail_info: u8, reason: &str| Rejection {
+        status: STATUS_FAILED,
+        fail_info,
+        reason: reason.to_owned(),
+    };
+    let request = parse_revoke_request(value).map_err(|e| bad(FAIL_BAD_REQUEST, &e.to_string()))?;
+    let reason = revocation_reason(request.reason)
+        .ok_or_else(|| bad(FAIL_BAD_REQUEST, "unsupported CRL reason"))?;
+    let ca_subject = ca
+        .subject_name()
+        .to_der()
+        .map_err(|e| bad(FAIL_INTERNAL_CA_ERROR, &e.to_string()))?;
+    if request.issuer_name != ca_subject {
+        return Err(bad(FAIL_BAD_CERT_ID, "the issuer is not the CA"));
+    }
+    check_role_permission(
+        kms,
+        user.as_str(),
+        OperationEnumeration::Revoke,
+        &kms.params.crypto_officer,
+    )
+    .await
+    .map_err(|e| refusal(&e))?;
+    let serials = HashSet::from([request.serial_hex.clone()]);
+    let found = find_ca_issued_certificates(kms, ca_object, ca, &serials)
+        .await
+        .map_err(|e| refusal(&e))?;
+    let records = found
+        .get(&request.serial_hex)
+        .map_or(&[][..], Vec::as_slice);
+    if records.is_empty() {
+        return Err(bad(
+            FAIL_BAD_CERT_ID,
+            "no certificate of the CA has this serial",
+        ));
+    }
+    let mut revoked = false;
+    let mut first_error = None;
+    for (uid, _, _) in records {
+        let outcome = revoke_operation(
+            kms,
+            Revoke {
+                unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                revocation_reason: RevocationReason {
+                    revocation_reason_code: reason,
+                    revocation_message: Some("CMC revokeRequest".to_owned()),
+                },
+                compromise_occurrence_date: None,
+                cascade: false,
+            },
+            user,
+        )
+        .await;
+        match outcome {
+            Ok(_) => revoked = true,
+            Err(e) => {
+                first_error.get_or_insert(e);
+            }
+        }
+    }
+    match (revoked, first_error) {
+        (false, Some(e)) => Err(refusal(&e)),
+        _ => Ok(()),
+    }
+}

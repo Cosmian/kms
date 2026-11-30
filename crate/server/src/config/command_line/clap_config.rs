@@ -6,10 +6,10 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::extra::taggin
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AuditConfig, AuthVerifierConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig, HttpConfig,
-    IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig, RolesConfig,
-    ScepConfig, TspConfig, WorkspaceConfig, kv_config::KvConfig, logging::LoggingConfig,
-    ui_config::UiConfig, vault_config::VaultConfig,
+    AuditConfig, AuthVerifierConfig, CmcConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig,
+    HttpConfig, IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig,
+    RolesConfig, ScepConfig, TspConfig, WorkspaceConfig, kv_config::KvConfig,
+    logging::LoggingConfig, ui_config::UiConfig, vault_config::VaultConfig,
 };
 use crate::{
     config::{AzureEkmConfig, ProxyConfig, SocketServerConfig, TlsConfig},
@@ -145,6 +145,7 @@ impl Default for ClapConfig {
             est: EstConfig::default(),
             scep: ScepConfig::default(),
             tsp: TspConfig::default(),
+            cmc: CmcConfig::default(),
             templates: HashMap::new(),
         }
     }
@@ -410,6 +411,11 @@ pub struct ClapConfig {
     #[command(flatten)]
     #[serde(default)]
     pub tsp: TspConfig,
+
+    /// CMC (RFC 5272) Certificate Management over CMS endpoint settings.
+    #[command(flatten)]
+    #[serde(default)]
+    pub cmc: CmcConfig,
 
     /// Certificate templates (`[templates.<name>]`) selectable by `est_template` /
     /// `scep_template`. TOML-only: nested map configuration has no flat CLI surface.

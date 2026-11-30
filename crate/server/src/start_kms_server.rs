@@ -79,7 +79,7 @@ use crate::{
     routes::{
         access,
         aws_xks::{self, AWS_XKS_SERVICE_USER},
-        azure_ekm, cli_archive_download, cli_archive_exists, cluster, cms, crl, csr, est,
+        azure_ekm, cli_archive_download, cli_archive_exists, cluster, cmc, cms, crl, csr, est,
         get_hsm_status, get_server_info, get_version,
         google_cse::{self, GoogleCseConfig},
         health, jose, jwks, key_disable,
@@ -2202,6 +2202,7 @@ pub async fn prepare_kms_server(
             .service(key_disable::disable_keys)
             .service(key_disable::enable_keys)
             .service(tsp::tsp_post)
+            .service(cmc::cmc_post)
             .service(access::get_crypto_officer_status)
             .service(access::disable_crypto_officer)
             .service(access::activate_crypto_officer_ceremony)

@@ -263,6 +263,16 @@ pub struct TspParams {
     pub include_tsa_name: bool,
 }
 
+/// CMC (RFC 5272) endpoint parameters.
+#[derive(Debug, Clone, Default)]
+pub struct CmcParams {
+    /// Enable the CMC endpoint at `POST /cmc`.
+    pub enabled: bool,
+
+    /// UID of the CA certificate that issues the certificates and signs the responses.
+    pub ca_uid: Option<String>,
+}
+
 /// Where a server with no authentication method may bind.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum UnauthenticatedBind {
@@ -513,6 +523,9 @@ pub struct ServerParams {
 
     /// TSP (RFC 3161) Timestamping Authority parameters.
     pub tsp: TspParams,
+
+    /// CMC (RFC 5272) Certificate Management over CMS parameters.
+    pub cmc: CmcParams,
 }
 
 /// Resolved settings for signed audit checkpoints (validated by [`ServerParams::try_from`]).
@@ -1017,6 +1030,14 @@ impl ServerParams {
             }
         }
 
+        if conf.cmc.enabled && conf.cmc.ca_uid.as_deref().is_none_or(str::is_empty) {
+            return Err(KmsError::ServerError(
+                "cmc_enabled = true requires cmc_ca_uid (the CA certificate that issues the \
+                 certificates)"
+                    .to_owned(),
+            ));
+        }
+
         let res = Self {
             identity_provider_configurations,
             jwt_svid_auth_enabled,
@@ -1321,6 +1342,10 @@ impl ServerParams {
                 policy_oid: conf.tsp.policy_oid,
                 accuracy_seconds: conf.tsp.accuracy_seconds,
                 include_tsa_name: conf.tsp.include_tsa_name,
+            },
+            cmc: CmcParams {
+                enabled: conf.cmc.enabled,
+                ca_uid: conf.cmc.ca_uid,
             },
         };
 
