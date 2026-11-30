@@ -13,6 +13,7 @@ nav:
       - OCSP Responder: use_cases/pki-ocsp.md
       - Timestamping Authority (RFC 3161): use_cases/pki-tsa.md
       - CMS signatures and envelopes (RFC 5652): use_cases/pki-cms.md
+      - Certificate Management over CMS (RFC 5272): use_cases/pki-cmc.md
       - Device enrollment:
           - Overview: use_cases/pki-enrollment.md
           - EST (RFC 7030): use_cases/pki-enrollment-est.md

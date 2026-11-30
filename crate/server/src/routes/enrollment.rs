@@ -34,7 +34,7 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_crypto::openssl::{
         kmip_certificate_to_openssl, kmip_private_key_to_openssl, oid::nid_of,
     },
-    cosmian_kms_interfaces::ObjectHandle,
+    cosmian_kms_interfaces::{ObjectHandle, ObjectWithMetadata},
 };
 use cosmian_logger::{debug, error, info, warn};
 use openssl::{
@@ -62,6 +62,7 @@ use crate::{
                 enforce_kmip_algorithm_policy_for_retrieved_key,
             },
             certify::{certify_for_owner, template::CertTemplate},
+            disable_key::ensure_enabled,
         },
     },
     error::KmsError,
@@ -269,21 +270,35 @@ pub(crate) async fn load_ca_chain(kms: &KMS, ca_uid: &str) -> KResult<Vec<X509>>
     Ok(chain)
 }
 
-/// Load the CA certificate and its (unwrapped) private key.
+/// Load the CA certificate and its (unwrapped) private key as the enrollment service.
 pub(crate) async fn load_ca_signing_material(
     kms: &KMS,
     ca_uid: &str,
 ) -> KResult<(X509, PKey<Private>)> {
-    let user = UserId::from(ENROLLMENT_SERVICE_USER);
+    let (certificate, key) =
+        load_ca_signing_material_as(kms, ca_uid, &UserId::from(ENROLLMENT_SERVICE_USER)).await?;
+    Ok((kmip_certificate_to_openssl(certificate.object())?, key))
+}
+
+/// Load the CA certificate object and its (unwrapped) private key, for a `user` that must hold
+/// the `certify` right on both.
+pub(crate) async fn load_ca_signing_material_as(
+    kms: &KMS,
+    ca_uid: &str,
+    user: &UserId,
+) -> KResult<(ObjectWithMetadata, PKey<Private>)> {
     let ca_uid = ca_uid.to_owned();
     let (private_key, certificate) = Box::pin(retrieve_issuer_private_key_and_certificate(
         None,
         Some(ObjectHandle::from(&ca_uid)),
         kms,
-        &user,
+        user,
     ))
     .await
     .inspect_err(|e| log_ca_use_failure(&ca_uid, e))?;
+    // kill-switch: a disabled CA key or certificate issues nothing
+    ensure_enabled(&private_key)?;
+    ensure_enabled(&certificate)?;
     if private_key.state() != State::Active {
         // The UID is operator configuration: log it, do not echo it to clients.
         warn!(
@@ -302,7 +317,7 @@ pub(crate) async fn load_ca_signing_material(
             "SCEP cannot use a non-extractable HSM CA key".to_owned(),
         ));
     }
-    let unwrapped = Box::pin(kms.get_unwrapped(private_key.id(), private_key.object(), &user))
+    let unwrapped = Box::pin(kms.get_unwrapped(private_key.id(), private_key.object(), user))
         .await
         .inspect_err(|e| log_ca_use_failure(&ca_uid, e))?;
     let ca_key = kmip_private_key_to_openssl(&unwrapped)?;
@@ -329,7 +344,7 @@ pub(crate) async fn load_ca_signing_material(
             "the enrollment CA key is not available".to_owned(),
         ));
     }
-    Ok((kmip_certificate_to_openssl(certificate.object())?, ca_key))
+    Ok((certificate, ca_key))
 }
 
 /// A certificate issued by [`issue_from_csr`].

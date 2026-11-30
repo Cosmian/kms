@@ -153,7 +153,7 @@ fn signature_parameters(signer: cms::SignerAlgorithms) -> KResult<CryptographicP
 }
 
 /// The policy for creating the signature `scheme` with `digest` (KMIP `Sign`).
-fn enforce_sign_policy(kms: &KMS, scheme: SignatureScheme, digest: Nid) -> KResult<()> {
+pub(super) fn enforce_sign_policy(kms: &KMS, scheme: SignatureScheme, digest: Nid) -> KResult<()> {
     if kms.params.kmip_policy.policy_id.is_none() {
         return Ok(());
     }
@@ -171,7 +171,7 @@ fn enforce_sign_policy(kms: &KMS, scheme: SignatureScheme, digest: Nid) -> KResu
 }
 
 /// The policy for the signatures of a message being verified (KMIP `SignatureVerify`).
-fn enforce_verify_policy(kms: &KMS, signers: &[cms::SignerAlgorithms]) -> KResult<()> {
+pub(super) fn enforce_verify_policy(kms: &KMS, signers: &[cms::SignerAlgorithms]) -> KResult<()> {
     if kms.params.kmip_policy.policy_id.is_none() {
         return Ok(());
     }

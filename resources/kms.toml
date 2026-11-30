@@ -141,6 +141,10 @@ hostname = "0.0.0.0"
 # tsp_accuracy_seconds = 1
 # tsp_include_tsa_name = true
 #
+# [cmc]                                 # RFC 5272 Certificate Management over CMS: POST /cmc
+# cmc_enabled = true
+# cmc_ca_uid = "device-ca"               # CA certificate that issues the certificates
+#
 # [templates.iot_device]
 # min_rsa_key_bits = 2048
 # allowed_ec_curves = ["prime256v1"]   # default: prime256v1, secp384r1, secp521r1

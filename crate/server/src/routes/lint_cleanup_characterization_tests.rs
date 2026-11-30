@@ -154,6 +154,9 @@ scep_allow_renewal_without_challenge = false
 tsp_enabled = false
 tsp_accuracy_seconds = 1
 tsp_include_tsa_name = true
+
+[cmc]
+cmc_enabled = false
 "#;
 
 #[cfg(not(windows))]

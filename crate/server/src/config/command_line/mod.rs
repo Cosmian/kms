@@ -2,6 +2,7 @@ mod audit_config;
 mod auth_verifier_config;
 mod azure_ekm_config;
 mod clap_config;
+mod cmc_config;
 mod crl_config;
 mod db;
 mod est_config;
@@ -34,6 +35,7 @@ pub use clap_config::DEFAULT_COSMIAN_KMS_CONF;
 pub use clap_config::{
     ClapConfig, RegionRole, get_default_config_path, secret_flags_on_command_line,
 };
+pub use cmc_config::CmcConfig;
 pub use crl_config::CrlConfig;
 pub use db::{DEFAULT_SQLITE_PATH, DatabaseType, MainDBConfig};
 pub use est_config::EstConfig;

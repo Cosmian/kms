@@ -3826,6 +3826,63 @@ paths:
               schema:
                 $ref: '#/components/schemas/VerifyResponse'
 
+  /cmc:
+    post:
+      tags: [Certificates]
+      summary: Certificate Management over CMS (RFC 5272)
+      description: |
+        Takes a CMC request, a DER CMS `SignedData` whose content is a `PKIData` (RFC 5272 §3.2;
+        HTTP binding: RFC 5273 §3), or a Simple PKI Request (a PKCS#10 request, RFC 5272 §3.1),
+        and issues the certificates it asks for through the KMIP `Certify` operation, signed by
+        the CA `cmc_ca_uid`. A Full PKI Request carries PKCS#10 or CRMF (`CertReqMsg`) requests
+        whose proof of possession is verified; a CRMF key must prove possession with a signature.
+        A `RevokeRequest` control revokes a certificate the CA issued. The response is a Full PKI
+        Response (`smime-type=CMC-response`) signed by the CA, or, for a Simple PKI Request, a
+        certificates-only message (`smime-type=certs-only`).
+
+        A request part the CA refuses (failed proof of possession, unsupported control, unknown
+        certificate) is reported in the response status with HTTP 200. At most 32 controls, 16
+        certification requests and 8 signers are accepted.
+
+        The caller needs the `certify` right on the CA certificate and its private key, and the
+        `create` and `revoke` rights it would need for a direct `Certify` or `Revoke`. The endpoint
+        is served only when `cmc_enabled = true`.
+      operationId: cmc
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/pkcs7-mime:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: A DER `SignedData`, a Full PKI Response or a certificates-only message
+          content:
+            application/pkcs7-mime:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: >-
+            The body is not a CMC request: malformed CMS or `PKIData`, a signature that does
+            not verify, too many controls, requests or signers, an indefinite length
+        '401':
+          description: Unauthorized — missing or invalid credentials
+        '404':
+          description: CMC disabled (`cmc_enabled = false`, the default)
+        '413':
+          description: Request larger than 64 KiB
+        '415':
+          description: Content-Type is not `application/pkcs7-mime` (`smime-type=CMC-request`)
+        '422':
+          description: >-
+            The caller lacks the `certify` right on the CA, or the CA key is unusable (disabled,
+            not Active, not held by the KMS) or refused by the algorithm policy
+
   /v1/cms/sign:
     post:
       tags: [CMS]

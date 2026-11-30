@@ -825,6 +825,16 @@ tsp_accuracy_seconds = 1
 # Put the subject of the TSA certificate in the token (`TSTInfo.tsa`, RFC 3161 §2.4.2).
 tsp_include_tsa_name = true
 
+[cmc]
+# Enable the CMC endpoint at `POST /cmc`.
+#
+# When `false` (default) the `/cmc` route returns 404.
+cmc_enabled = false
+# UID of the CA certificate object in the KMS that signs the certificates issued through
+# CMC and the CMC responses. Its private key must be linked to the certificate and held by
+# the KMS (not a non-extractable HSM key). Must be set when `cmc_enabled = true`.
+# cmc_ca_uid = "..."
+
 # Certificate templates for EST / SCEP enrollment. Regular expressions are anchored.
 # [templates.iot_device]
 # name = "iot_device"

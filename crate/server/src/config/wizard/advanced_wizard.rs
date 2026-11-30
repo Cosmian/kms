@@ -20,8 +20,8 @@ use strum::IntoEnumIterator;
 use super::PromptResultExt;
 use crate::{
     config::{
-        AzureEkmConfig, EstConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId, KvConfig,
-        ScepConfig, TlsConfig, TspConfig, UiConfig, WorkspaceConfig,
+        AzureEkmConfig, CmcConfig, EstConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId,
+        KvConfig, ScepConfig, TlsConfig, TspConfig, UiConfig, WorkspaceConfig,
     },
     core::operations::certify::template::CertTemplate,
     error::KmsError,
@@ -50,6 +50,7 @@ pub struct AdvancedConfig {
     pub est: EstConfig,
     pub scep: ScepConfig,
     pub tsp: TspConfig,
+    pub cmc: CmcConfig,
     pub templates: HashMap<String, CertTemplate>,
     pub ui_config: UiConfig,
 }
@@ -265,6 +266,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     // ── Vault KV ──────────────────────────────────────────────────────────────
     let kv_config = configure_kv(&theme)?;
     let tsp = configure_tsp(&theme)?;
+    let cmc = configure_cmc(&theme)?;
 
     // ── UI dist path ──────────────────────────────────────────────────────────
     let ui_dist: String = Input::with_theme(&theme)
@@ -311,6 +313,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         est,
         scep,
         tsp,
+        cmc,
         templates,
         ui_config: ui,
     })
@@ -371,6 +374,27 @@ fn configure_tsp(theme: &ColorfulTheme) -> KResult<TspConfig> {
         signing_key_uid: Some(signing_key_uid.trim().to_owned()),
         policy_oid: Some(policy_oid.trim().to_owned()),
         ..TspConfig::default()
+    })
+}
+
+/// RFC 5272 Certificate Management over CMS. The CA certificate and its private key must
+/// already exist in the KMS (see the CMC documentation).
+fn configure_cmc(theme: &ColorfulTheme) -> KResult<CmcConfig> {
+    let enabled = Confirm::with_theme(theme)
+        .with_prompt("Enable the RFC 5272 CMC endpoint (POST /cmc)?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+    if !enabled {
+        return Ok(CmcConfig::default());
+    }
+    let ca_uid: String = Input::with_theme(theme)
+        .with_prompt("CMC: unique identifier of the CA certificate that issues the certificates")
+        .interact_text()
+        .prompt_err()?;
+    Ok(CmcConfig {
+        enabled,
+        ca_uid: Some(ca_uid.trim().to_owned()),
     })
 }
 

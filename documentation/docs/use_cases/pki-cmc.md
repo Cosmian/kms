@@ -1,0 +1,113 @@
+# Certificate Management over CMS (RFC 5272)
+
+The KMS answers **CMC** ([RFC 5272]) certificate requests: a client sends a CMS `SignedData` that
+carries one or more certification requests, and receives a CMS `SignedData` carrying the issued
+certificates and the status of each request. CMC is the enrolment protocol behind PIV (FIPS 201)
+card issuance, Microsoft ADCS auto-enrolment and several TPM attestation flows.
+
+Certificates are issued by the regular KMIP `Certify` pipeline: the CA access rights, the
+algorithm policy and the key kill-switch apply exactly as for a direct `Certify`.
+
+## Protocol
+
+`POST /cmc` carries a DER CMS message and returns a DER CMS message ([RFC 5273], Section 3, "CMC
+over HTTP"):
+
+```text
+POST /cmc
+Content-Type: application/pkcs7-mime; smime-type=CMC-request     <- DER SignedData
+
+200 OK
+Content-Type: application/pkcs7-mime; smime-type=CMC-response    -> DER SignedData (PKIResponse)
+```
+
+```mermaid
+sequenceDiagram
+    participant C as CMC client
+    participant K as KMS (POST /cmc)
+    participant P as Certify / Revoke
+    C->>K: SignedData(PKIData: requests + controls)
+    K->>K: verify CMS signature, check proof of possession
+    K->>P: Certify (as the authenticated caller)
+    P-->>K: certificate
+    K-->>C: SignedData(PKIResponse: status + certificates), signed by the CA
+```
+
+- The endpoint is on the main KMS listener and answers `404` until `cmc_enabled = true`.
+- Callers authenticate like for any other KMS request. The identity of the requester is the
+  authenticated KMS user, not the signer certificate of the CMS message, which only proves
+  possession of the key that signed it.
+- The caller needs the **`certify`** right on the CA certificate (`cmc_ca_uid`) and on its
+  private key, and the **`create`** right when `crypto_officer_users` is set. Issued certificates
+  belong to the caller. A caller without the right on the CA learns nothing about its request.
+
+## Configuration
+
+```toml
+[cmc]
+cmc_enabled = true
+cmc_ca_uid = "<CA certificate id>"
+```
+
+The CA certificate must have its private key linked to it and held by the KMS (not an HSM key).
+It signs every certificate issued through CMC and every response. The same keys exist as
+`--cmc-enabled` and `--cmc-ca-uid`; see
+[server configuration](../configuration/server_configuration_file.md).
+
+## What is supported
+
+| Request | Handling |
+|---|---|
+| Simple PKI Request (a PKCS#10 `CertificationRequest`, RFC 5272 §3.1) | self-signature checked, certified; answered with a certificates-only message (`smime-type=certs-only`) |
+| Full PKI Request, PKCS#10 request (`TaggedCertificationRequest`, §3.2.1.2.1) | self-signature checked, certified |
+| Full PKI Request, CRMF `CertReqMsg` (§3.2.1.2.2, [RFC 4211]) | signature proof of possession checked, the key is registered for the caller and certified under the requested subject |
+| `revokeRequest` control (§6.11) | revokes a certificate issued by the CA, if the caller may revoke it |
+| `transactionId`, `senderNonce` controls (§6.6) | echoed in the response (`recipientNonce` set to the request nonce, a fresh `senderNonce`) |
+
+A **Full PKI Response** carries, for each request, a `statusInfoV2` control (`success` or `failed`
+with a `CMCFailInfo`) and the issued certificates. Everything else is refused as a whole.
+
+Limits and refusals:
+
+- A request part that is refused (failed proof of possession, certificate for a subject or
+  extension the server does not support, certificate not issued by the CA, caller not allowed)
+  is reported in the response with HTTP `200` and a failure status: `badRequest`,
+  `popFailed`, `popRequired`, `badIdentity`, `badAlg`, `badCertId`, `unsupportedExt` or
+  `internalCAError`. Nothing is issued for a refused part.
+- A CRMF request may only carry a subject name made of CN, O, OU, C, ST, L and e-mail, once
+  each. A CRMF template with extensions is refused (`unsupportedExt`): request the extensions
+  with a template of the KMS instead. Key-encipherment and key-agreement proofs of possession
+  (RFC 4211 §4.2, §4.3) are refused: the requester must sign.
+- An unknown control, or a control repeated where only one is allowed, fails the whole request.
+- A message that cannot be read, whose signature does not verify, whose `PKIData` is malformed,
+  or that has an indefinite length answers `400`. The request is limited to 64 KiB, to 32 controls,
+  16 certification requests and 8 signers, and body part identifiers must be unique.
+- The signature algorithms and signer keys are checked by the KMIP algorithm policy like for
+  [`/v1/cms/verify`](pki-cms.md). The CMS signer certificate chain is **not** validated: the
+  signature only binds the request to the key it proves possession of.
+- Not supported: encrypted or decrypted proof of possession, `getCert`/`getCRL`,
+  `queryPending`/asynchronous issuance, batch (`batchRequests`) controls and `identityProof`.
+
+## Try it with `openssl`
+
+A Simple PKI Request is a PKCS#10 request wrapped in a `SignedData` with the `id-data` content
+type, signed by the key of the request:
+
+```bash
+openssl req -new -newkey rsa:2048 -nodes -keyout dev.key -subj "/CN=device-1" -outform DER -out dev.p10
+openssl req -x509 -key dev.key -subj "/CN=device-1" -days 1 -out dev.crt
+openssl cms -sign -binary -nodetach -in dev.p10 -inform DER -signer dev.crt -inkey dev.key \
+  -outform DER -out request.p7m
+curl --cacert kms-ca.pem -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/pkcs7-mime; smime-type=CMC-request" \
+  --data-binary @request.p7m https://kms.example.com:9998/cmc -o response.p7m
+openssl pkcs7 -inform DER -in response.p7m -print_certs -out issued.pem
+```
+
+A Full PKI Request is the same with `-econtent_type 1.3.6.1.5.5.7.12.2` (`id-cct-PKIData`) and a DER
+`PKIData` as input; the response is a `SignedData` of content type `id-cct-PKIResponse`
+(`1.3.6.1.5.5.7.12.3`) that `openssl cms -verify -noverify -purpose any` reads.
+
+[RFC 5272]: https://www.rfc-editor.org/rfc/rfc5272
+[RFC 5273]: https://www.rfc-editor.org/rfc/rfc5273
+[RFC 4211]: https://www.rfc-editor.org/rfc/rfc4211
