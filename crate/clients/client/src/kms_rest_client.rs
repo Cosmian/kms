@@ -945,6 +945,20 @@ impl KmsClient {
         Err(process_error_response(endpoint, response.status, &response))
     }
 
+    /// POST a DER RFC 3161 `TimeStampReq` to the time-stamping authority endpoint (`/tsp`) and
+    /// return the DER `TimeStampResp`.
+    pub async fn timestamp(&self, request_der: Vec<u8>) -> Result<Vec<u8>, KmsClientError> {
+        let server_url = format!("{}/tsp", self.client.server_url);
+        let response = self
+            .client
+            .post_bytes(&server_url, request_der, "application/timestamp-query")
+            .await?;
+        if response.status.is_success() {
+            return Ok(response.bytes().to_vec());
+        }
+        Err(process_error_response("/tsp", response.status, &response))
+    }
+
     /// Send a GET request to `endpoint`, with `data` as query parameters.
     async fn get_response<O>(
         &self,

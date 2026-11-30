@@ -40,6 +40,7 @@ use crate::{
         shared::LocateObjectsAction,
         ssh::{PasswordAction, SshCommands},
         symmetric::SymmetricCommands,
+        tsp::TspCommands,
         vault::VaultCommands,
         version::ServerVersionAction,
     },
@@ -167,6 +168,9 @@ pub enum KmsActions {
     /// Vault-compatible `AppRole` identity management.
     #[command(subcommand)]
     Vault(VaultCommands),
+    /// Time-stamp data with the KMS Timestamping Authority (RFC 3161), or verify a time-stamp.
+    #[command(subcommand)]
+    Tsp(TspCommands),
 }
 
 impl KmsActions {
@@ -360,6 +364,7 @@ impl KmsActions {
             Self::Sym(action) => Box::pin(action.process(kms_rest_client)).await?,
             Self::SecretData(action) => Box::pin(action.process(kms_rest_client)).await?,
             Self::Vault(action) => Box::pin(action.process(kms_rest_client)).await?,
+            Self::Tsp(action) => Box::pin(action.process(kms_rest_client)).await?,
         }
 
         Ok(new_config)

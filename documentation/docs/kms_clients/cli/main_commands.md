@@ -104,9 +104,11 @@ Possible values:  `"true", "false"`
 
 **`vault`** [[32]](#32-ckms-vault)  Vault-compatible `AppRole` identity management
 
-**`markdown`** [[33]](#33-ckms-markdown)  Regenerate the CLI documentation in Markdown format
+**`tsp`** [[33]](#33-ckms-tsp)  Time-stamp data with the KMS Timestamping Authority (RFC 3161), or verify a time-stamp
 
-**`configure`** [[34]](#34-ckms-configure)  Configure the KMS CLI (create ckms.toml)
+**`markdown`** [[34]](#34-ckms-markdown)  Regenerate the CLI documentation in Markdown format
+
+**`configure`** [[35]](#35-ckms-configure)  Configure the KMS CLI (create ckms.toml)
 
 ---
 
@@ -6255,7 +6257,55 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 33 ckms markdown
+## 33 ckms tsp
+
+Time-stamp data with the KMS Timestamping Authority (RFC 3161), or verify a time-stamp
+
+### Usage
+`ckms tsp <subcommand>`
+
+### Subcommands
+
+**`timestamp`** [[33.1]](#331-ckms-tsp-timestamp)  Request a time-stamp for a file and save the DER `TimeStampResp`
+
+**`verify`** [[33.2]](#332-ckms-tsp-verify)  Verify a time-stamp response against a file and the TSA CA certificate(s)
+
+---
+
+## 33.1 ckms tsp timestamp
+
+Request a time-stamp for a file and save the DER `TimeStampResp`
+
+### Usage
+`ckms tsp timestamp [options]`
+### Arguments
+`--data-file <FILE>` The file to time-stamp; only its SHA-256 digest is sent to the server
+
+`--out <FILE>` The file to write the DER `TimeStampResp` to (e.g. `myapp.jar.tsr`)
+
+
+
+---
+
+## 33.2 ckms tsp verify
+
+Verify a time-stamp response against a file and the TSA CA certificate(s)
+
+### Usage
+`ckms tsp verify [options]`
+### Arguments
+`--data-file <FILE>` The file that was time-stamped
+
+`--tsr <FILE>` The DER `TimeStampResp` to verify
+
+`--ca-cert <FILE>` PEM file with the trusted TSA CA certificate(s). The TSA certificate chain is checked against them as of the time-stamp's `genTime`; revocation is not checked
+
+
+
+
+---
+
+## 34 ckms markdown
 
 Regenerate the CLI documentation in Markdown format
 
@@ -6269,7 +6319,7 @@ Regenerate the CLI documentation in Markdown format
 
 ---
 
-## 34 ckms configure
+## 35 ckms configure
 
 Configure the KMS CLI (create ckms.toml)
 
