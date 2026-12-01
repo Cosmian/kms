@@ -38,6 +38,4 @@
 ## Rebase notes
 
 - Dropped in the rebase onto develop: `versioned.rs` and `versioned_dispatch!` (dead code that clippy-all forbids; still in the stash `pre-rebase-wip`), the live use of `dispatch_versioned` (the support tables lack many operations and have wrong `since` values, so gating the live path rejected CreateSplitKey/JoinSplitKey), and the stale docs-script/mkdocs/`start_kms_server.rs` edits
-- Open 3.0 interop issue: the Cosmian rotate tags of the 2.1 `Tag` enum (0x42016A–0x420170) are tags the 3.0 spec assigns to other items; over 3.0 binary they need vendor-range codes
-- 3.0 binary uses the 3.0 `Tag` table only: tags develop added to the 2.1 table (vendor, ticket, constraint, sensitivity tags) are not in it yet
 - The 3.0 column of the KMIP support tables marks as ❌ the operations the 3.0 types do not model (Create/Join Split Key, Re-certify, Login, Logout, Get/Set Constraints); `update_readme_kmip.py` would show ✅ for them

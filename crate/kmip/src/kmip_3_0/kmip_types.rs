@@ -664,7 +664,11 @@ pub enum Tag {
     RotateDate = 0x42_016D,
     RotateGeneration = 0x42_016E,
     RotateName = 0x42_016F,
-    RotateLatest = 0x42_0170,
+    // 0x42_0170 and 0x42_0171 are reserved by the 3.0 specification; the 2.1 table (and the
+    // Cosmian server) use them for `RotateNameValue` and `RotateNameType`.
+    RotateNameValue = 0x42_0170,
+    RotateNameType = 0x42_0171,
+    RotateLatest = 0x42_0172,
     // KMIP 3.0 link attribute tags (kmip-spec-v3.0-csd01 tag table)
     NextLink = 0x42_0194,
     PreviousLink = 0x42_0198,
@@ -672,6 +676,13 @@ pub enum Tag {
     GroupLink = 0x42_01B3,
     // KMIP 3.0 ObjectClass attribute tag
     ObjectClass = 0x42_019E,
+    // Asynchronous-operation tags of the KMIP 3.0 table.
+    AsynchronousRequest = 0x42_0173,
+    SubmissionDate = 0x42_0174,
+    ProcessingStage = 0x42_0175,
+    AsynchronousCorrelationValues = 0x42_0176,
+    /// Cosmian extension (same code as the 2.1 table): `CertificateAttributes` struct.
+    CertificateAttributes = 0x54_0001,
     // Extensions 540000 – 54FFFF
 }
 
