@@ -4,64 +4,75 @@
 //! and object types are valid for each protocol version. The dispatch layer
 //! uses these tables to reject unsupported operations before calling handlers.
 //!
-//! The tables are derived from the KMIP 1.x, 2.1, and 3.0 specifications:
-//! - KMIP 1.0 (OASIS, Oct 2010)
-//! - KMIP 1.1 (OASIS, Jan 2013) — added `MAC`, `MACVerify`, `Hash`, `RNGRetrieve`, `RNGSeed`
-//! - KMIP 1.2 (OASIS, June 2014) — added `DeriveKey`, `SignatureVerify`
-//! - KMIP 1.3 (OASIS, Jan 2015) — added `Validate`
-//! - KMIP 1.4 (OASIS, Nov 2016) — added `Check`
-//! - KMIP 2.0 (OASIS, Nov 2019) — reorganized; dropped `DiscoverVersions`
-//! - KMIP 2.1 (OASIS, March 2020)
-//! - KMIP 3.0 (OASIS, May 2023) — kept all 2.1 ops
+//! The tables are derived from the Operation Enumeration table of each specification in `kmip/`
+//! (KMIP 1.0 to 1.4, 2.0, 2.1 and 3.0 csd01).
 
-/// Operations supported since a particular KMIP minor version within major version 1.
+/// Operations defined by KMIP 1.x, with the 1.x minor version that introduced each.
 ///
-/// Format: `(operation_tag, since_minor)` — operation is supported from 1.`since_minor` onwards.
+/// Generated from the Operation Enumeration table of each OASIS specification in `kmip/`.
+/// Format: `(operation_name, since_minor)`.
 pub const KMIP_1_OPERATIONS: &[(&str, u32)] = &[
-    // KMIP 1.0 (all original operations)
-    ("Activate", 0),
-    ("Certify", 0),
-    ("Check", 4),
-    ("Create", 0),
-    ("CreateKeyPair", 0),
-    ("Decrypt", 0),
-    ("DeriveKey", 2),
-    ("Destroy", 0),
-    ("DiscoverVersions", 0),
-    ("Encrypt", 0),
-    ("Export", 0), /* not strictly an operation in 1.0 but the server supports Get with key wrapping */
-    ("Get", 0),
-    ("GetAttributeList", 0),
-    ("GetAttributes", 0),
-    ("Hash", 1),
-    ("Import", 0),
-    ("Locate", 0),
-    ("MAC", 1),
-    ("MACVerify", 1),
-    ("Query", 0),
-    ("ReKey", 0),
-    ("ReKeyKeyPair", 0),
-    ("Register", 0),
-    ("Revoke", 0),
-    ("RNGRetrieve", 1),
-    ("RNGSeed", 1),
-    ("Sign", 0),
-    ("SignatureVerify", 2),
-    ("Validate", 3),
-];
-
-/// Operations supported in KMIP 2.x.
-///
-/// All listed operations are available from 2.0 onwards.
-/// Format: `(operation_tag, since_minor)`
-pub const KMIP_2_OPERATIONS: &[(&str, u32)] = &[
     ("Activate", 0),
     ("AddAttribute", 0),
+    ("Archive", 0),
+    ("Cancel", 0),
     ("Certify", 0),
     ("Check", 0),
     ("Create", 0),
     ("CreateKeyPair", 0),
+    ("CreateSplitKey", 2),
+    ("Decrypt", 2),
+    ("DeleteAttribute", 0),
+    ("DeriveKey", 0),
+    ("Destroy", 0),
+    ("DiscoverVersions", 1),
+    ("Encrypt", 2),
+    ("Export", 4),
+    ("Get", 0),
+    ("GetAttributeList", 0),
+    ("GetAttributes", 0),
+    ("GetUsageAllocation", 0),
+    ("Hash", 2),
+    ("Import", 4),
+    ("JoinSplitKey", 2),
+    ("Locate", 0),
+    ("MAC", 2),
+    ("MACVerify", 2),
+    ("ModifyAttribute", 0),
+    ("Notify", 0),
+    ("ObtainLease", 0),
+    ("Poll", 0),
+    ("Put", 0),
+    ("Query", 0),
+    ("RNGRetrieve", 2),
+    ("RNGSeed", 2),
+    ("ReCertify", 0),
+    ("ReKey", 0),
+    ("ReKeyKeyPair", 1),
+    ("Recover", 0),
+    ("Register", 0),
+    ("Revoke", 0),
+    ("Sign", 2),
+    ("SignatureVerify", 2),
+    ("Validate", 0),
+];
+
+/// Operations defined by KMIP 2.x, with the 2.x minor version that introduced each.
+///
+/// Generated from the Operation Enumeration tables of the KMIP 2.0 and 2.1 specifications.
+pub const KMIP_2_OPERATIONS: &[(&str, u32)] = &[
+    ("Activate", 0),
+    ("AddAttribute", 0),
+    ("AdjustAttribute", 0),
+    ("Archive", 0),
+    ("Cancel", 0),
+    ("Certify", 0),
+    ("Check", 0),
+    ("Create", 0),
+    ("CreateKeyPair", 0),
+    ("CreateSplitKey", 0),
     ("Decrypt", 0),
+    ("DelegatedLogin", 0),
     ("DeleteAttribute", 0),
     ("DeriveKey", 0),
     ("Destroy", 0),
@@ -71,38 +82,65 @@ pub const KMIP_2_OPERATIONS: &[(&str, u32)] = &[
     ("Get", 0),
     ("GetAttributeList", 0),
     ("GetAttributes", 0),
+    ("GetConstraints", 1),
+    ("GetUsageAllocation", 0),
     ("Hash", 0),
     ("Import", 0),
+    ("Interop", 0),
+    ("JoinSplitKey", 0),
     ("Locate", 0),
     ("Log", 0),
+    ("Login", 0),
+    ("Logout", 0),
     ("MAC", 0),
     ("MACVerify", 0),
     ("ModifyAttribute", 0),
+    ("Notify", 0),
+    ("ObtainLease", 0),
     ("PKCS11", 0),
+    ("Ping", 1),
+    ("Poll", 0),
+    ("Process", 1),
+    ("Put", 0),
     ("Query", 0),
-    ("ReKey", 0),
-    ("ReKeyKeyPair", 0),
-    ("Register", 0),
-    ("Revoke", 0),
+    ("QueryAsynchronousRequests", 1),
     ("RNGRetrieve", 0),
     ("RNGSeed", 0),
+    ("ReCertify", 0),
+    ("ReKey", 0),
+    ("ReKeyKeyPair", 0),
+    ("ReProvision", 0),
+    ("Recover", 0),
+    ("Register", 0),
+    ("Revoke", 0),
     ("SetAttribute", 0),
+    ("SetConstraints", 1),
+    ("SetDefaults", 1),
+    ("SetEndpointRole", 0),
     ("Sign", 0),
     ("SignatureVerify", 0),
     ("Validate", 0),
 ];
 
-/// Operations supported in KMIP 3.0.
-///
-/// KMIP 3.0 is a superset of 2.1 — no operations were removed.
+/// Operations defined by KMIP 3.0 (`csd01`): everything of 2.1 plus `Obliterate`, `Deactivate`,
+/// `CreateUser`, `CreateGroup` and `CreateCredential`.
 pub const KMIP_3_OPERATIONS: &[(&str, u32)] = &[
     ("Activate", 0),
     ("AddAttribute", 0),
+    ("AdjustAttribute", 0),
+    ("Archive", 0),
+    ("Cancel", 0),
     ("Certify", 0),
     ("Check", 0),
     ("Create", 0),
+    ("CreateCredential", 0),
+    ("CreateGroup", 0),
     ("CreateKeyPair", 0),
+    ("CreateSplitKey", 0),
+    ("CreateUser", 0),
+    ("Deactivate", 0),
     ("Decrypt", 0),
+    ("DelegatedLogin", 0),
     ("DeleteAttribute", 0),
     ("DeriveKey", 0),
     ("Destroy", 0),
@@ -112,22 +150,42 @@ pub const KMIP_3_OPERATIONS: &[(&str, u32)] = &[
     ("Get", 0),
     ("GetAttributeList", 0),
     ("GetAttributes", 0),
+    ("GetConstraints", 0),
+    ("GetUsageAllocation", 0),
     ("Hash", 0),
     ("Import", 0),
+    ("Interop", 0),
+    ("JoinSplitKey", 0),
     ("Locate", 0),
     ("Log", 0),
+    ("Login", 0),
+    ("Logout", 0),
     ("MAC", 0),
     ("MACVerify", 0),
     ("ModifyAttribute", 0),
+    ("Notify", 0),
+    ("Obliterate", 0),
+    ("ObtainLease", 0),
     ("PKCS11", 0),
+    ("Ping", 0),
+    ("Poll", 0),
+    ("Process", 0),
+    ("Put", 0),
     ("Query", 0),
-    ("ReKey", 0),
-    ("ReKeyKeyPair", 0),
-    ("Register", 0),
-    ("Revoke", 0),
+    ("QueryAsynchronousRequests", 0),
     ("RNGRetrieve", 0),
     ("RNGSeed", 0),
+    ("ReCertify", 0),
+    ("ReKey", 0),
+    ("ReKeyKeyPair", 0),
+    ("ReProvision", 0),
+    ("Recover", 0),
+    ("Register", 0),
+    ("Revoke", 0),
     ("SetAttribute", 0),
+    ("SetConstraints", 0),
+    ("SetDefaults", 0),
+    ("SetEndpointRole", 0),
     ("Sign", 0),
     ("SignatureVerify", 0),
     ("Validate", 0),
@@ -150,6 +208,22 @@ pub fn is_operation_supported(major: u32, minor: u32, operation_tag: &str) -> bo
         .any(|(op, since)| *op == operation_tag && minor >= *since)
 }
 
+/// Check whether the specification of KMIP major version `major` defines the operation, in
+/// any of its minor versions.
+///
+/// A server serves every minor of a supported major (KMIP 1.4 §11.1), so only the major
+/// version bounds the operations it refuses.
+#[must_use]
+pub fn is_operation_defined_in_major(major: u32, operation_name: &str) -> bool {
+    let table = match major {
+        1 => KMIP_1_OPERATIONS,
+        2 => KMIP_2_OPERATIONS,
+        3 => KMIP_3_OPERATIONS,
+        _ => return false,
+    };
+    table.iter().any(|(op, _)| *op == operation_name)
+}
+
 /// Object types supported per version.
 /// KMIP 3.0 added: `DeviceCredential`, User, Group
 pub const KMIP_3_EXTRA_OBJECT_TYPES: &[&str] = &["DeviceCredential", "User", "Group"];
@@ -160,45 +234,77 @@ mod tests {
 
     #[test]
     fn test_kmip_1_operations() {
-        // Create is available from 1.0
+        // Create, Check, Validate and DeriveKey are KMIP 1.0 operations
         assert!(is_operation_supported(1, 0, "Create"));
-        assert!(is_operation_supported(1, 4, "Create"));
+        assert!(is_operation_supported(1, 0, "Check"));
+        assert!(is_operation_supported(1, 0, "Validate"));
+        assert!(is_operation_supported(1, 0, "DeriveKey"));
 
-        // Hash is available from 1.1
-        assert!(!is_operation_supported(1, 0, "Hash"));
-        assert!(is_operation_supported(1, 1, "Hash"));
-        assert!(is_operation_supported(1, 4, "Hash"));
+        // DiscoverVersions and ReKeyKeyPair arrive with 1.1
+        assert!(!is_operation_supported(1, 0, "DiscoverVersions"));
+        assert!(is_operation_supported(1, 1, "DiscoverVersions"));
+        assert!(!is_operation_supported(1, 0, "ReKeyKeyPair"));
+        assert!(is_operation_supported(1, 1, "ReKeyKeyPair"));
 
-        // DeriveKey is available from 1.2
-        assert!(!is_operation_supported(1, 0, "DeriveKey"));
-        assert!(!is_operation_supported(1, 1, "DeriveKey"));
-        assert!(is_operation_supported(1, 2, "DeriveKey"));
+        // The cryptographic operations arrive with 1.2
+        for op in [
+            "Encrypt",
+            "Decrypt",
+            "Sign",
+            "SignatureVerify",
+            "MAC",
+            "MACVerify",
+        ] {
+            assert!(!is_operation_supported(1, 1, op), "{op}");
+            assert!(is_operation_supported(1, 2, op), "{op}");
+        }
+        assert!(!is_operation_supported(1, 1, "Hash"));
+        assert!(is_operation_supported(1, 2, "Hash"));
+        assert!(!is_operation_supported(1, 1, "RNGSeed"));
+        assert!(is_operation_supported(1, 2, "RNGSeed"));
 
-        // Validate is available from 1.3
-        assert!(!is_operation_supported(1, 2, "Validate"));
-        assert!(is_operation_supported(1, 3, "Validate"));
+        // Import and Export arrive with 1.4
+        assert!(!is_operation_supported(1, 3, "Export"));
+        assert!(is_operation_supported(1, 4, "Export"));
+        assert!(!is_operation_supported(1, 3, "Import"));
+        assert!(is_operation_supported(1, 4, "Import"));
 
-        // Check is available from 1.4
-        assert!(!is_operation_supported(1, 3, "Check"));
-        assert!(is_operation_supported(1, 4, "Check"));
-
-        // AddAttribute does NOT exist in 1.x
-        assert!(!is_operation_supported(1, 4, "AddAttribute"));
+        // AddAttribute is a KMIP 1.0 operation
+        assert!(is_operation_supported(1, 0, "AddAttribute"));
+        // SetAttribute does not exist in 1.x
+        assert!(!is_operation_supported(1, 4, "SetAttribute"));
     }
 
     #[test]
     fn test_kmip_2_operations() {
         assert!(is_operation_supported(2, 0, "Create"));
-        assert!(is_operation_supported(2, 1, "AddAttribute"));
-        assert!(is_operation_supported(2, 0, "ModifyAttribute"));
-        assert!(is_operation_supported(2, 1, "Hash"));
+        assert!(is_operation_supported(2, 0, "SetAttribute"));
+        assert!(is_operation_supported(2, 0, "Login"));
+        // Constraints arrive with 2.1
+        assert!(!is_operation_supported(2, 0, "SetConstraints"));
+        assert!(is_operation_supported(2, 1, "SetConstraints"));
+        assert!(is_operation_supported(2, 1, "GetConstraints"));
     }
 
     #[test]
     fn test_kmip_3_operations() {
         assert!(is_operation_supported(3, 0, "Create"));
-        assert!(is_operation_supported(3, 0, "AddAttribute"));
         assert!(is_operation_supported(3, 0, "Validate"));
+        assert!(is_operation_supported(3, 0, "Obliterate"));
+        assert!(is_operation_supported(3, 0, "CreateUser"));
+        // KMIP 3.0-only operations do not exist in 2.1
+        assert!(!is_operation_supported(2, 1, "Obliterate"));
+    }
+
+    #[test]
+    fn test_operation_defined_in_major() {
+        // Defined by a later minor of the major: still served for any minor
+        assert!(is_operation_defined_in_major(1, "Hash"));
+        assert!(is_operation_defined_in_major(2, "SetConstraints"));
+        // Not defined by any minor of the major
+        assert!(!is_operation_defined_in_major(1, "SetAttribute"));
+        assert!(!is_operation_defined_in_major(2, "Obliterate"));
+        assert!(!is_operation_defined_in_major(4, "Create"));
     }
 
     #[test]
@@ -207,108 +313,82 @@ mod tests {
         assert!(!is_operation_supported(4, 0, "Create"));
     }
 
-    /// Verify that `KmipOperationMeta` (derived via `#[derive(KmipOperation)]`)
-    /// produces consistent results with the manual support tables.
+    /// The `#[kmip(since = ...)]` metadata derived on the operation structs agrees with the
+    /// support tables for every KMIP version.
     #[test]
-    fn test_operation_meta_trait() {
-        use crate::{
-            kmip_2_1::kmip_operations::{Check, Create, Hash},
-            kmip_traits::KmipOperationMeta,
-        };
+    fn test_operation_meta_matches_support_tables() {
+        use crate::{kmip_2_1::kmip_operations::*, kmip_traits::KmipOperationMeta};
 
-        // Create: since 1.0, never removed
-        assert_eq!(Create::operation_name(), "Create");
-        assert_eq!(Create::since(), (1, 0));
-        assert_eq!(Create::removed_in(), None);
-        assert!(Create::is_supported_in(1, 0));
-        assert!(Create::is_supported_in(2, 1));
-        assert!(Create::is_supported_in(3, 0));
-
-        // Hash: since 1.1, never removed
-        assert_eq!(Hash::operation_name(), "Hash");
-        assert_eq!(Hash::since(), (1, 1));
-        assert_eq!(Hash::removed_in(), None);
-        assert!(!Hash::is_supported_in(1, 0));
-        assert!(Hash::is_supported_in(1, 1));
-        assert!(Hash::is_supported_in(2, 0));
-
-        // Check: since 1.4, never removed
-        assert_eq!(Check::operation_name(), "Check");
-        assert_eq!(Check::since(), (1, 4));
-        assert_eq!(Check::removed_in(), None);
-        assert!(!Check::is_supported_in(1, 3));
-        assert!(Check::is_supported_in(1, 4));
-        assert!(Check::is_supported_in(2, 0));
+        const VERSIONS: [(u32, u32); 8] = [
+            (1, 0),
+            (1, 1),
+            (1, 2),
+            (1, 3),
+            (1, 4),
+            (2, 0),
+            (2, 1),
+            (3, 0),
+        ];
+        macro_rules! check {
+            ($($op:ty),+ $(,)?) => {$(
+                for (major, minor) in VERSIONS {
+                    assert_eq!(
+                        <$op>::is_supported_in(major, minor),
+                        is_operation_supported(major, minor, <$op>::operation_name()),
+                        "{} in KMIP {major}.{minor}",
+                        <$op>::operation_name()
+                    );
+                }
+            )+};
+        }
+        check!(
+            Activate,
+            AddAttribute,
+            Certify,
+            Check,
+            Create,
+            CreateKeyPair,
+            Decrypt,
+            DeleteAttribute,
+            DeriveKey,
+            Destroy,
+            Encrypt,
+            Export,
+            Get,
+            GetAttributeList,
+            GetAttributes,
+            Hash,
+            Import,
+            Locate,
+            Log,
+            MAC,
+            MACVerify,
+            ModifyAttribute,
+            PKCS11,
+            Query,
+            RNGRetrieve,
+            RNGSeed,
+            ReKey,
+            ReKeyKeyPair,
+            Register,
+            Revoke,
+            SetAttribute,
+            Sign,
+            SignatureVerify,
+            Validate,
+        );
     }
 
-    /// Verify all annotated operations have correct metadata.
     #[test]
-    fn test_all_operation_meta_annotations() {
+    fn test_operation_meta_values() {
         use crate::{
-            kmip_2_1::kmip_operations::{
-                Activate, AddAttribute, Certify, CreateKeyPair, Decrypt, DeleteAttribute,
-                DeriveKey, Destroy, Encrypt, Export, Get, GetAttributeList, GetAttributes, Import,
-                Locate, Log, MAC, MACVerify, ModifyAttribute, PKCS11, Query, RNGRetrieve, RNGSeed,
-                ReKey, ReKeyKeyPair, Register, Revoke, SetAttribute, Sign, SignatureVerify,
-                Validate,
-            },
+            kmip_2_1::kmip_operations::{Check, Hash},
             kmip_traits::KmipOperationMeta,
         };
-
-        // Operations since 1.0
-        assert_eq!(Activate::since(), (1, 0));
-        assert_eq!(Certify::since(), (1, 0));
-        assert_eq!(CreateKeyPair::since(), (1, 0));
-        assert_eq!(Decrypt::since(), (1, 0));
-        assert_eq!(Destroy::since(), (1, 0));
-        assert_eq!(Encrypt::since(), (1, 0));
-        assert_eq!(Export::since(), (1, 0));
-        assert_eq!(Get::since(), (1, 0));
-        assert_eq!(GetAttributeList::since(), (1, 0));
-        assert_eq!(GetAttributes::since(), (1, 0));
-        assert_eq!(Import::since(), (1, 0));
-        assert_eq!(Locate::since(), (1, 0));
-        assert_eq!(Query::since(), (1, 0));
-        assert_eq!(ReKey::since(), (1, 0));
-        assert_eq!(ReKeyKeyPair::since(), (1, 0));
-        assert_eq!(Register::since(), (1, 0));
-        assert_eq!(Revoke::since(), (1, 0));
-        assert_eq!(Sign::since(), (1, 0));
-
-        // Operations since 1.1
-        assert_eq!(MAC::since(), (1, 1));
-        assert_eq!(MACVerify::since(), (1, 1));
-        assert_eq!(RNGRetrieve::since(), (1, 1));
-        assert_eq!(RNGSeed::since(), (1, 1));
-
-        // Operations since 1.2
-        assert_eq!(DeriveKey::since(), (1, 2));
-        assert_eq!(SignatureVerify::since(), (1, 2));
-
-        // Operations since 1.3
-        assert_eq!(Validate::since(), (1, 3));
-
-        // Operations since 2.0
-        assert_eq!(AddAttribute::since(), (2, 0));
-        assert_eq!(DeleteAttribute::since(), (2, 0));
-        assert_eq!(ModifyAttribute::since(), (2, 0));
-        assert_eq!(SetAttribute::since(), (2, 0));
-        assert_eq!(PKCS11::since(), (2, 0));
-        assert_eq!(Log::since(), (2, 0));
-
-        // All operations have no removal (still in 3.0)
-        assert_eq!(Activate::removed_in(), None);
-        assert_eq!(Sign::removed_in(), None);
-        assert_eq!(AddAttribute::removed_in(), None);
-
-        // Cross-check: operations not available before their `since` version
-        assert!(!MAC::is_supported_in(1, 0));
-        assert!(MAC::is_supported_in(1, 1));
-        assert!(!DeriveKey::is_supported_in(1, 1));
-        assert!(DeriveKey::is_supported_in(1, 2));
-        assert!(!Validate::is_supported_in(1, 2));
-        assert!(Validate::is_supported_in(1, 3));
-        assert!(!AddAttribute::is_supported_in(1, 4));
-        assert!(AddAttribute::is_supported_in(2, 0));
+        assert_eq!(Check::since(), (1, 0));
+        assert_eq!(Hash::since(), (1, 2));
+        assert_eq!(Hash::removed_in(), None);
+        assert!(!Hash::is_supported_in(1, 1));
+        assert!(Hash::is_supported_in(1, 2));
     }
 }

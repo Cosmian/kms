@@ -562,32 +562,44 @@ pub(crate) async fn process_message(
     for input in request_items {
         let item_index = response_items.len();
         let kmip_version = input.flavor();
-        let batch_item = match input {
-            BatchItemInput::Item(item) => match *item {
-                RequestMessageBatchItemVersioned::V21(item) => Ok(*item),
-                RequestMessageBatchItemVersioned::V14(item) => {
-                    let operation = item.operation.into();
-                    let unique_batch_item_id = item.unique_batch_item_id.clone();
-                    V21RequestMessageBatchItem::try_from(*item)
-                        .map_err(|e| (operation, unique_batch_item_id, KmsError::from(e)))
-                }
-                RequestMessageBatchItemVersioned::V30(item) => {
-                    let operation = item.operation.into();
-                    let unique_batch_item_id = item.unique_batch_item_id.clone();
-                    V21RequestMessageBatchItem::try_from(*item)
-                        .map_err(|e| (operation, unique_batch_item_id, KmsError::from(e)))
-                }
-            },
-            BatchItemInput::Unsupported {
-                operation,
-                unique_batch_item_id,
-                message,
-                ..
-            } => Err((
-                operation,
-                unique_batch_item_id,
-                KmsError::Kmip21Error(ErrorReason::Operation_Not_Supported, message),
-            )),
+        let operation_in_version = input.operation();
+        let batch_item = if let Err(error) = super::ensure_operation_defined(
+            operation_in_version,
+            request_header.protocol_version.protocol_version_major,
+        ) {
+            Err((
+                operation_in_version,
+                input.unique_batch_item_id().cloned(),
+                error,
+            ))
+        } else {
+            match input {
+                BatchItemInput::Item(item) => match *item {
+                    RequestMessageBatchItemVersioned::V21(item) => Ok(*item),
+                    RequestMessageBatchItemVersioned::V14(item) => {
+                        let operation = item.operation.into();
+                        let unique_batch_item_id = item.unique_batch_item_id.clone();
+                        V21RequestMessageBatchItem::try_from(*item)
+                            .map_err(|e| (operation, unique_batch_item_id, KmsError::from(e)))
+                    }
+                    RequestMessageBatchItemVersioned::V30(item) => {
+                        let operation = item.operation.into();
+                        let unique_batch_item_id = item.unique_batch_item_id.clone();
+                        V21RequestMessageBatchItem::try_from(*item)
+                            .map_err(|e| (operation, unique_batch_item_id, KmsError::from(e)))
+                    }
+                },
+                BatchItemInput::Unsupported {
+                    operation,
+                    unique_batch_item_id,
+                    message,
+                    ..
+                } => Err((
+                    operation,
+                    unique_batch_item_id,
+                    KmsError::Kmip21Error(ErrorReason::Operation_Not_Supported, message),
+                )),
+            }
         };
 
         let (

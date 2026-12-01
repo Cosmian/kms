@@ -39,7 +39,7 @@ use crate::{
         KMS,
         operations::{
             BatchItemInput, DecodedRequestMessage, MAX_BATCH_ITEMS, decode_request_message,
-            dispatch, kmip_error_response_fields, process_message,
+            dispatch, ensure_tag_defined, kmip_error_response_fields, process_message,
         },
     },
     error::KmsError,
@@ -383,6 +383,7 @@ async fn handle_ttlv(
         });
         Ok(ttlv)
     } else {
+        ensure_tag_defined(&ttlv.tag, major)?;
         let operation = dispatch(kms, ttlv, user).await?;
         Ok(to_ttlv(&operation)?)
     }

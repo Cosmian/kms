@@ -39,4 +39,4 @@ pub use objects::KmipObject;
 pub use operation_meta::KmipOperationMeta;
 pub use operations::*;
 pub use version::{Kmip1, Kmip2, Kmip3, KmipOps, KmipVersion};
-pub use version_support::is_operation_supported;
+pub use version_support::{is_operation_defined_in_major, is_operation_supported};

@@ -14,6 +14,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         },
         kmip_types::OperationEnumeration,
     },
+    kmip_traits::is_operation_defined_in_major,
     ttlv::{TTLV, TTLValue, from_ttlv},
 };
 
@@ -184,6 +185,29 @@ pub(crate) async fn dispatch(kms: &KMS, ttlv: TTLV, user: &UserId) -> KResult<Op
         let operation_tag = ttlv.tag.clone();
         Box::pin(dispatch_inner(kms, ttlv, user, &operation_tag)).await
     }
+}
+
+/// Refuses an operation that the specification of the request's KMIP major version does not
+/// define (for example `SetAttribute` in KMIP 1.x).
+///
+/// # Errors
+/// [`KmsError::Kmip21Error`] with `Operation Not Supported`.
+pub(crate) fn ensure_operation_defined(operation: OperationEnumeration, major: i32) -> KResult<()> {
+    if is_operation_defined_in_major(u32::try_from(major).unwrap_or(0), &format!("{operation:?}")) {
+        return Ok(());
+    }
+    kms_bail!(KmsError::Kmip21Error(
+        ErrorReason::Operation_Not_Supported,
+        format!("Operation {operation:?} is not defined in KMIP {major}.x")
+    ))
+}
+
+/// [`ensure_operation_defined`] for a root TTLV tag; a tag that names no operation is left to
+/// [`dispatch`], which reports it.
+pub(crate) fn ensure_tag_defined(tag: &str, major: i32) -> KResult<()> {
+    parse_operation(tag).map_or(Ok(()), |operation| {
+        ensure_operation_defined(operation, major)
+    })
 }
 
 /// Parse the root TTLV tag into the KMIP operation it names.
@@ -409,6 +433,25 @@ mod tests {
 
     use super::*;
     use crate::tests::test_utils::{https_clap_config, test_kms, test_kms_with_config};
+
+    #[test]
+    fn operations_outside_the_request_major_are_refused() {
+        ensure_tag_defined("Create", 1).expect("Create is KMIP 1.x");
+        ensure_tag_defined("SetConstraints", 2).expect("constraints are KMIP 2.x");
+        ensure_tag_defined("NoSuchOperation", 1).expect("unknown tags are left to dispatch");
+        for (tag, major) in [("SetAttribute", 1), ("SetConstraints", 1), ("Create", 4)] {
+            assert!(
+                matches!(
+                    ensure_tag_defined(tag, major),
+                    Err(KmsError::Kmip21Error(
+                        ErrorReason::Operation_Not_Supported,
+                        _
+                    ))
+                ),
+                "{tag} in KMIP {major}.x"
+            );
+        }
+    }
 
     #[test]
     fn parse_operation_accepts_both_mac_spellings_and_rejects_unknown_tags() {
