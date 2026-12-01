@@ -824,7 +824,7 @@ class WorkflowHygieneTest(unittest.TestCase):
             for wf in self.WORKFLOWS
             for job, body in self.jobs(wf).items()
             if re.search(r'mise run package:', body)
-            and re.search(r'GPG_SIGNING_KEY|import-gpg-key', body)
+            and re.search(r'GPG_SIGNING_KEY|release/sign-artifacts', body)
         ]
         self.assertEqual(
             offenders,

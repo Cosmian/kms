@@ -244,6 +244,13 @@ repos:
         args: [--multiline]
         files: ^(\.github/(workflows|actions)/.*\.ya?ml|\.mise/.*|scripts/.*)$
 
+      - id: no-mise-tool-downloads
+        name: mise needs no tool downloaded at run time
+        description: 'mise parses #USAGE itself. A `usage bash` shebang or a [tools] table makes every CI job download a binary from GitHub releases, which fails intermittently (corrupt download, checksum mismatch).'
+        language: pygrep
+        entry: '^(#!/usr/bin/env -S usage\b|\[tools\])'
+        files: ^(mise\.toml|\.mise/tasks/.*)$
+
       - id: no-direct-kms-instantiate
         name: Tests reuse in-process KMS helpers
         description: 'Use crate::tests::test_utils::{test_kms, test_kms_with_config}; see rust.instructions.md § Test KMS servers.'

@@ -17,6 +17,8 @@ jobs:
       contents: read
       packages: write
       id-token: write # Required for cosign keyless signing
+    env:
+      ARCH: ${{ contains(matrix.runner, 'arm') && 'arm64' || 'amd64' }}
     strategy:
       fail-fast: false
       matrix:
@@ -24,36 +26,16 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
 
     steps:
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /usr/local/lib/android
-          sudo rm -rf /opt/ghc
-          sudo rm -rf /opt/hostedtoolcache/CodeQL
-          df -h
-
-      - name: Derive architecture from runner
-        id: arch
-        run: |
-          set -euo pipefail
-          if [[ "${{ matrix.runner }}" == *arm* ]]; then
-            echo "arch=arm64" >> "$GITHUB_OUTPUT"
-            echo "platform=linux/arm64" >> "$GITHUB_OUTPUT"
-            echo "suffix=-arm64" >> "$GITHUB_OUTPUT"
-          else
-            echo "arch=amd64" >> "$GITHUB_OUTPUT"
-            echo "platform=linux/amd64" >> "$GITHUB_OUTPUT"
-            echo "suffix=-amd64" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/setup-nix-mise
+      - uses: ./.github/actions/setup/setup-nix-mise
+        with:
+          cleanup-runner: 'true'
 
       - name: Login to GHCR
-        uses: ./.github/actions/docker-login-ghcr
+        uses: ./.github/actions/k8s/docker-login-ghcr
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -78,7 +60,7 @@ jobs:
           set -euo pipefail
           echo "tags_with_arch<<EOF" >> $GITHUB_OUTPUT
           while IFS= read -r t; do
-            [ -n "$t" ] && echo "${t}${{ steps.arch.outputs.suffix }}" >> $GITHUB_OUTPUT
+            [ -n "$t" ] && echo "${t}-${ARCH}" >> $GITHUB_OUTPUT
           done <<< "${{ steps.meta.outputs.tags }}"
           echo "EOF" >> $GITHUB_OUTPUT
 
@@ -189,7 +171,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: image-scan-${{ matrix.features }}-${{ steps.arch.outputs.arch }}
+          name: image-scan-${{ matrix.features }}-${{ env.ARCH }}
           path: target/image-scan/${{ matrix.features }}/
           if-no-files-found: warn
 
@@ -205,7 +187,7 @@ jobs:
         if: failure() && matrix.runner == 'ubuntu-24.04'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: db-upgrade-gate-${{ matrix.features }}-${{ steps.arch.outputs.arch }}
+          name: db-upgrade-gate-${{ matrix.features }}-${{ env.ARCH }}
           path: target/db-upgrade-gate/${{ matrix.features }}/
           retention-days: 7
           if-no-files-found: ignore
@@ -231,7 +213,6 @@ jobs:
 
     outputs:
       arch-tag: ${{ steps.pick.outputs.first_tag }}
-      arch: ${{ steps.arch.outputs.arch }}
 
   nix-docker-manifest:
     name: docker-${{ matrix.features }}-manifest
@@ -323,6 +304,8 @@ jobs:
     permissions:
       contents: read
       packages: read
+    env:
+      ARCH: ${{ contains(matrix.runner, 'arm') && 'arm64' || 'amd64' }}
     strategy:
       fail-fast: false
       matrix:
@@ -334,20 +317,10 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/install-mise
-
-      - name: Derive architecture from runner
-        id: arch
-        run: |
-          set -euo pipefail
-          if [[ "${{ matrix.runner }}" == *arm* ]]; then
-            echo "suffix=-arm64" >> "$GITHUB_OUTPUT"
-          else
-            echo "suffix=-amd64" >> "$GITHUB_OUTPUT"
-          fi
+      - uses: ./.github/actions/setup/install-mise
 
       - name: Login to GHCR
-        uses: ./.github/actions/docker-login-ghcr
+        uses: ./.github/actions/k8s/docker-login-ghcr
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -367,14 +340,14 @@ jobs:
         run: |
           set -euo pipefail
           FIRST_TAG=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
-          ARCH_TAG="${FIRST_TAG}${{ steps.arch.outputs.suffix }}"
+          ARCH_TAG="${FIRST_TAG}-${ARCH}"
           echo "Pulling: ${ARCH_TAG}"
           docker pull "${ARCH_TAG}"
           docker tag "${ARCH_TAG}" kms-test:current
           echo "DOCKER_IMAGE_NAME=kms-test:current" >> "$GITHUB_ENV"
 
       - name: Install Helm and start Minikube
-        uses: ./.github/actions/setup-helm-minikube
+        uses: ./.github/actions/k8s/setup-helm-minikube
 
       - name: Test KMS image in Kubernetes pod
         run: mise run test:k8s:kms-image --variant ${{ matrix.features }}
@@ -397,7 +370,7 @@ jobs:
   # Deploys the images built above (FIPS and non-FIPS) with the documented Helm values
   # (documentation/docs/hsm_support/<model>.md), so they are not built a second time. The vendor
   # libraries are x86_64 only, hence amd64. The HSMs refuse concurrent CI runs, hence the same
-  # per-HSM concurrency group as the `hsm:*` legs of test_all.yml. Upstream repository only,
+  # per-HSM concurrency group as the `hsm:*` legs of test-all.yml. Upstream repository only,
   # never on pull requests (real HSMs: nightly, tag and dispatch runs).
 
   test-k8s-hsm:
@@ -423,10 +396,10 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/install-mise
+      - uses: ./.github/actions/setup/install-mise
 
       - name: Login to GHCR
-        uses: ./.github/actions/docker-login-ghcr
+        uses: ./.github/actions/k8s/docker-login-ghcr
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -479,7 +452,7 @@ jobs:
         run: bash ".github/reusable_scripts/prepare_${{ matrix.hsm-type }}.sh"
 
       - name: Install Helm and start Minikube
-        uses: ./.github/actions/setup-helm-minikube
+        uses: ./.github/actions/k8s/setup-helm-minikube
 
       - name: Test Kubernetes deployment (FIPS and non-FIPS images)
         env:
@@ -493,49 +466,38 @@ jobs:
           mise run test:k8s:hsm --model ${{ matrix.hsm-type }} --variant fips --local-image "$FIPS_IMAGE"
           mise run test:k8s:hsm --model ${{ matrix.hsm-type }} --variant non-fips --local-image "$NON_FIPS_IMAGE"
 
-  # ── Kubernetes Operator Docker image ──────────────────────────────────────
+  # ── Kubernetes Operator and CSI Provider Docker images ──────────────────
 
-  k8s-operator-image:
-    name: k8s-operator-${{ matrix.runner }}
+  k8s-component-image:
+    name: k8s-${{ matrix.component }}-${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
     concurrency:
-      group: k8s-operator-docker-${{ matrix.runner }}
+      group: k8s-${{ matrix.component }}-docker-${{ matrix.runner }}
       cancel-in-progress: false
       queue: max
     permissions:
       contents: read
       packages: write
       id-token: write
+    env:
+      ARCH: ${{ contains(matrix.runner, 'arm') && 'arm64' || 'amd64' }}
     strategy:
       fail-fast: false
       matrix:
+        component: [operator, csi-provider]
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
 
     steps:
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
-
-      - name: Derive architecture from runner
-        id: arch
-        run: |
-          if [[ "${{ matrix.runner }}" == *arm* ]]; then
-            echo "arch=arm64" >> "$GITHUB_OUTPUT"
-            echo "suffix=-arm64" >> "$GITHUB_OUTPUT"
-          else
-            echo "arch=amd64" >> "$GITHUB_OUTPUT"
-            echo "suffix=-amd64" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/setup-nix-mise
+      - uses: ./.github/actions/setup/setup-nix-mise
+        with:
+          cleanup-runner: 'true'
 
       - name: Login to GHCR
-        uses: ./.github/actions/docker-login-ghcr
+        uses: ./.github/actions/k8s/docker-login-ghcr
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -543,108 +505,32 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
-          images: ghcr.io/cosmian/kms-operator
+          images: ghcr.io/cosmian/kms-${{ matrix.component }}
           tags: |
             type=ref,event=branch
             type=ref,event=pr
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
 
-      - name: Build and load Operator image
-        run: mise run build:k8s-operator-image --load
+      - name: Build and load ${{ matrix.component }} image
+        run: mise run build:k8s-${{ matrix.component }}-image --load
 
       - name: Install Helm and start Minikube
-        uses: ./.github/actions/setup-helm-minikube
+        uses: ./.github/actions/k8s/setup-helm-minikube
 
-      - name: Test Operator image via Minikube
-        run: mise run test:k8s:operator-image
+      - name: Test ${{ matrix.component }} image via Minikube
+        run: mise run test:k8s:${{ matrix.component }}-image
 
-      - name: Tag and push Operator image
+      - name: Tag and push ${{ matrix.component }} image
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call'
+        env:
+          COMPONENT: ${{ matrix.component }}
         run: |
           set -euo pipefail
-          IMAGE=$(docker images --format "{{.Repository}}:{{.Tag}}" | grep "cosmian-kms-operator" | head -1)
+          IMAGE=$(docker images --format "{{.Repository}}:{{.Tag}}" | grep "cosmian-kms-${COMPONENT}" | head -1)
           while IFS= read -r tag; do
             [ -z "$tag" ] && continue
-            ARCH_TAG="${tag}${{ steps.arch.outputs.suffix }}"
-            docker tag "$IMAGE" "$ARCH_TAG"
-            docker push "$ARCH_TAG"
-          done <<< "${{ steps.meta.outputs.tags }}"
-
-  # ── Kubernetes CSI Provider Docker image ──────────────────────────────────
-
-  k8s-csi-provider-image:
-    name: k8s-csi-provider-${{ matrix.runner }}
-    runs-on: ${{ matrix.runner }}
-    concurrency:
-      group: k8s-csi-provider-docker-${{ matrix.runner }}
-      cancel-in-progress: false
-      queue: max
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
-
-    steps:
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
-
-      - name: Derive architecture from runner
-        id: arch
-        run: |
-          if [[ "${{ matrix.runner }}" == *arm* ]]; then
-            echo "arch=arm64" >> "$GITHUB_OUTPUT"
-            echo "suffix=-arm64" >> "$GITHUB_OUTPUT"
-          else
-            echo "arch=amd64" >> "$GITHUB_OUTPUT"
-            echo "suffix=-amd64" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          submodules: recursive
-
-      - uses: ./.github/actions/setup-nix-mise
-
-      - name: Login to GHCR
-        uses: ./.github/actions/docker-login-ghcr
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract Docker metadata
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
-        with:
-          images: ghcr.io/cosmian/kms-csi-provider
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-
-      - name: Build and load CSI Provider image
-        run: mise run build:k8s-csi-provider-image --load
-
-      - name: Install Helm and start Minikube
-        uses: ./.github/actions/setup-helm-minikube
-
-      - name: Test CSI Provider image via Minikube
-        run: mise run test:k8s:csi-provider-image
-
-      - name: Tag and push CSI Provider image
-        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call'
-        run: |
-          set -euo pipefail
-          IMAGE=$(docker images --format "{{.Repository}}:{{.Tag}}" | grep "cosmian-kms-csi-provider" | head -1)
-          while IFS= read -r tag; do
-            [ -z "$tag" ] && continue
-            ARCH_TAG="${tag}${{ steps.arch.outputs.suffix }}"
+            ARCH_TAG="${tag}-${ARCH}"
             docker tag "$IMAGE" "$ARCH_TAG"
             docker push "$ARCH_TAG"
           done <<< "${{ steps.meta.outputs.tags }}"

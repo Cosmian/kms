@@ -50,9 +50,9 @@ jobs:
           docker-images: true
           swap-storage: true
 
-      - uses: ./.github/actions/cleanup-runner
+      - uses: ./.github/actions/setup/cleanup-runner
 
-      - uses: ./.github/actions/install-rust
+      - uses: ./.github/actions/setup/install-rust
 
       - name: Probe that dependency code receives no release credential
         run: python3 .mise/scripts/dev/test_release_security.py --probe "$GITHUB_WORKSPACE"
@@ -79,7 +79,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - uses: ./.github/actions/install-rust
+      - uses: ./.github/actions/setup/install-rust
 
       # Nothing is compiled here: --no-verify skips the build that would run dependency code.
       - name: Publishing

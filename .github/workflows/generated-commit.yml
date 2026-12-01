@@ -7,8 +7,8 @@
 # that DATA onto the same commit, accepts it only if it changes plain files at the
 # caller's exact `paths`, then rebases onto the target branch and pushes normally.
 #
-# Callers: release.yml (version bump), nix-update-hashes.yml, update-generated-docs.yml,
-# package-and-commit-sbom.yml.
+# Callers: release.yml (version bump), generated-nix-hashes.yml, generated-docs.yml,
+# generated-sbom.yml.
 
 name: Commit generated files
 

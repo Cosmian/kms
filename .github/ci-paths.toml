@@ -9,7 +9,7 @@
 # - CI wiring (.github/workflows/, .github/actions/) triggers no unit except the shared setup (`ci_setup`), which runs one leg per setup path.
 # - Unit keys: test-group.yml suite ids. A unit with setup = "nix" (xks-remote excepted) runs the mise task test:<unit>;
 #   every other unit runs .github/actions/legs/<unit>/ from test-group.yml. Each unit is a set of legs (runners x variants) of the one
-#   `test-suites` matrix job of test_all.yml; ci_changes.py builds the matrix. Optional keys, defaults in brackets:
+#   `test-suites` matrix job of test-all.yml; ci_changes.py builds the matrix. Optional keys, defaults in brackets:
 # - `variants`: non-empty list among `fips`, `non-fips` [one leg without variant]. `bench` (variant -> HSM models) is optional.
 # - `runners`: non-empty list of runner labels [ubuntu-24.04]; legs = runners x variants.
 # - `setup`: `nix` (Nix shell + mise), `plain` (mise only) or `windows` [nix]; picks the setup steps of test-group.yml.
@@ -114,12 +114,12 @@ windows = '''
 | ^\.mise/scripts/windows/(common|install_ninja)\.ps1$
 '''
 
-# Shared setup of every leg: the test_all.yml matrix, the test-group.yml setup steps and the toolchain actions. A change
+# Shared setup of every leg: the test-all.yml matrix, the test-group.yml setup steps and the toolchain actions. A change
 # runs one leg per setup path (plain Linux, nix, macOS, Windows); every other CI file is ignored.
 ci_setup = '''
-  ^\.github/workflows/(test-group|test_all)\.yml$
-| ^\.github/actions/(install-rust|install-mise|setup-nix|setup-nix-mise|cache-openssl-buildrs|cleanup-runner
-                     |build-static-openssl|windows-vs-ninja)/
+  ^\.github/workflows/(test-group|test-all)\.yml$
+| ^\.github/actions/setup/(install-rust|install-mise|setup-nix|setup-nix-mise|cache-openssl-buildrs|cleanup-runner)/
+| ^\.github/actions/windows/(build-static-openssl|vs-ninja)/
 '''
 
 # PKI group: the `pki` legs and the macOS leg `pki-macos`.
@@ -196,7 +196,7 @@ events = ["schedule", "tag", "workflow_dispatch"]
 timeout = 30
 lock = "xks-remote"
 
-# ── test-group.yml suites (key = `suite` input of the `test-suites` job of test_all.yml) ──
+# ── test-group.yml suites (key = `suite` input of the `test-suites` job of test-all.yml) ──
 [units."db:sqlite"]
 sets = ["rust", "db_shared"]
 files = '^\.mise/tasks/test/db/sqlite$'
@@ -295,7 +295,7 @@ bench = {fips = "softhsm2 utimaco crypt2pay-simulator", non-fips = "softhsm2 uti
 # suite ran.
 # Not in CI: aws-cloudhsm, azure-cloud-hsm and gcp-cloud-hsm (clusters torn down to limit cloud costs) and
 # Luna (no reachable partition). To bring one back, add its unit here with its `lock`, make its task fail loudly
-# on a missing secret when `CI=true` (upstream `env:` gate), and pass its secrets through test_all.yml and
+# on a missing secret when `CI=true` (upstream `env:` gate), and pass its secrets through test-all.yml and
 # test-group.yml (names in crate/hsm/<name>/README.md).
 [units."hsm:crypt2pay"]
 files = '^crate/hsm/crypt2pay/'

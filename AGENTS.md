@@ -534,7 +534,7 @@ Deb and RPM packages are built via Nix. Vendor hash files live in `nix/expected-
 > **AI agent note — Nix hash mismatch**: When CI reports a hash mismatch, first verify
 > that `Cargo.lock` or `ui/pnpm-lock.yaml` actually changed intentionally in this PR.
 > If not, revert the lock file. If the change is intentional, **do not renew the hashes**
-> and do not edit `nix/expected-hashes/`: the nightly workflow (`nix-update-hashes.yml`)
+> and do not edit `nix/expected-hashes/`: the nightly workflow (`generated-nix-hashes.yml`)
 > recomputes them. Only a nightly run or an explicit user request may renew them.
 
 ---

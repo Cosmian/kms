@@ -91,7 +91,7 @@ The vendor library is a PKCS#11 v2.40 library, so the KMS adapts as follows (see
 
 ## Development and CI validation
 
-There is no free/local Azure Cloud HSM simulator equivalent to SoftHSM2. CI connects to a persistent, pre-provisioned partition (the cluster is currently torn down, so the live job is disabled in `.github/workflows/test_all.yml`) and runs:
+There is no free/local Azure Cloud HSM simulator equivalent to SoftHSM2. CI connects to a persistent, pre-provisioned partition (the cluster is currently torn down, so the live job is disabled in `.github/workflows/test-all.yml`) and runs:
 
 ```bash
 mise run test:hsm:azure-cloud-hsm --variant non-fips

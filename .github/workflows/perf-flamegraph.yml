@@ -51,9 +51,9 @@ jobs:
           submodules: recursive
           clean: false
 
-      - uses: ./.github/actions/install-rust
+      - uses: ./.github/actions/setup/install-rust
 
-      - uses: ./.github/actions/install-mise
+      - uses: ./.github/actions/setup/install-mise
 
       - name: Install system dependencies
         run: |
@@ -129,7 +129,7 @@ jobs:
 
       # Copies cpu_scaling.md and the flamegraph/ SVGs/PNGs.
       - name: Push flamegraph output to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
