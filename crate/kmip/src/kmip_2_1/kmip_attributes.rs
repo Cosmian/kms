@@ -26,6 +26,13 @@ use crate::{
     ttlv::Interval,
 };
 
+/// Returns `true` if the option is `None` or contains an empty vec.
+/// Used with `#[serde(skip_serializing_if = "...")]` to avoid serializing
+/// empty arrays that produce degenerate TTLV structures.
+fn option_vec_is_none_or_empty<T>(opt: &Option<Vec<T>>) -> bool {
+    opt.as_ref().is_none_or(Vec::is_empty)
+}
+
 /// The following subsections describe the attributes that are associated with
 /// Managed Objects. Attributes that an object MAY have multiple instances of
 /// are referred to as multi-instance attributes. All instances of an attribute
@@ -282,14 +289,14 @@ pub struct Attributes {
     /// associated key material is not available to the server or client (e.g.,
     /// the registration of a CA Signer certificate with a server, where the
     /// corresponding private key is held in a different manner)
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "option_vec_is_none_or_empty")]
     pub link: Option<Vec<Link>>,
 
     /// The Name attribute is a structure used to identify and locate the object.
     /// The Name attribute MUST contain the Name Value. The Name Value member is
     /// either a Text String or Enumeration.
     #[serde(default)]
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "option_vec_is_none_or_empty")]
     pub name: Option<Vec<Name>>,
 
     /// The Never Extractable attribute is a Boolean that indicates whether the key material
@@ -458,7 +465,7 @@ pub struct Attributes {
     /// created by the server with Vendor Identification "y" are not created
     /// (provided during object creation), set, added, adjusted, modified or
     /// deleted by the client.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "option_vec_is_none_or_empty")]
     #[serde(rename = "Attribute")]
     pub vendor_attributes: Option<Vec<VendorAttribute>>,
 

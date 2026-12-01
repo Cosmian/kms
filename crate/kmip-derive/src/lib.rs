@@ -1,6 +1,6 @@
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{Data, DeriveInput, parse_macro_input};
+use syn::{Data, DeriveInput, Lit, parse_macro_input};
 
 /// Serialize a KMIP enum variant with both the variant name and value.
 ///
@@ -233,4 +233,129 @@ pub fn kmip_enum(_attr: TokenStream, item: TokenStream) -> TokenStream {
     };
 
     TokenStream::from(expanded)
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// KmipOperation — version lifecycle metadata for KMIP operation types
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/// Parse a version string like "1.0" or "3.1" into `(major, minor)`.
+///
+/// Returns `Err` with a message on invalid format.
+fn parse_version_str(s: &str) -> Result<(u32, u32), String> {
+    let mut parts = s.splitn(2, '.');
+    let major_str = parts.next().unwrap_or_default();
+    let minor_str = parts
+        .next()
+        .ok_or_else(|| format!("expected 'major.minor' (e.g. \"1.0\"), got \"{s}\""))?;
+    let major: u32 = major_str
+        .parse()
+        .map_err(|e| format!("invalid major version in \"{s}\": {e}"))?;
+    let minor: u32 = minor_str
+        .parse()
+        .map_err(|e| format!("invalid minor version in \"{s}\": {e}"))?;
+    Ok((major, minor))
+}
+
+/// Derive macro implementing `KmipOperationMeta` for KMIP operation request types.
+///
+/// # Attributes
+///
+/// - `#[kmip(name = "OperationName")]` — **required**: the KMIP operation tag name.
+/// - `#[kmip(since = "X.Y")]` — **required**: the version that introduced this operation.
+/// - `#[kmip(removed_in = "X.Y")]` — *optional*: the version that removed this operation.
+///
+/// # Example
+///
+/// ```ignore
+/// #[derive(KmipOperation)]
+/// #[kmip(name = "Create", since = "1.0")]
+/// pub struct Create { ... }
+///
+/// #[derive(KmipOperation)]
+/// #[kmip(name = "Hash", since = "1.1")]
+/// pub struct Hash { ... }
+///
+/// #[derive(KmipOperation)]
+/// #[kmip(name = "Check", since = "1.4", removed_in = "3.1")]
+/// pub struct Check { ... }
+/// ```
+#[proc_macro_derive(KmipOperation, attributes(kmip))]
+pub fn kmip_operation_derive(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    match kmip_operation_derive_inner(&input) {
+        Ok(tokens) => tokens,
+        Err(e) => e.to_compile_error().into(),
+    }
+}
+
+fn kmip_operation_derive_inner(input: &DeriveInput) -> syn::Result<TokenStream> {
+    let name = &input.ident;
+
+    let mut op_name: Option<String> = None;
+    let mut since: Option<String> = None;
+    let mut removed_in: Option<String> = None;
+
+    // Parse #[kmip(...)] attributes
+    for attr in &input.attrs {
+        if !attr.path().is_ident("kmip") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("name") {
+                let value = meta.value()?;
+                let lit: Lit = value.parse()?;
+                if let Lit::Str(s) = lit {
+                    op_name = Some(s.value());
+                }
+            } else if meta.path.is_ident("since") {
+                let value = meta.value()?;
+                let lit: Lit = value.parse()?;
+                if let Lit::Str(s) = lit {
+                    since = Some(s.value());
+                }
+            } else if meta.path.is_ident("removed_in") {
+                let value = meta.value()?;
+                let lit: Lit = value.parse()?;
+                if let Lit::Str(s) = lit {
+                    removed_in = Some(s.value());
+                }
+            }
+            Ok(())
+        })?;
+    }
+
+    let op_name =
+        op_name.ok_or_else(|| syn::Error::new_spanned(name, "missing #[kmip(name = \"...\")]"))?;
+    let since_str =
+        since.ok_or_else(|| syn::Error::new_spanned(name, "missing #[kmip(since = \"X.Y\")]"))?;
+
+    let (since_major, since_minor) =
+        parse_version_str(&since_str).map_err(|msg| syn::Error::new_spanned(name, msg))?;
+
+    let removed_in_expr = if let Some(ref v) = removed_in {
+        let (rm_major, rm_minor) =
+            parse_version_str(v).map_err(|msg| syn::Error::new_spanned(name, msg))?;
+        quote! { Some((#rm_major, #rm_minor)) }
+    } else {
+        quote! { None }
+    };
+
+    let expanded = quote! {
+        impl crate::kmip_traits::KmipOperationMeta for #name {
+            fn operation_name() -> &'static str {
+                #op_name
+            }
+
+            fn since() -> (u32, u32) {
+                (#since_major, #since_minor)
+            }
+
+            fn removed_in() -> Option<(u32, u32)> {
+                #removed_in_expr
+            }
+        }
+    };
+
+    Ok(TokenStream::from(expanded))
 }

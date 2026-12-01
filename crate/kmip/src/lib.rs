@@ -4,6 +4,7 @@ pub mod kmip_0;
 pub mod kmip_1_4;
 pub mod kmip_2_1;
 pub mod kmip_3_0;
+pub mod kmip_traits;
 mod len_display;
 mod safe_bigint;
 mod sensitive;

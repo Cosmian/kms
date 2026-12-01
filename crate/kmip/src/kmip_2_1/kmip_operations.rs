@@ -422,7 +422,8 @@ impl Operation {
 }
 
 /// This operation enables the server to perform a PKCS#11 operation.
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "PKCS11", since = "2.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct PKCS11 {
     /// Name of the PKCS#11 interface (KMIP 2.1 Table 273). Absent means the default V3.0 interface.
@@ -661,7 +662,8 @@ pub enum PKCS11ReturnCode {
     CKR_CRYPTOKI_NOT_INITIALIZED = 0x0000_0190,
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "Log", since = "2.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct Log {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -956,8 +958,9 @@ pub enum InteropFunction {
 /// in the payload as per the KMIP profiles.
 ///
 /// Reference: <https://docs.oasis-open.org/kmip/kmip-spec/v2.1/os/kmip-spec-v2.1-os.html#_Toc57115639>
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
 #[serde(rename_all = "PascalCase")]
+#[kmip(name = "Check", since = "1.4")]
 pub struct Check {
     /// Determines the object being checked. If omitted, then the ID Placeholder value
     /// is used by the server as the Unique Identifier.
@@ -1053,7 +1056,8 @@ impl Display for CheckResponse {
 ///
 /// Requests the server to return cryptographically secure random data.
 /// The request contains the desired Data Length.
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "RNGRetrieve", since = "1.1")]
 #[serde(rename_all = "PascalCase")]
 pub struct RNGRetrieve {
     /// Length in bytes of random data to return.
@@ -1075,7 +1079,8 @@ impl_display!(RNGRetrieveResponse, "RNGRetrieveResponse", { req_len data });
 ///
 /// Requests the server to seed an RNG instance with the provided Data.
 /// The response returns the Amount of Seed Data consumed.
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, kmip_derive::KmipOperation)]
+#[kmip(name = "RNGSeed", since = "1.1")]
 #[serde(rename_all = "PascalCase")]
 pub struct RNGSeed {
     /// Seed material provided by the client.
@@ -1104,7 +1109,8 @@ pub struct RNGSeedResponse {
 
 impl_display!(RNGSeedResponse, "RNGSeedResponse", { req amount_of_seed_data });
 
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "ModifyAttribute", since = "2.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct ModifyAttribute {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1142,7 +1148,8 @@ impl_display!(ModifyAttributeResponse, "ModifyAttributeResponse", { opt unique_i
 ///
 /// The operation SHALL only be performed on an object in the Pre-Active state
 /// and has the effect of changing its state to Active, and setting its Activation Date to the current date and time
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "Activate", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct Activate {
     /// Determines the object being activated. If omitted, then the ID Placeholder
@@ -1169,7 +1176,8 @@ impl_display!(ActivateResponse, "ActivateResponse", { req unique_identifier });
 /// attributes, this is how the first and subsequent values are created. Existing attribute
 /// values SHALL NOT be changed by this operation. Read-Only attributes SHALL NOT be added
 /// using the Add Attribute operation.
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "AddAttribute", since = "2.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct AddAttribute {
     #[serde(default = "UniqueIdentifier::id_placeholder")]
@@ -1192,7 +1200,8 @@ pub struct AddAttributeResponse {
 
 impl_display!(AddAttributeResponse, "AddAttributeResponse", { req unique_identifier });
 
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "GetAttributeList", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct GetAttributeList {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1254,7 +1263,10 @@ impl Display for GetAttributeListResponse {
 /// into the ID Placeholder variable. If the information in the Certificate
 /// Request conflicts with the attributes specified in the Attributes, then the
 /// information in the Certificate Request takes precedence.
-#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
+#[derive(
+    Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "Certify", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct Certify {
     // The Unique Identifier of the Public Key or the Certificate Request being certified. If
@@ -1371,8 +1383,9 @@ impl_display!(ReCertifyResponse, "ReCertifyResponse", { req unique_identifier })
 /// Cryptographic Length, etc.). The response contains the Unique Identifier of
 /// the created object. The server SHALL copy the Unique Identifier returned by
 /// this operation into the ID Placeholder variable.
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
 #[serde(rename_all = "PascalCase")]
+#[kmip(name = "Create", since = "1.0")]
 pub struct Create {
     /// Determines the type of object to be created.
     pub object_type: ObjectType,
@@ -1413,7 +1426,10 @@ impl_display!(CreateResponse, "CreateResponse", { req object_type, req unique_id
 /// Private Key pointing to the Private Key. The response contains the Unique
 /// Identifiers of both created objects. The ID Placeholder value SHALL be set
 /// to the Unique Identifier of the Private Key
-#[derive(Deserialize, Serialize, Default, PartialEq, Eq, Clone, Debug)]
+#[derive(
+    Deserialize, Serialize, Default, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "CreateKeyPair", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct CreateKeyPair {
     /// Specifies desired attributes to be associated with the new object that
@@ -1465,7 +1481,10 @@ impl_display!(CreateKeyPairResponse, "CreateKeyPairResponse", {
     req public_key_unique_identifier,
 });
 
-#[derive(Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug)]
+#[derive(
+    Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "Decrypt", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct Decrypt {
     /// The Unique Identifier of the Managed
@@ -1617,7 +1636,10 @@ impl_display!(DecryptResponse, "DecryptResponse", {
     opt_len correlation_value,
 });
 
-#[derive(Default, Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(
+    Default, Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "DeleteAttribute", since = "2.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct DeleteAttribute {
     /// Determines the object whose attributes are being deleted. If omitted, then the ID Placeholder value is used by the server as the Unique Identifier.
@@ -1666,7 +1688,10 @@ pub struct DeleteAttributeResponse {
 
 impl_display!(DeleteAttributeResponse, "DeleteAttributeResponse", { req unique_identifier });
 
-#[derive(Serialize, Deserialize, PartialEq, Eq, Default, Clone, Debug)]
+#[derive(
+    Serialize, Deserialize, PartialEq, Eq, Default, Clone, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "Destroy", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct Destroy {
     /// Determines the object being destroyed. If omitted, then the ID
@@ -1731,7 +1756,8 @@ impl_display!(DestroyResponse, "DestroyResponse", { req unique_identifier });
 /// The server SHALL perform the derivation function, and then register the derived object as a new Managed Object, returning the new Unique Identifier for the new object in the response. The server SHALL copy the Unique Identifier returned by this operation into the ID Placeholder variable.
 ///
 /// For the keys or Secret Data objects from which the key or Secret Data object is derived, the server SHALL create a Link attribute of Link Type Derived Key pointing to the Symmetric Key or Secret Data object derived as a result of this operation. For the Symmetric Key or Secret Data object derived as a result of this operation, the server SHALL create a Link attribute of Link Type Derivation Base Object pointing to the keys or Secret Data objects from which the key or Secret Data object is derived.
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "DeriveKey", since = "1.2")]
 #[serde(rename_all = "PascalCase")]
 pub struct DeriveKey {
     /// Determines the type of object to be created.
@@ -1816,7 +1842,10 @@ pub struct DeriveKeyResponse {
 
 impl_display!(DeriveKeyResponse, "DeriveKeyResponse", { req unique_identifier });
 
-#[derive(Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug)]
+#[derive(
+    Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "Encrypt", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct Encrypt {
     /// The Unique Identifier of the Managed
@@ -1937,7 +1966,10 @@ impl_display!(EncryptResponse, "EncryptResponse", {
 /// SHALL not be returned in the response.
 /// The server SHALL copy the Unique Identifier returned by this operations
 /// into the ID Placeholder variable.
-#[derive(Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug)]
+#[derive(
+    Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "Export", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct Export {
     /// Determines the object being requested. If omitted, then the ID
@@ -2086,7 +2118,10 @@ impl_display!(ExportResponse, "ExportResponse", {
 /// A Get operation may use both a Key Wrap Type and a Wrapping Key Specification,
 /// in which case the Key Wrap Type is processed as if there was no Wrapping Key Specification,
 /// and the result is then wrapped as specified.
-#[derive(Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug)]
+#[derive(
+    Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "Get", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct Get {
     /// Determines the object being requested. If omitted, then the ID
@@ -2213,7 +2248,8 @@ impl From<ExportResponse> for GetResponse {
     }
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "GetAttributes", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct GetAttributes {
     /// Determines the object whose attributes
@@ -2273,8 +2309,11 @@ pub struct GetAttributesResponse {
 
 impl_display!(GetAttributesResponse, "GetAttributesResponse", { req unique_identifier, req attributes });
 
-#[derive(Serialize, Deserialize, PartialEq, Eq, Default, Clone, Debug)]
+#[derive(
+    Serialize, Deserialize, PartialEq, Eq, Default, Clone, Debug, kmip_derive::KmipOperation,
+)]
 #[serde(rename_all = "PascalCase")]
+#[kmip(name = "Hash", since = "1.1")]
 pub struct Hash {
     /// The Cryptographic Parameters (Hashing Algorithm) corresponding to the particular hash method requested.
     pub cryptographic_parameters: CryptographicParameters,
@@ -2422,7 +2461,8 @@ impl_display!(JoinSplitKeyResponse, "JoinSplitKeyResponse", { req unique_identif
 /// assigned by the server. The server SHALL copy the Unique Identifier returned
 /// by this operation into the ID Placeholder variable.
 /// `https://docs.oasis-open.org/kmip/kmip-spec/v2.1/os/kmip-spec-v2.1-os.html#_Toc57115657`
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "Import", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct Import {
     /// The Unique Identifier of the object to be imported
@@ -2549,7 +2589,10 @@ impl_display!(ImportResponse, "ImportResponse", { req unique_identifier });
 /// Mask field includes the Destroyed Storage indicator. The server SHALL NOT
 /// return unique identifiers for objects that are archived unless the Storage
 /// Status Mask field includes the Archived Storage indicator.
-#[derive(Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug)]
+#[derive(
+    Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "Locate", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct Locate {
     /// An Integer object that indicates the maximum number of object
@@ -2613,7 +2656,10 @@ impl Display for LocateResponse {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Default, Debug)]
+#[derive(
+    Clone, Serialize, Deserialize, PartialEq, Eq, Default, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "MAC", since = "1.1")]
 #[serde(rename_all = "PascalCase")]
 pub struct MAC {
     /// The Unique Identifier of the Managed Cryptographic Object that is the key to use for the MAC operation. If omitted, then the ID Placeholder value SHALL be used by the server as the Unique Identifier.
@@ -2671,7 +2717,8 @@ impl_display!(MACResponse, "MacResponse", {
 });
 
 /// MAC Verify (KMIP 2.1 §6.1.33, Table 262)
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Debug)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "MACVerify", since = "1.1")]
 #[serde(rename_all = "PascalCase")]
 pub struct MACVerify {
     #[serde(default = "UniqueIdentifier::id_placeholder")]
@@ -2725,7 +2772,10 @@ impl_display!(MACVerifyResponse, "MACVerifyResponse", {
     opt_len correlation_value,
 });
 
-#[derive(Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug)]
+#[derive(
+    Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "Query", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct Query {
     /// Determines what information about the server is being queried.
@@ -2889,7 +2939,8 @@ impl Display for QueryResponse {
 /// this operation into the ID Placeholder variable. The Initial Date attribute
 /// of the object SHALL be set to the current time.
 
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "Register", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct Register {
     /// Determines the type of object to be registered.
@@ -2950,7 +3001,8 @@ impl_display!(RegisterResponse, "RegisterResponse", { req unique_identifier });
 /// If the revocation reason is neither "key
 /// compromise" nor "CA compromise", the object is placed into the "deactivated"
 /// state, and the Deactivation Date is set to the current date and time.
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "Revoke", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct Revoke {
     /// Determines the object being revoked. If omitted, then the ID Placeholder
@@ -2996,7 +3048,10 @@ impl_display!(RevokeResponse, "RevokeResponse", { req unique_identifier });
 /// The server SHALL copy the Unique Identifier of the replacement key returned by this operation into the ID Placeholder variable.
 /// For the existing key, the server SHALL create a Link attribute of Link Type Replacement Object pointing to the replacement key. For the replacement key, the server SHALL create a Link attribute of Link Type Replaced Key pointing to the existing key.
 /// An Offset MAY be used to indicate the difference between the Initial Date and the Activation Date of the replacement key. If no Offset is specified, the Activation Date, Process Start Date, Protect Stop Date and Deactivation Date values are copied from the existing key.
-#[derive(Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug)]
+#[derive(
+    Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "ReKey", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct ReKey {
     // Determines the existing Symmetric Key being re-keyed. If omitted, then the ID Placeholder value is used by the server as the Unique Identifier.
@@ -3062,7 +3117,10 @@ impl_display!(ReKeyResponse, "ReKeyResponse", { req unique_identifier });
 /// key pair. If Offset is set and dates exist for the existing key pair, then
 /// the dates of the replacement key pair SHALL be set based on the dates of the
 /// existing key pair as follows
-#[derive(Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug)]
+#[derive(
+    Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "ReKeyKeyPair", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct ReKeyKeyPair {
     // Determines the existing Asymmetric key pair to be re-keyed.  If omitted, then the ID
@@ -3129,7 +3187,8 @@ impl_display!(ReKeyKeyPairResponse, "ReKeyKeyPairResponse", {
     req public_key_unique_identifier,
 });
 
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "SetAttribute", since = "2.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct SetAttribute {
     /// The Unique Identifier of the object. If omitted, then the ID Placeholder value is used by the server as the Unique Identifier.
@@ -3171,7 +3230,8 @@ pub struct StatusResponse {
 /// Likewise, the order in which the supplied certificate chain is validated and
 /// the specification of trust anchors used to terminate validation are also
 /// controlled by the server.
-#[derive(Serialize, Clone, Deserialize, PartialEq, Eq, Debug)]
+#[derive(Serialize, Clone, Deserialize, PartialEq, Eq, Debug, kmip_derive::KmipOperation)]
+#[kmip(name = "Validate", since = "1.3")]
 #[serde(rename_all = "PascalCase")]
 pub struct Validate {
     /// One or more Certificates (KMIP 2.1 §6.1.57 Table 340: Certificate structures).
@@ -3237,7 +3297,10 @@ impl_display!(ValidateResponse, "ValidateResponse", { req validity_indicator });
 /// The response contains the Unique Identifier of the Managed Cryptographic Object used as the key and the result of the signature operation.
 ///
 /// The success or failure of the operation is indicated by the Result Status (and if failure the Result Reason) in the response header.
-#[derive(Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug)]
+#[derive(
+    Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "Sign", since = "1.0")]
 #[serde(rename_all = "PascalCase")]
 pub struct Sign {
     /// The Unique Identifier of the Managed
@@ -3320,7 +3383,10 @@ impl_display!(SignResponse, "SignResponse", {
 });
 
 /// Signature Verify operation request
-#[derive(Default, Clone, Deserialize, PartialEq, Eq, Serialize, Debug)]
+#[derive(
+    Default, Clone, Deserialize, PartialEq, Eq, Serialize, Debug, kmip_derive::KmipOperation,
+)]
+#[kmip(name = "SignatureVerify", since = "1.2")]
 #[serde(rename_all = "PascalCase")]
 pub struct SignatureVerify {
     /// The Unique Identifier of the Managed Cryptographic Object that is the key to use for the signature verify operation
