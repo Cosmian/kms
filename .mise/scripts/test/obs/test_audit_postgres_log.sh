@@ -12,6 +12,9 @@
 # the *wiring*: server config → PostgreSQL backend → CLI verify, none of which the unit
 # tests exercise (they talk to PgAuditSink/PgAuditReader directly, never through a real
 # running KMS server or its config file).
+# It also proves that the checkpoint cron of a real server writes signed audit:checkpoint events
+# to PostgreSQL and that `ckms audit verify --checkpoint-key` accepts them (see the last guard).
+# Server configs are the complete fixtures test_data/configs/server/test/audit_postgres*.toml.
 #
 # Requires a running PostgreSQL instance reachable at KMS_AUDIT_POSTGRES_URL — see
 # `mise run test:obs:audit-postgres`, which starts the dedicated `postgres-audit` Docker
@@ -51,23 +54,34 @@ kms_build_all
 kms_bin=$(get_kms_bin)
 ckms_bin=$(get_ckms_bin)
 
+# From rule://test-configs section 3: fails when the key is absent from the fixture.
+set_toml_value() { # <file> <key> <already-quoted-value>
+  grep -qE "^$2 *= " "$1" || print_error "key '$2' missing in $1"
+  sed -E "s|^($2 *= *).*|\1$3|" "$1" >"$1.tmp" && mv "$1.tmp" "$1"
+}
+
+# Complete fixtures from test_data, only scalar values changed. kms_stop (the EXIT trap) removes
+# _KMS_TMP_DIR and _KMS_SQLITE_DIR.
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
+_KMS_TMP_DIR="$(mktemp -d /tmp/kms-audit-pg-test-XXXXXX)"
+_KMS_SQLITE_DIR="${_KMS_TMP_DIR}/kms-data"
+mkdir -p "${_KMS_SQLITE_DIR}"
 KMS_PORT="$(kms_pick_free_port)"
+KMS_URL="http://127.0.0.1:${KMS_PORT}"
+KMS_LOG_FILE="${_KMS_TMP_DIR}/kms.log"
 echo "==> Starting KMS server on port ${KMS_PORT} with the PostgreSQL audit backend..."
-kms_write_config "${KMS_PORT}" "$(mktemp -d /tmp/kms-audit-pg-test-XXXXXX)"
-
-cat >>"${KMS_CONFIG_FILE}" <<EOF
-
-[audit]
-enabled = true
-
-[audit.postgres]
-url = "${KMS_AUDIT_POSTGRES_URL}"
-instance_id = "${INSTANCE_ID}"
-EOF
+KMS_CONFIG_FILE="${_KMS_TMP_DIR}/kms.toml"
+cp "${REPO_ROOT}/test_data/configs/server/test/audit_postgres.toml" "${KMS_CONFIG_FILE}"
+set_toml_value "${KMS_CONFIG_FILE}" port "${KMS_PORT}"
+set_toml_value "${KMS_CONFIG_FILE}" sqlite_path "\"${_KMS_SQLITE_DIR}\""
+set_toml_value "${KMS_CONFIG_FILE}" url "\"${KMS_AUDIT_POSTGRES_URL}\""
+set_toml_value "${KMS_CONFIG_FILE}" instance_id "\"${INSTANCE_ID}\""
 
 kms_start_from_bin "${kms_bin}"
 # shellcheck disable=SC2034 # consumed by the audit_e2e.sh helpers sourced above
-ckms_conf=$(kms_write_ckms_conf)
+ckms_conf="${_KMS_TMP_DIR}/ckms.toml"
+cp "${REPO_ROOT}/test_data/configs/client/plain_owner.toml" "${ckms_conf}"
+set_toml_value "${ckms_conf}" server_url "\"${KMS_URL}\""
 
 # ── Exercise KMIP operations ──────────────────────────────────────────────────
 
@@ -188,9 +202,8 @@ kill "${KMS_PID}" 2>/dev/null || true
 wait "${KMS_PID}" 2>/dev/null || true
 KMS_PID=""
 
-_repo_root="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 tamper_out=$(
-  docker compose --project-directory "${_repo_root}" exec -T postgres-audit \
+  docker compose --project-directory "${REPO_ROOT}" exec -T postgres-audit \
     psql -U kms_audit -d kms_audit -v ON_ERROR_STOP=1 <<SQL
 ALTER TABLE kms_audit_events DISABLE TRIGGER kms_audit_no_update;
 UPDATE kms_audit_events SET row_hash = decode(repeat('00', 32), 'hex')
@@ -247,6 +260,97 @@ if [ "${verify_rc}" -eq 0 ] ||
   exit 1
 fi
 echo "GUARD OK: verify flags the sealed generation 0 and verifies generation 1."
+
+# ── GUARD: signed checkpoints, verified from PostgreSQL with --checkpoint-key ─
+# Proves the checkpoint cron of a real server writes audit:checkpoint events into PostgreSQL and
+# that `ckms audit verify --checkpoint-key` accepts them with the signing key's public key and
+# rejects them with another one. The server refuses to start without its signing key, so the key
+# is created on the running (checkpoint-less) server first; the sqlite dir keeps it across the
+# restart onto the audit_postgres_checkpoint.toml fixture, which logs to a fresh instance_id.
+
+echo "==> Creating the checkpoint signing key and a decoy key..."
+cp_dir="${_KMS_TMP_DIR}/checkpoint"
+mkdir -p "${cp_dir}"
+_pub_uid() { python3 -c 'import json,sys; print(json.load(sys.stdin)["public_key_unique_identifier"])'; }
+signer_pub_uid=$(audit_ckms_json ec keys create --curve nist-p256 audit-pg-checkpoint-signer | _pub_uid)
+decoy_pub_uid=$(audit_ckms_json ec keys create --curve nist-p256 | _pub_uid)
+audit_ckms ec keys export --key-id "${signer_pub_uid}" --key-format pkcs8-pem "${cp_dir}/signer.pem"
+audit_ckms ec keys export --key-id "${decoy_pub_uid}" --key-format pkcs8-pem "${cp_dir}/decoy.pem"
+
+echo "==> Restarting KMS with signed checkpoints (one per new event)..."
+kill "${KMS_PID}" 2>/dev/null || true
+wait "${KMS_PID}" 2>/dev/null || true
+KMS_PID=""
+INSTANCE_ID_CP="${INSTANCE_ID}-checkpoint"
+KMS_CONFIG_FILE="${_KMS_TMP_DIR}/kms_checkpoint.toml"
+cp "${REPO_ROOT}/test_data/configs/server/test/audit_postgres_checkpoint.toml" "${KMS_CONFIG_FILE}"
+set_toml_value "${KMS_CONFIG_FILE}" port "${KMS_PORT}"
+set_toml_value "${KMS_CONFIG_FILE}" sqlite_path "\"${_KMS_SQLITE_DIR}\""
+set_toml_value "${KMS_CONFIG_FILE}" url "\"${KMS_AUDIT_POSTGRES_URL}\""
+set_toml_value "${KMS_CONFIG_FILE}" instance_id "\"${INSTANCE_ID_CP}\""
+kms_start_from_bin "${kms_bin}"
+audit_exercise_kmip_ops
+
+# The checkpoint cron is idle once the log's last event is a checkpoint, i.e. every earlier event,
+# including this run's Destroy, is covered by a signature.
+echo "==> Waiting for a checkpoint covering the Destroy event (up to 40s)..."
+export_jsonl="$(mktemp -t audit-pg-e2e-checkpoint-XXXXXX.jsonl)"
+deadline=$((SECONDS + 40))
+checkpoint_seen=false
+while [ "${SECONDS}" -lt "${deadline}" ]; do
+  "${ckms_bin}" audit export \
+    --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
+    --audit-instance-id "${INSTANCE_ID_CP}" \
+    >"${export_jsonl}" 2>/dev/null || true
+  if python3 -c "
+import json
+events = [json.loads(l) for l in open('${export_jsonl}') if l.strip()]
+destroyed = any(e.get('operation') == 'Destroy' and e.get('object_uid') == '${AUDIT_SYM_UID}' for e in events)
+raise SystemExit(0 if destroyed and events[-1].get('operation') == 'audit:checkpoint' else 1)
+" 2>/dev/null; then
+    checkpoint_seen=true
+    break
+  fi
+  sleep 1
+done
+if [ "${checkpoint_seen}" != "true" ]; then
+  echo "ERROR: no audit:checkpoint covering the Destroy event reached PostgreSQL within 40s." >&2
+  cat "${export_jsonl}" >&2
+  echo "--- KMS server log (tail) ---" >&2
+  tail -n 60 "${KMS_LOG_FILE}" >&2
+  exit 1
+fi
+rm -f "${export_jsonl}"
+kill "${KMS_PID}" 2>/dev/null || true
+wait "${KMS_PID}" 2>/dev/null || true
+KMS_PID=""
+
+echo "==> Verifying the checkpoints with the signing key (instance_id=${INSTANCE_ID_CP})..."
+verify_out=$("${ckms_bin}" audit verify \
+  --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
+  --audit-instance-id "${INSTANCE_ID_CP}" \
+  --checkpoint-key "${cp_dir}/signer.pem" 2>&1)
+echo "${verify_out}"
+if ! echo "${verify_out}" | grep -Eq "instance_id=${INSTANCE_ID_CP}: [1-9][0-9]* checkpoints? verified"; then
+  echo "ERROR: verify --checkpoint-key did not report verified checkpoints." >&2
+  exit 1
+fi
+echo "GUARD OK: PostgreSQL checkpoints verified with the signing key."
+
+echo "==> Verifying with another key must fail..."
+set +e
+verify_out=$("${ckms_bin}" audit verify \
+  --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
+  --audit-instance-id "${INSTANCE_ID_CP}" \
+  --checkpoint-key "${cp_dir}/decoy.pem" 2>&1)
+verify_rc=$?
+set -e
+echo "${verify_out}"
+if [ "${verify_rc}" -eq 0 ] || ! echo "${verify_out}" | grep -q "CHECKPOINT INVALID"; then
+  echo "ERROR: verify with a key that did not sign the checkpoints must fail (rc=${verify_rc})." >&2
+  exit 1
+fi
+echo "GUARD OK: checkpoints signed by another key are rejected."
 
 echo ""
 echo "==========================================="

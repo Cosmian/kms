@@ -1241,6 +1241,29 @@ sequenceDiagram
 
 ---
 
+### `test:obs:audit-postgres`
+
+**Description:** PostgreSQL audit backend. Starts the `postgres-audit` Compose service, runs the `#[ignore]`-gated `audit` unit tests of `cosmian_kms_server_database`, `cosmian_kms_cli_actions` and `cosmian_kms_server`, then `test_audit_postgres_log.sh`: a real KMS server (fixtures `test_data/configs/server/test/audit_postgres.toml` and `audit_postgres_checkpoint.toml`) writes to PostgreSQL and `ckms audit verify` checks the result: chain, unknown instance, tampered row sealed and rolled to a new generation, and signed checkpoints (`--checkpoint-key` accepts the signing key's public key and rejects another one).
+
+```mermaid
+sequenceDiagram
+    participant Test as test_audit_postgres_log.sh
+    participant KMS as KMS server
+    participant PG as PostgreSQL
+
+    Test->>KMS: start (audit_postgres.toml), KMIP operations
+    KMS->>PG: audit events
+    Test->>PG: ckms audit verify: chain OK
+    Test->>PG: tamper last row, restart KMS
+    KMS->>PG: seal generation 0, reanchor into generation 1
+    Test->>PG: ckms audit verify: generation 0 fails, 1 passes
+    Test->>KMS: create EC signing key, restart (audit_postgres_checkpoint.toml)
+    KMS->>PG: audit events and audit:checkpoint
+    Test->>PG: ckms audit verify --checkpoint-key: signer OK, other key rejected
+```
+
+---
+
 ### `test:obs:audit-opensearch` / `test:obs:audit-splunk`
 
 These take a pre-generated KMS JSONL audit file and verify full-field compatibility with the target SIEM backend.
