@@ -840,7 +840,7 @@ max_backlog = 0
 # instance_id = "kms-primary"
 
 [audit.checkpoint]
-# UID or keyset name of the EC private key that signs checkpoints (ECDSA, SHA-256).
+# UID or keyset name of the private key that signs checkpoints (EC, RSA, Ed25519 or ML-DSA).
 # Setting it enables signed checkpoints; the server refuses to start if the key cannot sign.
 # signing_key = "audit-signing-key"
 # Write a checkpoint after this many new events.

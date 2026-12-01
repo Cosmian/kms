@@ -75,7 +75,7 @@ fn non_blank(s: &str) -> Option<String> {
 fn configure_checkpoint(theme: &ColorfulTheme) -> KResult<AuditCheckpointAnswers> {
     let defaults = AuditCheckpointConfig::default();
     let signing_key: String = Input::with_theme(theme)
-        .with_prompt("UID of the EC private key that signs checkpoints")
+        .with_prompt("UID of the private key that signs checkpoints (EC or ML-DSA)")
         .interact_text()
         .prompt_err()?;
     let every_events: u64 = Input::with_theme(theme)

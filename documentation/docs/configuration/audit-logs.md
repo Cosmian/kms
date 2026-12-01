@@ -168,7 +168,7 @@ attacker who can rewrite the log cannot forge. Setting `--audit-signing-key` ena
 
 | CLI flag                      | Environment variable            | Default   | Description                                                                                                  |
 | ----------------------------- | ------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------ |
-| `--audit-signing-key`         | `KMS_AUDIT_SIGNING_KEY`         | _(unset)_ | UID of the EC private key that signs checkpoints (ECDSA, SHA-256; other key types are not supported). It must be usable for Sign by `--default-username`; the server refuses to start if it cannot sign. |
+| `--audit-signing-key`         | `KMS_AUDIT_SIGNING_KEY`         | _(unset)_ | UID of the private key that signs checkpoints: EC (ECDSA, SHA-256), RSA, Ed25519 or ML-DSA (FIPS 204, signs the raw message). It must be usable for Sign by `--default-username`; the server refuses to start if it cannot sign. |
 | `--audit-checkpoint-events`   | `KMS_AUDIT_CHECKPOINT_EVENTS`   | `1000`    | Write a checkpoint after this many new events.                                                               |
 | `--audit-checkpoint-seconds`  | `KMS_AUDIT_CHECKPOINT_SECONDS`  | `300`     | Write a checkpoint at least this often when there are new events.                                            |
 | `--audit-tsa-url`             | `KMS_AUDIT_TSA_URL`             | _(unset)_ | RFC 3161 time-stamping authority (`http(s)://`, no credentials in the URL); each checkpoint signature is timestamped through it.                     |

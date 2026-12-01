@@ -1033,8 +1033,9 @@ Options:
           [default: 0]
 
       --audit-signing-key <AUDIT_SIGNING_KEY>
-          UID of the EC private key that signs checkpoints (ECDSA, SHA-256).
+          UID of the private key that signs checkpoints (EC, RSA, Ed25519 or ML-DSA).
 
+          EC keys sign with ECDSA over SHA-256; ML-DSA keys (FIPS 204) sign the raw message.
           Setting it enables checkpoints. The key must be usable for Sign by the server's
           default username (`--default-username`). Verify with `ckms audit verify
           --checkpoint-key <public key PEM>`.
