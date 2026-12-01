@@ -134,7 +134,7 @@ KMS_P12_PASSWORD=<choose-a-strong-password>
 KMS_CLUSTER=cosmian-kms-local
 
 # ── Metadata for metrics/traces ──────────────────────────────────
-KMS_VERSION=5.29.0
+KMS_VERSION=5.30.0
 ENVIRONMENT=demo
 
 # ── Grafana ──────────────────────────────────────────────────────
@@ -246,7 +246,7 @@ Only a few lines change compared to local mode:
 -KMS_P12_PASSWORD=<choose-a-strong-password>
 
  KMS_CLUSTER=cosmian-kms-local
- KMS_VERSION=5.29.0
+ KMS_VERSION=5.30.0
 -ENVIRONMENT=demo
 +ENVIRONMENT=production
 
