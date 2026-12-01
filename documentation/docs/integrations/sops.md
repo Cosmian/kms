@@ -13,7 +13,7 @@ without an additional key-service sidecar:
 ## Vault Transit
 
 The Vault Transit source uses the KMS Transit `encrypt` and `decrypt` endpoints delivered for
-issue [#1385](https://github.com/Cosmian/kms/issues/1385) and merged in PR
+issue [#1365](https://github.com/Cosmian/kms/issues/1365) and merged in PR
 [#1398](https://github.com/Cosmian/kms/pull/1398).
 
 Configure SOPS with the Vault-compatible mount and key name:
@@ -21,14 +21,16 @@ Configure SOPS with the Vault-compatible mount and key name:
 ```yaml
 creation_rules:
   - path_regex: \.yaml$
-    hc_vault_transit_uri: http://127.0.0.1:9998/v1/transit/keys/sops
+    hc_vault_transit_uri: https://kms.example.com:9998/v1/transit/keys/sops
 ```
 
 Set the endpoint and token used by SOPS:
 
 ```bash
-export VAULT_ADDR="http://127.0.0.1:9998"
+export VAULT_ADDR="https://kms.example.com:9998"
 export VAULT_TOKEN="<TOKEN>"
+# Only when the KMS server certificate is issued by a private CA:
+export VAULT_CACERT="/path/to/ca.crt"
 ```
 
 The KMS Transit key must already exist and the token must be authorized for the Transit routes.

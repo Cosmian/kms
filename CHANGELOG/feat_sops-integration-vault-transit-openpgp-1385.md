@@ -6,6 +6,11 @@
   existing GnuPG/PKCS#11 setup and the dependency on Transit encrypt/decrypt support ([#1385](https://github.com/Cosmian/kms/issues/1385)).
 - Document how to register a `gnupg-pkcs11-scd` key non-interactively with `gpg --generate-key`
   and a `Key-Grip` parameter.
+
+## Testing
+
+### Interoperability
+
 - Add a non-FIPS CI interoperability task covering SOPS Vault Transit and OpenPGP
   encryption, decryption, and key rotation.
 

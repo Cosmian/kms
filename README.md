@@ -277,7 +277,7 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | Product             | Integration                                                                                                    | KMIP Version | Status |
 | ------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
 | OpenBao             | KMIP auto-unseal with the `seal "kmip"` stanza ([docs](./documentation/docs/integrations/openbao.md))          | 1.2–1.4      | ✅      |
-| SOPS                | Encrypted configuration with Vault Transit or OpenPGP key sources ([docs](./documentation/docs/integrations/sops.md)) | — | 🚧      |
+| SOPS                | Encrypted configuration with Vault Transit or OpenPGP key sources ([docs](./documentation/docs/integrations/sops.md)) | — | ✅      |
 | HashiCorp Vault     | Auto-unseal with `seal "transit"` on the KMS Transit engine ([docs](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md)) | —            | ✅      |
 
 ### 🪪 Zero Trust M2M (SPIRE / SPIFFE)
