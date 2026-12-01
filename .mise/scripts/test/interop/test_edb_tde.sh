@@ -48,11 +48,10 @@ PYTHON_BIN="${PYTHON_BIN:-$(command -v python3)}"
 echo "Using Python interpreter: $PYTHON_BIN"
 
 # Verify ssl module is available
-if ! env -u LD_LIBRARY_PATH -u OPENSSL_CONF -u OPENSSL_MODULES "$PYTHON_BIN" - <<'PY'
+if ! env -u LD_LIBRARY_PATH -u OPENSSL_CONF -u OPENSSL_MODULES "$PYTHON_BIN" - <<'PY'; then
 import ssl, sys
 print("SSL OK:", ssl.OPENSSL_VERSION)
 PY
-then
   echo "Error: Selected Python has no working ssl module." >&2
   exit 1
 fi
@@ -134,7 +133,7 @@ else
 fi
 
 # ── EDB container lifecycle ────────────────────────────────────────────────────
-# Login to the EDB registry.  In CI, test_all.yml does this before the Test step;
+# Login to the EDB registry.  In CI, test-all.yml does this before the Test step;
 # here we repeat it so the test also works when run locally.
 if [ -z "${EDB_SUBSCRIPTION_TOKEN:-}" ]; then
   echo "Error: EDB_SUBSCRIPTION_TOKEN is not set." >&2

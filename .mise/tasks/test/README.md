@@ -28,7 +28,7 @@
 
 ## 1. Master Orchestrator
 
-Every runnable test task is a **leaf script** under `.mise/tasks/test/<group>/<name>`. A leaf checks its own prerequisites and, when it cannot run on this machine, calls `skip_test "<reason>"` (`.mise/lib/common.sh`), which prints `SKIP: <reason>` and exits 77. Each group's `_default` task runs an explicit list of its adjacent leaves with `run_test_leaves` and counts exit 77 as a skip; leaves named `<group>:<leaf>` in `TEST_SKIP_LEAVES` are skipped without running. CI runs one leg per group and variant in `.github/workflows/test_all.yml` (`test-suites`, `mise run test:<group>`).
+Every runnable test task is a **leaf script** under `.mise/tasks/test/<group>/<name>`. A leaf checks its own prerequisites and, when it cannot run on this machine, calls `skip_test "<reason>"` (`.mise/lib/common.sh`), which prints `SKIP: <reason>` and exits 77. Each group's `_default` task runs an explicit list of its adjacent leaves with `run_test_leaves` and counts exit 77 as a skip; leaves named `<group>:<leaf>` in `TEST_SKIP_LEAVES` are skipped without running. CI runs one leg per group and variant in `.github/workflows/test-all.yml` (`test-suites`, `mise run test:<group>`).
 
 | Command | Effect |
 |---------|--------|
@@ -63,7 +63,7 @@ Gates are one-liners such as `[ "$VARIANT" = non-fips ] || skip_test "non-fips o
 1. Create `.mise/tasks/test/<group>/<name>` (executable) with the standard header and the prologue above.
 2. Add `<name>` to the `run_test_leaves` line of `.mise/tasks/test/<group>/_default`.
 3. A helper script the leaf calls goes in `.mise/scripts/test/<group>/` (see [`.mise/scripts/test/README.md`](../../scripts/test/README.md)).
-4. It then runs in CI with its group (a unit of `.github/ci-paths.toml`, hence a leg of `test-suites` in `.github/workflows/test_all.yml`); the leaf must declare `-v --variant`. A leaf no group lists runs locally only.
+4. It then runs in CI with its group (a unit of `.github/ci-paths.toml`, hence a leg of `test-suites` in `.github/workflows/test-all.yml`); the leaf must declare `-v --variant`. A leaf no group lists runs locally only.
 
 ### Sequence Diagram
 
@@ -1847,7 +1847,7 @@ sequenceDiagram
 - **Prerequisites:** vendor library and configuration installed by `.github/reusable_scripts/prepare_<model>.sh`, plus `PROTECCIO_PASSWORD`/`PROTECCIO_SLOT` or `CRYPT2PAY_PASSWORD` (and `OVPN_CONF` when Crypt2pay is reachable only over OpenVPN; locally `~/.cosmian/<model>.sh` is sourced when present). Image-loading unit checks run without a cluster or HSM via `python3 .mise/scripts/test/k8s/test_k8s_hsm_images.py`.
 - **Checks:** (1) builds the vendor client image in Minikube, creates config/password Secrets and installs `charts/cosmian-kms` (`ghcr.io/cosmian/kms-fips` with FIPS `/version` assertion or `ghcr.io/cosmian/kms`); (2) creates an `hsm::<slot>::…` AES key via `ckms` in the KMS pod and round-trips AES-GCM (non-FIPS) or AES-CBC plus expected AES-GCM rejection (FIPS); (3) on Crypt2pay, deletes the pod and decrypts again through the PVC-persisted objects directory; (4) destroys the HSM key even on failure.
 - The FIPS test expects GCM rejection because these vendor clients do not supply the required HSM-generated IV; the CBC round trip checks deployment only and is not an application encryption recommendation.
-- **In CI:** runs in the `test-k8s-hsm` job of `.github/workflows/packaging-docker.yml` (`--local-image` from `nix-docker-image`). It shares each HSM's concurrency group with the `hsm:*` legs of `.github/workflows/test_all.yml`.
+- **In CI:** runs in the `test-k8s-hsm` job of `.github/workflows/packaging-docker.yml` (`--local-image` from `nix-docker-image`). It shares each HSM's concurrency group with the `hsm:*` legs of `.github/workflows/test-all.yml`.
 
 #### Architecture Overview
 

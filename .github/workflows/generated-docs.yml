@@ -4,7 +4,7 @@
 # Runs `mise run docs:sync-all` (server/ckms docs, KMIP tables, CBOM, log
 # index), regenerates the test vector README and `sbom/licenses.txt`, then
 # publishes the result to `ref`: a credential-free builder job uploads a patch and
-# commit-generated.yml (Git only) applies and pushes it.
+# generated-commit.yml (Git only) applies and pushes it.
 #
 # Callers / triggers
 # ──────────────────
@@ -56,7 +56,7 @@ on:
 
 jobs:
   # Builder: executes the generators (cargo run, cdxgen, ...) and holds NO credential. It uploads a data
-  # patch limited to the generated files; commit-generated.yml is the only job that can push.
+  # patch limited to the generated files; generated-commit.yml is the only job that can push.
   generate-docs:
     name: Regenerate docs
     runs-on: ubuntu-24.04
@@ -77,9 +77,9 @@ jobs:
         id: base
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - uses: ./.github/actions/install-rust
+      - uses: ./.github/actions/setup/install-rust
 
-      - uses: ./.github/actions/install-mise
+      - uses: ./.github/actions/setup/install-mise
 
       - name: Probe that dependency code receives no release credential
         run: python3 .mise/scripts/dev/test_release_security.py --probe "$GITHUB_WORKSPACE"
@@ -147,7 +147,7 @@ jobs:
     needs: generate-docs
     permissions:
       contents: read
-    uses: ./.github/workflows/commit-generated.yml
+    uses: ./.github/workflows/generated-commit.yml
     with:
       ref: ${{ inputs.ref || github.ref_name }}
       base-sha: ${{ needs.generate-docs.outputs.base_sha }}

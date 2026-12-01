@@ -203,9 +203,9 @@ jobs:
           set -euo pipefail
           for d in ${REPORT_DIRS}; do rm -rf -- "documentation/docs/benchmarks/${d}"; done
 
-      - uses: ./.github/actions/install-rust
+      - uses: ./.github/actions/setup/install-rust
 
-      - uses: ./.github/actions/install-mise
+      - uses: ./.github/actions/setup/install-mise
 
       # Every benchmark built from source runs inside nix-shell (bench:load and bench:jose-cache are
       # wrapped below; bench:hsm and bench:pkcs11 re-enter it themselves). The self-hosted runner keeps
@@ -221,7 +221,7 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: ./.github/actions/setup-nix
+      - uses: ./.github/actions/setup/setup-nix
         if: steps.select.outputs.from_source == 'true' && steps.nix.outputs.present != 'true'
 
       - name: Install system dependencies
@@ -343,7 +343,7 @@ jobs:
 
       # Copies the staged report folders (report.md + load/ + criterion/ SVGs + raw JSON).
       - name: Push benchmark report to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -382,7 +382,7 @@ jobs:
         with:
           clean: false
 
-      - uses: ./.github/actions/install-mise
+      - uses: ./.github/actions/setup/install-mise
 
       # Highest released X.Y.Z listed on package.cosmian.com that has a published ckms_bench report.
       - name: Find last released version

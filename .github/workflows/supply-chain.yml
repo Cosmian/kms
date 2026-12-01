@@ -18,7 +18,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/install-rust
+      - uses: ./.github/actions/setup/install-rust
 
       - name: Install cargo-vet
         run: cargo install --locked cargo-vet@0.10.2
@@ -61,9 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: .mise/scripts/kmip-go/go.mod
+      - uses: ./.github/actions/setup/setup-go-kmip
 
       - name: Install govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
@@ -94,7 +92,7 @@ jobs:
       - name: Install npm 11
         run: npm install -g npm@11.11.0
 
-      - uses: ./.github/actions/install-mise
+      - uses: ./.github/actions/setup/install-mise
 
       # PRs fail only on advisories they add; the daily develop run and tags fail on any advisory.
       - name: Audit UI npm dependencies
@@ -119,9 +117,9 @@ jobs:
           submodules: false
           persist-credentials: false
 
-      - uses: ./.github/actions/install-rust
+      - uses: ./.github/actions/setup/install-rust
 
-      - uses: ./.github/actions/install-mise
+      - uses: ./.github/actions/setup/install-mise
 
       # sshd + rrsync (rsync package) back the restricted-upload integration tests.
       - name: Install sshd and rsync

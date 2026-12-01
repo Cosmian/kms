@@ -249,7 +249,7 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 | `release:version` | Print workspace version from `Cargo.toml` |
 | `release:bump` | Bump version across all `Cargo.toml` and config files |
 | `release:extract-changelog` | Extract a version's changelog entry into a file |
-| `release:nix-update-hashes` | Build all Nix derivations and update vendor hashes |
+| `release:nix-update-hashes` | Build all Nix vendor (fixed-output) derivations and update vendor hashes |
 | `release:update-hashes` | Fetch correct vendor hashes from a CI run |
 | `release:publish-github-release` | Extract changelog notes and create/update the GitHub Release for a tag |
 | `release:notify-discord` | Send a KMS release announcement to the Discord channel |

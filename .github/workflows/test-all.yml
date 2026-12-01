@@ -44,7 +44,7 @@ jobs:
 
       - name: Setup Nix
         if: steps.lookup.outputs.cache-hit != 'true'
-        uses: ./.github/actions/setup-nix
+        uses: ./.github/actions/setup/setup-nix
         with:
           extra-nix-config: post-build-hook = /tmp/nix-post-build-hook.sh
 
@@ -153,7 +153,7 @@ jobs:
     # A skipped dependency (no legs) must not skip it, but any failed or cancelled dependency blocks it.
     if: >-
       startsWith(github.ref, 'refs/tags/') && !failure() && !cancelled()
-    uses: ./.github/workflows/cargo-publish.yml
+    uses: ./.github/workflows/publish-cargo.yml
     # A called workflow only sees the secrets its caller passes, including the `crates-io` environment secret of its
     # `publish` job: without this CRATES_IO resolved to "" (5.30.0: "please provide a non-empty token").
     secrets: inherit

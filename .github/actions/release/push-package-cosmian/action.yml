@@ -51,4 +51,4 @@ runs:
         VERSION_DIR: ${{ inputs.version-dir }}
         KNOWN_HOSTS: ${{ inputs.known-hosts }}
         SSH_PRIVATE_KEY: ${{ inputs.ssh-private-key }}
-      run: bash "${GITHUB_ACTION_PATH}/../../../.mise/scripts/release/push_package.sh"
+      run: bash "${GITHUB_WORKSPACE}/.mise/scripts/release/push_package.sh"

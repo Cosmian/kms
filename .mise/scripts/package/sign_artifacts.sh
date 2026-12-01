@@ -4,7 +4,7 @@
 #
 # Runs only in the isolated `sign` jobs of the packaging workflows: the build jobs execute third-party
 # code (Nix, cargo) and hold no signing secret. The key must already be imported into the GPG keyring
-# (.github/actions/import-gpg-key) and GPG_SIGNING_KEY_PASSPHRASE must be set.
+# (.github/actions/release/sign-artifacts) and GPG_SIGNING_KEY_PASSPHRASE must be set.
 
 set -euo pipefail
 

@@ -244,7 +244,7 @@ mise run test:interop:iris --variant non-fips
 
 ### GitHub Actions
 
-The CI job (`iris-mtls` in `.github/workflows/test_all.yml`) runs on every PR
+The CI job (`iris-mtls` in `.github/workflows/test-all.yml`) runs on every PR
 from the main repository and on every release tag. It supports two optional secrets
 for accessing enterprise IRIS images from the InterSystems Container Registry:
 

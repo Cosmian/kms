@@ -410,12 +410,12 @@ class CiWorkflows(unittest.TestCase):
             run(
                 '.github/ci-paths.toml',
                 '.github/workflows/main.yml',
-                '.github/workflows/test_all.yml',
+                '.github/workflows/test-all.yml',
                 '.github/workflows/test-group.yml',
                 '.github/workflows/test_windows.yml',
                 '.mise/scripts/dev/ci_changes.py',
             ),
-            # only the shared setup (test_all.yml, test-group.yml) triggers legs: the setup probes
+            # only the shared setup (test-all.yml, test-group.yml) triggers legs: the setup probes
             SETUP_PROBES,
         )
 
@@ -436,7 +436,7 @@ class CiWorkflows(unittest.TestCase):
                 self.assertTrue(build <= run(path))
         for path in (
             '.github/workflows/main.yml',
-            '.github/workflows/test_all.yml',
+            '.github/workflows/test-all.yml',
             'crate/server/README.md',
             'ui/src/App.tsx',
         ):
@@ -477,13 +477,13 @@ class CiWorkflows(unittest.TestCase):
     def test_no_nix_and_windows_cargo_test_need_rust_source(self) -> None:
         for path in (
             '.github/workflows/main.yml',
-            '.github/workflows/test_all.yml',
+            '.github/workflows/test-all.yml',
             '.mise/tasks/test/db/psql',
             '.mise/tasks/test/interop/pykmip',
             'ui/src/App.tsx',
             'documentation/docs/index.md',
             'vcpkg.json',
-            '.github/actions/windows-vs-ninja/action.yml',
+            '.github/actions/windows/vs-ninja/action.yml',
             '.mise/scripts/windows/cargo_test.ps1',
             '.mise/scripts/windows/test_ui.ps1',
         ):
@@ -518,18 +518,18 @@ class CiWorkflows(unittest.TestCase):
     def test_shared_ci_setup_runs_one_leg_per_setup_path(self) -> None:
         for path in (
             '.github/workflows/test-group.yml',
-            '.github/workflows/test_all.yml',
+            '.github/workflows/test-all.yml',
             *(
                 f".github/actions/{a}/action.yml"
                 for a in (
-                    'install-rust',
-                    'install-mise',
-                    'setup-nix',
-                    'setup-nix-mise',
-                    'cache-openssl-buildrs',
-                    'cleanup-runner',
-                    'build-static-openssl',
-                    'windows-vs-ninja',
+                    'setup/install-rust',
+                    'setup/install-mise',
+                    'setup/setup-nix',
+                    'setup/setup-nix-mise',
+                    'setup/cache-openssl-buildrs',
+                    'setup/cleanup-runner',
+                    'windows/build-static-openssl',
+                    'windows/vs-ninja',
                 )
             ),
         ):
@@ -540,9 +540,9 @@ class CiWorkflows(unittest.TestCase):
         for path in (
             *(f".github/actions/legs/{u}/action.yml" for u in LEG_ACTIONS | {'db'}),
             '.github/workflows/main.yml',
-            '.github/workflows/cargo-publish.yml',
-            '.github/workflows/ansible.yml',
-            '.github/workflows/ansible-galaxy-publish.yml',
+            '.github/workflows/publish-cargo.yml',
+            '.github/workflows/test-ansible.yml',
+            '.github/workflows/publish-ansible-galaxy.yml',
             '.github/workflows/brand-new.yml',
             '.github/actions/brand-new/action.yml',
         ):
@@ -551,7 +551,7 @@ class CiWorkflows(unittest.TestCase):
 
 
 class Matrices(unittest.TestCase):
-    """outputs(): the legs main.yml feeds to test_all.yml."""
+    """outputs(): the legs main.yml feeds to test-all.yml."""
 
     def legs(self, files: list[str], **kwargs: object) -> list[dict[str, object]]:
         skipped, _ = ci_changes.classify(CFG, files)
@@ -588,7 +588,7 @@ class Matrices(unittest.TestCase):
             [
                 '.github/ci-paths.toml',
                 '.github/workflows/main.yml',
-                '.github/workflows/test_all.yml',
+                '.github/workflows/test-all.yml',
                 '.github/workflows/test-group.yml',
                 '.mise/scripts/dev/ci_changes.py',
             ]

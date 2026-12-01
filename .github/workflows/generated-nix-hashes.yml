@@ -1,8 +1,8 @@
 ---
 # Local reusable workflow — Update Nix vendor hashes.
 #
-# Runs on a Linux + macOS matrix, recomputes all Nix vendor hash files via
-# `mise run release:nix-update-hashes` (credential-free builders), publishes the result to `ref` through commit-generated.yml, and
+# Runs on a Linux + macOS matrix, recomputes all Nix vendor hash files by fetching only the vendor FODs (not building the binaries) via
+# `mise run release:nix-update-hashes` (credential-free builders), publishes the result to `ref` through generated-commit.yml, and
 # optionally dispatches packaging.yml on the same ref once both platform jobs
 # have completed.
 #
@@ -19,7 +19,7 @@
 # ──────────────────
 # workflow_dispatch — manual invocation on a branch; trigger_packaging=true by
 #                     default so packaging follows automatically.
-# release.yml       — Job 2: trigger_packaging=false (package-and-commit-sbom.yml
+# release.yml       — Job 2: trigger_packaging=false (generated-sbom.yml
 #                     owns packaging: it dispatches, waits and commits SBOMs).
 # nightly.yml       — trigger_packaging=false, for the same reason.
 # (packaging.yml does NOT call this workflow; it is a pure build workflow.)
@@ -129,11 +129,11 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-nix-mise
+      - uses: ./.github/actions/setup/setup-nix-mise
         with:
           extra-nix-config: http-connections = 8
 
-      - uses: ./.github/actions/install-rust
+      - uses: ./.github/actions/setup/install-rust
 
       - name: Probe that dependency code receives no release credential
         run: python3 .mise/scripts/dev/test_release_security.py --probe "$GITHUB_WORKSPACE"
@@ -166,7 +166,7 @@ jobs:
         runner: [ubuntu-24.04, macos-15]
     permissions:
       contents: read
-    uses: ./.github/workflows/commit-generated.yml
+    uses: ./.github/workflows/generated-commit.yml
     with:
       ref: ${{ inputs.ref || github.ref_name }}
       base-sha: ${{ needs.resolve-ref.outputs.sha }}

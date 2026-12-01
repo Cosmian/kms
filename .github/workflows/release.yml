@@ -7,7 +7,7 @@ name: Release
 #   1. Validates semver inputs and that the release tag does not exist yet.
 #   2. Runs the version-bump script (.mise/scripts/release/release.sh) in a
 #      credential-free builder job (prepare-build) that uploads a data patch.
-#   3. commit-generated.yml, the only job with PAT_TOKEN, applies that patch
+#   3. generated-commit.yml, the only job with PAT_TOKEN, applies that patch
 #      (exact file list) and creates "release/<new_version>" from develop
 #      (matching the git-flow model), or rebases onto the existing branch.
 #   4. The bumped versions are pushed on the release branch.
@@ -15,9 +15,9 @@ name: Release
 #      parallel to recompute all Nix vendor hashes (Linux writes server +
 #      linux-cli + UI wasm hashes; macOS writes darwin-cli + UI pnpm hashes)
 #      and commits the results.
-#   6. update-generated-docs.yml (after the Nix hashes) regenerates the docs,
+#   6. generated-docs.yml (after the Nix hashes) regenerates the docs,
 #      KMIP tables, CBOM, log index and sbom/licenses.txt and commits them.
-#   7. package-and-commit-sbom.yml dispatches packaging.yml on the release
+#   7. generated-sbom.yml dispatches packaging.yml on the release
 #      branch and polls until it completes (the packaging CI publishes SBOMs
 #      to package.cosmian.com at last_build/release/<new_version>).
 #   8. That same workflow retrieves the SBOMs from package.cosmian.com and
@@ -35,7 +35,7 @@ name: Release
 #   PAT_TOKEN — Personal Access Token with `repo` + `workflow` scopes.
 #               Required so that commits and tag pushes made by this workflow
 #               re-trigger other workflows (GITHUB_TOKEN pushes do not). Only
-#               Git-only jobs (commit-generated.yml, sync-branches) receive it.
+#               Git-only jobs (generated-commit.yml, sync-branches) receive it.
 #
 # Retry / recovery:
 #   Re-dispatching with the same inputs is safe as long as the tag has NOT
@@ -152,9 +152,9 @@ jobs:
             exit 1
           fi
 
-      - uses: ./.github/actions/install-rust
+      - uses: ./.github/actions/setup/install-rust
 
-      - uses: ./.github/actions/install-mise
+      - uses: ./.github/actions/setup/install-mise
 
       - name: Probe that dependency code receives no release credential
         run: python3 .mise/scripts/dev/test_release_security.py --probe "$GITHUB_WORKSPACE"
@@ -262,7 +262,7 @@ jobs:
     needs: prepare-build
     permissions:
       contents: read
-    uses: ./.github/workflows/commit-generated.yml
+    uses: ./.github/workflows/generated-commit.yml
     with:
       ref: release/${{ inputs.new_version }}
       base-sha: ${{ needs.prepare-build.outputs.base_sha }}
@@ -321,7 +321,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   # Job 2 — Recompute Nix vendor hashes (matrix: Linux + macOS)
   #
-  # Delegated to the local reusable workflow nix-update-hashes.yml.
+  # Delegated to the local reusable workflow generated-nix-hashes.yml.
   # See that file for the full hash-file split by platform and idempotency notes.
   # ─────────────────────────────────────────────────────────────────────────────
   update-nix-hashes:
@@ -329,11 +329,11 @@ jobs:
       contents: read
     name: Update Nix vendor hashes
     needs: prepare
-    uses: ./.github/workflows/nix-update-hashes.yml
+    uses: ./.github/workflows/generated-nix-hashes.yml
     with:
       ref: ${{ needs.prepare.outputs.ref }}
       new_version: ${{ inputs.new_version }}
-      # package-and-commit-sbom.yml dispatches packaging itself (with polling +
+      # generated-sbom.yml dispatches packaging itself (with polling +
       # SBOM retrieval), so the reusable workflow must NOT dispatch it again.
       trigger_packaging: false
     secrets:
@@ -342,7 +342,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   # Job 2b — Regenerate docs, CBOM, licenses and log index.
   #
-  # Delegated to the local reusable workflow update-generated-docs.yml.
+  # Delegated to the local reusable workflow generated-docs.yml.
   # Sequenced after update-nix-hashes so the two do not push to the release
   # branch concurrently (both still rebase before pushing, but this avoids the
   # race in the common case).
@@ -352,7 +352,7 @@ jobs:
       contents: read
     name: Update generated docs
     needs: [prepare, update-nix-hashes]
-    uses: ./.github/workflows/update-generated-docs.yml
+    uses: ./.github/workflows/generated-docs.yml
     with:
       ref: ${{ needs.prepare.outputs.ref }}
       new_version: ${{ inputs.new_version }}
@@ -362,7 +362,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   # Job 3 — Dispatch packaging CI, wait for it, retrieve and commit SBOMs.
   #
-  # Delegated to the local reusable workflow package-and-commit-sbom.yml.
+  # Delegated to the local reusable workflow generated-sbom.yml.
   # The SBOMs are published at:
   #   package.cosmian.com/kms/last_build/release/<new_version>/sbom/
   # ─────────────────────────────────────────────────────────────────────────────
@@ -371,7 +371,7 @@ jobs:
       contents: read
     name: Package & commit SBOM
     needs: [prepare, update-nix-hashes, update-generated-docs]
-    uses: ./.github/workflows/package-and-commit-sbom.yml
+    uses: ./.github/workflows/generated-sbom.yml
     with:
       ref: ${{ needs.prepare.outputs.ref }}
       new_version: ${{ inputs.new_version }}
