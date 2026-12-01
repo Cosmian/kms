@@ -4320,6 +4320,13 @@ impl Session {
         Ok(Some(extractable == CK_TRUE))
     }
 
+    /// Whether an object with this `CKA_ID` or `CKA_LABEL` exists. Unlike
+    /// [`Self::get_object_handle`], a lookup failure is an error, not "not found".
+    pub fn object_exists(&self, object_id: &[u8]) -> HResult<bool> {
+        Ok(self.object_handles_cache.get(object_id)?.is_some()
+            || !self.find_by_id_or_label(object_id)?.is_empty())
+    }
+
     /// Read a boolean attribute of an object; `None` when the HSM does not return it.
     fn read_bool_attribute(
         &self,

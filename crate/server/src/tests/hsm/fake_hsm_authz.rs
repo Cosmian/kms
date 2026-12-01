@@ -363,6 +363,9 @@ impl HSM for FakeHsm {
         _slot_id: usize,
         key_id: &[u8],
     ) -> InterfaceResult<Option<KeyProvenance>> {
+        if key_id == b"unreachable_kek" {
+            return Err(InterfaceError::Default("HSM lookup failed".to_owned()));
+        }
         Ok(self
             .keys
             .contains_key(key_id)
@@ -438,6 +441,15 @@ async fn kek_provenance_accepts_a_sealed_local_key() -> KResult<()> {
 #[tokio::test]
 async fn kek_provenance_accepts_a_kek_that_does_not_exist_yet() -> KResult<()> {
     kek_provenance_check("hsm::0::future_kek", |p| p.extractable = Some(true)).await
+}
+
+#[tokio::test]
+async fn kek_provenance_refuses_when_the_hsm_lookup_fails() -> KResult<()> {
+    let err = kek_provenance_check("hsm::0::unreachable_kek", |_| {})
+        .await
+        .expect_err("a failed HSM lookup must not be read as a missing KEK");
+    assert!(err.to_string().contains("HSM lookup failed"), "{err}");
+    Ok(())
 }
 
 #[tokio::test]

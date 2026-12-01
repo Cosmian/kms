@@ -576,6 +576,9 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
     ) -> InterfaceResult<Option<KeyProvenance>> {
         let key_id = key_id.to_vec();
         self.with_session(slot_id, false, move |_, session| {
+            if !session.object_exists(&key_id)? {
+                return Ok(None);
+            }
             let handle = session.get_object_handle(&key_id)?;
             Ok(Some(session.get_key_provenance(handle)?))
         })

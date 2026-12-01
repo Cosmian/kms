@@ -382,22 +382,14 @@ pub(crate) async fn ensure_kek_provenance(kms: &KMS) -> KResult<()> {
     let oracle = oracles.get(prefix).ok_or_else(|| {
         KmsError::InvalidRequest(format!("unknown crypto oracle prefix: {prefix}"))
     })?;
-    if !matches!(oracle.get_key_type(kek).await, Ok(Some(_))) {
+    let Some(provenance) = oracle.get_key_provenance(kek).await.map_err(|e| {
+        KmsError::ServerError(format!(
+            "key_encryption_key {kek}: cannot verify that the key never leaves the HSM: {e}"
+        ))
+    })?
+    else {
         return Ok(());
-    }
-    let provenance = oracle
-        .get_key_provenance(kek)
-        .await
-        .map_err(|e| {
-            KmsError::ServerError(format!(
-                "key_encryption_key {kek}: cannot verify that the key never leaves the HSM: {e}"
-            ))
-        })?
-        .ok_or_else(|| {
-            KmsError::ServerError(format!(
-                "key_encryption_key {kek}: key not found in the HSM"
-            ))
-        })?;
+    };
     let violations = provenance.violations();
     if !violations.is_empty() {
         return Err(KmsError::ServerError(format!(
