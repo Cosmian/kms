@@ -110,6 +110,7 @@
     - [S/MIME Email encryption](integrations/smime.md)
   - [Secrets management]()
     - [OpenBao (auto-unseal and KV store)](integrations/openbao.md)
+    - [SOPS (Vault Transit and OpenPGP)](integrations/sops.md)
     - [HashiCorp Vault auto-unseal](integrations/hashicorp_vault_auto_unseal.md)
   - [Zero Trust M2M (SPIRE / SPIFFE)]()
     - [Vault-compatible integration](integrations/spire_spiffe.md)

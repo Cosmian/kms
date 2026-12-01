@@ -488,4 +488,4 @@ Check, in this order: the password in the credential `SECRET`, the `realm` of `[
 
 ### Provider ignores `config.toml`
 
-An unparseable `config.toml` makes the provider silently fall back to its defaults, which have no KMS configured, and log a `WARNING` in the EKM log file. Fix the TOML syntax and restart SQL Server.
+An unparsable `config.toml` makes the provider silently fall back to its defaults, which have no KMS configured, and log a `WARNING` in the EKM log file. Fix the TOML syntax and restart SQL Server.
