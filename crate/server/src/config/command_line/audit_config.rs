@@ -234,8 +234,9 @@ pub struct AuditConfig {
 #[derive(Args, Deserialize, Serialize, Clone)]
 #[serde(default)]
 pub struct AuditCheckpointConfig {
-    /// UID of the EC private key that signs checkpoints (ECDSA, SHA-256).
+    /// UID of the private key that signs checkpoints (EC, RSA, Ed25519 or ML-DSA).
     ///
+    /// EC keys sign with ECDSA over SHA-256; ML-DSA keys (FIPS 204) sign the raw message.
     /// Setting it enables checkpoints. The key must be usable for Sign by the server's
     /// default username (`--default-username`). Verify with `ckms audit verify
     /// --checkpoint-key <public key PEM>`.
@@ -292,6 +293,23 @@ impl std::fmt::Debug for AuditCheckpointConfig {
             )
             .finish()
     }
+}
+
+/// Checks a TSA URL: `http(s)://` only, and no `user:password@` (credentials would leak into
+/// logs, `Debug` output and the audit chain). Shared by the server and the configuration wizard.
+pub fn validate_tsa_url(url: &str) -> Result<(), &'static str> {
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+        .ok_or("must be an http:// or https:// URL")?;
+    if rest
+        .split(['/', '?', '#'])
+        .next()
+        .is_some_and(|a| a.contains('@'))
+    {
+        return Err("must not contain credentials (user:password@)");
+    }
+    Ok(())
 }
 
 /// Replaces the `user:password@` part of a URL authority with `***@`.
