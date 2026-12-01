@@ -16,6 +16,7 @@ HOME_DIR="${HOME:?HOME not set}"
 # Source proteccio config if available
 PROTECCIO_CONFIG="${HOME_DIR}/.cosmian/proteccio.sh"
 if [ -f "$PROTECCIO_CONFIG" ]; then
+  # Site-specific config path, not available at lint time.
   # shellcheck source=/dev/null
   source "$PROTECCIO_CONFIG"
 fi
