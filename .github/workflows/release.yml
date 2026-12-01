@@ -442,9 +442,10 @@ jobs:
           if [ "$MAIN_VERSION" = "$TAG" ]; then
             echo "main is already at $TAG — merge already done in a previous run, skipping."
           else
-            # --no-ff creates an explicit merge commit on main for visibility.
-            git merge --no-ff "origin/$RELEASE_BRANCH" \
-              -m "build: merge $RELEASE_BRANCH into main"
+            # main may not contain the helper yet; use the release branch copy.
+            # The script is Git-only (merge/read-tree/commit): it runs no build.
+            git show "origin/$RELEASE_BRANCH:.mise/scripts/release/merge_into_main.sh" \
+              | bash -s -- "origin/$RELEASE_BRANCH"
             git_auth push origin main
             echo "Merged '$RELEASE_BRANCH' into 'main'."
           fi
