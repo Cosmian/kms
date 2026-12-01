@@ -125,6 +125,9 @@ pub(crate) async fn delete_attribute(
                 Attribute::Name(name) => {
                     if let Some(names) = &mut attributes.name {
                         names.retain(|n| n != &name);
+                        if names.is_empty() {
+                            attributes.name = None;
+                        }
                     }
                 }
                 Attribute::VendorAttribute(vendor_attribute) => {
