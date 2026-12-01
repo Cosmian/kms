@@ -1753,6 +1753,7 @@ fn generate_owner_conf_from_opts(
         print_json: None,
         vendor_id: VENDOR_ID_COSMIAN.to_owned(),
         pkcs11_use_pin_as_access_token: None,
+        kmip_version: None,
     })
 }
 

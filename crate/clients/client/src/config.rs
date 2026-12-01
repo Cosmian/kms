@@ -44,6 +44,11 @@ pub struct KmsClientConfig {
     /// When absent or `false`, `C_Login` is a no-op (backward-compatible default).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pkcs11_use_pin_as_access_token: Option<bool>,
+    /// The KMIP protocol version to use for requests (e.g. `2_1`, `3_0`, `1_4`).
+    /// Determines which `/kmip/X_Y` endpoint is targeted.
+    /// Defaults to `2_1` when not set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kmip_version: Option<String>,
 }
 
 impl KmsClientConfig {
@@ -63,6 +68,7 @@ impl Default for KmsClientConfig {
             print_json: None,
             vendor_id: Self::default_vendor_id(),
             pkcs11_use_pin_as_access_token: None,
+            kmip_version: None,
         }
     }
 }

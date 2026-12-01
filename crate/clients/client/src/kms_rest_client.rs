@@ -1054,7 +1054,10 @@ impl KmsClient {
         O: Serialize + Sync,
         R: serde::de::DeserializeOwned + Sized + 'static,
     {
-        self.send_ttlv_request("/kmip/2_1", kmip_request).await
+        // `kmip_version` (e.g. `3_0`) selects the `/kmip/X_Y` endpoint; defaults to 2.1
+        let version = self.config.kmip_version.as_deref().unwrap_or("2_1");
+        self.send_ttlv_request(&format!("/kmip/{version}"), kmip_request)
+            .await
     }
 
     pub async fn post_message(

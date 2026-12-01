@@ -120,6 +120,16 @@ pub struct Cli {
     #[arg(long)]
     pub print_json: bool,
 
+    /// The KMIP protocol version to use (e.g. `2_1`, `3_0`, `1_4`).
+    /// Determines which `/kmip/X_Y` endpoint the client targets.
+    /// Defaults to `2_1`.
+    #[arg(
+        long,
+        env = "CKMS_KMIP_VERSION",
+        value_parser = ["1_0", "1_1", "1_2", "1_3", "1_4", "2_0", "2_1", "3_0"]
+    )]
+    pub kmip_version: Option<String>,
+
     /// Allow to connect using a self-signed cert or untrusted cert chain
     ///
     /// `accept_invalid_certs` is useful if the CLI needs to connect to an HTTPS
@@ -194,6 +204,9 @@ pub async fn ckms_main() -> CosmianResult<()> {
         config.kms_config.http_config.accept_invalid_certs = true;
     }
     config.kms_config.print_json = Some(cli.print_json);
+    if cli.kmip_version.is_some() {
+        config.kms_config.kmip_version.clone_from(&cli.kmip_version);
+    }
 
     update_headers_config(&mut config, &cli.headers);
     update_proxy_config(&mut config, &cli.proxy)?;

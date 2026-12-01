@@ -458,7 +458,6 @@ Crate path: `crate/server`
 | `info` | `KMS HTTP server configured with {http_workers} worker thread(s)` | `src/start_kms_server.rs` | `http_workers` | - |
 | `debug` | `POST /kmip {}.{} Binary. Request: {:?} {}` | `src/routes/kmip/handlers.rs` | - | - |
 | `debug` | `POST /kmip {}.{} JSON. Request: {:?} {}` | `src/routes/kmip/handlers.rs` | - | - |
-| `debug` | `POST /kmip/2_1. Request: {:?} {}` | `src/routes/kmip/handlers.rs` | - | - |
 | `warn` | `JOSE CEK cache insert error for {uid}: {e}` | `src/routes/jose/cek_cache.rs` | `uid`, `e` | - |
 | `warn` | `JOSE CEK cache peek error for {uid}: {e}` | `src/routes/jose/cek_cache.rs` | `uid`, `e` | - |
 | `warn` | `JOSE CEK cache: failed to construct KMIP SymmetricKey: {e}` | `src/routes/jose/cek_cache.rs` | `e` | - |
@@ -831,6 +830,7 @@ Crate path: `crate/server`
 | `info` | `bound {bound} stored objects to their row ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`, `failed` | - |
 | `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `debug` | `Azure EKM: key '{key_name}' resolved to '{}' for user {user}` | `src/routes/azure_ekm/handlers.rs` | `key_name`, `user` | - |
+| `debug` | `POST /kmip/{major}_{minor}. Request: {:?} {}` | `src/routes/kmip/handlers.rs` | `major`, `minor` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1118,6 +1118,15 @@ Crate path: `crate/kmip`
 | `trace` | `... Seq element added, the current parent now has {} children` | `src/ttlv/kmip_ttlv_serializer.rs` | - | - |
 | `trace` | `... text string: value of {} chars` | `src/ttlv/kmip_ttlv_deserializer/deserializer.rs` | - | - |
 | `trace` | `visit_str: {} chars` | `src/ttlv/deserialize.rs` | - | - |
+| `trace` | `===> KeyMaterial: Deserializing Bytes String for key format type: {:?}` | `src/kmip_3_0/kmip_data_structures.rs` | - | ×2 in this file |
+| `trace` | `===> KeyMaterial: Deserializing Structure for key format type: {f:?}` | `src/kmip_3_0/kmip_data_structures.rs` | `f` | - |
+| `trace` | `==> Deserializing KeyBlock` | `src/kmip_3_0/kmip_data_structures.rs` | - | - |
+| `trace` | `Checking usage mask authorization {:?} for flag: {:?}` | `src/kmip_3_0/kmip_attributes.rs` | - | - |
+| `trace` | `MessageBatchItem operation: {operation:?}` | `src/kmip_3_0/kmip_messages.rs` | `operation` | - |
+| `trace` | `MessageBatchItem request payload: {request_payload}` | `src/kmip_3_0/kmip_messages.rs` | `request_payload` | - |
+| `trace` | `MessageResponseBatchItem operation: {operation:?}` | `src/kmip_3_0/kmip_messages.rs` | `operation` | - |
+| `trace` | `MessageResponseBatchItem response payload: {response_payload}` | `src/kmip_3_0/kmip_messages.rs` | `response_payload` | - |
+| `trace` | `Object Visitor: visit_map: key: {key:?},` | `src/kmip_3_0/kmip_objects.rs` | `key` | - |
 
 ### `cosmian_kms_interfaces`
 

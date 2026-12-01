@@ -18,6 +18,10 @@ or contact the Cosmian support team on Discord https://discord.com/invite/7kPMNt
 
 Possible values:  `"true", "false"`
 
+`--kmip-version <KMIP_VERSION>` The KMIP protocol version to use (e.g. `2_1`, `3_0`, `1_4`). Determines which `/kmip/X_Y` endpoint the client targets. Defaults to `2_1`
+
+Possible values:  `"1_0", "1_1", "1_2", "1_3", "1_4", "2_0", "2_1", "3_0"`
+
 `--accept-invalid-certs <ACCEPT_INVALID_CERTS>` Allow to connect using a self-signed cert or untrusted cert chain
 
 Possible values:  `"true", "false"`
