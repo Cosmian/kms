@@ -2,7 +2,7 @@
 # (.mise/scripts/dev/ci_changes.py), whose JSON list of skipped units gates the jobs.
 # - Every pattern is a Python regex compiled with re.VERBOSE (whitespace and `# comments` ignored) and
 #   applied with re.search to each repo-relative path the PR changes (renames list old and new path).
-# - `full`: one matching file runs every unit.
+# - `full`: one matching file runs every unit. `docker-compose.yml` is in `full` but a change confined to services listed in `[compose]` runs only their units.
 # - A unit runs when a changed file matches one of its `sets` or its `files`.
 # - `strict = true`: the unit runs only when its own `sets`/`files` match; `full` and unmatched files never force it.
 # - A changed file matching no unit must match `ignore`, otherwise every unit runs (fail-safe for new paths).
@@ -522,3 +522,18 @@ setup = "windows"
 runners = ["windows-2022"]
 timeout = 60
 no-fork-pr = true
+
+# docker-compose.yml: a change that stays inside service blocks runs only the units listed here for those services.
+# A change outside the service blocks (x- anchors, volumes, networks), in a service not listed here, or a file
+# added or deleted, stays in `full` (runs everything). List only services whose consumers are all known.
+[compose]
+percona-pg-tde = ["interop:percona-pg-tde"]
+mariadb = ["db:mariadb"]
+mysql-mtls = ["db:mysql"]
+postgres-mtls = ["db:psql"]
+pg-failover-1 = ["db:psql"]
+pg-failover-2 = ["db:psql"]
+pgedge-1 = ["db:pgedge", "db:multi-region-guards"]
+pgedge-2 = ["db:pgedge", "db:multi-region-guards"]
+galera-1 = ["db:galera", "db:multi-region-guards"]
+galera-2 = ["db:galera", "db:multi-region-guards"]

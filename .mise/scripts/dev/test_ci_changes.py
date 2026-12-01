@@ -298,15 +298,9 @@ class Database(unittest.TestCase):
             },
         )
 
-    def test_server_test_and_compose_change_runs_every_db_leg(self) -> None:
-        # docker-compose.yml matches `full`: every Rust DB leg runs the workspace tests on its backend.
-        self.assertLessEqual(
-            DB_LEGS | {'db:sqlite'},
-            run(
-                'crate/server/src/tests/ttlv_tests/integrations/postgres.rs',
-                'docker-compose.yml',
-            ),
-        )
+    def test_unattributed_compose_change_runs_every_db_leg(self) -> None:
+        # docker-compose.yml matches `full`: without an attribution every DB leg runs.
+        self.assertEqual(run('docker-compose.yml'), EVERYTHING - CFG.strict)
 
     def test_mysql_store_runs_all_three_mysql_flavours(self) -> None:
         self.assertEqual(
@@ -340,6 +334,62 @@ class Database(unittest.TestCase):
 
     def test_db_task_script_runs_its_leg_only(self) -> None:
         self.assertEqual(run('.mise/tasks/test/db/psql'), {'db:psql'})
+
+
+class ComposeAttribution(unittest.TestCase):
+    OLD = (
+        'x-anchor: &a {}\n'
+        'services:\n'
+        '  mariadb:\n'
+        '    image: mariadb:1\n'
+        '  curl:\n'
+        '    image: curl:1\n'
+        '  postgres:\n'
+        '    image: postgres:1\n'
+        '\n'
+        'volumes:\n'
+        '  data:\n'
+    )
+
+    def units(self, new: str) -> set[str] | None:
+        return ci_changes.compose_units(CFG, self.OLD, new)
+
+    def test_service_added_after_the_last_one(self) -> None:
+        new = self.OLD.replace(
+            '\nvolumes:', '  percona-pg-tde:\n    image: p:1\n\nvolumes:'
+        )
+        self.assertEqual(self.units(new), {'interop:percona-pg-tde'})
+
+    def test_listed_services_trigger_their_units(self) -> None:
+        one = self.OLD.replace('mariadb:1', 'mariadb:2')
+        self.assertEqual(self.units(one), {'db:mariadb'})
+        two = one.replace('\nvolumes:', '  pgedge-1:\n    image: e:1\n\nvolumes:')
+        self.assertEqual(
+            self.units(two), {'db:mariadb', 'db:pgedge', 'db:multi-region-guards'}
+        )
+
+    def test_unattributable_change_is_none(self) -> None:
+        self.assertIsNone(self.units(self.OLD.replace('postgres:1', 'postgres:2')))
+        self.assertIsNone(self.units(self.OLD.replace('data:', 'other:')))
+        self.assertIsNone(self.units(self.OLD.replace('&a {}', '&a {x: 1}')))
+
+    def test_blank_line_change_triggers_nothing(self) -> None:
+        self.assertEqual(self.units(self.OLD.replace('\n\n', '\n\n\n')), set())
+
+    def test_classify_wiring(self) -> None:
+        unit = {'interop:percona-pg-tde'}
+        skipped, _ = ci_changes.classify(CFG, ['docker-compose.yml'], unit)
+        self.assertEqual(EVERYTHING - set(skipped), unit)
+        skipped, _ = ci_changes.classify(
+            CFG, ['docker-compose.yml', 'Cargo.lock'], unit
+        )
+        self.assertEqual(EVERYTHING - set(skipped), run('Cargo.lock'))
+
+    def test_listed_services_exist_in_the_real_file(self) -> None:
+        services = ci_changes.split_compose(
+            (ci_changes.REPO / 'docker-compose.yml').read_text()
+        )[1]
+        self.assertLessEqual(CFG.compose.keys(), services.keys())
 
 
 class FeatureCrates(unittest.TestCase):
@@ -1020,6 +1070,9 @@ class LoadConfig(unittest.TestCase):
     def test_missing_ignore_and_units_are_rejected(self) -> None:
         self.rejects("full = 'x'\n[units.a]\nfiles = 'x'\n")
         self.rejects("full = 'x'\nignore = 'y'\n")
+        self.rejects(
+            "full = 'x'\nignore = 'y'\n[units.a]\nfiles = 'x'\n[compose]\ns = ['nope']\n"
+        )
 
     def test_set_may_be_used_by_several_units_and_units_keep_file_order(self) -> None:
         cfg = load(MINI)
