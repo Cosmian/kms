@@ -120,8 +120,8 @@ pub struct Cli {
     #[arg(long)]
     pub print_json: bool,
 
-    /// The KMIP protocol version to use (e.g. `2_1`, `3_0`, `1_4`).
-    /// Determines which `/kmip/X_Y` endpoint the client targets.
+    /// The KMIP version whose `/kmip/X_Y` endpoint the client targets (`1_0` to `3_0`).
+    /// Requests are still encoded as KMIP 2.1; the server only checks the operation exists in that major.
     /// Defaults to `2_1`.
     #[arg(
         long,
