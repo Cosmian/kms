@@ -11,6 +11,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -66,6 +67,8 @@
   </g>
   <g id="labels">
     <text class="lbl" x="410.0" y="88" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">clear_cache(&quot;key-1&quot;)</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
     <text class="nt" x="749" y="150" text-anchor="middle">Entry removed</text>
     <text class="nt" x="512" y="202" text-anchor="middle">Next get_unwrapped() triggers crypto unwrap</text>
   </g>

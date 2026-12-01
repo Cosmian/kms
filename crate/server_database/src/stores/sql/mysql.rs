@@ -30,8 +30,9 @@ use crate::{
     migrate_block_cipher_mode_if_needed,
     stores::{
         migrate::{
-            DbParameters, MIGRATION_LOCK_TIMEOUT, Migrate, MigrationStep, certificate_serial_tag,
-            synced_state_json, wait_for_migration_lock,
+            DbParameters, MIGRATION_LOCK_TIMEOUT, Migrate, MigrationStep, STATE_SYNC_BATCH,
+            certificate_serial_tag, is_last_state_sync_batch, synced_state_json,
+            wait_for_migration_lock,
         },
         mysql_queries,
         sql::{
@@ -359,34 +360,46 @@ impl MySqlPool {
         Ok(())
     }
 
-    /// Same autocommit shape as the wrapping-key backfill; the sync is idempotent.
+    /// Autocommit per batch (keyset pagination on `id`); the sync is idempotent, so an
+    /// interrupted run resumes and the marker is set only after the last batch.
     async fn sync_stored_state(&self) -> DbResult<()> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
         let update_sql = get_mysql_query!("update-object-state-json");
-        let rows: Vec<(String, String, Value, String, String)> = conn
-            .query(get_mysql_query!("select-objects-state-sync"))
-            .await
-            .map_err(DbError::from)?;
-        for (id, object_json, attributes, state, attributes_text) in rows {
-            if let Some((object, synced)) =
-                synced_state_json(&id, &state, &object_json, attributes.clone())
-            {
-                conn.exec_drop(
-                    update_sql,
-                    (
-                        object,
-                        synced.to_string(),
-                        &id,
-                        &object_json,
-                        &attributes_text,
-                        &state,
-                    ),
+        let mut after = String::new();
+        loop {
+            let rows: Vec<(String, String, Value, String, String)> = conn
+                .exec(
+                    get_mysql_query!("select-objects-state-sync"),
+                    (&after, STATE_SYNC_BATCH),
                 )
                 .await
                 .map_err(DbError::from)?;
+            let last_batch = is_last_state_sync_batch(rows.len());
+            let last_id = rows.last().map(|row| row.0.clone());
+            for (id, object_json, attributes, state, attributes_text) in rows {
+                if let Some((object, synced)) =
+                    synced_state_json(&id, &state, &object_json, attributes.clone())
+                {
+                    conn.exec_drop(
+                        update_sql,
+                        (
+                            object,
+                            synced.to_string(),
+                            &id,
+                            &object_json,
+                            &attributes_text,
+                            &state,
+                        ),
+                    )
+                    .await
+                    .map_err(DbError::from)?;
+                }
+            }
+            match last_id {
+                Some(id) if !last_batch => after = id,
+                _ => return Ok(()),
             }
         }
-        Ok(())
     }
 
     /// Same autocommit shape as the wrapping-key backfill; `INSERT IGNORE` keeps it idempotent.

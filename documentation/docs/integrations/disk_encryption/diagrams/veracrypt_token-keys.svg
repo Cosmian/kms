@@ -108,17 +108,25 @@
     <circle cx="388" cy="160" r="10" fill="#f14611"/>
     <text class="num" x="388" y="164" text-anchor="middle">2</text>
     <text class="lbl" x="543.3" y="196" text-anchor="middle">Keys and their tags</text>
+    <circle cx="693.7" cy="204" r="10" fill="#f14611"/>
+    <text class="num" x="693.7" y="208" text-anchor="middle">3</text>
     <text class="lbl" x="276.7" y="232" text-anchor="middle">Token files, labelled by</text>
     <text class="lbl" x="276.7" y="248" text-anchor="middle">their first user tag (vol1)</text>
+    <circle cx="432" cy="256" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="260" text-anchor="middle">4</text>
     <text class="lbl" x="276.7" y="284" text-anchor="middle">Read token file</text>
     <text class="lbl" x="276.7" y="300" text-anchor="middle">token://slot/1/file/vol1</text>
     <circle cx="121.3" cy="308" r="10" fill="#f14611"/>
-    <text class="num" x="121.3" y="312" text-anchor="middle">3</text>
+    <text class="num" x="121.3" y="312" text-anchor="middle">5</text>
     <text class="lbl" x="543.3" y="336" text-anchor="middle">Get key (Get access</text>
     <text class="lbl" x="543.3" y="352" text-anchor="middle">granted to machine CN)</text>
     <circle cx="388" cy="360" r="10" fill="#f14611"/>
-    <text class="num" x="388" y="364" text-anchor="middle">4</text>
+    <text class="num" x="388" y="364" text-anchor="middle">6</text>
     <text class="lbl" x="543.3" y="396" text-anchor="middle">Key material</text>
+    <circle cx="693.7" cy="404" r="10" fill="#f14611"/>
+    <text class="num" x="693.7" y="408" text-anchor="middle">7</text>
     <text class="lbl" x="276.7" y="440" text-anchor="middle">Token file data (CKO_DATA)</text>
+    <circle cx="432" cy="448" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="452" text-anchor="middle">8</text>
   </g>
 </svg>

@@ -565,6 +565,7 @@ impl RedisWithFindex {
     /// [`crate::stores::migrate::sync_state_json`]). Only changed records are rewritten, through
     /// the normal atomic path so tags and Findex keywords stay untouched.
     pub(crate) async fn sync_stored_state(&self) -> DbResult<()> {
+        // shortcut: loads every object into memory, as the other Redis migration steps do; page it if a Redis deployment exceeds the pod memory.
         for (uid, db_object) in self.objects_db.scan_all_objects().await? {
             let column = db_object.state;
             let mut object = db_object.object;

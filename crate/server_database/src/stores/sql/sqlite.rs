@@ -39,8 +39,9 @@ use crate::{
     migrate_block_cipher_mode_if_needed,
     stores::{
         migrate::{
-            DbParameters, MIGRATION_LOCK_TIMEOUT, Migrate, MigrationStep, certificate_serial_tag,
-            synced_state_json, wait_for_migration_lock,
+            DbParameters, MIGRATION_LOCK_TIMEOUT, Migrate, MigrationStep, STATE_SYNC_BATCH,
+            certificate_serial_tag, is_last_state_sync_batch, synced_state_json,
+            wait_for_migration_lock,
         },
         pgsql_queries, sqlite_queries,
     },
@@ -478,55 +479,77 @@ impl SqlitePool {
         .await
     }
 
-    /// The scan and updates share a transaction, so an interrupted run leaves nothing half-synced.
+    /// Each batch (keyset pagination on `id`) commits on its own; the step is idempotent, so an
+    /// interrupted run resumes and the marker is set only after the last batch.
     async fn sync_stored_state(&self) -> DbResult<()> {
         let select_sql = get_sqlite_query!("select-objects-state-sync");
         let update_sql = get_sqlite_query!("update-object-state-json");
-        retry_on_transient_lock(|| async {
-            self.writer
-                .call(
-                    move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
-                        let tx = c.transaction()?;
-                        let rows: Vec<(String, String, String, String)> = {
-                            let mut stmt = tx.prepare(select_sql)?;
-                            let mut rows = stmt.query([])?;
-                            let mut out = Vec::new();
-                            while let Some(row) = rows.next()? {
-                                out.push((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?));
-                            }
-                            out
-                        };
-                        for (id, object_json, attributes_json, state) in &rows {
-                            let Ok(attributes) = serde_json::from_str(attributes_json) else {
-                                tracing::warn!(
-                                    uid = %id,
-                                    "state sync: skipping object with unparsable attributes"
-                                );
-                                continue;
-                            };
-                            if let Some((object, attributes)) =
-                                synced_state_json(id, state, object_json, attributes)
-                            {
-                                tx.execute(
-                                    update_sql,
-                                    rusqlite::params![
-                                        object,
-                                        attributes.to_string(),
-                                        id,
-                                        object_json,
-                                        attributes_json,
-                                        state
-                                    ],
-                                )?;
-                            }
-                        }
-                        tx.commit()?;
-                        Ok(())
-                    },
-                )
-                .await
-        })
-        .await
+        let mut after = String::new();
+        loop {
+            let next = retry_on_transient_lock(|| {
+                let after = after.clone();
+                async move {
+                    self.writer
+                        .call(
+                            move |c: &mut rusqlite::Connection| -> Result<Option<String>, rusqlite::Error> {
+                                let tx = c.transaction()?;
+                                let rows: Vec<(String, String, String, String)> = {
+                                    let mut stmt = tx.prepare(select_sql)?;
+                                    let mut rows =
+                                        stmt.query(rusqlite::params![after, STATE_SYNC_BATCH])?;
+                                    let mut out = Vec::new();
+                                    while let Some(row) = rows.next()? {
+                                        out.push((
+                                            row.get(0)?,
+                                            row.get(1)?,
+                                            row.get(2)?,
+                                            row.get(3)?,
+                                        ));
+                                    }
+                                    out
+                                };
+                                for (id, object_json, attributes_json, state) in &rows {
+                                    let Ok(attributes) = serde_json::from_str(attributes_json)
+                                    else {
+                                        tracing::warn!(
+                                            uid = %id,
+                                            "state sync: skipping object with unparsable attributes"
+                                        );
+                                        continue;
+                                    };
+                                    if let Some((object, attributes)) =
+                                        synced_state_json(id, state, object_json, attributes)
+                                    {
+                                        tx.execute(
+                                            update_sql,
+                                            rusqlite::params![
+                                                object,
+                                                attributes.to_string(),
+                                                id,
+                                                object_json,
+                                                attributes_json,
+                                                state
+                                            ],
+                                        )?;
+                                    }
+                                }
+                                tx.commit()?;
+                                Ok(if is_last_state_sync_batch(rows.len()) {
+                                    None
+                                } else {
+                                    rows.last().map(|row| row.0.clone())
+                                })
+                            },
+                        )
+                        .await
+                }
+            })
+            .await?;
+            match next {
+                Some(id) => after = id,
+                None => return Ok(()),
+            }
+        }
     }
 
     async fn backfill_certificate_serial_tags(&self) -> DbResult<()> {

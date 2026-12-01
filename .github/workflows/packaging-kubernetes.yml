@@ -20,8 +20,9 @@ on:
 
   pull_request:
     paths:
-      - .github/actions/install-mise/**
-      - .github/actions/setup-nix-mise/**
+      - .github/actions/setup/install-mise/**
+      - .github/actions/setup/setup-nix-mise/**
+      - .github/actions/k8s/setup-helm-minikube/**
       - .github/workflows/packaging-kubernetes.yml
       - .mise/lib/k8s.sh
       - .mise/tasks/build/k8s-*
@@ -51,15 +52,10 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/setup-nix-mise
+      - uses: ./.github/actions/setup/setup-nix-mise
         with:
           cleanup-runner: 'true'
           extra-nix-config: http-connections = 8
-
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          df -h
 
       - name: Build k8s binaries and ckms via Nix
         run: mise run build:k8s-bins
@@ -88,14 +84,10 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/setup-nix-mise
+      - uses: ./.github/actions/setup/setup-nix-mise
         with:
+          cleanup-runner: 'true'
           extra-nix-config: http-connections = 8
-
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          df -h
 
       - name: Build Operator image
         run: mise run build:k8s-operator-image
@@ -137,10 +129,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/install-mise
-
-      - name: Install Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+      - uses: ./.github/actions/setup/install-mise
 
       - name: Download prebuilt binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -154,15 +143,10 @@ jobs:
             target/release/kubernetes-kms-plugin \
             target/release/ckms
 
-      - name: Start Minikube
-        uses: medyagh/setup-minikube@e9e035a86bbc3caea26a450bd4dbf9d0c453682e # v0.0.21
-        with:
-          driver: docker
-          kubernetes-version: v1.32.0
+      - name: Install Helm and start Minikube
+        uses: ./.github/actions/k8s/setup-helm-minikube
 
       - name: Run ${{ matrix.scenario }} E2E
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
         run: mise run ${{ matrix.task }}
 
   # ── E2E: operator + CSI provider (Docker images inside Minikube) ─────────────
@@ -195,10 +179,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/install-mise
-
-      - name: Install Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+      - uses: ./.github/actions/setup/install-mise
 
       - name: Download prebuilt binaries (ckms fixture helper)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -215,15 +196,10 @@ jobs:
       - name: Make binaries executable
         run: chmod +x target/release/ckms
 
-      - name: Start Minikube
-        uses: medyagh/setup-minikube@e9e035a86bbc3caea26a450bd4dbf9d0c453682e # v0.0.21
-        with:
-          driver: docker
-          kubernetes-version: v1.32.0
+      - name: Install Helm and start Minikube
+        uses: ./.github/actions/k8s/setup-helm-minikube
 
       - name: Run ${{ matrix.scenario }} E2E
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
         run: mise run ${{ matrix.task }}
 
   # ── Build K8s plugin packages (deb + rpm via Nix) ────────────────────────────
@@ -244,7 +220,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/setup-nix-mise
+      - uses: ./.github/actions/setup/setup-nix-mise
         with:
           cleanup-runner: 'true'
           extra-nix-config: http-connections = 8
@@ -286,16 +262,12 @@ jobs:
           name: k8s-plugin-packages-${{ matrix.runner }}
           path: ${{ runner.temp }}/a
 
-      - name: Set up GPG
-        uses: ./.github/actions/import-gpg-key
+      - name: Sign packages
+        uses: ./.github/actions/release/sign-artifacts
         with:
+          directory: ${{ runner.temp }}/a
           gpg-private-key: ${{ secrets.GPG_SIGNING_KEY }}
           passphrase: ${{ secrets.GPG_SIGNING_KEY_PASSPHRASE }}
-
-      - name: Sign packages
-        run: bash .mise/scripts/package/sign_artifacts.sh "${RUNNER_TEMP}/a"
-        env:
-          GPG_SIGNING_KEY_PASSPHRASE: ${{ secrets.GPG_SIGNING_KEY_PASSPHRASE }}
 
       - name: Upload signed k8s plugin packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -347,7 +319,7 @@ jobs:
         run: find "${RUNNER_TEMP}/package-artifacts" -type f -print
 
       - name: Push deb to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -357,7 +329,7 @@ jobs:
             ${{ runner.temp }}/package-artifacts/result-k8s-plugin-deb/*.deb
 
       - name: Push rpm to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -389,7 +361,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/install-mise
+      - uses: ./.github/actions/setup/install-mise
 
       - name: Install Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5

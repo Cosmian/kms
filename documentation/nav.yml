@@ -132,6 +132,8 @@ nav:
           - Synology DSM (NAS volume encryption): integrations/storage/synology_dsm.md
           - VAST Data (Storage encryption EKM): integrations/storage/vast_data.md
           - Veeam Backup & Replication: integrations/storage/veeam.md
+          - Dell Data Domain (DD Encryption): integrations/storage/dell_data_domain.md
+          - Dell SAN storage (PowerStore, PowerMax, Unity XT): integrations/storage/dell_san_storage.md
       - Big Data:
           - Snowflake Native App: integrations/big_data/snowflake_native_app/index.md
           - User Defined Function for PySpark, Databricks,... in Python: integrations/big_data/user_defined_function_for_pyspark_databricks_in_python/index.md
@@ -154,6 +156,7 @@ nav:
           - S/MIME Email encryption: integrations/smime.md
       - Secrets management:
           - OpenBao (auto-unseal and KV store): integrations/openbao.md
+          - SOPS (Vault Transit and OpenPGP): integrations/sops.md
           - HashiCorp Vault auto-unseal: integrations/hashicorp_vault_auto_unseal.md
       - Zero Trust M2M (SPIRE / SPIFFE):
           - Vault-compatible integration: integrations/spire_spiffe.md

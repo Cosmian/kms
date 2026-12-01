@@ -206,7 +206,7 @@ For React/TypeScript/WASM conventions, see
   automatically.
 - **Docker base images** in `.mise/scripts/docker/**` must be pinned by digest (`FROM image:tag@sha256:...`).
 - **Bootstrap installers** — never pipe a remote script into a shell. Download it, verify its SHA-256, then run it
-  (see `.github/actions/install-mise/action.yml`), or use a version pinned by a git submodule.
+  (see `.github/actions/setup/install-mise/action.yml`), or use a version pinned by a git submodule.
 
 Pre-commit hooks enforce the policy locally (`.pre-commit-config.yaml`): `cargo-vet`, `github-actions-sha-pin`,
 `docker-base-image-digest-pin`, `no-curl-pipe-shell`, `no-committed-credentials`, `npm-policy` and `pnpm-frozen-lockfile` run on commit;

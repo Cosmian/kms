@@ -5,12 +5,16 @@
 
 replicaCount: 1
 
-# -- Deployment update strategy (empty = Kubernetes default RollingUpdate).
-# Set `type: Recreate` for upgrades that do not support mixed versions, such as
-# <= 5.29.x -> 5.30, including with a single replica (RollingUpdate surges a
-# second pod). With `Recreate` the chart renders `rollingUpdate: null` so that
-# `helm upgrade` clears the block Kubernetes defaulted on an existing release.
-strategy: {}
+# -- Deployment update strategy. `Recreate` (default) stops the running pods before
+# starting the new ones: an upgrade that migrates the database, such as
+# <= 5.29.x -> 5.30, must not run two KMS versions at once, a single replica
+# included (RollingUpdate surges a second pod). Set `type: RollingUpdate` only for
+# an upgrade whose release notes allow two versions on one database. With
+# `Recreate` the chart renders `rollingUpdate: null` so that `helm upgrade` clears
+# the block Kubernetes defaulted on an existing release. A `rollingUpdate` override
+# (`maxSurge`, `maxUnavailable`) needs `type: RollingUpdate`: it is ignored with `Recreate`.
+strategy:
+  type: Recreate
 
 image:
   repository: ghcr.io/cosmian/kms
@@ -104,7 +108,10 @@ startupProbe:
     path: /health
     port: http
     scheme: HTTP
-  failureThreshold: 30
+  # 60 min: a second replica waits up to 31 min for the migration lock, and the first
+  # start after an upgrade runs the database migration and the KEK row binding before
+  # the server listens. A crashing process still restarts at once.
+  failureThreshold: 720
   periodSeconds: 5
 
 # Liveness/readiness probes hit the KMS /health endpoint.

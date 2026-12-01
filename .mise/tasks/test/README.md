@@ -28,7 +28,7 @@
 
 ## 1. Master Orchestrator
 
-Every runnable test task is a **leaf script** under `.mise/tasks/test/<group>/<name>`. A leaf checks its own prerequisites and, when it cannot run on this machine, calls `skip_test "<reason>"` (`.mise/lib/common.sh`), which prints `SKIP: <reason>` and exits 77. Each group's `_default` task runs an explicit list of its adjacent leaves with `run_test_leaves` and counts exit 77 as a skip; leaves named `<group>:<leaf>` in `TEST_SKIP_LEAVES` are skipped without running. CI runs one leg per group and variant in `.github/workflows/test_all.yml` (`test-suites`, `mise run test:<group>`).
+Every runnable test task is a **leaf script** under `.mise/tasks/test/<group>/<name>`. A leaf checks its own prerequisites and, when it cannot run on this machine, calls `skip_test "<reason>"` (`.mise/lib/common.sh`), which prints `SKIP: <reason>` and exits 77. Each group's `_default` task runs an explicit list of its adjacent leaves with `run_test_leaves` and counts exit 77 as a skip; leaves named `<group>:<leaf>` in `TEST_SKIP_LEAVES` are skipped without running. CI runs one leg per group and variant in `.github/workflows/test-all.yml` (`test-suites`, `mise run test:<group>`).
 
 | Command | Effect |
 |---------|--------|
@@ -63,7 +63,7 @@ Gates are one-liners such as `[ "$VARIANT" = non-fips ] || skip_test "non-fips o
 1. Create `.mise/tasks/test/<group>/<name>` (executable) with the standard header and the prologue above.
 2. Add `<name>` to the `run_test_leaves` line of `.mise/tasks/test/<group>/_default`.
 3. A helper script the leaf calls goes in `.mise/scripts/test/<group>/` (see [`.mise/scripts/test/README.md`](../../scripts/test/README.md)).
-4. It then runs in CI with its group (a unit of `.github/ci-paths.toml`, hence a leg of `test-suites` in `.github/workflows/test_all.yml`); the leaf must declare `-v --variant`. A leaf no group lists runs locally only.
+4. It then runs in CI with its group (a unit of `.github/ci-paths.toml`, hence a leg of `test-suites` in `.github/workflows/test-all.yml`); the leaf must declare `-v --variant`. A leaf no group lists runs locally only.
 
 ### Sequence Diagram
 
@@ -432,7 +432,7 @@ sequenceDiagram
 
 After the Mistral agent, adversarial and outage scenarios it delegates to the standalone suites: SDS delivery (step 16), `test:spire:pki` (17), `test:spire:jwt-svid` (18), `test:spire:kmip` (19) and `test:spire:vault-transit-seal` (20).
 
-Token-less `ckms` provisioning (PKI CA `certify`, AppRole creation, `grant_spire_pki_certify.sh`) in `test:spire`, `:pki`, `:sds` and `:jwt-svid` authenticates with an API token, so that the PKI CA key is owned by `default_username` (`kms-default-user`), as `routes/spire/pki.rs` requires. `test_data/spire/config/kms.toml` sets `api_token_id = "spire-api-token"`; once the KMS is up, the task creates that symmetric key with a random 256-bit value (`ckms sym keys create --bytes-b64`) through the mTLS client certificate `test_data/spire/certs/admin.crt` (CN `admin`, signed by the test CA; trusted via `[tls] clients_ca_cert_file`), then writes a second `ckms` configuration whose `access_token` is that value (`spire_write_api_token_conf` in `.mise/lib/spire_test.sh`). Every later `ckms` step on the CA key uses the token configuration. The KMS maps a valid API token to `default_username`; mTLS, JWT or session identities equal to `default_username` are refused with 401, so the admin certificate can no longer own the CA key. The key is looked up per request, so it may be created after the KMS started.
+Token-less `ckms` provisioning (PKI CA `certify`, AppRole creation, `grant_spire_pki_certify.sh`) in `test:spire`, `:pki`, `:sds` and `:jwt-svid` authenticates with an API token, so that the PKI CA key is owned by `default_username` (`kms-default-user`), as `routes/spire/pki.rs` requires. `test_data/spire/config/kms.toml` sets `api_token_id = "spire-api-token"`; once the KMS is up, the task creates that symmetric key with a random 256-bit value (`ckms sym keys create --bytes-b64`) through the mTLS client certificate `test_data/spire/certs/admin.crt` (CN `admin`, signed by the test CA; trusted via `[tls] clients_ca_cert_file`), then copies the complete `test_data/configs/client/spire_api_token.toml` fixture and substitutes its `server_url` and `access_token` with the KMS URL and that value (`spire_write_api_token_conf` in `.mise/lib/spire_test.sh`, also used by `test:interop:sops`). That fixture sets `accept_invalid_certs = true` because the test KMS certificate's CA is not installed in the system trust store. Every later `ckms` step on the CA key uses the token configuration. The KMS maps a valid API token to `default_username`; mTLS, JWT or session identities equal to `default_username` are refused with 401, so the admin certificate can no longer own the CA key. The key is looked up per request, so it may be created after the KMS started.
 
 #### Architecture Overview
 
@@ -915,6 +915,44 @@ sequenceDiagram
 ```
 
 To run it by hand: `mise run test:interop:openbao-auth-verifier --variant non-fips`.
+
+### `test:interop:sops`
+
+**Description:** SOPS native key-source interoperability against a KMS configured with the
+Vault-compatible Transit API. The non-FIPS-only task starts the Auth Verifier and KMS from the
+complete SPIRE fixtures on free ports and uses the complete PEM-mTLS client fixture with the SPIRE
+admin certificate to provision AppRole and API-token access. It verifies SOPS encryption, decryption,
+and `updatekeys` rotation to a second key for both sources: a second Transit key for
+`hc_vault_transit`, a second card-backed OpenPGP key for `pgp`; after each rotation it checks that the
+SOPS metadata names the new key and no longer the old one. SOPS (`VAULT_CACERT`) and `curl`
+(`--cacert`) trust the fixture CA. SOPS, GnuPG, and `gnupg-pkcs11-scd` come from the pinned Nix shell
+(`WITH_SOPS=1`); the OpenPGP scenario uses the KMS PKCS#11 smartcard provider and the complete
+API-token client fixture `test_data/configs/client/spire_api_token.toml`, and checks that each
+OpenPGP secret key is held by the card (token serial number in the `sec` record). On failure, the
+script identifies the active encryption, decryption, metadata, or rotation check in the CI log.
+
+```mermaid
+sequenceDiagram
+    participant Test as test:interop:sops
+    participant Auth as Auth Verifier
+    participant KMS as Cosmian KMS
+    participant SOPS as SOPS
+    participant GPG as GnuPG
+
+    Test->>Auth: start from the complete test fixture
+    Test->>KMS: start Vault-compatible Transit API
+    Test->>Auth: create AppRole through the KMS auth proxy
+    Test->>KMS: create API-token key with admin mTLS
+    Test->>KMS: log in AppRole and create Transit keys
+    Test->>SOPS: encrypt and decrypt YAML with hc_vault_transit
+    Test->>SOPS: updatekeys to the second Transit key
+    Test->>KMS: create two RSA keys + certificates (gnupg-card)
+    Test->>GPG: bind each card key to an OpenPGP key
+    Test->>SOPS: encrypt and decrypt YAML with pgp
+    Test->>SOPS: updatekeys to the second pgp key
+```
+
+To run it by hand: `mise run test:interop:sops --variant non-fips`.
 
 ### `test:interop:openbao-kmip`
 
@@ -1832,7 +1870,7 @@ sequenceDiagram
 - **Prerequisites:** vendor library and configuration installed by `.github/reusable_scripts/prepare_<model>.sh`, plus `PROTECCIO_PASSWORD`/`PROTECCIO_SLOT` or `CRYPT2PAY_PASSWORD` (and `OVPN_CONF` when Crypt2pay is reachable only over OpenVPN; locally `~/.cosmian/<model>.sh` is sourced when present). Image-loading unit checks run without a cluster or HSM via `python3 .mise/scripts/test/k8s/test_k8s_hsm_images.py`.
 - **Checks:** (1) builds the vendor client image in Minikube, creates config/password Secrets and installs `charts/cosmian-kms` (`ghcr.io/cosmian/kms-fips` with FIPS `/version` assertion or `ghcr.io/cosmian/kms`); (2) creates an `hsm::<slot>::…` AES key via `ckms` in the KMS pod and round-trips AES-GCM (non-FIPS) or AES-CBC plus expected AES-GCM rejection (FIPS); (3) on Crypt2pay, deletes the pod and decrypts again through the PVC-persisted objects directory; (4) destroys the HSM key even on failure.
 - The FIPS test expects GCM rejection because these vendor clients do not supply the required HSM-generated IV; the CBC round trip checks deployment only and is not an application encryption recommendation.
-- **In CI:** runs in the `test-k8s-hsm` job of `.github/workflows/packaging-docker.yml` (`--local-image` from `nix-docker-image`). It shares each HSM's concurrency group with the `hsm:*` legs of `.github/workflows/test_all.yml`.
+- **In CI:** runs in the `test-k8s-hsm` job of `.github/workflows/packaging-docker.yml` (`--local-image` from `nix-docker-image`). It shares each HSM's concurrency group with the `hsm:*` legs of `.github/workflows/test-all.yml`.
 
 #### Architecture Overview
 
@@ -2028,7 +2066,7 @@ sequenceDiagram
 
 **Description:** Helm chart lint, template validation, and optional E2E deployment on a live Kubernetes cluster.
 
-The optional live E2E deployment explicitly sets `kms.insecureAllowUnauthenticated=true` for the temporary test instance; static rendering still checks the secure default (`false`).
+The optional live E2E deployment explicitly sets `kms.insecureAllowUnauthenticated=true` for the temporary test instance; static rendering still checks the secure default (`false`). Static rendering checks the default `Recreate` update strategy (with `rollingUpdate: null`) and a `RollingUpdate` override.
 
 #### Architecture Overview
 
@@ -2064,7 +2102,7 @@ sequenceDiagram
     Test->>Helm: helm lint --strict
     Helm->>Chart: validate structure
     Chart-->>Helm: OK
-    Test->>Helm: helm template (defaults, TLS, Ingress, minimal, NetworkPolicy)
+    Test->>Helm: helm template (defaults, update strategy, TLS, Ingress, minimal, NetworkPolicy)
     Helm->>Chart: render manifests
     Chart-->>Helm: valid YAML
     alt --e2e

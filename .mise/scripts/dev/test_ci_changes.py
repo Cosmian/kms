@@ -158,6 +158,7 @@ FULL_SUITES = [
     *leg('interop:openbao-auth-verifier', *BOTH),
     *leg('interop:openbao-kmip', *BOTH),
     *leg('interop:pykmip', 'non-fips'),
+    *leg('interop:sops', 'non-fips'),
     *leg('interop:ssh-secrets', *BOTH),
     *leg('windows-cargo-test', **WIN),
     *leg('windows-ui', **WIN),
@@ -332,7 +333,8 @@ class FeatureCrates(unittest.TestCase):
     def test_pkcs11_client(self) -> None:
         self.assertEqual(
             run('crate/clients/pkcs11/module/src/pkcs11.rs'),
-            WORKSPACE | {'pkcs11', 'hsm', 'interop:ase', 'windows-cng-ksp'},
+            WORKSPACE
+            | {'pkcs11', 'hsm', 'interop:ase', 'interop:sops', 'windows-cng-ksp'},
         )
 
     def test_aws_xks_route(self) -> None:
@@ -391,6 +393,16 @@ class TestScripts(unittest.TestCase):
     def test_hsm_task_script(self) -> None:
         self.assertIn('hsm', run('.mise/tasks/test/hsm/softhsm'))
 
+    def test_sops_inputs_run_the_sops_leg(self) -> None:
+        for path in (
+            '.mise/lib/spire_test.sh',
+            '.mise/lib/pkcs11_helpers.sh',
+            'authentication',
+            'crate/server/src/routes/spire/transit.rs',
+        ):
+            with self.subTest(path=path):
+                self.assertIn('interop:sops', run(path))
+
 
 class CiWorkflows(unittest.TestCase):
     def test_workflow_only_pr_runs_direct_units_and_never_db_sqlite(self) -> None:
@@ -398,12 +410,12 @@ class CiWorkflows(unittest.TestCase):
             run(
                 '.github/ci-paths.toml',
                 '.github/workflows/main.yml',
-                '.github/workflows/test_all.yml',
+                '.github/workflows/test-all.yml',
                 '.github/workflows/test-group.yml',
                 '.github/workflows/test_windows.yml',
                 '.mise/scripts/dev/ci_changes.py',
             ),
-            # only the shared setup (test_all.yml, test-group.yml) triggers legs: the setup probes
+            # only the shared setup (test-all.yml, test-group.yml) triggers legs: the setup probes
             SETUP_PROBES,
         )
 
@@ -424,7 +436,7 @@ class CiWorkflows(unittest.TestCase):
                 self.assertTrue(build <= run(path))
         for path in (
             '.github/workflows/main.yml',
-            '.github/workflows/test_all.yml',
+            '.github/workflows/test-all.yml',
             'crate/server/README.md',
             'ui/src/App.tsx',
         ):
@@ -465,13 +477,13 @@ class CiWorkflows(unittest.TestCase):
     def test_no_nix_and_windows_cargo_test_need_rust_source(self) -> None:
         for path in (
             '.github/workflows/main.yml',
-            '.github/workflows/test_all.yml',
+            '.github/workflows/test-all.yml',
             '.mise/tasks/test/db/psql',
             '.mise/tasks/test/interop/pykmip',
             'ui/src/App.tsx',
             'documentation/docs/index.md',
             'vcpkg.json',
-            '.github/actions/windows-vs-ninja/action.yml',
+            '.github/actions/windows/vs-ninja/action.yml',
             '.mise/scripts/windows/cargo_test.ps1',
             '.mise/scripts/windows/test_ui.ps1',
         ):
@@ -506,18 +518,18 @@ class CiWorkflows(unittest.TestCase):
     def test_shared_ci_setup_runs_one_leg_per_setup_path(self) -> None:
         for path in (
             '.github/workflows/test-group.yml',
-            '.github/workflows/test_all.yml',
+            '.github/workflows/test-all.yml',
             *(
                 f".github/actions/{a}/action.yml"
                 for a in (
-                    'install-rust',
-                    'install-mise',
-                    'setup-nix',
-                    'setup-nix-mise',
-                    'cache-openssl-buildrs',
-                    'cleanup-runner',
-                    'build-static-openssl',
-                    'windows-vs-ninja',
+                    'setup/install-rust',
+                    'setup/install-mise',
+                    'setup/setup-nix',
+                    'setup/setup-nix-mise',
+                    'setup/cache-openssl-buildrs',
+                    'setup/cleanup-runner',
+                    'windows/build-static-openssl',
+                    'windows/vs-ninja',
                 )
             ),
         ):
@@ -528,9 +540,9 @@ class CiWorkflows(unittest.TestCase):
         for path in (
             *(f".github/actions/legs/{u}/action.yml" for u in LEG_ACTIONS | {'db'}),
             '.github/workflows/main.yml',
-            '.github/workflows/cargo-publish.yml',
-            '.github/workflows/ansible.yml',
-            '.github/workflows/ansible-galaxy-publish.yml',
+            '.github/workflows/publish-cargo.yml',
+            '.github/workflows/test-ansible.yml',
+            '.github/workflows/publish-ansible-galaxy.yml',
             '.github/workflows/brand-new.yml',
             '.github/actions/brand-new/action.yml',
         ):
@@ -539,7 +551,7 @@ class CiWorkflows(unittest.TestCase):
 
 
 class Matrices(unittest.TestCase):
-    """outputs(): the legs main.yml feeds to test_all.yml."""
+    """outputs(): the legs main.yml feeds to test-all.yml."""
 
     def legs(self, files: list[str], **kwargs: object) -> list[dict[str, object]]:
         skipped, _ = ci_changes.classify(CFG, files)
@@ -555,7 +567,7 @@ class Matrices(unittest.TestCase):
     def test_everything_runs_every_leg_in_toml_order(self) -> None:
         for legs in (self.legs([]), self.everything('pull_request')):
             self.assertEqual(legs, FULL_SUITES)
-            self.assertEqual(len(legs), 65)
+            self.assertEqual(len(legs), 66)
 
     def test_no_nix_legs_come_runner_major(self) -> None:
         legs = [g for g in FULL_SUITES if g['suite'] == 'no-nix']
@@ -576,7 +588,7 @@ class Matrices(unittest.TestCase):
             [
                 '.github/ci-paths.toml',
                 '.github/workflows/main.yml',
-                '.github/workflows/test_all.yml',
+                '.github/workflows/test-all.yml',
                 '.github/workflows/test-group.yml',
                 '.mise/scripts/dev/ci_changes.py',
             ]
@@ -631,7 +643,7 @@ class Matrices(unittest.TestCase):
     def test_nightly_runs_every_unit(self) -> None:
         legs = self.everything('schedule')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 70)
+        self.assertEqual(len(legs), 71)
         self.assertEqual(suites, set(EVERYTHING))
         self.assertEqual(
             [g['lock'] for g in legs if g['suite'].startswith('hsm:')],
@@ -641,26 +653,26 @@ class Matrices(unittest.TestCase):
     def test_tag_runs_the_real_publish_instead_of_the_dry_run(self) -> None:
         legs = self.everything('tag')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 69)
+        self.assertEqual(len(legs), 70)
         self.assertEqual(suites, set(EVERYTHING) - {'cargo-publish-dry-run'})
         self.assertIn('xks-remote', suites)
 
     def test_dispatch_runs_every_leg(self) -> None:
         legs = self.everything('workflow_dispatch')
-        self.assertEqual(len(legs), 70)
+        self.assertEqual(len(legs), 71)
         self.assertEqual({g['suite'] for g in legs}, set(EVERYTHING))
 
     def test_nightly_of_a_fork_repository(self) -> None:
         legs = self.everything('schedule', secrets=False)
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 65)
+        self.assertEqual(len(legs), 66)
         self.assertFalse(suites & {'cloud', 'hsm:crypt2pay', 'hsm:proteccio'})
         self.assertTrue(suites >= {'cargo-publish-dry-run', 'windows-est'})
 
     def test_fork_pull_request(self) -> None:
         legs = self.legs([], secrets=False, fork_pr=True)
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 56)
+        self.assertEqual(len(legs), 57)
         self.assertFalse(suites & {'cloud', 'xks-remote', 'cargo-publish-dry-run'})
         self.assertFalse({u for u in suites if u.startswith('windows-')})
 
@@ -861,6 +873,7 @@ UNIT_SAMPLES = {
     'interop:openbao-auth-verifier': '.mise/tasks/test/interop/openbao-auth-verifier',
     'interop:openbao-kmip': '.mise/tasks/test/interop/openbao-kmip',
     'interop:pykmip': '.mise/tasks/test/interop/pykmip',
+    'interop:sops': '.mise/tasks/test/interop/sops',
     'interop:ssh-secrets': '.mise/tasks/test/interop/ssh-secrets',
     'windows-cargo-test': 'crate/server/src/lib.rs',
     'windows-ui': '.mise/scripts/windows/test_ui.ps1',
@@ -1276,7 +1289,7 @@ class Main(unittest.TestCase):
     def test_nightly_never_reads_the_diff_and_runs_xks(self) -> None:
         text, legs = self.run_all('--event', 'schedule')
         self.assertIn('not a pull request: run everything', text)
-        self.assertEqual(len(legs), 70)
+        self.assertEqual(len(legs), 71)
         self.assertIn('xks-remote', {g['suite'] for g in legs})
         self.assertIn('RUN  hsm:proteccio', text)
         self.assertIn('RUN  xks-remote', text)
@@ -1284,14 +1297,14 @@ class Main(unittest.TestCase):
     def test_nightly_without_secrets_keeps_windows_but_not_upstream_units(self) -> None:
         _, legs = self.run_all('--event', 'schedule', '--no-secrets')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 65)
+        self.assertEqual(len(legs), 66)
         self.assertIn('windows-cargo-test', suites)
         self.assertFalse(suites & {'cloud', 'hsm:crypt2pay', 'hsm:proteccio'})
 
     def test_tag_and_dispatch_runs(self) -> None:
         _, tag = self.run_all('--event', 'tag')
         _, dispatch = self.run_all('--event', 'workflow_dispatch')
-        self.assertEqual((len(tag), len(dispatch)), (69, 70))
+        self.assertEqual((len(tag), len(dispatch)), (70, 71))
 
     def test_fork_pr_without_secrets_drops_cloud_and_windows(self) -> None:
         self.run_main(

@@ -11,7 +11,7 @@
   --dependabot   Dependabot pull request: keep only the `dependabot` units
 
 The line `suites-matrix=[...]` is appended to $GITHUB_OUTPUT when set (and always printed): the legs of the running
-units, which the `test-suites` job of test_all.yml runs through test-group.yml. Fail-safe (strict units excepted): an empty
+units, which the `test-suites` job of test-all.yml runs through test-group.yml. Fail-safe (strict units excepted): an empty
 diff, a file matching `full`, or a file matching no unit and not `ignore`d skips nothing.
 """
 
