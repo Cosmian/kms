@@ -210,7 +210,7 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | Product              | Integration                                                                                                      | KMIP Version | Status |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
 | Oracle Database      | TDE via PKCS#11 ([docs](./documentation/docs/integrations/databases/oracle_tde.md))                              | —            | ✅      |
-| MongoDB              | CSFLE / Queryable Encryption via KMIP ([docs](./documentation/docs/integrations/databases/mongodb.md))           | 1.0          | ✅      |
+| MongoDB              | CSFLE / Queryable Encryption via KMIP; explicit encryption tested on MongoDB Community ([docs](./documentation/docs/integrations/databases/mongodb.md))           | 1.0          | ✅      |
 | MySQL Enterprise     | TDE via KMIP ([docs](./documentation/docs/integrations/databases/mysql.md))                                      | 1.1          | ✅      |
 | Percona PostgreSQL   | TDE via KMIP ([docs](./documentation/docs/integrations/databases/percona.md))                                    | 1.4          | ✅      |
 | Microsoft SQL Server | External Key Management (EKM) via EKM Provider DLL ([docs](./documentation/docs/integrations/databases/ms_sql_server.md)) | —            | ✅      |

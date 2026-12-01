@@ -1517,7 +1517,7 @@ sequenceDiagram
 
 ## 9. Database TDE Integrations
 
-**Tasks:** `test:interop:ase`, `test:interop:db2`, `test:interop:edb-tde`, `test:interop:percona-pg-tde`, `test:pkg:docker-oracle`, `test:interop:iris`
+**Tasks:** `test:interop:ase`, `test:interop:db2`, `test:interop:edb-tde`, `test:interop:percona-pg-tde`, `test:pkg:docker-oracle`, `test:interop:iris`, `test:interop:mongodb`
 
 | Task | Database | Protocol | FIPS? | Requirement |
 |------|----------|----------|-------|-------------|
@@ -1527,6 +1527,7 @@ sequenceDiagram
 | `percona-pg-tde` | Percona PostgreSQL 17 (`pg_tde`) | KMIP | yes | Docker, image `percona-pg-tde` of `docker-compose.yml`; KMS fixture `test_data/configs/server/auth/cert.toml` |
 | `docker-oracle` | Oracle | TDE | no | Docker, non-fips amd64 only; `DOCKER_IMAGE_NAME`, `ORACLE_KMS_DEMO_USER_PASS`, `COSMIAN_HSM_PIN` |
 | `iris` | InterSystems IRIS | mTLS | no | Docker |
+| `mongodb` | MongoDB Community (CSFLE explicit encryption, `pymongo[encryption]`) | KMIP / mTLS | no | Docker + Python 3.12; hash-pinned `requirements-mongodb-csfle.txt`; image `mongodb` of `docker-compose.yml` |
 
 ### Architecture Overview
 
@@ -1545,6 +1546,7 @@ graph TB
         PgTde["Percona pg_tde<br/>Docker"]
         Oracle["Oracle<br/>Docker"]
         IRIS["InterSystems IRIS<br/>Docker"]
+        Mongo["MongoDB Community<br/>Docker"]
     end
 
     Nix5 --> KMS15
@@ -1555,12 +1557,14 @@ graph TB
     TestScripts2 --> PgTde
     TestScripts2 --> Oracle
     TestScripts2 --> IRIS
+    TestScripts2 --> Mongo
     KMS15 <--> |KMIP / mTLS| ASE
     KMS15 <--> |KMIP| DB2
     KMS15 <--> |KMIP| EDB
     KMS15 <--> |KMIP / mTLS| PgTde
     KMS15 <--> |TDE| Oracle
     KMS15 <--> |mTLS| IRIS
+    KMS15 <--> |KMIP / mTLS| Mongo
 ```
 
 ### Sequence Diagram (generic TDE pattern)
