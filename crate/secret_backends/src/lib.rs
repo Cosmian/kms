@@ -9,6 +9,7 @@ mod aws;
 mod azure;
 mod common;
 mod cosmian_kms;
+mod systemd_creds;
 mod vault;
 
 use clap::{Args, ValueEnum};
@@ -47,6 +48,10 @@ pub enum SecretBackendKind {
     /// Path format: `secret://<host>[:<port>]/<object-id>`
     #[value(name = "cosmian-kms")]
     CosmianKms,
+    /// systemd credentials (`LoadCredentialEncrypted=`, optionally sealed to the TPM2).
+    /// Path format: `secret://<credential-name>`
+    #[value(name = "systemd-creds")]
+    SystemdCreds,
 }
 
 /// Credentials for the `HashiCorp` Vault KV-v2 backend.
@@ -89,6 +94,15 @@ pub struct CosmianKmsSecretConfig {
     pub cosmian_kms_insecure_certs: bool,
 }
 
+/// Location of the credentials decrypted by the service manager.
+#[derive(Args, Clone, Default)]
+pub struct SystemdCredsBackendConfig {
+    /// Directory holding the credentials loaded with `LoadCredential=` or
+    /// `LoadCredentialEncrypted=`; systemd sets it for every service that declares one.
+    #[clap(long, env = "CREDENTIALS_DIRECTORY")]
+    pub credentials_directory: Option<String>,
+}
+
 /// Authentication credentials and backend selection for secret URI resolution.
 #[derive(Args, Clone, Default)]
 pub struct SecretBackendConfig {
@@ -102,6 +116,8 @@ pub struct SecretBackendConfig {
     pub azure: AzureKvBackendConfig,
     #[command(flatten)]
     pub cosmian_kms: CosmianKmsSecretConfig,
+    #[command(flatten)]
+    pub systemd_creds: SystemdCredsBackendConfig,
 }
 
 // ─── Trait ──────────────────────────────────────────────────────────────────
@@ -153,6 +169,10 @@ pub fn resolve_config(value: &mut toml::Value, config: &SecretBackendConfig) -> 
         Some(SecretBackendKind::CosmianKms) => resolve_secret_uris(
             value,
             &cosmian_kms::CosmianKmsBackend::new(&config.cosmian_kms),
+        ),
+        Some(SecretBackendKind::SystemdCreds) => resolve_secret_uris(
+            value,
+            &systemd_creds::SystemdCredsBackend::new(&config.systemd_creds),
         ),
     }
 }

@@ -746,10 +746,11 @@ Options:
 
       --backend <BACKEND>
           Possible values:
-          - vault:       `HashiCorp` Vault KV-v2. Path format: `secret://<mount>/<path>[#<field>]`
-          - aws-ssm:     AWS Systems Manager Parameter Store. Path format: `secret://<region>/<parameter-name>`
-          - azure-kv:    Azure Key Vault. Path format: `secret://<vault-name>/secrets/<name>[/<version>]`
-          - cosmian-kms: Another Cosmian KMS server (KMIP Get). Path format: `secret://<host>[:<port>]/<object-id>`
+          - vault:         `HashiCorp` Vault KV-v2. Path format: `secret://<mount>/<path>[#<field>]`
+          - aws-ssm:       AWS Systems Manager Parameter Store. Path format: `secret://<region>/<parameter-name>`
+          - azure-kv:      Azure Key Vault. Path format: `secret://<vault-name>/secrets/<name>[/<version>]`
+          - cosmian-kms:   Another Cosmian KMS server (KMIP Get). Path format: `secret://<host>[:<port>]/<object-id>`
+          - systemd-creds: systemd credentials (`LoadCredentialEncrypted=`, optionally sealed to the TPM2). Path format: `secret://<credential-name>`
 
           [env: KMS_SECRET_BACKEND=]
 
@@ -789,6 +790,11 @@ Options:
 
       --cosmian-kms-insecure-certs
           [env: COSMIAN_KMS_INSECURE_CERTS=]
+
+      --credentials-directory <CREDENTIALS_DIRECTORY>
+          Directory holding the credentials loaded with `LoadCredential=` or `LoadCredentialEncrypted=`; systemd sets it for every service that declares one
+
+          [env: CREDENTIALS_DIRECTORY=]
 
       --jwks-endpoint-enabled
           Enable the `GET /.well-known/jwks.json` endpoint.
