@@ -309,7 +309,7 @@ repos:
         entry: mise run audit:npm --base origin/develop
         language: system
         pass_filenames: false
-        files: ^ui/(package\.json|pnpm-lock\.yaml|osv-scanner\.toml|\.npmrc)$
+        files: ^ui/(package\.json|pnpm-lock\.yaml|osv-scanner\.toml|\.npmrc|src/.*\.(ts|tsx))$
         stages: [pre-push]
 
   # ═══════════════════════════════════════════════════════════════════════
