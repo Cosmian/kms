@@ -1093,6 +1093,19 @@ def map_operation_support(ops: Set[str]) -> Dict[str, str]:
     return {op: '✅' if op in ops else '❌' for op in all_operations}
 
 
+# Operations the KMIP 3.0 specification defines but the server's KMIP 3.0 types do not model:
+# a KMIP 3.0 request for one of them is refused.
+UNMODELLED_IN_KMIP_3_0 = {
+    'Create Split Key',
+    'Join Split Key',
+    'Re-certify',
+    'Login',
+    'Logout',
+    'Get Constraints',
+    'Set Constraints',
+}
+
+
 def get_version_support_for_operation(
     op_name: str, ops_by_version: Dict[str, Set[str]], implemented: bool
 ) -> Dict[str, str]:
@@ -1104,7 +1117,8 @@ def get_version_support_for_operation(
     for version in ['1.0', '1.1', '1.2', '1.3', '1.4', '2.0', '2.1', '3.0']:
         if op_name in ops_by_version.get(version, set()):
             # Operation exists in this KMIP version
-            result[version] = '✅' if implemented else '❌'
+            unmodelled = version == '3.0' and op_name in UNMODELLED_IN_KMIP_3_0
+            result[version] = '✅' if implemented and not unmodelled else '❌'
         else:
             # Operation doesn't exist in this version
             result[version] = 'N/A'
