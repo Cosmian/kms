@@ -248,6 +248,13 @@ class RustCoreCrates(unittest.TestCase):
             run('crate/server/src/core/operations/encrypt.rs'), SERVER_WIDE
         )
 
+    def test_server_test_file_runs_the_workspace_tests(self) -> None:
+        # tests/ is carved out of the server-wide pattern but still compiles into the workspace lib tests.
+        self.assertLessEqual(
+            WORKSPACE,
+            run('crate/server/src/tests/ttlv_tests/integrations/postgres.rs'),
+        )
+
     def test_crypto(self) -> None:
         self.assertEqual(run('crate/crypto/src/openssl/mod.rs'), SERVER_WIDE)
 
