@@ -116,7 +116,8 @@ operation. The queue is lost when the server stops, and when it is full new even
 with a warning: the notifications are best-effort and complement the [audit log](./audit-logs.md),
 which stays the complete record. The object type, algorithm and tags of an event are read before
 the operation returns, so an object that a `Destroy` with `remove` deletes right after still
-reaches the subscriptions that filter on them.
+reaches the subscriptions that filter on them. This costs two database reads per lifecycle
+operation while `[events]` is enabled, even when no subscription matches.
 
 ## Several instances and regions
 
