@@ -24,22 +24,19 @@
 - Add `ProtocolVersion::V30` variant; `extract_items_data` handles KMIP 3.0 messages
 - Add bidirectional conversions between `kmip_3_0` and `kmip_2_1` types using TTLV round-trip
   (`crate/kmip/src/kmip_3_0/conversions.rs`)
-- Add `KmipFlavor::Kmip3` variant to TTLV binary codec; KMIP 3.0 uses the same binary tag
-  table as KMIP 2.1 (`crate/kmip/src/ttlv/ttlv_struct.rs`)
+- Add `KmipFlavor::Kmip3` variant to TTLV binary codec; KMIP 3.0 has its own binary tag
+  table (`crate/kmip/src/ttlv/wire/kmip_tag.rs`)
 - Add KMIP 3.0 request dispatch in server socket/HTTP message handler: `V30` batch items are
   converted to KMIP 2.1 for processing and converted back in the response
   (`crate/server/src/core/operations/message.rs`)
 - Add KMIP 3.0 to the supported protocol versions list returned by `DiscoverVersions`
   (`crate/server/src/core/operations/discover_versions.rs`)
 - Add KMIP 3.0 version acceptance in the HTTP/socket route layer
-  (`crate/server/src/routes/kmip.rs`)
+  (`crate/server/src/routes/kmip/handlers.rs`)
 - Add KMIP 3.0 JSON support on `/kmip` endpoint (Content-Type: `application/json`):
   the endpoint now accepts full `RequestMessage` payloads with protocol version 3.0
-- Refactor `handle_ttlv_2_1()` and `handle_ttlv_1_4()` into a single version-generic
-  `handle_ttlv_json()` handler parameterized by `(major, minor)`, eliminating duplication
-- Add KMIP 3.0 branch to `invalid_response_message()` returning `V30` batch items
-- Make `kmip_json()` error fallback version-aware: extracts the KMIP version from the
-  request body before dispatching, so error responses match the requested protocol version
+- Add versioned JSON routes `/kmip/1_0` to `/kmip/3_0` sharing one handler
+- Error responses for a 3.0 request are 3.0 batch items
 
 ## Testing
 
@@ -115,15 +112,11 @@
 - Update 7 ReCertify vector manifests to expect "unsupported operation" until ReCertify is
   implemented (positive tests use `allow_failure` for dependent steps)
 
-### Database serialization migration to KMIP 3.0
+### Database storage
 
-- Rewrite `crate/server_database/src/versioned_object.rs` with version-tagged serialization:
-  objects stored with `KMIP3:` prefix (3.0 JSON), attributes stored as raw 3.0 JSON (no prefix,
-  required for SQLite/MySQL `json_extract()` Locate queries)
-- Add dual-read deserialization path: legacy 2.1 records read transparently alongside new 3.0
-  records (lazy migration — no schema change needed)
-- Add `FPE_FF1` to shared `kmip_0::CryptographicAlgorithm` enum so Cosmian FPE extension
-  objects serialize correctly through the 2.1→3.0 conversion path
+- Objects and attributes stay stored as KMIP 2.1 JSON (the 2.1→3.0 conversion is lossy for
+  2.1-only fields such as `RotateAutomatic`); `crate/server_database/src/versioned_object.rs`
+  only adds read compatibility for rows written with a `KMIP3:` prefix
 - Add 5 serialization round-trip test vectors (`test_data/vectors/fips/serialization/`):
   create+locate, create+encrypt+decrypt, RSA sign+verify, attributes preservation,
   import+destroy+reimport lifecycle

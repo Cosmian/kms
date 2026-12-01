@@ -202,12 +202,21 @@ pub(crate) fn ensure_operation_defined(operation: OperationEnumeration, major: i
     ))
 }
 
-/// [`ensure_operation_defined`] for a root TTLV tag; a tag that names no operation is left to
-/// [`dispatch`], which reports it.
+/// [`ensure_operation_defined`] for a root TTLV tag, checked against the specification tables
+/// so that operations without a 2.1 variant (KMIP 3.0's `Obliterate`, ...) are covered too.
+/// A tag that no KMIP version defines is left to [`dispatch`], which reports it.
 pub(crate) fn ensure_tag_defined(tag: &str, major: i32) -> KResult<()> {
-    parse_operation(tag).map_or(Ok(()), |operation| {
-        ensure_operation_defined(operation, major)
-    })
+    let name = if tag == "Mac" { "MAC" } else { tag };
+    let major_u32 = u32::try_from(major).unwrap_or(0);
+    if is_operation_defined_in_major(major_u32, name)
+        || !(1..=3).any(|m| is_operation_defined_in_major(m, name))
+    {
+        return Ok(());
+    }
+    kms_bail!(KmsError::Kmip21Error(
+        ErrorReason::Operation_Not_Supported,
+        format!("Operation {name} is not defined in KMIP {major}.x")
+    ))
 }
 
 /// Parse the root TTLV tag into the KMIP operation it names.
@@ -438,8 +447,14 @@ mod tests {
     fn operations_outside_the_request_major_are_refused() {
         ensure_tag_defined("Create", 1).expect("Create is KMIP 1.x");
         ensure_tag_defined("SetConstraints", 2).expect("constraints are KMIP 2.x");
+        ensure_tag_defined("Obliterate", 3).expect("Obliterate is KMIP 3.0");
         ensure_tag_defined("NoSuchOperation", 1).expect("unknown tags are left to dispatch");
-        for (tag, major) in [("SetAttribute", 1), ("SetConstraints", 1), ("Create", 4)] {
+        for (tag, major) in [
+            ("SetAttribute", 1),
+            ("SetConstraints", 1),
+            ("Obliterate", 2),
+            ("Obliterate", 1),
+        ] {
             assert!(
                 matches!(
                     ensure_tag_defined(tag, major),
