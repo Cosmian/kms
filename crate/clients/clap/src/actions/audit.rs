@@ -1588,6 +1588,55 @@ mod tests {
         assert!(err.contains("rewritten"), "{err}");
     }
 
+    /// An ML-DSA-65 checkpoint (the FIPS 204 driver of #1373) verifies through the auditor's
+    /// path with the ML-DSA public key PEM, and a key of another type does not match it.
+    #[test]
+    fn verify_checkpoint_accepts_an_ml_dsa_key() {
+        use cosmian_kms_crypto::{
+            crypto::{KeyPairIdentity, pqc::ml_dsa::create_ml_dsa_key_pair},
+            openssl::kmip_private_key_to_openssl,
+        };
+
+        let pair = create_ml_dsa_key_pair(
+            cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm::MLDSA_65,
+            KeyPairIdentity {
+                vendor_id: "cosmian",
+                private_key_uid: "sk",
+                public_key_uid: "pk",
+                common_attributes: cosmian_kmip::kmip_2_1::kmip_attributes::Attributes::default(),
+                private_key_attributes: None,
+                public_key_attributes: None,
+            },
+            None,
+        )
+        .unwrap();
+        let key = kmip_private_key_to_openssl(pair.private_key()).unwrap();
+        let key_path = temp_path("cp_mldsa_key");
+        std::fs::write(&key_path, key.public_key_to_pem().unwrap()).unwrap();
+        let other_path = temp_path("cp_mldsa_other");
+        std::fs::write(&other_path, ec_key().public_key_to_pem().unwrap()).unwrap();
+
+        let path = temp_path("cp_mldsa");
+        let events = make_chain(3, &path);
+        append_checkpoint(&path, &events[2], events[2].row_hash, &key);
+        let mut action = verify_action(path);
+        action.checkpoint_key = vec![key_path];
+        let mut out = Vec::new();
+        action.run_with_writer(&mut out).unwrap();
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("1 checkpoint verified")
+        );
+
+        action.checkpoint_key = vec![other_path];
+        let err = action
+            .run_with_writer(&mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("does not match any --checkpoint-key"), "{err}");
+    }
+
     /// ML-DSA and `EdDSA` checkpoints are signed over the raw message, not a digest.
     #[test]
     fn verify_checkpoint_accepts_a_digestless_signature_key() {
