@@ -5,11 +5,12 @@ use std::{
     time::Duration,
 };
 
-use cosmian_logger::{debug, warn};
+use cosmian_logger::{debug, error, warn};
 use lru::LruCache;
 use pkcs11_sys::{
     CK_FLAGS, CK_MECHANISM_INFO, CK_MECHANISM_TYPE, CK_OBJECT_HANDLE, CK_SESSION_HANDLE,
-    CK_SLOT_ID, CK_ULONG, CKF_RW_SESSION, CKF_SERIAL_SESSION, CKR_ARGUMENTS_BAD, CKR_OK,
+    CK_SLOT_ID, CK_TOKEN_INFO, CK_ULONG, CKF_RW_SESSION, CKF_SERIAL_SESSION,
+    CKF_USER_PIN_COUNT_LOW, CKF_USER_PIN_FINAL_TRY, CKF_USER_PIN_LOCKED, CKR_ARGUMENTS_BAD, CKR_OK,
     CKR_USER_ALREADY_LOGGED_IN, CKU_USER,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -176,6 +177,54 @@ impl<'a> SessionGuard<'a> {
         if let Some(session) = self.session.take() {
             self.slot.checkin_session(session);
         }
+    }
+}
+
+/// How close the token's user PIN is to being locked, as reported by `C_GetTokenInfo`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserPinState {
+    /// No PIN counter warning.
+    Healthy,
+    /// `CKF_USER_PIN_COUNT_LOW`: one or more incorrect PIN attempts were recorded.
+    CountLow,
+    /// `CKF_USER_PIN_FINAL_TRY`: one more failure locks the PIN.
+    FinalTry,
+    /// `CKF_USER_PIN_LOCKED`: the PIN is locked and needs an administrator reset.
+    Locked,
+}
+
+impl UserPinState {
+    /// Derive the state from the `flags` of `CK_TOKEN_INFO`; the most severe flag wins.
+    #[must_use]
+    pub const fn from_token_flags(flags: CK_FLAGS) -> Self {
+        if flags & CKF_USER_PIN_LOCKED != 0 {
+            Self::Locked
+        } else if flags & CKF_USER_PIN_FINAL_TRY != 0 {
+            Self::FinalTry
+        } else if flags & CKF_USER_PIN_COUNT_LOW != 0 {
+            Self::CountLow
+        } else {
+            Self::Healthy
+        }
+    }
+
+    /// Error explaining why the login must be refused, or `None` when it may proceed: a wrong
+    /// PIN on the final try locks the token, and a locked token needs its security officer.
+    fn login_refusal(self, slot_id: usize) -> Option<HError> {
+        let (flag, detail) = match self {
+            Self::Locked => (
+                "CKF_USER_PIN_LOCKED",
+                "the PIN is locked and must be reset by the HSM security officer",
+            ),
+            Self::FinalTry => (
+                "CKF_USER_PIN_FINAL_TRY",
+                "one more wrong PIN would lock the token; fix the configured PIN first",
+            ),
+            Self::Healthy | Self::CountLow => return None,
+        };
+        Some(HError::Default(format!(
+            "HSM slot {slot_id}: {flag} is set, refusing to log in: {detail}"
+        )))
     }
 }
 
@@ -347,6 +396,53 @@ impl SlotManager {
         Ok(info)
     }
 
+    /// Read the user PIN counter flags of the token of this slot.
+    ///
+    /// A library that does not export `C_GetTokenInfo` is reported as [`UserPinState::Healthy`]
+    /// since nothing can be known.
+    ///
+    /// # Errors
+    /// * Returns an error if `C_GetTokenInfo` fails.
+    pub fn user_pin_state(&self) -> HResult<UserPinState> {
+        if self.hsm_lib.C_GetTokenInfo.is_none() {
+            debug!("C_GetTokenInfo is not exported: the PIN counter cannot be checked");
+            return Ok(UserPinState::Healthy);
+        }
+        let slot_id: CK_SLOT_ID = CK_SLOT_ID::try_from(self.slot_id)?;
+        let mut info = CK_TOKEN_INFO::default();
+        hsm_call!(
+            self.hsm_lib,
+            format!("Failed to get token info of slot {slot_id}"),
+            C_GetTokenInfo,
+            slot_id,
+            &raw mut info
+        );
+        Ok(UserPinState::from_token_flags(info.flags))
+    }
+
+    /// Whether this slot authenticates with a PIN (whether the login already happened or not).
+    fn uses_login(&self) -> HResult<bool> {
+        let login_state = self
+            .login_state
+            .lock()
+            .map_err(|e| HError::Default(format!("Failed to lock HSM login state: {e}")))?;
+        Ok(login_state.password.is_some() || login_state.session.is_some())
+    }
+
+    /// Report an error when the slot logs in with a PIN and the token PIN is final-try or
+    /// locked, so that health checks flag the HSM without attempting any login.
+    ///
+    /// # Errors
+    /// * Returns an error if the PIN state blocks logging in, or cannot be read.
+    pub fn check_user_pin(&self) -> HResult<()> {
+        if !self.uses_login()? {
+            return Ok(());
+        }
+        self.user_pin_state()?
+            .login_refusal(self.slot_id)
+            .map_or(Ok(()), Err)
+    }
+
     fn ensure_login_session(&self) -> HResult<()> {
         let mut login_state = self
             .login_state
@@ -448,6 +544,21 @@ impl SlotManager {
             CKF_SERIAL_SESSION
         };
         let mut session_handle: CK_SESSION_HANDLE = 0;
+
+        // A failed login is retried on every session open: stop before the token locks.
+        if login_password.is_some() {
+            let pin_state = self.user_pin_state()?;
+            if let Some(refusal) = pin_state.login_refusal(self.slot_id) {
+                error!("{refusal}");
+                return Err(refusal);
+            }
+            if pin_state == UserPinState::CountLow {
+                warn!(
+                    "HSM slot {slot_id}: CKF_USER_PIN_COUNT_LOW is set, previous logins failed; \
+                     check the configured PIN before the token locks"
+                );
+            }
+        }
 
         debug!(
             "Opening a session on slot: {slot_id}. Read write? {read_write}. Logging in? {}",
@@ -559,9 +670,35 @@ async fn acquire_with_timeout(
 mod tests {
     use std::{sync::Arc, time::Duration};
 
+    use pkcs11_sys::{CKF_USER_PIN_COUNT_LOW, CKF_USER_PIN_FINAL_TRY, CKF_USER_PIN_LOCKED};
     use tokio::sync::Semaphore;
 
-    use super::acquire_with_timeout;
+    use super::{UserPinState, acquire_with_timeout};
+
+    #[test]
+    fn pin_state_follows_the_most_severe_token_flag() {
+        assert_eq!(UserPinState::from_token_flags(0), UserPinState::Healthy);
+        assert_eq!(
+            UserPinState::from_token_flags(CKF_USER_PIN_COUNT_LOW),
+            UserPinState::CountLow
+        );
+        assert_eq!(
+            UserPinState::from_token_flags(CKF_USER_PIN_COUNT_LOW | CKF_USER_PIN_FINAL_TRY),
+            UserPinState::FinalTry
+        );
+        assert_eq!(
+            UserPinState::from_token_flags(CKF_USER_PIN_FINAL_TRY | CKF_USER_PIN_LOCKED),
+            UserPinState::Locked
+        );
+    }
+
+    #[test]
+    fn only_final_try_and_locked_refuse_login() {
+        assert!(UserPinState::Healthy.login_refusal(3).is_none());
+        assert!(UserPinState::CountLow.login_refusal(3).is_none());
+        assert!(UserPinState::FinalTry.login_refusal(3).is_some());
+        assert!(UserPinState::Locked.login_refusal(3).is_some());
+    }
 
     #[tokio::test(start_paused = true)]
     async fn session_permit_wait_times_out() {

@@ -15,7 +15,7 @@ use cosmian_kms_access::access::Access;
 use cosmian_kms_interfaces::{
     CryptoAlgorithm, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds, HsmKeypairAlgorithm,
     HsmObject, HsmObjectFilter, HsmStore, InterfaceError, InterfaceResult, KeyMaterial,
-    KeyMetadata, KeyType, SigningAlgorithm, SigningKeyMetadata,
+    KeyMetadata, KeyProvenance, KeyType, SigningAlgorithm, SigningKeyMetadata,
 };
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
@@ -44,7 +44,10 @@ use zeroize::Zeroizing;
 
 use crate::{
     config::ClapConfig,
-    core::{KMS, wrapping::ensure_kek_wrapping},
+    core::{
+        KMS,
+        wrapping::{ensure_kek_provenance, ensure_kek_wrapping},
+    },
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -92,6 +95,7 @@ fn key_type(key_id: &[u8], key: &FakeKey) -> KeyType {
 struct FakeHsm {
     keys: HashMap<Vec<u8>, FakeKey>,
     fail_encrypt: bool,
+    provenance: KeyProvenance,
 }
 
 impl FakeHsm {
@@ -128,7 +132,17 @@ impl FakeHsm {
                 rotate_generation: None,
             },
         );
-        Self { keys, fail_encrypt }
+        Self {
+            keys,
+            fail_encrypt,
+            provenance: KeyProvenance {
+                sensitive: Some(true),
+                extractable: Some(false),
+                never_extractable: Some(true),
+                local: Some(true),
+                local_is_reliable: true,
+            },
+        }
     }
 }
 
@@ -344,6 +358,17 @@ impl HSM for FakeHsm {
         not_supported()
     }
 
+    async fn get_key_provenance(
+        &self,
+        _slot_id: usize,
+        key_id: &[u8],
+    ) -> InterfaceResult<Option<KeyProvenance>> {
+        Ok(self
+            .keys
+            .contains_key(key_id)
+            .then(|| self.provenance.clone()))
+    }
+
     fn hsm_lib(&self) -> Option<&dyn std::any::Any> {
         None
     }
@@ -369,13 +394,13 @@ async fn kms_with_fake_hsm_conf_and_encrypt_failure(
     conf: ClapConfig,
     fail_encrypt: bool,
 ) -> KResult<Arc<KMS>> {
+    let hsm = FakeHsm::new(fail_encrypt);
+    kms_with_fake_hsm_instance(conf, hsm).await
+}
+
+async fn kms_with_fake_hsm_instance(conf: ClapConfig, hsm: FakeHsm) -> KResult<Arc<KMS>> {
     let kms = Box::pin(test_kms_with_config(conf)).await?;
-    let store = HsmStore::new(
-        Arc::new(FakeHsm::new(fail_encrypt)),
-        &[ADMIN.to_owned()],
-        kms.vendor_id(),
-        "hsm",
-    );
+    let store = HsmStore::new(Arc::new(hsm), &[ADMIN.to_owned()], kms.vendor_id(), "hsm");
     kms.database
         .register_objects_store("hsm", Arc::new(store.clone()))
         .await;
@@ -390,6 +415,60 @@ async fn unsupported_hsm_gcm_probe_blocks_startup() -> KResult<()> {
     let kms = kms_with_fake_hsm_conf_and_encrypt_failure(conf, true).await?;
 
     assert!(ensure_kek_wrapping(&kms).await.is_err());
+    Ok(())
+}
+
+async fn kek_provenance_check(
+    kek: &str,
+    provenance: impl FnOnce(&mut KeyProvenance),
+) -> KResult<()> {
+    let mut conf = https_clap_config();
+    conf.key_encryption_key = Some(kek.to_owned());
+    let mut hsm = FakeHsm::new(false);
+    provenance(&mut hsm.provenance);
+    let kms = kms_with_fake_hsm_instance(conf, hsm).await?;
+    ensure_kek_provenance(&kms).await
+}
+
+#[tokio::test]
+async fn kek_provenance_accepts_a_sealed_local_key() -> KResult<()> {
+    kek_provenance_check(HSM_KEK, |_| {}).await
+}
+
+#[tokio::test]
+async fn kek_provenance_accepts_a_kek_that_does_not_exist_yet() -> KResult<()> {
+    kek_provenance_check("hsm::0::future_kek", |p| p.extractable = Some(true)).await
+}
+
+#[tokio::test]
+async fn kek_provenance_refuses_an_extractable_kek() -> KResult<()> {
+    let err = kek_provenance_check(HSM_KEK, |p| {
+        p.extractable = Some(true);
+        p.sensitive = Some(false);
+    })
+    .await
+    .expect_err("an extractable KEK must be refused");
+    let msg = err.to_string();
+    assert!(msg.contains("CKA_EXTRACTABLE"), "{msg}");
+    assert!(msg.contains("CKA_SENSITIVE"), "{msg}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn kek_provenance_refuses_an_unreadable_attribute() -> KResult<()> {
+    let err = kek_provenance_check(HSM_KEK, |p| p.never_extractable = None)
+        .await
+        .expect_err("an unreadable attribute must be refused");
+    assert!(err.to_string().contains("CKA_NEVER_EXTRACTABLE"), "{err}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn kek_provenance_refuses_an_imported_kek_on_a_reliable_hsm() -> KResult<()> {
+    let err = kek_provenance_check(HSM_KEK, |p| p.local = Some(false))
+        .await
+        .expect_err("an imported KEK must be refused");
+    assert!(err.to_string().contains("CKA_LOCAL"), "{err}");
     Ok(())
 }
 

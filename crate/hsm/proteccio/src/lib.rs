@@ -38,6 +38,7 @@ impl HsmProvider for ProteccioCapabilityProvider {
             max_label_len: Some(128),
             supports_key_dates: true,
             skip_finalize_on_drop: false,
+            reports_key_local_attribute: false,
             max_concurrent_sessions: 128,
         }
     }

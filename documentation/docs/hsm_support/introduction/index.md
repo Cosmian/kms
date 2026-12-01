@@ -57,3 +57,44 @@ The unwrapped key is then cached in the KMS memory, so later requests skip the H
 (see [The Unwrapped Objects Cache](../hsm_operations.md#the-unwrapped-objects-cache)).
 
 ![Runtime request: the KMS unwraps its key with the HSM key](diagrams/index_runtime-unwrap.svg)
+
+## Unattended start and HSM custody
+
+A KMS that restarts without an operator needs the HSM PIN, and must not weaken the HSM when it
+does. Three controls cover this.
+
+### PIN from a TPM-sealed credential
+
+Do not write the PIN in `kms.toml`. Seal it with `systemd-creds` and reference it as
+`hsm_password = ["secret://hsm-pin"]`: see
+[systemd credentials](../../configuration/secret_backends.md#systemd-credentials-tpm-sealed).
+
+### PIN retry guard
+
+A wrong PIN consumes one of the token's login attempts each time the KMS opens a session, and a
+locked token needs the security officer to unlock it. Before logging in, the KMS reads the token
+flags (`C_GetTokenInfo`):
+
+| Token flag | KMS behavior |
+|---|---|
+| `CKF_USER_PIN_COUNT_LOW` | Logs a warning and still logs in. |
+| `CKF_USER_PIN_FINAL_TRY` | Refuses to log in and logs an error: the next failure would lock the token. |
+| `CKF_USER_PIN_LOCKED` | Refuses to log in and logs an error. |
+
+In the last two cases the `/health` endpoint reports the HSM as down. Log in once with the correct
+PIN using the HSM tooling to reset the counter (or have the security officer unlock the PIN),
+then restart the KMS. An HSM library that does not export `C_GetTokenInfo` is not
+checked.
+
+### Key encryption key custody check
+
+When `key_encryption_key` points to an HSM key, the KMS refuses to start unless that key
+reports `CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=false` and `CKA_NEVER_EXTRACTABLE=true`. On
+SoftHSM2 it must also report `CKA_LOCAL=true`; other HSMs are not asked for `CKA_LOCAL`, because
+it is not reliable on all of them. An attribute the HSM does not return counts as a failure.
+A key encryption key that does not exist yet is accepted, and created later by the bootstrap flow.
+
+A key encryption key created by a previous version as extractable, or imported into the HSM,
+stops the KMS at startup with the failed attributes in the error. Create a new HSM key
+encryption key, which is sensitive and non-extractable by default, and re-wrap the stored
+objects with it.

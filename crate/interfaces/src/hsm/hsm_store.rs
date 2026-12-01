@@ -31,7 +31,7 @@ use crate::{
     HsmKeyAlgorithm, HsmKeyPairIds, HsmKeypairAlgorithm, HsmObject, HsmObjectFilter,
     InterfaceError, InterfaceResult, KeyInventoryBucket, KeyMaterial, KeyType, MacAlgorithm,
     MacKeyMetadata, ObjectWithMetadata, ObjectsStore, SigningAlgorithm, SigningKeyMetadata, UserId,
-    crypto_oracle::{EncryptedContent, KeyMetadata, KeyUsageFlags},
+    crypto_oracle::{EncryptedContent, KeyMetadata, KeyProvenance, KeyUsageFlags},
 };
 
 /// Map an `EcCurve` (HSM interface curve enum) to the corresponding KMIP `RecommendedCurve`.
@@ -1101,6 +1101,13 @@ impl CryptoOracle for HsmStore {
     async fn get_key_metadata(&self, uid: &str) -> InterfaceResult<Option<KeyMetadata>> {
         let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
         self.hsm.get_key_metadata(slot_id, key_id.as_bytes()).await
+    }
+
+    async fn get_key_provenance(&self, uid: &str) -> InterfaceResult<Option<KeyProvenance>> {
+        let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
+        self.hsm
+            .get_key_provenance(slot_id, key_id.as_bytes())
+            .await
     }
 
     async fn sign(
