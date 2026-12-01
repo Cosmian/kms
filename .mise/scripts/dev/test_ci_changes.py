@@ -268,6 +268,14 @@ class RustCoreCrates(unittest.TestCase):
             run('crate/server/src/routes/kmip/mod.rs'), SERVER_WIDE | KMIP_INTEROP
         )
 
+    def test_kmip_socket_server_runs_mongodb_interop(self) -> None:
+        for path in (
+            'crate/server/src/socket_server.rs',
+            'crate/server/src/tls_config.rs',
+        ):
+            with self.subTest(path=path):
+                self.assertIn('interop:mongodb', run(path))
+
     def test_ckms_client(self) -> None:
         self.assertEqual(run('crate/clients/ckms/src/main.rs'), SERVER_WIDE)
 

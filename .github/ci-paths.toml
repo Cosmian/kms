@@ -426,7 +426,11 @@ variants = ["non-fips"]
 
 [units."interop:mongodb"]
 sets = ["kmip_wire", "interop_shared"]
-files = '^\.mise/tasks/test/interop/mongodb$ | ^\.mise/scripts/test/interop/(test_mongodb_csfle\.sh|mongodb_csfle_helper\.py|requirements-mongodb-csfle\.(in|txt))$'
+files = '''
+  ^\.mise/tasks/test/interop/mongodb$
+| ^\.mise/scripts/test/interop/(test_mongodb_csfle\.sh|mongodb_csfle_helper\.py|requirements-mongodb-csfle\.(in|txt))$
+| ^crate/server/src/(socket_server|tls_config)\.rs$
+'''
 variants = ["non-fips"]
 
 [units."interop:openbao"]
