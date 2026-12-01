@@ -174,7 +174,7 @@ attacker who can rewrite the log cannot forge. Setting `--audit-signing-key` ena
 | `--audit-tsa-url`             | `KMS_AUDIT_TSA_URL`             | _(unset)_ | RFC 3161 time-stamping authority (`http(s)://`, no credentials in the URL); each checkpoint signature is timestamped through it.                     |
 
 A checkpoint is an ordinary chained event, `audit:checkpoint`, whose `details` hold the anchored
-`head_id` and `head_hash`, the SHA-256 signature over them, and, with a TSA, the hex DER
+`head_id` and `head_hash`, the signature over them (SHA-256 digest for EC and RSA, the raw message for Ed25519 and ML-DSA), and, with a TSA, the hex DER
 `TimeStampToken` over `SHA-256(signature)`. If the TSA does not answer, the checkpoint is still
 written, with a `timestamp_error`, and `ckms audit verify` prints a warning. A checkpoint that
 cannot be signed (missing key, no Sign permission) is logged and retried after
@@ -184,19 +184,18 @@ cannot be signed (missing key, no Sign permission) is logged and retried after
 ckms audit verify --path audit.jsonl --checkpoint-key audit-signing-key.pem --tsa-ca tsa-ca.pem
 ```
 
-`--checkpoint-key` is the PEM public key. Verification checks each signature, that the anchored head
-is the event with that `row_hash` in the file (a log rewritten after the checkpoint fails), and the
-timestamp token; with `--tsa-ca` the token must also chain to that CA, as of the time the token was
-issued, and every checkpoint must carry one (a recorded TSA failure does not excuse a missing token:
-that field is unsigned, so a stripped token could hide behind it; verify without `--tsa-ca` a log
-that lived through a TSA outage). Without `--tsa-ca` the tokens are not authenticated and a warning
-says so. Certificate revocation is not checked. `--checkpoint-key` takes one key: after a signing-key
-rotation, verify each segment with the key of its generation. Checkpoints are written for both audit
-backends, but `--checkpoint-key` verifies the file backend only. A non-empty file with no
-checkpoint at all fails (`NO CHECKPOINT`), and the output names the events after the last signed
-head, which no signature covers. A checkpoint cannot prove that the log was not truncated back to
-before an older checkpoint if the later ones are removed: keep the latest checkpoint outside the
-audit store.
+`--checkpoint-key` is the PEM public key, for both the file and the PostgreSQL sources. Repeat it to
+accept every key used across signing-key rotations: a checkpoint is valid if any of the keys verifies
+it (never pass a key known to be compromised: it could re-sign a rewrite). Verification checks each signature, that the anchored head is the event with that `row_hash` in
+the source (a log rewritten after the checkpoint fails), and the timestamp token; with `--tsa-ca` the
+token must also chain to that CA, as of the time the token was issued, and every checkpoint must
+carry one (a recorded TSA failure does not excuse a missing token: that field is unsigned, so a
+stripped token could hide behind it; verify without `--tsa-ca` a log that lived through a TSA
+outage). Without `--tsa-ca` the tokens are not authenticated and a warning says so. Certificate
+revocation is not checked. A non-empty file, or a PostgreSQL instance, with no checkpoint at all fails
+(`NO CHECKPOINT`), and the output names the events after the last signed head, which no signature
+covers. A checkpoint cannot prove that the log was not truncated back to before an older checkpoint
+if the later ones are removed: keep the latest checkpoint outside the audit store.
 
 ---
 

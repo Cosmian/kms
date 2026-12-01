@@ -1191,6 +1191,7 @@ Crate path: `crate/hsm/base_hsm`
 | `debug` | `PKCS#11 v3 message AES-GCM decrypt unsupported; using classic: {reason}` | `src/session/session_impl.rs` | `reason` | - |
 | `debug` | `PKCS#11 v3 message AES-GCM failed; trying classic AES-GCM: {message_error}` | `src/session/session_impl.rs` | `message_error` | - |
 | `debug` | `PKCS#11 v3 message AES-GCM unsupported; using classic AES-GCM: {reason}` | `src/session/session_impl.rs` | `reason` | - |
+| `warn` | `could not hide OPENSSL_CONF from msvcrt-based PKCS#11 libraries: {e}` | `src/hsm_lib.rs` | `e` | - |
 
 ---
 

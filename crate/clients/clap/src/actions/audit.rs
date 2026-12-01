@@ -438,11 +438,12 @@ pub struct VerifyAuditAction {
     #[clap(long, value_parser = parse_prev_hash, verbatim_doc_comment)]
     pub prev_hash: Option<[u8; 32]>,
 
-    /// PEM public key of the checkpoint signing key (`--audit-signing-key` on the server).
-    /// Verifies every `audit:checkpoint` event: its signature, the head it anchors, and its
-    /// RFC 3161 token. File sources only.
+    /// PEM public key(s) of the checkpoint signing key (`--audit-signing-key` on the server).
+    /// Repeat the flag to accept every key used across signing-key rotations: a checkpoint is
+    /// valid if any key verifies it. Verifies every `audit:checkpoint` event: its signature,
+    /// the head it anchors, and its RFC 3161 token.
     #[clap(long, verbatim_doc_comment)]
-    pub checkpoint_key: Option<PathBuf>,
+    pub checkpoint_key: Vec<PathBuf>,
 
     /// PEM file with the trusted time-stamping authority CA certificate(s). Without it a
     /// checkpoint's RFC 3161 token is only checked against the signature it covers, not
@@ -454,25 +455,40 @@ pub struct VerifyAuditAction {
 impl VerifyAuditAction {
     /// Loads `--checkpoint-key` / `--tsa-ca`, when given.
     fn checkpoint_policy(&self) -> KmsCliResult<Option<CheckpointPolicy>> {
-        let Some(key_path) = &self.checkpoint_key else {
+        if self.checkpoint_key.is_empty() {
             return Ok(None);
-        };
-        let key = PKey::public_key_from_pem(&read_trust_file(key_path)?).map_err(|e| {
-            crate::error::KmsCliError::InvalidRequest(format!(
-                "--checkpoint-key {}: not a PEM public key: {e}",
-                key_path.display()
-            ))
-        })?;
+        }
+        let keys = self
+            .checkpoint_key
+            .iter()
+            .map(|key_path| {
+                PKey::public_key_from_pem(&read_trust_file(key_path)?).map_err(|e| {
+                    crate::error::KmsCliError::InvalidRequest(format!(
+                        "--checkpoint-key {}: not a PEM public key: {e}",
+                        key_path.display()
+                    ))
+                })
+            })
+            .collect::<KmsCliResult<Vec<_>>>()?;
         let tsa_cas = match &self.tsa_ca {
-            Some(path) => X509::stack_from_pem(&read_trust_file(path)?).map_err(|e| {
-                crate::error::KmsCliError::InvalidRequest(format!(
-                    "--tsa-ca {}: not PEM certificates: {e}",
-                    path.display()
-                ))
-            })?,
+            Some(path) => {
+                let cas = X509::stack_from_pem(&read_trust_file(path)?).map_err(|e| {
+                    crate::error::KmsCliError::InvalidRequest(format!(
+                        "--tsa-ca {}: not PEM certificates: {e}",
+                        path.display()
+                    ))
+                })?;
+                if cas.is_empty() {
+                    return Err(crate::error::KmsCliError::InvalidRequest(format!(
+                        "--tsa-ca {}: no PEM certificate found",
+                        path.display()
+                    )));
+                }
+                cas
+            }
             None => Vec::new(),
         };
-        Ok(Some(CheckpointPolicy { key, tsa_cas }))
+        Ok(Some(CheckpointPolicy { keys, tsa_cas }))
     }
 
     /// Run the verification, printing the summary to `stdout`.
@@ -496,11 +512,6 @@ impl VerifyAuditAction {
         {
             return Err(crate::error::KmsCliError::InvalidRequest(
                 "--prev-hash applies to a single --path file only".to_owned(),
-            ));
-        }
-        if self.checkpoint_key.is_some() && matches!(&source, AuditSource::Postgres { .. }) {
-            return Err(crate::error::KmsCliError::InvalidRequest(
-                "--checkpoint-key applies to --path sources only".to_owned(),
             ));
         }
         match source {
@@ -555,12 +566,10 @@ impl VerifyAuditAction {
         let mut prev: Option<AuditEvent> = None;
         let mut total: u64 = 0;
         let policy = self.checkpoint_policy()?;
-        let mut seen: HashMap<i64, [u8; 32]> = HashMap::new();
-        let mut checkpoints: u64 = 0;
-        let mut tokens: u64 = 0;
-        let mut first_id: Option<i64> = None;
-        // Id of the last verified checkpoint row: everything up to it is covered by a signature.
-        let mut covered_up_to: Option<i64> = None;
+        let mut tracker = policy
+            .as_ref()
+            .map(|policy| CheckpointTracker::new(policy, self.prev_hash));
+        let label = path.display().to_string();
 
         for (line_no, line) in reader.lines().enumerate() {
             let line = line.map_err(crate::error::KmsCliError::IoError)?;
@@ -645,39 +654,35 @@ impl VerifyAuditAction {
                 );
             }
 
-            if let Some(policy) = &policy {
-                first_id.get_or_insert(event.id);
-                if event.operation == CHECKPOINT_OPERATION {
-                    let (head_id, has_token) =
-                        verify_checkpoint(path, &event, &seen, first_id, policy, self.prev_hash)?;
-                    checkpoints += 1;
-                    tokens += u64::from(has_token);
-                    covered_up_to = covered_up_to.max(Some(head_id));
-                }
-                // shortcut: one map entry per event, fine up to ~10^7 events; upgrade by
-                // keeping only the ids a later checkpoint can name.
-                seen.insert(event.id, event.row_hash);
+            if let Some(tracker) = &mut tracker {
+                tracker
+                    .observe(&label, &event)
+                    .map_err(crate::error::KmsCliError::InvalidRequest)?;
             }
 
             total += 1;
             prev = Some(event);
         }
 
-        if policy.is_some() && checkpoints == 0 && total > 0 {
+        if let Some(tracker) = &tracker
+            && tracker.checkpoints == 0
+            && total > 0
+        {
             return Err(crate::error::KmsCliError::InvalidRequest(format!(
                 "NO CHECKPOINT: {} has no audit:checkpoint event to verify with --checkpoint-key \
                  (checkpoints may have been removed)",
                 path.display()
             )));
         }
-        if let Some(policy) = &policy
-            && tokens > 0
-            && policy.tsa_cas.is_empty()
+        if let Some(tracker) = &tracker
+            && tracker.tokens > 0
+            && tracker.policy.tsa_cas.is_empty()
         {
             eprintln!(
-                "WARNING: {}: {tokens} timestamp token(s) were not authenticated: pass --tsa-ca \
+                "WARNING: {}: {} timestamp token(s) were not authenticated: pass --tsa-ca \
                  to verify the time-stamping authority",
-                path.display()
+                path.display(),
+                tracker.tokens
             );
         }
         writeln!(
@@ -687,15 +692,18 @@ impl VerifyAuditAction {
             if total == 1 { "" } else { "s" }
         )
         .map_err(crate::error::KmsCliError::IoError)?;
-        if policy.is_some() {
+        if let Some(tracker) = &tracker {
             writeln!(
                 out,
-                "{}: {checkpoints} checkpoint{} verified",
+                "{}: {} checkpoint{} verified",
                 path.display(),
-                if checkpoints == 1 { "" } else { "s" }
+                tracker.checkpoints,
+                if tracker.checkpoints == 1 { "" } else { "s" }
             )
             .map_err(crate::error::KmsCliError::IoError)?;
-            if let (Some(last), Some(covered)) = (prev.as_ref().map(|p| p.id), covered_up_to) {
+            if let (Some(last), Some(covered)) =
+                (prev.as_ref().map(|p| p.id), tracker.covered_up_to)
+            {
                 writeln!(
                     out,
                     "{}: signed up to event id={covered}; events id={}..={last} are not covered \
@@ -718,6 +726,7 @@ impl VerifyAuditAction {
         instance_id: Option<&str>,
         out: &mut W,
     ) -> KmsCliResult<()> {
+        let policy = self.checkpoint_policy()?;
         let reader = PgAuditReader::connect(url)
             .await
             .map_err(|e| crate::error::KmsCliError::Default(e.to_string()))?;
@@ -740,7 +749,7 @@ impl VerifyAuditAction {
             writeln!(out, "== instance_id: {instance} ==")
                 .map_err(crate::error::KmsCliError::IoError)?;
             if let Some(failure) = self
-                .verify_one_postgres_instance(&reader, instance, out)
+                .verify_one_postgres_instance(&reader, instance, policy.as_ref(), out)
                 .await?
             {
                 failures.push(failure);
@@ -766,6 +775,7 @@ impl VerifyAuditAction {
         &self,
         reader: &PgAuditReader,
         instance_id: &str,
+        policy: Option<&CheckpointPolicy>,
         out: &mut W,
     ) -> KmsCliResult<Option<String>> {
         let generations = reader
@@ -776,14 +786,20 @@ impl VerifyAuditAction {
         let mut failures = Vec::new();
         let mut clean_generations = Vec::new();
         let mut total: u64 = 0;
+        let mut checkpoints: u64 = 0;
+        let mut tokens: u64 = 0;
+        let mut last = GenerationSummary::default();
         for &generation in &generations {
             match self
-                .verify_postgres_generation(reader, instance_id, generation)
+                .verify_postgres_generation(reader, instance_id, generation, policy)
                 .await?
             {
-                Ok(count) => {
-                    total += count;
+                Ok(summary) => {
+                    total += summary.events;
+                    checkpoints += summary.checkpoints;
+                    tokens += summary.tokens;
                     clean_generations.push(generation.to_string());
+                    last = summary;
                 }
                 Err(failure) => failures.push(failure),
             }
@@ -813,27 +829,71 @@ impl VerifyAuditAction {
             )));
         }
 
+        // Per instance, not per generation: a freshly rolled generation has none yet.
+        if let Some(policy) = policy {
+            if checkpoints == 0 {
+                return Ok(Some(format!(
+                    "NO CHECKPOINT: instance_id={instance_id} has no audit:checkpoint event to \
+                     verify with --checkpoint-key (checkpoints may have been removed)"
+                )));
+            }
+            if tokens > 0 && policy.tsa_cas.is_empty() {
+                eprintln!(
+                    "WARNING: instance_id={instance_id}: {tokens} timestamp token(s) were not \
+                     authenticated: pass --tsa-ca to verify the time-stamping authority"
+                );
+            }
+        }
         writeln!(
             out,
             "instance_id={instance_id}: chain OK: {total} event{} verified",
             if total == 1 { "" } else { "s" }
         )
         .map_err(crate::error::KmsCliError::IoError)?;
+        if policy.is_some() {
+            writeln!(
+                out,
+                "instance_id={instance_id}: {checkpoints} checkpoint{} verified",
+                if checkpoints == 1 { "" } else { "s" }
+            )
+            .map_err(crate::error::KmsCliError::IoError)?;
+            // Ids restart at 0 in each generation, so the report names the newest one.
+            let generation = last.generation;
+            let uncovered = match (last.covered_up_to, last.first_id, last.last_id) {
+                (Some(covered), _, Some(last_id)) if last_id > covered => writeln!(
+                    out,
+                    "instance_id={instance_id} generation={generation}: signed up to event \
+                     id={covered}; events id={}..={last_id} are not covered by a signature",
+                    covered + 1
+                ),
+                (None, Some(first_id), Some(last_id)) => writeln!(
+                    out,
+                    "instance_id={instance_id} generation={generation}: no checkpoint yet; \
+                     events id={first_id}..={last_id} are not covered by a signature"
+                ),
+                _ => Ok(()),
+            };
+            uncovered.map_err(crate::error::KmsCliError::IoError)?;
+        }
         Ok(None)
     }
 
     /// Pages through one generation in `id` order, verifying every row's hash and chain
-    /// link without ever materializing the whole generation in memory. Returns the number
-    /// of events verified, or the first failure: rows after a break only repeat it.
+    /// link (and every checkpoint, with a `policy`) one page at a time; with a `policy` it
+    /// keeps one `row_hash` per event so a checkpoint can name any earlier head. Returns
+    /// what was verified, or the first failure: rows after a break only repeat it.
     async fn verify_postgres_generation(
         &self,
         reader: &PgAuditReader,
         instance_id: &str,
         generation: i64,
-    ) -> KmsCliResult<Result<u64, String>> {
+        policy: Option<&CheckpointPolicy>,
+    ) -> KmsCliResult<Result<GenerationSummary, String>> {
         let mut prev: Option<AuditEvent> = None;
         let mut after_id = -1_i64;
         let mut count: u64 = 0;
+        let mut tracker = policy.map(|policy| CheckpointTracker::new(policy, None));
+        let label = format!("instance_id={instance_id} generation={generation}");
 
         loop {
             let page = match reader.events_page(instance_id, generation, after_id).await {
@@ -846,7 +906,15 @@ impl VerifyAuditAction {
                 Err(error) => return Err(crate::error::KmsCliError::Default(error.to_string())),
             };
             if page.is_empty() {
-                return Ok(Ok(count));
+                return Ok(Ok(GenerationSummary {
+                    generation,
+                    events: count,
+                    checkpoints: tracker.as_ref().map_or(0, |t| t.checkpoints),
+                    tokens: tracker.as_ref().map_or(0, |t| t.tokens),
+                    covered_up_to: tracker.as_ref().and_then(|t| t.covered_up_to),
+                    first_id: tracker.as_ref().and_then(|t| t.first_id),
+                    last_id: prev.as_ref().map(|p| p.id),
+                }));
             }
 
             for event in page {
@@ -866,6 +934,12 @@ impl VerifyAuditAction {
                         event.id,
                         prev.as_ref().map_or(-1, |p| p.id)
                     )));
+                }
+
+                if let Some(tracker) = &mut tracker
+                    && let Err(failure) = tracker.observe(&label, &event)
+                {
+                    return Ok(Err(failure));
                 }
 
                 if self.verbose {
@@ -975,8 +1049,70 @@ impl VerifyAuditAction {
 
 /// Trust anchors for `--checkpoint-key` / `--tsa-ca`.
 struct CheckpointPolicy {
-    key: PKey<Public>,
+    /// Every accepted signing key: a checkpoint is valid if any of them verifies it.
+    keys: Vec<PKey<Public>>,
     tsa_cas: Vec<X509>,
+}
+
+/// What one verified PostgreSQL generation contributes to its instance's report.
+#[derive(Default)]
+struct GenerationSummary {
+    generation: i64,
+    events: u64,
+    checkpoints: u64,
+    tokens: u64,
+    covered_up_to: Option<i64>,
+    first_id: Option<i64>,
+    last_id: Option<i64>,
+}
+
+/// Checkpoint bookkeeping of one hash chain: a file, or one PostgreSQL generation.
+struct CheckpointTracker<'a> {
+    policy: &'a CheckpointPolicy,
+    /// `--prev-hash` seed of a rotated file.
+    seed: Option<[u8; 32]>,
+    seen: HashMap<i64, [u8; 32]>,
+    first_id: Option<i64>,
+    checkpoints: u64,
+    tokens: u64,
+    /// Head id of the last verified checkpoint: everything up to it is covered by a signature.
+    covered_up_to: Option<i64>,
+}
+
+impl<'a> CheckpointTracker<'a> {
+    fn new(policy: &'a CheckpointPolicy, seed: Option<[u8; 32]>) -> Self {
+        Self {
+            policy,
+            seed,
+            seen: HashMap::new(),
+            first_id: None,
+            checkpoints: 0,
+            tokens: 0,
+            covered_up_to: None,
+        }
+    }
+
+    /// Feeds the next (already chain-verified) event; verifies it when it is a checkpoint.
+    fn observe(&mut self, label: &str, event: &AuditEvent) -> Result<(), String> {
+        self.first_id.get_or_insert(event.id);
+        if event.operation == CHECKPOINT_OPERATION {
+            let (head_id, has_token) = verify_checkpoint(
+                label,
+                event,
+                &self.seen,
+                self.first_id,
+                self.policy,
+                self.seed,
+            )?;
+            self.checkpoints += 1;
+            self.tokens += u64::from(has_token);
+            self.covered_up_to = self.covered_up_to.max(Some(head_id));
+        }
+        // shortcut: one map entry per event, fine up to ~10^7 events; upgrade by
+        // keeping only the ids a later checkpoint can name.
+        self.seen.insert(event.id, event.row_hash);
+        Ok(())
+    }
 }
 
 fn read_trust_file(path: &Path) -> KmsCliResult<Vec<u8>> {
@@ -1011,22 +1147,21 @@ fn checkpoint_signature_is_valid(key: &PKeyRef<Public>, message: &[u8], signatur
 }
 
 /// Verifies one `audit:checkpoint` event: its anchored head (when that event is in the
-/// file), the signature, and the RFC 3161 token if there is one. Returns the anchored
-/// head id and whether a token was present.
+/// chain), the signature, and the RFC 3161 token if there is one. Returns the anchored
+/// head id and whether a token was present. `label` names the chain in messages.
 fn verify_checkpoint(
-    path: &Path,
+    label: &str,
     event: &AuditEvent,
     seen: &HashMap<i64, [u8; 32]>,
     first_id: Option<i64>,
     policy: &CheckpointPolicy,
     seed: Option<[u8; 32]>,
-) -> KmsCliResult<(i64, bool)> {
+) -> Result<(i64, bool), String> {
     let invalid = |reason: String| {
-        crate::error::KmsCliError::InvalidRequest(format!(
-            "CHECKPOINT INVALID: {} event id={}: {reason}",
-            path.display(),
+        format!(
+            "CHECKPOINT INVALID: {label} event id={}: {reason}",
             event.id
-        ))
+        )
     };
     let details: CheckpointDetails = serde_json::from_str(event.details.as_deref().unwrap_or(""))
         .map_err(|e| invalid(format!("malformed `details`: {e}")))?;
@@ -1063,17 +1198,17 @@ fn verify_checkpoint(
         _ => {}
     }
     let message = checkpoint_message(details.head_id, &details.head_hash);
-    if !checkpoint_signature_is_valid(&policy.key, &message, &details.signature) {
+    if !policy
+        .keys
+        .iter()
+        .any(|key| checkpoint_signature_is_valid(key, &message, &details.signature))
+    {
         return Err(invalid(
-            "the signature does not match --checkpoint-key".to_owned(),
+            "the signature does not match any --checkpoint-key".to_owned(),
         ));
     }
     if let Some(error) = &details.timestamp_error {
-        eprintln!(
-            "WARNING: {} id={} has no timestamp: {error}",
-            path.display(),
-            event.id
-        );
+        eprintln!("WARNING: {label} id={} has no timestamp: {error}", event.id);
     }
     let Some(token) = &details.timestamp_token else {
         // `timestamp_error` sits outside the signature: anyone rewriting the log could strip
@@ -1215,7 +1350,7 @@ mod tests {
             },
             verbose: false,
             prev_hash: None,
-            checkpoint_key: None,
+            checkpoint_key: vec![],
             tsa_ca: None,
         }
     }
@@ -1283,6 +1418,19 @@ mod tests {
         append_checkpoint_event_with_error(path, tail, head, signer, tsa, None);
     }
 
+    /// Signs a checkpoint message the way the server does for `signer`'s key type.
+    fn sign_checkpoint(head_id: i64, head_hash: &[u8; 32], signer: &PKey<Private>) -> Vec<u8> {
+        let message = checkpoint_message(head_id, head_hash);
+        if matches!(signer.id(), Id::EC | Id::RSA) {
+            Signer::new(MessageDigest::sha256(), signer)
+                .unwrap()
+                .sign_oneshot_to_vec(&message)
+        } else {
+            Signer::new_without_digest(signer).and_then(|mut s| s.sign_oneshot_to_vec(&message))
+        }
+        .unwrap()
+    }
+
     /// Like [`append_checkpoint_event`], recording `timestamp_error` in the details.
     fn append_checkpoint_event_with_error(
         path: &PathBuf,
@@ -1292,15 +1440,7 @@ mod tests {
         tsa: Option<(&X509, &PKey<Private>)>,
         timestamp_error: Option<&str>,
     ) {
-        let message = checkpoint_message(head_id, &head_hash);
-        let signature = if matches!(signer.id(), Id::EC | Id::RSA) {
-            Signer::new(MessageDigest::sha256(), signer)
-                .unwrap()
-                .sign_oneshot_to_vec(&message)
-        } else {
-            Signer::new_without_digest(signer).and_then(|mut s| s.sign_oneshot_to_vec(&message))
-        }
-        .unwrap();
+        let signature = sign_checkpoint(head_id, &head_hash, signer);
         // ECDSA signatures are randomized: the token must stamp this very signature.
         let timestamp_token = tsa.map(|(cert, key)| {
             let request = tsa::request_der(&timestamp_imprint(&signature), &[1; 8]).unwrap();
@@ -1351,6 +1491,63 @@ mod tests {
         PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap()
     }
 
+    /// A checkpoint is valid if any `--checkpoint-key` verifies it, so a log that lived
+    /// through a signing-key rotation verifies with both keys and not with the old one only.
+    #[test]
+    fn verify_checkpoint_accepts_any_rotated_key() {
+        let (key_a, key_b) = (ec_key(), ec_key());
+        let (path_a, path_b) = (temp_path("cp_key_a"), temp_path("cp_key_b"));
+        std::fs::write(&path_a, key_a.public_key_to_pem().unwrap()).unwrap();
+        std::fs::write(&path_b, key_b.public_key_to_pem().unwrap()).unwrap();
+
+        let log = temp_path("cp_rotated");
+        let events = make_chain(3, &log);
+        append_checkpoint(&log, &events[2], events[2].row_hash, &key_a);
+        let first_checkpoint: AuditEvent = serde_json::from_str(
+            std::fs::read_to_string(&log)
+                .unwrap()
+                .lines()
+                .last()
+                .unwrap(),
+        )
+        .unwrap();
+        append_checkpoint(&log, &first_checkpoint, first_checkpoint.row_hash, &key_b);
+
+        let mut action = verify_action(log);
+        action.checkpoint_key = vec![path_a.clone(), path_b];
+        let mut out = Vec::new();
+        action.run_with_writer(&mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("2 checkpoints verified"), "{out}");
+
+        action.checkpoint_key = vec![path_a];
+        let err = action
+            .run_with_writer(&mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("does not match any --checkpoint-key"), "{err}");
+    }
+
+    /// A `--tsa-ca` file without any PEM certificate must fail loudly: an empty trust list
+    /// would silently turn the timestamp authority check off.
+    #[test]
+    fn verify_tsa_ca_without_a_pem_certificate_is_rejected() {
+        let key_path = temp_path("cp_tsa_key");
+        std::fs::write(&key_path, ec_key().public_key_to_pem().unwrap()).unwrap();
+        let not_a_ca = temp_path("cp_tsa_not_pem");
+        std::fs::write(&not_a_ca, b"not a certificate").unwrap();
+        let log = temp_path("cp_tsa_log");
+        make_chain(1, &log);
+        let mut action = verify_action(log);
+        action.checkpoint_key = vec![key_path];
+        action.tsa_ca = Some(not_a_ca);
+        let err = action
+            .run_with_writer(&mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no PEM certificate found"), "{err}");
+    }
+
     /// `--checkpoint-key` accepts a genuine checkpoint and rejects a forged signature and a
     /// checkpoint anchoring a head hash the log does not contain.
     #[test]
@@ -1363,7 +1560,7 @@ mod tests {
         let events = make_chain(3, &genuine);
         append_checkpoint(&genuine, &events[2], events[2].row_hash, &key);
         let mut action = verify_action(genuine);
-        action.checkpoint_key = Some(key_path);
+        action.checkpoint_key = vec![key_path];
         let mut out = Vec::new();
         action.run_with_writer(&mut out).unwrap();
         let out = String::from_utf8(out).unwrap();
@@ -1401,7 +1598,7 @@ mod tests {
         let events = make_chain(3, &path);
         append_checkpoint(&path, &events[2], events[2].row_hash, &key);
         let mut action = verify_action(path);
-        action.checkpoint_key = Some(key_path);
+        action.checkpoint_key = vec![key_path];
         let mut out = Vec::new();
         action.run_with_writer(&mut out).unwrap();
         assert!(
@@ -1430,7 +1627,7 @@ mod tests {
         append_checkpoint_event(&segment, &events[3], (1, events[1].row_hash), &key, None);
         let mut action = verify_action(segment);
         action.prev_hash = Some(events[1].row_hash);
-        action.checkpoint_key = Some(key_path);
+        action.checkpoint_key = vec![key_path];
         action.run_with_writer(&mut Vec::new()).unwrap();
 
         let future = temp_path("cp_anchor_future");
@@ -1512,7 +1709,7 @@ mod tests {
         let other_path = temp_path("cp_tsa_other_ca");
         std::fs::write(&other_path, other_ca.to_pem().unwrap()).unwrap();
         let mut action = verify_action(path);
-        action.checkpoint_key = Some(key_path);
+        action.checkpoint_key = vec![key_path];
         action.tsa_ca = Some(ca_path);
         action.run_with_writer(&mut Vec::new()).unwrap();
 
@@ -1535,7 +1732,7 @@ mod tests {
         let bare = temp_path("cp_req_bare");
         make_chain(3, &bare);
         let mut action = verify_action(bare);
-        action.checkpoint_key = Some(key_path);
+        action.checkpoint_key = vec![key_path];
         let err = action
             .run_with_writer(&mut Vec::new())
             .unwrap_err()
@@ -1568,7 +1765,7 @@ mod tests {
         append_checkpoint_event(&segment, &events[3], (3, events[3].row_hash), &key, None);
         let mut action = verify_action(segment);
         action.prev_hash = Some(events[3].row_hash);
-        action.checkpoint_key = Some(key_path);
+        action.checkpoint_key = vec![key_path];
         action.run_with_writer(&mut Vec::new()).unwrap();
     }
 
@@ -1585,7 +1782,7 @@ mod tests {
         append_checkpoint_event(&segment, &events[3], (3, [9_u8; 32]), &key, None);
         let mut action = verify_action(segment);
         action.prev_hash = Some(events[3].row_hash);
-        action.checkpoint_key = Some(key_path);
+        action.checkpoint_key = vec![key_path];
         let err = action
             .run_with_writer(&mut Vec::new())
             .unwrap_err()
@@ -1628,7 +1825,7 @@ mod tests {
                 timestamp_error,
             );
             let mut action = verify_action(path);
-            action.checkpoint_key = Some(key_path.clone());
+            action.checkpoint_key = vec![key_path.clone()];
             action.tsa_ca = Some(ca_path.clone());
             let err = action
                 .run_with_writer(&mut Vec::new())
@@ -2138,6 +2335,76 @@ mod tests {
         instance_id
     }
 
+    /// Turns a seeded event into a checkpoint that anchors the event before it, signed by
+    /// `signer`.
+    fn make_checkpoint(event: &mut AuditEvent, signer: &PKey<Private>) {
+        let (head_id, head_hash) = (event.id - 1, event.prev_hash);
+        let details = CheckpointDetails {
+            version: 1,
+            head_id,
+            head_hash,
+            signature: sign_checkpoint(head_id, &head_hash, signer),
+            timestamp_token: None,
+            timestamp_error: None,
+        };
+        event.operation = CHECKPOINT_OPERATION.to_owned();
+        event.details = Some(serde_json::to_string(&details).unwrap());
+        event.row_hash = compute_row_hash(event);
+    }
+
+    #[test]
+    #[ignore = "Requires a running PostgreSQL instance (KMS_AUDIT_POSTGRES_URL)"]
+    fn verify_postgres_checkpoint_ok_and_forged() {
+        let url = audit_pg_url();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let key = ec_key();
+        let key_path = temp_path("pg_cp_key");
+        std::fs::write(&key_path, key.public_key_to_pem().unwrap()).unwrap();
+        let instance_id = rt.block_on(seed_postgres_chain_with(&url, 4, |i, event| {
+            if i == 3 {
+                make_checkpoint(event, &key);
+            }
+        }));
+
+        let mut action = VerifyAuditAction {
+            source: AuditSourceArgs {
+                audit_postgres_url: Some(url.clone()),
+                audit_instance_id: Some(instance_id),
+                ..Default::default()
+            },
+            verbose: false,
+            prev_hash: None,
+            checkpoint_key: vec![key_path.clone()],
+            tsa_ca: None,
+        };
+        let mut out = Vec::new();
+        action.run_with_writer(&mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("1 checkpoint verified"), "{out}");
+        assert!(
+            out.contains("generation=0: signed up to event id=2; events id=3..=3 are not covered"),
+            "{out}"
+        );
+
+        let other_path = temp_path("pg_cp_other");
+        std::fs::write(&other_path, ec_key().public_key_to_pem().unwrap()).unwrap();
+        action.checkpoint_key = vec![other_path];
+        let err = action
+            .run_with_writer(&mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("CHECKPOINT INVALID"), "{err}");
+        assert!(err.contains("generation=0"), "{err}");
+
+        action.checkpoint_key = vec![key_path];
+        action.source.audit_instance_id = Some(rt.block_on(seed_postgres_chain(&url, 3)));
+        let err = action
+            .run_with_writer(&mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("NO CHECKPOINT"), "{err}");
+    }
+
     #[test]
     #[ignore = "Requires a running PostgreSQL instance (KMS_AUDIT_POSTGRES_URL)"]
     fn verify_postgres_source_detects_tampered_row() {
@@ -2159,7 +2426,7 @@ mod tests {
             },
             verbose: false,
             prev_hash: None,
-            checkpoint_key: None,
+            checkpoint_key: vec![],
             tsa_ca: None,
         };
         let mut out = Vec::new();
@@ -2193,7 +2460,7 @@ mod tests {
             },
             verbose: false,
             prev_hash: None,
-            checkpoint_key: None,
+            checkpoint_key: vec![],
             tsa_ca: None,
         };
         let mut out = Vec::new();
@@ -2226,7 +2493,7 @@ mod tests {
             },
             verbose: false,
             prev_hash: None,
-            checkpoint_key: None,
+            checkpoint_key: vec![],
             tsa_ca: None,
         };
         let mut out = Vec::new();
@@ -2262,7 +2529,7 @@ mod tests {
             },
             verbose: false,
             prev_hash: None,
-            checkpoint_key: None,
+            checkpoint_key: vec![],
             tsa_ca: None,
         };
         let mut out = Vec::new();
@@ -2306,7 +2573,7 @@ mod tests {
             },
             verbose: false,
             prev_hash: None,
-            checkpoint_key: None,
+            checkpoint_key: vec![],
             tsa_ca: None,
         };
         let mut out = Vec::new();
@@ -2331,7 +2598,7 @@ mod tests {
             },
             verbose: false,
             prev_hash: None,
-            checkpoint_key: None,
+            checkpoint_key: vec![],
             tsa_ca: None,
         };
         let mut out = Vec::new();

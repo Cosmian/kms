@@ -40,3 +40,11 @@ Issues #1373 and #1459. The audit hash chain is unkeyed SHA-256: whoever can wri
 ## References
 
 - RFC 3161 (Time-Stamp Protocol); issues #1373 and #1459.
+
+## Amendment — closing #1373
+
+Three statements of the Consequences above no longer hold:
+
+- The audit signing key may also be an ML-DSA (FIPS 204) key: it signs the raw message (no digest) and is covered by a server test. RSA and Ed25519 keys go through the same Sign path (and the verifier accepts them) but are not covered by server tests.
+- `ckms audit verify --checkpoint-key` is repeatable: a checkpoint is valid if any key verifies it, so a log spanning a re-key is verified in one run.
+- `--checkpoint-key` also verifies the PostgreSQL backend, per instance and generation (ids restart at 0 in each generation, so each one is its own chain); an instance with no checkpoint at all fails with `NO CHECKPOINT`.
