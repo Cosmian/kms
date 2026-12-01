@@ -291,6 +291,16 @@ class Database(unittest.TestCase):
             },
         )
 
+    def test_server_test_and_compose_change_runs_every_db_leg(self) -> None:
+        # docker-compose.yml matches `full`: every Rust DB leg runs the workspace tests on its backend.
+        self.assertLessEqual(
+            DB_LEGS | {'db:sqlite'},
+            run(
+                'crate/server/src/tests/ttlv_tests/integrations/postgres.rs',
+                'docker-compose.yml',
+            ),
+        )
+
     def test_mysql_store_runs_all_three_mysql_flavours(self) -> None:
         self.assertEqual(
             run('crate/server_database/src/stores/sql/mysql.rs'),
@@ -569,7 +579,7 @@ class Matrices(unittest.TestCase):
     def test_everything_runs_every_leg_in_toml_order(self) -> None:
         for legs in (self.legs([]), self.everything('pull_request')):
             self.assertEqual(legs, FULL_SUITES)
-            self.assertEqual(len(legs), 66)
+            self.assertEqual(len(legs), 67)
 
     def test_no_nix_legs_come_runner_major(self) -> None:
         legs = [g for g in FULL_SUITES if g['suite'] == 'no-nix']
@@ -645,7 +655,7 @@ class Matrices(unittest.TestCase):
     def test_nightly_runs_every_unit(self) -> None:
         legs = self.everything('schedule')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 71)
+        self.assertEqual(len(legs), 72)
         self.assertEqual(suites, set(EVERYTHING))
         self.assertEqual(
             [g['lock'] for g in legs if g['suite'].startswith('hsm:')],
@@ -655,26 +665,26 @@ class Matrices(unittest.TestCase):
     def test_tag_runs_the_real_publish_instead_of_the_dry_run(self) -> None:
         legs = self.everything('tag')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 70)
+        self.assertEqual(len(legs), 71)
         self.assertEqual(suites, set(EVERYTHING) - {'cargo-publish-dry-run'})
         self.assertIn('xks-remote', suites)
 
     def test_dispatch_runs_every_leg(self) -> None:
         legs = self.everything('workflow_dispatch')
-        self.assertEqual(len(legs), 71)
+        self.assertEqual(len(legs), 72)
         self.assertEqual({g['suite'] for g in legs}, set(EVERYTHING))
 
     def test_nightly_of_a_fork_repository(self) -> None:
         legs = self.everything('schedule', secrets=False)
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 66)
+        self.assertEqual(len(legs), 67)
         self.assertFalse(suites & {'cloud', 'hsm:crypt2pay', 'hsm:proteccio'})
         self.assertTrue(suites >= {'cargo-publish-dry-run', 'windows-est'})
 
     def test_fork_pull_request(self) -> None:
         legs = self.legs([], secrets=False, fork_pr=True)
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 57)
+        self.assertEqual(len(legs), 58)
         self.assertFalse(suites & {'cloud', 'xks-remote', 'cargo-publish-dry-run'})
         self.assertFalse({u for u in suites if u.startswith('windows-')})
 
@@ -1292,7 +1302,7 @@ class Main(unittest.TestCase):
     def test_nightly_never_reads_the_diff_and_runs_xks(self) -> None:
         text, legs = self.run_all('--event', 'schedule')
         self.assertIn('not a pull request: run everything', text)
-        self.assertEqual(len(legs), 71)
+        self.assertEqual(len(legs), 72)
         self.assertIn('xks-remote', {g['suite'] for g in legs})
         self.assertIn('RUN  hsm:proteccio', text)
         self.assertIn('RUN  xks-remote', text)
@@ -1300,14 +1310,14 @@ class Main(unittest.TestCase):
     def test_nightly_without_secrets_keeps_windows_but_not_upstream_units(self) -> None:
         _, legs = self.run_all('--event', 'schedule', '--no-secrets')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 66)
+        self.assertEqual(len(legs), 67)
         self.assertIn('windows-cargo-test', suites)
         self.assertFalse(suites & {'cloud', 'hsm:crypt2pay', 'hsm:proteccio'})
 
     def test_tag_and_dispatch_runs(self) -> None:
         _, tag = self.run_all('--event', 'tag')
         _, dispatch = self.run_all('--event', 'workflow_dispatch')
-        self.assertEqual((len(tag), len(dispatch)), (70, 71))
+        self.assertEqual((len(tag), len(dispatch)), (71, 72))
 
     def test_fork_pr_without_secrets_drops_cloud_and_windows(self) -> None:
         self.run_main(
