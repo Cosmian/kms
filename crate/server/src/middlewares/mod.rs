@@ -1,7 +1,8 @@
 mod audit;
 pub(crate) use audit::{
     AuditMiddleware, BatchItemAuditContext, KmipAlgorithm, KmipBatchOperations, KmipObjectUid,
-    KmipOperationName, forwarded_for, resolve_client_ip,
+    KmipOperationName, enqueue_socket_events, forwarded_for, intent_draft, resolve_client_ip,
+    socket_drafts,
 };
 
 mod tls_auth;
@@ -19,7 +20,8 @@ mod auth_verifier;
 pub(crate) use auth_verifier::test_helpers as auth_verifier_test_helpers;
 pub(crate) use auth_verifier::{
     AUTH_VERIFIER_SESSION_COOKIE, AuthVerifier, AuthVerifierValidator,
-    authenticate_auth_verifier_session_cookie, verify_auth_verifier_jwt_subject,
+    authenticate_auth_verifier_session_cookie, hardened_client_builder, read_body_capped,
+    require_https_or_loopback, verify_auth_verifier_jwt_subject,
 };
 
 mod ensure_auth;
@@ -32,7 +34,7 @@ pub(crate) use jwt::{
 };
 
 mod rate_limiter;
-pub(crate) use rate_limiter::{RateLimiterConfig, RateLimiterMiddleware};
+pub(crate) use rate_limiter::{LoginAsLimiter, RateLimiterConfig, RateLimiterMiddleware};
 
 mod otel_http_middleware;
 pub(crate) use otel_http_middleware::otel_http_metrics_middleware;
@@ -43,13 +45,23 @@ pub(crate) use spire_token::{
 };
 
 mod session_auth;
-use actix_web::{dev::ServiceRequest, http::header};
-pub(crate) use session_auth::SessionAuth;
+
+mod ui_session;
+use actix_web::{
+    dev::ServiceRequest,
+    http::{Method, header},
+};
+pub(crate) use session_auth::{SessionAuth, reject_forgeable_session_mutation};
+#[cfg(test)]
+pub(crate) use ui_session::{MemoryRevocations, test_session_cookie_pair, test_ui_session_cookie};
+pub(crate) use ui_session::{UiSession, UiSessionCookie, request_cookie};
 
 use crate::{
     error::KmsError,
     result::KResult,
-    routes::{aws_xks::AWS_XKS_SERVICE_USER, enrollment::ENROLLMENT_SERVICE_USER},
+    routes::{
+        aws_xks::AWS_XKS_SERVICE_USER, enrollment::ENROLLMENT_SERVICE_USER, ssh::SSH_RECORD_OWNER,
+    },
 };
 
 /// Extract a Bearer token from the `Authorization` header of a request.
@@ -78,6 +90,25 @@ pub(crate) fn extract_bearer_token(req: &ServiceRequest) -> KResult<&str> {
     Ok(token)
 }
 
+/// CSRF guard for ambient cookies: a safe method, or a body whose Content-Type is not
+/// CORS-safelisted (`text/plain`, form types, or none at all), so that a cross-origin page,
+/// including one on a same-site sibling origin a `SameSite` cookie is still sent to, cannot
+/// forge it without a CORS preflight, which the allow-list CORS of the API scopes refuses.
+pub(crate) fn is_not_forgeable_cross_origin(req: &ServiceRequest) -> bool {
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+        return true;
+    }
+    req.headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(str::trim)
+        .is_some_and(|essence| {
+            essence.eq_ignore_ascii_case("application/json")
+                || essence.eq_ignore_ascii_case("application/octet-stream")
+        })
+}
+
 /// Identifies which authentication method was used for a request.
 ///
 /// Stored alongside [`AuthenticatedUser`] so that audit logs and operators
@@ -103,6 +134,8 @@ pub(crate) enum AuthMethod {
     Session,
     /// No authentication configured; `default_username` injected
     DefaultUser,
+    /// AWS XKS SigV4-signed request; runs as the reserved XKS service identity
+    Sigv4,
 }
 
 /// Represents an authenticated user
@@ -119,11 +152,17 @@ pub(crate) struct AuthenticatedUser {
 
 /// Internal service identities that must stay unreachable through any externally-derived
 /// authentication path (OIDC/SVID/Auth Verifier JWT, mTLS CN, SPIRE token, UI session).
-const RESERVED_SERVICE_IDENTITIES: [&str; 2] = [AWS_XKS_SERVICE_USER, ENROLLMENT_SERVICE_USER];
+const RESERVED_SERVICE_IDENTITIES: [&str; 3] = [
+    AWS_XKS_SERVICE_USER,
+    ENROLLMENT_SERVICE_USER,
+    SSH_RECORD_OWNER,
+];
 
 /// Whether `name` would resolve to the `reserved` identity in the database: `MySQL` / `MariaDB`
 /// compare the `userid` / `owner` columns with their default `_ci` collation (case-insensitive),
-/// and the default `MariaDB` `PAD SPACE` collation also ignores trailing spaces.
+/// and the default `MariaDB` `PAD SPACE` collation also ignores trailing spaces. Only ASCII
+/// case is folded: accent-insensitive collations (for example `utf8mb4_0900_ai_ci`) may also
+/// equate non-ASCII variants such as `admín` with `admin`, which this check does not detect.
 pub(crate) fn names_reserved_identity(name: &str, reserved: &str) -> bool {
     name.trim_end_matches(' ').eq_ignore_ascii_case(reserved)
 }

@@ -43,19 +43,18 @@ use cosmian_kms_server_database::reexport::{
         ParsedOcspQuery, build_ocsp_response, parse_ocsp_request, request_has_nonce,
         verify_delegated_responder_authorization, verify_issuer_hashes_match_ca,
     },
-    cosmian_kms_interfaces::ObjectWithMetadata,
 };
-use cosmian_logger::{debug, info};
+use cosmian_logger::{debug, error, info};
 use openssl::{sha::sha256, x509::X509};
 use time::OffsetDateTime;
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, Semaphore};
 
 use crate::{
     config::NoncePolicyConfig,
     core::{
         KMS,
         certificate::{
-            find_ca_issued_certificates,
+            CertificateRecord, find_ca_issued_certificates,
             oracle_signing::{
                 placeholder_signer_certificate, placeholder_signing_key,
                 sign_ocsp_response_with_oracle,
@@ -105,7 +104,6 @@ const fn is_ocsp_get_path_too_long(encoded_len: usize) -> bool {
 }
 
 type OcspResponseFuture<'a> = Pin<Box<dyn Future<Output = KResult<HttpResponse>> + 'a>>;
-type OcspStatusFuture<'a> = Pin<Box<dyn Future<Output = KResult<OcspCertStatus>> + 'a>>;
 type OcspSignerMaterials = (X509, IssuerKey);
 type OcspSignerFuture<'a> = Pin<Box<dyn Future<Output = KResult<OcspSignerMaterials>> + 'a>>;
 type OcspCacheEntry = (Vec<u8>, Instant);
@@ -124,6 +122,15 @@ const MAX_OCSP_CACHE_ENTRIES: usize = 10_000;
 /// `CertID`s of its request). Requests that carry a nonce bypass the cache because
 /// the nonce makes each response unique.
 static OCSP_CACHE: LazyLock<OcspCache> = LazyLock::new(|| RwLock::new(HashMap::new()));
+
+/// Number of OCSP cache misses (status lookup + signature) processed at once, process-wide.
+pub(crate) static MAX_CONCURRENT_OCSP_LOOKUPS: LazyLock<usize> =
+    LazyLock::new(|| std::thread::available_parallelism().map_or(4, std::num::NonZeroUsize::get));
+
+/// The responder is public: nonce and multi-`CertID` requests bypass the cache, so their
+/// certificate scans and signatures must not take every worker or database connection (CWE-400).
+pub(crate) static OCSP_LOOKUP_PERMITS: LazyLock<Semaphore> =
+    LazyLock::new(|| Semaphore::new(*MAX_CONCURRENT_OCSP_LOOKUPS));
 
 /// Cache key for one `CertID`: the response echoes the requester's `CertID`
 /// (hash algorithm and issuer hashes), so responses for different `CertID`
@@ -227,25 +234,25 @@ pub(crate) async fn post_ocsp(
 /// 2. Parse request; verify issuer hashes match configured CA cert.
 /// 3. Cascade check: if CA is compromised all leaf certs are `revoked`.
 /// 4. Check in-memory cache (bypass when nonce present).
-/// 5. Build status entries from KMS object states.
+/// 5. Build status entries with one certificate scan, under `OCSP_LOOKUP_PERMITS`.
 /// 6. Retrieve signer cert and private key.
 /// 7. Sign `BasicResponse` via `cosmian_kms_crypto::openssl::ocsp`.
 /// 8. Cache result; return with RFC 5019 headers.
 fn handle_ocsp_request<'a>(kms: &'a KMS, request_der: &'a [u8]) -> OcspResponseFuture<'a> {
     Box::pin(async move {
         // ── 1. Enabled gate ─────────────────────────────────────────────────────
-        if !kms.params.ocsp_enabled {
+        if !kms.params.ocsp.enabled {
             return Ok(HttpResponse::NotFound().finish());
         }
 
-        let ca_uid = kms.params.ocsp_ca_uid.as_deref().ok_or_else(|| {
+        let ca_uid = kms.params.ocsp.ca_uid.as_deref().ok_or_else(|| {
             KmsError::InvalidRequest(
                 "OCSP responder enabled but `ocsp_ca_uid` is not configured".to_owned(),
             )
         })?;
 
-        let ttl_secs = kms.params.ocsp_cache_ttl_secs;
-        let nonce_policy = map_nonce_policy(&kms.params.ocsp_nonce_policy);
+        let ttl_secs = kms.params.ocsp.cache_ttl_secs;
+        let nonce_policy = map_nonce_policy(&kms.params.ocsp.nonce_policy);
 
         // ── 2. Parse request and verify issuer ──────────────────────────────────
         let queries = parse_ocsp_request(request_der)
@@ -336,32 +343,57 @@ fn handle_ocsp_request<'a>(kms: &'a KMS, request_der: &'a [u8]) -> OcspResponseF
             }
         }
 
-        // ── 5b. Build a status entry for every CertID ─────────────────────────────
-        let mut entries: Vec<OcspStatusEntry> = Vec::with_capacity(queries.len());
-        for query in &queries {
-            let serial = &query.serial_hex;
-            let status = if ca_compromised {
-                OcspCertStatus::Revoked {
-                    revocation_time: OffsetDateTime::now_utc(),
-                    reason: Some(CrlReasonCode::CaCompromise),
+        // ── 5b. One scan for every CertID, within the process-wide lookup budget ──
+        let lookup_permit = OCSP_LOOKUP_PERMITS.acquire().await.map_err(|e| {
+            KmsError::ServerError(format!("OCSP lookup semaphore unexpectedly closed: {e}"))
+        })?;
+        let records = if ca_compromised {
+            HashMap::new()
+        } else {
+            let serials: HashSet<String> = queries
+                .iter()
+                .map(|q| q.serial_hex.to_ascii_uppercase())
+                .collect();
+            // A lookup failure must never be reported as good/unknown/revoked:
+            // answer `tryLater` (RFC 6960 §2.3) and cache nothing.
+            match Box::pin(find_ca_issued_certificates(
+                kms, &ca_owm, &ca_cert, &serials,
+            ))
+            .await
+            {
+                Ok(records) => records,
+                Err(e) => {
+                    error!("OCSP certificate status lookup failed: {e}");
+                    return Ok(build_try_later_response());
                 }
-            } else {
-                Box::pin(look_up_cert_status(kms, &ca_owm, &ca_cert, serial)).await?
-            };
-
-            entries.push(OcspStatusEntry {
-                serial_hex: serial.clone(),
-                status,
-            });
-        }
+            }
+        };
+        let entries: Vec<OcspStatusEntry> = queries
+            .iter()
+            .map(|query| OcspStatusEntry {
+                serial_hex: query.serial_hex.clone(),
+                status: if ca_compromised {
+                    OcspCertStatus::Revoked {
+                        revocation_time: OffsetDateTime::now_utc(),
+                        reason: Some(CrlReasonCode::CaCompromise),
+                    }
+                } else {
+                    cert_status(
+                        records
+                            .get(&query.serial_hex.to_ascii_uppercase())
+                            .map_or(&[][..], Vec::as_slice),
+                    )
+                },
+            })
+            .collect();
 
         // ── 6. Retrieve signer cert + key ────────────────────────────────────────
         let (signer_cert, signer_key) =
             Box::pin(retrieve_signer_cert_and_key(kms, ca_uid, &ca_cert)).await?;
 
         // ── 7. Sign BasicResponse ─────────────────────────────────────────────────
-        let archive_cutoff = if kms.params.ocsp_archive_cutoff_secs > 0 {
-            Some(kms.params.ocsp_archive_cutoff_secs)
+        let archive_cutoff = if kms.params.ocsp.archive_cutoff_secs > 0 {
+            Some(kms.params.ocsp.archive_cutoff_secs)
         } else {
             None
         };
@@ -369,7 +401,7 @@ fn handle_ocsp_request<'a>(kms: &'a KMS, request_der: &'a [u8]) -> OcspResponseF
         let config = OcspBuildConfig {
             ttl_secs,
             nonce_policy,
-            include_signer_cert: kms.params.ocsp_include_cert_chain,
+            include_signer_cert: kms.params.ocsp.include_cert_chain,
             archive_cutoff_secs: archive_cutoff,
         };
 
@@ -405,24 +437,26 @@ fn handle_ocsp_request<'a>(kms: &'a KMS, request_der: &'a [u8]) -> OcspResponseF
                 .await?
             }
         };
+        // Scan, signer retrieval and signing (HSM included) are done: free the lookup slot.
+        drop(lookup_permit);
 
         // ── 8. Cache + respond ────────────────────────────────────────────────────
         // `unknown` responses are not cached: they are what random-serial requests
         // produce, and caching them would let unauthenticated clients grow the map.
-        if let (Some(query), [entry]) = (cacheable_query, entries.as_slice()) {
-            if !matches!(entry.status, OcspCertStatus::Unknown) {
-                let expires_at = Instant::now() + std::time::Duration::from_secs(ttl_secs);
-                let mut cache = OCSP_CACHE.write().await;
-                if cache.len() >= MAX_OCSP_CACHE_ENTRIES {
-                    let now = Instant::now();
-                    cache.retain(|_, (_, entry_expires_at)| *entry_expires_at > now);
-                }
-                if cache.len() < MAX_OCSP_CACHE_ENTRIES {
-                    cache.insert(
-                        ocsp_cache_key(ca_uid, query),
-                        (resp_der.clone(), expires_at),
-                    );
-                }
+        if let (Some(query), [entry]) = (cacheable_query, entries.as_slice())
+            && !matches!(entry.status, OcspCertStatus::Unknown)
+        {
+            let expires_at = Instant::now() + std::time::Duration::from_secs(ttl_secs);
+            let mut cache = OCSP_CACHE.write().await;
+            if cache.len() >= MAX_OCSP_CACHE_ENTRIES {
+                let now = Instant::now();
+                cache.retain(|_, (_, entry_expires_at)| *entry_expires_at > now);
+            }
+            if cache.len() < MAX_OCSP_CACHE_ENTRIES {
+                cache.insert(
+                    ocsp_cache_key(ca_uid, query),
+                    (resp_der.clone(), expires_at),
+                );
             }
         }
 
@@ -460,51 +494,32 @@ const fn map_nonce_policy(config: &NoncePolicyConfig) -> NoncePolicy {
 /// `revocationTime` and `revocationReason` come from the stored revocation
 /// details (`deactivation_date`, `revocation_reason`), exactly as in the CRL, so
 /// both sources agree and verifiers see when the certificate was actually revoked.
-fn look_up_cert_status<'a>(
-    kms: &'a KMS,
-    ca: &'a ObjectWithMetadata,
-    ca_cert: &'a X509,
-    serial_hex: &'a str,
-) -> OcspStatusFuture<'a> {
-    Box::pin(async move {
-        let serial = serial_hex.to_ascii_uppercase();
-        let records = Box::pin(find_ca_issued_certificates(
-            kms,
-            ca,
-            ca_cert,
-            &HashSet::from([serial.clone()]),
-        ))
-        .await?
-        .remove(&serial)
-        .unwrap_or_default();
-
-        // Mirrors `generate_crl::find_revoked_certificates`.
-        if let Some((_, _, attributes)) = records
-            .iter()
-            .filter(|(_, state, attributes)| is_revoked(*state, attributes))
-            .min_by_key(|(_, _, attributes)| attributes.deactivation_date)
-        {
-            return Ok(OcspCertStatus::Revoked {
-                revocation_time: attributes
-                    .deactivation_date
-                    .unwrap_or_else(OffsetDateTime::now_utc),
-                reason: attributes
-                    .revocation_reason
-                    .as_ref()
-                    .map(|r| kmip_reason_to_crl_reason(r.revocation_reason_code)),
-            });
-        }
-        Ok(
-            if records
-                .iter()
-                .any(|(_, state, _)| matches!(state, State::Active | State::PreActive))
-            {
-                OcspCertStatus::Good
-            } else {
-                OcspCertStatus::Unknown
-            },
-        )
-    })
+fn cert_status(records: &[CertificateRecord]) -> OcspCertStatus {
+    // Mirrors `generate_crl::find_revoked_certificates`.
+    if let Some((_, _, attributes)) = records
+        .iter()
+        .filter(|(_, state, attributes)| is_revoked(*state, attributes))
+        .min_by_key(|(_, _, attributes)| attributes.deactivation_date)
+    {
+        return OcspCertStatus::Revoked {
+            revocation_time: attributes
+                .compromise_date
+                .or(attributes.deactivation_date)
+                .unwrap_or_else(OffsetDateTime::now_utc),
+            reason: attributes
+                .revocation_reason
+                .as_ref()
+                .map(|r| kmip_reason_to_crl_reason(r.revocation_reason_code)),
+        };
+    }
+    if records
+        .iter()
+        .any(|(_, state, _)| matches!(state, State::Active | State::PreActive))
+    {
+        OcspCertStatus::Good
+    } else {
+        OcspCertStatus::Unknown
+    }
 }
 
 /// Retrieve the OCSP signing certificate and private key.
@@ -523,7 +538,8 @@ fn retrieve_signer_cert_and_key<'a>(
     Box::pin(async move {
         let signer_cert_uid = kms
             .params
-            .ocsp_responder_cert_uid
+            .ocsp
+            .responder_cert_uid
             .as_deref()
             .unwrap_or(ca_uid);
 
@@ -550,7 +566,7 @@ fn retrieve_signer_cert_and_key<'a>(
         // truthfully reporting `revoked`/`cACompromise` for every certificate the CA
         // issued precisely *because* the CA was compromised — refusing to sign at all in
         // that case would silence the cascade this feature exists to provide, which is
-        // exercised end-to-end by `mise run test:ocsp` (step 7). Once a CA key is truly
+        // exercised end-to-end by `mise run test:pki:ocsp` (step 7). Once a CA key is truly
         // compromised, an attacker holding it can already forge arbitrary responses
         // without the KMS's help, so continuing to use it here for an accurate,
         // already-forced `revoked` statement adds no meaningful additional exposure.
@@ -723,12 +739,26 @@ fn build_malformed_request_response() -> HttpResponse {
         .body(MALFORMED_REQUEST_DER.to_vec())
 }
 
+/// Return an OCSP `tryLater` error response (minimal DER).
+///
+/// Per RFC 6960 §2.3 the responder returns `tryLater` when it cannot answer
+/// right now (e.g. the certificate store is unavailable). Like `malformedRequest`
+/// it is an unsigned, top-level `OCSPResponse` sent as HTTP 200.
+///
+/// DER: `OCSPResponse { responseStatus: tryLater (3) }`
+/// = `SEQUENCE { ENUM { 3 } }` = `30 03 0a 01 03`
+fn build_try_later_response() -> HttpResponse {
+    static TRY_LATER_DER: &[u8] = &[0x30, 0x03, 0x0a, 0x01, 0x03];
+    HttpResponse::Ok()
+        .content_type(CT_OCSP_RESPONSE)
+        .body(TRY_LATER_DER.to_vec())
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Tests
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -773,9 +803,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_malformed_request_response_content_type_and_status() {
-        let resp = build_malformed_request_response();
+    /// An unsigned OCSP error status is HTTP 200 with an `application/ocsp-response` body.
+    fn assert_ocsp_ok_response(resp: &HttpResponse) {
         assert_eq!(resp.status(), actix_web::http::StatusCode::OK);
         assert_eq!(
             resp.headers()
@@ -783,6 +812,22 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some(CT_OCSP_RESPONSE)
         );
+    }
+
+    #[test]
+    fn test_malformed_request_response_content_type_and_status() {
+        assert_ocsp_ok_response(&build_malformed_request_response());
+    }
+
+    #[tokio::test]
+    async fn test_try_later_response_bytes() {
+        let resp = build_try_later_response();
+        assert_ocsp_ok_response(&resp);
+        let body = actix_web::body::to_bytes(resp.into_body())
+            .await
+            .map(|b| b.to_vec())
+            .unwrap_or_default();
+        assert_eq!(body, [0x30, 0x03, 0x0a, 0x01, 0x03]);
     }
 
     #[test]

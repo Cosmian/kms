@@ -1,10 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::print_stdout,
-    clippy::panic_in_result_fn,
-    clippy::unwrap_in_result
-)]
-
 // Base imports used by all tests
 // Imports for Google CSE tests
 use std::{
@@ -20,30 +13,32 @@ use actix_web::dev::{Service, ServiceResponse};
 use base64::{Engine, engine::general_purpose};
 use cosmian_kms_access::access::{Access, SuccessResponse};
 use cosmian_kms_client_utils::reexport::cosmian_kmip::time_normalize;
-use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::KeyWrapType,
-    kmip_2_1::{
-        KmipOperation,
-        kmip_attributes::Attributes,
-        kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
-        kmip_objects::{Object, ObjectType, PrivateKey},
-        kmip_operations::{Get, GetResponse, Import, ImportResponse},
-        kmip_types::{KeyFormatType, UniqueIdentifier},
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::{
+        kmip_0::kmip_types::KeyWrapType,
+        kmip_2_1::{
+            KmipOperation,
+            kmip_data_structures::{KeyMaterial, KeyValue},
+            kmip_objects::{Object, ObjectType},
+            kmip_operations::{Get, GetResponse, Import, ImportResponse},
+            kmip_types::{KeyFormatType, UniqueIdentifier},
+        },
+        ttlv::{TTLV, from_ttlv},
     },
-    ttlv::{TTLV, from_ttlv},
+    cosmian_kms_crypto::crypto::is_fips_build,
 };
 use cosmian_logger::{debug, log_init};
 use hex::{FromHex, ToHex};
 use jsonwebtoken::jwk::JwkSet;
 use openssl::{
     hash::MessageDigest,
+    md::Md,
     pkey::{PKey, Private, Public},
     pkey_ctx::PkeyCtx,
     rsa::{Padding, Rsa},
     sign::{Signer, Verifier},
     x509::X509,
 };
-use zeroize::Zeroizing;
 
 #[cfg(feature = "non-fips")]
 use crate::routes::google_cse::operations::StatusResponse;
@@ -52,7 +47,7 @@ use crate::{
     middlewares::{JwksManager, JwtConfig},
     result::{KResult, KResultHelper},
     routes::google_cse::{
-        GoogleCseConfig,
+        GoogleCseConfig, PrivilegedCaller,
         operations::{
             GOOGLE_CSE_ID, PrivateKeyDecryptRequest, PrivateKeyDecryptResponse,
             PrivateKeySignRequest, PrivateKeySignResponse, PrivilegedPrivateKeyDecryptRequest,
@@ -60,9 +55,9 @@ use crate::{
             PrivilegedWrapRequest, PrivilegedWrapResponse, UnwrapRequest, UnwrapResponse,
             WrapRequest, WrapResponse, compute_resource_key_hash, create_jwt,
         },
-        validate_cse_authentication_token,
+        validate_cse_privileged_token,
     },
-    tests::test_utils::{self, post_2_1},
+    tests::test_utils::{self, https_clap_config_opts, post_2_1, test_app_with_google_cse},
 };
 
 mod crypto_paths;
@@ -81,6 +76,24 @@ pub(crate) const DUMMY_TOKEN: &str = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.\
      eyJhdWQiOiJ1bmNoZWNrZWQiLCJlbWFpbCI6InVzZXJAZXhhbXBsZS5jb20iLCJpc3MiOiJ1bmNoZWNrZWQifQ.\
      dW5jaGVja2Vk";
 
+/// The privileged user of [`DUMMY_TOKEN`].
+const DUMMY_TOKEN_USER: &str = "user@example.com";
+
+/// A test application whose `google_cse_privileged_users` lists the user of [`DUMMY_TOKEN`].
+pub(crate) async fn privileged_test_app()
+-> impl Service<Request, Response = ServiceResponse<impl MessageBody>, Error = actix_web::Error> {
+    let mut clap_config = https_clap_config_opts(Some("http://127.0.0.1/".to_owned()));
+    clap_config.google_cse_config.privileged_users = Some(vec![DUMMY_TOKEN_USER.to_owned()]);
+    let google_cse_config = utils::google_cse_auth(None)
+        .await
+        .expect("cannot setup Google CSE auth");
+    Box::pin(test_app_with_google_cse(
+        clap_config,
+        Some(google_cse_config),
+    ))
+    .await
+}
+
 /// Read all bytes from a file
 pub(crate) fn read_bytes_from_file(file: &impl AsRef<Path>) -> KResult<Vec<u8>> {
     let mut buffer = Vec::new();
@@ -98,7 +111,7 @@ pub(crate) fn read_object_from_json_ttlv_bytes(bytes: &[u8]) -> KResult<Object> 
     let ttlv = serde_json::from_slice::<TTLV>(bytes)
         .with_context(|| "failed parsing the object from the json file".to_owned())?;
     // Deserialize the object
-    let object: Object = from_ttlv(ttlv)?;
+    let object: Object = from_ttlv(&ttlv)?;
     Ok(object)
 }
 
@@ -324,15 +337,30 @@ async fn test_google_cse_private_key_sign() -> KResult<()> {
     Ok(())
 }
 
-// RSA PKCS1 encryption
+/// Algorithm of the test DEK encryption: the FIPS provider refuses PKCS#1 v1.5 encryption, so a
+/// FIPS build uses OAEP-SHA-256.
+fn dek_algorithm() -> &'static str {
+    if is_fips_build() {
+        "RSA/ECB/OAEPwithSHA-256andMGF1Padding"
+    } else {
+        "RSA/ECB/PKCS1Padding"
+    }
+}
+
+// RSA encryption of the DEK with the scheme of `dek_algorithm`
 fn rsa_encrypt(rsa_public_key: Rsa<Public>, dek: &[u8]) -> KResult<String> {
     // Convert the RSA public key into a PKey<Public>
     let public_key = PKey::from_rsa(rsa_public_key)?;
 
-    // Perform RSA PKCS1 encryption.
     let mut ctx = PkeyCtx::new(&public_key)?;
     ctx.encrypt_init()?;
-    ctx.set_rsa_padding(Padding::PKCS1)?;
+    if is_fips_build() {
+        ctx.set_rsa_padding(Padding::PKCS1_OAEP)?;
+        ctx.set_rsa_oaep_md(Md::sha256())?;
+        ctx.set_rsa_mgf1_md(Md::sha256())?;
+    } else {
+        ctx.set_rsa_padding(Padding::PKCS1)?;
+    }
 
     let encrypt_size = ctx.encrypt(dek, None)?;
 
@@ -341,29 +369,6 @@ fn rsa_encrypt(rsa_public_key: Rsa<Public>, dek: &[u8]) -> KResult<String> {
 
     debug!("rsa pkcs1: dek={dek:?}\nencrypted_dek={encrypted_data_encryption_key:?}");
     Ok(general_purpose::STANDARD.encode(encrypted_data_encryption_key))
-}
-
-pub(crate) fn build_private_key_from_der_bytes(
-    key_format_type: KeyFormatType,
-    bytes: Zeroizing<Vec<u8>>,
-) -> Object {
-    Object::PrivateKey(PrivateKey {
-        key_block: KeyBlock {
-            key_format_type,
-            key_compression_type: None,
-            key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(bytes),
-                attributes: Some(Attributes::default()),
-            }),
-            // According to the KMIP spec, the cryptographic algorithm is not required
-            // as long as it can be recovered from the Key Format Type or the Key Value.
-            // Also it should not be specified if the cryptographic length is not specified.
-            cryptographic_algorithm: None,
-            // See comment above
-            cryptographic_length: None,
-            key_wrapping_data: None,
-        },
-    })
 }
 
 async fn test_cse_private_key_decrypt(
@@ -379,7 +384,7 @@ async fn test_cse_private_key_decrypt(
     let request = PrivateKeyDecryptRequest {
         authentication: token.clone(),
         authorization: token.clone(),
-        algorithm: "RSA/ECB/PKCS1Padding".to_owned(),
+        algorithm: dek_algorithm().to_owned(),
         encrypted_data_encryption_key: encrypted_data_encryption_key.to_owned(),
         rsa_oaep_label: None,
         reason: "Gmail".to_owned(),
@@ -469,7 +474,7 @@ async fn test_google_cse_wrap_unwrap_key() -> KResult<()> {
 async fn test_google_cse_privileged_wrap_unwrap_key() -> KResult<()> {
     log_init(None);
 
-    let app = test_utils::test_app(Some("http://127.0.0.1/".to_owned())).await;
+    let app = privileged_test_app().await;
 
     // Import google CSE key
     import_google_cse_symmetric_key_with_access(&app).await?;
@@ -514,7 +519,7 @@ async fn test_google_cse_privileged_wrap_unwrap_key() -> KResult<()> {
 async fn test_google_cse_privileged_private_key_decrypt() -> KResult<()> {
     log_init(None);
 
-    let app = test_utils::test_app(Some("http://127.0.0.1/".to_owned())).await;
+    let app = privileged_test_app().await;
 
     let path = std::env::current_dir()?;
     println!("The current directory is {}", path.display());
@@ -532,18 +537,11 @@ async fn test_google_cse_privileged_private_key_decrypt() -> KResult<()> {
     let user_spki_hash =
         openssl::hash::hash(MessageDigest::sha256(), &public_key.public_key_to_der()?)?;
 
-    // Perform RSA PKCS1 decryption.
-    let mut ctx = PkeyCtx::new(&public_key)?;
-    ctx.encrypt_init()?;
-    ctx.set_rsa_padding(Padding::PKCS1)?;
-
     let dek = vec![1_u8; 32];
-    let encrypt_size = ctx.encrypt(&dek, None)?;
-
-    let mut encrypted_data_encryption_key = vec![0_u8; encrypt_size];
-    ctx.encrypt(&dek, Some(&mut *encrypted_data_encryption_key))?;
-
-    debug!("rsa pkcs1: dek={dek:?}\nencrypted_dek={encrypted_data_encryption_key:?}");
+    let encrypted_data_encryption_key = rsa_encrypt(
+        Rsa::public_key_from_pem_pkcs1(&user_public_key_pem_pkcs1)?,
+        &dek,
+    )?;
 
     // Import google CSE key
     import_google_cse_symmetric_key_with_access(&app).await?;
@@ -555,9 +553,8 @@ async fn test_google_cse_privileged_private_key_decrypt() -> KResult<()> {
 
     let private_key_decrypt_request = PrivilegedPrivateKeyDecryptRequest {
         authentication: token.clone(),
-        algorithm: "RSA/ECB/PKCS1Padding".to_owned(),
-        encrypted_data_encryption_key: general_purpose::STANDARD
-            .encode(encrypted_data_encryption_key),
+        algorithm: dek_algorithm().to_owned(),
+        encrypted_data_encryption_key,
         rsa_oaep_label: None,
         reason: "Gmail".to_owned(),
         wrapped_private_key: wrapped_private_key.to_owned(),
@@ -646,8 +643,10 @@ async fn test_google_cse_custom_jwt() -> KResult<()> {
     };
 
     let cse_config = GoogleCseConfig {
-        authentication: Arc::new(vec![JwtConfig {
+        authentication: Arc::new(vec![]),
+        migration_authentication: Arc::new(vec![JwtConfig {
             jwt_issuer_uri: kacls_url.to_owned(),
+            issuer_namespace: None,
             jwt_audience: Some(vec!["kacls-migration".to_owned()]),
             jwks: Arc::new(jwks_manager),
             accept_spiffe_subject: false,
@@ -655,20 +654,20 @@ async fn test_google_cse_custom_jwt() -> KResult<()> {
         authorization: HashMap::new(),
     };
 
-    // Validate custom JWT
-    let result = validate_cse_authentication_token(
+    // Validate custom JWT: a KACLS migration token for this KACLS and resource
+    let result = validate_cse_privileged_token(
         &jwt_token,
         &Some(cse_config),
         kacls_url,
-        "admin",
-        Some(resource_name),
+        &[],
+        Some(&resource_name),
     )
     .await;
 
-    assert!(
-        result.is_ok(),
-        "Expected JWT validation to succeed, but got error: {:?}",
-        result.err()
+    assert_eq!(
+        result.unwrap(),
+        PrivilegedCaller::Migration,
+        "Expected a KACLS migration caller"
     );
 
     Ok(())
@@ -733,8 +732,10 @@ async fn test_google_cse_custom_jwt_multi_audience_match() -> KResult<()> {
 
     // Configure multiple allowed audiences, including the correct one
     let cse_config = GoogleCseConfig {
-        authentication: Arc::new(vec![JwtConfig {
+        authentication: Arc::new(vec![]),
+        migration_authentication: Arc::new(vec![JwtConfig {
             jwt_issuer_uri: kacls_url.to_owned(),
+            issuer_namespace: None,
             jwt_audience: Some(vec!["wrong-aud".to_owned(), "kacls-migration".to_owned()]),
             jwks: Arc::new(jwks_manager),
             accept_spiffe_subject: false,
@@ -742,25 +743,27 @@ async fn test_google_cse_custom_jwt_multi_audience_match() -> KResult<()> {
         authorization: HashMap::new(),
     };
 
-    // Validate custom JWT
-    let result = validate_cse_authentication_token(
+    // Validate custom JWT: a KACLS migration token for this KACLS and resource
+    let result = validate_cse_privileged_token(
         &jwt_token,
         &Some(cse_config),
         kacls_url,
-        "admin",
-        Some(resource_name),
+        &[],
+        Some(&resource_name),
     )
     .await;
 
-    assert!(
-        result.is_ok(),
-        "Expected JWT validation to succeed with any-of audience match"
+    assert_eq!(
+        result.unwrap(),
+        PrivilegedCaller::Migration,
+        "Expected a KACLS migration caller"
     );
 
     Ok(())
 }
 
 #[tokio::test]
+#[cfg(not(feature = "insecure"))]
 async fn test_google_cse_custom_jwt_multi_audience_nomatch() -> KResult<()> {
     log_init(None);
 
@@ -816,30 +819,18 @@ async fn test_google_cse_custom_jwt_multi_audience_nomatch() -> KResult<()> {
         accept_invalid_certs: false,
     };
 
-    // Configure multiple allowed audiences, none matching token aud
-    let cse_config = GoogleCseConfig {
-        authentication: Arc::new(vec![JwtConfig {
-            jwt_issuer_uri: kacls_url.to_owned(),
-            jwt_audience: Some(vec!["wrong1".to_owned(), "wrong2".to_owned()]),
-            jwks: Arc::new(jwks_manager),
-            accept_spiffe_subject: false,
-        }]),
-        authorization: HashMap::new(),
+    // A config whose audiences do not include the token's is refused by the production
+    // (signed) validation: authentication-token validation skips it in test builds.
+    let wrong_audience_config = JwtConfig {
+        jwt_issuer_uri: kacls_url.to_owned(),
+        issuer_namespace: None,
+        jwt_audience: Some(vec!["wrong1".to_owned(), "wrong2".to_owned()]),
+        jwks: Arc::new(jwks_manager),
+        accept_spiffe_subject: false,
     };
 
-    // Validate custom JWT should fail
-    let result = validate_cse_authentication_token(
-        &jwt_token,
-        &Some(cse_config),
-        kacls_url,
-        "admin",
-        Some(resource_name),
-    )
-    .await;
-
-    assert!(
-        result.is_err(),
-        "Expected JWT validation to fail without audience match"
-    );
+    wrong_audience_config
+        .validate_signed_token(&jwt_token, false)
+        .unwrap_err();
     Ok(())
 }

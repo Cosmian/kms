@@ -14,6 +14,9 @@ pub mod decrypt;
 pub mod encrypt;
 pub mod keys;
 
+/// Read size used when streaming files through client-side encryption and decryption.
+const FILE_CHUNK_SIZE: usize = 1 << 16;
+
 /// Manage symmetric keys. Encrypt and decrypt data.
 #[derive(Parser)]
 pub enum SymmetricCommands {
@@ -49,6 +52,7 @@ pub enum KeyEncryptionAlgorithm {
     #[cfg(feature = "non-fips")]
     Chacha20Poly1305,
     AesGcm,
+    #[cfg(feature = "non-fips")]
     AesXts,
     #[cfg(feature = "non-fips")]
     AesGcmSiv,
@@ -69,6 +73,7 @@ impl From<KeyEncryptionAlgorithm> for CryptographicParameters {
                 block_cipher_mode: Some(BlockCipherMode::GCM),
                 ..Self::default()
             },
+            #[cfg(feature = "non-fips")]
             KeyEncryptionAlgorithm::AesXts => Self {
                 cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
                 block_cipher_mode: Some(BlockCipherMode::XTS),

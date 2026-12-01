@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="514" viewBox="0 0 820 514" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Ways to select kms.toml and the configuration areas the server reads</title>
+  <desc id="d">The server loads kms.toml from the -c flag, the COSMIAN_KMS_CONF environment variable or the default path. The file configures authentication, database, Google CSE, logging, production, specialized and testing setups illustrated on this page.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c4">
+      <rect x="330" y="209" width="170" height="96" rx="10"/>
+    </clipPath>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="560" y="12" width="248" height="490" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="572" y="32" fill="#f14611">AREAS OF THE EXAMPLES</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M284 169L302 169Q310 169 310 177L310 225Q310 233 318 233L330 233" marker-end="url(#ah)"/>
+    <path class="edge" d="M284 257L330 257" marker-end="url(#ah)"/>
+    <path class="edge" d="M284 355L302 355Q310 355 310 347L310 289Q310 281 318 281L330 281" marker-end="url(#ah)"/>
+    <path class="edge" d="M560 257L500 257" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="137" width="272" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="24" y="159" width="20" height="20"/>
+    <text class="t" x="54" y="165.5">-c kms.toml</text>
+    <text class="s" x="54" y="181.5">command-line flag</text>
+    <rect x="12" y="225" width="272" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="24" y="247" width="20" height="20"/>
+    <text class="t" x="54" y="253.5">COSMIAN_KMS_CONF</text>
+    <text class="s" x="54" y="269.5">environment variable</text>
+    <rect x="12" y="305" width="272" height="100" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="24" y="345" width="20" height="20"/>
+    <text class="t" x="54" y="327.5">Default path</text>
+    <text class="s" x="54" y="343.5">/etc/cosmian/kms.toml</text>
+    <text class="s" x="54" y="359.5">(Linux, macOS)</text>
+    <text class="s" x="54" y="375.5">C:\ProgramData\Cosmian\kms.toml</text>
+    <text class="s" x="54" y="391.5">(Windows)</text>
+    <rect x="330" y="209" width="170" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="330" y="209" width="170" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-kms" x="342" y="247" width="20" height="20"/>
+    <text class="t" x="372" y="237.5">Eviden KMS</text>
+    <text class="t" x="372" y="253.5">server</text>
+    <text class="s" x="372" y="269.5">loads kms.toml</text>
+    <text class="s" x="372" y="285.5">at startup</text>
+    <rect x="572" y="44" width="224" height="48" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="684" y="64.5" text-anchor="middle">Quick start</text>
+    <text class="s" x="684" y="80.5" text-anchor="middle">basic-http</text>
+    <rect x="572" y="100" width="224" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="684" y="120.5" text-anchor="middle">Authentication</text>
+    <text class="s" x="684" y="136.5" text-anchor="middle">JWT, API token, client cert,</text>
+    <text class="s" x="684" y="152.5" text-anchor="middle">CORS, multi-factor</text>
+    <rect x="572" y="172" width="224" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="684" y="192.5" text-anchor="middle">Database</text>
+    <text class="s" x="684" y="208.5" text-anchor="middle">SQLite, PostgreSQL, MySQL,</text>
+    <text class="s" x="684" y="224.5" text-anchor="middle">Redis Findex</text>
+    <rect x="572" y="244" width="224" height="40" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="684" y="268.5" text-anchor="middle">Google Workspace CSE</text>
+    <rect x="572" y="292" width="224" height="48" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="684" y="312.5" text-anchor="middle">Logging and monitoring</text>
+    <text class="s" x="684" y="328.5" text-anchor="middle">OTLP, file, syslog</text>
+    <rect x="572" y="348" width="224" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="684" y="368.5" text-anchor="middle">Production</text>
+    <text class="s" x="684" y="384.5" text-anchor="middle">HTTPS, UI load balancer,</text>
+    <text class="s" x="684" y="400.5" text-anchor="middle">HA cluster</text>
+    <rect x="572" y="420" width="224" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="684" y="440.5" text-anchor="middle">Specialized and testing</text>
+    <text class="s" x="684" y="456.5" text-anchor="middle">HSM, key wrapping, debug,</text>
+    <text class="s" x="684" y="472.5" text-anchor="middle">integration test</text>
+  </g>
+  <g id="labels">
+    <rect class="note" x="12" y="440" width="360" height="46" rx="6"/>
+    <text class="s" x="22" y="459" fill="#1a1a1a" style="fill:#1a1a1a">Default file present and CLI arguments passed:</text>
+    <text class="s" x="22" y="475" fill="#1a1a1a" style="fill:#1a1a1a">the server exits with an error.</text>
+  </g>
+</svg>

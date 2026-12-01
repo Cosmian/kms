@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="668" viewBox="0 0 820 668" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Object created in region A and used from region B after replication</title>
+  <desc id="d">Alice creates an AES key through KMS region A, which inserts the object into PostgreSQL A and answers with the key UID; the object is replicated asynchronously to PostgreSQL B. Bob then encrypts with that key UID through KMS region B, which finds the replicated object locally.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="147" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="282" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="416" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="551" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="686" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="73" y1="88" x2="73" y2="644"/>
+    <line class="life" x1="207.8" y1="88" x2="207.8" y2="644"/>
+    <line class="life" x1="342.6" y1="88" x2="342.6" y2="644"/>
+    <line class="life" x1="477.4" y1="88" x2="477.4" y2="644"/>
+    <line class="life" x1="612.2" y1="88" x2="612.2" y2="644"/>
+    <line class="life" x1="747" y1="88" x2="747" y2="644"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M73 184L207.8 184" marker-end="url(#ah)"/>
+    <path class="edge" d="M207.8 244L342.6 244" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M207.8 288L73 288" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M342.6 348L477.4 348" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M747 460L612.2 460" marker-end="url(#ah)"/>
+    <path class="edge" d="M612.2 520L477.4 520" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M477.4 564L612.2 564" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M612.2 608L747 608" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="19.5" y="104" width="241.8" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="555.4" y="380" width="248.4" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="12" y="16" width="122" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="16" width="122" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="63" y="33" width="20" height="20"/>
+    <text class="t" x="73" y="70" text-anchor="middle">Alice</text>
+    <rect x="147" y="16" width="122" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="147" y="16" width="122" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="198" y="25" width="20" height="20"/>
+    <text class="t" x="208" y="62" text-anchor="middle">KMS Region A</text>
+    <text class="s" x="208" y="78" text-anchor="middle">(Leader)</text>
+    <rect x="282" y="16" width="122" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="282" y="16" width="122" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="333" y="33" width="20" height="20"/>
+    <text class="t" x="343" y="70" text-anchor="middle">PostgreSQL A</text>
+    <rect x="416" y="16" width="122" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="416" y="16" width="122" height="4" fill="#2b8a94" clip-path="url(#c4)"/>
+    <use href="#i-db" x="467" y="33" width="20" height="20"/>
+    <text class="t" x="477" y="70" text-anchor="middle">PostgreSQL B</text>
+    <rect x="551" y="16" width="122" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="551" y="16" width="122" height="4" fill="#f14611" clip-path="url(#c5)"/>
+    <use href="#i-kms" x="602" y="25" width="20" height="20"/>
+    <text class="t" x="612" y="62" text-anchor="middle">KMS Region B</text>
+    <text class="s" x="612" y="78" text-anchor="middle">(Follower)</text>
+    <rect x="686" y="16" width="122" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="686" y="16" width="122" height="4" fill="#1565c0" clip-path="url(#c6)"/>
+    <use href="#i-user" x="737" y="33" width="20" height="20"/>
+    <text class="t" x="747" y="70" text-anchor="middle">Bob</text>
+  </g>
+  <g id="labels">
+    <rect x="608" y="585" width="143" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="453" y="535" width="184" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="473" y="481" width="143" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="598" y="431" width="164" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="338" y="325" width="143" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="335" y="309" width="150" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="183" y="215" width="184" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="190" y="199" width="171" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <text class="nt" x="140" y="126" text-anchor="middle">Local Object Operation (Region A)</text>
+    <text class="lbl" x="140.4" y="160" text-anchor="middle">POST /kmip/2_1</text>
+    <text class="lbl" x="140.4" y="176" text-anchor="middle">(Create AES Key)</text>
+    <circle cx="51" cy="184" r="10" fill="#f14611"/>
+    <text class="num" x="51" y="188" text-anchor="middle">1</text>
+    <text class="lbl" x="275.20000000000005" y="214" text-anchor="middle">INSERT INTO objects ...</text>
+    <text class="lbl" x="275.20000000000005" y="230" text-anchor="middle">(State: PreActive/Active)</text>
+    <circle cx="185.8" cy="244" r="10" fill="#f14611"/>
+    <text class="num" x="185.8" y="248" text-anchor="middle">2</text>
+    <text class="lbl" x="140.4" y="280" text-anchor="middle">200 OK (Key UID)</text>
+    <circle cx="229.8" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="229.8" y="292" text-anchor="middle">3</text>
+    <text class="lbl" x="410.0" y="324" text-anchor="middle">Asynchronous Logical</text>
+    <text class="lbl" x="410.0" y="340" text-anchor="middle">Replication (Spock)</text>
+    <circle cx="320.6" cy="348" r="10" fill="#f14611"/>
+    <text class="num" x="320.6" y="352" text-anchor="middle">4</text>
+    <text class="nt" x="680" y="402" text-anchor="middle">Local Crypto Operation on Follower</text>
+    <text class="lbl" x="679.6" y="430" text-anchor="middle">POST /kmip/2_1</text>
+    <text class="lbl" x="679.6" y="446" text-anchor="middle">(Encrypt with Key UID)</text>
+    <circle cx="769" cy="460" r="10" fill="#f14611"/>
+    <text class="num" x="769" y="464" text-anchor="middle">5</text>
+    <text class="lbl" x="544.8" y="496" text-anchor="middle">SELECT FROM objects</text>
+    <text class="lbl" x="544.8" y="506" text-anchor="middle">WHERE uid = ...</text>
+    <circle cx="634.2" cy="520" r="10" fill="#f14611"/>
+    <text class="num" x="634.2" y="524" text-anchor="middle">6</text>
+    <text class="lbl" x="544.8" y="550" text-anchor="middle">Object found (replicated)</text>
+    <circle cx="455.4" cy="564" r="10" fill="#f14611"/>
+    <text class="num" x="455.4" y="568" text-anchor="middle">7</text>
+    <text class="lbl" x="679.6" y="600" text-anchor="middle">200 OK (Ciphertext)</text>
+    <circle cx="590.2" cy="608" r="10" fill="#f14611"/>
+    <text class="num" x="590.2" y="612" text-anchor="middle">8</text>
+  </g>
+</svg>

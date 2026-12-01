@@ -19,12 +19,8 @@ doctest = false
 [dependencies]
 cosmian_kms_base_hsm = { workspace = true }
 
-[dev-dependencies]
-libloading = { workspace = true }
-pkcs11-sys = { workspace = true }
-
 [features]
 # Enable this feature to run smartcardhsm tests (they require a Smart card HSM)
 smartcardhsm = []
-# Enable HSM-delegated EdDSA/X25519 support (see cosmian_kms_base_hsm's `non-fips` feature).
+# Enable non-FIPS HSM-delegated algorithms (X25519, secp256k1, secp192k1; see cosmian_kms_base_hsm's `non-fips` feature).
 non-fips = ["cosmian_kms_base_hsm/non-fips"]

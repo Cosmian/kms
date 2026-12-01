@@ -10,6 +10,8 @@ The authorization system in the Eviden Key Management Service (KMS) operates bas
    operations on an object. When granted such rights, a user can invoke the corresponding KMIP operation on the KMS for
    that particular object. The owner retains the authority to withdraw these access rights at any given time.
 
+![Authorization: the KMS checks ownership and grants before each operation](diagrams/authorization_overview.svg)
+
 ---
 
 ## Table of Contents
@@ -148,11 +150,12 @@ subject to the same privileged-user check:
 | `Certify`       | May create a new key pair when issuing a certificate |
 | `ReKey`         | Creates a new replacement symmetric key              |
 | `ReKeyKeyPair`  | Creates a new replacement asymmetric key pair        |
+| `DeriveKey`     | Creates a new key derived from an existing key       |
 
 !!! note
-    `ReKey` and `ReKeyKeyPair` also require the caller to hold the `Rekey` permission on the existing key being
-    re-keyed. Both conditions must be satisfied: the user must be allowed to create new objects **and** be allowed
-    to rekey the specific existing key.
+    `ReKey`, `ReKeyKeyPair` and `DeriveKey` also require the caller to hold the matching permission (`Rekey` or
+    `DeriveKey`) on the existing key. Both conditions must be satisfied: the user must be allowed to create new
+    objects **and** be allowed to use the specific existing key.
 
 ## The wildcard user `*`
 
@@ -247,6 +250,8 @@ It is important to distinguish authentication from authorization:
 
 A common deployment pattern is to have an administrator create one symmetric key per user and grant only the
 operations each user needs (e.g. `encrypt` and `decrypt`).
+
+![Per-user key: the admin creates a key, grants encrypt and decrypt, then revokes](diagrams/authorization_per-user-workflow.svg)
 
 ### Step 1 — Create the key (as admin/owner)
 

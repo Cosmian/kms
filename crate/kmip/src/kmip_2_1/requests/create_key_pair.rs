@@ -4,6 +4,11 @@ use crate::{
     KmipError,
     kmip_0::kmip_types::CryptographicUsageMask,
     kmip_2_1::{
+        extra::fips::{
+            FIPS_PRIVATE_ECC_MASK_ECDH, FIPS_PRIVATE_ECC_MASK_SIGN,
+            FIPS_PRIVATE_ECC_MASK_SIGN_ECDH, FIPS_PUBLIC_ECC_MASK_ECDH, FIPS_PUBLIC_ECC_MASK_SIGN,
+            FIPS_PUBLIC_ECC_MASK_SIGN_ECDH,
+        },
         kmip_attributes::Attributes,
         kmip_objects::ObjectType,
         kmip_operations::CreateKeyPair,
@@ -12,15 +17,7 @@ use crate::{
             UniqueIdentifier,
         },
     },
-    time_normalize,
-};
-#[cfg(not(feature = "non-fips"))]
-use crate::{
-    kmip_2_1::extra::fips::{
-        FIPS_PRIVATE_ECC_MASK_SIGN, FIPS_PRIVATE_ECC_MASK_SIGN_ECDH, FIPS_PUBLIC_ECC_MASK_SIGN,
-        FIPS_PUBLIC_ECC_MASK_SIGN_ECDH,
-    },
-    kmip_2_1_bail,
+    kmip_2_1_bail, time_normalize,
 };
 
 /// Build a `CreateKeyPairRequest` for a RSA key pair.
@@ -98,17 +95,40 @@ pub fn create_rsa_key_pair_request<T: IntoIterator<Item = impl AsRef<str>>>(
     })
 }
 
-/// Builds the correct usage mask depending on the curve. In FIPS mode, curves are
-/// restricted to certain usage.
+/// Whether EC key usage masks are unrestricted (non-FIPS builds).
+#[cfg(feature = "non-fips")]
+const UNRESTRICTED_EC_MASKS: bool = true;
+/// Whether EC key usage masks are unrestricted (non-FIPS builds).
+#[cfg(not(feature = "non-fips"))]
+const UNRESTRICTED_EC_MASKS: bool = false;
+
+/// Intended use of an elliptic-curve key pair: selects its Cryptographic Algorithm and,
+/// in FIPS builds, its usage masks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EcKeyUsage {
+    /// Signing only: `ECDSA` (NIST/SECG curves), `Ed25519`/`Ed448` (Edwards curves).
+    Sign,
+    /// Key agreement only: `ECDH`.
+    KeyAgreement,
+    /// Both, where the curve supports both (`EC`); otherwise the curve's only use.
+    SignAndKeyAgreement,
+}
+
+/// Builds the correct usage mask depending on the curve and its intended usage. In FIPS mode,
+/// curves are restricted to certain usage; in non-FIPS mode, curves are not restricted to any
+/// usage.
 ///
 /// For more information see documents
 /// - NIST.SP.800-186 - Section 3.1.2 table 2.
 /// - NIST.FIPS.186-5
-#[cfg(not(feature = "non-fips"))]
 fn build_mask_from_curve(
     curve: RecommendedCurve,
+    usage: EcKeyUsage,
     is_private_mask: bool,
 ) -> Result<CryptographicUsageMask, KmipError> {
+    if UNRESTRICTED_EC_MASKS {
+        return Ok(CryptographicUsageMask::Unrestricted);
+    }
     let mask = match (is_private_mask, curve) {
         (
             true,
@@ -118,7 +138,11 @@ fn build_mask_from_curve(
             | RecommendedCurve::P521
             | RecommendedCurve::SECP256K1
             | RecommendedCurve::SECP224K1,
-        ) => FIPS_PRIVATE_ECC_MASK_SIGN_ECDH,
+        ) => match usage {
+            EcKeyUsage::Sign => FIPS_PRIVATE_ECC_MASK_SIGN,
+            EcKeyUsage::KeyAgreement => FIPS_PRIVATE_ECC_MASK_ECDH,
+            EcKeyUsage::SignAndKeyAgreement => FIPS_PRIVATE_ECC_MASK_SIGN_ECDH,
+        },
         (
             false,
             RecommendedCurve::P224
@@ -127,7 +151,11 @@ fn build_mask_from_curve(
             | RecommendedCurve::P521
             | RecommendedCurve::SECP256K1
             | RecommendedCurve::SECP224K1,
-        ) => FIPS_PUBLIC_ECC_MASK_SIGN_ECDH,
+        ) => match usage {
+            EcKeyUsage::Sign => FIPS_PUBLIC_ECC_MASK_SIGN,
+            EcKeyUsage::KeyAgreement => FIPS_PUBLIC_ECC_MASK_ECDH,
+            EcKeyUsage::SignAndKeyAgreement => FIPS_PUBLIC_ECC_MASK_SIGN_ECDH,
+        },
         (true, RecommendedCurve::CURVEED25519 | RecommendedCurve::CURVEED448) => {
             FIPS_PRIVATE_ECC_MASK_SIGN
         }
@@ -143,49 +171,51 @@ fn build_mask_from_curve(
     Ok(mask)
 }
 
-/// Builds correct usage mask depending on the curve. In non-FIPS mode, curves
-/// are not restricted to any usage.
+/// Builds the correct algorithm depending on the curve and its intended usage: `ECDSA` to
+/// sign, `ECDH` for key agreement, `EC` for both (Edwards curves only sign, Montgomery curves
+/// only agree on a key).
 ///
 /// For more information see documents
 /// - NIST.SP.800-186 - Section 3.1.2 table 2.
 /// - NIST.FIPS.186-5
-#[cfg(feature = "non-fips")]
-#[expect(clippy::unnecessary_wraps)]
-const fn build_mask_from_curve(
-    _curve: RecommendedCurve,
-    _is_private_mask: bool,
-) -> Result<CryptographicUsageMask, KmipError> {
-    Ok(CryptographicUsageMask::Unrestricted)
-}
-
-/// Builds correct algorithm depending on the curve. In FIPS mode, curves are
-/// restricted to certain algorithms.
-///
-/// For more information see documents
-/// - NIST.SP.800-186 - Section 3.1.2 table 2.
-/// - NIST.FIPS.186-5
-///
-/// TODO - Discriminate between EC, ECDH and ECDSA.
-const fn build_algorithm_from_curve(curve: RecommendedCurve) -> CryptographicAlgorithm {
-    match curve {
-        RecommendedCurve::CURVEED25519 => CryptographicAlgorithm::Ed25519,
-        RecommendedCurve::CURVEED448 => CryptographicAlgorithm::Ed448,
-        _ => CryptographicAlgorithm::ECDH,
+fn build_algorithm(
+    curve: RecommendedCurve,
+    usage: EcKeyUsage,
+) -> Result<CryptographicAlgorithm, KmipError> {
+    match (curve, usage) {
+        (
+            RecommendedCurve::CURVEED25519 | RecommendedCurve::CURVEED448,
+            EcKeyUsage::KeyAgreement,
+        ) => {
+            kmip_2_1_bail!("curve {curve} keys can only sign: no key agreement")
+        }
+        (RecommendedCurve::CURVEED25519, _) => Ok(CryptographicAlgorithm::Ed25519),
+        (RecommendedCurve::CURVEED448, _) => Ok(CryptographicAlgorithm::Ed448),
+        (RecommendedCurve::CURVE25519 | RecommendedCurve::CURVE448, EcKeyUsage::Sign) => {
+            kmip_2_1_bail!("curve {curve} keys can only be used for key agreement: no signature")
+        }
+        (RecommendedCurve::CURVE25519 | RecommendedCurve::CURVE448, _) => {
+            Ok(CryptographicAlgorithm::ECDH)
+        }
+        (_, EcKeyUsage::Sign) => Ok(CryptographicAlgorithm::ECDSA),
+        (_, EcKeyUsage::KeyAgreement) => Ok(CryptographicAlgorithm::ECDH),
+        (_, EcKeyUsage::SignAndKeyAgreement) => Ok(CryptographicAlgorithm::EC),
     }
 }
 
-/// Build a `CreateKeyPairRequest` for an elliptic curve
+/// Build a `CreateKeyPairRequest` for an elliptic curve and its intended `usage`
 pub fn create_ec_key_pair_request<T: IntoIterator<Item = impl AsRef<str>>>(
     vendor_id: &str,
     private_key_id: Option<UniqueIdentifier>,
     tags: T,
     recommended_curve: RecommendedCurve,
+    usage: EcKeyUsage,
     sensitive: bool,
     wrapping_key_id: Option<&String>,
 ) -> Result<CreateKeyPair, KmipError> {
-    let private_key_mask = build_mask_from_curve(recommended_curve, true)?;
-    let public_key_mask = build_mask_from_curve(recommended_curve, false)?;
-    let algorithm = build_algorithm_from_curve(recommended_curve);
+    let algorithm = build_algorithm(recommended_curve, usage)?;
+    let private_key_mask = build_mask_from_curve(recommended_curve, usage, true)?;
+    let public_key_mask = build_mask_from_curve(recommended_curve, usage, false)?;
 
     let mut common_attributes = Attributes {
         cryptographic_algorithm: Some(algorithm),
@@ -262,8 +292,37 @@ pub fn create_pqc_key_pair_request<T: IntoIterator<Item = impl AsRef<str>>>(
     };
     common_attributes.set_tags(vendor_id, tags)?;
 
+    // Unrestricted authorizes no operation in a FIPS build: standard PQC keys get explicit masks.
+    let masks = match algorithm {
+        CryptographicAlgorithm::MLKEM_512
+        | CryptographicAlgorithm::MLKEM_768
+        | CryptographicAlgorithm::MLKEM_1024
+        | CryptographicAlgorithm::X25519MLKEM768 => Some((
+            CryptographicUsageMask::Decrypt | CryptographicUsageMask::UnwrapKey,
+            CryptographicUsageMask::Encrypt | CryptographicUsageMask::WrapKey,
+        )),
+        CryptographicAlgorithm::MLDSA_44
+        | CryptographicAlgorithm::MLDSA_65
+        | CryptographicAlgorithm::MLDSA_87
+        | CryptographicAlgorithm::SLHDSA_SHA2_128s
+        | CryptographicAlgorithm::SLHDSA_SHA2_128f
+        | CryptographicAlgorithm::SLHDSA_SHA2_192s
+        | CryptographicAlgorithm::SLHDSA_SHA2_192f
+        | CryptographicAlgorithm::SLHDSA_SHA2_256s
+        | CryptographicAlgorithm::SLHDSA_SHA2_256f
+        | CryptographicAlgorithm::SLHDSA_SHAKE_128s
+        | CryptographicAlgorithm::SLHDSA_SHAKE_128f
+        | CryptographicAlgorithm::SLHDSA_SHAKE_192s
+        | CryptographicAlgorithm::SLHDSA_SHAKE_192f
+        | CryptographicAlgorithm::SLHDSA_SHAKE_256s
+        | CryptographicAlgorithm::SLHDSA_SHAKE_256f => {
+            Some((CryptographicUsageMask::Sign, CryptographicUsageMask::Verify))
+        }
+        _ => None,
+    };
     let private_key_attributes = Attributes {
         cryptographic_algorithm: Some(algorithm),
+        cryptographic_usage_mask: masks.map(|(private, _)| private),
         key_format_type: Some(KeyFormatType::PKCS8),
         object_type: Some(ObjectType::PrivateKey),
         sensitive: sensitive.then_some(true),
@@ -273,6 +332,7 @@ pub fn create_pqc_key_pair_request<T: IntoIterator<Item = impl AsRef<str>>>(
 
     let public_key_attributes = Attributes {
         cryptographic_algorithm: Some(algorithm),
+        cryptographic_usage_mask: masks.map(|(_, public)| public),
         key_format_type: Some(KeyFormatType::PKCS8),
         object_type: Some(ObjectType::PublicKey),
         activation_date: Some(time_normalize()?),
@@ -295,7 +355,7 @@ pub fn create_pqc_key_pair_request<T: IntoIterator<Item = impl AsRef<str>>>(
 ///
 /// # Errors
 /// Returns an error for an unknown name, for an algorithm that cannot sign (ML-KEM and hybrid
-/// KEMs) or that the build does not support (non-FIPS algorithms in a FIPS build).
+/// KEMs) or that the build does not support (`rsa1024` and `nist-p192` in a FIPS build).
 pub fn create_signing_key_pair_request<T: IntoIterator<Item = impl AsRef<str>>>(
     vendor_id: &str,
     algorithm: &str,
@@ -320,11 +380,11 @@ pub fn create_signing_key_pair_request<T: IntoIterator<Item = impl AsRef<str>>>(
             private_key_id.cloned(),
             &tags,
             curve,
+            EcKeyUsage::Sign,
             sensitive,
             None,
         )
     };
-    // Always `None` in a FIPS build (ML-DSA / SLH-DSA are non-FIPS).
     if let Some(pqc_algorithm) = pqc_signing_algorithm(algorithm) {
         let mut request = create_pqc_key_pair_request(vendor_id, &tags, pqc_algorithm, sensitive)?;
         if let Some(attributes) = request.private_key_attributes.as_mut() {
@@ -344,9 +404,7 @@ pub fn create_signing_key_pair_request<T: IntoIterator<Item = impl AsRef<str>>>(
         "rsa1024" => rsa(1024),
         #[cfg(feature = "non-fips")]
         "nist-p192" => ec(RecommendedCurve::P192),
-        #[cfg(feature = "non-fips")]
         "ed25519" => ec(RecommendedCurve::CURVEED25519),
-        #[cfg(feature = "non-fips")]
         "ed448" => ec(RecommendedCurve::CURVEED448),
         name if name.contains("kem") => Err(KmipError::Default(format!(
             "{name} is a key encapsulation algorithm: its key cannot sign a certificate signing request"
@@ -358,7 +416,6 @@ pub fn create_signing_key_pair_request<T: IntoIterator<Item = impl AsRef<str>>>(
 }
 
 /// The ML-DSA / SLH-DSA algorithm named like the `certify --algorithm` values.
-#[cfg(feature = "non-fips")]
 fn pqc_signing_algorithm(name: &str) -> Option<CryptographicAlgorithm> {
     Some(match name {
         "ml-dsa-44" => CryptographicAlgorithm::MLDSA_44,
@@ -380,8 +437,94 @@ fn pqc_signing_algorithm(name: &str) -> Option<CryptographicAlgorithm> {
     })
 }
 
-/// No ML-DSA / SLH-DSA in a FIPS build.
-#[cfg(not(feature = "non-fips"))]
-const fn pqc_signing_algorithm(_name: &str) -> Option<CryptographicAlgorithm> {
-    None
+#[cfg(test)]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result-returning tests assert with assert!/assert_eq!"
+)]
+mod tests {
+    use super::*;
+    use crate::kmip_2_1::extra::tagging::EMPTY_TAGS;
+
+    fn request(curve: RecommendedCurve, usage: EcKeyUsage) -> Result<CreateKeyPair, KmipError> {
+        create_ec_key_pair_request("cosmian", None, EMPTY_TAGS, curve, usage, false, None)
+    }
+
+    fn algorithms(pair: CreateKeyPair) -> Vec<Option<CryptographicAlgorithm>> {
+        [
+            pair.common_attributes,
+            pair.private_key_attributes,
+            pair.public_key_attributes,
+        ]
+        .map(|attributes| attributes.and_then(|a| a.cryptographic_algorithm))
+        .to_vec()
+    }
+
+    #[test]
+    fn nist_curve_algorithm_follows_the_intended_usage() -> Result<(), KmipError> {
+        for (usage, expected) in [
+            (EcKeyUsage::Sign, CryptographicAlgorithm::ECDSA),
+            (EcKeyUsage::KeyAgreement, CryptographicAlgorithm::ECDH),
+            (EcKeyUsage::SignAndKeyAgreement, CryptographicAlgorithm::EC),
+        ] {
+            assert_eq!(
+                algorithms(request(RecommendedCurve::P256, usage)?),
+                vec![Some(expected); 3],
+                "{usage:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn special_curves_refuse_the_usage_they_do_not_support() -> Result<(), KmipError> {
+        for (curve, usage) in [
+            (RecommendedCurve::CURVEED25519, EcKeyUsage::KeyAgreement),
+            (RecommendedCurve::CURVE25519, EcKeyUsage::Sign),
+        ] {
+            if let Ok(pair) = request(curve, usage) {
+                return Err(KmipError::Default(format!(
+                    "{curve} must refuse {usage:?}, got {pair:?}"
+                )));
+            }
+        }
+        assert_eq!(
+            algorithms(request(
+                RecommendedCurve::CURVEED25519,
+                EcKeyUsage::SignAndKeyAgreement
+            )?),
+            vec![Some(CryptographicAlgorithm::Ed25519); 3]
+        );
+        Ok(())
+    }
+
+    #[cfg(not(feature = "non-fips"))]
+    #[test]
+    fn fips_masks_follow_the_intended_usage() -> Result<(), KmipError> {
+        let private_mask = |usage| -> Result<_, KmipError> {
+            Ok(request(RecommendedCurve::P256, usage)?
+                .private_key_attributes
+                .and_then(|a| a.cryptographic_usage_mask))
+        };
+        assert_eq!(
+            private_mask(EcKeyUsage::Sign)?,
+            Some(FIPS_PRIVATE_ECC_MASK_SIGN)
+        );
+        assert_eq!(
+            private_mask(EcKeyUsage::KeyAgreement)?,
+            Some(FIPS_PRIVATE_ECC_MASK_ECDH)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn signing_key_pairs_are_ecdsa() -> Result<(), KmipError> {
+        let pair =
+            create_signing_key_pair_request("cosmian", "nist-p256", None, EMPTY_TAGS, false)?;
+        assert_eq!(
+            algorithms(pair),
+            vec![Some(CryptographicAlgorithm::ECDSA); 3]
+        );
+        Ok(())
+    }
 }

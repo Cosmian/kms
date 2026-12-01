@@ -7,12 +7,6 @@
 //! - any `SigV4`-authenticated caller ARN can use a key (the #1093 regression);
 //! - the XKS endpoints cannot reach arbitrary non-XKS keys owned by `default_username`;
 //! - already-shipped keys are migrated so the reserved identity can operate them.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::panic_in_result_fn
-)]
 
 use std::{collections::HashSet, sync::Arc};
 
@@ -248,7 +242,7 @@ async fn create_key_succeeds_when_privileged_users_are_configured() -> KResult<(
         &kms,
     )
     .await?;
-    assert!(!enc.ciphertext.is_empty());
+    assert_ne!(enc.ciphertext.len(), 0);
     Ok(())
 }
 
@@ -332,7 +326,7 @@ async fn create_key_rejects_existing_non_xks_symmetric_key() -> KResult<()> {
 
     assert!(matches!(
         err.errorName,
-        super::error::XksErrorName::InternalException
+        super::error::XksErrorName::Internal
     ));
     assert_eq!(
         err.errorMessage.as_deref(),
@@ -358,8 +352,8 @@ async fn operator_retains_administrative_control() -> KResult<()> {
     // them, no operator could monitor, revoke, destroy, or export XKS keys, because the
     // authorization model grants nothing to non-owners without an explicit grant.
     //
-    // This is the identity that a designated Crypto Officer must hold a real credential
-    // for (TLS certificate CN / OIDC subject matching `default_username`) in order to
+    // This is the identity (the API token acting as `default_username`; a TLS certificate CN
+    // or JWT subject equal to it is refused) that a designated Crypto Officer must hold in order to
     // monitor and manage the lifecycle of XKS keys — AWS never triggers any of this itself
     // (the XKS proxy spec has no list/rotate/delete endpoint), so it must be reachable
     // through the normal `ckms`/Web UI surface. See `README.md` and
@@ -508,8 +502,8 @@ async fn get_key_metadata_works_for_any_arn() -> KResult<()> {
 
     assert_eq!(md.keySpec, "AES_256");
     assert_eq!(md.keyStatus, "ENABLED");
-    assert!(md.keyUsage.contains(&KeyUsage::ENCRYPT));
-    assert!(md.keyUsage.contains(&KeyUsage::DECRYPT));
+    assert!(md.keyUsage.contains(&KeyUsage::Encrypt));
+    assert!(md.keyUsage.contains(&KeyUsage::Decrypt));
     Ok(())
 }
 
@@ -632,6 +626,39 @@ async fn legacy_key_owned_by_previous_default_user_is_migrated_to_reserved_ident
     assert_eq!(
         STANDARD.decode(dec.plaintext).expect("valid base64"),
         b"data"
+    );
+
+    // The migration ran once: an object tagged `aws-xks` afterwards is not re-granted.
+    let later_key_id = "tagged-after-migration";
+    let mut later_attributes = Attributes {
+        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+        cryptographic_length: Some(256),
+        cryptographic_usage_mask: Some(
+            CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+        ),
+        key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+        object_type: Some(ObjectType::SymmetricKey),
+        unique_identifier: Some(UniqueIdentifier::TextString(later_key_id.to_owned())),
+        ..Attributes::default()
+    };
+    later_attributes.set_tags(&kms.params.vendor_identification, ["aws-xks"])?;
+    kms.create(
+        Create {
+            object_type: ObjectType::SymmetricKey,
+            attributes: later_attributes,
+            protection_storage_masks: None,
+        },
+        &previous_default_user,
+    )
+    .await?;
+    migrate_aws_xks_key_access(&kms).await?;
+    let later_ops = kms
+        .database
+        .list_user_operations_on_object(later_key_id, &xks_service_user, false)
+        .await?;
+    assert!(
+        later_ops.is_empty(),
+        "the one-shot migration must not grant keys tagged after it ran: {later_ops:?}"
     );
     Ok(())
 }

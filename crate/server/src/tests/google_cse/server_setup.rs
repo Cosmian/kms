@@ -60,7 +60,7 @@ async fn status_fields() {
     assert_eq!(status.server_type, "KACLS");
     assert_eq!(status.vendor_id, "Cosmian");
     assert_eq!(status.name, "Cosmian KMS");
-    assert!(!status.version.is_empty());
+    assert_ne!(status.version.len(), 0);
     assert_eq!(status.kacls_url, LOCAL_KACLS_URL);
     assert_eq!(status.operations_supported, OPERATIONS_SUPPORTED);
 }
@@ -154,11 +154,12 @@ async fn certs_signature_verifies_with_signed_validation() {
 
     let config = JwtConfig {
         jwt_issuer_uri: LOCAL_KACLS_URL.to_owned(),
+        issuer_namespace: None,
         jwt_audience: Some(vec!["kacls-migration".to_owned()]),
         jwks: Arc::new(JwksManager {
             uris: vec![LOCAL_KACLS_URL.to_owned()],
             jwks: RwLock::new(HashMap::from([(LOCAL_KACLS_URL.to_owned(), jwks)])),
-            last_update: RwLock::new(Some(chrono::Utc::now())),
+            last_update: RwLock::new(Some(time::OffsetDateTime::now_utc())),
             last_force_refresh: RwLock::new(None),
             proxy_params: None,
             accept_invalid_certs: false,
@@ -171,7 +172,7 @@ async fn certs_signature_verifies_with_signed_validation() {
     assert_eq!(claims.kacls_url.as_deref(), Some(LOCAL_KACLS_URL));
 
     // same `kid`, same claims, another signing key
-    let now = chrono::Utc::now().timestamp();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let forged = sign_test_jwt(
         &kid,
         &json!({
@@ -229,7 +230,7 @@ async fn kms_with_config(
     google_cse_migration_key: Option<String>,
 ) -> (Arc<ServerParams>, Arc<KMS>) {
     let mut clap_config = https_clap_config_opts(Some(LOCAL_KMS_PUBLIC_URL.to_owned()));
-    clap_config.google_cse_config.google_cse_migration_key = google_cse_migration_key;
+    clap_config.google_cse_config.migration_key = google_cse_migration_key;
     let server_params = Arc::new(ServerParams::try_from(clap_config).unwrap());
     let kms = Arc::new(KMS::instantiate(server_params.clone()).await.unwrap());
     (server_params, kms)

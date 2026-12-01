@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="420" viewBox="0 0 820 420" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Re-Key Key Pair: replacement private and public keys, Covercrypt in place</title>
+  <desc id="d">A client sends Re-Key Key Pair for a private key. The KMS checks its state and the Rekey permission on the public key, generates a replacement private key and a replacement public key, links each old key to its replacement, and deactivates the Active old keys. For a Covercrypt master secret key the rotation happens in place.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="16" width="190" height="120" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="276" y="16" width="268" height="120" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="618" y="16" width="190" height="120" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="12" y="176" width="796" height="184" rx="14" fill="#e6f3f5" stroke="#2b8a94"/>
+    <text class="zl" x="24" y="196" fill="#2b8a94">KEY STORE</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M202 76L276 76" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M544 76L618 76" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M190 260L220 260" marker-end="url(#ah)"/>
+    <path class="edge" d="M592 260L622 260" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M410 136L410 176" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="16" width="190" height="120" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="16" width="190" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="97" y="24" width="20" height="20"/>
+    <text class="t" x="107" y="64" text-anchor="middle">KMIP client</text>
+    <text class="s" x="107" y="80" text-anchor="middle">Re-Key Key Pair:</text>
+    <text class="s" x="107" y="96" text-anchor="middle">Private Key Unique</text>
+    <text class="s" x="107" y="112" text-anchor="middle">Identifier, Offset,</text>
+    <text class="s" x="107" y="128" text-anchor="middle">Attributes</text>
+    <rect x="276" y="16" width="268" height="120" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="276" y="16" width="268" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="400" y="24" width="20" height="20"/>
+    <text class="t" x="410" y="64" text-anchor="middle">Re-Key Key Pair</text>
+    <text class="s" x="410" y="80" text-anchor="middle">private key Active, Deactivated</text>
+    <text class="s" x="410" y="96" text-anchor="middle">or Compromised, else</text>
+    <text class="s" x="410" y="112" text-anchor="middle">Permission_Denied; Rekey on</text>
+    <text class="s" x="410" y="128" text-anchor="middle">the public key</text>
+    <rect x="618" y="16" width="190" height="120" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="618" y="16" width="190" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-key" x="703" y="32" width="20" height="20"/>
+    <text class="t" x="713" y="72" text-anchor="middle">Covercrypt</text>
+    <text class="s" x="713" y="88" text-anchor="middle">master keys rotated</text>
+    <text class="s" x="713" y="104" text-anchor="middle">in place: policy edit</text>
+    <text class="s" x="713" y="120" text-anchor="middle">in the master secret key</text>
+    <rect x="24" y="212" width="166" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="97" y="214" width="20" height="20"/>
+    <text class="t" x="107" y="254" text-anchor="middle">Old private key</text>
+    <text class="s" x="107" y="270" text-anchor="middle">Active → Deactivated</text>
+    <text class="s" x="107" y="286" text-anchor="middle">Replacement Key link →</text>
+    <text class="s" x="107" y="302" text-anchor="middle">new private key</text>
+    <rect x="220" y="212" width="166" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="293" y="214" width="20" height="20"/>
+    <text class="t" x="303" y="254" text-anchor="middle">New private key</text>
+    <text class="s" x="303" y="270" text-anchor="middle">new Unique Identifier</text>
+    <text class="s" x="303" y="286" text-anchor="middle">Replaced Key link →</text>
+    <text class="s" x="303" y="302" text-anchor="middle">old private key</text>
+    <rect x="426" y="212" width="166" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="499" y="214" width="20" height="20"/>
+    <text class="t" x="509" y="254" text-anchor="middle">Old public key</text>
+    <text class="s" x="509" y="270" text-anchor="middle">Active → Deactivated</text>
+    <text class="s" x="509" y="286" text-anchor="middle">Replacement Key link →</text>
+    <text class="s" x="509" y="302" text-anchor="middle">new public key</text>
+    <rect x="622" y="212" width="166" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="695" y="214" width="20" height="20"/>
+    <text class="t" x="705" y="254" text-anchor="middle">New public key</text>
+    <text class="s" x="705" y="270" text-anchor="middle">&lt;private key uid&gt;_pk</text>
+    <text class="s" x="705" y="286" text-anchor="middle">Replaced Key link →</text>
+    <text class="s" x="705" y="302" text-anchor="middle">old public key</text>
+  </g>
+  <g id="labels">
+    <text class="s" x="410" y="388" text-anchor="middle">Response: Private and Public Key Unique Identifiers</text>
+  </g>
+</svg>

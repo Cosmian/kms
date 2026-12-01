@@ -5,27 +5,15 @@ compliant with [RFC 6960](https://www.rfc-editor.org/rfc/rfc6960), [RFC 9654](ht
 and [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280). It complements CRL-based revocation with real-time, per-certificate
 status queries and does not require an external OCSP service.
 
+![OCSP responder of the KMS: public routes, status lookup and signing](diagrams/pki-ocsp_overview.svg)
+
 ## Protocol flow
 
 A relying party (a TLS stack, browser, or the `openssl ocsp` client) sends a request
 identifying the certificate by its issuer and serial number; the KMS looks up the
 certificate's current lifecycle state and returns a signed status:
 
-```mermaid
-sequenceDiagram
-    participant RP as Relying Party
-    participant KMS as Eviden KMS<br/>(OCSP responder)
-    participant DB as Certificate store
-
-    RP->>KMS: OCSP request (issuer hash + serial number)
-    KMS->>KMS: Verify issuer matches configured CA
-    KMS->>DB: Look up certificate by serial
-    DB-->>KMS: Lifecycle state (Active, Compromised, ...)
-    KMS->>KMS: Map state to good, revoked or unknown
-    KMS->>KMS: Sign BasicResponse (CA or delegated key)
-    KMS-->>RP: Signed OCSPResponse
-    RP->>RP: Verify signature and check status
-```
+![OCSP request handled by the Eviden KMS responder](diagrams/pki-ocsp_request-flow.svg)
 
 ## Endpoints
 
@@ -79,23 +67,7 @@ is a common production requirement. Delegating OCSP signing to a dedicated,
 narrowly-scoped certificate lets the KMS answer high-traffic OCSP queries without
 ever touching the CA key:
 
-```mermaid
-sequenceDiagram
-    participant Admin
-    participant KMS as Eviden KMS
-    participant RP as Relying Party
-
-    Note over Admin,KMS: One-time setup
-    Admin->>KMS: Certify delegated signer<br/>(issuer: CA, EKU: OCSPSigning)
-    Admin->>KMS: Set ocsp_responder_cert_uid
-
-    Note over RP,KMS: Per request
-    RP->>KMS: OCSP request
-    KMS->>KMS: Sign response with delegated key<br/>(CA private key never used)
-    KMS-->>RP: OCSPResponse + delegated cert chain
-    RP->>RP: Verify delegated cert is signed by the CA<br/>and carries the OCSPSigning EKU
-    RP->>RP: Verify response signature<br/>using the delegated cert
-```
+![OCSP delegated responder: setup and per-request flow](diagrams/pki-ocsp_delegated-responder.svg)
 
 ## Status mapping
 
@@ -122,32 +94,19 @@ for single-`CertID` requests without a nonce, is keyed by the full `CertID` (has
 algorithm, issuer hashes and serial), never serves a response past its `nextUpdate`,
 and does not store `unknown` responses.
 
+If the KMS cannot look up the certificate status (for example, the database is unavailable),
+it answers an unsigned `tryLater` response (RFC 6960 §2.3) instead of `unknown`, and caches nothing.
+
 If the **CA itself** is revoked with a compromise reason, every certificate it issued
 is reported `revoked` with reason `cACompromise`, regardless of the leaf certificate's
 own state ([RFC 6960](https://www.rfc-editor.org/rfc/rfc6960), Section 2.7, "CA Key Compromise"):
 
-```mermaid
-sequenceDiagram
-    participant Admin
-    participant KMS as Eviden KMS
-    participant RP as Relying Party
-
-    Note over RP,KMS: Before CA compromise
-    RP->>KMS: OCSP request for leaf certificate
-    KMS-->>RP: good
-
-    Admin->>KMS: Revoke CA (reason: CA compromise)
-
-    Note over RP,KMS: After CA compromise
-    RP->>KMS: OCSP request for the same leaf certificate
-    KMS->>KMS: CA state is Compromised<br/>cascade to every certificate it issued
-    KMS-->>RP: revoked (reason: cACompromise)
-```
+![OCSP answer before and after a CA compromise](diagrams/pki-ocsp_ca-compromise.svg)
 
 ## Manual verification with `openssl ocsp`
 
-The following walks through the same scenarios validated by `mise run test:ocsp`
-(`.mise/tasks/test/ocsp`), using only the standard `openssl` CLI and `ckms` — the
+The following walks through the same scenarios validated by `mise run test:pki:ocsp`
+(`.mise/tasks/test/pki/ocsp`), using only the standard `openssl` CLI and `ckms` — the
 tools an external customer already has.
 
 1. **Issue a CA and a leaf certificate**, then enable OCSP for that CA:

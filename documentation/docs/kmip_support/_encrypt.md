@@ -1,5 +1,7 @@
 # Encrypt
 
+![Encrypt: key lookup, key checks and encryption](diagrams/encrypt_overview.svg)
+
 ## Specification
 
 This operation requests the server to perform an encryption operation on the provided data using a Managed Cryptographic
@@ -25,6 +27,39 @@ response header.
 ## Implementation
 
 Encryption is supported for symmetric keys, public keys, certificates, and OpenPGP keys (`PGPKey`, non-FIPS mode). To see the list of supported cryptographic algorithms, please refer to [Supported Algorithms](../certifications_and_compliance/cryptographic_algorithms/algorithms.md).
+
+Symmetric encryption can be split into parts (`Init Indicator`, `Correlation Value`, `Final Indicator`); see
+[multi-part decryption](./_decrypt.md#multi-part-decryption) for the rules and limits. Each part returns its own
+ciphertext; a server-generated IV comes with the first part and the authentication tag with the final part. Only
+symmetric keys can be used for multi-part encryption (`Feature Not Supported` otherwise). Bulk encryption of several
+items always uses a fresh random IV per item: a request that supplies an IV for several items is rejected with
+`Invalid Field`.
+
+![Multi-part encryption: init, correlation value and final part](diagrams/encrypt_multi-part.svg)
+
+IV and tag rules:
+
+- `IV Length` sizes a server-generated IV and is ignored when the request carries an IV. It is in bits: a multiple of 8,
+  at most 1024, and equal to the cipher's nonce size except for GCM; otherwise the request fails with
+  `Bad Cryptographic Parameters`. A length in bytes equal to the nonce size (for example `12`) is also accepted. A
+  server-generated GCM IV is at least 96 bits long.
+- A FIPS build always generates the AES-GCM IV inside the OpenSSL FIPS provider (NIST SP 800-38D §9.1, FIPS 140-3
+  IG C.H) and returns it in `IV/Counter/Nonce`: a request that carries an IV for an AES-GCM encryption is refused,
+  and `Tag Length` must be 16 bytes. Decryption accepts the 96-bit IV the server generated. A non-FIPS build still
+  accepts an IV chosen by the client, which must then be unique under one key.
+- The server counts the server-generated AES-GCM IVs of each key (one per single-part request, per multi-part
+  stream and per bulk item) and fails `Encrypt` with `Permission Denied` once a key has made 2^32 of them
+  (SP 800-38D §8.3); decryption is not affected. See the [`gcm_invocations` table](../configuration/database/tables.md#gcm_invocations).
+- `Random IV` set to false with no IV in the request fails with `Missing Initialization Vector`.
+- `Fixed Field Length`, `Invocation Field Length`, `Counter Length` and `Initial Counter Value` fail with
+  `Unsupported Cryptographic Parameters`.
+- For GCM and ChaCha20-Poly1305, `Tag Length` must be 12 to 16 bytes (`Bad Cryptographic Parameters` otherwise);
+  a `Tag Length` on a non-AEAD mode fails with `Unsupported Cryptographic Parameters`.
+- Unsupported block cipher modes and padding methods fail with `Unsupported Cryptographic Parameters`.
+
+A key in the wrong state fails with `Wrong Key Lifecycle State`, a usable object of the wrong type with
+`Invalid Object Type`, and a key whose Cryptographic Usage Mask lacks `Encrypt` with
+`Incompatible Cryptographic Usage Mask`.
 
 ## Example - AES GCM encryption
 

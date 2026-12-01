@@ -62,6 +62,7 @@ static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLo
 /// Mirrors `get_kms_client_with_path` in the PKCS#11 provider.
 pub fn get_kms_client(explicit_conf: Option<PathBuf>) -> KspResult<KmsClient> {
     let config = ClientConfig::load(explicit_conf)
+        .and_then(|c| c.resolve_secrets())
         .map_err(|e| KspError::Backend(format!("Failed to load ckms.toml: {e}")))?;
     KmsClient::new_with_config(config.kms_config)
         .map_err(|e: KmsClientError| KspError::Backend(format!("Failed to create KMS client: {e}")))
@@ -75,6 +76,7 @@ pub fn query_vendor_id(client: &KmsClient) -> String {
         .block_on(async {
             let request = Query {
                 query_function: Some(vec![QueryFunction::QueryServerInformation]),
+                ..Default::default()
             };
             client
                 .query(request)
@@ -256,6 +258,18 @@ pub fn get_key_attributes(client: &KmsClient, uid: &str) -> KspResult<Attributes
     })
 }
 
+/// CNG export policy `(allow_export, allow_plaintext_export)` derived from the KMS key attributes.
+///
+/// Fails closed: the private key may only be exported when the KMS explicitly marks it
+/// `Extractable=true` and neither `Sensitive` nor `NeverExtractable` is set.
+#[must_use]
+pub fn export_policy_from_attributes(attrs: &Attributes) -> (bool, bool) {
+    let exportable = attrs.extractable == Some(true)
+        && attrs.sensitive != Some(true)
+        && attrs.never_extractable != Some(true);
+    (exportable, exportable)
+}
+
 /// Export the public key associated with a key-pair (SPKI DER).
 ///
 /// For RSA and EC key pairs the KMS returns the public key in PKCS#8 (SPKI)
@@ -328,8 +342,8 @@ pub fn import_rsa_private_key(
                     key_format_type: KeyFormatType::PKCS8,
                     key_compression_type: None,
                     key_value: Some(KeyValue::Structure {
-                        key_material: KeyMaterial::ByteString(Zeroizing::new(pkcs8_der.to_vec())),
-                        attributes: Some(attributes.clone()),
+                        key_material: KeyMaterial::ByteString(pkcs8_der.to_vec().into()),
+                        attributes: Some(Box::new(attributes.clone())),
                     }),
                     cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                     cryptographic_length: None,
@@ -514,8 +528,8 @@ pub fn decrypt_data(
             .decrypt(decrypt_op)
             .await
             .map_err(|e| KspError::Backend(e.to_string()))?;
-        // DecryptResponse.data is already Option<Zeroizing<Vec<u8>>>
         resp.data
+            .map(Into::into)
             .ok_or_else(|| KspError::Backend("KMS decrypt returned no data".to_owned()))
     })
 }
@@ -535,11 +549,11 @@ pub fn encrypt_data(
             hashing_algorithm: hash_alg,
             ..Default::default()
         };
-        // Encrypt.data is Option<Zeroizing<Vec<u8>>>
+        // Encrypt.data is Option<SensitiveBytes>
         let encrypt_op = Encrypt {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
             cryptographic_parameters: Some(params),
-            data: Some(Zeroizing::new(plaintext.to_vec())),
+            data: Some(plaintext.to_vec().into()),
             ..Default::default()
         };
         let resp = client
@@ -547,6 +561,7 @@ pub fn encrypt_data(
             .await
             .map_err(|e| KspError::Backend(e.to_string()))?;
         resp.data
+            .map(|data| data.to_vec())
             .ok_or_else(|| KspError::Backend("KMS encrypt returned no data".to_owned()))
     })
 }
@@ -581,6 +596,9 @@ pub fn create_rsa_key_pair(
             .map_err(|e| KspError::Backend(e.to_string()))?;
 
         let private_key_attributes = Attributes {
+            // CNG private keys never leave the KMS (see `export_policy_from_attributes`).
+            sensitive: Some(true),
+            extractable: Some(false),
             cryptographic_usage_mask: Some(
                 CryptographicUsageMask::Sign
                     | CryptographicUsageMask::Decrypt
@@ -649,6 +667,9 @@ pub fn create_ec_key_pair(
             .map_err(|e| KspError::Backend(e.to_string()))?;
 
         let private_key_attributes = Attributes {
+            // CNG private keys never leave the KMS (see `export_policy_from_attributes`).
+            sensitive: Some(true),
+            extractable: Some(false),
             cryptographic_usage_mask: Some(
                 CryptographicUsageMask::Sign
                     | CryptographicUsageMask::DeriveKey

@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="632" viewBox="0 0 820 632" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">JOSE API: RSA-PSS sign and verify with key lifecycle</title>
+  <desc id="d">The client creates an RSA PS256 key pair, signs data with the private key, verifies the signature through the protected header, then deletes the private key, which cascades to the public key.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="140" y1="68" x2="140" y2="608"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="608"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 96L680 96" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 140L140 140" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 200L680 200" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 296L140 296" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 356L680 356" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 484L140 484" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 528L680 528" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 572L140 572" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="572.3" y="232" width="215.4" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="572.3" y="388" width="215.4" height="64" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="103" y="34" width="20" height="20"/>
+    <text class="t" x="131" y="49">Client</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="655" y="34" width="20" height="20"/>
+    <text class="t" x="683" y="49">KMS</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="410.0" y="88" text-anchor="middle">POST /v1/crypto/keys {&quot;kty&quot;:&quot;RSA&quot;,&quot;alg&quot;:&quot;PS256&quot;}</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
+    <text class="lbl" x="410.0" y="132" text-anchor="middle">{&quot;kid&quot;:&quot;&lt;priv-uuid&gt;&quot;,&quot;kid_public&quot;:&quot;&lt;pub-uuid&gt;&quot;}</text>
+    <circle cx="702" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="144" text-anchor="middle">2</text>
+    <text class="lbl" x="410.0" y="176" text-anchor="middle">POST /v1/crypto/sign</text>
+    <text class="lbl" x="410.0" y="192" text-anchor="middle">{&quot;kid&quot;:&quot;&lt;priv-uuid&gt;&quot;,&quot;alg&quot;:&quot;PS256&quot;,&quot;data&quot;:&quot;&lt;b64&gt;&quot;}</text>
+    <circle cx="118" cy="200" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="204" text-anchor="middle">3</text>
+    <text class="nt" x="680" y="254" text-anchor="middle">RSA-PSS sign with private key</text>
+    <text class="lbl" x="410.0" y="288" text-anchor="middle">{&quot;protected&quot;:&quot;&lt;b64-header&gt;&quot;,&quot;signature&quot;:&quot;&lt;b64&gt;&quot;}</text>
+    <circle cx="702" cy="296" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="300" text-anchor="middle">4</text>
+    <text class="lbl" x="410.0" y="332" text-anchor="middle">POST /v1/crypto/verify</text>
+    <text class="lbl" x="410.0" y="348" text-anchor="middle">{&quot;protected&quot;:&quot;&lt;b64-header&gt;&quot;,&quot;data&quot;:&quot;&lt;b64&gt;&quot;,&quot;signature&quot;:&quot;&lt;b64&gt;&quot;}</text>
+    <circle cx="118" cy="356" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="360" text-anchor="middle">5</text>
+    <text class="nt" x="680" y="410" text-anchor="middle">Decode protected header → kid</text>
+    <text class="nt" x="680" y="426" text-anchor="middle">Fetch public key</text>
+    <text class="nt" x="680" y="442" text-anchor="middle">RSA-PSS verify</text>
+    <text class="lbl" x="410.0" y="476" text-anchor="middle">{&quot;kid&quot;:&quot;&lt;pub-uuid&gt;&quot;,&quot;valid&quot;:true}</text>
+    <circle cx="702" cy="484" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="488" text-anchor="middle">6</text>
+    <text class="lbl" x="410.0" y="520" text-anchor="middle">DELETE /v1/crypto/keys/&lt;priv-uuid&gt;</text>
+    <circle cx="118" cy="528" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="532" text-anchor="middle">7</text>
+    <text class="lbl" x="410.0" y="564" text-anchor="middle">204 No Content (cascades to public key)</text>
+    <circle cx="702" cy="572" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="576" text-anchor="middle">8</text>
+  </g>
+</svg>

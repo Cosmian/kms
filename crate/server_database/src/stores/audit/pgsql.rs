@@ -10,7 +10,9 @@
 //! resumes normally, a corrupted one is left untouched and a fresh generation is started
 //! with a row-0 `audit:reanchor` event recording the failure and a digest of the sealed
 //! generation — see [`PgAuditSink::seal_and_roll`]. This mirrors the file backend's
-//! always-start policy (ADR-0006) for content corruption; connectivity, schema, and lock
+//! always-start policy (ADR-0006) for content corruption, unless fail-closed audit is enabled
+//! ([`PgAuditSink::set_fail_closed`]): then a corrupted generation aborts startup and is left
+//! untouched. Connectivity, schema, and lock
 //! failures still abort startup.
 //!
 //! Multi-writer safety
@@ -49,7 +51,7 @@ use deadpool_postgres::{
 use openssl::hash::{Hasher, MessageDigest};
 use tokio_postgres::{GenericClient, error::SqlState};
 
-use super::{AUDIT_QUERIES, row::event_from_row};
+use super::{audit_queries, row::event_from_row};
 use crate::{
     db_error,
     error::{DbError, DbResult},
@@ -61,7 +63,7 @@ use crate::{
 
 macro_rules! get_audit_query {
     ($name:literal) => {
-        AUDIT_QUERIES
+        audit_queries()?
             .get($name)
             .ok_or_else(|| db_error!("{} SQL query can't be found", $name))?
     };
@@ -148,9 +150,17 @@ pub struct PgAuditSink {
     /// The generation currently accepting writes. Set by [`Self::resume`] (never before);
     /// `write_event_atomic` always writes into this generation.
     active_generation: i64,
+    /// Refuse to start on a corrupt generation instead of sealing it and rolling.
+    fail_closed: bool,
 }
 
 impl PgAuditSink {
+    /// With `fail_closed`, [`Self::resume`] refuses a corrupt generation instead of
+    /// sealing it and rolling to a fresh one (see `--audit-fail-closed`).
+    pub const fn set_fail_closed(&mut self, fail_closed: bool) {
+        self.fail_closed = fail_closed;
+    }
+
     /// Connects to `url`, acquires `instance_id`'s advisory lock, and ensures the schema
     /// exists and is current.
     ///
@@ -202,6 +212,7 @@ impl PgAuditSink {
             instance_id: instance_id.to_owned(),
             lock_session,
             active_generation: 0,
+            fail_closed: false,
         })
     }
 
@@ -290,7 +301,7 @@ impl PgAuditSink {
         ]
         .into_iter()
         .map(|name| {
-            AUDIT_QUERIES
+            audit_queries()?
                 .get(name)
                 .map(String::as_str)
                 .ok_or_else(|| db_error!("{} SQL query can't be found", name))
@@ -827,6 +838,16 @@ impl AuditSink for PgAuditSink {
                 self.active_generation = generation;
                 Ok(head)
             }
+            GenerationOutcome::Corrupt(failure) if self.fail_closed => {
+                Err(InterfaceError::Default(format!(
+                    "audit: instance_id={} generation={generation} failed verification \
+                     (reason={}, first_failure_id={}) — refusing to start because \
+                     fail-closed audit is enabled; inspect it with `ckms audit verify`",
+                    self.instance_id,
+                    failure.reason.as_str(),
+                    failure.first_failure_id
+                )))
+            }
             GenerationOutcome::Corrupt(failure) => self.seal_and_roll(generation, failure).await,
         }
     }
@@ -952,12 +973,6 @@ impl PgAuditReader {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)]
 mod live_tests {
     use std::time::Duration;
 
@@ -1206,6 +1221,40 @@ mod live_tests {
 
         assert_recovers_into_generation_1(&url, &instance_id, 2, "hash_mismatch", &sealed_before)
             .await;
+    }
+
+    /// With fail-closed audit, a corrupt generation aborts `resume()` and is left in place
+    /// (not sealed, no generation 1).
+    #[tokio::test]
+    #[ignore = "Requires a running PostgreSQL instance (KMS_AUDIT_POSTGRES_URL)"]
+    async fn pg_audit_fail_closed_refuses_corrupt_generation() {
+        let instance_id = unique_instance_id("fail-closed");
+        let url = audit_url();
+
+        let sink = seed_generation_zero(&url, &instance_id).await;
+        drop(sink);
+
+        tamper_row(
+            &url,
+            "UPDATE kms_audit_events SET row_hash = $2 WHERE instance_id = $1 AND \
+             chain_generation = 0 AND id = 2",
+            &[&instance_id, &vec![0_u8; 32]],
+        )
+        .await;
+
+        let mut sink = PgAuditSink::connect(&url, &instance_id).await.unwrap();
+        sink.set_fail_closed(true);
+        let err = sink
+            .resume()
+            .await
+            .expect_err("a corrupt generation must abort startup");
+        assert!(err.to_string().contains("refusing to start"), "{err}");
+
+        let reader = PgAuditReader::connect(&url).await.unwrap();
+        assert_eq!(
+            reader.list_generations(&instance_id).await.unwrap().len(),
+            1
+        );
     }
 
     /// T1b: a row whose own hash is internally consistent but doesn't chain to its

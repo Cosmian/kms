@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="504" viewBox="0 0 820 504" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Three-custodian split-key ceremony activating a CryptoOfficer</title>
+  <desc id="d">Alice creates an AES-256 master key and splits it with CreateSplitKey, which destroys the master key. Shares 1, 2 and 3 are owned by Alice, Bob and Carol. Bob and Carol grant Alice GET access to their shares, Alice calls JoinSplitKey, and obtains the reconstructed key and an active CryptoOfficer activation record.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+  </defs>
+  <g id="edges">
+    <path class="edge" d="M410 68V96" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M530 116H580" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M410 136V144Q410 152 402 152H128Q120 152 120 160V184" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 136V184" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 136V144Q410 152 418 152H692Q700 152 700 160V184" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 236V264" marker-end="url(#ah)"/>
+    <path class="edge" d="M700 236V282Q700 290 692 290H570" marker-end="url(#ah)"/>
+    <path class="edge" d="M120 236V362Q120 370 128 370H290" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 316V344" marker-end="url(#ah)"/>
+    <path class="edge" d="M370 396V404Q370 412 362 412H263Q255 412 255 428V432" marker-end="url(#ah)"/>
+    <path class="edge" d="M450 396V404Q450 412 458 412H577Q585 412 585 428V432" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="290" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="290" y="96" width="240" height="40" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="580" y="88" width="220" height="56" rx="10" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" stroke-dasharray="6 4" filter="url(#sh)"/>
+    <rect x="20" y="184" width="200" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="310" y="184" width="200" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="600" y="184" width="200" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="250" y="264" width="320" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" stroke-dasharray="6 4" filter="url(#sh)"/>
+    <rect x="290" y="344" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="130" y="432" width="250" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="440" y="432" width="290" height="52" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="410" y="39" text-anchor="middle">Master key (AES-256)</text>
+    <text class="s" x="410" y="56" text-anchor="middle">created by Alice</text>
+    <text class="t" x="410" y="121" text-anchor="middle">CreateSplitKey</text>
+    <text class="t" x="690" y="111" text-anchor="middle">Master key destroyed</text>
+    <text class="s" x="690" y="128" text-anchor="middle">unrecoverable, even by Alice</text>
+    <text class="t" x="120" y="207" text-anchor="middle">Share 1</text>
+    <text class="s" x="120" y="224" text-anchor="middle">owned by Alice</text>
+    <text class="t" x="410" y="207" text-anchor="middle">Share 2</text>
+    <text class="s" x="410" y="224" text-anchor="middle">owned by Bob</text>
+    <text class="t" x="700" y="207" text-anchor="middle">Share 3</text>
+    <text class="s" x="700" y="224" text-anchor="middle">owned by Carol</text>
+    <text class="t" x="410" y="287" text-anchor="middle">Bob + Carol grant Alice GET</text>
+    <text class="s" x="410" y="304" text-anchor="middle">on their respective shares</text>
+    <text class="t" x="410" y="367" text-anchor="middle">JoinSplitKey</text>
+    <text class="s" x="410" y="384" text-anchor="middle">called by Alice</text>
+    <text class="t" x="255" y="455" text-anchor="middle">Reconstructed key</text>
+    <text class="s" x="255" y="472" text-anchor="middle">owned by Alice</text>
+    <text class="t" x="585" y="455" text-anchor="middle">Alice = active CryptoOfficer</text>
+    <text class="s" x="585" y="472" text-anchor="middle">activation record sealed</text>
+  </g>
+</svg>

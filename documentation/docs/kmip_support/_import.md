@@ -1,5 +1,7 @@
 # Import
 
+![Import: request checks, optional unwrap and the stored object](diagrams/import_overview.svg)
+
 ## Specification
 
 This operation requests the server to Import a Managed Object specified by its Unique Identifier.
@@ -18,6 +20,11 @@ Key unwrapping on import is supported for all keys. Please check the
 for more details.
 
 For the list of supported key formats, please check the [formats page](./formats.md). OpenPGP keys (`PGPKey`) can be imported as transferable secret or public keys (ASCII armored or binary bytes) in non-FIPS mode.
+
+A State supplied by the client is kept. Otherwise the object is `Active` if its Activation Date has passed, and
+`Pre-Active` if not.
+A Unique Identifier starting with `[`, or an Object Type that does not match the object, returns `Invalid_Field`.
+A request that breaches the server constraints returns `Constraint_Violation`.
 
 ## Example - A NIST P-256 EC private key in SEC1 format
 
@@ -268,6 +275,8 @@ In the JSON TTLV Request, please note:
 
 Importing a wrapped Covercrypt user key after unwrapping it with symmetric key
 `027cced1-ff2b-4bd3-a200-db1041583bdc` using RFC 5649.
+
+![Wrapped Covercrypt user key: export wrapped, then import with unwrapping](diagrams/import_unwrap.svg)
 
 Corresponding [KMS CLI](../kms_clients/index.md) command:
 

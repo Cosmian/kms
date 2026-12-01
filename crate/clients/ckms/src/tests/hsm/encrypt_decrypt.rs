@@ -35,7 +35,7 @@ pub(crate) fn test_aes_gcm(ctx: &TestsContext) -> CosmianResult<()> {
     log_init(None);
     let owner_client_conf_path = owner_config(ctx);
 
-    let hsm_key_id = "hsm::0::".to_string() + &Uuid::new_v4().to_string();
+    let hsm_key_id = "hsm::0::".to_owned() + &Uuid::new_v4().to_string();
     let dek = create_symmetric_key(
         &owner_client_conf_path,
         &["--algorithm", "aes", "--number-of-bits", "256", &hsm_key_id],
@@ -70,7 +70,7 @@ pub(crate) fn test_rsa_pkcs_oaep(ctx: &TestsContext) -> CosmianResult<()> {
     let (private_key_id, public_key_id) = create_rsa_key_pair(
         &owner_client_conf_path,
         &RsaKeyPairOptions {
-            key_id: Some("hsm::0::".to_string() + &Uuid::new_v4().to_string()),
+            key_id: Some("hsm::0::".to_owned() + &Uuid::new_v4().to_string()),
             ..Default::default()
         },
     )?;
@@ -85,7 +85,7 @@ pub(crate) fn test_rsa_pkcs_oaep(ctx: &TestsContext) -> CosmianResult<()> {
         Some(HashFn::Sha256),
         Some(output_file.to_str().unwrap()),
         None,
-    )?;
+    );
 
     // the user key should be able to decrypt the file
     decrypt(
@@ -117,21 +117,6 @@ pub(crate) fn test_rsa_pkcs_oaep(ctx: &TestsContext) -> CosmianResult<()> {
         .is_err()
     );
 
-    // TODO: The Proteccio HSM only offers SH256 as hash function; maybe this test should be revisited
-    // // ... or another hash function
-    // assert!(
-    //     decrypt(
-    //         KSM_HSM_CLIENT_CONF,
-    //         output_file.to_str().unwrap(),
-    //         &private_key_id,
-    //         EncryptionAlgorithm::CkmRsaPkcsOaep,
-    //         Some(HashFn::Sha1),
-    //         Some(recovered_file.to_str().unwrap()),
-    //         None,
-    //     )
-    //     .is_err()
-    // );
-
     let original_content = read_bytes_from_file(&input_file)?;
     let recovered_content = read_bytes_from_file(&recovered_file)?;
     assert_eq!(original_content, recovered_content);
@@ -158,7 +143,7 @@ pub(crate) fn test_rsa_pkcs_v15(ctx: &TestsContext) -> CosmianResult<()> {
     let (private_key_id, public_key_id) = create_rsa_key_pair(
         &owner_client_conf_path,
         &RsaKeyPairOptions {
-            key_id: Some("hsm::0::".to_string() + &Uuid::new_v4().to_string()),
+            key_id: Some("hsm::0::".to_owned() + &Uuid::new_v4().to_string()),
             ..Default::default()
         },
     )?;
@@ -173,7 +158,7 @@ pub(crate) fn test_rsa_pkcs_v15(ctx: &TestsContext) -> CosmianResult<()> {
         Some(HashFn::Sha256),
         Some(output_file.to_str().unwrap()),
         None,
-    )?;
+    );
 
     // the user key should be able to decrypt the file
     decrypt(

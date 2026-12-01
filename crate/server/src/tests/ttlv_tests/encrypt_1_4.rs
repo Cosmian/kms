@@ -55,28 +55,28 @@ pub(super) fn encrypt(
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V14(
+        batch_item: vec![RequestMessageBatchItemVersioned::V14(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::Encrypt,
                 ephemeral: None,
                 unique_batch_item_id: Some(b"12345".to_vec()),
                 request_payload: Operation::Encrypt(Box::new(Encrypt {
-                    unique_identifier: key_id.to_owned(),
+                    unique_identifier: Some(key_id.to_owned()),
                     cryptographic_parameters: Some(CryptographicParameters {
                         block_cipher_mode: Some(BlockCipherMode::GCM),
                         cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
                         ..Default::default()
                     }),
-                    data: Some(data.to_vec()),
+                    data: Some(data.to_vec().into()),
                     i_v_counter_nonce: None,
                     correlation_value: None,
                     init_indicator: None,
                     final_indicator: None,
-                    authenticated_encryption_additional_data: aad.map(Vec::from),
+                    authenticated_encryption_additional_data: aad.map(Vec::from).map(Into::into),
                 })),
                 message_extension: None,
             },
-        )],
+        ))],
     };
 
     let response = client
@@ -109,8 +109,12 @@ pub(super) fn encrypt(
     assert!(response.authenticated_encryption_tag.is_some());
 
     (
-        response.i_v_counter_nonce.clone().unwrap(),
-        response.data.clone().unwrap(),
-        response.authenticated_encryption_tag.clone().unwrap(),
+        response.i_v_counter_nonce.clone().unwrap().to_vec(),
+        response.data.clone().unwrap().to_vec(),
+        response
+            .authenticated_encryption_tag
+            .clone()
+            .unwrap()
+            .to_vec(),
     )
 }

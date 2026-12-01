@@ -1,24 +1,27 @@
 //! KMIP `ReKey` for symmetric keys — dispatcher.
 //!
 //! Routes the request to either the SQL-backed pipeline ([`sql::SqlSymmetricRekeyer`]) or
-//! the HSM PKCS#11 rotation path ([`hsm`] module) based on the UID prefix.
+//! the HSM PKCS#11 rotation path ([`super::hsm`] module) based on the UID prefix.
 
-mod hsm;
 mod sql;
 
-use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
-    kmip_operations::{ReKey, ReKeyResponse},
-    kmip_types::UniqueIdentifier,
+use cosmian_kms_server_database::reexport::cosmian_kmip::{
+    kmip_0::kmip_types::ErrorReason,
+    kmip_2_1::{
+        kmip_operations::{ReKey, ReKeyResponse},
+        kmip_types::UniqueIdentifier,
+    },
 };
 use cosmian_logger::trace;
 
 use self::sql::SqlSymmetricRekeyer;
-use super::common::execute_rekey;
+use super::{common::execute_rekey, hsm::conceal_hsm_rekey_error};
 use crate::{
     core::{
         KMS,
-        uid_utils::{ObjectHandle, from_request, resolve_uid_or_keyset},
+        uid_utils::{ObjectHandle, addresses_one_generation, from_request, resolve_uid_or_keyset},
     },
+    error::KmsError,
     middlewares::UserId,
     result::KResult,
 };
@@ -30,17 +33,24 @@ use crate::{
 ///   slot, assigns a generation-suffix UID (`original::N+1`), and updates `CKA_LABEL` /
 ///   `CKA_START_DATE` / `CKA_END_DATE` on both the old and new keys.
 pub(crate) async fn rekey(kms: &KMS, request: ReKey, owner: &UserId) -> KResult<ReKeyResponse> {
-    trace!("ReKey: {}", serde_json::to_string(&request)?);
-    let uid = from_request(request.unique_identifier.as_ref(), "ReKey")?
-        .as_str()
-        .to_owned();
+    trace!("ReKey request");
+    let requested = from_request(request.unique_identifier.as_ref(), "ReKey")?;
+    let uid = requested.as_str().to_owned();
 
     // Resolve keyset references (`name@latest`, `name@first`, `name@N`, bare name) to a
     // concrete UID before routing. This allows `re-key --key-id my-keyset@latest` to work
     // transparently for both SQL and HSM-backed keysets.
+    let pinned = addresses_one_generation(&uid);
     let uid = if let Some(resolved) =
-        resolve_uid_or_keyset(ObjectHandle::from(&uid), "ReKey", kms, owner).await?
-    {
+        resolve_uid_or_keyset(ObjectHandle::from(&uid), "ReKey", kms, owner)
+            .await
+            .map_err(|error| {
+                if requested.is_hsm() {
+                    conceal_hsm_rekey_error(error, requested.as_str())
+                } else {
+                    error
+                }
+            })? {
         trace!("ReKey: resolved keyset ref '{}' → '{}'", uid, resolved);
         resolved
     } else {
@@ -51,7 +61,22 @@ pub(crate) async fn rekey(kms: &KMS, request: ReKey, owner: &UserId) -> KResult<
     // The general RekeyOperation pipeline is designed for SQL-backed keys and
     // is not applicable to non-extractable HSM key material.
     if ObjectHandle::from(&uid).is_hsm() {
-        return Box::pin(kms.rekey_hsm_symmetric(&uid, owner)).await;
+        // The HSM rotation path regenerates the key in place on the HSM: it cannot apply
+        // an Offset, desired Attributes or Protection Storage Masks.
+        if request.offset.is_some()
+            || request.attributes.is_some()
+            || request.protection_storage_masks.is_some()
+        {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Feature_Not_Supported,
+                "ReKey: Offset, Attributes and Protection Storage Masks are not supported for \
+                 HSM-resident keys"
+                    .to_owned(),
+            ));
+        }
+        return Box::pin(kms.rekey_hsm_symmetric(&uid, owner, pinned))
+            .await
+            .map_err(|error| conceal_hsm_rekey_error(error, requested.as_str()));
     }
 
     let request = ReKey {
@@ -61,6 +86,7 @@ pub(crate) async fn rekey(kms: &KMS, request: ReKey, owner: &UserId) -> KResult<
     Box::pin(execute_rekey(
         &SqlSymmetricRekeyer {
             offset: request.offset,
+            attributes: request.attributes.clone(),
         },
         kms,
         &request,

@@ -1,4 +1,4 @@
-use std::{fs, fs::OpenOptions, path::PathBuf, sync::Once};
+use std::{fs, fs::OpenOptions, io::Write, path::PathBuf, sync::Once};
 
 use cosmian_logger::reexport::tracing::Level;
 use tracing_error::ErrorLayer;
@@ -11,7 +11,10 @@ static TRACING_INIT: Once = Once::new();
 pub(crate) fn initialize_logging(log_name: &str, level: Option<Level>, log_home: Option<String>) {
     TRACING_INIT.call_once(|| {
         init(log_name, level, log_home).unwrap_or_else(|e| {
-            eprintln!("Failed to initialize logging: {e}");
+            drop(writeln!(
+                std::io::stderr(),
+                "Failed to initialize logging: {e}"
+            ));
         });
     });
 }
@@ -24,7 +27,7 @@ fn init(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let log_home = match log_home {
         None => {
-            let log_home = etcetera::home_dir().map_err(|e| format!("No home directory {e:?}"))?;
+            let log_home = std::env::home_dir().ok_or("No home directory HomeDirError")?;
             log_home.join(".cosmian")
         }
         Some(log_home) => PathBuf::from(log_home),
@@ -33,7 +36,6 @@ fn init(
 }
 
 #[cfg(target_os = "linux")]
-#[allow(clippy::print_stdout)]
 /// For Linux, log to `$COSMIAN_PKCS11_LOGGING_FOLDER` if set,
 /// otherwise fall back to `~/.cosmian/` (user-writable, no root required).
 fn init(
@@ -48,16 +50,17 @@ fn init(
             if let Some(path) = log_home {
                 PathBuf::from(path)
             } else {
-                let home = etcetera::home_dir().map_err(|e| format!("No home directory {e:?}"))?;
+                let home = std::env::home_dir().ok_or("No home directory HomeDirError")?;
                 home.join(".cosmian")
             }
         }
     };
 
-    println!(
+    drop(writeln!(
+        std::io::stdout(),
         "cosmian-pkcs11 module logging at {level} level to file {}/{log_name}.log",
         log_folder.display()
-    );
+    ));
     log_to_file(log_name, level, &log_folder)
 }
 

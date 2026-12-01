@@ -9,9 +9,9 @@
 //! conformance-profile self-declaration — to verify connectivity and
 //! correctness end to end.
 
-#![allow(unsafe_code, clippy::print_stdout)]
+#![expect(unsafe_code, reason = "dlopen of a PKCS#11 module drives its C ABI")]
 
-use std::{env, ffi::c_void, mem::size_of, path::Path, ptr, sync::Mutex};
+use std::{env, ffi::c_void, io::Write as _, mem::size_of, path::Path, ptr, sync::Mutex};
 
 use libloading::{Library, Symbol};
 use pkcs11_sys::{
@@ -22,34 +22,8 @@ use pkcs11_sys::{
     CKF_ENCRYPT, CKF_RW_SESSION, CKF_SERIAL_SESSION, CKF_SIGN, CKF_VERIFY, CKM_AES_GCM, CKM_ECDSA,
     CKM_EDDSA, CKM_RSA_PKCS_PSS, CKO_CERTIFICATE, CKO_DATA, CKO_PRIVATE_KEY, CKO_PROFILE,
     CKO_PUBLIC_KEY, CKO_SECRET_KEY, CKP_AUTHENTICATION_TOKEN, CKP_BASELINE_PROVIDER,
-    CKP_EXTENDED_PROVIDER, CKP_PUBLIC_CERTIFICATES_TOKEN, CKR_ACTION_PROHIBITED, CKR_ARGUMENTS_BAD,
-    CKR_ATTRIBUTE_READ_ONLY, CKR_ATTRIBUTE_SENSITIVE, CKR_ATTRIBUTE_TYPE_INVALID,
-    CKR_ATTRIBUTE_VALUE_INVALID, CKR_BUFFER_TOO_SMALL, CKR_CANCEL, CKR_CANT_LOCK,
-    CKR_CRYPTOKI_ALREADY_INITIALIZED, CKR_CRYPTOKI_NOT_INITIALIZED, CKR_CURVE_NOT_SUPPORTED,
-    CKR_DATA_INVALID, CKR_DATA_LEN_RANGE, CKR_DEVICE_ERROR, CKR_DEVICE_MEMORY, CKR_DEVICE_REMOVED,
-    CKR_DOMAIN_PARAMS_INVALID, CKR_ENCRYPTED_DATA_INVALID, CKR_ENCRYPTED_DATA_LEN_RANGE,
-    CKR_EXCEEDED_MAX_ITERATIONS, CKR_FIPS_SELF_TEST_FAILED, CKR_FUNCTION_CANCELED,
-    CKR_FUNCTION_FAILED, CKR_FUNCTION_NOT_PARALLEL, CKR_FUNCTION_NOT_SUPPORTED,
-    CKR_FUNCTION_REJECTED, CKR_GENERAL_ERROR, CKR_HOST_MEMORY, CKR_INFORMATION_SENSITIVE,
-    CKR_KEY_CHANGED, CKR_KEY_EXHAUSTED, CKR_KEY_FUNCTION_NOT_PERMITTED, CKR_KEY_HANDLE_INVALID,
-    CKR_KEY_INDIGESTIBLE, CKR_KEY_NEEDED, CKR_KEY_NOT_NEEDED, CKR_KEY_NOT_WRAPPABLE,
-    CKR_KEY_SIZE_RANGE, CKR_KEY_TYPE_INCONSISTENT, CKR_KEY_UNEXTRACTABLE, CKR_LIBRARY_LOAD_FAILED,
-    CKR_MECHANISM_INVALID, CKR_MECHANISM_PARAM_INVALID, CKR_MUTEX_BAD, CKR_MUTEX_NOT_LOCKED,
-    CKR_NEED_TO_CREATE_THREADS, CKR_NO_EVENT, CKR_OBJECT_HANDLE_INVALID, CKR_OK,
-    CKR_OPERATION_ACTIVE, CKR_OPERATION_NOT_INITIALIZED, CKR_PIN_EXPIRED, CKR_PIN_INCORRECT,
-    CKR_PIN_INVALID, CKR_PIN_LEN_RANGE, CKR_PIN_LOCKED, CKR_PIN_TOO_WEAK, CKR_PUBLIC_KEY_INVALID,
-    CKR_RANDOM_NO_RNG, CKR_RANDOM_SEED_NOT_SUPPORTED, CKR_SAVED_STATE_INVALID, CKR_SESSION_CLOSED,
-    CKR_SESSION_COUNT, CKR_SESSION_EXISTS, CKR_SESSION_HANDLE_INVALID,
-    CKR_SESSION_PARALLEL_NOT_SUPPORTED, CKR_SESSION_READ_ONLY, CKR_SESSION_READ_ONLY_EXISTS,
-    CKR_SESSION_READ_WRITE_SO_EXISTS, CKR_SIGNATURE_INVALID, CKR_SIGNATURE_LEN_RANGE,
-    CKR_SLOT_ID_INVALID, CKR_STATE_UNSAVEABLE, CKR_TEMPLATE_INCOMPLETE, CKR_TEMPLATE_INCONSISTENT,
-    CKR_TOKEN_NOT_PRESENT, CKR_TOKEN_NOT_RECOGNIZED, CKR_TOKEN_RESOURCE_EXCEEDED,
-    CKR_TOKEN_WRITE_PROTECTED, CKR_UNWRAPPING_KEY_HANDLE_INVALID, CKR_UNWRAPPING_KEY_SIZE_RANGE,
-    CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT, CKR_USER_ALREADY_LOGGED_IN,
-    CKR_USER_ANOTHER_ALREADY_LOGGED_IN, CKR_USER_NOT_LOGGED_IN, CKR_USER_PIN_NOT_INITIALIZED,
-    CKR_USER_TOO_MANY_TYPES, CKR_USER_TYPE_INVALID, CKR_VENDOR_DEFINED, CKR_WRAPPED_KEY_INVALID,
-    CKR_WRAPPED_KEY_LEN_RANGE, CKR_WRAPPING_KEY_HANDLE_INVALID, CKR_WRAPPING_KEY_SIZE_RANGE,
-    CKR_WRAPPING_KEY_TYPE_INCONSISTENT, CKU_USER, CRYPTOKI_VERSION_MAJOR, CRYPTOKI_VERSION_MINOR,
+    CKP_EXTENDED_PROVIDER, CKP_PUBLIC_CERTIFICATES_TOKEN, CKR_OK, CKU_USER, CRYPTOKI_VERSION_MAJOR,
+    CRYPTOKI_VERSION_MINOR,
 };
 
 use crate::error::{KmsCliError, result::KmsCliResult};
@@ -84,14 +58,18 @@ pub(crate) fn run_verify(
     token: Option<&str>,
 ) -> KmsCliResult<()> {
     // ── Step A: Determine which ckms.toml will be used ──────────────────────
-    describe_config(so_path, conf);
+    describe_config(so_path, conf)?;
 
     if let Some(conf_path) = conf {
         set_ckms_conf(conf_path)?;
     }
 
     // ── Step B: Load the shared library ────────────────────────────────────
-    println!("[load] Opening: {}", so_path.display());
+    writeln!(
+        std::io::stdout().lock(),
+        "[load] Opening: {}",
+        so_path.display()
+    )?;
     // SAFETY: loading runs the library's initializers; the caller explicitly names a
     // PKCS#11 provider, whose initializers are trusted like any loaded Cryptoki module.
     let lib = unsafe { Library::new(so_path) }.map_err(|e| {
@@ -102,8 +80,8 @@ pub(crate) fn run_verify(
             so_path.display()
         ))
     })?;
-    println!("[load] OK: shared library opened");
-    println!();
+    writeln!(std::io::stdout().lock(), "[load] OK: shared library opened")?;
+    writeln!(std::io::stdout().lock())?;
 
     // ── Step B½: C_GetInterfaceList / C_GetInterface (PKCS#11 v3.0 Interfaces API,
     // §5.2) ──────────────────────────────────────────────────────────────────
@@ -111,16 +89,22 @@ pub(crate) fn run_verify(
     // interface through these two top-level entry points instead of (or in addition
     // to) the legacy `C_GetFunctionList`. Both are mandatory exports of this library.
     call_verify_interfaces(&lib)?;
-    println!("[C_GetInterfaceList/C_GetInterface] OK: v3.0 interface negotiation conformant");
-    println!();
+    writeln!(
+        std::io::stdout().lock(),
+        "[C_GetInterfaceList/C_GetInterface] OK: v3.0 interface negotiation conformant"
+    )?;
+    writeln!(std::io::stdout().lock())?;
 
     // ── Step C: C_GetFunctionList ───────────────────────────────────────────
     let func_list_ptr = call_get_function_list(&lib)?;
     // SAFETY: `call_get_function_list` returned a non-null pointer to the provider's
     // static function table, valid while `lib` stays loaded (until this function returns).
     let func_list: &CK_FUNCTION_LIST = unsafe { &*func_list_ptr };
-    println!("[C_GetFunctionList] OK: ckms.toml parsed");
-    println!();
+    writeln!(
+        std::io::stdout().lock(),
+        "[C_GetFunctionList] OK: ckms.toml parsed"
+    )?;
+    writeln!(std::io::stdout().lock())?;
 
     // ── Step D: C_Initialize ────────────────────────────────────────────────
     let c_initialize = func_list.C_Initialize.ok_or_else(|| {
@@ -129,55 +113,74 @@ pub(crate) fn run_verify(
     // SAFETY: `C_Initialize` accepts a null `pInitArgs` (no threading callbacks).
     let rv = unsafe { c_initialize(ptr::null_mut::<c_void>()) };
     check_rv(rv, "C_Initialize")?;
-    println!("[C_Initialize] OK");
-    println!();
+    writeln!(std::io::stdout().lock(), "[C_Initialize] OK")?;
+    writeln!(std::io::stdout().lock())?;
 
     // ── Step D½: C_GetInfo ──────────────────────────────────────────────────
     call_get_info(func_list)?;
-    println!();
+    writeln!(std::io::stdout().lock())?;
 
     // ── Step E: C_GetSlotList ───────────────────────────────────────────────
     let slot_id = call_get_slot_list(func_list)?;
-    println!("[C_GetSlotList] OK: using slot ID {slot_id}");
-    println!();
+    writeln!(
+        std::io::stdout().lock(),
+        "[C_GetSlotList] OK: using slot ID {slot_id}"
+    )?;
+    writeln!(std::io::stdout().lock())?;
 
     // ── Step E½: C_GetMechanismList / C_GetMechanismInfo ─────────────────────
     // PKCS#11 v3.1 §5.2 Table 3: mechanism-capability flags must be accurate — a
     // spec-following client relies on them to decide which operations to attempt.
     call_verify_mechanisms(func_list, slot_id)?;
-    println!("[C_GetMechanismList/C_GetMechanismInfo] OK: v3 mechanism set conformant");
-    println!();
+    writeln!(
+        std::io::stdout().lock(),
+        "[C_GetMechanismList/C_GetMechanismInfo] OK: v3 mechanism set conformant"
+    )?;
+    writeln!(std::io::stdout().lock())?;
 
     // ── Step F: C_OpenSession ───────────────────────────────────────────────
     let session = call_open_session(func_list, slot_id)?;
-    println!("[C_OpenSession] OK: session opened on slot {slot_id}");
-    println!();
+    writeln!(
+        std::io::stdout().lock(),
+        "[C_OpenSession] OK: session opened on slot {slot_id}"
+    )?;
+    writeln!(std::io::stdout().lock())?;
 
     // ── Step F½: C_Login (when --token is supplied) ─────────────────────────
     if let Some(tok) = token {
         call_login(func_list, session, tok)?;
-        println!("[C_Login] OK: session authenticated with provided token");
-        println!();
+        writeln!(
+            std::io::stdout().lock(),
+            "[C_Login] OK: session authenticated with provided token"
+        )?;
+        writeln!(std::io::stdout().lock())?;
     }
 
     // ── Steps G–I: Enumerate objects by class ───────────────────────────────
-    let (found_count, error_count) = call_find_objects(func_list, session);
+    let (found_count, error_count) = call_find_objects(func_list, session)?;
     if error_count > 0 {
-        println!(
+        writeln!(
+            std::io::stdout().lock(),
             "[C_FindObjects] WARN: {error_count} class(es) returned errors — \
              the KMS server may be unreachable or misconfigured"
-        );
+        )?;
     }
-    println!("[C_FindObjects] OK: {found_count} PKCS#11 object(s) visible on KMS");
-    println!();
+    writeln!(
+        std::io::stdout().lock(),
+        "[C_FindObjects] OK: {found_count} PKCS#11 object(s) visible on KMS"
+    )?;
+    writeln!(std::io::stdout().lock())?;
 
     // ── Step I½: CKO_PROFILE self-declaration (PKCS#11 v3.0 Profiles, §4.5) ──
     // A v3-conformant token/slot MUST self-declare every conformance profile it
     // implements via `CKO_PROFILE` objects, discoverable through `C_FindObjects`
     // even before login.
     call_verify_profiles(func_list, session)?;
-    println!("[CKO_PROFILE] OK: conformance profile(s) self-declared correctly");
-    println!();
+    writeln!(
+        std::io::stdout().lock(),
+        "[CKO_PROFILE] OK: conformance profile(s) self-declared correctly"
+    )?;
+    writeln!(std::io::stdout().lock())?;
 
     // ── Step J: C_CloseSession ──────────────────────────────────────────────
     let c_close_session = func_list.C_CloseSession.ok_or_else(|| {
@@ -186,7 +189,7 @@ pub(crate) fn run_verify(
     // SAFETY: `session` is the open session handle returned by `C_OpenSession` above.
     let rv = unsafe { c_close_session(session) };
     check_rv(rv, "C_CloseSession")?;
-    println!("[C_CloseSession] OK");
+    writeln!(std::io::stdout().lock(), "[C_CloseSession] OK")?;
 
     // ── Step K: C_Finalize ──────────────────────────────────────────────────
     let c_finalize = func_list.C_Finalize.ok_or_else(|| {
@@ -195,18 +198,18 @@ pub(crate) fn run_verify(
     // SAFETY: `C_Finalize` requires a null `pReserved`.
     let rv = unsafe { c_finalize(ptr::null_mut::<c_void>()) };
     check_rv(rv, "C_Finalize")?;
-    println!("[C_Finalize] OK");
+    writeln!(std::io::stdout().lock(), "[C_Finalize] OK")?;
 
     if error_count > 0 {
-        println!();
+        writeln!(std::io::stdout().lock())?;
         return Err(KmsCliError::Default(format!(
             "FAIL: {error_count} object class(es) could not be enumerated. \
              The KMS server may be unreachable or misconfigured."
         )));
     }
 
-    println!();
-    println!("All checks passed.");
+    writeln!(std::io::stdout().lock())?;
+    writeln!(std::io::stdout().lock(), "All checks passed.")?;
 
     Ok(())
 }
@@ -363,20 +366,24 @@ const PKCS11_INTERFACE_NAME: &[u8] = b"PKCS 11\0";
 /// (default lookup). The legacy `C_GetFunctionList` entry point only returns a
 /// v2.40-sized `CK_FUNCTION_LIST`, which does not include the v3.0 message-based
 /// signing functions (`C_MessageSignInit`/`C_SignMessage`/`C_MessageSignFinal`).
+///
+/// Returns `Ok(None)` when the library has no usable v3.x table: `C_GetInterface` is not
+/// exported, answers `CKR_FUNCTION_NOT_SUPPORTED`, or returns a table whose version is not 3.x.
+/// A v2.x table must not be read as a `CK_FUNCTION_LIST_3_0`, which is longer.
 pub(crate) fn call_get_function_list_3_0(
     lib: &Library,
-) -> KmsCliResult<*const pkcs11_sys::CK_FUNCTION_LIST_3_0> {
+) -> KmsCliResult<Option<*const pkcs11_sys::CK_FUNCTION_LIST_3_0>> {
     // SAFETY: `GetInterfaceFn` matches the PKCS#11 v3 `C_GetInterface` prototype.
-    let get_interface: Symbol<GetInterfaceFn> =
-        unsafe { lib.get(b"C_GetInterface\0") }.map_err(|e| {
-            KmsCliError::Default(format!(
-                "FAIL [C_GetInterface]: symbol not found in .so: {e}"
-            ))
-        })?;
+    let Ok(get_interface) = (unsafe { lib.get::<GetInterfaceFn>(b"C_GetInterface\0") }) else {
+        return Ok(None);
+    };
 
     let mut iface_ptr: CK_INTERFACE_PTR = ptr::null_mut();
     // SAFETY: null name/version request the default interface; `iface_ptr` is a valid out-parameter.
     let rv = unsafe { get_interface(ptr::null_mut(), ptr::null_mut(), &raw mut iface_ptr, 0) };
+    if rv == pkcs11_sys::CKR_FUNCTION_NOT_SUPPORTED {
+        return Ok(None);
+    }
     check_rv(rv, "C_GetInterface (default lookup)")?;
     if iface_ptr.is_null() {
         return Err(KmsCliError::Default(
@@ -392,9 +399,45 @@ pub(crate) fn call_get_function_list_3_0(
             "FAIL [C_GetInterface]: interface reports a null function list".to_owned(),
         ));
     }
-    Ok(iface
-        .pFunctionList
-        .cast::<pkcs11_sys::CK_FUNCTION_LIST_3_0>())
+    // SAFETY: `pFunctionList` is non-null (checked above) and, per the PKCS#11 interface
+    // contract, points to a function list starting with a `CK_VERSION`.
+    Ok(unsafe { function_list_3_0_if_v3(iface.pFunctionList.cast_const()) })
+}
+
+/// Casts `function_list` to the v3.0 table only when its leading `CK_VERSION` (shared by every
+/// `CK_FUNCTION_LIST*` layout) says 3.x; `None` for a v2.x table.
+///
+/// # Safety
+///
+/// `function_list` must point to a valid, readable PKCS#11 function list (at least a
+/// `CK_VERSION`).
+pub(crate) unsafe fn function_list_3_0_if_v3(
+    function_list: *const c_void,
+) -> Option<*const pkcs11_sys::CK_FUNCTION_LIST_3_0> {
+    // SAFETY: per the caller contract, `function_list` starts with a `CK_VERSION`.
+    let version = unsafe { *function_list.cast::<CK_VERSION>() };
+    (version.major == 3).then(|| function_list.cast::<pkcs11_sys::CK_FUNCTION_LIST_3_0>())
+}
+
+/// A `CK_FUNCTION_LIST_3_0` holding only the legacy entries of `legacy`; every v3.0 entry is
+/// absent. Used for a library without a v3.x table, so that all v3 probes report "not implemented".
+pub(crate) const fn v2_only_function_list_3_0(
+    legacy: &CK_FUNCTION_LIST,
+) -> pkcs11_sys::CK_FUNCTION_LIST_3_0 {
+    // SAFETY: `CK_FUNCTION_LIST_3_0` is a `CK_VERSION` followed by `Option<fn>` slots, for
+    // which all-zero bytes are valid (version 0.0, every function `None`).
+    let mut table: pkcs11_sys::CK_FUNCTION_LIST_3_0 = unsafe { std::mem::zeroed() };
+    // SAFETY: the 3.0 layout starts with the whole legacy layout, both are plain data and
+    // the destination is at least `size_of::<CK_FUNCTION_LIST>()` bytes long; the regions
+    // belong to distinct objects.
+    unsafe {
+        ptr::copy_nonoverlapping(
+            ptr::from_ref(legacy).cast::<u8>(),
+            (&raw mut table).cast::<u8>(),
+            size_of::<CK_FUNCTION_LIST>(),
+        );
+    }
+    table
 }
 
 /// Exercises the v3.0 Interfaces API surface: `C_GetInterfaceList` (two-call convention) and
@@ -553,16 +596,26 @@ fn call_get_info(func_list: &CK_FUNCTION_LIST) -> KmsCliResult<()> {
 
     let manufacturer = trim_padded_ck_string(&info.manufacturerID);
     let description = trim_padded_ck_string(&info.libraryDescription);
-    println!(
+    writeln!(
+        std::io::stdout().lock(),
         "[C_GetInfo] OK: Cryptoki v{}.{}",
-        info.cryptokiVersion.major, info.cryptokiVersion.minor
-    );
-    println!("  manufacturerID:      {manufacturer}");
-    println!("  libraryDescription:  {description}");
-    println!(
+        info.cryptokiVersion.major,
+        info.cryptokiVersion.minor
+    )?;
+    writeln!(
+        std::io::stdout().lock(),
+        "  manufacturerID:      {manufacturer}"
+    )?;
+    writeln!(
+        std::io::stdout().lock(),
+        "  libraryDescription:  {description}"
+    )?;
+    writeln!(
+        std::io::stdout().lock(),
         "  libraryVersion:      {}.{}",
-        info.libraryVersion.major, info.libraryVersion.minor
-    );
+        info.libraryVersion.major,
+        info.libraryVersion.minor
+    )?;
 
     Ok(())
 }
@@ -603,7 +656,10 @@ fn call_verify_mechanisms(func_list: &CK_FUNCTION_LIST, slot_id: CK_SLOT_ID) -> 
     let rv = unsafe { c_get_mechanism_list(slot_id, mechanisms.as_mut_ptr(), &raw mut count) };
     check_rv(rv, "C_GetMechanismList (fill)")?;
 
-    println!("[C_GetMechanismList] {mechanism_count} mechanism(s) advertised");
+    writeln!(
+        std::io::stdout().lock(),
+        "[C_GetMechanismList] {mechanism_count} mechanism(s) advertised"
+    )?;
 
     let c_get_mechanism_info = func_list.C_GetMechanismInfo.ok_or_else(|| {
         KmsCliError::Default("FAIL [C_GetMechanismInfo]: not present in function list".to_owned())
@@ -632,7 +688,7 @@ fn call_verify_mechanisms(func_list: &CK_FUNCTION_LIST, slot_id: CK_SLOT_ID) -> 
                  0x{flags:08X}"
             )));
         }
-        println!("  {name}: flags=0x{flags:08X}");
+        writeln!(std::io::stdout().lock(), "  {name}: flags=0x{flags:08X}")?;
     }
 
     Ok(())
@@ -649,25 +705,34 @@ const OBJECT_CLASSES: &[(CK_OBJECT_CLASS, &str)] = &[
 
 const MAX_OBJECTS: usize = 64;
 
-fn call_find_objects(func_list: &CK_FUNCTION_LIST, session: CK_SESSION_HANDLE) -> (usize, usize) {
-    println!("[C_FindObjects] Enumerating objects by class:");
+fn call_find_objects(
+    func_list: &CK_FUNCTION_LIST,
+    session: CK_SESSION_HANDLE,
+) -> KmsCliResult<(usize, usize)> {
+    writeln!(
+        std::io::stdout().lock(),
+        "[C_FindObjects] Enumerating objects by class:"
+    )?;
     let mut grand_total: usize = 0;
     let mut error_count: usize = 0;
 
     for &(class, class_name) in OBJECT_CLASSES {
         match count_objects_by_class(func_list, session, class, class_name) {
             Ok(count) => {
-                println!("  {class_name}: {count}");
+                writeln!(std::io::stdout().lock(), "  {class_name}: {count}")?;
                 grand_total += count;
             }
             Err(e) => {
-                println!("  {class_name}: unavailable — {e}");
+                writeln!(
+                    std::io::stdout().lock(),
+                    "  {class_name}: unavailable — {e}"
+                )?;
                 error_count += 1;
             }
         }
     }
 
-    (grand_total, error_count)
+    Ok((grand_total, error_count))
 }
 
 fn count_objects_by_class(
@@ -796,7 +861,7 @@ fn call_verify_profiles(
         check_rv(rv, "C_GetAttributeValue(CKA_PROFILE_ID)")?;
 
         match KNOWN_PROFILES.iter().find(|(id, _)| *id == profile_id) {
-            Some((_, name)) => println!("  profile: {name}"),
+            Some((_, name)) => writeln!(std::io::stdout().lock(), "  profile: {name}")?,
             None => {
                 return Err(KmsCliError::Default(format!(
                     "FAIL [CKO_PROFILE]: object handle {handle} advertises unknown \
@@ -832,127 +897,27 @@ fn check_rv_raw(rv: CK_RV, step: &str) -> Result<(), String> {
     }
 }
 
-/// Map a PKCS#11 return value to its symbolic name using imported constants.
-///
-/// Uses a macro to avoid repeating each constant name as both pattern and string.
-macro_rules! ckr_match {
-    ($rv:expr; $($name:ident),+ $(,)?) => {
-        match $rv {
-            $( $name => stringify!($name), )+
-            _ => "CKR_UNKNOWN",
-        }
-    };
-}
-
+/// Map a PKCS#11 return value to its symbolic name (the table shared with the HSM crate).
 pub(crate) const fn ckr_name(rv: CK_RV) -> &'static str {
-    ckr_match!(rv;
-        CKR_OK,
-        CKR_CANCEL,
-        CKR_HOST_MEMORY,
-        CKR_SLOT_ID_INVALID,
-        CKR_GENERAL_ERROR,
-        CKR_FUNCTION_FAILED,
-        CKR_ARGUMENTS_BAD,
-        CKR_NO_EVENT,
-        CKR_NEED_TO_CREATE_THREADS,
-        CKR_CANT_LOCK,
-        CKR_ATTRIBUTE_READ_ONLY,
-        CKR_ATTRIBUTE_SENSITIVE,
-        CKR_ATTRIBUTE_TYPE_INVALID,
-        CKR_ATTRIBUTE_VALUE_INVALID,
-        CKR_ACTION_PROHIBITED,
-        CKR_DATA_INVALID,
-        CKR_DATA_LEN_RANGE,
-        CKR_DEVICE_ERROR,
-        CKR_DEVICE_MEMORY,
-        CKR_DEVICE_REMOVED,
-        CKR_ENCRYPTED_DATA_INVALID,
-        CKR_ENCRYPTED_DATA_LEN_RANGE,
-        CKR_FUNCTION_CANCELED,
-        CKR_FUNCTION_NOT_PARALLEL,
-        CKR_FUNCTION_NOT_SUPPORTED,
-        CKR_KEY_HANDLE_INVALID,
-        CKR_KEY_SIZE_RANGE,
-        CKR_KEY_TYPE_INCONSISTENT,
-        CKR_KEY_NOT_NEEDED,
-        CKR_KEY_CHANGED,
-        CKR_KEY_NEEDED,
-        CKR_KEY_INDIGESTIBLE,
-        CKR_KEY_FUNCTION_NOT_PERMITTED,
-        CKR_KEY_NOT_WRAPPABLE,
-        CKR_KEY_UNEXTRACTABLE,
-        CKR_MECHANISM_INVALID,
-        CKR_MECHANISM_PARAM_INVALID,
-        CKR_OBJECT_HANDLE_INVALID,
-        CKR_OPERATION_ACTIVE,
-        CKR_OPERATION_NOT_INITIALIZED,
-        CKR_PIN_INCORRECT,
-        CKR_PIN_INVALID,
-        CKR_PIN_LEN_RANGE,
-        CKR_PIN_EXPIRED,
-        CKR_PIN_LOCKED,
-        CKR_SESSION_CLOSED,
-        CKR_SESSION_COUNT,
-        CKR_SESSION_HANDLE_INVALID,
-        CKR_SESSION_PARALLEL_NOT_SUPPORTED,
-        CKR_SESSION_READ_ONLY,
-        CKR_SESSION_EXISTS,
-        CKR_SESSION_READ_ONLY_EXISTS,
-        CKR_SESSION_READ_WRITE_SO_EXISTS,
-        CKR_SIGNATURE_INVALID,
-        CKR_SIGNATURE_LEN_RANGE,
-        CKR_TEMPLATE_INCOMPLETE,
-        CKR_TEMPLATE_INCONSISTENT,
-        CKR_TOKEN_NOT_PRESENT,
-        CKR_TOKEN_NOT_RECOGNIZED,
-        CKR_TOKEN_WRITE_PROTECTED,
-        CKR_UNWRAPPING_KEY_HANDLE_INVALID,
-        CKR_UNWRAPPING_KEY_SIZE_RANGE,
-        CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT,
-        CKR_USER_ALREADY_LOGGED_IN,
-        CKR_USER_NOT_LOGGED_IN,
-        CKR_USER_PIN_NOT_INITIALIZED,
-        CKR_USER_TYPE_INVALID,
-        CKR_USER_ANOTHER_ALREADY_LOGGED_IN,
-        CKR_USER_TOO_MANY_TYPES,
-        CKR_WRAPPED_KEY_INVALID,
-        CKR_WRAPPED_KEY_LEN_RANGE,
-        CKR_WRAPPING_KEY_HANDLE_INVALID,
-        CKR_WRAPPING_KEY_SIZE_RANGE,
-        CKR_WRAPPING_KEY_TYPE_INCONSISTENT,
-        CKR_RANDOM_SEED_NOT_SUPPORTED,
-        CKR_RANDOM_NO_RNG,
-        CKR_DOMAIN_PARAMS_INVALID,
-        CKR_CURVE_NOT_SUPPORTED,
-        CKR_BUFFER_TOO_SMALL,
-        CKR_SAVED_STATE_INVALID,
-        CKR_INFORMATION_SENSITIVE,
-        CKR_STATE_UNSAVEABLE,
-        CKR_CRYPTOKI_NOT_INITIALIZED,
-        CKR_CRYPTOKI_ALREADY_INITIALIZED,
-        CKR_MUTEX_BAD,
-        CKR_MUTEX_NOT_LOCKED,
-        CKR_EXCEEDED_MAX_ITERATIONS,
-        CKR_FIPS_SELF_TEST_FAILED,
-        CKR_LIBRARY_LOAD_FAILED,
-        CKR_PIN_TOO_WEAK,
-        CKR_PUBLIC_KEY_INVALID,
-        CKR_FUNCTION_REJECTED,
-        CKR_TOKEN_RESOURCE_EXCEEDED,
-        CKR_KEY_EXHAUSTED,
-        CKR_VENDOR_DEFINED,
-    )
+    cosmian_kms_base_hsm::pkcs11_return_code_name(rv)
 }
 
 // ---------------------------------------------------------------------------
 // Step A helper – describe config location
 // ---------------------------------------------------------------------------
 
-fn describe_config(so_path: &Path, conf: Option<&Path>) {
+fn describe_config(so_path: &Path, conf: Option<&Path>) -> KmsCliResult<()> {
     if let Some(p) = conf {
-        println!("[conf] Will use --conf: {}", p.display());
+        writeln!(
+            std::io::stdout().lock(),
+            "[conf] Will use --conf: {}",
+            p.display()
+        )?;
     } else if let Ok(v) = env::var("CKMS_CONF") {
-        println!("[conf] Will use CKMS_CONF env: {v}");
+        writeln!(
+            std::io::stdout().lock(),
+            "[conf] Will use CKMS_CONF env: {v}"
+        )?;
     } else {
         // Check alongside the .so
         let adjacent = so_path
@@ -961,7 +926,11 @@ fn describe_config(so_path: &Path, conf: Option<&Path>) {
             .filter(|p| p.exists());
 
         if let Some(ref p) = adjacent {
-            println!("[conf] Will use ckms.toml adjacent to .so: {}", p.display());
+            writeln!(
+                std::io::stdout().lock(),
+                "[conf] Will use ckms.toml adjacent to .so: {}",
+                p.display()
+            )?;
         } else {
             // Default search order mirrors ClientConfig::location()
             let home_conf = env::var("HOME").ok().map(|h| {
@@ -972,24 +941,85 @@ fn describe_config(so_path: &Path, conf: Option<&Path>) {
             let system_conf = std::path::PathBuf::from("/etc/cosmian/ckms.toml");
 
             if home_conf.as_ref().is_some_and(|p| p.exists()) {
-                println!(
+                writeln!(
+                    std::io::stdout().lock(),
                     "[conf] Will use default home config: {}",
                     home_conf
                         .as_ref()
                         .map_or_else(std::path::PathBuf::new, Clone::clone)
                         .display()
-                );
+                )?;
             } else if system_conf.exists() {
-                println!("[conf] Will use system config: {}", system_conf.display());
+                writeln!(
+                    std::io::stdout().lock(),
+                    "[conf] Will use system config: {}",
+                    system_conf.display()
+                )?;
             } else {
-                println!(
+                writeln!(
+                    std::io::stdout().lock(),
                     "[conf] WARNING: no ckms.toml found at any standard location \
                      (~/.cosmian/ckms.toml, /etc/cosmian/ckms.toml).\n  \
                      C_GetFunctionList will fail unless CKMS_CONF is set or \
                      a ckms.toml sits next to the .so."
-                );
+                )?;
             }
         }
     }
-    println!();
+    writeln!(std::io::stdout().lock())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::c_void;
+
+    use pkcs11_sys::{CK_FUNCTION_LIST, CK_FUNCTION_LIST_3_0, CK_VERSION};
+
+    use super::{function_list_3_0_if_v3, v2_only_function_list_3_0};
+
+    fn v2_list(major: u8, minor: u8) -> CK_FUNCTION_LIST {
+        CK_FUNCTION_LIST {
+            version: CK_VERSION { major, minor },
+            ..Default::default()
+        }
+    }
+
+    fn ptr_of<T>(value: &T) -> *const c_void {
+        std::ptr::from_ref(value).cast()
+    }
+
+    /// A v2.40 table must never be read as the longer v3.0 table.
+    #[test]
+    fn v2_function_list_is_not_cast_to_v3() {
+        let v2 = v2_list(2, 40);
+        // SAFETY: points to a live function list.
+        assert!(unsafe { function_list_3_0_if_v3(ptr_of(&v2)) }.is_none());
+        let v3 = CK_FUNCTION_LIST_3_0 {
+            version: CK_VERSION { major: 3, minor: 0 },
+            ..Default::default()
+        };
+        // SAFETY: as above.
+        assert!(unsafe { function_list_3_0_if_v3(ptr_of(&v3)) }.is_some());
+    }
+
+    /// The table synthesized for a v2-only library keeps its legacy entries and has no v3 entry.
+    #[test]
+    fn v2_only_table_keeps_legacy_entries_and_no_v3_entries() {
+        unsafe extern "C" fn initialize(_: *mut c_void) -> pkcs11_sys::CK_RV {
+            0
+        }
+        let mut v2 = v2_list(2, 40);
+        v2.C_Initialize = Some(initialize);
+        let table = v2_only_function_list_3_0(&v2);
+        // Copy the fields out: they may live in a packed struct on some targets.
+        let (initialize, message_encrypt_init, get_interface) = (
+            table.C_Initialize,
+            table.C_MessageEncryptInit,
+            table.C_GetInterface,
+        );
+        assert!(initialize.is_some());
+        assert!(message_encrypt_init.is_none());
+        assert!(get_interface.is_none());
+    }
 }

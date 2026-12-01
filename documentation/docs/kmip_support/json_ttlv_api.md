@@ -21,13 +21,20 @@ Multiple operations can be sent in a single call using the [`Messages` API](./me
 
 To send multiple requests in a single call, se the [`Messages` API](./messages.md) .
 
+![JSON TTLV API: clients build KMIP messages and POST them to /kmip/2_1](diagrams/json_ttlv_api_overview.svg)
+
 ## Sample JSON TTLV messages
 
 Please refer to the various [operations pages](./operations.md) for sample JSON TTLV messages.
 
+Date-Time values are written as RFC 3339 UTC strings in whole seconds (sub-second precision is dropped), as in the
+binary and XML encodings.
+
 ## JSON mode example
 
 This creates a (default AES 256) symmetric key which will be tagged with the string `myKey`.
+
+![JSON mode: ckms prints the JSON TTLV Create request and response](diagrams/json_ttlv_api_json-mode.svg)
 
 ```bash
 ckms --kms-print-json sym keys create --tag myKey

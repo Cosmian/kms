@@ -1,0 +1,2 @@
+"name","pname","version","patches","system","out","outputs","store_path","cpe","purl","urls"
+"cosmian-kms-cli-dynamic-5.30.0","cosmian-kms-cli-dynamic","5.30.0","","x86_64-linux","/nix/store/sj73kk7c48bf5r2l8n4aqwp3dwchx7kc-cosmian-kms-cli-dynamic-5.30.0","['/nix/store/sj73kk7c48bf5r2l8n4aqwp3dwchx7kc-cosmian-kms-cli-dynamic-5.30.0']","/nix/store/qfg96026vnn7p1lsw39srx4fkg7z1x47-cosmian-kms-cli-dynamic-5.30.0.drv","cpe:2.3:a:cosmian-kms-cli-dynamic:cosmian-kms-cli-dynamic:5.30.0:*:*:*:*:*:*:*","pkg:nix/cosmian-kms-cli-dynamic@5.30.0",""

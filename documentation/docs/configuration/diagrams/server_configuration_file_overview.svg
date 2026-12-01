@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="568" viewBox="0 0 820 568" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">The KMS loads one TOML file, created by the wizard or by hand</title>
+  <desc id="d">The wizard cosmian_kms configure writes the default kms.toml. At startup the server looks for its configuration in order: the -c flag, the COSMIAN_KMS_CONF environment variable, the default system path, then command line arguments and environment variables. The file configures groups of sections: storage and keys, network and TLS, authentication, integrations, PKI services, logging and audit.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="392" y="16" width="240" height="64" rx="10"/>
+    </clipPath>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="12" y="120" width="796" height="124" rx="14" fill="#ffffff" stroke="#8c959f"/>
+    <text class="zl" x="24" y="140" fill="#8c959f">CONFIGURATION SOURCE (FIRST FOUND WINS)</text>
+    <rect class="zone" x="12" y="284" width="796" height="268" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="24" y="304" fill="#f14611">COSMIAN_KMS CONFIGURATION SECTIONS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M512 80L512 148" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M116 232L116 250Q116 258 124 258L410 258"/>
+    <path class="edge" d="M312 232L312 250Q312 258 320 258L410 258"/>
+    <path class="edge" d="M508 232L508 250Q508 258 500 258L410 258"/>
+    <path class="edge" d="M704 232L704 250Q704 258 696 258L410 258"/>
+    <path class="edge hot" d="M410 258L410 284" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="392" y="16" width="240" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="392" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="512" y="44" text-anchor="middle">cosmian_kms configure</text>
+    <text class="s" x="512" y="60" text-anchor="middle">interactive wizard</text>
+    <rect x="24" y="148" width="184" height="84" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="116" y="178" text-anchor="middle">-c / --config &lt;FILE&gt;</text>
+    <text class="s" x="116" y="194" text-anchor="middle">highest precedence,</text>
+    <text class="s" x="116" y="210" text-anchor="middle">error if missing</text>
+    <rect x="220" y="148" width="184" height="84" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="312" y="178" text-anchor="middle">COSMIAN_KMS_CONF</text>
+    <text class="s" x="312" y="194" text-anchor="middle">must point to an</text>
+    <text class="s" x="312" y="210" text-anchor="middle">existing file</text>
+    <rect x="416" y="148" width="184" height="84" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="508" y="178" text-anchor="middle">Default system path</text>
+    <text class="s" x="508" y="194" text-anchor="middle">/etc/cosmian/kms.toml</text>
+    <text class="s" x="508" y="210" text-anchor="middle">(Linux, macOS)</text>
+    <rect x="612" y="148" width="184" height="84" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="704" y="178" text-anchor="middle">CLI arguments + env</text>
+    <text class="s" x="704" y="194" text-anchor="middle">fallback when no</text>
+    <text class="s" x="704" y="210" text-anchor="middle">file is found</text>
+    <rect x="28" y="316" width="236" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="146" y="348" text-anchor="middle">Storage and keys</text>
+    <text class="s" x="146" y="364" text-anchor="middle">[db], [workspace]</text>
+    <text class="s" x="146" y="380" text-anchor="middle">key_encryption_key</text>
+    <text class="s" x="146" y="396" text-anchor="middle">hsm_model, [[hsm_instances]]</text>
+    <rect x="288" y="316" width="236" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="406" y="348" text-anchor="middle">Network and TLS</text>
+    <text class="s" x="406" y="364" text-anchor="middle">[http] (CORS), [tls]</text>
+    <text class="s" x="406" y="380" text-anchor="middle">[socket_server]</text>
+    <text class="s" x="406" y="396" text-anchor="middle">[proxy]</text>
+    <rect x="548" y="316" width="236" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="666" y="348" text-anchor="middle">Authentication</text>
+    <text class="s" x="666" y="364" text-anchor="middle">[idp_auth], [auth_verifier]</text>
+    <text class="s" x="666" y="380" text-anchor="middle">[ui_config.ui_oidc_auth]</text>
+    <text class="s" x="666" y="396" text-anchor="middle">[roles]</text>
+    <rect x="28" y="432" width="236" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="146" y="456" text-anchor="middle">Integrations</text>
+    <text class="s" x="146" y="472" text-anchor="middle">[google_cse_config]</text>
+    <text class="s" x="146" y="488" text-anchor="middle">[azure_ekm_config]</text>
+    <text class="s" x="146" y="504" text-anchor="middle">[aws_xks_config]</text>
+    <text class="s" x="146" y="520" text-anchor="middle">[vault], [kv]</text>
+    <rect x="288" y="432" width="236" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="406" y="472" text-anchor="middle">PKI services</text>
+    <text class="s" x="406" y="488" text-anchor="middle">[crl], [ocsp]</text>
+    <text class="s" x="406" y="504" text-anchor="middle">[est], [scep]</text>
+    <rect x="548" y="432" width="236" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="666" y="464" text-anchor="middle">Logging and audit</text>
+    <text class="s" x="666" y="480" text-anchor="middle">[logging]</text>
+    <text class="s" x="666" y="496" text-anchor="middle">[audit], [audit.file]</text>
+    <text class="s" x="666" y="512" text-anchor="middle">[audit.postgres]</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="483" y="89" width="57" height="22" rx="9"/>
+    <text class="lbl" x="512" y="104" text-anchor="middle" fill="#1a1a1a">writes</text>
+  </g>
+</svg>

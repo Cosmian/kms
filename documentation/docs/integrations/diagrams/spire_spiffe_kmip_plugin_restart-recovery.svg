@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="622" viewBox="0 0 820 622" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Restart recovery: the plugin rediscovers keys without re-creating them</title>
+  <desc id="d">After a SPIRE Server restart the kmip KeyManager locates keys by Name spire-server-id:spire-prod-server, and for each UID reads the Name attributes, the PublicKeyLink and the public key over KMIP. It then reports that 2 keys were recovered and no key re-creation is needed.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="8" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="290" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="572" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="14" y="236" width="792" height="300" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M14 236h47.6v14l-8 8h-39.6z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line class="life" x1="128" y1="68" x2="128" y2="598"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="598"/>
+    <line class="life" x1="692" y1="68" x2="692" y2="598"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M128 104L410 104" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 164L692 164" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M692 208L410 208" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M410 286L692 286" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M692 330L410 330" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M410 374L692 374" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M692 418L410 418" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M410 462L692 462" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M692 506L410 506" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M410 562L128 562" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="8" y="16" width="240" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="16" width="240" height="4" fill="#6e7781" clip-path="url(#c1)"/>
+    <use href="#i-server" x="68" y="34" width="20" height="20"/>
+    <text class="t" x="96" y="41">SPIRE Server</text>
+    <text class="s" x="96" y="57">(restarted)</text>
+    <rect x="290" y="16" width="240" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="290" y="16" width="240" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-key" x="339" y="34" width="20" height="20"/>
+    <text class="t" x="367" y="49">kmip KeyManager</text>
+    <rect x="572" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="572" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="636" y="34" width="20" height="20"/>
+    <text class="t" x="664" y="49">KMIP Server</text>
+  </g>
+  <g id="labels">
+    <rect x="126" y="83" width="286" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="269" y="96" text-anchor="middle">Configure(server_id=&quot;spire-prod-server&quot;)</text>
+    <circle cx="106" cy="104" r="10" fill="#f14611"/>
+    <text class="num" x="106" y="108" text-anchor="middle">1</text>
+    <rect x="508.05" y="127" width="85.9" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="551" y="140" text-anchor="middle">KMIP Locate</text>
+    <rect x="404.55" y="143" width="292.9" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="551" y="156" text-anchor="middle">(Name: spire-server-id:spire-prod-server)</text>
+    <circle cx="388" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="168" text-anchor="middle">2</text>
+    <rect x="411.45" y="187" width="279.1" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="551" y="200" text-anchor="middle">[uid-of-x509-CA-A, uid-of-jwt-signer-0]</text>
+    <circle cx="714" cy="208" r="10" fill="#f14611"/>
+    <text class="num" x="714" y="212" text-anchor="middle">3</text>
+    <text class="lbl" x="551.0" y="278" text-anchor="middle">KMIP GetAttributes (Name)</text>
+    <text class="lbl" x="551.0" y="322" text-anchor="middle">spire-key-id, spire-key-type</text>
+    <circle cx="714" cy="330" r="10" fill="#f14611"/>
+    <text class="num" x="714" y="334" text-anchor="middle">5</text>
+    <text class="lbl" x="551.0" y="366" text-anchor="middle">KMIP GetAttributes (PublicKeyLink)</text>
+    <circle cx="388" cy="374" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="378" text-anchor="middle">6</text>
+    <text class="lbl" x="551.0" y="410" text-anchor="middle">pub_uid</text>
+    <circle cx="714" cy="418" r="10" fill="#f14611"/>
+    <text class="num" x="714" y="422" text-anchor="middle">7</text>
+    <text class="lbl" x="551.0" y="454" text-anchor="middle">KMIP Get (transparent key, pub_uid)</text>
+    <circle cx="388" cy="462" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="466" text-anchor="middle">8</text>
+    <text class="lbl" x="551.0" y="498" text-anchor="middle">PKIX public key bytes</text>
+    <circle cx="714" cy="506" r="10" fill="#f14611"/>
+    <text class="num" x="714" y="510" text-anchor="middle">9</text>
+    <text class="zl" x="22" y="252">LOOP</text>
+    <text class="s" x="69.6" y="252">[for each uid]</text>
+    <circle cx="388" cy="286" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="290" text-anchor="middle">4</text>
+    <rect x="112.2" y="541" width="313.6" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="269" y="554" text-anchor="middle">2 keys recovered — no key re-creation needed</text>
+    <circle cx="432" cy="562" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="566" text-anchor="middle">10</text>
+  </g>
+</svg>

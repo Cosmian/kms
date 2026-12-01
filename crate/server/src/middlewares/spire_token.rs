@@ -3,7 +3,7 @@
 //! Reads `X-Vault-Token` from the request header (wire protocol header used by
 //! the SPIRE vault plugin), computes `SHA-256(token)`, and checks a 30-second
 //! in-memory cache.  On a cache miss, calls
-//! `GET /auth/token/lookup-self` on the auth-verifier instance and
+//! `GET /v1/auth/token/lookup-self` on the auth-verifier instance and
 //! caches the result.  Injects both [`SpireAuthenticatedUser`] and
 //! [`AuthenticatedUser`] into request extensions so that the KMS permission
 //! system correctly attributes requests to the caller instead of falling back
@@ -23,7 +23,6 @@ use actix_web::{
 use cosmian_logger::{debug, trace, warn};
 use dashmap::DashMap;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::{AuthMethod, AuthenticatedUser, UserId, reject_reserved_service_identity};
@@ -90,10 +89,10 @@ impl SpireTokenCache {
     }
 
     pub(super) fn lookup(&self, hash: &[u8; 32]) -> Option<SpireAuthenticatedUser> {
-        if let Some(entry) = self.inner.get(hash) {
-            if entry.expires_at > Instant::now() {
-                return Some(entry.user.clone());
-            }
+        if let Some(entry) = self.inner.get(hash)
+            && entry.expires_at > Instant::now()
+        {
+            return Some(entry.user.clone());
         }
         // Expired — remove
         self.inner.remove(hash);
@@ -116,7 +115,7 @@ impl SpireTokenCache {
     }
 }
 
-/// Minimal response shape from `GET /auth/token/lookup-self`.
+/// Minimal response shape from `GET /v1/auth/token/lookup-self`.
 #[derive(Deserialize)]
 struct LookupSelfResponse {
     data: LookupSelfData,
@@ -136,9 +135,11 @@ async fn validate_against_auth_verifier(
     client: &reqwest::Client,
     default_username: &str,
 ) -> Result<SpireAuthenticatedUser, String> {
-    let url = auth_verifier_url
-        .join("/auth/token/lookup-self")
-        .map_err(|e| format!("invalid auth_verifier_url: {e}"))?;
+    // Plain concatenation (not `Url::join`) keeps any base path, e.g. `https://host/vault`.
+    let url = format!(
+        "{}/v1/auth/token/lookup-self",
+        auth_verifier_url.as_str().trim_end_matches('/')
+    );
 
     let resp = client
         .get(url)
@@ -241,7 +242,7 @@ async fn check_vault_token(
         },
     };
 
-    let hash_bytes: [u8; 32] = Sha256::digest(raw_token.as_bytes()).into();
+    let hash_bytes: [u8; 32] = openssl::sha::sha256(raw_token.as_bytes());
 
     if let Some(user) = cache.lookup(&hash_bytes) {
         return VaultTokenResult::Valid(user);
@@ -271,26 +272,36 @@ enum AbsentMode {
     PassThrough,
 }
 
+/// Arguments of [`process_vault_token`] other than the request and the next service.
+struct VaultTokenParams<'a> {
+    cache: &'a SpireTokenCache,
+    auth_verifier_url: &'a Url,
+    client: &'a reqwest::Client,
+    default_username: &'a str,
+    absent_mode: AbsentMode,
+    log_prefix: &'a str,
+}
+
 /// Shared vault-token processing extracted from [`spire_token_middleware`] and
 /// [`vault_token_optional_middleware`].  The two wrappers differ only in how they
 /// handle the *absent* header case; `Valid`, `InvalidEncoding`, and `Invalid` are
 /// identical.
-// All 8 parameters are required by the token-validation logic; grouping into a
-// struct would add more boilerplate than benefit for a private helper.
-#[allow(clippy::too_many_arguments)]
 async fn process_vault_token<B>(
     req: ServiceRequest,
     next: Next<B>,
-    cache: &SpireTokenCache,
-    auth_verifier_url: &Url,
-    client: &reqwest::Client,
-    default_username: &str,
-    absent_mode: AbsentMode,
-    log_prefix: &str,
+    params: &VaultTokenParams<'_>,
 ) -> Result<ServiceResponse<BoxBody>, Error>
 where
     B: MessageBody + 'static,
 {
+    let VaultTokenParams {
+        cache,
+        auth_verifier_url,
+        client,
+        default_username,
+        absent_mode,
+        log_prefix,
+    } = params;
     match check_vault_token(&req, cache, auth_verifier_url, client, default_username).await {
         VaultTokenResult::Valid(user) => {
             debug!(
@@ -350,7 +361,7 @@ where
 /// Middleware order (last `.wrap()` runs first):
 /// - Reads `X-Vault-Token` (wire protocol header used by the SPIRE vault plugin)
 /// - Checks/updates the 30-second in-memory cache
-/// - On miss: calls auth-verifier `GET /auth/token/lookup-self`
+/// - On miss: calls auth-verifier `GET /v1/auth/token/lookup-self`
 /// - Injects both [`SpireAuthenticatedUser`] and [`AuthenticatedUser`] into extensions
 ///
 /// Returns `403 Forbidden` when the header is absent or the token is invalid.
@@ -376,12 +387,14 @@ where
             process_vault_token(
                 req,
                 next,
-                &cache,
-                &auth_verifier_url,
-                &client,
-                &default_username,
-                AbsentMode::Reject,
-                "spire_token_middleware",
+                &VaultTokenParams {
+                    cache: &cache,
+                    auth_verifier_url: &auth_verifier_url,
+                    client: &client,
+                    default_username: &default_username,
+                    absent_mode: AbsentMode::Reject,
+                    log_prefix: "spire_token_middleware",
+                },
             )
             .await
         }
@@ -397,7 +410,8 @@ where
 /// exactly once rather than twice.
 ///
 /// Behaviour:
-/// - **Header absent** → pass through to the next middleware (native auth takes over).
+/// - **Header absent** → pass through to the next middleware (native auth takes over). When
+///   no other method authenticates the request, the scope's `ensure_auth` answers `401`.
 /// - **Header present, token valid** → inject [`AuthenticatedUser`]; subsequent native-auth
 ///   middlewares detect the already-present extension and skip their own checks.
 /// - **Header present, token invalid** → `403 Forbidden` (fail closed — do not fall through
@@ -426,12 +440,14 @@ where
             process_vault_token(
                 req,
                 next,
-                &cache,
-                &auth_verifier_url,
-                &client,
-                &default_username,
-                AbsentMode::PassThrough,
-                "vault_token_optional_middleware",
+                &VaultTokenParams {
+                    cache: &cache,
+                    auth_verifier_url: &auth_verifier_url,
+                    client: &client,
+                    default_username: &default_username,
+                    absent_mode: AbsentMode::PassThrough,
+                    log_prefix: "vault_token_optional_middleware",
+                },
             )
             .await
         }
@@ -439,19 +455,17 @@ where
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use std::time::Duration;
 
     use actix_web::{App, HttpMessage, HttpResponse, web};
-    use sha2::{Digest, Sha256};
 
     use super::*;
 
     // ── helpers ──────────────────────────────────────────────────────────
 
     fn compute_hash(token: &str) -> [u8; 32] {
-        Sha256::digest(token.as_bytes()).into()
+        openssl::sha::sha256(token.as_bytes())
     }
 
     fn make_cache_with_user(entity: &str) -> (Arc<SpireTokenCache>, [u8; 32], String) {
@@ -582,15 +596,17 @@ mod tests {
 
     // ── auth-verifier lookup-self ────────────────────────────────────────
 
-    /// Start a local auth-verifier answering `GET /auth/token/lookup-self` with `body`
+    /// Start a local auth-verifier answering `GET /v1/auth/token/lookup-self` with `body`
     /// for token `good-token` only (HTTP 403 otherwise). Returns its base URL.
-    fn spawn_mock_auth_verifier(body: serde_json::Value) -> Url {
+    fn spawn_mock_auth_verifier(prefix: &str, body: serde_json::Value) -> Url {
+        let route = format!("{prefix}/v1/auth/token/lookup-self");
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = actix_web::HttpServer::new(move || {
             let body = body.clone();
+            let route = route.clone();
             App::new().route(
-                "/auth/token/lookup-self",
+                &route,
                 web::get().to(move |req: actix_web::HttpRequest| {
                     let body = body.clone();
                     async move {
@@ -615,12 +631,30 @@ mod tests {
         Url::parse(&format!("http://127.0.0.1:{port}")).unwrap()
     }
 
+    /// A base path in `vault_auth_verifier_url` is preserved.
+    #[actix_web::test]
+    async fn lookup_self_keeps_base_path() {
+        let url = spawn_mock_auth_verifier(
+            "/prefix",
+            serde_json::json!({"data": {"entity_id": "alice"}}),
+        );
+        let url = Url::parse(&format!("{url}prefix/")).unwrap();
+        let user =
+            validate_against_auth_verifier("good-token", &url, &reqwest::Client::new(), "admin")
+                .await
+                .unwrap();
+        assert_eq!(user.entity, "spire:alice");
+    }
+
     /// The `policies` returned by `lookup-self` are surfaced on the authenticated user.
     #[actix_web::test]
     async fn lookup_self_surfaces_policies() {
-        let url = spawn_mock_auth_verifier(serde_json::json!({
-            "data": {"entity_id": "alice", "policies": ["default", "kms-admin"], "ttl": 60}
-        }));
+        let url = spawn_mock_auth_verifier(
+            "",
+            serde_json::json!({
+                "data": {"entity_id": "alice", "policies": ["default", "kms-admin"], "ttl": 60}
+            }),
+        );
         let user =
             validate_against_auth_verifier("good-token", &url, &reqwest::Client::new(), "admin")
                 .await
@@ -632,21 +666,24 @@ mod tests {
     /// A `lookup-self` payload without `policies` still authenticates (empty policy list).
     #[actix_web::test]
     async fn lookup_self_without_policies_defaults_to_empty() {
-        let url = spawn_mock_auth_verifier(serde_json::json!({"data": {"entity_id": "bob"}}));
+        let url = spawn_mock_auth_verifier("", serde_json::json!({"data": {"entity_id": "bob"}}));
         let user =
             validate_against_auth_verifier("good-token", &url, &reqwest::Client::new(), "admin")
                 .await
                 .unwrap();
         assert_eq!(user.entity, "spire:bob");
-        assert!(user.policies.is_empty());
+        assert_eq!(user.policies.len(), 0);
     }
 
     /// An auth-verifier rejection is an error, never an empty-policy user.
     #[actix_web::test]
     async fn lookup_self_rejected_token_is_an_error() {
-        let url = spawn_mock_auth_verifier(serde_json::json!({
-            "data": {"entity_id": "alice", "policies": ["default"]}
-        }));
+        let url = spawn_mock_auth_verifier(
+            "",
+            serde_json::json!({
+                "data": {"entity_id": "alice", "policies": ["default"]}
+            }),
+        );
         let err =
             validate_against_auth_verifier("bad-token", &url, &reqwest::Client::new(), "admin")
                 .await
@@ -658,9 +695,12 @@ mod tests {
     /// injects the `SpireAuthenticatedUser` with its policies, and caches it.
     #[actix_web::test]
     async fn middleware_cache_miss_injects_policies_and_caches() {
-        let url = spawn_mock_auth_verifier(serde_json::json!({
-            "data": {"entity_id": "carol", "policies": ["p1", "p2"]}
-        }));
+        let url = spawn_mock_auth_verifier(
+            "",
+            serde_json::json!({
+                "data": {"entity_id": "carol", "policies": ["p1", "p2"]}
+            }),
+        );
         let cache = SpireTokenCache::new(30);
         let app = actix_web::test::init_service(
             App::new()

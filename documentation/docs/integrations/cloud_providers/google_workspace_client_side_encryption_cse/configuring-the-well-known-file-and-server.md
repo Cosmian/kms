@@ -2,6 +2,8 @@
 
 General configuration instructions for Google client-side encryption is available at [this url](https://support.google.com/a/answer/10743588) in paragraph _(Option 1) To connect to your IdP using a `.well-known` file_
 
+![Serving the .well-known file for Google Workspace CSE](diagrams/configuring-the-well-known-file-and-server_overview.svg)
+
 ## Using Google as an Identity Provider
 
 To use Google as an Identity Provider, you first need to create a dedicated client ID in the Google Cloud Console. Detailed instructions are available on the page referenced above in the section entitled _Create-a-client-id-for-google-identity_.

@@ -26,17 +26,12 @@ non-fips = [
   "cosmian_crypto_core/blake",
   "cosmian_crypto_core/chacha",
   "cosmian_cover_crypt",
-  "aes-gcm-siv",
-  "argon2",
-  "dep:chrono",
   "dep:regex",
   "dep:rand",
   "dep:rand_chacha",
   "dep:rand_distr",
   "dep:sha2",
   "dep:k256",
-  "dep:itertools",
-  "dep:num-bigint",
   "dep:num-traits",
   "dep:pgp",
   "dep:cosmian_kms_client_utils",
@@ -44,20 +39,15 @@ non-fips = [
 ]
 
 [dependencies]
-aes-gcm-siv = { workspace = true, optional = true }
-argon2 = { workspace = true, optional = true }
 base64 = { workspace = true }
-chrono = { workspace = true, optional = true }
-cosmian_cover_crypt = { workspace = true, optional = true }
+cosmian_cover_crypt = { workspace = true, features = ["generic-kem"], optional = true }
 cosmian_crypto_core = { workspace = true, features = ["aes", "sha3"] }
 cosmian_kmip = { workspace = true }
 cosmian_kms_client_utils = { workspace = true, optional = true }
 cosmian_logger = { workspace = true }
 foreign-types = { workspace = true }
 hex = { workspace = true }
-itertools = { workspace = true, optional = true }
 k256 = { workspace = true, features = ["ecdsa"], optional = true }
-num-bigint = { workspace = true, optional = true }
 num-bigint-dig = { workspace = true, features = [
   "std",
   "rand",
@@ -77,15 +67,15 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true, optional = true }
 thiserror = { workspace = true }
-time = { workspace = true }
+time = { workspace = true, features = ["formatting", "parsing", "macros"] }
 uuid = { workspace = true }
 x509-parser = { workspace = true }
 zeroize = { workspace = true, features = ["zeroize_derive", "serde"] }
 
 [dev-dependencies]
-aes-kw = { workspace = true }
 cosmian_logger = { workspace = true }
 ctor = { workspace = true }
+proptest = { workspace = true }
 rand = { workspace = true }
 rand_chacha = { workspace = true }
 tempfile = { workspace = true }
@@ -95,4 +85,5 @@ tokio = { workspace = true, features = ["full"] }
 ignored = ["rust-ini"]
 
 [build-dependencies]
+serde_json = { workspace = true }
 sha2 = { workspace = true }

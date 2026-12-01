@@ -15,12 +15,15 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     },
 };
 use cosmian_kms_server_database::reexport::{
-    cosmian_kmip::kmip_2_1::{
-        KmipOperation,
-        extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
-        kmip_objects::ObjectType,
-        kmip_operations::{Certify, CreateKeyPair},
-        kmip_types::{CertificateRequestType, LinkType, UniqueIdentifier},
+    cosmian_kmip::{
+        kmip_0::kmip_types::ErrorReason,
+        kmip_2_1::{
+            KmipOperation,
+            extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
+            kmip_objects::{Object, ObjectType},
+            kmip_operations::{Certify, CreateKeyPair},
+            kmip_types::{CertificateRequestType, LinkType, UniqueIdentifier},
+        },
     },
     cosmian_kms_crypto::openssl::{
         certificate_attributes_to_subject_name, kmip_certificate_to_openssl,
@@ -33,7 +36,7 @@ use openssl::x509::X509Req;
 use super::subject::{KeyPairData, Subject};
 use crate::{
     core::{
-        KMS, operations::create_key_pair::generate_key_pair,
+        KMS, operations::create_key_pair::spawn_generate_key_pair,
         retrieve_object_utils::retrieve_object_for_operation, uid_utils::ObjectHandle,
     },
     error::KmsError,
@@ -135,8 +138,27 @@ fn cryptographic_usage_mask_private_key(
         CryptographicAlgorithm::ECDH => FIPS_PRIVATE_ECC_MASK_ECDH,
         CryptographicAlgorithm::ECDSA
         | CryptographicAlgorithm::Ed25519
-        | CryptographicAlgorithm::Ed448 => FIPS_PRIVATE_ECC_MASK_SIGN,
+        | CryptographicAlgorithm::Ed448
+        | CryptographicAlgorithm::MLDSA_44
+        | CryptographicAlgorithm::MLDSA_65
+        | CryptographicAlgorithm::MLDSA_87
+        | CryptographicAlgorithm::SLHDSA_SHA2_128s
+        | CryptographicAlgorithm::SLHDSA_SHA2_128f
+        | CryptographicAlgorithm::SLHDSA_SHA2_192s
+        | CryptographicAlgorithm::SLHDSA_SHA2_192f
+        | CryptographicAlgorithm::SLHDSA_SHA2_256s
+        | CryptographicAlgorithm::SLHDSA_SHA2_256f
+        | CryptographicAlgorithm::SLHDSA_SHAKE_128s
+        | CryptographicAlgorithm::SLHDSA_SHAKE_128f
+        | CryptographicAlgorithm::SLHDSA_SHAKE_192s
+        | CryptographicAlgorithm::SLHDSA_SHAKE_192f
+        | CryptographicAlgorithm::SLHDSA_SHAKE_256s
+        | CryptographicAlgorithm::SLHDSA_SHAKE_256f => FIPS_PRIVATE_ECC_MASK_SIGN,
         CryptographicAlgorithm::EC => FIPS_PRIVATE_ECC_MASK_SIGN_ECDH,
+        CryptographicAlgorithm::MLKEM_512
+        | CryptographicAlgorithm::MLKEM_768
+        | CryptographicAlgorithm::MLKEM_1024
+        | CryptographicAlgorithm::X25519MLKEM768 => CryptographicUsageMask::Decrypt,
         c => kms_bail!(KmsError::InvalidRequest(format!(
             "Cryptographic algorithm not supported for private key in FIPS mode: {c}"
         ))),
@@ -152,11 +174,51 @@ fn cryptographic_usage_mask_public_key(
         CryptographicAlgorithm::ECDH => FIPS_PUBLIC_ECC_MASK_ECDH,
         CryptographicAlgorithm::ECDSA
         | CryptographicAlgorithm::Ed25519
-        | CryptographicAlgorithm::Ed448 => FIPS_PUBLIC_ECC_MASK_SIGN,
+        | CryptographicAlgorithm::Ed448
+        | CryptographicAlgorithm::MLDSA_44
+        | CryptographicAlgorithm::MLDSA_65
+        | CryptographicAlgorithm::MLDSA_87
+        | CryptographicAlgorithm::SLHDSA_SHA2_128s
+        | CryptographicAlgorithm::SLHDSA_SHA2_128f
+        | CryptographicAlgorithm::SLHDSA_SHA2_192s
+        | CryptographicAlgorithm::SLHDSA_SHA2_192f
+        | CryptographicAlgorithm::SLHDSA_SHA2_256s
+        | CryptographicAlgorithm::SLHDSA_SHA2_256f
+        | CryptographicAlgorithm::SLHDSA_SHAKE_128s
+        | CryptographicAlgorithm::SLHDSA_SHAKE_128f
+        | CryptographicAlgorithm::SLHDSA_SHAKE_192s
+        | CryptographicAlgorithm::SLHDSA_SHAKE_192f
+        | CryptographicAlgorithm::SLHDSA_SHAKE_256s
+        | CryptographicAlgorithm::SLHDSA_SHAKE_256f => FIPS_PUBLIC_ECC_MASK_SIGN,
         CryptographicAlgorithm::EC => FIPS_PUBLIC_ECC_MASK_SIGN_ECDH,
+        CryptographicAlgorithm::MLKEM_512
+        | CryptographicAlgorithm::MLKEM_768
+        | CryptographicAlgorithm::MLKEM_1024
+        | CryptographicAlgorithm::X25519MLKEM768 => CryptographicUsageMask::Encrypt,
         c => kms_bail!(KmsError::InvalidRequest(format!(
-            "Cryptographic algorithm not supported for private key in FIPS mode: {c}"
+            "Cryptographic algorithm not supported for public key in FIPS mode: {c}"
         ))),
+    })
+}
+
+/// Parse a certificate request of the given type (KMIP 2.1 §6.1.6.1: a bad request is
+/// `Invalid_CSR`, CRMF is not supported).
+fn parse_csr(
+    certificate_request_type: CertificateRequestType,
+    certificate_request_value: &[u8],
+) -> KResult<X509Req> {
+    match certificate_request_type {
+        CertificateRequestType::PEM => X509Req::from_pem(certificate_request_value),
+        CertificateRequestType::PKCS10 => X509Req::from_der(certificate_request_value),
+        CertificateRequestType::CRMF => kms_bail!(KmsError::NotSupported(
+            "Certificate Request Type CRMF not supported".to_owned()
+        )),
+    }
+    .map_err(|error| {
+        KmsError::Kmip21Error(
+            ErrorReason::Invalid_CSR,
+            format!("Certify: invalid certificate request: {error}"),
+        )
     })
 }
 
@@ -165,26 +227,26 @@ fn cryptographic_usage_mask_public_key(
 /// - a public key and a subject name
 /// - a certificate
 /// - a key pair and a subject name
-/// - a CSR
+/// - a CSR, passed in the request or as a managed Certificate Request object
 pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> KResult<Subject> {
-    // Did the user provide a CSR?
-    if let Some(pkcs10_bytes) = request.certificate_request_value.as_ref() {
-        let x509_req = match &request
-            .certificate_request_type
-            .as_ref()
-            .unwrap_or(&CertificateRequestType::PEM)
-        {
-            CertificateRequestType::PEM => X509Req::from_pem(pkcs10_bytes),
-            CertificateRequestType::PKCS10 => X509Req::from_der(pkcs10_bytes),
-            CertificateRequestType::CRMF => kms_bail!(KmsError::InvalidRequest(
-                "Certificate Request Type CRMF not supported".to_owned()
-            )),
-        }?;
-        let certificate_id = request
+    let destination_id = || {
+        request
             .attributes
             .as_ref()
             .and_then(|attributes| attributes.unique_identifier.clone())
-            .unwrap_or_default();
+    };
+    // Did the user provide a CSR?
+    if let Some(pkcs10_bytes) = request.certificate_request_value.as_ref() {
+        // KMIP 2.1 Table 179: the type is REQUIRED when the request is present
+        let certificate_request_type = request.certificate_request_type.ok_or_else(|| {
+            KmsError::Kmip21Error(
+                ErrorReason::Invalid_Field,
+                "Certify: Certificate Request Type is required with a Certificate Request"
+                    .to_owned(),
+            )
+        })?;
+        let x509_req = parse_csr(certificate_request_type, pkcs10_bytes)?;
+        let certificate_id = destination_id().unwrap_or_default();
         authorize_destination_uid(kms, &certificate_id, user).await?;
         // see if there is a link to a private key (in case of self-signed cert)
         return Ok(Subject::X509Req(certificate_id, x509_req));
@@ -202,18 +264,28 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
         {
             let object_type = owm.object().object_type();
             match object_type {
+                // If the user passed a managed Certificate Request, certify it
+                ObjectType::CertificateRequest => {
+                    let Object::CertificateRequest(csr) = owm.object() else {
+                        kms_bail!(KmsError::Kmip21Error(
+                            ErrorReason::Invalid_Object_Type,
+                            format!("Certify: object {request_id} is not a Certificate Request"),
+                        ))
+                    };
+                    let x509_req =
+                        parse_csr(csr.certificate_request_type, &csr.certificate_request_value)?;
+                    let certificate_id = destination_id().unwrap_or_default();
+                    authorize_destination_uid(kms, &certificate_id, user).await?;
+                    return Ok(Subject::X509Req(certificate_id, x509_req));
+                }
                 // If the user passed a certificate, attempt to renew it
                 ObjectType::Certificate => {
-                    let certificate_id = request
-                        .attributes
-                        .as_ref()
-                        .and_then(|attributes| attributes.unique_identifier.clone())
-                        .unwrap_or_else(|| request_id.clone());
+                    let certificate_id = destination_id().unwrap_or_else(|| request_id.clone());
                     authorize_destination_uid(kms, &certificate_id, user).await?;
                     return Ok(Subject::Certificate(
                         certificate_id,
                         kmip_certificate_to_openssl(owm.object())?,
-                        owm.attributes().to_owned(),
+                        Box::new(owm.attributes().to_owned()),
                     ));
                 }
                 // If the user passed a public key, it is a new certificate signing this public key
@@ -228,8 +300,12 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
                 {
                     Some(linked_public_key(kms, &owm, user).await?)
                 }
-                // Invalid request
-                x => kms_bail!("Invalid Certify request for object type {x:?}"),
+                x => {
+                    return Err(KmsError::Kmip21Error(
+                        ErrorReason::Invalid_Object_Type,
+                        format!("Invalid Certify request for object type {x:?}"),
+                    ));
+                }
             }
         } else {
             return Err(KmsError::ItemNotFound(request_id.to_string()));
@@ -264,7 +340,7 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
         authorize_destination_uid(kms, &certificate_id, user).await?;
         return Ok(Subject::PublicKeyAndSubjectName(
             certificate_id,
-            public_key,
+            Box::new(public_key),
             subject_name,
         ));
     }
@@ -310,13 +386,13 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
         public_key_attributes: public_attributes,
     };
     info!("Creating key pair for certification - private key: {sk_uid}, public key: {pk_uid}");
-    let key_pair = generate_key_pair(
-        kms.vendor_id(),
+    let key_pair = spawn_generate_key_pair(
+        kms,
         create_key_pair_request,
-        &sk_uid.to_string(),
-        &pk_uid.to_string(),
-        &kms.rng,
-    )?;
+        sk_uid.to_string(),
+        pk_uid.to_string(),
+    )
+    .await?;
     info!("Key pair created for certification");
 
     let certificate_id = attributes.unique_identifier.clone().unwrap_or_default();
@@ -324,7 +400,7 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
 
     Ok(Subject::KeypairAndSubjectName(
         certificate_id,
-        KeyPairData {
+        Box::new(KeyPairData {
             private_key_id: sk_uid,
             private_key_object: key_pair.private_key().to_owned(),
             private_key_tags: key_pair
@@ -337,7 +413,7 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
                 .public_key()
                 .attributes()?
                 .get_tags(kms.vendor_id()),
-        },
+        }),
         subject_name,
     ))
 }

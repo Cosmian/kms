@@ -157,7 +157,7 @@ pub fn to_ec_public_key(
                     recommended_curve: curve,
                     q_string: bytes.to_vec(),
                 },
-                attributes: Some(Attributes {
+                attributes: Some(Box::new(Attributes {
                     object_type: Some(ObjectType::PublicKey),
                     cryptographic_algorithm: algorithm,
                     cryptographic_length,
@@ -179,7 +179,7 @@ pub fn to_ec_public_key(
                         ),
                     }]),
                     ..Attributes::default()
-                }),
+                })),
             }),
             cryptographic_length,
             key_wrapping_data: None,
@@ -225,7 +225,7 @@ pub fn to_ec_private_key(
                     recommended_curve: curve,
                     d: Box::new(SafeBigInt::from_bytes_be(bytes)),
                 },
-                attributes: Some(Attributes {
+                attributes: Some(Box::new(Attributes {
                     object_type: Some(ObjectType::PrivateKey),
                     cryptographic_algorithm: algorithm,
                     cryptographic_length,
@@ -248,7 +248,7 @@ pub fn to_ec_private_key(
                     }]),
                     sensitive: sensitive.then_some(true),
                     ..Attributes::default()
-                }),
+                })),
             }),
             cryptographic_length,
             key_wrapping_data: None,
@@ -764,7 +764,6 @@ fn create_ec_key_pair(
     Ok(KeyPair::new(private_key, public_key))
 }
 
-#[expect(clippy::unwrap_used)]
 #[cfg(test)]
 mod tests {
 
@@ -985,13 +984,66 @@ mod tests {
     }
 
     #[cfg(feature = "non-fips")]
+    #[test]
+    fn test_x25519_official_vectors() {
+        for v in crate::kat_vectors::x25519_vectors().unwrap() {
+            let shared = x25519_key_agreement(&v.private, &v.public);
+            if v.valid {
+                assert_eq!(
+                    shared
+                        .unwrap_or_else(|e| panic!("{} ({}): {e}", v.id, v.source))
+                        .as_slice(),
+                    v.shared.as_slice(),
+                    "{} ({})",
+                    v.id,
+                    v.source
+                );
+            } else {
+                shared.unwrap_err();
+            }
+        }
+    }
+
+    #[test]
+    fn test_ecdh_official_vectors() {
+        #[cfg(not(feature = "non-fips"))]
+        Provider::load(None, "fips").unwrap();
+
+        for v in crate::kat_vectors::ecdh_vectors().unwrap() {
+            let nid = match v.curve.as_str() {
+                "P-256" => Nid::X9_62_PRIME256V1,
+                "P-384" => Nid::SECP384R1,
+                "P-521" => Nid::SECP521R1,
+                other => panic!("unknown curve {other}"),
+            };
+            let shared = ecdh_key_agreement(nid, &v.private, &v.public);
+            // `ecdh_key_agreement` deliberately rejects an all-zero shared secret (also for the
+            // Wycheproof records whose valid result is the point with x = 0).
+            if v.valid && v.shared.iter().all(|b| *b == 0) {
+                assert!(shared.is_err(), "{} ({})", v.id, v.source);
+            } else if v.valid {
+                assert_eq!(
+                    shared
+                        .unwrap_or_else(|e| panic!("{} ({}): {e}", v.id, v.source))
+                        .as_slice(),
+                    v.shared.as_slice(),
+                    "{} ({})",
+                    v.id,
+                    v.source
+                );
+            } else {
+                shared.unwrap_err();
+            }
+        }
+    }
+
+    #[cfg(feature = "non-fips")]
     fn decode_test_hex(hex_value: &str, label: &str) -> Vec<u8> {
         let decoded = hex::decode(hex_value);
         assert!(decoded.is_ok(), "invalid {label} test vector: {decoded:?}");
         decoded.unwrap_or_else(|_| Vec::new())
     }
 
-    #[expect(clippy::expect_used, clippy::panic)]
     #[test]
     #[cfg(feature = "non-fips")]
     fn test_x25519_conversions() {
@@ -1141,7 +1193,6 @@ mod tests {
         keypair_generation(RecommendedCurve::P521);
     }
 
-    #[expect(clippy::expect_used, clippy::panic)]
     #[test]
     #[cfg(feature = "non-fips")]
     fn test_x448_conversions() {

@@ -8,15 +8,15 @@
 //! - Generate replacement material (new key/cert) with fresh UIDs.
 //! - Prepare attributes: links, lifecycle dates, rotation metadata.
 //! - Re-wrap new objects if the originals were wrapped.
-//! - Phase 1: persist new objects atomically.
-//! - Phase 2: retire old objects, finalize dependants (rewrap keys / relink certs).
+//! - Prepare retirement and dependant updates without publishing replacement material.
+//! - Commit replacements, conditional retirement, and dependant updates atomically.
 //! - Build and return the KMIP response.
 
 use std::collections::HashSet;
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::State,
+        kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
             kmip_attributes::Attributes,
             kmip_data_structures::KeyWrappingSpecification,
@@ -36,7 +36,10 @@ use crate::{
         KMS,
         operations::key_ops::ObjectLifecycleExt,
         uid_utils::ObjectHandle,
-        wrapping::{unwrap_stored_object, wrap_and_cache, wrap_object},
+        wrapping::{
+            LocalWrappingKey, bind_to_row, is_server_kek, unwrap_stored_object, wrap_and_cache,
+            wrap_object, wrap_with_local_key,
+        },
     },
     error::KmsError,
     middlewares::UserId,
@@ -44,47 +47,24 @@ use crate::{
 };
 
 impl KMS {
-    /// Retrieve all eligible objects matching the given identifier, filtered by state and type.
+    /// Retrieve all objects of `object_type` matching the given identifier.
     ///
-    /// Filters by:
-    /// - State: `Active`, `Deactivated`, or `Compromised`.
-    /// - Object type: the specified `object_type`
-    ///
-    /// When a specific UID resolves to a key of the correct type but in an
-    /// ineligible state, an explicit error is returned rather than silently
-    /// skipping. For tag-based queries, ineligible keys are filtered out.
+    /// Lifecycle-state filtering is left to [`KMS::select_unique_key`], which runs it
+    /// after the permission check so that the state of an object the caller may not use
+    /// never leaks (COSMIAN-2026-037).
     pub(crate) async fn retrieve_eligible_keys(
         &self,
         object_handle: ObjectHandle<'_>,
         object_type: ObjectType,
     ) -> KResult<Vec<ObjectWithMetadata>> {
-        let is_tag_query = matches!(object_handle, ObjectHandle::Tags(_));
-        let objects = self.database.retrieve_objects(object_handle).await?;
-        let mut eligible = Vec::new();
-
-        for owm in objects.into_values() {
-            if owm.object().object_type() != object_type {
-                continue;
-            }
-            let owm = std::sync::Arc::unwrap_or_clone(owm);
-            let is_eligible = matches!(
-                owm.state(),
-                State::Active | State::Deactivated | State::Compromised
-            );
-            if !is_eligible {
-                if !is_tag_query {
-                    return Err(KmsError::InvalidRequest(format!(
-                        "key '{}' is in state '{}' — only Active, Deactivated, or Compromised \
-                         keys can be rotated",
-                        owm.id(),
-                        owm.state()
-                    )));
-                }
-                continue;
-            }
-            eligible.push(owm);
-        }
-        Ok(eligible)
+        Ok(self
+            .database
+            .retrieve_objects(object_handle)
+            .await?
+            .into_values()
+            .filter(|owm| owm.object().object_type() == object_type)
+            .map(std::sync::Arc::unwrap_or_clone)
+            .collect())
     }
 
     /// Returns `true` if `attrs` represents the latest generation in its named keyset.
@@ -129,48 +109,38 @@ impl KMS {
         Ok(())
     }
 
-    /// Default implementation for [`RekeyOperation::finalize_dependants`].
-    pub(crate) async fn default_finalize_dependants(
+    /// Prepare retirement and dependant updates without persisting them.
+    pub(crate) async fn default_prepare_finalization(
         &self,
         user: &UserId,
         candidates: &[RotationCandidate],
         replacements: &[ReplacementObject],
-    ) -> KResult<()> {
+    ) -> KResult<Vec<AtomicOperation>> {
         let mut operations: Vec<AtomicOperation> = Vec::new();
 
         for (c, r) in candidates.iter().zip(replacements.iter()) {
             let (old_object, old_attributes) = retire_old_key(&c.owm, &r.new_uid)?;
-            operations.push(AtomicOperation::UpdateObject((
-                c.owm.id().to_owned(),
-                old_object,
-                old_attributes,
-                None,
-            )));
-            // KMIP §4.57 transition 6: old key becomes Deactivated after Re-Key
-            operations.push(AtomicOperation::UpdateState((
-                c.owm.id().to_owned(),
-                State::Deactivated,
-            )));
+            operations.push(versioned_update_op(&c.owm, old_object, old_attributes));
+            // see `retire_old_key`: only an Active object is moved to Deactivated
+            if c.owm.effective_state() == State::Active {
+                operations.push(AtomicOperation::UpdateState((
+                    c.owm.id().to_owned(),
+                    State::Deactivated,
+                )));
+            }
             if let Some(ref new_wrapping_uid) = r.rewrap_to {
                 Box::pin(self.rewrap_dependants(
                     user,
                     ObjectHandle::from(c.owm.id()),
                     ObjectHandle::from(new_wrapping_uid),
+                    Some(r),
                     &mut operations,
                 ))
                 .await?;
             }
         }
 
-        self.database.atomic(user, &operations).await?;
-
-        for (c, r) in candidates.iter().zip(replacements.iter()) {
-            info!(
-                "Rekey finalized: old={} → new={}, user={user}",
-                c.uid, r.new_uid
-            );
-        }
-        Ok(())
+        Ok(operations)
     }
 
     /// Default implementation for [`RekeyOperation::rewrap_new_objects`].
@@ -229,6 +199,7 @@ impl KMS {
         owner: &UserId,
         old_handle: ObjectHandle<'_>,
         new_handle: ObjectHandle<'_>,
+        new_key: Option<&ReplacementObject>,
         operations: &mut Vec<AtomicOperation>,
     ) -> KResult<()> {
         let old_uid = old_handle.as_str();
@@ -257,7 +228,14 @@ impl KMS {
             let dep_attrs = dep_owm.attributes().clone();
 
             if let Some(op) = self
-                .rewrap_single_dependant(owner, &dep_uid, &mut dep_object, dep_attrs, new_uid)
+                .rewrap_single_dependant(
+                    owner,
+                    &dep_uid,
+                    &mut dep_object,
+                    dep_attrs,
+                    new_uid,
+                    new_key,
+                )
                 .await?
             {
                 operations.push(op);
@@ -274,6 +252,7 @@ impl KMS {
         dep_object: &mut Object,
         mut dep_attrs: Attributes,
         new_uid: &str,
+        new_key: Option<&ReplacementObject>,
     ) -> KResult<Option<AtomicOperation>> {
         let dep_wrap_spec = dep_object
             .key_block()
@@ -298,15 +277,47 @@ impl KMS {
                 encoding_option: kwd.encoding_option,
             });
 
-        let Some(spec) = dep_wrap_spec else {
+        let Some(mut spec) = dep_wrap_spec else {
             return Ok(None);
         };
 
-        if let Err(e) = Box::pin(unwrap_stored_object(dep_object, self, owner)).await {
+        if let Err(e) = Box::pin(unwrap_stored_object(dep_object, dep_uid, self, owner)).await {
             warn!("failed to unwrap dependant {dep_uid}: {e}, skipping");
             return Ok(None);
         }
-        if let Err(e) = crate::core::wrapping::wrap_object(dep_object, &spec, self, owner).await {
+        // Wrapped by the server KEK from now on: TTLV encoding carries the row binding.
+        if is_server_kek(self, new_uid) {
+            if let Err(e) = bind_to_row(dep_object, dep_uid) {
+                warn!("failed to bind dependant {dep_uid} to its row: {e}, skipping");
+                return Ok(None);
+            }
+            spec.encoding_option = Some(EncodingOption::TTLVEncoding);
+        }
+        let result = if let Some(key) = new_key {
+            if key.attributes.state == Some(State::Active) {
+                // The replacement belongs to the caller and is not published until the batch commits.
+                wrap_with_local_key(
+                    dep_object,
+                    &spec,
+                    self,
+                    owner,
+                    &LocalWrappingKey {
+                        uid: &key.new_uid,
+                        object: &key.object,
+                        attributes: &key.attributes,
+                        owner: owner.as_str(),
+                    },
+                )
+                .await
+            } else {
+                Err(KmsError::NotSupported(format!(
+                    "The wrapping key {new_uid} is not active"
+                )))
+            }
+        } else {
+            wrap_object(dep_object, &spec, self, owner).await
+        };
+        if let Err(e) = result {
             warn!("failed to re-wrap dependant {dep_uid} with new key: {e}, skipping");
             return Ok(None);
         }
@@ -353,7 +364,7 @@ impl RotationCandidate {
     }
 }
 
-/// A newly generated replacement object ready for Phase 1 commit.
+/// A newly generated replacement object, not yet visible in the database.
 pub(crate) struct ReplacementObject {
     /// The fresh UID for the replacement.
     pub new_uid: String,
@@ -366,7 +377,7 @@ pub(crate) struct ReplacementObject {
     /// Tags for the new object (used in `AtomicOperation::Create`).
     pub tags: HashSet<String>,
     /// If `Some`, dependants of the old object will be re-wrapped/re-linked
-    /// to this UID during Phase 2. `None` means no dependant processing for this slot.
+    /// to this UID in the rotation batch. `None` means no dependant processing for this slot.
     pub rewrap_to: Option<String>,
 }
 
@@ -378,6 +389,7 @@ impl ReplacementObject {
     pub(crate) fn finalize(
         &mut self,
         new_attrs: &Attributes,
+        requested: Option<&Attributes>,
         object_type: ObjectType,
         old_uid: &str,
         paired_key: Option<(&str, LinkType)>,
@@ -386,6 +398,7 @@ impl ReplacementObject {
         setup_new_key(
             &mut self.object,
             new_attrs,
+            requested,
             object_type,
             old_uid,
             paired_key,
@@ -442,12 +455,14 @@ pub(crate) trait RekeyOperation {
 
     /// Step 3: Generate replacement material (new key/cert + fresh UIDs).
     ///
+    /// Any object read here is authorized as `user`, the requester.
     /// Returns [`Self::Replacements`] — one replacement per candidate.
     fn generate_replacement(
         &self,
         kms: &KMS,
+        user: &UserId,
         candidates: &Self::Candidates,
-    ) -> impl std::future::Future<Output = KResult<Self::Replacements>>;
+    ) -> impl Future<Output = KResult<Self::Replacements>>;
 
     /// Step 4: Prepare attributes — links, lifecycle dates, rotation metadata.
     fn prepare_attributes(
@@ -474,21 +489,18 @@ pub(crate) trait RekeyOperation {
         kms.default_rewrap_new_objects(user, replacements.as_mut(), wrap_specs)
     }
 
-    /// Step 6: Phase 2 — retire old objects + finalize dependants.
+    /// Prepare retirement and dependant updates for the atomic rotation batch.
     ///
-    /// For keys: rewrap all dependants with the new wrapping key.
-    /// For certificates: relink keys' `CertificateLink` to the new cert UID.
-    ///
-    /// The default implementation retires old objects and re-wraps dependants atomically.
-    /// Override this for certificate-specific logic.
-    fn finalize_dependants(
+    /// Key replacements are still in memory while dependants are rewrapped.
+    /// Certificates override this to relink keys to the unpublished replacement.
+    fn prepare_finalization(
         &self,
         kms: &KMS,
         user: &UserId,
         candidates: &Self::Candidates,
         replacements: &Self::Replacements,
-    ) -> impl std::future::Future<Output = KResult<()>> {
-        kms.default_finalize_dependants(user, candidates.as_ref(), replacements.as_ref())
+    ) -> impl Future<Output = KResult<Vec<AtomicOperation>>> {
+        kms.default_prepare_finalization(user, candidates.as_ref(), replacements.as_ref())
     }
 
     /// Step 8: Build the KMIP response from the completed replacements.
@@ -497,8 +509,9 @@ pub(crate) trait RekeyOperation {
 
 /// Execute the full rotation pipeline using a [`RekeyOperation`] implementor.
 ///
-/// This orchestrator drives the 8-step rotation flow in order:
-/// validate → detect wrapping → generate → prepare attributes → rewrap → commit → finalize → respond.
+/// Generate and prepare in memory, then publish replacements and retire the source objects
+/// in one transaction. A version conflict rolls back the entire rotation before any
+/// replacement is visible to clients.
 pub(crate) async fn execute_rekey<T: RekeyOperation>(
     op: &T,
     kms: &KMS,
@@ -511,41 +524,47 @@ pub(crate) async fn execute_rekey<T: RekeyOperation>(
         .iter()
         .map(|c| c.owm.object().rewrap_spec())
         .collect();
-    let mut replacements = op.generate_replacement(kms, &candidates).await?;
+    let mut replacements = op.generate_replacement(kms, user, &candidates).await?;
     op.prepare_attributes(kms, &candidates, &mut replacements)?;
     op.rewrap_new_objects(kms, user, &mut replacements, &wrap_specs)
         .await?;
-    let persist_ops: Vec<AtomicOperation> = replacements
-        .as_ref()
-        .iter()
-        .map(|r| {
-            AtomicOperation::Create((
-                r.new_uid.clone(),
-                user.to_owned(),
-                r.object.clone(),
-                r.attributes.clone(),
-                r.tags.clone(),
-            ))
-        })
-        .collect();
-    // `Database::atomic` invalidates the keyset-resolution cache for every created
-    // member's `rotate_name`, so the new generation is visible immediately.
-    kms.database.atomic(user, &persist_ops).await?;
-    op.finalize_dependants(kms, user, &candidates, &replacements)
+    let mut persist_ops = op
+        .prepare_finalization(kms, user, &candidates, &replacements)
         .await?;
+    persist_ops.extend(replacements.as_ref().iter().map(|r| {
+        AtomicOperation::Create((
+            r.new_uid.clone(),
+            user.to_owned(),
+            r.object.clone(),
+            r.attributes.clone(),
+            r.tags.clone(),
+        ))
+    }));
+    kms.constraints.check_new_objects(&persist_ops)?;
+    // Keyset-cache invalidation happens only after the full rotation commits.
+    kms.database.atomic(user, &persist_ops).await?;
+    for (candidate, replacement) in candidates.as_ref().iter().zip(replacements.as_ref()) {
+        info!(
+            "Rekey finalized: old={} → new={}, user={user}",
+            candidate.uid, replacement.new_uid
+        );
+    }
     Ok(op.build_response(&replacements))
 }
 
-// ─── Phase 2: Finalize rekey (retire old keys + rewrap dependants) ───────────
+// ─── Replacement setup and retirement helpers ────────────────────────────────
 
 /// Set up a newly generated key with replacement attributes and links.
 ///
 /// Applies the `ReplacedObjectLink` pointing to the old UID, an optional
 /// paired-key cross-link, and the Name from the replacement attributes.
-/// Then calls [`ObjectLifecycleExt::setup_with_lifecycle`] to set state / dates / digest.
+/// Then calls [`ObjectLifecycleExt::setup_with_lifecycle`] to set state / digest, keeps
+/// the dates computed by [`Attributes::for_replacement`] (KMIP 2.1 Tables 298/303/308)
+/// and applies the `requested` attributes of the request (Tables 300/305/310).
 pub(crate) fn setup_new_key(
     key_object: &mut Object,
     replacement_attrs: &Attributes,
+    requested: Option<&Attributes>,
     object_type: ObjectType,
     old_uid: &str,
     paired_key: Option<(&str, LinkType)>,
@@ -568,18 +587,89 @@ pub(crate) fn setup_new_key(
 
     key_object.setup_with_lifecycle(object_type, replacement_attrs.activation_date)?;
 
+    if let Ok(key_attrs) = key_object.attributes_mut() {
+        // copied (or offset-shifted) from the existing object
+        if replacement_attrs.activation_date.is_some() {
+            key_attrs.activation_date = replacement_attrs.activation_date;
+        }
+        key_attrs.deactivation_date = replacement_attrs.deactivation_date;
+        key_attrs.process_start_date = replacement_attrs.process_start_date;
+        key_attrs.protect_stop_date = replacement_attrs.protect_stop_date;
+        if let Some(usage_limits) = &replacement_attrs.usage_limits {
+            key_attrs.usage_limits = Some(usage_limits.clone());
+        }
+        if let Some(requested) = requested {
+            key_attrs.merge(&requested_non_managed_attributes(requested), true);
+            // The replacement takes over the existing names (Table 304); requested names are
+            // desired attributes of the new object (Table 305), added as in Create.
+            for name in requested.name.iter().flatten() {
+                let names = key_attrs.name.get_or_insert_with(Vec::new);
+                if !names.contains(name) {
+                    names.push(name.clone());
+                }
+            }
+        }
+        // The server owns the Usage Limits Count (KMIP 2.1 §4.59): a requested Count is ignored.
+        key_attrs.reset_usage_limits_count();
+    }
+
     // For SymmetricKey, PrivateKey, and SecretData, re-initialize NeverExtractable
     // for the fresh key object based on its new Extractable setting (KMIP 2.1 §4.33).
     if matches!(
         object_type,
         ObjectType::SymmetricKey | ObjectType::PrivateKey | ObjectType::SecretData
-    ) {
-        if let Ok(key_attrs) = key_object.attributes_mut() {
-            key_attrs.initialize_never_extractable();
-        }
+    ) && let Ok(key_attrs) = key_object.attributes_mut()
+    {
+        key_attrs.initialize_never_extractable();
     }
 
     Ok(())
+}
+
+/// The request's desired attributes without those the server manages on a replacement
+/// object (identity, links, names, lifecycle dates and state: KMIP 2.1 Tables 299/304/309)
+/// and without vendor attributes (tags, wrapping and rotation metadata).
+fn requested_non_managed_attributes(requested: &Attributes) -> Attributes {
+    Attributes {
+        unique_identifier: None,
+        link: None,
+        name: None,
+        state: None,
+        object_type: None,
+        initial_date: None,
+        last_change_date: None,
+        original_creation_date: None,
+        activation_date: None,
+        deactivation_date: None,
+        process_start_date: None,
+        protect_stop_date: None,
+        destroy_date: None,
+        compromise_date: None,
+        compromise_occurrence_date: None,
+        revocation_reason: None,
+        digest: None,
+        key_format_type: None,
+        vendor_attributes: None,
+        rotate_automatic: None,
+        rotate_date: None,
+        rotate_generation: None,
+        rotate_interval: None,
+        rotate_latest: None,
+        rotate_name: None,
+        rotate_offset: None,
+        ..requested.clone()
+    }
+}
+
+/// KMIP 2.1 Tables 307/312 do not list Wrong Key Lifecycle State: a key whose state
+/// does not allow it to be re-keyed is refused with Permission Denied.
+pub(in crate::core::operations::rekey) fn rekey_state_error(e: KmsError) -> KmsError {
+    match e {
+        KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, message) => {
+            KmsError::Kmip21Error(ErrorReason::Permission_Denied, message)
+        }
+        e => e,
+    }
 }
 
 // ─── Private helpers ─────────────────────────────────────────────────────────
@@ -602,17 +692,98 @@ pub(in crate::core::operations::rekey) fn reject_hsm_uid(
     Ok(())
 }
 
+/// Record on the existing object that it has been replaced by `new_uid`.
+///
+/// An Active object is retired by setting its Deactivation Date to now, which the
+/// server may do while the object is Active (KMIP 2.1 §4.18) and which moves it to
+/// Deactivated (§4.57 transition 6). Objects in any other state keep their state and
+/// Deactivation Date: no other state transition is permitted to Re-key.
 fn retire_old_key(owm: &ObjectWithMetadata, new_uid: &str) -> KResult<(Object, Attributes)> {
+    let deactivate = owm.effective_state() == State::Active;
     let mut old_object = owm.object().clone();
     let mut old_attributes = owm.attributes().clone();
-    old_attributes.retire_for_replacement(new_uid)?;
+    old_attributes.retire_for_replacement(new_uid, deactivate)?;
     old_attributes.clear_rotation_flags();
-    // KMIP §4.57 transition 6: persist Deactivated in all attribute layers so that
-    // destroy.rs effective-state logic reads Deactivated (not the stale Active value).
-    old_attributes.state = Some(State::Deactivated);
+    if deactivate {
+        old_attributes.state = Some(State::Deactivated);
+    }
     if let Ok(obj_attrs) = old_object.attributes_mut() {
-        obj_attrs.retire_for_replacement(new_uid)?;
-        obj_attrs.state = Some(State::Deactivated);
+        obj_attrs.retire_for_replacement(new_uid, deactivate)?;
+        if deactivate {
+            obj_attrs.state = Some(State::Deactivated);
+        }
     }
     Ok((old_object, old_attributes))
+}
+
+/// Update the object only if its stored version still equals the one in `owm`; stores without
+/// versions use the unconditional update.
+pub(crate) fn versioned_update_op(
+    owm: &ObjectWithMetadata,
+    object: Object,
+    attributes: Attributes,
+) -> AtomicOperation {
+    match owm.version() {
+        Some(version) => AtomicOperation::UpdateObjectIfVersion((
+            owm.id().to_owned(),
+            object,
+            attributes,
+            None,
+            version,
+        )),
+        None => AtomicOperation::UpdateObject((owm.id().to_owned(), object, attributes, None)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_attributes::Attributes,
+        kmip_objects::ObjectType,
+        kmip_types::{CryptographicAlgorithm, Name, NameType},
+        requests::create_symmetric_key_kmip_object,
+    };
+
+    use super::setup_new_key;
+
+    fn name(value: &str) -> Name {
+        Name {
+            name_value: value.to_owned(),
+            name_type: NameType::UninterpretedTextString,
+        }
+    }
+
+    /// The replacement keeps the existing names and adds the requested ones once (KMIP 2.1
+    /// Tables 304/305), as the OASIS TC-REKEY-1 test cases expect.
+    #[test]
+    fn replacement_adds_requested_names_to_existing_ones() {
+        let attributes = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(256),
+            ..Attributes::default()
+        };
+        let mut key = create_symmetric_key_kmip_object("cosmian", &[0_u8; 32], &attributes)
+            .expect("symmetric key");
+        let replacement = Attributes {
+            name: Some(vec![name("original")]),
+            ..Attributes::default()
+        };
+        let requested = Attributes {
+            name: Some(vec![name("original"), name("first-rekey")]),
+            ..Attributes::default()
+        };
+        setup_new_key(
+            &mut key,
+            &replacement,
+            Some(&requested),
+            ObjectType::SymmetricKey,
+            "old-uid",
+            None,
+        )
+        .expect("setup_new_key");
+        assert_eq!(
+            key.attributes().expect("attributes").name,
+            Some(vec![name("original"), name("first-rekey")])
+        );
+    }
 }

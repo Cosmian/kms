@@ -134,6 +134,10 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; 4. Custom page to ask user if he wants to reinstall/uninstall
 ;    only if a previous installation was detected
 Var ReinstallPageCheck
+; Directory holding the kms.toml, data and logs saved before the old uninstaller runs
+Var UpgradeBackupDir
+; "1" when an existing kms.toml was kept (operator edits win); empty for a fresh configuration
+Var KeptExistingConfig
 Page custom PageReinstall PageLeaveReinstall
 Function PageReinstall
   ; Uninstall previous WiX installation if exists.
@@ -252,6 +256,33 @@ Function PageReinstallUpdateSelection
     StrCpy $ReinstallPageCheck 2
   ${EndIf}
 FunctionEnd
+; Stop the service and wait (max 30 s) until it is stopped or absent; abort when it does not stop.
+; Clobbers $0-$2.
+!macro WaitServiceStopped
+  nsExec::ExecToLog 'sc stop "${SERVICENAME}"'
+  Pop $0
+  StrCpy $1 0
+  ${Do}
+    nsExec::ExecToStack 'sc query "${SERVICENAME}"'
+    Pop $0
+    Pop $2
+    ${If} $0 = 1060 ; ERROR_SERVICE_DOES_NOT_EXIST
+      ${ExitDo}
+    ${EndIf}
+    nsExec::ExecToStack 'cmd /c sc query "${SERVICENAME}" | find "STOPPED"'
+    Pop $0
+    Pop $2
+    ${If} $0 = 0
+      ${ExitDo}
+    ${EndIf}
+    ${If} $1 >= 30
+      MessageBox MB_ICONSTOP "The Cosmian KMS service did not stop. Nothing was uninstalled."
+      Abort
+    ${EndIf}
+    IntOp $1 $1 + 1
+    Sleep 1000
+  ${Loop}
+!macroend
 Function PageLeaveReinstall
   ${NSD_GetState} $R2 $R1
 
@@ -274,6 +305,32 @@ Function PageLeaveReinstall
     ${Else}
       ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
       ReadRegStr $R1 SHCTX "${UNINSTKEY}" "UninstallString"
+      ; The old uninstaller deletes kms.toml, data and logs: save them first. Stop the service
+      ; (bounded wait) so the SQLite database and its -wal/-shm files are not copied live.
+      !insertmacro WaitServiceStopped
+      StrCpy $UpgradeBackupDir "$4.upgrade-backup"
+      RMDir /r "$UpgradeBackupDir"
+      CreateDirectory "$UpgradeBackupDir"
+      ClearErrors
+      ${If} ${FileExists} "$4\kms.toml"
+        CopyFiles /SILENT "$4\kms.toml" "$UpgradeBackupDir"
+      ${EndIf}
+      ${If} ${FileExists} "$4\data\*.*"
+        CreateDirectory "$UpgradeBackupDir\data"
+        CopyFiles /SILENT "$4\data\*.*" "$UpgradeBackupDir\data"
+      ${EndIf}
+      ${If} ${FileExists} "$4\logs\*.*"
+        CreateDirectory "$UpgradeBackupDir\logs"
+        CopyFiles /SILENT "$4\logs\*.*" "$UpgradeBackupDir\logs"
+      ${EndIf}
+      ${If} ${Errors}
+        RMDir /r "$UpgradeBackupDir"
+        StrCpy $UpgradeBackupDir ""
+        nsExec::ExecToLog 'sc start "${SERVICENAME}"'
+        Pop $0
+        MessageBox MB_ICONSTOP "Cannot back up kms.toml, data and logs before upgrading. Nothing was uninstalled."
+        Abort
+      ${EndIf}
       ExecWait '$R1 /P _?=$4' $0
     ${EndIf}
 
@@ -283,6 +340,18 @@ Function PageLeaveReinstall
 
     ${If} $0 <> 0
     ${OrIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+      ; Exit code 1: the user aborted before anything was deleted, drop the copy and restart the
+      ; service. Any other failure may have deleted part of the install: keep the copy.
+      ${If} $UpgradeBackupDir != ""
+        ${If} $0 = 1
+          RMDir /r "$UpgradeBackupDir"
+          nsExec::ExecToLog 'sc start "${SERVICENAME}"'
+          Pop $3 ; keep the uninstaller exit code in $0
+        ${Else}
+          MessageBox MB_ICONEXCLAMATION "Your kms.toml, data and logs were saved in $UpgradeBackupDir before the failed uninstall."
+        ${EndIf}
+        StrCpy $UpgradeBackupDir ""
+      ${EndIf}
       ${If} $0 = 1 ; User aborted uninstaller?
         StrCmp $R5 "2" 0 +2 ; Is the existing install the same version?
           Quit ; ...yes, already installed, we are done
@@ -295,6 +364,11 @@ Function PageLeaveReinstall
       ${IfThen} $0 == '"' ${|} StrCpy $R1 $R1 -1 1 ${|} ; Strip quotes from UninstallString
       Delete $R1
       RMDir $INSTDIR
+      ; The old per-user install lives in $4 (not $INSTDIR, which is now under Program Files)
+      ${If} $R7 != "wix"
+      ${AndIf} $4 != ""
+        RMDir "$4"
+      ${EndIf}
     ${EndIf}
   reinst_done:
 FunctionEnd
@@ -391,20 +465,13 @@ Function .onInit
 
   !insertmacro SetContext
 
-  ; Set default install location unconditionally.
-  ; Always install under the *invoking user's* %LOCALAPPDATA% so that the
-  ; server binary, kms.toml, and rolling logs all live in the same
-  ; user-writable directory.  This keeps the installer, the wizard
-  ; (`cosmian_kms configure`), and the server's default config path
-  ; (`get_default_config_path()`) in sync.
-  ;
-  ; NOTE: In perMachine mode, SetContext sets SetShellVarContext to "all",
-  ; which makes $LOCALAPPDATA resolve to C:\ProgramData (the "all users"
-  ; equivalent).  We temporarily switch to "current" to read the real
-  ; per-user $LOCALAPPDATA, then restore the context.
-  SetShellVarContext current
-  StrCpy $INSTDIR "$LOCALAPPDATA\${PRODUCTNAME}"
-  SetShellVarContext all
+  ; Set default install location unconditionally (`/D=` is ignored on purpose).
+  ; The service runs as LocalSystem: the directory holding cosmian_kms.exe and kms.toml
+  ; must not be writable by standard users, otherwise any user could replace the binary
+  ; and get SYSTEM at the next service start. $PROGRAMFILES64 inherits
+  ; Users = read/execute only. The data and log directories are tightened further in
+  ; the Install section.
+  StrCpy $INSTDIR "$PROGRAMFILES64\${PRODUCTNAME}"
 
 
   !if "${INSTALLMODE}" == "both"
@@ -487,6 +554,26 @@ Section Install
   ; Stop existing service before upgrading
   !insertmacro StopAndDeleteService
 
+  ; Interactive upgrade: put back the kms.toml, data and logs saved before the old uninstaller
+  ; deleted them (see PageLeaveReinstall). The copy is dropped only when fully restored.
+  ${If} $UpgradeBackupDir != ""
+  ${AndIf} ${FileExists} "$UpgradeBackupDir\*.*"
+    ClearErrors
+    CopyFiles /SILENT "$UpgradeBackupDir\*.*" "$INSTDIR"
+    ${If} ${Errors}
+      DetailPrint "Could not restore the saved kms.toml, data and logs; they remain in $UpgradeBackupDir"
+    ${Else}
+      RMDir /r "$UpgradeBackupDir"
+    ${EndIf}
+  ${EndIf}
+
+  ; Keep the operator's kms.toml: the packaged template must not overwrite it. A leftover
+  ; kms.toml.keep (interrupted install) holds the real config and is never overwritten.
+  ${If} ${FileExists} "$INSTDIR\kms.toml"
+  ${AndIfNot} ${FileExists} "$INSTDIR\kms.toml.keep"
+    Rename "$INSTDIR\kms.toml" "$INSTDIR\kms.toml.keep"
+  ${EndIf}
+
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
 
@@ -499,6 +586,14 @@ Section Install
   {{#each resources}}
     File /a "/oname={{this}}" "{{@key}}"
   {{/each}}
+
+  ${If} ${FileExists} "$INSTDIR\kms.toml.keep"
+    StrCpy $KeptExistingConfig 1
+    Delete "$INSTDIR\kms.toml.new"
+    Rename "$INSTDIR\kms.toml" "$INSTDIR\kms.toml.new"
+    Rename "$INSTDIR\kms.toml.keep" "$INSTDIR\kms.toml"
+    DetailPrint "Existing kms.toml kept; the new default configuration is in $INSTDIR\kms.toml.new"
+  ${EndIf}
 
   ; Copy external binaries
   {{#each binaries}}
@@ -521,9 +616,70 @@ Section Install
   {{/each}}
 
   ; --- Create data directories under install directory ---
-  ; Rolling logs and SQLite data live under $INSTDIR (= %LOCALAPPDATA%\Cosmian KMS Server).
+  ; Rolling logs and SQLite data live under $INSTDIR (= %PROGRAMFILES%\Cosmian KMS Server).
   CreateDirectory "$INSTDIR\logs"
   CreateDirectory "$INSTDIR\data"
+
+  ; --- Legacy 5.x installs: the service had no data path, so SQLite was created relative to its
+  ; working directory, %SystemRoot%\System32\cosmian-kms\sqlite-data. Copy it to the install
+  ; directory (the original is left in place). NSIS is a 32-bit process: disable file system
+  ; redirection so $SYSDIR is not mapped to SysWOW64. The old service is already stopped.
+  ${If} ${RunningX64}
+    ${DisableX64FSRedirection}
+  ${EndIf}
+  ${If} ${FileExists} "$SYSDIR\cosmian-kms\sqlite-data\kms.db"
+  ${AndIfNot} ${FileExists} "$INSTDIR\data\sqlite-data\kms.db"
+    DetailPrint "Migrating the legacy database from $SYSDIR\cosmian-kms\sqlite-data to $INSTDIR\data\sqlite-data"
+    CreateDirectory "$INSTDIR\data\sqlite-data"
+    ClearErrors
+    CopyFiles /SILENT "$SYSDIR\cosmian-kms\sqlite-data\*.*" "$INSTDIR\data\sqlite-data"
+    ${If} ${Errors}
+      ${If} ${RunningX64}
+        ${EnableX64FSRedirection}
+      ${EndIf}
+      MessageBox MB_ICONSTOP "Cannot copy the database from $SYSDIR\cosmian-kms\sqlite-data to $INSTDIR\data\sqlite-data."
+      Abort
+    ${EndIf}
+  ${EndIf}
+  ${If} ${RunningX64}
+    ${EnableX64FSRedirection}
+  ${EndIf}
+
+  ; --- Make the service use $INSTDIR\data and $INSTDIR\logs. The packaged kms.toml leaves them
+  ; commented out, and an SCM service's working directory is System32. A fresh configuration
+  ; also binds to loopback, because the server refuses to start unauthenticated on 0.0.0.0.
+  StrCpy $0 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\finalize_config.ps1" -Config "$INSTDIR\kms.toml" -DataDir "$INSTDIR\data" -LogDir "$INSTDIR\logs"'
+  ${If} $KeptExistingConfig != 1
+    StrCpy $0 '$0 -Fresh'
+  ${EndIf}
+  nsExec::ExecToLog '$0'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP "Cannot configure $INSTDIR\kms.toml (exit code $0). The service would not use $INSTDIR\data."
+    Abort
+  ${EndIf}
+
+  ; --- Restrict the key database, logs and configuration to SYSTEM and Administrators
+  ; (well-known SIDs: no dependency on localized account names). Run after the upgrade restore
+  ; so restored files are covered.
+  nsExec::ExecToLog 'icacls "$INSTDIR\data" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP "Cannot restrict access to $INSTDIR\data (icacls exit code $0)."
+    Abort
+  ${EndIf}
+  nsExec::ExecToLog 'icacls "$INSTDIR\logs" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP "Cannot restrict access to $INSTDIR\logs (icacls exit code $0)."
+    Abort
+  ${EndIf}
+  nsExec::ExecToLog 'icacls "$INSTDIR\kms.toml" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP "Cannot restrict access to $INSTDIR\kms.toml (icacls exit code $0)."
+    Abort
+  ${EndIf}
 
   ; --- Register Windows Service ---
   ; Create the service with auto-start, running as LocalSystem.
@@ -550,6 +706,19 @@ Section Install
   ; Configure service recovery: restart on first and second failure, reset after 1 day
   nsExec::ExecToLog 'sc failure "${SERVICENAME}" reset= 86400 actions= restart/5000/restart/10000//'
   Pop $0
+
+  ; Also fire the recovery actions when the service stops with a non-zero exit code
+  nsExec::ExecToLog 'sc failureflag "${SERVICENAME}" 1'
+  Pop $0
+
+  ; FIPS installers ship the OpenSSL FIPS provider under $INSTDIR\openssl: give it to the service.
+  ${If} ${FileExists} "$INSTDIR\openssl\ssl\openssl.cnf"
+    nsExec::ExecToLog 'reg add "HKLM\SYSTEM\CurrentControlSet\Services\${SERVICENAME}" /v Environment /t REG_MULTI_SZ /s | /d "OPENSSL_CONF=$INSTDIR\openssl\ssl\openssl.cnf|OPENSSL_MODULES=$INSTDIR\openssl\ossl-modules|OPENSSL_CONF_INCLUDE=$INSTDIR\openssl\ssl" /f'
+    Pop $0
+    ${If} $0 != 0
+      DetailPrint "Warning: could not set the service environment (reg add returned $0)"
+    ${EndIf}
+  ${EndIf}
 
   ; Start the service
   nsExec::ExecToLog 'sc start "${SERVICENAME}"'
@@ -644,6 +813,13 @@ Section Uninstall
   nsExec::ExecToLog 'sc delete "${SERVICENAME}"'
   Pop $0
 
+  ; Remove install directory from system PATH. Must run before the resources (including the
+  ; script) are deleted below. The script keeps the unexpanded %VAR% entries intact.
+  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\remove_path_entry.ps1" -Scope Machine -Entry "$INSTDIR"'
+  Pop $0
+  ; Notify running applications that environment variables have changed
+  SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
+
   ; Delete the app directory and its content from disk
   ; Copy main executable
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
@@ -675,6 +851,8 @@ Section Uninstall
 
   ; Delete uninstaller
   Delete "$INSTDIR\uninstall.exe"
+  Delete "$INSTDIR\kms.toml.new"
+  Delete "$INSTDIR\kms.toml.keep"
 
   {{#each resources_dirs}}
   RMDir /REBOOTOK "$INSTDIR\\{{this}}"
@@ -700,18 +878,7 @@ Section Uninstall
 
   DeleteRegValue HKCU "${MANUPRODUCTKEY}" "Installer Language"
 
-  ; =========================================================================
-  ; Remove install directory from system PATH
-  ; Uses PowerShell for reliable PATH entry removal
-  ; =========================================================================
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \
-    "$$curPath = [Environment]::GetEnvironmentVariable(''Path'', ''Machine''); \
-     if ($$curPath) { \
-       $$entries = $$curPath -split '';'' | Where-Object { $$_ -ne ''$INSTDIR'' }; \
-       [Environment]::SetEnvironmentVariable(''Path'', ($$entries -join '';''), ''Machine'') \
-     }"'
-  ; Notify running applications that environment variables have changed
-  SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
+  ; (the system PATH entry was removed before the files were deleted)
 
   ; Delete app data
   {{#if appdata_paths}}
@@ -723,9 +890,9 @@ Section Uninstall
   ${EndIf}
   {{/if}}
 
-  ; --- Remove data directories created during installation ---
+  ; --- Remove log directory; the key database in $INSTDIR\data is deliberately kept ---
   RMDir /r "$INSTDIR\logs"
-  RMDir /r "$INSTDIR\data"
+  DetailPrint "Database kept in $INSTDIR\data; delete it manually to remove all keys"
 
   ${GetOptions} $CMDLINE "/P" $R0
   IfErrors +2 0

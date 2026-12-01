@@ -43,9 +43,10 @@ use cosmian_kms_client::{
     cosmian_kmip::kmip_0::kmip_types::RevocationReasonCode,
     kmip_2_1::{
         kmip_types::{RecommendedCurve, UniqueIdentifier},
-        requests::{create_ec_key_pair_request, create_rsa_key_pair_request},
+        requests::{EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request},
     },
 };
+use cosmian_kms_crypto::crypto::symmetric::symmetric_ciphers::caller_gcm_iv_allowed;
 use libloading::Library;
 use pkcs11_sys::{
     CK_ATTRIBUTE, CK_BBOOL, CK_FUNCTION_LIST, CK_FUNCTION_LIST_3_0, CK_GCM_MESSAGE_PARAMS,
@@ -167,7 +168,7 @@ use pkcs11_sys::{
 
 use super::verify::{
     call_get_function_list, call_get_function_list_3_0, call_get_slot_list, call_login,
-    call_open_session, check_rv, ckr_name, set_ckms_conf,
+    call_open_session, check_rv, ckr_name, set_ckms_conf, v2_only_function_list_3_0,
 };
 use crate::{
     actions::{
@@ -854,7 +855,10 @@ struct ProvisionedKeys {
 /// per-mechanism failures are never returned as an `Err`: they are recorded and
 /// printed as a ❌ row in the report, so this command always exits successfully
 /// once a session was established.
-#[expect(unsafe_code)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
+#[expect(
+    unsafe_code,
+    reason = "PKCS#11 C_* calls through the loaded module function table"
+)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
 pub(crate) async fn run_capabilities(
     so_path: &Path,
     conf: Option<&Path>,
@@ -889,9 +893,12 @@ pub(crate) async fn run_capabilities(
     // The v3.0 message-based signing functions (`C_MessageSignInit`/`C_SignMessage`/
     // `C_MessageSignFinal`) are not part of the legacy `CK_FUNCTION_LIST` returned by
     // `C_GetFunctionList` above; resolve the extended v3.0 table via `C_GetInterface`.
-    let func_list_3_0_ptr = call_get_function_list_3_0(&lib)?;
-    // SAFETY: as above, checked non-null by `call_get_function_list_3_0`.
-    let func_list_3_0: &CK_FUNCTION_LIST_3_0 = unsafe { &*func_list_3_0_ptr };
+    // A library without a v3.x table (v2.40 only) gets a table limited to its legacy entries, so
+    // every v3.0 probe reports "not implemented" instead of reading past the end of its table.
+    let v2_only_table = v2_only_function_list_3_0(func_list);
+    // SAFETY: a non-null 3.x function list, valid while `lib` stays loaded.
+    let func_list_3_0: &CK_FUNCTION_LIST_3_0 =
+        call_get_function_list_3_0(&lib)?.map_or(&v2_only_table, |ptr| unsafe { &*ptr });
 
     let c_initialize = func_list.C_Initialize.ok_or_else(|| {
         KmsCliError::Default("FAIL [C_Initialize]: not present in function list".to_owned())
@@ -1031,6 +1038,14 @@ async fn provision_keys(kms_rest_client: &KmsClient) -> KmsCliResult<Provisioned
     )
     .await?;
 
+    // Ed25519 and Ed448 are served by the FIPS provider (FIPS 186-5).
+    for (label, curve) in [
+        ("Ed25519", RecommendedCurve::CURVEED25519),
+        ("Ed448", RecommendedCurve::CURVEED448),
+    ] {
+        provision_ec_curve(kms_rest_client, label, curve, &mut provisioned).await?;
+    }
+
     for &(label, curve) in NON_FIPS_CURVES {
         provision_ec_curve(kms_rest_client, label, curve, &mut provisioned).await?;
     }
@@ -1038,14 +1053,10 @@ async fn provision_keys(kms_rest_client: &KmsClient) -> KmsCliResult<Provisioned
     Ok(provisioned)
 }
 
-/// secp256k1, Ed25519 and Ed448 are not FIPS-approved: they are only provisioned in a
-/// `non-fips` build, where the server actually allows creating them.
+/// secp256k1 is not FIPS-approved: it is only provisioned in a `non-fips` build, where
+/// the server actually allows creating it.
 #[cfg(feature = "non-fips")]
-const NON_FIPS_CURVES: &[(&str, RecommendedCurve)] = &[
-    ("secp256k1", RecommendedCurve::SECP256K1),
-    ("Ed25519", RecommendedCurve::CURVEED25519),
-    ("Ed448", RecommendedCurve::CURVEED448),
-];
+const NON_FIPS_CURVES: &[(&str, RecommendedCurve)] = &[("secp256k1", RecommendedCurve::SECP256K1)];
 /// FIPS build: no non-FIPS curve is provisioned.
 #[cfg(not(feature = "non-fips"))]
 const NON_FIPS_CURVES: &[(&str, RecommendedCurve)] = &[];
@@ -1057,13 +1068,20 @@ async fn provision_ec_curve(
     provisioned: &mut ProvisionedKeys,
 ) -> KmsCliResult<()> {
     let vendor_id = kms_rest_client.config.vendor_id.as_str();
-    let request =
-        create_ec_key_pair_request(vendor_id, None, [CAPABILITIES_TAG], curve, false, None)
-            .map_err(|e| {
-                KmsCliError::Default(format!(
-                    "failed building the {curve:?} key pair request: {e}"
-                ))
-            })?;
+    let request = create_ec_key_pair_request(
+        vendor_id,
+        None,
+        [CAPABILITIES_TAG],
+        curve,
+        EcKeyUsage::SignAndKeyAgreement,
+        false,
+        None,
+    )
+    .map_err(|e| {
+        KmsCliError::Default(format!(
+            "failed building the {curve:?} key pair request: {e}"
+        ))
+    })?;
     let response = kms_rest_client
         .create_key_pair(request)
         .await
@@ -1181,7 +1199,10 @@ fn find_key_pair(
 
 /// `C_FindObjectsInit`/`C_FindObjects`/`C_FindObjectsFinal` for a single object
 /// matching `class` and `CKA_ID == id`.
-#[expect(unsafe_code)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
+#[expect(
+    unsafe_code,
+    reason = "PKCS#11 C_* calls through the loaded module function table"
+)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
 fn find_object_by_id(
     func_list: &CK_FUNCTION_LIST,
     session: CK_SESSION_HANDLE,
@@ -1236,10 +1257,16 @@ fn find_object_by_id(
 
 const AES_IV_SIZE: usize = 16;
 const AES_GCM_IV_SIZE: usize = 12;
+/// Why a caller-IV AES-GCM/GMAC check is skipped in a FIPS build.
+const CALLER_IV_SKIP_REASON: &str = "the IV of an AES-GCM encryption must be generated by the FIPS module (IG C.H); built without \
+     --features non-fips";
 
 /// `CKM_AES_KEY_GEN` (via `C_GenerateKey`) + `CKM_AES_CBC` / `CKM_AES_CBC_PAD` /
 /// `CKM_AES_GCM` round-trip encrypt/decrypt.
-#[expect(unsafe_code)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
+#[expect(
+    unsafe_code,
+    reason = "PKCS#11 C_* calls through the loaded module function table"
+)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
 fn run_aes_checks(
     func_list: &CK_FUNCTION_LIST,
     session: CK_SESSION_HANDLE,
@@ -1261,6 +1288,8 @@ fn run_aes_checks(
                 ("CKM_AES_CBC", "encrypt/decrypt round-trip"),
                 ("CKM_AES_CBC_PAD", "encrypt/decrypt round-trip"),
                 ("CKM_AES_GCM", "encrypt/decrypt round-trip"),
+                ("CKM_AES_CMAC", "sign/verify round-trip"),
+                ("CKM_AES_GMAC", "sign/verify round-trip"),
             ] {
                 results.push(CheckResult {
                     name,
@@ -1297,20 +1326,52 @@ fn run_aes_checks(
             arbitrary_plaintext.as_slice(),
         ),
     ] {
-        let outcome = match aes_round_trip(
-            func_list,
-            session,
-            key_handle,
-            ck_mechanism,
-            iv_len,
-            plaintext,
-        ) {
-            Ok(()) => Outcome::Pass,
-            Err(e) => Outcome::Fail(e),
+        // `C_EncryptInit` hands the AES-GCM IV to the module: a FIPS build never encrypts with a
+        // caller IV (SP 800-38D §8.2, IG C.H); the `C_EncryptMessage` checks cover that case.
+        let outcome = if ck_mechanism == CKM_AES_GCM && !caller_gcm_iv_allowed() {
+            Outcome::Skip(CALLER_IV_SKIP_REASON.to_owned())
+        } else {
+            match aes_round_trip(
+                func_list,
+                session,
+                key_handle,
+                ck_mechanism,
+                iv_len,
+                plaintext,
+            ) {
+                Ok(()) => Outcome::Pass,
+                Err(e) => Outcome::Fail(e),
+            }
         };
         results.push(CheckResult {
             name,
             detail: "encrypt/decrypt round-trip".to_owned(),
+            outcome,
+        });
+    }
+
+    for (ck_mechanism, name) in [
+        (CKM_AES_CMAC, "CKM_AES_CMAC"),
+        (CKM_AES_GMAC, "CKM_AES_GMAC"),
+    ] {
+        // The GMAC signature is the tag of a caller-chosen IV: same rule as `CKM_AES_GCM`.
+        let outcome = if ck_mechanism == CKM_AES_GMAC && !caller_gcm_iv_allowed() {
+            Outcome::Skip(CALLER_IV_SKIP_REASON.to_owned())
+        } else {
+            match aes_mac_round_trip(
+                func_list,
+                session,
+                key_handle,
+                ck_mechanism,
+                arbitrary_plaintext,
+            ) {
+                Ok(()) => Outcome::Pass,
+                Err(e) => Outcome::Fail(e),
+            }
+        };
+        results.push(CheckResult {
+            name,
+            detail: "sign/verify round-trip".to_owned(),
             outcome,
         });
     }
@@ -1321,7 +1382,10 @@ fn run_aes_checks(
     }
 }
 
-#[expect(unsafe_code)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
+#[expect(
+    unsafe_code,
+    reason = "PKCS#11 C_* calls through the loaded module function table"
+)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
 fn generate_aes_key(
     func_list: &CK_FUNCTION_LIST,
     session: CK_SESSION_HANDLE,
@@ -1339,6 +1403,8 @@ fn generate_aes_key(
     let mut value_len: CK_ULONG = 32;
     let mut sensitive_true: CK_BBOOL = CK_TRUE;
     let mut extractable_true: CK_BBOOL = CK_TRUE;
+    // `CKA_SIGN` / `CKA_VERIFY` make the generated key usable with `CKM_AES_CMAC`.
+    let mut mac_true: CK_BBOOL = CK_TRUE;
     let label = "ckms-pkcs11-capabilities-aes";
     let mut template = [
         CK_ATTRIBUTE {
@@ -1366,6 +1432,16 @@ fn generate_aes_key(
             pValue: (&raw mut value_len).cast::<c_void>(),
             ulValueLen: ck_ulong(size_of::<CK_ULONG>())?,
         },
+        CK_ATTRIBUTE {
+            type_: pkcs11_sys::CKA_SIGN,
+            pValue: (&raw mut mac_true).cast::<c_void>(),
+            ulValueLen: ck_ulong(size_of::<CK_BBOOL>())?,
+        },
+        CK_ATTRIBUTE {
+            type_: pkcs11_sys::CKA_VERIFY,
+            pValue: (&raw mut mac_true).cast::<c_void>(),
+            ulValueLen: ck_ulong(size_of::<CK_BBOOL>())?,
+        },
     ];
 
     let mut key_handle: CK_OBJECT_HANDLE = 0;
@@ -1390,7 +1466,10 @@ fn generate_aes_key(
     Ok(key_handle)
 }
 
-#[expect(unsafe_code)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
+#[expect(
+    unsafe_code,
+    reason = "PKCS#11 C_* calls through the loaded module function table"
+)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
 fn aes_round_trip(
     func_list: &CK_FUNCTION_LIST,
     session: CK_SESSION_HANDLE,
@@ -1508,6 +1587,120 @@ fn aes_round_trip(
 
     if decrypted != plaintext {
         return Err("decrypted plaintext does not match the original".to_owned());
+    }
+    Ok(())
+}
+
+/// `CKM_AES_CMAC` / `CKM_AES_GMAC` sign/verify round-trip; a tampered signature must be
+/// `CKR_SIGNATURE_INVALID`. `CKM_AES_GMAC` takes a `CK_GCM_PARAMS` (12-byte IV, 128-bit tag, no
+/// AAD) and its signature is the tag.
+#[expect(
+    unsafe_code,
+    reason = "PKCS#11 C_* calls through the loaded module function table"
+)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
+fn aes_mac_round_trip(
+    func_list: &CK_FUNCTION_LIST,
+    session: CK_SESSION_HANDLE,
+    key_handle: CK_OBJECT_HANDLE,
+    mechanism_type: CK_MECHANISM_TYPE,
+    message: &[u8],
+) -> Result<(), String> {
+    let mut iv = [0x5A_u8; AES_GCM_IV_SIZE];
+    let mut gmac_params = CK_GCM_PARAMS {
+        pIv: iv.as_mut_ptr(),
+        ulIvLen: ck_ulong(iv.len())?,
+        ulIvBits: ck_ulong(iv.len() * 8)?,
+        pAAD: ptr::null_mut(),
+        ulAADLen: 0,
+        ulTagBits: 128,
+    };
+    let mut mechanism = if mechanism_type == CKM_AES_GMAC {
+        CK_MECHANISM {
+            mechanism: mechanism_type,
+            pParameter: (&raw mut gmac_params).cast::<c_void>(),
+            ulParameterLen: ck_ulong(size_of::<CK_GCM_PARAMS>())?,
+        }
+    } else {
+        CK_MECHANISM {
+            mechanism: mechanism_type,
+            pParameter: ptr::null_mut(),
+            ulParameterLen: 0,
+        }
+    };
+    let mut data = message.to_vec();
+    let data_len = ck_ulong(data.len())?;
+
+    let c_sign_init = func_list
+        .C_SignInit
+        .ok_or_else(|| "C_SignInit not present in function list".to_owned())?;
+    // SAFETY: `mechanism` and the GCM parameters it points to are live locals.
+    let rv = unsafe { c_sign_init(session, &raw mut mechanism, key_handle) };
+    if rv != CKR_OK {
+        return Err(format!("C_SignInit returned {} (0x{rv:08X})", ckr_name(rv)));
+    }
+    let c_sign = func_list
+        .C_Sign
+        .ok_or_else(|| "C_Sign not present in function list".to_owned())?;
+    let mut tag = vec![0_u8; 16];
+    let mut tag_len = ck_ulong(tag.len())?;
+    // SAFETY: `data` holds `data_len` bytes; `tag` holds `tag_len` writable bytes.
+    let rv = unsafe {
+        c_sign(
+            session,
+            data.as_mut_ptr(),
+            data_len,
+            tag.as_mut_ptr(),
+            &raw mut tag_len,
+        )
+    };
+    if rv != CKR_OK {
+        return Err(format!("C_Sign returned {} (0x{rv:08X})", ckr_name(rv)));
+    }
+    tag.truncate(ck_usize(tag_len)?);
+    if tag.len() != 16 {
+        return Err(format!("expected a 16-byte MAC, got {} bytes", tag.len()));
+    }
+
+    let c_verify_init = func_list
+        .C_VerifyInit
+        .ok_or_else(|| "C_VerifyInit not present in function list".to_owned())?;
+    let c_verify = func_list
+        .C_Verify
+        .ok_or_else(|| "C_Verify not present in function list".to_owned())?;
+    let mut tampered = tag.clone();
+    if let Some(first) = tampered.first_mut() {
+        *first ^= 0xFF;
+    }
+    for (signature, expected) in [
+        (&mut tag, CKR_OK),
+        (&mut tampered, pkcs11_sys::CKR_SIGNATURE_INVALID),
+    ] {
+        // SAFETY: `mechanism` and the GCM parameters it points to are live locals.
+        let rv = unsafe { c_verify_init(session, &raw mut mechanism, key_handle) };
+        if rv != CKR_OK {
+            return Err(format!(
+                "C_VerifyInit returned {} (0x{rv:08X})",
+                ckr_name(rv)
+            ));
+        }
+        let signature_len = ck_ulong(signature.len())?;
+        // SAFETY: `data` holds `data_len` bytes; `signature` holds `signature_len` bytes.
+        let rv = unsafe {
+            c_verify(
+                session,
+                data.as_mut_ptr(),
+                data_len,
+                signature.as_mut_ptr(),
+                signature_len,
+            )
+        };
+        if rv != expected {
+            return Err(format!(
+                "C_Verify returned {} (0x{rv:08X}), expected {}",
+                ckr_name(rv),
+                ckr_name(expected)
+            ));
+        }
     }
     Ok(())
 }
@@ -1664,9 +1857,7 @@ fn run_ecdsa_checks(
 
 /// One-shot `CKM_EDDSA` sign/verify, plus the v3.0 message-based
 /// `C_MessageSignInit`/`C_SignMessage`/`C_MessageSignFinal` flow, for every
-/// provisioned `EdDSA` curve (Ed25519, Ed448) — both gated behind the `non-fips`
-/// feature, since neither curve is FIPS-approved.
-#[cfg(feature = "non-fips")]
+/// provisioned `EdDSA` curve (Ed25519, Ed448).
 fn run_eddsa_checks(
     func_list: &CK_FUNCTION_LIST,
     func_list_3_0: &CK_FUNCTION_LIST_3_0,
@@ -1720,33 +1911,11 @@ fn run_eddsa_checks(
     }
 }
 
-/// FIPS build: Ed25519/Ed448 are not FIPS-approved, so every `CKM_EDDSA` row is skipped.
-#[cfg(not(feature = "non-fips"))]
-fn run_eddsa_checks(
-    _func_list: &CK_FUNCTION_LIST,
-    _func_list_3_0: &CK_FUNCTION_LIST_3_0,
-    _slot_id: CK_SLOT_ID,
-    _handles: &[(&'static str, (CK_OBJECT_HANDLE, CK_OBJECT_HANDLE))],
-    results: &mut Vec<CheckResult>,
-) {
-    for label in ["Ed25519", "Ed448"] {
-        for detail in [
-            format!("sign/verify (one-shot, {label})"),
-            format!("C_MessageSignInit/C_SignMessage/C_MessageSignFinal ({label})"),
-        ] {
-            results.push(CheckResult {
-                name: "CKM_EDDSA",
-                detail,
-                outcome: Outcome::Skip(format!(
-                    "{label} is not FIPS-approved; built without --features non-fips"
-                )),
-            });
-        }
-    }
-}
-
 /// Generic `C_SignInit`/`C_Sign` + `C_VerifyInit`/`C_Verify` round trip.
-#[expect(unsafe_code)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
+#[expect(
+    unsafe_code,
+    reason = "PKCS#11 C_* calls through the loaded module function table"
+)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
 fn sign_verify(
     func_list: &CK_FUNCTION_LIST,
     slot_id: CK_SLOT_ID,
@@ -1779,7 +1948,10 @@ fn sign_verify(
     result
 }
 
-#[expect(unsafe_code)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
+#[expect(
+    unsafe_code,
+    reason = "PKCS#11 C_* calls through the loaded module function table"
+)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
 fn sign_verify_on_session(
     func_list: &CK_FUNCTION_LIST,
     session: CK_SESSION_HANDLE,
@@ -1868,8 +2040,10 @@ fn sign_verify_on_session(
 }
 
 /// v3.0 message-based `EdDSA` sign, then one-shot verify, on a dedicated session.
-#[cfg(feature = "non-fips")]
-#[expect(unsafe_code)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
+#[expect(
+    unsafe_code,
+    reason = "PKCS#11 C_* calls through the loaded module function table"
+)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
 fn eddsa_message_sign_verify(
     func_list: &CK_FUNCTION_LIST,
     func_list_3_0: &CK_FUNCTION_LIST_3_0,
@@ -1896,8 +2070,10 @@ fn eddsa_message_sign_verify(
     result
 }
 
-#[cfg(feature = "non-fips")]
-#[expect(unsafe_code)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
+#[expect(
+    unsafe_code,
+    reason = "PKCS#11 C_* calls through the loaded module function table"
+)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
 fn eddsa_message_sign_verify_on_session(
     func_list: &CK_FUNCTION_LIST,
     func_list_3_0: &CK_FUNCTION_LIST_3_0,
@@ -2019,7 +2195,10 @@ fn eddsa_message_sign_verify_on_session(
 /// in practice, but is reported as a genuine ❌ Fail rather than silently
 /// ignored if it ever does (e.g. after a future provider change adds a new
 /// mechanism this tool doesn't know how to exercise yet).
-#[expect(unsafe_code)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
+#[expect(
+    unsafe_code,
+    reason = "PKCS#11 C_* calls through the loaded module function table"
+)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
 fn probe_mechanism_info(
     func_list: &CK_FUNCTION_LIST,
     slot_id: CK_SLOT_ID,
@@ -2150,7 +2329,10 @@ struct FunctionProbeCtx<'a> {
 /// without ever being invoked; `REUSED_FUNCTIONS` are reported `Pass`/`Fail`
 /// based on whether any deep mechanism check that used them succeeded; every
 /// other function gets a single, real, minimal-precondition shallow call.
-#[expect(unsafe_code)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
+#[expect(
+    unsafe_code,
+    reason = "PKCS#11 C_* calls through the loaded module function table"
+)] // FFI into the dlopen'ed PKCS#11 provider (#1166)
 fn run_function_coverage(
     func_list: &CK_FUNCTION_LIST,
     func_list_3_0: &CK_FUNCTION_LIST_3_0,
@@ -2222,11 +2404,11 @@ fn run_function_coverage(
         rsa,
     };
     shallow_probe_functions(&ctx, func_list_3_0, token, &mut rows);
-    if object != 0 {
-        if let Some(c_destroy) = func_list.C_DestroyObject {
-            // SAFETY: `object` was just created above by `generate_aes_key`.
-            let _ = unsafe { c_destroy(session, object) };
-        }
+    if object != 0
+        && let Some(c_destroy) = func_list.C_DestroyObject
+    {
+        // SAFETY: `object` was just created above by `generate_aes_key`.
+        let _ = unsafe { c_destroy(session, object) };
     }
 
     rows
@@ -2262,7 +2444,10 @@ macro_rules! probe_call {
 /// pointer/length pairs below are valid for the duration of the call" is
 /// required. Functions with a spec-mandated non-`CKR_OK` "working" response
 /// (`C_GetFunctionStatus`, `C_CancelFunction`) use an overridden `expected_ok`.
-#[expect(unsafe_code)] // FFI probes into the dlopen'ed PKCS#11 provider (#1166)
+#[expect(
+    unsafe_code,
+    reason = "PKCS#11 C_* calls through the loaded module function table"
+)] // FFI probes into the dlopen'ed PKCS#11 provider (#1166)
 fn shallow_probe_functions(
     ctx: &FunctionProbeCtx,
     func_list_3_0: &CK_FUNCTION_LIST_3_0,
@@ -2350,11 +2535,11 @@ fn shallow_probe_functions(
                 &raw mut handle,
             );
             push_probe(rows, "C_CreateObject", rv, CKR_OK);
-            if rv == CKR_OK {
-                if let Some(c_destroy) = f.C_DestroyObject {
-                    // SAFETY: `handle` was just created above.
-                    let _ = unsafe { c_destroy(session, handle) };
-                }
+            if rv == CKR_OK
+                && let Some(c_destroy) = f.C_DestroyObject
+            {
+                // SAFETY: `handle` was just created above.
+                let _ = unsafe { c_destroy(session, handle) };
             }
             Ok(())
         })();

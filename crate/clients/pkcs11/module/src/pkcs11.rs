@@ -17,19 +17,23 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#![allow(clippy::as_conversions)]
-#![allow(clippy::significant_drop_in_scrutinee)]
+#![expect(
+    unsafe_code,
+    non_snake_case,
+    reason = "PKCS#11 C ABI entry points with spec-mandated names"
+)]
 
 use std::{
     cmp,
     mem::size_of,
+    panic::{AssertUnwindSafe, catch_unwind},
     slice,
     sync::atomic::{AtomicBool, Ordering},
 };
 
 use cosmian_logger::{debug, error, info, trace};
 use pkcs11_sys::{
-    CK_ATTRIBUTE_PTR, CK_BBOOL, CK_BYTE, CK_BYTE_PTR, CK_C_INITIALIZE_ARGS_PTR, CK_FLAGS,
+    CK_ATTRIBUTE_PTR, CK_BBOOL, CK_BYTE, CK_BYTE_PTR, CK_C_INITIALIZE_ARGS, CK_FLAGS,
     CK_FUNCTION_LIST, CK_FUNCTION_LIST_3_0, CK_GCM_MESSAGE_PARAMS, CK_INFO, CK_INFO_PTR,
     CK_INTERFACE, CK_MECHANISM_INFO, CK_MECHANISM_INFO_PTR, CK_MECHANISM_PTR, CK_MECHANISM_TYPE,
     CK_MECHANISM_TYPE_PTR, CK_NOTIFY, CK_OBJECT_HANDLE, CK_OBJECT_HANDLE_PTR, CK_RV,
@@ -40,9 +44,9 @@ use pkcs11_sys::{
     CKF_MESSAGE_SIGN, CKF_PROTECTED_AUTHENTICATION_PATH, CKF_RNG, CKF_RW_SESSION,
     CKF_SERIAL_SESSION, CKF_SIGN, CKF_TOKEN_INITIALIZED, CKF_TOKEN_PRESENT,
     CKF_USER_PIN_INITIALIZED, CKF_VERIFY, CKG_GENERATE_RANDOM, CKG_NO_GENERATE, CKM_AES_CBC,
-    CKM_AES_CBC_PAD, CKM_AES_GCM, CKM_AES_KEY_GEN, CKM_EDDSA, CKR_OK, CKS_RO_USER_FUNCTIONS,
-    CKS_RW_USER_FUNCTIONS, CKU_CONTEXT_SPECIFIC, CKU_SO, CKU_USER, CRYPTOKI_VERSION_MAJOR,
-    CRYPTOKI_VERSION_MINOR,
+    CKM_AES_CBC_PAD, CKM_AES_CMAC, CKM_AES_GCM, CKM_AES_GMAC, CKM_AES_KEY_GEN, CKM_EDDSA, CKR_OK,
+    CKS_RO_USER_FUNCTIONS, CKS_RW_USER_FUNCTIONS, CKU_CONTEXT_SPECIFIC, CKU_SO, CKU_USER,
+    CRYPTOKI_VERSION_MAJOR, CRYPTOKI_VERSION_MINOR,
 };
 use zeroize::Zeroizing;
 
@@ -50,14 +54,17 @@ use crate::{
     MResultHelper, ModuleError, ModuleResult,
     core::{
         attribute::{AttributeType, Attributes},
-        mechanism::{Mechanism, SUPPORTED_SIGNATURE_MECHANISMS, parse_mechanism},
+        mechanism::{
+            AES_MAC_KEY_SIZE_RANGE, Mechanism, SUPPORTED_SIGNATURE_MECHANISMS, parse_mechanism,
+        },
         object::Object,
     },
     objects_store::OBJECTS_STORE,
     sessions::{self, Session},
     traits::{
-        DecryptContext, EncryptContext, EncryptionAlgorithm, SignContext, SignOperation,
-        VerifyContext, backend, clear_backend, invoke_login_fn, use_pin_as_access_token,
+        DecryptContext, EncryptContext, EncryptionAlgorithm, MacContext, SignContext,
+        SignOperation, VerifyContext, backend, clear_backend, invoke_login_fn,
+        use_pin_as_access_token,
     },
 };
 
@@ -66,6 +73,26 @@ pub(crate) const SLOT_DESCRIPTION: &[u8; 64] =
 pub const SLOT_ID: CK_SLOT_ID = 1;
 
 pub(crate) static INITIALIZED: AtomicBool = AtomicBool::new(false);
+
+static FAULTED: AtomicBool = AtomicBool::new(false);
+
+/// Contains unwinding panics and permanently rejects work after one occurs.
+/// Captured state and the panic payload are abandoned, not dropped or reused;
+/// already-admitted calls can have partial effects. Aborts and invalid pointers remain fatal.
+pub fn ffi_guard(operation: impl FnOnce() -> CK_RV) -> CK_RV {
+    if FAULTED.load(Ordering::SeqCst) {
+        return pkcs11_sys::CKR_GENERAL_ERROR;
+    }
+    match catch_unwind(AssertUnwindSafe(operation)) {
+        Ok(CKR_OK) if FAULTED.load(Ordering::SeqCst) => pkcs11_sys::CKR_GENERAL_ERROR,
+        Ok(result) => result,
+        Err(payload) => {
+            FAULTED.store(true, Ordering::SeqCst);
+            std::mem::forget(payload);
+            pkcs11_sys::CKR_GENERAL_ERROR
+        }
+    }
+}
 
 pub(crate) fn result_to_rv<F>(name: &str, f: F) -> CK_RV
 where
@@ -83,18 +110,31 @@ where
 #[macro_export]
 macro_rules! cryptoki_fn {
     (fn $name:ident ( $($arg:ident : $type:ty),* $(,)?) $body:block) => {
-        #[tracing::instrument(level = tracing::Level::TRACE, ret)]
         #[unsafe(no_mangle)]
-        pub extern "C" fn $name($($arg: $type),*) -> CK_RV {
-            result_to_rv(stringify!($name), || $body)
+        pub extern "C" fn $name($($arg: $type),*) -> pkcs11_sys::CK_RV {
+            #[tracing::instrument(level = tracing::Level::TRACE, ret)]
+            fn $name(($($arg,)*): ($($type,)*)) -> pkcs11_sys::CK_RV {
+                $crate::pkcs11::result_to_rv(stringify!($name), || $body)
+            }
+            $crate::pkcs11::ffi_guard(|| $name(($($arg,)*)))
         }
     };
     (unsafe fn $name:ident ( $($arg:ident : $type:ty),* $(,)?) $body:block) => {
-        #[tracing::instrument(level = tracing::Level::TRACE, ret)]
+        /// PKCS#11 entry point.
+        ///
+        /// # Safety
+        ///
+        /// Pointer arguments must satisfy the contract of the PKCS#11 function of the same name.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $type),*) -> pkcs11_sys::CK_RV {
-            use $crate::pkcs11::result_to_rv;
-            result_to_rv(stringify!($name), || $body)
+            #[tracing::instrument(level = tracing::Level::TRACE, ret)]
+            unsafe fn $name(($($arg,)*): ($($type,)*)) -> pkcs11_sys::CK_RV {
+                $crate::pkcs11::result_to_rv(stringify!($name), || $body)
+            }
+            $crate::pkcs11::ffi_guard(|| {
+                // SAFETY: the caller supplies the PKCS#11 operation's required pointer preconditions.
+                unsafe { $name(($($arg,)*)) }
+            })
         }
     };
 }
@@ -453,7 +493,6 @@ pub unsafe fn interface_name_matches(ptr: CK_UTF8CHAR_PTR) -> bool {
             // compared equal to `PKCS11_INTERFACE_NAME`'s — all of which are non-NUL, the
             // terminator being the final element. The caller's first NUL is therefore at `index`
             // or later, so this byte is within the range the caller guarantees is readable.
-            #[expect(unsafe_code)]
             let actual = unsafe { *ptr.add(index) };
             actual == *expected
         })
@@ -482,7 +521,7 @@ pub static mut PKCS11_INTERFACE_V3_0: CK_INTERFACE = CK_INTERFACE {
 cryptoki_fn!(
     fn C_Initialize(pInitArgs: CK_VOID_PTR) {
         if !pInitArgs.is_null() {
-            let args = unsafe { *(pInitArgs as CK_C_INITIALIZE_ARGS_PTR) };
+            let args = unsafe { *pInitArgs.cast::<CK_C_INITIALIZE_ARGS>() };
             if !args.pReserved.is_null() {
                 return Err(ModuleError::BadArguments(
                     "C_Initialize: pReserved is not null".to_owned(),
@@ -547,7 +586,6 @@ cryptoki_fn!(
                 if *pulCount < 1 {
                     return Err(ModuleError::BufferTooSmall);
                 }
-                // TODO: this should be an array.
                 *pSlotList = SLOT_ID;
             }
             *pulCount = 1;
@@ -613,7 +651,6 @@ cryptoki_fn!(
             ulFreePublicMemory: CK_UNAVAILABLE_INFORMATION,
             ulTotalPrivateMemory: CK_UNAVAILABLE_INFORMATION,
             ulFreePrivateMemory: CK_UNAVAILABLE_INFORMATION,
-            // TODO: populate all fields.
             ..Default::default()
         };
         unsafe {
@@ -632,16 +669,17 @@ cryptoki_fn!(
         initialized!();
         not_null!(pulCount, "C_GetMechanismList: pulCount");
         valid_slot!(slotID);
+        let mechanism_count = CK_ULONG::try_from(SUPPORTED_SIGNATURE_MECHANISMS.len())?;
         unsafe {
             if !pMechanismList.is_null() {
                 if (usize::try_from(*pulCount)?) < SUPPORTED_SIGNATURE_MECHANISMS.len() {
-                    *pulCount = SUPPORTED_SIGNATURE_MECHANISMS.len() as CK_ULONG;
+                    *pulCount = mechanism_count;
                     return Err(ModuleError::BufferTooSmall);
                 }
                 slice::from_raw_parts_mut(pMechanismList, SUPPORTED_SIGNATURE_MECHANISMS.len())
                     .copy_from_slice(SUPPORTED_SIGNATURE_MECHANISMS);
             }
-            *pulCount = SUPPORTED_SIGNATURE_MECHANISMS.len() as CK_ULONG;
+            *pulCount = mechanism_count;
         }
         Ok(())
     }
@@ -671,9 +709,16 @@ cryptoki_fn!(
             CKM_EDDSA => CKF_SIGN | CKF_VERIFY | CKF_MESSAGE_SIGN,
             _ => CKF_SIGN | CKF_VERIFY,
         };
+        // PKCS#11 reports the AES MAC key sizes in bytes.
+        let (min_key_size, max_key_size) = if matches!(mechType, CKM_AES_CMAC | CKM_AES_GMAC) {
+            AES_MAC_KEY_SIZE_RANGE
+        } else {
+            (0, 0)
+        };
         let info = CK_MECHANISM_INFO {
             flags,
-            ..Default::default()
+            ulMinKeySize: min_key_size,
+            ulMaxKeySize: max_key_size,
         };
         unsafe {
             *pInfo = info;
@@ -731,7 +776,7 @@ cryptoki_fn!(
         if flags & CKF_SERIAL_SESSION == 0 {
             return Err(ModuleError::SessionParallelNotSupported);
         }
-        let handle = sessions::create(flags);
+        let handle = sessions::create(flags)?;
         // phSession may be in a packed Oracle struct (misaligned) — use write_unaligned
         // to avoid Rust's debug-mode alignment panic in write_volatile/write.
         unsafe {
@@ -904,7 +949,6 @@ fn parse_utf8_argument(
         )));
     }
     // SAFETY: PKCS#11 requires callers to provide `len` readable bytes when `ptr` is non-null.
-    #[expect(unsafe_code)]
     let bytes = unsafe { slice::from_raw_parts(ptr, len) };
     std::str::from_utf8(bytes)
         .map(|value| Some(Zeroizing::new(value.to_owned())))
@@ -1029,8 +1073,11 @@ cryptoki_fn!(
             };
             // PKCS#11 §5.7: process every attribute, then report CKR_BUFFER_TOO_SMALL if
             // any caller buffer was too small (its ulValueLen is set to
-            // CK_UNAVAILABLE_INFORMATION and nothing is written to it).
+            // CK_UNAVAILABLE_INFORMATION and nothing is written to it). A sensitive
+            // attribute (`CKA_VALUE` of a sensitive/non-extractable key) is handled the same
+            // way, but reports CKR_ATTRIBUTE_SENSITIVE, which takes precedence.
             let mut buffer_too_small = false;
+            let mut attribute_sensitive = false;
             for attribute in template.iter_mut() {
                 let type_: AttributeType = attribute.type_.try_into().map_err(|e| {
                     let attribute_type = attribute.type_;
@@ -1049,11 +1096,19 @@ cryptoki_fn!(
                     hObject,
                     type_.to_string(),
                 );
-                if let Some(value) = object.attribute(type_)? {
+                let attribute_value = match object.attribute(type_) {
+                    Err(ModuleError::AttributeSensitive) => {
+                        attribute.ulValueLen = CK_UNAVAILABLE_INFORMATION;
+                        attribute_sensitive = true;
+                        continue;
+                    }
+                    other => other?,
+                };
+                if let Some(value) = attribute_value {
                     let value = value.as_raw_value();
                     if attribute.pValue.is_null() {
                         // Size query: report the required length only.
-                        attribute.ulValueLen = value.len() as CK_ULONG;
+                        attribute.ulValueLen = CK_ULONG::try_from(value.len())?;
                         continue;
                     }
                     // Compare against the caller's buffer size *before* overwriting
@@ -1069,10 +1124,13 @@ cryptoki_fn!(
                         slice::from_raw_parts_mut(attribute.pValue.cast::<u8>(), value.len())
                     }
                     .copy_from_slice(&value);
-                    attribute.ulValueLen = value.len() as CK_ULONG;
+                    attribute.ulValueLen = CK_ULONG::try_from(value.len())?;
                 } else {
                     attribute.ulValueLen = CK_UNAVAILABLE_INFORMATION;
                 }
+            }
+            if attribute_sensitive {
+                return Err(ModuleError::AttributeSensitive);
             }
             if buffer_too_small {
                 return Err(ModuleError::BufferTooSmall);
@@ -1175,8 +1233,9 @@ cryptoki_fn!(
                     core::ptr::write_unaligned(phObject.add(i), handle);
                 }
             }
+            let object_count = CK_ULONG::try_from(max_objects)?;
             unsafe {
-                core::ptr::write_unaligned(pulObjectCount, max_objects as CK_ULONG);
+                core::ptr::write_unaligned(pulObjectCount, object_count);
             }
             Ok(())
         })
@@ -1428,23 +1487,39 @@ cryptoki_fn!(
         valid_session!(hSession);
         not_null!(pMechanism, "C_SignInit: pMechanism");
         sessions::session(hSession, |session| -> ModuleResult<()> {
-            if session.sign_ctx.is_some() {
+            if session.sign_ctx.is_some() || session.mac_sign_ctx.is_some() {
                 return Err(ModuleError::OperationActive);
             }
             let find_ctx = OBJECTS_STORE.read()?;
             // .map_err(|_| ModuleError::OperationNotInitialized(hSession))?;
             let object = find_ctx.get_using_handle(hKey);
-            let Some(Object::PrivateKey(private_key)) = object.as_deref() else {
-                return Err(ModuleError::KeyHandleInvalid(hKey));
-            };
-            let mechanism = unsafe { parse_mechanism(pMechanism.read()) }?;
-            session.sign_ctx = Some(SignContext {
-                algorithm: mechanism.try_into()?,
-                private_key: private_key.clone(),
-                operation: SignOperation::Classic,
-                payload: None,
-                pending_signature: None,
-            });
+            match object.as_deref() {
+                Some(Object::PrivateKey(private_key)) => {
+                    // SAFETY: `pMechanism` is non-null (checked above) and points to a
+                    // caller-owned `CK_MECHANISM`; `parse_mechanism` validates
+                    // `pParameter`/`ulParameterLen`.
+                    let mechanism = unsafe { parse_mechanism(pMechanism.read()) }?;
+                    session.sign_ctx = Some(SignContext {
+                        algorithm: mechanism.try_into()?,
+                        private_key: private_key.clone(),
+                        operation: SignOperation::Classic,
+                        payload: None,
+                        pending_signature: None,
+                    });
+                }
+                Some(Object::SymmetricKey(key)) => {
+                    // SAFETY: `pMechanism` is non-null (checked above) and points to a
+                    // caller-owned `CK_MECHANISM`; `parse_mechanism` validates
+                    // `pParameter`/`ulParameterLen`.
+                    let mechanism = unsafe { parse_mechanism(pMechanism.read()) }?;
+                    session.mac_sign_ctx = Some(MacContext {
+                        remote_object_id: key.remote_id().to_owned(),
+                        algorithm: mechanism.try_into()?,
+                        payload: None,
+                    });
+                }
+                _ => return Err(ModuleError::KeyHandleInvalid(hKey)),
+            }
             Ok(())
         })
     }
@@ -1481,6 +1556,16 @@ cryptoki_fn!(
         valid_session!(hSession);
         not_null!(pPart, "C_SignUpdate: pPart");
         sessions::session(hSession, |session| -> ModuleResult<()> {
+            // SAFETY: `pPart` is non-null (checked above) and the caller guarantees
+            // `ulPartLen` readable bytes for the duration of the call.
+            let part = unsafe { slice::from_raw_parts(pPart, usize::try_from(ulPartLen)?) };
+            if let Some(mac_ctx) = session.mac_sign_ctx.as_mut() {
+                mac_ctx
+                    .payload
+                    .get_or_insert(vec![])
+                    .extend_from_slice(part);
+                return Ok(());
+            }
             let Some(sign_ctx) = session.sign_ctx.as_mut() else {
                 return Err(ModuleError::OperationNotInitialized(hSession));
             };
@@ -1490,11 +1575,7 @@ cryptoki_fn!(
             sign_ctx
                 .payload
                 .get_or_insert(vec![])
-                // SAFETY: `pPart` is non-null (checked above) and the caller guarantees
-                // `ulPartLen` readable bytes for the duration of the call.
-                .extend_from_slice(unsafe {
-                    slice::from_raw_parts(pPart, usize::try_from(ulPartLen)?)
-                });
+                .extend_from_slice(part);
             Ok(())
         })
     }
@@ -1549,17 +1630,31 @@ cryptoki_fn!(
         sessions::session(hSession, |session| -> ModuleResult<()> {
             let find_ctx = OBJECTS_STORE.read()?;
             let object = find_ctx.get_using_handle(hKey);
-            let Some(Object::PublicKey(public_key)) = object.as_deref() else {
-                return Err(ModuleError::KeyHandleInvalid(hKey));
-            };
-            // SAFETY: `pMechanism` is non-null (checked above) and points to a caller-owned
-            // `CK_MECHANISM`; `parse_mechanism` validates `pParameter`/`ulParameterLen`.
-            let mechanism = unsafe { parse_mechanism(pMechanism.read()) }?;
-            session.verify_ctx = Some(VerifyContext {
-                algorithm: mechanism.try_into()?,
-                public_key: public_key.clone(),
-                payload: None,
-            });
+            match object.as_deref() {
+                Some(Object::PublicKey(public_key)) => {
+                    // SAFETY: `pMechanism` is non-null (checked above) and points to a
+                    // caller-owned `CK_MECHANISM`; `parse_mechanism` validates
+                    // `pParameter`/`ulParameterLen`.
+                    let mechanism = unsafe { parse_mechanism(pMechanism.read()) }?;
+                    session.mac_verify_ctx = None;
+                    session.verify_ctx = Some(VerifyContext {
+                        algorithm: mechanism.try_into()?,
+                        public_key: public_key.clone(),
+                        payload: None,
+                    });
+                }
+                Some(Object::SymmetricKey(key)) => {
+                    // SAFETY: as above.
+                    let mechanism = unsafe { parse_mechanism(pMechanism.read()) }?;
+                    session.verify_ctx = None;
+                    session.mac_verify_ctx = Some(MacContext {
+                        remote_object_id: key.remote_id().to_owned(),
+                        algorithm: mechanism.try_into()?,
+                        payload: None,
+                    });
+                }
+                _ => return Err(ModuleError::KeyHandleInvalid(hKey)),
+            }
             Ok(())
         })
     }
@@ -1594,11 +1689,14 @@ cryptoki_fn!(
         valid_session!(hSession);
         not_null!(pPart, "C_VerifyUpdate: pPart");
         sessions::session(hSession, |session| -> ModuleResult<()> {
-            let Some(verify_ctx) = session.verify_ctx.as_mut() else {
+            let payload = if let Some(mac_ctx) = session.mac_verify_ctx.as_mut() {
+                &mut mac_ctx.payload
+            } else if let Some(verify_ctx) = session.verify_ctx.as_mut() {
+                &mut verify_ctx.payload
+            } else {
                 return Err(ModuleError::OperationNotInitialized(hSession));
             };
-            verify_ctx
-                .payload
+            payload
                 .get_or_insert(vec![])
                 // SAFETY: `pPart` is non-null (checked above) and the caller guarantees
                 // `ulPartLen` readable bytes for the duration of the call.
@@ -2143,7 +2241,7 @@ cryptoki_fn!(
         valid_session!(hSession);
         not_null!(pMechanism, "C_MessageSignInit: pMechanism");
         sessions::session(hSession, |session| -> ModuleResult<()> {
-            if session.sign_ctx.is_some() {
+            if session.sign_ctx.is_some() || session.mac_sign_ctx.is_some() {
                 return Err(ModuleError::OperationActive);
             }
             let object_store = OBJECTS_STORE.read()?;
@@ -2271,7 +2369,6 @@ cryptoki_fn_not_supported!(
 cryptoki_fn_not_supported!(C_MessageVerifyFinal, hSession: CK_SESSION_HANDLE);
 
 #[cfg(test)]
-#[expect(unsafe_code)]
 mod tests {
     use super::{PKCS11_INTERFACE_NAME, interface_name_matches};
 

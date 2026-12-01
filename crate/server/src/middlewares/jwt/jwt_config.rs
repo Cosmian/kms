@@ -102,9 +102,41 @@ where
     deserializer.deserialize_any(AudVisitor)
 }
 
+fn deserialize_bool_or_string<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct BoolVisitor;
+
+    impl Visitor<'_> for BoolVisitor {
+        type Value = Option<bool>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("a boolean, \"true\", \"false\", or null")
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            v.parse::<bool>().map(Some).map_err(E::custom)
+        }
+    }
+
+    deserializer.deserialize_any(BoolVisitor)
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct UserClaim {
     pub email: Option<String>,
+    /// Whether the issuer has verified the email address used as the identity.
+    #[serde(default, deserialize_with = "deserialize_bool_or_string")]
+    pub email_verified: Option<bool>,
     pub iss: Option<String>,
     pub sub: Option<String>,
     #[serde(deserialize_with = "deserialize_aud")]
@@ -232,6 +264,8 @@ impl JwtTokenHeaders {
 pub struct JwtConfig {
     pub jwt_issuer_uri: String,
     pub jwt_audience: Option<Vec<String>>,
+    /// Namespace for secondary identity providers and whitelisted KACLS issuers; absent for the primary provider.
+    pub issuer_namespace: Option<String>,
     pub jwks: Arc<JwksManager>,
     /// When `true`, a token from this issuer that has no `email` claim is authenticated
     /// using its `sub` claim, provided `sub` starts with `spiffe://` (SPIFFE JWT-SVID).
@@ -362,7 +396,6 @@ impl JwtConfig {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod jwt_headers_tests {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
@@ -416,7 +449,7 @@ mod jwt_headers_tests {
                 .err()
                 .map_or_else(String::new, |error| error.to_string())
         };
-        assert!(check(r#"{"alg":"RS256"}"#).is_empty());
+        assert_eq!(check(r#"{"alg":"RS256"}"#), "");
         assert!(check(r#"{"alg":"RS256","crit":["exp"]}"#).contains("critical"));
         assert!(check(r#"{"alg":"RS256","cty":"JWT"}"#).contains("Nested"));
     }
@@ -426,7 +459,10 @@ mod jwt_headers_tests {
     fn nested_jwt_is_rejected() {
         assert!(rejection(r#"{"alg":"RS256","kid":"k1","cty":"jwt"}"#).contains("Nested"));
         // other content types are not nested JWTs
-        assert!(rejection(r#"{"alg":"RS256","kid":"k1","cty":"application/json"}"#).is_empty());
+        assert_eq!(
+            rejection(r#"{"alg":"RS256","kid":"k1","cty":"application/json"}"#),
+            ""
+        );
     }
 
     /// Embedded key material and unknown parameters do not affect validation.
@@ -450,11 +486,6 @@ mod jwt_headers_tests {
 
 #[cfg(test)]
 #[cfg(not(feature = "insecure"))]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::assertions_on_result_states
-)]
 mod tests {
     use jsonwebtoken::Algorithm;
 
@@ -500,19 +531,19 @@ mod tests {
             ALLOWED_JWT_ALGORITHMS.contains(&Algorithm::RS256),
             "RS256 must be in the allowlist"
         );
-        assert!(check_alg(Algorithm::RS256).is_ok());
+        check_alg(Algorithm::RS256).unwrap();
     }
 
     #[test]
     fn a05_es256_is_accepted() {
         assert!(ALLOWED_JWT_ALGORITHMS.contains(&Algorithm::ES256));
-        assert!(check_alg(Algorithm::ES256).is_ok());
+        check_alg(Algorithm::ES256).unwrap();
     }
 
     #[test]
     fn a06_ps256_is_accepted() {
         assert!(ALLOWED_JWT_ALGORITHMS.contains(&Algorithm::PS256));
-        assert!(check_alg(Algorithm::PS256).is_ok());
+        check_alg(Algorithm::PS256).unwrap();
     }
 
     /// Full coverage: every algorithm in the allowlist must be accepted.
@@ -528,7 +559,6 @@ mod tests {
 
     /// Error message quality: rejection must mention "not permitted".
     #[test]
-    #[allow(clippy::unwrap_used)]
     fn rejection_error_message_quality() {
         let result = check_alg(Algorithm::HS256);
         assert!(result.is_err());

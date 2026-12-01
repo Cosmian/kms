@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use cosmian_kmip::{kmip_0::kmip_types::State, kmip_2_1::KmipOperation};
 use cosmian_kms_interfaces::UserId;
+use cosmian_logger::reexport::tracing;
 
 use super::Database;
 use crate::{
@@ -126,7 +127,7 @@ impl Database {
             .permissions
             .get_crypto_officer_activation_by(user)
             .await?;
-        self.verify_ceremony_record(sealed_opt, "crypto_officer")
+        self.verify_ceremony_record(sealed_opt, "crypto_officer", user)
     }
 
     /// Revoke `activated_by`'s active Crypto Officer ceremony record.
@@ -183,6 +184,28 @@ impl Database {
     }
 }
 
+impl Database {
+    // ── Web UI session revocation ───────────────────────────────────────────
+
+    /// Revoke the Web UI session `sid` until `expires_at` (Unix seconds) for every KMS
+    /// instance sharing this database; entries already expired at `now` are dropped. A
+    /// session already expired at `now` needs no entry.
+    pub async fn revoke_ui_session(&self, sid: &str, expires_at: i64, now: i64) -> DbResult<()> {
+        if expires_at <= now {
+            return Ok(());
+        }
+        Ok(self
+            .permissions
+            .revoke_ui_session(sid, expires_at, now)
+            .await?)
+    }
+
+    /// Whether the Web UI session `sid` was revoked by any KMS instance.
+    pub async fn is_ui_session_revoked(&self, sid: &str) -> DbResult<bool> {
+        Ok(self.permissions.is_ui_session_revoked(sid).await?)
+    }
+}
+
 /// Private helpers for ceremony record encryption.
 impl Database {
     /// Seal a ceremony payload for a given role.
@@ -208,9 +231,19 @@ impl Database {
         keys.seal(&payload, role)
     }
 
-    /// Verify sealed record integrity. Returns `true` if a valid sealed record exists,
-    /// `false` if no record, or `Err` if the record is tampered.
-    fn verify_ceremony_record(&self, sealed_opt: Option<String>, role: &str) -> DbResult<bool> {
+    /// Verify sealed record integrity. Returns `true` if a valid sealed record exists and
+    /// verifies against this node's `ceremony_keys` and was sealed for `user`, `false` if no
+    /// record exists, **or** if the record fails GCM verification (a tampered record, or — in a
+    /// multi-region deployment — a replicated record sealed with a different
+    /// `ceremony_secret`/`ceremony_key_id` than this node's), **or** if it was sealed for another
+    /// user (a record moved between rows), or `Err` only for a genuine local misconfiguration
+    /// (`ceremony_keys` unset).
+    fn verify_ceremony_record(
+        &self,
+        sealed_opt: Option<String>,
+        role: &str,
+        user: &str,
+    ) -> DbResult<bool> {
         match sealed_opt {
             None => Ok(false),
             Some(sealed) => {
@@ -219,10 +252,137 @@ impl Database {
                         "ceremony_secret not configured: cannot verify ceremony record".to_owned(),
                     )
                 })?;
-                // Unseal verifies GCM tag — tampered records produce Err here.
-                keys.unseal(&sealed, role)?;
-                Ok(true)
+                // Unseal verifies GCM tag. Fail secure: a verification failure (tampered record,
+                // or a cross-region ceremony_secret/ceremony_key_id mismatch) means this node
+                // cannot confirm the ceremony is valid — treat as "not active" rather than
+                // propagating a hard error, mirroring
+                // dispatch.rs::check_role_permission's existing fallback for the identical
+                // underlying condition.
+                match keys.unseal(&sealed, role) {
+                    Ok(payload) if payload.activated_by == user => Ok(true),
+                    Ok(_) => {
+                        tracing::error!(
+                            target: "audit",
+                            role,
+                            user,
+                            "ceremony record was sealed for another user (record moved between \
+                             rows); treating as inactive"
+                        );
+                        Ok(false)
+                    }
+                    Err(DbError::CryptographicError(e)) => {
+                        tracing::error!(
+                            target: "audit",
+                            role,
+                            user,
+                            error = %e,
+                            "ceremony record verification failed (tampered record, or \
+                             ceremony_keys mismatch across regions); treating as inactive"
+                        );
+                        Ok(false)
+                    }
+                    Err(e) => Err(e),
+                }
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result-returning tests assert with assert!/assert_eq!"
+)]
+mod tests {
+    use std::{collections::HashMap, num::NonZeroUsize, path::Path, time::Duration};
+
+    use tempfile::TempDir;
+
+    use super::Database;
+    use crate::{
+        CeremonyKeys,
+        core::{CacheParams, MainDbParams},
+        error::DbResult,
+    };
+
+    async fn ceremony_db(dir: &Path) -> DbResult<Database> {
+        Database::instantiate(
+            &MainDbParams::Sqlite(dir.to_path_buf(), None),
+            false,
+            HashMap::new(),
+            CacheParams {
+                max_age: Duration::from_secs(1),
+                max_size: NonZeroUsize::new(100).expect("non-zero"),
+                max_ttl: None,
+                disabled: false,
+            },
+            None,
+            Some(std::sync::Arc::new(CeremonyKeys::derive(&[7_u8; 32])?)),
+        )
+        .await
+    }
+
+    /// Tamper with the `SQLite` file behind the database's back, as a database writer would.
+    fn sqlite_exec(dir: &Path, sql: &str) -> DbResult<()> {
+        rusqlite::Connection::open(dir.join("kms.db"))?.execute(sql, [])?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ceremony_record_copied_to_another_user_is_inactive() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let db = ceremony_db(dir.path()).await?;
+        db.activate_crypto_officer_ceremony("alice", &["p1".to_owned(), "p2".to_owned()], "hash")
+            .await?;
+        let sealed = db
+            .permissions
+            .get_crypto_officer_activation_by("alice")
+            .await?
+            .expect("alice has a record");
+        // A database writer replays alice's record under bob.
+        db.permissions
+            .activate_crypto_officer_ceremony(&sealed, "bob", "bob")
+            .await?;
+        assert!(db.is_crypto_officer_activated_by("alice").await?);
+        assert!(!db.is_crypto_officer_activated_by("bob").await?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn revoked_ceremony_record_stays_inactive_when_revocation_is_cleared() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let db = ceremony_db(dir.path()).await?;
+        db.activate_crypto_officer_ceremony("alice", &["p1".to_owned()], "hash")
+            .await?;
+        db.revoke_crypto_officer_activation("alice", "alice")
+            .await?;
+        assert!(!db.is_crypto_officer_activated_by("alice").await?);
+        sqlite_exec(
+            dir.path(),
+            "UPDATE crypto_officer_activations SET revoked_at = NULL, revoked_by = NULL",
+        )?;
+        assert!(!db.is_crypto_officer_activated_by("alice").await?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ceremony_records_revoked_before_upgrade_are_tombstoned_at_startup() -> DbResult<()> {
+        let dir = TempDir::new()?;
+        let db = ceremony_db(dir.path()).await?;
+        db.activate_crypto_officer_ceremony("alice", &["p1".to_owned()], "hash")
+            .await?;
+        // An older KMS revokes by setting `revoked_at` only, leaving the sealed record.
+        sqlite_exec(
+            dir.path(),
+            "UPDATE crypto_officer_activations SET revoked_at = CURRENT_TIMESTAMP",
+        )?;
+        drop(db);
+        let db = ceremony_db(dir.path()).await?;
+        sqlite_exec(
+            dir.path(),
+            "UPDATE crypto_officer_activations SET revoked_at = NULL, revoked_by = NULL",
+        )?;
+        assert!(!db.is_crypto_officer_activated_by("alice").await?);
+        Ok(())
     }
 }

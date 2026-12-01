@@ -31,16 +31,12 @@ use crate::{
 /// case, the tag is the name of the variant.
 ///
 /// #see `Object::post_fix()`
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "public API taken by value by ~160 call sites; the deserializer borrows it internally"
-)]
-pub fn from_ttlv<'a, T>(s: TTLV) -> Result<T>
+pub fn from_ttlv<'a, T>(s: &TTLV) -> Result<T>
 where
     T: Deserialize<'a>,
 {
     trace!("from_ttlv: {s:?}");
-    let mut deserializer = TtlvDeserializer::from_ttlv(&s);
+    let mut deserializer = TtlvDeserializer::from_ttlv(s);
     T::deserialize(&mut deserializer)
 }
 
@@ -190,6 +186,27 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
                     map_state: MapAccessState::None,
                     at_root: RwLock::new(false),
                 }))
+            }
+            // A Linked Object Identifier is a Text String, an Enumeration or an Integer (KMIP 2.1
+            // Unique Identifier encodings). The untagged enum cannot tell them apart from what
+            // `deserialize_any` offers: an Integer is an index (possibly negative), never an
+            // enumeration code, and a named Enumeration is not a Text String.
+            TTLValue::Integer(v) if element.tag == "LinkedObjectIdentifier" => {
+                visitor.visit_i32(*v)
+            }
+            TTLValue::Enumeration(e)
+                if element.tag == "LinkedObjectIdentifier" && !e.name.is_empty() =>
+            {
+                use std::str::FromStr;
+                type Designator = kmip_2_1::kmip_types::UniqueIdentifierEnumeration;
+                // The enumeration code of the name, found without an `as` cast (denied here).
+                let code = Designator::from_str(&e.name).ok().and_then(|designator| {
+                    (0..=u32::from(u8::MAX)).find(|n| Designator::from_repr(*n) == Some(designator))
+                });
+                match code {
+                    Some(code) => visitor.visit_u32(code),
+                    None => visitor.visit_str(&e.name),
+                }
             }
             TTLValue::Integer(v) => u32::try_from(*v).map_or_else(
                 |_| {
@@ -518,7 +535,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
         V: Visitor<'de>,
     {
         trace!("deserialize_char: state:  {:?}", self.current);
-        unimplemented!("deserialize_char");
+        Err(TtlvError::from("char is not supported in KMIP"))
     }
 
     // Refer to the "Understanding deserializer lifetimes" page for information
@@ -539,7 +556,8 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
             return visitor.visit_str(&element.tag);
         }
         if let TTLValue::TextString(s) = &element.value {
-            trace!("... text string: value: {}", s);
+            // never log the value: it can be a credential password (see `SECRET_LEAF_TAGS`)
+            trace!("... text string: value of {} chars", s.len());
             visitor.visit_str(s)
         } else if let TTLValue::ByteString(bytes) = &element.value {
             // Some KMIP 2.1 interop vectors encode ShortUniqueIdentifier as a ByteString even though
@@ -585,6 +603,14 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
                 "deserialize_str: expected a TextString value in TTLV; tag='{}' actual={}",
                 element.tag, actual
             )))
+        } else if let (TTLValue::DateTime(date), "ValidityTime" | "ValidityDate") =
+            (&element.value, &*element.tag)
+        {
+            // The Validity fields are modelled as ASN.1 time strings: read a Date-Time as RFC 3339.
+            let formatted = date
+                .format(&time::format_description::well_known::Rfc3339)
+                .map_err(|e| TtlvError::from(e.to_string()))?;
+            visitor.visit_string(formatted)
         } else if let TTLValue::Integer(i) = &element.value {
             // KMIP 2.1 allows Unique Identifier (and Linked Object Identifier) to be Integer.
             // If the target expects a string, coerce by rendering the integer.
@@ -650,13 +676,13 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
         visitor.visit_bytes(bytes)
     }
 
-    #[instrument(level = "trace", skip(self, _visitor))]
-    fn deserialize_byte_buf<V>(self, _visitor: V) -> Result<V::Value>
+    #[instrument(level = "trace", skip(self, visitor))]
+    fn deserialize_byte_buf<V>(self, visitor: V) -> Result<V::Value>
     where
         V: Visitor<'de>,
     {
         trace!("deserialize_bytes_buff: state:  {:?}", self.current);
-        unimplemented!("deserialize_byte_buf");
+        self.deserialize_bytes(visitor)
     }
 
     #[instrument(level = "trace", skip(self, visitor))]
@@ -725,12 +751,15 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
         );
         let element = self.fetch_element()?;
         if let TTLValue::BigInteger(bi) = &element.value {
-            trace!("   ... assuming deserialization of BigInteger: {:?}", bi);
+            trace!("   ... assuming deserialization of BigInteger: {bi:?}");
             let seq_access = KmipBigIntDeserializer::instantiate(bi)?;
             return visitor.visit_seq(seq_access);
         }
         if let TTLValue::ByteString(bs) = &element.value {
-            trace!("   ... assuming deserialization of ByteString: {:?}", bs);
+            trace!(
+                "   ... assuming deserialization of ByteString: <{} bytes>",
+                bs.len()
+            );
             let deserializer = ByteStringDeserializer::new(bs);
             return visitor.visit_seq(deserializer);
         }
@@ -837,7 +866,9 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
             "deserialize_tuple_struct: name: {name}, len: {len},  state:  {:?}",
             self.current
         );
-        unimplemented!("deserialize_tuple_struct");
+        Err(TtlvError::from(format!(
+            "tuple struct {name} is not supported in KMIP"
+        )))
     }
 
     /// There is no such thing as the concept of a Map in KMIP.

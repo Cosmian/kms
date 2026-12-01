@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="536" viewBox="0 0 820 536" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">HSM keyset Re-Key: generate k@N+1, retire generation N, relabel the head</title>
+  <desc id="d">A client or the scheduler sends Re-Key for the HSM key. The KMS checks Create and Rekey permissions, scans the slot to find the keyset head (generation N), generates k@N+1 on the HSM, sets its dates if armed, labels generation N as retired and k@N+1 as the latest, re-wraps keys wrapped by generation N and returns the new key identifier.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="15" y="16" width="190" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="285" y="16" width="190" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="605" y="16" width="190" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="110" y1="68" x2="110" y2="512"/>
+    <line class="life" x1="380" y1="68" x2="380" y2="512"/>
+    <line class="life" x1="700" y1="68" x2="700" y2="512"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M110 96L380 96" marker-end="url(#ah)"/>
+    <path class="edge" d="M380 140L408 140Q416 140 416 148L416 154Q416 162 408 162L382 162" marker-end="url(#ah)"/>
+    <path class="edge" d="M380 198L700 198" marker-end="url(#ah)"/>
+    <path class="edge" d="M380 242L700 242" marker-end="url(#ah)"/>
+    <path class="edge" d="M380 286L700 286" marker-end="url(#ah)"/>
+    <path class="edge" d="M380 330L700 330" marker-end="url(#ah)"/>
+    <path class="edge" d="M380 374L700 374" marker-end="url(#ah)"/>
+    <path class="edge" d="M380 418L408 418Q416 418 416 426L416 432Q416 440 408 440L382 440" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M380 476L110 476" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="15" y="16" width="190" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="15" y="16" width="190" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="24" y="34" width="20" height="20"/>
+    <text class="t" x="52" y="49">Client or scheduler</text>
+    <rect x="285" y="16" width="190" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="285" y="16" width="190" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="355" y="34" width="20" height="20"/>
+    <text class="t" x="383" y="49">KMS</text>
+    <rect x="605" y="16" width="190" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="605" y="16" width="190" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-hsm" x="675" y="34" width="20" height="20"/>
+    <text class="t" x="703" y="49">HSM</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="245.0" y="88" text-anchor="middle">Re-Key(hsm::m::0::k)</text>
+    <circle cx="88" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="88" y="100" text-anchor="middle">1</text>
+    <text class="lbl" x="424" y="144">Create check, Rekey permission</text>
+    <circle cx="358" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="144" text-anchor="middle">2</text>
+    <text class="lbl" x="540.0" y="190" text-anchor="middle">scan slot, find keyset head (gen N)</text>
+    <circle cx="358" cy="198" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="202" text-anchor="middle">3</text>
+    <text class="lbl" x="540.0" y="234" text-anchor="middle">C_GenerateKey k@N+1</text>
+    <circle cx="358" cy="242" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="246" text-anchor="middle">4</text>
+    <text class="lbl" x="540.0" y="278" text-anchor="middle">set dates on k@N+1 (if armed)</text>
+    <circle cx="358" cy="286" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="290" text-anchor="middle">5</text>
+    <text class="lbl" x="540.0" y="322" text-anchor="middle">label gen N retired</text>
+    <circle cx="358" cy="330" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="334" text-anchor="middle">6</text>
+    <text class="lbl" x="540.0" y="366" text-anchor="middle">label k@N+1 as @latest</text>
+    <circle cx="358" cy="374" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="378" text-anchor="middle">7</text>
+    <text class="lbl" x="424" y="422">re-wrap keys wrapped by gen N</text>
+    <circle cx="358" cy="418" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="422" text-anchor="middle">8</text>
+    <text class="lbl" x="245.0" y="468" text-anchor="middle">hsm::m::0::k@N+1</text>
+    <circle cx="402" cy="476" r="10" fill="#f14611"/>
+    <text class="num" x="402" y="480" text-anchor="middle">9</text>
+  </g>
+</svg>

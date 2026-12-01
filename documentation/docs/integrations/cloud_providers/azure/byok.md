@@ -9,6 +9,10 @@ description of Bring Your Own Key (BYOK) in Azure Key Vault,
 The vault must be a `premium` Azure Key Vault, and the user performing the operations
 must have the role of `Crypto Officer`.
 
+![Azure BYOK: KEK from Azure Key Vault, wrapped .byok file from Eviden KMS](diagrams/byok_overview.svg)
+
+![Azure BYOK: wrap RSA and EC keys with an Azure Key Vault KEK](diagrams/byok_import-flow.svg)
+
 ## Create two test keys in the Eviden KMS
 
 These keys will later be exported wrapped by the Azure (KEK) key,

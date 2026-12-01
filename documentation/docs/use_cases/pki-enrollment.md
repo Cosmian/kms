@@ -13,6 +13,8 @@ The KMS supports two standard enrollment protocols, each described on its own pa
 Both are **disabled by default**. This page covers what they share: vocabulary, choosing a protocol,
 creating and delegating the CA, certificate templates and the security model.
 
+![Device enrollment over EST or SCEP, signed by the KMS CA key](diagrams/pki-enrollment_overview.svg)
+
 | If you want to… | Go to |
 | --- | --- |
 | Understand the vocabulary | [The ideas in two minutes](#the-ideas-in-two-minutes) |
@@ -37,14 +39,6 @@ creating and delegating the CA, certificate templates and the security model.
 | **Bootstrap credential** | A shared secret (EST: user name and password, SCEP: *challenge password*) that proves a device is allowed to enroll **for the first time**. |
 | **Renewal** | Before its certificate expires, the device gets a new one by proving it already owns the old one. No shared secret is needed. |
 | **`[enrollment-service]`** | A reserved internal KMS identity that signs on behalf of EST and SCEP. You give it the right to use your CA (nothing else). Nobody can log in as this identity. |
-
-```mermaid
-flowchart LR
-    D[Device<br/>creates key pair and CSR] -->|EST over HTTPS| K[KMS<br/>checks the template]
-    D -->|SCEP over HTTP or HTTPS| K
-    K -->|signs with| CA[CA key stored in the KMS]
-    CA -->|certificate| D
-```
 
 ## Which protocol should I use?
 
@@ -105,6 +99,8 @@ ckms certificates export ca.crt --certificate-id device-ca --format pem
 EST and SCEP issue certificates as the reserved identity `[enrollment-service]`. It has **no
 right on anything** until you, the CA owner, give it `certify` on two objects: the CA
 **certificate** and the CA **private key**.
+
+![Creating the CA and delegating it to the enrollment service](diagrams/pki-enrollment_ca-delegation.svg)
 
 First find the UID of the private key linked to the CA:
 

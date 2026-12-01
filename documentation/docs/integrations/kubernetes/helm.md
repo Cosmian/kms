@@ -11,6 +11,8 @@ Once the KMS server is running on Kubernetes you can enable the other integratio
 - [Secrets Store CSI Driver Provider](csi-provider.md) — pod-mounted secrets
 - [Kubernetes Operator](operator.md) — `KMSSecret` CRD sync
 
+![Helm chart deploys the KMS pod, its database and web UI access on Kubernetes](diagrams/helm_overview.svg)
+
 ## Prerequisites
 
 - Kubernetes 1.24+
@@ -57,8 +59,13 @@ helm repo update
 ```bash
 helm install my-kms cosmian/cosmian-kms \
   --set kms.database.type=postgresql \
-  --set kms.database.url="postgresql://kms:kms@postgres:5432/kms"
+  --set kms.database.url="postgresql://kms:kms@postgres:5432/kms" \
+  --set kms.insecureAllowUnauthenticated=true   # development only
 ```
+
+The chart binds `0.0.0.0` and the server refuses to start without an authentication method
+unless `kms.insecureAllowUnauthenticated=true`. For production, configure authentication
+instead (see [Authentication](../../configuration/authentication.md)).
 
 ### Choosing the image variant
 
@@ -187,6 +194,7 @@ for the full list of configurable parameters. Key settings:
 | `persistence.*` | PVC settings for the `sqlite` backend |
 | `ingress.*` | Optional `Ingress` in front of the `Service` |
 | `autoscaling.*` | Optional `HorizontalPodAutoscaler` |
+| `strategy` | Deployment update strategy; default `type: Recreate` (no two KMS versions at once). Set `type: RollingUpdate` only when the release notes allow mixed versions |
 | `podDisruptionBudget.*` | Optional `PodDisruptionBudget` |
 | `networkPolicy.*` | Optional `NetworkPolicy` restricting ingress to the KMS port |
 | `resources` | CPU/memory requests and limits |
@@ -207,6 +215,8 @@ helm upgrade my-kms cosmian/cosmian-kms \
   --set kms.database.type=postgresql \
   --set kms.database.url="postgresql://kms:kms@postgres:5432/kms"
 ```
+
+The chart stops the running pods before starting the new ones (`strategy.type=Recreate`, the default): upgrading from 5.29.x or earlier to 5.30 does not support mixed versions, whatever the replica count. With `--reuse-values` Helm keeps the previous chart's defaults, so add `--set strategy.type=Recreate` (or scale the Deployment to 0 first). With `Recreate` the chart clears the `rollingUpdate` block Kubernetes defaulted on the existing Deployment, which the API would otherwise reject. See [Upgrading to 5.30](../../installation/upgrading/upgrade_to_5_30.md#before-you-upgrade).
 
 ## Uninstalling
 

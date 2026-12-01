@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="282" viewBox="0 0 820 282" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Key rotation: Re-Key, Re-Key Key Pair and ReCertify create a linked replacement</title>
+  <desc id="d">A user runs ckms re-key or certify commands against the Eviden KMS, or the scheduler triggers a rotation. The KMS creates a new object under a fresh UID, links it with ReplacementObjectLink and ReplacedObjectLink, deactivates the old key, increments the generation and stores the result in its database.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="16" y="60" width="176" height="63" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="16" y="150" width="176" height="63" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="260" y="44" width="288" height="95" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="260" y="154" width="288" height="95" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="620" y="90" width="184" height="95" rx="10"/>
+    </clipPath>
+    <symbol id="i-clock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 7v5l3.2 2"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="244" y="16" width="320" height="250" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="256" y="36" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M192 90L260 90" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M192 180L218 180Q226 180 226 172L226 120Q226 112 234 112L260 112" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M404 126L404 154" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M548 184L576 184Q584 184 584 176L584 168Q584 160 592 160L620 160" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="60" width="176" height="63" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="60" width="176" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="75" y="75" width="20" height="20"/>
+    <text class="t" x="101" y="91">ckms</text>
+    <text class="s" x="104" y="109" text-anchor="middle">re-key, certify</text>
+    <rect x="16" y="150" width="176" height="63" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="150" width="176" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-clock" x="56" y="165" width="20" height="20"/>
+    <text class="t" x="82" y="181">Scheduler</text>
+    <text class="s" x="104" y="199" text-anchor="middle">auto-rotation policy</text>
+    <rect x="260" y="44" width="288" height="95" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="260" y="44" width="288" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="360" y="59" width="20" height="20"/>
+    <text class="t" x="386" y="75">Rotation</text>
+    <text class="s" x="404" y="93" text-anchor="middle">Re-Key: symmetric keys, secret data</text>
+    <text class="s" x="404" y="109" text-anchor="middle">Re-Key Key Pair: RSA, EC, PQC, …</text>
+    <text class="s" x="404" y="125" text-anchor="middle">ReCertify: X.509 certificates</text>
+    <rect x="260" y="154" width="288" height="95" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="260" y="154" width="288" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-key" x="326" y="169" width="20" height="20"/>
+    <text class="t" x="352" y="185">On every rotation</text>
+    <text class="s" x="404" y="203" text-anchor="middle">new object under a fresh UID</text>
+    <text class="s" x="404" y="219" text-anchor="middle">links old ↔ new, old key Deactivated</text>
+    <text class="s" x="404" y="235" text-anchor="middle">x-rotate-generation + 1</text>
+    <rect x="620" y="90" width="184" height="95" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="620" y="90" width="184" height="4" fill="#2b8a94" clip-path="url(#c5)"/>
+    <use href="#i-db" x="668" y="105" width="20" height="20"/>
+    <text class="t" x="694" y="121">Database</text>
+    <text class="s" x="712" y="139" text-anchor="middle">old and new objects</text>
+    <text class="s" x="712" y="155" text-anchor="middle">written in one atomic</text>
+    <text class="s" x="712" y="171" text-anchor="middle">batch</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

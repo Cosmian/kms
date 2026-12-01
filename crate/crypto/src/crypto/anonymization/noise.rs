@@ -1,11 +1,14 @@
-use chrono::{DateTime, TimeZone};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use rand_distr::{
     Distribution, Normal, StandardNormal, StandardUniform, Uniform, num_traits::Float,
 };
+use time::OffsetDateTime;
 
-use super::{AnoError, datetime_to_rfc3339};
-use crate::crypto::KmsRng;
+use super::{AnoError, date_helper::parse_rfc3339, datetime_to_rfc3339};
+use crate::crypto::{
+    KmsRng,
+    float_conv::{f64_to_i64_saturating, i64_to_f64},
+};
 
 pub enum NoiseMethod<F>
 where
@@ -241,16 +244,10 @@ impl NoiseGenerator<f64> {
     /// # Returns
     ///
     /// Original data with added noise
+    // Noise arithmetic happens in f64; rounding back to i64 is the expected semantics for a
+    // noisy integer.
     pub fn apply_on_int(&mut self, data: i64) -> i64 {
-        // Precision loss and truncation are intentional: noise arithmetic happens in f64,
-        // and rounding back to i64 is the expected semantics for a noisy integer.
-        #[allow(
-            clippy::cast_precision_loss,
-            clippy::cast_possible_truncation,
-            clippy::as_conversions
-        )]
-        let res = self.apply_on_float(data as f64).round() as i64;
-        res
+        f64_to_i64_saturating(self.apply_on_float(i64_to_f64(data)).round())
     }
 
     /// Applies the selected noise method on a given date string.
@@ -263,14 +260,17 @@ impl NoiseGenerator<f64> {
     ///
     ///  The resulting noisy date string
     pub fn apply_on_date(&mut self, date_str: &str) -> Result<String, AnoError> {
-        let date = DateTime::parse_from_rfc3339(date_str).map_err(|e| {
-            AnoError::AnonymizationError(format!(
-                "invalid RFC3339 date '{date_str}': {e} (expected format: 2023-04-07T12:34:56+02:00)"
-            ))
-        })?;
-        let tz = date.timezone();
-        let date_unix = date.timestamp();
-        let noisy_date_unix = self.apply_on_int(date_unix);
-        datetime_to_rfc3339(tz.timestamp_opt(noisy_date_unix, 0), date_str)
+        let date = parse_rfc3339(date_str)?;
+        let offset = date.offset();
+        let noisy_date_unix = self.apply_on_int(date.unix_timestamp());
+        let noisy_date = OffsetDateTime::from_unix_timestamp(noisy_date_unix)
+            .map(|d| d.checked_to_offset(offset));
+        match noisy_date {
+            Ok(Some(d)) => datetime_to_rfc3339(Ok(d), date_str),
+            Ok(None) => Err(AnoError::AnonymizationError(format!(
+                "Could not apply method on date `{date_str}`."
+            ))),
+            Err(e) => datetime_to_rfc3339(Err(e), date_str),
+        }
     }
 }

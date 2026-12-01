@@ -68,6 +68,7 @@ Write full documentation in well-formatted Markdown:
 - Use fenced code blocks with language tags: ` ```bash `, ` ```rust `, ` ```toml `
 - Reference other pages with relative links: `[Installation](../installation/installation_getting_started.md)`
 - Never duplicate full content from other pages — link to them instead
+- Every page opens with an introduction SVG diagram (before the first `##`) and gets a sequence diagram per interaction flow: run `/docs-diagrams` on the page
 
 ### 4. Update Navigation
 

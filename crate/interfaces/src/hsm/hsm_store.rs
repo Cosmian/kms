@@ -2,7 +2,10 @@
 //! for Hardware Security Module backends.  It consolidates what was previously two separate
 //! types (`HsmStore` and `HsmCryptoOracle`) that always wrapped the same `Arc<dyn HSM>`.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use KmipKeyMaterial::TransparentRSAPublicKey;
 use async_trait::async_trait;
@@ -24,16 +27,16 @@ use num_bigint_dig::{BigInt, Sign};
 use zeroize::Zeroizing;
 
 use crate::{
-    AtomicOperation, CryptoAlgorithm, CryptoOracle, EcCurve, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
-    HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, InterfaceError, InterfaceResult, KeyMaterial,
-    KeyType, MacAlgorithm, MacKeyMetadata, ObjectWithMetadata, ObjectsStore, SigningAlgorithm,
-    SigningKeyMetadata, UserId,
-    crypto_oracle::{EncryptedContent, KeyMetadata},
+    AtomicOperation, CryptoAlgorithm, CryptoOracle, DestroyedFilter, EcCurve, FindOptions, HSM,
+    HsmKeyAlgorithm, HsmKeyPairIds, HsmKeypairAlgorithm, HsmObject, HsmObjectFilter,
+    InterfaceError, InterfaceResult, KeyInventoryBucket, KeyMaterial, KeyType, MacAlgorithm,
+    MacKeyMetadata, ObjectWithMetadata, ObjectsStore, SigningAlgorithm, SigningKeyMetadata, UserId,
+    crypto_oracle::{EncryptedContent, KeyMetadata, KeyUsageFlags},
 };
 
 /// Map an `EcCurve` (HSM interface curve enum) to the corresponding KMIP `RecommendedCurve`.
-/// FIPS-approved NIST prime curves are always covered; the Edwards/Montgomery curves added for
-/// `EdDSA`/X25519 HSM delegation (issue #1157) require the `non-fips` feature.
+/// FIPS-approved NIST prime curves and the Edwards curves (`EdDSA`) are always covered; the
+/// secp256k1/secp192k1 and Montgomery (X25519 ECDH, issue #1157) curves require `non-fips`.
 const fn ec_curve_to_recommended_curve(curve: EcCurve) -> RecommendedCurve {
     match curve {
         EcCurve::P224 => RecommendedCurve::P224,
@@ -44,9 +47,7 @@ const fn ec_curve_to_recommended_curve(curve: EcCurve) -> RecommendedCurve {
         EcCurve::Secp256k1 => RecommendedCurve::SECP256K1,
         #[cfg(feature = "non-fips")]
         EcCurve::Secp192k1 => RecommendedCurve::SECP192K1,
-        #[cfg(feature = "non-fips")]
         EcCurve::Ed25519 => RecommendedCurve::CURVEED25519,
-        #[cfg(feature = "non-fips")]
         EcCurve::Ed448 => RecommendedCurve::CURVEED448,
         #[cfg(feature = "non-fips")]
         EcCurve::X25519 => RecommendedCurve::CURVE25519,
@@ -60,9 +61,7 @@ const fn ec_curve_to_algorithm(curve: EcCurve) -> CryptographicAlgorithm {
         EcCurve::Secp256k1 => CryptographicAlgorithm::EC,
         #[cfg(feature = "non-fips")]
         EcCurve::Secp192k1 => CryptographicAlgorithm::EC,
-        #[cfg(feature = "non-fips")]
         EcCurve::Ed25519 => CryptographicAlgorithm::Ed25519,
-        #[cfg(feature = "non-fips")]
         EcCurve::Ed448 => CryptographicAlgorithm::Ed448,
         #[cfg(feature = "non-fips")]
         EcCurve::X25519 => CryptographicAlgorithm::ECDH,
@@ -154,6 +153,128 @@ impl HsmStore {
             .find(|a| a.as_str() != "*")
             .map_or("admin", String::as_str)
     }
+
+    /// Return at most `options.limit` HSM keys matching the search. With
+    /// `options.hsm_granted_uids`, only those keys are looked up, so the work is bounded by the
+    /// caller's grants and the requested page instead of the number of keys on the device.
+    async fn find_matching(
+        &self,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        vendor_id: &str,
+        options: &FindOptions,
+    ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        let mut uids = Vec::new();
+        // HSM keys are never destroyed: a destroyed-only listing matches none of them.
+        let limit = if state.is_none() && options.destroyed == DestroyedFilter::Only {
+            0
+        } else {
+            options.limit.unwrap_or(usize::MAX)
+        };
+        if limit == 0 {
+            return Ok(uids);
+        }
+        let mut search_attributes = researched_attributes.cloned().unwrap_or_else(|| {
+            debug!("No researched_attributes provided. Defaulting to empty filter attributes");
+            Attributes::default()
+        });
+        if let Err(e) = check_basic_compatibility(vendor_id, &search_attributes, state) {
+            debug!("{e}");
+            return Ok(uids);
+        }
+        let object_filter = match HsmObjectFilter::try_from(&search_attributes) {
+            Ok(object_filter) => object_filter,
+            Err(e) => {
+                debug!("HSM find: incompatible filter, skipping HSM search: {e}");
+                return Ok(uids);
+            }
+        };
+        let key_size_filter = search_attributes.get_cryptographic_length();
+        let requested_tags = search_attributes.get_tags(vendor_id);
+        let key_id_filter = match search_attributes.unique_identifier {
+            Some(unique_identifier) => {
+                let Some(str) = unique_identifier.as_str() else {
+                    return Ok(uids);
+                };
+                Some(str.to_owned())
+            }
+            None => None,
+        };
+        let wanted = |uid: &str, meta: Option<&KeyMetadata>| {
+            key_id_filter
+                .as_ref()
+                .is_none_or(|wanted_id| uid == wanted_id)
+                && (requested_tags.is_empty()
+                    || meta.is_some_and(|m| requested_tags.is_subset(&m.tags)))
+                && key_size_filter
+                    .is_none_or(|size| meta.is_some_and(|m| m.key_length_in_bits == size))
+        };
+
+        if let Some(granted) = &options.hsm_granted_uids {
+            for uid in &**granted {
+                // Keys of another HSM instance do not parse with this prefix.
+                let Ok((slot_id, object_id)) = parse_uid_with_prefix(uid, &self.prefix) else {
+                    continue;
+                };
+                // Without metadata the key type cannot be checked against the filter (and the
+                // key may no longer exist): skip it.
+                let Some(meta) = self
+                    .hsm
+                    .get_key_metadata(slot_id, object_id.as_bytes())
+                    .await
+                    .unwrap_or_default()
+                else {
+                    continue;
+                };
+                if !filter_accepts(object_filter, &meta.key_type) || !wanted(uid, Some(&meta)) {
+                    continue;
+                }
+                let attrs = build_find_attributes(&Some(meta), object_filter);
+                uids.push((uid.clone(), State::Active, attrs));
+                if uids.len() >= limit {
+                    break;
+                }
+            }
+            return Ok(uids);
+        }
+
+        for slot_id in self.hsm.get_available_slot_list().await? {
+            let found = self
+                .hsm
+                .find(slot_id, object_filter)
+                .await
+                .unwrap_or(vec![]);
+            for object_id in found {
+                trace!("Getting metadata for: {:02X?}", object_id);
+                let object_meta = self
+                    .hsm
+                    .get_key_metadata(slot_id, &object_id)
+                    .await
+                    .unwrap_or_default();
+                let object_string = match str::from_utf8(&object_id) {
+                    Ok(object_string) => object_string,
+                    Err(err) => {
+                        error!("Failed to decode object_id {}", err);
+                        continue;
+                    }
+                };
+                let uid = format!("{}::{slot_id}::{object_string}", self.prefix);
+                if !wanted(&uid, object_meta.as_ref()) {
+                    continue;
+                }
+                trace!("Found: {uid}");
+                // Populate basic attributes from HSM metadata so callers
+                // (Locate, /access/owned) can display key info without a
+                // separate GetAttributes round-trip.
+                let attrs = build_find_attributes(&object_meta, object_filter);
+                uids.push((uid, State::Active, attrs));
+                if uids.len() >= limit {
+                    return Ok(uids);
+                }
+            }
+        }
+        Ok(uids)
+    }
 }
 
 #[async_trait(?Send)]
@@ -227,19 +348,28 @@ impl ObjectsStore for HsmStore {
                 // Enrich attributes with keyset metadata from CKA_LABEL and CKA dates.
                 if let Ok(Some(meta)) = self.hsm.get_key_metadata(slot_id, key_id.as_bytes()).await
                 {
+                    // Usage mask from the PKCS#11 attributes; the hardcoded mask from
+                    // `to_object_with_metadata` is the fallback when the HSM does not expose them.
+                    let usage_mask = meta.usage.map(|u| usage_mask_from_flags(&meta.key_type, u));
+                    if let Some(mask) = usage_mask {
+                        owm.attributes_mut().cryptographic_usage_mask = Some(mask);
+                        if let Ok(key_attrs) = owm.object_mut().attributes_mut() {
+                            key_attrs.cryptographic_usage_mask = Some(mask);
+                        }
+                    }
                     let attrs = owm.attributes_mut();
                     attrs.rotate_name = meta.rotate_name;
                     attrs.rotate_generation = meta.rotate_generation;
                     // Reconstruct rotate_interval from CKA_START_DATE / CKA_END_DATE.
                     // HsmStore::update_object is a no-op for KMIP attributes so there is
                     // no persistent KMIP storage for rotate_interval on HSM keys; we
-                    // recover it as (end_date − start_date) × 86400 s so that downstream
-                    // operations (e.g. auto-rotation re-key) can propagate the schedule.
-                    if let (Some(start), Some(end)) = (meta.start_date, meta.end_date) {
-                        let days = (end - start).whole_days();
-                        if days > 0 {
-                            attrs.rotate_interval = Some(days * crate::SECS_PER_DAY);
-                        }
+                    // recover it so that downstream operations (e.g. auto-rotation
+                    // re-key, renewal warnings) can propagate the schedule.
+                    if let Some((rotate_date, rotate_interval)) =
+                        rotation_from_dates(meta.start_date, meta.end_date)
+                    {
+                        attrs.rotate_date = Some(rotate_date);
+                        attrs.rotate_interval = Some(rotate_interval);
                     }
                 }
                 Ok(Some(owm))
@@ -342,14 +472,12 @@ impl ObjectsStore for HsmStore {
             let default_key_length = match algorithm {
                 HsmKeypairAlgorithm::RSA => 2048,
                 HsmKeypairAlgorithm::EC => 256,
+                HsmKeypairAlgorithm::Ed25519 => 256,
+                HsmKeypairAlgorithm::Ed448 => 456,
                 #[cfg(feature = "non-fips")]
-                HsmKeypairAlgorithm::Secp256k1
-                | HsmKeypairAlgorithm::Ed25519
-                | HsmKeypairAlgorithm::X25519 => 256,
+                HsmKeypairAlgorithm::Secp256k1 | HsmKeypairAlgorithm::X25519 => 256,
                 #[cfg(feature = "non-fips")]
                 HsmKeypairAlgorithm::Secp192k1 => 192,
-                #[cfg(feature = "non-fips")]
-                HsmKeypairAlgorithm::Ed448 => 456,
             };
             // PKCS#11 generates both key objects from one shared tag set. Include both
             // system tags so private and public provider discovery can find the pair.
@@ -371,7 +499,7 @@ impl ObjectsStore for HsmStore {
                     .map_err(|e| {
                         InterfaceError::InvalidRequest(format!("Invalid key length: {e}"))
                     })?,
-                    attributes.sensitive.unwrap_or_default(),
+                    attributes.sensitive.unwrap_or(false),
                     &tags,
                 )
                 .await?;
@@ -407,7 +535,8 @@ impl ObjectsStore for HsmStore {
             _ => None,
         }) {
             #[cfg(not(feature = "non-fips"))]
-            const SUPPORTED: &str = "RSA and elliptic-curve (EC/ECDSA/ECDH) key pairs";
+            const SUPPORTED: &str =
+                "RSA and elliptic-curve (EC/ECDSA/ECDH, Ed25519, Ed448) key pairs";
             #[cfg(feature = "non-fips")]
             const SUPPORTED: &str = "RSA and elliptic-curve (EC/ECDSA/ECDH, secp256k1, secp192k1, \
                                      Ed25519, Ed448, X25519) key pairs";
@@ -458,8 +587,26 @@ impl ObjectsStore for HsmStore {
         user_must_be_owner: bool,
         vendor_id: &str,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
-        let slot_ids = self.hsm.get_available_slot_list().await?;
-        let mut uids = Vec::new();
+        self.find_with_options(
+            researched_attributes,
+            state,
+            user,
+            user_must_be_owner,
+            vendor_id,
+            &FindOptions::default(),
+        )
+        .await
+    }
+
+    async fn find_with_options(
+        &self,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        user: &UserId,
+        user_must_be_owner: bool,
+        vendor_id: &str,
+        options: &FindOptions,
+    ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
         // When the caller requires ownership (e.g. /access/owned), non-admin
         // users should not see HSM keys — only HSM admins "own" HSM keys.
         if user_must_be_owner && !self.is_admin(user) {
@@ -467,90 +614,10 @@ impl ObjectsStore for HsmStore {
                 "User '{}' is not an HSM admin; skipping HSM keys for ownership query",
                 user
             );
-            return Ok(uids);
+            return Ok(Vec::new());
         }
-        let mut search_attributes = researched_attributes.cloned().unwrap_or_else(|| {
-            debug!("No researched_attributes provided. Defaulting to empty filter attributes");
-            Attributes::default()
-        });
-        match check_basic_compatibility(vendor_id, &search_attributes, state) {
-            Ok(()) => {}
-            Err(e) => {
-                debug!("{e}");
-                return Ok(uids);
-            }
-        }
-        let object_filter = match HsmObjectFilter::try_from(&search_attributes) {
-            Ok(object_filter) => object_filter,
-            Err(e) => {
-                debug!("HSM find: incompatible filter, skipping HSM search: {e}");
-                return Ok(uids);
-            }
-        };
-        let key_size_filter = search_attributes.get_cryptographic_length();
-        let requested_tags = search_attributes.get_tags(vendor_id);
-        let key_id_filter = match search_attributes.unique_identifier {
-            Some(unique_identifier) => {
-                let Some(str) = unique_identifier.as_str() else {
-                    return Ok(uids);
-                };
-                Some(str.to_owned())
-            }
-            None => None,
-        };
-
-        for slot_id in slot_ids {
-            let found = self
-                .hsm
-                .find(slot_id, object_filter.clone())
-                .await
-                .unwrap_or(vec![]);
-            for object_id in found {
-                trace!("Getting metadata for: {:02X?}", object_id);
-                let object_meta = self
-                    .hsm
-                    .get_key_metadata(slot_id, &object_id)
-                    .await
-                    .unwrap_or_default();
-                if !requested_tags.is_empty()
-                    && object_meta
-                        .as_ref()
-                        .is_none_or(|metadata| !requested_tags.is_subset(&metadata.tags))
-                {
-                    continue;
-                }
-                if let Some(expected_key_size) = key_size_filter {
-                    if let Some(ref meta) = object_meta {
-                        if meta.key_length_in_bits != expected_key_size {
-                            continue;
-                        }
-                    } else {
-                        continue;
-                    }
-                }
-                let object_string = match str::from_utf8(&object_id) {
-                    Ok(object_string) => object_string,
-                    Err(err) => {
-                        error!("Failed to decode object_id {}", err);
-                        continue;
-                    }
-                };
-                let uid = format!("{}::{slot_id}::{object_string}", self.prefix);
-                trace!("Found: {uid}");
-                if let Some(ref wanted_id) = key_id_filter {
-                    if !uid.eq(wanted_id) {
-                        continue;
-                    }
-                }
-                // Populate basic attributes from HSM metadata so callers
-                // (Locate, /access/owned) can display key info without a
-                // separate GetAttributes round-trip.
-                let attrs = build_find_attributes(&object_meta, &object_filter);
-                uids.push((uid, State::Active, attrs));
-            }
-        }
-
-        Ok(uids)
+        self.find_matching(researched_attributes, state, vendor_id, options)
+            .await
     }
 
     async fn find_due_for_rotation(
@@ -559,7 +626,8 @@ impl ObjectsStore for HsmStore {
     ) -> InterfaceResult<Vec<(String, String)>> {
         let today = now.date();
         let slot_ids = self.hsm.get_available_slot_list().await?;
-        let mut due_uids = Vec::new();
+        let mut keys: Vec<(String, KeyMetadata)> = Vec::new();
+        let mut max_generation: HashMap<String, i32> = HashMap::new();
 
         for slot_id in slot_ids {
             let found = self
@@ -576,24 +644,41 @@ impl ObjectsStore for HsmStore {
                 else {
                     continue;
                 };
-                // A key is due for rotation when end_date is set and today >= end_date
-                let Some(end_date) = meta.end_date else {
+                let Ok(object_string) = std::str::from_utf8(&object_id) else {
                     continue;
                 };
-                if today >= end_date {
-                    let Ok(object_string) = std::str::from_utf8(&object_id) else {
-                        continue;
-                    };
-                    let uid = format!("{}::{slot_id}::{object_string}", self.prefix);
-                    // HSM objects have no KMIP "owner" — the HSM instance is single-tenant.
-                    // Return an empty owner string; the scheduler must resolve ownership
-                    // from the KMS system metadata if multi-tenancy is needed in future.
-                    due_uids.push((uid, String::new()));
+                if let Some(name) = &meta.rotate_name {
+                    let generation = meta.rotate_generation.unwrap_or(0);
+                    let max = max_generation.entry(name.clone()).or_insert(generation);
+                    *max = (*max).max(generation);
                 }
+                keys.push((format!("{}::{slot_id}::{object_string}", self.prefix), meta));
             }
         }
 
-        Ok(due_uids)
+        // The scheduler acts as the HSM admin that owns every HSM object (see retrieve()).
+        Ok(keys
+            .into_iter()
+            .filter(|(_, meta)| {
+                // Both keyset membership and valid dates are required: foreign PKCS#11
+                // validity dates alone never opt a key into KMS automatic rotation.
+                let Some(name) = meta.rotate_name.as_ref() else {
+                    return false;
+                };
+                let (Some(_), Some(end_date)) = (
+                    rotation_from_dates(meta.start_date, meta.end_date),
+                    meta.end_date,
+                ) else {
+                    return false;
+                };
+                // Retired generations keep their past CKA_END_DATE: only the keyset head may be rotated, so a repeated or partially failed tick never rotates twice.
+                let is_head = max_generation
+                    .get(name)
+                    .is_some_and(|max| meta.rotate_generation.unwrap_or(0) >= *max);
+                today >= end_date && is_head
+            })
+            .map(|(uid, _)| (uid, self.owner_name().to_owned()))
+            .collect())
     }
 
     /// Find HSM keys by keyset name, with optional generation and latest filters.
@@ -619,18 +704,9 @@ impl ObjectsStore for HsmStore {
         let mut results = Vec::new();
 
         for slot_id in slot_ids {
-            let found = self
-                .hsm
-                .find(slot_id, HsmObjectFilter::Any)
-                .await
-                .unwrap_or_default();
+            let found = self.hsm.find(slot_id, HsmObjectFilter::Any).await?;
             for object_id in found {
-                let Some(meta) = self
-                    .hsm
-                    .get_key_metadata(slot_id, &object_id)
-                    .await
-                    .unwrap_or_default()
-                else {
+                let Some(meta) = self.hsm.get_key_metadata(slot_id, &object_id).await? else {
                     continue;
                 };
                 // Only consider keys that belong to this keyset
@@ -641,10 +717,10 @@ impl ObjectsStore for HsmStore {
                     continue;
                 }
                 // Optional generation filter
-                if let Some(gen_filter) = generation {
-                    if meta.rotate_generation != Some(gen_filter) {
-                        continue;
-                    }
+                if let Some(gen_filter) = generation
+                    && meta.rotate_generation != Some(gen_filter)
+                {
+                    continue;
                 }
                 // Optional latest filter — removed: caller selects max generation instead
                 let Ok(object_string) = std::str::from_utf8(&object_id) else {
@@ -719,6 +795,99 @@ impl ObjectsStore for HsmStore {
         Ok(total)
     }
 
+    /// Break the HSM keys down by type and algorithm.
+    ///
+    /// Each slot is queried once per typed filter; keys matched by no typed
+    /// filter (e.g. generic secrets) are reported under an `Unknown` object
+    /// type. PKCS#11 `find` does not return key lengths or KMIP states, so
+    /// those dimensions stay `None`. A slot whose listing or any typed query
+    /// fails is skipped entirely, so its keys are never misreported as `Unknown`;
+    /// errors are non-fatal, as in [`Self::count_non_destroyed_keys`].
+    async fn key_inventory(&self) -> InterfaceResult<Vec<(KeyInventoryBucket, u64)>> {
+        const TYPED_FILTERS: [(HsmObjectFilter, &str, &str); 5] = [
+            (HsmObjectFilter::AesKey, "SymmetricKey", "AES"),
+            (HsmObjectFilter::RsaPrivateKey, "PrivateKey", "RSA"),
+            (HsmObjectFilter::RsaPublicKey, "PublicKey", "RSA"),
+            (HsmObjectFilter::EcPrivateKey, "PrivateKey", "EC"),
+            (HsmObjectFilter::EcPublicKey, "PublicKey", "EC"),
+        ];
+        let slot_ids = self
+            .hsm
+            .get_available_slot_list()
+            .await
+            .unwrap_or_else(|e| {
+                warn!("HSM key_inventory: failed to list slots: {e}");
+                vec![]
+            });
+        let mut typed_counts = [0_u64; TYPED_FILTERS.len()];
+        let mut unknown: u64 = 0;
+        for slot_id in slot_ids {
+            let total = match self.hsm.find(slot_id, HsmObjectFilter::Any).await {
+                Ok(keys) => u64::try_from(keys.len()).unwrap_or(u64::MAX),
+                Err(e) => {
+                    debug!("HSM key_inventory: slot {slot_id} query failed: {e}");
+                    continue;
+                }
+            };
+            // A failed typed query would push that type's keys into `Unknown`: skip the slot.
+            let mut slot_counts = [0_u64; TYPED_FILTERS.len()];
+            let mut slot_failed = false;
+            for ((filter, _, _), count) in TYPED_FILTERS.iter().zip(slot_counts.iter_mut()) {
+                match self.hsm.find(slot_id, *filter).await {
+                    Ok(keys) => *count = u64::try_from(keys.len()).unwrap_or(u64::MAX),
+                    Err(e) => {
+                        warn!(
+                            "HSM key_inventory: slot {slot_id} typed query failed, slot skipped: {e}"
+                        );
+                        slot_failed = true;
+                        break;
+                    }
+                }
+            }
+            if slot_failed {
+                continue;
+            }
+            let typed_total = slot_counts.iter().fold(0_u64, |a, n| a.saturating_add(*n));
+            for (acc, n) in typed_counts.iter_mut().zip(slot_counts) {
+                *acc = acc.saturating_add(n);
+            }
+            unknown = unknown.saturating_add(total.saturating_sub(typed_total));
+        }
+        let mut inventory: Vec<(KeyInventoryBucket, u64)> = TYPED_FILTERS
+            .iter()
+            .zip(typed_counts)
+            .filter(|(_, count)| *count > 0)
+            .map(|((_, object_type, algorithm), count)| {
+                (
+                    KeyInventoryBucket {
+                        object_type: (*object_type).to_owned(),
+                        algorithm: Some((*algorithm).to_owned()),
+                        key_length: None,
+                        state: None,
+                    },
+                    count,
+                )
+            })
+            .collect();
+        if unknown > 0 {
+            inventory.push((
+                KeyInventoryBucket {
+                    object_type: "Unknown".to_owned(),
+                    algorithm: None,
+                    key_length: None,
+                    state: None,
+                },
+                unknown,
+            ));
+        }
+        Ok(inventory)
+    }
+
+    /// PKCS#11 objects carry no KMIP `DeactivationDate`.
+    async fn key_deactivation_dates(&self) -> InterfaceResult<Vec<time::OffsetDateTime>> {
+        Ok(vec![])
+    }
+
     /// HSM keys are physically stored on the device and never wrapped in KMIP format.
     async fn find_wrapped_by(
         &self,
@@ -734,10 +903,24 @@ impl ObjectsStore for HsmStore {
         state: Option<State>,
         vendor_id: &str,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
-        // HSM objects have no concept of user ownership — delegate to `find` with the HSM admin
-        // user, which will return all HSM objects that match the filter.
-        let owner = UserId::from(self.owner_name());
-        self.find(researched_attributes, state, &owner, false, vendor_id)
+        // HSM objects have no concept of user ownership: every matching key is returned.
+        self.find_matching(
+            researched_attributes,
+            state,
+            vendor_id,
+            &FindOptions::default(),
+        )
+        .await
+    }
+
+    async fn find_all_with_options(
+        &self,
+        researched_attributes: Option<&Attributes>,
+        state: Option<State>,
+        vendor_id: &str,
+        options: &FindOptions,
+    ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        self.find_matching(researched_attributes, state, vendor_id, options)
             .await
     }
 }
@@ -827,14 +1010,8 @@ impl CryptoOracle for HsmStore {
             }
         };
         ensure_key_wrap_supported(&cryptographic_algorithm, &supported_algorithms, slot_id)?;
-        if matches!(cryptographic_algorithm, CryptoAlgorithm::AesGcm) && iv_counter_nonce.is_some()
-        {
-            return Err(InterfaceError::InvalidRequest(
-                "Caller-supplied AES-GCM IVs are not accepted for HSM keys; \
-                 the HSM integration generates a fresh nonce"
-                    .to_owned(),
-            ));
-        }
+        // Whether a caller-supplied AES-GCM IV is acceptable depends on the HSM build and
+        // backend profile, so that decision is made by the HSM integration, not here.
         let mut content = self
             .hsm
             .encrypt(
@@ -1093,6 +1270,56 @@ impl CryptoOracle for HsmStore {
     }
 }
 
+/// Rebuild the rotation schedule of an HSM key from its `CKA_START_DATE` / `CKA_END_DATE`.
+///
+/// `HsmStore::update_object` is a no-op for KMIP attributes, so the dates are the only
+/// persistent trace of the schedule. Returns `(rotate_date, rotate_interval_secs)`
+/// when both dates are set and the span is at least one day.
+fn rotation_from_dates(
+    start: Option<time::Date>,
+    end: Option<time::Date>,
+) -> Option<(time::OffsetDateTime, i64)> {
+    let (start, end) = (start?, end?);
+    let days = (end - start).whole_days();
+    (days > 0).then(|| (start.midnight().assume_utc(), days * crate::SECS_PER_DAY))
+}
+
+/// Map PKCS#11 usage attributes to a KMIP usage mask for an AES or RSA key.
+///
+/// `CKA_SIGN`/`CKA_VERIFY` on a secret key mean MAC generation/verification.
+/// EC keys are not handled: their flags are never read.
+fn usage_mask_from_flags(key_type: &KeyType, flags: KeyUsageFlags) -> CryptographicUsageMask {
+    let is_aes = *key_type == KeyType::AesKey;
+    let mut mask = CryptographicUsageMask::empty();
+    for (attribute, bit) in [
+        (KeyUsageFlags::ENCRYPT, CryptographicUsageMask::Encrypt),
+        (KeyUsageFlags::DECRYPT, CryptographicUsageMask::Decrypt),
+        (KeyUsageFlags::WRAP, CryptographicUsageMask::WrapKey),
+        (KeyUsageFlags::UNWRAP, CryptographicUsageMask::UnwrapKey),
+        (
+            KeyUsageFlags::SIGN,
+            if is_aes {
+                CryptographicUsageMask::MACGenerate
+            } else {
+                CryptographicUsageMask::Sign
+            },
+        ),
+        (
+            KeyUsageFlags::VERIFY,
+            if is_aes {
+                CryptographicUsageMask::MACVerify
+            } else {
+                CryptographicUsageMask::Verify
+            },
+        ),
+    ] {
+        if flags.contains(attribute) {
+            mask |= bit;
+        }
+    }
+    mask
+}
+
 /// Build a metadata-only `Attributes` struct for a non-extractable (sensitive) HSM key.
 ///
 /// Used when `hsm.export()` fails with a sensitive-key error. The stub allows
@@ -1140,20 +1367,10 @@ fn build_sensitive_stub_attributes(meta: &KeyMetadata) -> Attributes {
             ec_key_format_type(ObjectType::PublicKey),
         ),
     };
-    // Reconstruct rotate_interval from CKA_START_DATE / CKA_END_DATE.
-    // HsmStore::update_object is a no-op for KMIP attributes, so this is the only
-    // way to expose the scheduled interval to attribute-only callers (e.g. re-key).
-    let rotate_interval = match (meta.start_date, meta.end_date) {
-        (Some(start), Some(end)) => {
-            let days = (end - start).whole_days();
-            if days > 0 {
-                Some(days * crate::SECS_PER_DAY)
-            } else {
-                None
-            }
-        }
-        _ => None,
-    };
+    let usage_mask = meta
+        .usage
+        .map_or(usage_mask, |u| usage_mask_from_flags(&meta.key_type, u));
+    let rotation = rotation_from_dates(meta.start_date, meta.end_date);
     Attributes {
         cryptographic_algorithm: Some(algorithm),
         cryptographic_length: Some(i32::try_from(meta.key_length_in_bits).unwrap_or_default()),
@@ -1164,7 +1381,8 @@ fn build_sensitive_stub_attributes(meta: &KeyMetadata) -> Attributes {
         sensitive: Some(meta.sensitive),
         rotate_name: meta.rotate_name.clone(),
         rotate_generation: meta.rotate_generation,
-        rotate_interval,
+        rotate_date: rotation.map(|(date, _)| date),
+        rotate_interval: rotation.map(|(_, interval)| interval),
         ..Attributes::default()
     }
 }
@@ -1191,9 +1409,9 @@ fn build_sensitive_stub_object(meta: &KeyMetadata) -> Object {
                     key_compression_type: None,
                     key_value: Some(KeyValue::Structure {
                         key_material: KmipKeyMaterial::TransparentSymmetricKey {
-                            key: zeroize::Zeroizing::new(vec![]),
+                            key: cosmian_kmip::SensitiveBytes::default(),
                         },
-                        attributes: Some(attributes),
+                        attributes: Some(Box::new(attributes)),
                     }),
                     cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
                     cryptographic_length: Some(length),
@@ -1201,9 +1419,6 @@ fn build_sensitive_stub_object(meta: &KeyMetadata) -> Object {
                 },
             })
         }
-        // For RSA sensitive keys (unusual but possible), build a minimal SymmetricKey-shaped
-        // stub so callers can still perform attribute-only operations.  The object_type in
-        // the attributes is set correctly (PrivateKey / PublicKey).
         KeyType::RsaPrivateKey | KeyType::RsaPublicKey => {
             let obj_type = if meta.key_type == KeyType::RsaPrivateKey {
                 ObjectType::PrivateKey
@@ -1217,23 +1432,46 @@ fn build_sensitive_stub_object(meta: &KeyMetadata) -> Object {
                 sensitive: Some(meta.sensitive),
                 ..Attributes::default()
             };
-            // Return a SymmetricKey wrapper — the key material is empty and the
-            // sensitive flag signals callers not to attempt material access.
-            Object::SymmetricKey(SymmetricKey {
-                key_block: KeyBlock {
-                    key_format_type: KeyFormatType::TransparentSymmetricKey,
-                    key_compression_type: None,
-                    key_value: Some(KeyValue::Structure {
-                        key_material: KmipKeyMaterial::TransparentSymmetricKey {
-                            key: zeroize::Zeroizing::new(vec![]),
-                        },
-                        attributes: Some(attributes),
-                    }),
-                    cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
-                    cryptographic_length: Some(length),
-                    key_wrapping_data: None,
-                },
-            })
+            let modulus = Box::new(BigInt::from_bytes_be(Sign::Plus, &[]));
+            let (key_format_type, key_material) = if obj_type == ObjectType::PrivateKey {
+                (
+                    KeyFormatType::TransparentRSAPrivateKey,
+                    KmipKeyMaterial::TransparentRSAPrivateKey {
+                        modulus,
+                        private_exponent: None,
+                        public_exponent: None,
+                        p: None,
+                        q: None,
+                        prime_exponent_p: None,
+                        prime_exponent_q: None,
+                        c_r_t_coefficient: None,
+                    },
+                )
+            } else {
+                (
+                    KeyFormatType::TransparentRSAPublicKey,
+                    TransparentRSAPublicKey {
+                        modulus,
+                        public_exponent: Box::new(BigInt::from_bytes_be(Sign::Plus, &[])),
+                    },
+                )
+            };
+            let key_block = KeyBlock {
+                key_format_type,
+                key_compression_type: None,
+                key_value: Some(KeyValue::Structure {
+                    key_material,
+                    attributes: Some(Box::new(attributes)),
+                }),
+                cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                cryptographic_length: Some(length),
+                key_wrapping_data: None,
+            };
+            if obj_type == ObjectType::PrivateKey {
+                Object::PrivateKey(PrivateKey { key_block })
+            } else {
+                Object::PublicKey(PublicKey { key_block })
+            }
         }
         KeyType::EcPrivateKey | KeyType::EcPublicKey => {
             let obj_type = if meta.key_type == KeyType::EcPrivateKey {
@@ -1263,7 +1501,7 @@ fn build_sensitive_stub_object(meta: &KeyMetadata) -> Object {
                                 recommended_curve,
                                 d: Box::new(SafeBigInt::from_bytes_be(&[])),
                             },
-                            attributes: Some(attributes),
+                            attributes: Some(Box::new(attributes)),
                         }),
                         cryptographic_algorithm: Some(algorithm),
                         cryptographic_length: Some(length),
@@ -1280,7 +1518,7 @@ fn build_sensitive_stub_object(meta: &KeyMetadata) -> Object {
                                 recommended_curve,
                                 q_string: vec![],
                             },
-                            attributes: Some(attributes),
+                            attributes: Some(Box::new(attributes)),
                         }),
                         cryptographic_algorithm: Some(algorithm),
                         cryptographic_length: Some(length),
@@ -1295,13 +1533,34 @@ fn build_sensitive_stub_object(meta: &KeyMetadata) -> Object {
 /// Build an `Attributes` struct populated with keyset metadata from `KeyMetadata`.
 /// Used by `find_by_rotate_name` to return `rotate_name`/`generation`/`latest` to callers.
 fn build_keyset_attributes(meta: &KeyMetadata) -> Attributes {
-    let mut attrs = build_find_attributes(&Some(meta.clone()), &HsmObjectFilter::Any);
+    let mut attrs = build_find_attributes(&Some(meta.clone()), HsmObjectFilter::Any);
     attrs.rotate_name.clone_from(&meta.rotate_name);
     attrs.rotate_generation = meta.rotate_generation;
     attrs
 }
 
-fn build_find_attributes(meta: &Option<KeyMetadata>, filter: &HsmObjectFilter) -> Attributes {
+/// Whether a key of `key_type` is one `HSM::find(filter)` would list.
+const fn filter_accepts(filter: HsmObjectFilter, key_type: &KeyType) -> bool {
+    matches!(
+        (filter, key_type),
+        (HsmObjectFilter::Any, _)
+            | (HsmObjectFilter::AesKey, KeyType::AesKey)
+            | (
+                HsmObjectFilter::RsaKey,
+                KeyType::RsaPrivateKey | KeyType::RsaPublicKey
+            )
+            | (HsmObjectFilter::RsaPrivateKey, KeyType::RsaPrivateKey)
+            | (HsmObjectFilter::RsaPublicKey, KeyType::RsaPublicKey)
+            | (
+                HsmObjectFilter::EcKey,
+                KeyType::EcPrivateKey | KeyType::EcPublicKey
+            )
+            | (HsmObjectFilter::EcPrivateKey, KeyType::EcPrivateKey)
+            | (HsmObjectFilter::EcPublicKey, KeyType::EcPublicKey)
+    )
+}
+
+fn build_find_attributes(meta: &Option<KeyMetadata>, filter: HsmObjectFilter) -> Attributes {
     let mut attrs = Attributes::default();
     if let Some(m) = meta {
         attrs.cryptographic_length = Some(i32::try_from(m.key_length_in_bits).unwrap_or_default());
@@ -1380,12 +1639,12 @@ fn check_basic_compatibility(
     state: Option<State>,
 ) -> InterfaceResult<()> {
     // HSM keys are always active.
-    if let Some(s) = state {
-        if s != State::Active {
-            return Err(InterfaceError::Default(format!(
-                "Unsupported state for HSMs: expected Active, got {s:?}"
-            )));
-        }
+    if let Some(s) = state
+        && s != State::Active
+    {
+        return Err(InterfaceError::Default(format!(
+            "Unsupported state for HSMs: expected Active, got {s:?}"
+        )));
     }
 
     if researched_attributes.link.is_some() {
@@ -1418,12 +1677,12 @@ fn check_basic_compatibility(
         ));
     }
 
-    if let Some(critical) = researched_attributes.critical {
-        if critical {
-            return Err(InterfaceError::Default(
-                "Unsupported attribute for HSMs: critical = true".to_owned(),
-            ));
-        }
+    if let Some(critical) = researched_attributes.critical
+        && critical
+    {
+        return Err(InterfaceError::Default(
+            "Unsupported attribute for HSMs: critical = true".to_owned(),
+        ));
     }
 
     if researched_attributes.description.is_some() {
@@ -1513,6 +1772,8 @@ const fn hsm_keypair_algorithm(attributes: &Attributes) -> Option<HsmKeypairAlgo
             | CryptographicAlgorithm::ECDH
             | CryptographicAlgorithm::ECDSA,
         ) => Some(HsmKeypairAlgorithm::EC),
+        Some(CryptographicAlgorithm::Ed25519) => Some(HsmKeypairAlgorithm::Ed25519),
+        Some(CryptographicAlgorithm::Ed448) => Some(HsmKeypairAlgorithm::Ed448),
         _ => None,
     }
 }
@@ -1632,7 +1893,6 @@ fn to_object_with_metadata(
                 cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
                 cryptographic_length: Some(length),
                 object_type: Some(ObjectType::SymmetricKey),
-                // TODO: query these flags from the HSM
                 cryptographic_usage_mask: Some(
                     CryptographicUsageMask::Encrypt
                         | CryptographicUsageMask::Decrypt
@@ -1647,14 +1907,16 @@ fn to_object_with_metadata(
             attributes
                 .set_tags(vendor_id, tags)
                 .map_err(|e| InterfaceError::InvalidRequest(format!("Invalid tags: {e}")))?;
-            let kmip_key_material = KmipKeyMaterial::TransparentSymmetricKey { key: bytes.clone() };
+            let kmip_key_material = KmipKeyMaterial::TransparentSymmetricKey {
+                key: bytes.clone().into(),
+            };
             let object = Object::SymmetricKey(SymmetricKey {
                 key_block: KeyBlock {
                     key_format_type: KeyFormatType::TransparentSymmetricKey,
                     key_compression_type: None,
                     key_value: Some(KeyValue::Structure {
                         key_material: kmip_key_material,
-                        attributes: Some(attributes.clone()),
+                        attributes: Some(Box::new(attributes.clone())),
                     }),
                     cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
                     cryptographic_length: Some(
@@ -1682,7 +1944,6 @@ fn to_object_with_metadata(
                     })?,
                 ),
                 object_type: Some(ObjectType::PrivateKey),
-                // TODO: query these flags from the HSM
                 cryptographic_usage_mask: Some(
                     CryptographicUsageMask::Decrypt
                         | CryptographicUsageMask::UnwrapKey
@@ -1722,7 +1983,7 @@ fn to_object_with_metadata(
                     key_compression_type: None,
                     key_value: Some(KeyValue::Structure {
                         key_material: kmip_key_material,
-                        attributes: Some(attributes.clone()),
+                        attributes: Some(Box::new(attributes.clone())),
                     }),
                     cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                     cryptographic_length: Some(
@@ -1750,7 +2011,6 @@ fn to_object_with_metadata(
                     })? * 8,
                 ),
                 object_type: Some(ObjectType::PublicKey),
-                // TODO: query these flags from the HSM
                 cryptographic_usage_mask: Some(
                     CryptographicUsageMask::Encrypt
                         | CryptographicUsageMask::WrapKey
@@ -1776,7 +2036,7 @@ fn to_object_with_metadata(
                     key_compression_type: None,
                     key_value: Some(KeyValue::Structure {
                         key_material: kmip_key_material,
-                        attributes: Some(attributes.clone()),
+                        attributes: Some(Box::new(attributes.clone())),
                     }),
                     cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                     cryptographic_length: Some(
@@ -1827,7 +2087,7 @@ fn to_object_with_metadata(
                     key_compression_type: None,
                     key_value: Some(KeyValue::Structure {
                         key_material: kmip_key_material,
-                        attributes: Some(attributes.clone()),
+                        attributes: Some(Box::new(attributes.clone())),
                     }),
                     cryptographic_algorithm: Some(algorithm),
                     cryptographic_length: Some(
@@ -1878,7 +2138,7 @@ fn to_object_with_metadata(
                     key_compression_type: None,
                     key_value: Some(KeyValue::Structure {
                         key_material: kmip_key_material,
-                        attributes: Some(attributes.clone()),
+                        attributes: Some(Box::new(attributes.clone())),
                     }),
                     cryptographic_algorithm: Some(algorithm),
                     cryptographic_length: Some(
@@ -1902,39 +2162,42 @@ fn to_object_with_metadata(
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashSet, sync::Arc};
+    use std::{
+        collections::{BTreeSet, HashSet},
+        sync::Arc,
+    };
 
     use async_trait::async_trait;
-    #[cfg(feature = "non-fips")]
-    use cosmian_kmip::kmip_0::kmip_types::CryptographicUsageMask;
-    use cosmian_kmip::kmip_2_1::{
-        extra::tagging::SYSTEM_TAG_SYMMETRIC_KEY,
-        kmip_attributes::Attributes,
-        kmip_objects::ObjectType,
-        kmip_types::{
-            CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm, Name,
-            NameType, RecommendedCurve,
-        },
-    };
     #[cfg(feature = "non-fips")]
     use cosmian_kmip::kmip_2_1::{
         kmip_data_structures::{KeyMaterial as KmipKeyMaterial, KeyValue},
         kmip_objects::Object,
-        kmip_types::KeyFormatType,
+    };
+    use cosmian_kmip::{
+        kmip_0::kmip_types::CryptographicUsageMask,
+        kmip_2_1::{
+            extra::tagging::SYSTEM_TAG_SYMMETRIC_KEY,
+            kmip_attributes::Attributes,
+            kmip_objects::ObjectType,
+            kmip_types::{
+                CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm,
+                KeyFormatType, Name, NameType, RecommendedCurve,
+            },
+        },
     };
     use zeroize::Zeroizing;
 
-    #[cfg(feature = "non-fips")]
-    use super::{build_sensitive_stub_attributes, build_sensitive_stub_object};
-    use super::{check_basic_compatibility, to_object_with_metadata};
-    #[cfg(feature = "non-fips")]
-    use crate::EcPrivateKeyMaterial;
+    use super::{
+        build_sensitive_stub_attributes, build_sensitive_stub_object, check_basic_compatibility,
+        to_object_with_metadata, usage_mask_from_flags,
+    };
     use crate::{
-        CryptoAlgorithm, CryptoOracle, EcCurve, HSM, HashingAlgorithm, HsmKeyAlgorithm,
-        HsmKeyPairIds, HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, InterfaceError,
-        InterfaceResult, KeyMaterial, KeyMetadata, KeyType, MacAlgorithm, MacKeyMetadata,
-        ObjectsStore, SigningAlgorithm, SigningKeyMetadata, UserId,
-        crypto_oracle::EncryptedContent, hsm::HsmStore,
+        CryptoAlgorithm, CryptoOracle, EcCurve, EcPrivateKeyMaterial, FindOptions, HSM,
+        HashingAlgorithm, HsmKeyAlgorithm, HsmKeyPairIds, HsmKeypairAlgorithm, HsmObject,
+        HsmObjectFilter, InterfaceError, InterfaceResult, KeyMaterial, KeyMetadata, KeyType,
+        MacAlgorithm, MacKeyMetadata, ObjectsStore, SigningAlgorithm, SigningKeyMetadata, UserId,
+        crypto_oracle::{EncryptedContent, KeyUsageFlags},
+        hsm::HsmStore,
     };
     type SigningAlgorithmResolver = Box<
         dyn for<'a> Fn(&'a SigningKeyMetadata) -> InterfaceResult<SigningAlgorithm>
@@ -1958,6 +2221,7 @@ mod tests {
         #[async_trait]
         impl HSM for Hsm {
             async fn get_available_slot_list(&self) -> InterfaceResult<Vec<usize>>;
+            async fn check_slot(&self, slot_id: usize) -> InterfaceResult<()>;
             async fn find(
                 &self,
                 slot_id: usize,
@@ -2083,6 +2347,7 @@ mod tests {
             end_date: None,
             rotate_name: None,
             rotate_generation: None,
+            usage: None,
         }
     }
 
@@ -2096,6 +2361,50 @@ mod tests {
             compatibility.is_ok(),
             "tag filters should be compatible with HSM searches: {compatibility:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn test_encrypt_forwards_caller_aes_gcm_iv_to_the_hsm() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_supported_algorithms()
+            .return_once(|_| Ok(vec![CryptoAlgorithm::AesGcm]));
+        mock.expect_encrypt().times(1).returning(
+            |slot_id, key_id, algorithm, data, iv_counter_nonce| {
+                assert_eq!(slot_id, 7);
+                assert_eq!(key_id, b"key");
+                assert!(matches!(algorithm, CryptoAlgorithm::AesGcm));
+                assert_eq!(data, b"hello");
+                assert_eq!(iv_counter_nonce, &[7_u8; 12][..]);
+                Ok(EncryptedContent {
+                    ciphertext: vec![1, 2, 3],
+                    iv: Some(vec![7_u8; 12]),
+                    tag: Some(vec![9_u8; 16]),
+                    cryptographic_algorithm: None,
+                })
+            },
+        );
+        let store = HsmStore::new(Arc::new(mock), &["admin".to_owned()], "cosmian", "hsm");
+        let content = store
+            .encrypt(
+                "hsm::7::key",
+                b"hello",
+                Some(CryptoAlgorithm::AesGcm),
+                None,
+                Some(&[7_u8; 12]),
+            )
+            .await;
+        assert!(
+            content.is_ok(),
+            "a caller-supplied GCM IV must reach the HSM: {content:?}"
+        );
+        let Ok(content) = content else {
+            return;
+        };
+        assert_eq!(
+            content.cryptographic_algorithm,
+            Some(CryptoAlgorithm::AesGcm)
+        );
+        assert_eq!(content.iv, Some(vec![7_u8; 12]));
     }
 
     #[tokio::test]
@@ -2133,6 +2442,105 @@ mod tests {
             found.first().map(|(uid, _, _)| uid.as_str()),
             Some("hsm::7::matching")
         );
+    }
+
+    /// KMIP 2.1 §4.55: a key created without `Sensitive` is not sensitive; an explicit value
+    /// is passed to the HSM unchanged.
+    #[tokio::test]
+    async fn test_create_key_sensitive_follows_the_request() {
+        for (requested, expected) in [(None, false), (Some(true), true), (Some(false), false)] {
+            let mut mock = MockHsm::new();
+            mock.expect_create_key()
+                .withf(move |_, _, _, _, sensitive, _| *sensitive == expected)
+                .times(1)
+                .returning(|_, _, _, _, _, _| Ok(()));
+            let store = HsmStore::new(Arc::new(mock), &["admin".to_owned()], "cosmian", "hsm");
+            let attributes = Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                sensitive: requested,
+                ..Attributes::default()
+            };
+            let object = build_sensitive_stub_object(&test_metadata("key", HashSet::new()));
+            let created = store
+                .create(
+                    Some("hsm::1::key".to_owned()),
+                    &UserId::from("admin"),
+                    &object,
+                    &attributes,
+                    &HashSet::new(),
+                )
+                .await;
+            assert!(created.is_ok(), "{requested:?}: {created:?}");
+        }
+    }
+
+    /// With granted uids, the store looks up only those keys (no device enumeration: the mock
+    /// has no `find`/`get_available_slot_list` expectation) and stops at the limit.
+    #[tokio::test]
+    async fn test_find_with_granted_uids_does_not_enumerate_and_honours_limit() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_key_metadata().returning(|slot, key_id| {
+            Ok((slot == 1 && key_id != b"gone").then(|| test_metadata("key", HashSet::new())))
+        });
+        let store = HsmStore::new(Arc::new(mock), &["admin".to_owned()], "cosmian", "hsm");
+        let granted = Arc::new(BTreeSet::from(
+            [
+                "hsm::1::a",
+                "hsm::1::b",
+                "hsm::1::gone",
+                "hsm2::1::other",
+                "not-an-hsm-uid",
+            ]
+            .map(str::to_owned),
+        ));
+        let user = UserId::from("user");
+        let find = |limit| {
+            let options = FindOptions {
+                limit,
+                hsm_granted_uids: Some(granted.clone()),
+                ..FindOptions::default()
+            };
+            let (store, user) = (&store, &user);
+            async move {
+                store
+                    .find_with_options(None, None, user, false, "cosmian", &options)
+                    .await
+                    .map(|rows| rows.into_iter().map(|(uid, _, _)| uid).collect::<Vec<_>>())
+            }
+        };
+        let all = find(None).await;
+        assert!(
+            matches!(&all, Ok(uids) if uids == &["hsm::1::a", "hsm::1::b"]),
+            "{all:?}"
+        );
+        let first = find(Some(1)).await;
+        assert!(
+            matches!(&first, Ok(uids) if uids == &["hsm::1::a"]),
+            "{first:?}"
+        );
+    }
+
+    /// Without granted uids, enumeration stops reading metadata once the limit is reached.
+    #[tokio::test]
+    async fn test_find_with_limit_stops_enumeration() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_available_slot_list()
+            .return_once(|| Ok(vec![2]));
+        mock.expect_find()
+            .return_once(|_, _| Ok(vec![b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]));
+        mock.expect_get_key_metadata()
+            .times(2)
+            .returning(|_, _| Ok(Some(test_metadata("key", HashSet::new()))));
+        let store = HsmStore::new(Arc::new(mock), &["admin".to_owned()], "cosmian", "hsm");
+        let options = FindOptions {
+            limit: Some(2),
+            ..FindOptions::default()
+        };
+        let found = store
+            .find_all_with_options(None, None, "cosmian", &options)
+            .await;
+        assert!(matches!(&found, Ok(rows) if rows.len() == 2), "{found:?}");
     }
 
     #[tokio::test]
@@ -2290,6 +2698,47 @@ mod tests {
         Ok(())
     }
 
+    /// A slot whose typed `find` fails is skipped: its keys must appear neither in the typed
+    /// buckets nor in `Unknown` (regression: they used to be counted as `Unknown`).
+    #[tokio::test]
+    async fn test_key_inventory_skips_slot_with_failed_typed_query() -> InterfaceResult<()> {
+        let mut mock = MockHsm::new();
+        mock.expect_get_available_slot_list()
+            .returning(|| Ok(vec![0, 1]));
+        mock.expect_find()
+            .returning(|slot_id, filter| match (slot_id, filter) {
+                (0, HsmObjectFilter::Any) => Ok(vec![vec![0]; 5]),
+                (0, HsmObjectFilter::AesKey) => {
+                    Err(InterfaceError::Default("typed find failed".to_owned()))
+                }
+                (0, HsmObjectFilter::RsaPublicKey) => Ok(vec![vec![0]; 3]),
+                (1, HsmObjectFilter::Any) => Ok(vec![vec![0]; 4]),
+                (1, HsmObjectFilter::AesKey) => Ok(vec![vec![0]; 2]),
+                (1, HsmObjectFilter::RsaPrivateKey) => Ok(vec![vec![0]]),
+                _ => Ok(vec![]),
+            });
+        let store = HsmStore::new(Arc::new(mock), &["admin".to_owned()], "cosmian", "hsm");
+
+        let mut got: Vec<(String, Option<String>, u64)> = store
+            .key_inventory()
+            .await?
+            .into_iter()
+            .map(|(bucket, count)| (bucket.object_type, bucket.algorithm, count))
+            .collect();
+        got.sort();
+        let expected = vec![
+            ("PrivateKey".to_owned(), Some("RSA".to_owned()), 1),
+            ("SymmetricKey".to_owned(), Some("AES".to_owned()), 2),
+            ("Unknown".to_owned(), None, 1),
+        ];
+        if got != expected {
+            return Err(InterfaceError::Default(format!(
+                "key_inventory must only count the healthy slot: expected {expected:?}, got {got:?}"
+            )));
+        }
+        Ok(())
+    }
+
     /// An unsupported key pair algorithm (ML-DSA) on an `hsm::` id is refused with a message that
     /// names the algorithm, not a generic "RSA only" error.
     #[tokio::test]
@@ -2377,6 +2826,7 @@ mod tests {
                 end_date: None,
                 rotate_name: None,
                 rotate_generation: None,
+                usage: None,
             }))
         });
 
@@ -2406,6 +2856,7 @@ mod tests {
                 end_date: None,
                 rotate_name: None,
                 rotate_generation: None,
+                usage: None,
             }))
         });
 
@@ -2424,7 +2875,81 @@ mod tests {
         assert_eq!(owm.attributes().object_type, Some(ObjectType::PrivateKey));
     }
 
-    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_retrieve_usage_mask_from_hsm_flags() {
+        let mut mock = MockHsm::new();
+        mock.expect_export().return_once(|_, _| {
+            Ok(Some(HsmObject::new(
+                KeyMaterial::AesKey(Zeroizing::new(vec![0; 32])),
+                "key".to_owned(),
+                HashSet::new(),
+            )))
+        });
+        mock.expect_get_key_metadata().return_once(|_, _| {
+            Ok(Some(KeyMetadata {
+                usage: Some(KeyUsageFlags::ENCRYPT | KeyUsageFlags::VERIFY),
+                ..test_metadata("key", HashSet::new())
+            }))
+        });
+
+        let store = HsmStore::new(Arc::new(mock), &["admin".to_owned()], "cosmian", "hsm");
+        let Ok(Some(owm)) = store.retrieve("hsm::1::key").await else {
+            panic!("retrieve must return the exported key");
+        };
+        let expected = Some(CryptographicUsageMask::Encrypt | CryptographicUsageMask::MACVerify);
+        assert_eq!(owm.attributes().cryptographic_usage_mask, expected);
+        let Ok(key_attrs) = owm.object().attributes() else {
+            panic!("key block must carry attributes");
+        };
+        assert_eq!(key_attrs.cryptographic_usage_mask, expected);
+    }
+
+    #[test]
+    fn test_usage_mask_from_flags_rsa() {
+        let flags = KeyUsageFlags::DECRYPT | KeyUsageFlags::SIGN | KeyUsageFlags::UNWRAP;
+        assert_eq!(
+            usage_mask_from_flags(&KeyType::RsaPrivateKey, flags),
+            CryptographicUsageMask::Decrypt
+                | CryptographicUsageMask::Sign
+                | CryptographicUsageMask::UnwrapKey
+        );
+        assert_eq!(
+            usage_mask_from_flags(&KeyType::RsaPublicKey, KeyUsageFlags::empty()),
+            CryptographicUsageMask::empty()
+        );
+    }
+
+    #[test]
+    fn test_sensitive_stub_usage_mask_from_hsm_flags() {
+        let meta = KeyMetadata {
+            sensitive: true,
+            usage: Some(KeyUsageFlags::ENCRYPT | KeyUsageFlags::SIGN),
+            ..test_metadata("key", HashSet::new())
+        };
+        assert_eq!(
+            build_sensitive_stub_attributes(&meta).cryptographic_usage_mask,
+            Some(CryptographicUsageMask::Encrypt | CryptographicUsageMask::MACGenerate)
+        );
+    }
+
+    #[test]
+    fn test_sensitive_stub_usage_mask_falls_back_without_flags() {
+        let meta = KeyMetadata {
+            sensitive: true,
+            ..test_metadata("key", HashSet::new())
+        };
+        assert_eq!(
+            build_sensitive_stub_attributes(&meta).cryptographic_usage_mask,
+            Some(
+                CryptographicUsageMask::Encrypt
+                    | CryptographicUsageMask::Decrypt
+                    | CryptographicUsageMask::WrapKey
+                    | CryptographicUsageMask::UnwrapKey
+                    | CryptographicUsageMask::KeyAgreement
+            )
+        );
+    }
+
     #[test]
     fn test_hsm_object_filter_accepts_eddsa_filters() {
         for algorithm in [
@@ -2458,6 +2983,7 @@ mod tests {
             end_date: None,
             rotate_name: None,
             rotate_generation: None,
+            usage: None,
         };
 
         let attrs = build_sensitive_stub_attributes(&meta);
@@ -2500,7 +3026,6 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "non-fips")]
     #[test]
     fn test_to_object_with_metadata_preserves_eddsa_algorithm() {
         let hsm_object = HsmObject::new(
@@ -2762,5 +3287,640 @@ mod tests {
             ));
         }
         Ok(())
+    }
+
+    #[test]
+    fn sensitive_rsa_stubs_have_key_pair_object_types() {
+        for (key_type, expected) in [
+            (KeyType::RsaPrivateKey, ObjectType::PrivateKey),
+            (KeyType::RsaPublicKey, ObjectType::PublicKey),
+        ] {
+            let meta = KeyMetadata {
+                key_type,
+                key_length_in_bits: 2048,
+                sensitive: true,
+                id: "rsa".to_owned(),
+                tags: HashSet::new(),
+                curve: None,
+                start_date: None,
+                end_date: None,
+                rotate_name: None,
+                rotate_generation: None,
+                usage: None,
+            };
+            assert_eq!(build_sensitive_stub_object(&meta).object_type(), expected);
+        }
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    //! Characterization tests pinning the behavior of `build_find_attributes`,
+    //! `build_keyset_attributes` and the `find` / `find_by_rotate_name` HSM store paths.
+
+    use std::{collections::HashSet, sync::Arc};
+
+    use cosmian_kmip::kmip_2_1::{
+        kmip_attributes::Attributes,
+        kmip_objects::ObjectType,
+        kmip_types::{CryptographicAlgorithm, KeyFormatType, RecommendedCurve},
+    };
+
+    use super::{HsmStore, build_find_attributes, build_keyset_attributes, tests::MockHsm};
+    use crate::{EcCurve, HsmObjectFilter, KeyMetadata, KeyType, ObjectsStore, UserId};
+
+    fn metadata(key_type: KeyType, bits: usize, curve: Option<EcCurve>) -> KeyMetadata {
+        KeyMetadata {
+            key_type,
+            key_length_in_bits: bits,
+            sensitive: false,
+            id: "id".to_owned(),
+            tags: HashSet::new(),
+            curve,
+            start_date: None,
+            end_date: None,
+            rotate_name: None,
+            rotate_generation: None,
+            usage: None,
+        }
+    }
+
+    /// Single call site of `build_find_attributes` (its filter parameter shape is the only thing a
+    /// refactor may change).
+    fn find_attrs(meta: &Option<KeyMetadata>, filter: HsmObjectFilter) -> Attributes {
+        build_find_attributes(meta, filter)
+    }
+
+    fn recommended_curve(attrs: &Attributes) -> Option<RecommendedCurve> {
+        attrs
+            .cryptographic_domain_parameters
+            .as_ref()
+            .and_then(|p| p.recommended_curve)
+    }
+
+    #[test]
+    fn characterization_build_find_attributes_meta_aes() {
+        let attrs = find_attrs(
+            &Some(metadata(KeyType::AesKey, 256, None)),
+            HsmObjectFilter::Any,
+        );
+        assert_eq!(attrs.cryptographic_length, Some(256));
+        assert_eq!(
+            attrs.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::AES)
+        );
+        assert_eq!(attrs.object_type, Some(ObjectType::SymmetricKey));
+        assert_eq!(attrs.key_format_type, Some(KeyFormatType::Raw));
+        assert!(attrs.cryptographic_domain_parameters.is_none());
+        assert!(attrs.rotate_name.is_none());
+        assert!(attrs.rotate_generation.is_none());
+    }
+
+    #[test]
+    fn characterization_build_find_attributes_meta_ignores_filter() {
+        let attrs = find_attrs(
+            &Some(metadata(KeyType::AesKey, 128, None)),
+            HsmObjectFilter::EcPublicKey,
+        );
+        assert_eq!(attrs.cryptographic_length, Some(128));
+        assert_eq!(
+            attrs.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::AES)
+        );
+        assert_eq!(attrs.object_type, Some(ObjectType::SymmetricKey));
+        assert_eq!(attrs.key_format_type, Some(KeyFormatType::Raw));
+    }
+
+    #[test]
+    fn characterization_build_find_attributes_meta_rsa_private() {
+        let attrs = find_attrs(
+            &Some(metadata(KeyType::RsaPrivateKey, 2048, None)),
+            HsmObjectFilter::Any,
+        );
+        assert_eq!(attrs.cryptographic_length, Some(2048));
+        assert_eq!(
+            attrs.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::RSA)
+        );
+        assert_eq!(attrs.object_type, Some(ObjectType::PrivateKey));
+        assert_eq!(attrs.key_format_type, Some(KeyFormatType::PKCS1));
+        assert!(attrs.cryptographic_domain_parameters.is_none());
+    }
+
+    #[test]
+    fn characterization_build_find_attributes_meta_rsa_public() {
+        let attrs = find_attrs(
+            &Some(metadata(KeyType::RsaPublicKey, 4096, None)),
+            HsmObjectFilter::Any,
+        );
+        assert_eq!(attrs.cryptographic_length, Some(4096));
+        assert_eq!(
+            attrs.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::RSA)
+        );
+        assert_eq!(attrs.object_type, Some(ObjectType::PublicKey));
+        assert_eq!(attrs.key_format_type, Some(KeyFormatType::PKCS1));
+        assert!(attrs.cryptographic_domain_parameters.is_none());
+    }
+
+    #[test]
+    fn characterization_build_find_attributes_meta_ec_private_with_curve() {
+        let attrs = find_attrs(
+            &Some(metadata(KeyType::EcPrivateKey, 256, Some(EcCurve::P256))),
+            HsmObjectFilter::Any,
+        );
+        assert_eq!(attrs.cryptographic_length, Some(256));
+        assert_eq!(
+            attrs.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::EC)
+        );
+        assert_eq!(attrs.object_type, Some(ObjectType::PrivateKey));
+        assert_eq!(
+            attrs.key_format_type,
+            Some(KeyFormatType::TransparentECPrivateKey)
+        );
+        assert_eq!(recommended_curve(&attrs), Some(RecommendedCurve::P256));
+        assert!(
+            attrs
+                .cryptographic_domain_parameters
+                .as_ref()
+                .unwrap()
+                .qlength
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn characterization_build_find_attributes_meta_ec_public_with_curve() {
+        let attrs = find_attrs(
+            &Some(metadata(KeyType::EcPublicKey, 384, Some(EcCurve::P384))),
+            HsmObjectFilter::Any,
+        );
+        assert_eq!(attrs.cryptographic_length, Some(384));
+        assert_eq!(
+            attrs.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::EC)
+        );
+        assert_eq!(attrs.object_type, Some(ObjectType::PublicKey));
+        assert_eq!(
+            attrs.key_format_type,
+            Some(KeyFormatType::TransparentECPublicKey)
+        );
+        assert_eq!(recommended_curve(&attrs), Some(RecommendedCurve::P384));
+    }
+
+    #[test]
+    fn characterization_build_find_attributes_meta_ec_without_curve() {
+        let private = find_attrs(
+            &Some(metadata(KeyType::EcPrivateKey, 521, None)),
+            HsmObjectFilter::Any,
+        );
+        assert_eq!(
+            private.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::EC)
+        );
+        assert_eq!(private.object_type, Some(ObjectType::PrivateKey));
+        assert_eq!(
+            private.key_format_type,
+            Some(KeyFormatType::TransparentECPrivateKey)
+        );
+        assert!(private.cryptographic_domain_parameters.is_none());
+
+        let public = find_attrs(
+            &Some(metadata(KeyType::EcPublicKey, 521, None)),
+            HsmObjectFilter::Any,
+        );
+        assert_eq!(
+            public.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::EC)
+        );
+        assert_eq!(public.object_type, Some(ObjectType::PublicKey));
+        assert_eq!(
+            public.key_format_type,
+            Some(KeyFormatType::TransparentECPublicKey)
+        );
+        assert!(public.cryptographic_domain_parameters.is_none());
+    }
+
+    #[test]
+    fn characterization_build_find_attributes_meta_huge_length_defaults_to_zero() {
+        let attrs = find_attrs(
+            &Some(metadata(KeyType::AesKey, usize::MAX, None)),
+            HsmObjectFilter::Any,
+        );
+        assert_eq!(attrs.cryptographic_length, Some(0));
+    }
+
+    #[test]
+    fn characterization_build_find_attributes_no_meta_any() {
+        let attrs = find_attrs(&None, HsmObjectFilter::Any);
+        assert!(attrs.cryptographic_length.is_none());
+        assert!(attrs.cryptographic_algorithm.is_none());
+        assert!(attrs.object_type.is_none());
+        assert!(attrs.key_format_type.is_none());
+        assert!(attrs.cryptographic_domain_parameters.is_none());
+    }
+
+    #[test]
+    fn characterization_build_find_attributes_no_meta_aes() {
+        let attrs = find_attrs(&None, HsmObjectFilter::AesKey);
+        assert!(attrs.cryptographic_length.is_none());
+        assert_eq!(
+            attrs.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::AES)
+        );
+        assert_eq!(attrs.object_type, Some(ObjectType::SymmetricKey));
+        assert_eq!(attrs.key_format_type, Some(KeyFormatType::Raw));
+    }
+
+    #[test]
+    fn characterization_build_find_attributes_no_meta_rsa_variants() {
+        let rsa = find_attrs(&None, HsmObjectFilter::RsaKey);
+        assert_eq!(
+            rsa.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::RSA)
+        );
+        assert!(rsa.object_type.is_none());
+        assert!(rsa.key_format_type.is_none());
+
+        let private = find_attrs(&None, HsmObjectFilter::RsaPrivateKey);
+        assert_eq!(
+            private.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::RSA)
+        );
+        assert_eq!(private.object_type, Some(ObjectType::PrivateKey));
+        assert_eq!(private.key_format_type, Some(KeyFormatType::PKCS1));
+
+        let public = find_attrs(&None, HsmObjectFilter::RsaPublicKey);
+        assert_eq!(
+            public.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::RSA)
+        );
+        assert_eq!(public.object_type, Some(ObjectType::PublicKey));
+        assert_eq!(public.key_format_type, Some(KeyFormatType::PKCS1));
+    }
+
+    #[test]
+    fn characterization_build_find_attributes_no_meta_ec_variants() {
+        let ec = find_attrs(&None, HsmObjectFilter::EcKey);
+        assert_eq!(ec.cryptographic_algorithm, Some(CryptographicAlgorithm::EC));
+        assert!(ec.object_type.is_none());
+        assert!(ec.key_format_type.is_none());
+
+        let private = find_attrs(&None, HsmObjectFilter::EcPrivateKey);
+        assert_eq!(
+            private.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::EC)
+        );
+        assert_eq!(private.object_type, Some(ObjectType::PrivateKey));
+        assert_eq!(
+            private.key_format_type,
+            Some(KeyFormatType::TransparentECPrivateKey)
+        );
+
+        let public = find_attrs(&None, HsmObjectFilter::EcPublicKey);
+        assert_eq!(
+            public.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::EC)
+        );
+        assert_eq!(public.object_type, Some(ObjectType::PublicKey));
+        assert_eq!(
+            public.key_format_type,
+            Some(KeyFormatType::TransparentECPublicKey)
+        );
+    }
+
+    #[test]
+    fn characterization_build_find_attributes_meta_eddsa_curves() {
+        let ed = find_attrs(
+            &Some(metadata(KeyType::EcPrivateKey, 256, Some(EcCurve::Ed25519))),
+            HsmObjectFilter::Any,
+        );
+        assert_eq!(
+            ed.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::Ed25519)
+        );
+        assert_eq!(recommended_curve(&ed), Some(RecommendedCurve::CURVEED25519));
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn characterization_build_find_attributes_meta_non_fips_curves() {
+        let x = find_attrs(
+            &Some(metadata(KeyType::EcPublicKey, 256, Some(EcCurve::X25519))),
+            HsmObjectFilter::Any,
+        );
+        assert_eq!(
+            x.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::ECDH)
+        );
+        assert_eq!(recommended_curve(&x), Some(RecommendedCurve::CURVE25519));
+
+        let k1 = find_attrs(
+            &Some(metadata(
+                KeyType::EcPrivateKey,
+                256,
+                Some(EcCurve::Secp256k1),
+            )),
+            HsmObjectFilter::Any,
+        );
+        assert_eq!(k1.cryptographic_algorithm, Some(CryptographicAlgorithm::EC));
+        assert_eq!(recommended_curve(&k1), Some(RecommendedCurve::SECP256K1));
+    }
+
+    #[test]
+    fn characterization_build_keyset_attributes_copies_rotation_fields() {
+        let mut meta = metadata(KeyType::AesKey, 256, None);
+        meta.rotate_name = Some("my-keyset".to_owned());
+        meta.rotate_generation = Some(7);
+        let attrs = build_keyset_attributes(&meta);
+        assert_eq!(attrs.rotate_name.as_deref(), Some("my-keyset"));
+        assert_eq!(attrs.rotate_generation, Some(7));
+        assert_eq!(attrs.cryptographic_length, Some(256));
+        assert_eq!(
+            attrs.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::AES)
+        );
+        assert_eq!(attrs.object_type, Some(ObjectType::SymmetricKey));
+        assert_eq!(attrs.key_format_type, Some(KeyFormatType::Raw));
+    }
+
+    #[test]
+    fn characterization_build_keyset_attributes_without_rotation_fields() {
+        let attrs = build_keyset_attributes(&metadata(KeyType::RsaPublicKey, 2048, None));
+        assert!(attrs.rotate_name.is_none());
+        assert!(attrs.rotate_generation.is_none());
+        assert_eq!(
+            attrs.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::RSA)
+        );
+        assert_eq!(attrs.object_type, Some(ObjectType::PublicKey));
+    }
+
+    fn store(mock: MockHsm) -> HsmStore {
+        HsmStore::new(Arc::new(mock), &["admin".to_owned()], "cosmian", "hsm")
+    }
+
+    #[tokio::test]
+    async fn characterization_find_passes_same_filter_to_every_slot() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_available_slot_list()
+            .return_once(|| Ok(vec![1, 2]));
+        mock.expect_find()
+            .withf(|_, filter| matches!(filter, HsmObjectFilter::AesKey))
+            .times(2)
+            .returning(|slot, _| Ok(vec![format!("key{slot}").into_bytes()]));
+        mock.expect_get_key_metadata().returning(|_, _| Ok(None));
+        let attrs = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Attributes::default()
+        };
+        let found = store(mock)
+            .find(Some(&attrs), None, &UserId::from("admin"), false, "cosmian")
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 2);
+        let (uid1, state1, attrs1) = found.first().unwrap();
+        assert_eq!(uid1, "hsm::1::key1");
+        assert_eq!(*state1, cosmian_kmip::kmip_0::kmip_types::State::Active);
+        assert_eq!(
+            attrs1.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::AES)
+        );
+        assert_eq!(attrs1.object_type, Some(ObjectType::SymmetricKey));
+        assert_eq!(attrs1.key_format_type, Some(KeyFormatType::Raw));
+        assert!(attrs1.cryptographic_length.is_none());
+        let (uid2, _, attrs2) = &found[1];
+        assert_eq!(uid2, "hsm::2::key2");
+        assert_eq!(
+            attrs2.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::AES)
+        );
+    }
+
+    #[tokio::test]
+    async fn characterization_find_ec_private_filter_without_metadata() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_available_slot_list()
+            .return_once(|| Ok(vec![9]));
+        mock.expect_find()
+            .withf(|slot, filter| *slot == 9 && matches!(filter, HsmObjectFilter::EcPrivateKey))
+            .times(1)
+            .returning(|_, _| Ok(vec![b"ec".to_vec()]));
+        mock.expect_get_key_metadata().returning(|_, _| Ok(None));
+        let attrs = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::ECDSA),
+            object_type: Some(ObjectType::PrivateKey),
+            ..Attributes::default()
+        };
+        let found = store(mock)
+            .find(Some(&attrs), None, &UserId::from("admin"), false, "cosmian")
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        let (uid, _, out) = found.first().unwrap();
+        assert_eq!(uid, "hsm::9::ec");
+        assert_eq!(
+            out.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::EC)
+        );
+        assert_eq!(out.object_type, Some(ObjectType::PrivateKey));
+        assert_eq!(
+            out.key_format_type,
+            Some(KeyFormatType::TransparentECPrivateKey)
+        );
+    }
+
+    #[tokio::test]
+    async fn characterization_find_attributes_from_metadata() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_available_slot_list()
+            .return_once(|| Ok(vec![3]));
+        mock.expect_find()
+            .withf(|_, filter| matches!(filter, HsmObjectFilter::Any))
+            .times(1)
+            .returning(|_, _| Ok(vec![b"rsa".to_vec()]));
+        mock.expect_get_key_metadata()
+            .returning(|_, _| Ok(Some(metadata(KeyType::RsaPublicKey, 2048, None))));
+        let found = store(mock)
+            .find(None, None, &UserId::from("admin"), false, "cosmian")
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        let (uid, _, out) = found.first().unwrap();
+        assert_eq!(uid, "hsm::3::rsa");
+        assert_eq!(out.cryptographic_length, Some(2048));
+        assert_eq!(
+            out.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::RSA)
+        );
+        assert_eq!(out.object_type, Some(ObjectType::PublicKey));
+        assert_eq!(out.key_format_type, Some(KeyFormatType::PKCS1));
+    }
+
+    #[tokio::test]
+    async fn characterization_find_incompatible_filter_skips_hsm() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_available_slot_list()
+            .return_once(|| Ok(vec![3]));
+        mock.expect_find().never();
+        let attrs = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            object_type: Some(ObjectType::PrivateKey),
+            ..Attributes::default()
+        };
+        let found = store(mock)
+            .find(Some(&attrs), None, &UserId::from("admin"), false, "cosmian")
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn characterization_find_by_rotate_name_scans_all_slots_and_filters() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_available_slot_list()
+            .return_once(|| Ok(vec![4]));
+        mock.expect_find()
+            .withf(|slot, filter| *slot == 4 && matches!(filter, HsmObjectFilter::Any))
+            .times(1)
+            .returning(|_, _| Ok(vec![b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]));
+        mock.expect_get_key_metadata().returning(|_, id| {
+            let mut meta = metadata(KeyType::AesKey, 256, None);
+            match id {
+                b"a" => {
+                    meta.rotate_name = Some("rot".to_owned());
+                    meta.rotate_generation = Some(2);
+                }
+                b"b" => {
+                    meta.rotate_name = Some("other".to_owned());
+                    meta.rotate_generation = Some(2);
+                }
+                _ => {}
+            }
+            Ok(Some(meta))
+        });
+        let results = store(mock)
+            .find_by_rotate_name("rot", None, &UserId::from("admin"))
+            .await
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        let (uid, attrs) = results.first().unwrap();
+        assert_eq!(uid, "hsm::4::a");
+        assert_eq!(attrs.rotate_name.as_deref(), Some("rot"));
+        assert_eq!(attrs.rotate_generation, Some(2));
+        assert_eq!(attrs.cryptographic_length, Some(256));
+        assert_eq!(
+            attrs.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::AES)
+        );
+        assert_eq!(attrs.object_type, Some(ObjectType::SymmetricKey));
+        assert_eq!(attrs.key_format_type, Some(KeyFormatType::Raw));
+    }
+
+    #[tokio::test]
+    async fn characterization_find_by_rotate_name_generation_filter() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_available_slot_list()
+            .returning(|| Ok(vec![4]));
+        mock.expect_find()
+            .returning(|_, _| Ok(vec![b"a".to_vec(), b"b".to_vec()]));
+        mock.expect_get_key_metadata().returning(|_, id| {
+            let mut meta = metadata(KeyType::AesKey, 256, None);
+            meta.rotate_name = Some("rot".to_owned());
+            meta.rotate_generation = Some(if id == b"a" { 1 } else { 2 });
+            Ok(Some(meta))
+        });
+        let store = store(mock);
+        let user = UserId::from("admin");
+        let gen2 = store
+            .find_by_rotate_name("rot", Some(2), &user)
+            .await
+            .unwrap();
+        assert_eq!(gen2.len(), 1);
+        assert_eq!(gen2.first().unwrap().0, "hsm::4::b");
+        let gen3 = store
+            .find_by_rotate_name("rot", Some(3), &user)
+            .await
+            .unwrap();
+        assert_eq!(gen3.len(), 0);
+        let all = store.find_by_rotate_name("rot", None, &user).await.unwrap();
+        assert_eq!(all.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn characterization_find_by_rotate_name_uid_form_targets_single_slot() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_available_slot_list().never();
+        mock.expect_find()
+            .withf(|slot, _| *slot == 5)
+            .times(1)
+            .returning(|_, _| Ok(vec![b"x".to_vec()]));
+        mock.expect_get_key_metadata().returning(|_, _| {
+            let mut meta = metadata(KeyType::AesKey, 128, None);
+            meta.rotate_name = Some("hsm::5::keyset".to_owned());
+            meta.rotate_generation = Some(1);
+            Ok(Some(meta))
+        });
+        let results = store(mock)
+            .find_by_rotate_name("hsm::5::keyset", None, &UserId::from("admin"))
+            .await
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        let (uid, attrs) = results.first().unwrap();
+        assert_eq!(uid, "hsm::5::x");
+        assert_eq!(attrs.rotate_name.as_deref(), Some("hsm::5::keyset"));
+        assert_eq!(attrs.rotate_generation, Some(1));
+        assert_eq!(attrs.cryptographic_length, Some(128));
+    }
+
+    #[tokio::test]
+    async fn find_due_for_rotation_returns_admin_owner_and_keyset_head_only() {
+        let now = time::OffsetDateTime::now_utc();
+        let yesterday = now.date() - time::Duration::days(1);
+        let tomorrow = now.date() + time::Duration::days(1);
+        let mut mock = MockHsm::new();
+        mock.expect_get_available_slot_list()
+            .returning(|| Ok(vec![0]));
+        mock.expect_find().returning(|_, _| {
+            Ok([b"a", b"b", b"c", b"d", b"e", b"f", b"g"]
+                .into_iter()
+                .map(|id| id.to_vec())
+                .collect())
+        });
+        mock.expect_get_key_metadata().returning(move |_, id| {
+            let mut meta = metadata(KeyType::AesKey, 256, None);
+            meta.start_date = Some(yesterday - time::Duration::days(30));
+            meta.end_date = Some(if id == b"d" { tomorrow } else { yesterday });
+            if id != b"g" {
+                meta.rotate_name = Some("c".to_owned());
+                meta.rotate_generation = Some(0);
+            }
+            if id == b"a" || id == b"b" {
+                meta.rotate_name = Some("n".to_owned());
+                meta.rotate_generation = Some(i32::from(id != b"a"));
+            }
+            // e: lone CKA_END_DATE (not armed by the KMS); f: empty schedule
+            if id == b"e" {
+                meta.start_date = None;
+            }
+            if id == b"f" {
+                meta.start_date = meta.end_date;
+            }
+            Ok(Some(meta))
+        });
+        let due: HashSet<(String, String)> = store(mock)
+            .find_due_for_rotation(now)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect();
+        let expected: HashSet<(String, String)> = [
+            ("hsm::0::b".to_owned(), "admin".to_owned()),
+            ("hsm::0::c".to_owned(), "admin".to_owned()),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(due, expected);
     }
 }

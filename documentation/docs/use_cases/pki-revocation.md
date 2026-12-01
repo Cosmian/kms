@@ -8,6 +8,8 @@ Certificate revocation in the Eviden KMS follows the two-phase model defined by
 2. **Publish** the revocation — the `Generate-CRL` operation (or automatic
    post-revocation refresh) signs a fresh CRL that relying parties can fetch.
 
+![Revocation in the KMS: Revoke, CRL signing, storage and public distribution](diagrams/pki-revocation_overview.svg)
+
 ## CRL generation
 
 The KMS generates X.509 v2 Certificate Revocation Lists (CRLs) per
@@ -49,12 +51,19 @@ GET /certificates/{issuer_id}/crl?format=pem&validity_days=7
 
 Returns `application/pkix-crl` (DER, default) or `application/x-pem-file` (PEM).
 
+`validity_days` must be at most 365; larger values are rejected with HTTP 422.
+
 !!! note "Access control"
     Any **authenticated** user with `Get` access to the CA certificate may call
     this endpoint — no Crypto Officer role is required. CRL content is public
     information (RFC 5280 §3); the authentication check exists to prevent the CA
     private key from being used as an unauthenticated signing oracle, not to
     restrict access to the revocation list itself.
+
+!!! tip "mTLS client certificates"
+    To make the KMS reject revoked **client** certificates, write the PEM CRL into the
+    `clients_crl_dir` directory; see
+    [Revoking client certificates (CRL)](../configuration/authentication.md#revoking-client-certificates-crl).
 
 The generated CRL includes:
 
@@ -93,6 +102,8 @@ the issuer's CRL in the background whenever a certificate is revoked via the
 `Revoke` operation. The regeneration is fire-and-forget: it does not block the
 `Revoke` response, and any signing failure is logged at `WARN` level without
 affecting the revocation outcome.
+
+![Revocation followed by automatic CRL regeneration and public fetch](diagrams/pki-revocation_auto-regeneration.svg)
 
 The CRL is signed on behalf of the **owner of the CA certificate**, so the user who
 revokes a leaf certificate does not need access to the CA private key. The same
@@ -146,6 +157,33 @@ To override or set a custom CDP manually (e.g. for an external CA), add a
 crlDistributionPoints=URI:http://ca.example.com/crl.pem
 ```
 
+### CRLs fetched by the KMS (`Validate`, `Import`)
+
+When the KMS validates a certificate chain (KMIP `Validate`) or imports an `Active` certificate, it
+downloads the CRLs named in the certificates' distribution points. Safeguards:
+
+- Only `http://` and `https://` URIs are fetched; redirects are never followed; the request times out
+  after 30 s; at most 8 downloads run at the same time.
+- The body is capped at 10 MiB **while streaming**, including chunked responses without `Content-Length`.
+- The host name is resolved by the KMS and every resolved address is checked. Distribution points that
+  resolve to a loopback, private, link-local, carrier-grade NAT (`100.64.0.0/10`), documentation,
+  benchmarking, multicast or reserved address (and IPv6 equivalents, including NAT64 embedding such
+  an IPv4 address) are rejected; the connection is then pinned to the checked addresses. The server's
+  own `kms_public_url` is exempt.
+- Only well-formed CRLs are cached (at most 256 entries and 64 MiB in total, 5 minutes each). CRL
+  signatures are verified on every use.
+
+!!! warning "Outbound proxy"
+    When an outbound proxy is configured, the proxy resolves the distribution point host name itself.
+    The KMS still checks its own resolution of the name (a name that only the proxy can resolve is
+    treated as an unreachable distribution point), but cannot pin the proxy's connection:
+    enforce egress restrictions (internal address ranges, cloud metadata endpoints) on the proxy.
+
+A CRL that cannot be fetched, parsed or verified is **not** treated as evidence of revocation: `Import`
+keeps the requested state (`Active`), and `Validate` skips an unreachable distribution point with a
+warning (an address blocked by the rules above makes `Validate` report the chain as invalid). Only a
+certificate actually listed in a verified CRL is imported as `Compromised`.
+
 ## Public (unauthenticated) CRL endpoint
 
 `GET /public/certificates/{issuer_id}/crl` is intended for CRL Distribution Point
@@ -171,6 +209,27 @@ is stored in the database.
     The KMS also includes a built-in OCSP responder (RFC 6960) for real-time,
     per-certificate revocation status — see
     [OCSP Responder](pki-ocsp.md).
+
+!!! note "Multi-region active-active deployments"
+    In a multi-region deployment, CRL generation (`ckms certificates generate-crl`,
+    `GET /certificates/{issuer_id}/crl`) and the background refresh scheduler run on the **leader**
+    region only (`region_role = "leader"`), to keep the RFC 5280 `crlNumber` monotonic. The signed CRL
+    rows in the `crls` table replicate to every follower region, so the public CDP endpoint
+    (`GET /public/certificates/{issuer_id}/crl`) serves the replicated CRL in every region.
+
+    A certificate revoked on a follower does **not** regenerate the CRL: the leader gate refuses the
+    follower's automatic regeneration (logged at `WARN`). The revocation replicates to the leader, which
+    republishes the stored CRL at the next run of its refresh scheduler (every `crl_refresh_check_hours`,
+    default 1 h, when `kms_public_url` is set): the scheduler regenerates a CRL whose `nextUpdate` is
+    within `crl_refresh_overlap_hours` (default 24 h) or whose list of revoked certificates has changed.
+    To publish a revocation at once, revoke on the leader region, or run `generate-crl` on the leader
+    after revoking on a follower.
+
+    The OCSP response cache is in memory, per KMS process: a revocation evicts only the cached response
+    of the process that served it. Other KMS nodes, in every region, answer nonce-less requests from
+    their cache until `ocsp_cache_ttl_secs` (default 86400 s) elapses. Keep `ocsp_cache_ttl_secs` low in a
+    multi-region deployment, or have relying parties send a nonce, which bypasses the cache.
+    See [Multi-region active-active deployment](../configuration/database/multi_region.md#operating-notes).
 
 ## No Revocation Available (`id-ce-noRevAvail`, RFC 9608)
 

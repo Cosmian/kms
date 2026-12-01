@@ -7,7 +7,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     kmip_types::{
         CryptographicAlgorithm, CryptographicParameters, RecommendedCurve, UniqueIdentifier,
     },
-    requests::{create_ec_key_pair_request, decrypt_request, encrypt_request},
+    requests::{EcKeyUsage, create_ec_key_pair_request, decrypt_request, encrypt_request},
 };
 use uuid::Uuid;
 
@@ -108,6 +108,7 @@ async fn create_ec_dek(dek_uid: &str, kek_uid: &str, owner: &str, kms: &Arc<KMS>
         Some(UniqueIdentifier::TextString(dek_uid.to_owned())),
         EMPTY_TAGS,
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         Some(&kek_uid.to_owned()),
     )?;
@@ -160,7 +161,7 @@ async fn ec_encrypt(dek_uid: &str, owner: &str, kms: &Arc<KMS>, data: &[u8]) -> 
         response.unique_identifier,
         UniqueIdentifier::TextString(dek_uid.to_owned())
     );
-    Ok(response.data.unwrap_or_default())
+    Ok(response.data.unwrap_or_default().to_vec())
 }
 
 async fn ec_decrypt(

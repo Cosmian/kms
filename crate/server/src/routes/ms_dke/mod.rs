@@ -5,7 +5,6 @@ use actix_web::{
     web::{Data, Json, Path},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::{Duration, Utc};
 use clap::crate_version;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{HashingAlgorithm, PaddingMethod},
@@ -18,6 +17,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use cosmian_logger::{info, trace};
 use num_bigint_dig::BigInt;
 use serde::{Deserialize, Serialize};
+use time::{Duration, OffsetDateTime, macros::format_description};
 use url::Url;
 
 use crate::{
@@ -155,10 +155,13 @@ async fn internal_get_key(
         cache: DkePublicKeyCache {
             expiration: {
                 // make the key valid for one day
-                let now = Utc::now();
-                let later = now + Duration::days(1);
+                let later = OffsetDateTime::now_utc() + Duration::days(1);
 
-                later.format("%Y-%m-%dT%H:%M:%S").to_string()
+                later
+                    .format(format_description!(
+                        "[year]-[month]-[day]T[hour]:[minute]:[second]"
+                    ))
+                    .map_err(|e| kms_error!(e))?
             },
         },
     })
@@ -187,10 +190,14 @@ pub(crate) async fn decrypt(
     kms: Data<Arc<KMS>>,
 ) -> HttpResponse {
     let encrypted_data = wrap_request.into_inner();
-    info!("Encrypted Data : {encrypted_data:?}",);
+    info!(
+        "Encrypted Data: alg={:?} value_len={}",
+        encrypted_data.alg,
+        encrypted_data.value.len()
+    );
     let (key_name, key_id) = path.into_inner();
     // let _key_id = key_id.into_inner();
-    trace!("POST /{key_name}/{key_id}/Decrypt {encrypted_data:?}");
+    trace!("POST /{key_name}/{key_id}/Decrypt");
     match internal_decrypt(&key_name, encrypted_data, req_http, &kms).await {
         Ok(decrypted_data) => HttpResponse::Ok().json(decrypted_data),
         Err(e) => HttpResponse::from_error(e),
@@ -227,21 +234,23 @@ async fn internal_decrypt(
     })
 }
 
-#[expect(clippy::indexing_slicing)]
 fn big_int_to_u32(bu: &BigInt) -> u32 {
     let (_, bytes) = bu.to_bytes_be();
-    let len = bytes.len();
-    let min = std::cmp::min(4, len);
-    let mut padded = [0_u8; 4];
-    padded[4 - min..].copy_from_slice(&bytes[len - min..]);
-    u32::from_be_bytes(padded)
+    // keep the 4 least significant bytes, big-endian
+    bytes
+        .iter()
+        .rev()
+        .take(4)
+        .rev()
+        .fold(0_u32, |acc, byte| (acc << 8) | u32::from(*byte))
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
-    use chrono::{DateTime, Utc};
     use num_bigint_dig::BigInt;
+    use time::{
+        OffsetDateTime, format_description::well_known::Rfc3339, macros::format_description,
+    };
 
     use crate::routes::ms_dke::big_int_to_u32;
 
@@ -262,10 +271,51 @@ mod tests {
 
     #[test]
     fn test_date_format() {
-        let date_time: DateTime<Utc> = "2020-11-21T21:15:55Z".parse().unwrap();
+        let date_time = OffsetDateTime::parse("2020-11-21T21:15:55Z", &Rfc3339).unwrap();
         assert_eq!(
             "2020-11-21T21:15:55",
-            date_time.format("%Y-%m-%dT%H:%M:%S").to_string()
+            date_time
+                .format(format_description!(
+                    "[year]-[month]-[day]T[hour]:[minute]:[second]"
+                ))
+                .unwrap()
         );
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    //! Characterization of `big_int_to_u32` at BASE.
+
+    use num_bigint_dig::BigInt;
+
+    use super::big_int_to_u32;
+
+    #[test]
+    fn characterization_big_int_to_u32_table() {
+        for (label, bu, expected) in [
+            ("zero", BigInt::from(0_u8), 0_u32),
+            ("one", BigInt::from(1_u8), 1),
+            ("65537", BigInt::from(65_537_u32), 65_537),
+            ("0x01020304", BigInt::from(0x0102_0304_u32), 16_909_060),
+            ("max_u32", BigInt::from(u32::MAX), 4_294_967_295),
+            ("0x1_0000_0001", BigInt::from(0x1_0000_0001_u64), 1),
+            ("0x0102030405", BigInt::from(0x01_0203_0405_u64), 33_752_069),
+            (
+                "0xAABBCCDDEEFF",
+                BigInt::from(0xAABB_CCDD_EEFF_u64),
+                3_437_096_703,
+            ),
+            ("neg_12", BigInt::from(-12_i32), 12),
+            (
+                "neg_0x0102030405",
+                BigInt::from(-0x01_0203_0405_i64),
+                33_752_069,
+            ),
+            ("256", BigInt::from(256_u32), 256),
+            ("0x010000", BigInt::from(0x01_0000_u32), 65_536),
+        ] {
+            assert_eq!(big_int_to_u32(&bu), expected, "{label}");
+        }
     }
 }

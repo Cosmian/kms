@@ -9,34 +9,7 @@ Before you start, complete the steps shared with SCEP on the
 [prerequisites](pki-enrollment.md#before-you-start) and
 [creating and delegating the CA](pki-enrollment.md#step-1-of-every-setup-create-the-ca-and-delegate-it).
 
-## Architecture
-
-```mermaid
-flowchart LR
-    D["Device<br/>key pair and CSR"]
-    subgraph KMS["Eviden KMS (HTTPS listener)"]
-        TLS["TLS layer<br/>client certificate checked against clients_ca_cert_file"]
-        CA_EP["GET /.well-known/est/cacerts"]
-        ATTR_EP["GET /.well-known/est/csrattrs"]
-        ENR_EP["POST /.well-known/est/simpleenroll"]
-        REN_EP["POST /.well-known/est/simplereenroll"]
-        TPL["Template checks<br/>est_template"]
-        SVC["Signs as enrollment-service<br/>certify on the CA only"]
-        STORE[("Issued certificates<br/>owned by the CA owner")]
-    end
-    CAKEY["CA certificate and private key<br/>est_ca_uid"]
-    D -- "HTTPS" --> TLS
-    TLS --> CA_EP
-    TLS --> ATTR_EP
-    TLS -- "client certificate or HTTP Basic" --> ENR_EP
-    TLS -- "current device certificate (mutual TLS)" --> REN_EP
-    CA_EP -. "reads" .-> CAKEY
-    ENR_EP --> TPL
-    REN_EP --> TPL
-    TPL --> SVC
-    SVC -- "signs with" --> CAKEY
-    SVC --> STORE
-```
+![EST endpoints and the enrollment pipeline inside the KMS](diagrams/pki-enrollment-est_endpoints.svg)
 
 ## Endpoints
 
@@ -73,7 +46,7 @@ certificate used for enrollment.
 
 In this tutorial a pretend device named `device1.iot.example` enrolls with a user name and
 password, then renews its certificate. It reproduces what the project's automated EST test does
-(`mise run test:est-interop`), so every command is known to work.
+(`mise run test:pki:est-interop`), so every command is known to work.
 
 You will need, in addition to the [prerequisites](pki-enrollment.md#before-you-start):
 
@@ -214,22 +187,7 @@ certificate if you use mutual TLS for the first enrollment.
 
 ## Protocol flow
 
-```mermaid
-sequenceDiagram
-    participant D as Device
-    participant K as KMS EST
-    D->>K: GET cacerts
-    K-->>D: CA chain
-    D->>K: GET csrattrs
-    K-->>D: CSR attributes
-    D->>K: POST simpleenroll with CSR and TLS client cert or Basic
-    K->>K: Template checks then sign with the CA key
-    K-->>D: Device certificate
-    Note over D,K: Before expiry
-    D->>K: POST simplereenroll with new CSR over mutual TLS
-    K->>K: Same Subject and SAN, certificate Active
-    K-->>D: Renewed certificate
-```
+![EST enrollment and renewal between a device and the KMS](diagrams/pki-enrollment-est_enroll-renew.svg)
 
 ## Security notes
 
@@ -271,5 +229,5 @@ Errors common to EST and SCEP are listed on the
 
 ## Verifying the setup
 
-`mise run test:est-interop` runs the globalsign `estclient` over TLS against a live KMS: `cacerts`,
+`mise run test:pki:est-interop` runs the globalsign `estclient` over TLS against a live KMS: `cacerts`,
 `csrattrs`, `enroll`, mutual-TLS `reenroll`, and rejections.

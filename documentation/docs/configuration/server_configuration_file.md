@@ -3,6 +3,8 @@
 The KMS server can be configured using a TOML file. When a configuration file is provided,
 the [command line arguments](./server_cli.md) are ignored (except `--help` / `--version`).
 
+![The KMS loads one TOML file, created by the wizard or by hand](diagrams/server_configuration_file_overview.svg)
+
 ## Interactive configuration wizard
 
 The fastest way to create a valid configuration file is the built-in interactive wizard:
@@ -11,22 +13,25 @@ The fastest way to create a valid configuration file is the built-in interactive
 cosmian_kms configure
 ```
 
+![Interactive wizard: questions, optional PKI, kms.toml written](diagrams/server_configuration_file_wizard.svg)
+
 The wizard guides you step-by-step through all configuration sections:
 
-| Step | Section                | What it covers                                                                    |
-| ---- | ---------------------- | --------------------------------------------------------------------------------- |
-| 1/9  | **Database**           | Type (SQLite / PostgreSQL / MySQL / Redis-Findex), URL, paths, cache settings     |
-| 2/9  | **HTTP server**        | Listening port and hostname                                                       |
-| 3/9  | **TLS / Certificates** | Enable TLS; optionally generates a self-signed PKI (CA → server + client certs)   |
-| 4/9  | **KMIP socket server** | Enable the binary KMIP socket listener (port 5696)                                |
-| 5/9  | **Authentication**     | API token, JWT/OIDC providers, mTLS client certificates                           |
-| 6/9  | **HSM**                | Model, admin user, slot numbers and passwords                                     |
-| 7/9  | **Logging**            | Log level, OTLP endpoint, syslog, rolling logs                                    |
-| 8/9  | **Proxy**              | Outbound proxy for JWKS fetch (URL, auth, exclusions)                             |
-| 9/9  | **Advanced**           | Workspace paths, KEK, MS DKE, KMIP policy, Google CSE, Azure EKM, AWS XKS, Web UI |
+| Step  | Section                | What it covers                                                                                                                                                                    |
+| ----- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1/10  | **Deployment profile** | [High-availability decision tree](../installation/high_availability_mode.md#choosing-a-profile) (profiles 1 to 6); limits the database choice, writes `region_role` for profile 6 |
+| 2/10  | **Database**           | Type (SQLite / PostgreSQL / MySQL / Redis-Findex), URL, paths, cache settings                                                                                                     |
+| 3/10  | **HTTP server**        | Listening port and hostname                                                                                                                                                       |
+| 4/10  | **TLS / Certificates** | Enable TLS; optionally generates a self-signed PKI (CA → server + client certs)                                                                                                   |
+| 5/10  | **KMIP socket server** | Enable the binary KMIP socket listener (port 5696)                                                                                                                                |
+| 6/10  | **Authentication**     | API token, JWT/OIDC providers, mTLS client certificates                                                                                                                           |
+| 7/10  | **HSM**                | Model, admin user, slot numbers and passwords                                                                                                                                     |
+| 8/10  | **Logging**            | Log level, OTLP endpoint, syslog, rolling logs                                                                                                                                    |
+| 9/10  | **Proxy**              | Outbound proxy for JWKS fetch (URL, auth, exclusions)                                                                                                                             |
+| 10/10 | **Advanced**           | Workspace paths, KEK, MS DKE, KMIP policy, Google CSE, Azure EKM, AWS XKS, Web UI                                                                                                 |
 
 At the end the wizard writes the resulting TOML file to the default system path
-(`/etc/cosmian/kms.toml` on Linux/macOS, `C:\ProgramData\Cosmian\kms.toml` on Windows)
+(`/etc/cosmian/kms.toml` on Linux/macOS, `%LOCALAPPDATA%\Cosmian KMS Server\kms.toml` on Windows)
 and prints the command to start the server:
 
 ```bash
@@ -63,7 +68,7 @@ Configuration file loading precedence:
 
 1. Command line flag `-c/--config <FILE>` (highest precedence). If the file does not exist, the server exits with an error.
 2. Environment variable `COSMIAN_KMS_CONF` (must point to an existing file).
-3. Default system path: `/etc/cosmian/kms.toml` (Linux/macOS) or `C:\\ProgramData\\Cosmian\\kms.toml` (Windows).
+3. Default system path: `/etc/cosmian/kms.toml` (Linux/macOS). On Windows: `kms.toml` in the directory of `cosmian_kms.exe` if it exists (this is where the installer puts it), else `%LOCALAPPDATA%\Cosmian KMS Server\kms.toml`, and `C:\ProgramData\cosmian\kms.toml` as a last resort when `LOCALAPPDATA` is not set.
 4. If none of the above files is found, the server falls back to parsing the [command line arguments](./server_cli.md) and environment variables.
 
 > **Important:** If a configuration file is found via the default system path (rule 3) **and** extra
@@ -86,6 +91,14 @@ The file should be a TOML file with the following structure:
 ```toml
 # The default username to use when no authentication method is provided
 default_username = "admin"
+
+# Role of this node's region in a multi-region active-active deployment:
+# `leader` (default) or `follower`. Exactly one region of the deployment is the leader;
+# a single-region deployment keeps `leader`.
+# Only the leader generates CRLs and activates or revokes Crypto Officer ceremonies.
+# A follower requires `PostgreSQL` with logical multi-master replication
+# or a `MySQL` Galera cluster.
+region_role = "leader"
 
 # When an authentication method is provided, perform the authentication
 # but always use the default username instead of the one provided by the authentication method
@@ -110,10 +123,11 @@ info = false
 
 # The HSM model.
 # `Thales Luna SA`, `Trustway Proteccio`, `Trustway Crypt2pay`, `Utimaco General Purpose HSM`,
-# `Smartcard HSM`, `AWS CloudHSM`, `Azure Cloud HSM`, `GCP Cloud HSM`, `SoftHSM2`, and `Kryoptic`
+# `Smartcard HSM`, `AWS CloudHSM`, `Azure Cloud HSM`, `GCP Cloud HSM`, `SoftHSM2`, `Kryoptic`,
+# and `Idemia SPHERE`
 # are natively supported.
 # Other HSMs are supported too; specify `other` and check the documentation
-# hsm_model    = "softhsm2"           # luna | softhsm2 | utimaco | proteccio | crypt2pay | smartcardhsm | aws_cloudhsm | azure_cloud_hsm | gcp_cloud_hsm | kryoptic | other
+# hsm_model    = "softhsm2"           # luna | softhsm2 | utimaco | proteccio | crypt2pay | smartcardhsm | aws_cloudhsm | azure_cloud_hsm | gcp_cloud_hsm | kryoptic | idemia_sphere | other
 # List of KMS usernames that are granted HSM admin privileges.
 # HSM admins can create, destroy, and potentially export objects on the HSM.
 # Use "*" as the only entry to grant all authenticated users admin access.
@@ -147,7 +161,7 @@ info = false
 # "hsm::<model>_1", etc. Object UIDs take the form "<prefix>::<slot>::<key-id>".
 #
 ## [[hsm_instances]]
-## hsm_model    = "softhsm2"           # luna | softhsm2 | utimaco | proteccio | crypt2pay | smartcardhsm | aws_cloudhsm | azure_cloud_hsm | gcp_cloud_hsm | kryoptic | other
+## hsm_model    = "softhsm2"           # luna | softhsm2 | utimaco | proteccio | crypt2pay | smartcardhsm | aws_cloudhsm | azure_cloud_hsm | gcp_cloud_hsm | kryoptic | idemia_sphere | other
 ## hsm_admin    = ["tech@example.com"] # KMS users with admin rights on this HSM
 ## hsm_slot     = [0]                  # PKCS#11 slot indices (use softhsm2-util --show-slots to list them)
 ## hsm_password = ["changeme"]         # Login passwords (same order as hsm_slot)
@@ -167,8 +181,8 @@ info = false
 # `aes-gcm`, `aes-key-wrap` (NIST SP 800-38F KW, RFC 3394), `aes-key-wrap-padding`
 # (NIST SP 800-38F KWP, RFC 5649) or `rsa-oaep` (SHA-256). The AES modes need an AES key
 # encryption key, `rsa-oaep` an RSA one. Unset: AES-GCM for an HSM AES key, RSA-OAEP
-# (SHA-256) for an HSM RSA key, AES-KWP for a software AES key; a software RSA key requires
-# `rsa-oaep`. Startup probing covers HSM AES keys only.
+# (SHA-256) for an HSM RSA key, AES-KWP for a software AES key, `CKM_RSA_AES_KEY_WRAP` (as
+# `rsa-oaep`) for a software RSA key. Startup probing covers HSM AES keys only.
 # key_encryption_key_wrapping_algorithm = "aes-key-wrap-padding"
 
 # Specifies which KMIP object types should be automatically unwrapped when retrieved.
@@ -254,6 +268,17 @@ unwrapped_cache_max_age = 15 # minutes
 # Mandatory to start the socket server.
 # clients_ca_cert_file = "[authority cert file]"
 
+# Directory of PEM certificate revocation lists (CRLs) used to reject revoked client
+# certificates presented for mTLS authentication.
+# The directory must be in OpenSSL hashed-directory format (run `openssl rehash <dir>`):
+# one `<issuer-subject-hash>.r0` (then `.r1`, ...) file per issuing CA.
+# When set, the CRL of the CA that issued each client certificate must be present and
+# not expired, otherwise the client is rejected (fail-closed). A renewed CRL must be added
+# under the next suffix (`.r1`, `.r2`, ...) and is then picked up without restarting the
+# server; an overwritten `.rN` file is not reloaded until restart.
+# Requires `--clients-ca-cert-file`.
+# clients_crl_dir = "/etc/cosmian/client-crls"
+
 # The socket server listens to KMIP binary requests on the IANA-registered 4696 port.
 # The socket server will only start if the TLS configuration is provided **and** client certificate authentication
 # is enabled.
@@ -275,6 +300,9 @@ unwrapped_cache_max_age = 15 # minutes
 port = 9998
 # The KMS HTTP server hostname
 hostname = "0.0.0.0"
+
+# Allow starting without any authentication method on a non-loopback address. Development only.
+# insecure_allow_unauthenticated = false
 
 # An optional API token to use for authentication on the HTTP server.
 # api_token_id = "<secret-api-token>"
@@ -370,16 +398,16 @@ hostname = "0.0.0.0"
 rust_log = "info,cosmian_kms=info"
 
 # The OTLP collector URL for gRPC
-# (for instance, <https://localhost:4317>)
+# (for instance, <http://localhost:4317>)
 # If not set, the telemetry system will not be initialized.
-# Must use https:// in production.
-# Use --otlp-allow-insecure to permit plaintext http:// connections.
+# https:// is not supported by this build: use a local or sidecar collector.
+# Plaintext http:// connections require --otlp-allow-insecure.
 # otlp = "http://localhost:4317"
 
 # Do not log to stdout
 quiet = false
 
-# Log to syslog
+# Log to syslog (ignored on Windows, but accepted so that the shared `kms.toml` template loads)
 log_to_syslog = false
 
 # The directory for daily rolling logs: <rolling_log_name>.YYYY-MM-DD.
@@ -412,6 +440,13 @@ ansi_colors = false
 # The UI distribution folder
 # ui_index_html_folder = "/usr/local/cosmian/ui/dist"
 
+# A secret salt used to derive the session cookie encryption key.
+# It must be random: at least 32 bytes encoded as hex or base64
+# (generate one with `openssl rand -hex 32`); passphrases are rejected at startup.
+# This MUST be identical across all KMS instances behind the same load balancer.
+# This should only be provided when `ui_index_html_folder` is explicitly defined.
+# ui_session_salt = "<openssl rand -hex 32>"
+
 # Configuration for the handling of authentication with OIDC from the KMS UI.
 # This is used to authenticate users when they access the KMS UI.
 # The same Identity Provider must **also** be configured in the [idp_auth] section above.
@@ -437,6 +472,9 @@ google_cse_enable = false
 
 # PEM PKCS8 RSA private key used to ensure consistency of certificate handling and privileged unwrap operations across server restarts and multiple server instances. If not provided, a random key will be generated at server startup
 # google_cse_migration_key = "<google_cse_existing_migration_key>"
+
+# Emails (`IdP` `email`/`google_email` claim) allowed to call privilegedwrap, privilegedunwrap and privilegedprivatekeydecrypt. Empty: only whitelisted KACLS migration tokens are accepted on privilegedunwrap
+# google_cse_privileged_users = ["[admin_email_1]", "[admin_email_2]"]
 
 [azure_ekm_config]
 # This setting turns on/off the endpoints handling Azure EKM features
@@ -516,6 +554,18 @@ vault_pki_ca_key_label = ""
 # for this duration to reduce round-trips on every transit/PKI request.
 # Set to `0` to disable caching. Defaults to `30`.
 vault_token_cache_ttl_secs = 0
+
+[kv]
+# Enable the Vault KV v2-compatible `/<kv_mount>/` scope.
+#
+# Defaults to `false`.
+kv_enabled = false
+# KV mount name used by the `/<kv_mount>/data/*` and `/<kv_mount>/metadata/*` routes.
+#
+# Mirrors `vault_transit_mount`/`vault_pki_mount`. Defaults to `"kv"`.
+kv_mount = ""
+# Interval, in seconds, between KV TTL-expiry sweeps (destroys secret versions whose `options.ttl` has elapsed). `0` disables the sweep. Defaults to `30`
+kv_ttl_check_interval_secs = 30
 
 [roles]
 # Require a split-key ceremony to activate the Crypto Officer role.
@@ -737,8 +787,10 @@ scep_enabled = false
 # Accept `RenewalReq` messages signed with a still-valid certificate issued by the SCEP
 # CA without requiring the challenge password (RFC 8894 §2.3, §2.4).
 #
-# When `false`, renewal requests are rejected with `badRequest`.
-scep_allow_renewal_without_challenge = true
+# When `false` (default), renewal requests are rejected with `badRequest` and a device
+# must re-enroll with the challenge password. Set to `true` only if every certificate
+# issued by the SCEP CA may be renewed by whoever holds its private key.
+scep_allow_renewal_without_challenge = false
 # Name of the `[templates.<name>]` section whose issuance policy (key type and size,
 # EKU, Subject/SAN patterns, validity) is enforced on SCEP enrollments.
 #
@@ -771,7 +823,11 @@ enabled = false
 channel_capacity = 0
 trusted_proxy_cidrs = []
 failure_mode = "continue"
-
+# Refuse any operation whose audit record cannot be durably stored (requires `enabled = true`).
+fail_closed = false
+# Queued writer messages at which `/health` reports the audit pipeline as down
+# (0 = `channel_capacity`).
+max_backlog = 0
 
 [audit.file]
 
@@ -782,6 +838,17 @@ failure_mode = "continue"
 # Identifies this KMS instance's audit hash chain. Required when `url` is set; must be stable
 # across restarts and unique per KMS instance sharing the audit database.
 # instance_id = "kms-primary"
+
+[audit.checkpoint]
+# UID or keyset name of the EC private key that signs checkpoints (ECDSA, SHA-256).
+# Setting it enables signed checkpoints; the server refuses to start if the key cannot sign.
+# signing_key = "audit-signing-key"
+# Write a checkpoint after this many new events.
+every_events = 1000
+# Write a checkpoint at least this often (seconds) when there are new events.
+every_seconds = 300
+# RFC 3161 time-stamping authority (http:// or https://, no credentials in the URL).
+# tsa_url = "https://tsa.example.com/tsr"
 ```
 
 ---
@@ -790,6 +857,8 @@ failure_mode = "continue"
 
 Cross-Origin Resource Sharing (CORS) controls which browser origins are allowed
 to make requests to the KMS HTTP API.
+
+![CORS check of a browser request against the allow-list](diagrams/server_configuration_file_cors.svg)
 
 When `cors_allowed_origins` is **not** set in the configuration file, CLI, or
 environment, the server builds the allowed-origins list automatically:
@@ -838,6 +907,10 @@ cors_allowed_origins = ["http://127.0.0.1:5173", "https://app.example.com"]
 The same list can be provided via the environment variable
 `KMS_CORS_ALLOWED_ORIGINS` (comma-separated) or the CLI flag
 `--cors-allowed-origins`.
+
+The public `GET /health` and `GET /version` endpoints answer these origins too:
+the Web UI reads them from the browser, so they must be readable when the UI is
+served from another origin.
 
 !!! warning "Security implications"
 Every origin in `cors_allowed_origins` can issue **authenticated**

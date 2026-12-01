@@ -4,23 +4,9 @@ Eviden KMS supports OpenPGP transferable secret and public keys (`ObjectType::PG
 OpenPGP keys can be created, imported, exported, and used for the KMIP `Encrypt`, `Decrypt`, `Sign`, and
 `SignatureVerify` operations. See the [supported objects](../../kmip_support/objects.md) and
 [supported formats](../../kmip_support/formats.md) pages for the KMIP-level summary. To use KMS-managed
-RSA keys as a GnuPG smartcard instead, see [GnuPG smartcard](smartcard.md).
+RSA keys as a GnuPG smartcard instead, see [GnuPG smartcard](smartcard.md). For X.509 email encryption and signing, see [S/MIME](../smime.md).
 
-```mermaid
-flowchart TD
-    GPG["GnuPG (gpg)"]
-    CLIENTS["ckms CLI, Web UI,<br/>custom KMIP/REST apps"]
-    subgraph KMS["Eviden KMS server (non-FIPS)"]
-        DISPATCH["KMIP dispatcher"]
-        ENGINE["OpenPGP engine<br/>RFC 4880 / RFC 9580 v4"]
-        DB[("Database")]
-    end
-
-    GPG <-.->|"key files, signatures,<br/>messages"| CLIENTS
-    CLIENTS -->|"KMIP 2.1 (TTLV)"| DISPATCH
-    DISPATCH --> ENGINE
-    ENGINE <--> DB
-```
+![GnuPG and clients reach the OpenPGP engine of the KMS through KMIP](diagrams/openpgp_architecture.svg)
 
 The OpenPGP engine creates keys and runs `Encrypt` (SEIPD v1, AES-256), `Decrypt` (binary or armor),
 `Sign` (detached, SHA-256) and `SignatureVerify` (primary key and subkeys). GnuPG never talks to the
@@ -37,7 +23,7 @@ server directly: key files, signatures and messages move between `gpg` and the c
 
 | Item | Support |
 |------|---------|
-| Interoperability suite | The `pgp_gnupg_tests` suite (24 tests) and `.mise/scripts/test/test_gnupg.sh` run against the `gpg` found in `PATH`. The repository does **not** pin or install a GnuPG version for it. |
+| Interoperability suite | The `pgp_gnupg_tests` suite (24 tests) and `.mise/scripts/test/pkcs11/test_gnupg.sh` run against the `gpg` found in `PATH`. The repository does **not** pin or install a GnuPG version for it. |
 | Last verified version | **GnuPG 2.5.18** (libgcrypt 1.12.1): all 24 tests pass. |
 | Minimum version | Not tested below the version above. Ed25519/Curve25519 keys (`eddsa`/`ecdh cv25519`) and `--pinentry-mode loopback`, which the commands on this page use, are GnuPG 2.1+ features, so older releases cannot follow them. |
 | `gnupg-pkcs11-scd` smartcard | Separate integration, see [GnuPG smartcard](smartcard.md). |
@@ -85,17 +71,7 @@ only.
 
 Keys are generated **unprotected** inside the KMS protection boundary.
 
-```mermaid
-flowchart LR
-    subgraph ED["Ed25519 profile (default)"]
-        EP["Primary key<br/>Ed25519<br/>certify and sign"] --> ES["Subkey<br/>Curve25519 ECDH<br/>encrypt"]
-    end
-    subgraph RS["RSA profile"]
-        RP["Primary key<br/>RSA 2048 / 3072 / 4096<br/>certify and sign"] --> RE["Subkey<br/>RSA<br/>encrypt"]
-    end
-    UID["User ID packet<br/>from pgp-user-id"] -.-> EP
-    UID -.-> RP
-```
+![OpenPGP key profiles: Ed25519 (default) and RSA](diagrams/openpgp_key-profiles.svg)
 
 ## Import and export formats
 
@@ -128,35 +104,14 @@ Secret-key imports must be unprotected.
 
 The KMS interoperates directly with GnuPG (`gpg`); see [Supported versions](#supported-versions-and-formats) for the
 versions covered. The commands below are the exact commands
-exercised by the `.mise/scripts/test/test_gnupg.sh` end-to-end suite.
+exercised by the `.mise/scripts/test/pkcs11/test_gnupg.sh` end-to-end suite.
 
 ### KMS → GnuPG
 
 Create an Ed25519 key, export it, and let `gpg` verify a KMS signature and decrypt a KMS-encrypted
 message:
 
-```mermaid
-sequenceDiagram
-    actor U as User
-    participant C as ckms
-    participant K as Eviden KMS
-    participant G as gpg
-
-    U->>C: pgp keys create (Ed25519, tag pgp-ci)
-    C->>K: Create PGPKey
-    U->>C: pgp export (pgp-secret)
-    C->>K: Export
-    K-->>U: transferable secret key
-    U->>G: import the exported key
-    U->>C: pgp sign
-    C->>K: Sign
-    K-->>U: detached signature
-    U->>G: verify the signature
-    U->>C: pgp encrypt
-    C->>K: Encrypt
-    K-->>U: PKESK + SEIPD message
-    U->>G: decrypt the message
-```
+![Key lifecycle: create, export, sign and encrypt with ckms and gpg](diagrams/openpgp_key-lifecycle.svg)
 
 ```bash
 # Create the key and export the secret armor so gpg can decrypt
@@ -213,26 +168,7 @@ gpg --batch --local-user "gpg@example.com" --armor --detach-sign --output gpg.as
 ckms pgp sign-verify -k gpg-imported data.txt gpg.asc
 ```
 
-```mermaid
-sequenceDiagram
-    actor U as User
-    participant G as gpg
-    participant C as ckms
-    participant K as Eviden KMS
-
-    U->>G: generate unprotected key with encryption subkey
-    U->>G: export secret keys (armor)
-    U->>C: pgp import (key-format pgp)
-    C->>K: Import PGPKey
-    U->>G: encrypt to the recipient
-    U->>C: pgp decrypt
-    C->>K: Decrypt
-    K-->>U: plaintext
-    U->>G: detach-sign data.txt
-    U->>C: pgp sign-verify
-    C->>K: SignatureVerify
-    K-->>U: signature valid
-```
+![Import a gpg key into the KMS, then decrypt and verify](diagrams/openpgp_import-flow.svg)
 
 !!! note Generating GnuPG keys for the KMS
     `gpg --quick-generate-key` does **not** create an encryption subkey by default, and batch-generated
@@ -270,13 +206,7 @@ and v1 SEIPD (AES-256) encryption:
   OpenPGP-compliant tooling. Non-standard extensions, such as experimental AEAD packet types (packet tag 20),
   are rejected by the server parser.
 
-```mermaid
-flowchart LR
-    PT["Plaintext"] --> ENC["Encrypt<br/>KMIP Encrypt on a PGPKey"]
-    ENC --> OUT["Binary OpenPGP message"]
-    OUT --> PKESK["PKESK v3<br/>session key encrypted<br/>to the encryption subkey"]
-    OUT --> SEIPD["SEIPD v1<br/>AES-256 with integrity protection<br/>wrapping the literal data"]
-```
+![Encrypt output: binary OpenPGP message with PKESK v3 and SEIPD v1](diagrams/openpgp_message-structure.svg)
 
 ## Limitations
 

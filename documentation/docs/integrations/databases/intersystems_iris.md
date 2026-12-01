@@ -2,24 +2,11 @@
 
 **InterSystems IRIS** supports [database encryption](https://docs.intersystems.com/irislatest/csp/docbook/DocBook.UI.Page.cls?KEY=GCAS_encrypt) via the **KMIP 2.0** protocol, allowing encryption keys to be managed externally by a dedicated Key Management System. Eviden KMS acts as the KMIP server: IRIS connects to it over a **mutual TLS (mTLS)** channel, retrieves or creates symmetric keys, and uses them to encrypt database files on disk.
 
+![InterSystems IRIS KMIP client connecting to the Eviden KMS socket server](diagrams/intersystems_iris_kmip-link.svg)
+
 ---
 
 ## Architecture overview
-
-```mermaid
-flowchart LR
-    subgraph iris["InterSystems IRIS"]
-        enc["Database encryption engine"]
-        kmip_client["KMIP 2.0 client\n(^SECURITY / ^EncryptionKey)"]
-        enc --> kmip_client
-    end
-    subgraph kms["Eviden KMS (non-FIPS)"]
-        socket["KMIP socket server\nport 5696 (TLS)"]
-        db["Key store"]
-        socket --> db
-    end
-    kmip_client -->|"mTLS — KMIP 2.0"| socket
-```
 
 The mTLS channel requires:
 
@@ -184,6 +171,8 @@ The key is now activated in IRIS memory and can be used to encrypt databases.
 3. Click **Encrypt** and choose the activated KMIP key.
 4. IRIS starts a background encryption task for that database.
 
+![InterSystems IRIS: creating, activating and using a KMIP key](diagrams/intersystems_iris_key-lifecycle.svg)
+
 ---
 
 ## Configuring with Docker
@@ -239,24 +228,19 @@ The CI job exits 0 with the KMIP steps marked as `SKIPPED` when using the Commun
 
 ```bash
 # Local run (uses Community image by default)
-bash .mise/scripts/test/test_iris.sh --variant non-fips
-
-# With a licensed IRIS image (full KMIP test)
-IRIS_DOCKER_IMAGE=containers.intersystems.com/intersystems/iris:latest \
-bash .mise/scripts/test/test_iris.sh --variant non-fips
+bash .mise/scripts/test/interop/test_iris.sh --variant non-fips
 
 # Via the Nix wrapper (matches CI exactly)
-mise run test:iris --variant non-fips
+mise run test:interop:iris --variant non-fips
 ```
 
 ### Environment variables
 
 | Variable             | Default                                    | Purpose                                             |
 |----------------------|--------------------------------------------|-----------------------------------------------------|
-| `IRIS_DOCKER_IMAGE`  | `intersystemsdc/iris-community:latest`     | Override to use a licensed or ARM image             |
 | `IRIS_LICENSE_KEY`   | _(empty)_                                  | ISC license key injected as `ISC_PACKAGE_LICENSEKEY`|
 
-> On ARM hardware (Apple Silicon, AWS Graviton), use `intersystemsdc/iris-community-arm64:latest` or the script will automatically add `--platform linux/amd64` to run the x86-64 image via emulation.
+> On ARM hardware (Apple Silicon, AWS Graviton), the amd64-only Community image runs through emulation (`--platform linux/amd64`).
 
 ### GitHub Actions
 
@@ -269,7 +253,6 @@ for accessing enterprise IRIS images from the InterSystems Container Registry:
 | `ISC_DOCKER_USERNAME`      | Username for `containers.intersystems.com` |
 | `ISC_DOCKER_PASSWORD`      | Password for `containers.intersystems.com` |
 | `IRIS_LICENSE_KEY`         | License key for licensed IRIS images     |
-| `IRIS_DOCKER_IMAGE` (var)  | Repository variable to override the image |
 
 ---
 

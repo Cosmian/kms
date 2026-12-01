@@ -4,18 +4,16 @@ End-to-end tests validating the UI → WASM → KMIP → KMS pipeline.
 
 ## FIPS mode
 
-Run `bash .github/scripts/nix.sh --variant fips test ui` to execute the suite
-against a FIPS-mode KMS server. Six spec files are automatically skipped in
+Run `mise run test:ui --variant fips` to execute the suite
+against a FIPS-mode KMS server. Four spec files are automatically skipped in
 FIPS mode because they exercise algorithms that are not NIST-approved:
 
-| Skipped spec      | Reason                                            |
-| ----------------- | ------------------------------------------------- |
-| `covercrypt-flow` | Covercrypt is a non-FIPS algorithm                |
-| `pqc-key-flow`    | ML-KEM, ML-DSA, SLH-DSA are non-FIPS              |
-| `pqc-encaps-sign` | ML-KEM, ML-DSA, SLH-DSA, Hybrid KEMs are non-FIPS |
-| `fpe`             | FPE-FF1 is a non-FIPS algorithm                   |
-| `tokenize`        | Anonymization endpoints are non-FIPS only         |
-| `pgp-key-flow`    | OpenPGP is not available in FIPS mode             |
+| Skipped spec      | Reason                                    |
+| ----------------- | ----------------------------------------- |
+| `covercrypt-flow` | Covercrypt is a non-FIPS algorithm        |
+| `fpe`             | FPE-FF1 is a non-FIPS algorithm           |
+| `tokenize`        | Anonymization endpoints are non-FIPS only |
+| `pgp-key-flow`    | OpenPGP is not available in FIPS mode     |
 
 In addition, specific individual tests inside otherwise-FIPS-compatible spec files
 are skipped because the underlying algorithm is not FIPS 140-3 approved:
@@ -25,6 +23,7 @@ are skipped because the underlying algorithm is not FIPS 140-3 approved:
 | `ec-encrypt-sign`    | ECIES encrypt then decrypt preserves plaintext   | ECIES KDF is not FIPS-approved               |
 | `ec-encrypt-sign`    | encrypt with wrong public key then decrypt fails | ECIES KDF is not FIPS-approved               |
 | `rsa-export-options` | wrap sym key with RSA PKCS v1.5                  | RSA PKCS1v15 encryption is not FIPS-approved |
+| `pqc-encaps-sign`    | Configurable Hybrid KEM key creation             | ConfigurableKEM is a non-FIPS software KEM   |
 
 These skips are controlled by the `PLAYWRIGHT_FIPS_MODE=true` environment variable,
 which `test_ui.sh` injects automatically when run with `--variant fips`.
@@ -38,10 +37,17 @@ Runs against any server variant: it overrides the `fips_mode` field of `/server-
 
 ```mermaid
 graph LR
-    A[Force fips_mode=true] --> B[Sidebar hides PGP, PQC, FPE, Anonymize, Covercrypt]
+    A[Force fips_mode=true] --> B[Sidebar hides PGP, FPE, Anonymize, Covercrypt]
+    A --> E[PQC menu and pages stay reachable]
     A --> C[Non-FIPS URLs redirect to /ui/locate]
     A --> D[MAC menu and pages stay reachable]
 ```
+
+## SSH and password utilities
+
+### ssh-password-flow
+
+Covers Web UI password generation (32-character alphanumeric value) and client-side role name validation. The SSH CA creation, signing-role creation and in-browser key generation followed by certificate signing need a server where the browser identity is a Crypto Officer; the test skips them on any other server, including the one `test_ui.sh` starts.
 
 ## Symmetric Keys
 
@@ -54,6 +60,8 @@ graph LR
     C --> D[Revoke]
     D --> E[Destroy]
 ```
+
+Also covers Activate of a Pre-Active key, from the Activate page and from the Locate results table.
 
 ### symmetric-encrypt-decrypt
 
@@ -137,8 +145,6 @@ Covers ECIES encryption and ECDSA signing on NIST P-256.
 
 ## Key Rotation Policy
 
-_PQC tests skipped in FIPS mode (`PLAYWRIGHT_FIPS_MODE=true`)._
-
 ### rotation-policy
 
 Covers set-rotation-policy, get-rotation-policy and rekey for all four key types:
@@ -161,7 +167,7 @@ graph LR
         C2 --> C3[Get rotation policy]
         C1 --> C4[Re-key → new priv + pub UIDs]
     end
-    subgraph "PQC (non-FIPS)"
+    subgraph "PQC"
         D1[Create ML-DSA-44 pair] --> D2[Set rotation policy]
         D2 --> D3[Get rotation policy]
         D1 --> D4[Re-key → new priv + pub UIDs]
@@ -227,8 +233,6 @@ graph LR
 
 ### certificates-certify
 
-_PQC tests skipped in FIPS mode._
-
 Full coverage of all four certification methods and all supported algorithms:
 
 ```mermaid
@@ -293,7 +297,7 @@ graph LR
 Covers six groups of locate filters:
 
 - **Basic**: filter by ObjectType (SymmetricKey), by State (Active), by tag
-- **Algorithm**: locate by AES, RSA, or ECDH (EC keys stored as ECDH by `build_algorithm_from_curve`)
+- **Algorithm**: locate by AES, RSA, or EC (EC keys are stored as EC by `build_algorithm`)
 - **Cryptographic length**: locate by exact bit-length (256, 2048)
 - **Key format type**: locate by Raw, PKCS8, etc.
 - **Linked object IDs**: locate by private→public key link
@@ -392,11 +396,12 @@ graph LR
     D -->|Wrong MAC| F[invalid]
 ```
 
-Covers HMAC-SHA256 and HMAC-SHA1 (issue #786). Tests include:
+Covers HMAC-SHA256 and HMAC-SHA1 (issue #786) and AES-CMAC (issue #1367). Tests include:
 
 - Navigation smoke tests for the compute and verify pages
 - HMAC-SHA256 compute returning `MAC (hex): <hex>`
 - HMAC-SHA1 compute
+- AES-CMAC compute (MAC type selector `AES-CMAC`) returning a 16-byte hex MAC
 - Error when key ID is missing
 - Compute → verify roundtrip returning `valid` (SHA256 and SHA1)
 - Wrong MAC → `invalid`
@@ -404,7 +409,7 @@ Covers HMAC-SHA256 and HMAC-SHA1 (issue #786). Tests include:
 ## OpenPGP (non-FIPS only)
 
 `pgp-key-flow.spec.ts` verifies armored and binary GnuPG secret/public key imports and exports through
-the Web UI. `mise test:gnupg` exercises CKMS import/export interoperability with GnuPG-generated
+the Web UI. `mise test:pkcs11:gnupg` exercises CKMS import/export interoperability with GnuPG-generated
 armored and binary transferable keys.
 
 ## FPE — Format-Preserving Encryption (non-FIPS only)
@@ -578,6 +583,8 @@ ID are used to derive a shared secret (persisted as a Secret Data object).
 
 ## Other Flows
 
+`ui-config-menu.spec.ts` checks that optional menu items and direct links follow the KMS feature flags. It also covers the CSR HSM control and the Vite dev fallback when `/ui/config` is unavailable.
+
 ### opaque-flow
 
 ```mermaid
@@ -595,6 +602,18 @@ graph LR
     A[Create secret data] --> B[Export]
     B --> C[Import]
     C --> D[Revoke]
+    D --> E[Destroy]
+```
+
+### kv-secrets-flow
+
+Requires `[kv] kv_enabled = true`; `test_ui.sh` and `test_ui.ps1` enable it.
+
+```mermaid
+graph LR
+    A[Put secret] --> B[Get<br/>reveal values]
+    B --> C[List<br/>folders]
+    C --> D[Soft delete]
     D --> E[Destroy]
 ```
 
@@ -740,6 +759,23 @@ graph LR
 Note: the "Cannot connect to KMS server" state (`authMethod === undefined`) requires
 a UI built without `VITE_DEV_MODE=true`; it is covered by unit tests instead.
 
+### server-health
+
+Tests the Server Health page (`/ui/server-health`) and the footer health marker. The first test
+uses the real server; the others mock `/health` to reach states a healthy test server cannot produce.
+
+```mermaid
+graph LR
+    A[Real server] --> B["Status UP or DEGRADED<br/>Database row listed<br/>Cluster node listed"]
+    C[Mocked DEGRADED] --> D["Failing HSM and KMIP<br/>rows, amber marker"]
+    E[Mocked DOWN 503] --> F["Red marker<br/>Server version kept"]
+    G[Footer marker] --> H[Opens the page]
+    O[Refresh on the page] --> P["Footer marker follows<br/>the page reading"]
+    M[Auto-refresh period] --> N["Polls at chosen period<br/>until set to Manual"]
+    I[Hostile server text] --> J[Rendered as inert text]
+    K["Proxy 503, own body"] --> L["Red marker<br/>Layout still renders"]
+```
+
 ### sitemap
 
 ```mermaid
@@ -752,20 +788,20 @@ graph LR
 
 ### swagger
 
-46 tests validating the `/openapi.yaml` and `/swagger` endpoints exposed by the
+47 tests validating the `/openapi.yaml` and `/swagger` endpoints exposed by the
 KMS server (not the Vite UI server). Tests run directly against `PLAYWRIGHT_KMS_URL`.
 
-| Test group                                     | Count | What it verifies                                                                                                                                                                                                                    |
-| ---------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /openapi.yaml — HTTP contract`            | 3     | HTTP 200, `application/yaml` content-type, security headers, size bounds                                                                                                                                                            |
-| `GET /openapi.yaml — spec structure`           | 5     | OpenAPI 3.1.0 declaration, all required tag groups, all documented paths, component schemas, security schemes                                                                                                                       |
-| `GET /swagger — HTTP contract`                 | 6     | HTTP 200, `text/html` content-type, `/openapi.yaml` reference, locally-served assets, strict CSP with `frame-ancestors`, `X-Frame-Options: DENY`, page title                                                                        |
-| `GET /swagger — browser rendering`             | 4     | Container mounts, spec title visible, tag sections rendered, expand tag, expand operation                                                                                                                                           |
-| `Live endpoint responses match OpenAPI spec`   | 12    | `/health`, `/version`, `/me`, `/server-info`, `/hsm/status`, `/access/owned`, `/access/obtained`, `/access/create`, `/access/privileged`, POST `/kmip/2_1` empty→422, `/download-cli` not 5xx, `/access/list/{nonexistent}` not 5xx |
-| `HTTP method semantics`                        | 3     | POST `/openapi.yaml` → 404/405, DELETE `/swagger` → 404/405, idempotent GET                                                                                                                                                         |
-| `KMIP protocol — version acceptance`           | 5     | KMIP 2.1/1.4/1.3/1.0 Query → 200 `ResultStatus:Success`; KMIP 2.1 Create AES-256 → `UniqueIdentifier`                                                                                                                               |
-| `REST Crypto API — key lifecycle`              | 4     | POST `/v1/crypto/keys` AES-256-GCM → kid; EC P-256 → kid+kid_public; missing field → 400; DELETE → 204                                                                                                                              |
-| `GET /swagger — advanced browser interactions` | 4     | Filter input, "Try it out" button, info block, tag count                                                                                                                                                                            |
+| Test group                                     | Count | What it verifies                                                                                                                                                                                                                                       |
+| ---------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /openapi.yaml — HTTP contract`            | 3     | HTTP 200, `application/yaml` content-type, security headers, size bounds                                                                                                                                                                               |
+| `GET /openapi.yaml — spec structure`           | 5     | OpenAPI 3.1.0 declaration, all required tag groups, all documented paths, component schemas, security schemes                                                                                                                                          |
+| `GET /swagger — HTTP contract`                 | 6     | HTTP 200, `text/html` content-type, `/openapi.yaml` reference, locally-served assets, strict CSP with `frame-ancestors`, `X-Frame-Options: DENY`, page title                                                                                           |
+| `GET /swagger — browser rendering`             | 4     | Container mounts, spec title visible, tag sections rendered, expand tag, expand operation                                                                                                                                                              |
+| `Live endpoint responses match OpenAPI spec`   | 13    | `/health`, `/version`, `/me`, `/server-info`, `/hsm/status`, `/cluster/status`, `/access/owned`, `/access/obtained`, `/access/create`, `/access/privileged`, POST `/kmip/2_1` empty→422, `/download-cli` not 5xx, `/access/list/{nonexistent}` not 5xx |
+| `HTTP method semantics`                        | 3     | POST `/openapi.yaml` → 404/405, DELETE `/swagger` → 404/405, idempotent GET                                                                                                                                                                            |
+| `KMIP protocol — version acceptance`           | 5     | KMIP 2.1/1.4/1.3/1.0 Query → 200 `ResultStatus:Success`; KMIP 2.1 Create AES-256 → `UniqueIdentifier`                                                                                                                                                  |
+| `REST Crypto API — key lifecycle`              | 4     | POST `/v1/crypto/keys` AES-256-GCM → kid; EC P-256 → kid+kid_public; missing field → 400; DELETE → 204                                                                                                                                                 |
+| `GET /swagger — advanced browser interactions` | 4     | Filter input, "Try it out" button, info block, tag count                                                                                                                                                                                               |
 
 Key facts verified by these tests:
 
@@ -781,6 +817,6 @@ live outside `tests/e2e/` and have their own Playwright config and mise task:
 
 | Suite             | Config                      | Task                    | What it covers                                                                                                                        |
 | ----------------- | --------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/e2e-auth/` | `playwright.auth.config.ts` | `mise run test:ui-auth` | `auth-verifier-login`: real Auth Verifier login; `saml-login`: mocked UI contract of the SAML button (`/ui/login_saml`, `/ui/whoami`) |
-| `tests/e2e-saml/` | `playwright.saml.config.ts` | `mise run test:ui-saml` | `saml-sso`: real SAML 2.0 round trip (KMS → Auth Verifier SP → Keycloak IdP → ACS → `_ea_` session cookie → KMS)                      |
-| `tests/e2e-oidc/` | `playwright.oidc.config.ts` | `mise run test:ui-oidc` | `oidc-login`: real OIDC (Auth0) login, no token in the browser, session persistence and logout                                        |
+| `tests/e2e-auth/` | `playwright.auth.config.ts` | `mise run test:ui:auth` | `auth-verifier-login`: real Auth Verifier login; `saml-login`: mocked UI contract of the SAML button (`/ui/login_saml`, `/ui/whoami`) |
+| `tests/e2e-saml/` | `playwright.saml.config.ts` | `mise run test:ui:saml` | `saml-sso`: real SAML 2.0 round trip (KMS → Auth Verifier SP → Keycloak IdP → ACS → `_ea_` session cookie → KMS)                      |
+| `tests/e2e-oidc/` | `playwright.oidc.config.ts` | `mise run test:ui:oidc` | `oidc-login`: real OIDC (Auth0) login, no token in the browser, session persistence and logout                                        |

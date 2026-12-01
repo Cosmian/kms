@@ -4,6 +4,8 @@ The Eviden KMS server exposes multiple API interfaces over HTTP/TLS and TCP, inc
 
 This page provides an architectural overview of all available API endpoints, the request processing pipeline, and the server-side API security measures enforced across all routes.
 
+![Eviden KMS API surface: clients, middleware pipeline, endpoint groups and database](diagrams/api_overview.svg)
+
 ---
 
 ## API Endpoints
@@ -56,34 +58,7 @@ All HTTP requests pass through an Actix-web middleware pipeline executing in **L
 1. **Application Level**: Applied globally across the entire HTTP server (all scopes and routes).
 2. **Scope Level**: Applied to specific service scopes (such as the default KMIP and REST scope, or dedicated cloud provider scopes).
 
-```mermaid
-flowchart TD
-    Client["Client Request"] --> TLS["TLS 1.2 / 1.3 & mTLS"]
-
-    subgraph AppLevel ["Application Stack (LIFO)"]
-        TLS --> Session["Session cookie"]
-        Session --> Identity["Identity middleware"]
-        Identity --> SecHeaders["Security headers<br/>CSP & X-Frame-Options"]
-        SecHeaders --> RateLimiter["Rate limiter<br/>Keyed by peer IP"]
-        RateLimiter --> OTel["OTel metrics"]
-    end
-
-    subgraph DefaultScope ["Default KMIP & REST Scope (LIFO)"]
-        OTel --> CORS["CORS filter<br/>Same-origin / allowed origins"]
-        CORS --> Audit["Audit middleware<br/>Log request & outcome"]
-        Audit --> SpireAuth["SPIRE / Vault token"]
-        SpireAuth --> CertAuth["Client certificate<br/>tls_auth"]
-        CertAuth --> JwtAuth["JWT / OIDC token"]
-        JwtAuth --> AuthVerifier["Auth verifier token"]
-        AuthVerifier --> ApiTokenAuth["API bearer token"]
-        ApiTokenAuth --> SessionAuth["Session auth"]
-        SessionAuth --> EnsureAuth{"EnsureAuth<br/>Identity resolved?"}
-    end
-
-    EnsureAuth -- No --> Deny["401 Unauthorized"]
-    EnsureAuth -- Yes --> ACL["Object ownership<br/>& access rights"]
-    ACL --> Operation["Cryptographic engine<br/>KMIP / HSM"]
-```
+![Middleware pipeline applied to every request to the KMS](diagrams/api_middleware-chain.svg)
 
 ---
 
@@ -126,7 +101,21 @@ Supported authentication methods include:
 - **API Tokens (`api_token`)**: Validates static pre-shared bearer tokens corresponding to symmetric key objects stored in the KMS database.
 - **SPIRE App-Tokens (`spire_token`)**: Validates `X-Vault-Token` headers for HashiCorp Vault-compatible Zero-Trust integrations.
 - **AWS SigV4 (`Sigv4MWare`)**: Authenticates AWS KMS requests on the `/aws` scope using AWS Signature Version 4 HMAC signatures.
-- **Web UI Sessions (`SessionAuth`)**: Uses an encrypted, `HttpOnly`, `SameSite=Lax` cookie (`auth_session`) with a 24-hour lifetime.
+- **Web UI Sessions (`SessionAuth`)**: Uses an `HttpOnly`, `SameSite=Lax` cookie (`auth_session`) sealed with AES-256-GCM (key derived from `ui_session_salt`, or random per process when it is unset). The 24-hour lifetime is enforced by the server, not only by the browser `Max-Age`.
+
+#### Web UI Session Lifetime and Revocation
+
+The server enforces the session lifetime itself, from values sealed inside the cookie:
+
+- **Idle timeout**: a session unused for 1 hour is refused. Activity on session-authenticated routes extends it: the cookie is re-issued (same session id, same absolute expiry) when its last activity is 5 minutes old or more.
+- **Absolute lifetime**: 24 hours from login, never extended.
+- **Logout revocation**: `/ui/logout` records the session id in the KMS database, so a copy of the cookie kept elsewhere is refused by every instance sharing that database until its expiry. If the revocation cannot be read, the session is refused; if it cannot be written at logout, the cookie is still dropped from the browser and a warning is logged.
+- **Account changes**: disabling an account at the identity provider or the Auth Verifier does not end an open KMS UI session before its idle or absolute expiry.
+- **Load balancer**: every instance must use the same `ui_session_salt` and the same `kms_public_url` (the public URL of the load balancer), because both feed the cookie key derivation; without a `kms_public_url`, the URL is built from each instance's own hostname and port and the instances reject each other's cookies. The `/ui/login_as` throttle is per instance, so the effective quota grows with the number of instances.
+
+Cookies issued by a previous version carry no session id and are refused: users log in again once after an upgrade.
+
+`POST /ui/login_as` (Auth Verifier password login) is throttled before any credential is relayed: 10 attempts per minute per client IP and 5 per minute per username (case-insensitive; a username longer than 256 bytes is refused with `400`), answered with `429 Too Many Requests` and a `Retry-After` header. A `429` from the Auth Verifier itself is relayed to the browser the same way. The client IP is the TCP peer, or the `X-Forwarded-For` client when the peer is listed in `trusted_proxy_cidrs` (`--audit-trusted-proxy-cidrs`); behind a reverse proxy that is not listed there, the per-IP quota is shared by all users.
 
 #### Fail-Closed Enforcement (`EnsureAuth`)
 
@@ -152,7 +141,7 @@ See [Ownership and access rights](../configuration/authorization.md) and [Role M
 
 - **Security Headers**: All HTTP responses include `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` to block clickjacking and prevent framing in unauthorized web contexts.
 - **Payload Size Limits**: Strict **64 MB** deserialization ceiling prevents memory exhaustion and DoS from maliciously oversized KMIP or JSON bodies.
-- **CORS Scope Isolation**: The default KMIP and REST scope (`/kmip`, `/v1/crypto`, `/access`) defaults to same-origin. Cross-origin access requires explicit approval in `cors_allowed_origins`. Cloud provider scopes (`/aws`, `/google_cse`, `/ms_dke`) enable permissive CORS as required by their protocol specifications.
+- **CORS Scope Isolation**: The default KMIP and REST scope (`/kmip`, `/v1/crypto`, `/access`) defaults to same-origin. Cross-origin access requires explicit approval in `cors_allowed_origins`. The cloud provider scopes `/aws` and `/google_cse` enable permissive CORS as required by their protocol specifications. The `/ms_dke` scope (Microsoft Double Key Encryption) denies cross-origin browser requests, like Azure EKM: Office DKE clients are native applications that send no browser `Origin`.
 
 ### 6. Audit Logging & Non-Repudiation
 

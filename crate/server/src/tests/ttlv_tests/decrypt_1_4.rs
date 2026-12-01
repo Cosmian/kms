@@ -61,29 +61,29 @@ pub(super) fn decrypt(
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V14(
+        batch_item: vec![RequestMessageBatchItemVersioned::V14(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::Decrypt,
                 ephemeral: None,
                 unique_batch_item_id: Some(b"12345".to_vec()),
                 request_payload: Operation::Decrypt(Box::new(Decrypt {
-                    unique_identifier: key_id.to_owned(),
+                    unique_identifier: Some(key_id.to_owned()),
                     cryptographic_parameters: Some(CryptographicParameters {
                         block_cipher_mode: Some(BlockCipherMode::GCM),
                         cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
                         ..Default::default()
                     }),
                     data: Some(data.to_vec()),
-                    i_v_counter_nonce: Some(nonce.to_vec()),
+                    i_v_counter_nonce: Some(nonce.to_vec().into()),
                     correlation_value: None,
                     init_indicator: None,
                     final_indicator: None,
-                    authenticated_encryption_additional_data: aad.map(Vec::from),
-                    authenticated_encryption_tag: Some(tag.to_vec()),
+                    authenticated_encryption_additional_data: aad.map(Vec::from).map(Into::into),
+                    authenticated_encryption_tag: Some(tag.to_vec().into()),
                 })),
                 message_extension: None,
             },
-        )],
+        ))],
     };
 
     let response = client
@@ -113,5 +113,5 @@ pub(super) fn decrypt(
     assert_eq!(response.unique_identifier, key_id.to_owned());
     assert!(response.data.is_some());
     let data = response.data.as_ref().unwrap();
-    data.clone()
+    data.to_vec()
 }

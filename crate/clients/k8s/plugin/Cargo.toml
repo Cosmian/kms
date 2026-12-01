@@ -18,10 +18,6 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
-# prost is a false positive: it is used by code generated in src/v2.rs
-[package.metadata.cargo-machete]
-ignored = ["prost"]
-
 [dependencies]
 clap = { workspace = true, features = [
   "help",
@@ -33,8 +29,8 @@ clap = { workspace = true, features = [
   "cargo",
 ] }
 cosmian_kms_client = { workspace = true }
+cosmian_kms_k8s_plugin_proto = { workspace = true }
 cosmian_logger = { workspace = true }
-prost = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde-saphyr = { workspace = true }
 thiserror = { workspace = true }
@@ -47,7 +43,6 @@ tokio = { workspace = true, features = [
 tokio-stream = { workspace = true, features = ["net"] }
 tonic = { workspace = true, features = ["transport"] }
 tracing = { workspace = true }
-zeroize = { workspace = true, features = ["zeroize_derive"] }
 
 [dev-dependencies]
 hyper-util = { workspace = true, features = ["tokio"] }

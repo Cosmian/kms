@@ -2,6 +2,8 @@
 
 The Eviden KMS server outputs logs to the console by default at `INFO` level.
 
+![Log level settings and the three log outputs of the KMS server](diagrams/logging_overview.svg)
+
 > **For OTLP metrics & traces**: see [Metrics & Traces (OTLP)](./otlp-telemetry.md).
 > **For the monitoring stack** (Grafana, VictoriaMetrics, OTel Collector): see [Monitoring stack setup](./monitoring-setup.md).
 > **For audit logging** (compliance, SIEM): see [Audit logging](./audit-logs.md).
@@ -74,7 +76,7 @@ configuration wizard), the recommended platform-specific defaults are:
 | Platform | Default directory                                        |
 | -------- | ------------------------------------------------------- |
 | Linux    | `/var/log/`                                             |
-| Windows  | `C:\\Users\\<username>\\AppData\\Local\\Eviden KMS Server` |
+| Windows  | `C:\\Users\\<username>\\AppData\\Local\\Cosmian KMS Server` |
 | macOS    | `~/Library/Logs/`                                       |
 
 > **Warning (Windows):** The server does **not** expand Windows environment variables
@@ -82,14 +84,16 @@ configuration wizard), the recommended platform-specific defaults are:
 > in `kms.toml`, you must use the fully-expanded path, for example:
 >
 > ```toml
-> rolling_log_dir = "C:\\\\Users\\\\<username>\\\\AppData\\\\Local\\\\Eviden KMS Server"
+> rolling_log_dir = "C:\\\\Users\\\\<username>\\\\AppData\\\\Local\\\\Cosmian KMS Server"
 > ```
 >
 > When `rolling_log_dir` is not set, the server resolves the `LOCALAPPDATA`
 > environment variable at runtime and defaults to
-> `C:\\Users\\<username>\\AppData\\Local\\Eviden KMS Server`.
+> `C:\\Users\\<username>\\AppData\\Local\\Cosmian KMS Server`.
 > When running as a Windows service under LocalSystem, the variable may not be set;
-> the server then falls back to `C:\\ProgramData\\Eviden KMS Server`.
+> the server then falls back to `C:\\ProgramData\\Cosmian KMS Server`.
+> The Windows installer sets `rolling_log_dir` in `kms.toml`, so the installed service writes to
+> `C:\\Program Files\\Cosmian KMS Server\\logs`.
 >
 > **Note (macOS):** The server defaults to `~/Library/Logs/` which is the standard
 > per-user log directory on macOS and is writable without root. If you run the server

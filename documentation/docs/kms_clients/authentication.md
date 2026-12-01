@@ -2,6 +2,8 @@
 
 This guide explains how to configure authentication for the KMS CLI when connecting to the KMS.
 
+![ckms authentication methods towards the KMS server](diagrams/authentication_overview.svg)
+
 ## Configuration File
 
 The CLI reads its configuration from a TOML file:
@@ -152,6 +154,8 @@ Each product has its own `http_config` section with these options:
 | `accept_invalid_certs` | Accept self-signed certificates (set to "true") | No |
 | `verified_cert` | PEM certificate for pinning | No |
 
+For `ckms login cosmian`, the `cosmian_conf.server_url` of the Auth Verifier must be `https` (plain `http` is accepted only for loopback hosts), because the username and password are sent as HTTP Basic credentials.
+
 For KMS, you can also configure Gmail API access for S/MIME operations - see the [S/MIME Gmail service account configuration](./smime_gmail.md).
 
 ## Quick Configuration Examples
@@ -183,6 +187,10 @@ token_url = "https://idp.example.com/token"          # Required
 scopes = ["openid", "email"]          # Recommended
 client_secret = "your-client-secret"  # Optional with PKCE
 ```
+
+To log in again without a browser (automation), add `"offline_access"` to `scopes` and run `ckms login oauth` once: the
+refresh token returned by the identity provider is saved as `refresh_token` in `oauth2_conf`. Then
+`ckms login oauth --refresh` exchanges it for a new token, and saves the new refresh token if the provider rotates it.
 
 ### PKCE Authentication (Recommended)
 
@@ -255,6 +263,16 @@ When running `ckms login`:
 3. The browser redirects to a local endpoint (<http://localhost:17899/authorization>)
 4. The CLI captures the token and saves it in your configuration file
 
+![ckms login OAuth2 flow with the identity provider](diagrams/authentication_oauth2-login.svg)
+
+`ckms login` and `ckms logout` save only the obtained tokens (`access_token`, `vault_token` and the
+OAuth `refresh_token`). One-off `--url`, `--accept-invalid-certs`, `--header` and `--proxy-*` flags
+apply to that command only; use `ckms configure` to persist transport settings. `ckms` prints a
+warning whenever certificate verification is disabled.
+
+`ckms.toml`, exported keys and decrypted files are written readable by their owner only (mode 0600
+on Linux/macOS; an existing file is reset to 0600).
+
 ## Corporate Network / Forward Proxy
 
 When the KMS CLI is used inside a corporate network, the system HTTP proxy may intercept
@@ -273,22 +291,22 @@ Set `NO_PROXY` before running the CLI:
 ```bash
 # Linux / macOS
 export NO_PROXY="kms-host"
-ckms kms locate
+ckms locate
 
 # Windows (PowerShell)
 $env:NO_PROXY = "kms-host"
-cosmian.exe kms locate
+ckms.exe locate
 ```
 
 ### Option 2 — CLI flags (one-off, requires `--proxy-url`)
 
 `--proxy-exclusion-list` only takes effect when `--proxy-url` is also supplied:
 
-```bash
-cosmian.exe \
-  --proxy-url="http://corp-proxy.example.com:8080" \
-  --proxy-exclusion-list="kms-host" \
-  kms locate
+```powershell
+ckms.exe `
+  --proxy-url="http://corp-proxy.example.com:8080" `
+  --proxy-exclusion-list="kms-host" `
+  locate
 ```
 
 Equivalent environment variables (persist for the shell session):

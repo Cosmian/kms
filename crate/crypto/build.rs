@@ -1,51 +1,71 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::uninlined_format_args,
-    let_underscore_drop
-)]
-
 use std::{
     env, fs,
     path::{Path, PathBuf},
     process::Command,
 };
 
-const OPENSSL_MAIN_VERSION: &str = "3.6.2";
-const OPENSSL_MAIN_TARBALL: &str = "openssl-3.6.2.tar.gz";
-const OPENSSL_MAIN_URL: &str = "https://package.cosmian.com/openssl/openssl-3.6.2.tar.gz";
-const OPENSSL_MAIN_SHA256: &str =
-    "aaf51a1fe064384f811daeaeb4ec4dce7340ec8bd893027eee676af31e83a04f";
+/// Canonical OpenSSL versions and SHA-256, shared with the Nix build, the packaging scripts and CI.
+/// The newest CMVP-validated FIPS provider (`fips`) is built separately from the main library
+/// (`main`) and loaded at runtime, exactly as the Nix build does (`nix/common.nix`).
+const OPENSSL_VERSIONS: &str = include_str!("openssl_versions.json");
 
-// The FIPS provider MUST be built from a version holding a CMVP certificate (OpenSSL
-// `README-FIPS.md`). The newest validated OpenSSL FIPS Provider is 3.1.2 (FIPS 140-3,
-// NIST CMVP Certificate #4985), so it is built separately from the main 3.6.2 library
-// and loaded at runtime, exactly as the Nix build does (`nix/common.nix`).
-const OPENSSL_FIPS_VERSION: &str = "3.1.2";
-const OPENSSL_FIPS_TARBALL: &str = "openssl-3.1.2.tar.gz";
-const OPENSSL_FIPS_URL: &str = "https://package.cosmian.com/openssl/openssl-3.1.2.tar.gz";
-const OPENSSL_FIPS_SHA256: &str =
-    "a0ce69b8b97ea6a35b96875235aa453b966ba3cba8af2de23657d8b6767d6539";
+/// One entry of `openssl_versions.json` with its derived download coordinates.
+struct OpensslSource {
+    version: String,
+    tarball: String,
+    url: String,
+    sha256: String,
+}
 
-fn main() {
+impl OpensslSource {
+    fn load(which: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let json: serde_json::Value = serde_json::from_str(OPENSSL_VERSIONS)?;
+        let field = |key: &str| -> Result<String, String> {
+            json.get(which)
+                .and_then(|entry| entry.get(key))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| format!("openssl_versions.json: missing {which}.{key}"))
+        };
+        let version = field("version")?;
+        let tarball = format!("openssl-{version}.tar.gz");
+        Ok(Self {
+            url: format!("https://package.cosmian.com/openssl/{tarball}"),
+            sha256: field("sha256")?,
+            tarball,
+            version,
+        })
+    }
+}
+
+/// Shared-library extension of the target (not the build host) OS.
+fn mod_ext() -> &'static str {
+    if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "macos") {
+        "dylib"
+    } else {
+        "so"
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-env-changed=OPENSSL_DIR");
     println!("cargo:rerun-if-env-changed=CARGO_TARGET_DIR");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NON_FIPS");
     println!("cargo:rerun-if-env-changed=CFLAGS");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=openssl_versions.json");
 
     // Skip OpenSSL build on Windows
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if os == "windows" {
         println!("cargo:warning=Skipping OpenSSL build on Windows");
-        return;
+        return Ok(());
     }
 
     let fips_mode = env::var("CARGO_FEATURE_NON_FIPS").is_err();
 
     // Resolve workspace root: crate/crypto -> crate -> repo root
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let workspace_root = manifest_dir
         .parent()
         .and_then(|p| p.parent())
@@ -67,7 +87,7 @@ fn main() {
             // Do not emit OPENSSL_CONF here to avoid overriding wrapper config.
             // OPENSSL_MODULES is also provided by the shell, so no need to emit.
             println!("cargo:warning=Detected Nix environment; skipping local OpenSSL build");
-            return;
+            return Ok(());
         }
     }
 
@@ -75,53 +95,46 @@ fn main() {
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_else(|_| "unknown-arch".into());
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_else(|_| "unknown-os".into());
 
+    let main_src = OpensslSource::load("main")?;
     let main_prefix = if fips_mode {
-        target_dir.join(format!("openssl-{}-{os}-{arch}", OPENSSL_MAIN_VERSION))
+        target_dir.join(format!("openssl-{}-{os}-{arch}", main_src.version))
     } else {
-        target_dir.join(format!(
-            "openssl-non-fips-{}-{os}-{arch}",
-            OPENSSL_MAIN_VERSION
-        ))
+        target_dir.join(format!("openssl-non-fips-{}-{os}-{arch}", main_src.version))
     };
-    let out_dir_os = env::var_os("OUT_DIR").unwrap();
+    let out_dir_os = env::var_os("OUT_DIR").ok_or("OUT_DIR is not set")?;
     let out_dir = Path::new(&out_dir_os);
     let build_root = out_dir.join("openssl_build_crypto");
-    let _ = fs::create_dir_all(&build_root);
-    let _ = fs::create_dir_all(&main_prefix);
+    drop(fs::create_dir_all(&build_root));
+    drop(fs::create_dir_all(&main_prefix));
 
-    // Build main OpenSSL (3.6.2) if not present. It never contains a FIPS provider built from
-    // the 3.6.2 sources: that provider is not CMVP-validated.
+    // Build the main OpenSSL if not present. It never contains a FIPS provider built from
+    // the main sources: that provider is not CMVP-validated.
     if !main_prefix.join("lib/libcrypto.a").exists() {
-        let _ = build_and_install_openssl(
-            &workspace_root,
-            &build_root,
-            OPENSSL_MAIN_VERSION,
-            OPENSSL_MAIN_TARBALL,
-            OPENSSL_MAIN_URL,
-            OPENSSL_MAIN_SHA256,
-            &main_prefix,
-            // enable_fips=
-            false,
-            // enable_legacy=
-            !fips_mode,
-        );
+        drop(build_and_install_openssl(&OpensslBuildParams {
+            workspace_root: &workspace_root,
+            build_root: &build_root,
+            version: &main_src.version,
+            tarball: &main_src.tarball,
+            url: &main_src.url,
+            sha256: &main_src.sha256,
+            install_prefix: &main_prefix,
+            enable_fips: false,
+            enable_legacy: !fips_mode,
+        }));
     }
 
     // Normalize provider layout
     normalize_provider_layout(&main_prefix);
     if fips_mode {
-        // Build the CMVP-validated FIPS provider (3.1.2) in its own prefix, then copy
+        // Build the CMVP-validated FIPS provider in its own prefix, then copy
         // `fips.{so,dylib}`, `openssl.cnf` and `fipsmodule.cnf` into the main prefix.
+        let fips_src = OpensslSource::load("fips")?;
         let fips_prefix = target_dir.join(format!(
             "openssl-fips-provider-{}-{os}-{arch}",
-            OPENSSL_FIPS_VERSION
+            fips_src.version
         ));
-        let _ = fs::create_dir_all(&fips_prefix);
-        let mod_ext = if cfg!(target_os = "macos") {
-            "dylib"
-        } else {
-            "so"
-        };
+        drop(fs::create_dir_all(&fips_prefix));
+        let mod_ext = mod_ext();
         if !fips_prefix
             .join(format!("lib/ossl-modules/fips.{mod_ext}"))
             .exists()
@@ -129,21 +142,20 @@ fn main() {
                 .join(format!("lib64/ossl-modules/fips.{mod_ext}"))
                 .exists()
         {
-            let _ = build_and_install_openssl(
-                &workspace_root,
-                &build_root,
-                OPENSSL_FIPS_VERSION,
-                OPENSSL_FIPS_TARBALL,
-                OPENSSL_FIPS_URL,
-                OPENSSL_FIPS_SHA256,
-                &fips_prefix,
-                // enable_fips=
-                true,
-                // enable_legacy=
-                false,
-            );
+            drop(build_and_install_openssl(&OpensslBuildParams {
+                workspace_root: &workspace_root,
+                build_root: &build_root,
+                version: &fips_src.version,
+                tarball: &fips_src.tarball,
+                url: &fips_src.url,
+                sha256: &fips_src.sha256,
+                install_prefix: &fips_prefix,
+                enable_fips: true,
+                enable_legacy: false,
+            }));
         }
         normalize_provider_layout(&fips_prefix);
+        write_fipsmodule_cnf(&fips_prefix, mod_ext)?;
         integrate_assets_into_main(&main_prefix, Some(&fips_prefix));
         // Always re-patch openssl.cnf to use the local fipsmodule.cnf path.
         // This is needed when the nix build has overwritten openssl.cnf with the
@@ -182,6 +194,7 @@ fn main() {
         "cargo:rustc-env=OPENSSL_MODULES={}/lib/ossl-modules",
         main_prefix.display()
     );
+    Ok(())
 }
 
 /// Patch `openssl.cnf` so the `.include` directive for `fipsmodule.cnf` points to the
@@ -224,7 +237,7 @@ fn patch_fipsmodule_include(install_prefix: &Path) {
     };
 
     if new_cnf != cnf {
-        let _ = fs::write(&openssl_cnf, new_cnf);
+        drop(fs::write(&openssl_cnf, new_cnf));
         println!(
             "cargo:warning=Patched {} to use local fipsmodule.cnf",
             openssl_cnf.display()
@@ -232,8 +245,13 @@ fn patch_fipsmodule_include(install_prefix: &Path) {
     }
 }
 
+fn path_str(path: &Path) -> Result<&str, String> {
+    path.to_str()
+        .ok_or_else(|| format!("non-UTF-8 path: {}", path.display()))
+}
+
 fn run_cmd(cmd: &mut Command, context: &str) -> Result<(), String> {
-    println!("cargo:warning=Running {context} -> {:?}", cmd);
+    println!("cargo:warning=Running {context} -> {cmd:?}");
     match cmd.status() {
         Ok(status) if status.success() => Ok(()),
         Ok(status) => Err(format!("{context} failed with status {status}")),
@@ -258,19 +276,18 @@ fn determine_openssl_target() -> String {
 }
 
 fn num_parallel_jobs() -> usize {
-    if let Ok(v) = env::var("NUM_JOBS") {
-        if let Ok(n) = v.parse::<usize>() {
-            return n.max(1);
-        }
+    if let Ok(v) = env::var("NUM_JOBS")
+        && let Ok(n) = v.parse::<usize>()
+    {
+        return n.max(1);
     }
     #[cfg(target_os = "linux")]
     {
-        if let Ok(output) = Command::new("nproc").output() {
-            if let Ok(s) = std::str::from_utf8(&output.stdout) {
-                if let Ok(n) = s.trim().parse::<usize>() {
-                    return n.max(1);
-                }
-            }
+        if let Ok(output) = Command::new("nproc").output()
+            && let Ok(s) = std::str::from_utf8(&output.stdout)
+            && let Ok(n) = s.trim().parse::<usize>()
+        {
+            return n.max(1);
         }
     }
     2
@@ -287,18 +304,31 @@ fn verify_hash(path: &Path, expected: &str) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_and_install_openssl(
-    workspace_root: &Path,
-    build_root: &Path,
-    version: &str,
-    tarball: &str,
-    url: &str,
-    sha256: &str,
-    install_prefix: &Path,
+/// Inputs of [`build_and_install_openssl`].
+struct OpensslBuildParams<'a> {
+    workspace_root: &'a Path,
+    build_root: &'a Path,
+    version: &'a str,
+    tarball: &'a str,
+    url: &'a str,
+    sha256: &'a str,
+    install_prefix: &'a Path,
     enable_fips: bool,
     enable_legacy: bool,
-) -> Result<(), String> {
+}
+
+fn build_and_install_openssl(params: &OpensslBuildParams) -> Result<(), String> {
+    let OpensslBuildParams {
+        workspace_root,
+        build_root,
+        version,
+        tarball,
+        url,
+        sha256,
+        install_prefix,
+        enable_fips,
+        enable_legacy,
+    } = *params;
     let local_tarball = workspace_root.join("resources/tarballs").join(tarball);
     let tarball_path = if local_tarball.exists() {
         println!(
@@ -311,7 +341,7 @@ fn build_and_install_openssl(
         if !dl_path.exists() {
             println!("cargo:warning=Downloading {url}");
             run_cmd(
-                Command::new("curl").args(["-fsSL", url, "-o", dl_path.to_str().unwrap()]),
+                Command::new("curl").args(["-fsSL", url, "-o", path_str(&dl_path)?]),
                 "curl",
             )?;
         }
@@ -327,7 +357,7 @@ fn build_and_install_openssl(
         run_cmd(
             Command::new("tar")
                 .current_dir(&extract_dir)
-                .args(["-xf", tarball_path.to_str().unwrap()]),
+                .args(["-xf", path_str(&tarball_path)?]),
             "tar -xf",
         )?;
     }
@@ -396,17 +426,17 @@ fn build_and_install_openssl(
             if cnf.contains("# .include fipsmodule.cnf") {
                 cnf = cnf.replace(
                     "# .include fipsmodule.cnf",
-                    &format!(".include {}", fipsmodule_path),
+                    &format!(".include {fipsmodule_path}"),
                 );
             } else if cnf.contains(".include ./fipsmodule.cnf") {
                 cnf = cnf.replace(
                     ".include ./fipsmodule.cnf",
-                    &format!(".include {}", fipsmodule_path),
+                    &format!(".include {fipsmodule_path}"),
                 );
             } else if cnf.contains(".include fipsmodule.cnf") {
                 cnf = cnf.replace(
                     ".include fipsmodule.cnf",
-                    &format!(".include {}", fipsmodule_path),
+                    &format!(".include {fipsmodule_path}"),
                 );
             }
             // Do NOT uncomment `# activate = 1` globally: the stock openssl.cnf has one in
@@ -424,18 +454,43 @@ fn build_and_install_openssl(
         if enable_legacy {
             if !cnf.contains("[provider_sect]") {
                 cnf.push_str("\n[provider_sect]\ndefault = default_sect\nlegacy = legacy_sect\n\n[default_sect]\nactivate = 1\n\n[legacy_sect]\nactivate = 1\n");
-            } else if !cnf.contains("legacy = legacy_sect") {
-                if let Some(pos) = cnf.find("[provider_sect]") {
-                    let insert_pos = cnf[pos..].find('\n').map_or(cnf.len(), |p| pos + p + 1);
-                    cnf.insert_str(insert_pos, "legacy = legacy_sect\n");
-                    cnf.push_str("\n[legacy_sect]\nactivate = 1\n");
-                }
+            } else if !cnf.contains("legacy = legacy_sect")
+                && let Some(pos) = cnf.find("[provider_sect]")
+            {
+                let insert_pos = cnf[pos..].find('\n').map_or(cnf.len(), |p| pos + p + 1);
+                cnf.insert_str(insert_pos, "legacy = legacy_sect\n");
+                cnf.push_str("\n[legacy_sect]\nactivate = 1\n");
             }
         }
-        let _ = fs::write(&openssl_cnf, cnf);
+        drop(fs::write(&openssl_cnf, cnf));
     }
 
     Ok(())
+}
+
+/// Write `ssl/fipsmodule.cnf` with `openssl fipsinstall -pedantic`: Security Policy #5586
+/// §2.4 requires the approved-mode settings (key checks, `security-checks`, ...) and §11.1
+/// forbids editing the file. `-self_test_oninstall` is not passed: `fipsinstall` rejects it
+/// after `-pedantic`, and a FIPS 140-3 module self-tests on every load. Trees written with
+/// the non-pedantic defaults (`hmac-key-check = 0`) are regenerated; a pedantic config is
+/// left untouched.
+fn write_fipsmodule_cnf(fips_prefix: &Path, mod_ext: &str) -> Result<(), String> {
+    let cnf = fips_prefix.join("ssl/fipsmodule.cnf");
+    if fs::read_to_string(&cnf).is_ok_and(|c| c.contains("hmac-key-check = 1")) {
+        return Ok(());
+    }
+    run_cmd(
+        Command::new(fips_prefix.join("bin/openssl"))
+            .env_remove("OPENSSL_CONF")
+            .env_remove("OPENSSL_MODULES")
+            .arg("fipsinstall")
+            .arg("-pedantic")
+            .arg("-module")
+            .arg(fips_prefix.join(format!("lib/ossl-modules/fips.{mod_ext}")))
+            .arg("-out")
+            .arg(&cnf),
+        "openssl fipsinstall",
+    )
 }
 
 fn normalize_provider_layout(install_prefix: &Path) {
@@ -443,41 +498,47 @@ fn normalize_provider_layout(install_prefix: &Path) {
     let lib = install_prefix.join("lib/ossl-modules");
     if lib64.exists() && !lib.exists() {
         if let Some(parent) = lib.parent() {
-            let _ = fs::create_dir_all(parent);
+            drop(fs::create_dir_all(parent));
         }
         if let Ok(entries) = fs::read_dir(&lib64) {
             for entry in entries.flatten() {
                 let dest = lib.join(entry.file_name());
-                let _ = fs::rename(entry.path(), dest);
+                drop(fs::rename(entry.path(), dest));
             }
         }
         if let Some(parent64) = lib64.parent() {
-            let _ = fs::remove_dir_all(parent64.join("ossl-modules"));
-            let _ = fs::create_dir_all(parent64);
+            drop(fs::remove_dir_all(parent64.join("ossl-modules")));
+            drop(fs::create_dir_all(parent64));
         }
     }
 }
 
 fn integrate_assets_into_main(main_prefix: &Path, fipsprov_prefix: Option<&Path>) {
-    let _ = fs::create_dir_all(main_prefix.join("lib/ossl-modules"));
-    let _ = fs::create_dir_all(main_prefix.join("ssl"));
-    let mod_ext = if cfg!(target_os = "macos") {
-        "dylib"
-    } else {
-        "so"
-    };
+    drop(fs::create_dir_all(main_prefix.join("lib/ossl-modules")));
+    drop(fs::create_dir_all(main_prefix.join("ssl")));
+    let mod_ext = mod_ext();
     if let Some(fips_prefix) = fipsprov_prefix {
-        let _ = fs::copy(
+        // The module may be mapped by a running test binary (`ckms` tests rebuild the
+        // workspace while they run): overwriting it in place corrupts the unrelocated GOT
+        // pages of that process (SIGSEGV in `ossl_ctx_thread_stop`). Rename a copy over it
+        // instead: the running process keeps the old inode.
+        let module = main_prefix.join(format!("lib/ossl-modules/fips.{mod_ext}"));
+        let staged = module.with_extension(format!("{mod_ext}.tmp"));
+        if fs::copy(
             fips_prefix.join(format!("lib/ossl-modules/fips.{mod_ext}")),
-            main_prefix.join(format!("lib/ossl-modules/fips.{mod_ext}")),
-        );
-        let _ = fs::copy(
+            &staged,
+        )
+        .is_ok()
+        {
+            drop(fs::rename(&staged, &module));
+        }
+        drop(fs::copy(
             fips_prefix.join("ssl/openssl.cnf"),
             main_prefix.join("ssl/openssl.cnf"),
-        );
-        let _ = fs::copy(
+        ));
+        drop(fs::copy(
             fips_prefix.join("ssl/fipsmodule.cnf"),
             main_prefix.join("ssl/fipsmodule.cnf"),
-        );
+        ));
     }
 }

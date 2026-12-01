@@ -1,9 +1,8 @@
 use std::{cmp::min, collections::HashSet};
 
-#[cfg(feature = "non-fips")]
-use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
+        creation_time,
         kmip_2_1::{
             extra::{
                 VENDOR_ATTR_X509_EXTENSION,
@@ -12,9 +11,8 @@ use cosmian_kms_server_database::reexport::{
             kmip_attributes::Attributes,
             kmip_objects::{Object, ObjectType},
             kmip_operations::Certify,
-            kmip_types::{KeyFormatType, LinkType, VendorAttributeValue},
+            kmip_types::{CryptographicAlgorithm, KeyFormatType, LinkType, VendorAttributeValue},
         },
-        time_normalize,
     },
     cosmian_kms_crypto::{
         crypto::KmsRng,
@@ -24,25 +22,19 @@ use cosmian_kms_server_database::reexport::{
         },
     },
 };
-use cosmian_logger::debug;
-#[cfg(feature = "non-fips")]
-use cosmian_logger::warn;
-#[cfg(feature = "non-fips")]
-use openssl::x509::extension::KeyUsage;
+use cosmian_logger::{debug, warn};
 use openssl::{
     asn1::{Asn1Integer, Asn1OctetString, Asn1Time},
     hash::MessageDigest,
     nid::Nid,
-    x509::{X509, X509Extension},
+    x509::{X509, X509Extension, extension::KeyUsage},
 };
 
 use super::{
     issuer::{Issuer, IssuerKey},
-    rfc9608,
+    rfc9608, rfc9881, rfc9909, rfc9935,
     subject::Subject,
 };
-#[cfg(feature = "non-fips")]
-use super::{rfc9881, rfc9909, rfc9935};
 use crate::{
     core::{
         KMS,
@@ -111,11 +103,9 @@ pub(crate) async fn build_and_sign_certificate(
         .try_for_each(|extension| x509_builder.append_extension(extension))?;
 
     // RFC 9881 §5 / RFC 9909 §6 / RFC 9935 §5: auto-add PQC keyUsage
-    #[cfg(feature = "non-fips")]
     apply_pqc_key_usage(&mut x509_builder, subject, &attributes, vendor_id)?;
 
     // RFC 5280 §4.2: user-supplied extensions from vendor attribute CNF
-    #[allow(unused_variables)]
     let (has_cdp, has_user_key_usage) =
         apply_user_extensions(&mut x509_builder, &mut attributes, vendor_id, issuer)?;
     // Combine: CDP is present if it came from the subject (CSR/existing cert) OR user vendor attrs.
@@ -130,7 +120,6 @@ pub(crate) async fn build_and_sign_certificate(
     let has_cdp = has_cdp || inject_server_crl_dp(&mut x509_builder, issuer, kms_public_url)?;
 
     // Warn when user-supplied keyUsage overrides RFC-mandated PQC keyUsage
-    #[cfg(feature = "non-fips")]
     if has_user_key_usage && subject_pqc_algorithm(subject).is_some() {
         warn!(
             "User-supplied keyUsage in extension config overrides the RFC-mandated PQC keyUsage \
@@ -199,7 +188,7 @@ pub(crate) async fn build_and_sign_certificate(
     // KMIP §4.48 / §4.51: set initial_date so the auto-rotation scheduler can
     // compute the first rotation deadline via `initial_date + rotate_offset + interval`
     // without requiring a prior `rotate_date` (which is only set after the first rotation).
-    attributes.initial_date = Some(time_normalize()?);
+    attributes.initial_date = Some(creation_time()?);
 
     Ok((
         openssl_certificate_to_kmip(&x509).map_err(KmsError::from)?,
@@ -211,7 +200,6 @@ pub(crate) async fn build_and_sign_certificate(
 /// RFC 9881 (ML-DSA) / RFC 9935 (ML-KEM): extract the KMIP `CryptographicAlgorithm` from a
 /// Subject that represents a fresh keypair or standalone public key. Returns `None` for
 /// CSR-based and re-certification cases (they already carry RFC-compliant extensions).
-#[cfg(feature = "non-fips")]
 const fn subject_pqc_algorithm(subject: &Subject) -> Option<CryptographicAlgorithm> {
     match subject {
         Subject::PublicKeyAndSubjectName(_, owm, _) => {
@@ -268,7 +256,6 @@ pub(super) fn extension_config_is_ca(attributes: &Attributes, vendor_id: &str) -
 /// - CA (`is_ca=true`): `digitalSignature | keyCertSign | cRLSign` (critical)
 ///
 /// Called by [`rfc9881::apply_extensions`] and [`rfc9909::apply_extensions`].
-#[cfg(feature = "non-fips")]
 pub(super) fn pqc_signing_key_usage(is_ca: bool) -> KResult<openssl::x509::X509Extension> {
     let mut ku = KeyUsage::new();
     ku.critical().digital_signature();
@@ -285,7 +272,6 @@ pub(super) fn pqc_signing_key_usage(is_ca: bool) -> KResult<openssl::x509::X509E
 /// Dispatches to the per-RFC submodule based on the algorithm family.
 /// CSR-based and re-certification cases already carry extensions from the original object,
 /// so this only fires when `subject_pqc_algorithm` returns `Some`.
-#[cfg(feature = "non-fips")]
 fn apply_pqc_key_usage(
     x509_builder: &mut openssl::x509::X509Builder,
     subject: &Subject,
@@ -422,21 +408,17 @@ fn inject_server_crl_dp(
 ///
 /// Supports lengths up to 65 535 (two-byte long form). Lengths above this
 /// limit are rejected with an error to prevent silent DER truncation.
-// SAFETY: all `as u8` casts below are guarded by explicit range checks immediately above them.
-#[allow(clippy::as_conversions, clippy::cast_possible_truncation)]
 fn encode_der_length(buf: &mut Vec<u8>, len: usize) -> KResult<()> {
-    if len < 0x80 {
-        // len fits in 7 bits — short form; cast safe: len < 128
-        buf.push(len as u8);
-    } else if len <= 0xFF {
-        // one-byte long form; cast safe: len <= 255
-        buf.push(0x81_u8);
-        buf.push(len as u8);
-    } else if len <= 0xFFFF {
-        // two-byte long form; casts safe: len <= 65535
+    if let Ok(len_u8) = u8::try_from(len) {
+        if len_u8 >= 0x80 {
+            // one-byte long form (short form: len fits in 7 bits)
+            buf.push(0x81_u8);
+        }
+        buf.push(len_u8);
+    } else if let Ok(len_u16) = u16::try_from(len) {
+        // two-byte long form
         buf.push(0x82_u8);
-        buf.push((len >> 8) as u8);
-        buf.push((len & 0xFF) as u8);
+        buf.extend_from_slice(&len_u16.to_be_bytes());
     } else {
         return Err(KmsError::InvalidRequest(format!(
             "CRL Distribution Point URI produces a DER length of {len} bytes, \
@@ -479,4 +461,49 @@ pub(crate) fn generate_serial_number(rng: &KmsRng) -> KResult<Asn1Integer> {
         openssl::bn::BigNum::from_slice(&serial_number_bytes)?.as_ref(),
     )?;
     Ok(serial_number)
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    //! Characterization tests pinning BASE behavior of `encode_der_length`.
+
+    use super::encode_der_length;
+
+    fn encoded(len: usize) -> Vec<u8> {
+        let mut buf = vec![0xAA_u8];
+        encode_der_length(&mut buf, len).unwrap();
+        buf
+    }
+
+    #[test]
+    fn characterization_encode_der_length_short_form() {
+        assert_eq!(encoded(0), vec![0xAA, 0x00]);
+        assert_eq!(encoded(1), vec![0xAA, 0x01]);
+        assert_eq!(encoded(127), vec![0xAA, 0x7F]);
+    }
+
+    #[test]
+    fn characterization_encode_der_length_one_byte_long_form() {
+        assert_eq!(encoded(128), vec![0xAA, 0x81, 0x80]);
+        assert_eq!(encoded(200), vec![0xAA, 0x81, 0xC8]);
+        assert_eq!(encoded(255), vec![0xAA, 0x81, 0xFF]);
+    }
+
+    #[test]
+    fn characterization_encode_der_length_two_byte_long_form() {
+        assert_eq!(encoded(256), vec![0xAA, 0x82, 0x01, 0x00]);
+        assert_eq!(encoded(0x1234), vec![0xAA, 0x82, 0x12, 0x34]);
+        assert_eq!(encoded(65535), vec![0xAA, 0x82, 0xFF, 0xFF]);
+    }
+
+    #[test]
+    fn characterization_encode_der_length_too_large() {
+        let mut buf = vec![0xAA_u8];
+        let err = encode_der_length(&mut buf, 65536).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Invalid Request: CRL Distribution Point URI produces a DER length of 65536 bytes, which exceeds the maximum supported value of 65535. Shorten kms_public_url or the issuer identifier."
+        );
+        assert_eq!(buf, vec![0xAA]);
+    }
 }

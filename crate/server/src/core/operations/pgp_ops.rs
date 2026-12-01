@@ -4,7 +4,7 @@ mod imp {
 
     use cosmian_kms_server_database::reexport::{
         cosmian_kmip::{
-            kmip_0::kmip_types::CryptographicUsageMask,
+            kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason},
             kmip_2_1::{
                 extra::{VENDOR_ATTR_PGP_USER_ID, tagging::SYSTEM_TAG_PGP_KEY},
                 kmip_attributes::Attributes,
@@ -112,8 +112,8 @@ mod imp {
                 key_format_type: KeyFormatType::OpenPgpSecretKey,
                 key_compression_type: None,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(armored_secret),
-                    attributes: Some(attributes),
+                    key_material: KeyMaterial::ByteString(armored_secret.into()),
+                    attributes: Some(Box::new(attributes)),
                 }),
                 cryptographic_algorithm: alg,
                 cryptographic_length: len,
@@ -133,10 +133,10 @@ mod imp {
 
         if key_block.key_wrapping_data.is_some() {
             if key_format_type.is_some() {
-                kms_bail!(
-                    "export: unable to export a wrapped OpenPGP key with a requested Key Format \
-                     Type. It must be the default"
-                );
+                return Err(KmsError::Kmip21Error(
+                    ErrorReason::Key_Format_Type_Not_Supported,
+                    "export: a wrapped OpenPGP key requires the default Key Format Type".to_owned(),
+                ));
             }
             return Ok(());
         }
@@ -179,19 +179,23 @@ mod imp {
                 }
                 key_block.key_format_type = KeyFormatType::OpenPgpPublicKey;
                 key_block.key_value = Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(zeroize::Zeroizing::new(pub_armored)),
+                    key_material: KeyMaterial::ByteString(pub_armored.into()),
                     attributes: nested_attrs,
                 });
             }
             Some(KeyFormatType::OpenPgpSecretKey)
                 if stored_format == KeyFormatType::OpenPgpPublicKey =>
             {
-                return Err(KmsError::NotSupported(
+                return Err(KmsError::Kmip21Error(
+                    ErrorReason::Key_Format_Type_Not_Supported,
                     "export: an OpenPGP public key cannot be exported as a secret key".to_owned(),
                 ));
             }
             Some(other) => {
-                kms_bail!("export: unsupported Key Format Type for an OpenPGP key: {other:?}");
+                return Err(KmsError::Kmip21Error(
+                    ErrorReason::Key_Format_Type_Not_Supported,
+                    format!("export: unsupported Key Format Type for an OpenPGP key: {other:?}"),
+                ));
             }
         }
 
@@ -243,8 +247,8 @@ mod imp {
         }
 
         key_block.key_value = Some(KeyValue::Structure {
-            key_material: KeyMaterial::ByteString(armored),
-            attributes: Some(attributes.clone()),
+            key_material: KeyMaterial::ByteString(armored.into()),
+            attributes: Some(Box::new(attributes.clone())),
         });
 
         if let Object::PGPKey(pgp) = object {
@@ -277,7 +281,7 @@ mod imp {
 
         Ok(EncryptResponse {
             unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
-            data: Some(ciphertext),
+            data: Some(ciphertext.into()),
             i_v_counter_nonce: None,
             correlation_value: None,
             authenticated_encryption_tag: None,
@@ -312,7 +316,7 @@ mod imp {
 
         Ok(DecryptResponse {
             unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
-            data: Some(plaintext),
+            data: Some(plaintext.into()),
             correlation_value: None,
         })
     }

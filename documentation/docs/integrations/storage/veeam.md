@@ -6,6 +6,8 @@ Eviden KMS, encryption keys for backup jobs are never stored on the Veeam
 infrastructure itself: they are managed in a centrally audited, optionally
 HSM-backed key store.
 
+![Veeam Backup & Replication keeps its backup encryption keys in Eviden KMS](diagrams/veeam_overview.svg)
+
 ---
 
 ## Overview
@@ -31,6 +33,8 @@ following KMIP operations for each protected backup job:
 | 4 | `Activate` | Transition the key pair from *PreActive* to *Active* state |
 | 5 | `Get` (PrivateKey) | Retrieve the RSA private key for decryption during restore |
 | 6 | `Destroy` | Delete the key pair on job removal or rotation |
+
+![Veeam KMIP operations for a protected backup job](diagrams/veeam_key-operations.svg)
 
 !!! note "Compatibility fixes in Eviden KMS"
     Two fixes were required for full Veeam Backup & Replication compatibility.

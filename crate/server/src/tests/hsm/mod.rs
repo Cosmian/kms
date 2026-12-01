@@ -15,7 +15,8 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
             ResponseMessageBatchItemVersioned,
         },
         kmip_types::{
-            ProtocolVersion, ResultStatusEnumeration, RevocationReason, RevocationReasonCode,
+            CryptographicUsageMask, ProtocolVersion, ResultStatusEnumeration, RevocationReason,
+            RevocationReasonCode,
         },
     },
     kmip_2_1::{
@@ -39,18 +40,20 @@ use crate::{
     middlewares::UserId,
     result::KResult,
     tests::{
-        hsm::test_helpers::{get_hsm_model, get_hsm_password, get_hsm_slot_id},
+        hsm::test_helpers::{
+            get_hsm_model, get_hsm_password, get_hsm_slot_id, hsm_cannot_generate_gcm_iv,
+            hsm_rejects_raw_signing_mechanisms,
+        },
         test_utils::https_clap_config,
     },
 };
 
 #[cfg(feature = "non-fips")]
 mod ec_dek;
-#[cfg(feature = "non-fips")]
 mod eddsa_sign;
 mod export_key_bytes;
 mod fake_hsm_authz;
-#[cfg(feature = "non-fips")]
+mod fake_hsm_rotation;
 mod hybrid_kem_dek;
 mod issues;
 mod jose_decrypt;
@@ -58,9 +61,12 @@ mod kek_wrap_modes;
 mod multi_hsm;
 mod non_extractable_key_bytes;
 mod permissions;
+mod rotation;
 mod rsa_dek;
 mod search;
 mod secret_data_dek;
+mod ssh_ca;
+mod sshd;
 mod sub_ca;
 mod symmetric_dek;
 pub(crate) mod test_helpers;
@@ -76,6 +82,10 @@ async fn test_hsm_all() {
 
     info!("HSM: export_key_bytes");
     Box::pin(export_key_bytes::test_hsm_export_key_bytes())
+        .await
+        .unwrap();
+    info!("HSM: default_key_is_not_sensitive");
+    Box::pin(export_key_bytes::test_hsm_default_key_is_not_sensitive())
         .await
         .unwrap();
     info!("HSM: non_extractable_key_bytes");
@@ -101,23 +111,21 @@ async fn test_hsm_all() {
     {
         info!("HSM: wrapped_ec_dek");
         Box::pin(ec_dek::test_wrapped_ec_dek()).await.unwrap();
-        info!("HSM: eddsa_sign");
-        Box::pin(eddsa_sign::test_hsm_eddsa_sign()).await.unwrap();
-        info!("HSM: hybrid_kem_lifecycle");
-        Box::pin(hybrid_kem_dek::test_hybrid_kem_lifecycle())
-            .await
-            .unwrap();
-        info!("HSM: hybrid_kem_ttlv_wrapped_import");
-        Box::pin(hybrid_kem_dek::test_ttlv_wrapped_kem_import())
-            .await
-            .unwrap();
-        info!("HSM: hybrid_kem_client_wrapped_import");
-        Box::pin(hybrid_kem_dek::test_client_wrapped_kem_import())
-            .await
-            .unwrap();
-        info!("HSM: sub_ca_ed25519 (CSR, certify and CRL with an Ed25519 HSM key)");
-        Box::pin(sub_ca::test_hsm_sub_ca_ed25519()).await.unwrap();
     }
+    info!("HSM: eddsa_sign");
+    Box::pin(eddsa_sign::test_hsm_eddsa_sign()).await.unwrap();
+    info!("HSM: hybrid_kem_lifecycle");
+    Box::pin(hybrid_kem_dek::test_hybrid_kem_lifecycle())
+        .await
+        .unwrap();
+    info!("HSM: hybrid_kem_ttlv_wrapped_import");
+    Box::pin(hybrid_kem_dek::test_ttlv_wrapped_kem_import())
+        .await
+        .unwrap();
+    info!("HSM: hybrid_kem_client_wrapped_import");
+    Box::pin(hybrid_kem_dek::test_client_wrapped_kem_import())
+        .await
+        .unwrap();
 
     info!("HSM: non_admin_kek_wrapping (issue #761)");
     Box::pin(issues::test_non_admin_kek_wrapping())
@@ -138,28 +146,60 @@ async fn test_hsm_all() {
         .await
         .unwrap();
 
-    info!("HSM: sub_ca (CSR, certify and CRL with a non-extractable key)");
-    Box::pin(sub_ca::test_hsm_sub_ca()).await.unwrap();
+    // The sub-CA tests sign with an RSA HSM root through raw `CKM_RSA_PKCS`, and the EC sub-CA
+    // through raw `CKM_ECDSA`: a FIPS-mode token rejects both at use (it only accepts the
+    // hash-and-sign `CKM_ECDSA_SHA*` / `CKM_SHA*_RSA_PKCS` forms).
+    if hsm_rejects_raw_signing_mechanisms() {
+        info!(
+            "HSM: sub_ca, sub_ca_ec and sub_ca_ed25519 skipped (the token rejects raw CKM_RSA_PKCS and CKM_ECDSA in FIPS mode)"
+        );
+    } else {
+        info!("HSM: sub_ca (CSR, certify and CRL with a non-extractable key)");
+        Box::pin(sub_ca::test_hsm_sub_ca()).await.unwrap();
 
-    info!("HSM: sub_ca_ec (ECDSA P-256 and P-384 HSM sub-CA: CSR, certify and CRL)");
-    Box::pin(sub_ca::test_hsm_sub_ca_ec()).await.unwrap();
+        info!("HSM: sub_ca_ec (ECDSA P-256 and P-384 HSM sub-CA: CSR, certify and CRL)");
+        Box::pin(sub_ca::test_hsm_sub_ca_ec()).await.unwrap();
+
+        // The Ed25519 sub-CA is certified by the same RSA HSM root.
+        info!("HSM: sub_ca_ed25519 (CSR, certify and CRL with an Ed25519 HSM key)");
+        Box::pin(sub_ca::test_hsm_sub_ca_ed25519()).await.unwrap();
+    }
+
+    // Windows has no OpenSSH `sshd` (the test authenticates against a real `sshd -i`): a
+    // limitation of the host, not of the HSM.
+    #[cfg(not(target_os = "windows"))]
+    {
+        info!("HSM: ssh_ca (OpenSSH certificates signed by a non-extractable CA key)");
+        Box::pin(ssh_ca::test_hsm_ssh_ca()).await.unwrap();
+    }
 
     info!("HSM: permissions (32 scenarios)");
     Box::pin(permissions::test_hsm_permissions()).await.unwrap();
 
     // SoftHSM2 2.6.1 rejects CKM_RSA_PKCS_OAEP with explicit mechanism parameters
-    // (CKR_ARGUMENTS_BAD), so the RSA-OAEP decrypt oracle cannot be exercised there.
-    if get_hsm_model().as_deref() == Some("softhsm2") {
-        info!("HSM: jose_decrypt skipped (SoftHSM2 does not support RSA-OAEP decrypt)");
+    // (CKR_ARGUMENTS_BAD), so the RSA-OAEP decrypt oracle cannot be exercised there. The Idemia
+    // HSM Simulator (SoftHSM2 2.7.0 backend) returns the same CKR_ARGUMENTS_BAD on C_DecryptInit.
+    if matches!(
+        get_hsm_model().as_deref(),
+        Some("softhsm2" | "idemia_sphere")
+    ) {
+        info!("HSM: jose_decrypt skipped (the backend does not support RSA-OAEP decrypt)");
     } else {
         info!("HSM: jose_decrypt");
         Box::pin(jose_decrypt::test_jose_hsm_decryption())
             .await
             .unwrap();
     }
+
+    // Last: it creates and removes its own keys, and its scheduler pass must not meet keys of
+    // other scenarios.
+    info!("HSM: keyset rotation (AES, RSA key pair, scheduler)");
+    Box::pin(rotation::test_hsm_keyset_rotation())
+        .await
+        .unwrap();
 }
 
-/// JOSE flow A against the HSM (runs standalone via `mise run test:jose-hsm`).
+/// JOSE flow A against the HSM (runs standalone via `mise run test:hsm:jose`).
 #[tokio::test]
 #[ignore = "Requires a working HSM setup"]
 async fn test_hsm_jose() {
@@ -167,6 +207,24 @@ async fn test_hsm_jose() {
     Box::pin(jose_decrypt::test_jose_hsm_decryption())
         .await
         .unwrap();
+}
+
+/// Keyset rotation (re-key, retirement, scheduler) against the HSM, standalone.
+#[tokio::test]
+#[ignore = "Requires a working HSM setup"]
+async fn test_hsm_keyset_rotation() {
+    log_init(option_env!("RUST_LOG"));
+    Box::pin(rotation::test_hsm_keyset_rotation())
+        .await
+        .unwrap();
+}
+
+/// SSH CA flow against the HSM, standalone.
+#[tokio::test]
+#[ignore = "Requires a working HSM setup"]
+async fn test_hsm_ssh_ca() {
+    log_init(option_env!("RUST_LOG"));
+    Box::pin(ssh_ca::test_hsm_ssh_ca()).await.unwrap();
 }
 
 fn hsm_clap_config(owner: &str, kek_id: Option<Uuid>) -> KResult<ClapConfig> {
@@ -202,6 +260,8 @@ fn hsm_clap_config(owner: &str, kek_id: Option<Uuid>) -> KResult<ClapConfig> {
             clap_config.hsm.hsm_model = "aws_cloudhsm".to_owned();
         } else if unwrapped_model == "azure_cloud_hsm" {
             clap_config.hsm.hsm_model = "azure_cloud_hsm".to_owned();
+        } else if unwrapped_model == "idemia_sphere" {
+            clap_config.hsm.hsm_model = "idemia_sphere".to_owned();
         } else if unwrapped_model == "other" {
             clap_config.hsm.hsm_model = "other".to_owned();
         } else {
@@ -214,6 +274,11 @@ fn hsm_clap_config(owner: &str, kek_id: Option<Uuid>) -> KResult<ClapConfig> {
 
     if let Some(kek_id) = kek_id {
         clap_config.key_encryption_key = Some(as_hsm_uid!(clap_config.hsm.hsm_slot[0], kek_id));
+        if hsm_cannot_generate_gcm_iv() {
+            // The default KEK wrapping is AES-GCM, which this HSM cannot seal in a FIPS build.
+            clap_config.key_encryption_key_wrapping_algorithm =
+                Some("aes-key-wrap-padding".to_owned());
+        }
     }
 
     Ok(clap_config)
@@ -226,10 +291,10 @@ async fn create_kek(kek_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<()> {
 
 async fn create_sym_key(key_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<()> {
     // create the key encryption key
-    // sensitive = false so that export-based tests can retrieve the key material;
-    // HSM tests that specifically exercise non-extractable keys create their own
-    // sensitive key directly.
-    let create_request = symmetric_key_create_request(
+    // Sensitive=false so that export-based tests can retrieve the key material (HSM keys are
+    // sensitive by default); HSM tests that specifically exercise non-extractable keys
+    // create their own sensitive key directly.
+    let mut create_request = symmetric_key_create_request(
         VENDOR_ID_COSMIAN,
         Some(UniqueIdentifier::TextString(key_uid.to_owned())),
         256,
@@ -238,8 +303,13 @@ async fn create_sym_key(key_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<(
         false,
         None,
     )?;
-    let response =
-        send_message(kms.clone(), owner, vec![Operation::Create(create_request)]).await?;
+    create_request.attributes.sensitive = Some(false);
+    let response = send_message(
+        kms.clone(),
+        owner,
+        vec![Operation::Create(Box::new(create_request))],
+    )
+    .await?;
     let Operation::CreateResponse(create_response) = &response[0] else {
         return Err(KmsError::ServerError("invalid response".to_owned()));
     };
@@ -252,7 +322,7 @@ async fn create_sym_key(key_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<(
 
 async fn create_key_pair(key_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<()> {
     // create the key encryption key
-    let create_request = create_rsa_key_pair_request(
+    let mut create_request = create_rsa_key_pair_request(
         VENDOR_ID_COSMIAN,
         Some(UniqueIdentifier::TextString(key_uid.to_owned())),
         EMPTY_TAGS,
@@ -260,6 +330,9 @@ async fn create_key_pair(key_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<
         false,
         None,
     )?;
+    if let Some(private_key_attributes) = create_request.private_key_attributes.as_mut() {
+        private_key_attributes.sensitive = Some(false);
+    }
     let response = send_message(
         kms.clone(),
         owner,
@@ -314,12 +387,16 @@ async fn import_object(
     object_id: &str,
     object: &Object,
     object_type: ObjectType,
+    // FIPS builds give an imported key no mask of its own: a wrapped object carries its
+    // attributes encrypted, so the caller states the mask when it must be usable.
+    usage_mask: Option<CryptographicUsageMask>,
 ) -> KResult<UniqueIdentifier> {
     let import_request = Import {
         unique_identifier: UniqueIdentifier::TextString(object_id.to_owned()),
         object_type,
         attributes: Attributes {
             object_type: Some(object_type),
+            cryptographic_usage_mask: usage_mask,
             ..Default::default()
         },
         replace_existing: None,
@@ -387,7 +464,8 @@ async fn revoke_key(key_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<()> {
     let revoke_request = Revoke {
         unique_identifier: Some(UniqueIdentifier::TextString(key_uid.to_owned())),
         revocation_reason: RevocationReason {
-            revocation_reason_code: RevocationReasonCode::Unspecified,
+            // Keys here are never activated; only a compromise revoke is valid from PreActive.
+            revocation_reason_code: RevocationReasonCode::KeyCompromise,
             revocation_message: Some("revoke".to_owned()),
         },
         compromise_occurrence_date: None,
@@ -423,7 +501,9 @@ async fn send_message(
         },
         batch_item: operations
             .into_iter()
-            .map(|op| RequestMessageBatchItemVersioned::V21(RequestMessageBatchItem::new(op)))
+            .map(|op| {
+                RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(op)))
+            })
             .collect(),
     };
 

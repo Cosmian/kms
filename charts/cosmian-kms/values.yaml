@@ -5,6 +5,17 @@
 
 replicaCount: 1
 
+# -- Deployment update strategy. `Recreate` (default) stops the running pods before
+# starting the new ones: an upgrade that migrates the database, such as
+# <= 5.29.x -> 5.30, must not run two KMS versions at once, a single replica
+# included (RollingUpdate surges a second pod). Set `type: RollingUpdate` only for
+# an upgrade whose release notes allow two versions on one database. With
+# `Recreate` the chart renders `rollingUpdate: null` so that `helm upgrade` clears
+# the block Kubernetes defaulted on an existing release. A `rollingUpdate` override
+# (`maxSurge`, `maxUnavailable`) needs `type: RollingUpdate`: it is ignored with `Recreate`.
+strategy:
+  type: Recreate
+
 image:
   repository: ghcr.io/cosmian/kms
   pullPolicy: IfNotPresent
@@ -97,7 +108,10 @@ startupProbe:
     path: /health
     port: http
     scheme: HTTP
-  failureThreshold: 30
+  # 60 min: a second replica waits up to 31 min for the migration lock, and the first
+  # start after an upgrade runs the database migration and the KEK row binding before
+  # the server listens. A crashing process still restarts at once.
+  failureThreshold: 720
   periodSeconds: 5
 
 # Liveness/readiness probes hit the KMS /health endpoint.
@@ -189,6 +203,8 @@ initContainers: []
 kms:
   # -- The default username used when no authentication method is configured.
   defaultUsername: admin
+  # -- Development only: allow non-loopback binds without authentication.
+  insecureAllowUnauthenticated: false
   # -- HTTP server hostname to bind to inside the container.
   hostname: 0.0.0.0
   # -- HTTP server port. Must match `service.port` / probe port unless overridden.

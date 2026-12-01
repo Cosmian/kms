@@ -9,7 +9,6 @@ use cosmian_kms_client_utils::reexport::cosmian_kmip::{
 };
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 use crate::{
     error::KmsError,
@@ -46,6 +45,7 @@ pub(super) async fn test_wrapped_secret_data() -> KResult<()> {
         &secret_id,
         &secret_data,
         ObjectType::SecretData,
+        None,
     )
     .await?;
     assert_eq!(
@@ -108,12 +108,12 @@ fn create_secret_data(secret_id: &str, data: Vec<u8>) -> Object {
             key_format_type: KeyFormatType::Opaque,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::from(data)),
-                attributes: Some(Attributes {
+                key_material: KeyMaterial::ByteString(data.into()),
+                attributes: Some(Box::new(Attributes {
                     object_type: Some(ObjectType::SecretData),
                     unique_identifier: Some(UniqueIdentifier::TextString(secret_id.to_owned())),
                     ..Default::default()
-                }),
+                })),
             }),
             cryptographic_algorithm: None,
             cryptographic_length: None,

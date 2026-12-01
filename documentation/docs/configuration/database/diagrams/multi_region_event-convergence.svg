@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="420" viewBox="0 0 820 420" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Concurrent Destroyed and Deactivated events converge on Destroyed</title>
+  <desc id="d">KMS EU appends a Destroyed event for object O to its Postgres at 10:00:01 while KMS US appends a Deactivated event to its Postgres at 10:00:00. The two events replicate in both directions, both nodes fold them with join(Destroyed, Deactivated) = Destroyed and converge regardless of commit-timestamp order.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="219" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="418" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="617" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="111.5" y1="68" x2="111.5" y2="396"/>
+    <line class="life" x1="310.5" y1="68" x2="310.5" y2="396"/>
+    <line class="life" x1="509.5" y1="68" x2="509.5" y2="396"/>
+    <line class="life" x1="708.5" y1="68" x2="708.5" y2="396"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M111.5 112L310.5 112" marker-end="url(#ah)"/>
+    <path class="edge" d="M708.5 172L509.5 172" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M310.5 216L509.5 216" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M509.5 260L310.5 260" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="262.7" y="292" width="294.6" height="80" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="183" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="183" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="67" y="34" width="20" height="20"/>
+    <text class="t" x="95" y="49">KMS (EU)</text>
+    <rect x="219" y="16" width="183" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="219" y="16" width="183" height="4" fill="#2b8a94" clip-path="url(#c2)"/>
+    <use href="#i-db" x="247" y="34" width="20" height="20"/>
+    <text class="t" x="275" y="49">Postgres (EU)</text>
+    <rect x="418" y="16" width="183" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="418" y="16" width="183" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="446" y="34" width="20" height="20"/>
+    <text class="t" x="474" y="49">Postgres (US)</text>
+    <rect x="617" y="16" width="183" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="617" y="16" width="183" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-kms" x="664" y="34" width="20" height="20"/>
+    <text class="t" x="692" y="49">KMS (US)</text>
+  </g>
+  <g id="labels">
+    <rect x="311" y="237" width="198" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="476" y="133" width="267" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="84" y="73" width="254" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="211.0" y="88" text-anchor="middle">Append event Destroyed for object O</text>
+    <text class="lbl" x="211.0" y="104" text-anchor="middle">(commit t=10:00:01)</text>
+    <circle cx="89.5" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="609.0" y="148" text-anchor="middle">Append event Deactivated for object O</text>
+    <text class="lbl" x="609.0" y="164" text-anchor="middle">(commit t=10:00:00)</text>
+    <circle cx="730.5" cy="172" r="10" fill="#f14611"/>
+    <text class="num" x="730.5" y="176" text-anchor="middle">2</text>
+    <text class="lbl" x="410.0" y="208" text-anchor="middle">replicate event Destroyed</text>
+    <circle cx="288.5" cy="216" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="220" text-anchor="middle">3</text>
+    <text class="lbl" x="410.0" y="252" text-anchor="middle">replicate event Deactivated</text>
+    <circle cx="531.5" cy="260" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="264" text-anchor="middle">4</text>
+    <text class="nt" x="410" y="314" text-anchor="middle">Both nodes fold the same two events:</text>
+    <text class="nt" x="410" y="330" text-anchor="middle">join(Destroyed, Deactivated) = Destroyed.</text>
+    <text class="nt" x="410" y="346" text-anchor="middle">Both regions converge to Destroyed,</text>
+    <text class="nt" x="410" y="362" text-anchor="middle">regardless of commit-timestamp order.</text>
+  </g>
+</svg>

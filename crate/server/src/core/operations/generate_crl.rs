@@ -67,8 +67,27 @@ type CrlCacheInner = HashMap<String, (Vec<u8>, Instant, String, Instant)>;
 /// per-process: without a bound, a node that did not regenerate the CRL itself kept
 /// serving its stale copy (missing new revocations, even past its nextUpdate).
 const CRL_MEMORY_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Largest client-requested CRL validity (`GET /certificates/{id}/crl?validity_days=`), as
+/// documented in `pki-revocation.md` and the CRL ADR (1–365): a later `nextUpdate` lets
+/// public caches keep a stale CRL.
+pub(crate) const MAX_CRL_VALIDITY_DAYS: u32 = 365;
+
 static GENERATED_CRL_CACHE: LazyLock<tokio::sync::RwLock<CrlCacheInner>> =
     LazyLock::new(|| tokio::sync::RwLock::new(HashMap::new()));
+
+/// Test-only: clear the process-global CRL cache.
+///
+/// `GENERATED_CRL_CACHE` is a single process-wide static keyed only by `issuer_id`. Tests that
+/// instantiate multiple `KMS` instances *in the same test process* (simulating multiple KMS
+/// regions, each with its own Postgres database) share this cache across instances. A test
+/// asserting that a given `KMS` instance served a CRL from its own local DB row (not a
+/// coincidental cache hit populated by a *different* simulated region's `generate_crl` call in
+/// the same process) must call this first.
+#[cfg(test)]
+pub(crate) async fn clear_generated_crl_cache_for_tests() {
+    GENERATED_CRL_CACHE.write().await.clear();
+}
 
 /// Retrieve the most recently cached CRL DER bytes for an issuer.
 ///
@@ -90,10 +109,10 @@ pub(crate) async fn get_cached_crl(
 ) -> Option<(Vec<u8>, Instant, String)> {
     // 1. Fast path: recent in-memory cache hit.
     let cached = GENERATED_CRL_CACHE.read().await.get(issuer_id).cloned();
-    if let Some((der, generated_at, next_update, cached_at)) = &cached {
-        if cached_at.elapsed() < CRL_MEMORY_CACHE_TTL {
-            return Some((der.clone(), *generated_at, next_update.clone()));
-        }
+    if let Some((der, generated_at, next_update, cached_at)) = &cached
+        && cached_at.elapsed() < CRL_MEMORY_CACHE_TTL
+    {
+        return Some((der.clone(), *generated_at, next_update.clone()));
     }
 
     // 2. Cold start or stale entry: (re)load from the DB `crls` table, which another
@@ -157,6 +176,51 @@ pub(crate) async fn regenerate_crl(kms: &KMS, issuer_certificate_id: &str) -> KR
     .await
 }
 
+/// `true` when the stored CRL `crl_der` of `issuer_certificate_id` lists a different set of
+/// serials than the certificates revoked in the database now.
+///
+/// A revocation served by a follower region replicates to the leader without regenerating the
+/// CRL (a follower never writes `crls`): the leader's refresh job uses this to republish it
+/// before the stored CRL nears its nextUpdate.
+pub(crate) async fn crl_revocations_changed(
+    kms: &KMS,
+    issuer_certificate_id: &str,
+    crl_der: &[u8],
+) -> KResult<bool> {
+    let issuer_owm =
+        retrieve_issuer_certificate(kms, issuer_certificate_id, CrlRequester::Server).await?;
+    let Object::Certificate(Certificate {
+        certificate_value, ..
+    }) = issuer_owm.object()
+    else {
+        kms_bail!(KmsError::InvalidRequest(format!(
+            "Object '{issuer_certificate_id}' is not a certificate"
+        )));
+    };
+    let issuer_x509 = X509::from_der(certificate_value).map_err(|e| {
+        KmsError::InvalidRequest(format!("Failed to parse issuer certificate DER: {e}"))
+    })?;
+    let current: HashSet<Vec<u8>> =
+        Box::pin(find_revoked_certificates(kms, &issuer_owm, &issuer_x509))
+            .await?
+            .into_iter()
+            .map(|entry| entry.serial_number)
+            .collect();
+    let crl = X509Crl::from_der(crl_der)
+        .map_err(|e| KmsError::ServerError(format!("Failed to parse stored CRL: {e}")))?;
+    let mut listed = HashSet::new();
+    for revoked in crl.get_revoked().into_iter().flatten() {
+        listed.insert(
+            revoked
+                .serial_number()
+                .to_bn()
+                .map_err(|e| KmsError::ServerError(format!("Failed to decode CRL serial: {e}")))?
+                .to_vec(),
+        );
+    }
+    Ok(current != listed)
+}
+
 /// Retrieve the issuer certificate: ACL-checked for a user, read directly (but not destroyed)
 /// for the server, since a certificate is public information.
 async fn retrieve_issuer_certificate(
@@ -208,6 +272,14 @@ pub(crate) async fn generate_crl(
     validity_days: Option<u32>,
     requester: CrlRequester<'_>,
 ) -> KResult<X509Crl> {
+    crate::core::require_leader_region(kms, "CRL generation")?;
+    if let Some(days) = validity_days
+        && days > MAX_CRL_VALIDITY_DAYS
+    {
+        kms_bail!(KmsError::InvalidRequest(format!(
+            "validity_days must be at most {MAX_CRL_VALIDITY_DAYS}, got {days}"
+        )));
+    }
     debug!(
         "Generating CRL for issuer certificate: {}",
         issuer_certificate_id
@@ -249,14 +321,13 @@ pub(crate) async fn generate_crl(
             } else {
                 None
             }
-        }) {
-            if !ku.crl_sign() {
-                kms_bail!(KmsError::InvalidRequest(format!(
-                    "Issuer certificate '{issuer_certificate_id}' does not have the \
+        }) && !ku.crl_sign()
+        {
+            kms_bail!(KmsError::InvalidRequest(format!(
+                "Issuer certificate '{issuer_certificate_id}' does not have the \
                      cRLSign bit set in its keyUsage extension (RFC 5280 §4.2.1.3). \
                      CRL signing requires this bit."
-                )));
-            }
+            )));
         }
     }
 
@@ -362,7 +433,13 @@ pub(crate) async fn generate_crl(
 
     // Compute next_update timestamp for DB storage (validity_days from now).
     let generated_at = OffsetDateTime::now_utc();
-    let next_update = generated_at + time::Duration::days(i64::from(validity));
+    let next_update = generated_at
+        .checked_add(time::Duration::days(i64::from(validity)))
+        .ok_or_else(|| {
+            KmsError::ServerError(format!(
+                "CRL nextUpdate is out of range for a validity of {validity} days"
+            ))
+        })?;
     let generated_at_str = generated_at
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(|e| {
@@ -496,9 +573,10 @@ async fn find_revoked_certificates(
             .to_vec();
         entries.push(RevokedEntry {
             serial_number,
-            // Determine revocation date (deactivation_date from attributes)
+            // Revocation date: Compromise Date for a compromise, else the Deactivation Date
             revocation_date: attributes
-                .deactivation_date
+                .compromise_date
+                .or(attributes.deactivation_date)
                 .unwrap_or_else(OffsetDateTime::now_utc),
             // Map KMIP RevocationReasonCode to CRL reason code
             reason_code: attributes

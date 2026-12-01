@@ -13,6 +13,8 @@ The KMS produces **CEF version 0** (`CEF:0`) as defined by the
 [ArcSight CEF Implementation Standard, version 27](https://www.microfocus.com/documentation/arcsight/arcsight-smartconnectors-24.2/pdfdoc/cef-implementation-standard/cef-implementation-standard.pdf)
 (OpenText/ArcSight, April 2024).
 
+![CEF export: ckms turns audit events into CEF lines for a SIEM](diagrams/cef-export_overview.svg)
+
 ## Format overview
 
 Each audit event is serialized as a single line:

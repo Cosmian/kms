@@ -12,6 +12,7 @@ use actix_web::{
     http::StatusCode,
 };
 use base64::{Engine, engine::general_purpose};
+use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::is_fips_build;
 use openssl::{
     hash::{MessageDigest, hash},
     md::{Md, MdRef},
@@ -22,21 +23,21 @@ use openssl::{
 };
 use serde_json::Value;
 
-use super::{DUMMY_TOKEN, import_google_cse_symmetric_key_with_access};
+use super::{DUMMY_TOKEN, import_google_cse_symmetric_key_with_access, privileged_test_app};
 use crate::{
     error::KmsError,
     routes::google_cse::operations::{
         PrivateKeyDecryptRequest, PrivateKeySignRequest, PrivilegedPrivateKeyDecryptRequest,
         PrivilegedUnwrapRequest, PrivilegedWrapRequest, UnwrapRequest, WrapRequest,
     },
-    tests::test_utils::{self, post_json_raw},
+    tests::test_utils::post_json_raw,
 };
 
 const DEK: [u8; 32] = [7; 32];
 
 async fn app()
 -> impl Service<Request, Response = ServiceResponse<impl MessageBody>, Error = actix_web::Error> {
-    let app = test_utils::test_app(Some("http://127.0.0.1/".to_owned())).await;
+    let app = privileged_test_app().await;
     import_google_cse_symmetric_key_with_access(&app)
         .await
         .unwrap();
@@ -313,7 +314,7 @@ struct DecryptCase {
     md: Option<&'static MdRef>,
 }
 
-fn decrypt_cases() -> [DecryptCase; 4] {
+fn decrypt_cases() -> Vec<DecryptCase> {
     [
         ("RSA/ECB/PKCS1Padding", Padding::PKCS1, None),
         (
@@ -332,15 +333,22 @@ fn decrypt_cases() -> [DecryptCase; 4] {
             Some(Md::sha512()),
         ),
     ]
+    .into_iter()
     .map(|(algorithm, padding, md)| DecryptCase {
         algorithm,
         padding,
         md,
     })
+    .collect()
 }
 
 /// Encrypt `DEK` with the public part of `rsa`, the way a Google client does.
 fn encrypt_dek(rsa: &Rsa<Private>, case: &DecryptCase, label: Option<&[u8]>) -> Vec<u8> {
+    // The server refuses PKCS#1 v1.5 before decrypting in a FIPS build, and the FIPS provider may
+    // refuse to encrypt with it: send a ciphertext-sized placeholder.
+    if is_fips_build() && case.padding == Padding::PKCS1 {
+        return vec![0_u8; usize::try_from(rsa.size()).unwrap()];
+    }
     let key = PKey::from_rsa(rsa.clone()).unwrap();
     let mut ctx = PkeyCtx::new(&key).unwrap();
     ctx.encrypt_init().unwrap();
@@ -381,7 +389,7 @@ async fn private_key_decrypt_all_algorithms() {
     for (encoding, der) in der_encodings(&rsa) {
         let wrapped_private_key = wrap_bytes(&app, &der).await;
         for case in decrypt_cases() {
-            let (status, body) = post_json_raw(
+            let reply = post_json_raw(
                 &app,
                 decrypt_request(
                     case.algorithm,
@@ -391,6 +399,11 @@ async fn private_key_decrypt_all_algorithms() {
                 "/google_cse/privatekeydecrypt",
             )
             .await;
+            if is_fips_build() && case.padding == Padding::PKCS1 {
+                assert_failed(&reply, "not allowed in a FIPS build");
+                continue;
+            }
+            let (status, body) = reply;
             assert_eq!(
                 status,
                 StatusCode::OK,
@@ -560,7 +573,7 @@ async fn privileged_private_key_decrypt_all_algorithms() {
     let wrapped = wrap_bytes(&app, &rsa.private_key_to_der().unwrap()).await;
 
     for case in decrypt_cases() {
-        let (status, body) = post_json_raw(
+        let reply = post_json_raw(
             &app,
             privileged_decrypt_request(
                 case.algorithm,
@@ -571,6 +584,11 @@ async fn privileged_private_key_decrypt_all_algorithms() {
             "/google_cse/privilegedprivatekeydecrypt",
         )
         .await;
+        if is_fips_build() && case.padding == Padding::PKCS1 {
+            assert_failed(&reply, "not allowed in a FIPS build");
+            continue;
+        }
+        let (status, body) = reply;
         assert_eq!(status, StatusCode::OK, "{}: {body}", case.algorithm);
         assert_eq!(field(&body, "data_encryption_key"), b64(&DEK));
     }
@@ -582,7 +600,7 @@ async fn privileged_private_key_decrypt_spki_mismatch() {
     let rsa = Rsa::generate(2048).unwrap();
     let other = Rsa::generate(2048).unwrap();
     let wrapped = wrap_bytes(&app, &rsa.private_key_to_der().unwrap()).await;
-    let case = &decrypt_cases()[0];
+    let case = &decrypt_cases()[1];
 
     let reply = post_json_raw(
         &app,
@@ -606,7 +624,7 @@ async fn privileged_private_key_decrypt_bad_spki_algorithm() {
     let app = app().await;
     let rsa = Rsa::generate(2048).unwrap();
     let wrapped = wrap_bytes(&app, &rsa.private_key_to_der().unwrap()).await;
-    let case = &decrypt_cases()[0];
+    let case = &decrypt_cases()[1];
 
     let mut request = privileged_decrypt_request(
         case.algorithm,
@@ -719,4 +737,24 @@ async fn privileged_unwrap_wrong_resource_name() {
 
     let reply = post_json_raw(&app, unwrap("res-b"), "/google_cse/privilegedunwrap").await;
     assert_failed(&reply, "");
+}
+
+/// A FIPS build must refuse SHA-1 RSA signatures on `privatekeysign`.
+#[cfg(not(feature = "non-fips"))]
+#[tokio::test]
+async fn private_key_sign_sha1_rejected_on_fips_build() {
+    let app = app().await;
+    let rsa = Rsa::generate(2048).unwrap();
+    let wrapped = wrap_bytes(&app, &rsa.private_key_to_der().unwrap()).await;
+    let digest = hash(MessageDigest::sha1(), b"message").unwrap();
+
+    for algorithm in ["SHA1withRSA", "SHA1withRSA/PSS"] {
+        let reply = post_json_raw(
+            &app,
+            sign_request(algorithm, &digest, wrapped.clone()),
+            "/google_cse/privatekeysign",
+        )
+        .await;
+        assert_failed(&reply, "SHA-1");
+    }
 }

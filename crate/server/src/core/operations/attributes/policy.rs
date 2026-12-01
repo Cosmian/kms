@@ -2,7 +2,10 @@ use cosmian_kms_interfaces::ObjectWithMetadata;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::ErrorReason,
     kmip_2_1::{
-        KmipOperation, attribute_policy::AttributeEditPolicy, kmip_attributes::Attribute,
+        KmipOperation,
+        attribute_policy::AttributeEditPolicy,
+        extra::tagging::VENDOR_ID_COSMIAN,
+        kmip_attributes::{Attribute, Attributes},
         kmip_types::Tag,
     },
 };
@@ -32,6 +35,83 @@ pub(crate) fn read_only_error(operation: KmipOperation) -> KmsError {
     )
 }
 
+/// Reject rotation attributes in an HSM `Create` / `CreateKeyPair` request.
+///
+/// HSM keys get keyset membership and a rotation schedule only through `SetAttribute`
+/// after creation (`CKA_LABEL`, `CKA_START_DATE`/`CKA_END_DATE`); a creation request
+/// carrying them would otherwise be accepted and silently ignored.
+pub(crate) fn reject_hsm_rotation_attributes(
+    operation: &str,
+    attributes: &Attributes,
+) -> KResult<()> {
+    if attributes.rotate_name.is_some()
+        || attributes.rotate_interval.is_some()
+        || attributes.rotate_offset.is_some()
+        || attributes.rotate_automatic.is_some()
+    {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Feature_Not_Supported,
+            format!(
+                "{operation}: rotation attributes are not supported when creating an HSM key; \
+                 set the rotation policy with SetAttribute after creation"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Error for adding a second instance of a single-valued attribute (KMIP 2.1 §6.1.2).
+pub(crate) fn single_valued(message: &str) -> KmsError {
+    KmsError::Kmip21Error(ErrorReason::Attribute_Single_Valued, message.to_owned())
+}
+
+/// Whether a custom attribute is server-owned: KMIP 1.x `y-` names (KMIP 2.1 §4.46) and the
+/// Cosmian split-key bookkeeping that `JoinSplitKey` trusts. The ceremony marker
+/// (`x-cosmian-crypto-officer-ceremony`) stays client-settable: the CLI `--ceremony` flag sets it.
+pub(crate) fn is_server_vendor_attribute(
+    vendor_identification: &str,
+    attribute_name: &str,
+) -> bool {
+    (vendor_identification == "KMIP1" && attribute_name.starts_with("y-"))
+        || (vendor_identification == VENDOR_ID_COSMIAN
+            && matches!(
+                attribute_name,
+                "x-cosmian-split-key-source" | "x-cosmian-share-wrapping-key"
+            ))
+}
+
+/// Rejects server-owned custom attributes in the attributes a client supplies when creating,
+/// importing or registering an object.
+pub(crate) fn reject_server_vendor_attributes(attributes: &Attributes) -> KResult<()> {
+    if let Some(va) = attributes
+        .vendor_attributes
+        .iter()
+        .flatten()
+        .find(|va| is_server_vendor_attribute(&va.vendor_identification, &va.attribute_name))
+    {
+        return Err(KmsError::InvalidRequest(format!(
+            "the custom attribute {}/{} is server-owned and cannot be set by a client",
+            va.vendor_identification, va.attribute_name
+        )));
+    }
+    Ok(())
+}
+
+/// Rejects client writes to server-owned custom attributes (see [`is_server_vendor_attribute`]).
+pub(crate) fn check_vendor_attribute(
+    attribute: &Attribute,
+    operation: KmipOperation,
+) -> KResult<()> {
+    match attribute {
+        Attribute::VendorAttribute(va)
+            if is_server_vendor_attribute(&va.vendor_identification, &va.attribute_name) =>
+        {
+            Err(read_only_error(operation))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Rejects attributes the server manages for this operation.
 pub(crate) fn check_read_only(tag: Option<Tag>, operation: KmipOperation) -> KResult<()> {
     if tag.map(|tag| tag.edit_policy(operation)) == Some(AttributeEditPolicy::ServerManaged) {
@@ -40,13 +120,27 @@ pub(crate) fn check_read_only(tag: Option<Tag>, operation: KmipOperation) -> KRe
     Ok(())
 }
 
-/// Rejects `rotate_name` values containing `@`, which is reserved for keyset versioning.
-pub(crate) fn check_rotate_name(attribute: &Attribute, operation: &str) -> KResult<()> {
+/// Validates client-written rotation attributes: `rotate_name` must not contain `@`
+/// (reserved for keyset versioning); Rotate Interval / Rotate Offset are KMIP Interval
+/// values (unsigned 32-bit seconds, `ttlv::Interval(u32)`): larger or negative values
+/// overflow the auto-rotation date arithmetic.
+pub(crate) fn check_rotation_attribute(attribute: &Attribute, operation: &str) -> KResult<()> {
     match attribute {
         Attribute::RotateName(name) if name.contains('@') => {
             Err(KmsError::InvalidRequest(format!(
                 "{operation}: rotate_name must not contain '@' (reserved for keyset versioning)"
             )))
+        }
+        Attribute::RotateInterval(secs) | Attribute::RotateOffset(secs)
+            if u32::try_from(*secs).is_err() =>
+        {
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Invalid_Attribute_Value,
+                format!(
+                    "{operation}: {attribute} must be between 0 and {} seconds, got {secs}",
+                    u32::MAX
+                ),
+            ))
         }
         _ => Ok(()),
     }
@@ -79,25 +173,29 @@ pub(crate) async fn check_grant(
     owm: &ObjectWithMetadata,
     user: &UserId,
     operation: KmipOperation,
-    attribute: &Attribute,
+    tag: Option<Tag>,
 ) -> KResult<()> {
-    if attribute.tag().map(|tag| tag.edit_policy(operation))
-        != Some(AttributeEditPolicy::RequiresGrant)
-        || kms
-            .user_can_perform_operation(owm, user, &operation)
-            .await?
+    let Some(tag) =
+        tag.filter(|tag| tag.edit_policy(operation) == AttributeEditPolicy::RequiresGrant)
+    else {
+        return Ok(());
+    };
+    if kms
+        .user_can_perform_operation(owm, user, &operation)
+        .await?
     {
         return Ok(());
     }
     let (verb, operation_name) = match operation {
         KmipOperation::AddAttribute => ("adding", "AddAttribute"),
         KmipOperation::SetAttribute => ("modifying", "SetAttribute"),
+        KmipOperation::DeleteAttribute => ("deleting", "DeleteAttribute"),
         _ => ("modifying", "ModifyAttribute"),
     };
     Err(KmsError::Kmip21Error(
         ErrorReason::Permission_Denied,
         format!(
-            "DENIED: {verb} {attribute} attribute requires ownership or explicit {operation_name} grant"
+            "DENIED: {verb} {tag} attribute requires ownership or explicit {operation_name} grant"
         ),
     ))
 }
@@ -140,6 +238,37 @@ mod tests {
             assert!(
                 matches!(read_only_error(operation), KmsError::Kmip21Error(reason, _) if reason == expected),
                 "{operation:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rotation_interval_and_offset_are_kmip_intervals() {
+        for attribute in [
+            Attribute::RotateInterval(i64::MAX),
+            Attribute::RotateInterval(-1),
+            Attribute::RotateOffset(i64::MIN),
+            Attribute::RotateOffset(i64::from(u32::MAX) + 1),
+        ] {
+            assert!(
+                matches!(
+                    check_rotation_attribute(&attribute, "SetAttribute"),
+                    Err(KmsError::Kmip21Error(
+                        ErrorReason::Invalid_Attribute_Value,
+                        _
+                    ))
+                ),
+                "{attribute:?}"
+            );
+        }
+        for attribute in [
+            Attribute::RotateInterval(0),
+            Attribute::RotateInterval(i64::from(u32::MAX)),
+            Attribute::RotateOffset(0),
+        ] {
+            assert!(
+                check_rotation_attribute(&attribute, "SetAttribute").is_ok(),
+                "{attribute:?}"
             );
         }
     }

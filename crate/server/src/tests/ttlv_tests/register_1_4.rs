@@ -17,7 +17,6 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     ttlv::KmipFlavor,
 };
 use cosmian_logger::log_init;
-use zeroize::Zeroizing;
 
 use super::socket_client::SocketClient;
 use crate::tests::ttlv_tests::get_client;
@@ -36,7 +35,7 @@ pub(super) fn register_symmetric_key(client: &SocketClient) -> String {
     let object = Object::SymmetricKey(SymmetricKey {
         key_block: KeyBlock {
             key_format_type: KeyFormatType::Raw,
-            key_value: Some(KeyValue::ByteString(Zeroizing::new(vec![1, 2, 3, 4]))),
+            key_value: Some(KeyValue::ByteString(vec![1, 2, 3, 4].into())),
             key_compression_type: None,
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             cryptographic_length: Some(256),
@@ -54,7 +53,7 @@ pub(super) fn register_symmetric_key(client: &SocketClient) -> String {
 
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V14(
+        batch_item: vec![RequestMessageBatchItemVersioned::V14(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::Register,
                 ephemeral: None,
@@ -74,7 +73,7 @@ pub(super) fn register_symmetric_key(client: &SocketClient) -> String {
                 }),
                 message_extension: None,
             },
-        )],
+        ))],
     };
 
     let response = client
@@ -105,7 +104,7 @@ pub(super) fn register_symmetric_key(client: &SocketClient) -> String {
         panic!("Expected Register");
     };
 
-    assert!(!register_response.unique_identifier.is_empty());
+    assert_ne!(register_response.unique_identifier.len(), 0);
     assert!(register_response.template_attribute.is_none());
     register_response.unique_identifier.clone()
 }

@@ -13,7 +13,7 @@ use cosmian_kms_server_database::reexport::{
             KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
             kmip_objects::Object,
-            kmip_operations::Decrypt,
+            kmip_operations::{Decrypt, Operation},
             kmip_types::{CryptographicAlgorithm, LinkType, UniqueIdentifier},
         },
     },
@@ -85,7 +85,10 @@ use super::{
     jose_to_kmip_params, keys::nid_from_crv,
 };
 use crate::{
-    core::{KMS, ObjectHandle, retrieve_object_utils::retrieve_object_for_operation},
+    core::{
+        KMS, ObjectHandle, operations::algorithm_policy::enforce_kmip_algorithm_policy_for_request,
+        retrieve_object_utils::retrieve_object_for_operation,
+    },
     middlewares::UserId,
 };
 
@@ -170,12 +173,12 @@ async fn decrypt_dir(
     body: &DecryptRequest,
 ) -> CryptoResult<CryptoDecryptResponse> {
     // 'dir' transmits no key material — encrypted_key must be absent or empty.
-    if let Some(ref ek) = body.encrypted_key {
-        if !ek.is_empty() {
-            return Err(CryptoApiError::BadRequest(
-                "'encrypted_key' must be absent or empty for 'dir' key management".to_owned(),
-            ));
-        }
+    if let Some(ref ek) = body.encrypted_key
+        && !ek.is_empty()
+    {
+        return Err(CryptoApiError::BadRequest(
+            "'encrypted_key' must be absent or empty for 'dir' key management".to_owned(),
+        ));
     }
 
     let kmip_params = jose_to_kmip_params(alg, Some(enc))?;
@@ -202,12 +205,17 @@ async fn decrypt_dir(
         unique_identifier: Some(UniqueIdentifier::TextString(kid.clone())),
         cryptographic_parameters: Some(kmip_params),
         data: Some(ciphertext_bytes),
-        i_v_counter_nonce: Some(iv_bytes),
-        authenticated_encryption_additional_data: Some(aad_bytes),
-        authenticated_encryption_tag: Some(tag_bytes),
+        i_v_counter_nonce: Some(iv_bytes.into()),
+        authenticated_encryption_additional_data: Some(aad_bytes.into()),
+        authenticated_encryption_tag: Some(tag_bytes.into()),
         ..Default::default()
     };
 
+    enforce_kmip_algorithm_policy_for_request(
+        &kms.params,
+        &Operation::Decrypt(Box::new(decrypt_req.clone())),
+    )
+    .map_err(CryptoApiError::from)?;
     let resp = kms
         .decrypt(decrypt_req, user)
         .await
@@ -310,39 +318,6 @@ async fn decrypt_rsa_oaep(
         }
     };
 
-    let unwrapper = if let ObjectHandle::Hsm { prefix, .. } =
-        ObjectHandle::from(private_key_owm.id())
-    {
-        // The HSM holds the key and rejects a non-RSA-OAEP-capable key at use time
-        OaepUnwrapper::Hsm {
-            prefix: prefix.to_owned(),
-            uid: private_key_owm.id().to_owned(),
-        }
-    } else {
-        // Convert KMIP private key to OpenSSL PKey<Private>
-        let private_key = kmip_private_key_to_openssl(private_key_owm.object()).map_err(|e| {
-            CryptoApiError::CryptoFailure(format!(
-                "RSA-OAEP decrypt: failed to load private key: {e}"
-            ))
-        })?;
-
-        // Validate RSA key type and minimum size
-        if private_key.id() != openssl::pkey::Id::RSA {
-            return Err(CryptoApiError::CryptoFailure(format!(
-                "RSA-OAEP decrypt: key '{}' is not an RSA key (got {:?})",
-                kid,
-                private_key.id()
-            )));
-        }
-        if private_key.bits() < 2048 {
-            return Err(CryptoApiError::CryptoFailure(format!(
-                "RSA-OAEP decrypt: RSA key too small ({} bits). Minimum: 2048 bits.",
-                private_key.bits()
-            )));
-        }
-        OaepUnwrapper::Software(private_key)
-    };
-
     let (oaep_hash, mgf1_hash) = jose_oaep_hashes(alg)?;
     let expected_cek_len = cek_size_bytes(enc);
 
@@ -352,6 +327,11 @@ async fn decrypt_rsa_oaep(
     //
     // RFC 7516 §11.5 implicit rejection is preserved: the cache is only
     // populated with genuine CEKs; random substitute keys are never inserted.
+    //
+    // Peek before building the OpenSSL key: kmip_private_key_to_openssl runs RSA
+    // check_key() (~100 ms for RSA-2048), which would otherwise dwarf a cache hit.
+    // An entry is bound to this key uid and fingerprint, so the type/size validation
+    // below already passed when it was inserted.
     let cek: Zeroizing<Vec<u8>> = if let Some(cached_cek) = cek_cache::peek_cek(
         kms,
         private_key_owm.id(),
@@ -362,61 +342,114 @@ async fn decrypt_rsa_oaep(
     {
         cached_cek
     } else {
-        // Cache miss — perform RSA-OAEP unwrap.
-        // Implicit rejection: attempt unwrap; on failure substitute random CEK.
-        // This prevents padding oracle attacks (Manger 2001, RFC 7516 §11.5).
-        let unwrapped = match &unwrapper {
-            OaepUnwrapper::Software(private_key) => ckm_rsa_pkcs_oaep_key_unwrap(
-                private_key,
-                oaep_hash,
-                mgf1_hash,
-                None,
-                &encrypted_key_bytes,
-            )
-            .ok(),
-            OaepUnwrapper::Hsm { prefix, uid } => {
-                let oaep_alg = if alg == JoseAlgorithm::RsaOaep {
-                    CryptoAlgorithm::RsaOaepSha1
-                } else {
-                    CryptoAlgorithm::RsaOaepSha256
-                };
-                let lock = kms.crypto_oracles.read().await;
-                let oracle = lock.get(prefix).ok_or_else(|| {
-                    CryptoApiError::InternalError(format!(
-                        "RSA-OAEP decrypt: unknown crypto oracle prefix: {prefix}"
-                    ))
-                })?;
-                let res = oracle
-                    .decrypt(uid, &encrypted_key_bytes, Some(oaep_alg), None)
-                    .await;
-                drop(lock);
-                res.inspect_err(|e| debug!("RSA-OAEP HSM unwrap failed: {e}"))
-                    .ok()
-            }
-        };
-        match unwrapped {
-            Some(unwrapped) if unwrapped.len() == expected_cek_len => {
-                // Cache the CEK for subsequent decryptions of this JWE token.
-                cek_cache::insert_cek(
-                    kms,
-                    private_key_owm.id(),
+        // Single-flight: concurrent requests carrying the same `encrypted_key` (e.g. the first
+        // messages after a CEK switch) wait for the first HSM unwrap and reuse its cached CEK.
+        // The guard is held until the CEK is inserted; a failed unwrap inserts nothing, so the
+        // waiters then miss again and unwrap on their own.
+        let _miss_guard =
+            cek_cache::lock_cek_miss(kms, private_key_owm.id(), &encrypted_key_bytes).await;
+        if let Some(cached_cek) = cek_cache::peek_cek(
+            kms,
+            private_key_owm.id(),
+            &encrypted_key_bytes,
+            private_key_owm.object(),
+        )
+        .await
+        {
+            cached_cek
+        } else {
+            let unwrapper = if let ObjectHandle::Hsm { prefix, .. } =
+                ObjectHandle::from(private_key_owm.id())
+            {
+                // The HSM holds the key and rejects a non-RSA-OAEP-capable key at use time
+                OaepUnwrapper::Hsm {
+                    prefix: prefix.to_owned(),
+                    uid: private_key_owm.id().to_owned(),
+                }
+            } else {
+                // Convert KMIP private key to OpenSSL PKey<Private>
+                let private_key =
+                    kmip_private_key_to_openssl(private_key_owm.object()).map_err(|e| {
+                        CryptoApiError::CryptoFailure(format!(
+                            "RSA-OAEP decrypt: failed to load private key: {e}"
+                        ))
+                    })?;
+
+                // Validate RSA key type and minimum size
+                if private_key.id() != openssl::pkey::Id::RSA {
+                    return Err(CryptoApiError::CryptoFailure(format!(
+                        "RSA-OAEP decrypt: key '{}' is not an RSA key (got {:?})",
+                        kid,
+                        private_key.id()
+                    )));
+                }
+                if private_key.bits() < 2048 {
+                    return Err(CryptoApiError::CryptoFailure(format!(
+                        "RSA-OAEP decrypt: RSA key too small ({} bits). Minimum: 2048 bits.",
+                        private_key.bits()
+                    )));
+                }
+                OaepUnwrapper::Software(private_key)
+            };
+
+            // Cache miss — perform RSA-OAEP unwrap.
+            // Implicit rejection: attempt unwrap; on failure substitute random CEK.
+            // This prevents padding oracle attacks (Manger 2001, RFC 7516 §11.5).
+            let unwrapped = match &unwrapper {
+                OaepUnwrapper::Software(private_key) => ckm_rsa_pkcs_oaep_key_unwrap(
+                    private_key,
+                    oaep_hash,
+                    mgf1_hash,
+                    None,
                     &encrypted_key_bytes,
-                    private_key_owm.object(),
-                    &unwrapped,
                 )
-                .await;
-                unwrapped
-            }
-            _ => {
-                // Substitute random CEK — AES-GCM will fail on tag verification
-                debug!("RSA-OAEP unwrap failed or CEK size mismatch — using implicit rejection");
-                let mut random_cek = Zeroizing::new(vec![0_u8; expected_cek_len]);
-                kms.rng.fill_bytes(&mut random_cek).map_err(|e| {
-                    CryptoApiError::InternalError(format!(
-                        "Failed to generate random CEK for implicit rejection: {e}"
-                    ))
-                })?;
-                random_cek
+                .ok(),
+                OaepUnwrapper::Hsm { prefix, uid } => {
+                    let oaep_alg = if alg == JoseAlgorithm::RsaOaep {
+                        CryptoAlgorithm::RsaOaepSha1
+                    } else {
+                        CryptoAlgorithm::RsaOaepSha256
+                    };
+                    let lock = kms.crypto_oracles.read().await;
+                    let oracle = lock.get(prefix).ok_or_else(|| {
+                        CryptoApiError::InternalError(format!(
+                            "RSA-OAEP decrypt: unknown crypto oracle prefix: {prefix}"
+                        ))
+                    })?;
+                    let res = oracle
+                        .decrypt(uid, &encrypted_key_bytes, Some(oaep_alg), None)
+                        .await;
+                    drop(lock);
+                    res.inspect_err(|e| debug!("RSA-OAEP HSM unwrap failed: {e}"))
+                        .ok()
+                }
+            };
+            match unwrapped {
+                Some(unwrapped) if unwrapped.len() == expected_cek_len => {
+                    // Cache the CEK for subsequent decryptions of this JWE token.
+                    cek_cache::insert_cek(
+                        kms,
+                        private_key_owm.id(),
+                        &encrypted_key_bytes,
+                        private_key_owm.object(),
+                        &unwrapped,
+                    )
+                    .await;
+                    unwrapped
+                }
+                _ => {
+                    // Substitute random CEK — AES-GCM will fail on tag verification
+                    debug!(
+                        "RSA-OAEP unwrap failed or CEK size mismatch — using implicit rejection"
+                    );
+                    let mut random_cek = Zeroizing::new(vec![0_u8; expected_cek_len]);
+                    kms.rng.fill_bytes(&mut random_cek).map_err(|e| {
+                        CryptoApiError::InternalError(format!(
+                            "Failed to generate random CEK for implicit rejection: {e}"
+                        ))
+                    })?;
+                    random_cek
+                }
             }
         }
     };
@@ -653,13 +686,13 @@ async fn decrypt_ecdh_es(
         JoseAlgorithm::EcdhEs => {
             // Direct agreement: encrypted_key must be absent or empty, and the
             // Concat KDF AlgorithmID is the "enc" value (the derived key is the CEK).
-            if let Some(ref ek) = body.encrypted_key {
-                if !ek.is_empty() {
-                    return Err(CryptoApiError::BadRequest(
-                        "'encrypted_key' must be absent or empty for 'ECDH-ES' key management"
-                            .to_owned(),
-                    ));
-                }
+            if let Some(ref ek) = body.encrypted_key
+                && !ek.is_empty()
+            {
+                return Err(CryptoApiError::BadRequest(
+                    "'encrypted_key' must be absent or empty for 'ECDH-ES' key management"
+                        .to_owned(),
+                ));
             }
             let key_data_len_bits = u32::try_from(cek_size_bytes(enc) * 8).map_err(|e| {
                 CryptoApiError::InternalError(format!("ECDH-ES decrypt: CEK size overflow: {e}"))

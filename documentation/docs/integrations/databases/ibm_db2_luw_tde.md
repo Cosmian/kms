@@ -4,27 +4,13 @@ This guide describes the integration between Eviden KMS and **IBM Db2 LUW** (Lin
 
 IBM Db2 connects to the Eviden KMS native KMIP socket server (KMIP 1.1) through IBM GSKit to create and retrieve the Database Encryption Master Key (DEMK).
 
+![IBM Db2 LUW connects to the Eviden KMS KMIP socket through GSKit](diagrams/ibm_db2_luw_tde_overview.svg)
+
 ## Architecture
 
 Db2 connects directly to the KMS binary KMIP socket over mutual TLS (mTLS) through GSKit. Db2 references a KMIP configuration file (`ekeystore.cfg`), which references a GSKit PKCS#12 keystore containing the client certificate and CA certificate.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Db2 as IBM Db2 LUW
-    participant GSKit as GSKit keystore
-    participant KMIP as KMS KMIP socket
-    participant KMS as Eviden KMS Server
-    participant DB as KMS Database Backend (PostgreSQL / MySQL / SQLite / Redis)
-
-    Db2->>GSKit: Read ekeystore.cfg and client certificate
-    Db2->>KMIP: TLS connection with client certificate (KMIP 1.1)
-    KMIP->>KMS: KMIP Register and Activate
-    KMS->>DB: Persist the DEMK & metadata
-    DB-->>KMS: DEMK identifier and state
-    KMS-->>KMIP: KMIP success response
-    KMIP-->>Db2: Encrypted database creation succeeds
-```
+![IBM Db2 LUW encryption: keystore read, KMIP register, database creation](diagrams/ibm_db2_luw_tde_register-sequence.svg)
 
 ## Prerequisites
 
@@ -35,7 +21,7 @@ sequenceDiagram
 
 | Product | Tested path | Test entry point |
 | --- | --- | --- |
-| IBM Db2 LUW 12.1+ | GSKit to KMS KMIP socket, KMIP 1.1 | `.mise/scripts/test/test_db2_tde.sh` |
+| IBM Db2 LUW 12.1+ | GSKit to KMS KMIP socket, KMIP 1.1 | `.mise/scripts/test/interop/test_db2_tde.sh` |
 
 ## Configuration
 
@@ -76,7 +62,7 @@ Db2 registers and activates the DEMK through the KMS KMIP socket.
 Run the integration test with:
 
 ```bash
-mise run test:db2 --variant non-fips
+mise run test:interop:db2 --variant non-fips
 ```
 
 The test verifies:
@@ -92,4 +78,4 @@ The test verifies:
 - **Keystore / client label error:** If Db2 cannot create the database, verify that `gsk9certutil_64` created the client label `db2kmip_client`, that `libicu` is installed, and that `KEYSTORE_LOCATION` references `ekeystore.cfg`.
 - **TLS negotiation failure:** Verify the CA, server certificate hostname / SANs, client certificate, and the KMS KMIP socket configuration.
 
-The complete reproducible procedure is in `.mise/scripts/test/test_db2_tde.sh`.
+The complete reproducible procedure is in `.mise/scripts/test/interop/test_db2_tde.sh`.

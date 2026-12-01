@@ -18,22 +18,25 @@ nav:
   - HSM Support:
       - Introduction: hsm_support/introduction/index.md
       - HSM keys & operations: hsm_support/hsm_operations.md
+      - AES-GCM IVs and HSM FIPS mode: hsm_support/hsm_aes_gcm_iv.md
       - HSM key labeling & tagging: hsm_support/tagging.md
       - Multi-HSM support: hsm_support/multi_hsm.md
       - Algorithm support by model: hsm_support/algorithm_support.md
-      - Thales Luna:
-          - Overview: hsm_support/luna.md
-          - Quick reference: hsm_support/luna_quick_reference.md
-      - Trustway Crypt2pay: hsm_support/crypt2pay.md
-      - Trustway Proteccio: hsm_support/proteccio.md
-      - Utimaco General Purpose: hsm_support/utimaco.md
-      - Smart card HSM / Nitrokey HSM 2: hsm_support/sc_hsm.md
-      - AWS CloudHSM: hsm_support/aws_cloudhsm.md
-      - GCP Cloud HSM: hsm_support/gcp_cloud_hsm.md
-      - Azure Cloud HSM: hsm_support/azure_cloud_hsm.md
-      - SoftHSMv2: hsm_support/softhsm2.md
-      - Kryoptic: hsm_support/kryoptic.md
-      - Other HSMs: hsm_support/other_hsms.md
+      - Supported models:
+          - Thales Luna:
+              - Overview: hsm_support/luna.md
+              - Quick reference: hsm_support/luna_quick_reference.md
+          - Trustway Crypt2pay: hsm_support/crypt2pay.md
+          - Trustway Proteccio: hsm_support/proteccio.md
+          - Idemia SPHERE: hsm_support/idemia_sphere.md
+          - Utimaco General Purpose: hsm_support/utimaco.md
+          - Smart card HSM / Nitrokey HSM 2: hsm_support/sc_hsm.md
+          - AWS CloudHSM: hsm_support/aws_cloudhsm.md
+          - GCP Cloud HSM: hsm_support/gcp_cloud_hsm.md
+          - Azure Cloud HSM: hsm_support/azure_cloud_hsm.md
+          - SoftHSMv2: hsm_support/softhsm2.md
+          - Kryoptic: hsm_support/kryoptic.md
+          - Other HSMs: hsm_support/other_hsms.md
   - KMIP Support:
       - Introduction: kmip_support/introduction/index.md
       - KMIP support summary: kmip_support/support.md
@@ -61,14 +64,21 @@ nav:
           - Hash: kmip_support/_hash.md
           - Import: kmip_support/_import.md
           - Locate: kmip_support/_locate.md
+          - Login and Logout: kmip_support/_login.md
+          - KMIP Tickets (explanation): kmip_support/tickets.md
           - Mac: kmip_support/_mac.md
           - Key rotation:
               - Re-Key: kmip_support/key_rotation/_re-key.md
               - Re-Key Key Pair: kmip_support/key_rotation/_re-key_key_pair.md
               - Re-Certify: kmip_support/key_rotation/_re-certify.md
               - Key Rotation: kmip_support/key_rotation/index.md
-              - HSM Key Rotation: kmip_support/key_rotation/hsm.md
+              - HSM Key Rotation:
+                  - Overview: kmip_support/key_rotation/hsm.md
+                  - How to rotate HSM keys: kmip_support/key_rotation/hsm_keysets_how_to.md
+                  - HSM keysets reference: kmip_support/key_rotation/hsm_keysets_reference.md
+                  - HSM keysets explained: kmip_support/key_rotation/hsm_keysets_explanation.md
               - Auto-Rotation Policy: kmip_support/key_rotation/auto_rotation_policy.md
+              - Concurrent Re-Key and Conflicts: kmip_support/key_rotation/concurrent_rekey.md
           - Revoke: kmip_support/_revoke.md
           - Sign: kmip_support/_signature.md
   - Integrations:
@@ -76,6 +86,7 @@ nav:
           - API Endpoints: integrations/api.md
           - OpenAPI Specification and Swagger UI: integrations/openapi.md
       - PKCS#11 provider module: integrations/pkcs11_provider.md
+      - Ansible collection: integrations/ansible.md
       - JOSE (JWS, JWE, JWKS):
           - JOSE API: integrations/jose/jose_api.md
           - JWE Key Unwrap: integrations/jose/jwe_decryption.md
@@ -121,6 +132,8 @@ nav:
           - Synology DSM (NAS volume encryption): integrations/storage/synology_dsm.md
           - VAST Data (Storage encryption EKM): integrations/storage/vast_data.md
           - Veeam Backup & Replication: integrations/storage/veeam.md
+          - Dell Data Domain (DD Encryption): integrations/storage/dell_data_domain.md
+          - Dell SAN storage (PowerStore, PowerMax, Unity XT): integrations/storage/dell_san_storage.md
       - Big Data:
           - Snowflake Native App: integrations/big_data/snowflake_native_app/index.md
           - User Defined Function for PySpark, Databricks,... in Python: integrations/big_data/user_defined_function_for_pyspark_databricks_in_python/index.md
@@ -130,33 +143,57 @@ nav:
           - KMS Provider Plugin: integrations/kubernetes/kms-provider-plugin.md
           - Secrets Store CSI Driver: integrations/kubernetes/csi-provider.md
           - Kubernetes Operator: integrations/kubernetes/operator.md
-      - Other:
+      - Infrastructure as Code:
+          - Terraform / OpenTofu Provider: integrations/terraform.md
+      - Network appliances:
           - FortiGate / FortiOS: integrations/fortigate.md
+      - SSH, OpenPGP and email:
           - OpenSSH: integrations/openssh.md
+          - SSH certificates and external secret rotation: integrations/ssh_certificates_and_secret_rotation.md
           - GnuPG:
               - OpenPGP keys: integrations/gnupg/openpgp.md
               - Smartcard (gnupg-pkcs11-scd): integrations/gnupg/smartcard.md
-          - PyKMIP: integrations/pykmip.md
-          - KMIP compliance tests (ovh/kmip-go): integrations/kmip_go.md
           - S/MIME Email encryption: integrations/smime.md
-          - Terraform / OpenTofu Provider: integrations/terraform.md
+      - Secrets management:
+          - OpenBao (auto-unseal and KV store): integrations/openbao.md
+          - HashiCorp Vault auto-unseal: integrations/hashicorp_vault_auto_unseal.md
       - Zero Trust M2M (SPIRE / SPIFFE):
           - Vault-compatible integration: integrations/spire_spiffe.md
           - Native KMIP 1.4 KeyManager plugin: integrations/spire_spiffe_kmip_plugin.md
           - Web UI gateway SPIFFE authentication: integrations/spire_webui.md
           - CLI (ckms) SPIFFE authentication: integrations/spire_ckms.md
+      - KMIP clients and conformance:
+          - PyKMIP: integrations/pykmip.md
+          - KMIP compliance tests (ovh/kmip-go): integrations/kmip_go.md
   - Installation:
       - Getting started: installation/installation_getting_started.md
       - Deploying in a Cosmian Confidential VM: installation/marketplace_guide.md
-      - High-availability: installation/high_availability_mode.md
+      - High availability:
+          - High availability and deployment profiles: installation/high_availability_mode.md
+          - HAProxy and Keepalived: installation/haproxy_keepalived.md
+          - Cluster coordination: installation/cluster_coordination.md
+      - Upgrading:
+          - Overview: installation/upgrading/index.md
+          - Database Migrations: installation/upgrading/database_migrations.md
+          - Upgrading to 5.30: installation/upgrading/upgrade_to_5_30.md
   - Configuration:
       - Configuration file: configuration/server_configuration_file.md
       - Configuration examples: configuration/configurations.md
       - Command line arguments: configuration/server_cli.md
       - Databases:
-          - Configuration: configuration/database/configuration.md
-          - Tables: configuration/database/tables.md
+          - Overview: configuration/database/configuration.md
+          - SQLite: configuration/database/sqlite.md
+          - PostgreSQL: configuration/database/postgresql.md
+          - PostgreSQL high availability: configuration/database/postgresql_ha.md
+          - MySQL, MariaDB, Percona XtraDB Cluster: configuration/database/mysql_mariadb.md
           - Redis with Findex: configuration/database/redis.md
+          - TLS / mTLS: configuration/database/tls_mtls.md
+          - Multi-region active-active: configuration/database/multi_region.md
+          - Multi-region PostgreSQL configuration: configuration/database/postgresql_multi_region.md
+          - Multi-region CRL and ceremony: configuration/database/multi_region_crl_ceremony.md
+          - Maintenance: configuration/database/maintenance.md
+          - Unwrapped objects cache: configuration/database/unwrapped_objects_cache.md
+          - Tables: configuration/database/tables.md
       - Cache mechanisms: configuration/object-cache.md
       - Authenticating users to the server: configuration/authentication.md
       - PKCE Authentication: configuration/pkce_authentication.md
@@ -197,6 +234,10 @@ nav:
       - Software (no HSM):
           - Software Baseline: benchmarks/ckms_bench/report.md
           - PKCS#11 (Software Crypto): benchmarks/ckms_bench_pkcs11/report.md
+          - JOSE Caches On: benchmarks/ckms_bench_jose_cache_on/report.md
+          - JOSE Caches Off: benchmarks/ckms_bench_jose_cache_off/report.md
+      - Kryoptic HSM:
+          - JOSE CEK Switch: benchmarks/ckms_bench_jose_cek_switch_kryoptic/report.md
       - SoftHSM2:
           - HSM-Backed KEK: benchmarks/ckms_bench_hsm_kek_softhsm2/report.md
           - HSM-Delegated Crypto: benchmarks/ckms_bench_hsm_delegated_softhsm2/report.md

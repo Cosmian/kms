@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="472" viewBox="0 0 820 472" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Saving a DKE-protected document</title>
+  <desc id="d">The Office client encrypts the document with an ephemeral AES-128 key, gets the 2048-bit RSA public key from the Eviden KMS, wraps the AES key with RSA-OAEP SHA-256 and sends the encrypted document and the wrapped key to Microsoft, where Azure RMS wraps the wrapped key with its own key.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+    <feOffset in="b" dy="1" result="o"/>
+    <feComponentTransfer in="o" result="a">
+      <feFuncA type="linear" slope=".18"/>
+    </feComponentTransfer>
+    <feMerge>
+      <feMergeNode in="a"/>
+      <feMergeNode in="SourceGraphic"/>
+    </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1"><rect x="16.5" y="16" width="151" height="52" rx="10"/></clipPath>
+    <clipPath id="c2"><rect x="327" y="16" width="150" height="52" rx="10"/></clipPath>
+    <clipPath id="c3"><rect x="623.5" y="16" width="181" height="52" rx="10"/></clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="92" y1="68" x2="92" y2="452"/>
+    <line class="life" x1="402" y1="68" x2="402" y2="452"/>
+    <line class="life" x1="714" y1="68" x2="714" y2="452"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M402 104L430 104Q438 104 438 112L438 120Q438 128 430 128L404 128" marker-end="url(#ah)"/>
+    <path class="edge" d="M402 172L92 172" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M92 232L402 232" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M402 276L430 276Q438 276 438 284L438 292Q438 300 430 300L404 300" marker-end="url(#ah)"/>
+    <path class="edge" d="M402 360L714 360" marker-end="url(#ah)"/>
+    <path class="edge" d="M714 404L686 404Q678 404 678 412L678 420Q678 428 686 428L712 428" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16.5" y="16" width="151" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16.5" y="16" width="151" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="26.5" y="34" width="20" height="20"/>
+    <text class="t" x="54.5" y="40">Eviden KMS</text>
+    <text class="s" x="54.5" y="56">/ms_dke service</text>
+    <rect x="327" y="16" width="150" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="327" y="16" width="150" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-app" x="337" y="34" width="20" height="20"/>
+    <text class="t" x="365" y="40">Office client</text>
+    <text class="s" x="365" y="56">Windows</text>
+    <rect x="623.5" y="16" width="181" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="623.5" y="16" width="181" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-cloud" x="633.5" y="34" width="20" height="20"/>
+    <text class="t" x="661.5" y="40">Microsoft servers</text>
+    <text class="s" x="661.5" y="56">Azure RMS</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="454" y="108">Encrypt the document with an</text>
+    <text class="lbl" x="454" y="124">ephemeral AES-128 key</text>
+    <circle cx="380" cy="104" r="10" fill="#f14611"/>
+    <text class="num" x="380" y="108" text-anchor="middle">1</text>
+    <text class="lbl" x="247" y="164" text-anchor="middle">Get the RSA public key</text>
+    <circle cx="424" cy="172" r="10" fill="#f14611"/>
+    <text class="num" x="424" y="176" text-anchor="middle">2</text>
+    <text class="lbl" x="247" y="208" text-anchor="middle">2048-bit RSA public key</text>
+    <text class="lbl" x="247" y="224" text-anchor="middle">(cached 24 hours by the client)</text>
+    <circle cx="70" cy="232" r="10" fill="#f14611"/>
+    <text class="num" x="70" y="236" text-anchor="middle">3</text>
+    <text class="lbl" x="454" y="280">Wrap the AES key: RSA-OAEP,</text>
+    <text class="lbl" x="454" y="296">SHA-256</text>
+    <circle cx="380" cy="276" r="10" fill="#f14611"/>
+    <text class="num" x="380" y="280" text-anchor="middle">4</text>
+    <text class="lbl" x="558" y="336" text-anchor="middle">Encrypted document</text>
+    <text class="lbl" x="558" y="352" text-anchor="middle">+ wrapped AES key</text>
+    <circle cx="380" cy="360" r="10" fill="#f14611"/>
+    <text class="num" x="380" y="364" text-anchor="middle">5</text>
+    <text class="lbl" x="662" y="408" text-anchor="end">Azure RMS wraps the wrapped</text>
+    <text class="lbl" x="662" y="424" text-anchor="end">AES key with its own key</text>
+    <circle cx="692" cy="404" r="10" fill="#f14611"/>
+    <text class="num" x="692" y="408" text-anchor="middle">6</text>
+  </g>
+</svg>

@@ -10,6 +10,11 @@ INSERT INTO parameters (name, value)
 VALUES (?, ?)
 ON DUPLICATE KEY UPDATE value=VALUES(value);
 
+-- name: insert-parameter-if-absent
+INSERT INTO parameters (name, value)
+VALUES (?, ?)
+ON DUPLICATE KEY UPDATE name = name;
+
 -- name: select-parameter
 SELECT value
 FROM parameters
@@ -20,6 +25,33 @@ DELETE
 FROM parameters
 WHERE name = ?;
 
+-- name: has-table-parameters
+SELECT 1
+FROM information_schema.tables
+WHERE table_schema = DATABASE()
+  AND table_name = 'parameters';
+
+-- Startup migrations hold row 1 FOR UPDATE NOWAIT in a transaction on a dedicated connection.
+-- name: create-table-migration-lock
+CREATE TABLE IF NOT EXISTS kms_migration_lock
+(
+    id TINYINT NOT NULL PRIMARY KEY
+);
+
+-- name: has-migration-lock-row
+SELECT id
+FROM kms_migration_lock
+WHERE id = 1;
+
+-- name: insert-migration-lock-row
+INSERT IGNORE INTO kms_migration_lock (id)
+VALUES (1);
+
+-- name: select-migration-lock
+SELECT id
+FROM kms_migration_lock
+WHERE id = 1 FOR UPDATE NOWAIT;
+
 
 -- name: create-table-objects
 CREATE TABLE IF NOT EXISTS objects
@@ -29,7 +61,8 @@ CREATE TABLE IF NOT EXISTS objects
     attributes      json NOT NULL,
     state           VARCHAR(32),
     owner           VARCHAR(255),
-    wrapping_key_id VARCHAR(128)
+    wrapping_key_id VARCHAR(128),
+    version         BIGINT NOT NULL DEFAULT 0
 );
 
 -- name: add-column-attributes
@@ -44,6 +77,12 @@ SHOW COLUMNS FROM objects LIKE 'wrapping_key_id';
 
 -- name: add-column-wrapping-key-id
 ALTER TABLE objects ADD COLUMN wrapping_key_id VARCHAR(128);
+
+-- name: has-column-version
+SHOW COLUMNS FROM objects LIKE 'version';
+
+-- name: add-column-version
+ALTER TABLE objects ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
 
 -- name: has-column-co-activated-by
 SHOW COLUMNS FROM crypto_officer_activations LIKE 'activated_by';
@@ -90,7 +129,7 @@ INSERT INTO objects (id, object, attributes, state, owner, wrapping_key_id)
 VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: select-object
-SELECT objects.id, objects.object, objects.attributes, objects.owner, objects.state
+SELECT objects.id, objects.object, objects.attributes, objects.owner, objects.state, objects.version
 FROM objects
 WHERE objects.id = ?;
 
@@ -98,36 +137,51 @@ WHERE objects.id = ?;
 SELECT objects.state, objects.attributes FROM objects WHERE objects.id = ?;
 
 -- name: select-object-for-update
-SELECT objects.id, objects.object, objects.attributes, objects.owner, objects.state
+SELECT objects.id, objects.object, objects.attributes, objects.owner, objects.state, objects.version
 FROM objects
 WHERE objects.id = ?
 FOR UPDATE;
 
+-- A Destroyed row keeps its zeroized payload (PostgreSQL: objects_state_derive).
 -- name: update-object-with-object
+UPDATE objects
+SET object=IF(state IN ('Destroyed', 'Destroyed_Compromised'), object, ?),
+    attributes=?,
+    wrapping_key_id=IF(state IN ('Destroyed', 'Destroyed_Compromised'), wrapping_key_id, ?),
+    version=version + 1
+WHERE id = ?;
+
+-- name: update-object-with-object-if-version
+UPDATE objects
+SET object=IF(state IN ('Destroyed', 'Destroyed_Compromised'), object, ?),
+    attributes=?,
+    wrapping_key_id=IF(state IN ('Destroyed', 'Destroyed_Compromised'), wrapping_key_id, ?),
+    version=version + 1
+WHERE id = ?
+  AND version = ?;
+
+-- Import replace may overwrite a Destroyed row (PostgreSQL: Upsert tombstones first).
+-- name: replace-object-with-object
 UPDATE objects
 SET object=?,
     attributes=?,
-    wrapping_key_id=?
+    wrapping_key_id=?,
+    version=version + 1
 WHERE id = ?;
+
+-- name: select-object-state-for-update
+SELECT state FROM objects WHERE id = ? FOR UPDATE;
 
 -- name: update-object-with-state
 UPDATE objects
-SET state=?
+SET state=?,
+    version=version + 1
 WHERE id = ?;
 
 -- name: delete-object
 DELETE
 FROM objects
 WHERE id = ?;
-
--- name: upsert-object
-INSERT INTO objects (id, object, attributes, state, owner, wrapping_key_id)
-VALUES (?, ?, ?, ?, ?, ?)
-ON DUPLICATE KEY UPDATE object=VALUES(object),
-                        attributes=VALUES(attributes),
-                        state=VALUES(state),
-                        owner=VALUES(owner),
-                        wrapping_key_id=VALUES(wrapping_key_id);
 
 -- name: select-user-accesses-for-object
 SELECT permissions
@@ -221,6 +275,12 @@ LEFT JOIN read_access ON objects.id = read_access.id AND read_access.userid = ?
 WHERE (objects.owner = ? OR read_access.userid = ?)
   AND objects.wrapping_key_id = ?;
 
+-- name: select-ids-wrapped-by
+SELECT id FROM objects WHERE wrapping_key_id = ?;
+
+-- name: has-objects
+SELECT 1 FROM objects LIMIT 1;
+
 -- name: select-objects-null-wrapping-key
 SELECT id, object FROM objects WHERE wrapping_key_id IS NULL;
 
@@ -231,6 +291,12 @@ UPDATE objects SET wrapping_key_id = ? WHERE id = ?;
 SELECT objects.id, objects.object FROM objects
 INNER JOIN tags c ON c.id = objects.id AND c.tag = '_cert'
 WHERE NOT EXISTS (SELECT 1 FROM tags s WHERE s.id = objects.id AND SUBSTR(s.tag, 1, 8) = '_serial=');
+
+-- name: select-objects-state-sync
+SELECT id, object, attributes, state, CAST(attributes AS CHAR) FROM objects WHERE state IS NOT NULL AND attributes IS NOT NULL AND id > ? ORDER BY id LIMIT ?;
+
+-- name: update-object-state-json
+UPDATE objects SET object=?, attributes=? WHERE id=? AND object=? AND CAST(attributes AS CHAR)=? AND state=?;
 
 -- name: has-index
 SELECT 1
@@ -278,8 +344,12 @@ SELECT sealed_record FROM crypto_officer_activations
 SELECT COUNT(*) FROM crypto_officer_activations WHERE revoked_at IS NULL;
 
 -- name: revoke-crypto-officer-activation
-UPDATE crypto_officer_activations SET revoked_at = CURRENT_TIMESTAMP, revoked_by = ?
+UPDATE crypto_officer_activations SET revoked_at = CURRENT_TIMESTAMP, revoked_by = ?, sealed_record = ''
         WHERE activated_by = ? AND revoked_at IS NULL;
+
+-- name: tombstone-revoked-crypto-officer-activations
+UPDATE crypto_officer_activations SET sealed_record = ''
+        WHERE revoked_at IS NOT NULL AND sealed_record <> '';
 
 -- name: count-all-non-destroyed
 SELECT COUNT(*) FROM objects WHERE state != 'Destroyed';
@@ -288,6 +358,20 @@ SELECT COUNT(*) FROM objects WHERE state != 'Destroyed';
 SELECT COUNT(*) FROM objects
 WHERE state NOT IN ('Destroyed', 'Destroyed_Compromised')
 AND JSON_UNQUOTE(JSON_EXTRACT(attributes, '$.ObjectType')) IN ('SymmetricKey', 'PrivateKey', 'PublicKey', 'SplitKey');
+
+-- name: key-inventory
+SELECT JSON_UNQUOTE(JSON_EXTRACT(attributes, '$.ObjectType')),
+JSON_UNQUOTE(JSON_EXTRACT(attributes, '$.CryptographicAlgorithm')),
+CAST(JSON_EXTRACT(attributes, '$.CryptographicLength') AS SIGNED), state, COUNT(*) FROM objects
+WHERE state NOT IN ('Destroyed', 'Destroyed_Compromised')
+AND JSON_UNQUOTE(JSON_EXTRACT(attributes, '$.ObjectType')) IN ('SymmetricKey', 'PrivateKey', 'PublicKey', 'SplitKey')
+GROUP BY 1, 2, 3, 4;
+
+-- name: key-deactivation-dates
+SELECT CAST(JSON_EXTRACT(attributes, '$.DeactivationDate') AS CHAR) FROM objects
+WHERE state IN ('PreActive', 'Active')
+AND JSON_UNQUOTE(JSON_EXTRACT(attributes, '$.ObjectType')) IN ('SymmetricKey', 'PrivateKey', 'PublicKey', 'SplitKey')
+AND JSON_EXTRACT(attributes, '$.DeactivationDate') IS NOT NULL;
 
 -- ── CRL persistence (MySQL-specific) ─────────────────────────────────────────
 -- MySQL uses LONGBLOB for binary data and REPLACE INTO for upsert.
@@ -315,3 +399,154 @@ SELECT crl_der, generated_at FROM crls WHERE issuer_id = ?;
 
 -- name: list-crl-issuers
 SELECT issuer_id, next_update FROM crls ORDER BY issuer_id;
+
+-- Web UI sessions revoked by logout, shared by every KMS instance on this database.
+
+-- name: create-table-ui_session_revocations
+CREATE TABLE IF NOT EXISTS ui_session_revocations (
+    sid        VARCHAR(64) NOT NULL PRIMARY KEY,
+    expires_at BIGINT      NOT NULL
+);
+
+-- name: purge-ui-session-revocations
+DELETE FROM ui_session_revocations WHERE expires_at <= ?;
+
+-- name: insert-ui-session-revocation
+INSERT INTO ui_session_revocations (sid, expires_at) VALUES (?, ?)
+    ON DUPLICATE KEY UPDATE sid = sid;
+
+-- name: select-ui-session-revocation
+SELECT 1 FROM ui_session_revocations WHERE sid = ?;
+
+-- name: clean-table-ui_session_revocations
+DELETE FROM ui_session_revocations;
+
+-- name: health-check
+SELECT 1;
+
+-- name: select-max-crl-number
+SELECT MAX(crl_number) FROM crls;
+
+-- name: set-session-isolation-read-committed
+SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED;
+
+-- name: set-session-lock-wait-timeout
+SET SESSION innodb_lock_wait_timeout=10;
+
+-- ── AES-GCM invocation counter (NIST SP 800-38D §8.3) ──────────────────────────
+-- One row per key, apart from the objects table so that counting never changes an object's
+-- version. MySQL has no `RETURNING`: a reservation locks the row, checks the cap, then updates.
+
+-- name: create-table-gcm_invocations
+CREATE TABLE IF NOT EXISTS gcm_invocations
+(
+    object_id VARCHAR(128) NOT NULL PRIMARY KEY,
+    `count`   BIGINT       NOT NULL
+);
+
+-- name: clean-table-gcm_invocations
+DELETE FROM gcm_invocations;
+
+-- Explicit binary collation avoids ERROR 1267 when objects predates a server collation change.
+-- name: purge-orphan-gcm-invocations
+DELETE FROM gcm_invocations
+WHERE CONVERT(object_id USING utf8mb4) COLLATE utf8mb4_bin
+    NOT IN (SELECT CONVERT(id USING utf8mb4) COLLATE utf8mb4_bin FROM objects);
+
+-- name: init-gcm-invocations
+INSERT IGNORE INTO gcm_invocations (object_id, `count`) VALUES (?, 0);
+
+-- name: select-gcm-invocations-for-update
+SELECT `count` FROM gcm_invocations WHERE object_id = ? FOR UPDATE;
+
+-- name: update-gcm-invocations
+UPDATE gcm_invocations SET `count` = `count` + ? WHERE object_id = ?;
+
+-- name: delete-gcm-invocations
+DELETE FROM gcm_invocations WHERE object_id = ?;
+
+-- name: create-table-cluster-nodes
+CREATE TABLE IF NOT EXISTS cluster_nodes (
+    node_id         VARCHAR(64) NOT NULL PRIMARY KEY,
+    version         VARCHAR(64) NOT NULL,
+    last_heartbeat  BIGINT      NOT NULL,
+    is_leader       BOOLEAN     NOT NULL DEFAULT FALSE
+);
+
+-- name: clear-cluster-leader
+UPDATE cluster_nodes SET is_leader = FALSE;
+
+-- name: upsert-cluster-node
+INSERT INTO cluster_nodes (node_id, version, last_heartbeat, is_leader)
+VALUES (?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE
+    version = VALUES(version),
+    last_heartbeat = VALUES(last_heartbeat),
+    is_leader = VALUES(is_leader);
+
+-- name: delete-stale-cluster-nodes
+DELETE FROM cluster_nodes WHERE last_heartbeat < ?;
+
+-- name: select-live-cluster-nodes
+SELECT node_id, version, last_heartbeat, is_leader
+FROM cluster_nodes WHERE last_heartbeat >= ? ORDER BY node_id;
+
+-- Named lock scoped to the current database (SHA2 hex = 64 chars, the GET_LOCK name limit).
+-- Returns 1 when acquired, 0 when held elsewhere, NULL on error.
+-- name: try-cron-lock
+SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), ':', ?), 256), 0);
+
+-- name: release-cron-lock
+SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), ':', ?), 256));
+
+-- Scheduled-job row locks, used when the server refuses GET_LOCK (Galera). A row lock
+-- excludes connections to the same database node only.
+-- name: create-table-cron-locks
+CREATE TABLE IF NOT EXISTS kms_cron_locks
+(
+    name VARCHAR(128) NOT NULL PRIMARY KEY
+);
+
+-- name: has-cron-lock-row
+SELECT name FROM kms_cron_locks WHERE name = ?;
+
+-- name: insert-cron-lock-row
+INSERT IGNORE INTO kms_cron_locks (name) VALUES (?);
+
+-- name: select-cron-lock-nowait
+SELECT name FROM kms_cron_locks WHERE name = ? FOR UPDATE NOWAIT;
+
+-- Scheduled-job TTL leases, used when the server refuses GET_LOCK (Galera). Committed rows are
+-- replicated, so the lease excludes the KMS nodes of every Galera node. Times are the database's.
+-- name: create-table-cron-leases
+CREATE TABLE IF NOT EXISTS kms_cron_leases
+(
+    name       VARCHAR(128) NOT NULL PRIMARY KEY,
+    holder     VARCHAR(64)  NOT NULL,
+    expires_at DATETIME(6)  NOT NULL
+);
+
+-- name: insert-cron-lease
+INSERT IGNORE INTO kms_cron_leases (name, holder, expires_at)
+VALUES (?, '', CURRENT_TIMESTAMP(6) - INTERVAL 1 SECOND);
+
+-- name: acquire-cron-lease
+UPDATE kms_cron_leases
+SET holder = ?, expires_at = CURRENT_TIMESTAMP(6) + INTERVAL ? SECOND
+WHERE name = ? AND expires_at < CURRENT_TIMESTAMP(6);
+
+-- name: renew-cron-lease
+UPDATE kms_cron_leases
+SET expires_at = CURRENT_TIMESTAMP(6) + INTERVAL ? SECOND
+WHERE name = ? AND holder = ?;
+
+-- name: release-cron-lease
+UPDATE kms_cron_leases
+SET expires_at = CURRENT_TIMESTAMP(6) - INTERVAL 1 SECOND
+WHERE name = ? AND holder = ?;
+
+-- name: start-transaction
+START TRANSACTION;
+
+-- name: rollback
+ROLLBACK;

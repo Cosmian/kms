@@ -10,6 +10,8 @@ The HSM's slot-local object-handle and OAEP hash caches are documented in
 The current implementation reads key metadata from PKCS#11 on demand; it has
 no `KeyMetadataCache`.
 
+![HSM keys live in the HSM; KMS keys are stored wrapped by an HSM key](diagrams/hsm_operations_overview.svg)
+
 ## HSM keys
 
 HSM keys are prefixed keys. They are created with a unique identifier that is prefixed by the `hsm` keyword and the
@@ -81,7 +83,7 @@ HSM keys follow a stricter permission model than regular KMS keys. The key princ
 - At rest, the KEK unwraps a stored key for any user only when the key block names the KEK itself (uid or `_pk` alias). A key wrapped by a public key or certificate is unwrapped with the private key that its `PrivateKeyLink` points to, which must be a private key on which the user holds the usual rights (owner, or a `decrypt`/`get` grant), even when that private key is the KEK.
 - **Unwrapping** with an HSM key (`Import` with `key_wrap_type = NotWrapped`, or any use of a stored key wrapped by an HSM key, whether or not it is served from the unwrapped cache) is a decryption: it requires HSM admin rights or an explicit `decrypt` grant on that HSM key.
 - **Wrapping** with an HSM key (creating, importing or exporting a key wrapped by it) is an encryption: it requires HSM admin rights or an explicit `encrypt` grant on that HSM key (`get` is not enough). To later use a key wrapped by an HSM key, also hold `decrypt` on the HSM key.
-- A **bare HSM key UID** (no `@N` suffix) that names a keyset resolves to its latest generation (`Encrypt`, `Sign`, `MAC`) or walks the generations (`Decrypt`, `SignatureVerify`); the caller must hold the operation's grant on the selected generation. An unauthorized caller gets "not found".
+- An HSM key addressed by **keyset** (bare base UID, `@latest`, `@first`, `@N`) resolves to the generation given by [HSM keyset addressing](../kmip_support/key_rotation/hsm_keysets_reference.md#addressing); the caller must hold the operation's grant on the selected generation. An unauthorized caller gets "not found".
 
 ### Operations by role
 
@@ -114,13 +116,15 @@ HSM keys follow a stricter permission model than regular KMS keys. The key princ
 | `export`           | ✅               | Export key; also implies `get`                           |
 | `get_attributes`   | ✅               | Read KMS metadata                                        |
 | `locate`           | ✅               | Search visibility for this key                           |
-| `set_attribute`    | ✅               | Modify KMS metadata — does not access HSM hardware       |
+| `set_attribute`    | ✅               | Modify KMS metadata (see note below table)               |
 | `modify_attribute` | ✅               | Modify KMS metadata — does not access HSM hardware       |
 | `add_attribute`    | ✅               | Modify KMS metadata — does not access HSM hardware       |
 | `delete_attribute` | ✅               | Modify KMS metadata — does not access HSM hardware       |
 | `destroy`          | ❌               | Admin-only — irreversible hardware operation             |
 | `revoke`           | ❌               | HSM keys do not support KMIP lifecycle state changes     |
 | `create`           | ❌               | Admin-only — not a per-key grant                         |
+
+Setting the rotation attributes of an HSM key (`RotateName`, `RotateInterval`) does write to the HSM: it updates `CKA_LABEL` or the key dates, see [HSM keysets: attribute support](../kmip_support/key_rotation/hsm_keysets_reference.md#attribute-support).
 
 !!! warning Get is not a wildcard for HSM keys
     Unlike regular KMS keys, granting `Get` on an HSM key does **not** implicitly grant all other operations.
@@ -134,6 +138,8 @@ KMS Keys can be created wrapped by an HSM key, either manually or automatically.
 
 To create a KMS key wrapped by an HSM key, the `--wrapping-key-id` argument must be used to specify the unique
 identifier of the HSM key.
+
+![Creating a KMS key wrapped by an HSM key](diagrams/hsm_operations_create-wrapped.svg)
 
 The user creating the key must be the HSM admin (see above) or have been granted the `Encrypt` operation on the HSM key.
 
@@ -206,10 +212,7 @@ while minimizing HSM calls through expiring caching.
 The AES modes need an AES key encryption key and `rsa-oaep` an RSA one. The startup check below
 applies to HSM AES keys only.
 
-In a FIPS build, AES-GCM encryption on a FIPS-validated HSM requires the HSM to generate the IV
-(FIPS 140-3 Implementation Guidance C.H). An HSM that neither supports the PKCS#11 v3.0 message
-API nor generates the IV refuses AES-GCM; the server then stops at startup with an error that
-names this option. AES-KW and AES-KWP use no IV and are the usual FIPS key-wrap mechanisms:
+For AES-GCM with an HSM key, this KMS's FIPS build requires the HSM to generate the IV so IV generation remains inside the HSM's cryptographic boundary, consistent with FIPS 140-3 Implementation Guidance C.H. If the PKCS#11 v3.0 message API fails, the KMS retries with classic PKCS#11 AES-GCM; decryption does the same when the library refuses message-decrypt init as unsupported. Profiles without `supports_message` (for example Crypt2Pay, Luna, GCP Cloud HSM and SoftHSM2) never try the message API and depend only on the classic path; startup fails if that path needs an HSM-generated IV and the HSM returns none: always in the FIPS build, and in a non-FIPS build for profiles without `supports_caller_iv` (see [the matrix](hsm_aes_gcm_iv.md)). AES-KW and AES-KWP use no IV and are the usual FIPS key-wrap mechanisms:
 
 ```toml
 key_encryption_key = "hsm::4::master_kek"
@@ -224,10 +227,18 @@ wrapping key. Keys created by earlier KMS versions lack them: on a slot that off
 the server sets both attributes once and clears them again if wrapping still fails, then stops with an
 error. Keys already wrapped with another algorithm are still unwrapped.
 
+#### AES-GCM IVs, PKCS#11 versions and HSM FIPS mode
+
+Who generates the AES-GCM IV (the HSM or the KMS) depends on the KMS build and the HSM capability profile.
+The decision order, the build/HSM matrix, sequence diagrams for every case and troubleshooting steps are on
+[AES-GCM IVs, PKCS#11 versions and HSM FIPS mode](hsm_aes_gcm_iv.md).
+
 ## Using the wrapped KMS key
 
 The symmetric key created above can now be used to encrypt and decrypt data, and the KMS will transparently unwrap the
 key using the HSM key.
+
+![First use of a key wrapped by an HSM key, then cached](diagrams/hsm_operations_use-wrapped.svg)
 
 This unwrapping will happen once, and the unwrapped symmetric key will be cached in memory for later operations; no
 clear-text symmetric key will be stored in the KMS database.
@@ -276,6 +287,8 @@ The decrypted file is available at "/tmp/large.recovered.bin"
 
 If a KMS key was exported in wrapped KMIP JSON TTLV format (for example, via `ckms sym keys export` without `--unwrap`),
 it can later be unwrapped using `ckms sym keys unwrap`.
+
+![Unwrapping an exported key with an HSM key, server-side](diagrams/hsm_operations_unwrap-file.svg)
 
 When the unwrapping key is an HSM key (identified by the `hsm::` prefix), the KMS performs the unwrap
 **server-side** using its crypto oracle: the wrapped file is imported to the KMS with `key_wrap_type=NotWrapped`,
@@ -358,8 +371,12 @@ The EC key pair has been created.
       Private key unique identifier: hsm::4::my_ec_key
 ```
 
-HSM keys are always created with `CKA_SENSITIVE=true` (private/symmetric key material cannot be
-exported). Pass `--sensitive false` explicitly only if you intentionally need an extractable key.
+HSM keys follow the KMIP `Sensitive` attribute, which is `False` when the client omits it (KMIP 2.1 section 4.55):
+a key created without `--sensitive` is extractable (`CKA_EXTRACTABLE=true`). Pass `--sensitive` (or
+`--sensitive true`) for a key whose private or symmetric material must never leave the HSM
+(`CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=false`): the KMS then holds only a metadata stub.
+`--sensitive` takes an optional value, so do not put it directly before the key identifier argument
+(`ckms ... keys create --sensitive hsm::4::my_key` is rejected): place it before another option.
 
 Note: HSM keys do not support object tagging in this release.
 
@@ -586,7 +603,7 @@ The signature is available at "/tmp/secret.sig"
     uses raw `CKM_RSA_PKCS_PSS` so the supplied digest is signed directly; otherwise it uses the
     matching `CKM_SHA{256,384,512}_RSA_PKCS_PSS` mechanism. This is purely additive: existing
     PKCS#1 v1.5 and OAEP mechanisms, key types, and HSM vendor loaders are unaffected. See
-    [ADR-2026-09-05](../../adr/2026-09-05-hsm-track-a-rsa-pss-scope-decision.md) for the scope
+    [ADR-2026-09-05](https://github.com/Cosmian/kms/blob/develop/documentation/adr/2026-09-05-hsm-track-a-rsa-pss-scope-decision.md) for the scope
     decision.
 
 ECDSA signing over an HSM-resident EC private key uses the same `ec sign` CLI command as the
@@ -612,7 +629,7 @@ The signature is available at "/tmp/secret.sig"
     implementation, ECDSA signatures may be randomized or deterministic (for example RFC 6979);
     both behaviors are valid as long as the returned signature verifies. This is purely additive:
     existing RSA signing mechanisms, key types, and HSM vendor loaders are unaffected. See
-    [ADR-2026-09-06](../../adr/2026-09-06-hsm-track-a-ec-ecdsa-completion-pbkdf2-deferral.md) for
+    [ADR-2026-09-06](https://github.com/Cosmian/kms/blob/develop/documentation/adr/2026-09-06-hsm-track-a-ec-ecdsa-completion-pbkdf2-deferral.md) for
     implementation details and the PBKDF2 deferral rationale (SoftHSM2, the only backend
     available for end-to-end validation in this environment, does not implement
     `CKM_PKCS5_PBKD2`).
@@ -649,24 +666,12 @@ The signature is available at "/tmp/secret.sig"
 
 ## PKCS#11 protocol version compatibility
 
-Eviden KMS talks to HSMs over Cryptoki (PKCS#11) **v2.40** on the consumer side (`crate/hsm/base_hsm`
-and its vendor loaders: SoftHSM2, Utimaco, Proteccio, Crypt2Pay, SmartCard HSM, AWS CloudHSM, Azure Cloud HSM). Every Cryptoki
-function (`C_Initialize`, `C_GetInfo`, `C_Encrypt`, ...) is resolved by its stable C symbol name,
-never through the PKCS#11 v3.0 "interfaces" discovery mechanism
-(`C_GetInterfaceList`/`C_GetInterface`). This means any v2.40-compliant HSM library works out of
-the box, and this behavior is unaffected regardless of whether the library also happens to support
-v3.0.
+Eviden KMS retains the classic Cryptoki (PKCS#11) **v2.40** path for HSM operations. Its standard functions use stable C symbols, so a v2.40-compliant library remains supported. Optional v3.0 function families are resolved best-effort; a missing v3.0 entry point does not prevent the library from loading.
 
-!!! info Additive PKCS#11 v3 capability detection
-    Eviden KMS uses the canonical v3 bindings supplied by `pkcs11-sys` to optionally detect
-    whether the loaded PKCS#11 library exposes the v3
-    interfaces discovery entry point (`C_GetInterfaceList`), without changing how any function is
-    resolved or called. This is a **read-only capability probe** for diagnostics — a v2.40-only
-    library simply does not export `C_GetInterfaceList`, so the probe reports "not
-    supported" and nothing else changes; a v3-capable library additionally reports the list of
-    interfaces it exposes (e.g. `"PKCS 11"`). See
-    [ADR-2026-09-03](../../adr/2026-09-03-pkcs11-v3-scope-decision-ffi-foundation.md) for the full
-    scope decision and rationale.
+!!! info Optional PKCS#11 v3.0 message encryption
+    For AES-GCM with an HSM key-encryption key, every build attempts the PKCS#11 v3.0 message-based API when the HSM profile enables it (`supports_message`) and the complete function family is available. If the message operation fails, the KMS retries with classic PKCS#11 AES-GCM. Profiles without `supports_message` never attempt it. Startup then fails if the classic path cannot be used: in a FIPS build it must obtain an IV generated inside the HSM, and a non-FIPS build sends its own IV only where the profile permits it. See *AES-GCM IVs, PKCS#11 versions and HSM FIPS mode*.
+
+The loaded library's message-operation capability is determined from the relevant function pointers. Separately, `C_GetInterfaceList` can report the PKCS#11 v3.0 interfaces exposed by the library; that diagnostic probe does not change the classic function resolution.
 
 ### Supported operations and mechanisms
 
@@ -746,7 +751,9 @@ v2.40 and v3.0 specifications** (Cryptoki mechanisms table, `PKCS11-Curr-v2.40` 
 | `CKM_ECDSA_SHA{1,224,256,384,512}` | v2.40 | ✅ (SHA-256/384/512 only) hash-then-sign in one call | ❌ (provider hashes client-side, then uses raw `CKM_ECDSA`) | — |
 | `CKM_DSA`<br>`CKM_DSA_SHA{1,224,256,384,512}` | v2.40 | ❌ | ❌ | not implemented (deprecated algorithm) |
 | `CKM_MD2_HMAC`<br>`CKM_MD5_HMAC`<br>`CKM_SHA_1_HMAC`<br>`CKM_SHA224_HMAC`<br>`CKM_SHA256_HMAC`<br>`CKM_SHA384_HMAC`<br>`CKM_SHA512_HMAC` | v2.40 | ❌ | ❌ | not implemented |
-| `CKM_AES_CMAC`<br>`CKM_AES_CMAC_GENERAL`<br>`CKM_DES3_CMAC`<br>`CKM_DES3_CMAC_GENERAL` | v2.40 | ❌ | ❌ | not implemented |
+| `CKM_AES_CMAC` | v2.40 | ✅ AES-128/192/256 through the HSM (`C_SignInit`/`C_Sign`, `C_VerifyInit`/`C_Verify`, 16-byte tag) when the AES key is HSM-resident | ✅ 16-byte tag through the KMIP `MAC` / `MACVerify` operations; the key needs the `MAC Generate` / `MAC Verify` usage bits | `CKM_AES_CMAC_GENERAL` not implemented |
+| `CKM_AES_GMAC` | v3.0 | ✅ AES-128/192/256 through the HSM with a 12-byte IV generated by the KMS (`CK_GCM_PARAMS`, 128-bit tag, no AAD); the KMIP `MAC` value is `IV ‖ tag` | ✅ `CK_GCM_PARAMS` with a caller 12-byte IV, 128-bit tag, no AAD; `C_Sign` data is the authenticated data and the signature is the 16-byte tag; computed through the KMIP `MAC` / `MACVerify` operations; the key needs the `MAC Generate` / `MAC Verify` usage bits (a FIPS build of the KMS refuses to sign with a caller IV; verifying with one works) | the IV must never repeat under one key |
+| `CKM_DES3_CMAC`<br>`CKM_DES3_CMAC_GENERAL` | v2.40 | ❌ | ❌ | not implemented |
 | `CKM_GOST3410_WITH_GOSTR3411` | v2.40 | ❌ | ❌ | not implemented (Russian GOST cryptosystem) |
 | `CKM_EDDSA` | v3.0 | ✅ Ed25519/Ed448 (`non-fips`), pure un-hashed signing (RFC 8032); `pParameter` omitted (`NULL`) to select plain `Ed25519`, not `Ed25519ctx` | ✅ Ed25519/Ed448, same pure un-hashed convention | capability-gated on the KMS side |
 | `C_MessageSignInit`<br>`C_SignMessage`<br>`C_MessageSignFinal` | v3.0 | ➖ | ✅ EdDSA (Ed25519/Ed448) only | provider-only concept (message-based split flow); not applicable to the KMS-as-consumer role |
@@ -785,8 +792,8 @@ v2.40 and v3.0 specifications** (Cryptoki mechanisms table, `PKCS11-Curr-v2.40` 
 
 | Function | Ver. | KMS server: parameters | `cosmian_pkcs11` | Notes |
 |---|---|---|---|---|
-| `C_MessageEncryptInit`<br>`C_EncryptMessage`<br>`C_MessageEncryptFinal` | v3.0 | ⚠️ AES-GCM, random 96-bit IV, **caller-supplied AAD supported** (unlike classic `CKM_AES_GCM` above), fixed 128-bit tag — implemented in `base_hsm`, not yet KMIP-reachable ([#1182](https://github.com/Cosmian/kms/issues/1182)) | ❌ | provider: `C_Message*` family present in the v3.0 function list but stubbed |
-| `C_MessageDecryptInit`<br>`C_DecryptMessage`<br>`C_MessageDecryptFinal` | v3.0 | ⚠️ same as above | ❌ | same as above |
+| `C_MessageEncryptInit`<br>`C_EncryptMessage`<br>`C_MessageEncryptFinal` | v3.0 | ⚠️ AES-GCM with HSM-generated 96-bit IV and fixed 128-bit tag; used for HSM AES-GCM KEK encryption, with classic AES-GCM fallback on failure | ❌ | provider: the v3.0 function family is listed but stubbed |
+| `C_MessageDecryptInit`<br>`C_DecryptMessage`<br>`C_MessageDecryptFinal` | v3.0 | ⚠️ AES-GCM with detached IV/tag; selected for HSM AES-GCM decryption when the full function family is available; falls back to classic AES-GCM only when init is refused as unsupported, other errors are returned without retry | ❌ | provider: the v3.0 function family is listed but stubbed |
 
 #### Session, object and interface management (v3.0 additions)
 
@@ -815,20 +822,14 @@ v3.0-only **mechanisms**, always attempted best-effort and never assumed present
   typed `CKK_GENERIC_SECRET`.
 - **Message-based AEAD** (`C_MessageEncryptInit`/`C_EncryptMessage`/...) for AES-GCM.
 
-Every one of these calls degrades gracefully: if the loaded library reports
-`CKR_MECHANISM_INVALID` or `CKR_MECHANISM_PARAM_INVALID`, the KMS treats the mechanism as
-simply unavailable on that library rather than surfacing a hard error, mirroring the
-additive philosophy of the capability probe. **KMIP reachability is currently limited to
-RSA `SignatureVerify`** — EdDSA/HKDF/message-AEAD are implemented and unit-tested at the
-`base_hsm` layer but not yet exposed through a KMIP operation end-to-end, since that
-requires expanding the `KeyType`/`HsmKeypairAlgorithm` enums (today limited to
-AES/RSA) — tracked as a dedicated follow-up ([#1182](https://github.com/Cosmian/kms/issues/1182)).
+These optional v3.0 operations are capability-gated. For HSM AES-GCM encryption, a failed message operation is followed by the classic PKCS#11 AES-GCM path; this is required for HSM AES-GCM KEK wrapping. HSM AES-GCM decryption selects the message API when its complete function family is available and falls back to classic AES-GCM only when message-decrypt initialization is refused as unsupported; other errors, including authentication failures, are returned without retry. EdDSA and HKDF remain implemented at the `base_hsm` layer but are not exposed as direct KMIP operations; they are tracked in the dedicated follow-up ([#1182](https://github.com/Cosmian/kms/issues/1182)).
 
 #### Validating v3.0 mechanisms: the Kryoptic test token
 
 No vendor HSM currently supported by Eviden KMS (SoftHSM2, Utimaco, Proteccio, Crypt2Pay,
-SmartCard HSM, AWS CloudHSM, Azure Cloud HSM) implements PKCS#11 v3.0, so none of them can exercise the mechanisms above —
-SoftHSM2's own v3 probe test only confirms the "not supported" degrade path.
+SmartCard HSM, AWS CloudHSM, Azure Cloud HSM) was validated here against the v3.0-only mechanisms above —
+SoftHSM2's own v3 probe test only confirms the "not supported" degrade path. Some of these profiles enable
+the v3.0 AES-GCM message API and fall back to classic AES-GCM when the library refuses it.
 
 The v3.0 code paths are validated against
 [`kryoptic`](https://github.com/latchset/kryoptic) — a Rust PKCS#11 v3.0 software token
@@ -845,7 +846,7 @@ and locates the SoftHSM2 library). The mise task exports the resulting cdylib pa
 `kryoptic`'s own `standard` feature (EdDSA, HKDF, etc.) requires OpenSSL >= 3.2.0, which is
 newer than the system OpenSSL on some CI runners/dev machines (e.g. Ubuntu 22.04/24.04 ship
 3.0.x). Rather than depend on whatever OpenSSL happens to be installed, `kryoptic_build_cdylib`
-first builds this workspace's own OpenSSL 3.6.2 (`crate/crypto/build.rs`, if not already built)
+first builds this workspace's own OpenSSL 3.6.5 (`crate/crypto/build.rs`, if not already built)
 and points `kryoptic`'s pkg-config-based OpenSSL discovery at it via `PKG_CONFIG_PATH` — so the
 token always builds against the exact same, known-good OpenSSL version this workspace already
 uses, on every machine.
@@ -853,7 +854,7 @@ uses, on every machine.
 Run it locally with:
 
 ```shell
-mise run test:hsm-kryoptic --variant fips
+mise run test:hsm:kryoptic --variant fips
 ```
 
 `crate/hsm/kryoptic/src/tests.rs::test_hsm_kryoptic_all` provisions a fresh Kryoptic token
@@ -861,8 +862,8 @@ mise run test:hsm-kryoptic --variant fips
 (`crate/hsm/base_hsm/src/tests_shared.rs`) against it, including the v3.0 checks: a populated
 `C_GetInterfaceList` result, an EdDSA sign/verify round trip, an HKDF key derivation, and a
 message-based AES-GCM round trip. The task then runs the KMS server HSM tests against the same
-token. It runs in CI as the `kryoptic` entry of the `hsm` job's matrix in
-`.github/workflows/test_all.yml`, for both the fips and non-fips variants.
+token. It runs in CI with the `hsm` group (`test-hsm` job in
+`.github/workflows/test_all.yml`).
 
 Craton HSM (`craton-co/craton-hsm-core`) was also evaluated as a candidate v3.0 conformance
 oracle: it is a pure-Rust PKCS#11 v3.0 library with post-quantum algorithm support, but as of

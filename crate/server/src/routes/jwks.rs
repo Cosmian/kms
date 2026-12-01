@@ -96,7 +96,7 @@ pub(crate) async fn get_jwks(req: HttpRequest, kms: Data<Arc<KMS>>) -> KResult<H
     if truncated {
         warn!(
             "JWKS response truncated: more than {} eligible public keys found",
-            kms.params.jwks_endpoint.jwks_endpoint_max_keys
+            kms.params.jwks_endpoint.max_keys
         );
         response.insert_header(("X-JWKS-Truncated", "true"));
     }
@@ -105,7 +105,7 @@ pub(crate) async fn get_jwks(req: HttpRequest, kms: Data<Arc<KMS>>) -> KResult<H
 
 /// Build the JWK Set and a boolean indicating whether the result was truncated.
 async fn build_jwk_set(kms: &KMS) -> KResult<(RawJwkSet, bool)> {
-    let max_keys = kms.params.jwks_endpoint.jwks_endpoint_max_keys;
+    let max_keys = kms.params.jwks_endpoint.max_keys;
     let (objects, truncated) = Box::pin(discover_eligible_public_keys(kms, max_keys)).await?;
 
     let mut keys = Vec::with_capacity(objects.len());
@@ -191,7 +191,7 @@ async fn discover_eligible_public_keys(
 /// Returns `Ok(None)` for key types not representable in RFC 7517
 /// (e.g., Ed448, which is absent from the `jsonwebtoken` crate's
 /// `EllipticCurve` enum).
-fn object_to_jwk(
+pub(crate) fn object_to_jwk(
     uid: &str,
     object: &Object,
     attributes: &Attributes,
@@ -207,7 +207,6 @@ fn object_to_jwk(
     match pkey.id() {
         Id::RSA => rsa_to_jwk(uid, &pkey, usage_mask).map(|jwk| to_json_value(uid, &jwk)),
         Id::EC => Ok(ec_to_jwk(uid, &pkey, usage_mask)?.and_then(|jwk| to_json_value(uid, &jwk))),
-        #[cfg(feature = "non-fips")]
         Id::ED25519 => Ok(eddsa_to_jwk(uid, &pkey)?.and_then(|jwk| to_json_value(uid, &jwk))),
         #[cfg(feature = "non-fips")]
         Id::X25519 => x25519_to_jwk(uid, &pkey),
@@ -388,12 +387,11 @@ fn ec_to_jwk(
     }))
 }
 
-/// Serialize an Ed25519 public key to JWK (OKP, non-FIPS only).
+/// Serialize an Ed25519 public key to JWK (OKP).
 ///
 /// Uses the raw public key bytes (RFC 8037 §2): 32 bytes for Ed25519.
 /// Ed448 is not supported because `jsonwebtoken` v10 lacks the `Ed448` variant
 /// in its [`EllipticCurve`] enum; those keys are silently skipped.
-#[cfg(feature = "non-fips")]
 fn eddsa_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Option<Jwk>> {
     use jsonwebtoken::jwk::{OctetKeyPairParameters, OctetKeyPairType};
 
@@ -444,7 +442,10 @@ fn x25519_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Option<serde_json::V
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic_in_result_fn)]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result-returning tests assert with assert!/assert_eq!"
+)]
 mod tests {
 
     use cosmian_kms_access::access::Access;

@@ -56,40 +56,37 @@ pub fn ecdsa_verify(
     // (BIP-62), which OpenSSL would accept.
     #[cfg(feature = "non-fips")]
     {
-        if dsa == DigitalSignatureAlgorithm::ECDSAWithSHA256 && is_digested {
-            if let Ok(ec_key) = verification_key.ec_key() {
-                if ec_key.group().curve_name() == Some(openssl::nid::Nid::SECP256K1) {
-                    if data.len() != VERIFY_256_DATA_LENGTH {
-                        return Err(CryptoError::InvalidSize(format!(
-                            "SHA-256 digest for verify must be exactly {} bytes, is {} bytes.",
-                            VERIFY_256_DATA_LENGTH,
-                            data.len()
-                        )));
-                    }
-                    let mut ctx = BigNumContext::new()?;
-                    let pub_key_sec1 = ec_key.public_key().to_bytes(
-                        ec_key.group(),
-                        openssl::ec::PointConversionForm::UNCOMPRESSED,
-                        &mut ctx,
-                    )?;
-                    let verifying_key =
-                        K256VerifyingKey::from_sec1_bytes(&pub_key_sec1).map_err(|e| {
-                            CryptoError::ConversionError(format!(
-                                "Verify - invalid K256 public key: {e}"
-                            ))
-                        })?;
-                    // A malformed/undecodable `signature` is attacker-controlled input, not
-                    // a server-side error: per KMIP semantics (and PKCS#11's CKR_SIGNATURE_INVALID
-                    // contract), it must yield ValidityIndicator::Invalid, not propagate as Err.
-                    let is_valid = K256Signature::from_der(signature)
-                        .is_ok_and(|sig| verifying_key.verify_prehash(data, &sig).is_ok());
-                    return Ok(if is_valid {
-                        ValidityIndicator::Valid
-                    } else {
-                        ValidityIndicator::Invalid
-                    });
-                }
+        if dsa == DigitalSignatureAlgorithm::ECDSAWithSHA256
+            && is_digested
+            && let Ok(ec_key) = verification_key.ec_key()
+            && ec_key.group().curve_name() == Some(openssl::nid::Nid::SECP256K1)
+        {
+            if data.len() != VERIFY_256_DATA_LENGTH {
+                return Err(CryptoError::InvalidSize(format!(
+                    "SHA-256 digest for verify must be exactly {} bytes, is {} bytes.",
+                    VERIFY_256_DATA_LENGTH,
+                    data.len()
+                )));
             }
+            let mut ctx = BigNumContext::new()?;
+            let pub_key_sec1 = ec_key.public_key().to_bytes(
+                ec_key.group(),
+                openssl::ec::PointConversionForm::UNCOMPRESSED,
+                &mut ctx,
+            )?;
+            let verifying_key = K256VerifyingKey::from_sec1_bytes(&pub_key_sec1).map_err(|e| {
+                CryptoError::ConversionError(format!("Verify - invalid K256 public key: {e}"))
+            })?;
+            // A malformed/undecodable `signature` is attacker-controlled input, not
+            // a server-side error: per KMIP semantics (and PKCS#11's CKR_SIGNATURE_INVALID
+            // contract), it must yield ValidityIndicator::Invalid, not propagate as Err.
+            let is_valid = K256Signature::from_der(signature)
+                .is_ok_and(|sig| verifying_key.verify_prehash(data, &sig).is_ok());
+            return Ok(if is_valid {
+                ValidityIndicator::Valid
+            } else {
+                ValidityIndicator::Invalid
+            });
         }
     }
 
@@ -99,20 +96,18 @@ pub fn ecdsa_verify(
     // with verify_oneshot still applies the algorithm-default hash, so ECDSA_verify of a
     // raw digest would fail.  EcdsaSig::verify maps to ECDSA_do_verify and takes the
     // digest bytes directly without any additional hashing.
-    if is_digested {
-        if let Ok(ec_key) = verification_key.ec_key() {
-            // As above: a malformed `signature` (bad DER, or one OpenSSL otherwise rejects
-            // during verification) must map to Invalid, not an operation error.
-            let is_valid = openssl::ecdsa::EcdsaSig::from_der(signature)
-                .ok()
-                .and_then(|ecdsa_sig| ecdsa_sig.verify(data, &ec_key).ok())
-                .unwrap_or(false);
-            return Ok(if is_valid {
-                ValidityIndicator::Valid
-            } else {
-                ValidityIndicator::Invalid
-            });
-        }
+    if is_digested && let Ok(ec_key) = verification_key.ec_key() {
+        // As above: a malformed `signature` (bad DER, or one OpenSSL otherwise rejects
+        // during verification) must map to Invalid, not an operation error.
+        let is_valid = openssl::ecdsa::EcdsaSig::from_der(signature)
+            .ok()
+            .and_then(|ecdsa_sig| ecdsa_sig.verify(data, &ec_key).ok())
+            .unwrap_or(false);
+        return Ok(if is_valid {
+            ValidityIndicator::Valid
+        } else {
+            ValidityIndicator::Invalid
+        });
     }
 
     let mut verifier = if is_digested {
@@ -146,7 +141,6 @@ pub fn ed_verify(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     #[cfg(feature = "non-fips")]
     use {
         super::*, crate::crypto::elliptic_curves::operation::ecdsa_sign,
@@ -232,5 +226,124 @@ mod test {
                 "ECDSA signature must verify for digest data"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod official_vectors {
+    use openssl::{
+        bn::BigNumContext,
+        ec::{EcGroup, EcKey, EcPoint},
+        error::ErrorStack,
+        nid::Nid,
+        pkey::Id,
+    };
+
+    use super::{
+        CryptoResult, CryptographicParameters, PKey, Public, ValidityIndicator, ecdsa_verify,
+        ed_verify,
+    };
+    use crate::kat_vectors::{EcdsaVerifyGroup, EddsaGroup};
+
+    fn curve_nid(curve: &str) -> Nid {
+        match curve {
+            "P-256" => Nid::X9_62_PRIME256V1,
+            "P-384" => Nid::SECP384R1,
+            "P-521" => Nid::SECP521R1,
+            "secp256k1" => Nid::SECP256K1,
+            other => panic!("unknown curve {other}"),
+        }
+    }
+
+    /// Build an uncompressed-point EC public key; `Err` if the point is not on the curve.
+    fn ec_public(curve: &str, point: &[u8]) -> Result<PKey<Public>, ErrorStack> {
+        let group = EcGroup::from_curve_name(curve_nid(curve))?;
+        let mut ctx = BigNumContext::new()?;
+        let point = EcPoint::from_bytes(&group, point, &mut ctx)?;
+        PKey::from_ec_key(EcKey::from_public_key(&group, &point)?)
+    }
+
+    /// A valid record must verify; an invalid one must be `Invalid` or an error.
+    fn assert_verdict(
+        verdict: CryptoResult<ValidityIndicator>,
+        valid: bool,
+        id: &str,
+        source: &str,
+    ) {
+        if valid {
+            assert_eq!(
+                verdict.unwrap_or_else(|e| panic!("{id} ({source}): {e}")),
+                ValidityIndicator::Valid,
+                "{id} ({source})"
+            );
+        } else {
+            assert!(
+                !matches!(verdict, Ok(ValidityIndicator::Valid)),
+                "{id} ({source}): invalid record verified"
+            );
+        }
+    }
+
+    fn check_ecdsa_groups(groups: &[EcdsaVerifyGroup]) {
+        for g in groups {
+            let pk = ec_public(&g.curve, &g.public);
+            let params = CryptographicParameters {
+                hashing_algorithm: Some(g.hash),
+                ..Default::default()
+            };
+            for t in &g.tests {
+                // An unbuildable public key (point off the curve) counts as a rejection.
+                let Ok(pk) = &pk else {
+                    assert!(!t.valid, "{} ({}): valid record, bad key", t.id, g.source);
+                    continue;
+                };
+                assert_verdict(
+                    ecdsa_verify(pk, &t.msg, &t.sig, &params, false),
+                    t.valid,
+                    &t.id,
+                    &g.source,
+                );
+            }
+        }
+    }
+
+    fn check_eddsa_groups(groups: &[EddsaGroup], id: Id) {
+        for g in groups {
+            let pk = PKey::public_key_from_raw_bytes(&g.public, id);
+            for t in &g.tests {
+                let Ok(pk) = &pk else {
+                    assert!(!t.valid, "{} ({}): valid record, bad key", t.id, g.source);
+                    continue;
+                };
+                assert_verdict(ed_verify(pk, &t.msg, &t.sig), t.valid, &t.id, &g.source);
+            }
+        }
+    }
+
+    #[test]
+    fn test_ecdsa_verify_official_vectors() {
+        #[cfg(not(feature = "non-fips"))]
+        openssl::provider::Provider::load(None, "fips").unwrap();
+
+        check_ecdsa_groups(&crate::kat_vectors::ecdsa_verify_groups().unwrap());
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn test_ecdsa_secp256k1_verify_official_vectors() {
+        check_ecdsa_groups(&crate::kat_vectors::ecdsa_secp256k1_verify_groups().unwrap());
+    }
+
+    #[test]
+    fn test_ed25519_official_vectors() {
+        #[cfg(not(feature = "non-fips"))]
+        openssl::provider::Provider::load(None, "fips").unwrap();
+
+        check_eddsa_groups(&crate::kat_vectors::ed25519_groups().unwrap(), Id::ED25519);
+    }
+
+    #[test]
+    fn test_ed448_official_vectors() {
+        check_eddsa_groups(&crate::kat_vectors::ed448_groups().unwrap(), Id::ED448);
     }
 }

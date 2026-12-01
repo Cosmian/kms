@@ -21,6 +21,8 @@ Regarding OpenSSL `PKey` types, they are being zeroized by OpenSSL itself, which
 > OpenSSL library \[...].
 > [source](https://github.com/sfackler/rust-openssl/issues/2147)
 
+![Zeroization: byte arrays and OpenSSL keys are wiped when dropped](diagrams/zeroization_overview.svg)
+
 ## Regulatory Compliance
 
 Eviden KMS thus adheres to relevant industry standards and regulatory requirements concerning data

@@ -8,6 +8,8 @@
 **Auditor(s)**: GitHub Copilot (automated static analysis)
 **Status**: ⚠️ Incomplete — 2 check(s) FAILED (audit.sh ran 2026-08-18)
 
+<!-- diagrams: none: audit plan and findings report (tool table, command steps, finding tables), no architecture or interaction flow to draw -->
+
 ## Tools available during this audit
 
 | Tool | Version | Status | Notes |

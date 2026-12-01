@@ -24,33 +24,110 @@ use crate::{
     pkcs11_v3::{self, CkInterface, InterfaceDescriptor},
 };
 
-/// Symbolic name of a PKCS#11 return value, for error messages.
+/// Symbolic name of a PKCS#11 return value, for error messages. Covers every standard
+/// `CKR_*` code of the `pkcs11-sys` bindings; vendor-defined codes (>= `CKR_VENDOR_DEFINED`)
+/// and anything else report as `CKR_UNKNOWN`.
 #[must_use]
 pub const fn pkcs11_return_code_name(rv: pkcs11_sys::CK_RV) -> &'static str {
     match rv {
-        0x0000_0000 => "CKR_OK",
-        0x0000_0002 => "CKR_HOST_MEMORY",
-        0x0000_0003 => "CKR_SLOT_ID_INVALID",
-        0x0000_0005 => "CKR_GENERAL_ERROR",
-        0x0000_0006 => "CKR_FUNCTION_FAILED",
-        0x0000_0007 => "CKR_ARGUMENTS_BAD",
-        0x0000_000a => "CKR_CANT_LOCK",
-        0x0000_0030 => "CKR_DEVICE_ERROR",
-        0x0000_0013 => "CKR_ATTRIBUTE_VALUE_INVALID",
-        0x0000_001b => "CKR_ACTION_PROHIBITED",
-        0x0000_0031 => "CKR_DEVICE_MEMORY (HSM storage full)",
-        0x0000_0062 => "CKR_KEY_SIZE_RANGE",
-        0x0000_00d1 => "CKR_TEMPLATE_INCONSISTENT",
-        0x0000_0100 => "CKR_USER_ALREADY_LOGGED_IN",
-        0x0000_0032 => "CKR_DEVICE_REMOVED",
-        0x0000_0054 => "CKR_FUNCTION_NOT_SUPPORTED",
-        0x0000_00e0 => "CKR_TOKEN_NOT_PRESENT",
-        0x0000_00e1 => "CKR_TOKEN_NOT_RECOGNIZED",
-        0x0000_00e2 => "CKR_TOKEN_WRITE_PROTECTED",
-        0x0000_00a0 => "CKR_PIN_INCORRECT",
-        0x0000_0101 => "CKR_USER_NOT_LOGGED_IN",
-        0x0000_0190 => "CKR_CRYPTOKI_NOT_INITIALIZED",
-        0x0000_0191 => "CKR_CRYPTOKI_ALREADY_INITIALIZED",
+        pkcs11_sys::CKR_OK => "CKR_OK",
+        pkcs11_sys::CKR_CANCEL => "CKR_CANCEL",
+        pkcs11_sys::CKR_HOST_MEMORY => "CKR_HOST_MEMORY",
+        pkcs11_sys::CKR_SLOT_ID_INVALID => "CKR_SLOT_ID_INVALID",
+        pkcs11_sys::CKR_GENERAL_ERROR => "CKR_GENERAL_ERROR",
+        pkcs11_sys::CKR_FUNCTION_FAILED => "CKR_FUNCTION_FAILED",
+        pkcs11_sys::CKR_ARGUMENTS_BAD => "CKR_ARGUMENTS_BAD",
+        pkcs11_sys::CKR_NO_EVENT => "CKR_NO_EVENT",
+        pkcs11_sys::CKR_NEED_TO_CREATE_THREADS => "CKR_NEED_TO_CREATE_THREADS",
+        pkcs11_sys::CKR_CANT_LOCK => "CKR_CANT_LOCK",
+        pkcs11_sys::CKR_ATTRIBUTE_READ_ONLY => "CKR_ATTRIBUTE_READ_ONLY",
+        pkcs11_sys::CKR_ATTRIBUTE_SENSITIVE => "CKR_ATTRIBUTE_SENSITIVE",
+        pkcs11_sys::CKR_ATTRIBUTE_TYPE_INVALID => "CKR_ATTRIBUTE_TYPE_INVALID",
+        pkcs11_sys::CKR_ATTRIBUTE_VALUE_INVALID => "CKR_ATTRIBUTE_VALUE_INVALID",
+        pkcs11_sys::CKR_ACTION_PROHIBITED => "CKR_ACTION_PROHIBITED",
+        pkcs11_sys::CKR_DATA_INVALID => "CKR_DATA_INVALID",
+        pkcs11_sys::CKR_DATA_LEN_RANGE => "CKR_DATA_LEN_RANGE",
+        pkcs11_sys::CKR_DEVICE_ERROR => "CKR_DEVICE_ERROR",
+        pkcs11_sys::CKR_DEVICE_MEMORY => "CKR_DEVICE_MEMORY (HSM storage full)",
+        pkcs11_sys::CKR_DEVICE_REMOVED => "CKR_DEVICE_REMOVED",
+        pkcs11_sys::CKR_ENCRYPTED_DATA_INVALID => "CKR_ENCRYPTED_DATA_INVALID",
+        pkcs11_sys::CKR_ENCRYPTED_DATA_LEN_RANGE => "CKR_ENCRYPTED_DATA_LEN_RANGE",
+        pkcs11_sys::CKR_AEAD_DECRYPT_FAILED => "CKR_AEAD_DECRYPT_FAILED",
+        pkcs11_sys::CKR_FUNCTION_CANCELED => "CKR_FUNCTION_CANCELED",
+        pkcs11_sys::CKR_FUNCTION_NOT_PARALLEL => "CKR_FUNCTION_NOT_PARALLEL",
+        pkcs11_sys::CKR_FUNCTION_NOT_SUPPORTED => "CKR_FUNCTION_NOT_SUPPORTED",
+        pkcs11_sys::CKR_KEY_HANDLE_INVALID => "CKR_KEY_HANDLE_INVALID",
+        pkcs11_sys::CKR_KEY_SIZE_RANGE => "CKR_KEY_SIZE_RANGE",
+        pkcs11_sys::CKR_KEY_TYPE_INCONSISTENT => "CKR_KEY_TYPE_INCONSISTENT",
+        pkcs11_sys::CKR_KEY_NOT_NEEDED => "CKR_KEY_NOT_NEEDED",
+        pkcs11_sys::CKR_KEY_CHANGED => "CKR_KEY_CHANGED",
+        pkcs11_sys::CKR_KEY_NEEDED => "CKR_KEY_NEEDED",
+        pkcs11_sys::CKR_KEY_INDIGESTIBLE => "CKR_KEY_INDIGESTIBLE",
+        pkcs11_sys::CKR_KEY_FUNCTION_NOT_PERMITTED => "CKR_KEY_FUNCTION_NOT_PERMITTED",
+        pkcs11_sys::CKR_KEY_NOT_WRAPPABLE => "CKR_KEY_NOT_WRAPPABLE",
+        pkcs11_sys::CKR_KEY_UNEXTRACTABLE => "CKR_KEY_UNEXTRACTABLE",
+        pkcs11_sys::CKR_MECHANISM_INVALID => "CKR_MECHANISM_INVALID",
+        pkcs11_sys::CKR_MECHANISM_PARAM_INVALID => "CKR_MECHANISM_PARAM_INVALID",
+        pkcs11_sys::CKR_OBJECT_HANDLE_INVALID => "CKR_OBJECT_HANDLE_INVALID",
+        pkcs11_sys::CKR_OPERATION_ACTIVE => "CKR_OPERATION_ACTIVE",
+        pkcs11_sys::CKR_OPERATION_NOT_INITIALIZED => "CKR_OPERATION_NOT_INITIALIZED",
+        pkcs11_sys::CKR_PIN_INCORRECT => "CKR_PIN_INCORRECT",
+        pkcs11_sys::CKR_PIN_INVALID => "CKR_PIN_INVALID",
+        pkcs11_sys::CKR_PIN_LEN_RANGE => "CKR_PIN_LEN_RANGE",
+        pkcs11_sys::CKR_PIN_EXPIRED => "CKR_PIN_EXPIRED",
+        pkcs11_sys::CKR_PIN_LOCKED => "CKR_PIN_LOCKED",
+        pkcs11_sys::CKR_SESSION_CLOSED => "CKR_SESSION_CLOSED",
+        pkcs11_sys::CKR_SESSION_COUNT => "CKR_SESSION_COUNT",
+        pkcs11_sys::CKR_SESSION_HANDLE_INVALID => "CKR_SESSION_HANDLE_INVALID",
+        pkcs11_sys::CKR_SESSION_PARALLEL_NOT_SUPPORTED => "CKR_SESSION_PARALLEL_NOT_SUPPORTED",
+        pkcs11_sys::CKR_SESSION_READ_ONLY => "CKR_SESSION_READ_ONLY",
+        pkcs11_sys::CKR_SESSION_EXISTS => "CKR_SESSION_EXISTS",
+        pkcs11_sys::CKR_SESSION_READ_ONLY_EXISTS => "CKR_SESSION_READ_ONLY_EXISTS",
+        pkcs11_sys::CKR_SESSION_READ_WRITE_SO_EXISTS => "CKR_SESSION_READ_WRITE_SO_EXISTS",
+        pkcs11_sys::CKR_SIGNATURE_INVALID => "CKR_SIGNATURE_INVALID",
+        pkcs11_sys::CKR_SIGNATURE_LEN_RANGE => "CKR_SIGNATURE_LEN_RANGE",
+        pkcs11_sys::CKR_TEMPLATE_INCOMPLETE => "CKR_TEMPLATE_INCOMPLETE",
+        pkcs11_sys::CKR_TEMPLATE_INCONSISTENT => "CKR_TEMPLATE_INCONSISTENT",
+        pkcs11_sys::CKR_TOKEN_NOT_PRESENT => "CKR_TOKEN_NOT_PRESENT",
+        pkcs11_sys::CKR_TOKEN_NOT_RECOGNIZED => "CKR_TOKEN_NOT_RECOGNIZED",
+        pkcs11_sys::CKR_TOKEN_WRITE_PROTECTED => "CKR_TOKEN_WRITE_PROTECTED",
+        pkcs11_sys::CKR_UNWRAPPING_KEY_HANDLE_INVALID => "CKR_UNWRAPPING_KEY_HANDLE_INVALID",
+        pkcs11_sys::CKR_UNWRAPPING_KEY_SIZE_RANGE => "CKR_UNWRAPPING_KEY_SIZE_RANGE",
+        pkcs11_sys::CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT => "CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT",
+        pkcs11_sys::CKR_USER_ALREADY_LOGGED_IN => "CKR_USER_ALREADY_LOGGED_IN",
+        pkcs11_sys::CKR_USER_NOT_LOGGED_IN => "CKR_USER_NOT_LOGGED_IN",
+        pkcs11_sys::CKR_USER_PIN_NOT_INITIALIZED => "CKR_USER_PIN_NOT_INITIALIZED",
+        pkcs11_sys::CKR_USER_TYPE_INVALID => "CKR_USER_TYPE_INVALID",
+        pkcs11_sys::CKR_USER_ANOTHER_ALREADY_LOGGED_IN => "CKR_USER_ANOTHER_ALREADY_LOGGED_IN",
+        pkcs11_sys::CKR_USER_TOO_MANY_TYPES => "CKR_USER_TOO_MANY_TYPES",
+        pkcs11_sys::CKR_WRAPPED_KEY_INVALID => "CKR_WRAPPED_KEY_INVALID",
+        pkcs11_sys::CKR_WRAPPED_KEY_LEN_RANGE => "CKR_WRAPPED_KEY_LEN_RANGE",
+        pkcs11_sys::CKR_WRAPPING_KEY_HANDLE_INVALID => "CKR_WRAPPING_KEY_HANDLE_INVALID",
+        pkcs11_sys::CKR_WRAPPING_KEY_SIZE_RANGE => "CKR_WRAPPING_KEY_SIZE_RANGE",
+        pkcs11_sys::CKR_WRAPPING_KEY_TYPE_INCONSISTENT => "CKR_WRAPPING_KEY_TYPE_INCONSISTENT",
+        pkcs11_sys::CKR_RANDOM_SEED_NOT_SUPPORTED => "CKR_RANDOM_SEED_NOT_SUPPORTED",
+        pkcs11_sys::CKR_RANDOM_NO_RNG => "CKR_RANDOM_NO_RNG",
+        pkcs11_sys::CKR_DOMAIN_PARAMS_INVALID => "CKR_DOMAIN_PARAMS_INVALID",
+        pkcs11_sys::CKR_CURVE_NOT_SUPPORTED => "CKR_CURVE_NOT_SUPPORTED",
+        pkcs11_sys::CKR_BUFFER_TOO_SMALL => "CKR_BUFFER_TOO_SMALL",
+        pkcs11_sys::CKR_SAVED_STATE_INVALID => "CKR_SAVED_STATE_INVALID",
+        pkcs11_sys::CKR_INFORMATION_SENSITIVE => "CKR_INFORMATION_SENSITIVE",
+        pkcs11_sys::CKR_STATE_UNSAVEABLE => "CKR_STATE_UNSAVEABLE",
+        pkcs11_sys::CKR_CRYPTOKI_NOT_INITIALIZED => "CKR_CRYPTOKI_NOT_INITIALIZED",
+        pkcs11_sys::CKR_CRYPTOKI_ALREADY_INITIALIZED => "CKR_CRYPTOKI_ALREADY_INITIALIZED",
+        pkcs11_sys::CKR_MUTEX_BAD => "CKR_MUTEX_BAD",
+        pkcs11_sys::CKR_MUTEX_NOT_LOCKED => "CKR_MUTEX_NOT_LOCKED",
+        pkcs11_sys::CKR_NEW_PIN_MODE => "CKR_NEW_PIN_MODE",
+        pkcs11_sys::CKR_NEXT_OTP => "CKR_NEXT_OTP",
+        pkcs11_sys::CKR_EXCEEDED_MAX_ITERATIONS => "CKR_EXCEEDED_MAX_ITERATIONS",
+        pkcs11_sys::CKR_FIPS_SELF_TEST_FAILED => "CKR_FIPS_SELF_TEST_FAILED",
+        pkcs11_sys::CKR_LIBRARY_LOAD_FAILED => "CKR_LIBRARY_LOAD_FAILED",
+        pkcs11_sys::CKR_PIN_TOO_WEAK => "CKR_PIN_TOO_WEAK",
+        pkcs11_sys::CKR_PUBLIC_KEY_INVALID => "CKR_PUBLIC_KEY_INVALID",
+        pkcs11_sys::CKR_FUNCTION_REJECTED => "CKR_FUNCTION_REJECTED",
+        pkcs11_sys::CKR_TOKEN_RESOURCE_EXCEEDED => "CKR_TOKEN_RESOURCE_EXCEEDED",
+        pkcs11_sys::CKR_OPERATION_CANCEL_FAILED => "CKR_OPERATION_CANCEL_FAILED",
+        pkcs11_sys::CKR_KEY_EXHAUSTED => "CKR_KEY_EXHAUSTED",
         _ => "CKR_UNKNOWN",
     }
 }
@@ -99,7 +176,10 @@ const MAX_PLAUSIBLE_PKCS11_V3_INTERFACES: pkcs11_sys::CK_ULONG = 4096;
 /// Operations return `PResult<T>`, which is a custom result type for handling
 /// HSM-specific errors. Failed operations typically return `PError` variants
 /// with descriptive error messages.
-#[expect(non_snake_case)]
+#[expect(
+    non_snake_case,
+    reason = "fields mirror the PKCS#11 C_* function names"
+)]
 pub struct HsmLib {
     library: Option<Library>,
     skip_finalize_on_drop: bool,
@@ -231,7 +311,8 @@ impl HsmLib {
     where
         P: AsRef<std::ffi::OsStr>,
     {
-        #[expect(unsafe_code)]
+        isolate_backend_openssl_env();
+        #[expect(unsafe_code, reason = "dynamic library loading and PKCS#11 symbol FFI")]
         unsafe {
             let library = Library::new(path)?;
 
@@ -409,7 +490,10 @@ impl HsmLib {
             flags: CKF_OS_LOCKING_OK,
             pReserved: ptr::null_mut(),
         };
-        #[expect(unsafe_code)]
+        #[expect(
+            unsafe_code,
+            reason = "PKCS#11 C function-pointer call through the loaded HSM library"
+        )]
         let rv = match hsm_lib.C_Initialize {
             Some(func) => unsafe {
                 func(
@@ -456,22 +540,13 @@ impl HsmLib {
     /// Get PKCS#11 info as raw bytes.
     ///
     /// This method calls `C_GetInfo` and returns the raw `CK_INFO` structure
-    /// serialized as bytes for KMIP PKCS#11 operations.
+    /// serialized in its native layout for KMIP PKCS#11 operations, with zeroed padding.
     pub fn get_info(&self) -> HResult<Vec<u8>> {
         use pkcs11_sys::CK_INFO;
         let mut info = CK_INFO::default();
         hsm_call!(self, "Failed getting HSM info", C_GetInfo, &raw mut info);
 
-        // Serialize CK_INFO struct to bytes
-        // SAFETY: CK_INFO is a repr(C) struct with fixed layout
-        #[expect(unsafe_code)]
-        unsafe {
-            let bytes = std::slice::from_raw_parts(
-                (&raw const info).cast::<u8>(),
-                std::mem::size_of::<CK_INFO>(),
-            );
-            Ok(bytes.to_vec())
-        }
+        Ok(ck_info_bytes(&info))
     }
 
     /// Get PKCS#11 info as Info struct.
@@ -515,7 +590,10 @@ impl HsmLib {
         // existing two-call convention already used for `C_GetMechanismList` elsewhere
         // in this crate.
         let mut count: pkcs11_sys::CK_ULONG = 0;
-        #[expect(unsafe_code)]
+        #[expect(
+            unsafe_code,
+            reason = "PKCS#11 C function-pointer call through the loaded HSM library"
+        )]
         // SAFETY: `get_interface_list` was resolved from the loaded library and matches
         // the documented `C_GetInterfaceList` signature. Passing a null buffer pointer
         // with a valid `&mut count` out-parameter is the standard PKCS#11 two-call
@@ -547,7 +625,10 @@ impl HsmLib {
         })?;
 
         let mut buffer = vec![CkInterface::default(); count_usize];
-        #[expect(unsafe_code)]
+        #[expect(
+            unsafe_code,
+            reason = "PKCS#11 C function-pointer call through the loaded HSM library"
+        )]
         // SAFETY: `buffer` was allocated using the exact count returned by the first
         // call, as required by the PKCS#11 v3.0 specification for `C_GetInterfaceList`.
         let rv = unsafe { get_interface_list(buffer.as_mut_ptr(), &raw mut count) };
@@ -691,6 +772,134 @@ impl Drop for HsmLib {
             drop(self.finalize());
             drop(self.library.take());
         }
+    }
+}
+
+/// Hides the KMS's `OPENSSL_CONF` from an msvcrt-based (mingw-built) PKCS#11 library about to be
+/// loaded in-process.
+///
+/// A FIPS KMS on Windows activates the OpenSSL FIPS provider (`fips.dll`) through
+/// `OPENSSL_CONF`. An OpenSSL-based PKCS#11 library in the same process (`SoftHSM2`, also the
+/// backend of the Idemia SPHERE simulator) reads that variable too, loads the very same
+/// `fips.dll` with its own libcrypto, and the shared module state breaks it: `SoftHSM2` then
+/// answers `CKR_PIN_INCORRECT` at login. A mingw-built library reads its environment from
+/// `msvcrt.dll`'s private copy, so the variable is removed there only; `_putenv` also updates the
+/// process environment, which is restored right after, so the KMS (whose provider was loaded at
+/// startup) keeps seeing it. The library then falls back to OpenSSL's default configuration.
+/// Libraries built against the UCRT or MSVC runtime, or not based on OpenSSL, are unaffected.
+#[cfg(all(windows, not(feature = "non-fips")))]
+fn isolate_backend_openssl_env() {
+    let Some(conf) = std::env::var_os("OPENSSL_CONF") else {
+        return;
+    };
+    if let Err(e) = msvcrt_putenv(c"OPENSSL_CONF=") {
+        warn!("could not hide OPENSSL_CONF from msvcrt-based PKCS#11 libraries: {e}");
+    }
+    restore_process_env("OPENSSL_CONF", &conf);
+}
+
+/// See the Windows FIPS variant: elsewhere the KMS and the PKCS#11 library share one C runtime
+/// environment, or no FIPS provider is configured, and there is nothing to isolate.
+#[cfg(not(all(windows, not(feature = "non-fips"))))]
+const fn isolate_backend_openssl_env() {}
+
+/// Calls `_putenv(assignment)` in `msvcrt.dll`, which stays loaded so that the change persists
+/// until the PKCS#11 library binds to it.
+#[cfg(all(windows, not(feature = "non-fips")))]
+#[expect(
+    unsafe_code,
+    reason = "loading msvcrt.dll and calling its `_putenv` through FFI"
+)]
+fn msvcrt_putenv(assignment: &'static std::ffi::CStr) -> HResult<()> {
+    // SAFETY: msvcrt.dll is a Windows system library; loading it runs no initializer with
+    // preconditions on the caller.
+    let crt = unsafe { Library::new("msvcrt.dll") }?;
+    // SAFETY: every msvcrt.dll exports `_putenv` as `int _putenv(const char *)` (cdecl, which is
+    // the C ABI on x64).
+    let put_env = unsafe {
+        *crt.get::<unsafe extern "C" fn(*const std::ffi::c_char) -> std::ffi::c_int>(b"_putenv\0")?
+    };
+    // Keep msvcrt.dll loaded: unloading it could drop the edited environment copy.
+    std::mem::forget(crt);
+    // SAFETY: `assignment` is a NUL-terminated `'static` string, and `put_env` points into
+    // msvcrt.dll, which is never unloaded (see above). `_putenv` serializes on msvcrt's
+    // environment lock.
+    let rc = unsafe { put_env(assignment.as_ptr()) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(crate::HError::Default(format!(
+            "msvcrt _putenv({assignment:?}) failed with {rc}"
+        )))
+    }
+}
+
+/// Sets `name` back to `value` in the process environment after msvcrt's `_putenv` removed it
+/// there too.
+#[cfg(all(windows, not(feature = "non-fips")))]
+#[expect(
+    unsafe_code,
+    reason = "`std::env::set_var` is an unsafe function since edition 2024"
+)]
+fn restore_process_env(name: &str, value: &std::ffi::OsStr) {
+    // SAFETY: on Windows `set_var` goes through `SetEnvironmentVariableW`, which the OS serializes;
+    // the standard library documents it as always safe to call there, even with other threads
+    // running.
+    unsafe { std::env::set_var(name, value) };
+}
+
+#[cfg(all(test, windows, not(feature = "non-fips")))]
+mod backend_openssl_env_tests {
+    use std::ffi::{CStr, c_char};
+
+    use libloading::Library;
+
+    use super::{isolate_backend_openssl_env, msvcrt_putenv, restore_process_env};
+    use crate::HResult;
+
+    /// `getenv(name)` as seen by an msvcrt-based (mingw) library.
+    #[expect(unsafe_code, reason = "calling msvcrt's `getenv` through FFI")]
+    fn msvcrt_getenv(name: &CStr) -> HResult<Option<String>> {
+        // SAFETY: see `msvcrt_putenv`.
+        let crt = unsafe { Library::new("msvcrt.dll") }?;
+        // SAFETY: every msvcrt.dll exports `char *getenv(const char *)`.
+        let get_env = unsafe {
+            crt.get::<unsafe extern "C" fn(*const c_char) -> *const c_char>(b"getenv\0")?
+        };
+        // SAFETY: `name` is NUL-terminated; a non-NULL result points to a NUL-terminated string
+        // owned by msvcrt, copied before `crt` is dropped.
+        let value = unsafe {
+            let raw = get_env(name.as_ptr());
+            (!raw.is_null()).then(|| CStr::from_ptr(raw).to_string_lossy().into_owned())
+        };
+        Ok(value)
+    }
+
+    /// The mingw `SoftHSM2` behind the Idemia simulator must not see the FIPS KMS's
+    /// `OPENSSL_CONF`, while the KMS process environment keeps it.
+    #[test]
+    fn isolate_backend_openssl_env_hides_openssl_conf_from_msvcrt_only() {
+        let saved = std::env::var_os("OPENSSL_CONF");
+        // msvcrt took its environment copy when it was first loaded: plant the variable in it
+        // (its `_putenv` also sets the process environment), as a FIPS KMS started with it has.
+        msvcrt_putenv(c"OPENSSL_CONF=C:\\x").expect("msvcrt _putenv");
+        let planted = msvcrt_getenv(c"OPENSSL_CONF").expect("msvcrt getenv");
+        assert_eq!(planted.as_deref(), Some("C:\\x"));
+        assert_eq!(std::env::var("OPENSSL_CONF").ok().as_deref(), Some("C:\\x"));
+
+        isolate_backend_openssl_env();
+
+        let hidden = msvcrt_getenv(c"OPENSSL_CONF").expect("msvcrt getenv");
+        let kms_view = std::env::var("OPENSSL_CONF").ok();
+        match saved {
+            Some(value) => restore_process_env("OPENSSL_CONF", &value),
+            None => msvcrt_putenv(c"OPENSSL_CONF=").expect("msvcrt _putenv"),
+        }
+        assert!(
+            hidden.as_deref().is_none_or(str::is_empty),
+            "msvcrt still sees OPENSSL_CONF={hidden:?}"
+        );
+        assert_eq!(kms_view.as_deref(), Some("C:\\x"));
     }
 }
 
@@ -1145,5 +1354,92 @@ mod function_table_fallback_tests {
             )));
         }
         Ok(())
+    }
+}
+
+/// Serialize `CK_INFO` in its in-memory layout with padding bytes zeroed.
+fn ck_info_bytes(info: &pkcs11_sys::CK_INFO) -> Vec<u8> {
+    use std::mem::{offset_of, size_of};
+
+    use pkcs11_sys::CK_INFO;
+    let flags = info.flags; // copy out: CK_INFO is #[repr(C, packed)] on Windows
+    let fields: [(usize, &[u8]); 5] = [
+        (
+            offset_of!(CK_INFO, cryptokiVersion),
+            &[info.cryptokiVersion.major, info.cryptokiVersion.minor],
+        ),
+        (offset_of!(CK_INFO, manufacturerID), &info.manufacturerID),
+        (offset_of!(CK_INFO, flags), &flags.to_ne_bytes()),
+        (
+            offset_of!(CK_INFO, libraryDescription),
+            &info.libraryDescription,
+        ),
+        (
+            offset_of!(CK_INFO, libraryVersion),
+            &[info.libraryVersion.major, info.libraryVersion.minor],
+        ),
+    ];
+    let mut bytes = Vec::with_capacity(size_of::<CK_INFO>());
+    for (offset, field) in fields {
+        bytes.resize(offset, 0); // zero the padding before this field
+        bytes.extend_from_slice(field);
+    }
+    bytes.resize(size_of::<CK_INFO>(), 0); // trailing padding
+    bytes
+}
+
+#[cfg(test)]
+mod ck_info_bytes_tests {
+    use std::mem::{offset_of, size_of};
+
+    use pkcs11_sys::CK_INFO;
+
+    use super::ck_info_bytes;
+
+    #[test]
+    fn ck_info_bytes_layout_and_zero_padding() {
+        let mut info = CK_INFO::default();
+        info.cryptokiVersion.major = 3;
+        info.cryptokiVersion.minor = 0;
+        info.manufacturerID = [b'M'; 32];
+        info.flags = 0x0102_0304;
+        info.libraryDescription = [b'D'; 32];
+        info.libraryVersion.major = 1;
+        info.libraryVersion.minor = 2;
+
+        let bytes = ck_info_bytes(&info);
+        assert_eq!(bytes.len(), size_of::<CK_INFO>());
+
+        let flags = info.flags.to_ne_bytes();
+        let fields: [(usize, &[u8]); 5] = [
+            (offset_of!(CK_INFO, cryptokiVersion), &[3, 0]),
+            (offset_of!(CK_INFO, manufacturerID), &[b'M'; 32]),
+            (offset_of!(CK_INFO, flags), &flags),
+            (offset_of!(CK_INFO, libraryDescription), &[b'D'; 32]),
+            (offset_of!(CK_INFO, libraryVersion), &[1, 2]),
+        ];
+        let mut covered = vec![false; bytes.len()];
+        for (offset, field) in &fields {
+            assert_eq!(bytes.get(*offset..*offset + field.len()), Some(*field));
+            covered[*offset..*offset + field.len()].fill(true);
+        }
+        for (byte, is_field) in bytes.iter().zip(covered) {
+            assert!(is_field || *byte == 0, "padding byte not zeroed");
+        }
+    }
+}
+
+#[cfg(test)]
+mod return_code_name_tests {
+    use super::pkcs11_return_code_name;
+
+    /// Codes seen from real HSMs must be named, not reported as `CKR_UNKNOWN`.
+    #[test]
+    fn names_the_return_codes_hsms_report() {
+        assert_eq!(pkcs11_return_code_name(0x60), "CKR_KEY_HANDLE_INVALID");
+        assert_eq!(pkcs11_return_code_name(0x1b), "CKR_ACTION_PROHIBITED");
+        assert_eq!(pkcs11_return_code_name(0x70), "CKR_MECHANISM_INVALID");
+        assert_eq!(pkcs11_return_code_name(0x54), "CKR_FUNCTION_NOT_SUPPORTED");
+        assert_eq!(pkcs11_return_code_name(0x8000_0001), "CKR_UNKNOWN");
     }
 }

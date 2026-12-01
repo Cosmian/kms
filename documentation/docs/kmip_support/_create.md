@@ -1,5 +1,7 @@
 # Create
 
+![Create: request checks, object generation and the stored object](diagrams/create_overview.svg)
+
 ## Specification
 
 This operation requests the server to generate a new symmetric key or generate Secret Data as a Managed Cryptographic
@@ -13,7 +15,11 @@ in this operation into the ID Placeholder variable.
 
 ## Implementation
 
-This operation can be used to create a new symmetric key, a new Covercrypt user decryption key, or an OpenPGP key (`PGPKey`, non-FIPS mode).
+This operation can be used to create a new symmetric key, a secret data object (`SecretData`), a new Covercrypt user decryption key, or an OpenPGP key (`PGPKey`, non-FIPS mode).
+Other object types return `Invalid_Object_Type`.
+
+Cryptographic Domain Parameters on a symmetric key or secret data return `Invalid_Attribute`.
+A request that breaches the server constraints (see Set Constraints) returns `Constraint_Violation`.
 
 ## Example - Symmetric Key
 

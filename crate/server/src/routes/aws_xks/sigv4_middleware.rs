@@ -16,36 +16,40 @@ use std::{
 };
 
 use actix_web::{
-    Error,
+    Error, HttpMessage,
     body::{BoxBody, EitherBody},
     dev::{Payload, Service, ServiceRequest, ServiceResponse, Transform},
     web::{Bytes, BytesMut},
 };
-use chrono::{DateTime, Duration, NaiveDateTime, Utc};
 use cosmian_logger::debug;
 use futures::{
     Future, StreamExt,
     future::{Ready, err, ok},
 };
-use scratchstack_aws_signature::{
-    GetSigningKeyRequest, GetSigningKeyResponse, KSigningKey, NO_ADDITIONAL_SIGNED_HEADERS,
-    SignatureOptions, sigv4_validate_request,
-};
+use time::{Duration, OffsetDateTime};
 use tokio::sync::Semaphore;
 use url::form_urlencoded;
 
 use crate::{
     core::KMS,
-    routes::aws_xks::error::{XksErrorName, XksErrorReply},
+    middlewares::{AuthMethod, AuthenticatedUser, UserId},
+    routes::aws_xks::{
+        AWS_XKS_SERVICE_USER,
+        error::{XksErrorName, XksErrorReply},
+        sigv4::{parse_sigv4_timestamp, verify_sigv4_request},
+    },
 };
 
 const XKS_SIGV4_ALLOWED_MISMATCH_MINUTES: i64 = 5;
-const SIGV4_TIMESTAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
+
+/// Largest `/aws` request body, read before `SigV4` authentication. Equal to the scope's JSON
+/// extractor limit: XKS requests are a few KiB (4300-byte plaintext, 8192-byte AAD, base64).
+pub(crate) const MAX_XKS_REQUEST_BODY: usize = 2 * 1024 * 1024;
 
 /// Bounds the number of concurrent `SigV4` verification tasks running on the Tokio blocking
 /// thread pool. Each unauthenticated XKS request can trigger CPU-heavy canonicalization and
-/// hashing of a request body up to 64 MB; without a bound, an attacker could submit an
-/// unbounded number of such requests and exhaust CPU and blocking-pool capacity (CWE-400:
+/// hashing of a request body up to `MAX_XKS_REQUEST_BODY`; without a bound, an attacker could
+/// submit an unbounded number of such requests and exhaust CPU and blocking-pool capacity (CWE-400:
 /// Uncontrolled Resource Consumption). The previous synchronous verification path was
 /// implicitly bounded by the number of Actix worker threads — this preserves an equivalent
 /// bound, sized to the number of available CPUs.
@@ -152,99 +156,88 @@ where
         let kms_server = self.kms_server.clone();
 
         Box::pin(async move {
-            let params = kms_server.params.aws_xks_params.clone().ok_or_else(||
+            let params = kms_server.params.aws_xks_params.clone().ok_or_else(|| {
                 actix_web::error::ErrorInternalServerError(
                     "AWS XKS Sigv4 middleware should not be enabled if the aws_xks_params are not set",
                 )
-            )?;
-            let access_key_id = params.sigv4_access_key_id;
-            let access_key = params.sigv4_secret_access_key;
-
+            })?;
             let (actix_web_http_request, body): (actix_web::HttpRequest, actix_web::dev::Payload) =
                 req.into_parts();
+            let verified = async {
+                let body_bytes = read_bounded_body(body, MAX_XKS_REQUEST_BODY).await?;
 
-            let body_bytes: Bytes = body
-                .map(Result::unwrap_or_default)
-                .fold(BytesMut::new(), |mut acc, chunk| async move {
-                    acc.extend_from_slice(&chunk);
-                    acc
+                let http_request = to_http_request(&actix_web_http_request, body_bytes.clone())?;
+
+                // Canonicalization and body hashing run synchronously and scale with the request body
+                // size (up to `MAX_XKS_REQUEST_BODY`), so running them directly on the Actix worker would let
+                // a burst of large concurrent requests starve all HTTP workers (CWE-400). Offload the
+                // whole verification to the blocking thread pool.
+                //
+                // Bound the number of concurrent verification tasks with a semaphore: an
+                // unauthenticated caller could otherwise submit an unbounded number of large signed
+                // (or invalid) requests and exhaust CPU/blocking-pool capacity even though each
+                // individual task is offloaded (CWE-400).
+                //
+                // Acquire the permit *before* capturing `server_timestamp`: a request queued behind
+                // the semaphore under load could otherwise be freshness-checked and signature-
+                // validated against a timestamp captured well before its turn to run, letting it pass
+                // the 5-minute anti-replay window using stale wall-clock time (CWE-367-style
+                // time-of-check/time-of-use gap that weakens the replay control). Capturing the
+                // timestamp only after the permit is granted ties both checks to the actual
+                // processing time.
+                let permit = SIGV4_VERIFICATION_PERMITS
+                    .acquire()
+                    .await
+                    .map_err(|error| {
+                        actix_web::error::ErrorInternalServerError(format!(
+                            "SigV4 verification semaphore unexpectedly closed: {error}"
+                        ))
+                    })?;
+
+                let server_timestamp = OffsetDateTime::now_utc();
+
+                // 5-minute XKS anti-replay window (CWE-294).
+                enforce_sigv4_request_freshness(&http_request, server_timestamp)?;
+
+                let sigv4_result = tokio::task::spawn_blocking(move || {
+                    verify_sigv4_request(&http_request, &params)
                 })
                 .await
-                .freeze();
-
-            let http_request = to_http_request(&actix_web_http_request, body_bytes.clone())?;
-
-            let access_key_id_for_svc = access_key_id.clone();
-            let access_key_for_svc = access_key.clone();
-            let mut get_signing_key_svc = SigningKeyService {
-                access_key_id: access_key_id_for_svc,
-                access_key: access_key_for_svc,
-            };
-
-            // Canonicalization and body hashing inside `sigv4_validate_request` run synchronously
-            // and scale with the request body size (up to 64 MB for XKS), so running them
-            // directly on the Actix worker would let a burst of large concurrent requests starve
-            // all HTTP workers (CWE-400). Offload the whole verification call to the blocking
-            // thread pool; `get_signing_key_svc` performs no actual I/O (pure HMAC derivation),
-            // so driving its future with `block_on` inside the blocking task is sound and keeps
-            // that CPU-bound work off the async reactor as well.
-            //
-            // Bound the number of concurrent verification tasks with a semaphore: an
-            // unauthenticated caller could otherwise submit an unbounded number of large signed
-            // (or invalid) requests and exhaust CPU/blocking-pool capacity even though each
-            // individual task is offloaded (CWE-400).
-            //
-            // Acquire the permit *before* capturing `server_timestamp`: a request queued behind
-            // the semaphore under load could otherwise be freshness-checked and signature-
-            // validated against a timestamp captured well before its turn to run, letting it pass
-            // the 5-minute anti-replay window using stale wall-clock time (CWE-367-style
-            // time-of-check/time-of-use gap that weakens the replay control). Capturing the
-            // timestamp only after the permit is granted ties both checks to the actual
-            // processing time.
-            let permit = SIGV4_VERIFICATION_PERMITS
-                .acquire()
-                .await
-                .map_err(|error| {
+                .map_err(|join_err| {
                     actix_web::error::ErrorInternalServerError(format!(
-                        "SigV4 verification semaphore unexpectedly closed: {error}"
+                        "SigV4 verification task panicked: {join_err}"
                     ))
                 })?;
+                drop(permit);
 
-            let server_timestamp = Utc::now();
+                if let Err(sigv4_err) = sigv4_result {
+                    tracing::warn!("SigV4 failure: {sigv4_err}");
+                    return Err(authentication_failed_error(format!(
+                        "Signature v4 verification failed: {sigv4_err}"
+                    )));
+                }
 
-            // `scratchstack-aws-signature` 0.11.4 hard-codes a 15-minute SigV4 timestamp skew
-            // and exposes no public override. Keep the previous 5-minute XKS anti-replay window
-            // here to avoid CWE-294 replay-window widening until upstream provides a tunable API.
-            enforce_sigv4_request_freshness(&http_request, server_timestamp)?;
-
-            let region = params.region.clone();
-            let service_name = params.service.clone();
-            let runtime_handle = tokio::runtime::Handle::current();
-            let sigv4_result = tokio::task::spawn_blocking(move || {
-                runtime_handle.block_on(sigv4_validate_request(
-                    http_request,
-                    region.as_str(),
-                    service_name.as_str(),
-                    &mut get_signing_key_svc,
-                    server_timestamp,
-                    &NO_ADDITIONAL_SIGNED_HEADERS,
-                    SignatureOptions::default(),
-                ))
-            })
-            .await
-            .map_err(|join_err| {
-                actix_web::error::ErrorInternalServerError(format!(
-                    "SigV4 verification task panicked: {join_err}"
-                ))
-            })?;
-            drop(permit);
-
-            if let Err(sigv4_err) = sigv4_result {
-                tracing::warn!("SigV4 failure: {sigv4_err}");
-                return Err(authentication_failed_error(format!(
-                    "Signature v4 verification failed: {sigv4_err}"
-                )));
+                // Audit principal: SigV4-signed requests run as the reserved XKS service identity.
+                actix_web_http_request
+                    .extensions_mut()
+                    .insert(AuthenticatedUser {
+                        username: UserId::from(AWS_XKS_SERVICE_USER),
+                        auth_method: AuthMethod::Sigv4,
+                    });
+                Ok::<Bytes, Error>(body_bytes)
             }
+            .await;
+            // Refusals are answered here (not as `Err`) so that outer middlewares, such as audit,
+            // still see the response.
+            let body_bytes = match verified {
+                Ok(body_bytes) => body_bytes,
+                Err(e) => {
+                    return Ok(
+                        ServiceResponse::new(actix_web_http_request, e.error_response())
+                            .map_into_right_body(),
+                    );
+                }
+            };
 
             // rebuild request with body_bytes and forward to next service
             let req = ServiceRequest::from_parts(actix_web_http_request, Payload::from(body_bytes));
@@ -256,29 +249,47 @@ where
 
 fn authentication_failed_error(message: impl Into<String>) -> Error {
     XksErrorReply {
-        errorName: XksErrorName::AuthenticationFailedException,
+        errorName: XksErrorName::AuthenticationFailed,
         errorMessage: Some(message.into()),
     }
     .into()
 }
 
+/// Read the raw request body, failing as soon as it would exceed `limit` bytes (CWE-770).
+async fn read_bounded_body(mut body: Payload, limit: usize) -> Result<Bytes, Error> {
+    let mut bytes = BytesMut::new();
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.map_err(|e| {
+            actix_web::error::ErrorBadRequest(format!("Failed to read the request body: {e}"))
+        })?;
+        if bytes.len().saturating_add(chunk.len()) > limit {
+            return Err(actix_web::error::ErrorPayloadTooLarge(format!(
+                "AWS XKS request body exceeds {limit} bytes"
+            )));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes.freeze())
+}
+
 fn enforce_sigv4_request_freshness<B>(
     request: &http::Request<B>,
-    server_timestamp: DateTime<Utc>,
+    server_timestamp: OffsetDateTime,
 ) -> Result<(), Error> {
     let request_timestamp = extract_sigv4_request_timestamp(request)?;
-    // Parsed SigV4 timestamps have whole-second precision (the `%Y%m%dT%H%M%SZ` format has no
-    // fractional seconds), while `server_timestamp` retains subsecond precision. Floor the
+    // Parsed SigV4 timestamps have whole-second precision (the `YYYYMMDD'T'HHMMSS'Z'` format has
+    // no fractional seconds), while `server_timestamp` retains subsecond precision. Floor the
     // server timestamp first so that requests exactly on the 5-minute boundary are not spuriously
-    // rejected due to the sub-second remainder of `Utc::now()`.
+    // rejected due to the sub-second remainder of `OffsetDateTime::now_utc()`.
     let server_timestamp = server_timestamp
-        - Duration::nanoseconds(i64::from(server_timestamp.timestamp_subsec_nanos()));
+        .replace_nanosecond(0)
+        .unwrap_or(server_timestamp);
     let allowed_mismatch = Duration::minutes(XKS_SIGV4_ALLOWED_MISMATCH_MINUTES);
     let min_timestamp = server_timestamp
-        .checked_sub_signed(allowed_mismatch)
+        .checked_sub(allowed_mismatch)
         .unwrap_or(server_timestamp);
     let max_timestamp = server_timestamp
-        .checked_add_signed(allowed_mismatch)
+        .checked_add(allowed_mismatch)
         .unwrap_or(server_timestamp);
 
     if request_timestamp < min_timestamp || request_timestamp > max_timestamp {
@@ -290,13 +301,12 @@ fn enforce_sigv4_request_freshness<B>(
     Ok(())
 }
 
-fn extract_sigv4_request_timestamp<B>(request: &http::Request<B>) -> Result<DateTime<Utc>, Error> {
-    // Match `scratchstack-aws-signature`'s own precedence and parsing for header-authenticated
-    // requests: the `x-amz-date` header takes priority, then the `Date` header — both parsed as
-    // the basic SigV4 timestamp format (the validator's `parse_from_iso8601` accepts this format
-    // for both headers; RFC 2822 is never used for SigV4). The `X-Amz-Date` query parameter is
-    // only relevant to query-string (presigned URL) authentication, so it is checked last, as a
-    // fallback, rather than ahead of the `Date` header.
+fn extract_sigv4_request_timestamp<B>(request: &http::Request<B>) -> Result<OffsetDateTime, Error> {
+    // Same precedence as `verify_sigv4_request` for header-authenticated requests: the
+    // `x-amz-date` header takes priority, then the `Date` header — both parsed as the basic SigV4
+    // timestamp format (RFC 2822 is never used for SigV4). The `X-Amz-Date` query parameter is
+    // only relevant to query-string (presigned URL) authentication, which the verifier rejects,
+    // so it is checked last, as a fallback, rather than ahead of the `Date` header.
     if let Some(timestamp) = request.headers().get("x-amz-date") {
         return parse_sigv4_header_timestamp(timestamp.to_str().map_err(|error| {
             authentication_failed_error(format!(
@@ -311,12 +321,11 @@ fn extract_sigv4_request_timestamp<B>(request: &http::Request<B>) -> Result<Date
         })?);
     }
 
-    if let Some(query) = request.uri().query() {
-        if let Some((_, value)) =
+    if let Some(query) = request.uri().query()
+        && let Some((_, value)) =
             form_urlencoded::parse(query.as_bytes()).find(|(name, _)| name == "X-Amz-Date")
-        {
-            return parse_sigv4_header_timestamp(value.as_ref());
-        }
+    {
+        return parse_sigv4_header_timestamp(value.as_ref());
     }
 
     Err(authentication_failed_error(
@@ -324,92 +333,10 @@ fn extract_sigv4_request_timestamp<B>(request: &http::Request<B>) -> Result<Date
     ))
 }
 
-fn parse_sigv4_header_timestamp(timestamp: &str) -> Result<DateTime<Utc>, Error> {
-    NaiveDateTime::parse_from_str(timestamp, SIGV4_TIMESTAMP_FORMAT)
-        .map(|parsed| parsed.and_utc())
-        .map_err(|error| {
-            authentication_failed_error(format!("Invalid SigV4 X-Amz-Date value: {error}"))
-        })
-}
-
-/// A Tower `Service` that retrieves the `SigV4` signing key for a given access key ID.
-///
-/// XKS uses a single static key pair; this service validates the access key ID
-/// and derives the HMAC signing key from the pre-configured secret.
-struct SigningKeyService {
-    access_key_id: String,
-    access_key: String,
-}
-
-type BoxError = Box<dyn std::error::Error + Send + Sync>;
-
-impl tower_service::Service<GetSigningKeyRequest> for SigningKeyService {
-    type Error = BoxError;
-    type Future = Pin<Box<dyn Future<Output = Result<GetSigningKeyResponse, BoxError>> + Send>>;
-    type Response = GetSigningKeyResponse;
-
-    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        Poll::Ready(Ok(()))
-    }
-
-    fn call(&mut self, req: GetSigningKeyRequest) -> Self::Future {
-        let access_key_id = self.access_key_id.clone();
-        let access_key = self.access_key.clone();
-        Box::pin(async move {
-            if !bool::from(subtle::ConstantTimeEq::ct_eq(
-                access_key_id.as_bytes(),
-                req.access_key().as_bytes(),
-            )) {
-                return Err(Box::<dyn std::error::Error + Send + Sync>::from(
-                    std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        format!("Access key id {} not found", req.access_key()),
-                    ),
-                ));
-            }
-            let signing_key =
-                derive_signing_key(&access_key, req.request_date(), req.region(), req.service())
-                    .map_err(Box::<dyn std::error::Error + Send + Sync>::from)?;
-            // XKS does not use IAM principals — build response with signing key only
-            GetSigningKeyResponse::builder()
-                .signing_key(signing_key)
-                .build()
-                .map_err(Box::<dyn std::error::Error + Send + Sync>::from)
-        })
-    }
-}
-
-/// Derives a `SigV4` `K_signing` key, supporting the full XKS-spec secret length range (43–64 chars).
-// `KSecretKey::from_str` only accepts exactly M-4 chars (default M=44 → 40 chars); `KSigningKey`
-// has no public constructor from raw bytes, so transmute is the only sound approach without
-// modifying the upstream scratchstack library.
-#[allow(unsafe_code)]
-fn derive_signing_key(
-    secret: &str,
-    date: chrono::NaiveDate,
-    region: &str,
-    service: &str,
-) -> Result<KSigningKey, hmac::digest::InvalidLength> {
-    use hmac::{Hmac, Mac};
-    use sha2::Sha256;
-    type HmacSha256 = Hmac<Sha256>;
-
-    let hmac_raw = |key: &[u8], msg: &[u8]| -> Result<[u8; 32], hmac::digest::InvalidLength> {
-        let mut mac = HmacSha256::new_from_slice(key)?;
-        mac.update(msg);
-        Ok(mac.finalize().into_bytes().into())
-    };
-
-    let k_secret = format!("AWS4{secret}");
-    let date_str = date.format("%Y%m%d").to_string();
-    let k_date = hmac_raw(k_secret.as_bytes(), date_str.as_bytes())?;
-    let k_region = hmac_raw(&k_date, region.as_bytes())?;
-    let k_service = hmac_raw(&k_region, service.as_bytes())?;
-    let k_signing = hmac_raw(&k_service, b"aws4_request")?;
-
-    // SAFETY: `KSigningKey` is a single-field newtype over `[u8; 32]` with no padding;
-    // its size and alignment are identical to `[u8; 32]`, making this transmute sound.
-    Ok(unsafe { std::mem::transmute::<[u8; 32], KSigningKey>(k_signing) })
+fn parse_sigv4_header_timestamp(timestamp: &str) -> Result<OffsetDateTime, Error> {
+    parse_sigv4_timestamp(timestamp).map_err(|error| {
+        authentication_failed_error(format!("Invalid SigV4 X-Amz-Date value: {error}"))
+    })
 }
 
 fn to_http_request(
@@ -469,6 +396,7 @@ fn to_http_request(
 #[cfg(test)]
 mod tests {
     use actix_web::body::MessageBody;
+    use time::macros::datetime;
 
     use super::*;
 
@@ -479,44 +407,43 @@ mod tests {
             .header("X-Amz-Date", "20260903T120100Z")
             .header(http::header::DATE, "Thu, 03 Sep 2026 12:03:00 GMT")
             .body(Vec::<u8>::new())
-            .map(|request| extract_sigv4_request_timestamp(&request).map(|ts| ts.to_rfc3339()));
+            .map(|request| extract_sigv4_request_timestamp(&request));
 
         assert!(matches!(
             timestamp,
-            Ok(Ok(ref value)) if value == "2026-09-03T12:01:00+00:00"
+            Ok(Ok(value)) if value == datetime!(2026-09-03 12:01:00 UTC)
         ));
     }
 
     #[test]
     fn extract_sigv4_request_timestamp_prefers_date_header_over_query() {
         // No `x-amz-date` header: the `Date` header must take precedence over the
-        // `X-Amz-Date` query parameter, matching `scratchstack-aws-signature`'s own
-        // precedence for header-authenticated requests.
+        // `X-Amz-Date` query parameter, matching `verify_sigv4_request`'s precedence for
+        // header-authenticated requests.
         let timestamp = http::Request::builder()
             .uri("/?X-Amz-Date=20260903T120200Z")
             .header(http::header::DATE, "20260903T120100Z")
             .body(Vec::<u8>::new())
-            .map(|request| extract_sigv4_request_timestamp(&request).map(|ts| ts.to_rfc3339()));
+            .map(|request| extract_sigv4_request_timestamp(&request));
 
         assert!(matches!(
             timestamp,
-            Ok(Ok(ref value)) if value == "2026-09-03T12:01:00+00:00"
+            Ok(Ok(value)) if value == datetime!(2026-09-03 12:01:00 UTC)
         ));
     }
 
     #[test]
     fn extract_sigv4_request_timestamp_accepts_date_header_basic_sigv4_format() {
-        // The `Date` header must be parsed using the basic SigV4 timestamp format (as the
-        // upstream validator does via `parse_from_iso8601`), not RFC 2822.
+        // The `Date` header must be parsed using the basic SigV4 timestamp format, not RFC 2822.
         let timestamp = http::Request::builder()
             .uri("/")
             .header(http::header::DATE, "20260903T120000Z")
             .body(Vec::<u8>::new())
-            .map(|request| extract_sigv4_request_timestamp(&request).map(|ts| ts.to_rfc3339()));
+            .map(|request| extract_sigv4_request_timestamp(&request));
 
         assert!(matches!(
             timestamp,
-            Ok(Ok(ref value)) if value == "2026-09-03T12:00:00+00:00"
+            Ok(Ok(value)) if value == datetime!(2026-09-03 12:00:00 UTC)
         ));
     }
 
@@ -525,12 +452,31 @@ mod tests {
         let timestamp = http::Request::builder()
             .uri("/?X-Amz-Date=20260903T120200Z")
             .body(Vec::<u8>::new())
-            .map(|request| extract_sigv4_request_timestamp(&request).map(|ts| ts.to_rfc3339()));
+            .map(|request| extract_sigv4_request_timestamp(&request));
 
         assert!(matches!(
             timestamp,
-            Ok(Ok(ref value)) if value == "2026-09-03T12:02:00+00:00"
+            Ok(Ok(value)) if value == datetime!(2026-09-03 12:02:00 UTC)
         ));
+    }
+
+    #[test]
+    fn parse_sigv4_header_timestamp_rejects_other_formats() {
+        for timestamp in [
+            "2026-09-03T12:00:00Z",
+            "20260903T120000",
+            "20260903T120000+0000",
+            "20260903T120000Zx",
+            "20261303T120000Z",
+        ] {
+            let error = parse_sigv4_header_timestamp(timestamp)
+                .expect_err("timestamp must be rejected")
+                .to_string();
+            assert!(
+                error.contains("Invalid SigV4 X-Amz-Date value"),
+                "{timestamp}: {error}"
+            );
+        }
     }
 
     #[test]
@@ -583,8 +529,8 @@ mod tests {
     #[test]
     fn enforce_sigv4_request_freshness_floors_subsecond_server_timestamp() {
         // A request exactly 5 minutes old (whole seconds) must be accepted even when
-        // `server_timestamp` carries a subsecond remainder (as `Utc::now()` normally does);
-        // otherwise the documented inclusive 5-minute boundary is not honored.
+        // `server_timestamp` carries a subsecond remainder (as `OffsetDateTime::now_utc()`
+        // normally does); otherwise the documented inclusive 5-minute boundary is not honored.
         let result = parse_sigv4_header_timestamp("20260903T120000Z").map(|parsed| {
             let server_timestamp = parsed + Duration::milliseconds(500);
             http::Request::builder()
@@ -595,5 +541,61 @@ mod tests {
         });
 
         assert!(matches!(result, Ok(Ok(Ok(())))));
+    }
+
+    fn stream_payload(chunks: Vec<Result<Bytes, actix_web::error::PayloadError>>) -> Payload {
+        let stream: Pin<
+            Box<dyn futures::Stream<Item = Result<Bytes, actix_web::error::PayloadError>>>,
+        > = Box::pin(futures::stream::iter(chunks));
+        Payload::from(stream)
+    }
+
+    fn status_of(result: Result<Bytes, Error>) -> Option<actix_web::http::StatusCode> {
+        result.err().map(|e| e.as_response_error().status_code())
+    }
+
+    #[tokio::test]
+    async fn read_bounded_body_rejects_oversized_body() {
+        let body = Payload::from(Bytes::from(vec![0_u8; MAX_XKS_REQUEST_BODY + 1]));
+        assert_eq!(
+            status_of(read_bounded_body(body, MAX_XKS_REQUEST_BODY).await),
+            Some(actix_web::http::StatusCode::PAYLOAD_TOO_LARGE)
+        );
+    }
+
+    #[tokio::test]
+    async fn read_bounded_body_stops_before_reading_past_limit() {
+        // The stream errors after the limit is crossed: a 413 (not a 400) proves that the stream
+        // is no longer consumed once the cap is exceeded.
+        let body = stream_payload(vec![
+            Ok(Bytes::from_static(&[0; 8])),
+            Ok(Bytes::from_static(&[0; 8])),
+            Err(actix_web::error::PayloadError::Incomplete(None)),
+        ]);
+        assert_eq!(
+            status_of(read_bounded_body(body, 10).await),
+            Some(actix_web::http::StatusCode::PAYLOAD_TOO_LARGE)
+        );
+    }
+
+    #[tokio::test]
+    async fn read_bounded_body_propagates_stream_errors() {
+        let body = stream_payload(vec![
+            Ok(Bytes::from_static(b"ab")),
+            Err(actix_web::error::PayloadError::Incomplete(None)),
+        ]);
+        assert_eq!(
+            status_of(read_bounded_body(body, 10).await),
+            Some(actix_web::http::StatusCode::BAD_REQUEST)
+        );
+    }
+
+    #[tokio::test]
+    async fn read_bounded_body_accepts_body_at_limit() {
+        let body = Payload::from(Bytes::from_static(b"0123456789"));
+        assert!(matches!(
+            read_bounded_body(body, 10).await,
+            Ok(bytes) if bytes == Bytes::from_static(b"0123456789")
+        ));
     }
 }

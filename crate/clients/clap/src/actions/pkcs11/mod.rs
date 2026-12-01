@@ -37,9 +37,10 @@ pub enum Pkcs11Commands {
         #[arg(long, value_name = "PATH")]
         conf: Option<PathBuf>,
 
-        /// Bearer token (OIDC/JWT) to pass to `C_Login`.
+        /// Value passed as the `C_Login` PIN: a bearer token (OIDC/JWT), or `<user>:<password>`
+        /// when `[http_config.cosmian_conf]` is set (Auth Verifier login).
         /// Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`.
-        #[arg(long, value_name = "JWT")]
+        #[arg(long, value_name = "PIN")]
         token: Option<String>,
     },
 
@@ -75,9 +76,10 @@ pub enum Pkcs11Commands {
         #[arg(long, value_name = "PATH")]
         conf: Option<PathBuf>,
 
-        /// ****** (OIDC/JWT) to pass to `C_Login`.
+        /// Value passed as the `C_Login` PIN: a bearer token (OIDC/JWT), or `<user>:<password>`
+        /// when `[http_config.cosmian_conf]` is set (Auth Verifier login).
         /// Required when `ckms.toml` has `pkcs11_use_pin_as_access_token = true`.
-        #[arg(long, value_name = "JWT")]
+        #[arg(long, value_name = "PIN")]
         token: Option<String>,
 
         /// Do not destroy the KMS test keys provisioned for this run.
@@ -92,6 +94,22 @@ pub enum Pkcs11Commands {
 }
 
 impl Pkcs11Commands {
+    /// Runs `verify`, which drives the library under test with its own KMS client and needs none
+    /// of the CLI's. `None` for the other commands.
+    ///
+    /// The CLI must not create its client first: in a FIPS build that loads the FIPS module in
+    /// this process, and a second statically linked OpenSSL (the one inside the library under
+    /// test) cannot initialize the same module ("library has no ciphers").
+    #[must_use]
+    pub fn run_verify_standalone(&self) -> Option<KmsCliResult<()>> {
+        match self {
+            Self::Verify { dll, conf, token } => {
+                Some(verify::run_verify(dll, conf.as_deref(), token.as_deref()))
+            }
+            Self::Capabilities { .. } | Self::Bench(_) => None,
+        }
+    }
+
     /// Execute the PKCS#11 command.
     ///
     /// # Errors

@@ -94,10 +94,10 @@ Create a file `CHANGELOG/<your-branch-name-with-slashes-replaced-by-underscores>
 your change. For example, for branch `fix/my-bug` create `CHANGELOG/fix_my-bug.md`.
 
 Use one of these section headers: `Features`, `Bug Fixes`, `Build`, `Refactor`, `Documentation`, `Testing`, `CI`,
-`Security`. Group related entries under a sub-feature or component if applicable. The folder is emptied at each release
-(maintainers run `/kms-changelog consolidate <version>`), so for examples see the entry format in
-[`.github/skills/kms-changelog/SKILL.md`](.github/skills/kms-changelog/SKILL.md) or the released entries in
-[CHANGELOG.md](CHANGELOG.md).
+`Security`. Group related entries under a sub-feature or component if applicable. At each release maintainers run
+`/kms-changelog consolidate <version>`: the files move to `CHANGELOG/<version>/` and the root
+[CHANGELOG.md](CHANGELOG.md) keeps a short summary that links to them, so put the detail in your branch file. For the
+entry format see [`.github/skills/kms-changelog/SKILL.md`](.github/skills/kms-changelog/SKILL.md).
 
 ## Contributing to the UI
 
@@ -114,8 +114,8 @@ All three test layers must pass before merging (E2E Playwright, Vitest integrati
 If you have never worked with Rust before, you will have to complete the following steps:
 
 1. Install Rust using [rustup](https://rustup.rs/)
-2. Install the required stable toolchain: `rustup toolchain install 1.97.0`
-3. Install required components: `rustup component add rustfmt clippy --toolchain 1.97.0`
+2. Install the required stable toolchain: `rustup toolchain install 1.99.1`
+3. Install required components: `rustup component add rustfmt clippy --toolchain 1.99.1`
 4. Build the project: `cargo build --release`
 
 For build commands and local setup, see [Quick start](README.md#-quick-start) in the README. For Nix-based
@@ -138,14 +138,14 @@ These rules are non-negotiable and apply to every contribution:
 | **No `.unwrap()`**          | Use `?` propagation in production code; never ignore errors in tests                       |
 | **No inline feature flags** | `#[cfg(feature = "non-fips")]` at function/module level only, never inside a function body |
 | **Unsafe code**             | Every `unsafe` block requires a `// SAFETY:` comment explaining the invariant              |
-| **Clippy**                  | Zero warnings — fix them; `#[allow]` requires an inline comment explaining why             |
+| **Clippy**                  | Zero warnings, zero clippy suppressions outside tests — fix the lint instead               |
 | **Tests**                   | Unit tests go in a `#[cfg(test)]` submodule in the same file                               |
 | **Docs**                    | All public items require `///` doc comments                                                |
 | **Pre-commit hooks**        | Must pass — never use `--no-verify`                                                        |
 | **Commit scope**            | Minimal, focused changes — don't refactor unrelated code alongside a bug fix               |
 
-For detailed Rust design patterns and idiomatic conventions specific to this codebase, see
-[`.github/skills/rust-patterns/SKILL.md`](.github/skills/rust-patterns/SKILL.md).
+For idiomatic Rust conventions and KMS design patterns, see
+[`.github/skills/rust-best-practices/SKILL.md`](.github/skills/rust-best-practices/SKILL.md).
 For FIPS gating rules, multi-standard algorithm compliance, and key lifecycle, see
 [`.github/skills/cryptography-review/SKILL.md`](.github/skills/cryptography-review/SKILL.md).
 For React/TypeScript/WASM conventions, see
@@ -166,14 +166,41 @@ For React/TypeScript/WASM conventions, see
   exemption for what is still reported (`cargo vet suggest` lists it) on the PR branch before merging. Routine bumps
   are done by hand (`cargo update -p <crate> --precise <version>`).
 - **Python test dependencies** — edit the human-authored `.in` file next to the requirements (for example
-  `.mise/scripts/test/requirements-jose.in`), then regenerate the hash-pinned lockfile with
+  `.mise/scripts/test/interop/requirements-jose.in`), then regenerate the hash-pinned lockfile with
   `pip-compile --generate-hashes --output-file=<name>.txt <name>.in` and commit both. Never hand-edit the `.txt`;
-  install sites use `pip install --require-hashes`. The `jose` and `cef` lockfiles are compiled with Python 3.9 because
-  `.mise/scripts/common.sh` puts the macOS Command Line Tools `python3` first in `PATH`; the other lockfiles are
-  compiled with Python 3.12 (the CI `ubuntu-24.04` interpreter) and need Python ≥ 3.10. Check each result with
+  install sites use `pip install --require-hashes` (through `pick_python312`). Compile every lockfile with Python 3.12
+  (the CI `ubuntu-24.04` interpreter), never macOS's default `python3` (3.9): Dependabot rejects a lockfile whose
+  header says `pip-compile with Python 3.9` (`tool_version_not_supported`), and the `pip-lockfile-python-312`
+  hook and the `python-dependency-audit` CI job fail on any other version. Check each result with
   `pip-audit -r <name>.txt`; the `python-dependency-audit` CI job runs it on every lockfile.
 - **Go test dependencies** — `.mise/scripts/kmip-go/go.mod` pins the Go `toolchain`; the `govulncheck` CI job
   (`govulncheck -test ./...`) must report no vulnerabilities.
+- **Web UI (npm) dependencies** — the policy lives in `ui/package.json` and `ui/.npmrc`:
+    - pnpm is pinned with its hash (`"packageManager": "pnpm@<version>+sha512.<hex>"`). Run it through Corepack
+    (`corepack enable pnpm`, bundled with Node.js 22), which refuses a pnpm whose hash does not match; never
+    `npm install -g pnpm`. To bump pnpm, get the hex hash with
+    `npm view pnpm@<version> dist.integrity | sed 's/^sha512-//' | base64 -d | od -An -tx1 -v | tr -d ' \n'`.
+    - Install scripts are blocked: `pnpm.onlyBuiltDependencies` stays empty, and `strict-dep-builds=true` fails the
+    install when a dependency ships a script nobody reviewed. If it is not needed (the usual case: a native binary
+    already arrives as an optional dependency), add the package to `pnpm.ignoredBuiltDependencies`.
+    - `minimum-release-age=10080` makes pnpm refuse versions published less than 7 days ago when resolving.
+    To ship an urgent fix for an advisory that develop already has, add `minimum-release-age-exclude[]=<name>@<version>`
+    lines to `ui/.npmrc`, exact versions only (the fix and any new dependency it pulls in), under a comment citing the
+    advisory. `mise run audit:npm` warns once an exclusion is no longer needed.
+    - `pnpm.overrides` (CVE pins) use `^` ranges, never `>=`.
+    - Always install with `pnpm install --frozen-lockfile`; update dependencies with `pnpm add`/`pnpm update` and
+    review the resulting `ui/pnpm-lock.yaml` change. Lockfile changes also require updating the Nix `ui.pnpm.*`
+    hashes in `nix/expected-hashes/`.
+    - The `npm-dependency-audit` CI job runs `mise run audit:npm`: the npm policy check, OSV-Scanner on
+    `ui/pnpm-lock.yaml` and `npm audit signatures` (`pnpm audit --prod` is informational). On a pull request it runs
+    with `--base`: OSV-Scanner fails only on advisories the base branch does not already have, and always on a
+    malicious package (`MAL-*`). The daily scheduled run on develop fails on any advisory. Ignore an advisory only in
+    `ui/osv-scanner.toml`, with a reason and an `ignoreUntil` date.
+    - The `ui`, `wasm` and `spire` CI test types run in the `test-nix-js` job, which receives no cloud or test
+    secrets: never add one there.
+    - The settings stay in `ui/.npmrc` rather than `pnpm-workspace.yaml` because the Nix build uses pnpm 9, which
+    rejects a settings-only workspace file. pnpm 11 reads them only from `pnpm-workspace.yaml`: move them when
+    upgrading.
 - **GitHub Actions** — every `uses:` reference must be a full 40-character commit SHA followed by a `# <tag>`
   comment (local `./.github/actions/...` paths excepted). Dependabot (`github-actions` ecosystem) bumps these
   automatically.
@@ -182,11 +209,12 @@ For React/TypeScript/WASM conventions, see
   (see `.github/actions/install-mise/action.yml`), or use a version pinned by a git submodule.
 
 Pre-commit hooks enforce the policy locally (`.pre-commit-config.yaml`): `cargo-vet`, `github-actions-sha-pin`,
-`docker-base-image-digest-pin` and `no-curl-pipe-shell` run on commit; `pip-audit-lockfiles` and `govulncheck`
-(which need `pip-audit` and `govulncheck` installed, and network access) run on `pre-push`.
+`docker-base-image-digest-pin`, `no-curl-pipe-shell`, `no-committed-credentials`, `npm-policy` and `pnpm-frozen-lockfile` run on commit;
+`pip-audit-lockfiles`, `govulncheck` and `npm-audit` (which need `pip-audit`, `govulncheck` and Node.js installed, and
+network access) run on `pre-push`.
 
 Reference: [`supply-chain/config.toml`](supply-chain/config.toml), [`.github/dependabot.yml`](.github/dependabot.yml),
-[`.github/workflows/main_base.yml`](.github/workflows/main_base.yml), and the pre-existing
+[`.github/workflows/main.yml`](.github/workflows/main.yml), and the pre-existing
 [`.cargo/audit.toml`](.cargo/audit.toml) / [`deny.toml`](deny.toml).
 
 ---

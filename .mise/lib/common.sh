@@ -8,7 +8,8 @@
 #   Colors & printing:  RED GREEN YELLOW BLUE NC, print_header/status/warning/error/success/info
 #   Environment:        kms_init_env, get_repo_root, require_cmd, has_cmd, has_env_vars,
 #                       docker_ready, ensure_macos_sdk_env, ensure_macos_frameworks_ldflags,
-#                       setup_test_logging, run_isolated, wait_for_port, compute_sha256
+#                       setup_test_logging, run_isolated, wait_for_command, wait_for_port,
+#                       compute_sha256
 #   Test helpers:       build_test_deps, run_db_tests, check_and_test_db
 
 # ── Guard against double-sourcing ─────────────────────────────────────────────
@@ -187,28 +188,22 @@ retry() {
   done
 }
 
-# Ensure pnpm >= 10 is available on PATH.
+# Put a Corepack pnpm shim first on PATH.
 #
-# The UI lockfile uses lockfileVersion 9.0 which requires pnpm 10+. Some
-# environments (e.g. nix-shell, fresh CI runners) only provide pnpm 9.x or no
-# pnpm at all, so this installs pnpm 10.17.1 from npm into a temp dir and
-# prepends it to PATH when the installed pnpm is too old or missing.
-# Usage: ensure_pnpm_v10
-ensure_pnpm_v10() {
-  local pnpm_major
-  pnpm_major=$(pnpm --version 2>/dev/null | cut -d. -f1 || echo "0")
-  if [ "${pnpm_major}" -ge 10 ]; then
-    return 0
-  fi
-  if command -v npm >/dev/null 2>&1; then
-    local _pnpm_tmp
-    _pnpm_tmp="$(mktemp -d)"
-    npm install "pnpm@10.17.1" --prefix "${_pnpm_tmp}" --no-save --quiet >/dev/null 2>&1 || true
-    if [ -f "${_pnpm_tmp}/node_modules/.bin/pnpm" ]; then
-      export PATH="${_pnpm_tmp}/node_modules/.bin:${PATH}"
-      echo "Upgraded to pnpm $(pnpm --version)"
-    fi
-  fi
+# Corepack runs the exact pnpm pinned in ui/package.json "packageManager" and
+# refuses a download whose sha512 does not match; `npm install pnpm` checks nothing.
+# Usage: ensure_pnpm
+ensure_pnpm() {
+  require_cmd corepack "Corepack (bundled with Node.js 22) is required to run the hash-pinned pnpm."
+  local shim_dir="${TMPDIR:-/tmp}/kms-corepack-shims"
+  mkdir -p "${shim_dir}"
+  export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+  # Skip the "latest pnpm" lookup: Corepack < 0.31 (Node 23.2 in nix-shell) cannot verify npm's rotated
+  # signing key and fails on it. The pinned version is still checked against its sha512.
+  export COREPACK_DEFAULT_TO_LATEST=0
+  run_isolated corepack enable --install-directory "${shim_dir}" pnpm
+  export PATH="${shim_dir}:${PATH}"
+  (cd "$(get_repo_root "$(pwd)")/ui" && run_isolated pnpm --version >/dev/null)
 }
 
 # Returns success only if every named environment variable is set and non-empty.
@@ -226,6 +221,21 @@ has_env_vars() {
 docker_ready() {
   has_cmd docker && docker info >/dev/null 2>&1
 }
+
+# Prints the image reference of a service of the root docker-compose.yml, the single source of
+# truth for test images (incl. the `images` profile catalog). Exits when it cannot be resolved.
+# Usage: compose_image <service>
+compose_image() {
+  local root image
+  # Anchored to this library (not the caller's cwd, which may be a temp dir or the test_data submodule).
+  root="${MISE_CONFIG_ROOT:-$(get_repo_root "$(dirname "${BASH_SOURCE[0]}")")}"
+  image="$(docker compose -f "${root}/docker-compose.yml" --profile '*' config --format json |
+    jq -r --arg s "$1" '.services[$s].image // empty')"
+  [ -n "${image}" ] || print_error "no image for service '$1' in ${root}/docker-compose.yml"
+  printf '%s\n' "${image}"
+}
+# Call as `VAR="$(compose_image svc)"` (a plain assignment) so that a failure stops the caller under `set -e`;
+# inside command arguments or heredocs the failure would be ignored and leave an empty image.
 
 get_repo_root() {
   local hint="${1:-$(pwd)}"
@@ -274,6 +284,19 @@ wait_for_port() {
   done
 }
 
+# Retry a command once per second until it succeeds or the timeout expires.
+wait_for_command() {
+  local timeout="$1"
+  shift
+  local start now
+  start=$(date +%s)
+  while ! "$@"; do
+    now=$(date +%s)
+    [ $((now - start)) -ge "${timeout}" ] && return 1
+    sleep 1
+  done
+}
+
 # Compute SHA-256 of a file (cross-platform)
 compute_sha256() {
   local file="$1"
@@ -297,6 +320,11 @@ build_test_deps() {
     cargo build -p cosmian_pkcs11 "${FEATURES_FLAG[@]}"
   fi
 }
+
+# Only the packages whose lib tests start the shared test server (dev-dependency on
+# `test_kms_server`) read KMS_TEST_DB / KMS_HSM_KEK (crate/test_kms_server/src/test_server.rs).
+# Re-derive the list with: grep -rl --include=Cargo.toml test_kms_server crate
+KMS_SHARED_SERVER_TEST_PACKAGES=(-p test_kms_server -p ckms -p cosmian_kms_cli_actions -p cosmian_pkcs11 -p cosmian_kms_k8s_plugin -p cosmian_cng)
 
 _run_workspace_tests() {
   local db="$1"
@@ -324,12 +352,15 @@ _run_workspace_tests() {
       export REDIS_HOST REDIS_PORT
       ;;
   esac
-  if [ "$db" != "sqlite" ]; then
+  if [ "$db" = "sqlite" ]; then
+    # sqlite runs the whole workspace once per variant (DB-agnostic tests included).
+    cargo test --workspace --lib --all-targets "${FEATURES_FLAG[@]}" --bench benches --no-run
+    cargo test --workspace --lib --bins "${FEATURES_FLAG[@]}" -- --nocapture
+  else
     cargo test -p cosmian_kms_server_database --lib "${FEATURES_FLAG[@]}" \
       -- --ignored --nocapture "test_db_${db}" test_certificate_validate
+    cargo test --lib "${KMS_SHARED_SERVER_TEST_PACKAGES[@]}" "${FEATURES_FLAG[@]}" -- --nocapture
   fi
-  cargo test --workspace --lib --all-targets "${FEATURES_FLAG[@]}" --bench benches --no-run
-  cargo test --workspace --lib "${FEATURES_FLAG[@]}" -- --nocapture
 }
 
 run_db_tests() {
@@ -476,4 +507,55 @@ pkcs11_check_warnings() {
     return 1
   fi
   return 0
+}
+
+# Exit status of a test task that cannot run on this machine; run_test_leaves counts it as SKIP.
+skip_test() {
+  print_warning "SKIP: $*"
+  exit 77
+}
+
+# Prints the first python3 >= 3.12 on PATH. The hash-pinned requirements-*.txt are pip-compiled for 3.12,
+# but the first python3 can be older (macOS Command Line Tools ships 3.9), so never use bare python3 -m venv.
+# Usage: "$(pick_python312)" -m venv "${VENV_DIR}"
+pick_python312() {
+  local cand
+  for cand in python3 python3.12 python3.13 python3.14; do
+    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  print_error "Python >= 3.12 is required (found: $(python3 --version 2>&1))"
+}
+
+# Runs the test scripts $2... (paths relative to directory $1) one after the other under VARIANT/LINK,
+# never stopping on a failure, then prints a PASS/SKIP/FAIL summary. Returns 1 if any script failed.
+# Leaves named <group>:<leaf> in the space-separated TEST_SKIP_LEAVES count as SKIP without running.
+# Usage: run_test_leaves "$(dirname "$0")" <leaf>...
+run_test_leaves() {
+  local dir="$1" leaf rc
+  local -a pass=() skip=() fail=()
+  shift
+  for leaf in "$@"; do
+    print_header "test ${leaf} (${VARIANT})"
+    if [[ " ${TEST_SKIP_LEAVES:-} " == *" $(basename "$dir"):${leaf} "* ]]; then
+      print_warning "SKIP: listed in TEST_SKIP_LEAVES"
+      skip+=("$leaf")
+      continue
+    fi
+    if usage_variant="$VARIANT" usage_link="$LINK" bash "${dir}/${leaf}"; then rc=0; else rc=$?; fi
+    case "$rc" in
+      0) pass+=("$leaf") ;;
+      77) skip+=("$leaf") ;;
+      *) fail+=("$leaf") ;;
+    esac
+  done
+  echo ""
+  echo "============================================"
+  for leaf in ${pass[@]+"${pass[@]}"}; do echo "  [PASS] ${leaf}"; done
+  for leaf in ${skip[@]+"${skip[@]}"}; do echo "  [SKIP] ${leaf}"; done
+  for leaf in ${fail[@]+"${fail[@]}"}; do echo "  [FAIL] ${leaf}"; done
+  printf '  PASS: %d  SKIP: %d  FAIL: %d\n' "${#pass[@]}" "${#skip[@]}" "${#fail[@]}"
+  [ "${#fail[@]}" -eq 0 ]
 }

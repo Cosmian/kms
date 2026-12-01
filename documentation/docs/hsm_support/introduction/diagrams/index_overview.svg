@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="300" viewBox="0 0 820 300" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Applications use the scalable KMS; keys at rest stay wrapped by the HSM</title>
+  <desc id="d">Applications send encryption and decryption requests to one or more Eviden KMS instances. The KMS stores its keys in its database in wrapped form and keeps the wrapping key in an HSM reached over PKCS#11.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="262" y="130" width="160" height="100" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="560" y="24" width="248" height="76" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="500" y="150" width="308" height="124" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M220 62L232 62Q240 62 240 70L240 142Q240 150 248 150L262 150" marker-end="url(#ah)"/>
+    <path class="edge" d="M220 188L262 188" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M422 150L452 150Q460 150 460 142L460 70Q460 62 468 62L560 62" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M422 200L500 200" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="8" y="24" width="212" height="76" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="46.8" y="44" width="20" height="20"/>
+    <rect x="8" y="150" width="212" height="76" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="50.6" y="162" width="20" height="20"/>
+    <rect x="262" y="130" width="160" height="100" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="262" y="130" width="160" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="332" y="152" width="20" height="20"/>
+    <rect x="560" y="24" width="248" height="76" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="24" width="248" height="4" fill="#2b8a94" clip-path="url(#c2)"/>
+    <use href="#i-db" x="674" y="34" width="20" height="20"/>
+    <rect x="500" y="150" width="308" height="124" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="500" y="150" width="308" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-hsm" x="644" y="160" width="20" height="20"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="128" y="58" text-anchor="middle">Workplace apps</text>
+    <text class="s" x="114" y="74" text-anchor="middle">MS 365, Google Workspace</text>
+    <text class="t" x="128" y="176" text-anchor="middle">Big data apps</text>
+    <text class="s" x="114" y="192" text-anchor="middle">Hadoop/Spark, Snowflake,<tspan x="114" dy="16">Databricks</tspan></text>
+    <text class="t" x="342" y="192" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="342" y="208" text-anchor="middle">one or more instances,<tspan x="342" dy="16">scalable at runtime</tspan></text>
+    <text class="t" x="684" y="74" text-anchor="middle">KMS database</text>
+    <text class="s" x="684" y="90" text-anchor="middle">KMS keys, wrapped</text>
+    <text class="t" x="654" y="200" text-anchor="middle">HSM</text>
+    <text class="s" x="654" y="216" text-anchor="middle">Thales Luna, Proteccio, Crypt2pay,<tspan x="654" dy="16">Utimaco, SmartCard HSM, Kryoptic,</tspan><tspan x="654" dy="16">AWS, GCP, Azure Cloud HSM,</tspan><tspan x="654" dy="16">any PKCS#11 HSM (SoftHSMv2)</tspan></text>
+    <rect x="428.85" y="190" width="64" height="20" rx="9" fill="#ffffff" stroke="#d0d7de"/>
+    <text class="lbl" x="461" y="205" text-anchor="middle" fill="#1a1a1a">PKCS#11</text>
+  </g>
+</svg>

@@ -20,11 +20,12 @@ use super::{
     kmip_types::{
         CryptographicAlgorithm, CryptographicParameters, EncodingOption, EncryptionKeyInformation,
         KeyCompressionType, KeyFormatType, LinkType, LinkedObjectIdentifier,
-        MacSignatureKeyInformation, ProfileName, RNGMode, RecommendedCurve, WrappingMethod,
+        MacSignatureKeyInformation, ProfileName, ProtectionStorageMasks, RNGMode, RecommendedCurve,
+        WrappingMethod,
     },
 };
 use crate::{
-    SafeBigInt,
+    SafeBigInt, SensitiveBytes,
     error::KmipError,
     kmip_0::kmip_types::{
         DRBGAlgorithm, DestroyAction, ErrorReason, FIPS186Variation, HashingAlgorithm,
@@ -44,14 +45,14 @@ pub struct DerivationParameters {
     /// Depends on the PRF and mode of operation: an empty IV is assumed if not
     /// provided.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub initialization_vector: Option<Vec<u8>>,
+    pub initialization_vector: Option<SensitiveBytes>,
     /// Mandatory unless the Unique Identifier of a Secret Data object is
     /// provided. May be repeated.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub derivation_data: Option<Zeroizing<Vec<u8>>>,
+    pub derivation_data: Option<SensitiveBytes>,
     /// Mandatory if Derivation method is PBKDF2.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub salt: Option<Vec<u8>>,
+    pub salt: Option<SensitiveBytes>,
     /// Mandatory if derivation method is PBKDF2.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub iteration_count: Option<i32>,
@@ -66,13 +67,13 @@ impl Display for DerivationParameters {
             ));
         }
         if let Some(initialization_vector) = &self.initialization_vector {
-            parts.push(format!("initialization_vector: {initialization_vector:?}"));
+            parts.push(format!("initialization_vector: {initialization_vector}"));
         }
         if let Some(derivation_data) = &self.derivation_data {
-            parts.push(format!("derivation_data: {derivation_data:?}"));
+            parts.push(format!("derivation_data: {derivation_data}"));
         }
         if let Some(salt) = &self.salt {
-            parts.push(format!("salt: {salt:?}"));
+            parts.push(format!("salt: {salt}"));
         }
         if let Some(iteration_count) = &self.iteration_count {
             parts.push(format!("iteration_count: {iteration_count}"));
@@ -111,7 +112,7 @@ pub struct KeyBlock {
 impl Zeroize for KeyBlock {
     /// Zero the key material inside this `KeyBlock`.
     ///
-    /// Delegates to `KeyValue::zeroize()` which in turn zeroes `Zeroizing<Vec<u8>>`
+    /// Delegates to `KeyValue::zeroize()` which in turn zeroes the `Zeroizing`
     /// byte buffers and triggers `SafeBigInt::drop()` on private-key `BigInt` fields.
     fn zeroize(&mut self) {
         if let Some(kv) = &mut self.key_value {
@@ -300,7 +301,7 @@ impl KeyBlock {
         })?;
 
         match key_value {
-            KeyValue::ByteString(v) => Ok(v.clone()),
+            KeyValue::ByteString(v) => Ok(v.to_zeroizing()),
             KeyValue::Structure { .. } => Err(KmipError::InvalidKmip21Value(
                 ErrorReason::Invalid_Object_Type,
                 "wrapped_key_bytes: the key is not wrapped".to_owned(),
@@ -336,8 +337,8 @@ impl KeyBlock {
                 "Key bytes cannot be recovered from wrapped keys".to_owned(),
             )),
             KeyValue::Structure { key_material, .. } => match key_material {
-                KeyMaterial::ByteString(v) => Ok(v.as_slice()),
-                KeyMaterial::TransparentSymmetricKey { key } => Ok(key.as_slice()),
+                KeyMaterial::ByteString(v) => Ok(&v[..]),
+                KeyMaterial::TransparentSymmetricKey { key } => Ok(&key[..]),
                 _ => Err(KmipError::InvalidKmip21Value(
                     ErrorReason::Invalid_Object_Type,
                     "Key bytes can only be recovered from RSA and symmetric keys".to_owned(),
@@ -362,7 +363,7 @@ impl KeyBlock {
             )),
             KeyValue::Structure { key_material, .. } => {
                 if let KeyMaterial::ByteString(v) = key_material {
-                    return Ok(v.clone());
+                    return Ok(v.to_zeroizing());
                 }
                 Err(KmipError::InvalidKmip21Value(
                     ErrorReason::Invalid_Object_Type,
@@ -388,7 +389,7 @@ impl KeyBlock {
             )),
             KeyValue::Structure { key_material, .. } => {
                 if let KeyMaterial::ByteString(v) = key_material {
-                    return Ok(v.clone());
+                    return Ok(v.to_zeroizing());
                 }
                 Err(KmipError::InvalidKmip21Value(
                     ErrorReason::Invalid_Object_Type,
@@ -462,7 +463,7 @@ impl KeyBlock {
                 "secret_data_bytes: key bytes cannot be recovered from wrapped keys".to_owned(),
             )),
             KeyValue::Structure { key_material, .. } => match key_material {
-                KeyMaterial::ByteString(v) => Ok(v.clone()),
+                KeyMaterial::ByteString(v) => Ok(v.to_zeroizing()),
                 _ => Err(KmipError::InvalidKmip21Value(
                     ErrorReason::Invalid_Object_Type,
                     "Secret Data Key bytes can only be recovered from raw secret data".to_owned(),
@@ -489,21 +490,21 @@ impl KeyBlock {
         let Some(KeyValue::Structure { attributes, .. }) = &self.key_value else {
             let mut error_msg =
                 "The Object Key Value is wrapped. Attributes cannot be recovered".to_owned();
-            if let Some(wrapping_data) = &self.key_wrapping_data {
-                if let Some(encryption_key_info) = &wrapping_data.encryption_key_information {
-                    let _ = write!(
-                        error_msg,
-                        " (wrapped with key: {})",
-                        encryption_key_info.unique_identifier
-                    );
-                }
+            if let Some(wrapping_data) = &self.key_wrapping_data
+                && let Some(encryption_key_info) = &wrapping_data.encryption_key_information
+            {
+                let _ = write!(
+                    error_msg,
+                    " (wrapped with key: {})",
+                    encryption_key_info.unique_identifier
+                );
             }
             return Err(KmipError::InvalidKmip21Value(
                 ErrorReason::Invalid_Attribute_Value,
                 error_msg,
             ));
         };
-        attributes.as_ref().ok_or_else(|| {
+        attributes.as_deref().ok_or_else(|| {
             KmipError::InvalidKmip21Value(
                 ErrorReason::Invalid_Attribute_Value,
                 "The object has no attributes".to_owned(),
@@ -515,14 +516,14 @@ impl KeyBlock {
     pub fn attributes_mut(&mut self) -> Result<&mut Attributes, KmipError> {
         let mut error_msg =
             "The Object Key Value is wrapped. Attributes cannot be recovered".to_owned();
-        if let Some(wrapping_data) = &self.key_wrapping_data {
-            if let Some(encryption_key_info) = &wrapping_data.encryption_key_information {
-                let _ = write!(
-                    error_msg,
-                    " (wrapped with key: {})",
-                    encryption_key_info.unique_identifier
-                );
-            }
+        if let Some(wrapping_data) = &self.key_wrapping_data
+            && let Some(encryption_key_info) = &wrapping_data.encryption_key_information
+        {
+            let _ = write!(
+                error_msg,
+                " (wrapped with key: {})",
+                encryption_key_info.unique_identifier
+            );
         }
         let Some(KeyValue::Structure { attributes, .. }) = &mut self.key_value else {
             return Err(KmipError::InvalidKmip21Value(
@@ -530,7 +531,7 @@ impl KeyBlock {
                 error_msg,
             ));
         };
-        attributes.as_mut().ok_or_else(|| {
+        attributes.as_deref_mut().ok_or_else(|| {
             KmipError::InvalidKmip21Value(
                 ErrorReason::Invalid_Attribute_Value,
                 "The object has no attributes".to_owned(),
@@ -569,7 +570,9 @@ impl KeyBlock {
     ///
     /// # Errors
     ///
-    /// Returns a `KmipError` if the attribute value is invalid or unsupported.
+    /// Returns a `KmipError` if the attribute value is invalid, or if the link is an
+    /// Enumeration or Integer: those designate an item of a Request Message and the server
+    /// resolves them before storing, so a stored key block has no batch to resolve them in.
     ///
     /// # Returns
     ///
@@ -596,13 +599,16 @@ impl KeyBlock {
             .map_or(Ok(None), |link| match &link.linked_object_identifier {
                 // If the linked object identifier is a text string, return it
                 LinkedObjectIdentifier::TextString(s) => Ok(Some(s.clone())),
-                // Enumeration and index identifiers are not yet supported
-                LinkedObjectIdentifier::Enumeration(_) => Err(KmipError::NotSupported(
-                    "Link Enumeration not yet supported".to_owned(),
-                )),
-                LinkedObjectIdentifier::Index(_) => Err(KmipError::NotSupported(
-                    "Link Index not yet supported".to_owned(),
-                )),
+                LinkedObjectIdentifier::Enumeration(_) | LinkedObjectIdentifier::Index(_) => {
+                    Err(KmipError::InvalidKmip21Value(
+                        ErrorReason::Invalid_Field,
+                        format!(
+                            "{link_type}: batch-relative Linked Object Identifier {} must be \
+                             resolved in its Request Message before use",
+                            link.linked_object_identifier
+                        ),
+                    ))
+                }
             })
     }
 
@@ -618,7 +624,7 @@ impl KeyBlock {
             let KeyValue::Structure { attributes, .. } = key_value else {
                 return None;
             };
-            let a = attributes.as_ref()?;
+            let a = attributes.as_deref()?;
             a.cryptographic_algorithm.as_ref()
         })
     }
@@ -637,22 +643,21 @@ impl KeyBlock {
 /// • The Key Value Byte String is either the wrapped TTLV-encoded Key Value
 /// structure, or the wrapped un-encoded value of the Byte String Key Material
 /// field.
-#[expect(clippy::large_enum_variant)]
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub enum KeyValue {
     /// The key value is a byte string when key wrapped
-    ByteString(Zeroizing<Vec<u8>>),
+    ByteString(SensitiveBytes),
     /// The key value is a structure when the key is not wrapped
     Structure {
         key_material: KeyMaterial,
-        attributes: Option<Attributes>,
+        attributes: Option<Box<Attributes>>,
     },
 }
 
 impl Zeroize for KeyValue {
     /// Zero sensitive key material within this `KeyValue`.
     ///
-    /// * `ByteString` — calls `zeroize()` on the inner `Zeroizing<Vec<u8>>`.
+    /// * `ByteString` — calls `zeroize()` on the inner `Zeroizing` bytes.
     /// * `Structure`  — delegates to `KeyMaterial::zeroize()` which replaces the
     ///   key material with an empty `ByteString`, triggering the appropriate `Drop`
     ///   implementations on all private-key variants.
@@ -673,7 +678,7 @@ impl Display for KeyValue {
                 attributes,
             } => {
                 if let Some(attributes) = attributes {
-                    if attributes != &Attributes::default() {
+                    if **attributes != Attributes::default() {
                         return write!(
                             f,
                             "KeyValue::Structure {{ key_material: {key_material}, attributes: \
@@ -719,10 +724,10 @@ impl Serialize for KeyValueSerializer {
                         key_material: key_material.clone(),
                     },
                 )?;
-                if let Some(attributes) = attributes {
-                    if attributes != &Attributes::default() {
-                        st.serialize_field("Attributes", attributes)?;
-                    }
+                if let Some(attributes) = attributes
+                    && **attributes != Attributes::default()
+                {
+                    st.serialize_field("Attributes", attributes)?;
                 }
                 st.end()
             }
@@ -769,7 +774,7 @@ impl<'de> DeserializeSeed<'de> for KeyValueDeserializer {
                 while let Some(byte) = seq.next_element()? {
                     bytestring.push(byte);
                 }
-                Ok(KeyValue::ByteString(Zeroizing::new(bytestring)))
+                Ok(KeyValue::ByteString(bytestring.into()))
             }
 
             fn visit_map<V>(self, mut map: V) -> Result<Self::Value, V::Error>
@@ -777,7 +782,7 @@ impl<'de> DeserializeSeed<'de> for KeyValueDeserializer {
                 V: MapAccess<'de>,
             {
                 let mut key_material: Option<KeyMaterial> = None;
-                let mut attributes: Option<Attributes> = None;
+                let mut attributes: Option<Box<Attributes>> = None;
 
                 while let Some(field) = map.next_key()? {
                     match field {
@@ -793,7 +798,7 @@ impl<'de> DeserializeSeed<'de> for KeyValueDeserializer {
                             if attributes.is_some() {
                                 return Err(de::Error::duplicate_field("Attributes"));
                             }
-                            attributes = Some(map.next_value()?);
+                            attributes = Some(Box::new(map.next_value()?));
                         }
                     }
                 }
@@ -897,8 +902,13 @@ pub struct KeyWrappingData {
     pub wrapping_method: WrappingMethod,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encryption_key_information: Option<EncryptionKeyInformation>,
+    #[serde(
+        rename = "MACSignatureKeyInformation",
+        alias = "MacSignatureKeyInformation"
+    )]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mac_signature_key_information: Option<MacSignatureKeyInformation>,
+    #[serde(rename = "MACSignature", alias = "MacSignature")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mac_signature: Option<Vec<u8>>,
     #[serde(skip_serializing_if = "Option::is_none", rename = "IVCounterNonce")]
@@ -984,6 +994,10 @@ pub struct KeyWrappingSpecification {
     pub wrapping_method: WrappingMethod,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encryption_key_information: Option<EncryptionKeyInformation>,
+    #[serde(
+        rename = "MACSignatureKeyInformation",
+        alias = "MacOrSignatureKeyInformation"
+    )]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mac_or_signature_key_information: Option<MacSignatureKeyInformation>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1051,7 +1065,7 @@ impl KeyWrappingSpecification {
 /// bytes, or `SafeBigInt` type.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum KeyMaterial {
-    ByteString(Zeroizing<Vec<u8>>),
+    ByteString(SensitiveBytes),
     TransparentDHPrivateKey {
         p: Box<BigInt>,
         q: Option<Box<BigInt>>,
@@ -1079,7 +1093,7 @@ pub enum KeyMaterial {
         y: Box<BigInt>,
     },
     TransparentSymmetricKey {
-        key: Zeroizing<Vec<u8>>,
+        key: SensitiveBytes,
     },
     TransparentRSAPublicKey {
         modulus: Box<BigInt>,
@@ -1137,10 +1151,10 @@ impl Zeroize for KeyMaterial {
     /// Zero sensitive key material by replacing `self` with an empty `ByteString`.
     ///
     /// The assignment triggers the `Drop` of the previous value:
-    /// * `Zeroizing<Vec<u8>>` variants call `zeroize()` on their bytes.
+    /// * `ByteString` variants call `zeroize()` on their bytes.
     /// * `SafeBigInt` fields call `BigInt::zeroize()` in their `Drop` impl.
     fn zeroize(&mut self) {
-        *self = Self::ByteString(Zeroizing::new(Vec::new()));
+        *self = Self::ByteString(SensitiveBytes::default());
     }
 }
 
@@ -1354,6 +1368,7 @@ impl<'de> DeserializeSeed<'de> for KeyMaterialDeserializer {
             PublicExponent,
             PrimeExponentP,
             PrimeExponentQ,
+            #[serde(rename = "CRTCoefficient", alias = "CrtCoefficient")]
             CRTCoefficient,
             RecommendedCurve,
             QString,
@@ -1396,12 +1411,10 @@ impl<'de> DeserializeSeed<'de> for KeyMaterialDeserializer {
                     | KeyFormatType::CoverCryptSecretKey
                     | KeyFormatType::OpenPgpSecretKey
                     | KeyFormatType::OpenPgpPublicKey => {
-                        Ok(KeyMaterial::ByteString(Zeroizing::new(bytestring)))
+                        Ok(KeyMaterial::ByteString(bytestring.into()))
                     }
                     #[cfg(feature = "non-fips")]
-                    KeyFormatType::Pkcs12Legacy => {
-                        Ok(KeyMaterial::ByteString(Zeroizing::new(bytestring)))
-                    }
+                    KeyFormatType::Pkcs12Legacy => Ok(KeyMaterial::ByteString(bytestring.into())),
                     _ => Err(de::Error::custom(format!(
                         "KeyMaterialVisitor: {:?} key format type is not expected to have a byte \
                          string key material",
@@ -1410,22 +1423,21 @@ impl<'de> DeserializeSeed<'de> for KeyMaterialDeserializer {
                 }
             }
 
-            #[expect(clippy::many_single_char_names)]
             #[instrument(level = "trace", skip(self, map))]
             fn visit_map<V>(self, mut map: V) -> Result<Self::Value, V::Error>
             where
                 V: MapAccess<'de>,
             {
                 let mut bytestring: Option<Zeroizing<Vec<u8>>> = None;
-                // Here `p` and `q` describes either a public value for DH or
+                // Here `prime_p` and `prime_q` describe either a public value for DH or
                 // a prime secret factor for RSA. Kept as `BigInt`` and wrapped
                 // as `SafeBigInt` in RSA.
-                let mut p: Option<Box<BigInt>> = None;
-                let mut q: Option<Box<BigInt>> = None;
-                let mut g: Option<Box<BigInt>> = None;
-                let mut j: Option<Box<BigInt>> = None;
-                let mut y: Option<Box<BigInt>> = None;
-                let mut x: Option<Box<SafeBigInt>> = None;
+                let mut prime_p: Option<Box<BigInt>> = None;
+                let mut prime_q: Option<Box<BigInt>> = None;
+                let mut generator_g: Option<Box<BigInt>> = None;
+                let mut factor_j: Option<Box<BigInt>> = None;
+                let mut public_y: Option<Box<BigInt>> = None;
+                let mut private_x: Option<Box<SafeBigInt>> = None;
                 let mut key: Option<Zeroizing<Vec<u8>>> = None;
                 let mut modulus: Option<Box<BigInt>> = None;
                 let mut public_exponent: Option<Box<BigInt>> = None;
@@ -1452,40 +1464,40 @@ impl<'de> DeserializeSeed<'de> for KeyMaterialDeserializer {
                             d = Some(Box::new(map.next_value()?));
                         }
                         Field::P => {
-                            if p.is_some() {
+                            if prime_p.is_some() {
                                 return Err(de::Error::duplicate_field("P"));
                             }
-                            p = Some(Box::new(map.next_value()?));
+                            prime_p = Some(Box::new(map.next_value()?));
                         }
                         Field::Q => {
-                            if q.is_some() {
+                            if prime_q.is_some() {
                                 return Err(de::Error::duplicate_field("Q"));
                             }
-                            q = Some(Box::new(map.next_value()?));
+                            prime_q = Some(Box::new(map.next_value()?));
                         }
                         Field::G => {
-                            if g.is_some() {
+                            if generator_g.is_some() {
                                 return Err(de::Error::duplicate_field("G"));
                             }
-                            g = Some(Box::new(map.next_value()?));
+                            generator_g = Some(Box::new(map.next_value()?));
                         }
                         Field::J => {
-                            if j.is_some() {
+                            if factor_j.is_some() {
                                 return Err(de::Error::duplicate_field("J"));
                             }
-                            j = Some(Box::new(map.next_value()?));
+                            factor_j = Some(Box::new(map.next_value()?));
                         }
                         Field::X => {
-                            if x.is_some() {
+                            if private_x.is_some() {
                                 return Err(de::Error::duplicate_field("X"));
                             }
-                            x = Some(Box::new(map.next_value()?));
+                            private_x = Some(Box::new(map.next_value()?));
                         }
                         Field::Y => {
-                            if y.is_some() {
+                            if public_y.is_some() {
                                 return Err(de::Error::duplicate_field("Y"));
                             }
-                            y = Some(Box::new(map.next_value()?));
+                            public_y = Some(Box::new(map.next_value()?));
                         }
                         Field::Key => {
                             if key.is_some() {
@@ -1525,7 +1537,7 @@ impl<'de> DeserializeSeed<'de> for KeyMaterialDeserializer {
                         }
                         Field::CRTCoefficient => {
                             if crt_coefficient.is_some() {
-                                return Err(de::Error::duplicate_field("CrtCoefficient"));
+                                return Err(de::Error::duplicate_field("CRTCoefficient"));
                             }
                             crt_coefficient = Some(Box::new(map.next_value()?));
                         }
@@ -1545,34 +1557,61 @@ impl<'de> DeserializeSeed<'de> for KeyMaterialDeserializer {
                 }
 
                 if let Some(key) = key {
-                    Ok(KeyMaterial::TransparentSymmetricKey { key })
+                    Ok(KeyMaterial::TransparentSymmetricKey { key: key.into() })
                 } else {
                     Ok(match &self.key_format_type {
                         KeyFormatType::TransparentDHPublicKey
                         | KeyFormatType::TransparentDHPrivateKey => {
-                            let p = p.ok_or_else(|| de::Error::missing_field("P for DH key"))?;
-                            let g = g.ok_or_else(|| de::Error::missing_field("G for DH key"))?;
-                            if let Some(x) = x {
-                                KeyMaterial::TransparentDHPrivateKey { p, q, g, j, x }
+                            let prime_p =
+                                prime_p.ok_or_else(|| de::Error::missing_field("P for DH key"))?;
+                            let generator_g = generator_g
+                                .ok_or_else(|| de::Error::missing_field("G for DH key"))?;
+                            if let Some(private_x) = private_x {
+                                KeyMaterial::TransparentDHPrivateKey {
+                                    p: prime_p,
+                                    q: prime_q,
+                                    g: generator_g,
+                                    j: factor_j,
+                                    x: private_x,
+                                }
                             } else {
-                                let y = y.ok_or_else(|| {
+                                let public_y = public_y.ok_or_else(|| {
                                     de::Error::missing_field("Y for DH public key")
                                 })?;
-                                KeyMaterial::TransparentDHPublicKey { p, q, g, j, y }
+                                KeyMaterial::TransparentDHPublicKey {
+                                    p: prime_p,
+                                    q: prime_q,
+                                    g: generator_g,
+                                    j: factor_j,
+                                    y: public_y,
+                                }
                             }
                         }
                         KeyFormatType::TransparentDSAPublicKey
                         | KeyFormatType::TransparentDSAPrivateKey => {
-                            let p = p.ok_or_else(|| de::Error::missing_field("P for DSA key"))?;
-                            let g = g.ok_or_else(|| de::Error::missing_field("G for DSA key"))?;
-                            let q = q.ok_or_else(|| de::Error::missing_field("Q for DSA key"))?;
-                            if let Some(x) = x {
-                                KeyMaterial::TransparentDSAPrivateKey { p, q, g, x }
+                            let prime_p =
+                                prime_p.ok_or_else(|| de::Error::missing_field("P for DSA key"))?;
+                            let generator_g = generator_g
+                                .ok_or_else(|| de::Error::missing_field("G for DSA key"))?;
+                            let prime_q =
+                                prime_q.ok_or_else(|| de::Error::missing_field("Q for DSA key"))?;
+                            if let Some(private_x) = private_x {
+                                KeyMaterial::TransparentDSAPrivateKey {
+                                    p: prime_p,
+                                    q: prime_q,
+                                    g: generator_g,
+                                    x: private_x,
+                                }
                             } else {
-                                let y = y.ok_or_else(|| {
+                                let public_y = public_y.ok_or_else(|| {
                                     de::Error::missing_field("Y for DSA public key")
                                 })?;
-                                KeyMaterial::TransparentDSAPublicKey { p, q, g, y }
+                                KeyMaterial::TransparentDSAPublicKey {
+                                    p: prime_p,
+                                    q: prime_q,
+                                    g: generator_g,
+                                    y: public_y,
+                                }
                             }
                         }
                         KeyFormatType::TransparentRSAPublicKey => {
@@ -1595,8 +1634,8 @@ impl<'de> DeserializeSeed<'de> for KeyMaterialDeserializer {
                                 modulus,
                                 public_exponent,
                                 private_exponent,
-                                p: p.map(|p| Box::new(SafeBigInt::from(*p))),
-                                q: q.map(|q| Box::new(SafeBigInt::from(*q))),
+                                p: prime_p.map(|p| Box::new(SafeBigInt::from(*p))),
+                                q: prime_q.map(|q| Box::new(SafeBigInt::from(*q))),
                                 prime_exponent_p,
                                 prime_exponent_q,
                                 c_r_t_coefficient: crt_coefficient,
@@ -1733,6 +1772,10 @@ pub struct ServerInformation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cluster_info: Option<String>,
 
+    #[serde(
+        rename = "AlternateFailoverEndpoints",
+        alias = "AlternativeFailoverEndpoints"
+    )]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alternative_failover_endpoints: Option<Vec<String>>,
 }
@@ -1771,6 +1814,35 @@ impl Display for ServerInformation {
             ));
         }
         write!(f, "{}", strings.join(", "))
+    }
+}
+
+/// KMIP 2.1 §7.33 Protection Storage Masks structure, as returned by Query
+/// (Table 283): the Protection Storage Mask values supported by the server.
+/// An empty structure means the server supports none.
+#[derive(Serialize, Deserialize, Default, PartialEq, Eq, Debug, Clone)]
+#[serde(rename_all = "PascalCase")]
+pub struct SupportedProtectionStorageMasks {
+    /// Supported Protection Storage Mask values.
+    // shortcut: only the empty list is emitted by this server; non-empty Vec encoding is untested, verify before returning masks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protection_storage_mask: Option<Vec<ProtectionStorageMasks>>,
+}
+
+impl Display for SupportedProtectionStorageMasks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.protection_storage_mask {
+            Some(masks) if !masks.is_empty() => write!(
+                f,
+                "{}",
+                masks
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            _ => write!(f, "none"),
+        }
     }
 }
 
@@ -1822,6 +1894,7 @@ pub struct ObjectDefaults {
 
     /// The Object Groups is a structure that lists the relevant Object Group Attributes
     /// and their values
+    #[serde(rename = "ObjectGroup", alias = "ObjectGroups")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub object_groups: Option<Vec<Attribute>>,
 }
@@ -1927,6 +2000,7 @@ pub struct CapabilityInformation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shredding_algorithm: Option<ShreddingAlgorithm>,
 
+    #[serde(rename = "RNGMode", alias = "RngMode")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rng_mode: Option<RNGMode>,
 
@@ -1960,6 +2034,7 @@ impl Display for CapabilityInformation {
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct RNGParameters {
+    #[serde(rename = "RNGAlgorithm", alias = "RngAlgorithm")]
     pub rng_algorithm: RNGAlgorithm,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cryptographic_algorithm: Option<CryptographicAlgorithm>,
@@ -1967,10 +2042,12 @@ pub struct RNGParameters {
     pub cryptographic_length: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hashing_algorithm: Option<HashingAlgorithm>,
+    #[serde(rename = "DRBGAlgorithm", alias = "DrbgAlgorithm")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drbg_algorithm: Option<DRBGAlgorithm>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recommended_curve: Option<RecommendedCurve>,
+    #[serde(rename = "FIPS186Variation", alias = "Fips186Variation")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fips186_variation: Option<FIPS186Variation>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1984,6 +2061,7 @@ pub struct ProfileInformation {
     pub profile_name: ProfileName,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_version: Option<ProfileVersion>,
+    #[serde(rename = "ServerURI", alias = "ServerUri")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_uri: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

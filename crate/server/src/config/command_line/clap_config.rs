@@ -1,18 +1,15 @@
-use std::{
-    collections::HashMap,
-    fmt::{self},
-    path::PathBuf,
-};
+use std::{collections::HashMap, fmt, io::Write as _, path::PathBuf};
 
-use clap::{CommandFactory, Parser};
+use clap::{CommandFactory, Parser, ValueEnum};
+use cosmian_kms_secret_backends::SecretBackendConfig;
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN;
 use serde::{Deserialize, Serialize};
 
 use super::{
     AuditConfig, AuthVerifierConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig, HttpConfig,
     IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig, RolesConfig,
-    ScepConfig, WorkspaceConfig, logging::LoggingConfig, secret_backends::SecretBackendConfig,
-    ui_config::UiConfig, vault_config::VaultConfig,
+    ScepConfig, WorkspaceConfig, kv_config::KvConfig, logging::LoggingConfig, ui_config::UiConfig,
+    vault_config::VaultConfig,
 };
 use crate::{
     config::{AzureEkmConfig, ProxyConfig, SocketServerConfig, TlsConfig},
@@ -38,13 +35,24 @@ pub const DEFAULT_COSMIAN_KMS_CONF: &str = "/etc/cosmian/kms.toml";
 #[cfg(test)]
 const TEST_DEFAULT_CONF_PATH_ENV_VAR: &str = "COSMIAN_KMS_TEST_DEFAULT_CONF_PATH";
 
-// On Windows, we need to resolve %LOCALAPPDATA% at runtime
+// On Windows, resolve the default configuration file at runtime. The installer puts
+// `kms.toml` next to `cosmian_kms.exe` and the service is started with `-c` pointing at it;
+// looking there first lets a console run of the installed binary find the same file. (The
+// `%LOCALAPPDATA%` of the `LocalSystem` account that runs the service is
+// `C:\Windows\System32\config\systemprofile\AppData\Local`, so it cannot be the common default.)
 #[cfg(target_os = "windows")]
 #[must_use]
 pub fn get_default_config_path() -> String {
     #[cfg(test)]
     if let Ok(overridden) = std::env::var(TEST_DEFAULT_CONF_PATH_ENV_VAR) {
         return overridden;
+    }
+    if let Some(path) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("kms.toml")))
+        .filter(|path| path.is_file())
+    {
+        return path.to_string_lossy().into_owned();
     }
     std::env::var("LOCALAPPDATA").map_or_else(
         |_| String::from("C:\\ProgramData\\cosmian\\kms.toml"),
@@ -60,6 +68,32 @@ pub fn get_default_config_path() -> String {
         return overridden;
     }
     DEFAULT_COSMIAN_KMS_CONF.to_owned()
+}
+
+/// The topological role of this KMS node's region in a multi-region active-active
+/// deployment: `PostgreSQL` with logical multi-master replication (Spock/BDR/pgEdge-class) or a
+/// `MySQL` Galera cluster (Percona `XtraDB` Cluster, MariaDB Galera). A follower on `SQLite` or
+/// Redis-with-Findex is rejected at startup. Exactly one region across the whole deployment
+/// should be `leader`; every other region is `follower`. This is a static, operator-set value
+/// — the KMS performs no election or consensus.
+///
+/// The leader is the only region allowed to generate/regenerate X.509 CRLs (RFC 5280
+/// §5.2.3 requires strict per-issuer CRL number monotonicity, incompatible with
+/// uncoordinated multi-writer issuance) and to activate or revoke a Crypto Officer
+/// ceremony (quorum-sensitive; correctness matters more than availability there). Every
+/// other KMIP/REST operation is unaffected and continues to work locally in every region.
+///
+/// Single-region deployments should leave this at the default (`leader`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum RegionRole {
+    /// The single region allowed to generate CRLs and activate/revoke Crypto Officer
+    /// ceremonies. Default; correct for single-region deployments.
+    #[default]
+    Leader,
+    /// A non-leader region. CRL generation and Crypto Officer ceremony
+    /// activation/revocation are rejected with a clear error naming the restriction.
+    Follower,
 }
 
 const DEFAULT_USERNAME: &str = "admin";
@@ -82,6 +116,7 @@ impl Default for ClapConfig {
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
             default_username: DEFAULT_USERNAME.to_owned(),
             force_default_username: false,
+            region_role: RegionRole::default(),
             ms_dke_service_url: None,
             logging: LoggingConfig::default(),
             info: false,
@@ -103,6 +138,7 @@ impl Default for ClapConfig {
             jwks_endpoint: JwksEndpointConfig::default(),
             secret_backends: SecretBackendConfig::default(),
             vault: VaultConfig::default(),
+            kv: KvConfig::default(),
             audit: AuditConfig::default(),
             crl: CrlConfig::default(),
             ocsp: OcspConfig::default(),
@@ -116,7 +152,6 @@ impl Default for ClapConfig {
 #[derive(Parser, Serialize, Deserialize)]
 #[clap(version, about, long_about = None)]
 #[serde(default)]
-#[allow(clippy::struct_excessive_bools)] // CLI config structs legitimately have many boolean flags
 pub struct ClapConfig {
     /// Explicit configuration file path provided via -c / --config.
     /// When set, this file takes precedence over the `COSMIAN_KMS_CONF` environment variable
@@ -137,6 +172,20 @@ pub struct ClapConfig {
     /// but always use the default username instead of the one provided by the authentication method
     #[clap(long, env = "KMS_FORCE_DEFAULT_USERNAME", verbatim_doc_comment)]
     pub force_default_username: bool,
+
+    /// Role of this node's region in a multi-region active-active deployment:
+    /// `leader` (default) or `follower`. Exactly one region of the deployment is the leader;
+    /// a single-region deployment keeps `leader`.
+    /// Only the leader generates CRLs and activates or revokes Crypto Officer ceremonies.
+    /// A follower requires `PostgreSQL` with logical multi-master replication
+    /// or a `MySQL` Galera cluster.
+    #[clap(
+        long = "region-role",
+        env = "KMS_REGION_ROLE",
+        default_value = "leader",
+        verbatim_doc_comment
+    )]
+    pub region_role: RegionRole,
 
     /// This setting enables the Microsoft Double Key Encryption service feature of this server.
     ///
@@ -179,8 +228,8 @@ pub struct ClapConfig {
     /// `aes-gcm`, `aes-key-wrap` (NIST SP 800-38F KW, RFC 3394), `aes-key-wrap-padding`
     /// (NIST SP 800-38F KWP, RFC 5649) or `rsa-oaep` (SHA-256). The AES modes need an AES key
     /// encryption key, `rsa-oaep` an RSA one. Unset: AES-GCM for an HSM AES key, RSA-OAEP
-    /// (SHA-256) for an HSM RSA key, AES-KWP for a software AES key; a software RSA key requires
-    /// `rsa-oaep`. Startup probing covers HSM AES keys only.
+    /// (SHA-256) for an HSM RSA key, AES-KWP for a software AES key, `CKM_RSA_AES_KEY_WRAP` (as
+    /// `rsa-oaep`) for a software RSA key. Startup probing covers HSM AES keys only.
     #[clap(
         verbatim_doc_comment,
         long,
@@ -326,6 +375,11 @@ pub struct ClapConfig {
     #[command(flatten)]
     #[serde(default)]
     pub vault: VaultConfig,
+
+    /// Configuration for the Vault KV v2-compatible secret store (`/<kv_mount>/` scope).
+    #[command(flatten)]
+    #[serde(default)]
+    pub kv: KvConfig,
 
     #[clap(flatten)]
     #[serde(rename = "audit")]
@@ -499,14 +553,14 @@ impl ClapConfig {
             } else if in_missing_section {
                 if !line.starts_with('#') && !line.trim().is_empty() {
                     // Key = value: prepend clap help if available.
-                    if let Some(key) = line.split('=').next().map(str::trim) {
-                        if let Some(help) = help_map.get(key) {
-                            for help_line in help.lines() {
-                                if help_line.is_empty() {
-                                    let _ = writeln!(output, "#");
-                                } else {
-                                    let _ = writeln!(output, "# {help_line}");
-                                }
+                    if let Some(key) = line.split('=').next().map(str::trim)
+                        && let Some(help) = help_map.get(key)
+                    {
+                        for help_line in help.lines() {
+                            if help_line.is_empty() {
+                                let _ = writeln!(output, "#");
+                            } else {
+                                let _ = writeln!(output, "# {help_line}");
                             }
                         }
                     }
@@ -531,7 +585,6 @@ impl ClapConfig {
     }
 
     /// Load configuration using a custom iterator of arguments (testable entry point).
-    #[allow(clippy::print_stdout)] // Logging is not being initialized yet, just use standard prints
     pub fn load_from_args<I, T>(args: I) -> KResult<Self>
     where
         I: IntoIterator<Item = T>,
@@ -585,10 +638,11 @@ impl ClapConfig {
                     p.display()
                 ))
             })?;
-            super::secret_backends::resolve_config(
+            cosmian_kms_secret_backends::resolve_config(
                 &mut config_value,
                 &preliminary.secret_backends,
-            )?;
+            )
+            .map_err(|e| KmsError::ServerError(e.to_string()))?;
 
             let mut unknown_fields: Vec<String> = Vec::new();
             let config: Self = serde_ignored::deserialize(config_value, |path| {
@@ -614,11 +668,12 @@ impl ClapConfig {
 
         if let Some(path) = explicit {
             if path.is_file() {
-                println!(
+                writeln!(
+                    std::io::stdout().lock(),
                     "Configuration file {} found (via -c/--config). Command line arguments and \
                      env variables are ignored.",
                     path.display()
-                );
+                )?;
                 return load_file(&path);
             }
             if path.exists() {
@@ -635,24 +690,27 @@ impl ClapConfig {
 
         if let Some(env_path) = env_path {
             if env_path.is_file() {
-                println!(
+                writeln!(
+                    std::io::stdout().lock(),
                     "Configuration file {} found (via COSMIAN_KMS_CONF). Command line arguments \
                      and env variables are ignored.",
                     env_path.display()
-                );
+                )?;
                 return load_file(&env_path);
             }
             if env_path.exists() {
-                println!(
+                writeln!(
+                    std::io::stdout().lock(),
                     "WARNING: COSMIAN_KMS_CONF path {} exists but is not a regular file (e.g. a \
                      directory). Ignoring and falling back.",
                     env_path.display()
-                );
+                )?;
             } else {
-                println!(
+                writeln!(
+                    std::io::stdout().lock(),
                     "WARNING: Configuration file {} (COSMIAN_KMS_CONF) not found. Falling back.",
                     env_path.display()
-                );
+                )?;
             }
         }
 
@@ -676,10 +734,11 @@ impl ClapConfig {
                     default_path.display(),
                 )));
             }
-            println!(
+            writeln!(
+                std::io::stdout().lock(),
                 "Configuration file {} found (default path).",
                 default_path.display()
-            );
+            )?;
             let mut config = load_file(&default_path)?;
             // Preserve the --info flag from the command line (it is not in the TOML file)
             if info_only {
@@ -697,7 +756,6 @@ impl ClapConfig {
 }
 
 // `secret_backends` is intentionally excluded to avoid leaking credentials in logs.
-#[allow(clippy::missing_fields_in_debug)]
 impl fmt::Debug for ClapConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut x = f.debug_struct("");
@@ -712,7 +770,7 @@ impl fmt::Debug for ClapConfig {
         let x = x.field("proxy", &self.proxy);
         let x = x.field("socket server", &self.socket_server);
         let x = x.field("TLS", &self.tls);
-        let x = if self.socket_server.socket_server_start {
+        let x = if self.socket_server.start {
             x.field("socket server", &self.socket_server)
         } else {
             x
@@ -721,8 +779,8 @@ impl fmt::Debug for ClapConfig {
             "ui_index_html_folder",
             &self.ui_config.get_ui_index_html_folder(),
         );
-        let x = if self.ui_config.ui_oidc_auth.ui_oidc_client_id.is_some() {
-            x.field("ui_oidc_auth", &self.ui_config.ui_oidc_auth)
+        let x = if self.ui_config.oidc_auth.client_id.is_some() {
+            x.field("ui_oidc_auth", &self.ui_config.oidc_auth)
         } else {
             x
         };
@@ -734,57 +792,48 @@ impl fmt::Debug for ClapConfig {
         let x = x.field("vendor identification", &self.vendor_identification);
         let x = x.field("default username", &self.default_username);
         let x = x.field("force default username", &self.force_default_username);
-        let x = if self.google_cse_config.google_cse_enable {
-            x.field(
-                "google_cse_enable",
-                &self.google_cse_config.google_cse_enable,
-            )
-            .field(
-                "google_cse_disable_tokens_validation",
-                &self.google_cse_config.google_cse_disable_tokens_validation,
-            )
-            .field(
-                "google_cse_incoming_url_whitelist",
-                &self.google_cse_config.google_cse_incoming_url_whitelist,
-            )
-            .field(
-                "google_cse_migration_key",
-                &self.google_cse_config.google_cse_migration_key,
-            )
-        } else {
-            x.field(
-                "google_cse_enable",
-                &self.google_cse_config.google_cse_enable,
-            )
-        };
-        let x = if self.azure_ekm_config.azure_ekm_enable {
-            x.field("azure_ekm_enable", &self.azure_ekm_config.azure_ekm_enable)
+        let x = x.field("region_role", &self.region_role);
+        let x = if self.google_cse_config.enable {
+            x.field("google_cse_enable", &self.google_cse_config.enable)
                 .field(
-                    "azure_ekm_path_prefix",
-                    &self.azure_ekm_config.azure_ekm_path_prefix,
+                    "google_cse_disable_tokens_validation",
+                    &self.google_cse_config.disable_tokens_validation,
                 )
                 .field(
+                    "google_cse_incoming_url_whitelist",
+                    &self.google_cse_config.incoming_url_whitelist,
+                )
+                .field(
+                    "google_cse_migration_key",
+                    &self
+                        .google_cse_config
+                        .migration_key
+                        .as_ref()
+                        .map(|_| "[****]"),
+                )
+                .field(
+                    "google_cse_privileged_users",
+                    &self.google_cse_config.privileged_users,
+                )
+        } else {
+            x.field("google_cse_enable", &self.google_cse_config.enable)
+        };
+        let x = if self.azure_ekm_config.enable {
+            x.field("azure_ekm_enable", &self.azure_ekm_config.enable)
+                .field("azure_ekm_path_prefix", &self.azure_ekm_config.path_prefix)
+                .field(
                     "azure_ekm_disable_client_auth",
-                    &self.azure_ekm_config.azure_ekm_disable_client_auth,
+                    &self.azure_ekm_config.disable_client_auth,
                 )
                 .field(
                     "azure_ekm_proxy_vendor",
-                    &self.azure_ekm_config.azure_ekm_proxy_vendor,
+                    &self.azure_ekm_config.proxy_vendor,
                 )
-                .field(
-                    "azure_ekm_proxy_name",
-                    &self.azure_ekm_config.azure_ekm_proxy_name,
-                )
-                .field(
-                    "azure_ekm_ekm_vendor",
-                    &self.azure_ekm_config.azure_ekm_ekm_vendor,
-                )
-                .field(
-                    "azure_ekm_ekm_product",
-                    &self.azure_ekm_config.azure_ekm_ekm_product,
-                )
+                .field("azure_ekm_proxy_name", &self.azure_ekm_config.proxy_name)
+                .field("azure_ekm_ekm_vendor", &self.azure_ekm_config.ekm_vendor)
+                .field("azure_ekm_ekm_product", &self.azure_ekm_config.ekm_product)
         } else {
-            x.field("azure_ekm_enable", &self.azure_ekm_config.azure_ekm_enable)
+            x.field("azure_ekm_enable", &self.azure_ekm_config.enable)
         };
         let x = x.field(
             "Microsoft Double Key Encryption URL",
@@ -819,24 +868,24 @@ impl fmt::Debug for ClapConfig {
         let x = x.field("privileged_users (deprecated)", &self.privileged_users);
         let x = x.field("roles", &self.roles);
 
-        let x = if self.aws_xks_config.aws_xks_enable {
-            x.field("aws_xks_enable", &self.aws_xks_config.aws_xks_enable)
-                .field("aws_xks_region", &self.aws_xks_config.aws_xks_region)
-                .field("aws_xks_service", &self.aws_xks_config.aws_xks_service)
+        let x = if self.aws_xks_config.enable {
+            x.field("aws_xks_enable", &self.aws_xks_config.enable)
+                .field("aws_xks_region", &self.aws_xks_config.region)
+                .field("aws_xks_service", &self.aws_xks_config.service)
                 .field(
                     "aws_xks_sigv4_access_key_id",
-                    &self.aws_xks_config.aws_xks_sigv4_access_key_id,
+                    &self.aws_xks_config.sigv4_access_key_id,
                 )
                 .field(
                     "aws_xks_sigv4_secret_access_key",
                     &self
                         .aws_xks_config
-                        .aws_xks_sigv4_secret_access_key
+                        .sigv4_secret_access_key
                         .as_ref()
                         .map(|_| "********"),
                 )
         } else {
-            x.field("aws_xks_enable", &self.aws_xks_config.aws_xks_enable)
+            x.field("aws_xks_enable", &self.aws_xks_config.enable)
         };
         let x = x.field("kmip", &self.kmip_policy);
         let x = x.field(
@@ -855,12 +904,58 @@ impl fmt::Debug for ClapConfig {
         };
         let x = x.field("audit", &self.audit);
 
-        x.finish()
+        x.finish_non_exhaustive()
     }
 }
 
+/// Command-line flags that carry a secret; the same value is available from the matching
+/// `KMS_*` environment variable and from the configuration file, which `ps` does not show.
+const SECRET_FLAGS: [&str; 11] = [
+    "--hsm-password",
+    "--ceremony-secret",
+    "--proxy-basic-auth-password",
+    "--proxy-custom-auth-header",
+    "--redis-master-password",
+    "--est-bootstrap-password",
+    "--scep-challenge-password",
+    "--tls-p12-password",
+    "--ui-session-salt",
+    "--ui-oidc-client-secret",
+    "--google-cse-migration-key",
+];
+
+/// Command-line flags whose value is a connection string, secret only when it holds credentials.
+const CONNECTION_STRING_FLAGS: [&str; 2] = ["--database-url", "--audit-postgres-url"];
+
+/// The secret-bearing flags (see [`SECRET_FLAGS`]) present in `args`, as `--flag value` or
+/// `--flag=value`, plus the connection-string flags whose value embeds credentials. Values are
+/// never returned, so the result can be logged.
+pub fn secret_flags_on_command_line(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Vec<&'static str> {
+    let args: Vec<String> = args
+        .into_iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let mut found = Vec::new();
+    for (index, arg) in args.iter().enumerate() {
+        let (flag, inline_value) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(flag, value)| (flag, Some(value)));
+        if let Some(secret_flag) = SECRET_FLAGS.iter().find(|secret| **secret == flag) {
+            found.push(*secret_flag);
+        } else if let Some(url_flag) = CONNECTION_STRING_FLAGS.iter().find(|url| **url == flag) {
+            let value = inline_value.or_else(|| args.get(index + 1).map(String::as_str));
+            if value.is_some_and(|v| cosmian_kms_server_database::redact_connection_string(v) != v)
+            {
+                found.push(*url_flag);
+            }
+        }
+    }
+    found
+}
+
 #[cfg(test)]
-#[allow(unsafe_code, clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     //! Configuration precedence tests
     //!
@@ -887,6 +982,24 @@ mod tests {
     use cosmian_logger::debug;
 
     use super::ClapConfig;
+
+    /// The Windows installer ships `pkg/kms.toml` and the service loads it as is: it must
+    /// deserialize on every OS, without unknown keys (a Windows-only cfg gate on a config
+    /// field makes the service fail at startup).
+    #[test]
+    fn packaged_kms_toml_is_accepted() {
+        let value: toml::Value = toml::from_str(include_str!("../../../../../pkg/kms.toml"))
+            .expect("pkg/kms.toml is valid TOML");
+        let mut unknown_fields: Vec<String> = Vec::new();
+        serde_ignored::deserialize::<_, _, ClapConfig>(value, |path| {
+            unknown_fields.push(path.to_string());
+        })
+        .expect("pkg/kms.toml deserializes into ClapConfig");
+        assert!(
+            unknown_fields.is_empty(),
+            "unknown keys: {unknown_fields:?}"
+        );
+    }
 
     // Global mutex to serialize environment variable access across all tests
     static ENV_MUTEX: Mutex<()> = Mutex::new(());
@@ -926,6 +1039,10 @@ mod tests {
         p
     }
 
+    #[expect(
+        unsafe_code,
+        reason = "std::env::set_var/remove_var are unsafe in edition 2024; callers serialise on ENV_MUTEX"
+    )]
     fn with_clean_env<F, R>(f: F) -> R
     where
         F: FnOnce() -> R,
@@ -943,6 +1060,7 @@ mod tests {
         let original_default_override = std::env::var(super::TEST_DEFAULT_CONF_PATH_ENV_VAR).ok();
 
         // Clear env
+        // SAFETY: `ENV_MUTEX` is held, so no other test thread reads or writes the environment.
         unsafe {
             std::env::remove_var("COSMIAN_KMS_CONF");
         }
@@ -954,6 +1072,7 @@ mod tests {
         // so there is no shared file for concurrent test processes to race
         // on, and no dependency on write access to the real system path.
         let default_override_path = write_temp_path_only();
+        // SAFETY: `ENV_MUTEX` is still held, see above.
         unsafe {
             std::env::set_var(
                 super::TEST_DEFAULT_CONF_PATH_ENV_VAR,
@@ -965,10 +1084,12 @@ mod tests {
         let result = f();
 
         // Restore original env state
+        // SAFETY: `ENV_MUTEX` is still held, see above.
         match original_env {
             Some(val) => unsafe { std::env::set_var("COSMIAN_KMS_CONF", val) },
             None => unsafe { std::env::remove_var("COSMIAN_KMS_CONF") },
         }
+        // SAFETY: `ENV_MUTEX` is still held, see above.
         match original_default_override {
             Some(val) => unsafe {
                 std::env::set_var(super::TEST_DEFAULT_CONF_PATH_ENV_VAR, val);
@@ -981,7 +1102,12 @@ mod tests {
         // Mutex is automatically released when _guard goes out of scope
     }
 
+    #[expect(
+        unsafe_code,
+        reason = "std::env::set_var/remove_var are unsafe in edition 2024; callers serialise on ENV_MUTEX"
+    )]
     fn set_var(key: &str, value: &Path) {
+        // SAFETY: callers hold `ENV_MUTEX`, so no other thread reads or writes the environment.
         unsafe {
             std::env::set_var(key, value.display().to_string());
         }
@@ -1168,6 +1294,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        unsafe_code,
+        reason = "std::env::set_var/remove_var are unsafe in edition 2024; callers serialise on ENV_MUTEX"
+    )]
     fn complete_precedence_chain() {
         with_clean_env(|| {
             // Test the complete precedence: -c > COSMIAN_KMS_CONF > default > args
@@ -1193,6 +1323,7 @@ mod tests {
             cleanup_temp(&env_file);
 
             // 3. Clear env var and test args win when no config files
+            // SAFETY: called inside `with_clean_env`, which holds `ENV_MUTEX`; no other test thread touches the environment.
             unsafe {
                 std::env::remove_var("COSMIAN_KMS_CONF");
             }
@@ -1205,7 +1336,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::unwrap_used)]
     fn test_server_configuration_file() {
         let conf = ClapConfig::default();
         let conf_str = toml::to_string_pretty(&conf).unwrap();
@@ -1213,7 +1343,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::unwrap_used)]
     fn test_server_idp() {
         let mut conf = ClapConfig::default();
         conf.idp_auth.jwt_auth_provider = Some(vec![
@@ -1290,10 +1419,42 @@ mod tests {
     #[test]
     fn debug_masks_aws_xks_secret_access_key() {
         let mut conf = ClapConfig::default();
-        conf.aws_xks_config.aws_xks_enable = true;
-        conf.aws_xks_config.aws_xks_sigv4_secret_access_key = Some("xks-secret-value".to_owned());
+        conf.aws_xks_config.enable = true;
+        conf.aws_xks_config.sigv4_secret_access_key = Some("xks-secret-value".to_owned());
         let debug = format!("{conf:#?}");
         assert!(!debug.contains("xks-secret-value"), "{debug}");
         assert!(debug.contains("aws_xks_sigv4_secret_access_key"), "{debug}");
+    }
+
+    #[test]
+    fn secret_flags_on_command_line_detects_flags() {
+        let args = |v: &[&str]| v.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        assert_eq!(
+            super::secret_flags_on_command_line(args(&[
+                "kms",
+                "--hsm-password=x",
+                "--ceremony-secret",
+                "y",
+                "--port",
+                "1"
+            ])),
+            ["--hsm-password", "--ceremony-secret"]
+        );
+        // Connection strings are flagged only when they embed credentials.
+        assert_eq!(
+            super::secret_flags_on_command_line(args(&[
+                "kms",
+                "--database-url",
+                "postgresql://kms:pw@db:5432/kms"
+            ])),
+            ["--database-url"]
+        );
+        assert_eq!(
+            super::secret_flags_on_command_line(args(&[
+                "kms",
+                "--database-url=postgresql://db:5432/kms"
+            ])),
+            Vec::<&str>::new()
+        );
     }
 }

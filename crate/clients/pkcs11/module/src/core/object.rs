@@ -20,19 +20,19 @@
 use std::sync::Arc;
 
 use cosmian_logger::debug;
-use log::error;
+use der::{Encode, asn1::OctetStringRef};
 use openssl::{
+    bn::BigNumContext,
+    ec::PointConversionForm,
     pkey::{PKey, Private},
     rsa::Rsa,
-};
-use p256::{
-    elliptic_curve::sec1::ToEncodedPoint,
-    pkcs8::der::{Encode, asn1::OctetStringRef},
 };
 use pkcs11_sys::{
     CK_CERTIFICATE_CATEGORY_UNSPECIFIED, CK_PROFILE_ID, CK_ULONG, CKC_X_509, CKO_CERTIFICATE,
     CKO_DATA, CKO_PRIVATE_KEY, CKO_PROFILE, CKO_PUBLIC_KEY, CKO_SECRET_KEY,
 };
+use tracing::error;
+use zeroize::Zeroizing;
 
 use crate::{
     ModuleError, ModuleResult,
@@ -177,7 +177,10 @@ fn certificate_attribute(
         AttributeType::Trusted => Some(Attribute::Trusted(true)),
         AttributeType::SerialNumber => cert.serial_number().map(Attribute::SerialNumber).ok(),
         AttributeType::Subject => cert.subject().map(Attribute::Subject).ok(),
-        AttributeType::Value => cert.to_der().map(Attribute::Value).ok(),
+        AttributeType::Value => cert
+            .to_der()
+            .map(|der| Attribute::Value(Zeroizing::new(der)))
+            .ok(),
         AttributeType::Decrypt => Some(Attribute::Decrypt(true)),
         AttributeType::Modulus => Some(Attribute::Modulus(cert.public_key()?.rsa_modulus()?)),
         AttributeType::PublicExponent => Some(Attribute::PublicExponent(
@@ -195,23 +198,34 @@ fn sym_key_attribute(
     type_: AttributeType,
 ) -> ModuleResult<Option<Attribute>> {
     Ok(match type_ {
-        AttributeType::AlwaysSensitive => Some(Attribute::AlwaysSensitive(true)),
+        AttributeType::AlwaysSensitive => Some(Attribute::AlwaysSensitive(
+            sym_key.protection().is_always_sensitive(),
+        )),
         AttributeType::Class => Some(Attribute::Class(CKO_SECRET_KEY)),
         AttributeType::Decrypt => Some(Attribute::Decrypt(true)),
         AttributeType::Encrypt => Some(Attribute::Encrypt(true)),
-        // Oracle TDE requires CKA_EXTRACTABLE=FALSE for master keys
-        AttributeType::Extractable => Some(Attribute::Extractable(false)),
+        AttributeType::Extractable => Some(Attribute::Extractable(
+            sym_key.protection().is_extractable(),
+        )),
         AttributeType::Id => Some(Attribute::Id(sym_key.remote_id().as_bytes().to_vec())),
         AttributeType::KeyType => Some(Attribute::KeyType(sym_key.algorithm().to_ck_key_type())),
         AttributeType::Label => Some(Attribute::Label("Symmetric Key".to_owned())),
-        AttributeType::NeverExtractable => Some(Attribute::NeverExtractable(true)),
+        AttributeType::NeverExtractable => Some(Attribute::NeverExtractable(
+            sym_key.protection().is_never_extractable(),
+        )),
         AttributeType::Private => Some(Attribute::Private(false)),
-        // Oracle TDE requires CKA_SENSITIVE=TRUE for master keys
-        AttributeType::Sensitive => Some(Attribute::Sensitive(true)),
+        AttributeType::Sensitive => Some(Attribute::Sensitive(sym_key.protection().is_sensitive())),
+        AttributeType::Sign => Some(Attribute::Sign(sym_key.can_generate_mac())),
         AttributeType::Token => Some(Attribute::Token(true)),
         // Oracle TDE requires CKA_UNWRAP=TRUE to verify master key usability
         AttributeType::Unwrap => Some(Attribute::Unwrap(true)),
-        AttributeType::Value => Some(Attribute::Value(sym_key.raw_bytes()?.to_vec())),
+        AttributeType::Verify => Some(Attribute::Verify(sym_key.can_verify_mac())),
+        AttributeType::Value if !sym_key.protection().value_readable() => {
+            return Err(ModuleError::AttributeSensitive);
+        }
+        AttributeType::Value => Some(Attribute::Value(Zeroizing::new(
+            sym_key.raw_bytes()?.to_vec(),
+        ))),
         // Oracle TDE requires CKA_WRAP=TRUE to verify master key usability
         AttributeType::Wrap => Some(Attribute::Wrap(true)),
         _ => {
@@ -226,7 +240,9 @@ fn private_key_attribute(
     type_: AttributeType,
 ) -> ModuleResult<Option<Attribute>> {
     Ok(match type_ {
-        AttributeType::AlwaysSensitive => Some(Attribute::AlwaysSensitive(true)),
+        AttributeType::AlwaysSensitive => Some(Attribute::AlwaysSensitive(
+            private_key.protection().is_always_sensitive(),
+        )),
         AttributeType::AlwaysAuthenticate => Some(Attribute::AlwaysAuthenticate(false)),
         AttributeType::Class => Some(Attribute::Class(CKO_PRIVATE_KEY)),
         AttributeType::Decrypt => Some(Attribute::Decrypt(true)),
@@ -247,7 +263,9 @@ fn private_key_attribute(
             )),
             _ => None,
         },
-        AttributeType::Extractable => Some(Attribute::Extractable(false)),
+        AttributeType::Extractable => Some(Attribute::Extractable(
+            private_key.protection().is_extractable(),
+        )),
         AttributeType::Id => Some(Attribute::Id(private_key.remote_id().as_bytes().to_vec())),
         AttributeType::KeyType => {
             Some(Attribute::KeyType(private_key.algorithm().to_ck_key_type()))
@@ -274,20 +292,27 @@ fn private_key_attribute(
                 .try_into()?;
             Some(Attribute::ModulusBits(CK_ULONG::from(bits)))
         }
-        AttributeType::NeverExtractable => Some(Attribute::NeverExtractable(true)),
+        AttributeType::NeverExtractable => Some(Attribute::NeverExtractable(
+            private_key.protection().is_never_extractable(),
+        )),
         AttributeType::Private => Some(Attribute::Private(true)),
         AttributeType::PublicExponent => Some(Attribute::PublicExponent(
             rsa_from_private_key(private_key)?.e().to_vec(),
         )),
-        AttributeType::Sensitive => Some(Attribute::Sensitive(true)),
+        AttributeType::Sensitive => Some(Attribute::Sensitive(
+            private_key.protection().is_sensitive(),
+        )),
         AttributeType::Sign => Some(Attribute::Sign(true)),
         AttributeType::SignRecover => Some(Attribute::SignRecover(false)),
         AttributeType::Token => Some(Attribute::Token(true)),
         AttributeType::Unwrap => Some(Attribute::Unwrap(true)),
+        AttributeType::Value if !private_key.protection().value_readable() => {
+            return Err(ModuleError::AttributeSensitive);
+        }
         AttributeType::Value => match private_key.algorithm() {
             KeyAlgorithm::Rsa => rsa_from_private_key(private_key)?
                 .private_key_to_der()
-                .map(Attribute::Value)
+                .map(|der| Attribute::Value(Zeroizing::new(der)))
                 .ok(),
             KeyAlgorithm::EccP256
             | KeyAlgorithm::Secp224k1
@@ -298,9 +323,9 @@ fn private_key_attribute(
             | KeyAlgorithm::Ed25519
             | KeyAlgorithm::X25519
             | KeyAlgorithm::X448
-            | KeyAlgorithm::Ed448 => {
-                Some(Attribute::Value(private_key.pkcs8_der_bytes()?.to_vec()))
-            }
+            | KeyAlgorithm::Ed448 => Some(Attribute::Value(Zeroizing::new(
+                private_key.pkcs8_der_bytes()?.to_vec(),
+            ))),
         },
         _ => {
             error!("private_key: type_ unimplemented: {type_:?}");
@@ -358,11 +383,20 @@ fn public_key_attribute(
             if !pk.algorithm().is_ecc() {
                 return Ok(None);
             }
-            let encoded = pk.ec_p256_public_key()?.to_encoded_point(false);
-            let point_bytes = encoded.as_bytes();
+            let ec_key = pk.ec_p256_public_key()?;
+            let mut bn_ctx =
+                BigNumContext::new().map_err(|e| ModuleError::Cryptography(e.to_string()))?;
+            let point_bytes = ec_key
+                .public_key()
+                .to_bytes(
+                    ec_key.group(),
+                    PointConversionForm::UNCOMPRESSED,
+                    &mut bn_ctx,
+                )
+                .map_err(|e| ModuleError::Cryptography(e.to_string()))?;
             // PKCS#11 CKA_EC_POINT must be the DER-encoded ANSI X9.62 ECPoint
             // (i.e. the raw SEC1 point wrapped in a DER OCTET STRING).
-            let der_point = OctetStringRef::new(point_bytes)
+            let der_point = OctetStringRef::new(&point_bytes)
                 .and_then(|s| s.to_der())
                 .map_err(|e| {
                     ModuleError::Cryptography(format!("EC point DER encoding failed: {e}"))
@@ -386,8 +420,7 @@ fn data_object_attribute(data: &dyn DataObject, type_: AttributeType) -> Option<
     match type_ {
         AttributeType::Class => Some(Attribute::Class(CKO_DATA)),
         AttributeType::Id => Some(Attribute::Id(data.remote_id().as_bytes().to_vec())),
-        // TODO(BGR) should we hold zeroizable values here?
-        AttributeType::Value => Some(Attribute::Value(data.value().to_vec())),
+        AttributeType::Value => Some(Attribute::Value(data.value())),
         AttributeType::Application => Some(Attribute::Application(data.application())),
         AttributeType::Private => Some(Attribute::Private(true)),
         // Return the actual object ID as label so callers (e.g. Oracle TDE) can

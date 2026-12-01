@@ -16,7 +16,7 @@ use cosmian_kms_server_database::reexport::cosmian_kms_crypto::{
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         KmipError,
-        kmip_0::kmip_types::{BlockCipherMode, CryptographicUsageMask, ErrorReason, PaddingMethod},
+        kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason, PaddingMethod},
         kmip_2_1::{
             KmipOperation,
             extra::BulkData,
@@ -35,7 +35,10 @@ use cosmian_kms_server_database::reexport::{
                 ckm_rsa_aes_key_wrap::ckm_rsa_aes_key_wrap,
                 ckm_rsa_pkcs_oaep::ckm_rsa_pkcs_oaep_encrypt, default_cryptographic_parameters,
             },
-            symmetric::symmetric_ciphers::{SymCipher, encrypt as sym_encrypt, random_nonce},
+            symmetric::symmetric_ciphers::{
+                Mode, StreamCipher, SymCipher, aes_gcm_encrypt_generated_iv,
+                encrypt as sym_encrypt, random_nonce,
+            },
         },
         openssl::kmip_public_key_to_openssl,
     },
@@ -55,7 +58,13 @@ use crate::core::operations::algorithm_policy::{
 };
 use crate::{
     config::ServerParams,
-    core::{KMS, operations::CryptoOpSpec},
+    core::{
+        KMS,
+        operations::{
+            CryptoOpSpec,
+            key_ops::multi_part::{FixedFields, Part, StreamOwner, reject_multi_part_for_oracle},
+        },
+    },
     error::KmsError,
     kms_bail,
     middlewares::UserId,
@@ -80,6 +89,37 @@ impl CryptoOpSpec for EncryptOp {
 
     fn usage_data_len(request: &Self::Request) -> usize {
         request.data.as_ref().map_or(0, |d| d.len())
+    }
+
+    fn gcm_invocations(owm: &ObjectWithMetadata, request: &Self::Request) -> u64 {
+        // A caller-supplied IV is the caller's to keep unique; a request that does not resolve
+        // to an AES-GCM key fails in `execute_local`.
+        let supplied_iv = request
+            .i_v_counter_nonce
+            .as_deref()
+            .map(Vec::as_slice)
+            .is_some_and(|iv| !iv.is_empty());
+        if supplied_iv
+            || !matches!(owm.object(), Object::SymmetricKey { .. })
+            || !get_key_and_cipher(request, owm).is_ok_and(|(_, cipher)| cipher.is_aes_gcm())
+        {
+            return 0;
+        }
+        match Part::classify(
+            request.init_indicator,
+            request.final_indicator,
+            request.correlation_value.as_deref(),
+        ) {
+            // one IV per stream, drawn with its first part
+            Ok(Part::Init) => 1,
+            // one IV per item
+            Ok(Part::Single) => request
+                .data
+                .as_ref()
+                .and_then(|data| BulkData::deserialize(data).ok())
+                .map_or(1, |bulk| u64::try_from(bulk.len()).unwrap_or(u64::MAX)),
+            _ => 0,
+        }
     }
 
     fn is_key_eligible(owm: &ObjectWithMetadata, _vendor_id: &str) -> bool {
@@ -116,8 +156,16 @@ impl CryptoOpSpec for EncryptOp {
         kms: &KMS,
         owm: &ObjectWithMetadata,
         request: &Self::Request,
-        _user: &UserId,
+        user: &UserId,
     ) -> KResult<Self::Response> {
+        let part = Part::classify(
+            request.init_indicator,
+            request.final_indicator,
+            request.correlation_value.as_deref(),
+        )?;
+        if part.is_multi_part() {
+            return encrypt_multi_part(kms, owm, request, part, user);
+        }
         let data = request.data.as_ref().ok_or_else(|| {
             KmsError::InvalidRequest("Encrypt: data to encrypt must be provided".to_owned())
         })?;
@@ -133,6 +181,14 @@ impl CryptoOpSpec for EncryptOp {
         uid: &str,
         prefix: &str,
     ) -> KResult<Self::Response> {
+        reject_multi_part_for_oracle(
+            Self::OP_NAME,
+            Part::classify(
+                request.init_indicator,
+                request.final_indicator,
+                request.correlation_value.as_deref(),
+            )?,
+        )?;
         let data = request.data.as_ref().ok_or_else(|| {
             KmsError::InvalidRequest("Encrypt: data to encrypt must be provided".to_owned())
         })?;
@@ -150,8 +206,11 @@ impl CryptoOpSpec for EncryptOp {
                 uid,
                 data,
                 ca.clone(),
-                request.authenticated_encryption_additional_data.as_deref(),
-                request.i_v_counter_nonce.as_deref(),
+                request
+                    .authenticated_encryption_additional_data
+                    .as_deref()
+                    .map(Vec::as_slice),
+                request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
             )
             .await?;
         debug!(
@@ -160,10 +219,10 @@ impl CryptoOpSpec for EncryptOp {
         );
         Ok(EncryptResponse {
             unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
-            data: Some(encrypted_content.ciphertext),
-            i_v_counter_nonce: encrypted_content.iv,
+            data: Some(encrypted_content.ciphertext.into()),
+            i_v_counter_nonce: encrypted_content.iv.map(Into::into),
             correlation_value: request.correlation_value.clone(),
-            authenticated_encryption_tag: encrypted_content.tag,
+            authenticated_encryption_tag: encrypted_content.tag.map(Into::into),
         })
     }
 }
@@ -221,7 +280,6 @@ fn encrypt_single(
 /// * `bulk_data` - the bulk data to encrypt
 /// # Returns
 /// * the encrypt response
-// TODO: Covercrypt already has a bulk encryption method; maybe this should be merged here
 pub(super) fn encrypt_bulk(
     owm: &ObjectWithMetadata,
     server_params: &ServerParams,
@@ -237,14 +295,33 @@ pub(super) fn encrypt_bulk(
             let aad = request
                 .authenticated_encryption_additional_data
                 .as_deref()
-                .unwrap_or(EMPTY_SLICE);
+                .map_or(EMPTY_SLICE, Vec::as_slice);
+            // One IV for several items would reuse a nonce under the same key (fatal for GCM):
+            // every item then gets a fresh random nonce, prepended to its ciphertext.
+            if request.i_v_counter_nonce.is_some() && bulk_data.len() > 1 {
+                return Err(KmsError::Kmip21Error(
+                    ErrorReason::Invalid_Field,
+                    "Encrypt: an IV/Counter/Nonce cannot be supplied for bulk encryption of \
+                     several items"
+                        .to_owned(),
+                ));
+            }
             for plaintext in <BulkData as Into<Vec<Zeroizing<Vec<u8>>>>>::into(bulk_data) {
                 let (key_bytes, cipher) = get_key_and_cipher(request, owm)?;
-                let nonce = match request.i_v_counter_nonce.as_deref() {
-                    Some(n) => Cow::Borrowed(n),
-                    None => Cow::Owned(random_nonce(rng, cipher)?),
+                let nonce = if cipher.iv_generated_by_module() {
+                    ensure_no_caller_gcm_iv(
+                        cipher,
+                        request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
+                    )?;
+                    Cow::Borrowed(EMPTY_SLICE)
+                } else {
+                    match request.i_v_counter_nonce.as_deref().map(Vec::as_slice) {
+                        Some(n) => Cow::Borrowed(n),
+                        None => Cow::Owned(random_nonce(rng, cipher)?),
+                    }
                 };
                 if cipher.nonce_size() > 0
+                    && !cipher.iv_generated_by_module()
                     && nonce.len() != cipher.nonce_size()
                     && !cipher.allows_variable_nonce()
                 {
@@ -260,14 +337,8 @@ pub(super) fn encrypt_bulk(
                     .as_ref()
                     .and_then(|cp| cp.padding_method)
                     .unwrap_or(PaddingMethod::PKCS5);
-                let (ciphertext, tag) = sym_encrypt(
-                    cipher,
-                    key_bytes,
-                    &nonce,
-                    aad,
-                    &plaintext,
-                    Some(padding_method),
-                )?;
+                let (nonce, ciphertext, tag) =
+                    encrypt_symmetric(cipher, key_bytes, nonce, aad, &plaintext, padding_method)?;
                 // concatenate nonce || ciphertext || tag
                 let mut nct = Vec::with_capacity(nonce.len() + ciphertext.len() + tag.len());
                 nct.extend_from_slice(&nonce);
@@ -279,9 +350,9 @@ pub(super) fn encrypt_bulk(
         Object::PublicKey { .. } => {
             let mut item_request = request_without_data(request);
             for plaintext in <BulkData as Into<Vec<Zeroizing<Vec<u8>>>>>::into(bulk_data) {
-                item_request.data = Some(plaintext);
+                item_request.data = Some(plaintext.into());
                 let response = encrypt_with_public_key(&item_request, server_params, owm, rng)?;
-                ciphertexts.push(Zeroizing::new(response.data.unwrap_or_default()));
+                ciphertexts.push(response.data.unwrap_or_default().into());
             }
         }
         Object::Certificate(Certificate {
@@ -289,7 +360,7 @@ pub(super) fn encrypt_bulk(
         }) => {
             let mut item_request = request_without_data(request);
             for plaintext in <BulkData as Into<Vec<Zeroizing<Vec<u8>>>>>::into(bulk_data) {
-                item_request.data = Some(plaintext);
+                item_request.data = Some(plaintext.into());
                 let response = encrypt_with_certificate(
                     &item_request,
                     server_params,
@@ -297,7 +368,7 @@ pub(super) fn encrypt_bulk(
                     certificate_value,
                     rng,
                 )?;
-                ciphertexts.push(Zeroizing::new(response.data.unwrap_or_default()));
+                ciphertexts.push(response.data.unwrap_or_default().into());
             }
         }
         other => kms_bail!(KmsError::NotSupported(format!(
@@ -311,7 +382,7 @@ pub(super) fn encrypt_bulk(
     Ok(EncryptResponse {
         unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
         // ciphertexts are not secret: move the buffer out instead of copying it
-        data: Some(std::mem::take(&mut *serialized)),
+        data: Some(std::mem::take(&mut *serialized).into()),
         i_v_counter_nonce: None,
         correlation_value: request.correlation_value.clone(),
         authenticated_encryption_tag: None,
@@ -339,7 +410,7 @@ fn encrypt_with_symmetric_key(
     owm: &ObjectWithMetadata,
     rng: &KmsRng,
 ) -> KResult<EncryptResponse> {
-    trace!("entering. owm: {}", owm.attributes());
+    trace!("Encrypting with symmetric key");
 
     let key_block = owm.object().key_block()?;
     let stored_cp = owm.attributes().cryptographic_parameters.as_ref();
@@ -365,13 +436,16 @@ fn encrypt_with_symmetric_key(
         let ciphertext = encrypt_fpe(
             key_block.key_bytes_ref()?,
             plaintext,
-            request.authenticated_encryption_additional_data.as_deref(),
-            request.i_v_counter_nonce.as_deref(),
+            request
+                .authenticated_encryption_additional_data
+                .as_deref()
+                .map(Vec::as_slice),
+            request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
         )
         .map_err(|e| KmsError::CryptographicError(format!("FPE encrypt failed: {e}")))?;
         return Ok(EncryptResponse {
             unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
-            data: Some(ciphertext),
+            data: Some(ciphertext.into()),
             i_v_counter_nonce: None,
             correlation_value: request.correlation_value.clone(),
             authenticated_encryption_tag: None,
@@ -382,41 +456,13 @@ fn encrypt_with_symmetric_key(
         KmsError::InvalidRequest("Encrypt: data to encrypt must be provided".to_owned())
     })?;
     // ECB (nonce_size == 0) MUST NOT output or require a nonce; do not generate one.
-    let nonce = if aead.nonce_size() == 0 {
-        Cow::Borrowed(EMPTY_SLICE)
-    } else {
-        let n = match request.i_v_counter_nonce.as_deref() {
-            Some(n) => Cow::Borrowed(n),
-            None => Cow::Owned(random_nonce(rng, aead)?),
-        };
-        let expected = aead.nonce_size();
-        if n.len() != expected && !aead.allows_variable_nonce() {
-            return Err(KmsError::InvalidRequest(format!(
-                "Encrypt: invalid IV/nonce length: expected {expected} bytes for {:?}, got {}",
-                aead,
-                n.len()
-            )));
-        }
-        n
-    };
+    let (nonce, generated_nonce) = encryption_nonce(request, stored_cp, aead, rng)?;
+    let tag_length = encryption_tag_length(request.cryptographic_parameters.as_ref(), aead)?;
     let aad = request
         .authenticated_encryption_additional_data
         .as_deref()
-        .unwrap_or(EMPTY_SLICE);
-    let padding_method = request
-        .cryptographic_parameters
-        .as_ref()
-        .and_then(|cp| cp.padding_method)
-        .unwrap_or({
-            // KMIP mandatory vectors for ECB expect no padding when the plaintext is block aligned
-            // and omit an explicit PaddingMethod. Default to None ONLY for ECB; keep PKCS5 elsewhere.
-            match aead {
-                SymCipher::Aes128Ecb | SymCipher::Aes192Ecb | SymCipher::Aes256Ecb => {
-                    PaddingMethod::None
-                }
-                _ => PaddingMethod::PKCS5,
-            }
-        });
+        .map_or(EMPTY_SLICE, Vec::as_slice);
+    let padding_method = padding_method(request.cryptographic_parameters.as_ref(), aead);
     if aead.nonce_size() == 0 {
         trace!(
             "ECB encrypt: plaintext_len={}, padding_method={padding_method:?}",
@@ -430,14 +476,8 @@ fn encrypt_with_symmetric_key(
             aad.len()
         );
     }
-    let (ciphertext, tag) = sym_encrypt(
-        aead,
-        key_bytes,
-        &nonce,
-        aad,
-        plaintext,
-        Some(padding_method),
-    )?;
+    let (nonce, ciphertext, tag) =
+        encrypt_symmetric(aead, key_bytes, nonce, aad, plaintext, padding_method)?;
 
     if aead.nonce_size() == 0 {
         trace!("ECB encrypt result: ciphertext_len={}", ciphertext.len());
@@ -448,79 +488,376 @@ fn encrypt_with_symmetric_key(
             tag.len()
         );
     }
-    // Validate and apply AEAD TagLength handling.
-    // For AEAD (ChaCha20-Poly1305), KMIP vectors expect an invalid tag length to fail the request
-    // (e.g., TagLength=1). For GCM, vectors accept only specific lengths; reject others.
-    let adjusted_tag = if aead.tag_size() != 0 {
-        if let Some(cp) = request.cryptographic_parameters.as_ref() {
-            if let Some(mode) = cp.block_cipher_mode {
-                match mode {
-                    BlockCipherMode::AEAD => {
-                        if let Some(tl) = cp.tag_length {
-                            // ChaCha20-Poly1305 has a fixed 16-byte tag; reject mismatched lengths
-                            let expected = tag.len();
-                            if usize::try_from(tl).ok() != Some(expected) {
-                                return Err(KmsError::Kmip21Error(
-                                    ErrorReason::General_Failure,
-                                    "L_KMIPCRYPTO_random:invalid-tag-length".to_owned(),
-                                ));
-                            }
-                        }
-                        Some(tag)
-                    }
-                    BlockCipherMode::GCM => {
-                        if let Some(tl) = cp.tag_length {
-                            // KMIP vectors validate GCM TagLength values; allow 12..=16 bytes only.
-                            let tl_usize = usize::try_from(tl)?;
-                            if !(12..=16).contains(&tl_usize) {
-                                return Err(KmsError::Kmip21Error(
-                                    ErrorReason::General_Failure,
-                                    "L_KMIPCRYPTO_random:invalid-tag-length".to_owned(),
-                                ));
-                            }
-                            // Truncate to requested length within allowed range
-                            let truncated = if tl_usize < tag.len() {
-                                tag.get(..tl_usize)
-                                    .map_or_else(|| tag.clone(), std::borrow::ToOwned::to_owned)
-                            } else {
-                                tag
-                            };
-                            Some(truncated)
-                        } else {
-                            Some(tag)
-                        }
-                    }
-                    _ => Some(tag),
-                }
-            } else {
-                Some(tag)
-            }
-        } else {
-            Some(tag)
-        }
-    } else {
-        None
-    };
+    let adjusted_tag = (aead.tag_size() != 0).then(|| truncate_tag(tag, tag_length));
 
     Ok(EncryptResponse {
         unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
-        data: Some(ciphertext),
-        // nonce-return-policy:
-        // The value used if the Cryptographic Parameters specified Random IV
-        // and the IV/Counter/Nonce value was not provided in the request and the algorithm requires the provision of an IV/Counter/Nonce.
-        i_v_counter_nonce: if aead.nonce_size() != 0
-            && request
-                .i_v_counter_nonce
-                .as_ref()
-                .map_or(0, std::vec::Vec::len)
-                == 0
+        data: Some(ciphertext.into()),
+        // KMIP 2.1 Table 215: the IV is returned only when the server generated it.
+        i_v_counter_nonce: generated_nonce.then(|| nonce.into_owned()).map(Into::into),
+        correlation_value: None,
+        authenticated_encryption_tag: adjusted_tag.map(Into::into),
+    })
+}
+
+/// Cryptographic Parameters field from the request, else from the key's stored attributes.
+fn parameter<T>(
+    request: Option<&CryptographicParameters>,
+    stored: Option<&CryptographicParameters>,
+    field: impl Fn(&CryptographicParameters) -> Option<T>,
+) -> Option<T> {
+    request.and_then(&field).or_else(|| stored.and_then(&field))
+}
+
+/// IV/Counter/Nonce of a symmetric encryption (KMIP 2.1 §6.1.17): the request's value, or a
+/// server-generated random one (returned in the response, flagged by the returned boolean).
+///
+/// Honours `IV Length` and `Random IV`; deterministic IV construction (`Fixed Field Length`,
+/// `Invocation Field Length`) and counter settings (`Counter Length`, `Initial Counter Value`)
+/// are not implemented and are rejected as unsupported.
+pub(super) fn encryption_nonce<'a>(
+    request: &'a Encrypt,
+    stored: Option<&CryptographicParameters>,
+    cipher: SymCipher,
+    rng: &KmsRng,
+) -> KResult<(Cow<'a, [u8]>, bool)> {
+    if cipher.nonce_size() == 0 {
+        return Ok((Cow::Borrowed(EMPTY_SLICE), false));
+    }
+    let req_cp = request.cryptographic_parameters.as_ref();
+    for cp in [req_cp, stored].into_iter().flatten() {
+        if cp.fixed_field_length.is_some()
+            || cp.invocation_field_length.is_some()
+            || cp.counter_length.is_some()
+            || cp.initial_counter_value.is_some()
         {
-            Some(nonce.into_owned())
-        } else {
-            None
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Unsupported_Cryptographic_Parameters,
+                "Encrypt: Fixed Field Length, Invocation Field Length, Counter Length and \
+                 Initial Counter Value are not supported"
+                    .to_owned(),
+            ));
+        }
+    }
+    // `IV Length` is in bits: a multiple of 8, at most 1024 (OpenSSL's 128-byte IV limit),
+    // validated before anything is allocated.
+    let invalid_iv_length = |bits: i32| {
+        KmsError::Kmip21Error(
+            ErrorReason::Bad_Cryptographic_Parameters,
+            format!("Encrypt: IV Length of {bits} bits is not valid for {cipher:?}"),
+        )
+    };
+    // A client-supplied IV is used as is: IV Length only sizes a server-generated IV, so it is
+    // not validated in that case.
+    let iv_supplied = request
+        .i_v_counter_nonce
+        .as_deref()
+        .map(Vec::as_slice)
+        .is_some_and(|iv| !iv.is_empty());
+    let iv_length = if iv_supplied {
+        None
+    } else {
+        parameter(req_cp, stored, |cp| cp.iv_length)
+            .map(|bits| {
+                usize::try_from(bits)
+                    .ok()
+                    .filter(|b| (8..=1024).contains(b) && b % 8 == 0)
+                    .map(|b| b / 8)
+                    .filter(|len| *len == cipher.nonce_size() || cipher.allows_variable_nonce())
+                    .ok_or_else(|| invalid_iv_length(bits))
+            })
+            .transpose()?
+    };
+    match request.i_v_counter_nonce.as_deref().map(Vec::as_slice) {
+        Some(iv) if !iv.is_empty() => {
+            ensure_no_caller_gcm_iv(cipher, Some(iv))?;
+            let expected = cipher.nonce_size();
+            if iv.len() != expected && !cipher.allows_variable_nonce() {
+                return Err(KmsError::InvalidRequest(format!(
+                    "Encrypt: invalid IV/nonce length: expected {expected} bytes for {cipher:?}, \
+                     got {}",
+                    iv.len()
+                )));
+            }
+            Ok((Cow::Borrowed(iv), false))
+        }
+        // Random IV explicitly disabled and no IV supplied
+        _ if parameter(req_cp, stored, |cp| cp.random_iv) == Some(false) => {
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Missing_Initialization_Vector,
+                "missing-iv".to_owned(),
+            ))
+        }
+        _ => {
+            let len = iv_length.unwrap_or_else(|| cipher.nonce_size());
+            // A server-generated random GCM IV is at least 96 bits (NIST SP 800-38D §8.2.2).
+            if cipher.allows_variable_nonce() && len < 12 {
+                return Err(invalid_iv_length(
+                    parameter(req_cp, stored, |cp| cp.iv_length).unwrap_or_default(),
+                ));
+            }
+            if cipher.iv_generated_by_module() {
+                // Drawn by the FIPS provider when encrypting; always the cipher's 96 bits.
+                if len != cipher.nonce_size() {
+                    return Err(invalid_iv_length(
+                        parameter(req_cp, stored, |cp| cp.iv_length).unwrap_or_default(),
+                    ));
+                }
+                return Ok((Cow::Borrowed(EMPTY_SLICE), true));
+            }
+            let mut nonce = vec![0; len];
+            rng.fill_bytes(&mut nonce)?;
+            Ok((Cow::Owned(nonce), true))
+        }
+    }
+}
+
+/// An AES-GCM IV is generated inside the FIPS module (NIST SP 800-38D §9.1, FIPS 140-3 IG C.H):
+/// a FIPS build refuses one supplied by the caller.
+fn ensure_no_caller_gcm_iv(cipher: SymCipher, iv: Option<&[u8]>) -> KResult<()> {
+    if !cipher.iv_generated_by_module() || iv.is_none_or(<[u8]>::is_empty) {
+        return Ok(());
+    }
+    Err(KmsError::Kmip21Error(
+        ErrorReason::Invalid_Field,
+        "Encrypt: an IV/Counter/Nonce cannot be supplied for AES-GCM in FIPS mode: it is \
+         generated inside the FIPS module"
+            .to_owned(),
+    ))
+}
+
+/// IV used, ciphertext and tag of a single-shot symmetric encryption.
+type SymmetricEncryption<'a> = (Cow<'a, [u8]>, Vec<u8>, Vec<u8>);
+
+/// Single-shot symmetric encryption: the IV used, the ciphertext and the tag.
+///
+/// An AES-GCM IV that the FIPS module must generate is drawn by the OpenSSL provider and
+/// returned in place of the (empty) `nonce`.
+fn encrypt_symmetric<'a>(
+    cipher: SymCipher,
+    key: &[u8],
+    nonce: Cow<'a, [u8]>,
+    aad: &[u8],
+    plaintext: &[u8],
+    padding_method: PaddingMethod,
+) -> KResult<SymmetricEncryption<'a>> {
+    if cipher.iv_generated_by_module() {
+        let (iv, ciphertext, tag) = aes_gcm_encrypt_generated_iv(cipher, key, aad, plaintext)?;
+        return Ok((Cow::Owned(iv), ciphertext, tag));
+    }
+    let (ciphertext, tag) = sym_encrypt(cipher, key, &nonce, aad, plaintext, Some(padding_method))?;
+    Ok((nonce, ciphertext, tag))
+}
+
+fn invalid_tag_length() -> KmsError {
+    KmsError::Kmip21Error(
+        ErrorReason::Bad_Cryptographic_Parameters,
+        "L_KMIPCRYPTO_random:invalid-tag-length".to_owned(),
+    )
+}
+
+/// Validated `Tag Length` (bytes) requested for an authenticated encryption, `None` for the
+/// cipher's full tag. GCM and ChaCha20-Poly1305 accept 12 to 16 bytes (truncation, see
+/// [`SymCipher::min_tag_size`]); other AEAD ciphers only their full tag length.
+pub(super) fn tag_length(
+    cp: Option<&CryptographicParameters>,
+    cipher: SymCipher,
+) -> KResult<Option<usize>> {
+    let Some(requested) = cp.and_then(|cp| cp.tag_length) else {
+        return Ok(None);
+    };
+    if cipher.tag_size() == 0 {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Unsupported_Cryptographic_Parameters,
+            "TagLength is only supported for authenticated encryption modes".to_owned(),
+        ));
+    }
+    let requested = usize::try_from(requested).map_err(|_e| invalid_tag_length())?;
+    if !(cipher.min_tag_size()..=cipher.tag_size()).contains(&requested) {
+        return Err(invalid_tag_length());
+    }
+    Ok(Some(requested))
+}
+
+/// [`tag_length`] for a new encryption: a FIPS build only seals AES-GCM with the full tag
+/// (see [`SymCipher::min_encrypt_tag_size`]); decryption keeps accepting [`tag_length`]'s range.
+fn encryption_tag_length(
+    cp: Option<&CryptographicParameters>,
+    cipher: SymCipher,
+) -> KResult<Option<usize>> {
+    tag_length(cp, cipher)?
+        .map(|len| {
+            if len < cipher.min_encrypt_tag_size() {
+                Err(invalid_tag_length())
+            } else {
+                Ok(len)
+            }
+        })
+        .transpose()
+}
+
+fn truncate_tag(mut tag: Vec<u8>, tag_length: Option<usize>) -> Vec<u8> {
+    if let Some(len) = tag_length {
+        tag.truncate(len);
+    }
+    tag
+}
+
+/// Ciphers whose OpenSSL streaming matches their one-shot output, hence usable for multi-part
+/// operations. XTS (one data unit per call), key wrapping, GCM-SIV and the custom `ChaCha20`
+/// nonce layout are single-part only (KMIP 2.1 §6.1: multi-part support is optional).
+pub(super) fn ensure_multi_part_cipher(op: &str, cipher: SymCipher) -> KResult<()> {
+    let supported = match cipher {
+        SymCipher::Aes128Ecb
+        | SymCipher::Aes192Ecb
+        | SymCipher::Aes256Ecb
+        | SymCipher::Aes128Cbc
+        | SymCipher::Aes192Cbc
+        | SymCipher::Aes256Cbc
+        | SymCipher::Aes128Gcm
+        | SymCipher::Aes192Gcm
+        | SymCipher::Aes256Gcm => true,
+        #[cfg(feature = "non-fips")]
+        SymCipher::Chacha20Poly1305 => true,
+        _ => false,
+    };
+    if !supported {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Feature_Not_Supported,
+            format!("{op}: multi-part operations are not supported with {cipher:?}"),
+        ));
+    }
+    Ok(())
+}
+
+/// Default padding: none for ECB (KMIP mandatory vectors), PKCS#5 otherwise.
+pub(super) fn padding_method(
+    cp: Option<&CryptographicParameters>,
+    cipher: SymCipher,
+) -> PaddingMethod {
+    cp.and_then(|cp| cp.padding_method).unwrap_or(match cipher {
+        SymCipher::Aes128Ecb | SymCipher::Aes192Ecb | SymCipher::Aes256Ecb => PaddingMethod::None,
+        _ => PaddingMethod::PKCS5,
+    })
+}
+
+/// Whether OpenSSL must pad (ECB/CBC only); other padding methods are unsupported.
+pub(super) fn openssl_padding(padding: PaddingMethod) -> KResult<bool> {
+    match padding {
+        PaddingMethod::None => Ok(false),
+        PaddingMethod::PKCS5 => Ok(true),
+        other => Err(KmsError::Kmip21Error(
+            ErrorReason::Unsupported_Cryptographic_Parameters,
+            format!("Padding method {other:?} is not currently supported"),
+        )),
+    }
+}
+
+/// State of a multi-part encryption.
+struct EncryptState {
+    cipher: StreamCipher,
+    tag_length: Option<usize>,
+    nonce_to_return: Option<Vec<u8>>,
+    /// An AES-GCM IV generated by the FIPS provider, not yet returned to the client: it is
+    /// known once the provider has drawn it (first data or the final part).
+    iv_pending: bool,
+    fixed: FixedFields,
+}
+
+/// Multi-part symmetric encryption (KMIP 2.1 §6.1 and §6.1.17): the OpenSSL cipher context
+/// is kept server-side under the Correlation Value; the tag is returned with the final part.
+fn encrypt_multi_part(
+    kms: &KMS,
+    owm: &ObjectWithMetadata,
+    request: &Encrypt,
+    part: Part<'_>,
+    user: &UserId,
+) -> KResult<EncryptResponse> {
+    let owner = StreamOwner {
+        op: EncryptOp::OP_NAME,
+        user,
+        key_uid: owm.id(),
+    };
+    let ((data, nonce, tag), correlation_value) = kms.multi_part.run(
+        &kms.rng,
+        part,
+        owner,
+        || {
+            if !matches!(owm.object(), Object::SymmetricKey { .. }) {
+                return Err(KmsError::Kmip21Error(
+                    ErrorReason::Feature_Not_Supported,
+                    "Encrypt: multi-part encryption is only supported with symmetric keys"
+                        .to_owned(),
+                ));
+            }
+            let (key_bytes, cipher) = get_key_and_cipher(request, owm)?;
+            ensure_multi_part_cipher(EncryptOp::OP_NAME, cipher)?;
+            let stored_cp = owm.attributes().cryptographic_parameters.as_ref();
+            let (nonce, generated) = encryption_nonce(request, stored_cp, cipher, &kms.rng)?;
+            let tag_length =
+                encryption_tag_length(request.cryptographic_parameters.as_ref(), cipher)?;
+            let padding = openssl_padding(padding_method(
+                request.cryptographic_parameters.as_ref(),
+                cipher,
+            ))?;
+            let aad = request
+                .authenticated_encryption_additional_data
+                .as_deref()
+                .map_or(EMPTY_SLICE, Vec::as_slice);
+            let module_iv = cipher.iv_generated_by_module();
+            let mut stream = if module_iv {
+                cipher.gcm_stream_cipher_generated_iv(key_bytes, aad)?
+            } else {
+                cipher.stream_cipher(Mode::Encrypt, key_bytes, &nonce, aad)?
+            };
+            stream.set_padding(padding);
+            Ok(EncryptState {
+                cipher: stream,
+                tag_length,
+                fixed: FixedFields::new(request.cryptographic_parameters.as_ref(), &nonce, aad),
+                nonce_to_return: (generated && !module_iv).then(|| nonce.into_owned()),
+                iv_pending: generated && module_iv,
+            })
         },
-        correlation_value: request.correlation_value.clone(),
-        authenticated_encryption_tag: adjusted_tag,
+        |state, last| {
+            state.fixed.check(
+                EncryptOp::OP_NAME,
+                request.cryptographic_parameters.as_ref(),
+                request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
+                request
+                    .authenticated_encryption_additional_data
+                    .as_deref()
+                    .map(Vec::as_slice),
+            )?;
+            let mut output = state.cipher.update(
+                request
+                    .data
+                    .as_deref()
+                    .map_or(EMPTY_SLICE, |d| d.as_slice()),
+            )?;
+            let tag = if last {
+                let (tail, tag) = state.cipher.finalize_encryption()?;
+                output.extend_from_slice(&tail);
+                (!tag.is_empty()).then(|| truncate_tag(tag, state.tag_length))
+            } else {
+                None
+            };
+            let nonce = if state.iv_pending {
+                let iv = state.cipher.generated_iv().map(<[u8]>::to_vec);
+                state.iv_pending = iv.is_none();
+                iv
+            } else {
+                state.nonce_to_return.take()
+            };
+            Ok((output, nonce, tag))
+        },
+    )?;
+    Ok(EncryptResponse {
+        unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
+        data: (!data.is_empty()).then(|| data.into()),
+        i_v_counter_nonce: nonce.map(Into::into),
+        correlation_value,
+        authenticated_encryption_tag: tag.map(Into::into),
     })
 }
 
@@ -635,7 +972,6 @@ fn encrypt_with_public_key(
         | KeyFormatType::Raw => {
             // Check for KEM: if the key's algorithm is ML-KEM or hybrid KEM, perform encapsulation
             // instead of standard encryption.
-            #[cfg(feature = "non-fips")]
             {
                 let key_algo = key_block
                     .cryptographic_algorithm()
@@ -705,7 +1041,6 @@ fn encrypt_with_public_key(
 
 /// A KEM encapsulation generates its own shared secret: refuse plaintext rather than
 /// silently ignoring it.
-#[cfg(feature = "non-fips")]
 fn reject_kem_plaintext(request: &Encrypt) -> KResult<()> {
     if request.data.as_ref().is_some_and(|data| !data.is_empty()) {
         return Err(KmsError::InvalidRequest(
@@ -720,18 +1055,17 @@ fn reject_kem_plaintext(request: &Encrypt) -> KResult<()> {
 /// The `Encrypt` response of every KEM public key: the shared secret and the encapsulation
 /// packed as a serialized tuple in `Data`. The encapsulation is a ciphertext, so it must not
 /// travel in `IVCounterNonce`, which carries public cipher metadata (an IV/counter/nonce).
-#[cfg(feature = "non-fips")]
 fn kem_encrypt_response(
     uid: &str,
     request: &Encrypt,
     shared_secret: Zeroizing<Vec<u8>>,
     encapsulation: Zeroizing<Vec<u8>>,
 ) -> KResult<EncryptResponse> {
-    use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::kem::pack_kem_encapsulation;
+    use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::pqc::pack_kem_encapsulation;
 
     Ok(EncryptResponse {
         unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
-        data: Some(pack_kem_encapsulation(shared_secret, encapsulation)?.to_vec()),
+        data: Some(pack_kem_encapsulation(shared_secret, encapsulation)?.into()),
         i_v_counter_nonce: None,
         correlation_value: request.correlation_value.clone(),
         authenticated_encryption_tag: None,
@@ -778,7 +1112,7 @@ fn encrypt_with_pkey(
     };
     Ok(EncryptResponse {
         unique_identifier: UniqueIdentifier::TextString(key_id.to_owned()),
-        data: Some(ciphertext),
+        data: Some(ciphertext.into()),
         i_v_counter_nonce: None,
         correlation_value: request.correlation_value.clone(),
         authenticated_encryption_tag: None,

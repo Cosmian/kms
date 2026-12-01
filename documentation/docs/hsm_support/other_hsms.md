@@ -5,6 +5,8 @@ Integration of other HSMs is supported on **Linux (x86_64)**.
 Even if your HSM is not explicitly listed in this documentation, there is a great chance that it will work, in
 particular its PKCS#11 driver API is compatible with that of SofHsmV2.
 
+![Eviden KMS reaches any PKCS#11 HSM through a library renamed libkmshsm.so](diagrams/other_hsms_overview.svg)
+
 ## Library setup
 
 The KMS expects the HSM linux PKCS#11 library to be installed at `/lib/libkmshsm.so`.

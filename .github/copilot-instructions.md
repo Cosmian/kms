@@ -34,37 +34,30 @@ agents when editing matching file types (`applyTo` in each file's YAML frontmatt
 | `openssl-build.instructions.md` | `crate/crypto/build.rs` |
 | `dependencies.instructions.md` | `**/Cargo.toml`, `Cargo.lock`, `supply-chain/**`, `deny.toml`, `.cargo/audit.toml`, `ui/package.json`, `ui/pnpm-lock.yaml`, `crate/clients/wasm/package.json`, `**/requirements*.in`, `**/requirements*.txt`, `**/go.mod`, `**/go.sum`, `**/Dockerfile*`, `.github/dependabot.yml`, `.github/workflows/**`, `.github/actions/**` |
 | `rust-cli.instructions.md` | `crate/clients/**/*.rs` |
+| `ffi-exports.instructions.md` | `crate/clients/pkcs11/**/*.rs`, `crate/clients/cng/**/*.rs` |
 | `typescript-ui.instructions.md` | `ui/src/**/*.{ts,tsx}` |
 | `i18n.instructions.md` | `ui/src/i18n/**/*.{ts,json}` |
 | `playwright.instructions.md` | `ui/tests/e2e/**/*.ts` |
 | `bash.instructions.md` | `**/*.sh` |
-| `mise.instructions.md` | `.mise/**, scripts/**, .github/reusable_scripts/**` |
+| `mise.instructions.md` | `.mise/**, .github/reusable_scripts/**` |
 | `github-actions.instructions.md` | `.github/workflows/**, .github/actions/**` |
 | `toml.instructions.md` | `**/*.toml` |
 | `python.instructions.md` | `**/*.py` |
 | `markdown.instructions.md` | `**/*.md` |
 | `docs.instructions.md` | `documentation/**/*.md`, `README.md` |
 | `nix.instructions.md` | `nix/**/*.nix` |
-| `docker.instructions.md` | `nix/docker.nix`, `nix/k8s-images.nix`, `.mise/scripts/docker-compose.yml`, `.mise/scripts/test/test_docker_image.sh`, `.mise/lib/k8s.sh`, `.mise/tasks/build/docker`, `.mise/tasks/test/docker`, `.mise/tasks/test/k8s/**`, `charts/cosmian-kms/**/*`, `.github/workflows/packaging-docker.yml` |
+| `docker.instructions.md` | `nix/docker.nix`, `nix/k8s-images.nix`, `docker-compose.yml`, `.mise/scripts/docker-compose.yml`, `.mise/scripts/test/pkg/test_docker_image.sh`, `.mise/lib/k8s.sh`, `.mise/tasks/build/docker`, `.mise/tasks/test/pkg/docker`, `.mise/tasks/test/k8s/**`, `charts/cosmian-kms/**/*`, `.github/workflows/packaging-docker.yml` |
 | `mermaid.instructions.md` | `**/*.md` |
-| `rust-security.instructions.md` | `crate/**/*.rs` |
-| `test-configs.instructions.md` | `**/*.sh`, `.mise/**`, `crate/test_kms_server/**/*.rs`, `crate/**/tests/**/*.rs`, `crate/server/src/config/**/*.rs`, `test_data/configs/**`, `test_data/spire/config/**` |
+| `test-task-readme.instructions.md` | `.mise/tasks/test/**`, `.mise/scripts/test/**` |
+| `database-compatibility.instructions.md` | `crate/server_database/**`, `crate/kmip/src/kmip_0/kmip_types.rs`, `crate/kmip/src/kmip_2_1/kmip_attributes.rs`, `crate/kmip/src/kmip_2_1/kmip_objects.rs`, `crate/kmip/src/kmip_2_1/kmip_types.rs` |
+| `database-replication.instructions.md` | `crate/server_database/**`, `crate/interfaces/src/stores/**`, `**/*.sql` |
+| `diagrams.instructions.md` | `documentation/docs/**/diagrams/*.svg`, `documentation/diagram-kit/**`, `.mise/scripts/bench/architecture/*.svg` |
 
 ---
 
 ## Key directories
 
-| Path | Contents |
-|------|----------|
-| `crate/server/` | Server binary and library (main codebase) |
-| `crate/kmip/` | KMIP 2.1 protocol types |
-| `crate/crypto/` | Crypto primitives; `build.rs` builds OpenSSL 3.6.2 |
-| `crate/clients/clap/` | CLI actions (clap commands) |
-| `crate/clients/ckms/` | CLI binary entry point |
-| `crate/server_database/` | DB backends (SQLite, PostgreSQL, Redis-findex) |
-| `ui/src/` | React 19 + Vite 7 + Ant Design 5 + Tailwind 4 web UI |
-| `ui/tests/e2e/` | Playwright E2E tests |
-| `.github/skills/` | Team-wide Copilot skills (slash commands) |
+See [Cargo.toml](../Cargo.toml) for workspace members and the [repository map](../AGENTS.md#3-repository-map) for implementation entry points.
 
 ---
 
@@ -76,11 +69,11 @@ cargo build --features non-fips      # non-FIPS: PQC, Covercrypt, AES-XTS
 cargo clippy-all                     # zero warnings required
 cargo fmt --all                      # apply formatting
 cargo test -p <crate>                # targeted test (preferred)
-cargo test-fips                      # full FIPS workspace test suite
-cargo test-non-fips                  # full non-FIPS workspace test suite
+cargo test-fips                      # workspace --lib unit tests (FIPS)
+cargo test-non-fips                  # workspace --lib unit tests (non-FIPS)
 ```
 
-No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds OpenSSL 3.6.2.
+No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds OpenSSL 3.6.5 plus the OpenSSL 3.1.2 FIPS module.
 
 ---
 
@@ -89,12 +82,14 @@ No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds Open
 - No `.unwrap()` in production code — use `?` propagation.
 - `#[cfg(feature = "non-fips")]` on a function, module, `impl`, struct field, enum variant or match arm; never on statements/blocks inside a function body, never `cfg!(..)` at runtime.
 - Every `unsafe` block requires a `// SAFETY:` comment.
-- Zero Clippy warnings — fix warnings; `#[allow]` / `#[expect]` is forbidden on new code (see `rust.instructions.md` § Clippy and lint suppression).
+- Zero Clippy warnings and zero clippy suppressions in non-test source; tests may use only `#[expect(<lint>, reason = "…")]` — fix the lint instead (see `rust.instructions.md` § Clippy and lint suppression; idioms: `.github/skills/rust-best-practices/SKILL.md`).
 - Unit tests go in a `#[cfg(test)]` submodule in the same file.
 - All public items require `///` doc comments.
 - Minimal, focused commits — never refactor unrelated code alongside a bug fix.
 - Randomness: every random byte comes from `KmsRng`; the root `clippy.toml` bans all other entropy sources and the ban is never suppressed — see `.github/instructions/rust.instructions.md` § Randomness.
 - Regression test: every bug fix ships a test that fails before the fix (or the commit message says why not).
+- CLI tests: no clap action (subcommand, flag, accepted value or default) is added or changed without Rust integration tests that run the `ckms` binary in `crate/clients/ckms/src/tests/`, committed with the action — see `.github/instructions/rust-cli.instructions.md` § Mandatory and `/ckms-subcommand-test`.
+- SQL: follow the [SQL placement rules and exceptions](instructions/rust-database.instructions.md#sql-statements-live-in-sql-files).
 - Secrets: compare in constant time, keep in `Zeroizing`, never log — see `.github/instructions/rust-security.instructions.md`.
 - Commit subjects: conventional-commit type + descriptive subject; never `fix: PR review`, `fix: commit`.
 
@@ -120,28 +115,29 @@ branch again; never rewrite shared history. Applies to every branch.
 
 | Command | When to use |
 |---------|-------------|
-| `/issue-workflow` | Entry point for resolving a GitHub issue — scope, plan, implement, test, document, §5 workflow, PR, one-shot CI status, review feedback |
+| `/issue-workflow` | Entry point for resolving a GitHub issue — scope, plan, **user plan approval**, then automated implement, test, document, §5 workflow, PR, one-shot CI status, review feedback |
 | `/kms-sync-rules` | After every code change — auto-detects changed files |
 | `/kms-test-config` | When a test/script needs a KMS or Auth Verifier config — reuse/create complete fixtures in `test_data` |
+| `/kms-db-compat` | When a change touches crate/server_database/, *.sql or persisted KMIP types — upgrade/downgrade (N-1) verdict per change |
 | `/kms-docs-verify` | After writing/editing documentation — verify ckms commands, flags, env vars, config keys, versions, links against the code |
-| `/rust-review-all` | **Full Rust quality gate** — KMS Caveman first, then applicable reviews and reports in `./review-YYYY-MM-DD/` |
-| `/kms-caveman` | One read-only mechanical Rust triage pass before deeper Rust reviews; not a substitute for semantic or security review |
-| `/rust-panic-audit` | Scan for panics, `.unwrap()`, `process::exit`, brutal exits |
+| `/rust-review-all` | **Full Rust quality gate** — KMS Caveman first, then applicable reviews and reports in `./review-YYYY-MM-DD/` (report schema: `.github/skills/shared/orchestrator-contract.md` §4) |
+| `/kms-caveman [path]` | One read-only mechanical Rust triage pass before deeper Rust reviews; also the dedicated panic/brutal-exit scan. Not a substitute for semantic or security review |
 | `/meta-security` | **Comprehensive security audit** — orchestrates all 4 security skills |
 | `/security-review` | Before PRs affecting security-sensitive flows; only verified static UI/assets or documentation may use the incremental skip gate |
 | `/cryptography-review` | When touching `crate/crypto/` or algorithm selection |
 | `/standards-review` | Verify code against exact text of applicable standards |
 | `/kmip-compliance` | When adding/modifying a KMIP operation |
-| `/rust-patterns` | Rust design patterns for this codebase |
-| `/rust-simplify` | Find simplification opportunities in Rust code |
+| `/rust-best-practices` | Generic Rust idiom baseline (adapted from BeautifulRust) plus KMS patterns reference |
+| `/rust-refactor` | Rust duplication and structural-complexity review, behavior-preserving |
 | `/rust-error-propagation` | Audit `Result` propagation chains |
 | `/react-ant-patterns` | UI coding conventions |
-| `/ckms-subcommand-test` | **After adding a `ckms` subcommand or flag** — write + run integration tests |
+| `/ckms-subcommand-test` | **After adding a `ckms` subcommand or flag** (mandatory: no clap action without `ckms` binary tests) — write + run integration tests |
 | `/kms-pr-review` | Mandatory self-review — two-pass diff review that auto-applies confirmed fixes (≤ 2 cycles) |
 | `/kms-pr-description` | Summarize the branch changes (What / Why / How / Tests / Docs) into the PR description via `gh pr edit` |
-| `/kms-changelog` | Writing the branch CHANGELOG entry; `consolidate <version>` merges `CHANGELOG/*.md` into the root `CHANGELOG.md` entry and deletes them |
+| `/kms-changelog` | Writing the branch CHANGELOG entry; `consolidate <version>` merges `CHANGELOG/*.md` into the root `CHANGELOG.md` entry and archives them into `CHANGELOG/<version>/` |
 | `/threat-model` | STRIDE-A threat model |
 | `/ci-fix` | Fix CI failures for a supplied run/job URL or HEAD; reruns lost hosted runners |
+| `/docs-diagrams` | Introduction SVG diagram + sequence diagrams for every mdBook page; `check_svg_diagrams.py --coverage` lists the gaps |
 
 ## Automatic skill routing
 
@@ -162,6 +158,11 @@ When a prompt matches a trigger below, read `.github/skills/<skill>/SKILL.md` an
 | `/threat-model` | `\bthreat[- ]model` |
 | `/kms-test-vector` | `\b(create\|add\|new)\b.*\btest vectors?\b` |
 | `/kms-adversarial-test` | `\badversarial test` |
+| `/docs-diagrams` | `\b(intro\w*\|overview)\s+(svg\s+)?diagrams?\b` |
+| `/docs-diagrams` | `\bdiagrams?\b.*\b(mdbook\|doc(s\|umentation)?\s+pages?)\b` |
+| `/kms-db-compat` | `\b(downgrad\w*\|rollback\|roll back\|backward[- ]compat\w*\|mixed[- ]version\|rolling upgrade)\b.*\b(database\|db\|schema\|sql\w*\|postgres\w*\|mysql\|mariadb\|redis)\b` |
+| `/kms-db-compat` | `\b(database\|db\|schema)\s+(upgrade\|migration)\b` |
+| `/kms-db-compat` | `\b(multi[- ]region\|spock\|galera\|pgedge\|cluster mode\|replication set)\b` |
 | `/adr` | `\barchitectural decision record\b` |
 
 ## Credit-Saving Strategies
@@ -171,3 +172,4 @@ When a prompt matches a trigger below, read `.github/skills/<skill>/SKILL.md` an
 - Full, release, and pre-release gates override focused-scope skips. State why any skill was inapplicable.
 - Skills cannot select a model or guarantee latency. Do not claim token/percentage savings without observed usage data.
 - `/kms-pr-review` Phase 1 overlaps `/kms-caveman`; if `/kms-caveman` already ran this session, feed its findings into `/kms-pr-review` instead of re-scanning.
+- Review and audit reports follow the schema in `.github/skills/shared/orchestrator-contract.md` §4: per-phase `PASS | FAIL | SKIPPED | INCOMPLETE` with evidence; a missing required check is `INCOMPLETE`, never `PASS`.

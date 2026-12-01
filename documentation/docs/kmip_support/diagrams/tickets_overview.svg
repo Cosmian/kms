@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="220" viewBox="0 0 820 220" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMIP tickets: an extra check after transport authentication, never a replacement</title>
+  <desc id="d">A KMIP client calls Login and receives a ticket, presents it as a Ticket credential in later Request Messages and calls Logout to invalidate it. In the Eviden KMS the ticket check runs after transport authentication, and ownership, access grants and roles apply exactly as without a ticket.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="16" y="80" width="140" height="79" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="188" y="70" width="180" height="79" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="400" y="70" width="180" height="95" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="612" y="70" width="180" height="95" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 7v5l3.2 2"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="172" y="16" width="632" height="188" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="184" y="36" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M156 116L188 116" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M368 116L400 116" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M580 116L612 116" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="80" width="140" height="79" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="80" width="140" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="31" y="95" width="20" height="20"/>
+    <text class="t" x="57" y="111">KMIP client</text>
+    <text class="s" x="86" y="129" text-anchor="middle">Login, Logout,</text>
+    <text class="s" x="86" y="145" text-anchor="middle">Request Messages</text>
+    <rect x="188" y="70" width="180" height="79" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="188" y="70" width="180" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-shield" x="230" y="85" width="20" height="20"/>
+    <text class="t" x="256" y="101">Transport</text>
+    <text class="s" x="278" y="119" text-anchor="middle">authentication</text>
+    <text class="s" x="278" y="135" text-anchor="middle">always required</text>
+    <rect x="400" y="70" width="180" height="95" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="400" y="70" width="180" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-clock" x="431" y="85" width="20" height="20"/>
+    <text class="t" x="457" y="101">Ticket check</text>
+    <text class="s" x="490" y="119" text-anchor="middle">only if a Ticket is sent</text>
+    <text class="s" x="490" y="135" text-anchor="middle">lease: 1 h (24 h max)</text>
+    <text class="s" x="490" y="151" text-anchor="middle">optional Request Count</text>
+    <rect x="612" y="70" width="180" height="95" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="612" y="70" width="180" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-lock" x="639" y="85" width="20" height="20"/>
+    <text class="t" x="665" y="101">Authorization</text>
+    <text class="s" x="702" y="119" text-anchor="middle">ownership, access</text>
+    <text class="s" x="702" y="135" text-anchor="middle">grants and roles</text>
+    <text class="s" x="702" y="151" text-anchor="middle">as without a ticket</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

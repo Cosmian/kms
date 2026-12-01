@@ -11,7 +11,7 @@ applyTo: '**/*.py'
 Python is used for:
 
 - **Documentation generation scripts** (`documentation/theme/scripts/`): generate SUMMARY.md, process mdBook tabs.
-- **Test helpers** (`test_data/`): SPIFFE/SPIRE identity test, PyKMIP integration helpers.
+- **Test helpers**: SPIFFE/SPIRE identity test helpers (`test_data/spire/`), KAT source importer (`test_data/scripts/`), and PyKMIP integration helpers (`.mise/scripts/pykmip/`).
 - **KMIP test vector extraction** (`kmip/v1.0/XML/`): parse XML test vectors.
 
 Python is **not** the primary language of this project. Keep Python usage minimal and confined to these areas.
@@ -27,9 +27,9 @@ Python is **not** the primary language of this project. Keep Python usage minima
 
 ## Dependencies
 
-- Declare third-party packages in a `requirements*.in` next to the calling script and commit the hash-pinned `.txt` compiled from it with `pip-compile --generate-hashes`; install with `pip install --require-hashes -r`. Full procedure: `dependencies.instructions.md`.
+- Declare third-party packages in a `requirements*.in` next to the calling script and commit the hash-pinned `.txt` compiled from it with `pip-compile --generate-hashes` under Python 3.12; install with `pip install --require-hashes -r`. Full procedure: `dependencies.instructions.md`.
 - Prefer the Python standard library over third-party packages for simple scripting tasks.
-- For PyKMIP tests, dependencies are managed by the MISE `test:pykmip` task.
+- For PyKMIP tests, dependencies are managed by the MISE `test:interop:pykmip` task.
 
 ## Error handling
 

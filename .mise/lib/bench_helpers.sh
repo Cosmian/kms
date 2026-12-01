@@ -242,6 +242,9 @@ database_type = "sqlite"
 sqlite_path = "${sqlite_path}"
 
 [http]
+# Benchmark servers are unauthenticated by design: development-only opt-in (a config file
+# ignores env variables, so it lives here).
+insecure_allow_unauthenticated = true
 hostname = "0.0.0.0"
 port = ${port}
 EOF
@@ -273,6 +276,12 @@ bench_stop_server() {
   kill "${KMS_PID}" 2>/dev/null || true
   wait "${KMS_PID}" 2>/dev/null || true
   KMS_PID=""
+}
+
+# From rule://test-configs section 3: fails when the key is absent from the fixture.
+set_toml_value() { # <file> <key> <already-quoted-value>
+  grep -qE "^$2 *= " "$1" || print_error "key '$2' missing in $1"
+  sed -E "s|^($2 *= *).*|\1$3|" "$1" >"$1.tmp" && mv "$1.tmp" "$1"
 }
 
 # Wait for a KMS server to accept HTTP requests, using curl flags appropriate for
@@ -336,9 +345,11 @@ _bench_cleanup() {
   local pid_file
   for pid_file in ${BENCH_VPN_PID_FILES[@]+"${BENCH_VPN_PID_FILES[@]}"}; do
     [ -f "${pid_file}" ] || continue
-    sudo kill "$(cat "${pid_file}")" 2>/dev/null || true
+    sudo kill -- "$(sudo cat "${pid_file}")" 2>/dev/null || true
     sudo rm -f "${pid_file}"
   done
+  # Private per-run directory holding the Crypt2Pay VPN pid and configuration files.
+  [ -n "${BENCH_VPN_DIR:-}" ] && rm -rf -- "${BENCH_VPN_DIR:?}"
   rm -rf "${TMP_DIR:-}"
 }
 
@@ -435,7 +446,7 @@ assert fns.C_Finalize(None) == 0
     _BENCH_HSM_ENV_VARS+=(
       "PROTECCIO_PKCS11_LIB=${PROTECCIO_PKCS11_LIB:-/lib/libnethsm.so}"
     )
-  elif [ "${hsm_model}" = "crypt2pay" ]; then
+  elif [ "${hsm_model}" = "crypt2pay" ] || [ "${hsm_model}" = "crypt2pay-simulator" ]; then
     HSM_SLOT_ID="${custom_slot:-${CRYPT2PAY_SLOT_ID:-1}}"
     export HSM_SLOT_ID
     _BENCH_HSM_PASSWORD="${custom_password:-${CRYPT2PAY_PASSWORD:-}}"
@@ -508,10 +519,20 @@ bench_start_server_hsm() {
 
   mkdir -p "$sqlite_path"
 
+  # The FIPS server never sends an AES-GCM IV to an HSM, so SoftHSM2 and Kryoptic (which do not
+  # generate it) wrap with AES key wrap with padding (NIST SP 800-38F) instead of the default.
+  local kek_wrapping=""
+  if [ "${BENCH_VARIANT:-non-fips}" = "fips" ]; then
+    case "${hsm_model}" in
+      softhsm2 | kryoptic) kek_wrapping='key_encryption_key_wrapping_algorithm = "aes-key-wrap-padding"' ;;
+    esac
+  fi
+
   # Write kms.toml with HSM + key_encryption_key.
   # The server will not start wrapping until the KEK is created (see below).
   cat >"${kms_conf}" <<EOF
 key_encryption_key = "${HSM_KEK_UID}"
+${kek_wrapping}
 
 hsm_model    = "${hsm_model}"
 hsm_admin    = ["admin"]
@@ -523,6 +544,7 @@ database_type = "sqlite"
 sqlite_path   = "${sqlite_path}"
 
 [http]
+insecure_allow_unauthenticated = true
 hostname = "0.0.0.0"
 port     = ${port}
 EOF
@@ -558,7 +580,7 @@ EOF
 }
 
 # Prepare the host once for HSM-resident benchmarks on <hsm_model>, reusing the
-# same .github/reusable_scripts/prepare_*.sh scripts as the `test:hsm-<model>`
+# same .github/reusable_scripts/prepare_*.sh scripts as the `test:hsm:<model>`
 # tasks (library install, simulator start, VPN tunnel). Call it after
 # bench_register_cleanup so any VPN it opens is torn down on exit.
 #
@@ -606,7 +628,11 @@ bench_prepare_hsm() {
         (cd "${sim_dir}" && bash "${scripts_dir}/prepare_crypt2pay_simulator.sh")
         rm -rf "${sim_dir}"
       else
-        BENCH_VPN_PID_FILES+=("${CRYPT2PAY_OPENVPN_PID_FILE:-/tmp/crypt2pay-openvpn.pid}")
+        # The pid file is root-owned and 0600; the private directory avoids a stale shared /tmp conf.
+        BENCH_VPN_DIR="$(mktemp -d)"
+        export CRYPT2PAY_OPENVPN_PID_FILE="${BENCH_VPN_DIR}/openvpn.pid"
+        export CRYPT2PAY_OPENVPN_CONF_FILE="${BENCH_VPN_DIR}/openvpn.conf"
+        BENCH_VPN_PID_FILES+=("${CRYPT2PAY_OPENVPN_PID_FILE}")
         bash "${scripts_dir}/prepare_crypt2pay.sh"
       fi
       ;;
@@ -618,8 +644,11 @@ bench_prepare_hsm() {
       BENCH_HSM_SLOT="${BENCH_HSM_SLOT:-0}"
       BENCH_HSM_PASSWORD="12345678"
       ;;
+    crypt2pay-simulator)
+      BENCH_VPN_PID_FILES+=("${CRYPT2PAY_SIM_PID_FILE:-/tmp/crypt2pay-sim.pid}")
+      bash "${scripts_dir}/prepare_crypt2pay_simulator.sh"
+      ;;
     aws_cloudhsm)
-      BENCH_VPN_PID_FILES+=("${CLOUDHSM_OPENVPN_PID_FILE:-/tmp/cloudhsm-openvpn.pid}")
       # Exports AWS_CLOUDHSM_PKCS11_LIB, HSM_USER_PASSWORD and (optionally) HSM_SLOT_ID.
       # shellcheck source=/dev/null
       source "${scripts_dir}/prepare_aws_cloudhsm.sh"
@@ -673,6 +702,7 @@ database_type = "sqlite"
 sqlite_path   = "${sqlite_path}"
 
 [http]
+insecure_allow_unauthenticated = true
 hostname = "0.0.0.0"
 port     = ${port}
 EOF
@@ -855,6 +885,7 @@ PYEOF
 #   dlopen()-based Cryptoki C API benchmark. May be combined with is_hsm=true
 #   for PKCS#11 operations delegated to HSM-resident keys.
 #   BENCH_DOCS_SUFFIX (env, optional): appended to docs_subdir, e.g. "_hr" or "2_ed25519".
+#   BENCH_JOSE_CACHE_STATE (env, optional): "on"|"off"; renders the JOSE CEK cache report (bench:jose-cache).
 # Reads:  $CRITERION_HOME/load_*.json  (load tests)
 #         $CRITERION_HOME/criterion.json  (criterion benchmarks)
 # Writes: $CRITERION_HOME/reports/<version>/  data files + report.md + SVGs
@@ -922,6 +953,9 @@ bench_generate_report() {
   fi
   if [ "${is_pkcs11}" = "true" ]; then
     plot_args+=("--pkcs11")
+  fi
+  if [ -n "${BENCH_JOSE_CACHE_STATE:-}" ]; then
+    plot_args+=("--jose-cache" "${BENCH_JOSE_CACHE_STATE}")
   fi
   if [ -n "${BENCH_HSM_BACKEND:-}" ]; then
     plot_args+=("--hsm-backend" "${BENCH_HSM_BACKEND}")

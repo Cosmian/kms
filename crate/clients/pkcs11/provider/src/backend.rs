@@ -18,8 +18,8 @@ use cosmian_pkcs11_module::{
     core::object::Object,
     traits::{
         Backend, Certificate, DataObject, DecryptContext, EncryptContext, KeyAlgorithm,
-        MessageEncryptionOutput, PrivateKey, PublicKey, SearchOptions, SignatureAlgorithm,
-        SymmetricKey, Version,
+        MacAlgorithm, MacUsage, MessageEncryptionOutput, PrivateKey, PublicKey, SearchOptions,
+        SignatureAlgorithm, SymmetricKey, Version,
     },
 };
 use zeroize::Zeroizing;
@@ -28,9 +28,9 @@ use crate::{
     kms_object::{
         get_kms_certificate_objects, get_kms_disk_encryption_data_objects, get_kms_object,
         get_kms_object_attributes, get_kms_secret_data_objects, key_algorithm_from_attributes,
-        kms_decrypt, kms_destroy_object, kms_encrypt, kms_encrypt_message, kms_generate_random,
-        kms_import_object, kms_import_symmetric_key, kms_revoke_object, kms_sign, kms_verify,
-        locate_kms_objects,
+        key_protection_from_attributes, kms_decrypt, kms_destroy_object, kms_encrypt,
+        kms_encrypt_message, kms_generate_random, kms_import_object, kms_import_symmetric_key,
+        kms_mac, kms_mac_verify, kms_revoke_object, kms_sign, kms_verify, locate_kms_objects,
     },
     pkcs11_certificate::Pkcs11Certificate,
     pkcs11_data_object::Pkcs11DataObject,
@@ -61,13 +61,15 @@ pub(crate) struct CliBackend {
 }
 
 impl CliBackend {
-    /// Instantiate a new `CliBackend` using the
-    pub(crate) fn instantiate(kms_rest_client: KmsClient) -> Self {
-        let vendor_id = crate::kms_object::query_vendor_id(&kms_rest_client);
-        Self {
+    /// Keeps the vendor fallback while propagating local runtime construction failure.
+    pub(crate) fn instantiate(
+        kms_rest_client: KmsClient,
+    ) -> crate::error::result::Pkcs11Result<Self> {
+        let vendor_id = crate::kms_object::query_vendor_id(&kms_rest_client)?;
+        Ok(Self {
             kms_rest_client,
             vendor_id,
-        }
+        })
     }
 
     fn get_key_size_and_algorithm(attributes: &Attributes) -> ModuleResult<(usize, KeyAlgorithm)> {
@@ -104,6 +106,7 @@ impl CliBackend {
             id.to_owned(),
             algorithm,
             key_size,
+            key_protection_from_attributes(&attributes),
         )))
     }
 
@@ -152,6 +155,8 @@ impl CliBackend {
             id.to_owned(),
             algorithm,
             key_size,
+            attributes.cryptographic_usage_mask,
+            key_protection_from_attributes(&attributes),
         )))
     }
 
@@ -191,6 +196,8 @@ impl CliBackend {
             id.to_owned(),
             key_algorithm,
             key_size,
+            attributes.cryptographic_usage_mask,
+            key_protection_from_attributes(attributes),
         ))))
     }
 
@@ -210,6 +217,7 @@ impl CliBackend {
             id.to_owned(),
             key_algorithm,
             key_size,
+            key_protection_from_attributes(attributes),
         ))))
     }
 
@@ -245,12 +253,12 @@ impl Backend for CliBackend {
         *b"software        "
     }
 
-    #[expect(clippy::indexing_slicing)]
     fn token_serial_number(&self) -> [u8; 16] {
         let version = env!("CARGO_PKG_VERSION").as_bytes();
-        let len = version.len().min(16);
         let mut sn = [0x20; 16];
-        sn[0..len].copy_from_slice(&version[..len]);
+        for (dst, src) in sn.iter_mut().zip(version) {
+            *dst = *src;
+        }
         sn
     }
 
@@ -324,10 +332,10 @@ impl Backend for CliBackend {
         )
         .unwrap_or_default();
         for id in disk_ids {
-            if seen.insert(id.clone()) {
-                if let Some(private_key) = self.create_private_key_from_id(&id) {
-                    private_keys.push(private_key);
-                }
+            if seen.insert(id.clone())
+                && let Some(private_key) = self.create_private_key_from_id(&id)
+            {
+                private_keys.push(private_key);
             }
         }
 
@@ -338,10 +346,10 @@ impl Backend for CliBackend {
         )
         .unwrap_or_default();
         for id in ssh_ids {
-            if seen.insert(id.clone()) {
-                if let Some(private_key) = self.create_private_key_from_id(&id) {
-                    private_keys.push(private_key);
-                }
+            if seen.insert(id.clone())
+                && let Some(private_key) = self.create_private_key_from_id(&id)
+            {
+                private_keys.push(private_key);
             }
         }
 
@@ -354,10 +362,10 @@ impl Backend for CliBackend {
         )
         .unwrap_or_default();
         for id in gnupg_ids {
-            if seen.insert(id.clone()) {
-                if let Some(private_key) = self.create_private_key_from_id(&id) {
-                    private_keys.push(private_key);
-                }
+            if seen.insert(id.clone())
+                && let Some(private_key) = self.create_private_key_from_id(&id)
+            {
+                private_keys.push(private_key);
             }
         }
 
@@ -496,13 +504,11 @@ impl Backend for CliBackend {
             let kms_ids =
                 locate_kms_objects(&self.kms_rest_client, &self.vendor_id, &[tag.to_owned()])?;
             for id in kms_ids {
-                if seen_ids.insert(id.clone()) {
-                    if let Ok(attributes) = get_kms_object_attributes(&self.kms_rest_client, &id) {
-                        if let Some(object) = Self::create_object_from_attributes(&id, &attributes)
-                        {
-                            objects.push(Arc::new(object));
-                        }
-                    }
+                if seen_ids.insert(id.clone())
+                    && let Ok(attributes) = get_kms_object_attributes(&self.kms_rest_client, &id)
+                    && let Some(object) = Self::create_object_from_attributes(&id, &attributes)
+                {
+                    objects.push(Arc::new(object));
                 }
             }
         }
@@ -583,7 +589,24 @@ impl Backend for CliBackend {
         sensitive: bool,
         label: Option<&str>,
     ) -> ModuleResult<Arc<dyn SymmetricKey>> {
-        trace!("generate_key: {algorithm:?}-{key_length}, {label:?}");
+        self.generate_key_with_mac_usage(
+            algorithm,
+            key_length,
+            sensitive,
+            label,
+            MacUsage::default(),
+        )
+    }
+
+    fn generate_key_with_mac_usage(
+        &self,
+        algorithm: KeyAlgorithm,
+        key_length: usize,
+        sensitive: bool,
+        label: Option<&str>,
+        mac_usage: MacUsage,
+    ) -> ModuleResult<Arc<dyn SymmetricKey>> {
+        trace!("generate_key: {algorithm:?}-{key_length}, {label:?}, {mac_usage:?}");
 
         if algorithm != KeyAlgorithm::Aes256 {
             return Err(ModuleError::Backend(Box::new(pkcs11_error!(
@@ -598,6 +621,7 @@ impl Backend for CliBackend {
             key_length,
             sensitive,
             label,
+            mac_usage,
         )?;
         Ok(Arc::new(Pkcs11SymmetricKey::try_from_kms_object(
             kms_object,
@@ -689,5 +713,49 @@ impl Backend for CliBackend {
             key_algorithm,
         )
         .map_err(Into::into)
+    }
+
+    fn mac(&self, remote_id: &str, algorithm: MacAlgorithm, data: &[u8]) -> ModuleResult<Vec<u8>> {
+        debug!("mac: remote_id: {remote_id}, algorithm: {algorithm:?}");
+        kms_mac(&self.kms_rest_client, remote_id, algorithm, data).map_err(Into::into)
+    }
+
+    fn mac_verify(
+        &self,
+        remote_id: &str,
+        algorithm: MacAlgorithm,
+        data: &[u8],
+        mac: &[u8],
+    ) -> ModuleResult<()> {
+        debug!("mac_verify: remote_id: {remote_id}, algorithm: {algorithm:?}");
+        kms_mac_verify(&self.kms_rest_client, remote_id, algorithm, data, mac).map_err(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    //! Characterization tests for the `cosmian_pkcs11` backend serial number.
+
+    use cosmian_pkcs11_module::traits::Backend;
+
+    use super::CliBackend;
+
+    #[test]
+    fn characterization_token_serial_number_backend_direct_call() {
+        // Construct dummy client without network calls to instantiate CliBackend
+        let kms_rest_client =
+            ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kms_client::KmsClient::new()
+                .unwrap();
+        let backend = CliBackend {
+            kms_rest_client,
+            vendor_id: "cosmian".to_owned(),
+        };
+        let sn = backend.token_serial_number();
+
+        // The serial number is the package version, truncated to 16 bytes and padded with spaces.
+        let version = env!("CARGO_PKG_VERSION").as_bytes();
+        let len = version.len().min(16);
+        assert_eq!(&sn[..len], &version[..len]);
+        assert!(sn[len..].iter().all(|&byte| byte == b' '), "{sn:?}");
     }
 }

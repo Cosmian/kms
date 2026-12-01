@@ -25,7 +25,7 @@
 
 let
   # Import project-level outputs to access tools like cargo-packager
-  # Use custom OpenSSL 3.1.2 (FIPS-capable) for both FIPS and non-FIPS modes
+  # Use custom OpenSSL 3.5.9 (FIPS-capable) for both FIPS and non-FIPS modes
   # The same OpenSSL library is used; FIPS vs non-FIPS is controlled at runtime
   # via OPENSSL_CONF and OPENSSL_MODULES environment variables
   # Wrapper config to activate both default and FIPS providers while reusing
@@ -33,7 +33,7 @@ let
   # inside nix/openssl.nix and strictly reuses the derivation outputs.
   # SoftHSM override with OpenSSL-only backend (Botan disabled)
   # Note: softhsm 2.6.x uses autotools (configure), not CMake
-  # Prefer nixpkgs' OpenSSL for building SoftHSM (ensures compatibility); server uses openssl312
+  # Prefer nixpkgs' OpenSSL for building SoftHSM (ensures compatibility); server uses opensslFips
   # Allow selectively adding extra tools from the environment (kept via nix-shell --keep)
   withHsm = (builtins.getEnv "WITH_HSM") == "1";
   withPython = (builtins.getEnv "WITH_PYTHON") == "1";
@@ -59,44 +59,16 @@ let
       }
     else
       pkgs.rust-bin.stable.latest.default;
-  # Import FIPS OpenSSL 3.1.2 - will be used for FIPS builds
-  openssl312Fips = import ./nix/openssl.nix {
-    inherit (pkgs)
-      stdenv
-      lib
-      fetchurl
-      perl
-      coreutils
-      ;
-    static = true;
-  };
-  # Import non-FIPS OpenSSL 3.6.2 - will be used for non-FIPS builds
-  openssl360NonFips = import ./nix/openssl.nix {
-    inherit (pkgs)
-      stdenv
-      lib
-      fetchurl
-      perl
-      coreutils
-      ;
+  # FIPS provider build (CMVP-validated version) - used for FIPS builds
+  opensslFipsStatic = pkgs.callPackage ./nix/openssl.nix { static = true; };
+  # Main OpenSSL with legacy provider - used for non-FIPS builds
+  openssl360NonFips = pkgs.callPackage ./nix/openssl.nix {
+    opensslEntry = "main";
     static = false;
-    version = "3.6.2";
     enableLegacy = true;
-    srcUrl = "https://package.cosmian.com/openssl/openssl-3.6.2.tar.gz";
-    sha256SRI = "sha256-qvUaH+BkOE+BHa6utOxNznNA7IvYkwJ+7mdq8x6DoE8=";
-    expectedHash = "b6a5f44b7eb69e3fa35dbf15524405b44837a481d43d81daddde3ff21fcbb8e9";
   };
   # Shared (dynamic) build for components that require .so (e.g., SoftHSM2)
-  openssl312FipsShared = import ./nix/openssl.nix {
-    inherit (pkgs)
-      stdenv
-      lib
-      fetchurl
-      perl
-      coreutils
-      ;
-    static = false;
-  };
+  opensslFipsShared = pkgs.callPackage ./nix/openssl.nix { static = false; };
   utimacoDrv = import ./nix/utimaco.nix {
     inherit pkgs;
     inherit (pkgs) lib;
@@ -107,15 +79,15 @@ let
   softhsmDrv = import ./nix/softhsm2.nix {
     inherit pkgs;
     # Use FIPS shared OpenSSL when running in FIPS variant so SoftHSM2 links to it
-    # For non-FIPS, use OpenSSL 3.6.2 instead of pkgs.openssl (3.3.2)
-    openssl = if variant == "fips" then openssl312FipsShared else openssl360NonFips;
+    # For non-FIPS, use OpenSSL 3.6.5 instead of pkgs.openssl (3.3.2)
+    openssl = if variant == "fips" then opensslFipsShared else openssl360NonFips;
   };
 in
 pkgs.mkShell {
   buildInputs = [
     # Provide OpenSSL packages - the shellHook will configure which one to use
-    openssl312Fips
-    openssl312FipsShared
+    opensslFipsStatic
+    opensslFipsShared
     openssl360NonFips
     pkgs.openssl.dev
     pkgs.pkg-config
@@ -232,13 +204,13 @@ pkgs.mkShell {
     export OPENSSL_NO_VENDOR=1
 
     # Check which variant is requested (defaults to non-fips if not set)
-    # VARIANT should be set by nix.sh via the command string OR via --argstr
+    # VARIANT should be set via the command string OR via --argstr
     # Prefer the Nix argument passed via --argstr, fall back to environment variable
     VARIANT_MODE="${variant}"
 
     if [ "$VARIANT_MODE" = "fips" ]; then
-      # Use Nix-provided FIPS OpenSSL 3.1.2 (shared) for dynamic linking in Rust
-      OPENSSL_PKG_PATH="${openssl312FipsShared}"
+      # Use Nix-provided FIPS OpenSSL 3.5.9 (shared) for dynamic linking in Rust
+      OPENSSL_PKG_PATH="${opensslFipsShared}"
 
       # Prefer our OpenSSL via pkg-config
       export PKG_CONFIG_PATH="$OPENSSL_PKG_PATH/lib/pkgconfig''${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -255,13 +227,13 @@ pkgs.mkShell {
       export OPENSSL_CONF="$OPENSSL_PKG_PATH/ssl/openssl.cnf"
       export OPENSSL_MODULES="$OPENSSL_PKG_PATH/lib/ossl-modules"
 
-      echo "Using FIPS OpenSSL 3.1.2 from Nix: $OPENSSL_PKG_PATH"
+      echo "Using FIPS OpenSSL 3.5.9 from Nix: $OPENSSL_PKG_PATH"
       echo "  OPENSSL_CONF=$OPENSSL_CONF"
       echo "  OPENSSL_MODULES=$OPENSSL_MODULES"
 
       # Verify FIPS OpenSSL shared library presence
       if [ -f "$OPENSSL_PKG_PATH/lib/libcrypto.so.3" ] || [ -f "$OPENSSL_PKG_PATH/lib/libcrypto.3.dylib" ]; then
-        echo "FIPS OpenSSL 3.1.2 libcrypto library found (shared)"
+        echo "FIPS OpenSSL 3.5.9 libcrypto library found (shared)"
       else
         echo "WARNING: FIPS OpenSSL libcrypto library NOT found at $OPENSSL_PKG_PATH/lib"
       fi
@@ -281,7 +253,7 @@ pkgs.mkShell {
         # path on LD_LIBRARY_PATH so the KMS server can dlopen it — dropping it
         # here caused "libstdc++.so.6: cannot open shared object file" whenever
         # the server dlopen'd the HSM's PKCS#11 library (surfaced by
-        # `mise run test:hsm-pkcs11-tool`).
+        # `mise run test:pkcs11:tool`).
         export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib:${pkgs.gcc.cc.lib}/lib:$OPENSSL_PKG_PATH/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
         # On Linux, clear Nix linker flags to avoid OpenSSL confusion with multiple lib paths.
         # On macOS, NIX_LDFLAGS must be kept so the linker can find zlib and other system libs.
@@ -298,24 +270,24 @@ pkgs.mkShell {
         echo "LD_PRELOAD set to bootstrap OpenSSL FIPS providers"
       fi
     else
-      # Use OpenSSL 3.6.2 for non-FIPS builds (matches server build)
+      # Use OpenSSL 3.6.5 for non-FIPS builds (matches server build)
       OPENSSL_PKG_PATH="${openssl360NonFips}"
 
       export OPENSSL_DIR="$OPENSSL_PKG_PATH"
       export OPENSSL_LIB_DIR="$OPENSSL_PKG_PATH/lib"
       export OPENSSL_INCLUDE_DIR="$OPENSSL_PKG_PATH/include"
 
-      # Use the OpenSSL 3.6.2 config
+      # Use the OpenSSL 3.6.5 config
       export OPENSSL_CONF="$OPENSSL_PKG_PATH/ssl/openssl.cnf"
       export OPENSSL_MODULES="$OPENSSL_PKG_PATH/lib/ossl-modules"
 
-      echo "Using OpenSSL 3.6.2 (non-FIPS): $OPENSSL_PKG_PATH"
+      echo "Using OpenSSL 3.6.5 (non-FIPS): $OPENSSL_PKG_PATH"
       echo "  OPENSSL_CONF=$OPENSSL_CONF"
       echo "  OPENSSL_MODULES=$OPENSSL_MODULES"
 
       # Verify non-FIPS OpenSSL library presence
       if [ -f "$OPENSSL_PKG_PATH/lib/libcrypto.so.3" ] || [ -f "$OPENSSL_PKG_PATH/lib/libcrypto.3.dylib" ]; then
-        echo "OpenSSL 3.6.2 libcrypto library found"
+        echo "OpenSSL 3.6.5 libcrypto library found"
       else
         echo "WARNING: OpenSSL libcrypto library NOT found at $OPENSSL_PKG_PATH/lib"
       fi
@@ -334,6 +306,14 @@ pkgs.mkShell {
         export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib:${pkgs.gcc.cc.lib}/lib:$OPENSSL_PKG_PATH/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
       fi
     fi
+
+    # One cargo target dir per Nix OpenSSL: openssl-sys reruns its build script whenever OPENSSL_DIR
+    # changes, so a target dir shared by fips and non-fips rebuilds the whole workspace at each switch.
+    _kms_target_base="''${CARGO_TARGET_DIR:-${toString ./.}/target}"
+    _kms_target_base="''${_kms_target_base%/nix-fips}"
+    _kms_target_base="''${_kms_target_base%/nix-non-fips}"
+    export CARGO_TARGET_DIR="$_kms_target_base/nix-$VARIANT_MODE"
+    unset _kms_target_base
 
     # Skip local OpenSSL build since Nix provides it
     export SERVER_SKIP_OPENSSL_BUILD=1

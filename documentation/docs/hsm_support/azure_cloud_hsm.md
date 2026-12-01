@@ -6,6 +6,8 @@ The integration is supported on **Linux (x86_64)**.
 
 > This is a different feature from [Azure EKM](../integrations/cloud_providers/azure/ekm.md): EKM is an Azure Managed HSM calling into Cosmian as an external key manager (reverse direction); this integration is Cosmian consuming Azure's own HSM hardware as one of its backend HSM vendors — the same direction as the AWS CloudHSM, GCP Cloud HSM, Utimaco, Proteccio, Crypt2Pay, and SmartCard HSM integrations.
 
+![The KMS reaches Azure Cloud HSM through the vendor PKCS#11 library](diagrams/azure_cloud_hsm_overview.svg)
+
 ## Azure Cloud HSM client setup
 
 Install and configure the Azure Cloud HSM client on a Linux x86_64 host, following the [Azure Cloud HSM PKCS#11 Integration Guide](https://github.com/microsoft/MicrosoftAzureCloudHSM/blob/main/IntegrationGuides/Azure%20Cloud%20HSM%20PKCS11%20Integration%20Guide.pdf).
@@ -82,7 +84,7 @@ The `hsm-slot` and `hsm-password` parameters are the PKCS#11 slot id and CU logi
 The vendor library is a PKCS#11 v2.40 library, so the KMS adapts as follows (see [Algorithm support by model](algorithm_support.md) for the full matrix):
 
 - AES-GCM uses classic `C_EncryptInit` with an HSM-generated IV; caller-supplied IVs and the PKCS#11 v3.0 message-based functions are not available.
-- The firmware does not store `CKA_START_DATE` / `CKA_END_DATE`, so [HSM key auto-rotation](../kmip_support/key_rotation/hsm.md) is unavailable: the `x-rotate-interval` attribute is rejected.
+- The firmware does not store `CKA_START_DATE` / `CKA_END_DATE`, so [HSM key auto-rotation](../kmip_support/key_rotation/hsm_keysets_reference.md#hsm-model-support) is unavailable: the `x-rotate-interval` attribute is rejected.
 - `CKA_SENSITIVE` is not set explicitly when generating keys.
 - Only the NIST P-256 and P-384 curves are supported for sign/verify, and there is no EdDSA signing. Sign Recover and Verify Recover are not supported.
 - Objects are listed through `FindObjects` in pages of 64.
@@ -92,7 +94,7 @@ The vendor library is a PKCS#11 v2.40 library, so the KMS adapts as follows (see
 There is no free/local Azure Cloud HSM simulator equivalent to SoftHSM2. CI connects to a persistent, pre-provisioned partition (the cluster is currently torn down, so the live job is disabled in `.github/workflows/test_all.yml`) and runs:
 
 ```bash
-mise run test:hsm-azure-cloud-hsm --variant non-fips
+mise run test:hsm:azure-cloud-hsm --variant non-fips
 ```
 
 This installs the Azure Cloud HSM Client SDK, starts the `azcloudhsm_client` daemon (through a VPN tunnel if the partition is not directly reachable), and runs the `test_hsm_azure_cloud_hsm_all` live test of the `azure_cloud_hsm_pkcs11_loader` crate. The task retries the test with a fresh daemon (`AZURE_CLOUD_HSM_TEST_ATTEMPTS`, default 3): the cluster occasionally advertises stale member addresses that make the 3-node quorum check fail transiently with `CKR_FUNCTION_FAILED`.

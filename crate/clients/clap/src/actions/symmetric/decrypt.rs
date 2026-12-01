@@ -6,7 +6,7 @@ use std::{
 
 use clap::Parser;
 use cosmian_kms_client::{
-    ExportObjectParams, KmsClient, export_object,
+    ExportObjectParams, KmsClient, create_private_file, export_object,
     kmip_2_1::{
         kmip_attributes::Attributes,
         kmip_data_structures::{KeyValue, KeyWrappingData},
@@ -141,8 +141,7 @@ impl DecryptAction {
             .clone()
             .unwrap_or_else(|| self.input_file.clone().with_extension("plain"));
 
-        let mut output_file =
-            File::create(&output_file_name).context("Fail to write the plaintext file")?;
+        let mut output_file = create_private_file(&output_file_name)?;
 
         if let Some(key_encryption_algorithm) = self.key_encryption_algorithm {
             self.client_side_decrypt_with_file(
@@ -229,10 +228,12 @@ impl DecryptAction {
             .await
             .context("Can't execute the query on the kms server")?;
 
-        decrypt_response.data.context("the plain text is empty")
+        decrypt_response
+            .data
+            .map(Into::into)
+            .context("the plain text is empty")
     }
 
-    #[expect(clippy::indexing_slicing)]
     async fn client_side_decrypt_with_file(
         &self,
         kms_rest_client: KmsClient,
@@ -279,7 +280,7 @@ impl DecryptAction {
         let mut stream_cipher = cipher.stream_cipher(Mode::Decrypt, &dek, &nonce, &aad)?;
         let tag_size = cipher.tag_size();
         // read the file by chunks
-        let mut chunk = vec![0; 2 ^ 16]; //64K
+        let mut chunk = vec![0; super::FILE_CHUNK_SIZE];
         let mut read_buffer = vec![];
         loop {
             let bytes_read = input_file.read(&mut chunk)?;
@@ -292,10 +293,11 @@ impl DecryptAction {
             if available_bytes.len() > tag_size {
                 // process all bytes except the tag length last bytes
                 let num_bytes_to_process = available_bytes.len() - tag_size;
-                let output = stream_cipher.update(&available_bytes[..num_bytes_to_process])?;
+                let (to_process, rest) = available_bytes.split_at(num_bytes_to_process);
+                let output = stream_cipher.update(to_process)?;
                 output_file.write_all(&output)?;
                 // keep the remaining bytes in the read buffer
-                read_buffer = available_bytes[num_bytes_to_process..].to_vec();
+                read_buffer = rest.to_vec();
             } else {
                 // put everything in the read buffer
                 read_buffer = available_bytes;
@@ -306,12 +308,11 @@ impl DecryptAction {
             cli_bail!("The tag is missing from the encrypted file")
         }
         // write the remaining bytes before the tag
-        let remaining = &read_buffer[..read_buffer.len() - cipher.tag_size()];
+        let (remaining, tag) = read_buffer.split_at(read_buffer.len() - cipher.tag_size());
         if !remaining.is_empty() {
             let output = stream_cipher.update(remaining)?;
             output_file.write_all(&output)?;
         }
-        let tag = &read_buffer[read_buffer.len() - cipher.tag_size()..];
         output_file.write_all(&stream_cipher.finalize_decryption(tag)?)?;
         Ok(())
     }
@@ -376,7 +377,7 @@ impl DecryptAction {
             },
         )?;
         let dek_key_block = dek_object.key_block_mut()?;
-        dek_key_block.key_value = Some(KeyValue::ByteString(Zeroizing::new(encapsulation)));
+        dek_key_block.key_value = Some(KeyValue::ByteString(encapsulation.into()));
         dek_key_block.key_wrapping_data = Some(KeyWrappingData {
             encoding_option: Some(EncodingOption::NoEncoding),
             ..Default::default()
@@ -403,5 +404,215 @@ impl DecryptAction {
         let cleartext = decrypt(sym_cipher, &dek, &nonce, &aad, ciphertext, tag, None)?;
 
         Ok(cleartext.to_vec())
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use cosmian_kms_client::reexport::cosmian_kms_client_utils::symmetric_utils::DataEncryptionAlgorithm;
+    use test_kms_server::start_default_test_kms_server;
+
+    use super::DecryptAction;
+    use crate::actions::symmetric::{
+        FILE_CHUNK_SIZE, KeyEncryptionAlgorithm, encrypt::EncryptAction,
+        keys::create_key::CreateKeyAction,
+    };
+
+    fn pattern(len: usize) -> Vec<u8> {
+        (0..len).map(|i| u8::try_from(i % 251).unwrap()).collect()
+    }
+
+    async fn round_trip(
+        kek_id: &str,
+        client: cosmian_kms_client::KmsClient,
+        algo: DataEncryptionAlgorithm,
+        len: usize,
+    ) -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in.bin");
+        let enc = dir.path().join("in.enc");
+        let dec = dir.path().join("in.dec");
+        let plain = pattern(len);
+        std::fs::write(&input, &plain).unwrap();
+        EncryptAction {
+            input_file: input,
+            key_id: Some(kek_id.to_owned()),
+            data_encryption_algorithm: algo,
+            key_encryption_algorithm: Some(KeyEncryptionAlgorithm::AesGcm),
+            output_file: Some(enc.clone()),
+            ..EncryptAction::default()
+        }
+        .run(client.clone())
+        .await
+        .unwrap();
+        DecryptAction {
+            input_file: enc,
+            key_id: Some(kek_id.to_owned()),
+            data_encryption_algorithm: algo,
+            key_encryption_algorithm: Some(KeyEncryptionAlgorithm::AesGcm),
+            output_file: Some(dec.clone()),
+            ..DecryptAction::default()
+        }
+        .run(client)
+        .await
+        .unwrap();
+        let out = std::fs::read(&dec).unwrap();
+        assert_eq!(out, plain);
+        out
+    }
+
+    async fn new_kek(client: cosmian_kms_client::KmsClient) -> String {
+        CreateKeyAction {
+            number_of_bits: Some(256),
+            ..CreateKeyAction::default()
+        }
+        .run(client)
+        .await
+        .unwrap()
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn characterization_client_side_decrypt_with_file_chunk_boundaries_aes_gcm() {
+        let ctx = start_default_test_kms_server().await;
+        let client = ctx.get_owner_client();
+        let kek = Box::pin(new_kek(client.clone())).await;
+        for len in [
+            0,
+            1,
+            15,
+            16,
+            17,
+            18,
+            19,
+            33,
+            34,
+            35,
+            36,
+            37,
+            100,
+            1000,
+            FILE_CHUNK_SIZE - 1,
+            FILE_CHUNK_SIZE,
+            FILE_CHUNK_SIZE + 1,
+            FILE_CHUNK_SIZE + 16,
+            FILE_CHUNK_SIZE + 17,
+            2 * FILE_CHUNK_SIZE + 1,
+        ] {
+            let out = round_trip(&kek, client.clone(), DataEncryptionAlgorithm::AesGcm, len).await;
+            assert_eq!(out.len(), len);
+        }
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn characterization_client_side_decrypt_with_file_chunk_boundaries_chacha() {
+        let ctx = start_default_test_kms_server().await;
+        let client = ctx.get_owner_client();
+        let kek = Box::pin(new_kek(client.clone())).await;
+        for len in [
+            0,
+            1,
+            17,
+            18,
+            19,
+            35,
+            36,
+            37,
+            1000,
+            FILE_CHUNK_SIZE - 1,
+            FILE_CHUNK_SIZE,
+            FILE_CHUNK_SIZE + 1,
+            FILE_CHUNK_SIZE + 16,
+            FILE_CHUNK_SIZE + 17,
+            2 * FILE_CHUNK_SIZE + 1,
+        ] {
+            let out = round_trip(
+                &kek,
+                client.clone(),
+                DataEncryptionAlgorithm::Chacha20Poly1305,
+                len,
+            )
+            .await;
+            assert_eq!(out.len(), len);
+        }
+    }
+
+    async fn encrypt_to_file(
+        client: cosmian_kms_client::KmsClient,
+        kek: &str,
+        dir: &std::path::Path,
+        len: usize,
+    ) -> std::path::PathBuf {
+        let input = dir.join("in.bin");
+        let enc = dir.join("in.enc");
+        std::fs::write(&input, pattern(len)).unwrap();
+        EncryptAction {
+            input_file: input,
+            key_id: Some(kek.to_owned()),
+            key_encryption_algorithm: Some(KeyEncryptionAlgorithm::AesGcm),
+            output_file: Some(enc.clone()),
+            ..EncryptAction::default()
+        }
+        .run(client)
+        .await
+        .unwrap();
+        enc
+    }
+
+    async fn decrypt_file(
+        client: cosmian_kms_client::KmsClient,
+        kek: &str,
+        enc: std::path::PathBuf,
+        out: std::path::PathBuf,
+    ) -> crate::error::result::KmsCliResult<()> {
+        DecryptAction {
+            input_file: enc,
+            key_id: Some(kek.to_owned()),
+            key_encryption_algorithm: Some(KeyEncryptionAlgorithm::AesGcm),
+            output_file: Some(out),
+            ..DecryptAction::default()
+        }
+        .run(client)
+        .await
+    }
+
+    #[tokio::test]
+    async fn characterization_client_side_decrypt_with_file_tampered_tag() {
+        let ctx = start_default_test_kms_server().await;
+        let client = ctx.get_owner_client();
+        let kek = Box::pin(new_kek(client.clone())).await;
+        let dir = tempfile::tempdir().unwrap();
+        let enc = encrypt_to_file(client.clone(), &kek, dir.path(), 40).await;
+        let mut bytes = std::fs::read(&enc).unwrap();
+        let last = bytes.last_mut().unwrap();
+        *last ^= 0xff;
+        std::fs::write(&enc, bytes).unwrap();
+        let err = decrypt_file(client, &kek, enc, dir.path().join("o"))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "OpenSSL Error: Error: OpenSSL error. Details: ErrorStack([])"
+        );
+    }
+
+    #[tokio::test]
+    async fn characterization_client_side_decrypt_with_file_missing_tag() {
+        let ctx = start_default_test_kms_server().await;
+        let client = ctx.get_owner_client();
+        let kek = Box::pin(new_kek(client.clone())).await;
+        let dir = tempfile::tempdir().unwrap();
+        let enc = encrypt_to_file(client.clone(), &kek, dir.path(), 0).await;
+        let mut bytes = std::fs::read(&enc).unwrap();
+        bytes.pop();
+        std::fs::write(&enc, bytes).unwrap();
+        let err = decrypt_file(client, &kek, enc, dir.path().join("o"))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "The tag is missing from the encrypted file"
+        );
     }
 }

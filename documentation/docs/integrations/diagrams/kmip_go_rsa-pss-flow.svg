@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="420" viewBox="0 0 820 420" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">RSA-2048 key pair creation, signature and verification</title>
+  <desc id="d">A KMIP 1.4 client creates an RSA-2048 key pair for Sign and Verify and receives the private and public key identifiers. It activates both keys, signs data with RSA-PSS-SHA256 and receives a signature, then verifies it with the public key and receives ValidityIndicator Valid.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="140" y1="68" x2="140" y2="396"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="396"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 96L680 96" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 140L140 140" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 184L680 184" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 228L680 228" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 272L140 272" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 316L680 316" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M680 360L140 360" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="61" y="34" width="20" height="20"/>
+    <text class="t" x="89" y="49">Client (KMIP 1.4)</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="628" y="34" width="20" height="20"/>
+    <text class="t" x="656" y="49">Eviden KMS</text>
+  </g>
+  <g id="labels">
+    <rect x="282.8" y="77" width="254.4" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="410.0" y="88" text-anchor="middle">CreateKeyPair(RSA-2048, Sign|Verify)</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
+    <rect x="306.95" y="121" width="206.1" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="410.0" y="132" text-anchor="middle">{PrivateKeyUID, PublicKeyUID}</text>
+    <circle cx="702" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="144" text-anchor="middle">2</text>
+    <rect x="241.4" y="165" width="337.2" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="410.0" y="176" text-anchor="middle">Activate(PrivateKeyUID) · Activate(PublicKeyUID)</text>
+    <circle cx="118" cy="184" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="188" text-anchor="middle">3</text>
+    <rect x="265.55" y="209" width="288.9" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="410.0" y="220" text-anchor="middle">Sign(PrivateKeyUID, RSA-PSS-SHA256, data)</text>
+    <circle cx="118" cy="228" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="232" text-anchor="middle">4</text>
+    <rect x="375.95" y="253" width="68.1" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="410.0" y="264" text-anchor="middle">signature</text>
+    <circle cx="702" cy="272" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="276" text-anchor="middle">5</text>
+    <rect x="193.1" y="297" width="433.8" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="410.0" y="308" text-anchor="middle">SignatureVerify(PublicKeyUID, RSA-PSS-SHA256, data, signature)</text>
+    <circle cx="118" cy="316" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="320" text-anchor="middle">6</text>
+    <rect x="320.75" y="341" width="178.5" height="15" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="410.0" y="352" text-anchor="middle">ValidityIndicator = Valid</text>
+    <circle cx="702" cy="360" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="364" text-anchor="middle">7</text>
+  </g>
+</svg>

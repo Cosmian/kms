@@ -3,11 +3,11 @@
 //! When `vault_api_enabled = true`, the KMS becomes the single `vault_addr`
 //! endpoint for SPIRE. All `/v1/auth/*` requests (`AppRole` login, token
 //! `lookup-self`, `renew-self`, `revoke-self`) are forwarded to the
-//! auth-verifier instance configured via `vault_auth_verifier_url`, with the
-//! `/v1` prefix stripped (auth-verifier registers routes without `/v1`).
+//! auth-verifier (or OpenBao/Vault) instance configured via
+//! `vault_auth_verifier_url`, unchanged: `/v1/auth/*` → `<url>/v1/auth/*`.
 //!
 //! The proxy:
-//! - preserves the HTTP method, full path minus `/v1`, query string,
+//! - preserves the HTTP method, full path, query string,
 //!   `X-Vault-Token`, `Content-Type`, and raw request body;
 //! - returns the auth-verifier response status and body byte-for-byte;
 //! - returns HTTP 502 if auth-verifier is unreachable.
@@ -19,6 +19,11 @@ use cosmian_logger::{debug, warn};
 use reqwest::Client;
 use url::Url;
 
+use crate::middlewares::read_body_capped;
+
+/// Largest auth-verifier response relayed to the (unauthenticated) caller: 1 MiB.
+const MAX_AUTH_RESPONSE_BYTES: usize = 1024 * 1024;
+
 /// Forward a `/v1/auth/{tail}` request to the configured auth-verifier.
 ///
 /// Injected via `app_data` on the `/v1/auth` scope in `start_kms_server.rs`.
@@ -28,10 +33,10 @@ pub(crate) async fn proxy_auth_request(
     auth_verifier_url: web::Data<Url>,
     body: web::Bytes,
 ) -> HttpResponse {
-    // Build target URL: auth-verifier routes are registered WITHOUT the `/v1` prefix.
-    // Strip it from the incoming KMS path so `/v1/auth/{tail}` → `/auth/{tail}`.
+    // `/v1/auth/*` is forwarded to `<vault_auth_verifier_url>/v1/auth/*`, which the
+    // Auth Verifier and OpenBao/Vault both serve.
     let base = auth_verifier_url.as_str().trim_end_matches('/');
-    let path = req.path().strip_prefix("/v1").unwrap_or_else(|| req.path());
+    let path = req.path();
 
     // Security: this proxy is intentionally unauthenticated and scoped to `/auth/*`.
     // Actix does not normalize the path, so `req.path()` may still contain `.`/`..`
@@ -66,10 +71,10 @@ pub(crate) async fn proxy_auth_request(
     // and forwarding `Authorization` could allow the proxy to reach unintended
     // auth-verifier endpoints that accept bearer tokens.
     for header_name in &["X-Vault-Token", "Content-Type"] {
-        if let Some(val) = req.headers().get(*header_name) {
-            if let Ok(s) = val.to_str() {
-                rb = rb.header(*header_name, s);
-            }
+        if let Some(val) = req.headers().get(*header_name)
+            && let Ok(s) = val.to_str()
+        {
+            rb = rb.header(*header_name, s);
         }
     }
 
@@ -87,10 +92,10 @@ pub(crate) async fn proxy_auth_request(
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("application/json")
                 .to_owned();
-            // A mid-transfer body read failure (e.g. connection reset) must not be
-            // silently turned into an empty, success-shaped response: surface it as
-            // a 502 so the caller can distinguish it from a legitimately empty body.
-            let resp_body = match resp.bytes().await {
+            // A mid-transfer body read failure (e.g. connection reset) or an oversized body
+            // must not be silently turned into an empty, success-shaped response: surface it
+            // as a 502 so the caller can distinguish it from a legitimately empty body.
+            let resp_body = match read_body_capped(resp, MAX_AUTH_RESPONSE_BYTES).await {
                 Ok(body) => body,
                 Err(e) => {
                     warn!("vault auth proxy: failed to read auth-verifier response body: {e}");
@@ -154,7 +159,6 @@ fn path_has_dot_segment(path: &str) -> bool {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::{path_has_dot_segment, reqwest_method};
 

@@ -18,6 +18,13 @@ use super::{SIZE_CAP_SENTINEL_OPERATION, recovery::recover_and_open};
 
 const LOCK_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// How long fail-closed startup waits for a peer to release the audit lock (rolling
+/// restart) before refusing to start.
+#[cfg(not(test))]
+const FAIL_CLOSED_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+#[cfg(test)]
+const FAIL_CLOSED_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
 const OPEN_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Cross-task state for the optional `max_size_bytes` write-stop cap.
@@ -90,13 +97,19 @@ pub(crate) struct FileSink {
     row_buf: Vec<u8>,
     /// Kept alive because dropping the handle releases the OS lock; never read again.
     _lock: Option<std::fs::File>,
+    /// Abort on a broken chain instead of sealing it (`--audit-fail-closed`).
+    fail_closed: bool,
 }
 
 impl FileSink {
     /// Builds a not-yet-resumed file sink for `path`. `write_state` is shared with the
     /// `AuditStore` handle so `enqueue()`'s fast pre-check and this sink's own
     /// post-write cap update observe the same flag.
-    pub(super) const fn new(path: PathBuf, write_state: Arc<AuditWriteState>) -> Self {
+    pub(super) const fn new(
+        path: PathBuf,
+        write_state: Arc<AuditWriteState>,
+        fail_closed: bool,
+    ) -> Self {
         Self {
             path,
             write_state,
@@ -105,6 +118,7 @@ impl FileSink {
             needs_repair: false,
             row_buf: Vec::new(),
             _lock: None,
+            fail_closed,
         }
     }
 
@@ -137,18 +151,38 @@ impl AuditSink for FileSink {
 
     /// Waits for the exclusive lock, then recovers and opens the audit file. Every fault
     /// — lock contention, recovery/open, and stat — retries in place, so this never
-    /// returns `Err` in practice.
+    /// returns `Err` in practice. With fail-closed audit, a broken chain, a recovery fault,
+    /// a lock fault other than contention, or contention lasting `FAIL_CLOSED_LOCK_WAIT`
+    /// (a rolling restart releases it sooner) is returned as an error instead.
     async fn resume(&mut self) -> InterfaceResult<ChainHead> {
         let lock_path = lock_file_path(&self.path);
         let mut lock_contended_logged = false;
+        let started = std::time::Instant::now();
         let lock = loop {
             match try_acquire_lock(&lock_path) {
                 Ok(lock) => break lock,
+                // Fail-closed: a lock fault that is not contention (EACCES, EROFS...) cannot
+                // resolve by waiting and must fail loudly rather than hang with no audit trail.
+                Err(e) if self.fail_closed && e.kind() != std::io::ErrorKind::WouldBlock => {
+                    return Err(InterfaceError::Default(format!(
+                        "audit: cannot acquire the audit log lock {} ({e}) — refusing to start \
+                         because --audit-fail-closed is set",
+                        lock_path.display()
+                    )));
+                }
                 // `try_acquire_lock` also fails for reasons unrelated to contention (EACCES,
                 // EROFS, directory-creation failure) — only `WouldBlock` means a peer holds
                 // the lock; anything else is a deployment fault and must be logged as such,
                 // not masked as the (benign, expected-in-HA) "held by another instance" case.
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if self.fail_closed && started.elapsed() >= FAIL_CLOSED_LOCK_WAIT {
+                        return Err(InterfaceError::Default(format!(
+                            "audit: the audit log lock {} is still held by another instance after \
+                             {}s — refusing to start because --audit-fail-closed is set",
+                            lock_path.display(),
+                            FAIL_CLOSED_LOCK_WAIT.as_secs()
+                        )));
+                    }
                     if lock_contended_logged {
                         debug!(
                             "AuditFileStore: still waiting on audit log lock {} ({e})",
@@ -178,14 +212,18 @@ impl AuditSink for FileSink {
         let (file, next_id, prev_hash, committed_len) = loop {
             // Recovery scans the file and may rename it, so keep it off the async worker.
             let path_for_recovery = self.path.clone();
+            let fail_closed = self.fail_closed;
             let recovered = tokio::task::spawn_blocking(move || {
-                let (file, next_id, prev_hash) = recover_and_open(&path_for_recovery)?;
+                let (file, next_id, prev_hash) = recover_and_open(&path_for_recovery, fail_closed)?;
                 let committed_len = file.metadata()?.len();
                 Ok::<_, crate::error::KmsError>((file, next_id, prev_hash, committed_len))
             })
             .await;
             match recovered {
                 Ok(Ok(quadruple)) => break quadruple,
+                Ok(Err(e)) if self.fail_closed => {
+                    return Err(InterfaceError::Default(e.to_string()));
+                }
                 Ok(Err(e)) => {
                     error!(
                         "AuditFileStore: cannot open or stat audit log {} ({e}) — retrying",
@@ -326,23 +364,17 @@ fn try_acquire_lock(lock_path: &Path) -> std::io::Result<std::fs::File> {
         .truncate(false)
         .write(true)
         .open(lock_path)?;
-    if fs4::fs_std::FileExt::try_lock_exclusive(&file)? {
-        Ok(file)
-    } else {
-        Err(std::io::Error::new(
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(std::io::Error::new(
             std::io::ErrorKind::WouldBlock,
             "audit log lock is held by another instance",
-        ))
+        )),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
     }
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)]
 mod tests {
     use std::io::Read;
 
@@ -350,6 +382,41 @@ mod tests {
     use time::OffsetDateTime;
 
     use super::*;
+
+    #[test]
+    fn lock_is_exclusive_released_on_drop_and_preserves_contents() {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        let path = dir.path().join("audit.lock");
+        std::fs::write(&path, b"existing lock bytes").expect("seed lock file");
+
+        let held = try_acquire_lock(&path).expect("first acquisition");
+        let error = try_acquire_lock(&path).expect_err("independent open must contend");
+        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+        assert_eq!(
+            error.to_string(),
+            "audit log lock is held by another instance"
+        );
+        drop(held);
+
+        let reacquired = try_acquire_lock(&path).expect("reacquire after release");
+        // Windows locks also prevent reads through independently opened handles.
+        drop(reacquired);
+        assert_eq!(
+            std::fs::read(&path).expect("read lock file"),
+            b"existing lock bytes"
+        );
+    }
+
+    #[test]
+    fn invalid_lock_parent_is_not_contention() {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        let parent = dir.path().join("not-a-directory");
+        std::fs::write(&parent, b"file").expect("create file parent");
+
+        let error = try_acquire_lock(&parent.join("audit.lock"))
+            .expect_err("a file cannot be the lock directory");
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    }
 
     fn temp_path(label: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
@@ -407,6 +474,7 @@ mod tests {
             needs_repair: false,
             row_buf: Vec::new(),
             _lock: None,
+            fail_closed: false,
         }
     }
 

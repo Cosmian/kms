@@ -1,4 +1,7 @@
-use std::collections::HashSet;
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 
 use async_trait::async_trait;
 use cosmian_kmip::{
@@ -10,6 +13,9 @@ use time::OffsetDateTime;
 
 use crate::{InterfaceResult, ObjectWithMetadata, UserId};
 
+/// Maximum number of AES-GCM invocations with a random IV under one key (NIST SP 800-38D §8.3).
+pub const GCM_MAX_INVOCATIONS: u64 = 1 << 32;
+
 /// An atomic operation on the objects database
 pub enum AtomicOperation {
     /// Create (uid, owner, object, attributes, tags) - the state will be active
@@ -18,8 +24,28 @@ pub enum AtomicOperation {
     Upsert((String, Object, Attributes, Option<HashSet<String>>, State)),
     /// Update the object (uid, object, attributes, tags) - the state will be not be updated
     UpdateObject((String, Object, Attributes, Option<HashSet<String>>)),
+    /// Replace an object's content only if the caller owns it, it is not destroyed and its
+    /// version still equals `expected_version` (the value read in
+    /// `ObjectWithMetadata::version`), preserving its state. Any mismatch fails the whole batch
+    /// with `InterfaceError::Conflict`; a success increments the version.
+    CompareAndSwapObject {
+        uid: String,
+        expected_version: u64,
+        object: Box<Object>,
+        attributes: Attributes,
+        tags: Option<HashSet<String>>,
+    },
+    /// Same as `UpdateObject` (uid, object, attributes, tags, `expected_version`), but applied only
+    /// if the stored object's version still equals `expected_version` (the value read in
+    /// `ObjectWithMetadata::version`). A mismatch fails the whole batch with `InterfaceError::Conflict`.
+    /// Every successful write to an object increments its version.
+    UpdateObjectIfVersion((String, Object, Attributes, Option<HashSet<String>>, u64)),
     /// Update the state (uid, state)
     UpdateState((String, State)),
+    /// Replace the lifecycle state the store has observed (backward transition, e.g. KMIP batch
+    /// UNDO), like `ObjectsStore::update_state_allow_downgrade` but inside the batch. Place it
+    /// before the operations that write the object's payload.
+    ResetState((String, State)),
     /// Delete (uid)
     Delete(String),
 }
@@ -31,8 +57,11 @@ impl AtomicOperation {
             Self::Create((uid, _, _, _, _))
             | Self::Upsert((uid, _, _, _, _))
             | Self::UpdateObject((uid, _, _, _))
+            | Self::UpdateObjectIfVersion((uid, _, _, _, _))
             | Self::UpdateState((uid, _))
-            | Self::Delete(uid) => uid,
+            | Self::ResetState((uid, _))
+            | Self::Delete(uid)
+            | Self::CompareAndSwapObject { uid, .. } => uid,
         }
     }
 
@@ -47,36 +76,77 @@ impl AtomicOperation {
     }
 }
 
+/// Controls which destroyed objects a listing query returns when it does not
+/// request an explicit lifecycle state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DestroyedFilter {
+    /// Include both live and destroyed objects.
+    #[default]
+    Include,
+    /// Exclude `Destroyed` and `Destroyed_Compromised` objects.
+    Exclude,
+    /// Return only `Destroyed` and `Destroyed_Compromised` objects.
+    Only,
+}
+
 /// Controls how many rows a listing query (`find_with_options` /
 /// `find_all_with_options`) returns, so that stores able to do so filter and
 /// cap the result in the database rather than after fetching every match.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FindOptions {
     /// Maximum number of rows returned by one store. `None` means unbounded.
     pub limit: Option<usize>,
-    /// When `true` and no explicit `state` is requested, exclude `Destroyed`
-    /// and `Destroyed_Compromised` objects.
-    pub exclude_destroyed: bool,
+    /// How to filter destroyed objects when no exact state is requested.
+    pub destroyed: DestroyedFilter,
+    /// HSM uids the caller holds grants on, for a caller who is not an HSM administrator.
+    ///
+    /// HSMs record no per-user permissions: when set, an HSM store looks up only these keys,
+    /// in this order, instead of enumerating the device, so `limit` bounds the work and every
+    /// returned row is visible to the caller. Stores that filter by user in their own query
+    /// ignore it.
+    pub hsm_granted_uids: Option<Arc<BTreeSet<String>>>,
 }
 
 impl FindOptions {
     /// Apply these options to rows already fetched, for stores that cannot push
-    /// them into their own query. `requested_state` is the explicit state filter
-    /// of the search: when set, `exclude_destroyed` does not apply.
+    /// them into their own query. `requested_state` overrides `destroyed`.
     pub fn apply(
         &self,
         requested_state: Option<State>,
         rows: &mut Vec<(String, State, Attributes)>,
     ) {
-        if self.exclude_destroyed && requested_state.is_none() {
-            rows.retain(|(_, state, _)| {
-                !matches!(state, State::Destroyed | State::Destroyed_Compromised)
-            });
+        if requested_state.is_none() {
+            match self.destroyed {
+                DestroyedFilter::Include => {}
+                DestroyedFilter::Exclude => rows.retain(|(_, state, _)| {
+                    !matches!(state, State::Destroyed | State::Destroyed_Compromised)
+                }),
+                DestroyedFilter::Only => rows.retain(|(_, state, _)| {
+                    matches!(state, State::Destroyed | State::Destroyed_Compromised)
+                }),
+            }
         }
         if let Some(limit) = self.limit {
             rows.truncate(limit);
         }
     }
+}
+
+/// One group of the key inventory exported as the `kms.keys.active.count` metric.
+///
+/// Values are the KMIP names as stored by the backend (`"SymmetricKey"`, `"AES"`,
+/// `"Active"`, …). `None` means the attribute is absent on the stored key, or the
+/// backend cannot know it (an HSM does not expose the KMIP state or key length).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct KeyInventoryBucket {
+    /// KMIP `ObjectType`.
+    pub object_type: String,
+    /// KMIP `CryptographicAlgorithm`.
+    pub algorithm: Option<String>,
+    /// KMIP `CryptographicLength`, in bits.
+    pub key_length: Option<i32>,
+    /// KMIP `State`.
+    pub state: Option<String>,
 }
 
 /// Trait that must implement all object stores (DBs, HSMs, etc.) that store objects
@@ -125,6 +195,14 @@ pub trait ObjectsStore {
 
     /// Update the state of an object in the database.
     async fn update_state(&self, uid: &str, state: State) -> InterfaceResult<()>;
+
+    /// Replace the lifecycle state this store has observed (backward transition, e.g. KMIP
+    /// batch UNDO). On replicated PostgreSQL, higher transitions made concurrently in another
+    /// region and not yet received still win. Default implementation delegates to
+    /// `update_state`.
+    async fn update_state_allow_downgrade(&self, uid: &str, state: State) -> InterfaceResult<()> {
+        self.update_state(uid, state).await
+    }
 
     /// Delete an object from the database.
     async fn delete(&self, uid: &str) -> InterfaceResult<()>;
@@ -198,6 +276,14 @@ pub trait ObjectsStore {
         _user: &UserId,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>>;
 
+    /// Return the UID of every object wrapped by `wrapping_key_uid`, whoever owns it. Used at
+    /// startup to bind the objects wrapped by the server key encryption key to their row.
+    ///
+    /// HSM backends return an empty list: HSM keys are never wrapped in KMIP format.
+    async fn find_all_wrapped_by(&self, _wrapping_key_uid: &str) -> InterfaceResult<Vec<String>> {
+        Ok(vec![])
+    }
+
     /// Return UIDs of all Active objects that have a `rotate_interval > 0` and whose
     /// next rotation instant is ≤ `now`.
     ///
@@ -238,6 +324,41 @@ pub trait ObjectsStore {
         Ok(())
     }
 
+    /// Read a server-internal parameter without inserting or changing it.
+    ///
+    /// Returns `None` when absent. Encrypted stores decrypt the value before returning it.
+    ///
+    /// # Errors
+    /// Fails on database or decryption errors, or when the store does not support parameters.
+    async fn get_parameter(&self, _name: &'static str) -> InterfaceResult<Option<String>> {
+        Err(crate::InterfaceError::NotSupported(
+            "server parameters are not supported by this object store".to_owned(),
+        ))
+    }
+
+    /// Return the server-internal parameter `name`, storing `value` first if it is absent.
+    ///
+    /// The insert is atomic: concurrent callers, including other server replicas sharing the
+    /// database, all get the first stored value. Parameters are not KMIP objects, so no client
+    /// operation can read or write them. Stores that encrypt their data at rest (Redis-findex)
+    /// encrypt parameters too. Stores without a parameters table do not support it.
+    async fn get_or_insert_parameter(
+        &self,
+        _name: &'static str,
+        _value: &str,
+    ) -> InterfaceResult<String> {
+        Err(crate::InterfaceError::NotSupported(
+            "server parameters are not supported by this object store".to_owned(),
+        ))
+    }
+
+    /// Store or replace the server-internal parameter `name`. Encrypted stores encrypt it.
+    async fn set_parameter(&self, _name: &'static str, _value: &str) -> InterfaceResult<()> {
+        Err(crate::InterfaceError::NotSupported(
+            "server parameters are not supported by this object store".to_owned(),
+        ))
+    }
+
     /// Rewrite the PKCS#11 rotation dates on an HSM key identified by `uid`.
     ///
     /// `start_date` and `end_date` are stored as `CKA_START_DATE` / `CKA_END_DATE`.
@@ -267,8 +388,7 @@ pub trait ObjectsStore {
     /// Adding a required method to this trait would force every backend
     /// (SQL, Redis, HSM stubs) to implement it in the same commit. The default
     /// lets backends compile immediately; each one should replace it with a
-    /// real implementation when ready. A `TODO` comment is added at each
-    /// call site that still uses the default.
+    /// real implementation when ready.
     async fn count_all_non_destroyed(&self) -> InterfaceResult<u64> {
         warn!(
             "count_all_non_destroyed not implemented for this ObjectsStore backend — \
@@ -295,6 +415,32 @@ pub trait ObjectsStore {
         Ok(0)
     }
 
+    /// Returns the non-destroyed key objects of this store grouped by object
+    /// type, algorithm, key length and state (same population as
+    /// [`Self::count_non_destroyed_keys`]).
+    ///
+    /// Like the other counting methods it bypasses access control and feeds
+    /// metrics only — never expose it to client requests.
+    async fn key_inventory(&self) -> InterfaceResult<Vec<(KeyInventoryBucket, u64)>> {
+        warn!(
+            "key_inventory not implemented for this ObjectsStore backend — \
+             kms.keys.active.count will not include its keys"
+        );
+        Ok(vec![])
+    }
+
+    /// Returns the `DeactivationDate` of every `PreActive` or `Active` key object
+    /// of this store that has one. Feeds the `kms.keys.expiring_soon.count` metric.
+    ///
+    /// Bypasses access control — never expose the result to client requests.
+    async fn key_deactivation_dates(&self) -> InterfaceResult<Vec<OffsetDateTime>> {
+        warn!(
+            "key_deactivation_dates not implemented for this ObjectsStore backend — \
+             kms.keys.expiring_soon.count will not include its keys"
+        );
+        Ok(vec![])
+    }
+
     /// Perform an authoritative reconciliation of any cached object-count
     /// counters maintained by this store.
     ///
@@ -306,6 +452,28 @@ pub trait ObjectsStore {
     /// Called by the slow-path cron loop (every 5 minutes) to prevent counter
     /// drift from accumulating due to partial failures.
     async fn reconcile_counts(&self) -> InterfaceResult<()> {
+        Ok(())
+    }
+
+    /// Reserve `invocations` invocations of AES-GCM (or GMAC) with a random IV under the key `uid`
+    /// against the cap [`GCM_MAX_INVOCATIONS`] (NIST SP 800-38D §8.3).
+    ///
+    /// Returns the new total, or `None` when the reservation would exceed the cap, in which case
+    /// nothing is reserved. An `invocations` of 0 returns the current total.
+    ///
+    /// The count is kept apart from the object, so reserving never changes its version. The
+    /// default grants every reservation: a store that keeps no count leaves the cap to the module
+    /// holding the key (an HSM, under its Security Policy) or is not used in a FIPS build.
+    async fn reserve_gcm_invocations(
+        &self,
+        _uid: &str,
+        invocations: u64,
+    ) -> InterfaceResult<Option<u64>> {
+        Ok(Some(invocations))
+    }
+
+    /// Forget the AES-GCM invocation count of the key `uid` (the key is destroyed).
+    async fn delete_gcm_invocations(&self, _uid: &str) -> InterfaceResult<()> {
         Ok(())
     }
 
@@ -405,10 +573,10 @@ pub trait ObjectsStore {
                 // Retrieve the full object to access DER bytes.
                 if let Some(owm) = self.retrieve(&uid).await? {
                     let serial = extract_serial_hex_from_object(owm.object());
-                    if let Some(s) = serial {
-                        if s.eq_ignore_ascii_case(serial_hex) {
-                            return Ok(Some((uid, obj_state)));
-                        }
+                    if let Some(s) = serial
+                        && s.eq_ignore_ascii_case(serial_hex)
+                    {
+                        return Ok(Some((uid, obj_state)));
                     }
                 }
             }

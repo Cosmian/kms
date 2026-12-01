@@ -2,6 +2,8 @@
 
 Eviden KMS natively integrates with the [Trustway Proteccio](https://eviden.com/solutions/digital-security/data-encryption/trustway-proteccio-nethsm/) HSM.
 
+![Eviden KMS reaches a Proteccio HSM through libnethsm.so over mutual TLS](diagrams/proteccio_overview.svg)
+
 ## Proteccio library setup
 
 This solution works on Linux (x86_64) and has been validated against the Proteccio `nethsm` library version 3.17.
@@ -128,6 +130,8 @@ Proteccio running firmware 194 (client library `nethsm` 4.5, PKCS#11 token flags
     The command must print `TLS is enabled`, `Token state: 0X40 OPERATIONAL` and one `Token (Slot N)` block
     per virtual HSM, with its label. The `N` shown is the slot number to configure in `hsm_slot`.
 
+    ![Proteccio connectivity check with nethsmstatus and pkcs11-tool](diagrams/proteccio_connectivity-check.svg)
+
 6. Optionally verify the PKCS#11 login of one slot with `pkcs11-tool` (package `opensc`). Run it **once**:
    repeated failed logins can lock the virtual HSM.
 
@@ -205,9 +209,10 @@ The `nethsm` client library links only against glibc (`libc.so.6`, `libdl.so.2`;
     non-FIPS image (`ghcr.io/cosmian/kms`) does not need `command`.
 
 !!! note
-    Validated on minikube against a live Proteccio (secure channel enabled) with the values below,
-    with the FIPS image (with `command`) and the non-FIPS image (without): HSM key creation, AES-GCM
-    encryption and decryption through the KMS pod.
+    Validated on minikube against a live Proteccio (secure channel enabled) with the values below: HSM key creation, AES-CBC encryption and decryption with the FIPS image (with `command`), and AES-GCM encryption and decryption with the non-FIPS image (without `command`).
+
+!!! warning "FIPS AES-GCM"
+    The tested Proteccio client does not return an HSM-generated GCM IV. The FIPS image rejects AES-GCM encryption rather than using a caller-generated IV; the Kubernetes test verifies this rejection. Its AES-CBC round trip checks deployment connectivity only, not authenticated application encryption.
 
 ### 1. Proteccio client image
 

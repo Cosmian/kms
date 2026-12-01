@@ -12,6 +12,8 @@ does not support macOS.
 > is Cosmian consuming AWS's own HSM hardware as one of its backend HSM vendors — the same
 > direction as the Utimaco, Proteccio, Crypt2Pay, and SmartCard HSM integrations.
 
+![The KMS reaches AWS CloudHSM through the CloudHSM PKCS#11 library](diagrams/aws_cloudhsm_overview.svg)
+
 ## AWS CloudHSM client setup
 
 To use AWS CloudHSM with the KMS, install the **AWS CloudHSM Client SDK 5 PKCS#11 library**
@@ -202,5 +204,5 @@ There is no free/local AWS CloudHSM simulator equivalent to SoftHSM2. See
 for:
 
 - the one-time runbook to provision a persistent AWS CloudHSM cluster for CI,
-- the `mise run test:hsm-aws-cloudhsm` command used by the CI `hsm` job matrix, and
+- the `mise run test:hsm:aws-cloudhsm` command that runs the live tests against that cluster, and
 - a fully manual validation procedure for anyone without access to the CI cluster.

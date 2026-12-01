@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="352" viewBox="0 0 820 352" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Quick start: one Docker container serves the Web UI and CLI on port 9998</title>
+  <desc id="d">A web browser (Web UI at /ui) and the ckms CLI reach the Eviden KMS container over HTTP on port 9998. The KMS stores its data in /cosmian-kms; an optional Docker volume keeps that data across restarts. The KMIP wire protocol needs TLS and the socket server to be configured first.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="40" width="190" height="76" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="12" y="128" width="190" height="76" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="282" y="48" width="250" height="100" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="282" y="176" width="250" height="84" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="628" y="174" width="180" height="88" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="262" y="16" width="290" height="268" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="274" y="36" fill="#f14611">DOCKER CONTAINER KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M202 78L214 78Q222 78 222 86L222 90Q222 98 230 98L282 98" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M202 166L214 166Q222 166 222 158L222 106Q222 98 230 98L282 98" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M407 148L407 176" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M532 218L628 218" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="40" width="190" height="76" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="40" width="190" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="97" y="50" width="20" height="20"/>
+    <text class="t" x="107" y="90" text-anchor="middle">Web browser</text>
+    <text class="s" x="107" y="106" text-anchor="middle">localhost:9998/ui</text>
+    <rect x="12" y="128" width="190" height="76" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="128" width="190" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-terminal" x="97" y="130" width="20" height="20"/>
+    <text class="t" x="107" y="170" text-anchor="middle">ckms CLI</text>
+    <text class="s" x="107" y="186" text-anchor="middle">sym keys, encrypt,</text>
+    <text class="s" x="107" y="202" text-anchor="middle">decrypt</text>
+    <rect x="282" y="48" width="250" height="100" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="282" y="48" width="250" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="397" y="54" width="20" height="20"/>
+    <text class="t" x="407" y="94" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="407" y="110" text-anchor="middle">ghcr.io/cosmian/kms:latest</text>
+    <text class="s" x="407" y="126" text-anchor="middle">[http] port 9998 (kms.toml)</text>
+    <text class="s" x="407" y="142" text-anchor="middle">unauthenticated: dev only</text>
+    <rect x="282" y="176" width="250" height="84" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="282" y="176" width="250" height="4" fill="#2b8a94" clip-path="url(#c4)"/>
+    <use href="#i-db" x="397" y="190" width="20" height="20"/>
+    <text class="t" x="407" y="230" text-anchor="middle">Data in /cosmian-kms</text>
+    <text class="s" x="407" y="246" text-anchor="middle">stored inside the container</text>
+    <rect x="628" y="174" width="180" height="88" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="628" y="174" width="180" height="4" fill="#2b8a94" clip-path="url(#c5)"/>
+    <use href="#i-db" x="708" y="182" width="20" height="20"/>
+    <text class="t" x="718" y="222" text-anchor="middle">Docker volume</text>
+    <text class="s" x="718" y="238" text-anchor="middle">cosmian-kms keeps</text>
+    <text class="s" x="718" y="254" text-anchor="middle">data across restarts</text>
+    <rect x="12" y="304" width="796" height="32" rx="6" class="note" stroke-width="1.2"/>
+    <text class="s" x="410.0" y="324" text-anchor="middle">KMIP wire protocol: configure TLS and the socket server in the server configuration file first.</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="230" y="87" width="44" height="22" rx="9"/>
+    <text class="lbl" x="252" y="103" text-anchor="middle" fill="#1a1a1a">HTTP</text>
+    <rect class="pill" x="544" y="207" width="71" height="22" rx="9"/>
+    <text class="lbl" x="580" y="223" text-anchor="middle" fill="#1a1a1a">optional</text>
+  </g>
+</svg>

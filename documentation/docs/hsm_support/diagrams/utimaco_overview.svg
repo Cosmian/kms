@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="340" viewBox="0 0 820 340" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Eviden KMS reaches a Utimaco HSM or simulator through libcs_pkcs11_R3.so</title>
+  <desc id="d">A KMIP client asks the Eviden KMS to create keys as HSM admin. The KMS loads libcs_pkcs11_R3.so through PKCS#11, which reads cs_pkcs11_R3.cfg named by CS_PKCS11_R3_CFG and talks to the Utimaco HSM or simulator. p11tool2 validates the installation.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c2">
+      <rect x="208" y="56" width="156" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="672" y="56" width="136" height="104" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="184" y="16" width="412" height="308" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="196" y="36" fill="#f14611">KMS HOST</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M132 108.0L208 108.0" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M364 108.0L396 108.0" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M572 108.0L672 108.0" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M484 196L484 160" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M740 196L740 160" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="56" width="120" height="104" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="62" y="79" width="20" height="20"/>
+    <text class="t" x="72" y="117" text-anchor="middle">KMIP client</text>
+    <text class="s" x="72" y="133" text-anchor="middle">HSM admin</text>
+    <rect x="208" y="56" width="156" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="208" y="56" width="156" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="276" y="73" width="20" height="20"/>
+    <text class="t" x="286" y="111" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="286" y="127" text-anchor="middle">hsm_model =</text>
+    <text class="s" x="286" y="143" text-anchor="middle">utimaco</text>
+    <rect x="396" y="56" width="176" height="104" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-gear" x="474" y="71" width="20" height="20"/>
+    <text class="t" x="484" y="109" text-anchor="middle">libcs_pkcs11_R3.so</text>
+    <text class="s" x="484" y="125" text-anchor="middle">PKCS#11 library</text>
+    <text class="s" x="484" y="141" text-anchor="middle">installed in /lib</text>
+    <rect x="672" y="56" width="136" height="104" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="672" y="56" width="136" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-hsm" x="730" y="81" width="20" height="20"/>
+    <text class="t" x="740" y="119" text-anchor="middle">Utimaco HSM</text>
+    <text class="s" x="740" y="135" text-anchor="middle">or simulator</text>
+    <rect x="396" y="196" width="176" height="104" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="474" y="203" width="20" height="20"/>
+    <text class="t" x="484" y="241" text-anchor="middle">cs_pkcs11_R3.cfg</text>
+    <text class="s" x="484" y="257" text-anchor="middle">/etc/utimaco</text>
+    <text class="s" x="484" y="273" text-anchor="middle">env CS_PKCS11_R3_CFG</text>
+    <text class="s" x="484" y="289" text-anchor="middle">Device: HSM/simulator</text>
+    <rect x="672" y="196" width="136" height="80" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="730" y="207" width="20" height="20"/>
+    <text class="t" x="740" y="245" text-anchor="middle">p11tool2</text>
+    <text class="s" x="740" y="261" text-anchor="middle">GetSlotInfo</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="148.2" y="98" width="43.6" height="20" rx="9"/>
+    <text class="lbl" x="170" y="113" text-anchor="middle">KMIP</text>
+    <rect class="pill" x="589.85" y="98" width="64.3" height="20" rx="9"/>
+    <text class="lbl" x="622" y="113" text-anchor="middle">PKCS#11</text>
+  </g>
+</svg>

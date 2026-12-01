@@ -17,6 +17,52 @@ use zeroize::Zeroizing;
 
 use crate::{InterfaceError, KeyType, error::InterfaceResult};
 
+/// PKCS#11 usage attributes read from an HSM key, as a bit set; attributes not defined on the
+/// key's class are never set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct KeyUsageFlags(u8);
+
+impl KeyUsageFlags {
+    /// `CKA_DECRYPT`
+    pub const DECRYPT: Self = Self(1 << 1);
+    /// `CKA_ENCRYPT`
+    pub const ENCRYPT: Self = Self(1);
+    /// `CKA_SIGN`
+    pub const SIGN: Self = Self(1 << 2);
+    /// `CKA_UNWRAP`
+    pub const UNWRAP: Self = Self(1 << 5);
+    /// `CKA_VERIFY`
+    pub const VERIFY: Self = Self(1 << 3);
+    /// `CKA_WRAP`
+    pub const WRAP: Self = Self(1 << 4);
+
+    /// No attribute set.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(0)
+    }
+
+    /// `true` when every attribute of `other` is set in `self`.
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
+impl std::ops::BitOr for KeyUsageFlags {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl std::ops::BitOrAssign for KeyUsageFlags {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct KeyMetadata {
     pub key_type: KeyType,
@@ -36,6 +82,8 @@ pub struct KeyMetadata {
     pub rotate_name: Option<String>,
     /// Keyset generation counter parsed from `CKA_LABEL`.
     pub rotate_generation: Option<i32>,
+    /// Usage attributes; None when not read (EC keys) or the HSM rejects them.
+    pub usage: Option<KeyUsageFlags>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,14 +263,18 @@ pub enum SigningAlgorithm {
         hashing_algorithm: HashingAlgorithm,
         prehashed: bool,
     },
-    /// `CKM_EDDSA` over an Ed25519 private key (pure `EdDSA`, no pre-hashing). Non-FIPS: mirrors
-    /// the gating of `Ed25519` signing in `crate::crypto::elliptic_curves::sign` (issue #1157).
-    #[cfg(feature = "non-fips")]
+    /// `CKM_EDDSA` over an Ed25519 private key (pure `EdDSA`, no pre-hashing; issue #1157).
     Ed25519,
-    /// `CKM_EDDSA` over an Ed448 private key. Non-FIPS: see `Ed25519` above.
-    #[cfg(feature = "non-fips")]
+    /// `CKM_EDDSA` over an Ed448 private key.
     Ed448,
 }
+
+/// Whether RSA signatures over SHA-1 are allowed (non-FIPS builds only).
+#[cfg(feature = "non-fips")]
+const RSA_SHA1_SIGNATURES_ALLOWED: bool = true;
+/// Whether RSA signatures over SHA-1 are allowed (non-FIPS builds only).
+#[cfg(not(feature = "non-fips"))]
+const RSA_SHA1_SIGNATURES_ALLOWED: bool = false;
 
 impl SigningAlgorithm {
     /// Derive a `SigningAlgorithm` from KMIP `CryptographicParameters`.
@@ -402,9 +454,7 @@ impl SigningAlgorithm {
 
     /// `EdDSA` is selected by `cryptographic_algorithm` alone: KMIP has no
     /// `DigitalSignatureAlgorithm` variant for Ed25519/Ed448, and `EdDSA` never takes a separate
-    /// hashing algorithm or padding method. Non-FIPS: mirrors the software `EdDSA` signing
-    /// gating (issue #1157).
-    #[cfg(feature = "non-fips")]
+    /// hashing algorithm or padding method.
     fn eddsa_from_algorithm(
         algorithm: Option<CryptographicAlgorithm>,
         input_is_digest: bool,
@@ -421,15 +471,6 @@ impl SigningAlgorithm {
         } else {
             Ok(eddsa)
         })
-    }
-
-    /// `EdDSA` HSM signing is not available in FIPS builds.
-    #[cfg(not(feature = "non-fips"))]
-    const fn eddsa_from_algorithm(
-        _algorithm: Option<CryptographicAlgorithm>,
-        _input_is_digest: bool,
-    ) -> Option<Result<Self, InterfaceError>> {
-        None
     }
 
     fn default_for_key(
@@ -456,7 +497,6 @@ impl SigningAlgorithm {
                     hashing_algorithm: HashingAlgorithm::SHA512,
                     prehashed: input_is_digest,
                 }),
-                #[cfg(feature = "non-fips")]
                 Some(crate::EcCurve::Ed25519) => {
                     if input_is_digest {
                         Err(InterfaceError::InvalidRequest(
@@ -467,7 +507,6 @@ impl SigningAlgorithm {
                         Ok(Self::Ed25519)
                     }
                 }
-                #[cfg(feature = "non-fips")]
                 Some(crate::EcCurve::Ed448) => {
                     if input_is_digest {
                         Err(InterfaceError::InvalidRequest(
@@ -511,10 +550,8 @@ impl SigningAlgorithm {
     /// message length would silently pick SHA-1 for a 20-byte message, or SHA-384/SHA-512 for
     /// a 48/64-byte one, producing signatures no default-configured verifier accepts.
     const fn default_rsa_hash(input_is_digest: bool, input_len: usize) -> HashingAlgorithm {
-        if input_is_digest {
-            if let Some(hash) = Self::infer_hash_from_digest_len(input_len) {
-                return hash;
-            }
+        if input_is_digest && let Some(hash) = Self::infer_hash_from_digest_len(input_len) {
+            return hash;
         }
         HashingAlgorithm::SHA256
     }
@@ -522,27 +559,15 @@ impl SigningAlgorithm {
     /// FIPS: SHA-1 RSA signatures are not approved (SP 800-131A). Checked for both the
     /// hashing mechanism (`CKM_SHA1_RSA_PKCS`) and the pre-hashed `DigestInfo` variant, so a
     /// 20-byte `digested_data` cannot bypass the gate by going through raw `CKM_RSA_PKCS`.
-    #[cfg(not(feature = "non-fips"))]
+    /// Non-FIPS: every hash `rsa_pkcs1_from_hash` otherwise supports is allowed.
     fn check_rsa_signature_hash_allowed(
         hashing_algorithm: HashingAlgorithm,
     ) -> Result<(), InterfaceError> {
-        if hashing_algorithm == HashingAlgorithm::SHA1 {
+        if !RSA_SHA1_SIGNATURES_ALLOWED && hashing_algorithm == HashingAlgorithm::SHA1 {
             return Err(InterfaceError::InvalidRequest(
                 "RSA signatures with SHA-1 are unavailable in FIPS mode".to_owned(),
             ));
         }
-        Ok(())
-    }
-
-    /// Non-FIPS: every hash `rsa_pkcs1_from_hash` otherwise supports is allowed.
-    #[cfg(feature = "non-fips")]
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "signature must match the FIPS variant of this function"
-    )]
-    const fn check_rsa_signature_hash_allowed(
-        _hashing_algorithm: HashingAlgorithm,
-    ) -> Result<(), InterfaceError> {
         Ok(())
     }
 
@@ -631,7 +656,14 @@ impl SigningAlgorithm {
 
 /// MAC algorithms supported by the crypto oracle / HSM.
 ///
-/// Each variant maps directly to a PKCS#11 HMAC mechanism (e.g. `CKM_SHA256_HMAC`).
+/// HMAC variants map to the PKCS#11 HMAC mechanisms (e.g. `CKM_SHA256_HMAC`);
+/// `AesCmac` to `CKM_AES_CMAC` (NIST SP 800-38B) and `AesGmac` to `CKM_AES_GMAC`
+/// (NIST SP 800-38D).
+///
+/// A GMAC `MAC Data` is always `IV (12 bytes) || tag (16 bytes)`: a GMAC nonce must never repeat
+/// under one key, so the implementation generates the IV itself when computing and reads it back
+/// when verifying. Unlike the software path, an HSM key cannot take a caller-chosen IV: the KMIP
+/// `MAC` `IVCounterNonce` extension is refused before the oracle is called.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MacAlgorithm {
     HmacSha1,
@@ -643,10 +675,15 @@ pub enum MacAlgorithm {
     HmacSha3256,
     HmacSha3384,
     HmacSha3512,
+    AesCmac,
+    AesGmac,
 }
 
 impl MacAlgorithm {
     /// Derive a `MacAlgorithm` from KMIP `CryptographicParameters`.
+    ///
+    /// `BlockCipherMode::CMAC` selects AES-CMAC and `BlockCipherMode::GCM` AES-GMAC; otherwise
+    /// the HMAC hash is taken from `hashing_algorithm`.
     ///
     /// Unlike `SigningAlgorithm::from_kmip`, there is no stored-key fallback: an HSM-resident
     /// symmetric key carries no registered hash size, so the caller must supply
@@ -657,9 +694,14 @@ impl MacAlgorithm {
     /// HMAC-SHA-1 and HMAC-SHA-224 as "Acceptable" for MAC use.
     ///
     /// # Errors
-    /// Returns `InterfaceError::InvalidRequest` if the hashing algorithm is missing or is not
-    /// a supported HMAC hash.
+    /// Returns `InterfaceError::InvalidRequest` if the block cipher mode is not CMAC/GCM and the
+    /// hashing algorithm is missing or is not a supported HMAC hash.
     pub fn from_kmip(params: Option<&CryptographicParameters>) -> Result<Self, InterfaceError> {
+        match params.and_then(|p| p.block_cipher_mode) {
+            Some(BlockCipherMode::CMAC) => return Ok(Self::AesCmac),
+            Some(BlockCipherMode::GCM) => return Ok(Self::AesGmac),
+            _ => {}
+        }
         let hashing_algorithm = params.and_then(|p| p.hashing_algorithm).ok_or_else(|| {
             InterfaceError::InvalidRequest("Hashing algorithm is required".to_owned())
         })?;
@@ -818,7 +860,6 @@ pub trait CryptoOracle: Send + Sync {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod tests {
 
     use super::*;
@@ -1144,7 +1185,6 @@ mod tests {
     /// HSM-delegated `EdDSA` signing (issue #1157). `EdDSA` has no `DigitalSignatureAlgorithm`
     /// variant in KMIP 2.1: it is resolved from `CryptographicAlgorithm::Ed25519`/`Ed448` alone,
     /// with no accompanying `hashing_algorithm`/`padding_method` (unlike RSA/ECDSA above).
-    #[cfg(feature = "non-fips")]
     #[test]
     fn from_kmip_ed25519_resolves_via_cryptographic_algorithm_alone() {
         let params = params_with(
@@ -1167,7 +1207,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "non-fips")]
     #[test]
     fn from_kmip_ed448_resolves_via_cryptographic_algorithm_alone() {
         let params = params_with(None, Some(CryptographicAlgorithm::Ed448), None, None, None);
@@ -1184,7 +1223,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "non-fips")]
     #[test]
     fn from_kmip_rejects_prehashed_eddsa() {
         let params = params_with(
@@ -1205,7 +1243,6 @@ mod tests {
         assert!(matches!(err, InterfaceError::InvalidRequest(_)));
     }
 
-    #[cfg(feature = "non-fips")]
     #[test]
     fn from_kmip_none_defaults_to_eddsa_for_ed25519_keys() {
         assert_eq!(
@@ -1309,5 +1346,31 @@ mod tests {
         )
         .expect_err("RSA on an EC key must be rejected");
         assert!(matches!(err, InterfaceError::InvalidRequest(_)));
+    }
+
+    #[test]
+    fn mac_algorithm_from_kmip_selects_cmac_gmac_and_hmac() {
+        let with_mode = |block_cipher_mode| CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            block_cipher_mode: Some(block_cipher_mode),
+            ..Default::default()
+        };
+        assert_eq!(
+            MacAlgorithm::from_kmip(Some(&with_mode(BlockCipherMode::CMAC))).expect("CMAC"),
+            MacAlgorithm::AesCmac
+        );
+        assert_eq!(
+            MacAlgorithm::from_kmip(Some(&with_mode(BlockCipherMode::GCM))).expect("GCM"),
+            MacAlgorithm::AesGmac
+        );
+        let sha256 = params_with(None, None, Some(HashingAlgorithm::SHA256), None, None);
+        assert_eq!(
+            MacAlgorithm::from_kmip(Some(&sha256)).expect("SHA-256"),
+            MacAlgorithm::HmacSha256
+        );
+        assert!(matches!(
+            MacAlgorithm::from_kmip(None),
+            Err(InterfaceError::InvalidRequest(_))
+        ));
     }
 }

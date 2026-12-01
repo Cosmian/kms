@@ -12,6 +12,8 @@ KMS replicas.
 `RotateNameCache` serves keyset-generation resolution, especially for delegated
 HSM operations.
 
+![Object cache, unwrapped cache and rotate-name cache lookup paths](diagrams/object-cache_cache-layers.svg)
+
 ## Runtime cache inventory
 
 | Mechanism | Scope and stored data | Lifetime or bound |
@@ -37,32 +39,6 @@ The other runtime caches are described in the [HSM](#hsm-slot-caches),
 [client cache hint](#client-side-cache-hints) sections.
 
 ## Architecture overview
-
-```mermaid
-graph TD
-    CALLER -->|retrieve_object| DB[Database]
-    CALLER -->|get_unwrapped| GU[get_unwrapped]
-    CALLER -->|find_by_rotate_name| RNC[RotateNameCache]
-
-    DB -->|get| OC[ObjectCache]
-    OC -->|miss| BS[(Backing Store<br/>SQLite / Postgres)]
-
-    GU -->|peek| UC[UnwrappedCache]
-    UC -->|miss| CRYPTO[unwrap_object<br/>KEK unwrap]
-
-    RNC -->|miss| RESOLVE[Keyset resolution<br/>SQL / HSM scan]
-
-    OC -->|stores| OC_VAL["wrapped ObjectWithMetadata<br/>+ fingerprint"]
-    UC -->|stores| UC_VAL["unwrapped key material<br/>+ fingerprint of wrapped"]
-    RNC -->|stores| RNC_VAL["matching UIDs + attributes"]
-
-    style BS fill:#f9f,stroke:#333
-    style CRYPTO fill:#f99,stroke:#333
-    style RESOLVE fill:#f99,stroke:#333
-    style OC fill:#9f9,stroke:#333
-    style UC fill:#9f9,stroke:#333
-    style RNC fill:#9f9,stroke:#333
-```
 
 | Cache | Key | Value | Miss path |
 |---|---|---|---|
@@ -116,86 +92,23 @@ DB round-trips on the hot path.
 
 #### S1 — Cold start (first access)
 
-```mermaid
-sequenceDiagram
-    participant C as Caller
-    participant DB as Database
-    participant OC as ObjectCache
-    participant BS as Backing Store
-
-    C->>DB: retrieve_object("key-1")
-    DB->>OC: get("key-1")
-    OC-->>DB: None
-    DB->>BS: retrieve("key-1")
-    BS-->>DB: ObjectWithMetadata (wrapped)
-    DB->>OC: insert("key-1", owm)
-    DB-->>C: owm
-```
+![Object cache miss: fetch from the backing store and insert](diagrams/object-cache_cache-miss.svg)
 
 #### S2 — Hot path (cache hit)
 
-```mermaid
-sequenceDiagram
-    participant C as Caller
-    participant DB as Database
-    participant OC as ObjectCache
-
-    C->>DB: retrieve_object("key-1")
-    DB->>OC: get("key-1")
-    OC-->>DB: cached entry found
-    DB-->>C: owm via Arc unwrap_or_clone
-```
+![Object cache hit](diagrams/object-cache_cache-hit.svg)
 
 #### S3 — retrieve_object_arc (zero-copy Arc path)
 
-```mermaid
-sequenceDiagram
-    participant C as Caller
-    participant DB as Database
-    participant OC as ObjectCache
-    participant BS as Backing Store
-
-    C->>DB: retrieve_object_arc("key-1")
-    DB->>OC: get("key-1")
-    alt Cache hit
-        OC-->>DB: cached Arc found
-        DB-->>C: Arc clone (pointer bump)
-    else Cache miss
-        OC-->>DB: None
-        DB->>BS: retrieve("key-1")
-        BS-->>DB: owm
-        DB->>OC: insert_arc("key-1", Arc.new(owm))
-        DB-->>C: Arc
-    end
-```
+![Arc retrieval: pointer clone on hit, fetch and insert on miss](diagrams/object-cache_arc-retrieval.svg)
 
 #### S4 — Out-of-band mutation detected
 
-```mermaid
-sequenceDiagram
-    participant DB as Database
-    participant OC as ObjectCache
-
-    Note over DB: Another process mutated "key-1"
-    DB->>OC: validate_cache("key-1", current_db_object)
-    OC->>OC: fingerprint(cached) != fingerprint(current)?
-    OC->>OC: invalidate("key-1")
-    Note over OC: Next get() triggers fresh DB fetch
-```
+![Cache validation after an external mutation](diagrams/object-cache_validate-cache.svg)
 
 #### S5 — Object update invalidates cache
 
-```mermaid
-sequenceDiagram
-    participant C as Caller
-    participant DB as Database
-    participant OC as ObjectCache
-
-    C->>DB: update_object("key-1", new_obj, new_attrs)
-    DB->>OC: invalidate("key-1")
-    DB->>DB: persist to backing store
-    Note over OC: Entry removed, next get() is miss
-```
+![Update path: invalidate the cache then persist](diagrams/object-cache_update-invalidation.svg)
 
 #### S6 — Eviction (automatic)
 
@@ -303,105 +216,27 @@ against plaintext-persistence bugs).
 
 #### U1 — First unwrap (cold)
 
-```mermaid
-sequenceDiagram
-    participant G as get_unwrapped()
-    participant UC as UnwrappedCache
-    participant CR as Crypto
-
-    G->>UC: peek("key-1", wrapped_obj)
-    UC-->>G: None (no entry)
-    G->>CR: unwrap_object(wrapped_obj)
-    Note over CR: KEK unwrap
-    CR-->>G: unwrapped Object
-    G->>UC: insert("key-1", wrapped_obj, unwrapped_obj)
-    Note over UC: Stores fingerprint(wrapped) + unwrapped
-    G-->>G: return unwrapped
-```
+![Unwrapped cache miss: KEK unwrap then insert](diagrams/object-cache_unwrap-miss.svg)
 
 #### U2 — Subsequent unwrap (hot, zero crypto)
 
-```mermaid
-sequenceDiagram
-    participant G as get_unwrapped()
-    participant UC as UnwrappedCache
-
-    G->>UC: peek("key-1", wrapped_obj)
-    UC->>UC: fingerprint matches?
-    UC-->>G: Some(unwrapped_obj)
-    Note over G: No cryptographic operation
-    G-->>G: return unwrapped
-```
+![Unwrapped cache hit: no cryptographic operation](diagrams/object-cache_unwrap-hit.svg)
 
 #### U3 — Key re-wrapped (KEK rotation)
 
-```mermaid
-sequenceDiagram
-    participant G as get_unwrapped()
-    participant UC as UnwrappedCache
-    participant CR as Crypto
-
-    Note over G: wrapped_obj changed (new KEK after rotation)
-    G->>UC: peek("key-1", new_wrapped_obj)
-    UC->>UC: fingerprint mismatch
-    UC-->>G: None (stale entry rejected)
-    G->>CR: unwrap_object(new_wrapped_obj)
-    CR-->>G: unwrapped Object
-    G->>UC: insert("key-1", new_wrapped_obj, unwrapped)
-    Note over UC: New fingerprint replaces old entry
-    G-->>G: return unwrapped
-```
+![Stale unwrapped entry rejected after KEK rotation](diagrams/object-cache_unwrap-stale.svg)
 
 #### U4 — Security guard (wrapped == unwrapped)
 
-```mermaid
-sequenceDiagram
-    participant G as get_unwrapped()
-    participant UC as UnwrappedCache
-
-    Note over G: Bug: caller passes already-unwrapped object
-    G->>UC: insert("key-1", obj, obj)
-    UC->>UC: wrapped == unwrapped?
-    UC-->>G: Err("wrapped and unwrapped objects should be different")
-    Note over UC: Prevents plaintext-persistence bugs
-```
+![Guard against caching an already-unwrapped object](diagrams/object-cache_unwrap-guard.svg)
 
 #### U5 — Explicit invalidation on key rotation
 
-```mermaid
-sequenceDiagram
-    participant R as ReKey / Rekeyer
-    participant UC as UnwrappedCache
-
-    R->>UC: clear_cache("key-1")
-    Note over UC: Entry removed
-    Note over UC: Next get_unwrapped() triggers crypto unwrap
-```
+![Re-key clears the unwrapped cache entry](diagrams/object-cache_unwrap-clear.svg)
 
 #### U6 — Concurrent workers (double-unwrap acceptable)
 
-```mermaid
-sequenceDiagram
-    participant W1 as Worker 1
-    participant W2 as Worker 2
-    participant UC as UnwrappedCache
-    participant CR as Crypto
-
-    W1->>UC: peek("key-1", wrapped)
-    UC-->>W1: None (cold)
-    W2->>UC: peek("key-1", wrapped)
-    UC-->>W2: None (W1 has not inserted yet)
-
-    W1->>CR: unwrap_object(...)
-    CR-->>W1: unwrapped
-    W1->>UC: insert("key-1", wrapped, unwrapped)
-
-    Note over W2: Received None, must also unwrap
-    W2->>CR: unwrap_object(...)
-    CR-->>W2: unwrapped
-    W2->>UC: insert("key-1", wrapped, unwrapped)
-    Note over UC: Double unwrap on cold start is acceptable
-```
+![Two workers racing on a cold unwrapped cache](diagrams/object-cache_cold-start-race.svg)
 
 ---
 
@@ -412,63 +247,7 @@ key (persistent DB object, identified by `kid`) passes through both caches.
 The RSA-OAEP CEK is cached as a separate `UnwrappedCache` entry, keyed by a
 SHA-256 digest of the private-key UID and the JWE `encrypted_key` field.
 
-```mermaid
-sequenceDiagram
-    participant J as JOSE /decrypt
-    participant RF as retrieve_object_for_operation
-    participant DB as Database
-    participant OC as ObjectCache
-    participant GU as get_unwrapped()
-    participant UC as UnwrappedCache
-    participant CR as Crypto
-    participant OS as OpenSSL
-
-    J->>RF: retrieve_object_for_operation(kid, Decrypt)
-    RF->>DB: retrieve_objects(kid)
-
-    alt ObjectCache hit
-        DB->>OC: get(kid)
-        OC-->>DB: cached (wrapped)
-    else ObjectCache miss
-        DB->>OC: get(kid)
-        OC-->>DB: None
-        DB->>DB: fetch from SQLite or Postgres
-        DB->>OC: insert(kid, owm)
-    end
-
-    DB-->>RF: owm (wrapped)
-
-    RF->>GU: get_unwrapped(kid, wrapped_obj, user)
-
-    alt UnwrappedCache hit
-        GU->>UC: peek(kid, wrapped_obj)
-        UC-->>GU: Some(unwrapped_obj)
-        Note over GU: No crypto
-    else UnwrappedCache miss
-        GU->>UC: peek(kid, wrapped_obj)
-        UC-->>GU: None
-        GU->>CR: unwrap_object(wrapped_obj)
-        Note over CR: KEK unwrap
-        CR-->>GU: unwrapped Object
-        GU->>UC: insert(kid, wrapped_obj, unwrapped_obj)
-    end
-
-    GU-->>RF: unwrapped Object
-    RF->>RF: owm.set_object(unwrapped)
-    RF-->>J: owm with plaintext key
-
-    J->>OS: kmip_private_key_to_openssl(owm.object())
-    OS-->>J: OpenSSL PKey Private
-
-    J->>OS: RSA private decrypt(encrypted_key)
-    OS-->>J: CEK (Content Encryption Key)
-
-    J->>OS: AES-GCM decrypt(ciphertext, CEK)
-    OS-->>J: plaintext
-
-    J->>UC: insert_cek(sha256(encrypted_key), cek)
-    Note over J,UC: CEK cached in UnwrappedCache for subsequent decrypt calls
-```
+![JOSE decrypt: object retrieval, unwrap and CEK caching](diagrams/object-cache_jose-decrypt.svg)
 
 ---
 

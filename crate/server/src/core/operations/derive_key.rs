@@ -2,12 +2,9 @@ use std::collections::HashSet;
 
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::{
-    cosmian_kmip::{
-        kmip_0::kmip_types::State,
-        kmip_2_1::{
-            kmip_objects::{PrivateKey, PublicKey},
-            kmip_types::{RecommendedCurve, UsageLimitsUnit},
-        },
+    cosmian_kmip::kmip_2_1::{
+        kmip_objects::{PrivateKey, PublicKey},
+        kmip_types::RecommendedCurve,
     },
     cosmian_kms_crypto::{
         CryptoError,
@@ -18,7 +15,9 @@ use cosmian_kms_server_database::reexport::{
 };
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{CryptographicUsageMask, HashingAlgorithm, SecretDataType},
+        kmip_0::kmip_types::{
+            CryptographicUsageMask, ErrorReason, HashingAlgorithm, SecretDataType, State,
+        },
         kmip_2_1::{
             KmipOperation,
             kmip_attributes::Attributes,
@@ -28,6 +27,7 @@ use cosmian_kms_server_database::reexport::{
             kmip_types::{DerivationMethod, KeyFormatType, LinkType, UniqueIdentifier},
         },
     },
+    cosmian_kms_crypto::crypto::{FIPS_MIN_SALT_SIZE, is_fips_build},
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use cosmian_logger::debug;
@@ -41,10 +41,18 @@ use openssl::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+#[cfg(feature = "non-fips")]
+use crate::core::operations::rekey::versioned_update_op;
 use crate::{
     core::{
-        KMS, operations::key_ops::crypto_op::ObjectLifecycleExt,
-        retrieve_object_utils::user_has_permission, uid_utils::ObjectHandle,
+        KMS,
+        operations::{
+            key_ops::crypto_op::ObjectLifecycleExt,
+            mac::{compute_hmac, hmac_algorithm_to_hashing},
+        },
+        retrieve_object_utils::user_has_permission,
+        uid_utils::ObjectHandle,
+        wrapping::wrap_and_cache,
     },
     error::KmsError,
     kms_bail,
@@ -54,27 +62,45 @@ use crate::{
 
 // Default constants for key derivation
 const DEFAULT_PBKDF2_ITERATIONS: i32 = 600_000; // OWASP recommendation for PBKDF2 with SHA-256
-/// Upper bound on the client-supplied PBKDF2 iteration count (a few seconds of CPU):
-/// the derivation runs synchronously, so larger values would pin a worker thread.
+/// Upper bound on the PBKDF2 work: iteration count × output blocks (a few seconds of CPU on the
+/// blocking pool).
 const MAX_PBKDF2_ITERATIONS: u32 = 10_000_000;
+/// Bounds of the derived object length, as `Create` bounds a symmetric key (8..=8192 bits).
+const MIN_DERIVED_KEY_BITS: i32 = 8;
+const MAX_DERIVED_KEY_BITS: i32 = 8192;
 
 pub(crate) async fn derive_key(
     kms: &KMS,
     request: DeriveKey,
     user: &UserId,
 ) -> KResult<DeriveKeyResponse> {
+    kms.enforce_create_permission(user).await?;
     debug!("DeriveKey operation starting");
     match request.derivation_method {
         DerivationMethod::PBKDF2 | DerivationMethod::HKDF => {
             Box::pin(derive_key_symmetric(kms, request, user)).await
         }
+        // A bare digest or single HMAC of the key is not an approved KDF (SP 800-108/56C):
+        // offered outside FIPS mode only.
+        #[cfg(feature = "non-fips")]
+        DerivationMethod::HASH | DerivationMethod::HMAC => {
+            Box::pin(derive_key_symmetric(kms, request, user)).await
+        }
+        #[cfg(feature = "non-fips")]
         DerivationMethod::Asymmetric_Key => {
             Box::pin(derive_key_asymmetric(kms, request, user)).await
         }
-        _ => kms_bail!(KmsError::InvalidRequest(format!(
-            "DeriveKey: Unsupported derivation method: {:?}",
-            request.derivation_method
-        ))),
+        #[cfg(not(feature = "non-fips"))]
+        DerivationMethod::Asymmetric_Key => kms_bail!(KmsError::NotSupported(
+            "DeriveKey: asymmetric derivation is not supported in FIPS mode".to_owned(),
+        )),
+        _ => kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Feature_Not_Supported,
+            format!(
+                "DeriveKey: Unsupported derivation method: {:?}",
+                request.derivation_method
+            )
+        )),
     }
 }
 
@@ -97,6 +123,37 @@ async fn derive_key_symmetric(
         DerivationMethod::HKDF => {
             if request.derivation_parameters.derivation_data.is_none() {
                 debug!("DeriveKey: No derivation data (info) provided for HKDF");
+            }
+        }
+        // KMIP 2.1 §7.12: HASH requires the hash algorithm and hashes either the derivation key
+        // or the derivation data; this server hashes the base object's key material.
+        DerivationMethod::HASH => {
+            if request
+                .derivation_parameters
+                .cryptographic_parameters
+                .as_ref()
+                .and_then(|cp| cp.hashing_algorithm)
+                .is_none()
+            {
+                kms_bail!(KmsError::InvalidRequest(
+                    "DeriveKey: HASH requires a Hashing Algorithm in the Cryptographic Parameters"
+                        .to_owned()
+                ));
+            }
+            if request.derivation_parameters.derivation_data.is_some() {
+                kms_bail!(KmsError::InvalidRequest(
+                    "DeriveKey: HASH hashes either the derivation key or the derivation data, not \
+                     both"
+                        .to_owned()
+                ));
+            }
+        }
+        DerivationMethod::HMAC => {
+            if request.derivation_parameters.derivation_data.is_none() {
+                kms_bail!(KmsError::InvalidRequest(
+                    "DeriveKey: Derivation Data is mandatory when derivation method is HMAC"
+                        .to_owned()
+                ));
             }
         }
         DerivationMethod::Asymmetric_Key => {
@@ -136,19 +193,31 @@ async fn derive_key_symmetric(
         .retrieve_object(base_key_handle.as_str())
         .await?
     else {
-        kms_bail!(KmsError::InvalidRequest(format!(
-            "DeriveKey: failed to retrieve base object {base_key_handle}"
-        )))
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Object_Not_Found,
+            format!("object not found for identifier {base_key_handle}")
+        ))
     };
 
     let has_permission =
         user_has_permission(user, Some(&base_key_owm), &KmipOperation::DeriveKey, kms).await?;
     if !has_permission {
-        kms_bail!(KmsError::Unauthorized(format!(
-            "User {user} does not have DeriveKey permission on object {base_key_handle}"
-        )));
+        // Same reason and text as a missing object: an unauthorized caller learns nothing.
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Object_Not_Found,
+            format!("object not found for identifier {base_key_handle}")
+        ));
     }
 
+    // Table 207 / §3.31: only Active objects may be used to derive keys.
+    base_key_owm.check_process_window()?;
+    let base_state = base_key_owm.effective_state();
+    if base_state != State::Active {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!("DeriveKey: base object state {base_state:?} is not accepted (must be Active)")
+        ));
+    }
     base_key_owm.set_object(
         Box::pin(kms.get_unwrapped(base_key_owm.id(), base_key_owm.object(), user))
             .await
@@ -165,7 +234,8 @@ async fn derive_key_symmetric(
         .attributes()
         .is_usage_authorized_for(CryptographicUsageMask::DeriveKey)?
     {
-        kms_bail!(KmsError::InvalidRequest(
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Incompatible_Cryptographic_Usage_Mask,
             "DeriveKey: base object does not have DeriveKey usage mask".to_owned()
         ));
     }
@@ -174,16 +244,28 @@ async fn derive_key_symmetric(
     let base_key_bytes = match base_key_owm.object() {
         Object::SymmetricKey(SymmetricKey { key_block })
         | Object::SecretData(SecretData { key_block, .. }) => key_block.key_bytes_ref()?,
-        _ => kms_bail!("DeriveKey: base object must be a SymmetricKey or SecretData"),
+        _ => kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Object_Type,
+            "DeriveKey: base object must be a SymmetricKey or SecretData".to_owned()
+        )),
     };
 
     // Validate that required attributes are provided for the derived object
     let cryptographic_length_bits = request.attributes.cryptographic_length.ok_or_else(|| {
         KmsError::InvalidRequest("DeriveKey: Cryptographic Length must be specified".to_owned())
     })?;
-    let cryptographic_length = usize::try_from(cryptographic_length_bits).map_err(|_e| {
+    if !(MIN_DERIVED_KEY_BITS..=MAX_DERIVED_KEY_BITS).contains(&cryptographic_length_bits) {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Attribute_Value,
+            format!(
+                "DeriveKey: invalid Cryptographic Length {cryptographic_length_bits} bits: must be \
+                 between {MIN_DERIVED_KEY_BITS} and {MAX_DERIVED_KEY_BITS}"
+            )
+        ));
+    }
+    let cryptographic_length = usize::try_from(cryptographic_length_bits / 8).map_err(|_e| {
         KmsError::InvalidRequest("DeriveKey: Invalid cryptographic length".to_owned())
-    })? / 8;
+    })?;
 
     if request.object_type == ObjectType::SymmetricKey
         && request.attributes.cryptographic_algorithm.is_none()
@@ -200,7 +282,7 @@ async fn derive_key_symmetric(
         .and_then(|cp| cp.hashing_algorithm)
         .unwrap_or(HashingAlgorithm::SHA256);
 
-    let derived_key_bytes = match request.derivation_method {
+    let mut derived_key_bytes = match request.derivation_method {
         DerivationMethod::PBKDF2 => {
             let salt = request
                 .derivation_parameters
@@ -223,16 +305,31 @@ async fn derive_key_symmetric(
                     ))
                 })?;
 
-            derive_pbkdf2(
+            let blocks = u64::try_from(
+                cryptographic_length.div_ceil(get_message_digest(hashing_algorithm)?.size()),
+            )
+            .unwrap_or(u64::MAX);
+            if u64::from(iterations_u32).saturating_mul(blocks) > u64::from(MAX_PBKDF2_ITERATIONS) {
+                kms_bail!(KmsError::InvalidRequest(format!(
+                    "Invalid iteration count {iterations}: iteration count × {blocks} output \
+                     blocks exceeds {MAX_PBKDF2_ITERATIONS}"
+                )));
+            }
+            derive_pbkdf2_blocking(
                 base_key_bytes,
                 salt,
                 iterations_u32,
                 cryptographic_length,
                 hashing_algorithm,
-            )?
+            )
+            .await?
         }
         DerivationMethod::HKDF => {
-            let salt = request.derivation_parameters.salt.as_deref().unwrap_or(&[]);
+            let salt = request
+                .derivation_parameters
+                .salt
+                .as_deref()
+                .map_or(&[][..], Vec::as_slice);
             let info = request
                 .derivation_parameters
                 .derivation_data
@@ -246,6 +343,24 @@ async fn derive_key_symmetric(
                 hashing_algorithm,
             )?
         }
+        DerivationMethod::HASH => Zeroizing::new(
+            openssl::hash::hash(get_message_digest(hashing_algorithm)?, base_key_bytes)?.to_vec(),
+        ),
+        DerivationMethod::HMAC => {
+            // §7.12: the derivation key's attributes identify the PRF when they can (HMAC keys);
+            // otherwise the Cryptographic Parameters' Hashing Algorithm (default SHA-256) is used.
+            let prf = base_key_owm
+                .attributes()
+                .cryptographic_algorithm
+                .and_then(|ca| hmac_algorithm_to_hashing(ca).ok())
+                .unwrap_or(hashing_algorithm);
+            let data = request
+                .derivation_parameters
+                .derivation_data
+                .as_deref()
+                .map_or(&[][..], Vec::as_slice);
+            Zeroizing::new(compute_hmac(base_key_bytes, data, prf)?)
+        }
         _ => kms_bail!(KmsError::InvalidRequest(format!(
             "DeriveKey: unsupported derivation method: {:?}",
             request.derivation_method
@@ -257,6 +372,8 @@ async fn derive_key_symmetric(
             "DeriveKey: specified length exceeds the output of the derivation method".to_owned()
         ));
     }
+    // HASH and HMAC produce a full digest; the derived object keeps its leading bytes.
+    derived_key_bytes.truncate(cryptographic_length);
 
     let uid = requested_derived_object_id(&request.attributes);
     let mut attributes = request.attributes.clone();
@@ -267,9 +384,9 @@ async fn derive_key_symmetric(
                 key_compression_type: None,
                 key_value: Some(KeyValue::Structure {
                     key_material: KeyMaterial::TransparentSymmetricKey {
-                        key: derived_key_bytes,
+                        key: derived_key_bytes.into(),
                     },
-                    attributes: Some(attributes.clone()),
+                    attributes: Some(Box::new(attributes.clone())),
                 }),
                 cryptographic_algorithm: attributes.cryptographic_algorithm,
                 cryptographic_length: attributes.cryptographic_length,
@@ -282,8 +399,8 @@ async fn derive_key_symmetric(
                 key_format_type: KeyFormatType::Opaque,
                 key_compression_type: None,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(derived_key_bytes),
-                    attributes: Some(attributes.clone()),
+                    key_material: KeyMaterial::ByteString(derived_key_bytes.into()),
+                    attributes: Some(Box::new(attributes.clone())),
                 }),
                 cryptographic_algorithm: None,
                 cryptographic_length: Some(cryptographic_length_bits),
@@ -294,7 +411,8 @@ async fn derive_key_symmetric(
                 key_block,
             })
         }
-        _ => kms_bail!(KmsError::InvalidRequest(
+        _ => kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Object_Type,
             "DeriveKey: object type must be SymmetricKey or SecretData".to_owned()
         )),
     };
@@ -364,7 +482,8 @@ async fn derive_key_asymmetric(
     let peer_allowed =
         user_has_permission(user, peer_owm.as_ref(), &KmipOperation::DeriveKey, kms).await?;
     if private_owm.is_none() || peer_owm.is_none() || !private_allowed || !peer_allowed {
-        kms_bail!(KmsError::InvalidRequest(
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Object_Not_Found,
             "DeriveKey: asymmetric derivation requires access to both referenced objects"
                 .to_owned()
         ));
@@ -376,7 +495,7 @@ async fn derive_key_asymmetric(
                 .to_owned(),
         )
     })?;
-    let peer_owm = peer_owm.ok_or_else(|| {
+    let mut peer_owm = peer_owm.ok_or_else(|| {
         KmsError::InvalidRequest(
             "DeriveKey: asymmetric derivation requires access to both referenced objects"
                 .to_owned(),
@@ -388,15 +507,21 @@ async fn derive_key_asymmetric(
 
     let private_state = private_owm.effective_state();
     if private_state != State::Active {
-        kms_bail!(KmsError::InvalidRequest(format!(
-            "DeriveKey: private key state {private_state:?} is not accepted (must be Active)"
-        )));
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!(
+                "DeriveKey: private key state {private_state:?} is not accepted (must be Active)"
+            )
+        ));
     }
     let peer_state = peer_owm.effective_state();
     if peer_state != State::Active {
-        kms_bail!(KmsError::InvalidRequest(format!(
-            "DeriveKey: peer public key state {peer_state:?} is not accepted (must be Active)"
-        )));
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!(
+                "DeriveKey: peer public key state {peer_state:?} is not accepted (must be Active)"
+            )
+        ));
     }
 
     private_owm.enforce_usage_limits(32)?;
@@ -409,6 +534,16 @@ async fn derive_key_asymmetric(
                 format!(
                     "DeriveKey: the base key: {}, cannot be unwrapped.",
                     private_owm.id()
+                )
+            })?,
+    );
+    peer_owm.set_object(
+        Box::pin(kms.get_unwrapped(peer_owm.id(), peer_owm.object(), user))
+            .await
+            .with_context(|| {
+                format!(
+                    "DeriveKey: the peer key: {}, cannot be unwrapped.",
+                    peer_owm.id()
                 )
             })?,
     );
@@ -426,6 +561,7 @@ async fn derive_key_asymmetric(
     attributes = derived_attributes;
     attributes.apply_extractable(false);
     attributes.initialize_always_sensitive();
+    attributes.reset_usage_limits_count();
     if let Ok(object_attributes) = derived_object.attributes_mut() {
         *object_attributes = attributes.clone();
     }
@@ -451,6 +587,8 @@ async fn derive_key_asymmetric(
             )
         })?;
 
+    private_link_owm.enforce_usage_limits(32)?;
+    peer_link_owm.enforce_usage_limits(32)?;
     decrement_usage_limits_in_attributes(private_link_owm.attributes_mut(), 32);
     if let Ok(obj_attrs) = private_link_owm.object_mut().attributes_mut() {
         decrement_usage_limits_in_attributes(obj_attrs, 32);
@@ -483,6 +621,15 @@ async fn derive_key_asymmetric(
         peer_identifier.clone().into(),
     );
 
+    Box::pin(wrap_and_cache(
+        kms,
+        user,
+        &UniqueIdentifier::TextString(uid.clone()),
+        &mut derived_object,
+    ))
+    .await?;
+    derived_object.copy_wrapping_key_link_to(&mut attributes);
+
     let operations = vec![
         AtomicOperation::Create((
             uid.clone(),
@@ -491,25 +638,32 @@ async fn derive_key_asymmetric(
             attributes,
             HashSet::new(),
         )),
-        AtomicOperation::UpdateObject((
-            private_link_owm.id().to_owned(),
+        versioned_update_op(
+            &private_link_owm,
             private_link_owm.object().clone(),
             private_link_owm.attributes().clone(),
-            None,
-        )),
-        AtomicOperation::UpdateObject((
-            peer_link_owm.id().to_owned(),
+        ),
+        versioned_update_op(
+            &peer_link_owm,
             peer_link_owm.object().clone(),
             peer_link_owm.attributes().clone(),
-            None,
-        )),
+        ),
     ];
 
-    kms.database.atomic(user, &operations).await.map_err(|e| {
-        KmsError::InvalidRequest(format!(
-            "DeriveKey: failed to persist asymmetric derived object and links: {e}"
-        ))
-    })?;
+    kms.constraints.check_new_objects(&operations)?;
+    kms.database
+        .atomic(user, &operations)
+        .await
+        .map_err(KmsError::from)
+        .map_err(|e| {
+            if matches!(e, KmsError::Conflict(_)) {
+                e
+            } else {
+                KmsError::InvalidRequest(format!(
+                    "DeriveKey: failed to persist asymmetric derived object and links: {e}"
+                ))
+            }
+        })?;
     debug!("DeriveKey asymmetric operation completed successfully");
 
     Ok(DeriveKeyResponse {
@@ -519,29 +673,9 @@ async fn derive_key_asymmetric(
 
 #[cfg(feature = "non-fips")]
 fn decrement_usage_limits_in_attributes(attributes: &mut Attributes, data_len: usize) {
-    if let Some(ul) = attributes.usage_limits.as_mut() {
-        match ul.usage_limits_unit {
-            UsageLimitsUnit::Byte => {
-                let consumed = i64::try_from(data_len).unwrap_or(i64::MAX);
-                ul.usage_limits_total = (ul.usage_limits_total - consumed).max(0);
-            }
-            UsageLimitsUnit::Object | UsageLimitsUnit::Block | UsageLimitsUnit::Operation => {
-                ul.usage_limits_total = (ul.usage_limits_total - 1).max(0);
-            }
-        }
+    if let Some(limits) = attributes.usage_limits.as_mut() {
+        limits.consume(data_len);
     }
-}
-
-#[cfg(not(feature = "non-fips"))]
-#[allow(clippy::unused_async)] // signature must match the non-fips async variant awaited by derive_key
-async fn derive_key_asymmetric(
-    _kms: &KMS,
-    _request: DeriveKey,
-    _user: &UserId,
-) -> KResult<DeriveKeyResponse> {
-    Err(KmsError::NotSupported(
-        "DeriveKey: asymmetric derivation is not supported in FIPS mode".to_owned(),
-    ))
 }
 
 fn requested_derived_object_id(attributes: &Attributes) -> String {
@@ -567,10 +701,21 @@ async fn persist_single_base_derived_object(
         attributes.activation_date,
     )?;
     *attributes = derived_attributes;
+    attributes.reset_usage_limits_count();
     if let Ok(object_attributes) = derived_object.attributes_mut() {
         *object_attributes = attributes.clone();
     }
 
+    kms.constraints
+        .check(derived_object.object_type(), attributes)?;
+    Box::pin(wrap_and_cache(
+        kms,
+        user,
+        &UniqueIdentifier::TextString(uid.to_owned()),
+        &mut derived_object,
+    ))
+    .await?;
+    derived_object.copy_wrapping_key_link_to(attributes);
     let tags = HashSet::new();
     let uid = kms
         .database
@@ -701,7 +846,8 @@ fn validate_x25519_private_object(private_owm: &ObjectWithMetadata) -> KResult<Z
                     .attributes()
                     .is_usage_authorized_for(CryptographicUsageMask::KeyAgreement)?
             {
-                kms_bail!(KmsError::InvalidRequest(
+                kms_bail!(KmsError::Kmip21Error(
+                    ErrorReason::Incompatible_Cryptographic_Usage_Mask,
                     "DeriveKey: private key must allow DeriveKey and KeyAgreement".to_owned()
                 ));
             }
@@ -731,7 +877,8 @@ fn validate_x25519_private_object(private_owm: &ObjectWithMetadata) -> KResult<Z
             }
             Ok(raw_bytes)
         }
-        _ => kms_bail!(KmsError::InvalidRequest(
+        _ => kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Object_Type,
             "DeriveKey: first identifier must reference a private key".to_owned()
         )),
     }
@@ -761,7 +908,8 @@ fn validate_x25519_public_object(peer_owm: &ObjectWithMetadata) -> KResult<Zeroi
                 .attributes()
                 .is_usage_authorized_for(CryptographicUsageMask::KeyAgreement)?
             {
-                kms_bail!(KmsError::InvalidRequest(
+                kms_bail!(KmsError::Kmip21Error(
+                    ErrorReason::Incompatible_Cryptographic_Usage_Mask,
                     "DeriveKey: peer public key must allow KeyAgreement".to_owned()
                 ));
             }
@@ -789,7 +937,8 @@ fn validate_x25519_public_object(peer_owm: &ObjectWithMetadata) -> KResult<Zeroi
             }
             Ok(raw_bytes)
         }
-        _ => kms_bail!(KmsError::InvalidRequest(
+        _ => kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Object_Type,
             "DeriveKey: second identifier must reference a public key".to_owned()
         )),
     }
@@ -818,7 +967,7 @@ fn build_x25519_shared_secret_object(shared_secret: &[u8], attributes: &Attribut
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
                 key_material: KeyMaterial::ByteString(shared_secret.to_vec().into()),
-                attributes: Some(attributes.clone()),
+                attributes: Some(Box::new(attributes.clone())),
             }),
             cryptographic_algorithm: None,
             cryptographic_length: Some(256),
@@ -867,6 +1016,30 @@ fn get_message_digest(algorithm: HashingAlgorithm) -> KResult<MessageDigest> {
     }
 }
 
+/// NIST SP 800-132 §5: the derived key is at least 112 bits; §5.1: the salt is at least 128 bits;
+/// §5.2: an iteration count of at least 1,000 is recommended. `PKCS5_PBKDF2_HMAC` disables the
+/// FIPS provider's own lower bounds, so a FIPS build checks them here.
+fn ensure_fips_pbkdf2_parameters(salt: &[u8], iterations: u32, length: usize) -> KResult<()> {
+    const MIN_ITERATIONS: u32 = 1_000;
+    const MIN_LENGTH: usize = 14;
+    if !is_fips_build() {
+        return Ok(());
+    }
+    if salt.len() < FIPS_MIN_SALT_SIZE || iterations < MIN_ITERATIONS || length < MIN_LENGTH {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Bad_Cryptographic_Parameters,
+            format!(
+                "DeriveKey: PBKDF2 in FIPS mode needs a salt of at least {FIPS_MIN_SALT_SIZE} \
+                 bytes, at least {MIN_ITERATIONS} iterations and a derived key of at least \
+                 {MIN_LENGTH} bytes (NIST SP 800-132); got {} salt bytes, {iterations} \
+                 iterations, {length} key bytes",
+                salt.len()
+            )
+        ));
+    }
+    Ok(())
+}
+
 /// PBKDF2 key derivation using OpenSSL's `pbkdf2_hmac`
 ///
 /// Returns the derived key wrapped in [`Zeroizing`] so the bytes are scrubbed
@@ -878,6 +1051,7 @@ fn derive_pbkdf2(
     length: usize,
     hashing_algorithm: HashingAlgorithm,
 ) -> KResult<Zeroizing<Vec<u8>>> {
+    ensure_fips_pbkdf2_parameters(salt, iterations, length)?;
     let digest = get_message_digest(hashing_algorithm)?;
     let mut output = Zeroizing::new(vec![0_u8; length]);
 
@@ -894,6 +1068,24 @@ fn derive_pbkdf2(
     Ok(output)
 }
 
+/// [`derive_pbkdf2`] on the blocking pool: PBKDF2 is CPU-bound for seconds and must not pin the
+/// HTTP worker.
+async fn derive_pbkdf2_blocking(
+    key: &[u8],
+    salt: &[u8],
+    iterations: u32,
+    length: usize,
+    hashing_algorithm: HashingAlgorithm,
+) -> KResult<Zeroizing<Vec<u8>>> {
+    let key = Zeroizing::new(key.to_vec());
+    let salt = salt.to_vec();
+    tokio::task::spawn_blocking(move || {
+        derive_pbkdf2(&key, &salt, iterations, length, hashing_algorithm)
+    })
+    .await
+    .map_err(|e| KmsError::Default(format!("PBKDF2 derivation task failed: {e}")))?
+}
+
 /// HKDF key derivation using OpenSSL's native HKDF implementation
 ///
 /// Returns the derived key wrapped in [`Zeroizing`] so the bytes are scrubbed
@@ -905,6 +1097,18 @@ fn derive_hkdf(
     length: usize,
     hashing_algorithm: HashingAlgorithm,
 ) -> KResult<Zeroizing<Vec<u8>>> {
+    // Security Policy #5586 Table 9 / SP 800-131A r2: HKDF with a key under 112 bits is refused.
+    const FIPS_MIN_HKDF_KEY_LENGTH: usize = 14;
+    if is_fips_build() && key.len() < FIPS_MIN_HKDF_KEY_LENGTH {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Bad_Cryptographic_Parameters,
+            format!(
+                "DeriveKey: HKDF in FIPS mode needs a base key of at least \
+                 {FIPS_MIN_HKDF_KEY_LENGTH} bytes (112 bits); got {} bytes",
+                key.len()
+            )
+        ));
+    }
     // Get the message digest for the hashing algorithm
     let md = get_md(hashing_algorithm)?;
 
@@ -944,4 +1148,92 @@ fn derive_hkdf(
         .map_err(|e| KmsError::CryptographicError(format!("HKDF derivation failed: {e}")))?;
 
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use cosmian_kms_server_database::reexport::cosmian_kms_crypto::{
+        crypto::{FIPS_MIN_SALT_SIZE, is_fips_build},
+        kat_vectors::{hkdf_vectors, pbkdf2_vectors},
+    };
+
+    use super::{
+        ErrorReason, HashingAlgorithm, KmsError, derive_hkdf, derive_pbkdf2, derive_pbkdf2_blocking,
+    };
+
+    /// PBKDF2 runs on the blocking pool: the async runtime keeps scheduling other tasks while
+    /// it computes (see `runtime_turns_during`).
+    #[tokio::test]
+    async fn test_derive_pbkdf2_runs_off_the_async_worker() {
+        use crate::tests::test_utils::{
+            MIN_RUNTIME_TURNS_DURING_OFFLOADED_WORK, runtime_turns_during,
+        };
+
+        let (dk, turns) = runtime_turns_during(derive_pbkdf2_blocking(
+            &[7; 32],
+            &[9; 16],
+            10_000_000,
+            32,
+            HashingAlgorithm::SHA256,
+        ))
+        .await;
+        assert_eq!(dk.expect("PBKDF2 must succeed").len(), 32);
+        assert!(
+            turns >= MIN_RUNTIME_TURNS_DURING_OFFLOADED_WORK,
+            "PBKDF2 blocked the runtime: the probe got only {turns} turns"
+        );
+    }
+
+    /// `derive_hkdf` against the Wycheproof / OpenSSL HKDF vectors.
+    #[test]
+    fn test_hkdf_official_vectors() {
+        for v in hkdf_vectors().unwrap() {
+            let okm = derive_hkdf(&v.ikm, &v.salt, &v.info, v.size, v.hash);
+            if is_fips_build() && v.ikm.len() < 14 {
+                assert!(okm.is_err(), "{} ({})", v.id, v.source);
+            } else if v.valid {
+                let okm = okm.unwrap_or_else(|e| panic!("{} ({}): {e}", v.id, v.source));
+                assert_eq!(okm.to_vec(), v.okm, "{} ({})", v.id, v.source);
+            } else {
+                assert!(okm.is_err(), "{} ({})", v.id, v.source);
+            }
+        }
+    }
+
+    /// A FIPS build refuses HKDF with a base key under 112 bits (Security Policy #5586 Table 9).
+    #[test]
+    fn test_hkdf_fips_minimum_key_length() {
+        let short = derive_hkdf(&[7; 13], &[], &[], 32, HashingAlgorithm::SHA256);
+        if is_fips_build() {
+            assert!(matches!(
+                short,
+                Err(KmsError::Kmip21Error(
+                    ErrorReason::Bad_Cryptographic_Parameters,
+                    _
+                ))
+            ));
+        } else {
+            short.unwrap();
+        }
+        derive_hkdf(&[7; 14], &[], &[], 32, HashingAlgorithm::SHA256).unwrap();
+    }
+
+    /// `derive_pbkdf2` against the ACVP / Wycheproof / OpenSSL PBKDF2 vectors; a FIPS build
+    /// additionally refuses the parameters below the SP 800-132 minimums.
+    #[test]
+    fn test_pbkdf2_official_vectors() {
+        for v in pbkdf2_vectors().unwrap() {
+            let dk = derive_pbkdf2(&v.password, &v.salt, v.iterations, v.dk.len(), v.hash);
+            let fips_refused = is_fips_build()
+                && (v.salt.len() < FIPS_MIN_SALT_SIZE || v.iterations < 1_000 || v.dk.len() < 14);
+            if fips_refused {
+                assert!(dk.is_err(), "{} ({})", v.id, v.source);
+            } else if v.valid {
+                let dk = dk.unwrap_or_else(|e| panic!("{} ({}): {e}", v.id, v.source));
+                assert_eq!(dk.to_vec(), v.dk, "{} ({})", v.id, v.source);
+            } else {
+                assert!(dk.is_err(), "{} ({})", v.id, v.source);
+            }
+        }
+    }
 }

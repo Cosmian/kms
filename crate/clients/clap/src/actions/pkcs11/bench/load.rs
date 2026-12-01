@@ -20,12 +20,12 @@ use super::{
 };
 use crate::actions::bench::types::{BenchFilter, BenchMode};
 
-/// Whether this binary is a non-FIPS build; Ed25519 and secp256k1 benchmark modes
-/// are only ever selected when it is `true`.
+/// Whether this binary is a non-FIPS build; the benchmark modes listed in
+/// [`ConcreteMode::requires_non_fips`] are only ever selected when it is `true`.
 #[cfg(feature = "non-fips")]
 pub(crate) const NON_FIPS_BUILD: bool = true;
-/// Whether this binary is a non-FIPS build; Ed25519 and secp256k1 benchmark modes
-/// are only ever selected when it is `true`.
+/// Whether this binary is a non-FIPS build; the benchmark modes listed in
+/// [`ConcreteMode::requires_non_fips`] are only ever selected when it is `true`.
 #[cfg(not(feature = "non-fips"))]
 pub(crate) const NON_FIPS_BUILD: bool = false;
 
@@ -86,12 +86,16 @@ impl ConcreteMode {
         }
     }
 
-    /// Whether this mode exercises a key type (Ed25519, secp256k1) that only
+    /// Whether this mode exercises a key type (secp256k1) or an algorithm
+    /// (RSAES-PKCS1-v1_5, which the HSM session refuses in FIPS builds) that only
     /// non-FIPS builds may use; FIPS builds never select such modes.
     pub(crate) const fn requires_non_fips(self) -> bool {
         matches!(
             self,
-            Self::SignSecp256k1 | Self::VerifySecp256k1 | Self::SignEdDsa | Self::VerifyEdDsa
+            Self::EncryptRsaPkcs
+                | Self::DecryptRsaPkcs
+                | Self::SignSecp256k1
+                | Self::VerifySecp256k1
         )
     }
 }
@@ -1225,18 +1229,20 @@ mod tests {
     }
 
     #[test]
-    fn eddsa_and_secp256k1_modes_exist_only_in_non_fips_builds() {
+    fn secp256k1_modes_exist_only_in_non_fips_builds() {
         let all = labels(&expand_bench_mode(BenchMode::All, None));
         let sign_verify = labels(&expand_bench_mode(BenchMode::SignVerify, None));
-        let ed_or_k1 = |label: &&str| label.contains("eddsa") || label.contains("secp256k1");
+        let is_k1 = |label: &&str| label.contains("secp256k1");
+        for label in ["sign/eddsa-ed25519", "verify/eddsa-ed25519"] {
+            assert!(all.contains(&label), "{label} missing from `all`");
+            assert!(
+                sign_verify.contains(&label),
+                "{label} missing from `sign-verify`"
+            );
+        }
 
         if NON_FIPS_BUILD {
-            let expected = [
-                "sign/ecdsa-secp256k1",
-                "verify/ecdsa-secp256k1",
-                "sign/eddsa-ed25519",
-                "verify/eddsa-ed25519",
-            ];
+            let expected = ["sign/ecdsa-secp256k1", "verify/ecdsa-secp256k1"];
             for label in expected {
                 assert!(all.contains(&label), "{label} missing from `all`");
                 assert!(
@@ -1245,12 +1251,28 @@ mod tests {
                 );
             }
         } else {
-            assert!(!all.iter().any(ed_or_k1), "{all:?}");
-            assert!(!sign_verify.iter().any(ed_or_k1), "{sign_verify:?}");
+            assert!(!all.iter().any(is_k1), "{all:?}");
+            assert!(!sign_verify.iter().any(is_k1), "{sign_verify:?}");
         }
         // Modes that are not tied to a mode family never include them.
         let encrypt = labels(&expand_bench_mode(BenchMode::Encrypt, None));
-        assert!(!encrypt.iter().any(ed_or_k1));
+        assert!(!encrypt.iter().any(is_k1));
+    }
+
+    #[test]
+    fn rsa_pkcs_v15_encryption_modes_exist_only_in_non_fips_builds() {
+        let is_rsa_pkcs = |m: &ConcreteMode| {
+            matches!(
+                m,
+                ConcreteMode::EncryptRsaPkcs | ConcreteMode::DecryptRsaPkcs
+            )
+        };
+        for mode in [BenchMode::All, BenchMode::Encrypt] {
+            let modes = expand_bench_mode(mode, None);
+            // FIPS builds refuse RSAES-PKCS1-v1_5 before reaching the HSM: selecting these
+            // modes there would abort `prepare_ops` instead of benchmarking.
+            assert_eq!(modes.iter().any(is_rsa_pkcs), NON_FIPS_BUILD, "{modes:?}");
+        }
     }
 
     #[test]
@@ -1275,16 +1297,12 @@ mod tests {
     }
 
     #[test]
-    fn algorithm_filter_selects_ed25519_only_when_the_build_has_it() {
+    fn algorithm_filter_selects_eddsa_and_secp256k1() {
         let modes = expand_bench_mode(BenchMode::All, Some(&filter_on("eddsa")));
-        if NON_FIPS_BUILD {
-            assert_eq!(
-                modes,
-                vec![ConcreteMode::SignEdDsa, ConcreteMode::VerifyEdDsa]
-            );
-        } else {
-            assert!(modes.is_empty());
-        }
+        assert_eq!(
+            modes,
+            vec![ConcreteMode::SignEdDsa, ConcreteMode::VerifyEdDsa]
+        );
 
         let modes = expand_bench_mode(BenchMode::All, Some(&filter_on("secp256k1")));
         if NON_FIPS_BUILD {
@@ -1293,7 +1311,7 @@ mod tests {
                 vec![ConcreteMode::SignSecp256k1, ConcreteMode::VerifySecp256k1]
             );
         } else {
-            assert!(modes.is_empty());
+            assert_eq!(modes.len(), 0);
         }
     }
 
@@ -1353,5 +1371,80 @@ mod tests {
 
         let empty = summarize("op", 1, &[], Duration::ZERO);
         assert!(empty.p50_ms.abs() < f64::EPSILON && empty.throughput_ops.abs() < f64::EPSILON);
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use std::time::Duration;
+
+    use super::summarize;
+
+    fn ms(values: &[u64]) -> Vec<Duration> {
+        values.iter().map(|v| Duration::from_millis(*v)).collect()
+    }
+
+    #[test]
+    fn characterization_summarize_percentiles_and_throughput() {
+        let latencies = ms(&[5, 1, 4, 2, 3]);
+        let r = summarize("op/label", 3, &latencies, Duration::from_millis(500));
+        assert_eq!(
+            format!(
+                "{} {} {} {} {} {} {}",
+                r.operation,
+                r.concurrency,
+                r.throughput_ops,
+                r.p50_ms,
+                r.p95_ms,
+                r.p99_ms,
+                r.samples
+            ),
+            "op/label 3 10 3 5 5 5"
+        );
+    }
+
+    #[test]
+    fn characterization_summarize_single_sample() {
+        let r = summarize("one", 1, &ms(&[7]), Duration::from_secs(2));
+        assert_eq!(
+            format!(
+                "{} {} {} {} {} {}",
+                r.concurrency, r.throughput_ops, r.p50_ms, r.p95_ms, r.p99_ms, r.samples
+            ),
+            "1 0.5 7 7 7 1"
+        );
+    }
+
+    #[test]
+    fn characterization_summarize_hundred_samples() {
+        let values: Vec<u64> = (1..=100).rev().collect();
+        let r = summarize("hundred", 8, &ms(&values), Duration::from_secs(4));
+        assert_eq!(
+            format!(
+                "{} {} {} {} {}",
+                r.throughput_ops, r.p50_ms, r.p95_ms, r.p99_ms, r.samples
+            ),
+            "25 51 95 99 100"
+        );
+    }
+
+    #[test]
+    fn characterization_summarize_empty_and_zero_elapsed() {
+        let r = summarize("none", 2, &[], Duration::from_secs(1));
+        assert_eq!(
+            format!(
+                "{} {} {} {} {}",
+                r.throughput_ops, r.p50_ms, r.p95_ms, r.p99_ms, r.samples
+            ),
+            "0 0 0 0 0"
+        );
+        let z = summarize("zero", 2, &ms(&[1, 2]), Duration::ZERO);
+        assert_eq!(
+            format!(
+                "{} {} {} {} {}",
+                z.throughput_ops, z.p50_ms, z.p95_ms, z.p99_ms, z.samples
+            ),
+            "0 2 2 2 2"
+        );
     }
 }

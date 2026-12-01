@@ -2,6 +2,8 @@
 
 The Eviden KMS can provision secrets to open [Linux LUKS](https://en.wikipedia.org/wiki/Linux_Unified_Key_Setup) encrypted partitions. The secret never leaves the KMS and can be used to unlock the partition at boot time.
 
+![LUKS partition unlocked with a KMS-held RSA key through p11-kit and PKCS#11](diagrams/luks_overview.svg)
+
 ## Installing p11-kit and the Eviden KMS PKCS#11 module
 
 The Eviden KMS provides a PKCS#11 module that can be used to access the KMS from applications that support PKCS#11, using the `p11-kit` framework.
@@ -304,6 +306,8 @@ because the network is not available when `systemd-cyptsetup` is run.
 
 You need to create a systemd service that unlocks the LUKS partition at the right time, after the
 network is available.
+
+![Boot-time unlock of a LUKS partition with the Eviden KMS token](diagrams/luks_boot-unlock.svg)
 
 ### 1. Create the bash script that unlocks and mounts the partition
 

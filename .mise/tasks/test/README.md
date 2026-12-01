@@ -1,9 +1,9 @@
 # KMS Test Scenarios — Architecture & Sequence Diagrams
 
 > This document describes the component topology and runtime flow for every
-> unique MISE test task under `.mise/tasks/test/`.  Directory aliases
-> (`db/sqlite` → `sqlite`, `hsm/softhsm2` → `hsm-softhsm2`) are **not**
-> duplicated; only the canonical (implementation) task is documented.
+> MISE test task under `.mise/tasks/test/`.  A task id is its path under that
+> directory with `/` replaced by `:` (`db/psql` → `test:db:psql`); the
+> `_default` file of a group is the group itself (`test:db`).
 
 ---
 
@@ -28,93 +28,87 @@
 
 ## 1. Master Orchestrator
 
-### `test:_default`
+Every runnable test task is a **leaf script** under `.mise/tasks/test/<group>/<name>`. A leaf checks its own prerequisites and, when it cannot run on this machine, calls `skip_test "<reason>"` (`.mise/lib/common.sh`), which prints `SKIP: <reason>` and exits 77. Each group's `_default` task runs an explicit list of its adjacent leaves with `run_test_leaves` and counts exit 77 as a skip; leaves named `<group>:<leaf>` in `TEST_SKIP_LEAVES` are skipped without running. CI runs one leg per group and variant in `.github/workflows/test_all.yml` (`test-suites`, `mise run test:<group>`).
 
-**Description:** Run every test group, auto-skipping any that lack required infra/credentials/tools.
+| Command | Effect |
+|---------|--------|
+| `mise run test` | Runs every group's `_default` (and `spire`) |
+| `mise run test:<group>` | Runs the leaves listed in that group's `_default`: `db`, `hsm`, `pkcs11`, `interop`, `pki`, `obs`, `ui`, `cloud`, `k8s`, `pkg` |
+| `mise run test:<group>:<name>` | Runs one leaf; exit 77 means it was skipped |
 
-#### Architecture Overview
+A leaf that cannot run here (unsupported `--variant`, missing tool, Docker, cluster, credentials or submodule) is skipped with its reason instead of failing. In CI (`CI=true`) the local probes (`nix`, `docker`, `cmd`, `file`, Kubernetes) are not evaluated, so the leaf runs and fails on its own, and a missing secret of an upstream leaf calls `print_error` before the skip, so a green upstream leg proves its leaves ran. The summary lists the `[PASS]`, `[SKIP]` and `[FAIL]` leaves; `run_test_leaves` returns 1 if any leaf failed, and a failing leaf never stops the others.
 
-```mermaid
-graph TB
-    subgraph Orchestrator["test:_default"]
-        run["bash loop over groups"]
-    end
+Tasks that no group `_default` lists are not part of `test`: manual or hardware-bound runs (`hsm:luna`, `hsm:matrix`, `k8s:hsm`, `pki:scep-apple`, `db:upgrade`), helpers called by leaves (`obs:audit-fixture`, `hsm:jose`, the `spire:*` sub-tasks) and image builders (`k8s:*-image`, `pkg:musl-*`). Run them by name.
 
-    subgraph Groups["Test Groups"]
-        DB["db:_default"]
-        HSM["hsm:_default"]
-        K8S["k8s:_default"]
-        Cloud["azure-ekm<br/>google-cse<br/>gcp-cmek<br/>xks<br/>xks-remote<br/>secret_aws<br/>secret_azure"]
-        OCSP["ocsp<br/>pki-revocation"]
-        Audit["audit<br/>monitoring<br/>otel"]
-        TDE["edb-tde<br/>docker-oracle"]
-        Client["jose<br/>kmip-go<br/>luks<br/>openssh<br/>pykmip<br/>veracrypt"]
-        UI["ui<br/>wasm"]
-        Spire["spire<br/>spire-kmip"]
-        Docker["docker<br/>iris<br/>secret_vault"]
-        Local["helm<br/>vectors-rekey<br/>load-balancer<br/>secret_cosmian_kms"]
-    end
+### Leaf prologue
 
-    run --> DB
-    run --> HSM
-    run --> K8S
-    run --> Cloud
-    run --> OCSP
-    run --> Audit
-    run --> TDE
-    run --> Client
-    run --> UI
-    run --> Spire
-    run --> Docker
-    run --> Local
+A leaf starts, in this order, with:
+
+```bash
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/nix_helpers.sh"   # only with ensure_nix_shell or WITH_* flags
+kms_init_env "${usage_variant:-<default-variant>}" "${usage_link:-static}"
+setup_test_logging
+REPO_ROOT="$(get_repo_root "${MISE_CONFIG_ROOT}")"       # only when the body or a gate uses it
+# gates: variant, OS, profile, env, local probes, apt, then
+export WITH_X=1   # only when the leaf needs the nix-shell
+ensure_nix_shell
+docker compose -f "${REPO_ROOT}/docker-compose.yml" up -d <service> || { …; skip_test "…"; }
 ```
 
-#### Sequence Diagram
+Gates are one-liners such as `[ "$VARIANT" = non-fips ] || skip_test "non-fips only"` and `has_env_vars A B || skip_test "env A B not set"`. Probes of the local machine sit in one `if [ "${CI:-}" != true ]; then … fi` block. A leaf that needs repository secrets in CI calls `print_error` (not `skip_test`) when the secret is unset and `CI=true`.
+
+### Adding a leaf
+
+1. Create `.mise/tasks/test/<group>/<name>` (executable) with the standard header and the prologue above.
+2. Add `<name>` to the `run_test_leaves` line of `.mise/tasks/test/<group>/_default`.
+3. A helper script the leaf calls goes in `.mise/scripts/test/<group>/` (see [`.mise/scripts/test/README.md`](../../scripts/test/README.md)).
+4. It then runs in CI with its group (a unit of `.github/ci-paths.toml`, hence a leg of `test-suites` in `.github/workflows/test_all.yml`); the leaf must declare `-v --variant`. A leaf no group lists runs locally only.
+
+### Sequence Diagram
 
 ```mermaid
 sequenceDiagram
-    participant User as User
-    participant Def as test:_default
-    participant Sub as sub-task
+    participant User as Developer
+    participant Group as group _default
+    participant Leaf as leaf script
 
-    User->>Def: mise run test:_default --variant fips
-    loop For each test group
-        Def->>Def: evaluate gate for the group
-        alt gate reports missing infra / credentials / tool
-            Def->>Def: SKIPPED += 1 (sub-task not run)
-        else gate satisfied
-            Def->>Sub: run sub-task
-            Sub-->>Def: exit 0 | non-zero
-            Def->>Def: PASSED += 1 or FAILED += 1 (continue)
-        end
+    User->>Group: mise run test:db --variant fips
+    loop each listed leaf
+        Group->>Leaf: bash leaf (usage_variant, usage_link)
+        Leaf->>Leaf: gates, then docker compose up and the test body
+        Leaf-->>Group: exit 0 PASS, 77 SKIP, other FAIL
     end
-    Def-->>User: Summary: pass / fail / skip counts
+    Group-->>User: PASS, SKIP and FAIL summary, exit 1 if any FAIL
 ```
 
 ---
 
 ## 2. Database Backends
 
-**Tasks:** `test:sqlite`, `test:psql`, `test:mysql`, `test:mariadb`, `test:percona`, `test:redis`
-**Orchestrator:** `test:db:_default`
+**Tasks:** `test:db:sqlite`, `test:db:psql`, `test:db:mysql`, `test:db:mariadb`, `test:db:percona`, `test:db:redis`, `test:db:pgedge`, `test:db:galera`, `test:db:multi-region-guards`
+**Orchestrator:** `test:db`
 
-All DB tests follow the same pattern: enter Nix shell (FIPS OpenSSL 3.1.2) → run `cargo test` against the KMS server and database crates with the target backend configured via environment variables.
+All DB tests follow the same pattern: enter Nix shell (FIPS OpenSSL) → run `cargo test` against the KMS server and database crates with the target backend configured via environment variables.
 
 | Task | Backend | FIPS? | Notes |
 |------|---------|-------|-------|
 | `sqlite` | SQLite (file) | yes | Default. Also tests workspace binaries on CI. |
-| `psql` | PostgreSQL | yes | Includes pg-failover test (docker compose stop pg1). Starts `postgres-mtls` for the `sslmode` TLS tests. |
-| `mysql` | MySQL | yes | Disabled in CI. |
+| `psql` | PostgreSQL | yes | Includes pg-failover test (docker compose stop pg1). Starts `postgres-mtls` for the `sslmode` TLS tests. Runs `test_db_postgresql_state_event_merge` (lifecycle event-log merge and startup reconcile). |
+| `mysql` | MySQL | yes | CI: non-FIPS on pull requests, both variants otherwise. Starts `mysql-mtls` for the `ssl-mode` TLS tests (`test_mysql_tls_*`; non-FIPS also runs `test_db_mysql_mtls_connection`). |
 | `mariadb` | MariaDB | yes | — |
 | `percona` | Percona XtraDB | yes | — |
 | `redis` | Redis + Findex | **no** | Non-FIPS only. |
+| `pgedge` | Two PostgreSQL nodes with Spock | yes | Lifecycle, grants, GCM counter and local-heartbeat convergence; CRL leader gating; ceremony gating in non-FIPS mode. |
+| `galera` | Two Percona XtraDB Cluster nodes (Galera) | yes | Lifecycle-state merge, Destroyed payload guard, exact GCM counter and grants across two multi-primary nodes. |
+| `multi-region-guards` | Two PostgreSQL nodes with Spock, two Galera nodes | yes | Replays the behavioral proofs, then checks primary keys, lifecycle triggers, replication sets and counter delta-apply (PostgreSQL); Galera wiring and InnoDB primary keys (MySQL). CI runs non-FIPS only. |
 
 ### Architecture Overview
 
 ```mermaid
 graph TB
     subgraph Host["Host / CI"]
-        Nix["Nix shell<br/>FIPS OpenSSL 3.1.2"]
+        Nix["Nix shell<br/>FIPS OpenSSL"]
         Cargo["cargo test"]
         SoftHSM["SoftHSM2<br/>(PKCS#11)"]
     end
@@ -126,6 +120,8 @@ graph TB
         MariaDB[("MariaDB<br/>:3306")]
         Percona[("Percona XtraDB<br/>:3306")]
         Redis[("Redis<br/>+ Findex")]
+        PGEdgeA[("pgEdge region A")]
+        PGEdgeB[("pgEdge region B")]
     end
 
     Nix --> Cargo
@@ -135,6 +131,8 @@ graph TB
     Cargo --> MariaDB
     Cargo --> Percona
     Cargo --> Redis
+    Cargo --> PGEdgeA & PGEdgeB
+    PGEdgeA <-.->|"Spock replication<br/>excluding cluster_nodes"| PGEdgeB
     SoftHSM --> Cargo
 ```
 
@@ -158,6 +156,9 @@ sequenceDiagram
     DB-->>Cargo: key material
     Cargo-->>Script: test results
     alt PostgreSQL only
+        Script->>Cargo: test_db_postgresql_state_event_merge
+        Cargo->>DB: event-log merge, reopen, startup reconcile
+        DB-->>Cargo: derived states and event counts
         Script->>DB: docker compose up pg-failover-1 / pg-failover-2
         Script->>Cargo: test_db_postgresql_failover (background)
         Cargo->>DB: warm pool on pg1
@@ -167,22 +168,98 @@ sequenceDiagram
     end
 ```
 
+### `test:db:pgedge`
+
+[Task](db/pgedge): accepts `--variant fips|non-fips` and `--link static|dynamic`, starts the `pgedge` Compose profile, runs the database and CRL proofs, and adds the ceremony proof in non-FIPS mode. Its exit trap stops both containers.
+
+### `test:db:galera`
+
+[Task](db/galera): accepts `--variant fips|non-fips` and `--link static|dynamic`, starts the `galera` Compose profile (two Percona XtraDB Cluster nodes), waits until both are synced and runs `test_db_galera_active_active`. Its exit trap removes both containers and their data, so a rerun always bootstraps a fresh cluster.
+
+```mermaid
+sequenceDiagram
+    participant Task as test:db:galera
+    participant Docker as docker compose (galera profile)
+    participant G1 as galera1
+    participant G2 as galera2
+    participant Cargo as cargo test
+
+    Task->>Task: generate shared TLS certificates (target/galera-certs)
+    Task->>Docker: up galera-1
+    Docker-->>G1: bootstrap cluster
+    Task->>G1: wait wsrep_ready = ON
+    Task->>Docker: up galera-2
+    G2->>G1: join (SST)
+    Task->>G1: wait wsrep_cluster_size = 2
+    Task->>G2: wait wsrep_local_state_comment = Synced
+    Task->>Cargo: test_db_galera_active_active
+    Cargo->>G1: writes (node 1)
+    Cargo->>G2: writes (node 2)
+    Cargo-->>Task: state merge, payload guard, GCM, grants verdict
+    Task->>Docker: rm -fsv galera-1 galera-2 (EXIT trap)
+```
+
+### `test:db:multi-region-guards`
+
+[Task](db/multi-region-guards), backed by [multi_region_guards.sh](../../lib/multi_region_guards.sh): accepts the same variant/link flags plus `--configs` (space-separated complete server TOML fixtures), `--skip-live` and `--backend postgresql|mysql|all` (default `all`). It validates source/configuration invariants, prebuilds the test binaries before starting the containers, runs the behavioral proofs and checks each node's primary keys, `ENABLE ALWAYS` triggers, Spock wiring, local-only `cluster_nodes` and delta-apply GCM counter (pgEdge), and Galera wiring, InnoDB primary keys and the lifecycle/payload/GCM/grants proof (Galera). Without `--configs` it exercises synthetic detector cases. Missing Docker or `--skip-live` produces an incomplete result and exits with failure, never a passing live proof.
+
+```mermaid
+sequenceDiagram
+    participant Task as test:db:multi-region-guards
+    participant Static as static guards
+    participant Cargo as cargo (behavioral tests)
+    participant Docker as docker compose
+    participant PG as pgedge1 and pgedge2
+    participant Galera as galera1 and galera2
+
+    Task->>Static: source model wiring (leader gating)
+    alt --configs given
+        Task->>Static: topology, backend, clear_database, ceremony keys, incompatible features
+    else no --configs
+        Task->>Static: detector self-test on synthetic configs
+    end
+    alt --skip-live, or Docker unavailable
+        Task-->>Task: live checks skipped, result INCOMPLETE (exit 1)
+    else live checks
+        Task->>Cargo: prebuild the behavioral test binaries (containers still down)
+        opt backend is postgresql or all
+            Task->>Docker: up pgedge-1 pgedge-2
+            Task->>Cargo: state merge and grants, CRL gating, ceremony gating (non-FIPS only)
+            Cargo->>PG: create the schema, wire Spock full-mesh, write on both nodes
+            Task->>PG: primary keys, lifecycle triggers, cluster tables, replication set, Spock wiring
+        end
+        opt backend is mysql or all
+            Task->>Docker: up galera-1 galera-2 (wait until synced)
+            Task->>Cargo: state merge, payload guard, GCM, grants
+            Cargo->>Galera: writes on both nodes
+            Task->>Galera: wsrep wiring, InnoDB primary keys
+        end
+        Task->>Docker: stop pgedge, remove galera (EXIT trap)
+    end
+    Task-->>Task: exit 1 if any guard failed, else all guards passed
+```
+
+Schema invariants are checked against the running databases, not the location of SQL text in the source tree. The live guards verify primary keys, replica identity and lifecycle trigger definitions on both nodes.
+
 ---
 
 ## 3. HSM Backends
 
-**Tasks:** `test:hsm-softhsm2`, `test:hsm-utimaco`, `test:hsm-proteccio`, `test:hsm-crypt2pay`, `test:hsm-luna`
-**Orchestrator:** `test:hsm:_default`
-**Matrix:** `test:matrix` (cross-product HSM × DB × variant)
+**Tasks:** `test:hsm:softhsm2`, `test:hsm:utimaco`, `test:hsm:proteccio`, `test:hsm:crypt2pay`, `test:hsm:luna`, `test:hsm:crypt2pay-simulator`, `test:hsm:idemia-sphere-simulator`
+**Orchestrator:** `test:hsm`
+**Matrix:** `test:hsm:matrix` (cross-product HSM × DB × variant; Linux includes `crypt2pay-simulator`)
 
 | Task | HSM Model | Platform | DB param |
 |------|-----------|----------|----------|
-| `hsm-softhsm2` | SoftHSM2 (software) | All | configurable |
-| `hsm-utimaco` | Utimaco simulator | Linux only | passthrough |
-| `hsm-proteccio` | Proteccio | Linux only | passthrough |
-| `hsm-crypt2pay` | Crypt2Pay | Linux only | passthrough |
-| `hsm-crypt2pay-simulator` | Crypt2Pay simulator (local `bnt`; `CRYPT2PAY_SIM_PASSWORD` = PIN, default empty) | Linux only | passthrough |
-| `hsm-luna` | Thales Luna (`LUNA_PASSWORD`, `LUNA_SLOT`; not in `test:hsm`) | Linux only | — |
+| `softhsm2` | SoftHSM2 (software); the server `test_hsm_all` includes keyset rotation (re-key, retirement, all-generation processing; SoftHSM2 stores no key dates, so scheduling is asserted refused) | All | configurable |
+| `utimaco` | Utimaco simulator: loader tests, KMS startup with an HSM KEK and the server keyset rotation test, whose scheduler pass relies on the simulator storing `CKA_START_DATE` / `CKA_END_DATE` | Linux only | passthrough |
+| `proteccio` | Proteccio | Linux only | passthrough |
+| `crypt2pay` | Crypt2Pay | Linux only | passthrough |
+| `crypt2pay-simulator` | Crypt2Pay simulator (local `bnt`; `CRYPT2PAY_SIM_PASSWORD` = PIN, default empty) | Linux only | passthrough |
+| `idemia-sphere-simulator` | Idemia SPHERE simulator (Windows, SoftHSM2 backend); `fips` variant = FIPS-level simulator + OpenSSL FIPS provider + IV shim | Windows only (CI: the `windows-hsm-idemia` leg of `test-group.yml`) | — |
+| `other` | Generic PKCS#11 shim over SoftHSM2 (v2/v3 message API, caller-IV policy per variant) | All (Windows: `.mise/scripts/windows/test_hsm_other.ps1`) | — |
+| `nix-helpers` | nix-shell re-entry secret-handling regression test (no HSM) | All | — |
+| `luna` | Thales Luna (`LUNA_PASSWORD`, `LUNA_SLOT`; not in `test:hsm`) | Linux only | — |
 
 ### Architecture Overview
 
@@ -198,6 +275,7 @@ graph TB
         Utimaco[("Utimaco<br/>Simulator")]
         Proteccio[("Proteccio<br/>HSM")]
         Crypt2Pay[("Crypt2Pay<br/>HSM")]
+        Crypt2PaySim[("Crypt2Pay Simulator<br/>software HSM")]
     end
 
     Nix2 --> Cargo2
@@ -205,13 +283,14 @@ graph TB
     Cargo2 --> Utimaco
     Cargo2 --> Proteccio
     Cargo2 --> Crypt2Pay
+    Cargo2 --> Crypt2PaySim
 ```
 
 ### Sequence Diagram (SoftHSM2 example; others analogous)
 
 ```mermaid
 sequenceDiagram
-    participant Script as hsm-softhsm2 script
+    participant Script as hsm:softhsm2 script
     participant Nix as Nix shell
     participant Setup as softhsm2_setup
     participant Cargo as cargo test
@@ -233,15 +312,18 @@ sequenceDiagram
 
 ## 4. Cloud Provider Integrations
 
-**Tasks:** `test:azure-ekm`, `test:google-cse`, `test:gcp-cmek`, `test:xks`, `test:xks-remote`
+**Tasks:** `test:cloud:azure-ekm`, `test:cloud:google-cse`, `test:cloud:google-cse-remote`, `test:cloud:gcp-cmek`, `test:cloud:xks`, `test:cloud:xks-remote`
 
 | Task | Cloud | FIPS? | Credential requirement |
 |------|-------|-------|------------------------|
-| `azure-ekm` | Azure EKM | no | Nix shell; runs the plain + mTLS scripts against a local KMS |
+| `azure-ekm` | Azure EKM | no | Nix shell; runs the plain (KMS built with the `insecure` feature, client auth disabled) + mTLS scripts against a local KMS |
 | `google-cse` | Google CSE | yes | OAuth client + service account key |
+| `google-cse-remote` | Google CSE (cse.cosmian.com, cse.test.cosmian.com) | no | Local only, skipped in CI: `~/.cosmian/cse.cosmian.com.toml` or `CKMS_CSE_CONF` (KMS OAuth `refresh_token` + `gmail_api_conf`) |
 | `gcp-cmek` | GCP CMEK wrapping | yes | Nix shell; `cargo test tests::gcp_cmek --ignored` against a local KMS |
 | `xks` | AWS XKS (local) | no | KMS build + SigV4 test script |
 | `xks-remote` | AWS XKS (remote) | no | Nix shell (`WITH_XKS=1`), `KMS_XKS_SIGV4_ACCESS_KEY_ID` / `KMS_XKS_SIGV4_SECRET_ACCESS_KEY`, no build |
+
+The shared XKS host runs without KMIP authentication on `0.0.0.0`, so the new binary refuses to start unless `insecure_allow_unauthenticated` is on. `deploy_xks_remote.sh` mimics the server's configuration lookup (`-c`/`--config` in `ExecStart`, else `COSMIAN_KMS_CONF` if that file exists, else `/etc/cosmian/kms.toml` if it exists; override with `KMS_XKS_REMOTE_CONF`). With a configuration file (which ignores environment variables) it adds a tagged `insecure_allow_unauthenticated = true` key; with none, a systemd drop-in sets `KMS_INSECURE_ALLOW_UNAUTHENTICATED`. Either is undone once the server is healthy or on rollback, because binaries without the setting reject the unknown TOML key.
 
 ### Architecture Overview
 
@@ -270,7 +352,7 @@ graph TB
     TestScripts --> AWSXKS
 ```
 
-### Sequence Diagram (representative — `test:xks`)
+### Sequence Diagram (representative — `test:cloud:xks`)
 
 ```mermaid
 sequenceDiagram
@@ -296,7 +378,7 @@ sequenceDiagram
 
 ## 5. Secret Backends
 
-**Tasks:** `test:secret_aws`, `test:secret_azure`, `test:secret_cosmian_kms`, `test:secret_vault`
+**Tasks:** `test:cloud:secret-aws`, `test:cloud:secret-azure`, `test:cloud:secret-cosmian-kms`, `test:cloud:secret-vault`
 
 All four tasks delegate to the same underlying test harness; only the target backend changes.
 
@@ -348,7 +430,9 @@ sequenceDiagram
 
 **Description:** SPIRE + Mistral client full integration (non-FIPS only). Multi-tenant topology with two independent SPIRE deployments against the same KMS.
 
-After the Mistral agent, adversarial and outage scenarios it delegates to the standalone suites: SDS delivery (step 16), `test:spire-pki` (17), `test:spire-jwt-svid` (18) and `test:spire-kmip` (19).
+After the Mistral agent, adversarial and outage scenarios it delegates to the standalone suites: SDS delivery (step 16), `test:spire:pki` (17), `test:spire:jwt-svid` (18), `test:spire:kmip` (19) and `test:spire:vault-transit-seal` (20).
+
+Token-less `ckms` provisioning (PKI CA `certify`, AppRole creation, `grant_spire_pki_certify.sh`) in `test:spire`, `:pki`, `:sds` and `:jwt-svid` authenticates with an API token, so that the PKI CA key is owned by `default_username` (`kms-default-user`), as `routes/spire/pki.rs` requires. `test_data/spire/config/kms.toml` sets `api_token_id = "spire-api-token"`; once the KMS is up, the task creates that symmetric key with a random 256-bit value (`ckms sym keys create --bytes-b64`) through the mTLS client certificate `test_data/spire/certs/admin.crt` (CN `admin`, signed by the test CA; trusted via `[tls] clients_ca_cert_file`), then writes a second `ckms` configuration whose `access_token` is that value (`spire_write_api_token_conf` in `.mise/lib/spire_test.sh`). Every later `ckms` step on the CA key uses the token configuration. The KMS maps a valid API token to `default_username`; mTLS, JWT or session identities equal to `default_username` are refused with 401, so the admin certificate can no longer own the CA key. The key is looked up per request, so it may be created after the KMS started.
 
 #### Architecture Overview
 
@@ -375,7 +459,7 @@ graph TB
     SSA --> |X.509-SVID + JWT-SVID| Mistral
     SBA --> |X.509-SVID + JWT-SVID| Mistral
     Mistral --> |mTLS + JWT-SVID| KMS3
-    CKMS --> |certify, provision| KMS3
+    CKMS -- "certify, provision<br/>API token" --> KMS3
 ```
 
 #### Sequence Diagram
@@ -406,7 +490,7 @@ sequenceDiagram
 
 ---
 
-### `test:spire-jwt-svid`
+### `test:spire:jwt-svid`
 
 **Description:** SPIFFE JWT-SVID end-to-end authentication via SPIRE + ckms CLI, with **real** JWT validation on Linux/CI. Non-FIPS only. On macOS native-tls ignores `SSL_CERT_FILE`, so the KMS cannot trust the test CA: the task then builds the KMS with the `insecure` feature, serves the JWKS over http, and skips the checks that need signature/audience validation (wrong audience, tampered signature) and the native `spire-agent` login step (Docker Desktop host networking). Those checks are covered by the Rust `real_validation` unit tests.
 
@@ -465,7 +549,8 @@ sequenceDiagram
     CKMS->>CKMS: build KMS (no insecure feature), ckms, auth-verifier
     CKMS->>Auth: start auth-verifier on :8443
     CKMS->>K0: start KMS bootstrap
-    CKMS->>K0: certify vault_pki_ca_cert
+    CKMS->>K0: sym keys create spire-api-token (mTLS admin cert)
+    CKMS->>K0: certify vault_pki_ca_cert (API token = default_username)
     CKMS->>Auth: provision AppRoles
     Auth-->>CKMS: ROLE_ID_A, SECRET_ID_A
     CKMS->>SP: docker compose up spire-server-a
@@ -507,7 +592,7 @@ sequenceDiagram
 
 ---
 
-### `test:spire-kmip-key-manager`
+### `test:spire:kmip-key-manager`
 
 **Description:** SPIRE kmip KeyManager plugin — binary KMIP 2.1 TCP/TLS.
 
@@ -575,13 +660,13 @@ sequenceDiagram
 
 ---
 
-### `test:spire-kmip`
+### `test:spire:kmip`
 
-**Description:** Entry point used by `test:spire`; delegates to `test:spire-kmip-key-manager` (the only SPIRE `kmip` plugin suite).
+**Description:** Entry point used by `test:spire`; delegates to `test:spire:kmip-key-manager` (the only SPIRE `kmip` plugin suite).
 
 ---
 
-### `test:spire-pki`
+### `test:spire:pki`
 
 **Description:** KMS PKI capability validation — M-01 through M-10 from Aembit Capability Validation Test Plan.
 
@@ -601,7 +686,7 @@ graph TB
     end
 
     AuthVrf3 --> |AppRole provisioning| KMS6
-    CKMS4 --> |certify, keys create| KMS6
+    CKMS4 -- "certify, keys create<br/>API token" --> KMS6
     TestScript --> CKMS4
     TestScript --> AuthVrf3
 ```
@@ -622,7 +707,9 @@ sequenceDiagram
     Test->>Cargo: build ckms CLI
     Test->>Auth: start auth-verifier :8443
     Test->>KMS: start KMS :9998
-    Test->>CKMS: certificates certify vault_pki_ca_cert
+    Test->>CKMS: sym keys create spire-api-token (mTLS admin cert)
+    CKMS->>KMS: create API token key
+    Test->>CKMS: certificates certify vault_pki_ca_cert (API token = default_username)
     CKMS->>KMS: create root CA key + cert
     Test->>Auth: provision AppRoles
     Auth-->>Test: ROLE_ID_A, SECRET_ID_A
@@ -633,7 +720,7 @@ sequenceDiagram
 
 ---
 
-### `test:spire-sds`
+### `test:spire:sds`
 
 **Description:** PKI-10 Service mesh SDS delivery — Envoy + SPIRE + Cosmian KMS.
 
@@ -664,7 +751,7 @@ graph TB
     SP_Agt2 --> |SDS delivery| Envoy_D2
     Envoy_D2 --> |mTLS| Envoy_U2
     AuthVrf4 --> |AppRole provisioning| KMS7
-    CKMS5 --> |certify, provision| KMS7
+    CKMS5 -- "certify, provision<br/>API token" --> KMS7
     TestSDS2 --> |orchestrates| DockerCompose
 ```
 
@@ -686,7 +773,9 @@ sequenceDiagram
     Test->>Cargo: build KMS server, auth-verifier, ckms
     Test->>Auth: start auth-verifier :8443
     Test->>KMS: start KMS :9998
-    Test->>CKMS: certificates certify vault_pki_ca_cert
+    Test->>CKMS: sym keys create spire-api-token (mTLS admin cert)
+    CKMS->>KMS: create API token key
+    Test->>CKMS: certificates certify vault_pki_ca_cert (API token = default_username)
     CKMS->>KMS: create root CA key + cert
     Test->>Auth: provision AppRoles
     Auth-->>Test: ROLE_ID_A, SECRET_ID_A
@@ -712,11 +801,301 @@ sequenceDiagram
 
 ---
 
+### `test:spire:vault-transit-seal`
+
+**Description:** HashiCorp Vault OSS (Docker, `hashicorp/vault:1.21` pinned by digest) auto-unseals with `seal "transit"` against the KMS Transit engine (`/v1/transit/encrypt|decrypt`). Non-FIPS only. Checks init + unseal, auto-unseal after restart (KV secret readable), auto-unseal after KMS key rotation, and that Vault stays sealed once the KMS key is deleted. See `documentation/docs/integrations/hashicorp_vault_auto_unseal.md`.
+
+```mermaid
+sequenceDiagram
+    participant Test as vault-transit-seal
+    participant AV as auth-verifier :8443
+    participant KMS as KMS :9998
+    participant Vault as Vault OSS<br/>(dynamic host port)
+
+    Test->>AV: ckms vault approle create-role vault-seal
+    Test->>KMS: POST /v1/auth/approle/login
+    Test->>KMS: POST /v1/transit/keys/vault-autounseal
+    Test->>Vault: docker run (seal "transit")
+    Test->>Vault: PUT /v1/sys/init
+    Vault->>KMS: encrypt root key
+    Test->>Vault: docker restart
+    Vault->>KMS: decrypt root key
+    Test->>Vault: read KV secret
+    Test->>KMS: POST /v1/transit/keys/vault-autounseal/rotate
+    Test->>Vault: docker restart
+    Vault->>KMS: decrypt v1 root key
+    Test->>KMS: DELETE /v1/transit/keys/vault-autounseal
+    Test->>Vault: docker restart
+    Vault-->>Test: remains sealed
+```
+
+### `test:interop:openbao`
+
+**Description:** The real OpenBao CLI (`bao kv`, container image `ghcr.io/openbao/openbao`) against the KMS Vault KV v2-compatible secret store. Runs in both FIPS and non-FIPS variants and needs only Docker and no submodule. The KMS validates `X-Vault-Token` directly against a throw-away OpenBao dev server (two `userpass` logins, `alice` and `bob`, each mapped to its own entity) through OpenBao's own `/v1/auth/token/lookup-self`; no proxy sits in between.
+
+By default the KMS uses SQLite; CI also runs the scenario on PostgreSQL and MySQL through `test:db:openbao` (starts the `postgres` and `mysql` compose services in turn and sets `OPENBAO_DATABASE_URL`; `--db psql` or `--db mysql` runs only one). Set `OPENBAO_DATABASE_URL` (`postgresql://…` or `mysql://…`, e.g. `postgresql://kms:kms@127.0.0.1:5432/kms` after `docker compose up -d postgres`) to replay the whole scenario on that backend by hand; the scenario also checks the 219-character path limit.
+
+The CLI always prefixes requests with `/v1/`, writes with `PUT` and first calls `GET /v1/sys/internal/ui/mounts/<path>` to detect KV v2; the KMS serves the KV routes on both `/<kv_mount>` and `/v1/<kv_mount>` for that reason. The scenario ([`test_openbao_kv.sh`](../../scripts/test/interop/openbao/test_openbao_kv.sh)) covers put/get, versioning (`-version=1`), nested `list`, metadata, soft delete (including retained older versions), hard delete (including older versions and path recreation), and the `options.ttl` sweep (`kv_ttl_check_interval_secs = 1`). Unit tests verify that users without grants cannot write, read metadata, delete, or discover paths through `list`; the CLI scenario also checks, against the authenticated KMS, that eight concurrent writes yield only 200 or 409 with one version per success, that an invalid token is rejected and that `bob` gets 403 on read, write and hard delete of `alice`'s secret.
+
+#### Architecture Overview
+
+```mermaid
+graph TB
+    subgraph Host["Host / CI"]
+        Task["test:interop:openbao"]
+        KMS7["Cosmian KMS<br/>kv_enabled"]
+    end
+
+    subgraph Docker["Docker"]
+        Bao["OpenBao CLI<br/>bao kv"]
+    end
+
+    Task --> KMS7
+    Bao --> |"PUT, GET on /v1/kv"| KMS7
+```
+
+#### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    participant Test as test:interop:openbao script
+    participant KMS as KMS (kv_enabled)
+    participant Bao as bao CLI container
+
+    Test->>KMS: start KMS with the kv section
+    Test->>Bao: bao kv put, get, list, delete
+    Bao->>KMS: GET /v1/sys/internal/ui/mounts (KV v2 detection)
+    KMS-->>Bao: type kv, options version 2
+    Bao->>KMS: PUT, GET /v1/kv/data and /v1/kv/metadata
+    KMS-->>Bao: versioned secrets
+    Test->>KMS: write with options.ttl, wait for sweep
+    KMS-->>Test: 404 after expiry
+```
+
+### `test:interop:openbao-auth-verifier`
+
+**Description:** The real OpenBao CLI against the KMS Vault KV v2-compatible store, with the Cosmian Auth Verifier (not OpenBao) issuing the tokens: the deployment with only the KMS and the Auth Verifier. Runs in both variants; needs Docker, `cargo` and the `authentication` submodule. The task builds and starts the Auth Verifier from [`test_data/configs/auth_verifier/vault_kv.toml`](../../../test_data/configs/auth_verifier/vault_kv.toml) (plain HTTP, SQLite, `vault_userpass_realm = "kv-users"`), provisions a realm, users `alice` and `bob` and an AppRole with `curl`, then starts the KMS with `vault_auth_verifier_url` set to it.
+
+Every login goes through the KMS, which forwards `/v1/auth/*` to the Auth Verifier: `bao login -method=userpass` for both users, a wrong password (must fail), `bao login <token>` (exercises `/v1/auth/token/lookup-self`) and `bao write auth/approle/login`. [`test_openbao_kv.sh`](../../scripts/test/interop/openbao/test_openbao_kv.sh) then runs the KV scenario with the two userpass tokens, and the AppRole token puts and reads back a secret. The CLI runs through [`bao_cli.sh`](../../scripts/test/interop/openbao/bao_cli.sh).
+
+#### Architecture Overview
+
+```mermaid
+graph TB
+    subgraph Host["Host / CI"]
+        Task["test:interop:openbao-auth-verifier"]
+        KMS["Cosmian KMS<br/>kv_enabled"]
+        AV["Auth Verifier<br/>vault_kv.toml"]
+    end
+
+    subgraph Docker["Docker"]
+        Bao["OpenBao CLI<br/>bao login, kv"]
+    end
+
+    Task --> |"provision realm, users, AppRole"| AV
+    Bao --> |"/v1/auth/* and /v1/kv"| KMS
+    KMS --> |"forward auth, lookup-self"| AV
+```
+
+#### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    participant Bao as bao CLI container
+    participant KMS as KMS (kv_enabled)
+    participant AV as Auth Verifier
+
+    Bao->>KMS: POST /v1/auth/userpass/login/alice
+    KMS->>AV: forwarded unchanged
+    AV-->>Bao: client_token
+    Bao->>KMS: PUT /v1/kv/data/app (X-Vault-Token)
+    KMS->>AV: GET /v1/auth/token/lookup-self
+    AV-->>KMS: entity_id userpass:kv-users:alice
+    KMS-->>Bao: 200
+```
+
+To run it by hand: `mise run test:interop:openbao-auth-verifier --variant non-fips`.
+
+### `test:interop:openbao-kmip`
+
+**Description:** OpenBao auto-unseal through the KMS binary KMIP listener: the reverse direction of `test:interop:openbao`, with OpenBao as a KMIP consumer. Runs in both variants and needs only Docker. The task generates a throw-away CA, a KMS server certificate and an OpenBao client certificate (`CN=openbao-seal`), starts the KMS with mTLS HTTPS and `[socket_server]` (KMIP over TCP/TLS), then creates and activates an AES-256 wrapping key as the OpenBao identity through `POST /kmip/2_1`. OpenBao (image `ghcr.io/openbao/openbao`, override with `BAO_IMAGE`) is configured with `seal "kmip"` (`endpoint`, `kms_key_id`, `client_cert`, `client_key`, `ca_cert`, `encrypt_alg = "AES_GCM"`).
+
+The scenario checks that `bao operator init` completes with seal type `kmip` (no software seal fallback), that OpenBao is unsealed, and that after a container restart it unseals itself again. OpenBao connects straight to the KMS KMIP socket. The KMS runs with `cosmian_kms_server=debug`, which logs each KMIP request's operation, protocol version, target key identifier, cryptographic algorithm and block cipher mode (never the data, the IV or key material). [`check_kmip_seal_audit.py`](../../scripts/test/interop/openbao/check_kmip_seal_audit.py) reads only the KMS log and asserts that KMIP `Encrypt` and `Decrypt` were served for the `openbao-seal` client certificate identity only, and that the requests are KMIP 1.4, target the wrapping key, and use AES in GCM mode.
+
+In the `fips` variant the scenario cannot succeed by design: OpenBao picks the AES-GCM IV itself and ignores the one the server returns, and a FIPS KMS refuses a caller-supplied AES-GCM IV (FIPS 140-3 IG C.H). The task then asserts that `bao operator init` fails and that the KMS log holds that refusal for the `openbao-seal` identity, and stops before the unseal and audit steps.
+
+To run it by hand: `mise run test:interop:openbao-kmip --variant non-fips`. The KMS is built with the `insecure` feature because the `cert.toml` fixture sets `google_cse_disable_tokens_validation`, which a KMS built without it refuses to start with. The KMS must listen with `[socket_server]` and `clients_ca_cert_file` set, and OpenBao must trust the CA that signed the KMS certificate (`server_name` must match a SAN of that certificate).
+
+HashiCorp Vault is deliberately not covered: it has no `seal "kmip"` stanza, so `BAO_IMAGE` must not be pointed at a Vault image. Its seals are the cloud KMS ones, `transit` (the KMS Transit emulation has no `encrypt`/`decrypt` routes) and Enterprise-only `pkcs11`; supporting Vault needs a different KMS integration, see [OpenBao and Eviden KMS](../../../documentation/docs/integrations/openbao.md#hashicorp-vault-is-not-supported-for-auto-unseal).
+
+#### Architecture Overview
+
+```mermaid
+graph TB
+    subgraph Host["Host / CI"]
+        Task["test:interop:openbao-kmip"]
+        KMS["Cosmian KMS<br/>mTLS HTTPS + socket_server"]
+        Audit["check_kmip_seal_audit.py"]
+    end
+
+    subgraph Docker["Docker"]
+        Bao["OpenBao<br/>seal kmip, AES_GCM"]
+    end
+
+    Task --> |"throw-away CA and certs"| KMS
+    Task --> |"POST /kmip/2_1 Create, Activate"| KMS
+    Bao --> |"KMIP over TCP/TLS<br/>Encrypt, Decrypt"| KMS
+    Audit --> |"reads KMS log"| KMS
+```
+
+#### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    participant Test as test:interop:openbao-kmip script
+    participant KMS as KMS (HTTPS + KMIP socket)
+    participant Bao as OpenBao container
+    participant Audit as check_kmip_seal_audit.py
+
+    Test->>KMS: start with mTLS and socket_server
+    Test->>KMS: POST /kmip/2_1 Create AES-256 (CN=openbao-seal)
+    Test->>KMS: POST /kmip/2_1 Activate
+    Test->>Bao: start with seal "kmip"
+    alt non-FIPS variant
+    Test->>Bao: bao operator init
+    Bao->>KMS: KMIP Encrypt (master key, AES-GCM)
+    KMS-->>Bao: wrapped key
+    Bao-->>Test: seal type kmip, unsealed
+    Test->>Bao: docker restart
+    Bao->>KMS: KMIP Decrypt
+    KMS-->>Bao: master key
+    Bao-->>Test: unsealed again
+    Test->>Audit: KMS debug log
+    Audit-->>Test: Encrypt and Decrypt by openbao-seal only, KMIP 1.4, AES-GCM, wrapping key
+    else FIPS variant
+        Test->>Bao: bao operator init
+        Bao->>KMS: KMIP Encrypt (caller-supplied AES-GCM IV)
+        KMS-->>Bao: Invalid_Field, IV refused in FIPS mode
+        Bao-->>Test: init fails
+        Test->>Test: grep the KMS log for the refusal by openbao-seal, then stop
+    end
+```
+
+### `test:interop:ssh-secrets`
+
+**Description:** Runs two scenarios one after the other, both variants, and reports every failure. The scripts keep their own names so each can also be run directly.
+
+1. SSH certificates ([`test_ssh_certificates.sh`](../../scripts/test/interop/test_ssh_certificates.sh)): KMS-issued OpenSSH user certificates checked by a real, unprivileged `sshd` (`TrustedUserCAKeys`); needs `sshd` and `ssh-keygen` on the host. It creates an ECDSA P-256 CA and then an RSA-3072 CA with `ckms`, configures the CA and a role, and issues a 6-second certificate. It asserts that `ssh-keygen -L` parses the certificate and that its signing key is the published CA key; that `sshd` accepts it before expiry, refuses a principal different from the login and refuses it after expiry; and that a principal outside the role (401), a TTL above the role maximum (422) and an RSA-2048 subject key (422) are rejected. The HSM-resident CA path is covered by `tests::hsm::ssh_ca` in `test:hsm:softhsm2`.
+2. Secret rotation ([`test_secret_rotation.sh`](../../scripts/test/interop/test_secret_rotation.sh)): database password rotation published to the KV store, run once per engine (`--db postgres`, `--db mysql`; the task runs both). Needs Docker (`postgres:16-alpine`, `mysql:8.4` and the OpenBao image used as token verifier, as in `test:interop:openbao`). The KMS side is identical for every engine: only the `db_*` helper functions at the top of the script differ. It generates a password with `POST /v1/secrets/password`, changes the account password, and writes it to KV. It asserts that the new password works, the old one is refused, and a KV consumer reads the new value. In a second scenario the KV write is refused (invalid token): the pending value is kept, the rotation is not reported complete, and publishing the same value again succeeds.
+
+#### Architecture Overview
+
+```mermaid
+graph TB
+    subgraph Host["Host / CI"]
+        Task["test:interop:ssh-secrets"]
+        KMS["Cosmian KMS<br/>SSH CA, KV, secrets"]
+        Ckms["ckms CLI"]
+        Sshd["unprivileged sshd<br/>TrustedUserCAKeys"]
+    end
+
+    subgraph Docker["Docker"]
+        Bao["OpenBao<br/>token verifier"]
+        PG["PostgreSQL 16"]
+        MY["MySQL 8.4"]
+    end
+
+    Task --> |"test_ssh_certificates.sh"| Ckms
+    Task --> |"test_secret_rotation.sh --db postgres, mysql"| KMS
+    Ckms --> KMS
+    Task --> |"ssh login with certificate"| Sshd
+    KMS --> |"X-Vault-Token lookup-self"| Bao
+    Task --> |"ALTER password"| PG
+    Task --> |"ALTER password"| MY
+```
+
+#### Sequence Diagram: SSH certificates
+
+```mermaid
+sequenceDiagram
+    participant Test as test_ssh_certificates.sh
+    participant KMS as KMS (mTLS, roles)
+    participant Keygen as ssh-keygen
+    participant Sshd as sshd (inetd mode)
+
+    loop EC P-256 CA, then RSA-3072 CA
+        Test->>KMS: ckms creates the CA key (owner)
+        Test->>KMS: PUT /v1/ssh/config/ca and PUT /v1/ssh/roles/developers
+        Test->>KMS: raw KMIP Sign with the CA key
+        KMS-->>Test: owner served, role user refused
+        Test->>KMS: GET /v1/ssh/public_key
+        KMS-->>Test: CA public key (sshd TrustedUserCAKeys)
+        Test->>KMS: POST /v1/ssh/sign/developers as a caller outside the role
+        KMS-->>Test: denied
+        Test->>KMS: POST /v1/ssh/sign/developers (role user, short TTL)
+        KMS-->>Test: signed_key
+        Test->>Keygen: ssh-keygen -L
+        Keygen-->>Test: principals, Key ID, signing CA = published CA
+        Test->>Sshd: login before expiry
+        Sshd-->>Test: accepted
+        Test->>KMS: sign for another allowed principal
+        Test->>Sshd: login with that certificate
+        Sshd-->>Test: refused
+        Test->>KMS: disallowed principal, TTL above max_ttl, RSA-2048 subject key
+        KMS-->>Test: 401, 422, 422
+        Test->>Sshd: login after expiry
+        Sshd-->>Test: refused
+    end
+    Test->>Test: no PRIVATE KEY in the KMS log
+```
+
+#### Sequence Diagram: secret rotation (per engine)
+
+```mermaid
+sequenceDiagram
+    participant Test as test_secret_rotation.sh
+    participant KMS as KMS (kv_enabled)
+    participant DB as PostgreSQL or MySQL
+    participant Bao as OpenBao (token verifier)
+    participant Cons as KV consumer
+
+    Test->>KMS: POST /v1/secrets/password (anonymous, invalid token)
+    KMS-->>Test: 401, 403
+    Test->>KMS: POST /v1/secrets/password (rotator)
+    KMS->>Bao: GET /v1/auth/token/lookup-self
+    KMS-->>Test: 200
+    Test->>KMS: write initial secret to KV (rotator)
+    Cons->>KMS: GET /v1/kv/data/path
+    KMS-->>Cons: refused (no grant yet)
+    Test->>KMS: grant Get on the metadata object to the consumer
+    Cons->>KMS: GET /v1/kv/data/path
+    KMS-->>Cons: initial password
+    Cons->>KMS: overwrite (also with expected_owner), soft-delete, hard-delete
+    KMS-->>Cons: all refused
+    Test->>KMS: generate a 32-character password
+    KMS-->>Test: new password (kept in a pending file)
+    Test->>DB: alter app_user password
+    Test->>KMS: POST /v1/kv/data/path (rotator)
+    KMS-->>Test: 200 (pending file removed)
+    Cons->>KMS: GET /v1/kv/data/path
+    KMS-->>Cons: new password
+    Test->>DB: login with new password, then with the old one
+    DB-->>Test: accepted, refused
+    Note over Test,KMS: Recovery: second rotation with an invalid KV token
+    Test->>DB: alter app_user password
+    Test->>KMS: POST /v1/kv/data/path (invalid token)
+    KMS-->>Test: refused, rotation not reported complete, pending file kept
+    Test->>KMS: publish the pending password again (rotator)
+    KMS-->>Test: 200, no second database change
+```
+
+---
+
 ## 7. PKI & Revocation
 
-**Tasks:** `test:ocsp`, `test:pki-revocation`
+**Tasks:** `test:pki:ocsp`, `test:pki:revocation`
 
-### `test:ocsp`
+### `test:pki:ocsp`
 
 **Description:** OCSP responder (RFC 6960) black-box test suite using `openssl ocsp` and `curl`. Tests GET/POST, nonce, caching, delegated signing, and root-compromise cascade.
 
@@ -768,7 +1147,7 @@ sequenceDiagram
 
 ---
 
-### `test:pki-revocation`
+### `test:pki:revocation`
 
 **Description:** PKI revocation black-box test — CDP/CRL, AIA/OCSP, CA-compromise cascade.
 
@@ -819,13 +1198,13 @@ sequenceDiagram
 
 ## 8. Audit, SIEM, Monitoring & Observability
 
-**Tasks:** `test:audit`, `test:audit-compat-generate-fixture`, `test:audit-compat-opensearch`, `test:audit-compat-splunk`, `test:cef-format`, `test:cef-syslog`, `test:cef-tcp-syslog`, `test:siem-fluent-bit`, `test:siem-filebeat`, `test:siem-cef-syslog`, `test:siem-cef-tcp-syslog`, `test:monitoring`, `test:otel`
+**Tasks:** `test:obs:audit`, `test:obs:audit-fixture`, `test:obs:audit-opensearch`, `test:obs:audit-splunk`, `test:obs:audit-postgres`, `test:obs:cef-format`, `test:obs:cef-syslog`, `test:obs:cef-tcp-syslog`, `test:obs:fluent-bit`, `test:obs:filebeat`, `test:obs:monitoring`, `test:obs:otel`
 
-**Orchestrators:** `test:cef` (format + UDP + TCP), `test:siem` (fluent-bit + filebeat)
+**Orchestrator:** `test:obs` runs every task above except `audit-fixture`, a helper that generates the JSONL fixture. In CI the four `audit*` suites share one job.
 
-### `test:audit`
+### `test:obs:audit`
 
-**Description:** Tamper-evident JSONL audit log + HTTP audit middleware capture, followed by the OpenSearch compatibility sub-task (always) and the Splunk one (only when `SPLUNK_PASSWORD` is set).
+**Description:** Tamper-evident JSONL audit log + HTTP audit middleware capture. The SIEM compatibility checks are separate suites (`test:obs:audit-opensearch`, `test:obs:audit-splunk`, `test:obs:audit-postgres`) that `test:obs` runs next.
 
 #### Architecture Overview
 
@@ -840,16 +1219,9 @@ graph TB
         JSONL["/tmp/kms-audit-*.jsonl<br/>hash chain"]
     end
 
-    subgraph SIEMs["SIEM Backends"]
-        OpenSearch["OpenSearch<br/>ephemeral Docker"]
-        Splunk["Splunk<br/>ephemeral Docker"]
-    end
-
     TestAudit --> KMS10
     KMS10 --> JSONL
     TestAudit --> JSONL
-    TestAudit --> OpenSearch
-    TestAudit --> |only if SPLUNK_PASSWORD| Splunk
 ```
 
 #### Sequence Diagram
@@ -859,29 +1231,39 @@ sequenceDiagram
     participant Test as audit test script
     participant KMS as KMS with audit middleware
     participant JSONL as JSONL log file
-    participant OpenSearch as OpenSearch Docker
-    participant Splunk as Splunk Docker
 
     Test->>KMS: start KMS with audit logging
     Test->>KMS: perform KMIP operations
     KMS->>JSONL: append tamper-evident JSONL line
     KMS->>JSONL: hash chain link
     JSONL-->>Test: file exists, hash verified
-    Test->>OpenSearch: docker run opensearch
-    Test->>OpenSearch: ingest JSONL via Python
-    OpenSearch-->>Test: all fields indexed correctly
-    alt SPLUNK_PASSWORD set
-        Test->>Splunk: docker run splunk
-        Test->>Splunk: HEC ingest JSONL
-        Splunk-->>Test: sourcetype _json OK
-    end
 ```
 
 ---
 
-### `test:audit-compat-opensearch` / `test:audit-compat-splunk`
+### `test:obs:audit-opensearch` / `test:obs:audit-splunk`
 
 These take a pre-generated KMS JSONL audit file and verify full-field compatibility with the target SIEM backend.
+
+#### Architecture Overview
+
+```mermaid
+graph TB
+    subgraph Host["Host / CI"]
+        Task["test:obs:audit-opensearch<br/>test:obs:audit-splunk"]
+        Fixture["test:obs:audit-fixture<br/>KMS + operations"]
+        Validate["validate_audit_compat.py"]
+    end
+
+    subgraph Docker["Docker"]
+        SIEM["OpenSearch or Splunk<br/>ephemeral container"]
+    end
+
+    Task --> |"JSONL file, generated if --file omitted"| Fixture
+    Task --> |"start"| SIEM
+    Task --> Validate
+    Validate --> |"index, search all fields"| SIEM
+```
 
 #### Sequence Diagram
 
@@ -906,7 +1288,7 @@ sequenceDiagram
 
 ---
 
-### CEF Tests (`test:cef-format`, `test:cef-syslog`, `test:cef-tcp-syslog`)
+### CEF Tests (`test:obs:cef-format`, `test:obs:cef-syslog`, `test:obs:cef-tcp-syslog`)
 
 **Description:** CEF v27 format validation and syslog transport (UDP and TCP/rsyslog).
 
@@ -946,7 +1328,7 @@ sequenceDiagram
 
 ---
 
-### SIEM Tests (`test:siem-fluent-bit`, `test:siem-filebeat`)
+### SIEM Tests (`test:obs:fluent-bit`, `test:obs:filebeat`)
 
 **Description:** Fluent Bit JSONL file-tailing and Filebeat → Elasticsearch forwarding.
 
@@ -990,7 +1372,7 @@ sequenceDiagram
 
 ---
 
-### `test:monitoring`
+### `test:obs:monitoring`
 
 **Description:** Monitoring stack — OTel collector → VictoriaMetrics → Grafana.
 
@@ -1037,7 +1419,7 @@ sequenceDiagram
 
 ---
 
-### `test:otel`
+### `test:obs:otel`
 
 **Description:** OTLP/OpenTelemetry export integration test. Validates KMS metrics export to an OTel collector.
 
@@ -1074,7 +1456,7 @@ sequenceDiagram
 
 ## 9. Database TDE Integrations
 
-**Tasks:** `test:ase`, `test:db2`, `test:edb-tde`, `test:docker-oracle`, `test:iris`
+**Tasks:** `test:interop:ase`, `test:interop:db2`, `test:interop:edb-tde`, `test:pkg:docker-oracle`, `test:interop:iris`
 
 | Task | Database | Protocol | FIPS? | Requirement |
 |------|----------|----------|-------|-------------|
@@ -1144,7 +1526,7 @@ sequenceDiagram
 
 ## 10. Client & Protocol Integrations
 
-**Tasks:** `test:jose`, `test:kmip-go`, `test:luks`, `test:openssh`, `test:pykmip`, `test:veracrypt`
+**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:luks`, `test:pkcs11:openssh`, `test:interop:pykmip`, `test:pkcs11:veracrypt`
 
 | Task | Client / Protocol | FIPS? | Notes |
 |------|-------------------|-------|-------|
@@ -1205,19 +1587,19 @@ sequenceDiagram
 
 ## 11. Kubernetes E2E Tests
 
-**Tasks:** `test:k8s:_default`, `test:k8s:plugin`, `test:k8s:operator`, `test:k8s:csi-provider`, `test:k8s:kms-image`, `test:k8s:operator-image`, `test:k8s:csi-provider-image`, `test:helm`
+**Tasks:** `test:k8s:plugin`, `test:k8s:plugin-mtls`, `test:k8s:operator`, `test:k8s:csi-provider`, `test:k8s:hsm` (plus `test:k8s:helm` and the `test:k8s:*-image` smoke tasks documented in [Section 13](#13-docker-helm--packaging))
 
-### `test:k8s:_default`
+### `test:k8s`
 
-**Description:** Orchestrator that runs all Kubernetes E2E tests (plugin, plugin with `--mtls`, operator, CSI provider); a failing step is recorded and the remaining ones still run.
+**Description:** Orchestrator (`test:k8s`) that runs the Kubernetes E2E leaves (plugin, plugin over mTLS, operator, CSI provider) and the Helm chart checks. Each leaf is skipped (exit 77, with its reason) when `kubectl`, `helm`, `minikube`, `openssl` or a reachable cluster is missing; a failing leaf is recorded and the remaining ones still run.
 
 #### Architecture Overview
 
 ```mermaid
 graph TB
-    subgraph Orchestrator3["k8s:_default orchestrator"]
+    subgraph Orchestrator3["test:k8s orchestrator"]
         Plugin["test:k8s:plugin"]
-        PluginMTLS["test:k8s:plugin --mtls"]
+        PluginMTLS["test:k8s:plugin-mtls"]
         Operator["test:k8s:operator"]
         CSI["test:k8s:csi-provider"]
     end
@@ -1235,11 +1617,36 @@ graph TB
     CSI --> KMS_Pod
 ```
 
+#### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    participant Orch as test:k8s orchestrator
+    participant Leaf as leaf task
+    participant Cluster as Minikube cluster
+
+    loop plugin, plugin-mtls, operator, csi-provider, helm
+        Orch->>Leaf: run
+        alt kubectl, helm, minikube, openssl or cluster missing
+            Leaf-->>Orch: exit 77 (skipped with reason)
+        else prerequisites present
+            Leaf->>Cluster: deploy KMS and run the E2E scenario
+            Cluster-->>Leaf: result
+            Leaf-->>Orch: pass or fail (recorded, next leaf still runs)
+        end
+    end
+    Orch-->>Orch: fail if any leaf failed
+```
+
 ---
 
 ### `test:k8s:plugin`
 
 **Description:** Kubernetes KMS Provider Plugin — etcd Secret encryption. Deploys KMS in-cluster, creates a KEK, installs the plugin binary on the Minikube node as a systemd service, and verifies etcd Secret encryption. gRPC is used only between kube-apiserver and the plugin (KMS v2 API over a unix socket); the plugin talks to the KMS over plain HTTP, or over HTTPS with client certificates when the task runs with `--mtls`.
+
+The plugin configuration written on the node sets `allowed_peer_uids` (kube-apiserver UID: `0` for the kubeadm static pod, `65532` for a distroless non-root image) and `socket_gid: 65532`; the plugin refuses a non-root peer UID without a socket group. The test asserts the created socket has GID `65532` and mode `0660`.
+
+The test deployment explicitly sets `kms.insecureAllowUnauthenticated=true` for its initial HTTP-only stage; the chart default remains `false`.
 
 #### Architecture Overview
 
@@ -1278,6 +1685,7 @@ sequenceDiagram
     KMS-->>Test: KEK UID
     Test->>Node: install plugin binary + config
     Test->>Node: systemctl start plugin
+    Test->>Node: assert socket group 65532, mode 0660
     Test->>Node: enable etcd encryption on kube-apiserver
     Test->>API: kubectl create secret
     API->>Plugin: gRPC Encrypt (unix socket)
@@ -1299,6 +1707,8 @@ sequenceDiagram
 ### `test:k8s:operator`
 
 **Description:** KMS Operator — injects a SecretData value from KMS into a workload Pod via initContainer.
+
+The test-only KMS deployment opts into unauthenticated access with `kms.insecureAllowUnauthenticated=true`.
 
 #### Architecture Overview
 
@@ -1336,6 +1746,10 @@ sequenceDiagram
 ### `test:k8s:csi-provider`
 
 **Description:** KMS CSI Provider — Secrets Store CSI Driver integration. DaemonSet in kube-system mounts secrets as volumes.
+
+The provider ConfigMap lists the four KMS UIDs created by the test under `allowed_uids_by_namespace.default` (required, fail closed); the Secrets Store CSI Driver supplies the pod namespace through `podInfoOnMount`.
+
+The test-only KMS deployment opts into unauthenticated access with `kms.insecureAllowUnauthenticated=true`.
 
 #### Architecture Overview
 
@@ -1375,7 +1789,7 @@ sequenceDiagram
 
     Test->>KMS: deploy + create secrets + keys
     Test->>Driver: helm install secrets-store-csi-driver
-    Test->>Provider: kubectl apply DaemonSet
+    Test->>Provider: kubectl apply ConfigMap (allowed_uids_by_namespace) + DaemonSet
     Provider->>KMS: fetch secret value
     KMS-->>Provider: plaintext
     Test->>Pod: kubectl apply pod
@@ -1387,13 +1801,77 @@ sequenceDiagram
 
 ---
 
+### `test:k8s:hsm`
+
+**Description:** Deploys the KMS on Minikube with a live Trustway Proteccio or Crypt2pay HSM using the exact client-image `Dockerfile`, Helm `values.yaml` and (for Crypt2pay) `PersistentVolumeClaim` blocks extracted from the `## Kubernetes (Helm chart)` section of `documentation/docs/hsm_support/<model>.md`, so the test fails whenever the documented deployment steps drift. Not part of `test:k8s` (`_default`) because it requires live HSM hardware.
+
+- **Flags:** `-m --model <proteccio|crypt2pay>` (required), `-v --variant <fips|non-fips>` (default `fips`), `--image-tag <tag>` (`KMS_IMAGE_TAG`, default chart `appVersion`), `--local-image <repository>:<tag>` (`KMS_LOCAL_IMAGE`, loads from the local Docker daemon into Minikube with `image.pullPolicy=Never`; mutually exclusive with `--image-tag`).
+- **Prerequisites:** vendor library and configuration installed by `.github/reusable_scripts/prepare_<model>.sh`, plus `PROTECCIO_PASSWORD`/`PROTECCIO_SLOT` or `CRYPT2PAY_PASSWORD` (and `OVPN_CONF` when Crypt2pay is reachable only over OpenVPN; locally `~/.cosmian/<model>.sh` is sourced when present). Image-loading unit checks run without a cluster or HSM via `python3 .mise/scripts/test/k8s/test_k8s_hsm_images.py`.
+- **Checks:** (1) builds the vendor client image in Minikube, creates config/password Secrets and installs `charts/cosmian-kms` (`ghcr.io/cosmian/kms-fips` with FIPS `/version` assertion or `ghcr.io/cosmian/kms`); (2) creates an `hsm::<slot>::…` AES key via `ckms` in the KMS pod and round-trips AES-GCM (non-FIPS) or AES-CBC plus expected AES-GCM rejection (FIPS); (3) on Crypt2pay, deletes the pod and decrypts again through the PVC-persisted objects directory; (4) destroys the HSM key even on failure.
+- The FIPS test expects GCM rejection because these vendor clients do not supply the required HSM-generated IV; the CBC round trip checks deployment only and is not an application encryption recommendation.
+- **In CI:** runs in the `test-k8s-hsm` job of `.github/workflows/packaging-docker.yml` (`--local-image` from `nix-docker-image`). It shares each HSM's concurrency group with the `hsm:*` legs of `.github/workflows/test_all.yml`.
+
+#### Architecture Overview
+
+```mermaid
+graph TB
+    subgraph HostK8sHsm["Host / CI runner"]
+        Guide["HSM Helm guide<br/>proteccio.md /<br/>crypt2pay.md"]
+        VendorLib["Vendor PKCS#11<br/>/lib and /etc"]
+    end
+
+    subgraph MinikubeHsm["Minikube cluster"]
+        ClientImg["Vendor client<br/>init image"]
+        KmsHsmPod["KMS Pod<br/>Helm chart + PVC"]
+    end
+
+    subgraph LiveHsm["Live Hardware HSM"]
+        HsmBox["Proteccio or<br/>Crypt2pay HSM"]
+    end
+
+    Guide --> ClientImg
+    Guide --> KmsHsmPod
+    VendorLib --> ClientImg
+    ClientImg --> KmsHsmPod
+    KmsHsmPod --> HsmBox
+```
+
+#### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    participant Task as test:k8s:hsm
+    participant Doc as HSM doc guide
+    participant Cluster as Minikube + Helm
+    participant Pod as KMS Pod + ckms
+    participant HSM as Live HSM
+
+    Task->>Doc: extract Dockerfile, values, PVC
+    Task->>Cluster: build client image + load KMS image
+    Task->>Cluster: create Secrets + helm upgrade --install
+    Pod->>HSM: connect via PKCS#11 (OpenVPN if needed)
+    Task->>Pod: ckms create AES key + encrypt/decrypt
+    Pod->>HSM: PKCS#11 crypto round-trip
+    HSM-->>Pod: ciphertext / plaintext
+    alt Crypt2pay persistence check
+        Task->>Cluster: delete pod, wait ready, decrypt again
+    end
+    Task->>Pod: destroy HSM test key + helm uninstall
+```
+
+---
+
 ## 12. Web UI & WASM
 
-**Tasks:** `test:ui`, `test:ui-auth`, `test:ui-oidc`, `test:ui-saml`, `test:wasm`
+**Tasks:** `test:ui:standard`, `test:ui:auth`, `test:ui:oidc`, `test:ui:saml`, `test:ui:wasm`
 
-**Orchestrator:** `test:ui` (runs standard + auth + OIDC + SAML sequentially). The auth suite is skipped in FIPS mode (the auth-verifier is not FIPS-aware) or when the `authentication` submodule is absent; the OIDC suite needs Auth0 secrets and skips cleanly without them; the SAML suite is skipped in FIPS mode, when no Docker daemon is available, or when the `authentication` submodule is absent.
+**Orchestrator:** `test:ui` runs the five suites above, each on its own (they are also separate CI legs). The auth and SAML suites are non-FIPS only (the auth-verifier is not FIPS-aware) and are skipped when the `authentication` submodule is absent; the SAML suite also needs a running Docker daemon; the OIDC suite needs Auth0 secrets and skips cleanly without them.
 
-**SAML single sign-on:** `test:ui-saml` (also run by `test:ui`; also available standalone; needs Docker with Docker Hub access, Nix, and the `authentication` submodule). It starts Keycloak (SAML IdP) and nginx in Docker on one HTTPS origin (`https://localhost:8443`) with `.mise/scripts/test/saml_sso/stack.sh`, runs the Auth Verifier SAML build (SAML SP) on the host with `cargo run -p auth_verifier --features saml` inside the authentication repo's own `nix-shell` (it provides xmlsec; the first run builds it and takes several minutes), runs the KMS on the host, and drives the whole browser flow with Playwright (`ui/tests/e2e-saml/`). It checks the IdP login, the `_ea_` cookie attributes, KMIP calls authenticated by the cookie (owner = SAML user), the content-type CSRF guard, rejection of another realm's session, and logout revocation. Fixed host ports: 8443, 8444, 9443, 9998.
+**Auth Verifier login:** `test:ui:auth` loads the paired `test_data/configs/auth_verifier/ui_auth.toml` and `test_data/configs/server/auth/ui_auth.toml` fixtures. It uses the Auth Verifier admin API to provision realm `kms` and user `kms-user` (`change_me`, test only), then exercises UI and Rust login flows as that non-admin user. Admin-realm tokens are never used to authenticate to KMS.
+
+**Windows standard E2E:** `test_ui.ps1` disables the embedded UI for the test KMS. Vite serves the UI and exercises the fallback menu when `/ui/config` is absent, regardless of local KMS installations.
+
+**SAML single sign-on:** `test:ui:saml` (also run by `test:ui`; also available standalone; needs Docker with Docker Hub access, Nix, and the `authentication` submodule). It starts Keycloak (SAML IdP) and nginx in Docker on one HTTPS origin (`https://localhost:8443`) with `.mise/scripts/test/ui/saml_sso/stack.sh`, runs the Auth Verifier SAML build (SAML SP) on the host with `cargo run -p auth_verifier --features saml` inside the authentication repo's own `nix-shell` (it provides xmlsec; the first run builds it and takes several minutes), runs the KMS on the host, and drives the whole browser flow with Playwright (`ui/tests/e2e-saml/`). It checks the IdP login, the `_ea_` cookie attributes, KMIP calls authenticated by the cookie (owner = SAML user), the content-type CSRF guard, rejection of another realm's session, and logout revocation. Fixed host ports: 8443, 8444, 9443, 9998.
 
 ### Architecture Overview
 
@@ -1416,7 +1894,7 @@ graph TB
     Playwright2 --> |automate browser| React
 ```
 
-### Sequence Diagram (`test:ui` orchestrator)
+### Sequence Diagram (`test:ui:standard`, `test:ui:auth`, `test:ui:oidc`)
 
 ```mermaid
 sequenceDiagram
@@ -1428,14 +1906,14 @@ sequenceDiagram
 
     Test->>Nix: ensure_nix_shell WITH_WASM=1
     Test->>KMS: build + start
-    Test->>Auth: build + start auth-verifier
-    Test->>PW: run standard E2E suite
+    Test->>PW: run standard E2E suite (ui:standard)
     PW->>KMS: create keys, objects, certificates
     KMS-->>PW: responses
-    Test->>PW: run auth E2E suite
+    Test->>Auth: build + start auth-verifier (ui:auth)
+    Test->>PW: run auth E2E suite (ui:auth)
     PW->>Auth: login flow
     Auth-->>PW: JWT tokens
-    Test->>PW: run OIDC E2E suite
+    Test->>PW: run OIDC E2E suite (ui:oidc)
     PW->>KMS: OIDC callback flow
     KMS-->>PW: session cookie
 ```
@@ -1464,11 +1942,15 @@ sequenceDiagram
 
 ## 13. Docker, Helm & Packaging
 
-**Tasks:** `test:docker`, `test:helm`, `test:k8s:kms-image`, `test:k8s:operator-image`, `test:k8s:csi-provider-image`
+**Tasks:** `test:pkg:docker`, `test:db:upgrade`, `test:k8s:helm`, `test:k8s:kms-image`, `test:k8s:operator-image`, `test:k8s:csi-provider-image`
 
-### `test:docker`
+The Kubernetes image and live-HSM smoke deployments also explicitly set `kms.insecureAllowUnauthenticated=true`; the image and chart do not opt in by default. The Alpine package smoke script ([`test_alpine_musl.sh`](../../scripts/test/pkg/test_alpine_musl.sh)) passes `KMS_INSECURE_ALLOW_UNAUTHENTICATED=true` to its temporary container, whose published port is loopback-only.
 
-**Description:** Docker image smoke tests. Does **not** build an image: it exports `KMS_TLS_CONFIG_FLAVOR` (`fips` or `non_fips`, derived from `--variant`) and runs `.mise/scripts/test/test_docker_image.sh`, which starts the already-built and already-loaded image named by `DOCKER_IMAGE_NAME` through `docker compose -f .mise/scripts/docker-compose.yml up -d --wait`, probes TLS with `openssl s_client`, drives the stack with `ckms` (run through `cargo run -p ckms`), and checks the FIPS/non-FIPS variant reported by `/version`. The image itself is produced beforehand (Nix build via `mise run build:docker --load`, or the packaging CI workflow).
+### `test:pkg:docker`
+
+**Description:** Docker image smoke tests. Does **not** build an image: it exports `KMS_TLS_CONFIG_FLAVOR` (`fips` or `non_fips`, derived from `--variant`) and runs `.mise/scripts/test/pkg/test_docker_image.sh`, which starts the already-built and already-loaded image named by `DOCKER_IMAGE_NAME` through `docker compose -f .mise/scripts/docker-compose.yml up -d --wait`, probes TLS with `openssl s_client`, drives the stack with `ckms` (run through `cargo run -p ckms`), and checks the FIPS/non-FIPS variant reported by `/version`. The image itself is produced beforehand (Nix build via `mise run build:docker --load`, or the packaging CI workflow).
+
+The no-config and non-root smoke containers explicitly set `KMS_INSECURE_ALLOW_UNAUTHENTICATED=true`. A configuration file (`-c`/`COSMIAN_KMS_CONF`) ignores environment variables, so the config-based services and scripts carry `insecure_allow_unauthenticated = true` under `[http]` instead: the `bench_helpers.sh` servers in their generated TOML, `test_xks.sh` via the `test_data/aws_xks/aws_xks.toml` fixture, and `kms-with-conf` in a temporary copy of the shipped `pkg/kms.toml` made by `test_docker_image.sh`. Other no-auth compose services use development opt-ins in their `test_data` fixtures; authenticated services retain their authentication.
 
 #### Architecture Overview
 
@@ -1496,7 +1978,7 @@ graph TB
 
 ```mermaid
 sequenceDiagram
-    participant Task as test:docker task
+    participant Task as test:pkg:docker task
     participant Script as test_docker_image.sh
     participant Compose as docker compose
     participant KMS as KMS containers
@@ -1519,9 +2001,11 @@ sequenceDiagram
 
 ---
 
-### `test:helm`
+### `test:k8s:helm`
 
 **Description:** Helm chart lint, template validation, and optional E2E deployment on a live Kubernetes cluster.
+
+The optional live E2E deployment explicitly sets `kms.insecureAllowUnauthenticated=true` for the temporary test instance; static rendering still checks the secure default (`false`). Static rendering checks the default `Recreate` update strategy (with `rollingUpdate: null`) and a `RollingUpdate` override.
 
 #### Architecture Overview
 
@@ -1557,7 +2041,7 @@ sequenceDiagram
     Test->>Helm: helm lint --strict
     Helm->>Chart: validate structure
     Chart-->>Helm: OK
-    Test->>Helm: helm template (defaults, TLS, Ingress, minimal, NetworkPolicy)
+    Test->>Helm: helm template (defaults, update strategy, TLS, Ingress, minimal, NetworkPolicy)
     Helm->>Chart: render manifests
     Chart-->>Helm: valid YAML
     alt --e2e
@@ -1574,31 +2058,99 @@ sequenceDiagram
 
 ---
 
-## 14. Miscellaneous
+### `test:k8s:kms-image`
 
-### `test:vectors-rekey`
+**Description:** KMS server Docker image smoke test in a live Minikube pod (`test-k8s-kms-pod` job in `.github/workflows/packaging-docker.yml` across `{fips, non-fips} × {amd64, arm64}`). Regression guard for issue `#1132` (missing `/etc` files when running under the Helm chart's non-root security context).
 
-**Description:** Generate ReKey and ReKeyKeyPair test vectors into `test_data/`.
+- **Flags & env:** `-v --variant <fips|non-fips>` (default `fips`); requires `DOCKER_IMAGE_NAME` (an image already loaded in the host Docker daemon, saved to a tarball and loaded into Minikube).
+- **Checks:** (1) one-shot `/etc` validation pod asserting `/etc/passwd`, `/etc/group`, `/etc/nsswitch.conf`, `/etc/ssl/certs/ca-bundle.crt` and `/etc/cosmian` exist; (2) full `charts/cosmian-kms` deployment with `runAsNonRoot` (UID `1000`) and `readOnlyRootFilesystem`; (3) HTTP `/version` probe over `kubectl port-forward`.
 
 #### Sequence Diagram
 
 ```mermaid
 sequenceDiagram
-    participant Test as vectors-rekey script
-    participant Script2 as generate_rekey_vectors.sh
-    participant Data as test_data/
+    participant Task as test:k8s:kms-image
+    participant Cluster as Minikube cluster
+    participant Pod as Check + Helm KMS Pod
 
-    Test->>Script2: execute
-    Script2->>Data: write ReKey vectors
-    Script2->>Data: write ReKeyKeyPair vectors
-    Data-->>Test: files created
+    Task->>Cluster: docker save + minikube image load
+    Task->>Pod: run kms-etc-check pod (/etc files)
+    Pod-->>Task: Succeeded
+    Task->>Cluster: helm upgrade --install charts/cosmian-kms
+    Cluster->>Pod: start non-root KMS pod
+    Task->>Pod: port-forward + GET /version
+    Pod-->>Task: HTTP 200
+    Task->>Cluster: delete check pod + k8s_teardown
 ```
 
 ---
 
-### `test:load-balancer`
+### `test:k8s:operator-image` and `test:k8s:csi-provider-image`
 
-**Description:** nginx load-balancer graceful shutdown test. Runs three KMS containers (`kms1`..`kms3`, sharing one PostgreSQL) behind `nginx-load-balancer` from `.mise/scripts/docker-compose.yml` and checks that `/health` through nginx stays 200 while at least one backend is up, answers 502/504 with none, and recovers to 200 once the backends are restored. The same script also runs at the end of `test:docker`.
+**Description:** Standalone Minikube pod smoke tests for the Nix-built Kubernetes Operator (`result-k8s-operator-image` → `cosmian-kms-operator`, CI job `k8s-operator-image`) and Secrets Store CSI Provider (`result-k8s-csi-provider-image` → `cosmian-kms-csi-provider`, CI job `k8s-csi-provider-image`) images in `.github/workflows/packaging-docker.yml` (`amd64` and `arm64`). Each task builds its Nix image tarball when `result-k8s-*-image` is absent, loads it into Minikube with `imagePullPolicy=Never`, runs a one-shot pod invoking `--help`, asserts clean container termination, and deletes the pod.
+
+#### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    participant Task as k8s:*-image task
+    participant Nix as build:k8s-*-image
+    participant Cluster as Minikube cluster
+    participant Pod as Smoke-test Pod
+
+    alt result-k8s-*-image absent
+        Task->>Nix: build Nix image tarball
+    end
+    Task->>Cluster: minikube image load tarball
+    Task->>Pod: kubectl run --image-pull-policy=Never -- --help
+    Pod-->>Task: phase Succeeded
+    Task->>Cluster: kubectl delete pod
+```
+
+---
+
+## 14. Miscellaneous
+
+### `dev:vectors-rekey`
+
+**Description:** Generate ReKey and ReKeyKeyPair test vectors into `test_data/`.
+
+#### Architecture Overview
+
+```mermaid
+graph LR
+    Task["dev:vectors-rekey"] --> Gen["generate_rekey_vectors.sh"]
+    Gen --> Scratch["scratch dir<br/>mktemp"]
+    Scratch --> |"add only vectors that do not exist yet"| Vectors["test_data/vectors"]
+```
+
+#### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    participant Task as vectors-rekey task
+    participant Gen as generate_rekey_vectors.sh
+    participant Scratch as scratch dir
+    participant Vectors as test_data/vectors
+
+    Task->>Gen: execute
+    Gen->>Scratch: write ReKey and ReKeyKeyPair vectors
+    loop each generated vector
+        Gen->>Vectors: exists?
+        alt missing
+            Gen->>Vectors: copy the new vector
+        else present
+            Gen-->>Gen: keep the curated vector untouched
+        end
+    end
+    Gen-->>Task: N added, M existing left untouched
+```
+
+---
+
+### `test:pkg:load-balancer`
+
+**Description:** nginx load-balancer graceful shutdown test. Runs three KMS containers (`kms1`..`kms3`, sharing one PostgreSQL) behind `nginx-load-balancer` from `.mise/scripts/docker-compose.yml` and checks that `/health` through nginx stays 200 while at least one backend is up, answers 502/504 with none, and recovers to 200 once the backends are restored. The same script also runs at the end of `test:pkg:docker`.
 
 #### Architecture Overview
 
@@ -1645,6 +2197,26 @@ sequenceDiagram
     Test->>Nginx: poll GET /health (up to 20 s)
     Nginx-->>Test: 200 (recovered)
 ```
+
+---
+
+### `test:db:upgrade`
+
+**Description:** Live cross-version database upgrade, restart idempotence, and pre-upgrade backup restore verification, across SQLite, PostgreSQL, MySQL and (in `non-fips` mode) Redis-findex. One gate process per backend runs in parallel.
+
+- Default: every release >= 5.9.0 (Docker images `ghcr.io/cosmian/kms-fips:<ver>` in `fips` mode, `ghcr.io/cosmian/kms:<ver>` in `non-fips` mode) is upgraded to this branch's cargo-built server (`--old-version all`). `--old-version nightly` tests `5.9.0`, the latest release (`N-1`) and 2 deterministic round-robin middle releases.
+- `--new-image` (or `DOCKER_IMAGE_NAME`) replaces the branch build by a candidate Docker image.
+- `--old-kms <path>` replaces the release images by one local binary (>= 5.17.0); with `--new-kms` this is the SQLite upgrade/downgrade proof of `/kms-db-compat`.
+- 4 phases per cell: seed the old server, verify on the candidate (plus mutation), verify after a candidate restart, verify the untouched cold backup with the old server. For old releases >= 5.30.0, a `compatible-rollback` phase runs between the candidate restart and the restore: the old server starts on the candidate-written database and must serve it unchanged (patch rollback inside the compatibility window).
+- With `ckms` (always, in the task), each cell also creates an AES-256 key encryption key (`upgrade-gate-kek`) on the old server, restarts it with that KEK configured (the `key_encryption_key` positional argument) and fills it again (`populate-kek`), so those objects are wrapped at rest. The candidate, its restart and the restore-phase old server all run with the same KEK, and verify those objects; the candidate also creates KEK-wrapped objects (`populate-new`). Exporting a wrapped private key in a requested format is refused by every release, so those Get/Export calls are recorded as SKIP.
+- Release images before 5.17.0 only accept a PKCS#12 server identity; Redis releases before 5.29.0 may leave a Findex tag that the stored record lost, which `populate_db.sh verify --legacy-locate` tolerates.
+- Redis-findex databases written before 5.12.0 are refused by design and skipped.
+- `.mise/scripts/test/db/populate_db.sh` (bash + `ckms` + curl) fills each old DB with every object kind and operation and re-verifies it; per-version coverage lands in `coverage-<backend>[-new].tsv`.
+- CI: the `db:upgrade` leg (`ci-paths.toml`) runs every release on schedule, tag and dispatch only, never on PRs; the `packaging-docker.yml` image gate runs `--new-image ... --old-version nightly`.
+
+Each cell seeds the database through `/kmip/2_1` and `/access/grant` over mTLS. `verify_db_upgrade.py seed` uses the same recipes for the deterministic `mig_*`/`bulk_*` set and seeded-random `rnd_*` layer, validates the old server, and writes one snapshot containing attributes, user tags, material digests, grants, Locate results, ciphertexts, signatures, and explicit optional-feature skips. `verify` checks the candidate and its restart; post-upgrade canary data is added to that snapshot without changing the pre-upgrade expectations. The old server then checks the untouched cold backup, including the canary's absence.
+
+`--seed` and `--random-count` retain reproducible population. A missing response field, malformed tag, transport failure, or HTTP 500 fails the gate rather than reducing coverage. The serial-tag API assertion remains SQL-only; Redis serial-tag backfills are covered by the Redis migration fixture tests in the following stack layer.
 
 ---
 

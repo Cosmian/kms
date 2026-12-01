@@ -9,10 +9,15 @@
 //!   `DELETE /keys/{name}`             — delete transit key
 //!   `POST   /sign/{name}/{alg}`       — sign (prehashed)
 //!
+//! Encryption routes (`encrypt`, `decrypt`, `keys/{name}/rotate`) live in
+//! [`super::transit_encryption`].
+//!
 //! Key names are stored in the KMS as user tags `vault_transit:{name}`.
-//! Each transit key is an asymmetric key pair (`PrivateKey` + `PublicKey`).
+//! A signing transit key is an asymmetric key pair (`PrivateKey` + `PublicKey`);
+//! an `aes256-gcm96` encryption key is one `SymmetricKey` per key version.
 //!
 //! Supported key types:
+//!   - `aes256-gcm96` — AES-256-GCM encryption key (FIPS + non-FIPS; Vault default)
 //!   - `ecdsa-p256`  — EC P-256 (FIPS + non-FIPS)
 //!   - `ecdsa-p384`  — EC P-384 (FIPS + non-FIPS)
 //!   - `rsa-2048`    — RSA 2048 (FIPS + non-FIPS)
@@ -34,12 +39,12 @@ use cosmian_kms_server_database::reexport::{
         kmip_2_1::{
             kmip_attributes::Attributes,
             kmip_objects::ObjectType,
-            kmip_operations::{Destroy, Revoke, Sign},
+            kmip_operations::{Destroy, Operation, Revoke, Sign},
             kmip_types::{
                 CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm,
                 LinkType, LinkedObjectIdentifier, RecommendedCurve, UniqueIdentifier,
             },
-            requests::{create_ec_key_pair_request, create_rsa_key_pair_request},
+            requests::{EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request},
         },
     },
     cosmian_kms_crypto::openssl::kmip_public_key_to_openssl,
@@ -50,10 +55,16 @@ use time::format_description::well_known::Rfc3339;
 use zeroize::Zeroizing;
 
 use crate::{
-    core::KMS,
+    core::{KMS, operations::algorithm_policy::enforce_kmip_algorithm_policy_for_request},
     error::KmsError,
     result::KResult,
-    routes::spire::error::{SpireApiError, SpireResult},
+    routes::spire::{
+        error::{SpireApiError, SpireResult},
+        transit_encryption::{
+            AES256_GCM96, create_symmetric_version, find_owned_symmetric_versions,
+            symmetric_key_info,
+        },
+    },
 };
 
 /// Tag prefix used to identify transit keys in the KMS object store.
@@ -69,7 +80,8 @@ pub(crate) fn transit_tag_name(name: &str) -> String {
 
 #[derive(Deserialize)]
 pub(crate) struct CreateTransitKeyRequest {
-    #[serde(rename = "type")]
+    /// Vault key type; defaults to `aes256-gcm96`, as in Vault.
+    #[serde(rename = "type", default = "default_key_type")]
     pub key_type: String,
     /// `exportable` is accepted in the JSON body but always forced to `false`.
     #[serde(default)]
@@ -80,6 +92,10 @@ pub(crate) struct CreateTransitKeyRequest {
     /// than silently ignored. SPIRE always sends `0`.
     #[serde(default)]
     pub auto_rotate_period: Option<serde_json::Value>,
+}
+
+fn default_key_type() -> String {
+    AES256_GCM96.to_owned()
 }
 
 /// Per-version metadata returned inside the `keys` map.
@@ -99,10 +115,20 @@ pub(crate) struct TransitKeyInfo {
     pub key_type: String,
     pub exportable: bool,
     pub allow_deletion: bool,
-    /// Always `1` — we don't support in-place Vault-style key versioning.
+    /// Latest key version: always `1` for asymmetric keys, which cannot be rotated.
     pub latest_version: u32,
     /// Map from version number string to key version metadata.
-    pub keys: HashMap<String, TransitKeyVersion>,
+    pub keys: HashMap<String, TransitKeyVersionEntry>,
+}
+
+/// Value of the `keys` map, whose shape depends on the key type (as in Vault).
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum TransitKeyVersionEntry {
+    /// Asymmetric keys: public key and creation time.
+    Asymmetric(TransitKeyVersion),
+    /// Symmetric keys: creation time as a Unix timestamp.
+    Symmetric(i64),
 }
 
 #[derive(Serialize)]
@@ -154,63 +180,24 @@ pub(crate) struct SignTransitResponse {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-// Non-FIPS-only key-type mappings.
-//
-// These are isolated behind function-level `#[cfg(feature = "non-fips")]` (with
-// FIPS-build stubs) so that no feature gate sits inside another function's body,
-// per the cardinal rule in AGENTS.md §4. In a FIPS build the stubs return `None`,
-// making `ed25519`/`ml-dsa-65` genuinely unreachable at compile time.
-
-/// Map an OpenSSL key `Id` to a non-FIPS transit key type (`ed25519`).
-#[cfg(feature = "non-fips")]
-fn nonfips_transit_key_type_from_pkey_id(id: openssl::pkey::Id) -> Option<&'static str> {
+/// Map an OpenSSL key `Id` to a transit key type (`ed25519`).
+fn transit_key_type_from_pkey_id(id: openssl::pkey::Id) -> Option<&'static str> {
     (id == openssl::pkey::Id::ED25519).then_some("ed25519")
 }
 
-/// FIPS-build stub: no non-FIPS key `Id` mapping exists.
-#[cfg(not(feature = "non-fips"))]
-const fn nonfips_transit_key_type_from_pkey_id(_id: openssl::pkey::Id) -> Option<&'static str> {
-    None
-}
-
-/// Map a KMIP `RecommendedCurve` to a non-FIPS transit key type (`ed25519`).
-#[cfg(feature = "non-fips")]
-fn nonfips_transit_key_type_from_curve(curve: Option<RecommendedCurve>) -> Option<&'static str> {
+/// Map a KMIP `RecommendedCurve` to a transit key type (`ed25519`).
+fn transit_key_type_from_curve(curve: Option<RecommendedCurve>) -> Option<&'static str> {
     matches!(curve, Some(RecommendedCurve::CURVEED25519)).then_some("ed25519")
 }
 
-/// FIPS-build stub: no non-FIPS curve mapping exists.
-#[cfg(not(feature = "non-fips"))]
-const fn nonfips_transit_key_type_from_curve(
-    _curve: Option<RecommendedCurve>,
-) -> Option<&'static str> {
-    None
-}
-
-/// Map a KMIP `CryptographicAlgorithm` to a non-FIPS transit key type (`ml-dsa-65`).
-#[cfg(feature = "non-fips")]
-fn nonfips_transit_key_type_from_alg(alg: Option<CryptographicAlgorithm>) -> Option<&'static str> {
+/// Map a KMIP `CryptographicAlgorithm` to a transit key type (`ml-dsa-65`).
+fn transit_key_type_from_alg(alg: Option<CryptographicAlgorithm>) -> Option<&'static str> {
     matches!(alg, Some(CryptographicAlgorithm::MLDSA_65)).then_some("ml-dsa-65")
 }
 
-/// FIPS-build stub: no non-FIPS algorithm mapping exists.
-#[cfg(not(feature = "non-fips"))]
-const fn nonfips_transit_key_type_from_alg(
-    _alg: Option<CryptographicAlgorithm>,
-) -> Option<&'static str> {
-    None
-}
-
-/// Map a Vault key type string to a non-FIPS `RecommendedCurve` (`ed25519`).
-#[cfg(feature = "non-fips")]
-fn nonfips_curve_from_key_type(key_type: &str) -> Option<RecommendedCurve> {
+/// Map a Vault key type string to a `RecommendedCurve` (`ed25519`).
+fn curve_from_key_type(key_type: &str) -> Option<RecommendedCurve> {
     (key_type == "ed25519").then_some(RecommendedCurve::CURVEED25519)
-}
-
-/// FIPS-build stub: no non-FIPS key type maps to a curve.
-#[cfg(not(feature = "non-fips"))]
-const fn nonfips_curve_from_key_type(_key_type: &str) -> Option<RecommendedCurve> {
-    None
 }
 
 /// Derive the Vault transit key type string from an OpenSSL `PKey<Public>`.
@@ -233,7 +220,7 @@ fn transit_key_type_from_pkey(pkey: &openssl::pkey::PKey<openssl::pkey::Public>)
             Ok(4096) => "rsa-4096",
             _ => "rsa-2048",
         },
-        other => nonfips_transit_key_type_from_pkey_id(other).unwrap_or("ecdsa-p256"),
+        other => transit_key_type_from_pkey_id(other).unwrap_or("ecdsa-p256"),
     }
 }
 
@@ -242,7 +229,11 @@ fn transit_key_type_from_pkey(pkey: &openssl::pkey::PKey<openssl::pkey::Public>)
 /// Used by `GET /keys/{name}` to reconstruct the type from stored metadata.
 fn transit_key_type_from_attrs(attrs: &Attributes) -> &'static str {
     match attrs.cryptographic_algorithm {
-        Some(CryptographicAlgorithm::EC) => {
+        Some(
+            CryptographicAlgorithm::EC
+            | CryptographicAlgorithm::ECDSA
+            | CryptographicAlgorithm::ECDH,
+        ) => {
             let curve = attrs
                 .cryptographic_domain_parameters
                 .as_ref()
@@ -250,14 +241,14 @@ fn transit_key_type_from_attrs(attrs: &Attributes) -> &'static str {
             match curve {
                 Some(RecommendedCurve::P256) => "ecdsa-p256",
                 Some(RecommendedCurve::P384) => "ecdsa-p384",
-                other => nonfips_transit_key_type_from_curve(other).unwrap_or("ecdsa-p256"),
+                other => transit_key_type_from_curve(other).unwrap_or("ecdsa-p256"),
             }
         }
         Some(CryptographicAlgorithm::RSA) => match attrs.cryptographic_length {
             Some(4096) => "rsa-4096",
             _ => "rsa-2048",
         },
-        other => nonfips_transit_key_type_from_alg(other).unwrap_or("ecdsa-p256"),
+        other => transit_key_type_from_alg(other).unwrap_or("ecdsa-p256"),
     }
 }
 
@@ -266,7 +257,7 @@ fn transit_curve_from_key_type(key_type: &str) -> Option<RecommendedCurve> {
     match key_type {
         "ecdsa-p256" => Some(RecommendedCurve::P256),
         "ecdsa-p384" => Some(RecommendedCurve::P384),
-        other => nonfips_curve_from_key_type(other),
+        other => curve_from_key_type(other),
     }
 }
 
@@ -321,10 +312,10 @@ fn rsa_digital_signature_algorithm(
     }
 }
 
-/// Build an `Attributes` filter for finding private keys with a given transit tag.
-fn transit_key_filter(kms: &KMS, name: &str) -> KResult<Attributes> {
+/// Build an `Attributes` filter for finding objects of `object_type` with a given transit tag.
+fn transit_key_filter(kms: &KMS, name: &str, object_type: ObjectType) -> KResult<Attributes> {
     let mut filter = Attributes {
-        object_type: Some(ObjectType::PrivateKey),
+        object_type: Some(object_type),
         ..Default::default()
     };
     filter
@@ -342,12 +333,13 @@ fn transit_key_filter(kms: &KMS, name: &str) -> KResult<Attributes> {
 /// be selected, otherwise that user could make this tenant sign with a key they
 /// control. If legacy duplicates exist, the lowest UID is chosen so that `sign`
 /// and `GET /keys/{name}` always resolve to the same key.
-async fn find_owned_transit_key(
+pub(crate) async fn find_owned_transit_key(
     kms: &KMS,
     user: &UserId,
     name: &str,
 ) -> SpireResult<Option<(String, Attributes)>> {
-    let filter = transit_key_filter(kms, name).map_err(SpireApiError::from)?;
+    let filter =
+        transit_key_filter(kms, name, ObjectType::PrivateKey).map_err(SpireApiError::from)?;
     let mut results = kms
         .database
         .find(Some(&filter), None, user, true, kms.vendor_id())
@@ -377,14 +369,11 @@ fn auto_rotate_disabled(value: Option<&serde_json::Value>) -> bool {
 
 // ── Route handlers ────────────────────────────────────────────────────────────
 
-/// Create a non-FIPS-only transit key (currently ML-DSA-65).
+/// Create an ML-DSA-65 transit key.
 ///
-/// Returns `Some(response)` when `body.key_type` names a non-FIPS key type this
-/// function handles, or `None` to let the caller fall through to the
-/// FIPS-approved key types. Isolated behind a function-level `#[cfg]` so no
-/// feature gate sits inside `create_transit_key`'s body (AGENTS.md §4).
-#[cfg(feature = "non-fips")]
-async fn create_nonfips_transit_key(
+/// Returns `Some(response)` when `body.key_type` is `ml-dsa-65`, or `None` to let the
+/// caller fall through to the other key types.
+async fn create_pqc_transit_key(
     kms: &KMS,
     user: &UserId,
     name: &str,
@@ -406,6 +395,11 @@ async fn create_nonfips_transit_key(
     )
     .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
 
+    enforce_kmip_algorithm_policy_for_request(
+        &kms.params,
+        &Operation::CreateKeyPair(Box::new(create_req.clone())),
+    )
+    .map_err(|e| SpireApiError::BadRequest(e.to_string()))?;
     kms.create_key_pair(create_req, user)
         .await
         .map_err(SpireApiError::from)?;
@@ -415,19 +409,6 @@ async fn create_nonfips_transit_key(
         name.to_owned(),
         body.key_type.clone(),
     )))
-}
-
-/// FIPS-build stub: no non-FIPS transit key types exist.
-#[cfg(not(feature = "non-fips"))]
-#[allow(clippy::unused_async)] // async required to match the non-fips signature awaited by the caller
-async fn create_nonfips_transit_key(
-    _kms: &KMS,
-    _user: &UserId,
-    _name: &str,
-    _body: &CreateTransitKeyRequest,
-    _tags: [&str; 1],
-) -> SpireResult<Option<Json<TransitKeyInfoWrapper>>> {
-    Ok(None)
 }
 
 /// `POST /keys/{name}` — create a new transit signing key.
@@ -518,6 +499,16 @@ async fn create_transit_key_impl(
             transit_key_type_from_attrs(&attrs).to_owned(),
         ));
     }
+    let versions = find_owned_symmetric_versions(&kms, &user, &name).await?;
+    if !versions.is_empty() {
+        debug!("vault transit: key '{name}' already exists, not re-creating");
+        return Ok(Json(symmetric_key_info(name, &versions)));
+    }
+
+    if body.key_type == AES256_GCM96 {
+        create_symmetric_version(&kms, &user, &name, 1).await?;
+        return Ok(key_created_response(name, body.key_type));
+    }
 
     let tag = transit_tag_name(&name);
     let tags = [tag.as_str()];
@@ -530,9 +521,22 @@ async fn create_transit_key_impl(
         // `exportable: false` invariant server-side for *all* API surfaces (KMIP,
         // `ckms`), not just the Vault-compatible HTTP dialect. Signing happens
         // server-side and does not require export, so it is unaffected.
-        let create_req = create_ec_key_pair_request(kms.vendor_id(), None, tags, curve, true, None)
-            .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+        let create_req = create_ec_key_pair_request(
+            kms.vendor_id(),
+            None,
+            tags,
+            curve,
+            EcKeyUsage::Sign,
+            true,
+            None,
+        )
+        .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
 
+        enforce_kmip_algorithm_policy_for_request(
+            &kms.params,
+            &Operation::CreateKeyPair(Box::new(create_req.clone())),
+        )
+        .map_err(|e| SpireApiError::BadRequest(e.to_string()))?;
         kms.create_key_pair(create_req, &user)
             .await
             .map_err(SpireApiError::from)?;
@@ -544,9 +548,8 @@ async fn create_transit_key_impl(
         return Ok(key_created_response(name, body.key_type));
     }
 
-    // ML-DSA (non-FIPS only) — handled by a #[cfg]-gated free function so no
-    // feature gate sits inside this function body.
-    if let Some(resp) = create_nonfips_transit_key(&kms, &user, &name, &body, tags).await? {
+    // ML-DSA-65 transit keys use the PQC key-pair request.
+    if let Some(resp) = create_pqc_transit_key(&kms, &user, &name, &body, tags).await? {
         return Ok(resp);
     }
 
@@ -556,6 +559,11 @@ async fn create_transit_key_impl(
         let create_req = create_rsa_key_pair_request(kms.vendor_id(), None, tags, bits, true, None)
             .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
 
+        enforce_kmip_algorithm_policy_for_request(
+            &kms.params,
+            &Operation::CreateKeyPair(Box::new(create_req.clone())),
+        )
+        .map_err(|e| SpireApiError::BadRequest(e.to_string()))?;
         kms.create_key_pair(create_req, &user)
             .await
             .map_err(SpireApiError::from)?;
@@ -565,13 +573,9 @@ async fn create_transit_key_impl(
     }
 
     Err(SpireApiError::BadRequest(format!(
-        "unsupported transit key type '{}'. Supported: ecdsa-p256, ecdsa-p384, rsa-2048, rsa-4096{}",
-        body.key_type,
-        if cfg!(feature = "non-fips") {
-            ", ed25519, ml-dsa-65"
-        } else {
-            ""
-        }
+        "unsupported transit key type '{}'. Supported: aes256-gcm96, ecdsa-p256, ecdsa-p384, \
+         rsa-2048, rsa-4096, ed25519, ml-dsa-65",
+        body.key_type
     )))
 }
 
@@ -589,9 +593,15 @@ pub(crate) async fn get_transit_key(
     let user = kms.get_user(&req);
     let name = name.into_inner();
 
-    let (_priv_uid, attrs) = find_owned_transit_key(&kms, &user, &name)
-        .await?
-        .ok_or_else(|| SpireApiError::NotFound(format!("transit key '{name}' not found")))?;
+    let Some((_priv_uid, attrs)) = find_owned_transit_key(&kms, &user, &name).await? else {
+        let versions = find_owned_symmetric_versions(&kms, &user, &name).await?;
+        if versions.is_empty() {
+            return Err(SpireApiError::NotFound(format!(
+                "transit key '{name}' not found"
+            )));
+        }
+        return Ok(Json(symmetric_key_info(name, &versions)));
+    };
 
     // Creation timestamp (RFC3339) for the key version map
     let creation_time = attrs
@@ -635,10 +645,10 @@ pub(crate) async fn get_transit_key(
     let mut keys = HashMap::new();
     keys.insert(
         "1".to_owned(),
-        TransitKeyVersion {
+        TransitKeyVersionEntry::Asymmetric(TransitKeyVersion {
             public_key: public_key_pem,
             creation_time,
-        },
+        }),
     );
 
     Ok(Json(TransitKeyInfoWrapper {
@@ -692,24 +702,27 @@ pub(crate) async fn list_transit_keys(
 ) -> SpireResult<Json<TransitKeyListWrapper>> {
     let user = kms.get_user(&req);
 
-    let filter = Attributes {
-        object_type: Some(ObjectType::PrivateKey),
-        ..Default::default()
-    };
-
-    // Owned keys only, consistent with get/sign/delete.
-    let results = kms
-        .database
-        .find(Some(&filter), None, &user, true, kms.vendor_id())
-        .await
-        .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
-
     let mut names = Vec::new();
-    for (_uid, _state, attrs) in results {
-        let tags = attrs.get_tags(kms.vendor_id());
-        for tag in &tags {
-            if let Some(key_name) = tag.strip_prefix(TRANSIT_TAG_PREFIX) {
-                names.push(key_name.to_owned());
+    // Signing keys are private keys; encryption keys are symmetric keys.
+    for object_type in [ObjectType::PrivateKey, ObjectType::SymmetricKey] {
+        let filter = Attributes {
+            object_type: Some(object_type),
+            ..Default::default()
+        };
+
+        // Owned keys only, consistent with get/sign/delete.
+        let results = kms
+            .database
+            .find(Some(&filter), None, &user, true, kms.vendor_id())
+            .await
+            .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+
+        for (_uid, _state, attrs) in results {
+            let tags = attrs.get_tags(kms.vendor_id());
+            for tag in &tags {
+                if let Some(key_name) = tag.strip_prefix(TRANSIT_TAG_PREFIX) {
+                    names.push(key_name.to_owned());
+                }
             }
         }
     }
@@ -731,15 +744,18 @@ pub(crate) async fn delete_transit_key(
     let user = kms.get_user(&req);
     let name = name.into_inner();
 
-    let filter = transit_key_filter(&kms, &name).map_err(SpireApiError::from)?;
-
     // Owned keys only: never revoke/destroy another user's key that merely shares
-    // the tag. All owned duplicates are removed.
-    let results = kms
-        .database
-        .find(Some(&filter), None, &user, true, kms.vendor_id())
-        .await
-        .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+    // the tag. All owned duplicates (and every version of a symmetric key) are removed.
+    let mut results = Vec::new();
+    for object_type in [ObjectType::PrivateKey, ObjectType::SymmetricKey] {
+        let filter = transit_key_filter(&kms, &name, object_type).map_err(SpireApiError::from)?;
+        results.extend(
+            kms.database
+                .find(Some(&filter), None, &user, true, kms.vendor_id())
+                .await
+                .map_err(|e| SpireApiError::InternalError(e.to_string()))?,
+        );
+    }
 
     if results.is_empty() {
         return Err(SpireApiError::NotFound(format!(
@@ -856,9 +872,12 @@ async fn sign_with_transit_key_impl(
             ..Default::default()
         }),
         digested_data,
-        data,
+        data: data.map(Into::into),
         ..Default::default()
     };
+
+    enforce_kmip_algorithm_policy_for_request(&kms.params, &Operation::Sign(sign_req.clone()))
+        .map_err(|e| SpireApiError::BadRequest(e.to_string()))?;
 
     let resp = kms
         .sign(sign_req, &user)
@@ -878,7 +897,10 @@ async fn sign_with_transit_key_impl(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic_in_result_fn)]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result-returning tests assert with assert!/assert_eq!"
+)]
 mod tests {
     use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_0::kmip_types::HashingAlgorithm,
@@ -962,19 +984,12 @@ mod tests {
         assert_eq!(transit_curve_from_key_type("unknown"), None);
     }
 
-    #[cfg(feature = "non-fips")]
     #[test]
     fn curve_from_key_type_maps_ed25519_in_non_fips() {
         assert_eq!(
             transit_curve_from_key_type("ed25519"),
             Some(RecommendedCurve::CURVEED25519)
         );
-    }
-
-    #[cfg(not(feature = "non-fips"))]
-    #[test]
-    fn curve_from_key_type_rejects_ed25519_in_fips() {
-        assert_eq!(transit_curve_from_key_type("ed25519"), None);
     }
 
     #[test]
@@ -1035,6 +1050,15 @@ mod tests {
         // Missing curve defaults to P-256.
         assert_eq!(transit_key_type_from_attrs(&ec_attrs(None)), "ecdsa-p256");
 
+        // Transit keys are created as ECDSA, and keys of earlier versions are ECDH.
+        for algorithm in [CryptographicAlgorithm::ECDSA, CryptographicAlgorithm::ECDH] {
+            let attrs = Attributes {
+                cryptographic_algorithm: Some(algorithm),
+                ..ec_attrs(Some(RecommendedCurve::P384))
+            };
+            assert_eq!(transit_key_type_from_attrs(&attrs), "ecdsa-p384");
+        }
+
         let rsa4096 = Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
             cryptographic_length: Some(4096),
@@ -1049,7 +1073,6 @@ mod tests {
         assert_eq!(transit_key_type_from_attrs(&rsa_default), "rsa-2048");
     }
 
-    #[cfg(feature = "non-fips")]
     #[test]
     fn key_type_from_attrs_maps_non_fips_algorithms() {
         assert_eq!(
@@ -1114,7 +1137,7 @@ mod tests {
         extra::tagging::VENDOR_ID_COSMIAN,
         kmip_objects::ObjectType,
         kmip_operations::Locate,
-        requests::{create_ec_key_pair_request, get_ec_private_key_request},
+        requests::{EcKeyUsage, create_ec_key_pair_request, get_ec_private_key_request},
     };
 
     use crate::{core::KMS, result::KResult, tests::test_utils::test_kms};
@@ -1132,6 +1155,7 @@ mod tests {
             None,
             vec![tag.as_str()],
             RecommendedCurve::P256,
+            EcKeyUsage::Sign,
             true,
             None,
         )?)

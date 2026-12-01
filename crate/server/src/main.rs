@@ -1,14 +1,16 @@
-use std::sync::Arc;
+use std::{io::Write as _, sync::Arc};
 
 use cosmian_kms_server::{
-    config::{ClapConfig, OpenTelemetryConfig, ServerParams, wizard::run_configure_wizard},
+    config::{
+        ClapConfig, OpenTelemetryConfig, ServerParams, secret_flags_on_command_line,
+        wizard::run_configure_wizard,
+    },
     core::KMS,
     openssl_providers::{cpu_features_info, safe_openssl_version_info},
     result::{KResult, KResultHelper},
 };
-use cosmian_logger::{TelemetryConfig, TracingConfig, info, tracing_init};
+use cosmian_logger::{TelemetryConfig, TracingConfig, info, tracing_init, warn};
 use dotenvy::dotenv;
-use tracing::span;
 
 /// Get the default `RUST_LOG` configuration if not set
 fn get_default_rust_log() -> String {
@@ -59,7 +61,10 @@ fn main() {
         // runtime's worker pool, built below, and later the actix-server threads) exists,
         // so nothing can read or write the environment concurrently. Rust's std reads
         // `RUST_MIN_STACK` once, on the first-ever thread spawn, so it must be set here.
-        #[allow(unsafe_code)]
+        #[expect(
+            unsafe_code,
+            reason = "std::env::set_var is unsafe in edition 2024; see SAFETY above"
+        )]
         unsafe {
             std::env::set_var("RUST_MIN_STACK", (16 * 1024 * 1024).to_string());
         }
@@ -116,10 +121,7 @@ async fn run() -> KResult<()> {
 
     if clap_config.print_default_config {
         let commented = ClapConfig::default_config_with_comments()?;
-        #[allow(clippy::print_stdout)]
-        {
-            println!("{commented}");
-        }
+        writeln!(std::io::stdout().lock(), "{commented}")?;
         return Ok(());
     }
 
@@ -197,10 +199,6 @@ async fn run() -> KResult<()> {
         with_ansi_colors: clap_config.logging.ansi_colors,
     });
 
-    // TODO: For an unknown reason, this span never goes to OTLP
-    let span = span!(tracing::Level::TRACE, "kms");
-    let _guard = span.enter();
-
     let (ossl_version, ossl_dir, ossl_number) = safe_openssl_version_info();
     if ossl_number == 0 {
         tracing::error!(
@@ -217,6 +215,15 @@ async fn run() -> KResult<()> {
     );
     info!("OpenSSL version: {ossl_version}, in {ossl_dir}, number: {ossl_number:x}");
     info!("{}", cpu_features_info());
+
+    // Secrets given as flags are visible in the process list: the flag names are logged, never
+    // their values.
+    for flag in secret_flags_on_command_line(std::env::args_os()) {
+        warn!(
+            "secret passed on the command line via {flag}: it is visible in the process list; \
+             use the KMS_* environment variable or the config file"
+        );
+    }
 
     // For an explanation of OpenSSL providers,
     //  https://docs.openssl.org/3.1/man7/crypto/#openssl-providers
@@ -255,7 +262,6 @@ async fn run() -> KResult<()> {
 
 #[cfg(feature = "non-fips")]
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::unwrap_in_result)]
 mod tests {
     use std::path::PathBuf;
 
@@ -290,9 +296,9 @@ mod tests {
                 disable_unwrapped_cache: false,
             },
             socket_server: SocketServerConfig {
-                socket_server_start: false,
-                socket_server_port: 5696,
-                socket_server_hostname: "0.0.0.0".to_owned(),
+                start: false,
+                port: 5696,
+                hostname: "0.0.0.0".to_owned(),
             },
             tls: TlsConfig {
                 tls_p12_file: Some(PathBuf::from("[tls p12 file]")),
@@ -306,16 +312,17 @@ mod tests {
                 hostname: "[hostname]".to_owned(),
                 api_token_id: None,
                 rate_limit_per_second: Some(100),
+                insecure_allow_unauthenticated: false,
                 cors_allowed_origins: None,
                 http_workers: None,
                 jwks_enabled: false,
             },
             proxy: ProxyConfig {
-                proxy_url: Some("https://proxy.example.com:8080".to_owned()),
-                proxy_basic_auth_username: Some("[proxy username]".to_owned()),
-                proxy_basic_auth_password: Some("[proxy password]".to_owned()),
-                proxy_custom_auth_header: None,
-                proxy_exclusion_list: Some(vec!["domain1".to_owned(), "domain2".to_owned()]),
+                url: Some("https://proxy.example.com:8080".to_owned()),
+                basic_auth_username: Some("[proxy username]".to_owned()),
+                basic_auth_password: Some("[proxy password]".to_owned()),
+                custom_auth_header: None,
+                exclusion_list: Some(vec!["domain1".to_owned(), "domain2".to_owned()]),
             },
             idp_auth: IdpAuthConfig {
                 jwt_auth_provider: Some(vec![
@@ -329,32 +336,33 @@ mod tests {
             auth_verifier: AuthVerifierConfig::default(),
             ui_config: UiConfig {
                 enable: true,
-                ui_index_html_folder: Some("[ui index html folder]".to_owned()),
-                ui_session_salt: None,
-                ui_oidc_auth: OidcConfig {
-                    ui_oidc_client_id: Some("[client id]".to_owned()),
-                    ui_oidc_client_secret: Some("[client secret]".to_owned()),
-                    ui_oidc_issuer_url: Some("[issuer url]".to_owned()),
-                    ui_oidc_logout_url: Some("[logout url]".to_owned()),
+                index_html_folder: Some("[ui index html folder]".to_owned()),
+                session_salt: None,
+                oidc_auth: OidcConfig {
+                    client_id: Some("[client id]".to_owned()),
+                    client_secret: Some("[client secret]".to_owned()),
+                    issuer_url: Some("[issuer url]".to_owned()),
+                    logout_url: Some("[logout url]".to_owned()),
                 },
             },
             google_cse_config: GoogleCseConfig {
-                google_cse_enable: false,
-                google_cse_disable_tokens_validation: false,
-                google_cse_incoming_url_whitelist: Some(vec![
+                enable: false,
+                disable_tokens_validation: false,
+                incoming_url_whitelist: Some(vec![
                     "[kacls_url_1]".to_owned(),
                     "[kacls_url_2]".to_owned(),
                 ]),
-                google_cse_migration_key: None,
+                migration_key: None,
+                privileged_users: Some(vec!["[admin_email_1]".to_owned()]),
             },
             azure_ekm_config: AzureEkmConfig {
-                azure_ekm_enable: false,
-                azure_ekm_path_prefix: None,
-                azure_ekm_disable_client_auth: false,
-                azure_ekm_proxy_vendor: String::new(),
-                azure_ekm_proxy_name: String::new(),
-                azure_ekm_ekm_vendor: String::new(),
-                azure_ekm_ekm_product: String::new(),
+                enable: false,
+                path_prefix: None,
+                disable_client_auth: false,
+                proxy_vendor: String::new(),
+                proxy_name: String::new(),
+                ekm_vendor: String::new(),
+                ekm_product: String::new(),
             },
             jwks_endpoint: JwksEndpointConfig::default(),
             kms_public_url: Some("[kms_public_url]".to_owned()),
@@ -364,6 +372,7 @@ mod tests {
             },
             default_username: "[default username]".to_owned(),
             force_default_username: false,
+            region_role: cosmian_kms_server::config::RegionRole::Leader,
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
             kmip_policy: KmipPolicyConfig::default(),
             ms_dke_service_url: Some("[ms dke service url]".to_owned()),
@@ -371,7 +380,6 @@ mod tests {
                 rust_log: Some("info,cosmian_kms=debug".to_owned()),
                 otlp: Some("http://localhost:4317".to_owned()),
                 quiet: false,
-                #[cfg(not(target_os = "windows"))]
                 log_to_syslog: false,
                 rolling_log_dir: Some(PathBuf::from("[rolling log dir]")),
                 rolling_log_name: Some("kms_log".to_owned()),
@@ -389,11 +397,11 @@ mod tests {
             },
             hsm_instances: vec![],
             aws_xks_config: AwsXksConfig {
-                aws_xks_enable: true,
-                aws_xks_region: Some("us-east-1".to_owned()),
-                aws_xks_service: Some("kms-xks-proxy".to_owned()),
-                aws_xks_sigv4_access_key_id: Some("AKIAIOSFODNN7EXAMPLE".to_owned()),
-                aws_xks_sigv4_secret_access_key: Some(
+                enable: true,
+                region: Some("us-east-1".to_owned()),
+                service: Some("kms-xks-proxy".to_owned()),
+                sigv4_access_key_id: Some("AKIAIOSFODNN7EXAMPLE".to_owned()),
+                sigv4_secret_access_key: Some(
                     "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".to_owned(),
                 ),
             },
@@ -410,6 +418,7 @@ mod tests {
 vendor_identification = "cosmian"
 default_username = "[default username]"
 force_default_username = false
+region_role = "leader"
 ms_dke_service_url = "[ms dke service url]"
 info = false
 hsm_model = ""
@@ -448,6 +457,7 @@ tls_cipher_suites = "TLS_AES_256_GCM_SHA384,TLS_AES_128_GCM_SHA256"
 port = 443
 hostname = "[hostname]"
 rate_limit_per_second = 100
+insecure_allow_unauthenticated = false
 
 [proxy]
 proxy_url = "https://proxy.example.com:8080"
@@ -476,6 +486,7 @@ ui_oidc_logout_url = "[logout url]"
 google_cse_enable = false
 google_cse_disable_tokens_validation = false
 google_cse_incoming_url_whitelist = ["[kacls_url_1]", "[kacls_url_2]"]
+google_cse_privileged_users = ["[admin_email_1]"]
 
 [azure_ekm_config]
 azure_ekm_enable = false
@@ -521,15 +532,26 @@ vault_pki_mount = ""
 vault_pki_ca_key_label = ""
 vault_token_cache_ttl_secs = 0
 
+[kv]
+kv_enabled = false
+kv_mount = ""
+kv_ttl_check_interval_secs = 30
+
 [audit]
 enabled = false
 channel_capacity = 0
 trusted_proxy_cidrs = []
 failure_mode = "continue"
+fail_closed = false
+max_backlog = 0
 
 [audit.file]
 
 [audit.postgres]
+
+[audit.checkpoint]
+every_events = 1000
+every_seconds = 300
 
 [crl]
 crl_default_validity_days = 7
@@ -549,7 +571,7 @@ est_require_client_cert = true
 
 [scep]
 scep_enabled = false
-scep_allow_renewal_without_challenge = true
+scep_allow_renewal_without_challenge = false
 "#;
 
         assert_eq!(toml_string.trim(), toml::to_string(&config).unwrap().trim());

@@ -6,5 +6,98 @@
 #USAGE flag "-l --link <link>" env="LINK" help="Linkage type" default="static" {
 #USAGE   choices "static" "dynamic"
 #USAGE }
+#USAGE flag "-d --db <db>" env="DB" help="DB backend (accepted for matrix consistency; loader tests do not use a KMS server DB)" default="sqlite" {
+#USAGE   choices "sqlite" "postgresql" "mysql" "percona" "maria" "redis"
+#USAGE }
+# This task sources credentials and passes PINs through environment assignments.
+set +x
 set -euo pipefail
-exec bash "${MISE_CONFIG_ROOT}/.mise/tasks/test/hsm-crypt2pay" "$@"
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/nix_helpers.sh"
+kms_init_env "${usage_variant:-fips}" "${usage_link:-static}"
+setup_test_logging
+[ "$(uname -s)" = Linux ] || skip_test "Linux only"
+# shellcheck source=/dev/null
+if [ -f "${HOME}/.cosmian/crypt2pay.sh" ]; then source "${HOME}/.cosmian/crypt2pay.sh"; fi
+if ! has_env_vars CRYPT2PAY_PASSWORD; then
+  if [ "${CI:-}" = true ]; then print_error "env CRYPT2PAY_PASSWORD not set (CI secret missing)"; fi
+  skip_test "env CRYPT2PAY_PASSWORD not set"
+fi
+if [ "${CI:-}" != true ]; then
+  has_cmd nix-shell || skip_test "nix-shell not found"
+fi
+if ! has_cmd openvpn; then if [ "${CI:-}" = true ] && [ "$(uname -s)" = Linux ]; then sudo apt-get update -qq && sudo apt-get install -y -qq openvpn; else skip_test "openvpn not installed"; fi; fi
+export WITH_HSM=1
+ensure_nix_shell "${VARIANT}"
+
+C2P_VPN_DIR=""
+C2P_SHIM_DIR=""
+
+cleanup() {
+  if [[ -n "${C2P_VPN_DIR:-}" ]]; then
+    if [[ -f "${C2P_VPN_DIR}/openvpn.pid" ]]; then
+      sudo kill -- "$(sudo cat "${C2P_VPN_DIR}/openvpn.pid")" 2>/dev/null || true
+    fi
+    rm -rf -- "${C2P_VPN_DIR:?}"
+  fi
+  if [[ -n "${C2P_SHIM_DIR:-}" ]]; then
+    rm -rf -- "${C2P_SHIM_DIR:?}"
+  fi
+}
+
+trap cleanup EXIT
+
+print_header "Running Crypt2Pay HSM tests (${VARIANT_NAME})"
+
+# Local dev convenience: CI injects CRYPT2PAY_PASSWORD/OVPN_CONF as secrets;
+# locally, source them from an optional ~/.cosmian/crypt2pay.sh (same
+# convention as bench_prepare_hsm in .mise/lib/bench_helpers.sh).
+if [[ -f "${HOME}/.cosmian/crypt2pay.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${HOME}/.cosmian/crypt2pay.sh"
+fi
+
+# Keep root-created VPN state in a private directory owned by this test run.
+C2P_VPN_DIR="$(mktemp -d)"
+export CRYPT2PAY_OPENVPN_PID_FILE="${C2P_VPN_DIR}/openvpn.pid"
+export CRYPT2PAY_OPENVPN_CONF_FILE="${C2P_VPN_DIR}/openvpn.conf"
+
+# Prepare Crypt2Pay HSM libraries: downloads, extracts, and installs to /lib/.
+bash "${MISE_CONFIG_ROOT}/.github/reusable_scripts/prepare_crypt2pay.sh"
+
+require_cmd cargo
+require_cmd cc
+
+# Disable the vendor's racy cross-process key watcher, as in the simulator task.
+C2P_SHIM_DIR="$(mktemp -d)"
+cc -shared -fPIC -O2 -o "${C2P_SHIM_DIR}/c2p_no_inotify.so" \
+  "${MISE_CONFIG_ROOT}/.mise/scripts/test/hsm/c2p_no_inotify.c"
+
+# CRYPT2PAY_PKCS11_LIB matches the crate constant in crypt2pay_pkcs11_loader.
+# HSM_USER_PASSWORD is read by the Rust test harness.
+# C2P_CONF must point to c2p.xml so the C2P library can find its hardware config.
+# The tests share a token and must not create/delete objects concurrently.
+LD_PRELOAD="${C2P_SHIM_DIR}/c2p_no_inotify.so${LD_PRELOAD:+:${LD_PRELOAD}}" \
+  CRYPT2PAY_PKCS11_LIB=/lib/libpkcs11c2p.so \
+  C2P_CONF=/etc/c2p/c2p.xml \
+  HSM_USER_PASSWORD="${CRYPT2PAY_PASSWORD}" \
+  cargo test \
+  -p crypt2pay_pkcs11_loader \
+  --features crypt2pay \
+  ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
+  -- --nocapture test_hsm_crypt2pay --ignored --test-threads=1
+
+# Start the KMS server with the configured Crypt2Pay HSM KEK.
+LD_PRELOAD="${C2P_SHIM_DIR}/c2p_no_inotify.so${LD_PRELOAD:+:${LD_PRELOAD}}" \
+  CRYPT2PAY_PKCS11_LIB=/lib/libpkcs11c2p.so \
+  C2P_CONF=/etc/c2p/c2p.xml \
+  HSM_MODEL=crypt2pay \
+  HSM_USER_PASSWORD="${CRYPT2PAY_PASSWORD:?CRYPT2PAY_PASSWORD must be set}" \
+  HSM_SLOT_ID="${CRYPT2PAY_SLOT_ID:-1}" \
+  cargo test \
+  -p test_kms_server \
+  ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
+  --lib \
+  -- --ignored --exact hsm_startup_tests::test_startup_with_hsm_kek_crypt2pay
+
+print_success "Crypt2Pay HSM tests completed"

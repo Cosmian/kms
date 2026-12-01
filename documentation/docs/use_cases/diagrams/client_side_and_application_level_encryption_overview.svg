@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="368" viewBox="0 0 820 368" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Application and ckms encryption through the KMS Encrypt and Decrypt API</title>
+  <desc id="d">An application sends KMIP Encrypt and Decrypt requests, optionally batched as BulkData, to the KMS. The ckms client either sends the file to the KMS (server-side) or encrypts it locally with a random DEK and sends only the DEK to be wrapped by a KEK held in the KMS.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="492" y="56" width="296" height="88" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="12" y="16" width="276" height="336" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="24" y="36" fill="#1565c0">CLIENT SIDE</text>
+    <rect class="zone" x="472" y="16" width="336" height="336" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="484" y="36" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M276 80L492 80" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M276 250L432 250Q440 250 440 242L440 116Q440 108 448 108L492 108" marker-end="url(#ah)"/>
+    <path class="edge" d="M276 308L448 308Q456 308 456 300L456 140Q456 132 464 132L492 132" marker-end="url(#ah)"/>
+    <path class="edge" d="M640 144L640 232" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="24" y="56" width="252" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="140" y="63" width="20" height="20"/>
+    <text class="t" x="150" y="101" text-anchor="middle">Application</text>
+    <text class="s" x="150" y="117" text-anchor="middle">KMIP Encrypt / Decrypt</text>
+    <rect x="24" y="232" width="252" height="104" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="140" y="239" width="20" height="20"/>
+    <text class="t" x="150" y="277" text-anchor="middle">ckms CLI</text>
+    <text class="s" x="150" y="293" text-anchor="middle">
+      <tspan x="150">server-side: file data sent</tspan>
+      <tspan x="150" dy="16">client-side: local encryption</tspan>
+      <tspan x="150" dy="16">with a random DEK</tspan>
+    </text>
+    <rect x="492" y="56" width="296" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="492" y="56" width="296" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="630" y="63" width="20" height="20"/>
+    <text class="t" x="640" y="101" text-anchor="middle">Encrypt / Decrypt API</text>
+    <text class="s" x="640" y="117" text-anchor="middle">
+      <tspan x="640">multi-core, async,</tspan>
+      <tspan x="640" dy="16">BulkData batches</tspan>
+    </text>
+    <rect x="492" y="232" width="296" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="630" y="239" width="20" height="20"/>
+    <text class="t" x="640" y="277" text-anchor="middle">Keys held by the KMS</text>
+    <text class="s" x="640" y="293" text-anchor="middle">e.g. 256-bit AES key (KEK)</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="324" y="61" width="100" height="38" rx="9"/>
+    <text class="lbl" x="374" y="77" text-anchor="middle" fill="#1a1a1a">
+      <tspan x="374">KMIP Encrypt</tspan>
+      <tspan x="374" dy="16">or Decrypt</tspan>
+    </text>
+    <rect class="pill" x="301" y="231" width="114" height="38" rx="9"/>
+    <text class="lbl" x="358" y="247" text-anchor="middle" fill="#1a1a1a">
+      <tspan x="358">server-side:</tspan>
+      <tspan x="358" dy="16">file data sent</tspan>
+    </text>
+    <rect class="pill" x="299" y="289" width="142" height="38" rx="9"/>
+    <text class="lbl" x="370" y="305" text-anchor="middle" fill="#1a1a1a">
+      <tspan x="370">client-side:</tspan>
+      <tspan x="370" dy="16">DEK wrapped by KEK</tspan>
+    </text>
+  </g>
+</svg>

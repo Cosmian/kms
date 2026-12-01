@@ -11,11 +11,15 @@ that loads the library, including [Veracrypt](disk_encryption/veracrypt.md),
 [GnuPG smartcard (gnupg-pkcs11-scd)](gnupg/smartcard.md). See those pages for integration-specific
 setup steps.
 
+![PKCS#11 applications load libcosmian_pkcs11, which uses keys managed by the KMS](diagrams/pkcs11_provider_overview.svg)
+
 ## Cryptoki version and interfaces discovery
 
 The library implements the Cryptoki v2.40 function list (`C_GetFunctionList`) and additionally
 implements the Cryptoki v3.0 "interfaces" discovery entry points, `C_GetInterfaceList` and
 `C_GetInterface` (`CK_INFO.cryptokiVersion` is reported as 3.1).
+
+![Cryptoki v3.0 interface discovery on libcosmian_pkcs11](diagrams/pkcs11_provider_interface-discovery.svg)
 
 This is purely **additive**: every consumer that only knows about `C_GetFunctionList` (Cryptoki
 v2.40 style, the previous behavior of this library) keeps working unchanged. A v3.0-aware consumer
@@ -62,6 +66,13 @@ authenticated data (AAD), and tag length:
 `C_Decrypt` expects that same `ciphertext || tag` layout as input — this matches the convention
 used by OpenSSL's and most other PKCS#11 AES-GCM implementations.
 
+A FIPS build of the KMS generates the AES-GCM IV itself and refuses an encryption with the IV of `pIv`
+(FIPS 140-3 IG C.H): there, encrypt with `C_MessageEncryptInit` / `C_EncryptMessage` and
+`CK_GCM_MESSAGE_PARAMS.ivGenerator` = `CKG_GENERATE_RANDOM`, which returns the generated IV in `pIv`. `C_Decrypt`
+is not affected.
+
+![CKM_AES_GCM encryption through libcosmian_pkcs11 and the KMS](diagrams/pkcs11_provider_aes-gcm-sequence.svg)
+
 ```c
 CK_BYTE iv[12] = { /* random IV */ };
 CK_BYTE aad[]  = "context-binding-data";
@@ -76,6 +87,26 @@ C_EncryptInit(session, &mechanism, key_handle);
 /* ciphertext buffer must be at least plaintext_len + 16 bytes (for the appended tag) */
 C_Encrypt(session, plaintext, plaintext_len, ciphertext, &ciphertext_len);
 ```
+
+### `CKM_AES_CMAC` and `CKM_AES_GMAC`
+
+Both are sign/verify mechanisms for AES keys (16, 24 or 32 bytes), single-part
+(`C_Sign`/`C_Verify`) or multi-part (`C_SignUpdate`/`C_SignFinal` and `C_VerifyUpdate`/`C_VerifyFinal`;
+the provider buffers the data and sends it to the KMS once).
+
+- `CKM_AES_CMAC` takes no parameter and returns the 16-byte tag.
+- `CKM_AES_GMAC` takes a `CK_GCM_PARAMS` with a 12-byte IV (`pIv`/`ulIvLen`), `ulTagBits` = 128 and no
+  AAD (`ulAADLen` = 0): the `C_Sign` data is the authenticated data and the signature is the 16-byte
+  tag. The IV must be unique for every message under one key. A FIPS build of the KMS refuses to sign with a
+  caller IV; verifying with one works.
+
+Both are computed by the KMIP `MAC` operation (the IV of GMAC travels in its `IVCounterNonce` field), as the
+OpenSSL provider's `CMAC` / `GMAC`, so the key needs the `MAC Generate` (sign) and `MAC Verify` (verify)
+usage bits. They are not supported for HSM-resident keys.
+
+`CKA_SIGN` / `CKA_VERIFY` of a secret key report the `MAC Generate` / `MAC Verify` bits only. A key
+created by `C_GenerateKey` gets those bits when its template sets `CKA_SIGN` / `CKA_VERIFY` to true,
+so it can be used with `CKM_AES_CMAC` and `CKM_AES_GMAC`.
 
 ## Backward compatibility
 

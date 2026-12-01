@@ -2,6 +2,8 @@
 
 Deploy Eviden KMS on AWS ECS (Fargate) using either a production-ready setup with an Application Load Balancer (ALB) or a fast, fully managed Express Mode deployment.
 
+![Eviden KMS on AWS ECS: Fargate with ALB, or Express Mode](diagrams/fargate_overview.svg)
+
 ---
 
 ## Overview
@@ -31,22 +33,7 @@ Express Mode  | PoC, demos, quick testing
 
 Traffic flows from the client to the ALB on the public HTTP port, which then routes requests to the private Fargate container on the application port.
 
-```mermaid
-flowchart LR
-    client["Client Station<br/>(KMS CLI)"]
-    subgraph aws["AWS Cloud"]
-        alb["ALB<br/>(Public Subnet)<br/>Listener Port 80"]
-        subgraph ecs["ECS Fargate (Private/Public)"]
-            container["Container<br/>Port 9998"]
-        end
-        sg_alb["Security Group<br/>(SG-ALB)"]
-        sg_ecs["Security Group<br/>(SG-ECS)"]
-    end
-    client -- "HTTP :80" --> alb
-    alb --> container
-    sg_alb -. controls .-> alb
-    sg_ecs -. controls .-> container
-```
+![AWS Fargate deployment: client, ALB, ECS Fargate container and security groups](diagrams/fargate_alb-architecture.svg)
 
 ## 2. Deployment Steps
 
@@ -182,16 +169,7 @@ Unhealthy targets:
 
 ## Express Mode Architecture
 
-```mermaid
-flowchart LR
-    client["Client (CLI)"]
-    alb["Express ALB"]
-    task["Fargate Task (KMS:9998)"]
-    container["Container"]
-    client -->|HTTPS| alb
-    alb -->|HTTP| task
-    task --> container
-```
+![AWS Express ALB path: client, Express ALB, Fargate task, container](diagrams/fargate_express-alb.svg)
 
 ---
 

@@ -1,19 +1,25 @@
-#![allow(clippy::unwrap_in_result)]
 #[cfg(feature = "non-fips")]
 use std::collections::HashSet;
 #[cfg(feature = "non-fips")]
 use std::sync::Arc;
 
+use cosmian_kms_access::access::Access;
+#[cfg(feature = "non-fips")]
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+    extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+    requests::{create_symmetric_key_kmip_object, import_object_request},
+};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{CryptographicUsageMask, HashingAlgorithm},
+    kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason, HashingAlgorithm},
     kmip_2_1::{
+        KmipOperation,
         kmip_attributes::Attributes,
         kmip_data_structures::{DerivationParameters, KeyMaterial, KeyValue},
         kmip_objects::{Object, ObjectType, SymmetricKey},
         kmip_operations::{Create, DeriveKey, Get},
         kmip_types::{
             CryptographicAlgorithm, CryptographicParameters, DerivationMethod, KeyFormatType,
-            UniqueIdentifier,
+            UniqueIdentifier, UsageLimits, UsageLimitsUnit,
         },
         requests::create_derivation_object_request,
     },
@@ -23,22 +29,30 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{RevocationReason, RevocationReasonCode},
         kmip_2_1::{
-            KmipOperation,
             kmip_data_structures::KeyBlock,
             kmip_objects::{PublicKey, SecretData},
             kmip_operations::{Activate, Decrypt, Destroy, Encrypt, Import, Revoke},
             kmip_types::{CryptographicDomainParameters, LinkType, RecommendedCurve},
-            requests::create_ec_key_pair_request,
+            requests::{EcKeyUsage, create_ec_key_pair_request},
         },
         time_normalize,
     },
     cosmian_kms_crypto::crypto::elliptic_curves::operation::{to_ec_private_key, to_ec_public_key},
 };
+#[cfg(feature = "non-fips")]
 use zeroize::Zeroizing;
 
 #[cfg(feature = "non-fips")]
 use crate::core::KMS;
-use crate::{middlewares::UserId, result::KResult, tests::test_utils::test_kms};
+use crate::{
+    error::KmsError,
+    middlewares::UserId,
+    result::KResult,
+    tests::test_utils::{
+        assert_stored_wrapped_by_kek, https_clap_config, test_kms, test_kms_with_config,
+        test_kms_with_kek, unwrapped_key_bytes,
+    },
+};
 
 /// Helper function to create a symmetric key for testing `DeriveKey` operations
 fn create_base_symmetric_key_request() -> Create {
@@ -74,8 +88,8 @@ async fn test_derive_key_pbkdf2_default() -> KResult<()> {
                 ..CryptographicParameters::default()
             }),
             initialization_vector: None,
-            derivation_data: Some(Zeroizing::new(b"test derivation data".to_vec())),
-            salt: Some(b"test salt".to_vec()),
+            derivation_data: Some(b"test derivation data".to_vec().into()),
+            salt: Some(b"test salt 16 byte".to_vec().into()),
             iteration_count: Some(100_000), // Lower than default for faster testing
         },
         Attributes {
@@ -94,7 +108,7 @@ async fn test_derive_key_pbkdf2_default() -> KResult<()> {
     let derive_response = kms.derive_key(derive_request, &owner).await?;
 
     // Verify the response
-    assert!(!derive_response.unique_identifier.to_string().is_empty());
+    assert_ne!(derive_response.unique_identifier.to_string().len(), 0);
 
     // Retrieve the derived key to verify it was created correctly
     let get_request = Get {
@@ -170,8 +184,8 @@ async fn test_derive_key_pbkdf2_different_hash_algorithms() -> KResult<()> {
                     ..CryptographicParameters::default()
                 }),
                 initialization_vector: None,
-                derivation_data: Some(Zeroizing::new(b"test derivation data".to_vec())),
-                salt: Some(b"test salt".to_vec()),
+                derivation_data: Some(b"test derivation data".to_vec().into()),
+                salt: Some(b"test salt 16 byte".to_vec().into()),
                 iteration_count: Some(10_000), // Lower for faster testing
             },
             Attributes {
@@ -187,7 +201,7 @@ async fn test_derive_key_pbkdf2_different_hash_algorithms() -> KResult<()> {
         );
 
         let derive_response = kms.derive_key(derive_request, &owner).await?;
-        assert!(!derive_response.unique_identifier.to_string().is_empty());
+        assert_ne!(derive_response.unique_identifier.to_string().len(), 0);
 
         // Verify the derived key
         let get_request = Get {
@@ -233,8 +247,8 @@ async fn test_derive_key_hkdf() -> KResult<()> {
                 ..CryptographicParameters::default()
             }),
             initialization_vector: None,
-            derivation_data: Some(Zeroizing::new(b"test info for HKDF".to_vec())),
-            salt: Some(b"HKDF salt".to_vec()),
+            derivation_data: Some(b"test info for HKDF".to_vec().into()),
+            salt: Some(b"HKDF salt".to_vec().into()),
             iteration_count: None, // Not used for HKDF
         },
         Attributes {
@@ -253,7 +267,7 @@ async fn test_derive_key_hkdf() -> KResult<()> {
     let derive_response = kms.derive_key(derive_request, &owner).await?;
 
     // Verify the response
-    assert!(!derive_response.unique_identifier.to_string().is_empty());
+    assert_ne!(derive_response.unique_identifier.to_string().len(), 0);
 
     // Retrieve the derived key to verify it was created correctly
     let get_request = Get {
@@ -274,6 +288,72 @@ async fn test_derive_key_hkdf() -> KResult<()> {
         _ => panic!("Expected SymmetricKey object"),
     }
 
+    Ok(())
+}
+
+/// Regression: the server owns the Usage Limits Count of a derived key. A client Count far
+/// above the Total is reset to the Total in both the stored metadata and the key block.
+#[tokio::test]
+async fn test_derive_key_resets_client_usage_limits_count() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("usage_limits_owner");
+    let base_key_id = kms
+        .create(create_base_symmetric_key_request(), &owner)
+        .await?
+        .unique_identifier;
+
+    let derive_request = DeriveKey::new_single_base(
+        ObjectType::SymmetricKey,
+        base_key_id,
+        DerivationMethod::HKDF,
+        DerivationParameters {
+            cryptographic_parameters: Some(CryptographicParameters {
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..CryptographicParameters::default()
+            }),
+            initialization_vector: None,
+            derivation_data: Some(b"usage limits info".to_vec().into()),
+            salt: Some(b"HKDF salt".to_vec().into()),
+            iteration_count: None,
+        },
+        Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(256),
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+            ),
+            key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+            object_type: Some(ObjectType::SymmetricKey),
+            usage_limits: Some(UsageLimits {
+                usage_limits_unit: UsageLimitsUnit::Object,
+                usage_limits_count: Some(1_000_000_000),
+                usage_limits_total: 4,
+            }),
+            ..Attributes::default()
+        },
+    );
+    let uid = kms
+        .derive_key(derive_request, &owner)
+        .await?
+        .unique_identifier
+        .to_string();
+
+    let owm = kms
+        .database
+        .retrieve_object(&uid)
+        .await?
+        .expect("derived key must be stored");
+    let expected = Some(UsageLimits {
+        usage_limits_unit: UsageLimitsUnit::Object,
+        usage_limits_count: Some(4),
+        usage_limits_total: 4,
+    });
+    assert_eq!(owm.attributes().usage_limits, expected, "stored metadata");
+    assert_eq!(
+        owm.object().attributes()?.usage_limits,
+        expected,
+        "key-block attributes"
+    );
     Ok(())
 }
 
@@ -299,8 +379,8 @@ async fn test_derive_key_from_secret_data() -> KResult<()> {
                 ..CryptographicParameters::default()
             }),
             initialization_vector: None,
-            derivation_data: Some(Zeroizing::new(b"secret data derivation".to_vec())),
-            salt: Some(b"secret salt".to_vec()),
+            derivation_data: Some(b"secret data derivation".to_vec().into()),
+            salt: Some(b"secret salt 16 byte".to_vec().into()),
             iteration_count: Some(50_000),
         },
         Attributes {
@@ -317,7 +397,7 @@ async fn test_derive_key_from_secret_data() -> KResult<()> {
 
     // Perform the derivation
     let derive_response = kms.derive_key(derive_request, &owner).await?;
-    assert!(!derive_response.unique_identifier.to_string().is_empty());
+    assert_ne!(derive_response.unique_identifier.to_string().len(), 0);
     Ok(())
 }
 
@@ -336,6 +416,10 @@ async fn test_derive_key_error_cases() -> KResult<()> {
             cryptographic_usage_mask: Some(
                 CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
                 // Note: Missing DeriveKey usage mask
+            ),
+            // Whole seconds: a sub-second "now" is still in the future for the state check.
+            activation_date: Some(
+                cosmian_kms_server_database::reexport::cosmian_kmip::time_normalize()?,
             ),
             key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
             object_type: Some(ObjectType::SymmetricKey),
@@ -357,8 +441,8 @@ async fn test_derive_key_error_cases() -> KResult<()> {
                 ..CryptographicParameters::default()
             }),
             initialization_vector: None,
-            derivation_data: Some(Zeroizing::new(b"test derivation data".to_vec())),
-            salt: Some(b"test salt".to_vec()),
+            derivation_data: Some(b"test derivation data".to_vec().into()),
+            salt: Some(b"test salt 16 byte".to_vec().into()),
             iteration_count: Some(100_000),
         },
         Attributes {
@@ -375,10 +459,159 @@ async fn test_derive_key_error_cases() -> KResult<()> {
 
     let result = kms.derive_key(derive_request, &owner).await;
     match result {
-        Err(e) => assert!(e.to_string().contains("DeriveKey usage mask")),
+        Err(e) => assert!(e.to_string().contains("DeriveKey usage mask"), "{e}"),
         Ok(_) => panic!("expected error"),
     }
 
+    Ok(())
+}
+
+/// KMIP 2.1 §4.57 / Table 207: only an Active base object can be used to derive a key, and
+/// an unsupported derivation method is `Feature_Not_Supported`.
+#[tokio::test]
+async fn test_derive_key_preactive_base_and_unsupported_method() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_user");
+
+    // A base key with the DeriveKey usage mask but no Activation Date stays Pre-Active.
+    let mut create_request = create_base_symmetric_key_request();
+    create_request.attributes.activation_date = None;
+    let base_key_id = kms.create(create_request, &owner).await?.unique_identifier;
+
+    let derive_with = |method| {
+        DeriveKey::new_single_base(
+            ObjectType::SymmetricKey,
+            base_key_id.clone(),
+            method,
+            DerivationParameters {
+                salt: Some(b"test salt 16 byte".to_vec().into()),
+                iteration_count: Some(1000),
+                ..DerivationParameters::default()
+            },
+            Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(128),
+                object_type: Some(ObjectType::SymmetricKey),
+                ..Attributes::default()
+            },
+        )
+    };
+
+    let err = kms
+        .derive_key(derive_with(DerivationMethod::PBKDF2), &owner)
+        .await
+        .expect_err("a Pre-Active base key must be refused");
+    assert!(
+        matches!(
+            err,
+            KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, _)
+        ),
+        "unexpected error: {err}"
+    );
+
+    let err = kms
+        .derive_key(derive_with(DerivationMethod::ENCRYPT), &owner)
+        .await
+        .expect_err("an unsupported derivation method must be refused");
+    assert!(
+        matches!(
+            err,
+            KmsError::Kmip21Error(ErrorReason::Feature_Not_Supported, _)
+        ),
+        "unexpected error: {err}"
+    );
+
+    Ok(())
+}
+
+/// Known answers of the OASIS draft vectors TC-DERIVEKEY-1 (HASH) and TC-DERIVEKEY-2 (HMAC):
+/// SHA-256 over the key, and HMAC-SHA-256 of `0102` under the key, truncated to 128 bits.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_derive_key_hash_and_hmac_known_answers() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_user");
+    let base = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        &hex::decode("00112233445566778899aabbccddeeff").expect("hex"),
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_usage_mask: Some(CryptographicUsageMask::DeriveKey),
+            ..Attributes::default()
+        },
+    )?;
+    let import = import_object_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        base,
+        None,
+        false,
+        false,
+        EMPTY_TAGS,
+    )?;
+    let base_id = kms.import(import, &owner).await?.unique_identifier;
+
+    let derive =
+        |method, derivation_data: Option<&[u8]>, hashing_algorithm: Option<HashingAlgorithm>| {
+            DeriveKey::new_single_base(
+                ObjectType::SymmetricKey,
+                base_id.clone(),
+                method,
+                DerivationParameters {
+                    cryptographic_parameters: hashing_algorithm.map(|h| CryptographicParameters {
+                        hashing_algorithm: Some(h),
+                        ..CryptographicParameters::default()
+                    }),
+                    derivation_data: derivation_data.map(|d| d.to_vec().into()),
+                    ..DerivationParameters::default()
+                },
+                Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(128),
+                    ..Attributes::default()
+                },
+            )
+        };
+    let derived_bytes = async |request: DeriveKey| -> KResult<Vec<u8>> {
+        let uid = kms.derive_key(request, &owner).await?.unique_identifier;
+        let object = kms
+            .get(Get::new(uid, false, None, None), &owner)
+            .await?
+            .object;
+        Ok(object.key_block()?.key_bytes()?.to_vec())
+    };
+
+    let sha256 = Some(HashingAlgorithm::SHA256);
+    assert_eq!(
+        hex::encode(derived_bytes(derive(DerivationMethod::HASH, None, sha256)).await?),
+        "a8faed6abbf35c12a4b26e40f6feb19d"
+    );
+    assert_eq!(
+        hex::encode(derived_bytes(derive(DerivationMethod::HMAC, Some(&[1, 2]), sha256)).await?),
+        "1e15c1f1da233629f770fb0a04a5020e"
+    );
+
+    // HASH needs the hash algorithm and hashes the key or the data, not both; HMAC needs data.
+    for request in [
+        derive(DerivationMethod::HASH, None, None),
+        derive(DerivationMethod::HASH, Some(&[1, 2]), sha256),
+        derive(DerivationMethod::HMAC, None, sha256),
+    ] {
+        let err = kms
+            .derive_key(request, &owner)
+            .await
+            .expect_err("invalid HASH/HMAC parameters must be refused");
+        assert!(
+            matches!(err, KmsError::InvalidRequest(_)),
+            "unexpected error: {err}"
+        );
+    }
+    // A 512-bit key exceeds the SHA-256 output: §6.1.14 requires an error.
+    let mut too_long = derive(DerivationMethod::HASH, None, sha256);
+    too_long.attributes.cryptographic_length = Some(512);
+    kms.derive_key(too_long, &owner)
+        .await
+        .expect_err("a length beyond the digest size must be refused");
     Ok(())
 }
 
@@ -404,7 +637,7 @@ async fn test_derive_key_pbkdf2_missing_salt() -> KResult<()> {
                 ..CryptographicParameters::default()
             }),
             initialization_vector: None,
-            derivation_data: Some(Zeroizing::new(b"test derivation data".to_vec())),
+            derivation_data: Some(b"test derivation data".to_vec().into()),
             salt: None, // Missing salt - should cause error
             iteration_count: Some(100_000),
         },
@@ -432,6 +665,58 @@ async fn test_derive_key_pbkdf2_missing_salt() -> KResult<()> {
     Ok(())
 }
 
+/// A FIPS build refuses PBKDF2 parameters below NIST SP 800-132: a salt under 128 bits or fewer
+/// than 1,000 iterations (the derived key is always at least 112 bits for AES).
+#[cfg(not(feature = "non-fips"))]
+#[tokio::test]
+async fn test_derive_key_pbkdf2_fips_minimums() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_user");
+    let base_key_id = kms
+        .create(create_base_symmetric_key_request(), &owner)
+        .await?
+        .unique_identifier;
+    let derive = |salt: &[u8], iterations: i32| {
+        DeriveKey::new_single_base(
+            ObjectType::SymmetricKey,
+            base_key_id.clone(),
+            DerivationMethod::PBKDF2,
+            DerivationParameters {
+                cryptographic_parameters: Some(CryptographicParameters {
+                    hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                    ..CryptographicParameters::default()
+                }),
+                initialization_vector: None,
+                derivation_data: Some(b"test derivation data".to_vec().into()),
+                salt: Some(salt.to_vec().into()),
+                iteration_count: Some(iterations),
+            },
+            Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(128),
+                cryptographic_usage_mask: Some(
+                    CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+                ),
+                key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+                object_type: Some(ObjectType::SymmetricKey),
+                ..Attributes::default()
+            },
+        )
+    };
+
+    kms.derive_key(derive(&[7; 16], 1000), &owner).await?;
+    for weak in [derive(&[7; 15], 1000), derive(&[7; 16], 999)] {
+        assert!(matches!(
+            kms.derive_key(weak, &owner).await,
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Bad_Cryptographic_Parameters,
+                _
+            ))
+        ));
+    }
+    Ok(())
+}
+
 /// Test non-existent base key
 #[tokio::test]
 async fn test_derive_key_nonexistent_base_key() -> KResult<()> {
@@ -449,8 +734,8 @@ async fn test_derive_key_nonexistent_base_key() -> KResult<()> {
                 ..CryptographicParameters::default()
             }),
             initialization_vector: None,
-            derivation_data: Some(Zeroizing::new(b"test derivation data".to_vec())),
-            salt: Some(b"test salt".to_vec()),
+            derivation_data: Some(b"test derivation data".to_vec().into()),
+            salt: Some(b"test salt 16 byte".to_vec().into()),
             iteration_count: Some(100_000),
         },
         Attributes {
@@ -467,10 +752,131 @@ async fn test_derive_key_nonexistent_base_key() -> KResult<()> {
 
     let result = kms.derive_key(derive_request, &owner).await;
     match result {
-        Err(e) => assert!(e.to_string().contains("failed to retrieve base object")),
+        Err(e) => {
+            assert!(matches!(
+                e,
+                KmsError::Kmip21Error(ErrorReason::Object_Not_Found, _)
+            ));
+            assert!(e.to_string().contains("object not found for identifier"));
+        }
         Ok(_) => panic!("expected error"),
     }
 
+    Ok(())
+}
+
+/// A caller without `DeriveKey` permission gets the same answer as for a missing base key.
+#[tokio::test]
+async fn test_derive_key_without_permission_is_object_not_found() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("derive_owner");
+    let stranger = UserId::from("derive_stranger");
+
+    let base_key_id = kms
+        .create(create_base_symmetric_key_request(), &owner)
+        .await?
+        .unique_identifier;
+
+    let derive_request = DeriveKey::new_single_base(
+        ObjectType::SymmetricKey,
+        base_key_id,
+        DerivationMethod::PBKDF2,
+        DerivationParameters {
+            cryptographic_parameters: Some(CryptographicParameters {
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..CryptographicParameters::default()
+            }),
+            initialization_vector: None,
+            derivation_data: Some(b"test derivation data".to_vec().into()),
+            salt: Some(b"test salt 16 byte".to_vec().into()),
+            iteration_count: Some(100_000),
+        },
+        Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(128),
+            object_type: Some(ObjectType::SymmetricKey),
+            ..Attributes::default()
+        },
+    );
+    let error = kms
+        .derive_key(derive_request, &stranger)
+        .await
+        .expect_err("a user without permission must not derive");
+    assert!(matches!(
+        error,
+        KmsError::Kmip21Error(ErrorReason::Object_Not_Found, _)
+    ));
+    Ok(())
+}
+
+/// `DeriveKey` creates a Managed Object, so with Crypto Officers configured an Operator
+/// needs the `Create` right on top of the `DeriveKey` grant on the base key (#1492 F-037).
+#[tokio::test]
+async fn derive_key_requires_create_permission() -> KResult<()> {
+    let crypto_officer = UserId::from("derive_co@example.com");
+    let owner = UserId::from("derive_owner@example.com");
+    let operator = UserId::from("derive_operator@example.com");
+    let mut config = https_clap_config();
+    config.roles.crypto_officer_users = Some(vec![crypto_officer.to_string()]);
+    let kms = test_kms_with_config(config).await?;
+
+    let grant_create = |user: &UserId| Access {
+        unique_identifier: None,
+        user_id: user.to_string(),
+        operation_types: vec![KmipOperation::Create],
+    };
+    kms.grant_access(&grant_create(&owner), &crypto_officer)
+        .await?;
+    let base_key_id = kms
+        .create(create_base_symmetric_key_request(), &owner)
+        .await?
+        .unique_identifier;
+    kms.grant_access(
+        &Access {
+            unique_identifier: Some(base_key_id.clone()),
+            user_id: operator.to_string(),
+            operation_types: vec![KmipOperation::DeriveKey],
+        },
+        &owner,
+    )
+    .await?;
+
+    let derive_request = DeriveKey::new_single_base(
+        ObjectType::SymmetricKey,
+        base_key_id,
+        DerivationMethod::PBKDF2,
+        DerivationParameters {
+            cryptographic_parameters: Some(CryptographicParameters {
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..CryptographicParameters::default()
+            }),
+            initialization_vector: None,
+            derivation_data: Some(b"test derivation data".to_vec().into()),
+            salt: Some(b"test salt 16 byte".to_vec().into()),
+            iteration_count: Some(100_000),
+        },
+        Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(128),
+            object_type: Some(ObjectType::SymmetricKey),
+            ..Attributes::default()
+        },
+    );
+
+    let error = kms
+        .derive_key(derive_request.clone(), &operator)
+        .await
+        .expect_err("an Operator without the Create right must not derive a key");
+    assert!(
+        matches!(error, KmsError::Unauthorized(_)),
+        "expected Unauthorized, got: {error}"
+    );
+
+    kms.grant_access(&grant_create(&operator), &crypto_officer)
+        .await?;
+    kms.derive_key(derive_request.clone(), &operator).await?;
+
+    kms.derive_key(derive_request, &crypto_officer).await?;
     Ok(())
 }
 
@@ -496,8 +902,8 @@ async fn test_derive_key_missing_cryptographic_length() -> KResult<()> {
                 ..CryptographicParameters::default()
             }),
             initialization_vector: None,
-            derivation_data: Some(Zeroizing::new(b"test derivation data".to_vec())),
-            salt: Some(b"test salt".to_vec()),
+            derivation_data: Some(b"test derivation data".to_vec().into()),
+            salt: Some(b"test salt 16 byte".to_vec().into()),
             iteration_count: Some(100_000),
         },
         Attributes {
@@ -663,8 +1069,8 @@ fn build_hkdf_chacha_request(base_uid: &str, derived_uid: &str) -> DeriveKey {
                 hashing_algorithm: Some(HashingAlgorithm::SHA256),
                 ..CryptographicParameters::default()
             }),
-            derivation_data: Some(Zeroizing::new(b"share-seal/v1".to_vec())),
-            salt: Some(b"share-seal-salt".to_vec()),
+            derivation_data: Some(b"share-seal/v1".to_vec().into()),
+            salt: Some(b"share-seal-salt".to_vec().into()),
             iteration_count: None,
             initialization_vector: None,
         },
@@ -698,24 +1104,28 @@ async fn secret_bytes(kms: &Arc<KMS>, uid: &str) -> KResult<Zeroizing<Vec<u8>>> 
     }
 }
 
+/// RFC 7748 §6.1 shared secret of Alice's private and Bob's public key.
 #[cfg(feature = "non-fips")]
-#[tokio::test]
-async fn test_derive_key_x25519_rfc_7748_vector() -> KResult<()> {
-    let kms = test_kms().await?;
-    let owner = UserId::from("x25519-owner");
+const RFC7748_SHARED_SECRET: &str =
+    "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742";
+
+/// Import the RFC 7748 §6.1 key pair as `alice-private` / `bob-public` for `owner` and derive
+/// their shared secret as `derived_uid`. Returns the UID of the derived key.
+#[cfg(feature = "non-fips")]
+async fn derive_rfc7748_secret(
+    kms: &Arc<KMS>,
+    owner: &UserId,
+    derived_uid: &str,
+) -> KResult<String> {
     let alice_private =
         hex::decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
             .expect("alice private");
     let bob_public =
         hex::decode("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
             .expect("bob public");
-    let expected_shared_secret =
-        hex::decode("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")
-            .expect("shared secret");
-
     import_private_x25519_key(
-        &kms,
-        &owner,
+        kms,
+        owner,
         "alice-private",
         "bob-public",
         &alice_private,
@@ -724,8 +1134,8 @@ async fn test_derive_key_x25519_rfc_7748_vector() -> KResult<()> {
     )
     .await?;
     import_public_x25519_key(
-        &kms,
-        &owner,
+        kms,
+        owner,
         "bob-public",
         "alice-private",
         &bob_public,
@@ -733,21 +1143,29 @@ async fn test_derive_key_x25519_rfc_7748_vector() -> KResult<()> {
         CryptographicUsageMask::KeyAgreement,
     )
     .await?;
-
-    let derived_uid = "derived-rfc7748-secret";
-    let response = kms
+    Ok(kms
         .derive_key(
             build_x25519_derive_request("alice-private", "bob-public", derived_uid),
-            &owner,
+            owner,
         )
-        .await?;
+        .await?
+        .unique_identifier
+        .to_string())
+}
+
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_derive_key_x25519_rfc_7748_vector() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("x25519-owner");
+    let derived_uid = "derived-rfc7748-secret";
     assert_eq!(
-        response.unique_identifier.to_string(),
-        derived_uid.to_owned()
+        derive_rfc7748_secret(&kms, &owner, derived_uid).await?,
+        derived_uid
     );
     assert_eq!(
         secret_bytes(&kms, derived_uid).await?.as_slice(),
-        expected_shared_secret
+        hex::decode(RFC7748_SHARED_SECRET).expect("shared secret")
     );
 
     let private = kms
@@ -806,6 +1224,7 @@ async fn test_derive_key_x25519_can_feed_hkdf_and_chacha20_poly1305() -> KResult
                 )),
                 ["x25519-generated-a"],
                 RecommendedCurve::CURVE25519,
+                EcKeyUsage::SignAndKeyAgreement,
                 true,
                 None,
             )?,
@@ -821,6 +1240,7 @@ async fn test_derive_key_x25519_can_feed_hkdf_and_chacha20_poly1305() -> KResult
                 )),
                 ["x25519-generated-b"],
                 RecommendedCurve::CURVE25519,
+                EcKeyUsage::SignAndKeyAgreement,
                 true,
                 None,
             )?,
@@ -850,6 +1270,16 @@ async fn test_derive_key_x25519_can_feed_hkdf_and_chacha20_poly1305() -> KResult
     let shared_ab = secret_bytes(&kms, "shared-secret-ab").await?;
     let shared_ba = secret_bytes(&kms, "shared-secret-ba").await?;
     assert_eq!(shared_ab.as_slice(), shared_ba.as_slice());
+    // Derived objects start Pre-Active; only Active objects may be derived from (§3.31).
+    for uid in ["shared-secret-ab", "shared-secret-ba"] {
+        kms.activate(
+            Activate {
+                unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
+            },
+            &owner,
+        )
+        .await?;
+    }
 
     let sealing_key_ab = kms
         .derive_key(
@@ -890,12 +1320,12 @@ async fn test_derive_key_x25519_can_feed_hkdf_and_chacha20_poly1305() -> KResult
                     cryptographic_algorithm: Some(CryptographicAlgorithm::ChaCha20Poly1305),
                     ..CryptographicParameters::default()
                 }),
-                data: Some(plaintext.clone()),
-                i_v_counter_nonce: Some(nonce.clone()),
+                data: Some(plaintext.clone().into()),
+                i_v_counter_nonce: Some(nonce.clone().into()),
                 correlation_value: None,
                 init_indicator: None,
                 final_indicator: None,
-                authenticated_encryption_additional_data: Some(aad.clone()),
+                authenticated_encryption_additional_data: Some(aad.clone().into()),
             },
             &owner,
         )
@@ -909,12 +1339,12 @@ async fn test_derive_key_x25519_can_feed_hkdf_and_chacha20_poly1305() -> KResult
                     cryptographic_algorithm: Some(CryptographicAlgorithm::ChaCha20Poly1305),
                     ..CryptographicParameters::default()
                 }),
-                data: encrypt_response.data.clone(),
-                i_v_counter_nonce: Some(nonce.clone()),
+                data: encrypt_response.data.as_ref().map(|d| d.to_vec()),
+                i_v_counter_nonce: Some(nonce.clone().into()),
                 correlation_value: None,
                 init_indicator: None,
                 final_indicator: None,
-                authenticated_encryption_additional_data: Some(aad),
+                authenticated_encryption_additional_data: Some(aad.into()),
                 authenticated_encryption_tag: encrypt_response.authenticated_encryption_tag.clone(),
             },
             &owner,
@@ -980,8 +1410,8 @@ async fn test_derive_key_x25519_can_feed_hkdf_and_chacha20_poly1305() -> KResult
                     cryptographic_algorithm: Some(CryptographicAlgorithm::ChaCha20Poly1305),
                     ..CryptographicParameters::default()
                 }),
-                data: Some(Zeroizing::new(b"again".to_vec())),
-                i_v_counter_nonce: Some(nonce),
+                data: Some(b"again".to_vec().into()),
+                i_v_counter_nonce: Some(nonce.into()),
                 correlation_value: None,
                 init_indicator: None,
                 final_indicator: None,
@@ -1281,14 +1711,14 @@ async fn test_derive_key_x25519_validation_failures_create_no_object() -> KResul
                     recommended_curve: RecommendedCurve::CURVE25519,
                     q_string: bob_public.clone(),
                 },
-                attributes: Some(x25519_import_attributes(
+                attributes: Some(Box::new(x25519_import_attributes(
                     "missing-curve-public",
                     ObjectType::PublicKey,
                     None,
                     CryptographicUsageMask::KeyAgreement,
                     KeyFormatType::TransparentECPublicKey,
                     false,
-                )),
+                ))),
             }),
             cryptographic_algorithm: Some(CryptographicAlgorithm::ECDH),
             cryptographic_length: Some(256),
@@ -1416,5 +1846,204 @@ async fn test_derive_key_asymmetric_not_supported_in_fips() -> KResult<()> {
         "unexpected error: {error}"
     );
 
+    Ok(())
+}
+
+/// With a server key encryption key configured, a PBKDF2-derived key is stored wrapped and
+/// still holds the PBKDF2 output of the unwrapped base key.
+#[tokio::test]
+async fn test_derive_key_pbkdf2_is_wrapped_by_server_kek() -> KResult<()> {
+    let (kms, kek_id) = test_kms_with_kek("kek-owner", https_clap_config).await?;
+    let owner = UserId::from("kek_derive_owner");
+    let base_uid = kms
+        .create(create_base_symmetric_key_request(), &owner)
+        .await?
+        .unique_identifier
+        .to_string();
+    assert_stored_wrapped_by_kek(&kms, &base_uid, &kek_id).await;
+
+    let salt = b"test salt 16 byte".to_vec();
+    let derived_uid = kms
+        .derive_key(
+            DeriveKey::new_single_base(
+                ObjectType::SymmetricKey,
+                UniqueIdentifier::TextString(base_uid.clone()),
+                DerivationMethod::PBKDF2,
+                DerivationParameters {
+                    cryptographic_parameters: Some(CryptographicParameters {
+                        hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                        ..CryptographicParameters::default()
+                    }),
+                    initialization_vector: None,
+                    derivation_data: None,
+                    salt: Some(salt.clone().into()),
+                    iteration_count: Some(10_000),
+                },
+                Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(128),
+                    cryptographic_usage_mask: Some(
+                        CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+                    ),
+                    key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+                    object_type: Some(ObjectType::SymmetricKey),
+                    ..Attributes::default()
+                },
+            ),
+            &owner,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    assert_stored_wrapped_by_kek(&kms, &derived_uid, &kek_id).await;
+
+    let base_bytes = unwrapped_key_bytes(&kms, &base_uid, &owner).await?;
+    let mut expected = [0_u8; 16];
+    openssl::pkcs5::pbkdf2_hmac(
+        &base_bytes,
+        &salt,
+        10_000,
+        openssl::hash::MessageDigest::sha256(),
+        &mut expected,
+    )
+    .map_err(|e| KmsError::CryptographicError(e.to_string()))?;
+    assert_eq!(
+        unwrapped_key_bytes(&kms, &derived_uid, &owner)
+            .await?
+            .as_slice(),
+        expected
+    );
+    Ok(())
+}
+
+/// With a server key encryption key configured, an X25519 shared secret is stored wrapped
+/// and still equals the RFC 7748 §6.1 value.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_derive_key_x25519_is_wrapped_by_server_kek() -> KResult<()> {
+    let (kms, kek_id) = test_kms_with_kek("kek-owner", https_clap_config).await?;
+    let owner = UserId::from("x25519-kek-owner");
+    let derived_uid = "derived-kek-secret";
+    derive_rfc7748_secret(&kms, &owner, derived_uid).await?;
+    assert_stored_wrapped_by_kek(&kms, derived_uid, &kek_id).await;
+    assert_eq!(
+        unwrapped_key_bytes(&kms, derived_uid, &owner)
+            .await?
+            .as_slice(),
+        hex::decode(RFC7748_SHARED_SECRET).expect("shared secret")
+    );
+    Ok(())
+}
+
+/// Builds a `DeriveKey` over `base`, deriving `bits` bits with `method` and SHA-256.
+fn bounded_derive_request(
+    base: UniqueIdentifier,
+    object_type: ObjectType,
+    method: DerivationMethod,
+    iterations: Option<i32>,
+    bits: i32,
+) -> DeriveKey {
+    DeriveKey::new_single_base(
+        object_type,
+        base,
+        method,
+        DerivationParameters {
+            cryptographic_parameters: Some(CryptographicParameters {
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..CryptographicParameters::default()
+            }),
+            initialization_vector: None,
+            derivation_data: Some(b"bounded derivation".to_vec().into()),
+            salt: Some(b"a 16 byte salt!!".to_vec().into()),
+            iteration_count: iterations,
+        },
+        Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(bits),
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+            ),
+            ..Attributes::default()
+        },
+    )
+}
+
+/// The derived length is bounded like a `Create` symmetric key (8..=8192 bits): a client can no
+/// longer make the server allocate `i32::MAX / 8` bytes.
+#[tokio::test]
+async fn test_derive_key_rejects_out_of_range_length() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_user");
+    let base = kms
+        .create(create_base_symmetric_key_request(), &owner)
+        .await?
+        .unique_identifier;
+
+    for bits in [8200, i32::MAX, 0, -8] {
+        let res = kms
+            .derive_key(
+                bounded_derive_request(
+                    base.clone(),
+                    ObjectType::SymmetricKey,
+                    DerivationMethod::HKDF,
+                    None,
+                    bits,
+                ),
+                &owner,
+            )
+            .await;
+        assert!(
+            matches!(
+                res,
+                Err(KmsError::Kmip21Error(
+                    ErrorReason::Invalid_Attribute_Value,
+                    _
+                ))
+            ),
+            "{bits} bits: {res:?}"
+        );
+    }
+
+    kms.derive_key(
+        bounded_derive_request(
+            base,
+            ObjectType::SecretData,
+            DerivationMethod::HKDF,
+            None,
+            8192,
+        ),
+        &owner,
+    )
+    .await?;
+    Ok(())
+}
+
+/// The PBKDF2 cap bounds iterations × output blocks, not only the iteration count.
+#[tokio::test]
+async fn test_derive_key_pbkdf2_total_work_is_capped() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_user");
+    let base = kms
+        .create(create_base_symmetric_key_request(), &owner)
+        .await?
+        .unique_identifier;
+
+    // 512 bits with SHA-256 = 2 blocks: 12M iterations of work.
+    let res = kms
+        .derive_key(
+            bounded_derive_request(
+                base,
+                ObjectType::SymmetricKey,
+                DerivationMethod::PBKDF2,
+                Some(6_000_000),
+                512,
+            ),
+            &owner,
+        )
+        .await;
+    assert!(
+        matches!(&res, Err(KmsError::InvalidRequest(m)) if m.contains("iteration count")),
+        "{res:?}"
+    );
     Ok(())
 }

@@ -1,20 +1,17 @@
-#![allow(deprecated)]
-#![allow(clippy::unwrap_used)]
-#![allow(clippy::expect_used)]
-#![allow(clippy::str_to_string)]
-#![allow(clippy::panic)]
-#![allow(clippy::unwrap_in_result)]
-#![allow(clippy::assertions_on_result_states)]
-#![allow(clippy::panic_in_result_fn)]
-
+#![expect(
+    clippy::panic_in_result_fn,
+    reason = "Result-returning tests assert with assert!/assert_eq!"
+)]
 mod ensure_binary;
 
 #[cfg(all(feature = "non-fips", not(target_os = "windows")))]
 mod access;
 mod attributes;
+mod audit;
 #[cfg(not(target_os = "windows"))]
 #[cfg(feature = "non-fips")]
 mod auth_tests;
+mod bench_cek_switch;
 mod certificates;
 #[cfg(feature = "non-fips")]
 mod cover_crypt;
@@ -29,6 +26,7 @@ mod fpe;
 mod google_cmd;
 mod hash;
 mod hsm;
+mod kv;
 mod login_tests;
 mod mac;
 mod opaque_object;
@@ -36,16 +34,17 @@ mod opaque_object;
 mod pgp;
 #[cfg(not(target_os = "windows"))]
 mod pkcs11;
-#[cfg(feature = "non-fips")]
 mod pqc;
 mod query;
 #[cfg(feature = "non-fips")]
 mod rbac_tests;
 mod rng;
 mod rsa;
+mod secret_backend_tests;
 mod secret_data;
 mod security;
 mod shared;
+mod ssh;
 mod symmetric;
 pub(crate) mod utils;
 mod vendor_id;
@@ -55,7 +54,6 @@ pub(crate) use ensure_binary::ensure_ckms_binary;
 
 // Ensure ckms binary is built when test module loads
 // This runs once before any tests in this module execute
-#[allow(dead_code)]
 static ENSURE_BINARY_ON_LOAD: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
     ensure_ckms_binary();
 });
@@ -69,15 +67,3 @@ fn ensure_binary_built() {
 }
 
 pub(crate) const PROG_NAME: &str = "ckms";
-
-/// Create a Command for the ckms binary, ensuring it's built first
-/// Use this instead of `Command::cargo_bin()` directly in tests
-#[allow(dead_code)]
-pub(crate) fn ckms_command() -> std::process::Command {
-    use assert_cmd::cargo::CommandCargoExt;
-
-    // Access the lazy lock to ensure binary is built
-    *ENSURE_BINARY_ON_LOAD;
-
-    std::process::Command::cargo_bin(PROG_NAME).expect("Failed to find ckms binary")
-}

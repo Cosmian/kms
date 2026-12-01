@@ -6,6 +6,8 @@ implementation.
 
 The integration is supported on **Linux (x86_64)**.
 
+![The KMS reaches Cloud KMS HSM keys through Google's PKCS#11 library](diagrams/gcp_cloud_hsm_overview.svg)
+
 ## Google client setup
 
 Download and install Google's PKCS#11 library from the
@@ -147,15 +149,16 @@ configured token in the `KMS_PKCS11_CONFIG` YAML).
 ## Development and CI validation
 
 See [`crate/hsm/gcp_cloud_hsm/README.md`](https://github.com/Cosmian/kms/blob/develop/crate/hsm/gcp_cloud_hsm/README.md)
-for the live test invocation. The CI `hsm-upstream` job matrix runs `mise run test:hsm-gcp-cloud-hsm`
-against a persistent Cloud KMS HSM-tier key ring, downloading `libkmsp11.so` and provisioning the
-service account credentials and PKCS#11 config file at runtime.
+for the live test invocation. CI connects to a persistent Cloud KMS HSM-tier key ring (currently torn
+down, so the live job is disabled in `.github/workflows/test_all.yml`) and runs
+`mise run test:hsm:gcp-cloud-hsm`, downloading `libkmsp11.so` and provisioning the service account
+credentials and PKCS#11 config file at runtime.
 
 The MISE task does not create GCP resources; it only checks the library and password variables
 and runs the ignored loader test:
 
 ```bash
-mise run test:hsm-gcp-cloud-hsm --variant non-fips
+mise run test:hsm:gcp-cloud-hsm --variant non-fips
 ```
 
 Run it from Linux with `GCP_CLOUD_HSM_PKCS11_LIB`, `KMS_PKCS11_CONFIG`,

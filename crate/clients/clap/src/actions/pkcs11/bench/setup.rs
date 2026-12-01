@@ -11,7 +11,8 @@ use cosmian_kms_client::{
     kmip_2_1::{
         kmip_types::{CryptographicAlgorithm, RecommendedCurve, UniqueIdentifier},
         requests::{
-            create_ec_key_pair_request, create_rsa_key_pair_request, symmetric_key_create_request,
+            EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request,
+            symmetric_key_create_request,
         },
     },
 };
@@ -97,6 +98,7 @@ pub(crate) async fn provision_optional_keys(
             benchmark_key_uid(delegated, hsm_slot, "pkcs11_ed25519"),
             [BENCH_TAG, disk_encryption_tag.as_str()],
             RecommendedCurve::CURVEED25519,
+            EcKeyUsage::SignAndKeyAgreement,
             false,
             None,
         )?;
@@ -117,6 +119,7 @@ pub(crate) async fn provision_optional_keys(
             benchmark_key_uid(delegated, hsm_slot, "pkcs11_secp256k1"),
             [BENCH_TAG, disk_encryption_tag.as_str()],
             RecommendedCurve::SECP256K1,
+            EcKeyUsage::SignAndKeyAgreement,
             false,
             None,
         )?;
@@ -187,6 +190,7 @@ pub(crate) async fn provision_bench_keys(
         benchmark_key_uid(delegated, hsm_slot, "pkcs11_ec"),
         [BENCH_TAG, disk_encryption_tag.as_str()],
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;
@@ -202,6 +206,7 @@ pub(crate) async fn provision_bench_keys(
         benchmark_key_uid(delegated, hsm_slot, "pkcs11_ec_p384"),
         [BENCH_TAG, disk_encryption_tag.as_str()],
         RecommendedCurve::P384,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;

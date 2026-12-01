@@ -18,7 +18,7 @@ use super::{KmipPolicyParams, TlsParams};
 use crate::{
     config::{
         AuditConfig, AuditFailureMode, AuthVerifierConfig, AzureEkmConfig, ClapConfig,
-        GoogleCseConfig, IdpConfig, JwksEndpointConfig, OidcConfig, WorkspaceConfig,
+        GoogleCseConfig, IdpConfig, JwksEndpointConfig, OidcConfig, RegionRole, WorkspaceConfig,
         params::{
             OpenTelemetryConfig, kmip_policy_params::KmipAllowlistsParams,
             proxy_params::ProxyParams,
@@ -35,7 +35,7 @@ const MIN_ENROLLMENT_SECRET_LEN: usize = 8;
 
 /// Resolved parameters for a single HSM instance, derived from either
 /// the CLI `--hsm-*` flags (single instance) or a TOML `[[hsm]]` entry.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct HsmInstanceParams {
     /// HSM model string (e.g. `"softhsm2"`, `"utimaco"`).
     pub model: String,
@@ -48,11 +48,216 @@ pub struct HsmInstanceParams {
     pub prefix: String,
 }
 
+/// The slot PINs never reach a `Debug` output: only whether a slot has one.
+impl fmt::Debug for HsmInstanceParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut slots: Vec<(usize, Option<&str>)> = self
+            .slot_passwords
+            .iter()
+            .map(|(slot, pin)| (*slot, pin.as_ref().map(|_| "[****]")))
+            .collect();
+        slots.sort_unstable_by_key(|(slot, _)| *slot);
+        f.debug_struct("HsmInstanceParams")
+            .field("model", &self.model)
+            .field("admin", &self.admin)
+            .field("slot_passwords", &slots)
+            .field("prefix", &self.prefix)
+            .finish()
+    }
+}
+
+/// Web UI parameters.
+#[derive(Clone, Debug, Default)]
+pub struct UiParams {
+    /// The UI distribution folder
+    pub index_html_folder: PathBuf,
+
+    /// Whether the embedded web UI is enabled
+    pub enable: bool,
+
+    /// A secret salt used to derive the session cookie encryption key.
+    /// This MUST be identical across all KMS instances behind the same load balancer.
+    /// This is mandatory only if the UI is configured.
+    pub session_salt: Option<String>,
+
+    /// The OIDC config used to handle login from the UI
+    pub oidc_auth: OidcConfig,
+}
+
+/// Vault KV v2-compatible secret store parameters.
+#[derive(Clone, Debug, Default)]
+pub struct KvParams {
+    /// When `true`, the `/<kv_mount>/data/*` and `/<kv_mount>/metadata/*` scopes
+    /// are registered at startup. Defaults to `false`.
+    pub enabled: bool,
+
+    /// KV mount name. Defaults to `"kv"`.
+    pub mount: String,
+
+    /// Interval, in seconds, between KV TTL-expiry sweeps. `0` disables the sweep.
+    pub ttl_check_interval_secs: u64,
+}
+
+/// Vault-compatible API parameters.
+#[derive(Clone, Debug, Default)]
+pub struct VaultParams {
+    /// When `true`, the Vault-compatible `/v1/transit/` and `/v1/<pki_mount>/` scopes
+    /// are registered at startup.  Defaults to `false`.
+    pub api_enabled: bool,
+
+    /// Base URL of the auth-verifier server used for token validation.
+    ///
+    /// Required when `api_enabled = true`.
+    /// Example: `"https://auth.example.com"`
+    pub auth_verifier_url: Option<url::Url>,
+
+    /// Path to a PEM-encoded CA certificate for verifying the auth-verifier's TLS cert.
+    ///
+    /// When set, the reqwest client used by `spire_token_middleware` will trust this CA.
+    pub auth_verifier_ca_cert: Option<std::path::PathBuf>,
+
+    /// When `true`, TLS certificate verification is disabled for auth-verifier connections.
+    ///
+    /// **Security warning**: only use in test/dev environments.
+    pub auth_verifier_accept_invalid_certs: bool,
+
+    /// Vault transit mount name.  Defaults to `"transit"`.
+    /// Transit keys are served at `/v1/<transit_mount>/keys/<name>`.
+    pub transit_mount: String,
+
+    /// Vault PKI mount name.  Defaults to `"pki"`.
+    /// PKI sign-intermediate is served at `/v1/<pki_mount>/root/sign-intermediate`.
+    pub pki_mount: String,
+
+    /// KMIP Label of the KMS key to use as the intermediate CA signing key.
+    /// The key must already exist in the KMS (create it with `ckms ec create` or similar).
+    pub pki_ca_key_label: String,
+
+    /// Lifetime of vault token validation cache entries in seconds.
+    /// The KMS caches successful `lookup-self` responses for this duration
+    /// to avoid a round-trip to auth-verifier on every transit/PKI request.
+    /// Defaults to `30`.
+    pub token_cache_ttl_secs: u64,
+}
+
+/// OCSP responder parameters.
+#[derive(Clone, Debug, Default)]
+pub struct OcspParams {
+    /// Enable the OCSP responder at `GET/POST /ocsp/`.
+    pub enabled: bool,
+
+    /// UID of the CA certificate used for issuer hash verification and status lookup.
+    pub ca_uid: Option<String>,
+
+    /// UID of the delegated OCSP signing certificate (RFC 6960 §4.2.2.2).
+    ///
+    /// When set, responses are signed with this key; when `None` the CA key is used.
+    pub responder_cert_uid: Option<String>,
+
+    /// Response validity period in seconds (`thisUpdate` → `nextUpdate`).
+    pub cache_ttl_secs: u64,
+
+    /// Nonce handling policy (RFC 9654 §3): optional / required / ignore.
+    pub nonce_policy: crate::config::command_line::NoncePolicyConfig,
+
+    /// Include the signing certificate chain in `BasicResponse`s.
+    pub include_cert_chain: bool,
+
+    /// Archive-cutoff extension retention in seconds (0 = disabled, RFC 6960 §4.4.4).
+    pub archive_cutoff_secs: u64,
+}
+
+/// EST (RFC 7030) parameters.
+#[derive(Clone, Default)]
+pub struct EstParams {
+    /// Enable the EST endpoints under `/.well-known/est/`.
+    pub enabled: bool,
+
+    /// UID of the CA certificate that signs EST-enrolled certificates.
+    pub ca_uid: Option<String>,
+
+    /// Require TLS client-certificate authentication for `/simpleenroll`.
+    pub require_client_cert: bool,
+
+    /// HTTP Basic bootstrap username for `/simpleenroll`.
+    pub bootstrap_username: Option<String>,
+
+    /// HTTP Basic bootstrap password for `/simpleenroll`.
+    pub bootstrap_password: Option<String>,
+
+    /// Validated certificate template applied to EST enrollments.
+    pub template: Option<CertTemplate>,
+}
+
+// Manual impl: `bootstrap_password` must never reach a log line.
+impl fmt::Debug for EstParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EstParams")
+            .field("enabled", &self.enabled)
+            .field("ca_uid", &self.ca_uid)
+            .field("require_client_cert", &self.require_client_cert)
+            .field("bootstrap_username", &self.bootstrap_username)
+            .field(
+                "bootstrap_password",
+                &self.bootstrap_password.as_ref().map(|_| "[****]"),
+            )
+            .field("template", &self.template)
+            .finish()
+    }
+}
+
+/// SCEP (RFC 8894) parameters.
+#[derive(Clone, Default)]
+pub struct ScepParams {
+    /// Enable the SCEP endpoint at `/scep`.
+    pub enabled: bool,
+
+    /// UID of the CA certificate that signs SCEP-enrolled certificates.
+    pub ca_uid: Option<String>,
+
+    /// Shared challenge password for initial SCEP enrollments.
+    pub challenge_password: Option<String>,
+
+    /// Accept `RenewalReq` without the challenge password.
+    pub allow_renewal_without_challenge: bool,
+
+    /// Validated certificate template applied to SCEP enrollments.
+    pub template: Option<CertTemplate>,
+}
+
+// Manual impl: `challenge_password` must never reach a log line.
+impl fmt::Debug for ScepParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ScepParams")
+            .field("enabled", &self.enabled)
+            .field("ca_uid", &self.ca_uid)
+            .field(
+                "challenge_password",
+                &self.challenge_password.as_ref().map(|_| "[****]"),
+            )
+            .field(
+                "allow_renewal_without_challenge",
+                &self.allow_renewal_without_challenge,
+            )
+            .field("template", &self.template)
+            .finish()
+    }
+}
+
+/// Where a server with no authentication method may bind.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum UnauthenticatedBind {
+    /// Refuse to start on a non-loopback address (default).
+    #[default]
+    LoopbackOnly,
+    /// Development opt-in (`insecure_allow_unauthenticated`): any address.
+    AllowAny,
+}
+
 /// This structure is the context used by the server
 /// while it is running. There is a singleton instance
 /// shared between all threads.
 #[derive(Default)]
-#[allow(clippy::struct_excessive_bools)]
 pub struct ServerParams {
     /// The JWT Config if Auth is enabled
     pub identity_provider_configurations: Option<Vec<IdpConfig>>,
@@ -62,19 +267,8 @@ pub struct ServerParams {
     /// `spiffe://` (SPIFFE JWT-SVID support). See `IdpAuthConfig::jwt_svid_auth`.
     pub jwt_svid_auth_enabled: bool,
 
-    /// The UI distribution folder
-    pub ui_index_html_folder: PathBuf,
-
-    /// Whether the embedded web UI is enabled
-    pub ui_enable: bool,
-
-    /// A secret salt used to derive the session cookie encryption key.
-    /// This MUST be identical across all KMS instances behind the same load balancer.
-    /// This is mandatory only if the UI is configured.
-    pub ui_session_salt: Option<String>,
-
-    /// The OIDC config used to handle login from the UI
-    pub ui_oidc_auth: OidcConfig,
+    /// Web UI parameters.
+    pub ui: UiParams,
 
     /// The Google CSE config
     pub google_cse: GoogleCseConfig,
@@ -88,6 +282,8 @@ pub struct ServerParams {
     /// When an authentication method is provided, perform the authentication
     /// but always use the default username instead of the one provided by the authentication method
     pub force_default_username: bool,
+    /// The topological role of this KMS node's region in a multi-region active-active deployment
+    pub region_role: RegionRole,
 
     /// The DB parameters may be supplied on the command line
     pub main_db_params: Option<MainDbParams>,
@@ -199,6 +395,9 @@ pub struct ServerParams {
     /// embedded deployments; production should set this to a positive value such as 100).
     pub rate_limit_per_second: Option<u32>,
 
+    /// Whether the server may run without authentication on a non-loopback address.
+    pub unauthenticated_bind: UnauthenticatedBind,
+
     /// Number of actix-web HTTP worker threads. `None` means actix-web default
     /// (uses `std::thread::available_parallelism`).
     pub http_workers: Option<usize>,
@@ -230,44 +429,11 @@ pub struct ServerParams {
     /// Configuration for the `GET /.well-known/jwks.json` public-key-discovery endpoint.
     pub jwks_endpoint: JwksEndpointConfig,
 
-    // ── Vault-compatible API ──────────────────────────────────────────────────
-    /// When `true`, the Vault-compatible `/v1/transit/` and `/v1/<pki_mount>/` scopes
-    /// are registered at startup.  Defaults to `false`.
-    pub vault_api_enabled: bool,
+    /// Vault-compatible API parameters.
+    pub vault: VaultParams,
 
-    /// Base URL of the auth-verifier server used for token validation.
-    ///
-    /// Required when `vault_api_enabled = true`.
-    /// Example: `"https://auth.example.com"`
-    pub vault_auth_verifier_url: Option<url::Url>,
-
-    /// Path to a PEM-encoded CA certificate for verifying the auth-verifier's TLS cert.
-    ///
-    /// When set, the reqwest client used by `spire_token_middleware` will trust this CA.
-    pub vault_auth_verifier_ca_cert: Option<std::path::PathBuf>,
-
-    /// When `true`, TLS certificate verification is disabled for auth-verifier connections.
-    ///
-    /// **Security warning**: only use in test/dev environments.
-    pub vault_auth_verifier_accept_invalid_certs: bool,
-
-    /// Vault transit mount name.  Defaults to `"transit"`.
-    /// Transit keys are served at `/v1/<vault_transit_mount>/keys/<name>`.
-    pub vault_transit_mount: String,
-
-    /// Vault PKI mount name.  Defaults to `"pki"`.
-    /// PKI sign-intermediate is served at `/v1/<vault_pki_mount>/root/sign-intermediate`.
-    pub vault_pki_mount: String,
-
-    /// KMIP Label of the KMS key to use as the intermediate CA signing key.
-    /// The key must already exist in the KMS (create it with `ckms ec create` or similar).
-    pub vault_pki_ca_key_label: String,
-
-    /// Lifetime of vault token validation cache entries in seconds.
-    /// The KMS caches successful `lookup-self` responses for this duration
-    /// to avoid a round-trip to auth-verifier on every transit/PKI request.
-    /// Defaults to `30`.
-    pub vault_token_cache_ttl_secs: u64,
+    /// Vault KV v2-compatible secret store parameters.
+    pub kv: KvParams,
 
     /// Configuration for the Auth Verifier server.
     /// When set, the KMS validates bearer tokens issued by the Auth Verifier server.
@@ -287,8 +453,15 @@ pub struct ServerParams {
     /// the direct TCP peer address falls within one of these ranges.
     pub audit_trusted_proxy_cidrs: Vec<IpNet>,
 
-    /// What to do when an audit event cannot be queued.
+    /// What to do when an audit event cannot be queued; `FailClosed` when `--audit-fail-closed`
+    /// is set.
     pub audit_failure_mode: AuditFailureMode,
+
+    /// `/health` backlog limit (`--audit-max-backlog`).
+    pub audit_max_backlog: usize,
+
+    /// Signed checkpoint settings; `None` when no signing key is configured.
+    pub audit_checkpoint: Option<AuditCheckpointParams>,
 
     // ── CRL lifecycle ─────────────────────────────────────────────────────────
     /// Default CRL validity period in days.
@@ -310,64 +483,27 @@ pub struct ServerParams {
     /// expires, preventing relying parties from seeing a stale CRL.
     pub crl_refresh_overlap_hours: u32,
 
-    // ── OCSP responder ────────────────────────────────────────────────────────────
-    /// Enable the OCSP responder at `GET/POST /ocsp/`.
-    pub ocsp_enabled: bool,
+    /// OCSP responder parameters.
+    pub ocsp: OcspParams,
 
-    /// UID of the CA certificate used for issuer hash verification and status lookup.
-    pub ocsp_ca_uid: Option<String>,
+    /// EST (RFC 7030) parameters.
+    pub est: EstParams,
 
-    /// UID of the delegated OCSP signing certificate (RFC 6960 §4.2.2.2).
-    ///
-    /// When set, responses are signed with this key; when `None` the CA key is used.
-    pub ocsp_responder_cert_uid: Option<String>,
+    /// SCEP (RFC 8894) parameters.
+    pub scep: ScepParams,
+}
 
-    /// Response validity period in seconds (`thisUpdate` → `nextUpdate`).
-    pub ocsp_cache_ttl_secs: u64,
-
-    /// Nonce handling policy (RFC 9654 §3): optional / required / ignore.
-    pub ocsp_nonce_policy: crate::config::command_line::NoncePolicyConfig,
-
-    /// Include the signing certificate chain in `BasicResponse`s.
-    pub ocsp_include_cert_chain: bool,
-
-    /// Archive-cutoff extension retention in seconds (0 = disabled, RFC 6960 §4.4.4).
-    pub ocsp_archive_cutoff_secs: u64,
-
-    // ── EST (RFC 7030) ────────────────────────────────────────────────────────────
-    /// Enable the EST endpoints under `/.well-known/est/`.
-    pub est_enabled: bool,
-
-    /// UID of the CA certificate that signs EST-enrolled certificates.
-    pub est_ca_uid: Option<String>,
-
-    /// Require TLS client-certificate authentication for `/simpleenroll`.
-    pub est_require_client_cert: bool,
-
-    /// HTTP Basic bootstrap username for `/simpleenroll`.
-    pub est_bootstrap_username: Option<String>,
-
-    /// HTTP Basic bootstrap password for `/simpleenroll`.
-    pub est_bootstrap_password: Option<String>,
-
-    /// Validated certificate template applied to EST enrollments.
-    pub est_template: Option<CertTemplate>,
-
-    // ── SCEP (RFC 8894) ───────────────────────────────────────────────────────────
-    /// Enable the SCEP endpoint at `/scep`.
-    pub scep_enabled: bool,
-
-    /// UID of the CA certificate that signs SCEP-enrolled certificates.
-    pub scep_ca_uid: Option<String>,
-
-    /// Shared challenge password for initial SCEP enrollments.
-    pub scep_challenge_password: Option<String>,
-
-    /// Accept `RenewalReq` without the challenge password.
-    pub scep_allow_renewal_without_challenge: bool,
-
-    /// Validated certificate template applied to SCEP enrollments.
-    pub scep_template: Option<CertTemplate>,
+/// Resolved settings for signed audit checkpoints (validated by [`ServerParams::try_from`]).
+#[derive(Debug, Clone)]
+pub struct AuditCheckpointParams {
+    /// UID or keyset name of the signing private key.
+    pub signing_key: String,
+    /// Write a checkpoint after this many events.
+    pub every_events: u64,
+    /// Write a checkpoint at least this often when new events exist.
+    pub every: std::time::Duration,
+    /// Optional RFC 3161 TSA URL.
+    pub tsa_url: Option<String>,
 }
 
 /// Resolved audit storage backend — one variant per backend, all values already
@@ -431,6 +567,17 @@ fn normalized_pg_authority(url: &str) -> String {
 
 /// Represents the server parameters.
 impl ServerParams {
+    /// Whether `--audit-fail-closed` is set: operations whose audit record cannot be durably
+    /// stored are refused.
+    pub(crate) fn audit_fail_closed(&self) -> bool {
+        self.audit_failure_mode == AuditFailureMode::FailClosed
+    }
+
+    /// Whether the HTTP server mounts the Google CSE routes.
+    pub(crate) const fn google_cse_routes_enabled(&self) -> bool {
+        self.google_cse.enable && self.kms_public_url.is_some()
+    }
+
     /// Resolves the audit backend selection from the raw config.
     ///
     /// Backend selection is config-time only: `--audit-postgres-url` set → `PostgreSQL`;
@@ -484,14 +631,14 @@ impl ServerParams {
                         .to_owned(),
                 ));
             }
-            if let Some(MainDbParams::Postgres(main_url, _)) = main_db_params {
-                if normalized_pg_authority(url) == normalized_pg_authority(main_url) {
-                    return Err(KmsError::InvalidRequest(
-                        "The audit database (--audit-postgres-url) must be a different \
+            if let Some(MainDbParams::Postgres(main_url, _)) = main_db_params
+                && normalized_pg_authority(url) == normalized_pg_authority(main_url)
+            {
+                return Err(KmsError::InvalidRequest(
+                    "The audit database (--audit-postgres-url) must be a different \
                          database than the main object-storage database (--database-url)."
-                            .to_owned(),
-                    ));
-                }
+                        .to_owned(),
+                ));
             }
 
             let instance_id = audit.postgres.audit_instance_id.clone().ok_or_else(|| {
@@ -523,6 +670,76 @@ impl ServerParams {
                 max_size_bytes: audit.file.audit_file_max_size_bytes,
             }))
         }
+    }
+
+    /// Validates the audit fail-closed and checkpoint settings (only when audit is enabled).
+    ///
+    /// # Errors
+    /// Returns an error if `--audit-max-backlog` exceeds `--audit-channel-capacity`,
+    /// a TSA URL is set without a signing key, is not `http(s)://` or embeds credentials,
+    /// a checkpoint interval is 0, or fail-closed/checkpoint settings are set while audit
+    /// is disabled.
+    fn resolve_audit_checkpoint(audit: &AuditConfig) -> KResult<Option<AuditCheckpointParams>> {
+        if !audit.audit_enable {
+            // These settings would otherwise be silently inert.
+            if audit.audit_fail_closed
+                || audit.checkpoint.audit_signing_key.is_some()
+                || audit.checkpoint.audit_tsa_url.is_some()
+            {
+                return Err(KmsError::InvalidRequest(
+                    "--audit-fail-closed, --audit-signing-key and --audit-tsa-url require \
+                     --audit-enable"
+                        .to_owned(),
+                ));
+            }
+            return Ok(None);
+        }
+        if audit.audit_max_backlog > audit.audit_channel_capacity {
+            return Err(KmsError::InvalidRequest(
+                "--audit-max-backlog must not exceed --audit-channel-capacity".to_owned(),
+            ));
+        }
+        let cp = &audit.checkpoint;
+        let Some(signing_key) = cp.audit_signing_key.clone() else {
+            if cp.audit_tsa_url.is_some() {
+                return Err(KmsError::InvalidRequest(
+                    "--audit-tsa-url requires --audit-signing-key".to_owned(),
+                ));
+            }
+            return Ok(None);
+        };
+        if cp.audit_checkpoint_events == 0 || cp.audit_checkpoint_seconds == 0 {
+            return Err(KmsError::InvalidRequest(
+                "--audit-checkpoint-events and --audit-checkpoint-seconds must be greater than 0"
+                    .to_owned(),
+            ));
+        }
+        if let Some(url) = cp.audit_tsa_url.as_deref() {
+            let Some(rest) = url
+                .strip_prefix("http://")
+                .or_else(|| url.strip_prefix("https://"))
+            else {
+                return Err(KmsError::InvalidRequest(
+                    "--audit-tsa-url must be an http:// or https:// URL".to_owned(),
+                ));
+            };
+            // Credentials would leak into logs, `Debug` output and the audit chain.
+            if rest
+                .split(['/', '?', '#'])
+                .next()
+                .is_some_and(|a| a.contains('@'))
+            {
+                return Err(KmsError::InvalidRequest(
+                    "--audit-tsa-url must not contain credentials (user:password@)".to_owned(),
+                ));
+            }
+        }
+        Ok(Some(AuditCheckpointParams {
+            signing_key,
+            every_events: cp.audit_checkpoint_events,
+            every: std::time::Duration::from_secs(cp.audit_checkpoint_seconds),
+            tsa_url: cp.audit_tsa_url.clone(),
+        }))
     }
 
     /// Tries to create a `ServerParams` instance from `ClapConfig`.
@@ -574,8 +791,7 @@ impl ServerParams {
         }
 
         // Validate session_salt: it should only be provided when ui_index_html_folder is explicitly defined
-        if conf.ui_config.ui_session_salt.is_some() && conf.ui_config.ui_index_html_folder.is_none()
-        {
+        if conf.ui_config.session_salt.is_some() && conf.ui_config.index_html_folder.is_none() {
             return Err(KmsError::ServerError(
                 "ui_session_salt should only be provided when ui_index_html_folder is configured. \
                  Please either provide --ui-index-html-folder or remove --session-salt."
@@ -626,8 +842,27 @@ impl ServerParams {
                 .init(&conf.workspace.init().context("failed to init workspace")?)
                 .context("failed to init DB")?,
         );
+        if conf.region_role == RegionRole::Follower
+            && let Some(db) = main_db_params
+                .as_ref()
+                .filter(|db| !db.supports_multi_region())
+        {
+            return Err(KmsError::NotSupported(format!(
+                "region_role = follower requires a multi-region database (PostgreSQL with \
+                 logical multi-master replication, or a MySQL Galera cluster); {} cannot \
+                 replicate across regions",
+                db.db_name()
+            )));
+        }
         let audit_backend =
             Self::resolve_audit_backend(&conf.audit, &conf.workspace, main_db_params.as_ref())?;
+        let audit_checkpoint = Self::resolve_audit_checkpoint(&conf.audit)?;
+        let kv_mount = resolve_kv_mount(
+            conf.kv.enabled,
+            &conf.kv.mount,
+            &conf.vault.transit_mount,
+            &conf.vault.pki_mount,
+        )?;
 
         // EST / SCEP enrollment: resolve and validate the referenced certificate templates.
         let resolve_template =
@@ -646,8 +881,8 @@ impl ServerParams {
                     .map_err(|e| KmsError::ServerError(format!("[templates.{name}]: {e}")))?;
                 Ok(Some(template))
             };
-        let est_template = resolve_template("est_template", conf.est.est_template.as_deref())?;
-        let scep_template = resolve_template("scep_template", conf.scep.scep_template.as_deref())?;
+        let est_template = resolve_template("est_template", conf.est.template.as_deref())?;
+        let scep_template = resolve_template("scep_template", conf.scep.template.as_deref())?;
         // A shared enrollment secret is an online-guessable credential: refuse empty or very
         // short ones (lockout and the optional rate limiter slow guessing down, they do not
         // make a weak secret safe).
@@ -658,9 +893,7 @@ impl ServerParams {
         };
         let is_blank =
             |secret: &Option<String>| secret.as_deref().is_none_or(|s| s.trim().is_empty());
-        if (conf.est.est_enabled || conf.scep.scep_enabled)
-            && conf.http.rate_limit_per_second.is_none()
-        {
+        if (conf.est.enabled || conf.scep.enabled) && conf.http.rate_limit_per_second.is_none() {
             warn!(
                 "SECURITY: EST/SCEP is enabled but rate_limit_per_second is not set. The \
                  enrollment endpoints are reachable before authentication; set \
@@ -668,8 +901,8 @@ impl ServerParams {
                  (failed authentications are also locked out per client address)."
             );
         }
-        if conf.est.est_enabled {
-            if conf.est.est_ca_uid.is_none() {
+        if conf.est.enabled {
+            if conf.est.ca_uid.is_none() {
                 return Err(KmsError::ServerError(
                     "est_enabled = true requires est_ca_uid".to_owned(),
                 ));
@@ -681,10 +914,8 @@ impl ServerParams {
                         .to_owned(),
                 ));
             }
-            if !conf.est.est_require_client_cert {
-                if is_blank(&conf.est.est_bootstrap_username)
-                    || is_weak(&conf.est.est_bootstrap_password)
-                {
+            if !conf.est.require_client_cert {
+                if is_blank(&conf.est.bootstrap_username) || is_weak(&conf.est.bootstrap_password) {
                     return Err(KmsError::ServerError(format!(
                         "est_require_client_cert = false requires a non-empty \
                          est_bootstrap_username and an est_bootstrap_password of at least \
@@ -693,7 +924,7 @@ impl ServerParams {
                 }
                 if conf
                     .est
-                    .est_bootstrap_username
+                    .bootstrap_username
                     .as_deref()
                     .is_some_and(|u| u.contains(':'))
                 {
@@ -715,8 +946,8 @@ impl ServerParams {
                 ));
             }
         }
-        if conf.scep.scep_enabled {
-            if conf.scep.scep_ca_uid.is_none() || is_weak(&conf.scep.scep_challenge_password) {
+        if conf.scep.enabled {
+            if conf.scep.ca_uid.is_none() || is_weak(&conf.scep.challenge_password) {
                 return Err(KmsError::ServerError(format!(
                     "scep_enabled = true requires scep_ca_uid and a scep_challenge_password of \
                      at least {MIN_ENROLLMENT_SECRET_LEN} characters"
@@ -744,9 +975,12 @@ impl ServerParams {
         let res = Self {
             identity_provider_configurations,
             jwt_svid_auth_enabled,
-            ui_index_html_folder,
-            ui_enable: conf.ui_config.enable,
-            ui_oidc_auth: conf.ui_config.ui_oidc_auth,
+            ui: UiParams {
+                index_html_folder: ui_index_html_folder,
+                enable: conf.ui_config.enable,
+                session_salt: conf.ui_config.session_salt,
+                oidc_auth: conf.ui_config.oidc_auth,
+            },
             main_db_params,
             clear_db_on_start: conf.db.clear_database,
             unwrapped_cache_max_age: if conf.db.unwrapped_cache_max_age == 0 {
@@ -782,9 +1016,9 @@ impl ServerParams {
                 }
             },
             disable_unwrapped_cache: conf.db.disable_unwrapped_cache,
-            start_socket_server: conf.socket_server.socket_server_start,
-            socket_server_hostname: conf.socket_server.socket_server_hostname,
-            socket_server_port: conf.socket_server.socket_server_port,
+            start_socket_server: conf.socket_server.start,
+            socket_server_hostname: conf.socket_server.hostname,
+            socket_server_port: conf.socket_server.port,
             http_hostname: conf.http.hostname,
             http_port: conf.http.port,
             tls_params,
@@ -792,6 +1026,7 @@ impl ServerParams {
             vendor_identification: conf.vendor_identification,
             default_username: conf.default_username,
             force_default_username: conf.force_default_username,
+            region_role: conf.region_role,
             api_token_id: conf.http.api_token_id,
             google_cse: conf.google_cse_config,
             ms_dke_service_url: conf.ms_dke_service_url,
@@ -883,6 +1118,7 @@ impl ServerParams {
                         let keys = CeremonyKeys::derive(&secret);
                         // Zeroize the local copy
                         secret.fill(0);
+                        let keys = keys?;
                         tracing::warn!(
                             "ceremony_secret loaded — ensure the KMS_CEREMONY_SECRET environment \
                              variable is used in production to avoid persisting the secret to disk. \
@@ -903,10 +1139,9 @@ impl ServerParams {
                 }
             },
             ceremony_key_id: conf.roles.ceremony_key_id.clone(),
-            ui_session_salt: conf.ui_config.ui_session_salt,
             proxy_params: ProxyParams::try_from(&conf.proxy)
                 .context("failed to create ProxyParams")?,
-            aws_xks_params: if conf.aws_xks_config.aws_xks_enable {
+            aws_xks_params: if conf.aws_xks_config.enable {
                 Some(conf.aws_xks_config.try_into()?)
             } else {
                 None
@@ -931,6 +1166,11 @@ impl ServerParams {
             // Set KMS_RATE_LIMIT_PER_SECOND or `rate_limit_per_second` in the config file
             // to enable rate limiting in production deployments.
             rate_limit_per_second: conf.http.rate_limit_per_second,
+            unauthenticated_bind: if conf.http.insecure_allow_unauthenticated {
+                UnauthenticatedBind::AllowAny
+            } else {
+                UnauthenticatedBind::LoopbackOnly
+            },
             http_workers: conf.http.http_workers,
             cors_allowed_origins: conf.http.cors_allowed_origins.unwrap_or_else(|| {
                 let mut origins = crate::config::default_cors_origins(cors_scheme, conf.http.port);
@@ -938,10 +1178,10 @@ impl ServerParams {
                 // configured, include the public URL automatically so that browsers
                 // accessing the KMS via its canonical address can reach the API without
                 // an explicit cors_allowed_origins configuration entry.
-                if let Some(ref url) = public_url_for_cors {
-                    if !origins.iter().any(|o| o == url) {
-                        origins.push(url.clone());
-                    }
+                if let Some(ref url) = public_url_for_cors
+                    && !origins.iter().any(|o| o == url)
+                {
+                    origins.push(url.clone());
                 }
                 origins
             }),
@@ -962,53 +1202,74 @@ impl ServerParams {
             metrics_count_interval_secs: conf.metrics_count_interval_secs,
             jwks_endpoint: conf.jwks_endpoint,
             // Vault-compatible API — opt-in via config file or CLI flags.
-            vault_api_enabled: conf.vault.vault_api_enabled,
-            vault_auth_verifier_url: conf
-                .vault
-                .vault_auth_verifier_url
-                .as_deref()
-                .map(url::Url::parse)
-                .transpose()
-                .map_err(|e| {
-                    KmsError::InvalidRequest(format!("invalid vault_auth_verifier_url: {e}"))
-                })?,
-            vault_auth_verifier_ca_cert: conf
-                .vault
-                .vault_auth_verifier_ca_cert
-                .map(std::path::PathBuf::from),
-            vault_auth_verifier_accept_invalid_certs: conf
-                .vault
-                .vault_auth_verifier_accept_invalid_certs,
-            vault_transit_mount: conf.vault.vault_transit_mount,
-            vault_pki_mount: conf.vault.vault_pki_mount,
-            vault_pki_ca_key_label: conf.vault.vault_pki_ca_key_label,
-            vault_token_cache_ttl_secs: conf.vault.vault_token_cache_ttl_secs,
+            vault: VaultParams {
+                api_enabled: conf.vault.api_enabled,
+                auth_verifier_url: conf
+                    .vault
+                    .auth_verifier_url
+                    .as_deref()
+                    .map(url::Url::parse)
+                    .transpose()
+                    .map_err(|e| {
+                        KmsError::InvalidRequest(format!("invalid vault_auth_verifier_url: {e}"))
+                    })?,
+                auth_verifier_ca_cert: conf
+                    .vault
+                    .auth_verifier_ca_cert
+                    .map(std::path::PathBuf::from),
+                auth_verifier_accept_invalid_certs: conf.vault.auth_verifier_accept_invalid_certs,
+                transit_mount: conf.vault.transit_mount,
+                pki_mount: conf.vault.pki_mount,
+                pki_ca_key_label: conf.vault.pki_ca_key_label,
+                token_cache_ttl_secs: conf.vault.token_cache_ttl_secs,
+            },
+            kv: KvParams {
+                enabled: conf.kv.enabled,
+                mount: kv_mount,
+                ttl_check_interval_secs: conf.kv.ttl_check_interval_secs,
+            },
             auth_verifier_config: Some(conf.auth_verifier).filter(AuthVerifierConfig::is_enabled),
             audit_backend,
             audit_channel_capacity: conf.audit.audit_channel_capacity,
             audit_trusted_proxy_cidrs: conf.audit.audit_trusted_proxy_cidrs,
-            audit_failure_mode: conf.audit.audit_failure_mode,
+            audit_failure_mode: if conf.audit.audit_fail_closed {
+                AuditFailureMode::FailClosed
+            } else {
+                conf.audit.audit_failure_mode
+            },
+            audit_max_backlog: if conf.audit.audit_max_backlog == 0 {
+                conf.audit.audit_channel_capacity
+            } else {
+                conf.audit.audit_max_backlog
+            },
+            audit_checkpoint,
             crl_default_validity_days: conf.crl.crl_default_validity_days,
             crl_refresh_check_hours: conf.crl.crl_refresh_check_hours,
             crl_refresh_overlap_hours: conf.crl.crl_refresh_overlap_hours,
-            ocsp_enabled: conf.ocsp.ocsp_enabled,
-            ocsp_ca_uid: conf.ocsp.ocsp_ca_uid,
-            ocsp_responder_cert_uid: conf.ocsp.ocsp_responder_cert_uid,
-            ocsp_cache_ttl_secs: conf.ocsp.ocsp_cache_ttl_secs,
-            ocsp_nonce_policy: conf.ocsp.ocsp_nonce_policy,
-            ocsp_include_cert_chain: conf.ocsp.ocsp_include_cert_chain,
-            ocsp_archive_cutoff_secs: conf.ocsp.ocsp_archive_cutoff_secs,
-            est_enabled: conf.est.est_enabled,
-            est_ca_uid: conf.est.est_ca_uid,
-            est_require_client_cert: conf.est.est_require_client_cert,
-            est_bootstrap_username: conf.est.est_bootstrap_username,
-            est_bootstrap_password: conf.est.est_bootstrap_password,
-            est_template,
-            scep_enabled: conf.scep.scep_enabled,
-            scep_ca_uid: conf.scep.scep_ca_uid,
-            scep_challenge_password: conf.scep.scep_challenge_password,
-            scep_allow_renewal_without_challenge: conf.scep.scep_allow_renewal_without_challenge,
-            scep_template,
+            ocsp: OcspParams {
+                enabled: conf.ocsp.ocsp_enabled,
+                ca_uid: conf.ocsp.ocsp_ca_uid,
+                responder_cert_uid: conf.ocsp.ocsp_responder_cert_uid,
+                cache_ttl_secs: conf.ocsp.ocsp_cache_ttl_secs,
+                nonce_policy: conf.ocsp.ocsp_nonce_policy,
+                include_cert_chain: conf.ocsp.ocsp_include_cert_chain,
+                archive_cutoff_secs: conf.ocsp.ocsp_archive_cutoff_secs,
+            },
+            est: EstParams {
+                enabled: conf.est.enabled,
+                ca_uid: conf.est.ca_uid,
+                require_client_cert: conf.est.require_client_cert,
+                bootstrap_username: conf.est.bootstrap_username,
+                bootstrap_password: conf.est.bootstrap_password,
+                template: est_template,
+            },
+            scep: ScepParams {
+                enabled: conf.scep.enabled,
+                ca_uid: conf.scep.ca_uid,
+                challenge_password: conf.scep.challenge_password,
+                allow_renewal_without_challenge: conf.scep.allow_renewal_without_challenge,
+                template: scep_template,
+            },
         };
 
         // Cross-field validation: force_default_username=true collapses all identities to a
@@ -1040,7 +1301,7 @@ impl ServerParams {
 
         // EST/SCEP issue certificates as the reserved enrollment service identity: no
         // configured principal may share its name.
-        if res.est_enabled || res.scep_enabled {
+        if res.est.enabled || res.scep.enabled {
             let reserved = crate::routes::enrollment::ENROLLMENT_SERVICE_USER;
             let is_reserved =
                 |name: &str| crate::middlewares::names_reserved_identity(name, reserved);
@@ -1167,6 +1428,33 @@ fn parse_default_unwrap_types(types: Option<Vec<String>>) -> KResult<Option<Vec<
         .transpose()
 }
 
+/// Resolve the KV mount name. An empty value (what a TOML generated from `Default` contains)
+/// means the documented default `kv`. Collisions are only an error when KV is enabled.
+fn resolve_kv_mount(
+    kv_enabled: bool,
+    kv_mount: &str,
+    transit_mount: &str,
+    pki_mount: &str,
+) -> KResult<String> {
+    let mount = kv_mount.trim().trim_matches('/');
+    let mount = if mount.is_empty() { "kv" } else { mount };
+    if !kv_enabled {
+        return Ok(mount.to_owned());
+    }
+    if mount.contains('/') {
+        return Err(KmsError::ServerError(format!(
+            "`kv_mount` must be a single path segment, got `{mount}`"
+        )));
+    }
+    if mount == transit_mount || mount == pki_mount {
+        return Err(KmsError::ServerError(format!(
+            "`kv_mount = {mount}` collides with `vault_transit_mount` or `vault_pki_mount`: pick \
+             another mount name"
+        )));
+    }
+    Ok(mount.to_owned())
+}
+
 /// Parse `key_encryption_key_wrapping_algorithm` (TOML values bypass clap's `value_parser`).
 fn parse_kek_wrapping_algorithm(
     value: Option<&str>,
@@ -1238,6 +1526,7 @@ impl fmt::Debug for ServerParams {
         debug_struct
             .field("default_username", &self.default_username)
             .field("force_default_username", &self.force_default_username)
+            .field("region_role", &self.region_role)
             .field("vendor_identification", &self.vendor_identification);
 
         if let Some(ref db_params) = self.main_db_params {
@@ -1319,27 +1608,31 @@ impl fmt::Debug for ServerParams {
             debug_struct.field("ms_dke_service_url", dke_url);
         }
 
-        if self.google_cse.google_cse_enable {
+        if self.google_cse.enable {
             debug_struct
-                .field("google_cse_enable", &self.google_cse.google_cse_enable)
+                .field("google_cse_enable", &self.google_cse.enable)
                 .field(
                     "google_cse_disable_tokens_validation",
-                    &self.google_cse.google_cse_disable_tokens_validation,
+                    &self.google_cse.disable_tokens_validation,
                 )
                 .field(
                     "google_cse_incoming_url_whitelist",
-                    &self.google_cse.google_cse_incoming_url_whitelist,
+                    &self.google_cse.incoming_url_whitelist,
                 )
                 .field(
                     "google_cse_migration_key",
                     &self
                         .google_cse
-                        .google_cse_migration_key
+                        .migration_key
                         .as_ref()
                         .map(|_| "[PEM key provided]"),
+                )
+                .field(
+                    "google_cse_privileged_users",
+                    &self.google_cse.privileged_users,
                 );
         } else {
-            debug_struct.field("google_cse_enable", &self.google_cse.google_cse_enable);
+            debug_struct.field("google_cse_enable", &self.google_cse.enable);
         }
 
         if let Some(aws_xks_params) = &self.aws_xks_params {
@@ -1356,29 +1649,20 @@ impl fmt::Debug for ServerParams {
         }
 
         // Azure EKM configuration
-        if self.azure_ekm.azure_ekm_enable {
+        if self.azure_ekm.enable {
             debug_struct
-                .field("azure_ekm_enable", &self.azure_ekm.azure_ekm_enable)
-                .field(
-                    "azure_ekm_path_prefix",
-                    &self.azure_ekm.azure_ekm_path_prefix,
-                )
+                .field("azure_ekm_enable", &self.azure_ekm.enable)
+                .field("azure_ekm_path_prefix", &self.azure_ekm.path_prefix)
                 .field(
                     "azure_ekm_disable_client_auth",
-                    &self.azure_ekm.azure_ekm_disable_client_auth,
+                    &self.azure_ekm.disable_client_auth,
                 )
-                .field(
-                    "azure_ekm_proxy_vendor",
-                    &self.azure_ekm.azure_ekm_proxy_vendor,
-                )
-                .field("azure_ekm_proxy_name", &self.azure_ekm.azure_ekm_proxy_name)
-                .field("azure_ekm_ekm_vendor", &self.azure_ekm.azure_ekm_ekm_vendor)
-                .field(
-                    "azure_ekm_ekm_product",
-                    &self.azure_ekm.azure_ekm_ekm_product,
-                );
+                .field("azure_ekm_proxy_vendor", &self.azure_ekm.proxy_vendor)
+                .field("azure_ekm_proxy_name", &self.azure_ekm.proxy_name)
+                .field("azure_ekm_ekm_vendor", &self.azure_ekm.ekm_vendor)
+                .field("azure_ekm_ekm_product", &self.azure_ekm.ekm_product);
         } else {
-            debug_struct.field("azure_ekm_enable", &self.azure_ekm.azure_ekm_enable);
+            debug_struct.field("azure_ekm_enable", &self.azure_ekm.enable);
         }
 
         if self.hsm_instances.is_empty() {
@@ -1429,22 +1713,23 @@ impl fmt::Debug for ServerParams {
         }
 
         // Mask the session salt for security (it's a secret)
-        if self.ui_session_salt.is_some() {
+        if self.ui.session_salt.is_some() {
             debug_struct.field("ui_session_salt", &"***");
         }
 
         // if one of these UI fields is some, add debug information
-        if self.ui_oidc_auth.ui_oidc_client_id.is_some()
-            || self.ui_oidc_auth.ui_oidc_client_secret.is_some()
-            || self.ui_oidc_auth.ui_oidc_issuer_url.is_some()
-            || self.ui_oidc_auth.ui_oidc_logout_url.is_some()
+        if self.ui.oidc_auth.client_id.is_some()
+            || self.ui.oidc_auth.client_secret.is_some()
+            || self.ui.oidc_auth.issuer_url.is_some()
+            || self.ui.oidc_auth.logout_url.is_some()
         {
-            debug_struct.field("ui_oidc_auth", &self.ui_oidc_auth);
+            debug_struct.field("ui_oidc_auth", &self.ui.oidc_auth);
         }
 
-        debug_struct.field("ui_index_html_folder", &self.ui_index_html_folder);
-        debug_struct.field("ui_enable", &self.ui_enable);
+        debug_struct.field("ui_index_html_folder", &self.ui.index_html_folder);
+        debug_struct.field("ui_enable", &self.ui.enable);
         debug_struct.field("rate_limit_per_second", &self.rate_limit_per_second);
+        debug_struct.field("unauthenticated_bind", &self.unauthenticated_bind);
         debug_struct.field("http_workers", &self.http_workers);
         debug_struct.field("cors_allowed_origins", &self.cors_allowed_origins);
         debug_struct.field("max_locate_items", &self.max_locate_items);
@@ -1457,57 +1742,57 @@ impl fmt::Debug for ServerParams {
             &self.metrics_count_interval_secs,
         );
         debug_struct.field("keyset_warn_depth", &self.keyset_warn_depth);
-        if self.jwks_endpoint.jwks_endpoint_enabled {
+        if self.jwks_endpoint.enabled {
             debug_struct
-                .field(
-                    "jwks_endpoint_enabled",
-                    &self.jwks_endpoint.jwks_endpoint_enabled,
-                )
-                .field(
-                    "jwks_endpoint_max_keys",
-                    &self.jwks_endpoint.jwks_endpoint_max_keys,
-                )
-                .field(
-                    "jwks_endpoint_auto_tag",
-                    &self.jwks_endpoint.jwks_endpoint_auto_tag,
-                );
+                .field("jwks_endpoint_enabled", &self.jwks_endpoint.enabled)
+                .field("jwks_endpoint_max_keys", &self.jwks_endpoint.max_keys)
+                .field("jwks_endpoint_auto_tag", &self.jwks_endpoint.auto_tag);
         } else {
-            debug_struct.field(
-                "jwks_endpoint_enabled",
-                &self.jwks_endpoint.jwks_endpoint_enabled,
-            );
+            debug_struct.field("jwks_endpoint_enabled", &self.jwks_endpoint.enabled);
         }
         debug_struct.field("audit_backend", &self.audit_backend);
         debug_struct.field("audit_channel_capacity", &self.audit_channel_capacity);
         debug_struct.field("audit_trusted_proxy_cidrs", &self.audit_trusted_proxy_cidrs);
         debug_struct.field("audit_failure_mode", &self.audit_failure_mode);
+        debug_struct.field("audit_max_backlog", &self.audit_max_backlog);
+        debug_struct.field("audit_checkpoint", &self.audit_checkpoint);
 
         // Vault API fields
-        debug_struct.field("vault_api_enabled", &self.vault_api_enabled);
-        if self.vault_api_enabled {
+        debug_struct.field("vault_api_enabled", &self.vault.api_enabled);
+        if self.vault.api_enabled {
             debug_struct
-                .field("vault_auth_verifier_url", &self.vault_auth_verifier_url)
+                .field("vault_auth_verifier_url", &self.vault.auth_verifier_url)
                 .field(
                     "vault_auth_verifier_ca_cert",
-                    &self.vault_auth_verifier_ca_cert,
+                    &self.vault.auth_verifier_ca_cert,
                 )
                 .field(
                     "vault_auth_verifier_accept_invalid_certs",
-                    &self.vault_auth_verifier_accept_invalid_certs,
+                    &self.vault.auth_verifier_accept_invalid_certs,
                 )
-                .field("vault_transit_mount", &self.vault_transit_mount)
-                .field("vault_pki_mount", &self.vault_pki_mount)
-                .field("vault_pki_ca_key_label", &self.vault_pki_ca_key_label)
+                .field("vault_transit_mount", &self.vault.transit_mount)
+                .field("vault_pki_mount", &self.vault.pki_mount)
+                .field("vault_pki_ca_key_label", &self.vault.pki_ca_key_label)
                 .field(
                     "vault_token_cache_ttl_secs",
-                    &self.vault_token_cache_ttl_secs,
+                    &self.vault.token_cache_ttl_secs,
                 );
         }
 
-        if let Some(ref auth_verifier) = self.auth_verifier_config {
-            if auth_verifier.is_enabled() {
-                debug_struct.field("auth_verifier_url", &auth_verifier.auth_verifier_url);
-            }
+        // KV v2-compatible secret store fields
+        debug_struct.field("kv_enabled", &self.kv.enabled);
+        if self.kv.enabled {
+            debug_struct.field("kv_mount", &self.kv.mount);
+            debug_struct.field(
+                "kv_ttl_check_interval_secs",
+                &self.kv.ttl_check_interval_secs,
+            );
+        }
+
+        if let Some(ref auth_verifier) = self.auth_verifier_config
+            && auth_verifier.is_enabled()
+        {
+            debug_struct.field("auth_verifier_url", &auth_verifier.auth_verifier_url);
         }
 
         debug_struct.field(
@@ -1527,13 +1812,13 @@ impl fmt::Debug for ServerParams {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use tempfile::TempDir;
 
     use super::{
         AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, PaddingMethod, ServerParams,
         ensure_svid_providers_have_audience, normalized_pg_authority, parse_kek_wrapping_algorithm,
+        resolve_kv_mount,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
@@ -1579,6 +1864,20 @@ mod tests {
             },
             ..ClapConfig::default()
         }
+    }
+
+    /// `SQLite` cannot replicate across regions: a follower on it is refused at startup.
+    #[test]
+    fn follower_region_role_rejected_on_sqlite() {
+        let tmp = TempDir::new().unwrap();
+        let mut conf = minimal_config(&tmp);
+        conf.region_role = crate::config::RegionRole::Follower;
+        let err = ServerParams::try_from(conf).expect_err("a follower on SQLite must be refused");
+        assert!(
+            err.to_string()
+                .contains("region_role = follower requires a multi-region database"),
+            "{err}"
+        );
     }
 
     /// When `kms_public_url` is set and `cors_allowed_origins` is absent, the
@@ -1686,6 +1985,8 @@ mod tests {
     fn audit_file_max_size_bytes_none_or_positive_is_accepted() {
         let mut conf = https_clap_config();
         conf.audit.audit_enable = true;
+        conf.audit.audit_channel_capacity = 16;
+        conf.audit.audit_max_backlog = 8;
         conf.audit.file.audit_file_max_size_bytes = None;
         let params = ServerParams::try_from(conf).expect("None must be accepted");
         assert!(matches!(
@@ -1698,6 +1999,8 @@ mod tests {
 
         let mut conf = https_clap_config();
         conf.audit.audit_enable = true;
+        conf.audit.audit_channel_capacity = 16;
+        conf.audit.audit_max_backlog = 8;
         conf.audit.file.audit_file_max_size_bytes = Some(1_073_741_824);
         let params = ServerParams::try_from(conf).expect("a positive value must be accepted");
         assert!(matches!(
@@ -1731,6 +2034,8 @@ mod tests {
     fn audit_postgres_resolves_with_instance_id() {
         let mut conf = https_clap_config();
         conf.audit.audit_enable = true;
+        conf.audit.audit_channel_capacity = 16;
+        conf.audit.audit_max_backlog = 8;
         conf.audit.postgres.audit_postgres_url =
             Some("postgresql://user:pass@localhost/audit_db".to_owned());
         conf.audit.postgres.audit_instance_id = Some("kms-test-1".to_owned());
@@ -1764,6 +2069,76 @@ mod tests {
         );
     }
 
+    fn audit_conf() -> ClapConfig {
+        let mut conf = https_clap_config();
+        conf.audit.audit_enable = true;
+        conf.audit.audit_channel_capacity = 16;
+        conf.audit.audit_max_backlog = 8;
+        conf
+    }
+
+    #[test]
+    fn audit_max_backlog_must_be_within_channel_capacity() {
+        let mut conf = audit_conf();
+        conf.audit.audit_max_backlog = 17;
+        let err = ServerParams::try_from(conf).expect_err("must be rejected");
+        assert!(err.to_string().contains("--audit-max-backlog"), "{err}");
+    }
+
+    #[test]
+    fn audit_max_backlog_zero_defaults_to_channel_capacity() {
+        let mut conf = audit_conf();
+        conf.audit.audit_max_backlog = 0;
+        let params = ServerParams::try_from(conf).expect("small capacity must still start");
+        assert_eq!(params.audit_max_backlog, 16);
+    }
+
+    #[test]
+    fn audit_checkpoint_settings_are_validated() {
+        let mut conf = audit_conf();
+        conf.audit.checkpoint.audit_tsa_url = Some("http://tsa.example".to_owned());
+        let err = ServerParams::try_from(conf).expect_err("TSA URL without key");
+        assert!(
+            err.to_string().contains("requires --audit-signing-key"),
+            "{err}"
+        );
+
+        let mut conf = audit_conf();
+        conf.audit.checkpoint.audit_signing_key = Some("audit-key".to_owned());
+        conf.audit.checkpoint.audit_tsa_url = Some("ftp://tsa.example".to_owned());
+        let err = ServerParams::try_from(conf).expect_err("ftp TSA URL");
+        assert!(err.to_string().contains("http:// or https://"), "{err}");
+
+        let mut conf = audit_conf();
+        conf.audit.checkpoint.audit_signing_key = Some("audit-key".to_owned());
+        conf.audit.checkpoint.audit_tsa_url = Some("https://user:pw@tsa.example/ts".to_owned());
+        let err = ServerParams::try_from(conf).expect_err("TSA URL with credentials");
+        assert!(err.to_string().contains("credentials"), "{err}");
+
+        for set in [
+            |c: &mut ClapConfig| c.audit.audit_fail_closed = true,
+            |c: &mut ClapConfig| c.audit.checkpoint.audit_signing_key = Some("k".to_owned()),
+        ] {
+            let mut conf = audit_conf();
+            conf.audit.audit_enable = false;
+            set(&mut conf);
+            let err = ServerParams::try_from(conf).expect_err("inert without --audit-enable");
+            assert!(err.to_string().contains("require"), "{err}");
+        }
+
+        let mut conf = audit_conf();
+        conf.audit.checkpoint.audit_signing_key = Some("audit-key".to_owned());
+        conf.audit.checkpoint.audit_checkpoint_events = 0;
+        ServerParams::try_from(conf).unwrap_err();
+
+        let mut conf = audit_conf();
+        conf.audit.checkpoint.audit_signing_key = Some("audit-key".to_owned());
+        let params = ServerParams::try_from(conf).expect("valid checkpoint settings");
+        let checkpoint = params.audit_checkpoint.expect("checkpoints enabled");
+        assert_eq!(checkpoint.every, std::time::Duration::from_secs(300));
+        assert_eq!(checkpoint.every_events, 1000);
+    }
+
     #[test]
     fn normalized_authority_ignores_credentials() {
         assert_eq!(
@@ -1785,6 +2160,63 @@ mod tests {
         assert_ne!(
             normalized_pg_authority("postgresql://u:p@host:5432/db_audit"),
             normalized_pg_authority("postgresql://u:p@host:5432/db_objects")
+        );
+    }
+
+    /// An empty `kv_mount` (what a TOML generated from `Default` holds) falls back to `kv`.
+    #[test]
+    fn kv_mount_empty_defaults_to_kv() {
+        assert_eq!(
+            resolve_kv_mount(true, "", "transit", "pki").unwrap(),
+            "kv".to_owned()
+        );
+        assert_eq!(
+            resolve_kv_mount(false, " / ", "transit", "pki").unwrap(),
+            "kv".to_owned()
+        );
+    }
+
+    /// Surrounding slashes are tolerated; a custom mount name is kept.
+    #[test]
+    fn kv_mount_is_normalized() {
+        assert_eq!(
+            resolve_kv_mount(true, "/secret/", "transit", "pki").unwrap(),
+            "secret".to_owned()
+        );
+    }
+
+    /// A mount equal to the configured Transit or PKI mount is refused at startup. Other scope
+    /// names are accepted: the KV scopes only claim their own `data/`/`metadata/` routes.
+    #[test]
+    fn kv_mount_rejects_collisions_when_enabled() {
+        for reserved in ["transit", "custom-pki"] {
+            let err = resolve_kv_mount(true, reserved, "transit", "custom-pki")
+                .expect_err("colliding mount must be rejected");
+            assert!(err.to_string().contains("collides"), "{err}");
+        }
+        for other_scope in ["health", "crypto", "access"] {
+            resolve_kv_mount(true, other_scope, "transit", "custom-pki")
+                .expect("another scope's name is a valid mount");
+        }
+        resolve_kv_mount(true, "a/b", "transit", "pki").expect_err("nested mount must be rejected");
+    }
+
+    #[test]
+    fn kv_mount_default_rejects_transit_and_pki_collisions() {
+        for (input, transit, pki) in [("", "kv", "pki"), (" / ", "transit", "kv")] {
+            let error = resolve_kv_mount(true, input, transit, pki)
+                .expect_err("the default KV mount must not shadow another scope");
+            assert!(error.to_string().contains("collides"), "{error}");
+            assert_eq!(resolve_kv_mount(false, input, transit, pki).unwrap(), "kv");
+        }
+    }
+
+    /// A disabled KV store must never prevent startup because of its mount name.
+    #[test]
+    fn kv_mount_collisions_are_ignored_when_disabled() {
+        assert_eq!(
+            resolve_kv_mount(false, "transit", "transit", "pki").unwrap(),
+            "transit".to_owned()
         );
     }
 
@@ -1821,5 +2253,25 @@ mod tests {
         let err = parse_kek_wrapping_algorithm(Some("aes-gcm"), false)
             .expect_err("an algorithm without a KEK is rejected");
         assert!(err.to_string().contains("requires key_encryption_key"));
+    }
+}
+
+#[cfg(test)]
+mod hsm_debug_tests {
+    use std::collections::HashMap;
+
+    use super::HsmInstanceParams;
+
+    #[test]
+    fn hsm_instance_params_debug_redacts_slot_passwords() {
+        let params = HsmInstanceParams {
+            model: "softhsm2".to_owned(),
+            admin: vec!["admin".to_owned()],
+            slot_passwords: HashMap::from([(1, Some("pin-secret".to_owned())), (2, None)]),
+            prefix: "hsm::softhsm2".to_owned(),
+        };
+        let debug = format!("{params:?} {params:#?}");
+        assert!(!debug.contains("pin-secret"), "{debug}");
+        assert!(debug.contains("[****]"), "{debug}");
     }
 }

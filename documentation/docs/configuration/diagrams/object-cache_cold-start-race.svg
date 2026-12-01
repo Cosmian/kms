@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="704" viewBox="0 0 820 704" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Two workers racing on a cold unwrapped cache</title>
+  <desc id="d">Two workers peek the cold UnwrappedCache and both get None. Worker 1 unwraps and inserts, then worker 2, which received None, also unwraps and inserts. A double unwrap on cold start is acceptable.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="219" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="418" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="617" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-cache" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13.5 3L5.5 13.5h6L10.5 21l8-10.5h-6z"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="111.5" y1="68" x2="111.5" y2="680"/>
+    <line class="life" x1="310.5" y1="68" x2="310.5" y2="680"/>
+    <line class="life" x1="509.5" y1="68" x2="509.5" y2="680"/>
+    <line class="life" x1="708.5" y1="68" x2="708.5" y2="680"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M111.5 96L509.5 96" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M509.5 140L111.5 140" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M310.5 184L509.5 184" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M509.5 244L310.5 244" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M111.5 288L708.5 288" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M708.5 332L111.5 332" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M111.5 392L509.5 392" marker-end="url(#ah)"/>
+    <path class="edge" d="M310.5 488L708.5 488" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M708.5 532L310.5 532" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M310.5 592L509.5 592" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="324.5" y="424" width="228.6" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="200.9" y="624" width="294.6" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="183" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="183" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="67" y="34" width="20" height="20"/>
+    <text class="t" x="95" y="49">Worker 1</text>
+    <rect x="219" y="16" width="183" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="219" y="16" width="183" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-app" x="266" y="34" width="20" height="20"/>
+    <text class="t" x="294" y="49">Worker 2</text>
+    <rect x="418" y="16" width="183" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="418" y="16" width="183" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-cache" x="442" y="34" width="20" height="20"/>
+    <text class="t" x="470" y="49">UnwrappedCache</text>
+    <rect x="617" y="16" width="183" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="617" y="16" width="183" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-key" x="672" y="34" width="20" height="20"/>
+    <text class="t" x="700" y="49">Crypto</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="310.5" y="88" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">peek(&quot;key-1&quot;, wrapped)</text>
+    <circle cx="89.5" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="100" text-anchor="middle">1</text>
+    <text class="lbl" x="310.5" y="132" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">None (cold)</text>
+    <circle cx="531.5" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="144" text-anchor="middle">2</text>
+    <text class="lbl" x="410.0" y="176" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">peek(&quot;key-1&quot;, wrapped)</text>
+    <circle cx="288.5" cy="184" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="188" text-anchor="middle">3</text>
+    <text class="lbl" x="410.0" y="220" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">None (W1 has not</text>
+    <text class="lbl" x="410.0" y="236" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">inserted yet)</text>
+    <circle cx="531.5" cy="244" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="248" text-anchor="middle">4</text>
+    <text class="lbl" x="410.0" y="280" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">unwrap_object(...)</text>
+    <circle cx="89.5" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="292" text-anchor="middle">5</text>
+    <text class="lbl" x="410.0" y="324" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">unwrapped</text>
+    <circle cx="730.5" cy="332" r="10" fill="#f14611"/>
+    <text class="num" x="730.5" y="336" text-anchor="middle">6</text>
+    <text class="lbl" x="310.5" y="368" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">insert(&quot;key-1&quot;,</text>
+    <text class="lbl" x="310.5" y="384" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">wrapped, unwrapped)</text>
+    <circle cx="89.5" cy="392" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="396" text-anchor="middle">7</text>
+    <text class="nt" x="439" y="446" text-anchor="middle">Received None, must also unwrap</text>
+    <text class="lbl" x="509.5" y="480" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">unwrap_object(...)</text>
+    <circle cx="288.5" cy="488" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="492" text-anchor="middle">8</text>
+    <text class="lbl" x="509.5" y="524" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">unwrapped</text>
+    <circle cx="730.5" cy="532" r="10" fill="#f14611"/>
+    <text class="num" x="730.5" y="536" text-anchor="middle">9</text>
+    <text class="lbl" x="410.0" y="568" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">insert(&quot;key-1&quot;,</text>
+    <text class="lbl" x="410.0" y="584" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">wrapped, unwrapped)</text>
+    <circle cx="288.5" cy="592" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="596" text-anchor="middle">10</text>
+    <text class="nt" x="348" y="646" text-anchor="middle">Double unwrap on cold start is acceptable</text>
+  </g>
+</svg>

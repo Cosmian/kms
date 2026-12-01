@@ -158,6 +158,23 @@ let
     else
       pkgs;
 
+  # nixos-26.05 for the Docker image runtime (curl, wget, bash, glibc, CA bundle…) and the
+  # image scanners: kept apart from `pkgs` so server/CLI builds and dev tooling are unaffected.
+  # To update: nix hash to-sri --type sha256 $(nix-prefetch-url --unpack https://package.cosmian.com/nixpkgs/<commit>.tar.gz)
+  pkgsDocker = import (builtins.fetchTarball {
+    url = "https://package.cosmian.com/nixpkgs/9bb52223f4f6a0cc606fd0852d8784f896c137d5.tar.gz";
+    sha256 = "sha256-2Cxxgpz1+cRgKZJFi12/9LG3aIBN66f2RvFs34Oj/A0=";
+  }) { config.allowUnfree = true; };
+
+  # Image vulnerability scanners (Syft SBOM + Grype), hash-pinned through pkgsDocker.
+  image-scan-tools = pkgsDocker.buildEnv {
+    name = "image-scan-tools";
+    paths = [
+      pkgsDocker.syft
+      pkgsDocker.grype
+    ];
+  };
+
   # Create rustPlatform: on Linux use pkgs234.makeRustPlatform (glibc 2.34),
   # but with modern Rust toolchain
   rustPlatform190 =
@@ -186,32 +203,30 @@ let
         rustc = rustToolchain;
       };
 
-  # Build OpenSSL 3.1.2 with nixpkgs 22.05 stdenv (glibc 2.34 for Rocky Linux 9)
-  # Create both static and dynamic versions
-  openssl312-static = pkgs234.callPackage ./nix/openssl.nix { static = true; };
-  openssl312-dynamic = pkgs234.callPackage ./nix/openssl.nix { static = false; };
+  # OpenSSL built with nixpkgs 22.05 stdenv (glibc 2.34 for Rocky Linux 9) or pkgs228 (glibc 2.28,
+  # CLI binaries). `opensslEntry` selects the entry of crate/crypto/openssl_versions.json:
+  # "fips" = CMVP-validated FIPS provider, "main" = library with legacy provider (non-FIPS).
+  mkOpenssl =
+    pkgsX: opensslEntry: static:
+    pkgsX.callPackage ./nix/openssl.nix (
+      {
+        inherit opensslEntry static;
+      }
+      // (if opensslEntry == "main" then { enableLegacy = true; } else { })
+    );
+
+  opensslFips-static = mkOpenssl pkgs234 "fips" true;
+  opensslFips-dynamic = mkOpenssl pkgs234 "fips" false;
   # Default to static for backward compatibility
-  openssl312 = openssl312-static;
+  opensslFips = opensslFips-static;
 
-  # Build OpenSSL 3.6.2 with legacy provider for non-FIPS builds
-  # Common parameters for both static and dynamic builds
-  openssl36Args = {
-    version = "3.6.2";
-    enableLegacy = true;
-    srcUrl = "https://package.cosmian.com/openssl/openssl-3.6.2.tar.gz";
-    sha256SRI = "sha256-qvUaH+BkOE+BHa6utOxNznNA7IvYkwJ+7mdq8x6DoE8=";
-    expectedHash = "aaf51a1fe064384f811daeaeb4ec4dce7340ec8bd893027eee676af31e83a04f";
-  };
-  openssl36-static = pkgs234.callPackage ./nix/openssl.nix (openssl36Args // { static = true; });
-  openssl36-dynamic = pkgs234.callPackage ./nix/openssl.nix (openssl36Args // { static = false; });
+  openssl36-static = mkOpenssl pkgs234 "main" true;
+  openssl36-dynamic = mkOpenssl pkgs234 "main" false;
 
-  # OpenSSL variants built against pkgs228 (glibc 2.28) for CLI binaries
-  openssl312-static-228 = pkgs228.callPackage ./nix/openssl.nix { static = true; };
-  openssl312-dynamic-228 = pkgs228.callPackage ./nix/openssl.nix { static = false; };
-  openssl36-static-228 = pkgs228.callPackage ./nix/openssl.nix (openssl36Args // { static = true; });
-  openssl36-dynamic-228 = pkgs228.callPackage ./nix/openssl.nix (
-    openssl36Args // { static = false; }
-  );
+  opensslFips-static-228 = mkOpenssl pkgs228 "fips" true;
+  opensslFips-dynamic-228 = mkOpenssl pkgs228 "fips" false;
+  openssl36-static-228 = mkOpenssl pkgs228 "main" true;
+  openssl36-dynamic-228 = mkOpenssl pkgs228 "main" false;
 
   # Tool: cargo-generate-rpm (not available in some nixpkgs pins). Build it from crates.io.
   # Build cargo-generate-rpm with the same modern Rust toolchain (Cargo 1.90)
@@ -290,7 +305,7 @@ let
       static ? true,
     }:
     pkgs.callPackage ./nix/kms-server.nix {
-      openssl312 = if static then openssl312-static else openssl312-dynamic;
+      opensslFips = if static then opensslFips-static else opensslFips-dynamic;
       openssl36 = if static then openssl36-static else openssl36-dynamic;
       inherit pkgs234;
       rustPlatform = rustPlatform190;
@@ -309,7 +324,7 @@ let
     }:
     pkgs.callPackage ./nix/cli.nix {
       # Use pkgs228 (glibc 2.28) so the CLI binary only requires GLIBC ≤ 2.28.
-      openssl312 = if static then openssl312-static-228 else openssl312-dynamic-228;
+      opensslFips = if static then opensslFips-static-228 else opensslFips-dynamic-228;
       openssl36 = if static then openssl36-static-228 else openssl36-dynamic-228;
       inherit pkgs228;
       rustPlatform = rustPlatform190_228;
@@ -367,20 +382,20 @@ let
   };
 
   # Docker images using dockerTools (minimal images)
-  docker-image-fips = pkgs.callPackage ./nix/docker.nix {
+  docker-image-fips = pkgsDocker.callPackage ./nix/docker.nix {
     kmsServer = kms-server-fips-static-openssl;
     pkcs11LibDrv = kms-cli-fips-static-openssl;
     variant = "fips";
     version = kmsVersion;
-    opensslDrv = openssl312;
+    opensslDrv = opensslFips;
   };
 
-  docker-image-non-fips = pkgs.callPackage ./nix/docker.nix {
+  docker-image-non-fips = pkgsDocker.callPackage ./nix/docker.nix {
     kmsServer = kms-server-non-fips-static-openssl;
     pkcs11LibDrv = kms-cli-non-fips-static-openssl;
     variant = "non-fips";
     version = kmsVersion;
-    # Provide OpenSSL 3.6.2 so the Docker image ships legacy provider + non-FIPS openssl.cnf
+    # Provide OpenSSL 3.6.5 so the Docker image ships legacy provider + non-FIPS openssl.cnf
     opensslDrv = openssl36-static;
   };
 
@@ -392,7 +407,7 @@ let
     features = [ ];
     static = true;
     openssl36 = openssl36-static-228;
-    openssl312 = openssl312-static-228;
+    opensslFips = opensslFips-static-228;
   };
 
   k8s-operator-bin = k8s-binaries.operator;
@@ -405,7 +420,7 @@ let
     features = [ ];
     static = true;
     openssl36 = openssl36-static-228;
-    openssl312 = openssl312-static-228;
+    opensslFips = opensslFips-static-228;
   };
 
   # Alpine-compatible musl builds packaged as .apk (server + CLI). See nix/kms-server-musl.nix
@@ -503,6 +518,7 @@ rec {
   inherit
     docker-image-fips
     docker-image-non-fips
+    image-scan-tools
     ;
 
   # Kubernetes in-cluster Docker images
@@ -514,10 +530,10 @@ rec {
   # Kubernetes plugin binary (for deb/rpm packaging)
   inherit k8s-plugin-bin k8s-operator-bin k8s-csi-provider-bin;
 
-  # Export OpenSSL 3.1.2 FIPS derivations for tooling (packaging script)
-  inherit openssl312 openssl312-static openssl312-dynamic;
+  # Export OpenSSL 3.5.9 FIPS derivations for tooling (packaging script)
+  inherit opensslFips opensslFips-static opensslFips-dynamic;
 
-  # Export OpenSSL 3.6.2 derivations (with legacy provider for non-FIPS)
+  # Export OpenSSL 3.6.5 derivations (with legacy provider for non-FIPS)
   inherit openssl36-static openssl36-dynamic;
 
   # Export cargo-packager and cargo-generate-rpm tools for scripts and dev shell

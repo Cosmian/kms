@@ -16,11 +16,13 @@ from __future__ import annotations
 import json
 import math
 import re
+import string
 import subprocess
 import sys
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 # ── Algorithm category helpers ────────────────────────────────────────────────
 
@@ -703,8 +705,26 @@ def _fmt_signed_time(ns: float) -> str:
     return f"{prefix}{_fmt_time(abs(ns))}"
 
 
+ARCH_TEMPLATES = Path(__file__).resolve().parent / 'architecture'
+
+
+def _write_architecture_svg(out_dir: Path, template: str, **fields: str) -> list[str]:
+    """Render architecture/<template>.svg into <out_dir>/diagrams/architecture.svg.
+
+    Returns no Markdown lines: generate_report embeds the image in the report introduction.
+    """
+    svg = string.Template((ARCH_TEMPLATES / f'{template}.svg').read_text()).substitute(
+        {k: escape(v) for k, v in fields.items()}
+    )
+    diagrams = out_dir / 'diagrams'
+    diagrams.mkdir(parents=True, exist_ok=True)
+    (diagrams / 'architecture.svg').write_text(svg)
+    return []
+
+
 def _render_architecture_section(
     *,
+    out_dir: Path,
     is_hsm: bool = False,
     is_hsm_kek: bool = False,
     is_pkcs11: bool = False,
@@ -712,7 +732,7 @@ def _render_architecture_section(
     active_ops: set[str] | None = None,
     command_str: str | None = None,
 ) -> list[str]:
-    """Render ## Architecture section with Mermaid diagram dynamically accorded with scenario and backend."""
+    """Render ## Architecture with an SVG diagram matching the scenario and backend."""
     ops = active_ops or set()
     hsm_label = (
         hsm_backend_name if hsm_backend_name != 'None (Software)' else 'SoftHSM2'
@@ -758,42 +778,19 @@ def _render_architecture_section(
                 key_types.append('AES')
             if not key_types:
                 key_types = ['HSM Keys']
-            key_desc = '<br/>'.join(key_types) + '<br/>(Resident)'
 
             cmd_desc = f'`{command_str}`' if command_str else '`ckms pkcs11 bench`'
             return [
                 '## Architecture',
                 '',
-                '```mermaid',
-                'graph TB',
-                '    subgraph cli["Local Machine"]',
-                '        ckms["<b>ckms pkcs11 bench</b>"]',
-                '        lib["<b>cosmian_pkcs11.so</b>"]',
-                '    end',
-                '    ',
-                '    subgraph srv["KMS Server"]',
-                '        kmip["KMIP 2.1"]',
-                '        oracle["CryptoOracle"]',
-                '    end',
-                '    ',
-                f'    subgraph hsm["{hsm_label}"]',
-                '        slot["PKCS#11 Slot"]',
-                f'        keys["{key_desc}"]',
-                '    end',
-                '    ',
-                f'    ckms -->|{call_edge}| lib',
-                '    lib -->|HTTP| kmip',
-                '    kmip --> oracle',
-                '    oracle -->|PKCS#11| slot',
-                '    slot --> keys',
-                '    ',
-                '    style ckms fill:#4A90E2',
-                '    style lib fill:#FF6B6B',
-                '    style kmip fill:#7ED321',
-                '    style oracle fill:#F5A623',
-                '    style slot fill:#BD10E0',
-                '```',
-                '',
+                *_write_architecture_svg(
+                    out_dir,
+                    'pkcs11_hsm',
+                    hsm_label=hsm_label,
+                    hsm_zone=hsm_label.upper(),
+                    call_edge=call_edge,
+                    keys_label=' · '.join([*key_types, '(Resident)']),
+                ),
                 '**Components**:',
                 f'- **ckms**: PKCS#11 load test driver ({cmd_desc})',
                 '- **cosmian_pkcs11.so**: PKCS#11 provider bridge',
@@ -808,36 +805,7 @@ def _render_architecture_section(
             return [
                 '## Architecture',
                 '',
-                '```mermaid',
-                'graph TB',
-                '    subgraph cli["Local Machine"]',
-                '        ckms["<b>ckms pkcs11 bench</b>"]',
-                '        lib["<b>cosmian_pkcs11.so</b><br/>(PKCS#11 Provider)"]',
-                '    end',
-                '    ',
-                '    subgraph srv["KMS Server"]',
-                '        kmip["KMIP 2.1<br/>(HTTP/TLS)"]',
-                '        crypto["Software Crypto<br/>(OpenSSL 3.6.2)"]',
-                '    end',
-                '    ',
-                '    subgraph hsm["SoftHSM2"]',
-                '        slot["PKCS#11 Slot"]',
-                '        keys["Test Keys"]',
-                '    end',
-                '    ',
-                '    ckms -->|C_Initialize/C_Sign| lib',
-                '    lib -->|HTTP| kmip',
-                '    lib -->|PKCS#11| slot',
-                '    kmip --> crypto',
-                '    slot --> keys',
-                '    ',
-                '    style ckms fill:#4A90E2',
-                '    style lib fill:#FF6B6B',
-                '    style kmip fill:#7ED321',
-                '    style crypto fill:#F5A623',
-                '    style slot fill:#BD10E0',
-                '```',
-                '',
+                *_write_architecture_svg(out_dir, 'pkcs11_software'),
                 '**Components**:',
                 '- **ckms**: PKCS#11 load test generator',
                 '- **cosmian_pkcs11.so**: Bridge between PKCS#11 callers and KMIP server',
@@ -873,39 +841,19 @@ def _render_architecture_section(
             key_labels = ['HSM-resident']
         else:
             key_labels.append('(HSM-resident)')
-        keys_block = '<br/>'.join(key_labels)
 
         cmd_desc = f'`{command_str}`' if command_str else '`ckms bench --load --hsm`'
         return [
             '## Architecture',
             '',
-            '```mermaid',
-            'graph TB',
-            '    subgraph cli["Local: ckms CLI"]',
-            '        ckms["<b>ckms bench --hsm</b>"]',
-            '    end',
-            '    ',
-            '    subgraph srv["Local KMS Server"]',
-            '        kmip["KMIP 2.1<br/>(HTTP)"]',
-            '        oracle["CryptoOracle<br/>(HSM Router)"]',
-            '    end',
-            '    ',
-            f'    subgraph hsm["{hsm_label}"]',
-            '        pkcs11["PKCS#11 Slot"]',
-            f'        hsm_keys["{keys_block}"]',
-            '    end',
-            '    ',
-            '    ckms -->|HTTP| kmip',
-            '    kmip --> oracle',
-            f'    oracle -->|{hsm_ops_label}| pkcs11',
-            '    pkcs11 --> hsm_keys',
-            '    ',
-            '    style ckms fill:#4A90E2',
-            '    style kmip fill:#7ED321',
-            '    style oracle fill:#FF6B6B',
-            '    style pkcs11 fill:#BD10E0',
-            '```',
-            '',
+            *_write_architecture_svg(
+                out_dir,
+                'hsm_delegated',
+                hsm_label=hsm_label,
+                hsm_zone=hsm_label.upper(),
+                ops_label=hsm_ops_label,
+                keys_label=' · '.join(key_labels),
+            ),
             '**Components**:',
             f'- **ckms**: Concurrent load generator ({cmd_desc})',
             '- **KMIP Endpoint**: HTTP protocol handler',
@@ -920,39 +868,9 @@ def _render_architecture_section(
         return [
             '## Architecture',
             '',
-            '```mermaid',
-            'graph TB',
-            '    subgraph cli["Local: ckms CLI"]',
-            '        ckms["<b>ckms load</b>"]',
-            '    end',
-            '    ',
-            f'    subgraph srv["Local KMS Server + {hsm_label}"]',
-            '        kmip["KMIP 2.1<br/>(HTTP)"]',
-            '        crypto["Software Crypto"]',
-            '        kek["KEK<br/>(HSM-resident)"]',
-            '    end',
-            '    ',
-            f'    subgraph hsm["{hsm_label}"]',
-            '        pkcs11["PKCS#11 Slot"]',
-            '        kek_material["KEK Material"]',
-            '    end',
-            '    ',
-            '    db["Key Storage<br/>(wrapped)"]',
-            '    ',
-            '    ckms -->|HTTP| kmip',
-            '    kmip --> crypto',
-            '    crypto -->|unwrap| kek',
-            '    kek -->|C_Decrypt| pkcs11',
-            '    pkcs11 --> kek_material',
-            '    crypto --> db',
-            '    ',
-            '    style ckms fill:#4A90E2',
-            '    style kmip fill:#7ED321',
-            '    style crypto fill:#F5A623',
-            '    style kek fill:#FF6B6B',
-            '    style pkcs11 fill:#BD10E0',
-            '```',
-            '',
+            *_write_architecture_svg(
+                out_dir, 'hsm_kek', hsm_label=hsm_label, hsm_zone=hsm_label.upper()
+            ),
             '**Components**:',
             '- **ckms**: Concurrent load generator',
             '- **KMIP Endpoint**: HTTP protocol handler',
@@ -968,36 +886,41 @@ def _render_architecture_section(
         return [
             '## Architecture',
             '',
-            '```mermaid',
-            'graph TB',
-            '    subgraph cli["Local: ckms CLI"]',
-            '        ckms["<b>ckms load</b><br/>(concurrent load driver)"]',
-            '    end',
-            '    ',
-            '    subgraph srv["KMS Server"]',
-            '        kmip["KMIP 2.1<br/>(HTTP/TLS)"]',
-            '        crypto["Software Crypto<br/>(OpenSSL 3.6.2)"]',
-            '        db["Key Storage<br/>(SQLite/PostgreSQL)"]',
-            '    end',
-            '    ',
-            '    ckms -->|HTTP/TLS| kmip',
-            '    kmip --> crypto',
-            '    crypto --> db',
-            '    ',
-            '    style ckms fill:#4A90E2',
-            '    style kmip fill:#7ED321',
-            '    style crypto fill:#F5A623',
-            '    style db fill:#BD10E0',
-            '```',
-            '',
+            *_write_architecture_svg(out_dir, 'software'),
             '**Components**:',
             '- **ckms**: Configurable concurrent load generator (ops/sec sweep)',
             '- **KMIP Endpoint**: Protocol handler for request/response marshaling',
-            '- **Software Crypto**: AES-GCM, RSA-PKCS, ECDSA-P256, EdDSA-Ed25519 via OpenSSL 3.6.2',
+            '- **Software Crypto**: AES-GCM, RSA-PKCS, ECDSA-P256, EdDSA-Ed25519 via OpenSSL 3.6.5',
             '- **Key Storage**: Key material persistence (SQLite or PostgreSQL)',
             '',
             '',
         ]
+
+
+_JOSE_PROTOCOL_PARAGRAPH = (
+    '**JOSE** (JSON Object Signing and Encryption, RFC 7516 / RFC 7515)'
+    ' exposes KMS key material through `/v1/crypto/` REST endpoints.'
+    ' It is used by cloud integrations (Google CSE, Microsoft DKE, Azure EKM)'
+    ' and any workload that speaks JWA algorithm identifiers (A256GCM, RS256, ES384 …)'
+    ' rather than KMIP semantics.'
+)
+
+
+def _load_test_lines(extra: str = '') -> list[str]:
+    """Software-baseline load-test paragraph and metric bullets; `extra` follows the paragraph."""
+    return [
+        'The load test sweeps a configurable list of concurrency levels.'
+        ' At each level *N* concurrent async tasks send pre-serialised requests in tight loops'
+        ' for a fixed **measurement window** (default: 20 s), preceded by a **warm-up phase**'
+        ' (default: 5 s) that is excluded from measurements.'
+        ' Pre-serialisation happens once at setup time and the same bytes are reused on every iteration,'
+        ' isolating server-side KMS latency from client-side encoding overhead.'
+        + (f" {extra}" if extra else ''),
+        'Recorded metrics per *(protocol, operation, concurrency)* triple:',
+        '',
+        '- **Throughput** — requests per second (req/s)',
+        '- **p50 / p95 / p99** — round-trip latency percentiles (ms)',
+    ]
 
 
 def _render_protocol_section(
@@ -1131,11 +1054,7 @@ def _render_protocol_section(
         ' The **binary** variant uses a compact 8-byte fixed header (3-byte tag, 1-byte type,'
         ' 4-byte length) per value, removing JSON tokenisation, base64, and UTF-8 overhead entirely.',
         '',
-        '**JOSE** (JSON Object Signing and Encryption, RFC 7516 / RFC 7515)'
-        ' exposes KMS key material through `/v1/crypto/` REST endpoints.'
-        ' It is used by cloud integrations (Google CSE, Microsoft DKE, Azure EKM)'
-        ' and any workload that speaks JWA algorithm identifiers (A256GCM, RS256, ES384 …)'
-        ' rather than KMIP semantics.',
+        _JOSE_PROTOCOL_PARAGRAPH,
         '',
     ]
 
@@ -1438,16 +1357,7 @@ def _render_methodology_section(
         '',
         f'### Load test ({load_cmd})',
         '',
-        'The load test sweeps a configurable list of concurrency levels.'
-        ' At each level *N* concurrent async tasks send pre-serialised requests in tight loops'
-        ' for a fixed **measurement window** (default: 20 s), preceded by a **warm-up phase**'
-        ' (default: 5 s) that is excluded from measurements.'
-        ' Pre-serialisation happens once at setup time and the same bytes are reused on every iteration,'
-        ' isolating server-side KMS latency from client-side encoding overhead.',
-        'Recorded metrics per *(protocol, operation, concurrency)* triple:',
-        '',
-        '- **Throughput** — requests per second (req/s)',
-        '- **p50 / p95 / p99** — round-trip latency percentiles (ms)',
+        *_load_test_lines(),
         '',
         '### Criterion micro-benchmarks (`ckms bench`)',
         '',
@@ -1461,6 +1371,106 @@ def _render_methodology_section(
         ' (temporary, discarded after the run).'
         ' This isolates pure cryptographic and KMIP serialisation overhead from database I/O.'
         ' Throughput figures will differ on a production deployment backed by PostgreSQL or Redis-Findex.',
+        '',
+    ]
+
+
+def _render_jose_cache_architecture(state: str, out_dir: Path) -> list[str]:
+    """Render ## Architecture for the JOSE CEK cache benchmark (`bench:jose-cache`)."""
+    cache_state = (
+        'enabled in this run (`disable_unwrapped_cache = false`)'
+        if state == 'on'
+        else 'disabled in this run (`disable_unwrapped_cache = true`):'
+        ' every lookup misses and nothing is stored'
+    )
+    return [
+        '## Architecture',
+        '',
+        *_write_architecture_svg(out_dir, 'jose_cache'),
+        '- **ckms**: concurrent load driver sending JWE requests to the JOSE endpoints',
+        '- **JOSE REST API**: `POST /v1/crypto/encrypt` and `POST /v1/crypto/decrypt`',
+        '- **UnwrappedCache**: holds unwrapped CEKs keyed by'
+        f' SHA-256(private key uid || 0x00 || encrypted_key); {cache_state}',
+        '- **RSA-OAEP-256 unwrap**: private-key operation run only on a cache miss',
+        '- **Key storage**: temporary SQLite database, discarded after the run',
+        '',
+    ]
+
+
+def _render_jose_cache_protocol_section() -> list[str]:
+    """Render ## Protocols for the JOSE CEK cache benchmark: JOSE only."""
+    return [
+        '## Protocols',
+        '',
+        'Only the **jose** protocol is exercised; KMIP is not used by this benchmark.',
+        '',
+        '| Protocol | Transport | Encoding | Endpoints |',
+        '|---|---|---|---|',
+        '| **jose** | HTTP/1.1 (plain, loopback) | JWE JSON (RFC 7516) |'
+        ' `POST /v1/crypto/encrypt`, `POST /v1/crypto/decrypt` |',
+        '',
+        _JOSE_PROTOCOL_PARAGRAPH,
+        '',
+    ]
+
+
+def _render_jose_cache_methodology_section(
+    state: str, command_str: str | None
+) -> list[str]:
+    """Render ## Benchmark Methodology for the JOSE CEK cache benchmark."""
+    load_cmd = command_str if command_str else '`ckms bench --load`'
+    if not load_cmd.startswith('`'):
+        load_cmd = f"`{load_cmd}`"
+    cache_text = (
+        '`disable_unwrapped_cache = false`: decrypted CEKs are cached, so'
+        ' `decrypt/rsa-oaep-cached` skips the RSA private-key operation and the'
+        ' private-key load.'
+        if state == 'on'
+        else '`disable_unwrapped_cache = true`: the cache is bypassed, so'
+        ' `decrypt/rsa-oaep-cached` and `decrypt/rsa-oaep-fresh` do the same'
+        ' server-side work.'
+    )
+    return [
+        '## Benchmark Methodology',
+        '',
+        '### Operations and payload sizes',
+        '',
+        'Every request carries a **4,096-byte** plaintext'
+        ' (`ckms bench --load-plaintext-size 4096`).',
+        '',
+        '| Operation | JWE construction | Plaintext | What it measures |',
+        '|---|---|---|---|',
+        '| `encrypt/aes-gcm` | `dir` + A256GCM, 256-bit AES key held by the KMS |'
+        ' 4,096 bytes | Server-side JWE encryption; does not use the CEK cache |',
+        '| `decrypt/rsa-oaep-cached` | RSA-OAEP-256 + A256GCM, RSA-2048 key pair;'
+        ' one JWE built once by the client and replayed | 4,096 bytes |'
+        ' Repeated decryption of the same token: a CEK cache hit after the first'
+        ' request when the cache is on |',
+        '| `decrypt/rsa-oaep-fresh` | Same algorithms; a new JWE (new CEK, new'
+        ' `encrypted_key`) built client-side for every request | 4,096 bytes |'
+        ' Always a CEK cache miss: full RSA private-key unwrap; latency includes the'
+        ' client-side JWE build (RSA public wrap + AES-GCM) |',
+        '',
+        'The decrypt requests set `kid` to the RSA **public** key id; the server'
+        ' resolves the private key through its `PrivateKeyLink`.',
+        '',
+        '### Cache state in this run',
+        '',
+        cache_text,
+        '',
+        'Compare with the [cache ON](../ckms_bench_jose_cache_on/report.md) and'
+        ' [cache OFF](../ckms_bench_jose_cache_off/report.md) reports.',
+        '',
+        f'### Load test ({load_cmd})',
+        '',
+        *_load_test_lines(
+            'Exception: `decrypt/rsa-oaep-fresh` builds its request on every iteration'
+            ' (see above).'
+        ),
+        '',
+        '> **Infrastructure note:** each cache state runs against its own freshly'
+        ' started server with a temporary SQLite database; both runs use the same'
+        ' binaries, machine and sweep parameters.',
         '',
     ]
 
@@ -1479,14 +1489,21 @@ def generate_report(
     is_pkcs11: bool = False,
     default_hsm_backend: str | None = None,
     default_command: str | None = None,
+    jose_cache_state: str | None = None,
 ) -> None:
     """Write report.md combining load-test and criterion sections."""
     sep = ['', '---', '']
     lines: list[str] = [
-        '# KMS Performance Comparison',
+        (
+            '# KMS Performance Comparison'
+            if jose_cache_state is None
+            else f"# JOSE CEK Cache Benchmark — cache {jose_cache_state.upper()}"
+        ),
         '',
         f"**Versions**: {', '.join(f'`v{v}`' if v[0:1].isdigit() else f'`{v}`' for v in versions)}  ",
         f"**Generated**: {date.today().isoformat()}",
+        '',
+        '![Benchmark architecture](diagrams/architecture.svg)',
         *sep,
     ]
 
@@ -1515,39 +1532,48 @@ def generate_report(
         if env_lines:
             lines += env_lines
             lines += sep
-    # ── Architecture ──────────────────────────────────────────────────────────
-    arch_lines = _render_architecture_section(
-        is_hsm=is_hsm,
-        is_hsm_kek=is_hsm_kek,
-        is_pkcs11=is_pkcs11,
-        hsm_backend_name=hsm_backend_name,
-        active_ops=active_ops,
-        command_str=command_str,
-    )
-    if arch_lines:
-        lines += arch_lines
+    if jose_cache_state:
+        lines += _render_jose_cache_architecture(jose_cache_state, out_dir)
+        lines += sep
+        lines += _render_jose_cache_protocol_section()
+        lines += sep
+        lines += _render_jose_cache_methodology_section(jose_cache_state, command_str)
+        lines += sep
+    else:
+        # ── Architecture ──────────────────────────────────────────────────────
+        arch_lines = _render_architecture_section(
+            out_dir=out_dir,
+            is_hsm=is_hsm,
+            is_hsm_kek=is_hsm_kek,
+            is_pkcs11=is_pkcs11,
+            hsm_backend_name=hsm_backend_name,
+            active_ops=active_ops,
+            command_str=command_str,
+        )
+        if arch_lines:
+            lines += arch_lines
+            lines += sep
+
+        # ── Protocols ─────────────────────────────────────────────────────────
+        lines += _render_protocol_section(
+            is_hsm=is_hsm,
+            is_hsm_kek=is_hsm_kek,
+            is_pkcs11=is_pkcs11,
+            hsm_backend_name=hsm_backend_name,
+            active_ops=active_ops,
+        )
         lines += sep
 
-    # ── Protocols ─────────────────────────────────────────────────────────────
-    lines += _render_protocol_section(
-        is_hsm=is_hsm,
-        is_hsm_kek=is_hsm_kek,
-        is_pkcs11=is_pkcs11,
-        hsm_backend_name=hsm_backend_name,
-        active_ops=active_ops,
-    )
-    lines += sep
-
-    # ── Methodology ───────────────────────────────────────────────────────────
-    lines += _render_methodology_section(
-        is_hsm=is_hsm,
-        is_hsm_kek=is_hsm_kek,
-        is_pkcs11=is_pkcs11,
-        hsm_backend_name=hsm_backend_name,
-        active_ops=active_ops,
-        command_str=command_str,
-    )
-    lines += sep
+        # ── Methodology ───────────────────────────────────────────────────────
+        lines += _render_methodology_section(
+            is_hsm=is_hsm,
+            is_hsm_kek=is_hsm_kek,
+            is_pkcs11=is_pkcs11,
+            hsm_backend_name=hsm_backend_name,
+            active_ops=active_ops,
+            command_str=command_str,
+        )
+        lines += sep
 
     # ── Load tests ────────────────────────────────────────────────────────
     has_load = any(load_data.get(v) for v in versions)
@@ -1618,7 +1644,7 @@ def generate_report(
             lines.extend(sep)
 
     # ── Criterion benchmarks ──────────────────────────────────────────────
-    if any(criterion_data.values()):
+    if not jose_cache_state and any(criterion_data.values()):
         lines += ['## Criterion Benchmarks', '']
         for chart_title, table_lines in _build_criterion_tables(
             versions, criterion_data
@@ -1648,6 +1674,7 @@ def main() -> None:
 
     hsm_backend_arg = None
     command_arg = None
+    jose_cache_state: str | None = None
     cleaned_argv: list[str] = []
     idx = 0
     while idx < len(argv):
@@ -1671,14 +1698,27 @@ def main() -> None:
             command_arg = arg.split('=', 1)[1]
             idx += 1
             continue
+        if arg == '--jose-cache' and idx + 1 < len(argv):
+            jose_cache_state = argv[idx + 1]
+            idx += 2
+            continue
+        if arg.startswith('--jose-cache='):
+            jose_cache_state = arg.split('=', 1)[1]
+            idx += 1
+            continue
         cleaned_argv.append(arg)
         idx += 1
     argv = cleaned_argv
+
+    if jose_cache_state not in (None, 'on', 'off'):
+        print(f"ERROR: --jose-cache expects on|off, got {jose_cache_state!r}")
+        sys.exit(1)
 
     if len(argv) < 2:
         print(
             f"Usage: {sys.argv[0]} <results_dir> <version1> [version2] ... "
             '[--hsm] [--kek] [--pkcs11] [--hsm-backend <name>] [--command <cmd>]'
+            ' [--jose-cache on|off]'
         )
         sys.exit(1)
 
@@ -1750,6 +1790,7 @@ def main() -> None:
         is_pkcs11=is_pkcs11,
         default_hsm_backend=hsm_backend_arg,
         default_command=command_arg,
+        jose_cache_state=jose_cache_state,
     )
 
 

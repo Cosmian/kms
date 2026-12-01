@@ -6,6 +6,8 @@ that supports AMD SEV-SNP or Intel TDX technologies, and is available on the mar
 If you are interested in the confidential computing technology and the Eviden VM,
 please first read the guide about [how to setup an Eviden VM](../../eviden_vm/deployment_guide.md).
 
+![Eviden VM KMS: confidential VM managed remotely with the Eviden VM CLI](diagrams/marketplace_guide_overview.svg)
+
 ## Deploy Eviden VM KMS on a cloud provider
 
 Go the Eviden marketplace webpage of the chosen [cloud provider](https://cosmian.com/fr/marketplaces-fr/).
@@ -52,6 +54,7 @@ default_username = "admin"
 [http]
 port = 9998
 hostname = "0.0.0.0"
+insecure_allow_unauthenticated = true   # development only; configure an authentication method for production
 
 [db]
 database_type = "redis-findex"
@@ -68,6 +71,7 @@ default_username = "admin"
 [http]
 port = 9998
 hostname = "0.0.0.0"
+insecure_allow_unauthenticated = true   # development only; configure an authentication method for production
 ```
 
 !!! important Protect your secrets
@@ -84,6 +88,8 @@ hostname = "0.0.0.0"
 The default configuration can be overridden remotely by using the
     [Eviden VM CLI](../../eviden_vm/deployment_guide.md#install-the-eviden-vm-cli-on-your-local-machine)
 without any SSH connection.
+
+![Overriding the KMS configuration of an Eviden VM KMS with app init](diagrams/marketplace_guide_app-init.svg)
 
 It is safe to provide secrets (such as passwords) in
 the configuration file because this file is going to be stored in the encrypted
@@ -115,6 +121,7 @@ default_username = "admin"
 [http]
 port = 9998
 hostname = "0.0.0.0"
+insecure_allow_unauthenticated = true   # development only; configure an authentication method for production
 
 [db]
 database_type = "redis-findex"
@@ -148,7 +155,7 @@ journalctl -u cosmian_vm_agent
 
 ```console
 $ curl --insecure https://${EVIDEN_VM_IP_ADDR}/version
-"5.29.0"
+"5.30.0"
 ```
 
 !!! info "Why `--allow-insecure-tls` and `--insecure` flags?"

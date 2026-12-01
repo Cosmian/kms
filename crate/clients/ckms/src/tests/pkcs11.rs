@@ -12,8 +12,14 @@ use std::{
 
 use test_kms_server::{AUTH0_TOKEN, start_default_test_kms_server_with_jwt_auth};
 
-use crate::tests::utils::{
-    ckms_bin, force_save_kms_cli_config, load_client_config, recover_cmd_logs,
+#[cfg(all(feature = "non-fips", not(target_os = "windows")))]
+use crate::tests::utils::force_save_kms_cli_config;
+use crate::{
+    config::CKMS_SECRET_BACKEND_ENV,
+    tests::{
+        secret_backend_tests::jwt_conf_with_token_in_secret_store,
+        utils::{ckms_bin, load_client_config, recover_cmd_logs},
+    },
 };
 
 // ---------------------------------------------------------------------------
@@ -22,17 +28,21 @@ use crate::tests::utils::{
 
 static BUILD_PKCS11: Once = Once::new();
 
+/// Path of an already-built provider library to test instead of building one.
+const PREBUILT_PKCS11_ENV: &str = "COSMIAN_PKCS11_LIB";
+
 /// Ensures the `libcosmian_pkcs11` shared library (cdylib) is built.
 /// Mirrors the pattern from `ensure_binary.rs`.
-#[allow(clippy::print_stdout)]
 fn ensure_pkcs11_lib() {
     BUILD_PKCS11.call_once(|| {
         build_pkcs11_lib();
     });
 }
-
-#[allow(clippy::print_stdout)]
 fn build_pkcs11_lib() {
+    // A prebuilt artifact under test must not be overwritten by a rebuild.
+    if env::var_os(PREBUILT_PKCS11_ENV).is_some() {
+        return;
+    }
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let workspace_root = Path::new(manifest_dir)
         .parent()
@@ -49,7 +59,7 @@ fn build_pkcs11_lib() {
         .current_dir(workspace_root);
 
     if !cfg!(debug_assertions) {
-        cmd.arg("--release");
+        cmd.arg("--profile").arg("pkcs11-provider");
     }
 
     #[cfg(feature = "non-fips")]
@@ -83,6 +93,9 @@ fn build_pkcs11_lib() {
 
 /// Returns the expected path to the built PKCS#11 shared library.
 fn pkcs11_lib_path() -> PathBuf {
+    if let Some(path) = env::var_os(PREBUILT_PKCS11_ENV) {
+        return PathBuf::from(path);
+    }
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let workspace_root = Path::new(manifest_dir)
         .parent()
@@ -93,7 +106,7 @@ fn pkcs11_lib_path() -> PathBuf {
     let profile = if cfg!(debug_assertions) {
         "debug"
     } else {
-        "release"
+        "pkcs11-provider"
     };
 
     let lib_name = if cfg!(target_os = "macos") {
@@ -104,7 +117,12 @@ fn pkcs11_lib_path() -> PathBuf {
         "libcosmian_pkcs11.so"
     };
 
-    workspace_root.join("target").join(profile).join(lib_name)
+    // Honour CARGO_TARGET_DIR (set per variant inside nix-shell, see shell.nix).
+    let target_dir = env::var_os("CARGO_TARGET_DIR").map_or_else(
+        || workspace_root.join("target"),
+        |dir| workspace_root.join(dir),
+    );
+    target_dir.join(profile).join(lib_name)
 }
 
 // ---------------------------------------------------------------------------
@@ -147,6 +165,101 @@ async fn test_pkcs11_verify_with_jwt_auth() {
     );
 }
 
+/// Verify that `ckms pkcs11 verify` resolves an `access_token = "secret://…"` of `ckms.toml`
+/// from another KMS when `CKMS_SECRET_BACKEND=cosmian-kms`, and fails without it.
+#[tokio::test]
+async fn test_pkcs11_verify_access_token_from_cosmian_kms_secret_backend() {
+    ensure_pkcs11_lib();
+
+    let conf_path = jwt_conf_with_token_in_secret_store()
+        .await
+        .expect("secret store and config");
+    let dll_path = pkcs11_lib_path();
+
+    let verify = |with_backend: bool| {
+        let mut cmd = ckms_bin();
+        cmd.args([
+            "pkcs11",
+            "verify",
+            "--dll",
+            dll_path.to_str().expect("dll path is UTF-8"),
+            "--conf",
+            &conf_path,
+        ]);
+        if with_backend {
+            cmd.env(CKMS_SECRET_BACKEND_ENV, "cosmian-kms");
+        } else {
+            cmd.env_remove(CKMS_SECRET_BACKEND_ENV);
+        }
+        recover_cmd_logs(&mut cmd)
+    };
+
+    let output = verify(true);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("All checks passed"),
+        "ckms pkcs11 verify failed.\nstdout: {stdout}\nstderr: {stderr}"
+    );
+
+    assert!(
+        !verify(false).status.success(),
+        "the unresolved secret:// reference must not authenticate"
+    );
+}
+
+/// Login/password through a real Auth Verifier (`C_Login` PIN `<user>:<password>`).
+/// Run by `.mise/scripts/test/ui/test_ui_auth.sh`, which provisions realm `kms`, the user
+/// `kms-user` / `change_me` and a KMS with `[auth_verifier]`.
+#[tokio::test]
+#[ignore = "needs KMS_URL and AUTH_VERIFIER_URL (see .mise/scripts/test/ui/test_ui_auth.sh)"]
+async fn test_pkcs11_verify_with_auth_verifier_userpass() {
+    ensure_pkcs11_lib();
+
+    let kms_url = env::var("KMS_URL").expect("KMS_URL must be set");
+    let auth_verifier_url = env::var("AUTH_VERIFIER_URL").expect("AUTH_VERIFIER_URL must be set");
+    let conf_path =
+        env::temp_dir().join(format!("pkcs11_auth_verifier_{}.toml", std::process::id()));
+    std::fs::write(
+        &conf_path,
+        format!(
+            "pkcs11_use_pin_as_access_token = true\n\n[http_config]\nserver_url = \"{kms_url}\"\n\
+             accept_invalid_certs = true\n\n[http_config.cosmian_conf]\n\
+             server_url = \"{auth_verifier_url}\"\nrealm = \"kms\"\n"
+        ),
+    )
+    .expect("write ckms.toml");
+    let dll_path = pkcs11_lib_path();
+
+    let verify = |pin: &str| {
+        let mut cmd = ckms_bin();
+        cmd.args([
+            "pkcs11",
+            "verify",
+            "--dll",
+            dll_path.to_str().expect("dll path is UTF-8"),
+            "--conf",
+            conf_path.to_str().expect("conf path is UTF-8"),
+            "--token",
+            pin,
+        ]);
+        recover_cmd_logs(&mut cmd)
+    };
+
+    let output = verify("kms-user:change_me");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("All checks passed"),
+        "ckms pkcs11 verify failed.\nstdout: {stdout}\nstderr: {stderr}"
+    );
+
+    let output = verify("kms-user:wrong");
+    assert!(!output.status.success(), "a wrong password must be refused");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("C_Login"), "stderr: {stderr}");
+}
+
 /// Verify that `ckms pkcs11 verify` FAILS when no KMS server is reachable.
 /// This guards against false positives if the server is down.
 #[tokio::test]
@@ -176,12 +289,18 @@ async fn test_pkcs11_verify_fails_without_server() {
     ]);
 
     let output = recover_cmd_logs(&mut cmd);
+    let stdout = String::from_utf8_lossy(&output.stdout);
 
     assert!(
         !output.status.success(),
         "ckms pkcs11 verify should FAIL when no KMS server is running, but it succeeded.\n\
-         stdout: {}",
-        String::from_utf8_lossy(&output.stdout)
+         stdout: {stdout}"
+    );
+    // The failure must come from the unreachable server, not from the library failing to start
+    // (a FIPS build once failed `C_GetInterfaceList` with `CKR_FUNCTION_FAILED`).
+    assert!(
+        stdout.contains("[C_GetInterfaceList/C_GetInterface] OK"),
+        "the library did not get past interface negotiation.\nstdout: {stdout}"
     );
 }
 
@@ -189,6 +308,11 @@ async fn test_pkcs11_verify_fails_without_server() {
 /// every run, because the probe deliberately does not engineer the full
 /// precondition sequence for that function (`plan.md` Decision 5/"dynamic"
 /// philosophy: report the real `CK_RV` rather than perfectly staging state).
+// The capabilities command also builds a KMS client in the CLI process, which loads the FIPS
+// module there: the FIPS-built library under test (its own OpenSSL copy) then cannot initialize
+// the same module and fails `C_GetInterfaceList` with `CKR_FUNCTION_FAILED` ("library has no
+// ciphers"). `verify` runs without a CLI client, hence works.
+#[cfg(feature = "non-fips")]
 #[cfg(not(target_os = "windows"))]
 const KNOWN_FAILING_SHALLOW_PROBES: &[&str] = &[
     // Rejected: the minimal template omitted mandatory attributes.
@@ -208,6 +332,7 @@ const KNOWN_FAILING_SHALLOW_PROBES: &[&str] = &[
 /// Verify that `ckms pkcs11 capabilities` runs every FIPS-eligible mechanism
 /// (AES/RSA/ECDSA) end to end against a JWT-authenticated server and reports
 /// them all as passing.
+#[cfg(feature = "non-fips")]
 #[cfg(not(target_os = "windows"))]
 #[tokio::test]
 async fn test_pkcs11_capabilities_with_jwt_auth() {
@@ -297,13 +422,10 @@ async fn test_pkcs11_capabilities_with_jwt_auth() {
         }
     }
 
-    #[cfg(feature = "non-fips")]
-    {
-        assert!(
-            stdout.contains("CKM_EDDSA"),
-            "Expected a report row for CKM_EDDSA in a non-fips build.\nstdout: {stdout}"
-        );
-    }
+    assert!(
+        stdout.contains("CKM_EDDSA"),
+        "Expected a report row for CKM_EDDSA.\nstdout: {stdout}"
+    );
 
     // Every C_* function is reported exactly once, split between the legacy
     // v2.40 ABI and v3.x extension tables.
@@ -321,6 +443,7 @@ async fn test_pkcs11_capabilities_with_jwt_auth() {
 /// skipped, N not implemented, N excluded (N total)."`) and asserts the
 /// reported total matches the known universe size for that section, per
 /// `plan.md` Decision 10's count-reconciliation invariant.
+#[cfg(feature = "non-fips")]
 #[cfg(not(target_os = "windows"))]
 fn assert_section_total(stdout: &str, section_title: &str, expected_total: usize) {
     let section_start = stdout
@@ -350,6 +473,7 @@ fn assert_section_total(stdout: &str, section_title: &str, expected_total: usize
 /// Counts the number of *distinct* `CKM_*` mechanism names appearing as report
 /// rows in the "PKCS#11 mechanism coverage" section and asserts it matches the
 /// known 442-mechanism universe (`ALL_MECHANISMS` in `pkcs11_capabilities.rs`).
+#[cfg(feature = "non-fips")]
 #[cfg(not(target_os = "windows"))]
 fn assert_mechanism_names_covered(stdout: &str, expected_names: usize) {
     let section_start = stdout
@@ -360,10 +484,10 @@ fn assert_mechanism_names_covered(stdout: &str, expected_names: usize) {
         .map_or(stdout.len(), |offset| section_start + offset);
     let mut names: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for line in stdout[section_start..section_end].lines() {
-        if let Some(rest) = line.split(' ').nth(1) {
-            if rest.starts_with("CKM_") {
-                names.insert(rest);
-            }
+        if let Some(rest) = line.split(' ').nth(1)
+            && rest.starts_with("CKM_")
+        {
+            names.insert(rest);
         }
     }
     assert_eq!(
@@ -371,5 +495,182 @@ fn assert_mechanism_names_covered(stdout: &str, expected_names: usize) {
         expected_names,
         "expected {expected_names} distinct CKM_* mechanism names in the report, found {}",
         names.len()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Real-library panic containment (fresh child process)
+// ---------------------------------------------------------------------------
+
+const FAULT_CHILD_ENV: &str = "COSMIAN_PKCS11_FAULT_CHILD";
+/// Raw-pointer host for the cdylib under test; `libloading` has no safe API.
+mod fault_host {
+    #![expect(unsafe_code, reason = "tracked in #925: dlopen of the shipped library")]
+
+    use super::pkcs11_lib_path;
+
+    // PKCS#11 v2.40 values.
+    const CKR_OK: std::ffi::c_ulong = 0;
+    const CKR_GENERAL_ERROR: std::ffi::c_ulong = 5;
+    const CKF_SERIAL_SESSION: std::ffi::c_ulong = 4;
+
+    type InitFn = unsafe extern "C" fn(*mut std::ffi::c_void) -> std::ffi::c_ulong;
+    type SlotListFn = unsafe extern "C" fn(
+        u8,
+        *mut std::ffi::c_ulong,
+        *mut std::ffi::c_ulong,
+    ) -> std::ffi::c_ulong;
+    type OpenSessionFn = unsafe extern "C" fn(
+        std::ffi::c_ulong,
+        std::ffi::c_ulong,
+        *mut std::ffi::c_void,
+        *mut std::ffi::c_void,
+        *mut std::ffi::c_ulong,
+    ) -> std::ffi::c_ulong;
+    type FindObjectsInitFn = unsafe extern "C" fn(
+        std::ffi::c_ulong,
+        *mut std::ffi::c_void,
+        std::ffi::c_ulong,
+    ) -> std::ffi::c_ulong;
+    type StatusFn = unsafe extern "C" fn(std::ffi::c_ulong) -> std::ffi::c_ulong;
+    type DiscoverFn = unsafe extern "C" fn(*mut *const usize) -> std::ffi::c_ulong;
+
+    /// Resolves `name` through its slot in the PKCS#11 function list, checking that the slot
+    /// holds the exported symbol.
+    ///
+    /// # Safety
+    /// `T` must be the exact signature of the exported function and `table` the list it returned.
+    unsafe fn resolve<T: Copy>(
+        lib: &libloading::Library,
+        table: *const usize,
+        name: &[u8],
+        slot: usize,
+    ) -> T {
+        // SAFETY: a data-pointer view of the symbol yields its address.
+        let address = unsafe {
+            *lib.get::<*const std::ffi::c_void>(name)
+                .expect("symbol not exported")
+        };
+        // SAFETY: the 2.40 list is a version header word followed by one pointer per function.
+        let entry = unsafe { table.add(1 + slot) };
+        // SAFETY: `entry` is inside the list returned by the library.
+        assert_eq!(
+            unsafe { *entry },
+            address.addr(),
+            "slot {slot} is not {name:?}"
+        );
+        // SAFETY: the slot holds the verified exported function.
+        unsafe { entry.cast::<T>().read() }
+    }
+
+    pub(super) fn run_fault_child() {
+        // CK_ULONG must be able to exceed isize::MAX to force a capacity overflow, not a real allocation.
+        let oversized = std::ffi::c_ulong::MAX;
+        if usize::try_from(oversized).map_or(true, |size| size <= isize::MAX.unsigned_abs()) {
+            return;
+        }
+        // SAFETY: loads the library under test; its initializers only set up statics.
+        let lib = unsafe { libloading::Library::new(pkcs11_lib_path()) }.expect("load provider");
+        // SAFETY: `C_GetFunctionList` has this signature.
+        let discover: DiscoverFn = unsafe {
+            *lib.get::<DiscoverFn>(b"C_GetFunctionList\0")
+                .expect("discovery")
+        };
+        let mut table: *const usize = std::ptr::null();
+        // SAFETY: `table` is a valid out-pointer.
+        assert_eq!(unsafe { discover(&raw mut table) }, CKR_OK);
+
+        // SAFETY: each type is the PKCS#11 signature of the named function and slot (v2.40 order).
+        let (init, finalize, slot_list, open_session, find_init, status) = unsafe {
+            (
+                resolve::<InitFn>(&lib, table, b"C_Initialize\0", 0),
+                resolve::<InitFn>(&lib, table, b"C_Finalize\0", 1),
+                resolve::<SlotListFn>(&lib, table, b"C_GetSlotList\0", 4),
+                resolve::<OpenSessionFn>(&lib, table, b"C_OpenSession\0", 12),
+                resolve::<FindObjectsInitFn>(&lib, table, b"C_FindObjectsInit\0", 26),
+                resolve::<StatusFn>(&lib, table, b"C_GetFunctionStatus\0", 65),
+            )
+        };
+        let mut session: std::ffi::c_ulong = 0;
+        let mut slot_count: std::ffi::c_ulong = 0;
+        let mut template = [0_usize; 4];
+        // SAFETY: valid pointers and lengths for the calls below; `find_init` panics in
+        // `Vec::with_capacity` before `template` is read as a slice.
+        unsafe {
+            assert_eq!(init(std::ptr::null_mut()), CKR_OK);
+            assert_eq!(
+                open_session(
+                    1,
+                    CKF_SERIAL_SESSION,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    &raw mut session
+                ),
+                CKR_OK
+            );
+            assert_eq!(
+                slot_list(1, std::ptr::null_mut(), &raw mut slot_count),
+                CKR_OK,
+                "healthy call failed"
+            );
+            // `Attributes::try_from` overflows `Vec::with_capacity` before reading `pTemplate`.
+            assert_eq!(
+                find_init(session, (&raw mut template).cast(), oversized),
+                CKR_GENERAL_ERROR
+            );
+            assert_eq!(
+                slot_list(1, std::ptr::null_mut(), &raw mut slot_count),
+                CKR_GENERAL_ERROR,
+                "work after fault"
+            );
+            assert_eq!(status(session), CKR_GENERAL_ERROR, "stub after fault");
+            assert_eq!(
+                finalize(std::ptr::null_mut()),
+                CKR_GENERAL_ERROR,
+                "finalize after fault"
+            );
+            assert_eq!(
+                init(std::ptr::null_mut()),
+                CKR_GENERAL_ERROR,
+                "re-init after fault"
+            );
+            assert_eq!(
+                discover(&raw mut table),
+                CKR_GENERAL_ERROR,
+                "discovery after fault"
+            );
+        }
+    }
+}
+
+/// A panic inside the shipped-profile library is contained and the library stays refused.
+#[test]
+fn test_pkcs11_real_library_contains_panic() {
+    if env::var_os(FAULT_CHILD_ENV).is_some() {
+        fault_host::run_fault_child();
+        return;
+    }
+    ensure_pkcs11_lib();
+    let conf = env::temp_dir().join(format!("pkcs11_fault_{}.toml", std::process::id()));
+    std::fs::write(
+        &conf,
+        "[http_config]\nserver_url = \"http://127.0.0.1:1\"\n",
+    )
+    .expect("Failed to write temp config");
+    let output = Command::new(env::current_exe().expect("test binary"))
+        .args([
+            "--exact",
+            "tests::pkcs11::test_pkcs11_real_library_contains_panic",
+            "--nocapture",
+        ])
+        .env(FAULT_CHILD_ENV, "1")
+        .env("CKMS_CONF", &conf)
+        .output()
+        .expect("spawn fault child");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
 }

@@ -2,6 +2,8 @@
 
 The KMS server offers flexible authentication options, supporting multiple authentication methods that can operate independently or in combination with each other, providing multi-factor authentication capabilities.
 
+![Authentication: the KMS tries TLS certificate, JWT and API token in turn](diagrams/authentication_overview.svg)
+
 ## Authentication Modes
 
 ### Non-authenticated Mode (Default)
@@ -15,6 +17,10 @@ By default, if no authentication methods are configured, the server operates in 
     [env: KMS_DEFAULT_USERNAME=]
     [default: admin]
 ```
+
+Unless `insecure_allow_unauthenticated` is set, this mode is only accepted when the server binds a loopback address (`127.0.0.1`, `::1` or `localhost`): on any other address the server refuses to start (`refusing to start: no authentication method is configured ...`). Configure an authentication method, bind a loopback address, or set `insecure_allow_unauthenticated = true` (`KMS_INSECURE_ALLOW_UNAUTHENTICATED=true`) for development only. The startup warning remains when the opt-in is used. The Docker image, the packaged `kms.toml` and the Helm chart bind `0.0.0.0`, so without authentication they refuse to start out of the box.
+
+When the server is started with a configuration file (`-c`/`--config` or `COSMIAN_KMS_CONF`), environment variables and command-line arguments are ignored: set `insecure_allow_unauthenticated = true` under `[http]` in that file, not `KMS_INSECURE_ALLOW_UNAUTHENTICATED`.
 
 ### Authenticated Mode
 
@@ -90,6 +96,89 @@ In this example, `john.doe@example.com` would become the authenticated username.
 
 Clients must present a valid certificate signed by the specified authority.
 
+#### Revoking client certificates (CRL)
+
+By default a client certificate stays valid until it expires. To reject revoked client
+certificates, point `clients_crl_dir` (`--clients-crl-dir`, `KMS_CLIENTS_CRL_DIR`) to a directory of
+CRLs. It requires `clients_ca_cert_file` and applies to both the HTTPS server and the KMIP socket server.
+
+=== "Docker"
+
+    ```sh
+    docker run -p 9998:9998 --name kms \
+        -v "$PWD/certs":/certs:ro \
+        -v /etc/cosmian/client-crls:/etc/cosmian/client-crls:ro \
+        ghcr.io/cosmian/kms-fips:latest \
+        --tls-cert-file /certs/server.crt \
+        --tls-key-file /certs/server.key \
+        --clients-ca-cert-file /certs/client_ca.cert.pem \
+        --clients-crl-dir /etc/cosmian/client-crls
+    ```
+
+=== "kms.toml"
+
+    ```toml
+    [tls]
+    clients_ca_cert_file = "client_ca.cert.pem"
+    clients_crl_dir = "/etc/cosmian/client-crls"
+    ```
+
+The directory must be in the OpenSSL *hashed directory* format: each CRL is a PEM file named
+`<hash>.r0`, where `<hash>` is the hash of the issuing CA subject name. Compute it with
+`openssl x509 -noout -subject_hash -in client_ca.cert.pem`, or let OpenSSL create the links:
+
+```sh
+cp ca.crl.pem /etc/cosmian/client-crls/
+openssl rehash /etc/cosmian/client-crls
+```
+
+##### Where the CRL comes from
+
+The CRL must be a PEM file signed by the CA that issued the client certificates. If that CA is
+managed by this KMS, generate the CRL with `ckms` and write it straight into the directory (the
+KMS default output format is DER, so ask for PEM):
+
+```sh
+HASH=$(openssl x509 -noout -subject_hash -in client_ca.cert.pem)
+ckms certificates generate-crl \
+  --certificate-id <CA_CERT_ID> \
+  --validity-days 7 \
+  --output-format pem \
+  --output-file /etc/cosmian/client-crls/$HASH.r0
+```
+
+Otherwise, download the CRL published by your external CA and convert it to PEM, saving it under
+the same `$HASH.rN` name (`openssl crl -inform DER -in ca.crl -out /etc/cosmian/client-crls/$HASH.r0`). See
+[Revocation & CRL Distribution](../use_cases/pki-revocation.md) for the KMS endpoint and the
+automatic refresh. The KMS does not fetch or refresh the CRLs of this directory itself: renew them
+before their `nextUpdate` with a job of your own (for example `cron`), writing each renewed CRL to
+the next unused suffix (`$HASH.r1`, `$HASH.r2`, ...) as described below. Do not re-run the command
+above with the same file name, and do not run `openssl rehash` again for a renewal.
+
+When a CRL is renewed, add it under the next suffix (`<hash>.r1`, `<hash>.r2`, ...): OpenSSL
+reads them on demand, without restarting the server, and uses the CRL with the most recent
+`thisUpdate` date. Make sure the new CRL has a later `thisUpdate` than the one it replaces.
+Overwriting an existing `<hash>.rN` file is **not** picked up until the server restarts.
+
+Behavior to be aware of:
+
+- **Fail-closed:** when `clients_crl_dir` is set, a client certificate is rejected if no CRL of
+  its issuing CA is present in the directory, or if that CRL has expired (`nextUpdate` in the past).
+  Keep the CRLs refreshed before their `nextUpdate`.
+- **CRL only, no OCSP:** client certificates are checked against the CRLs of this directory
+  only. The KMS does not query an OCSP responder when authenticating clients; its own
+  [OCSP responder](../use_cases/pki-ocsp.md) serves relying parties and is not used here.
+- **Signature:** a CRL whose signature does not verify against the issuing CA certificate in
+  `clients_ca_cert_file` is not usable and the client is rejected.
+- Only the client (leaf) certificate is checked against the CRL; CRLs of intermediate CAs are not.
+- Revocation is evaluated when the TLS connection is established. A connection already open
+  (for example an HTTP keep-alive connection) keeps its identity until it is closed, even if the
+  certificate is revoked in the meantime.
+- The directory is also an OpenSSL trust store: a CA certificate stored there as `<hash>.0` is
+  trusted. Only administrators may write to it.
+- `clients_crl_dir` must be an existing directory and requires `clients_ca_cert_file`;
+  otherwise the server refuses to start.
+
 ### JWT Token Authentication
 
 The server supports JWT tokens compatible with [OpenID Connect](https://openid.net/connect/). Configure JWT authentication with:
@@ -129,6 +218,12 @@ Authorization: Bearer <JWT_TOKEN>
 ```
 
 The server extracts the username from the token's `email` claim.
+
+![JWT authentication: the client gets a token from the IdP and the KMS validates it](diagrams/authentication_jwt-flow.svg)
+
+JWT tokens (and UI OIDC logins) must carry `email_verified: true` (a JSON boolean or the string `"true"`); a token without it is rejected. Identity providers that omit the claim, such as Microsoft Entra ID access tokens, are not accepted.
+
+Users of the second and later `jwt_auth_provider` entries are identified as `email#<jwt_issuer_uri>` (for example `alice@example.com#https://login.example.com/`), so access rights and role lists for these users must use that form. Users of the first provider keep the bare `email`. Providers are taken in configuration order (command-line flags, or the TOML list). The same rule applies to the UI OIDC login: its identity is `email#<ui_oidc_issuer_url>` unless that URL is exactly the issuer of the first `jwt_auth_provider` (plain string comparison; a trailing slash makes them differ). Whitelisted Google CSE (KACLS) migration issuers are namespaced like secondary providers. The UI OIDC `id_token` must carry the `exp`, `iss`, `aud` and `sub` claims.
 
 #### Supported Signing Algorithms
 
@@ -200,7 +295,33 @@ API Token authentication uses a symmetric key stored in the KMS as the authentic
    Authorization: Bearer <BASE64_TOKEN>
    ```
 
+![API token setup: a KMS symmetric key becomes the authentication token](diagrams/authentication_api-token-setup.svg)
+
 When using API token authentication, the authenticated user will be the default username.
+
+### Choosing `default_username`
+
+Only the API token or the non-authenticated mode can act as `default_username`. Any request authenticated by another method (client certificate Common Name, JWT `email` or `sub`, Auth Verifier or SAML subject, UI session) whose identity equals `default_username` is rejected with `401 Unauthorized` (`external identity collides with the KMS default_username`). The comparison ignores ASCII case and trailing spaces only: on MySQL/MariaDB, whose default accent-insensitive collations (for example `utf8mb4_0900_ai_ci`) can also equate accent variants such as `admín` with `admin`, such a name is not detected. Choose a `default_username` that is distinct from every real identity: if a certificate CN or an email is currently `admin`, change `default_username`.
+
+### Auth Verifier bearer tokens
+
+Auth Verifier bearer tokens are only accepted when issued for the realm set in `auth_verifier_realm` (when it is set). Tokens of the admin realm (`_`) are always rejected: create a dedicated realm and users for the KMS.
+
+### Auth Verifier and Vault Token Verifier
+
+The KMS calls the Auth Verifier (`[auth_verifier]` section: `auth_verifier_url`, `auth_verifier_jwks_uri`) to fetch
+its signing keys and to check that a session is still live, and the Vault-compatible token verifier
+(`vault_auth_verifier_url`) to validate `X-Vault-Token` values. These calls carry credentials, so:
+
+- Each of these URLs must use `https://`. `http://` is accepted only for a loopback host (`127.0.0.1`, `::1`,
+  `localhost`). The server refuses to start otherwise.
+- Redirects are never followed: a `3xx` answer is an authentication failure, not a request to another host.
+- A request that does not connect within 5 seconds, or does not complete within 10 seconds (30 seconds for the
+  JWKS fetch), fails (and the authentication with it) instead of waiting indefinitely.
+- The signing keys (JWKS) of the Auth Verifier are refreshed periodically. A token that no cached key validates
+  triggers one more fetch (at most once every 5 seconds) before being rejected, so a key rotation is picked up
+  without a restart. A failed fetch keeps the previously fetched keys.
+- The response of the verifier relayed on `/v1/auth/*` is limited to 1 MiB; a larger answer yields `502 Bad Gateway`.
 
 ## Force Default Username
 

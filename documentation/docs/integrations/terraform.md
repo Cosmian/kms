@@ -13,6 +13,8 @@ with full GitOps support.
 | **License** | Mozilla Public License 2.0 |
 | **KMS version** | Eviden KMS ≥ 5.0 |
 
+![Terraform or OpenTofu manages Eviden KMS objects through the kms provider](diagrams/terraform_overview.svg)
+
 ## Requirements
 
 - [Terraform](https://developer.hashicorp.com/terraform/downloads) ≥ 1.0 or
@@ -266,6 +268,8 @@ terraform import kms_certificate.internal_ca cccc0000-0000-0000-0000-00000000000
 The following configuration creates a 256-bit AES key and a 4096-bit RSA signing pair, then
 grants `alice@example.com` decrypt rights on the AES key:
 
+![terraform apply creating a key, a key pair and an access right](diagrams/terraform_apply.svg)
+
 ```hcl
 terraform {
   required_providers {
@@ -305,10 +309,10 @@ output "private_key_uid" { value = kms_key_pair.app_signing.private_key_uid }
 output "public_key_uid"  { value = kms_key_pair.app_signing.public_key_uid }
 ```
 
-Apply it against a local KMS instance:
+Apply it against a local development KMS instance (unauthenticated: development only):
 
 ```bash
-docker run -d -p 9998:9998 --name kms ghcr.io/cosmian/kms:latest
+docker run -d -p 9998:9998 -e KMS_INSECURE_ALLOW_UNAUTHENTICATED=true --name kms ghcr.io/cosmian/kms:latest
 
 export COSMIAN_KMS_SERVER_URL=http://localhost:9998
 terraform init
@@ -337,10 +341,10 @@ provider_installation {
 }
 ```
 
-Run the acceptance tests against a local KMS server:
+Run the acceptance tests against a local development KMS server (unauthenticated: development only):
 
 ```bash
-docker run -d -p 9998:9998 --name kms ghcr.io/cosmian/kms:latest
+docker run -d -p 9998:9998 -e KMS_INSECURE_ALLOW_UNAUTHENTICATED=true --name kms ghcr.io/cosmian/kms:latest
 
 export TF_ACC=1
 export COSMIAN_KMS_SERVER_URL=http://localhost:9998

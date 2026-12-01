@@ -9,6 +9,13 @@ set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 # shellcheck source=.mise/lib/k8s.sh
 source "${MISE_CONFIG_ROOT}/.mise/lib/k8s.sh"
+if [ "${CI:-}" != true ]; then
+  has_cmd kubectl || skip_test "kubectl not found on PATH"
+  has_cmd helm || skip_test "helm not found on PATH"
+  has_cmd minikube || skip_test "minikube not found on PATH"
+  has_cmd openssl || skip_test "openssl not found on PATH"
+  kubectl cluster-info --request-timeout=5s >/dev/null 2>&1 || skip_test "no reachable Kubernetes cluster"
+fi
 
 NAMESPACE="kms-csi-e2e"
 RELEASE="csi-kms"
@@ -22,6 +29,7 @@ print_header "CSI Provider E2E (Docker image)"
 k8s_require_tools
 
 REPO_ROOT="${MISE_CONFIG_ROOT}"
+BUSYBOX_IMAGE="$(compose_image busybox)"
 WORK=$(mktemp -d)
 CKMS_BIN=$(k8s_locate_bin ckms ckms)
 
@@ -117,6 +125,13 @@ kubectl create configmap "$CFG_NAME" -n kube-system \
 cosmian_kms:
   server_url: http://${CLUSTER_IP}:9998
   socket_path: ${PROVIDER_SOCK}
+  # Required allowlist (fail closed): the test pods run in the 'default' namespace.
+  allowed_uids_by_namespace:
+    default:
+      - ${SECRET_UID}
+      - ${ROTATE_UID_V1}
+      - ${ROTATE_UID_V2}
+      - ${REVOKE_UID}
 EOF
   )" --dry-run=client -o yaml | kubectl apply -f -
 
@@ -200,7 +215,7 @@ metadata:
 spec:
   containers:
     - name: test
-      image: busybox:1.36
+      image: ${BUSYBOX_IMAGE}
       imagePullPolicy: IfNotPresent
       command: ["sleep", "600"]
       volumeMounts:

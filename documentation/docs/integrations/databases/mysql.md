@@ -1,5 +1,7 @@
 # MySQL Enterprise 8.4 + Eviden KMS Integration
 
+![MySQL InnoDB TDE with keyring_okv and Eviden KMS over KMIP 1.1](diagrams/mysql_overview.svg)
+
 ## Executive Summary
 
 This document provides a comprehensive guide for integrating MySQL Enterprise with Eviden Key Management System (KMS) using the `keyring_okv` plugin for Transparent Data Encryption (TDE). This lab demonstrates secure key management and data encryption at rest in a controlled environment.
@@ -30,34 +32,16 @@ This document provides a comprehensive guide for integrating MySQL Enterprise wi
 | **MySQL Enterprise Server** | 8.4.7-commercial | Generic Linux x86_64 binary (glibc 2.28) |
 | **Eviden KMS** | 5.14+ | KMIP 1.1 server with socket support |
 | **Operating System** | Ubuntu 24.04 LTS (Noble) | Debian 10+, RHEL 8+, or any modern Linux (x86_64) |
-| **OpenSSL** | 3.6.2 (+ 3.1.2 FIPS provider) | For TLS/mTLS communication |
+| **OpenSSL** | 3.6.5 (+ 3.5.9 FIPS provider) | For TLS/mTLS communication |
 | **Network** | Dedicated subnet | Low-latency, isolated lab network |
 
 ### Network Architecture
 
-```mermaid
-flowchart LR
-    subgraph network["Isolated Lab Network"]
-        kms["Eviden KMS v5.14+<br/>HTTP: 9998 (HTTPS)<br/>KMIP: 5696 (TLS)<br/>DB: SQLite"]
-        mysql["MySQL Enterprise v8.4.7<br/>Port 3306 (MySQL)<br/>KMIP via TLS<br/>keyring_okv plugin"]
-        kms <-->|"KMIP 1.1 over TLS 1.3"| mysql
-    end
-```
+![Lab setup: MySQL Enterprise and Eviden KMS over KMIP](diagrams/mysql_lab-setup.svg)
 
 ### Key Management Flow
 
-```mermaid
-flowchart TB
-    innodb["MySQL InnoDB"]
-    tek["Generates encryption key (TEK)"]
-    okv["keyring_okv plugin (MySQL 8.0+)"]
-    kms["Eviden KMS v5.14+<br/>(Port 5696)"]
-    db["SQLite Database (persistent)"]
-    innodb --> tek
-    tek --> okv
-    okv -->|"Connects via KMIP (TLS)"| kms
-    kms -->|"Stores / retrieves master key"| db
-```
+![MySQL InnoDB key flow through keyring_okv to Eviden KMS](diagrams/mysql_keyring-flow.svg)
 
 ---
 

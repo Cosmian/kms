@@ -18,12 +18,14 @@ use pkcs11_sys::{
 use super::session_impl::is_mechanism_unsupported_rv;
 use crate::{HError, HResult, pkcs11_return_code_name, session::Session};
 
-/// Mechanisms the slot's token rejected at `C_MessageSignInit`/`C_MessageVerifyInit`;
-/// shared by every session of one slot.
+/// Mechanisms the slot's token rejected at `C_MessageSignInit`/`C_MessageVerifyInit` and at
+/// `C_MessageEncryptInit`/`C_MessageDecryptInit`; shared by every session of one slot.
 #[derive(Debug, Default)]
 pub(crate) struct MessageMechanismSupport {
     pub(crate) sign_unsupported: HashSet<CK_MECHANISM_TYPE>,
     pub(crate) verify_unsupported: HashSet<CK_MECHANISM_TYPE>,
+    pub(crate) encrypt_refused: HashSet<CK_MECHANISM_TYPE>,
+    pub(crate) decrypt_refused: HashSet<CK_MECHANISM_TYPE>,
 }
 
 /// Which message-based operation family a context belongs to.
@@ -74,7 +76,7 @@ impl MessageContextKey {
         let parameter = if parameter_ptr.is_null() || parameter_len == 0 {
             Vec::new()
         } else {
-            #[expect(unsafe_code)]
+            #[expect(unsafe_code, reason = "PKCS#11 message-based API C calls")]
             // SAFETY: callers build `pParameter` from a live parameter struct of exactly
             // `ulParameterLen` bytes (`sign_with_pss_mechanism`/`verify_with_pss_mechanism`).
             let bytes =
@@ -122,6 +124,41 @@ impl Session {
         self.message_mechanism_support()
             .lock()
             .map_err(|e| HError::Default(format!("Failed to lock message mechanism support: {e}")))
+    }
+
+    /// Whether the token already refused the message-based AEAD `mechanism` (`decrypt`: decryption,
+    /// otherwise encryption) as unsupported on this slot, so the classic API is used directly.
+    pub(crate) fn message_aead_unsupported(
+        &self,
+        decrypt: bool,
+        mechanism: CK_MECHANISM_TYPE,
+    ) -> bool {
+        let support = self
+            .message_mechanism_support()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if decrypt {
+            support.decrypt_refused.contains(&mechanism)
+        } else {
+            support.encrypt_refused.contains(&mechanism)
+        }
+    }
+
+    /// Remembers that the token refused the message-based AEAD `mechanism` as unsupported.
+    pub(crate) fn mark_message_aead_unsupported(
+        &self,
+        decrypt: bool,
+        mechanism: CK_MECHANISM_TYPE,
+    ) {
+        let mut support = self
+            .message_mechanism_support()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if decrypt {
+            support.decrypt_refused.insert(mechanism);
+        } else {
+            support.encrypt_refused.insert(mechanism);
+        }
     }
 
     /// Records an explicitly opened context (`message_sign_init`) so `sign` can reuse it.
@@ -173,7 +210,7 @@ impl Session {
         }
         let hsm = self.hsm();
         let handle = self.session_handle();
-        #[expect(unsafe_code)]
+        #[expect(unsafe_code, reason = "PKCS#11 message-based API C calls")]
         // SAFETY: `handle` is this session's live PKCS#11 session handle; the final functions
         // take no other argument.
         let rv = match family {
@@ -199,7 +236,7 @@ impl Session {
         self.end_message_context(MessageFamily::Verify);
     }
 
-    #[expect(unsafe_code)]
+    #[expect(unsafe_code, reason = "PKCS#11 message-based API C calls")]
     fn raw_message_init(
         &self,
         family: MessageFamily,

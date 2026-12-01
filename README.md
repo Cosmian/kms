@@ -18,13 +18,18 @@ The **Eviden KMS** presents some unique features, such as:
 - **Databases**: [Oracle Database TDE](./documentation/docs/integrations/databases/oracle_tde.md), [Microsoft SQL Server External (EKM)](./documentation/docs/integrations/databases/ms_sql_server.md), [MongoDB](./documentation/docs/integrations/databases/mongodb.md), [MySQL Enterprise](./documentation/docs/integrations/databases/mysql.md), [PostgreSQL Percona](./documentation/docs/integrations/databases/percona.md), and [EDB Postgres Advanced Server TDE](./documentation/docs/integrations/databases/edb_postgres_tde.md).
 - **Disk encryption**: [Veracrypt](./documentation/docs/integrations/disk_encryption/veracrypt.md), [LUKS](./documentation/docs/integrations/disk_encryption/luks.md), and [Cryhod](./documentation/docs/integrations/disk_encryption/cryhod.md), all backed by the [PKCS#11 v3.0 provider module](./documentation/docs/integrations/pkcs11_provider.md).
 - **Big Data**: [Snowflake Native App](./documentation/docs/integrations/big_data/snowflake_native_app/index.md) and [PySpark/Databricks Python UDF](./documentation/docs/integrations/big_data/user_defined_function_for_pyspark_databricks_in_python/index.md) for large-scale data encryption.
-- **Storage integrations**: [VMware vCenter Trust Key Provider](./documentation/docs/integrations/storage/vcenter.md), [Synology DSM](./documentation/docs/integrations/storage/synology_dsm.md), [VAST Data](./documentation/docs/integrations/storage/vast_data.md), and [Veeam Backup & Replication](./documentation/docs/integrations/storage/veeam.md).
+- **Storage integrations**: [VMware vCenter Trust Key Provider](./documentation/docs/integrations/storage/vcenter.md), [Synology DSM](./documentation/docs/integrations/storage/synology_dsm.md), [VAST Data](./documentation/docs/integrations/storage/vast_data.md), [Veeam Backup & Replication](./documentation/docs/integrations/storage/veeam.md), [Dell Data Domain](./documentation/docs/integrations/storage/dell_data_domain.md), and [Dell SAN storage](./documentation/docs/integrations/storage/dell_san_storage.md).
 - **Container Orchestration**: [Kubernetes KMS Provider Plugin](./documentation/docs/integrations/kubernetes/index.md) — etcd Secrets encrypted at rest via the KMS v2 API.
 - **Infrastructure as Code**: [Terraform / OpenTofu Provider](./documentation/docs/integrations/terraform.md) — manage keys, certificates, and access rights as code; published on the [Terraform Registry](https://registry.terraform.io/providers/Cosmian/kms).
-- **Other integrations**: [OpenSSH](./documentation/docs/integrations/openssh.md), [S/MIME email encryption](./documentation/docs/integrations/smime.md), [GnuPG / OpenPGP keys](./documentation/docs/integrations/gnupg/openpgp.md) (create, import, export, encrypt, decrypt, sign, verify; non-FIPS builds) and [GnuPG smartcard](./documentation/docs/integrations/gnupg/smartcard.md), [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md), and [SPIRE / SPIFFE Zero-Trust M2M](./documentation/docs/integrations/spire_spiffe.md).
+- **Network appliances**: [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md).
+- **SSH, OpenPGP and email**: [OpenSSH](./documentation/docs/integrations/openssh.md), [SSH certificates and external secret rotation](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md), [GnuPG / OpenPGP keys](./documentation/docs/integrations/gnupg/openpgp.md) (create, import, export, encrypt, decrypt, sign, verify; non-FIPS builds), [GnuPG smartcard](./documentation/docs/integrations/gnupg/smartcard.md), and [S/MIME email encryption](./documentation/docs/integrations/smime.md).
+- **Secrets management**: [OpenBao auto-unseal and KV store](./documentation/docs/integrations/openbao.md) and [HashiCorp Vault auto-unseal](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md).
+- **Zero Trust M2M**: [SPIRE / SPIFFE](./documentation/docs/integrations/spire_spiffe.md).
+- **KMIP clients and conformance**: [PyKMIP](./documentation/docs/integrations/pykmip.md) and [ovh/kmip-go compliance tests](./documentation/docs/integrations/kmip_go.md).
 - **Security and standards**: [FIPS 140-3](./documentation/docs/certifications_and_compliance/fips.md), [KMIP 1.0-2.1 binary and JSON TTLV support](./documentation/docs/kmip_support/introduction/index.md), [state-of-the-art authentication mechanisms](./documentation/docs/configuration/authentication.md), and native compatibility with network appliances such as [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md).
 - **HSM support**: [Utimaco, SmartCard-HSM/Nitrokey HSM 2, Proteccio, Crypt2pay, AWS CloudHSM, and others](./documentation/docs/hsm_support/introduction/index.md), with KMS keys wrapped by HSMs.
-- **Operations**: full-featured [CLI and graphical clients](https://docs.cosmian.com/key_management_system/kms_clients/index.html), [high-availability mode](./documentation/docs/installation/high_availability_mode.md), [confidential cloud deployment](./documentation/docs/installation/marketplace_guide.md), [OpenTelemetry integration](./documentation/docs/configuration/logging.md), [OpenAPI 3.1 spec with Swagger UI](./documentation/docs/integrations/openapi.md) for interactive API exploration, and [scheduled key auto-rotation](./documentation/docs/kmip_support/key_rotation/auto_rotation_policy.md).
+- **Operations**: full-featured [CLI and graphical clients](https://docs.cosmian.com/key_management_system/kms_clients/index.html), [high-availability mode](./documentation/docs/installation/high_availability_mode.md) with [cluster coordination](./documentation/docs/installation/cluster_coordination.md), [automatic database migrations](./documentation/docs/installation/upgrading/database_migrations.md), [confidential cloud deployment](./documentation/docs/installation/marketplace_guide.md), [OpenTelemetry integration](./documentation/docs/configuration/logging.md), [OpenAPI 3.1 spec with Swagger UI](./documentation/docs/integrations/openapi.md) for interactive API exploration, and [scheduled key auto-rotation](./documentation/docs/kmip_support/key_rotation/auto_rotation_policy.md).
+- **Multi-region deployment**: [active-active](./documentation/docs/configuration/database/multi_region.md) on PostgreSQL with Spock (asynchronous replication) or on a [MySQL Galera cluster](./documentation/docs/configuration/database/multi_region.md#mysql-with-galera) spanning the regions, with local reads and writes in two regions.
 - **Supported Database Backends**: [SQLite, PostgreSQL, MySQL / MariaDB / Percona XtraDB Cluster, and Redis with Findex](./documentation/docs/configuration/database/configuration.md) for persistent cryptographic key and metadata storage.
 
 The **Eviden KMS** is both a Key Management System and a Public Key Infrastructure. As a KMS, it is designed to manage the lifecycle of keys and provide scalable cryptographic services such as on-the-fly key generation, encryption, and decryption operations.
@@ -37,13 +42,15 @@ The **Eviden KMS** has extensive online [documentation](https://docs.cosmian.com
 
 ## 🚀 Quick start
 
-Pre-built binaries [are available](https://package.cosmian.com/kms/5.29.0/) for Linux, MacOS, and Windows, as well as Docker images. To run the server binary, OpenSSL must be available in your path (see "building the KMS" below for details); other binaries do not have this requirement.
+Pre-built binaries [are available](https://package.cosmian.com/kms/5.30.0/) for Linux, MacOS, and Windows, as well as Docker images. To run the server binary, OpenSSL must be available in your path (see "building the KMS" below for details); other binaries do not have this requirement.
 
 Using Docker to quick-start an Eviden KMS server on `http://localhost:9998` that stores its data inside the container, run the following command:
 
 ```sh
-docker run -p 9998:9998 --name kms ghcr.io/cosmian/kms:latest
+docker run -p 9998:9998 -e KMS_INSECURE_ALLOW_UNAUTHENTICATED=true --name kms ghcr.io/cosmian/kms:latest
 ```
+
+This unauthenticated opt-in is for development only; configure authentication for production.
 
 Then, use the CLI to issue commands to the KMS. The CLI, called `cosmian`, can be either:
 
@@ -227,6 +234,8 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | Synology DSM   | NAS volume encryption via KMIP ([docs](./documentation/docs/integrations/storage/synology_dsm.md))     | 1.2          | ✅      |
 | VAST Data      | Storage encryption EKM via KMIP ([docs](./documentation/docs/integrations/storage/vast_data.md))       | 1.4          | ✅      |
 | Veeam Backup   | Backup encryption key management via KMIP ([docs](./documentation/docs/integrations/storage/veeam.md)) | 1.4          | ✅      |
+| Dell Data Domain | DD Encryption external key manager via KMIP ([docs](./documentation/docs/integrations/storage/dell_data_domain.md)) | 1.2 | ✅ |
+| Dell SAN storage | PowerStore / PowerMax / Unity XT D@RE via KMIP, pending Dell E-Lab qualification ([docs](./documentation/docs/integrations/storage/dell_san_storage.md)) | 1.2 | 🚧 |
 
 ### 🗃️ Big Data
 
@@ -247,16 +256,42 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
 | Terraform / OpenTofu | Keys, key pairs, certificates, and access rights as IaC ([docs](./documentation/docs/integrations/terraform.md), [registry](https://registry.terraform.io/providers/Cosmian/kms)) | ✅      |
 
-### 🔗 Other Integrations
+### 🌐 Network Appliances
+
+| Product             | Integration                                                                    | KMIP Version | Status |
+| ------------------- | ------------------------------------------------------------------------------ | ------------ | ------ |
+| FortiGate / FortiOS | External KMS via KMIP 1.0–1.4 ([docs](./documentation/docs/integrations/fortigate.md)) | 1.0          | ✅      |
+
+### 🔑 SSH, OpenPGP and Email
 
 | Product             | Integration                                                                                                    | KMIP Version | Status |
 | ------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
-| FortiGate / FortiOS | External KMS via KMIP 1.0–1.4 ([docs](./documentation/docs/integrations/fortigate.md))                         | 1.0          | ✅      |
 | OpenSSH             | Certificate-based authentication ([docs](./documentation/docs/integrations/openssh.md))                        | —            | ✅      |
-| S/MIME              | Email encryption ([docs](./documentation/docs/integrations/smime.md))                                          | —            | ✅      |
+| SSH certificates    | KMS-managed SSH CA and external secret rotation ([docs](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md)) | — | ✅ |
 | GnuPG / OpenPGP     | OpenPGP keys (`PGPKey`): create, import, export, encrypt, decrypt, sign, verify; non-FIPS only ([docs](./documentation/docs/integrations/gnupg/openpgp.md)) | 2.1 | ✅      |
 | GnuPG smartcard     | KMS RSA keys as a GnuPG smartcard via gnupg-pkcs11-scd ([docs](./documentation/docs/integrations/gnupg/smartcard.md)) | —            | ✅      |
+| S/MIME              | Email encryption ([docs](./documentation/docs/integrations/smime.md))                                          | —            | ✅      |
+
+### 🔐 Secrets Management
+
+| Product             | Integration                                                                                                    | KMIP Version | Status |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
+| OpenBao             | KMIP auto-unseal with the `seal "kmip"` stanza ([docs](./documentation/docs/integrations/openbao.md))          | 1.2–1.4      | ✅      |
+| HashiCorp Vault     | Auto-unseal with `seal "transit"` on the KMS Transit engine ([docs](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md)) | —            | ✅      |
+
+### 🪪 Zero Trust M2M (SPIRE / SPIFFE)
+
+| Product                 | Integration                                                                                                    | KMIP Version | Status |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
+| SPIRE / SPIFFE          | KMS as SPIRE upstream CA and key manager through the Vault-compatible API ([docs](./documentation/docs/integrations/spire_spiffe.md)) | —            | ✅      |
+| SPIRE KeyManager plugin | Native KMIP KeyManager plugin, merged in SPIRE upstream, not yet in a tagged SPIRE release ([docs](./documentation/docs/integrations/spire_spiffe_kmip_plugin.md)) | 1.4          | ✅      |
+
+### 🧪 KMIP Clients and Conformance
+
+| Product             | Integration                                                                                                    | KMIP Version | Status |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
 | PyKMIP              | PyKMIP-compatible interface for testing and Synology DSM ([docs](./documentation/docs/integrations/pykmip.md)) | 1.2          | ✅      |
+| ovh/kmip-go         | Independent KMIP conformance test suite ([docs](./documentation/docs/integrations/kmip_go.md))                 | 1.0–1.4      | ✅      |
 
 ---
 
@@ -303,7 +338,7 @@ The following table shows operation support across all KMIP versions.
 | Operation | 1.0 | 1.1 | 1.2 | 1.3 | 1.4 | 2.0 | 2.1 |
 | --------- | :-----: | :-----: | :-----: | :-----: | :-----: | :-----: | :-----: |
 | Activate               |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
-| Add Attribute          |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
+| Add Attribute          |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Archive                |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
 | Cancel                 |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
 | Certify                |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
@@ -312,39 +347,75 @@ The following table shows operation support across all KMIP versions.
 | Create Key Pair        |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Create Split Key       |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Decrypt                |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
-| Delete Attribute       |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
+| Delegated Login        |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ❌    |    ❌    |
+| Delete Attribute       |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | DeriveKey              |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Destroy                |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Discover Versions      |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Encrypt                |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Export                 |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |
 | Get                    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
-| Get Attribute List     |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
-| Get Attributes         |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
+| Get Attribute List     |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
+| Get Attributes         |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
+| Get Constraints        |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |
 | Get Usage Allocation   |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
 | Hash                   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Import                 |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |
 | Join Split Key         |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Locate                 |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
+| Login                  |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |
+| Logout                 |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |
 | MAC                    |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | MAC Verify             |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
-| Notify                 |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ❌    |    ❌    |
+| Notify                 |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
 | Obtain Lease           |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
 | Poll                   |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
-| Put                    |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ❌    |    ❌    |
+| Put                    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
 | Query                  |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | RNG Retrieve           |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | RNG Seed               |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
-| Re-certify             |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
+| Re-certify             |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Re-key                 |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Re-key Key Pair        |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Recover                |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
 | Register               |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Revoke                 |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Set Attribute (Modify) |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |
+| Set Constraints        |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |
 | Sign                   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Signature Verify       |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Validate               |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
+
+#### Login tickets and constraints
+
+- **Login** issues a 32-byte random ticket (Ticket Type `Login`) bound to the user that the
+  transport authenticated (TLS client certificate, JWT, API token or default user). A Request
+  Message whose header carries a `Ticket` credential is processed only if the ticket is known,
+  unexpired and issued to that same user (else `Invalid Ticket`) and has requests left (else
+  `Usage Limit Exceeded`); each message consumes one request. Tickets never replace transport
+  authentication.
+    - Lease Time: an Interval in seconds; 0 or absent selects 1 hour; capped at 24 hours. The
+    Date Time form is not supported.
+    - Request Count: absent means unlimited within the lease; zero or negative is
+    `Invalid Field`. Usage Limits are not supported (`Feature Not Supported`).
+    - At most 10,000 live tickets, 64 per user (`Server Limit Exceeded` beyond).
+- **Logout** invalidates a ticket issued to the same user, whatever requests it has left
+  (else `Invalid Ticket`). Delegated Login (rights-restricted tickets) is not supported.
+- A Request Message carrying a Hashed Password credential is refused with `Feature Not Supported`:
+  the server holds no client password and cannot return the Server Hashed Password.
+- **Set Constraints** replaces the server-wide constraint set; a request without Constraints
+  clears it. **Get Constraints** returns it as set. When roles are configured, only Crypto
+  Officers may set constraints; otherwise any authenticated user may.
+- While constraints are set, every object stored by Create, Create Key Pair, Register,
+  Import, Derive Key, Re-key, Re-key Key Pair (including automatic rotation), Re-certify,
+  Certify, Create Split Key and Join Split Key must satisfy at least one constraint (Object
+  Type listed, Object Group listed, every listed attribute value present), otherwise the
+  operation fails with `Constraint Violation`. Attribute changes on existing objects are not
+  checked.
+- Tickets and constraints are held in memory only: they are lost on restart and not shared
+  between server instances.
+
+PKCS#11 needs an HSM and a configured Crypto Officer; Query lists it only when both are configured.
 
 #### Methodology
 
@@ -392,7 +463,7 @@ The following table shows base object support across all KMIP versions.
 | Transparent Key Structures               |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |   N/A   |   N/A   |
 | Template-Attribute Structures            |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |   N/A   |   N/A   |
 | Server Information                       |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
-| Extension Information                    |   N/A   |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
+| Extension Information                    |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Data                                     |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Data Length                              |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Signature Data                           |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
@@ -488,7 +559,7 @@ Note: EC/ECDSA/ECDH support is present; DH/DSA/ECMQV are not implemented.
 | Protect Stop Date                        |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |
 | Protection Level                         |  N/A  |  N/A  |  N/A  |  N/A  |  N/A  |   ✅   |   ✅   |
 | Protection Period                        |  N/A  |  N/A  |  N/A  |  N/A  |  N/A  |   ✅   |   ✅   |
-| Protection Storage Masks                 |  N/A  |  N/A  |  N/A  |  N/A  |  N/A  |   ✅   |   ✅   |
+| Protection Storage Mask                  |  N/A  |  N/A  |  N/A  |  N/A  |  N/A  |   ✅   |   ✅   |
 | Quantum Safe                             |  N/A  |  N/A  |  N/A  |  N/A  |  N/A  |   ✅   |   ✅   |
 | Random Number Generator                  |  N/A  |  N/A  |  N/A  |   ✅   |   ✅   |   ✅   |   ✅   |
 | Revocation Reason                        |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |   ✅   |
@@ -520,6 +591,9 @@ Notes:
 - `AlwaysSensitive`, `NeverExtractable`, `Extractable`, and `Sensitive` were introduced in **KMIP 1.4**
   and must not appear in responses to KMIP 1.0–1.3 clients (the server enforces this automatically).
 - `Rotate*` attributes were introduced in **KMIP 2.1**.
+- A key registered without its Key Value gets `Key Value Present` = false and keeps its
+  `Key Value Location` (one instance); Get returns it as registered, and a Get or Export asking
+  for a Key Format Type or key wrapping fails with `Key Value Not Present`.
 
 <!-- KMIP_SUPPORT_END -->
 
@@ -612,7 +686,7 @@ directory.
 
 Two paths are supported:
 
-- For production use, use Nix build: use the unified script `.mise/scripts/nix.sh` (via `mise run`) for a pinned toolchain,
+- For production use, use Nix build: use the `mise run` tasks for a pinned toolchain,
   reproducible FIPS builds (non-FIPS builds are tracked for consistency), and packaging.
 - For development purpose, use traditional `cargo` command: `cargo build...`, `cargo test`
 
@@ -660,8 +734,8 @@ The following table shows the OpenSSL versions used by **Cosmian KMS** variants:
 
 | OpenSSL Linkage | FIPS                                                                   | Non‑FIPS                                                         |
 | --------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Static          | Linkage: OpenSSL 3.6.2; runtime loads FIPS provider from OpenSSL 3.1.2 | Linkage: OpenSSL 3.6.2; runtime uses default/legacy providers    |
-| Dynamic         | Linkage: OpenSSL 3.1.2; ships FIPS configs and provider OpenSSL 3.1.2  | Linkage: OpenSSL 3.6.2; ships `libssl`/`libcrypto` and providers |
+| Static          | Linkage: OpenSSL 3.6.5; runtime loads FIPS provider from OpenSSL 3.5.9 | Linkage: OpenSSL 3.6.5; runtime uses default/legacy providers    |
+| Dynamic         | Linkage: OpenSSL 3.5.9; ships FIPS configs and provider OpenSSL 3.5.9  | Linkage: OpenSSL 3.6.5; ships `libssl`/`libcrypto` and providers |
 
 Notes:
 
@@ -675,7 +749,7 @@ The non-FIPS mode can be enabled by passing the `--features non-fips` flag to `c
 The `interop` feature enables KMIP interoperability test operations, which are disabled by default for security reasons.
 These operations should only be enabled during testing: `cargo build --features interop` or `cargo test --features interop`.
 
-All builds link against OpenSSL 3.6.2. FIPS variants ship the FIPS provider and `fipsmodule.cnf`; non‑FIPS variants use the default/legacy providers. For non‑Nix development, ensure OpenSSL 3.6.2+ is available.
+All builds link against OpenSSL 3.6.5. FIPS variants ship the FIPS provider and `fipsmodule.cnf`; non‑FIPS variants use the default/legacy providers. For non‑Nix development, ensure OpenSSL 3.6.5+ is available.
 
 #### 🖥️ Linux or macOS
 
@@ -683,7 +757,7 @@ Nix-based (reproducible FIPS builds):
 
 ```sh
 # Run tests (defaults to sqlite; DB backends require services)
-mise run test:sqlite
+mise run test:db:sqlite
 
 # Package artifacts (Linux → deb+rpm, macOS → dmg)
 mise run package
@@ -704,7 +778,7 @@ Follow the prerequisites below, or use the provided PowerShell helpers.
 Prerequisites (manual):
 
 1. Install Visual Studio (C++ workload + clang), Strawberry Perl, and `vcpkg`.
-2. Install OpenSSL 3.6.2 with vcpkg:
+2. Install OpenSSL 3.6.5 with vcpkg:
 
 In this project root directory, run:
 
@@ -796,6 +870,8 @@ cargo run --bin cosmian_kms --features non-fips -- \
 --database-type redis-findex --database-url redis://localhost:6379 \
 --redis-master-password secret --redis-findex-label label
 ```
+
+For database schema changes and startup migrations (`ensure_schema` vs `apply_step`), see [`crate/server_database/README.md`](./crate/server_database/README.md#schema-changes-and-migrations).
 
 ### 🔧 Server parameters
 

@@ -7,29 +7,9 @@ implementation of the KMIP 1.0–1.4 protocol developed and maintained by
 OVHcloud KMS, making it a meaningful independent reference for verifying Eviden KMS
 protocol conformance.
 
+![KMIP Go client connecting to the Eviden KMS socket server](diagrams/kmip_go_architecture.svg)
+
 ## Client / server roles
-
-```mermaid
-graph TD
-    subgraph "ovh/kmip-go (Go client)"
-        KC["kmipclient.Client\nKMIP 1.0 · 1.1 · 1.2 · 1.3 · 1.4"]
-    end
-
-    subgraph "Eviden KMS (server)"
-        SS["Socket — port 15696\nmTLS / binary TTLV"]
-        CORE["KMIP Operations"]
-        DB[("Key store")]
-    end
-
-    KC -- "KMIP TTLV over TLS" --> SS
-    SS --> CORE
-    CORE --> DB
-
-    style KC fill:#e3f2fd,stroke:#1976D2
-    style SS fill:#fff3e0,stroke:#FF9800
-    style CORE fill:#fff3e0,stroke:#FF9800
-    style DB fill:#fce4ec,stroke:#E91E63
-```
 
 | Component | Role |
 |-----------|------|
@@ -42,19 +22,7 @@ versions in the same run.
 
 ## Relationship with PyKMIP
 
-```mermaid
-graph LR
-    PY["PyKMIP 0.10.0\n(Python — KMIP 1.2)"]
-    GO["ovh/kmip-go 0.9.2\n(Go — KMIP 1.0 → 1.4)"]
-    KMS["Eviden KMS\nport 15696"]
-
-    PY -- "Synology DSM scenario\nKMIP 1.2" --> KMS
-    GO -- "Full-range compliance\nKMIP 1.0 – 1.4" --> KMS
-
-    style PY fill:#fffde7,stroke:#FFC107
-    style GO fill:#e3f2fd,stroke:#1976D2
-    style KMS fill:#e8f5e9,stroke:#388E3C
-```
+![PyKMIP and ovh/kmip-go clients connecting to the Eviden KMS](diagrams/kmip_go_client-comparison.svg)
 
 Both suites exercise the server as independent KMIP clients. PyKMIP covers a specific
 device integration scenario; ovh/kmip-go covers all supported protocol versions
@@ -67,37 +35,7 @@ systematically.
 The table below lists the KMIP operations the server exposes, the protocol versions at
 which they are exercised, and the key objects or algorithms involved.
 
-```mermaid
-graph LR
-    subgraph "Key lifecycle"
-        CR[Create] --> AC[Activate] --> RV[Revoke] --> DS[Destroy]
-    end
-    subgraph "Attributes"
-        GA[GetAttributes]
-        GAL[GetAttributeList]
-        AA[AddAttribute]
-        MA[ModifyAttribute]
-        DA[DeleteAttribute]
-    end
-    subgraph "Discovery"
-        DV[DiscoverVersions]
-        QU[Query]
-    end
-    subgraph "Object access"
-        GT[Get]
-        LO[Locate]
-        CKP[CreateKeyPair]
-    end
-    subgraph "Cryptographic"
-        EN[Encrypt]
-        DE[Decrypt]
-        SN[Sign]
-        SV[SignatureVerify]
-    end
-    subgraph "Batch"
-        BA[Batch — multi-op]
-    end
-```
+![KMIP operations exercised by the kmip-go tests, by group](diagrams/kmip_go_operation-groups.svg)
 
 | Operation | KMIP versions | Key objects / algorithms |
 |-----------|---------------|--------------------------|
@@ -130,43 +68,9 @@ only the attributes defined for the client's declared protocol version — retur
 newer attribute to an older client would violate the spec and break real-world clients
 that have no decoder for it.
 
-```mermaid
-timeline
-    title Attribute introduction per KMIP version
-    section KMIP 1.0
-        Core set : Unique Identifier · Object Type
-                 : Cryptographic Algorithm · Cryptographic Length
-                 : State · Initial Date · Lease Time
-    section KMIP 1.1
-        Fresh : Marks freshly generated key material
-    section KMIP 1.2
-        Alternative Name        : Alternate key identifiers
-        Original Creation Date  : When the key material originated
-    section KMIP 1.3
-        Random Number Generator : RNG parameters
-    section KMIP 1.4
-        Sensitive               : Key material sensitivity flag
-        Always Sensitive        : Historical sensitivity latch
-        Extractable             : Whether key material can be exported
-        Never Extractable       : Historical extractability latch
-```
+![Attribute introduction per KMIP version](diagrams/kmip_go_attribute-timeline.svg)
 
-```mermaid
-sequenceDiagram
-    participant C12 as Client (KMIP 1.2)
-    participant C14 as Client (KMIP 1.4)
-    participant KMS as Eviden KMS
-
-    Note over C12,KMS: Same key — two protocol versions
-
-    C12->>KMS: GetAttributeList(uid)  [v1.2 wire]
-    KMS-->>C12: [Unique Identifier, Object Type, …, Fresh]
-    Note right of C12: Always Sensitive absent ✅
-
-    C14->>KMS: GetAttributeList(uid)  [v1.4 wire]
-    KMS-->>C14: [… Fresh, Always Sensitive, Extractable, …]
-    Note right of C14: Always Sensitive present ✅
-```
+![Same key read through KMIP 1.2 and 1.4 sessions](diagrams/kmip_go_wire-versions.svg)
 
 | Attribute | Not returned before | Returned from |
 |-----------|-------------------|---------------|
@@ -182,25 +86,7 @@ sequenceDiagram
 The KMIP specification defines, for every attribute, whether a client may modify or
 delete it. The server enforces these rules.
 
-```mermaid
-sequenceDiagram
-    participant C as Client (KMIP 1.4)
-    participant KMS as Eviden KMS
-
-    Note over C,KMS: KMIP 1.4 §3.23 — Initial Date is not modifiable by the client
-
-    C->>KMS: ModifyAttribute(uid, "Initial Date", any-value)
-    KMS-->>C: OperationFailed · Attribute_Read_Only ✅
-
-    Note over C,KMS: KMIP 1.4 §3.47 — Comment is modifiable by the client
-
-    C->>KMS: AddAttribute(uid, "Comment", "my-comment")
-    KMS-->>C: Success ✅
-    C->>KMS: ModifyAttribute(uid, "Comment", "updated")
-    KMS-->>C: Success ✅
-    C->>KMS: DeleteAttribute(uid, "Comment")
-    KMS-->>C: Success + {deleted Attribute} ✅
-```
+![Attribute modification rules in KMIP 1.4](diagrams/kmip_go_attribute-rules.svg)
 
 Server-managed attributes — `Always Sensitive`, `Initial Date`, `Cryptographic Length`,
 and others — are protected from client writes.
@@ -211,16 +97,7 @@ and others — support the full add / modify / delete lifecycle.
 
 ## Key lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> PreActive : Create / Register
-    PreActive --> Active : Activate
-    Active --> Deactivated : Revoke
-    Deactivated --> Destroyed : Destroy
-    Destroyed --> [*]
-
-    Active --> Active : Get · GetAttributes · GetAttributeList\nLocate · Encrypt · Decrypt\nSign · SignatureVerify
-```
+![KMIP object life cycle states and the operations allowed](diagrams/kmip_go_key-states.svg)
 
 ---
 
@@ -228,35 +105,11 @@ stateDiagram-v2
 
 ### Symmetric — AES-256-GCM
 
-```mermaid
-sequenceDiagram
-    participant C as Client (KMIP 1.4)
-    participant KMS as Eviden KMS
-
-    C->>KMS: Create(AES-256, Encrypt|Decrypt)
-    KMS-->>C: UniqueIdentifier
-    C->>KMS: Activate(uid)
-    C->>KMS: Encrypt(uid, AES-GCM, plaintext)
-    KMS-->>C: {ciphertext, IV, AuthTag}
-    C->>KMS: Decrypt(uid, AES-GCM, ciphertext, IV, AuthTag)
-    KMS-->>C: plaintext
-```
+![AES-256 key creation and AES-GCM encrypt and decrypt](diagrams/kmip_go_aes-gcm-flow.svg)
 
 ### Asymmetric — RSA-2048-PSS and EC P-256
 
-```mermaid
-sequenceDiagram
-    participant C as Client (KMIP 1.4)
-    participant KMS as Eviden KMS
-
-    C->>KMS: CreateKeyPair(RSA-2048, Sign|Verify)
-    KMS-->>C: {PrivateKeyUID, PublicKeyUID}
-    C->>KMS: Activate(PrivateKeyUID) · Activate(PublicKeyUID)
-    C->>KMS: Sign(PrivateKeyUID, RSA-PSS-SHA256, data)
-    KMS-->>C: signature
-    C->>KMS: SignatureVerify(PublicKeyUID, RSA-PSS-SHA256, data, signature)
-    KMS-->>C: ValidityIndicator = Valid
-```
+![RSA-2048 key pair creation, signature and verification](diagrams/kmip_go_rsa-pss-flow.svg)
 
 ---
 
@@ -264,7 +117,7 @@ sequenceDiagram
 
 ```bash
 # MISE task — builds KMS, starts server, runs tests, cleans up
-mise run test:kmip-go
+mise run test:interop:kmip-go
 
 # Manual (KMS already running on port 15696)
 cd .mise/scripts/kmip-go
@@ -272,5 +125,5 @@ KMIP_GO_REPO_ROOT=$(git rev-parse --show-toplevel) \
   go test -v -count=1 -timeout 120s ./...
 ```
 
-The tests share the KMS configuration and test certificates used by the PyKMIP suite
+The tests share the KMS configuration and test certificates used by the [PyKMIP suite](pykmip.md)
 (`kms.toml` and `test_data/certificates/client_server/`).

@@ -1,6 +1,8 @@
+use cosmian_kms_cli_actions::reexport::cosmian_kmip::kmip_2_1::extra::tagging::SYSTEM_TAG_SYMMETRIC_KEY;
+// CoverCrypt and EC key tests are non-FIPS.
+#[cfg(feature = "non-fips")]
 use cosmian_kms_cli_actions::reexport::cosmian_kmip::kmip_2_1::extra::tagging::{
     SYSTEM_TAG_COVER_CRYPT_USER_KEY, SYSTEM_TAG_PRIVATE_KEY, SYSTEM_TAG_PUBLIC_KEY,
-    SYSTEM_TAG_SYMMETRIC_KEY,
 };
 #[cfg(feature = "non-fips")]
 use cosmian_logger::log_init;
@@ -38,7 +40,7 @@ pub(crate) fn locate(
     if let Some(tags) = tags {
         for tag in tags {
             args.push("--tag".to_owned());
-            args.push((*tag).to_string());
+            args.push((*tag).to_owned());
         }
     }
     if let Some(algorithm) = algorithm {
@@ -51,7 +53,7 @@ pub(crate) fn locate(
     }
     if let Some(key_format_type) = key_format_type {
         args.push("--key-format-type".to_owned());
-        args.push(key_format_type.to_string());
+        args.push(key_format_type.to_owned());
     }
 
     let mut cmd = ckms_bin();
@@ -244,7 +246,7 @@ pub(crate) async fn test_locate_elliptic_curve() -> CosmianResult<()> {
     let ids = locate(
         &owner_client_conf_path,
         Some(&["test_ec"]),
-        Some("ECDH"),
+        Some("EC"),
         None,
         None,
     )?;
@@ -276,7 +278,7 @@ pub(crate) async fn test_locate_elliptic_curve() -> CosmianResult<()> {
     let ids = locate(
         &owner_client_conf_path,
         Some(&["test_ec"]),
-        Some("eCdH"),
+        Some("eC"),
         None,
         Some("TransparentECPrivateKey"),
     )?;

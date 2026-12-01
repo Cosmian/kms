@@ -19,7 +19,6 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     },
 };
 use serde_json::{Value, json};
-use zeroize::Zeroizing;
 
 use crate::{result::KResult, tests::test_utils};
 
@@ -123,7 +122,7 @@ where
     let tampered_b64 = URL_SAFE_NO_PAD.encode(b"tampered data");
     let req = test::TestRequest::post()
         .uri("/v1/crypto/verify")
-        .set_json(&json!({"protected": protected, "data": tampered_b64, "signature": signature}))
+        .set_json(json!({"protected": protected, "data": tampered_b64, "signature": signature}))
         .to_request();
     let resp = test::call_service(app, req).await;
     if resp.status() == StatusCode::OK {
@@ -165,9 +164,9 @@ where
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
                 key_material: KeyMaterial::TransparentSymmetricKey {
-                    key: Zeroizing::from(key_bytes),
+                    key: key_bytes.into(),
                 },
-                attributes: Some(attributes.clone()),
+                attributes: Some(Box::new(attributes.clone())),
             }),
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             cryptographic_length: Some(key_len_bits),

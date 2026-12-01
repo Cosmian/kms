@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::AlternativeName;
 #[cfg(feature = "non-fips")]
@@ -7,7 +5,17 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::{
     AlternativeNameType, CryptographicUsageMask,
 };
 #[cfg(feature = "non-fips")]
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::{
+    kmip_messages::{
+        RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
+        ResponseMessageBatchItemVersioned,
+    },
+    kmip_types::{ErrorReason, ProtocolVersion, ResultStatusEnumeration},
+};
+#[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN;
+#[cfg(feature = "non-fips")]
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_messages::RequestMessageBatchItem;
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::{
     CreateKeyPairResponse, CreateResponse, EncryptResponse,
@@ -15,7 +23,9 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operatio
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier;
 #[cfg(feature = "non-fips")]
-use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::requests::create_ec_key_pair_request;
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::requests::{
+    EcKeyUsage, create_ec_key_pair_request,
+};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{BlockCipherMode, HashingAlgorithm, PaddingMethod},
     kmip_2_1::{
@@ -29,7 +39,6 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     },
 };
 use strum::IntoEnumIterator;
-use zeroize::Zeroizing;
 
 #[cfg(feature = "non-fips")]
 use super::helpers::{
@@ -39,7 +48,7 @@ use super::helpers::{
     assert_policy_denied, enforce, params_with_allowlists, params_with_default_policy,
 };
 #[cfg(feature = "non-fips")]
-use crate::tests::test_utils::{post_2_1, test_app_with_clap_config};
+use crate::tests::test_utils::{post_2_1, post_kmip_json, test_app_with_clap_config};
 
 #[test]
 fn default_policy_allows_aes_gcm_encrypt_params() {
@@ -84,7 +93,7 @@ async fn e2e_default_policy_allows_aes_gcm_encrypt_params() {
             block_cipher_mode: Some(BlockCipherMode::GCM),
             ..Default::default()
         }),
-        data: Some(Zeroizing::new(b"hello".to_vec())),
+        data: Some(b"hello".to_vec().into()),
         ..Default::default()
     }));
 
@@ -97,7 +106,7 @@ async fn e2e_default_policy_allows_aes_gcm_encrypt_params() {
 fn default_policy_denies_deprecated_algorithm_des() {
     let params = params_with_default_policy();
 
-    let op = Operation::Create(Create {
+    let op = Operation::Create(Box::new(Create {
         object_type: ObjectType::SymmetricKey,
         attributes: Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::DES),
@@ -105,7 +114,7 @@ fn default_policy_denies_deprecated_algorithm_des() {
             ..Default::default()
         },
         protection_storage_masks: None,
-    });
+    }));
 
     assert_policy_denied(enforce(&params, "Create", &op));
 }
@@ -117,7 +126,7 @@ async fn e2e_default_policy_denies_deprecated_algorithm_des() {
     conf.kmip_policy.policy_id = Some("DEFAULT".to_owned());
     let app = Box::pin(test_app_with_clap_config(conf)).await;
 
-    let req = Operation::Create(Create {
+    let req = Operation::Create(Box::new(Create {
         object_type: ObjectType::SymmetricKey,
         attributes: Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::DES),
@@ -125,7 +134,7 @@ async fn e2e_default_policy_denies_deprecated_algorithm_des() {
             ..Default::default()
         },
         protection_storage_masks: None,
-    });
+    }));
 
     let _err = post_2_1::<_, _, CreateResponse, _>(&app, &req)
         .await
@@ -136,7 +145,7 @@ async fn e2e_default_policy_denies_deprecated_algorithm_des() {
 fn default_policy_denies_aes_invalid_key_size() {
     let params = params_with_default_policy();
 
-    let op = Operation::Create(Create {
+    let op = Operation::Create(Box::new(Create {
         object_type: ObjectType::SymmetricKey,
         attributes: Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
@@ -144,7 +153,7 @@ fn default_policy_denies_aes_invalid_key_size() {
             ..Default::default()
         },
         protection_storage_masks: None,
-    });
+    }));
 
     assert_policy_denied(enforce(&params, "Create", &op));
 }
@@ -156,7 +165,7 @@ async fn e2e_default_policy_denies_aes_invalid_key_size() {
     conf.kmip_policy.policy_id = Some("DEFAULT".to_owned());
     let app = Box::pin(test_app_with_clap_config(conf)).await;
 
-    let req = Operation::Create(Create {
+    let req = Operation::Create(Box::new(Create {
         object_type: ObjectType::SymmetricKey,
         attributes: Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
@@ -164,7 +173,7 @@ async fn e2e_default_policy_denies_aes_invalid_key_size() {
             ..Default::default()
         },
         protection_storage_masks: None,
-    });
+    }));
 
     let err = post_2_1::<_, _, CreateResponse, _>(&app, &req)
         .await
@@ -183,7 +192,7 @@ fn aes_key_sizes_allowlist_denies_non_standard_size() {
     ]);
     let params = params_with_allowlists(conf);
 
-    let op = Operation::Create(Create {
+    let op = Operation::Create(Box::new(Create {
         object_type: ObjectType::SymmetricKey,
         attributes: Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
@@ -191,7 +200,7 @@ fn aes_key_sizes_allowlist_denies_non_standard_size() {
             ..Default::default()
         },
         protection_storage_masks: None,
-    });
+    }));
 
     assert_policy_denied(enforce(&params, "Create", &op));
 }
@@ -200,7 +209,7 @@ fn aes_key_sizes_allowlist_denies_non_standard_size() {
 fn default_policy_denies_rsa_too_small() {
     let params = params_with_default_policy();
 
-    let op = Operation::Create(Create {
+    let op = Operation::Create(Box::new(Create {
         object_type: ObjectType::PublicKey,
         attributes: Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
@@ -208,7 +217,7 @@ fn default_policy_denies_rsa_too_small() {
             ..Default::default()
         },
         protection_storage_masks: None,
-    });
+    }));
 
     assert_policy_denied(enforce(&params, "Create", &op));
 }
@@ -224,7 +233,7 @@ fn rsa_key_sizes_allowlist_denies_non_standard_size() {
     ]);
     let params = params_with_allowlists(conf);
 
-    let op = Operation::Create(Create {
+    let op = Operation::Create(Box::new(Create {
         object_type: ObjectType::PublicKey,
         attributes: Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
@@ -232,7 +241,7 @@ fn rsa_key_sizes_allowlist_denies_non_standard_size() {
             ..Default::default()
         },
         protection_storage_masks: None,
-    });
+    }));
 
     assert_policy_denied(enforce(&params, "Create", &op));
 }
@@ -281,7 +290,7 @@ async fn e2e_default_policy_denies_disallowed_block_cipher_mode_ecb() {
             block_cipher_mode: Some(BlockCipherMode::ECB),
             ..Default::default()
         }),
-        data: Some(Zeroizing::new(b"hello".to_vec())),
+        data: Some(b"hello".to_vec().into()),
         ..Default::default()
     }));
 
@@ -291,11 +300,55 @@ async fn e2e_default_policy_denies_disallowed_block_cipher_mode_ecb() {
     assert_constraint_violation(err);
 }
 
+#[cfg(feature = "non-fips")]
+#[actix_web::test]
+async fn e2e_message_policy_denies_disallowed_block_cipher_mode_ecb() {
+    let mut conf = https_clap_config_opts(None);
+    conf.kmip_policy.policy_id = Some("CUSTOM".to_owned());
+    conf.kmip_policy.allowlists.block_cipher_modes = Some(vec![BlockCipherMode::GCM]);
+    let app = Box::pin(test_app_with_clap_config(conf)).await;
+
+    let key_uid = create_aes_key_with_size(&app, "e2e-message-aes-ecb", 256)
+        .await
+        .expect("create AES key should succeed");
+    let request = RequestMessage {
+        request_header: RequestMessageHeader {
+            protocol_version: ProtocolVersion {
+                protocol_version_major: 2,
+                protocol_version_minor: 1,
+            },
+            batch_count: 1,
+            ..Default::default()
+        },
+        batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
+            RequestMessageBatchItem::new(Operation::Encrypt(Box::new(Encrypt {
+                unique_identifier: Some(UniqueIdentifier::TextString(key_uid)),
+                cryptographic_parameters: Some(CryptographicParameters {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    block_cipher_mode: Some(BlockCipherMode::ECB),
+                    ..Default::default()
+                }),
+                data: Some(b"hello".to_vec().into()),
+                ..Default::default()
+            }))),
+        ))],
+    };
+
+    let response = post_kmip_json(&app, &request)
+        .await
+        .expect("message request should produce a KMIP response");
+    let Some(ResponseMessageBatchItemVersioned::V21(item)) = response.batch_item.first() else {
+        panic!("expected a KMIP 2.1 batch response");
+    };
+    assert_eq!(item.result_status, ResultStatusEnumeration::OperationFailed);
+    assert_eq!(item.result_reason, Some(ErrorReason::Constraint_Violation));
+}
+
 #[test]
 fn default_policy_allows_signature_algorithm_rsa_sha256() {
     let params = params_with_default_policy();
 
-    let op = Operation::Create(Create {
+    let op = Operation::Create(Box::new(Create {
         object_type: ObjectType::PrivateKey,
         attributes: Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
@@ -304,7 +357,7 @@ fn default_policy_allows_signature_algorithm_rsa_sha256() {
             ..Default::default()
         },
         protection_storage_masks: None,
-    });
+    }));
 
     enforce(&params, "Create", &op)
         .expect("RSA+SHA256 signature algorithm should be allowed by default policy");
@@ -320,7 +373,7 @@ async fn e2e_default_policy_allows_signature_algorithm_rsa_sha256() {
 fn default_policy_allows_curve_p256() {
     let params = params_with_default_policy();
 
-    let op = Operation::Create(Create {
+    let op = Operation::Create(Box::new(Create {
         object_type: ObjectType::PublicKey,
         attributes: Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::EC),
@@ -331,7 +384,7 @@ fn default_policy_allows_curve_p256() {
             ..Default::default()
         },
         protection_storage_masks: None,
-    });
+    }));
 
     enforce(&params, "Create", &op).expect("P256 should be allowed by default policy");
 }
@@ -353,6 +406,7 @@ async fn e2e_default_policy_allows_curve_p256() {
         None,
         ["e2e-curve-p256"],
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )
@@ -376,7 +430,7 @@ fn default_policy_denies_padding_method_none_allowed_list() {
             padding_method: Some(PaddingMethod::OAEP),
             ..Default::default()
         }),
-        data: Some(Zeroizing::new(b"hello".to_vec())),
+        data: Some(b"hello".to_vec().into()),
         i_v_counter_nonce: None,
         correlation_value: None,
         init_indicator: None,
@@ -406,7 +460,7 @@ async fn e2e_default_policy_denies_padding_method_none_allowed_list() {
             padding_method: Some(PaddingMethod::OAEP),
             ..Default::default()
         }),
-        data: Some(Zeroizing::new(b"hello".to_vec())),
+        data: Some(b"hello".to_vec().into()),
         ..Default::default()
     }));
 
@@ -432,7 +486,7 @@ fn enforced_policy_with_empty_allowlists_denies_all_operations() {
     let params = params_with_allowlists(conf);
 
     for alg in CryptographicAlgorithm::iter() {
-        let create = Operation::Create(Create {
+        let create = Operation::Create(Box::new(Create {
             object_type: ObjectType::SymmetricKey,
             attributes: Attributes {
                 cryptographic_algorithm: Some(alg),
@@ -440,7 +494,7 @@ fn enforced_policy_with_empty_allowlists_denies_all_operations() {
                 ..Default::default()
             },
             protection_storage_masks: None,
-        });
+        }));
         assert_policy_denied(enforce(&params, "Create", &create));
     }
 
@@ -476,7 +530,7 @@ fn enforced_policy_with_empty_allowlists_denies_all_operations() {
 // Helpers used by e2e_export_wrapping
 #[cfg(feature = "non-fips")]
 fn _create_aes_key_request_for_export(tag: &str) -> Operation {
-    Operation::Create(Create {
+    Operation::Create(Box::new(Create {
         object_type: ObjectType::SymmetricKey,
         attributes: Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
@@ -491,5 +545,38 @@ fn _create_aes_key_request_for_export(tag: &str) -> Operation {
             ..Default::default()
         },
         protection_storage_masks: None,
-    })
+    }))
+}
+
+/// `Get` may carry a Key Wrapping Specification, like `Export`: its algorithm parameters
+/// are checked against the policy.
+///
+/// Guards: #1500 R-07
+#[test]
+fn default_policy_denies_get_with_disallowed_wrapping_params() {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_data_structures::KeyWrappingSpecification,
+        kmip_operations::Get,
+        kmip_types::{EncryptionKeyInformation, UniqueIdentifier},
+    };
+
+    let params = params_with_default_policy();
+    let get = |algorithm| {
+        Operation::Get(Get {
+            unique_identifier: Some(UniqueIdentifier::TextString("target".to_owned())),
+            key_wrapping_specification: Some(KeyWrappingSpecification {
+                encryption_key_information: Some(EncryptionKeyInformation {
+                    unique_identifier: UniqueIdentifier::TextString("w".to_owned()),
+                    cryptographic_parameters: Some(CryptographicParameters {
+                        cryptographic_algorithm: Some(algorithm),
+                        ..Default::default()
+                    }),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    };
+    assert_policy_denied(enforce(&params, "Get", &get(CryptographicAlgorithm::DES)));
+    enforce(&params, "Get", &get(CryptographicAlgorithm::AES)).expect("AES is allowed");
 }

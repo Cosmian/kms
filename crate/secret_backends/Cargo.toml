@@ -1,0 +1,29 @@
+[package]
+name = "cosmian_kms_secret_backends"
+version.workspace = true
+authors.workspace = true
+categories.workspace = true
+edition.workspace = true
+keywords.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Resolution of secret:// URIs in KMS and client configuration files"
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+clap = { workspace = true, features = ["derive", "env", "std"] }
+cosmian_kmip = { workspace = true }
+hex = { workspace = true }
+openssl = { workspace = true }
+reqwest = { workspace = true, features = ["json", "native-tls"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true, features = ["formatting", "macros"] }
+tokio = { workspace = true, features = ["rt"] }
+toml = { workspace = true }

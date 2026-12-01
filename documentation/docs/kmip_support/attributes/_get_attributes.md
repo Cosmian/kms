@@ -1,5 +1,7 @@
 # Get
 
+![GetAttributes: request validation, object lookup and attribute response](diagrams/get_attributes_overview.svg)
+
 ## Specification
 
 This operation requests one or more attributes associated with a Managed Object. The object is specified by its Unique
@@ -13,6 +15,16 @@ If no Attribute Reference is provided, the server SHALL return all attributes.
 ## Implementation
 
 This operation can be applied to all [supported objects](../objects.md).
+
+Implementation notes:
+
+- The same Attribute Reference twice in a request returns `Invalid_Field`.
+- Without a Unique Identifier, the ID Placeholder is used; the server never scans the whole table.
+- `ShortUniqueIdentifier` is the hex-encoded SHA-256 of the Unique Identifier (KMIP 2.1 §4.56).
+- `KeyFormatType` is the format a default Get returns: PKCS#1 for RSA keys, Raw for symmetric keys (KMIP 2.1 §4.26, Table 81).
+- `DestroyDate`, `LeaseTime` and `RandomNumberGenerator` are returned only when set; the server never invents them.
+- Rotation attributes are returned only when requested or set.
+- With an empty Attribute Reference, the response also lists `UniqueIdentifier`, `ShortUniqueIdentifier`, `Sensitive`, `AlwaysSensitive`, `Extractable`, `NeverExtractable` and every stored attribute.
 
 ## Example - A symmetric key
 
@@ -397,3 +409,6 @@ Please note in the response:
       ]
     }
     ```
+
+!!! note "Examples abridged"
+    The three example responses above do not list every attribute described in the Implementation notes.

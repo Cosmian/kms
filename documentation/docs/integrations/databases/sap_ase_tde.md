@@ -6,31 +6,13 @@ SAP ASE uses the Eviden PKCS#11 provider (`libcosmian_pkcs11.so`) as an external
 
 The integration tests run in non-FIPS mode because the PKCS#11 provider test path currently builds with the `non-fips` feature.
 
+![SAP ASE TDE keys are held by Eviden KMS through the PKCS#11 provider](diagrams/sap_ase_tde_overview.svg)
+
 ## Architecture
 
 SAP ASE does not connect to KMIP directly. It loads the `cosmian_pkcs11` provider library (`libcosmian_pkcs11.so`), which translates PKCS#11 operations into KMIP-over-HTTPS requests sent to Eviden KMS. The KMS persists key metadata and ciphertext in its configured database backend.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant ASE as SAP ASE
-    participant PKCS11 as cosmian_pkcs11 (libcosmian_pkcs11.so)
-    participant KMS as Eviden KMS Server
-    participant DB as KMS Database Backend (PostgreSQL / MySQL / SQLite / Redis)
-
-    Note over ASE,PKCS11: Credential Configuration
-    ASE->>PKCS11: sp_encryption 'hsm_credential', 'lib=libcosmian_pkcs11.so; pin=...; slot=1'
-    PKCS11->>PKCS11: Load ckms.toml & client certificate
-    PKCS11-->>ASE: Credentials stored
-
-    Note over ASE,DB: Key Creation & Persistence
-    ASE->>PKCS11: CREATE ENCRYPTION KEY on external keystore
-    PKCS11->>KMS: POST /kmip (KMIP Create Request with client cert)
-    KMS->>DB: Register and activate AES key
-    DB-->>KMS: Key identifier and state stored
-    KMS-->>PKCS11: KMIP Create Response (Key UID)
-    PKCS11-->>ASE: HSM-backed key available (SQL success)
-```
+![SAP ASE TDE: credential configuration and key creation through PKCS#11](diagrams/sap_ase_tde_key-creation.svg)
 
 ## Prerequisites
 
@@ -41,7 +23,7 @@ sequenceDiagram
 
 | Product | Tested path | Test entry point |
 | --- | --- | --- |
-| SAP ASE 16 | PKCS#11 provider (`libcosmian_pkcs11.so`) to KMS HTTPS endpoint | `.mise/scripts/test/test_ase_tde.sh` |
+| SAP ASE 16 | PKCS#11 provider (`libcosmian_pkcs11.so`) to KMS HTTPS endpoint | `.mise/scripts/test/interop/test_ase_tde.sh` |
 
 ## Configuration
 
@@ -79,7 +61,7 @@ The `lib`, `pin`, and `slot` parameters are passed to the PKCS#11 provider. KMIP
 Run the integration test with:
 
 ```bash
-mise run test:ase --variant non-fips
+mise run test:interop:ase --variant non-fips
 ```
 
 The test verifies:
@@ -95,4 +77,4 @@ The test verifies:
 - **Provider loading failure:** If ASE cannot load `libcosmian_pkcs11.so`, inspect container logs and ensure the library is built for `linux/amd64` and has no unsatisfied dynamic dependencies.
 - **TLS negotiation error:** If ASE fails during TLS negotiation with KMS, verify the CA certificate, server certificate hostname, client certificate/PKCS#12 bundle, and KMS client-CA trust configuration.
 
-The complete reproducible procedure is in `.mise/scripts/test/test_ase_tde.sh`.
+The complete reproducible procedure is in `.mise/scripts/test/interop/test_ase_tde.sh`.

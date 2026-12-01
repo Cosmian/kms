@@ -33,10 +33,8 @@ pub enum HsmKeypairAlgorithm {
     #[cfg(feature = "non-fips")]
     Secp192k1,
     /// Ed25519 (`CKM_EC_EDWARDS_KEY_PAIR_GEN`) for `EdDSA` signing.
-    #[cfg(feature = "non-fips")]
     Ed25519,
     /// Ed448 (`CKM_EC_EDWARDS_KEY_PAIR_GEN`) for `EdDSA` signing.
-    #[cfg(feature = "non-fips")]
     Ed448,
     /// X25519 (`CKM_EC_MONTGOMERY_KEY_PAIR_GEN`) for ECDH key agreement.
     #[cfg(feature = "non-fips")]
@@ -57,10 +55,8 @@ pub enum EcCurve {
     #[cfg(feature = "non-fips")]
     Secp192k1,
     /// Edwards curve used for `EdDSA` signing.
-    #[cfg(feature = "non-fips")]
     Ed25519,
     /// Edwards curve used for `EdDSA` signing.
-    #[cfg(feature = "non-fips")]
     Ed448,
     /// Montgomery curve used for X25519 ECDH key agreement.
     #[cfg(feature = "non-fips")]
@@ -88,18 +84,18 @@ impl EcCurve {
             Self::P256 => 256,
             Self::P384 => 384,
             Self::P521 => 521,
+            Self::Ed25519 => 256,
+            Self::Ed448 => 456,
             #[cfg(feature = "non-fips")]
-            Self::Secp256k1 | Self::Ed25519 | Self::X25519 => 256,
+            Self::Secp256k1 | Self::X25519 => 256,
             #[cfg(feature = "non-fips")]
             Self::Secp192k1 => 192,
-            #[cfg(feature = "non-fips")]
-            Self::Ed448 => 456,
         }
     }
 }
 
 /// Supported object filters on find
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum HsmObjectFilter {
     Any,
     AesKey,
@@ -123,9 +119,9 @@ impl TryFrom<&Attributes> for HsmObjectFilter {
                 CryptographicAlgorithm::RSA => Self::RsaKey,
                 CryptographicAlgorithm::EC
                 | CryptographicAlgorithm::ECDSA
-                | CryptographicAlgorithm::ECDH => Self::EcKey,
-                #[cfg(feature = "non-fips")]
-                CryptographicAlgorithm::Ed25519 | CryptographicAlgorithm::Ed448 => Self::EcKey,
+                | CryptographicAlgorithm::ECDH
+                | CryptographicAlgorithm::Ed25519
+                | CryptographicAlgorithm::Ed448 => Self::EcKey,
                 _ => {
                     return Err(InterfaceError::Default(format!(
                         "Unsupported cryptographic algorithm for HSMs: {cryptographic_algorithm}"
@@ -184,7 +180,6 @@ impl TryFrom<&Attributes> for HsmObjectFilter {
 
 /// RSA private key value representation
 /// All values are in big-endian format
-#[derive(Debug)]
 pub struct RsaPrivateKeyMaterial {
     pub modulus: Vec<u8>,
     pub public_exponent: Vec<u8>,
@@ -194,6 +189,15 @@ pub struct RsaPrivateKeyMaterial {
     pub exponent_1: Zeroizing<Vec<u8>>,
     pub exponent_2: Zeroizing<Vec<u8>>,
     pub coefficient: Zeroizing<Vec<u8>>,
+}
+
+/// Prints only the modulus size: the private components must never reach the logs.
+impl std::fmt::Debug for RsaPrivateKeyMaterial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RsaPrivateKeyMaterial")
+            .field("modulus_len", &self.modulus.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// RSA public key value representation
@@ -206,10 +210,19 @@ pub struct RsaPublicKeyMaterial {
 
 /// EC private key value representation.
 /// `d` is the private scalar in big-endian format; `curve` identifies the NIST curve.
-#[derive(Debug)]
 pub struct EcPrivateKeyMaterial {
     pub curve: EcCurve,
     pub d: Zeroizing<Vec<u8>>,
+}
+
+/// Prints only the curve and the scalar length: `d` must never reach the logs.
+impl std::fmt::Debug for EcPrivateKeyMaterial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EcPrivateKeyMaterial")
+            .field("curve", &self.curve)
+            .field("d_len", &self.d.len())
+            .finish()
+    }
 }
 
 /// EC public key value representation.
@@ -221,13 +234,28 @@ pub struct EcPublicKeyMaterial {
 }
 
 /// Key material representation
-#[derive(Debug)]
 pub enum KeyMaterial {
     AesKey(Zeroizing<Vec<u8>>),
     RsaPrivateKey(RsaPrivateKeyMaterial),
     RsaPublicKey(RsaPublicKeyMaterial),
     EcPrivateKey(EcPrivateKeyMaterial),
     EcPublicKey(EcPublicKeyMaterial),
+}
+
+/// Prints the variant and sizes only: the `AesKey` bytes must never reach the logs.
+impl std::fmt::Debug for KeyMaterial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AesKey(key) => f
+                .debug_tuple("AesKey")
+                .field(&format_args!("<{} bytes>", key.len()))
+                .finish(),
+            Self::RsaPrivateKey(key) => f.debug_tuple("RsaPrivateKey").field(key).finish(),
+            Self::RsaPublicKey(key) => f.debug_tuple("RsaPublicKey").field(key).finish(),
+            Self::EcPrivateKey(key) => f.debug_tuple("EcPrivateKey").field(key).finish(),
+            Self::EcPublicKey(key) => f.debug_tuple("EcPublicKey").field(key).finish(),
+        }
+    }
 }
 
 /// HSM object representation
@@ -285,6 +313,21 @@ pub trait HSM: Send + Sync {
     /// has been initialized with.
     async fn get_available_slot_list(&self) -> InterfaceResult<Vec<usize>>;
 
+    /// Check that the HSM answers for a given slot (no session is opened).
+    ///
+    /// The default implementation only checks that the slot is configured. Backends able to
+    /// contact the device should override it, to detect an HSM that became unreachable after
+    /// the server started.
+    async fn check_slot(&self, slot_id: usize) -> InterfaceResult<()> {
+        if self.get_available_slot_list().await?.contains(&slot_id) {
+            Ok(())
+        } else {
+            Err(InterfaceError::InvalidRequest(format!(
+                "slot {slot_id} is not configured"
+            )))
+        }
+    }
+
     /// Get the supported cryptographic algorithms for a given HSM slot.
     ///
     /// This function queries the HSM to retrieve the list of algorithms
@@ -305,13 +348,14 @@ pub trait HSM: Send + Sync {
     /// Create the given key in the HSM.
     /// The key ID will be generated by the HSM and returned.
     ///
-    /// The key will not be exportable from the HSM if the sensitive flag is set to true.
+    /// The key will not be exportable from the HSM if the sensitive flag is set to true
+    /// (the default for HSM keys: the KMS passes `true` unless the request says otherwise).
     /// # Arguments
     /// * `slot_id` - the slot ID of the HSM
     /// * `id` - the ID of the key
     /// * `algorithm` - the key algorithm to use
     /// * `key_length_in_bits` - the length of the key in bits
-    /// * `sensitive` - whether the key should be exportable
+    /// * `sensitive` - `true` makes the key non-extractable (default for HSM keys)
     /// * `tags` - tags persisted with the key
     /// # Returns
     /// * `PluginResult<usize>` - the ID of the key
@@ -329,13 +373,14 @@ pub trait HSM: Send + Sync {
     /// The private key ID and Public key ID will be generated by the HSM
     /// and returned in that order.
     ///
-    /// The key pair will not be exportable from the HSM if the sensitive flag is set to true.
+    /// The key pair will not be exportable from the HSM if the sensitive flag is set to true
+    /// (the default for HSM keys: the KMS passes `true` unless the request says otherwise).
     /// # Arguments
     /// * `slot_id` - the slot ID of the HSM
     /// * `ids` - the private and public key identifiers
     /// * `algorithm` - the key pair algorithm to use
     /// * `key_length_in_bits` - the length of the key in bits
-    /// * `sensitive` - whether the key pair should be exportable
+    /// * `sensitive` - `true` makes the key pair non-extractable (default for HSM keys)
     /// * `tags` - tags persisted with both keys
     /// # Returns
     /// * `PluginResult<(usize, usize)>` - the IDs of the private and public keys
@@ -841,5 +886,228 @@ mod tests {
             .await;
 
         assert!(matches!(result, Err(InterfaceError::NotSupported(_))));
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    //! Characterization tests pinning every outcome of `HsmObjectFilter::try_from(&Attributes)`.
+
+    use cosmian_kmip::kmip_2_1::{
+        kmip_attributes::Attributes, kmip_objects::ObjectType, kmip_types::CryptographicAlgorithm,
+    };
+
+    use super::HsmObjectFilter;
+
+    fn filter(
+        algorithm: Option<CryptographicAlgorithm>,
+        object_type: Option<ObjectType>,
+    ) -> Result<HsmObjectFilter, String> {
+        let attributes = Attributes {
+            cryptographic_algorithm: algorithm,
+            object_type,
+            ..Attributes::default()
+        };
+        HsmObjectFilter::try_from(&attributes).map_err(|e| e.to_string())
+    }
+
+    fn assert_filter(
+        algorithm: Option<CryptographicAlgorithm>,
+        object_type: Option<ObjectType>,
+        expected: HsmObjectFilter,
+    ) {
+        let actual = filter(algorithm, object_type).unwrap();
+        assert!(actual == expected);
+    }
+
+    #[test]
+    fn characterization_hsm_object_filter_try_from_algorithm_only() {
+        assert_filter(None, None, HsmObjectFilter::Any);
+        assert_filter(
+            Some(CryptographicAlgorithm::AES),
+            None,
+            HsmObjectFilter::AesKey,
+        );
+        assert_filter(
+            Some(CryptographicAlgorithm::RSA),
+            None,
+            HsmObjectFilter::RsaKey,
+        );
+        assert_filter(
+            Some(CryptographicAlgorithm::EC),
+            None,
+            HsmObjectFilter::EcKey,
+        );
+        assert_filter(
+            Some(CryptographicAlgorithm::ECDSA),
+            None,
+            HsmObjectFilter::EcKey,
+        );
+        assert_filter(
+            Some(CryptographicAlgorithm::ECDH),
+            None,
+            HsmObjectFilter::EcKey,
+        );
+    }
+
+    #[test]
+    fn characterization_hsm_object_filter_try_from_edwards_algorithms() {
+        assert_filter(
+            Some(CryptographicAlgorithm::Ed25519),
+            None,
+            HsmObjectFilter::EcKey,
+        );
+        assert_filter(
+            Some(CryptographicAlgorithm::Ed448),
+            None,
+            HsmObjectFilter::EcKey,
+        );
+    }
+
+    #[test]
+    fn characterization_hsm_object_filter_try_from_object_type_only() {
+        assert_filter(
+            None,
+            Some(ObjectType::SymmetricKey),
+            HsmObjectFilter::AesKey,
+        );
+        assert_filter(
+            None,
+            Some(ObjectType::PublicKey),
+            HsmObjectFilter::RsaPublicKey,
+        );
+        assert_filter(
+            None,
+            Some(ObjectType::PrivateKey),
+            HsmObjectFilter::RsaPrivateKey,
+        );
+    }
+
+    #[test]
+    fn characterization_hsm_object_filter_try_from_symmetric_key_combinations() {
+        assert_filter(
+            Some(CryptographicAlgorithm::AES),
+            Some(ObjectType::SymmetricKey),
+            HsmObjectFilter::AesKey,
+        );
+        assert_eq!(
+            filter(
+                Some(CryptographicAlgorithm::RSA),
+                Some(ObjectType::SymmetricKey)
+            )
+            .err()
+            .unwrap(),
+            "Incompatible object type: SymmetricKey with RSA/EC"
+        );
+        assert_eq!(
+            filter(
+                Some(CryptographicAlgorithm::EC),
+                Some(ObjectType::SymmetricKey)
+            )
+            .err()
+            .unwrap(),
+            "Incompatible object type: SymmetricKey with RSA/EC"
+        );
+        assert_eq!(
+            filter(
+                Some(CryptographicAlgorithm::ECDSA),
+                Some(ObjectType::SymmetricKey)
+            )
+            .err()
+            .unwrap(),
+            "Incompatible object type: SymmetricKey with RSA/EC"
+        );
+    }
+
+    #[test]
+    fn characterization_hsm_object_filter_try_from_public_key_combinations() {
+        assert_filter(
+            Some(CryptographicAlgorithm::RSA),
+            Some(ObjectType::PublicKey),
+            HsmObjectFilter::RsaPublicKey,
+        );
+        assert_filter(
+            Some(CryptographicAlgorithm::EC),
+            Some(ObjectType::PublicKey),
+            HsmObjectFilter::EcPublicKey,
+        );
+        assert_filter(
+            Some(CryptographicAlgorithm::ECDH),
+            Some(ObjectType::PublicKey),
+            HsmObjectFilter::EcPublicKey,
+        );
+        assert_eq!(
+            filter(
+                Some(CryptographicAlgorithm::AES),
+                Some(ObjectType::PublicKey)
+            )
+            .err()
+            .unwrap(),
+            "Incompatible object type: PublicKey with AES"
+        );
+    }
+
+    #[test]
+    fn characterization_hsm_object_filter_try_from_private_key_combinations() {
+        assert_filter(
+            Some(CryptographicAlgorithm::RSA),
+            Some(ObjectType::PrivateKey),
+            HsmObjectFilter::RsaPrivateKey,
+        );
+        assert_filter(
+            Some(CryptographicAlgorithm::EC),
+            Some(ObjectType::PrivateKey),
+            HsmObjectFilter::EcPrivateKey,
+        );
+        assert_filter(
+            Some(CryptographicAlgorithm::ECDSA),
+            Some(ObjectType::PrivateKey),
+            HsmObjectFilter::EcPrivateKey,
+        );
+        assert_eq!(
+            filter(
+                Some(CryptographicAlgorithm::AES),
+                Some(ObjectType::PrivateKey)
+            )
+            .err()
+            .unwrap(),
+            "Incompatible object type: PrivateKey with AES"
+        );
+    }
+
+    #[test]
+    fn characterization_hsm_object_filter_try_from_unsupported_algorithm() {
+        assert_eq!(
+            filter(Some(CryptographicAlgorithm::HMACSHA256), None)
+                .err()
+                .unwrap(),
+            "Unsupported cryptographic algorithm for HSMs: HMACSHA256"
+        );
+        assert_eq!(
+            filter(
+                Some(CryptographicAlgorithm::HMACSHA256),
+                Some(ObjectType::PublicKey)
+            )
+            .err()
+            .unwrap(),
+            "Unsupported cryptographic algorithm for HSMs: HMACSHA256"
+        );
+    }
+
+    #[test]
+    fn characterization_hsm_object_filter_try_from_unsupported_object_type() {
+        assert_eq!(
+            filter(None, Some(ObjectType::Certificate)).err().unwrap(),
+            "Unsupported object type for HSMs: Certificate"
+        );
+        assert_eq!(
+            filter(
+                Some(CryptographicAlgorithm::AES),
+                Some(ObjectType::SecretData)
+            )
+            .err()
+            .unwrap(),
+            "Unsupported object type for HSMs: SecretData"
+        );
     }
 }

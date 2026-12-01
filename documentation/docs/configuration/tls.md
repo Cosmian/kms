@@ -7,8 +7,10 @@ The socket server will only start if the TLS configuration is provided **and** c
 enabled.
 It accepts at most 1,024 concurrent connections, aborts any TLS handshake not completed within 10 seconds in total
 (however slowly the client sends its bytes), closes a connection that stays idle or stalled for 120 seconds, and
-rejects KMIP messages larger than 64 MiB. KMIP clients that keep a connection open between requests must reconnect
-after an idle period.
+rejects KMIP messages larger than 64 MiB. Requests being read or processed share a 256 MiB memory budget, reserved
+as their bytes arrive (a slow client holds only what it has sent): a request whose next bytes do not fit is refused
+and its connection closed. KMIP clients that keep a connection
+open between requests must reconnect after an idle period.
 
 The HTTP server listens to KMIP requests on the `/kmip` and `/kmip/2_1` endpoints.
 It also serves the web UI on the `/ui` endpoint.
@@ -16,6 +18,8 @@ The HTTP server is always started, even if the TLS configuration is not provided
 
 The KMS server should be started using HTTPS when running in a zero-trust environment.
 Check the [running in a zero-trust environment](../installation/marketplace_guide.md) section for more information.
+
+![KMIP socket server and HTTP server share the TLS material](diagrams/tls_overview.svg)
 
 ## Quick start: the configuration wizard
 

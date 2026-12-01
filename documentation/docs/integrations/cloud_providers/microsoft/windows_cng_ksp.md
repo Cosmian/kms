@@ -7,31 +7,11 @@
 > endpoint. See the [Intune integration section](#microsoft-intune-integration)
 > for setup details.
 
+![Windows CNG KSP architecture: application, cosmian_cng.dll, Eviden KMS](diagrams/windows_cng_ksp_architecture.svg)
+
 ## Intune + CNG KSP architecture
 
-```mermaid
-sequenceDiagram
-    participant Admin as IT Administrator
-    participant Intune as Microsoft Intune<br/>(Cloud UEM)
-    participant Endpoint as Windows Endpoint<br/>(Intune-managed)
-    participant KSP as cosmian_cng.dll<br/>(CNG KSP)
-    participant KMS as Eviden KMS<br/>(KMIP 2.1)
-    participant SCEP as SCEP / PKCS<br/>Certificate Authority
-
-    Admin->>Intune: 1. Create SCEP certificate profile<br/>KSP = "Eviden KMS Key Storage Provider"
-    Intune->>Endpoint: 2. Push certificate profile
-    Endpoint->>KSP: 3. NCryptCreatePersistedKey()
-    KSP->>KMS: 4. KMIP CreateKeyPair<br/>(private key stays in KMS)
-    KMS-->>KSP: 5. Public key + key UUID
-    KSP-->>Endpoint: 6. Key handle (public key blob)
-    Endpoint->>SCEP: 7. Submit CSR<br/>(public key only)
-    SCEP-->>Endpoint: 8. Signed certificate
-    Note over Endpoint,KMS: All subsequent Sign / Decrypt operations<br/>are forwarded to Eviden KMS via the KSP
-    Endpoint->>KSP: 9. NCryptSignHash() (e.g. TLS handshake)
-    KSP->>KMS: 10. KMIP Sign
-    KMS-->>KSP: 11. Signature
-    KSP-->>Endpoint: 12. Signature bytes
-```
+![Intune provisions a certificate whose private key stays in Eviden KMS](diagrams/windows_cng_ksp_intune-provisioning.svg)
 
 ---
 
@@ -122,19 +102,7 @@ corresponding Rust function.
 
 ### Request flow
 
-```mermaid
-sequenceDiagram
-    participant App as Windows Application<br/>(Intune SCEP, MMC, certutil)
-    participant DLL as cosmian_cng.dll
-    participant KMS as Eviden KMS<br/>(HTTPS / KMIP 2.1)
-
-    App->>DLL: NCrypt* call<br/>(OpenStorageProvider, SignHash, …)
-    Note over DLL: 1. Validate handle (magic check)<br/>2. Translate NCrypt params → KMIP request<br/>3. Block on shared Tokio runtime
-    DLL->>KMS: KMIP operation<br/>(CreateKeyPair, Sign, Decrypt, …)
-    KMS-->>DLL: KMIP response
-    Note over DLL: 4. Translate KMS response → NCrypt buffer<br/>5. Return SECURITY_STATUS
-    DLL-->>App: SECURITY_STATUS + output buffer
-```
+![Every NCrypt call is translated into a KMIP request and back](diagrams/windows_cng_ksp_ncrypt-call.svg)
 
 Private keys **never leave the KMS**: only the public key blob
 (`BCRYPT_RSAKEY_BLOB` or `BCRYPT_ECCKEY_BLOB`) is serialised and returned to
@@ -153,31 +121,11 @@ instead of causing undefined behaviour.
 
 ### Key lifecycle
 
-```mermaid
-flowchart LR
-    subgraph Key Creation
-        A[CreatePersistedKey] -->|allocates PendingCreation context| B[SetKeyProperty]
-        B --> C[FinalizeKey]
-        C -->|calls KMS CreateKeyPair,<br/>tags key with cng-ksp::name| D["Key exists in KMS<br/>(Persisted state)"]
-    end
-```
+![Windows CNG KSP key creation: from CreatePersistedKey to a persisted KMS key](diagrams/windows_cng_ksp_key-creation.svg)
 
-```mermaid
-flowchart LR
-    subgraph Key Lookup
-        E[OpenKey] -->|look up KMS UUID<br/>by tag cng-ksp::name| F[allocate CngKeyCtx]
-    end
-```
+![Windows CNG KSP key lookup: OpenKey finds the KMS UUID by tag](diagrams/windows_cng_ksp_key-lookup.svg)
 
-```mermaid
-flowchart LR
-    subgraph Key Operations
-        G[SignHash] -->|digested_data = pre-hashed input| H[KMS Sign]
-        I[Decrypt] --> J[KMS Decrypt]
-        K[ExportKey] -->|SPKI DER → BCRYPT blob| L[KMS export public key only]
-        M[DeleteKey] -->|revoke + destroy both key UUIDs| N[KMS Destroy]
-    end
-```
+![Windows CNG KSP key operations mapped to Eviden KMS operations](diagrams/windows_cng_ksp_key-operations.svg)
 
 ### Key naming and tagging
 
@@ -214,14 +162,6 @@ certificate), or unauthenticated (for local dev/test only).
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    App["Windows Application<br/>(Intune SCEP, MMC, certutil)"] -->|NCrypt API calls| DLL["cosmian_cng.dll<br/><br/>NCRYPT_KEY_STORAGE_FUNCTION_TABLE<br/>GetKeyStorageInterface()"]
-    DLL -->|"CreateKeyPair / Sign / Decrypt<br/>Locate / Destroy"| KMS["Eviden KMS<br/>(REST / KMIP 2.1)"]
-    style DLL fill:#f5f5f5,stroke:#333
-    style KMS fill:#e8f4e8,stroke:#2d7d2d
-```
-
 > **Private keys never touch the local machine.** Only public key blobs are returned to Windows.
 
 ---
@@ -248,7 +188,7 @@ alongside `ckms.exe`. Download and run the installer for your platform:
 ```powershell
 # Download the CLI installer (adjust the version number as needed)
 Invoke-WebRequest `
-    -Uri "https://package.cosmian.com/kms/5.29.0/windows/x86_64/non-fips/static-openssl/cosmian-kms-cli-non-fips-static-openssl_5.29.0_x86_64.exe" `
+    -Uri "https://package.cosmian.com/kms/5.30.0/windows/x86_64/non-fips/static-openssl/cosmian-kms-cli-non-fips-static-openssl_5.30.0_x86_64.exe" `
     -OutFile "$env:TEMP\cosmian-kms-cli.exe"
 
 # Run the installer (accepts the default installation directory)
@@ -258,15 +198,15 @@ Start-Process -FilePath "$env:TEMP\cosmian-kms-cli.exe" -ArgumentList "/S" -Wait
 The installer places both files in the default installation directory:
 
 ```text
-C:\Users\<username>\AppData\Local\Eviden KMS CLI\ckms.exe
-C:\Users\<username>\AppData\Local\Eviden KMS CLI\cosmian_cng.dll
+C:\Users\<username>\AppData\Local\Cosmian KMS CLI\ckms.exe
+C:\Users\<username>\AppData\Local\Cosmian KMS CLI\cosmian_cng.dll
 ```
 
 Ensure the installation directory is on your `PATH` (the installer does
 this automatically):
 
 ```powershell
-$env:PATH += ";$env:LOCALAPPDATA\Eviden KMS CLI"
+$env:PATH += ";$env:LOCALAPPDATA\Cosmian KMS CLI"
 ```
 
 ### 2. Configure the KMS connection
@@ -287,7 +227,7 @@ Before registering the KSP, confirm that the DLL loads correctly and can reach
 the KMS server:
 
 ```powershell
-ckms cng verify --dll "$env:LOCALAPPDATA\Eviden KMS CLI\cosmian_cng.dll"
+ckms cng verify --dll "$env:LOCALAPPDATA\Cosmian KMS CLI\cosmian_cng.dll"
 ```
 
 Expected output (with a running KMS):
@@ -295,7 +235,7 @@ Expected output (with a running KMS):
 ```text
 === Cosmian CNG KSP Verification ===
 
-Loading DLL: C:\Users\<user>\AppData\Local\Eviden KMS CLI\cosmian_cng.dll
+Loading DLL: C:\Users\<user>\AppData\Local\Cosmian KMS CLI\cosmian_cng.dll
 
   [OK]   OpenProvider
 ── RSA key pair + sign + export + lookup ──
@@ -312,10 +252,14 @@ the KMS server — check `ckms.toml` and network connectivity before proceeding.
 
 ```powershell
 # From an elevated PowerShell prompt:
-ckms cng register --dll "$env:LOCALAPPDATA\Eviden KMS CLI\cosmian_cng.dll"
+ckms cng register --dll "$env:LOCALAPPDATA\Cosmian KMS CLI\cosmian_cng.dll"
 ```
 
-This performs the following steps:
+The CLI installer runs per user, without elevation. It only *attempts* the registration: when it is
+not run as Administrator, it prints `CNG KSP not registered (needs Administrator)` together with the
+command above, which you then run from an elevated prompt.
+
+The `register` command performs the following steps:
 
 1. Copies `cosmian_cng.dll` to `%SystemRoot%\System32` (CNG resolves provider
    DLLs from that directory)
@@ -427,6 +371,11 @@ ckms locate --tag "cng-ksp::my-key"
 - All key operations require an authenticated connection to the KMS.
 - The `NCRYPT_ALLOW_PLAINTEXT_EXPORT_FLAG` is **off** by default; private keys cannot
   be exported in plaintext.
+- Private keys created through the KSP are created in the KMS with `Sensitive=true` and
+  `Extractable=false`, so the KMS itself refuses to export them. When a key is opened, its
+  export policy is read from the KMS attributes and fails closed: private-key export
+  (`NCryptExportKey` with a private blob type) returns `NTE_PERM` unless the KMS key is
+  explicitly `Extractable=true` and neither `Sensitive` nor `NeverExtractable` is set.
 - Use mTLS or bearer-token authentication in `ckms.toml` for production deployments.
 - Run `ckms cng register` as Administrator. The DLL path stored in the registry
   is read by the Windows LSASS process — only trusted, signed DLLs should be
@@ -489,7 +438,7 @@ PowerShell module, follow these steps on the Certificate Connector server:
 2. **Register the KSP** (see [Installation](#installation) above):
 
     ```powershell
-    ckms cng register --dll "$env:LOCALAPPDATA\Eviden KMS CLI\cosmian_cng.dll"
+    ckms cng register --dll "$env:LOCALAPPDATA\Cosmian KMS CLI\cosmian_cng.dll"
     ```
 
 3. **Verify Windows discovers the provider**:
@@ -597,41 +546,7 @@ From an **elevated PowerShell** prompt at the repository root:
 
 The script performs the following steps:
 
-```mermaid
-sequenceDiagram
-    participant PS as PowerShell script
-    participant Build as Cargo build
-    participant KMS as Local KMS server
-    participant Reg as Windows Registry
-    participant Verify as cng_verify.exe
-    participant Tests as cargo test
-    participant Intune as IntunePfxImport module
-
-    PS->>Build: 1. Build KMS server, cosmian_cng.dll, cng_verify, ckms
-    Build-->>PS: Binaries ready
-    PS->>KMS: 2. Start KMS (SQLite, port 9998)
-    PS->>PS: 3. Write ckms.toml (server_url = localhost:9998)
-    PS->>KMS: 4. GET /version (smoke-test)
-    KMS-->>PS: 200 OK
-    PS->>Reg: 5. ckms cng register (write HKLM KSP key)
-    Reg-->>PS: Registry key created
-    PS->>Verify: 6. Run cng_verify.exe (NCrypt surface tests)
-    Verify->>KMS: NCrypt* calls via cosmian_cng.dll
-    KMS-->>Verify: Key operations
-    Verify-->>PS: All tests passed
-    PS->>Tests: 7. cargo test --lib (in-process backend tests)
-    Tests->>KMS: KMIP operations
-    Tests-->>PS: Tests passed
-    PS->>KMS: 8. ckms cng list-keys / ckms cng status
-    KMS-->>PS: Key list and status
-    PS->>Intune: 8b. Add-IntuneKspKey + Export-IntunePublicKey
-    Intune->>KMS: NCryptCreatePersistedKey → NCryptFinalizeKey → NCryptExportKey
-    KMS-->>Intune: Key created + public blob exported
-    Intune-->>PS: Intune PFX workflow passed
-    PS->>PS: 9. Parse KMS logs for ERROR / PANIC
-    PS->>Reg: 10. ckms cng unregister (remove HKLM KSP key)
-    PS->>KMS: Stop KMS server
-```
+![PowerShell test script: build, start KMS, verify CNG, clean up](diagrams/windows_cng_ksp_ci-test-run.svg)
 
 ### Test coverage
 
@@ -685,7 +600,7 @@ not in CI.
 |---|---|---|
 | `NTE_FAIL` on `OpenKey` or `CreatePersistedKey` | `ckms.toml` missing or KMS unreachable | Verify `ckms.toml` is present and `server_url` is reachable (`curl https://<kms>/kmip/2_1`). |
 | `NTE_BAD_KEYSET` on `OpenKey` | Key name not found in the KMS | Run `ckms cng list-keys`; verify the name and that the `cng-ksp::<name>` tag exists. |
-| `NTE_PERM` on `ExportKey` | Export policy disabled (by design) | Private key export is intentionally blocked. Use `ExportKey` only for public key blobs. |
+| `NTE_PERM` on `ExportKey` | Private key is non-extractable in the KMS (by design) | Private key export is blocked unless the KMS key is explicitly `Extractable=true` and not `Sensitive`. Use `ExportKey` only for public key blobs. |
 | `NTE_BAD_ALGID` | Algorithm string not recognised | Use `RSA`, `ECDSA_P256`, `ECDSA_P384`, `ECDSA_P521`, `ECDH_P256`, `ECDH_P384`, or `ECDH_P521`. |
 | `RegCreateKeyExW` returns `0x80070005` (Access Denied) | Not running as Administrator | Run `ckms cng register` from an elevated PowerShell prompt. |
 | KSP not listed in `certutil -csplist` | Registry key missing or `CryptSvc` cached old list | Re-run `ckms cng register` and restart the `CryptSvc` service (`Restart-Service CryptSvc`). |

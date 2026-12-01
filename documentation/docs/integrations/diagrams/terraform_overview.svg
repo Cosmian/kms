@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="436" viewBox="0 0 820 436" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Terraform or OpenTofu manages Eviden KMS objects through the kms provider</title>
+  <desc id="d">An operator or CI pipeline runs Terraform or OpenTofu. terraform init downloads the Cosmian/kms provider from the Terraform Registry. The provider connects to Eviden KMS at server_url with an API key or an mTLS client certificate and maps kms_symmetric_key to KMIP Create, kms_key_pair to CreateKeyPair, kms_certificate to Certify and kms_access_right to the grant endpoint.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="304" y="28" width="212" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="275" y="150" width="270" height="64" rx="10"/>
+    </clipPath>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="24" y="270" width="772" height="142" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="36" y="290" fill="#f14611">EVIDEN KMS (5.0 OR LATER)</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M194 60L304 60" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M606 60L516 60" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M410 92L410 150" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M410 214L410 270" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="24" y="28" width="170" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-user" x="41.8" y="41" width="20" height="20"/>
+    <text class="t" x="69.8" y="56">Operator or CI</text>
+    <text class="s" x="109" y="73" text-anchor="middle">pipeline</text>
+    <rect x="304" y="28" width="212" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="304" y="28" width="212" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="320" y="43" width="20" height="20"/>
+    <text class="t" x="348" y="58">Terraform / OpenTofu</text>
+    <text class="s" x="410" y="75" text-anchor="middle">CLI, configuration files</text>
+    <rect x="606" y="28" width="190" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cloud" x="618.6" y="41" width="20" height="20"/>
+    <text class="t" x="646.6" y="56">Terraform Registry</text>
+    <text class="s" x="701" y="73" text-anchor="middle">Cosmian/kms</text>
+    <rect x="275" y="150" width="270" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="275" y="150" width="270" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-app" x="350.4" y="165" width="20" height="20"/>
+    <text class="t" x="378.4" y="180">kms provider</text>
+    <text class="s" x="410" y="197" text-anchor="middle">Cosmian/kms, v0.1.1</text>
+    <rect x="36" y="324" width="172" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="122" y="352" text-anchor="middle">kms_symmetric_key</text>
+    <text class="s" x="122" y="369" text-anchor="middle">KMIP Create</text>
+    <rect x="228" y="324" width="172" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="314" y="352" text-anchor="middle">kms_key_pair</text>
+    <text class="s" x="314" y="369" text-anchor="middle">KMIP CreateKeyPair</text>
+    <rect x="420" y="324" width="172" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="506" y="352" text-anchor="middle">kms_certificate</text>
+    <text class="s" x="506" y="369" text-anchor="middle">KMIP Certify</text>
+    <rect x="612" y="324" width="172" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="698" y="352" text-anchor="middle">kms_access_right</text>
+    <text class="s" x="698" y="369" text-anchor="middle">grant endpoint</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="223.75" y="49" width="50.5" height="22" rx="9"/>
+    <text class="lbl" x="249" y="66" text-anchor="middle" fill="#1a1a1a">apply</text>
+    <rect class="pill" x="539.2" y="49" width="43.6" height="22" rx="9"/>
+    <text class="lbl" x="561" y="66" text-anchor="middle" fill="#1a1a1a">init</text>
+    <rect class="pill" x="322.65" y="110" width="174.7" height="22" rx="9"/>
+    <text class="lbl" x="410" y="127" text-anchor="middle" fill="#1a1a1a">resources, data sources</text>
+    <rect class="pill" x="246.75" y="231" width="326.5" height="22" rx="9"/>
+    <text class="lbl" x="410" y="248" text-anchor="middle" fill="#1a1a1a">HTTPS server_url: API key or mTLS certificate</text>
+  </g>
+</svg>

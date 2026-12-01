@@ -4,6 +4,8 @@ Use the PostgreSQL backend for a centralized, multi-writer-safe audit trail acro
 KMS instances. Each instance still owns its own hash chain, scoped by an instance ID, but every
 chain lives in one shared, append-only database that every instance, and every auditor, can read.
 
+![PostgreSQL backend: a fleet of KMS instances writes to one append-only audit database](diagrams/audit-postgresql-backend_overview.svg)
+
 ---
 
 ## Prerequisites
@@ -19,7 +21,7 @@ otherwise. Sharing one database would let the KMS's own object-store role bypass
 database's append-only grants.
 
 `--audit-postgres-url` supports the same `sslmode`/`sslrootcert`/`sslcert`/`sslkey` query
-parameters as `--database-url`; see [PostgreSQL TLS / mTLS](./database/configuration.md#postgresql-tls-mtls).
+parameters as `--database-url`; see [PostgreSQL TLS / mTLS](./database/tls_mtls.md#postgresql-tls--mtls).
 The server logs a warning at startup when the URL does not verify the server certificate (the default
 `sslmode=prefer` does not); use `sslmode=verify-full` with `sslrootcert`. As with `libpq`,
 `sslmode=verify-ca` without `sslrootcert` is refused at startup.
@@ -42,7 +44,7 @@ below).
 For a hardened deployment, a database administrator can provision both tables separately and grant
 the KMS role only `SELECT` and `INSERT` on `kms_audit_events`, plus `SELECT`, `INSERT`, and `UPDATE` on
 `kms_audit_control`, with no DDL rights; see [the schema reference](./database/tables.md#postgresql-audit-database)
-and [the exact DDL](https://github.com/Cosmian/kms/blob/5.29.0/crate/server_database/src/stores/audit/audit.sql).
+and [the exact DDL](https://github.com/Cosmian/kms/blob/develop/crate/server_database/src/stores/audit/audit.sql).
 The KMS then skips schema creation and only checks that every required column is present and that
 the four append-only triggers (`kms_audit_no_update`, `kms_audit_no_delete`,
 `kms_audit_no_truncate`, `kms_audit_no_insert_sealed`) exist and are enabled; it refuses to start
@@ -113,6 +115,8 @@ The PostgreSQL backend verifies its chain before the KMS starts serving traffic,
 backend, which always starts immediately and recovers in the background. The KMS refuses to
 start if the database is unreachable, if another instance already holds the instance ID's lock,
 or if the table cannot be created or validated.
+
+![PostgreSQL backend startup: the chain is verified before the KMS serves traffic](diagrams/audit-postgresql-backend_startup.svg)
 
 Content corruption does not block startup. A stable instance ID owns a sequence of chain
 generations, numbered from 0; only one generation accepts writes at a time, and older generations

@@ -10,12 +10,17 @@ The CLI looks for its configuration file in the following order:
 
 Run `ckms configure` to create or update the file interactively.
 
+![ckms configuration: file lookup, CLI flags, proxy and KMS](diagrams/configuration_overview.svg)
+
 ## Minimal example
 
 ```toml
 [http_config]
 server_url = "http://0.0.0.0:9998"
 ```
+
+Sensitive values (`access_token`, `tls_client_pkcs12_password`, …) can be kept out of the file with
+`secret://` references; see [Client configuration (ckms.toml)](../configuration/secret_backends.md#client-configuration-ckmstoml).
 
 ## TLS client authentication
 

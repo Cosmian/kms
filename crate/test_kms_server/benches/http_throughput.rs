@@ -1,10 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::cast_possible_truncation,
-    clippy::as_conversions,
-    let_underscore_drop
-)]
 //! HTTP throughput benchmark: proves that the KMS scales on multiple CPUs.
 //!
 //! For each worker count in {1, 2, 4, 8} the bench:
@@ -23,6 +16,11 @@
 //! Generate a flamegraph (Linux, requires `cargo install flamegraph`):
 //!   `CARGO_PROFILE_BENCH_DEBUG=true`
 //!   `cargo flamegraph --bench http_throughput -p test_kms_server -- --bench`
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "bench harness: a failed setup or request must abort the run"
+)]
 
 use std::time::Instant;
 
@@ -39,7 +37,7 @@ use cosmian_kms_client::{
             KeyFormatType, RecommendedCurve, UniqueIdentifier,
         },
         requests::{
-            create_ec_key_pair_request, create_rsa_key_pair_request, decrypt_request,
+            EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request, decrypt_request,
             encrypt_request,
         },
     },
@@ -49,7 +47,6 @@ use futures::future::join_all;
 use test_kms_server::{
     TestClientOptions, init_test_logging, start_test_server_with_patch, test_config_path,
 };
-use zeroize::Zeroizing;
 
 /// Number of concurrent HTTP tasks dispatched per Criterion iteration.
 /// High enough to saturate the server workers; low enough to avoid OS thread exhaustion.
@@ -104,6 +101,7 @@ async fn create_ec_keypair(client: &KmsClient) -> (String, String) {
         None,
         ["bench"],
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )
@@ -148,7 +146,7 @@ async fn ec_sign(client: &KmsClient, sk_id: &str) -> Result<(), KmsClientError> 
             digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
             ..Default::default()
         }),
-        data: Some(Zeroizing::new(vec![0x42_u8; 32])),
+        data: Some(vec![0x42_u8; 32].into()),
         ..Sign::default()
     };
     client.sign(req).await.map(|_| ())
@@ -170,6 +168,7 @@ async fn rsa_encrypt_sample(client: &KmsClient, pk_id: &str) -> Vec<u8> {
         .expect("RSA OAEP encrypt (setup)")
         .data
         .unwrap()
+        .to_vec()
 }
 
 // ── Bench entry point ─────────────────────────────────────────────────────────
@@ -185,7 +184,7 @@ fn bench_http_throughput(c: &mut Criterion) {
     let config_path = test_config_path("auth/plain.toml");
 
     let mut group = c.benchmark_group("kms_bench");
-    group.throughput(Throughput::Elements(CONCURRENCY as u64));
+    group.throughput(Throughput::Elements(u64::try_from(CONCURRENCY).unwrap()));
     // Reduce sample count to keep total bench time reasonable; each sample
     // already exercises many concurrent requests.
     group.sample_size(20);

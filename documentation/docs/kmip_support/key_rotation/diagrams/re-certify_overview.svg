@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="372" viewBox="0 0 820 372" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Re-Certify: a replacement certificate issued from an existing certificate</title>
+  <desc id="d">A client sends ReCertify for an existing X.509 certificate. The KMS signs a new certificate with a fresh identifier using the issuer private key and certificate, links the old and new certificates in both directions, deactivates the old one if it was Active, and returns the new identifier.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="124" width="176" height="120" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="284" y="124" width="200" height="120" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="576" y="44" width="216" height="72" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+        <path d="M7 8h8M7 11h4"/>
+        <circle cx="17" cy="15.5" r="2.6"/>
+        <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="268" y="16" width="232" height="340" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="280" y="36" fill="#f14611">EVIDEN KMS</text>
+    <rect class="zone" x="560" y="16" width="248" height="340" rx="14" fill="#e6f3f5" stroke="#2b8a94"/>
+    <text class="zl" x="572" y="36" fill="#2b8a94">KEY AND CERTIFICATE STORE</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M188 160L284 160" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M284 210L188 210" marker-end="url(#ah-open)"/>
+    <path class="edge hot" d="M484 184L512 184Q520 184 520 176L520 88Q520 80 528 80L576 80" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M484 184L576 184" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M484 184L512 184Q520 184 520 192L520 286Q520 294 528 294L576 294" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="124" width="176" height="120" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="124" width="176" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="90" y="132" width="20" height="20"/>
+    <text class="t" x="100" y="172" text-anchor="middle">KMIP client</text>
+    <text class="s" x="100" y="188" text-anchor="middle">ReCertify: Unique</text>
+    <text class="s" x="100" y="204" text-anchor="middle">Identifier, Offset,</text>
+    <text class="s" x="100" y="220" text-anchor="middle">Attributes,</text>
+    <text class="s" x="100" y="236" text-anchor="middle">certificate request</text>
+    <rect x="284" y="124" width="200" height="120" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="284" y="124" width="200" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-cert" x="374" y="140" width="20" height="20"/>
+    <text class="t" x="384" y="180" text-anchor="middle">ReCertify</text>
+    <text class="s" x="384" y="196" text-anchor="middle">old certificate Active</text>
+    <text class="s" x="384" y="212" text-anchor="middle">or Deactivated, else</text>
+    <text class="s" x="384" y="228" text-anchor="middle">Permission_Denied</text>
+    <rect x="576" y="44" width="216" height="72" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="576" y="44" width="216" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-key" x="590" y="56" width="20" height="20"/>
+    <text class="t" x="618" y="68">Issuer</text>
+    <text class="s" x="618" y="84">issuer private key and</text>
+    <text class="s" x="618" y="100">issuer certificate</text>
+    <rect x="576" y="140" width="216" height="84" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cert" x="590" y="150" width="20" height="20"/>
+    <text class="t" x="618" y="162">Old certificate</text>
+    <text class="s" x="618" y="178">Active → Deactivated</text>
+    <text class="s" x="618" y="194">ReplacementObjectLink →</text>
+    <text class="s" x="618" y="210">new certificate</text>
+    <rect x="576" y="248" width="216" height="92" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cert" x="590" y="254" width="20" height="20"/>
+    <text class="t" x="618" y="266">New certificate</text>
+    <text class="s" x="618" y="282">fresh Unique Identifier</text>
+    <text class="s" x="618" y="298">Active or Pre-Active</text>
+    <text class="s" x="618" y="314">ReplacedObjectLink →</text>
+    <text class="s" x="618" y="330">old certificate</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="204" y="149" width="64" height="22" rx="9"/>
+    <text class="lbl" x="236" y="165" text-anchor="middle" fill="#1a1a1a">request</text>
+    <rect class="pill" x="204" y="199" width="64" height="22" rx="9"/>
+    <text class="lbl" x="236" y="215" text-anchor="middle" fill="#1a1a1a">new UID</text>
+  </g>
+</svg>

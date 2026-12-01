@@ -8,12 +8,14 @@ All configuration examples can be used by:
 2. Starting the server with: `cosmian_kms_server -c kms.toml` or using the environment variable `COSMIAN_KMS_CONF=kms.toml`
 
 > **Note on default path:** If no `-c` flag or `COSMIAN_KMS_CONF` variable is set, the server
-> automatically loads `/etc/cosmian/kms.toml` (Linux/macOS) or
-> `C:\ProgramData\Cosmian\kms.toml` (Windows) when it exists. If that file is present and you
+> automatically loads `/etc/cosmian/kms.toml` (Linux/macOS) or, on Windows, the `kms.toml` next to
+> `cosmian_kms.exe` (else `%LOCALAPPDATA%\Cosmian KMS Server\kms.toml`) when it exists. If that file is present and you
 > also pass command-line arguments, the server **exits with an error** to prevent your arguments
 > from being silently ignored.
 
 For complete documentation on all available configuration options, see the [Configuration file](server_configuration_file.md) reference.
+
+![Ways to select kms.toml and the configuration areas the server reads](diagrams/configurations_overview.svg)
 
 ## Quick Start Configurations
 
@@ -27,6 +29,10 @@ Basic HTTP server configuration with default settings.
 port = 9998
 hostname = "0.0.0.0"
 cors_allowed_origins = ["http://localhost:9998", "http://127.0.0.1:9998"]
+# Required because no authentication method is configured and the server binds a
+# non-loopback address (development only; otherwise the server refuses to start).
+# Alternatively, bind hostname = "127.0.0.1" or configure authentication.
+insecure_allow_unauthenticated = true
 ```
 
 **Use case:** Development, testing, or internal networks where TLS is not required.
@@ -366,7 +372,8 @@ ui_index_html_folder = "./ui/dist"
 # Session salt used to derive the UI session cookie encryption key.
 # This value MUST be identical across all KMS instances behind the
 # same load balancer so any instance can decrypt the UI session cookie.
-ui_session_salt = "change-me-and-keep-secret"
+# It must be random: >= 32 bytes encoded as hex or base64.
+ui_session_salt = "<output of openssl rand -hex 32>"
 
 [logging]
 rust_log = "info,cosmian_kms_server=info"
@@ -470,6 +477,8 @@ rust_log = "info,cosmian_kms_server=info"
 **Use case:** Ensure all keys in the KMS database are wrapped by an HSM key for enhanced security.
 The server transparently unwraps keys when needed, caching them in memory without storing clear-text keys in the database.
 Commonly used with HSM integration to protect all KMS keys with a master KEK stored in the HSM. The cache expires after a configurable duration (default 15 minutes).
+
+Each object wrapped by the KEK is also bound to its database row: the wrapped plaintext records the row UID, and the server refuses an object whose ciphertext was copied from another row. At startup, the server binds the objects wrapped by the KEK before this protection existed (see [Database tables](database/tables.md#objects)). Without a KEK, objects are stored in clear and are not bound.
 
 ---
 

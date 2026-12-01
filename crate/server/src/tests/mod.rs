@@ -9,6 +9,7 @@ mod crl_tests;
 #[cfg(feature = "non-fips")]
 mod curve_25519_tests;
 mod derive_key_tests;
+mod ekm_provider;
 mod enrollment_tests;
 pub(crate) mod google_cse;
 mod health_endpoint;
@@ -24,23 +25,26 @@ mod kmip_policy;
 #[cfg(feature = "non-fips")]
 mod kmip_server_tests;
 mod locate;
-#[cfg(feature = "non-fips")]
-mod migrate;
 mod ms_dke;
 mod mtls_db;
 #[cfg(feature = "non-fips")]
+mod pgedge_ceremony_tests;
+mod pgedge_crl_tests;
 mod pqc_import_tests;
 mod revocation_authority_tests;
 mod revoke_tests;
+mod row_binding_tests;
 mod secret_data_tests;
 mod security_regression;
 mod sub_ca_tests;
 mod test_always_sensitive;
 mod test_modify_attribute;
 pub(crate) mod test_set_attribute;
+#[cfg(feature = "non-fips")]
 mod test_sign;
 pub(crate) mod test_utils;
 pub(crate) mod test_validate;
 // ttlv_tests use P12 certificates for TLS client authentication, which is not FIPS-compliant
 #[cfg(feature = "non-fips")]
 mod ttlv_tests;
+mod wrap_certificate_usage_mask;

@@ -4,6 +4,8 @@ The Eviden KMS server implements both KMIP 1.x and 2.x interfaces. KMIP (Key Man
 an [OASIS](https://www.oasis-open.org/) standard designed to standardize communication between key management systems
 and encryption clients.
 
+![KMIP interfaces of the Eviden KMS: binary on port 5696, JSON on port 9998](diagrams/index_overview.svg)
+
 ## Connection Options
 
 - **Binary Protocol**: Available on port 5696
@@ -14,7 +16,8 @@ and encryption clients.
     - Optional TLS security
     - Multiple [authentication mechanisms](../../configuration/authentication.md) supported
     - Endpoints:
-        - `/kmip`: Handles KMIP 1.x and 2.x `RequestMessage`
+        - `/kmip`: KMIP 1.x and 2.x `RequestMessage` (any minor version of majors 1 and 2; other majors get
+          `Unsupported_Protocol_Version`)
         - `/kmip/2_1`: Specifically for KMIP 2.1 `RequestMessage` or operations like `Create`, `Encrypt`, `Decrypt`,
           etc.
 

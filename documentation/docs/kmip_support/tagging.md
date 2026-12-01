@@ -13,6 +13,7 @@ In addition, the KMS server will automatically add a system tag to objects based
 - `_sd`: for a secret data
 - `_oo`: for an opaque object
 - `_pgp`: for an OpenPGP key
+- `_kv`, `_kv::…`: for objects managed by the [Vault-compatible KV secret store](../configuration/secret_backends.md#vault-compatible-kv-secret-store) (see [KV store tags](#kv-store-tags))
 
 Since there is no provision in the KMIP 2.1 specification for tagging. The Eviden KMS server implements tagging using the following KMIP 2.1 extensions:
 
@@ -22,6 +23,8 @@ The value is the serialization of the tags as a JSON array of strings.
 
 2. When unique identifiers are passed as part of the KMIP operation, such as in the `Certify`, `Encrypt`, `Export`, `Decrypt`, `Get`, `Get Attributes`, `Revoke`, and `Destroy` operations,
 the tags are in the unique identifier itself as a serialized JSON array e.g. `[ "tag1", "tag2" ]`.
+
+![Tags travel as a VendorAttribute or in the identifier, the KMS adds system tags](diagrams/tagging_overview.svg)
 
 ## Example
 
@@ -68,7 +71,23 @@ On the first start after an upgrade, the server tags the existing certificates (
 `certificate_serial_tag_backfilled` marker (a row of the [`parameters` table](../configuration/database/tables.md) on the SQL backends,
 a key on Redis-Findex), so the scan runs only once; an interrupted run is retried at the next start.
 
+![First start after an upgrade: tag existing certificates with _serial](diagrams/tagging_serial-backfill.svg)
+
 A certificate whose DER cannot be parsed is skipped and stays without a `_serial=` tag. On every backend a warning
 is logged when the stored object cannot be deserialized (see the [log reference](../configuration/log-reference.md)).
 
 The backfill runs once, at the first start of an upgraded server. During a rolling upgrade, upgrade every node before the first upgraded node starts; a certificate created by a not-yet-upgraded node after the marker is written stays untagged.
+
+## KV store tags
+
+The KV secret store marks the `SecretData` objects it manages with system tags in the `_kv` family. They are set by the server only: a `_`-prefixed tag supplied by a client is rejected on `Create` and stripped on `Import`, so a client cannot forge them.
+
+|Tag|Set on|Purpose|
+|---|---|---|
+|`_kv`|every KV object (metadata and versions)|Marks the object as KV-managed|
+|`_kv::metadata`|metadata objects|Lists the paths visible to a caller|
+|`_kv::meta::<path>`|a path's metadata object|Finds the metadata object of `<path>`|
+|`_kv::version::<path>::<version>`|a version object|Finds version `<version>` of `<path>`|
+|`_kv::ttl-active::<hash>`|live versions with a TTL|Lets the TTL sweep visit only these versions. `<hash>` is derived from the server's [internal key](../configuration/secret_backends.md#internal-record-identifiers), so it cannot be guessed|
+
+The longest tag must fit in a `VARCHAR(255)` column, which bounds the KV path length (the server refuses longer paths).

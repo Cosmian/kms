@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="342" viewBox="0 0 820 342" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Unwrapping an exported key with an HSM key, server-side</title>
+  <desc id="d">The CLI imports the wrapped key file into the KMS with key_wrap_type NotWrapped. The KMS checks that the caller may decrypt with the HSM key, has the HSM decrypt the key, and the result is exported back to the output file.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="71" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="344" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="617" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="136" y1="68" x2="136" y2="326"/>
+    <line class="life" x1="409" y1="68" x2="409" y2="326"/>
+    <line class="life" x1="682" y1="68" x2="682" y2="326"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M136 112H404" marker-end="url(#ah)"/>
+    <path class="edge" d="M409 156H445Q453 156 453 164V172Q453 180 445 180H414" marker-end="url(#ah)"/>
+    <path class="edge" d="M414 214H677" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M677 258H414" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M404 302H141" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="71" y="16" width="130" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="71" y="16" width="130" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="106.8" y="34" width="20" height="20"/>
+    <rect x="344" y="16" width="130" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="344" y="16" width="130" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="357" y="34" width="20" height="20"/>
+    <rect x="617" y="16" width="130" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="617" y="16" width="130" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-hsm" x="656.6" y="34" width="20" height="20"/>
+    <rect x="404" y="100" width="10" height="214" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="677" y="202" width="10" height="68" fill="#eceff1" stroke="#37474f" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="150" y="47" text-anchor="middle">ckms</text>
+    <text class="t" x="423" y="47" text-anchor="middle">Eviden KMS</text>
+    <text class="t" x="696" y="47" text-anchor="middle">HSM</text>
+    <text class="lbl" x="270" y="88" text-anchor="middle">Import the wrapped file</text>
+    <text class="lbl" x="270" y="104" text-anchor="middle">key_wrap_type = NotWrapped</text>
+    <circle cx="114" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="114" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="465" y="172">Admin or decrypt grant?</text>
+    <text class="lbl" x="545.5" y="206" text-anchor="middle">Decrypt with the HSM key</text>
+    <circle cx="392" cy="214" r="10" fill="#f14611"/>
+    <text class="num" x="392" y="218" text-anchor="middle">3</text>
+    <text class="lbl" x="545.5" y="250" text-anchor="middle">Unwrapped key</text>
+    <circle cx="699" cy="258" r="10" fill="#f14611"/>
+    <text class="num" x="699" y="262" text-anchor="middle">4</text>
+    <text class="lbl" x="272.5" y="278" text-anchor="middle">Export to the</text>
+    <text class="lbl" x="272.5" y="294" text-anchor="middle">output file</text>
+    <circle cx="387" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="387" y="160" text-anchor="middle">2</text>
+    <circle cx="426" cy="302" r="10" fill="#f14611"/>
+    <text class="num" x="426" y="306" text-anchor="middle">5</text>
+  </g>
+</svg>

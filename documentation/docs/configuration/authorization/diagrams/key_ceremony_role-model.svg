@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="408" viewBox="0 0 820 408" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Crypto Officer and Operator roles: CryptoOfficer is a superset of Operator</title>
+  <desc id="d">The role model has two roles. CryptoOfficer holds lifecycle operations, an ownership bypass on all objects and all Operator operations. Operator, the default, holds the cryptographic use operations. CryptoOfficer is a superset of Operator.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="c1">
+      <rect x="220" y="48" width="380" height="156" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="240" y="268" width="340" height="108" rx="10"/>
+    </clipPath>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="788" height="376" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="28" y="36" fill="#6e7781">ROLE MODEL</text>
+  </g>
+  <g id="edges">
+    <path class="edge ret" d="M410 204L410 268"/>
+  </g>
+  <g id="nodes">
+    <rect x="220" y="48" width="380" height="156" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="220" y="48" width="380" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-key" x="400" y="67" width="20" height="20"/>
+    <text class="t" x="410" y="104" text-anchor="middle">CryptoOfficer</text>
+    <text class="s" x="410" y="120" text-anchor="middle">Lifecycle: Create, Import, Certify,</text>
+    <text class="s" x="410" y="136" text-anchor="middle">Activate, Revoke, Destroy, ReKey,</text>
+    <text class="s" x="410" y="152" text-anchor="middle">Get, Export, Attribute management</text>
+    <text class="s" x="410" y="168" text-anchor="middle">+ ownership bypass on all objects</text>
+    <text class="s" x="410" y="184" text-anchor="middle">+ all Operator operations (incl. crypto use)</text>
+    <rect x="240" y="268" width="340" height="108" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="240" y="268" width="340" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-user" x="400" y="279" width="20" height="20"/>
+    <text class="t" x="410" y="316" text-anchor="middle">Operator (default)</text>
+    <text class="s" x="410" y="332" text-anchor="middle">Crypto use: Encrypt, Decrypt,</text>
+    <text class="s" x="410" y="348" text-anchor="middle">Sign, MAC, Hash,</text>
+    <text class="s" x="410" y="364" text-anchor="middle">GetAttributes, Locate, Validate</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="364" y="225" width="92" height="22" rx="9"/>
+    <text class="lbl" x="410" y="241" text-anchor="middle" fill="#1a1a1a">superset of</text>
+  </g>
+</svg>

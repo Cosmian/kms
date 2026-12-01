@@ -4,12 +4,9 @@ use std::{
     path::PathBuf,
 };
 
-#[cfg(feature = "non-fips")]
-use cosmian_kms_crypto::reexport::cosmian_crypto_core::SymmetricKey;
 use url::Url;
-
 #[cfg(feature = "non-fips")]
-use crate::stores::REDIS_WITH_FINDEX_MASTER_KEY_LENGTH;
+use zeroize::Zeroizing;
 
 pub enum MainDbParams {
     /// contains the directory of the `SQLite` DB file (not the DB file itself)
@@ -23,9 +20,10 @@ pub enum MainDbParams {
     Mysql(Url, Option<u32>),
     /// contains
     /// - the `Redis` connection URL
-    /// - the master key used to encrypt the DB and the Index
+    /// - the master password the keys encrypting the DB and the Index are derived from
+    ///   (with the salt stored in the database)
     #[cfg(feature = "non-fips")]
-    RedisFindex(Url, SymmetricKey<REDIS_WITH_FINDEX_MASTER_KEY_LENGTH>),
+    RedisFindex(Url, Zeroizing<String>),
 }
 
 impl MainDbParams {
@@ -39,6 +37,13 @@ impl MainDbParams {
             Self::RedisFindex(_, _) => "Redis-Findex",
         }
     }
+
+    /// Whether a follower region can run on this backend: it has a multi-master replication
+    /// that the lifecycle-state contract (`lifecycle_state_contract_test`) holds under.
+    #[must_use]
+    pub const fn supports_multi_region(&self) -> bool {
+        matches!(self, Self::Postgres(..) | Self::Mysql(..))
+    }
 }
 
 impl Display for MainDbParams {
@@ -49,23 +54,25 @@ impl Display for MainDbParams {
             Self::Mysql(url, _) => write!(f, "mysql: {}", redact_url(url)),
             #[cfg(feature = "non-fips")]
             Self::RedisFindex(url, _) => {
-                write!(f, "redis-findex: {}, master key: [****]", redact_url(url))
+                write!(
+                    f,
+                    "redis-findex: {}, master password: [****]",
+                    redact_url(url)
+                )
             }
         }
     }
 }
 
 /// Redact the username and password from the URL for logging purposes
-#[expect(clippy::expect_used)]
 fn redact_url(original: &Url) -> Url {
     let mut url = original.clone();
 
     if url.username() != "" {
-        url.set_username("****").expect("masking username failed");
+        url.set_username("****").ok();
     }
     if url.password().is_some() {
-        url.set_password(Some("****"))
-            .expect("masking password failed");
+        url.set_password(Some("****")).ok();
     }
 
     url
@@ -126,7 +133,6 @@ pub enum AdditionalObjectStoresParams {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -202,5 +208,112 @@ mod tests {
     #[test]
     fn test_redact_connection_string_not_a_url() {
         assert_eq!(redact_connection_string("not-a-url"), "not-a-url");
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    //! Characterization tests pinning the BASE behavior of the credential masking helpers.
+
+    use std::path::PathBuf;
+
+    use url::Url;
+
+    use super::{MainDbParams, redact_url};
+
+    fn redacted(raw: &str) -> String {
+        redact_url(&Url::parse(raw).unwrap()).to_string()
+    }
+
+    #[test]
+    fn characterization_redact_url_user_and_password() {
+        assert_eq!(
+            redacted("mysql://user:pass@host:3306/db"),
+            "mysql://****:****@host:3306/db"
+        );
+    }
+
+    #[test]
+    fn characterization_redact_url_user_only() {
+        assert_eq!(redacted("mysql://user@host/db"), "mysql://****@host/db");
+    }
+
+    #[test]
+    fn characterization_redact_url_password_only() {
+        assert_eq!(redacted("mysql://:secret@host/db"), "mysql://:****@host/db");
+    }
+
+    #[test]
+    fn characterization_redact_url_no_credentials() {
+        assert_eq!(redacted("mysql://host:3306/db"), "mysql://host:3306/db");
+    }
+
+    #[test]
+    fn characterization_redact_url_keeps_query_and_path() {
+        assert_eq!(
+            redacted("redis://u:p@localhost:6379/0?timeout=5"),
+            "redis://****:****@localhost:6379/0?timeout=5"
+        );
+    }
+
+    #[test]
+    fn characterization_redact_url_does_not_mutate_original() {
+        let original = Url::parse("mysql://user:pass@host/db").unwrap();
+        let masked = redact_url(&original);
+        assert_eq!(original.username(), "user");
+        assert_eq!(original.password(), Some("pass"));
+        assert_eq!(masked.username(), "****");
+        assert_eq!(masked.password(), Some("****"));
+    }
+
+    #[test]
+    fn characterization_main_db_params_display_masks_credentials() {
+        let mysql =
+            MainDbParams::Mysql(Url::parse("mysql://user:pass@host:3306/db").unwrap(), None);
+        assert_eq!(mysql.to_string(), "mysql: mysql://****:****@host:3306/db");
+        assert_eq!(
+            format!("{mysql:?}"),
+            "mysql: mysql://****:****@host:3306/db"
+        );
+
+        let postgres = MainDbParams::Postgres("postgresql://user:pass@host/db".to_owned(), Some(4));
+        assert_eq!(
+            postgres.to_string(),
+            "postgres: postgresql://****:****@host/db"
+        );
+
+        let sqlite = MainDbParams::Sqlite(PathBuf::from("/tmp/kms"), None);
+        assert_eq!(sqlite.to_string(), "sqlite: /tmp/kms");
+    }
+
+    #[test]
+    fn characterization_main_db_params_db_name() {
+        assert_eq!(
+            MainDbParams::Sqlite(PathBuf::from("/tmp/kms"), None).db_name(),
+            "Sqlite"
+        );
+        assert_eq!(
+            MainDbParams::Postgres(String::new(), None).db_name(),
+            "PostgreSQL"
+        );
+        assert_eq!(
+            MainDbParams::Mysql(Url::parse("mysql://h/db").unwrap(), None).db_name(),
+            "MySql/MariaDB"
+        );
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn characterization_main_db_params_display_redis_masks_credentials() {
+        use zeroize::Zeroizing;
+
+        let key = Zeroizing::new("master-secret".to_owned());
+        let redis =
+            MainDbParams::RedisFindex(Url::parse("redis://user:pass@host:6379/0").unwrap(), key);
+        assert_eq!(
+            redis.to_string(),
+            "redis-findex: redis://****:****@host:6379/0, master password: [****]"
+        );
+        assert_eq!(redis.db_name(), "Redis-Findex");
     }
 }

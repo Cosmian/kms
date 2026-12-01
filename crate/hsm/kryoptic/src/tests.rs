@@ -34,7 +34,7 @@ fn configure_kryoptic_token() -> PathBuf {
     )
     .expect("failed to write kryoptic token.conf");
 
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "single-threaded, one-time env setup before any HSM code runs"
     )]
@@ -44,6 +44,10 @@ fn configure_kryoptic_token() -> PathBuf {
     conf_path
 }
 
+#[expect(
+    unsafe_code,
+    reason = "loads the kryoptic cdylib and calls through its PKCS#11 function table"
+)]
 fn bootstrap_kryoptic_token(lib_path: &Path) -> Library {
     let library = unsafe { Library::new(lib_path) }.expect("failed to load kryoptic cdylib");
     unsafe {
@@ -186,12 +190,13 @@ fn test_hsm_kryoptic_all() -> HResult<()> {
     shared::aes_gcm_encrypt(&slot)?;
     shared::aes_cbc_encrypt(&slot)?;
     shared::aes_cbc_multi_round(&slot)?;
+    shared::aes_mac_known_answers(&slot)?;
+    shared::aes_gcm_known_answers(&slot)?;
     shared::rsa_pkcs_v15_sign(&slot)?;
     shared::rsa_sha256_sign(&slot)?;
     shared::rsa_sign_all_algorithms(&slot)?;
     shared::rsa_pss_sign_all_algorithms(&slot)?;
     shared::ecdsa_sign_all_curves_and_hashes(&slot)?;
-    #[cfg(feature = "non-fips")]
     shared::eddsa_sign_all_curves(&slot)?;
     shared::multi_threaded_rsa(&slot, shared::TEST_RSA_OAEP_DIGEST, test_cfg.threads)?;
     shared::concurrent_sign_does_not_degrade(&slot)?;

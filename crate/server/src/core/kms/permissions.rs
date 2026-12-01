@@ -293,10 +293,9 @@ impl KMS {
     ///
     /// KMIP defines this field but the server does not implement storage-level
     /// masking.  Fail early rather than silently ignoring the field.
-    #[allow(clippy::missing_const_for_fn)] // kms_bail! is not const-compatible
-    pub(crate) fn reject_protection_storage_masks(has_masks: bool) -> KResult<()> {
+    pub(crate) const fn reject_protection_storage_masks(has_masks: bool) -> KResult<()> {
         if has_masks {
-            kms_bail!(KmsError::UnsupportedPlaceholder)
+            kms_bail!(KmsError::UnsupportedProtectionMasks)
         }
         Ok(())
     }
@@ -418,6 +417,7 @@ impl KMS {
         caller: &UserId,
         target_user: Option<&UserId>,
     ) -> KResult<()> {
+        crate::core::require_leader_region(self, "Crypto Officer ceremony revocation")?;
         let cfg = &self.params.crypto_officer;
 
         if cfg.users.is_empty() {
