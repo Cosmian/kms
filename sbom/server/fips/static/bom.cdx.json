@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:a3207e91-28c3-4a44-9efb-0e21bd769b1d",
+  "serialNumber": "urn:uuid:bd76c29b-d581-4106-bd31-6ecf732cd97f",
   "metadata": {
-    "timestamp": "2026-11-30T07:14:49.042240+00:00",
+    "timestamp": "2026-12-01T05:04:41.915278+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,7 +24,7 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/dybm1rlfh4vjw24n000x6fnfvwcpsg3h-cosmian-kms-server-5.30.0.drv",
+      "bom-ref": "/nix/store/mj19qkxibmvc89sxwxkqs1s3fp7565fs-cosmian-kms-server-5.30.0.drv",
       "name": "cosmian-kms-server",
       "version": "5.30.0",
       "purl": "pkg:nix/cosmian-kms-server@5.30.0",
@@ -32,11 +32,11 @@
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/kj5v96jyqvjg7r1vdih8df5alkcdjj2b-cosmian-kms-server-5.30.0"
+          "value": "/nix/store/gchxjfz6m0h4dixba8av0349r5mip2a3-cosmian-kms-server-5.30.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/dybm1rlfh4vjw24n000x6fnfvwcpsg3h-cosmian-kms-server-5.30.0.drv"
+          "value": "/nix/store/mj19qkxibmvc89sxwxkqs1s3fp7565fs-cosmian-kms-server-5.30.0.drv"
         }
       ]
     }
@@ -22383,17 +22383,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/knip@6.46.1",
+      "bom-ref": "pkg:npm/knip@6.48.0",
       "name": "knip",
-      "version": "6.46.1",
-      "purl": "pkg:npm/knip@6.46.1",
+      "version": "6.48.0",
+      "purl": "pkg:npm/knip@6.48.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:knip:knip:6.46.1:*:*:*:*:*:*:*"
+      "cpe": "cpe:2.3:a:knip:knip:6.48.0:*:*:*:*:*:*:*"
     },
     {
       "type": "library",
@@ -24749,17 +24749,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/unbash@6.0.4",
+      "bom-ref": "pkg:npm/unbash@6.0.5",
       "name": "unbash",
-      "version": "6.0.4",
-      "purl": "pkg:npm/unbash@6.0.4",
+      "version": "6.0.5",
+      "purl": "pkg:npm/unbash@6.0.5",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:unbash:unbash:6.0.4:*:*:*:*:*:*:*"
+      "cpe": "cpe:2.3:a:unbash:unbash:6.0.5:*:*:*:*:*:*:*"
     },
     {
       "type": "library",
@@ -25072,7 +25072,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/dybm1rlfh4vjw24n000x6fnfvwcpsg3h-cosmian-kms-server-5.30.0.drv",
+      "ref": "/nix/store/mj19qkxibmvc89sxwxkqs1s3fp7565fs-cosmian-kms-server-5.30.0.drv",
       "dependsOn": [
         "/nix/store/xrg3rjy1s95lpqz413vkihxvcyccam0q-openssl-3.6.5.drv"
       ]
