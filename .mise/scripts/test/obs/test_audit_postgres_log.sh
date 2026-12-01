@@ -291,8 +291,9 @@ set_toml_value "${KMS_CONFIG_FILE}" instance_id "\"${INSTANCE_ID_CP}\""
 kms_start_from_bin "${kms_bin}"
 audit_exercise_kmip_ops
 
-# The checkpoint cron is idle once the log's last event is a checkpoint, i.e. every earlier event,
-# including this run's Destroy, is covered by a signature.
+# Done once the log's last event is a checkpoint anchored at or after this run's Destroy: that
+# signature covers every earlier event. (A checkpoint written while Destroy was landing anchors an
+# older head, and the cron then writes another one.)
 echo "==> Waiting for a checkpoint covering the Destroy event (up to 40s)..."
 export_jsonl="$(mktemp -t audit-pg-e2e-checkpoint-XXXXXX.jsonl)"
 deadline=$((SECONDS + 40))
@@ -305,8 +306,13 @@ while [ "${SECONDS}" -lt "${deadline}" ]; do
   if python3 -c "
 import json
 events = [json.loads(l) for l in open('${export_jsonl}') if l.strip()]
-destroyed = any(e.get('operation') == 'Destroy' and e.get('object_uid') == '${AUDIT_SYM_UID}' for e in events)
-raise SystemExit(0 if destroyed and events[-1].get('operation') == 'audit:checkpoint' else 1)
+destroy = [e['id'] for e in events if e.get('operation') == 'Destroy' and e.get('object_uid') == '${AUDIT_SYM_UID}']
+last = events[-1]
+head = 0
+if last.get('operation') == 'audit:checkpoint':
+    details = last.get('details')
+    head = (json.loads(details) if isinstance(details, str) else details)['head_id']
+raise SystemExit(0 if destroy and head >= destroy[0] else 1)
 " 2>/dev/null; then
     checkpoint_seen=true
     break
@@ -329,7 +335,11 @@ echo "==> Verifying the checkpoints with the signing key (instance_id=${INSTANCE
 verify_out=$("${ckms_bin}" audit verify \
   --audit-postgres-url "${KMS_AUDIT_POSTGRES_URL}" \
   --audit-instance-id "${INSTANCE_ID_CP}" \
-  --checkpoint-key "${cp_dir}/signer.pem" 2>&1)
+  --checkpoint-key "${cp_dir}/signer.pem" 2>&1) || {
+  echo "${verify_out}" >&2
+  echo "ERROR: verify --checkpoint-key failed with the signing key." >&2
+  exit 1
+}
 echo "${verify_out}"
 if ! echo "${verify_out}" | grep -Eq "instance_id=${INSTANCE_ID_CP}: [1-9][0-9]* checkpoints? verified"; then
   echo "ERROR: verify --checkpoint-key did not report verified checkpoints." >&2

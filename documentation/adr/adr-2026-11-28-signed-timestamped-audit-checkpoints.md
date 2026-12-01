@@ -1,7 +1,8 @@
 ---
 title: "ADR-2026-11-28: Signed and timestamped audit checkpoints"
-status: "Accepted"
+status: "Amended"
 date: "2026-11-28"
+amended: "2026-12-01"
 authors: "KMS maintainers"
 tags: ["architecture", "decision", "audit", "security", "crypto"]
 supersedes: ""
@@ -12,7 +13,7 @@ superseded_by: ""
 
 ## Status
 
-Accepted
+Accepted — amended 2026-12-01 (see Amendment below)
 
 ## Context
 
@@ -41,7 +42,7 @@ Issues #1373 and #1459. The audit hash chain is unkeyed SHA-256: whoever can wri
 
 - RFC 3161 (Time-Stamp Protocol); issues #1373 and #1459.
 
-## Amendment — closing #1373
+## Amendment — 2026-12-01: closing #1373
 
 Three statements of the Consequences above no longer hold:
 

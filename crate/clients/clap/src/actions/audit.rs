@@ -1532,7 +1532,7 @@ mod tests {
     /// would silently turn the timestamp authority check off.
     #[test]
     fn verify_tsa_ca_without_a_pem_certificate_is_rejected() {
-        let key_path = temp_path("cp_tsa_key");
+        let key_path = temp_path("cp_tsa_no_pem_key");
         std::fs::write(&key_path, ec_key().public_key_to_pem().unwrap()).unwrap();
         let not_a_ca = temp_path("cp_tsa_not_pem");
         std::fs::write(&not_a_ca, b"not a certificate").unwrap();
