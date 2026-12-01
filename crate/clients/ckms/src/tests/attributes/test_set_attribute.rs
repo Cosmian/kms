@@ -64,17 +64,12 @@ fn delete_attributes(cli_conf_path: &str, key_id: &str, extra_args: &[&str]) -> 
 
 /// Build the CLI args for setting a specific attribute combination.
 fn build_set_args(
-    activation_date: Option<i64>,
     key_usage: &[&str],
     links: &[(&str, &str)],
     name: Option<&str>,
     vendor: Option<(&str, &str, &str)>,
 ) -> Vec<String> {
     let mut args = Vec::new();
-    if let Some(date) = activation_date {
-        args.push("--activation-date".to_owned());
-        args.push(date.to_string());
-    }
     for usage in key_usage {
         args.push("--key-usage".to_owned());
         args.push((*usage).to_owned());
@@ -115,16 +110,7 @@ fn set_attribute(cli_conf_path: &str, key_id: &str, extra_args: &[&str]) -> Cosm
 }
 
 /// Verify that the given attributes are present in the JSON response.
-fn verify_attributes_present(
-    json: &Value,
-    activation_date: Option<i64>,
-    key_usage: &[&str],
-    name: Option<&str>,
-) {
-    if let Some(date) = activation_date {
-        let got = json[&Tag::ActivationDate.to_string()].as_i64().unwrap();
-        assert_eq!(got, date, "ActivationDate mismatch");
-    }
+fn verify_attributes_present(json: &Value, key_usage: &[&str], name: Option<&str>) {
     if !key_usage.is_empty() {
         assert!(
             json.get(Tag::CryptographicUsageMask.to_string()).is_some(),
@@ -144,36 +130,17 @@ fn verify_attributes_present(
     }
 }
 
-/// Verify that the given attributes are absent from the JSON response.
-fn verify_attributes_absent(
-    json: &Value,
-    activation_date: Option<i64>,
-    key_usage: &[&str],
-    name: Option<&str>,
-) {
-    if activation_date.is_some() {
-        assert!(
-            json.get(Tag::ActivationDate.to_string()).is_none(),
-            "ActivationDate should be absent after deletion"
-        );
-    }
-    if !key_usage.is_empty() {
-        assert!(
-            json.get(Tag::CryptographicUsageMask.to_string()).is_none(),
-            "CryptographicUsageMask should be absent after deletion"
-        );
-    }
-    if name.is_some() {
-        assert!(
-            json.get(Tag::Name.to_string()).is_none(),
-            "Name should be absent after deletion"
-        );
-    }
+/// Verify that the given name is absent from the JSON response.
+fn verify_name_absent(json: &Value) {
+    assert!(
+        json.get(Tag::Name.to_string()).is_none(),
+        "Name should be absent after deletion"
+    );
 }
 
 /// Check the full set/get/delete cycle for a given key.
 fn check_set_delete_attributes(cli_conf_path: &str, key_id: &str) -> CosmianResult<()> {
-    let key_usage = &["Encrypt", "Decrypt"];
+    let key_usage = &["encrypt", "decrypt"];
     let links: Vec<(&str, &str)> = vec![
         ("public-key-id", "public_key_id"),
         ("private-key-id", "private_key_id"),
@@ -184,28 +151,44 @@ fn check_set_delete_attributes(cli_conf_path: &str, key_id: &str) -> CosmianResu
         ("child-id", "child_id"),
     ];
 
-    for activation_date in [None, Some(5)] {
-        let args = build_set_args(
-            activation_date,
-            key_usage,
-            &links,
-            Some("my-object-name"),
-            Some(("cosmian", "my_new_attribute", "AABBCCDDEEFF")),
-        );
-        let args_ref: Vec<&str> = args.iter().map(String::as_str).collect();
-        set_attribute(cli_conf_path, key_id, &args_ref)?;
+    let args = build_set_args(
+        key_usage,
+        &links,
+        Some("my-object-name"),
+        Some(("cosmian", "my_new_attribute", "AABBCCDDEEFF")),
+    );
+    let args_ref: Vec<&str> = args.iter().map(String::as_str).collect();
+    set_attribute(cli_conf_path, key_id, &args_ref)?;
 
-        // Get and verify attributes are present
-        let json = get_attributes(cli_conf_path, key_id)?;
-        verify_attributes_present(&json, activation_date, key_usage, Some("my-object-name"));
+    // Get and verify attributes are present
+    let json = get_attributes(cli_conf_path, key_id)?;
+    verify_attributes_present(&json, key_usage, Some("my-object-name"));
 
-        // Delete same attributes
-        delete_attributes(cli_conf_path, key_id, &args_ref)?;
+    // Cryptographic Usage Mask is "Deletable by client: No" (KMIP 2.1 §4.38): the
+    // server must refuse the deletion.
+    assert!(
+        delete_attributes(cli_conf_path, key_id, &args_ref).is_err(),
+        "deleting read-only attributes must be refused"
+    );
 
-        // Verify attributes are gone
-        let json = get_attributes(cli_conf_path, key_id)?;
-        verify_attributes_absent(&json, activation_date, key_usage, Some("my-object-name"));
-    }
+    // Activation Date can only be set on a Pre-Active object; the key is Active.
+    assert!(
+        set_attribute(cli_conf_path, key_id, &["--activation-date", "5"]).is_err(),
+        "setting ActivationDate on an Active object must be refused"
+    );
+
+    // Delete the deletable attributes only
+    let deletable = build_set_args(
+        &[],
+        &links,
+        Some("my-object-name"),
+        Some(("cosmian", "my_new_attribute", "AABBCCDDEEFF")),
+    );
+    let deletable_ref: Vec<&str> = deletable.iter().map(String::as_str).collect();
+    delete_attributes(cli_conf_path, key_id, &deletable_ref)?;
+
+    let json = get_attributes(cli_conf_path, key_id)?;
+    verify_name_absent(&json);
 
     // Cryptographic Algorithm/Length are server-managed (KMIP 2.1 §4.13, §4.15): the
     // CLI no longer offers flags to set or delete them.
@@ -238,12 +221,10 @@ fn check_set_delete_attributes(cli_conf_path: &str, key_id: &str) -> CosmianResu
             "CryptographicUsageMask should be present after setting {usage_str}"
         );
 
-        delete_attributes(cli_conf_path, key_id, &["--key-usage", &usage_str])?;
-
-        let json = get_attributes(cli_conf_path, key_id)?;
+        // Cryptographic Usage Mask is not deletable by the client (KMIP 2.1 §4.38).
         assert!(
-            json.get(Tag::CryptographicUsageMask.to_string()).is_none(),
-            "CryptographicUsageMask should be absent after deleting {usage_str}"
+            delete_attributes(cli_conf_path, key_id, &["--key-usage", &usage_str]).is_err(),
+            "deleting CryptographicUsageMask ({usage_str}) must be refused"
         );
     }
 
@@ -265,7 +246,6 @@ fn check_set_delete_attributes(cli_conf_path: &str, key_id: &str) -> CosmianResu
 /// an AES key and a self-signed certificate.
 ///
 /// Ported from `clap/tests/attributes/test_set_attribute.rs`.
-#[ignore = "fails: see #1463"]
 #[tokio::test]
 async fn test_set_attribute() -> CosmianResult<()> {
     let ctx = start_default_test_kms_server().await;
