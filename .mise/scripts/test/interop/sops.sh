@@ -18,6 +18,10 @@ require_cmd curl
 require_cmd python3
 
 TEST_DATA="${REPO_ROOT}/test_data/spire"
+KMS_CA_CERT="${TEST_DATA}/certs/ca.crt"
+# Test-only Auth Verifier admin credentials, the same as test:spire.
+AUTH_ADMIN_USER="admin"
+AUTH_ADMIN_PASSWORD="change_me"
 WORK_DIR="$(mktemp -d /tmp/kms-sops-XXXXXX)"
 AUTH_PID=""
 KMS_PID=""
@@ -26,6 +30,8 @@ GNUPGHOME="${WORK_DIR}/gnupg"
 export GNUPGHOME
 mkdir -m 700 "${GNUPGHOME}"
 
+# On exit: print the service logs of a failed run, stop the KMS, the Auth Verifier and the
+# gpg-agent of GNUPGHOME (with its gnupg-pkcs11-scd), then remove WORK_DIR.
 cleanup() {
   local rc=$?
   if [ "${rc}" -ne 0 ]; then
@@ -35,7 +41,8 @@ cleanup() {
   fi
   [ -n "${KMS_PID}" ] && kill "${KMS_PID}" 2>/dev/null || true
   [ -n "${AUTH_PID}" ] && kill "${AUTH_PID}" 2>/dev/null || true
-  rm -rf "${WORK_DIR}"
+  gpgconf --kill all 2>/dev/null || true
+  rm -rf -- "${WORK_DIR:?}"
   exit "${rc}"
 }
 trap cleanup EXIT
@@ -46,58 +53,61 @@ kms_build_server "${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"}"
 kms_build_cli "${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"}"
 kms_build_all
 
+AUTH_PORT="$(kms_pick_free_port)"
+KMS_PORT="$(kms_pick_free_port)"
+KMS_URL="https://localhost:${KMS_PORT}"
 cp "${TEST_DATA}/config/auth_verifier.toml" "${WORK_DIR}/auth.toml"
 cp "${TEST_DATA}/config/kms.toml" "${WORK_DIR}/kms.toml"
-sed -i.bak \
-  -e "s|sqlite:///tmp/auth-verifier-spire-test.db|sqlite://${WORK_DIR}/auth.db|" \
-  "${WORK_DIR}/auth.toml"
-sed -i.bak \
-  -e "s|/tmp/kms-spire-test|${WORK_DIR}/kms-data|" \
-  "${WORK_DIR}/kms.toml"
-rm -f "${WORK_DIR}"/*.bak
+spire_set_toml_value "${WORK_DIR}/auth.toml" host_port "${AUTH_PORT}"
+spire_set_toml_value "${WORK_DIR}/auth.toml" connection_url "\"sqlite://${WORK_DIR}/auth.db\""
+spire_set_toml_value "${WORK_DIR}/kms.toml" port "${KMS_PORT}"
+spire_set_toml_value "${WORK_DIR}/kms.toml" sqlite_path "\"${WORK_DIR}/kms-data\""
+spire_set_toml_value "${WORK_DIR}/kms.toml" vault_auth_verifier_url "\"https://127.0.0.1:${AUTH_PORT}\""
 mkdir -p "${WORK_DIR}/kms-data"
 
 "${AUTH_BIN}" "${WORK_DIR}/auth.toml" >"${WORK_DIR}/auth.log" 2>&1 &
 AUTH_PID=$!
-wait_for_port 127.0.0.1 8443 60
+wait_for_port 127.0.0.1 "${AUTH_PORT}" 60
 "$(get_kms_bin)" --config "${WORK_DIR}/kms.toml" >"${WORK_DIR}/kms.log" 2>&1 &
 KMS_PID=$!
-wait_for_port 127.0.0.1 9998 120
+wait_for_port 127.0.0.1 "${KMS_PORT}" 120
 
 ADMIN_CKMS_CONF=""
+# Run `ckms vault approle <args>` with the Auth Verifier admin credentials.
 ckms_approle() {
   "$(get_ckms_bin)" --conf-path "${ADMIN_CKMS_CONF}" --accept-invalid-certs vault approle "$@" \
-    --auth-verifier-url "https://localhost:8443" \
-    --auth-verifier-ca-cert "${TEST_DATA}/certs/ca.crt" \
-    --admin-user admin --admin-password change_me
+    --auth-verifier-url "https://localhost:${AUTH_PORT}" \
+    --auth-verifier-ca-cert "${KMS_CA_CERT}" \
+    --admin-user "${AUTH_ADMIN_USER}" --admin-password "${AUTH_ADMIN_PASSWORD}"
 }
 
 CURRENT_TEST_STEP="AppRole client config"
 ADMIN_CKMS_CONF="${WORK_DIR}/ckms-admin.toml"
 cp "${REPO_ROOT}/test_data/configs/client/pem_cert.toml" "${ADMIN_CKMS_CONF}" ||
   print_error "cannot copy the mTLS client config fixture"
-_spire_set_toml_value "${ADMIN_CKMS_CONF}" server_url '"https://localhost:9998"'
-_spire_set_toml_value "${ADMIN_CKMS_CONF}" accept_invalid_certs "true"
-_spire_set_toml_value "${ADMIN_CKMS_CONF}" tls_client_pem_cert_path "\"${TEST_DATA}/certs/admin.crt\""
-_spire_set_toml_value "${ADMIN_CKMS_CONF}" tls_client_pem_key_path "\"${TEST_DATA}/certs/admin.key\""
+spire_set_toml_value "${ADMIN_CKMS_CONF}" server_url "\"${KMS_URL}\""
+spire_set_toml_value "${ADMIN_CKMS_CONF}" accept_invalid_certs "true"
+spire_set_toml_value "${ADMIN_CKMS_CONF}" tls_client_pem_cert_path "\"${TEST_DATA}/certs/admin.crt\""
+spire_set_toml_value "${ADMIN_CKMS_CONF}" tls_client_pem_key_path "\"${TEST_DATA}/certs/admin.key\""
 ROLE_NAME="sops-test"
 ckms_approle create-role "${ROLE_NAME}" --token-ttl 3600 --token-policies default >/dev/null
 ROLE_ID="$(ckms_approle get-role-id "${ROLE_NAME}" | tr -d '[:space:]')"
 SECRET_ID="$(ckms_approle generate-secret-id "${ROLE_NAME}" | awk '/^secret_id:/{print $2}')"
-LOGIN="$(curl -sf --insecure -X POST \
+LOGIN="$(curl -sf --cacert "${KMS_CA_CERT}" -X POST \
   -d "{\"role_id\":\"${ROLE_ID}\",\"secret_id\":\"${SECRET_ID}\"}" \
-  https://localhost:9998/v1/auth/approle/login)"
+  "${KMS_URL}/v1/auth/approle/login")"
 VAULT_TOKEN="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["auth"]["client_token"])' "${LOGIN}")"
-export VAULT_ADDR="https://localhost:9998" VAULT_TOKEN
-export VAULT_CACERT="${TEST_DATA}/certs/ca.crt"
+export VAULT_ADDR="${KMS_URL}" VAULT_TOKEN
+export VAULT_CACERT="${KMS_CA_CERT}"
 
 CURRENT_TEST_STEP="KMS API-token client config"
 CKMS_CONF="$(spire_write_api_token_conf "${VAULT_ADDR}" "${ADMIN_CKMS_CONF}")"
 export CKMS_CONF
 
+# Call the KMS Vault-compatible Transit API: kms_transit <method> <path> [json_body].
 kms_transit() {
   local method="$1" path="$2" body="${3:-}"
-  curl -sf --insecure -X "${method}" -H "X-Vault-Token: ${VAULT_TOKEN}" \
+  curl -sf --cacert "${KMS_CA_CERT}" -X "${method}" -H "X-Vault-Token: ${VAULT_TOKEN}" \
     ${body:+-d "${body}"} "${VAULT_ADDR}/v1/transit/${path}"
 }
 
@@ -108,7 +118,7 @@ mkdir -p "${WORK_DIR}/transit"
 cat >"${WORK_DIR}/transit/.sops.yaml" <<EOF
 creation_rules:
   - path_regex: \\.yaml$
-    hc_vault_transit_uri: https://localhost:9998/v1/transit/keys/sops-v1
+    hc_vault_transit_uri: ${KMS_URL}/v1/transit/keys/sops-v1
 EOF
 printf 'database:\n  password: transit-secret\n' >"${WORK_DIR}/transit/secrets.yaml"
 pushd "${WORK_DIR}/transit" >/dev/null
@@ -123,7 +133,7 @@ fi
 cat >.sops.yaml <<EOF2
 creation_rules:
   - path_regex: \\.yaml$
-    hc_vault_transit_uri: https://localhost:9998/v1/transit/keys/sops-v2
+    hc_vault_transit_uri: ${KMS_URL}/v1/transit/keys/sops-v2
 EOF2
 CURRENT_TEST_STEP="Transit key rotation"
 SOPS_CONFIG="${PWD}/.sops.yaml" sops updatekeys --yes secrets.yaml
@@ -163,10 +173,7 @@ gpg --card-status >/dev/null
 # gnupg-pkcs11-scd is not an OpenPGP card, so `--quick-generate-key ... card` cannot read its
 # key attributes; bind the OpenPGP key to the PKCS#11 key through its keygrip instead.
 CARD_KEYGRIP="$(printf '%s\n' "${SCD_LEARN}" | awk '$1 == "S" && $2 == "KEYPAIRINFO" {print $3; exit}')"
-[[ -n "${CARD_KEYGRIP}" ]] || {
-  print_error "No PKCS#11 key found by 'scd learn'"
-  exit 1
-}
+[[ -n "${CARD_KEYGRIP}" ]] || print_error "No PKCS#11 key found by 'scd learn'"
 cat >"${WORK_DIR}/pgp-card-key.params" <<EOF
 Key-Type: RSA
 Key-Grip: ${CARD_KEYGRIP}
@@ -179,7 +186,14 @@ Expire-Date: 0
 EOF
 gpg --batch --generate-key "${WORK_DIR}/pgp-card-key.params"
 PGP_MASTER_FINGERPRINT="$(gpg --batch --with-colons --list-secret-keys sops-pkcs11-ci@example.com | awk -F: '$1 == "fpr" {print $10; exit}')"
-gpg --batch --list-secret-keys "${PGP_MASTER_FINGERPRINT}" | grep -q '>'
+CURRENT_TEST_STEP="OpenPGP card key check"
+# Field 15 of the colon `sec` record is the serial number of the token holding the secret key;
+# '+' marks a software key and '#' an offline stub (GnuPG doc/DETAILS).
+PGP_SECRET_RECORDS="$(gpg --batch --with-colons --list-secret-keys "${PGP_MASTER_FINGERPRINT}")"
+PGP_CARD_SERIAL="$(awk -F: '$1 == "sec" {print $15; exit}' <<<"${PGP_SECRET_RECORDS}")"
+case "${PGP_CARD_SERIAL}" in
+  '' | '+' | '#') print_error "OpenPGP key ${PGP_MASTER_FINGERPRINT} is not held by the PKCS#11 card" ;;
+esac
 cat >"${WORK_DIR}/pgp/.sops.yaml" <<EOF
 creation_rules:
   - path_regex: \\.yaml$

@@ -10,6 +10,7 @@
 #   spire_ensure_certs      — generate test TLS certificates if missing
 #   spire_build_auth_verifier — build auth_verifier binary and return path
 #   spire_write_api_token_conf — create the KMS API-token key, write a token ckms conf
+#   spire_set_toml_value    — substitute the value of an existing key in a copied fixture
 #
 # Requires:
 #   .mise/lib/common.sh (sourced automatically if needed)
@@ -151,20 +152,23 @@ spire_write_api_token_conf() {
   token_conf="$(dirname "${admin_conf}")/ckms-api-token.toml"
   cp "${repo_root}/test_data/configs/client/spire_api_token.toml" "${token_conf}" ||
     print_error "cannot copy the SPIRE API-token client config fixture"
-  _spire_set_toml_value "${token_conf}" server_url "\"${url}\""
-  _spire_set_toml_value "${token_conf}" access_token "\"${token}\""
+  spire_set_toml_value "${token_conf}" server_url "\"${url}\""
+  spire_set_toml_value "${token_conf}" access_token "\"${token}\""
   echo "${token_conf}"
 }
 
-_spire_set_toml_value() {
+# Substitute the value of a key that already exists in a copied config fixture
+# (test-configs.instructions.md section 3); exits when the key is absent.
+# Usage: spire_set_toml_value <file> <key> <already-quoted-value>
+spire_set_toml_value() {
   local file="$1" key="$2" value="$3" temp_file
   temp_file="${file}.tmp"
   grep -qE "^${key} *= " "${file}" ||
-    print_error "key '${key}' missing from client config fixture ${file}"
+    print_error "key '${key}' missing from config fixture ${file}"
   if ! sed -E "s|^(${key} *= *).*|\1${value}|" "${file}" >"${temp_file}"; then
-    print_error "cannot update '${key}' in client config ${file}"
+    print_error "cannot update '${key}' in config ${file}"
   fi
   if ! mv "${temp_file}" "${file}"; then
-    print_error "cannot replace client config ${file}"
+    print_error "cannot replace config ${file}"
   fi
 }
