@@ -169,13 +169,7 @@ FULL_SUITES = [
 
 
 # The one leg per setup path a change to the shared CI setup (ci_setup) runs (plain Linux, nix, macOS, Windows).
-SETUP_PROBES = {
-    'forward-proxy',
-    'interop:pykmip',
-    'interop:sops',
-    'pki-macos',
-    'windows-est',
-}
+SETUP_PROBES = {'forward-proxy', 'interop:pykmip', 'pki-macos', 'windows-est'}
 # Units whose own steps are the composite action .github/actions/legs/<unit>/.
 LEG_ACTIONS = {
     'build-documentation',
@@ -339,7 +333,8 @@ class FeatureCrates(unittest.TestCase):
     def test_pkcs11_client(self) -> None:
         self.assertEqual(
             run('crate/clients/pkcs11/module/src/pkcs11.rs'),
-            WORKSPACE | {'pkcs11', 'hsm', 'interop:ase', 'windows-cng-ksp'},
+            WORKSPACE
+            | {'pkcs11', 'hsm', 'interop:ase', 'interop:sops', 'windows-cng-ksp'},
         )
 
     def test_aws_xks_route(self) -> None:
@@ -397,6 +392,16 @@ class TestScripts(unittest.TestCase):
 
     def test_hsm_task_script(self) -> None:
         self.assertIn('hsm', run('.mise/tasks/test/hsm/softhsm'))
+
+    def test_sops_inputs_run_the_sops_leg(self) -> None:
+        for path in (
+            '.mise/lib/spire_test.sh',
+            '.mise/lib/pkcs11_helpers.sh',
+            'authentication',
+            'crate/server/src/routes/spire/transit.rs',
+        ):
+            with self.subTest(path=path):
+                self.assertIn('interop:sops', run(path))
 
 
 class CiWorkflows(unittest.TestCase):

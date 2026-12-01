@@ -445,8 +445,16 @@ files = '^\.mise/tasks/test/interop/pykmip$ | ^\.mise/scripts/test/interop/test_
 variants = ["non-fips"]
 
 [units."interop:sops"]
-sets = ["interop_shared", "ci_setup"]
-files = '^\.mise/tasks/test/interop/sops$ | ^\.mise/scripts/test/interop/sops\.sh$ | ^shell\.nix$ | ^\.mise/lib/nix_helpers\.sh$'
+sets = ["interop_shared"]
+files = '''
+  ^\.mise/tasks/test/interop/sops$
+| ^\.mise/scripts/test/interop/sops\.sh$
+| ^\.mise/lib/(spire_test|pkcs11_helpers|nix_helpers)\.sh$
+| ^shell\.nix$
+| ^authentication$
+| ^crate/clients/pkcs11/
+| ^crate/server/src/routes/spire/transit
+'''
 variants = ["non-fips"]
 
 [units."interop:ssh-secrets"]
