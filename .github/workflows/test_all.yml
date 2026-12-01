@@ -154,3 +154,6 @@ jobs:
     if: >-
       startsWith(github.ref, 'refs/tags/') && !failure() && !cancelled()
     uses: ./.github/workflows/cargo-publish.yml
+    # A called workflow only sees the secrets its caller passes, including the `crates-io` environment secret of its
+    # `publish` job: without this CRATES_IO resolved to "" (5.30.0: "please provide a non-empty token").
+    secrets: inherit
