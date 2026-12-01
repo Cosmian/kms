@@ -1,3 +1,6 @@
 {
-  "extensions": ["./.omp/extensions/jev-orchestrator.ts"]
+  "extensions": ["./.omp/extensions/jev-orchestrator.ts"],
+  "skills": {
+    "customDirectories": ["./.github/skills"]
+  }
 }
