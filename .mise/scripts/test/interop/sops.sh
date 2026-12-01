@@ -111,6 +111,15 @@ kms_transit() {
     ${body:+-d "${body}"} "${VAULT_ADDR}/v1/transit/${path}"
 }
 
+# Fail unless the SOPS metadata of <file> holds <new_recipient> and no longer <old_recipient>,
+# e.g. `key_name: sops-v2` or `fp: <fingerprint>` (matched whatever the YAML indentation).
+assert_rotated() { # <file> <new_recipient> <old_recipient>
+  grep -Fq "$2" "$1" || print_error "$1 is not encrypted for '$2' after updatekeys"
+  if grep -Fq "$3" "$1"; then
+    print_error "$1 is still encrypted for '$3' after updatekeys"
+  fi
+}
+
 print_header "SOPS Vault Transit source"
 kms_transit POST "keys/sops-v1" '{"type":"aes256-gcm96"}' >/dev/null
 kms_transit POST "keys/sops-v2" '{"type":"aes256-gcm96"}' >/dev/null
@@ -137,27 +146,63 @@ creation_rules:
 EOF2
 CURRENT_TEST_STEP="Transit key rotation"
 SOPS_CONFIG="${PWD}/.sops.yaml" sops updatekeys --yes secrets.yaml
+CURRENT_TEST_STEP="Transit rotation metadata check"
+assert_rotated secrets.yaml "key_name: sops-v2" "key_name: sops-v1"
 CURRENT_TEST_STEP="Transit post-rotation decryption and plaintext check"
 if ! SOPS_CONFIG="${PWD}/.sops.yaml" sops -d secrets.yaml | grep -Fq 'password: transit-secret'; then
   print_error "Transit post-rotation decryption did not preserve the password"
 fi
 popd >/dev/null
 
+# Create an RSA key pair and its self-signed certificate, both tagged gnupg-card, in the KMS:
+# the PKCS#11 provider exposes them to gnupg-pkcs11-scd as a smartcard key.
+create_card_key() { # <certificate_cn>
+  local rsa_json public_key_id
+  rsa_json="$(COSMIAN_KMS_CLI_FORMAT=json "$(get_ckms_bin)" rsa keys create \
+    --size_in_bits 2048 --tag gnupg-card)"
+  public_key_id="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["public_key_unique_identifier"])' "${rsa_json}")"
+  "$(get_ckms_bin)" certificates certify \
+    --public-key-id-to-certify "${public_key_id}" \
+    --subject-name "CN=$1" \
+    --days 1095 \
+    --tag gnupg-card >/dev/null
+}
+
+# Register an OpenPGP key bound to the card key <keygrip>, check that its secret key is held by
+# the card and print its fingerprint. Call it as `VAR="$(...)"`: failures exit the subshell.
+create_openpgp_card_key() { # <keygrip> <name> <email>
+  local params="${WORK_DIR}/pgp-key-$1.params" records fingerprint serial
+  cat >"${params}" <<EOF
+Key-Type: RSA
+Key-Grip: $1
+Key-Usage: cert,sign,encrypt
+Name-Real: $2
+Name-Email: $3
+Expire-Date: 0
+%no-protection
+%commit
+EOF
+  gpg --batch --generate-key "${params}" >&2 ||
+    print_error "gpg cannot register an OpenPGP key for the card key $1"
+  records="$(gpg --batch --with-colons --list-secret-keys "<$3>")" ||
+    print_error "gpg does not list the OpenPGP key <$3>"
+  fingerprint="$(awk -F: '$1 == "fpr" {print $10; exit}' <<<"${records}")"
+  # Field 15 of the colon `sec` record is the serial number of the token holding the secret key;
+  # '+' marks a software key and '#' an offline stub (GnuPG doc/DETAILS).
+  serial="$(awk -F: '$1 == "sec" {print $15; exit}' <<<"${records}")"
+  case "${serial}" in
+    '' | '+' | '#') print_error "OpenPGP key <$3> is not held by the PKCS#11 card" ;;
+  esac
+  echo "${fingerprint}"
+}
+
 print_header "SOPS OpenPGP source"
 mkdir -p "${WORK_DIR}/pgp"
 PKCS11_LIB="$(get_cosmian_pkcs11_lib)"
-CURRENT_TEST_STEP="OpenPGP RSA key creation"
-PGP_RSA_JSON="$(
-  COSMIAN_KMS_CLI_FORMAT=json "$(get_ckms_bin)" rsa keys create \
-    --size_in_bits 2048 --tag gnupg-card
-)"
-PGP_PUBLIC_KEY_ID="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["public_key_unique_identifier"])' "${PGP_RSA_JSON}")"
-CURRENT_TEST_STEP="OpenPGP certificate certification"
-"$(get_ckms_bin)" certificates certify \
-  --public-key-id-to-certify "${PGP_PUBLIC_KEY_ID}" \
-  --subject-name "CN=SOPS PKCS#11 CI" \
-  --days 1095 \
-  --tag gnupg-card >/dev/null
+# The second card key is the target of the OpenPGP key rotation.
+CURRENT_TEST_STEP="OpenPGP RSA keys and certificates creation"
+create_card_key "SOPS PKCS#11 CI"
+create_card_key "SOPS PKCS#11 CI rotation"
 CURRENT_TEST_STEP="OpenPGP smartcard setup (gpg-agent + gnupg-pkcs11-scd)"
 cat >"${GNUPGHOME}/gnupg-pkcs11-scd.conf" <<EOF
 providers cosmian
@@ -171,33 +216,21 @@ gpgconf --kill gpg-agent || true
 SCD_LEARN="$(gpg-connect-agent 'scd learn --force' /bye)"
 gpg --card-status >/dev/null
 # gnupg-pkcs11-scd is not an OpenPGP card, so `--quick-generate-key ... card` cannot read its
-# key attributes; bind the OpenPGP key to the PKCS#11 key through its keygrip instead.
-CARD_KEYGRIP="$(printf '%s\n' "${SCD_LEARN}" | awk '$1 == "S" && $2 == "KEYPAIRINFO" {print $3; exit}')"
-[[ -n "${CARD_KEYGRIP}" ]] || print_error "No PKCS#11 key found by 'scd learn'"
-cat >"${WORK_DIR}/pgp-card-key.params" <<EOF
-Key-Type: RSA
-Key-Grip: ${CARD_KEYGRIP}
-Key-Usage: cert,sign,encrypt
-Name-Real: SOPS PKCS#11 CI
-Name-Email: sops-pkcs11-ci@example.com
-Expire-Date: 0
-%no-protection
-%commit
-EOF
-gpg --batch --generate-key "${WORK_DIR}/pgp-card-key.params"
-PGP_MASTER_FINGERPRINT="$(gpg --batch --with-colons --list-secret-keys sops-pkcs11-ci@example.com | awk -F: '$1 == "fpr" {print $10; exit}')"
-CURRENT_TEST_STEP="OpenPGP card key check"
-# Field 15 of the colon `sec` record is the serial number of the token holding the secret key;
-# '+' marks a software key and '#' an offline stub (GnuPG doc/DETAILS).
-PGP_SECRET_RECORDS="$(gpg --batch --with-colons --list-secret-keys "${PGP_MASTER_FINGERPRINT}")"
-PGP_CARD_SERIAL="$(awk -F: '$1 == "sec" {print $15; exit}' <<<"${PGP_SECRET_RECORDS}")"
-case "${PGP_CARD_SERIAL}" in
-  '' | '+' | '#') print_error "OpenPGP key ${PGP_MASTER_FINGERPRINT} is not held by the PKCS#11 card" ;;
-esac
+# key attributes; bind each OpenPGP key to a PKCS#11 key through its keygrip instead.
+PGP_KEYGRIP_V1="$(awk '$1 == "S" && $2 == "KEYPAIRINFO" {print $3; exit}' <<<"${SCD_LEARN}")"
+PGP_KEYGRIP_V2="$(awk -v first="${PGP_KEYGRIP_V1}" \
+  '$1 == "S" && $2 == "KEYPAIRINFO" && $3 != first {print $3; exit}' <<<"${SCD_LEARN}")"
+[[ -n "${PGP_KEYGRIP_V1}" && -n "${PGP_KEYGRIP_V2}" ]] ||
+  print_error "'scd learn' does not report the two PKCS#11 keys"
+CURRENT_TEST_STEP="OpenPGP card keys registration"
+PGP_FINGERPRINT_V1="$(create_openpgp_card_key "${PGP_KEYGRIP_V1}" \
+  "SOPS PKCS#11 CI" sops-pkcs11-ci@example.com)"
+PGP_FINGERPRINT_V2="$(create_openpgp_card_key "${PGP_KEYGRIP_V2}" \
+  "SOPS PKCS#11 CI rotation" sops-pkcs11-ci-rotation@example.com)"
 cat >"${WORK_DIR}/pgp/.sops.yaml" <<EOF
 creation_rules:
   - path_regex: \\.yaml$
-    pgp: ${PGP_MASTER_FINGERPRINT}
+    pgp: ${PGP_FINGERPRINT_V1}
 EOF
 printf 'database:\n  password: pgp-secret\n' >"${WORK_DIR}/pgp/secrets.yaml"
 pushd "${WORK_DIR}/pgp" >/dev/null
@@ -209,8 +242,15 @@ CURRENT_TEST_STEP="OpenPGP decryption and plaintext check"
 if ! SOPS_CONFIG="${PWD}/.sops.yaml" sops -d secrets.yaml | grep -Fq 'password: pgp-secret'; then
   print_error "OpenPGP decryption did not preserve the password"
 fi
+cat >.sops.yaml <<EOF2
+creation_rules:
+  - path_regex: \\.yaml$
+    pgp: ${PGP_FINGERPRINT_V2}
+EOF2
 CURRENT_TEST_STEP="OpenPGP key rotation"
 SOPS_CONFIG="${PWD}/.sops.yaml" sops updatekeys --yes secrets.yaml
+CURRENT_TEST_STEP="OpenPGP rotation metadata check"
+assert_rotated secrets.yaml "fp: ${PGP_FINGERPRINT_V2}" "fp: ${PGP_FINGERPRINT_V1}"
 CURRENT_TEST_STEP="OpenPGP post-rotation decryption and plaintext check"
 if ! SOPS_CONFIG="${PWD}/.sops.yaml" sops -d secrets.yaml | grep -Fq 'password: pgp-secret'; then
   print_error "OpenPGP post-rotation decryption did not preserve the password"

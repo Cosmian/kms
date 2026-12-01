@@ -922,10 +922,12 @@ To run it by hand: `mise run test:interop:openbao-auth-verifier --variant non-fi
 Vault-compatible Transit API. The non-FIPS-only task starts the Auth Verifier and KMS from the
 complete SPIRE fixtures on free ports and uses the complete PEM-mTLS client fixture with the SPIRE
 admin certificate to provision AppRole and API-token access. It verifies SOPS encryption, decryption,
-and `updatekeys` rotation for both `hc_vault_transit` and `pgp`. SOPS (`VAULT_CACERT`) and `curl`
+and `updatekeys` rotation to a second key for both sources: a second Transit key for
+`hc_vault_transit`, a second card-backed OpenPGP key for `pgp`; after each rotation it checks that the
+SOPS metadata names the new key and no longer the old one. SOPS (`VAULT_CACERT`) and `curl`
 (`--cacert`) trust the fixture CA. SOPS, GnuPG, and `gnupg-pkcs11-scd` come from the pinned Nix shell
 (`WITH_SOPS=1`); the OpenPGP scenario uses the KMS PKCS#11 smartcard provider and the complete
-API-token client fixture `test_data/configs/client/spire_api_token.toml`, and checks that the
+API-token client fixture `test_data/configs/client/spire_api_token.toml`, and checks that each
 OpenPGP secret key is held by the card (token serial number in the `sec` record). On failure, the
 script identifies the active encryption, decryption, metadata, or rotation check in the CI log.
 
@@ -944,9 +946,10 @@ sequenceDiagram
     Test->>KMS: log in AppRole and create Transit keys
     Test->>SOPS: encrypt and decrypt YAML with hc_vault_transit
     Test->>SOPS: updatekeys to the second Transit key
-    Test->>KMS: create RSA key and certificate tagged gnupg-card
-    Test->>GPG: attach the smartcard key to an OpenPGP identity
-    Test->>SOPS: encrypt, decrypt and updatekeys with pgp
+    Test->>KMS: create two RSA keys + certificates (gnupg-card)
+    Test->>GPG: bind each card key to an OpenPGP key
+    Test->>SOPS: encrypt and decrypt YAML with pgp
+    Test->>SOPS: updatekeys to the second pgp key
 ```
 
 To run it by hand: `mise run test:interop:sops --variant non-fips`.
