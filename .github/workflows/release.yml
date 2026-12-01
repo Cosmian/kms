@@ -423,6 +423,7 @@ jobs:
           EOS
 
       - name: Merge release branch into main
+        shell: bash
         env:
           PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
           RELEASE_BRANCH: ${{ needs.prepare.outputs.ref }}
@@ -430,7 +431,7 @@ jobs:
         run: |
           source "${RUNNER_TEMP}/git-auth.sh"
 
-          git_auth fetch origin main "$RELEASE_BRANCH"
+          git_auth fetch origin main develop "$RELEASE_BRANCH"
           git reset --hard origin/main
 
           # Idempotency: skip if main already carries the new version.
@@ -442,10 +443,15 @@ jobs:
           if [ "$MAIN_VERSION" = "$TAG" ]; then
             echo "main is already at $TAG — merge already done in a previous run, skipping."
           else
-            # main may not contain the helper yet; use the release branch copy.
-            # The script is Git-only (merge/read-tree/commit): it runs no build.
-            git show "origin/$RELEASE_BRANCH:.mise/scripts/release/merge_into_main.sh" \
+            # An existing release branch is rebased, never recreated, so it may predate the
+            # helper: take it from develop. Git-only (merge/read-tree/commit): no build.
+            git show origin/develop:.mise/scripts/release/merge_into_main.sh \
               | bash -s -- "origin/$RELEASE_BRANCH"
+            # Never push (and later tag) a main that lacks the release tree.
+            git diff --quiet HEAD "origin/$RELEASE_BRANCH" || {
+              echo "ERROR: main does not match $RELEASE_BRANCH after merge" >&2
+              exit 1
+            }
             git_auth push origin main
             echo "Merged '$RELEASE_BRANCH' into 'main'."
           fi
