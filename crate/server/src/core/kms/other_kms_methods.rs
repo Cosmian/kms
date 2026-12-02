@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use cosmian_kms_server_database::DbError;
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::State;
 #[cfg(feature = "non-fips")]
@@ -17,7 +18,7 @@ use cosmian_kms_server_database::reexport::{
         },
     },
     cosmian_kms_crypto::crypto::symmetric::symmetric_ciphers::AES_256_GCM_KEY_LENGTH,
-    cosmian_kms_interfaces::CryptoOracle,
+    cosmian_kms_interfaces::{AtomicOperation, CryptoOracle},
 };
 use cosmian_logger::{debug, trace};
 use zeroize::Zeroizing;
@@ -35,6 +36,64 @@ use crate::{
 };
 
 impl KMS {
+    /// Apply `edit` to the DB tag set of `uid` with an optimistic, version-checked write, so a
+    /// concurrent writer (a REST tag edit, a feature stamping a `_` marker) is never erased by a
+    /// stale tag snapshot. The JSON tag copy in the attributes is kept in step.
+    ///
+    /// `edit` returns `true` when it changed the set; it may be called again after a conflict.
+    /// Returns the resulting tag set, or `None` when the object does not exist.
+    ///
+    /// # Errors
+    /// `KmsError::Conflict` when the object keeps changing concurrently; database errors.
+    pub(crate) async fn update_tags<F>(
+        &self,
+        uid: &str,
+        mut edit: F,
+    ) -> KResult<Option<HashSet<String>>>
+    where
+        F: FnMut(&mut HashSet<String>) -> bool,
+    {
+        const MAX_ATTEMPTS: usize = 5;
+        for _attempt in 0..MAX_ATTEMPTS {
+            let Some(owm) = self.database.retrieve_object(uid).await? else {
+                return Ok(None);
+            };
+            let mut tags = self.database.retrieve_tags(uid).await?;
+            if !edit(&mut tags) {
+                return Ok(Some(tags));
+            }
+            let mut attributes = owm.attributes().clone();
+            attributes.set_tags(self.vendor_id(), &tags)?;
+            let mut object = owm.object().clone();
+            if let Ok(object_attributes) = object.attributes_mut() {
+                object_attributes.set_tags(self.vendor_id(), &tags)?;
+            }
+            let operation = match owm.version() {
+                Some(version) => AtomicOperation::UpdateObjectIfVersion((
+                    uid.to_owned(),
+                    object,
+                    attributes,
+                    Some(tags.clone()),
+                    version,
+                )),
+                None => AtomicOperation::UpdateObject((
+                    uid.to_owned(),
+                    object,
+                    attributes,
+                    Some(tags.clone()),
+                )),
+            };
+            match self.database.atomic(owm.owner_id(), &[operation]).await {
+                Ok(_) => return Ok(Some(tags)),
+                Err(DbError::Conflict(_)) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(KmsError::Conflict(format!(
+            "tags of object {uid} kept changing concurrently; retry the request"
+        )))
+    }
+
     fn allowed_dsa_key_sizes_bits() -> Vec<u32> {
         // DSA/DH key-size policy is distinct from RSA.
         // Keep it conservative and aligned with what we can actually generate
