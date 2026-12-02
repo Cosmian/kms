@@ -790,80 +790,220 @@ impl Attributes {
     /// If an attribute is present in both `self` and `other`, and *overwrite* is set,
     /// the value from `other` is used else the value from `self` is used.
     pub fn merge(&mut self, other: &Self, overwrite: bool) {
-        // Define a helper macro to merge Option<T> fields
-        macro_rules! merge_option_field {
-            ($field:ident) => {
-                if (overwrite && other.$field.is_some()) || self.$field.is_none() {
-                    if other.$field.is_some() {
-                        self.$field = other.$field.clone();
-                    }
-                }
-            };
+        /// Copy `src` into `dst` when `src` is set and either `overwrite` is set or `dst` is empty.
+        fn merge_option<T: Clone>(dst: &mut Option<T>, src: &Option<T>, overwrite: bool) {
+            if src.is_some() && (overwrite || dst.is_none()) {
+                dst.clone_from(src);
+            }
         }
 
-        // Apply the macro to each Option<T> field
-        merge_option_field!(activation_date);
-        merge_option_field!(alternative_name);
-        merge_option_field!(always_sensitive);
-        merge_option_field!(application_specific_information);
-        merge_option_field!(archive_date);
-        merge_option_field!(attribute_index);
-        merge_option_field!(certificate_attributes);
-        merge_option_field!(certificate_type);
-        merge_option_field!(certificate_length);
-        merge_option_field!(comment);
-        merge_option_field!(compromise_date);
-        merge_option_field!(compromise_occurrence_date);
-        merge_option_field!(contact_information);
-        merge_option_field!(critical);
-        merge_option_field!(cryptographic_algorithm);
-        merge_option_field!(cryptographic_domain_parameters);
-        merge_option_field!(cryptographic_length);
-        merge_option_field!(cryptographic_parameters);
-        merge_option_field!(cryptographic_usage_mask);
-        merge_option_field!(deactivation_date);
-        merge_option_field!(description);
-        merge_option_field!(destroy_date);
-        merge_option_field!(digest);
-        merge_option_field!(digital_signature_algorithm);
-        merge_option_field!(extractable);
-        merge_option_field!(fresh);
-        merge_option_field!(initial_date);
-        merge_option_field!(key_format_type);
-        merge_option_field!(key_value_location);
-        merge_option_field!(key_value_present);
-        merge_option_field!(last_change_date);
-        merge_option_field!(lease_time);
-        merge_option_field!(nist_key_type);
-        merge_option_field!(object_group);
-        merge_option_field!(object_group_member);
-        merge_option_field!(object_type);
-        merge_option_field!(opaque_data_type);
-        merge_option_field!(original_creation_date);
-        merge_option_field!(pkcs_12_friendly_name);
-        merge_option_field!(process_start_date);
-        merge_option_field!(protect_stop_date);
-        merge_option_field!(protection_level);
-        merge_option_field!(protection_period);
-        merge_option_field!(protection_storage_masks);
-        merge_option_field!(quantum_safe);
-        merge_option_field!(random_number_generator);
-        merge_option_field!(revocation_reason);
-        merge_option_field!(rotate_automatic);
-        merge_option_field!(rotate_date);
-        merge_option_field!(rotate_generation);
-        merge_option_field!(rotate_interval);
-        merge_option_field!(rotate_latest);
-        merge_option_field!(rotate_name);
-        merge_option_field!(rotate_offset);
-        merge_option_field!(sensitive);
-        merge_option_field!(short_unique_identifier);
-        merge_option_field!(state);
-        merge_option_field!(unique_identifier);
-        merge_option_field!(usage_limits);
-        merge_option_field!(x_509_certificate_identifier);
-        merge_option_field!(x_509_certificate_issuer);
-        merge_option_field!(x_509_certificate_subject);
+        // Merge the Option<T> fields
+        merge_option(&mut self.activation_date, &other.activation_date, overwrite);
+        merge_option(
+            &mut self.alternative_name,
+            &other.alternative_name,
+            overwrite,
+        );
+        merge_option(
+            &mut self.always_sensitive,
+            &other.always_sensitive,
+            overwrite,
+        );
+        merge_option(
+            &mut self.application_specific_information,
+            &other.application_specific_information,
+            overwrite,
+        );
+        merge_option(&mut self.archive_date, &other.archive_date, overwrite);
+        merge_option(&mut self.attribute_index, &other.attribute_index, overwrite);
+        merge_option(
+            &mut self.certificate_attributes,
+            &other.certificate_attributes,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_type,
+            &other.certificate_type,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_length,
+            &other.certificate_length,
+            overwrite,
+        );
+        merge_option(&mut self.comment, &other.comment, overwrite);
+        merge_option(&mut self.compromise_date, &other.compromise_date, overwrite);
+        merge_option(
+            &mut self.compromise_occurrence_date,
+            &other.compromise_occurrence_date,
+            overwrite,
+        );
+        merge_option(
+            &mut self.contact_information,
+            &other.contact_information,
+            overwrite,
+        );
+        merge_option(&mut self.critical, &other.critical, overwrite);
+        merge_option(
+            &mut self.cryptographic_algorithm,
+            &other.cryptographic_algorithm,
+            overwrite,
+        );
+        merge_option(
+            &mut self.cryptographic_domain_parameters,
+            &other.cryptographic_domain_parameters,
+            overwrite,
+        );
+        merge_option(
+            &mut self.cryptographic_length,
+            &other.cryptographic_length,
+            overwrite,
+        );
+        merge_option(
+            &mut self.cryptographic_parameters,
+            &other.cryptographic_parameters,
+            overwrite,
+        );
+        merge_option(
+            &mut self.cryptographic_usage_mask,
+            &other.cryptographic_usage_mask,
+            overwrite,
+        );
+        merge_option(
+            &mut self.deactivation_date,
+            &other.deactivation_date,
+            overwrite,
+        );
+        merge_option(&mut self.description, &other.description, overwrite);
+        merge_option(&mut self.destroy_date, &other.destroy_date, overwrite);
+        merge_option(&mut self.digest, &other.digest, overwrite);
+        merge_option(
+            &mut self.digital_signature_algorithm,
+            &other.digital_signature_algorithm,
+            overwrite,
+        );
+        merge_option(&mut self.extractable, &other.extractable, overwrite);
+        merge_option(&mut self.fresh, &other.fresh, overwrite);
+        merge_option(&mut self.initial_date, &other.initial_date, overwrite);
+        merge_option(&mut self.key_format_type, &other.key_format_type, overwrite);
+        merge_option(
+            &mut self.key_value_location,
+            &other.key_value_location,
+            overwrite,
+        );
+        merge_option(
+            &mut self.key_value_present,
+            &other.key_value_present,
+            overwrite,
+        );
+        merge_option(
+            &mut self.last_change_date,
+            &other.last_change_date,
+            overwrite,
+        );
+        merge_option(&mut self.lease_time, &other.lease_time, overwrite);
+        merge_option(&mut self.nist_key_type, &other.nist_key_type, overwrite);
+        merge_option(&mut self.object_group, &other.object_group, overwrite);
+        merge_option(
+            &mut self.object_group_member,
+            &other.object_group_member,
+            overwrite,
+        );
+        merge_option(&mut self.object_type, &other.object_type, overwrite);
+        merge_option(
+            &mut self.opaque_data_type,
+            &other.opaque_data_type,
+            overwrite,
+        );
+        merge_option(
+            &mut self.original_creation_date,
+            &other.original_creation_date,
+            overwrite,
+        );
+        merge_option(
+            &mut self.pkcs_12_friendly_name,
+            &other.pkcs_12_friendly_name,
+            overwrite,
+        );
+        merge_option(
+            &mut self.process_start_date,
+            &other.process_start_date,
+            overwrite,
+        );
+        merge_option(
+            &mut self.protect_stop_date,
+            &other.protect_stop_date,
+            overwrite,
+        );
+        merge_option(
+            &mut self.protection_level,
+            &other.protection_level,
+            overwrite,
+        );
+        merge_option(
+            &mut self.protection_period,
+            &other.protection_period,
+            overwrite,
+        );
+        merge_option(
+            &mut self.protection_storage_masks,
+            &other.protection_storage_masks,
+            overwrite,
+        );
+        merge_option(&mut self.quantum_safe, &other.quantum_safe, overwrite);
+        merge_option(
+            &mut self.random_number_generator,
+            &other.random_number_generator,
+            overwrite,
+        );
+        merge_option(
+            &mut self.revocation_reason,
+            &other.revocation_reason,
+            overwrite,
+        );
+        merge_option(
+            &mut self.rotate_automatic,
+            &other.rotate_automatic,
+            overwrite,
+        );
+        merge_option(&mut self.rotate_date, &other.rotate_date, overwrite);
+        merge_option(
+            &mut self.rotate_generation,
+            &other.rotate_generation,
+            overwrite,
+        );
+        merge_option(&mut self.rotate_interval, &other.rotate_interval, overwrite);
+        merge_option(&mut self.rotate_latest, &other.rotate_latest, overwrite);
+        merge_option(&mut self.rotate_name, &other.rotate_name, overwrite);
+        merge_option(&mut self.rotate_offset, &other.rotate_offset, overwrite);
+        merge_option(&mut self.sensitive, &other.sensitive, overwrite);
+        merge_option(
+            &mut self.short_unique_identifier,
+            &other.short_unique_identifier,
+            overwrite,
+        );
+        merge_option(&mut self.state, &other.state, overwrite);
+        merge_option(
+            &mut self.unique_identifier,
+            &other.unique_identifier,
+            overwrite,
+        );
+        merge_option(&mut self.usage_limits, &other.usage_limits, overwrite);
+        merge_option(
+            &mut self.x_509_certificate_identifier,
+            &other.x_509_certificate_identifier,
+            overwrite,
+        );
+        merge_option(
+            &mut self.x_509_certificate_issuer,
+            &other.x_509_certificate_issuer,
+            overwrite,
+        );
+        merge_option(
+            &mut self.x_509_certificate_subject,
+            &other.x_509_certificate_subject,
+            overwrite,
+        );
 
         // Handle Vec fields specially
         // For name

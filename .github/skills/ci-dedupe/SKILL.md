@@ -47,7 +47,7 @@ Rank by occurrence count × lines saved. For each candidate, state: exact call-s
 
 ## Step 4 — Verify
 
-- `python3 -c "import yaml,glob; [yaml.safe_load(open(f)) for f in glob.glob('.github/workflows/*.yml')+glob.glob('.github/actions/*/action.yml')]"` — every touched file still parses.
+- `python3 -c "import yaml,glob; [yaml.safe_load(open(f)) for f in glob.glob('.github/workflows/*.yml')+glob.glob('.github/actions/**/action.yml', recursive=True)]"` — every touched file still parses.
 - `rg -n "<the original duplicated uses:/with: block>" .github/workflows` — zero remaining matches outside the new composite action's own `action.yml`.
 - If `actionlint` is available on the host, run it; otherwise state static-only and that `actionlint` was not run.
 - No live workflow run is required for a pure step-extraction (behavior-preserving) refactor; only run `gh workflow run <file> --ref <branch>` when the extraction changes conditionals/inputs beyond a literal step move.

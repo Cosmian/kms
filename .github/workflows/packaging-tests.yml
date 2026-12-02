@@ -210,6 +210,11 @@ jobs:
       - name: List downloaded artifacts
         run: find .
 
+      # dpkg -i below leaves unmet dependencies on dynamic builds that apt resolves from a fresh index.
+      - name: Refresh the apt index
+        if: matrix.link == 'dynamic'
+        uses: ./.github/actions/setup/apt-install
+
       - name: Install package
         shell: bash
         run: |
@@ -223,7 +228,7 @@ jobs:
             # Dynamic builds depend on system libssl3/libssl3t64 for ckms;
             # dpkg -i will report dependency errors — fix them with apt.
             sudo dpkg -i ./result-deb-${{ matrix.features }}-${{ matrix.link }}/*.deb || true
-            sudo apt-get update -qq && sudo apt-get install -f -y
+            sudo apt-get install -f -y
           else
             # Static builds should install cleanly with no missing deps
             sudo dpkg -i ./result-deb-${{ matrix.features }}-${{ matrix.link }}/*.deb

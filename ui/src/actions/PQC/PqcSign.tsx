@@ -31,7 +31,7 @@ const PqcSignForm: React.FC = () => {
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const response = await wasmClient.parse_sign_ttlv_response(result_str);
-                const respObj = response as unknown as Record<string, unknown>;
+                const respObj = response as Record<string, unknown>;
                 const sigCandidate = respObj.SignatureData ?? respObj.signature_data ?? respObj.signatureData;
                 let signature: Uint8Array;
                 if (sigCandidate instanceof Uint8Array) {
@@ -71,15 +71,10 @@ const PqcSignForm: React.FC = () => {
                             <FormUploadDragger
                                 beforeUpload={(file) => {
                                     form.setFieldValue("fileName", file.name);
-                                    const reader = new FileReader();
-                                    reader.onload = (e) => {
-                                        const arrayBuffer = e.target?.result;
-                                        if (arrayBuffer && arrayBuffer instanceof ArrayBuffer) {
-                                            const bytes = new Uint8Array(arrayBuffer);
-                                            form.setFieldsValue({ inputFile: bytes });
-                                        }
-                                    };
-                                    reader.readAsArrayBuffer(file);
+                                    void file.arrayBuffer().then((arrayBuffer) => {
+                                        const bytes = new Uint8Array(arrayBuffer);
+                                        form.setFieldsValue({ inputFile: bytes });
+                                    });
                                     return false;
                                 }}
                                 maxCount={1}

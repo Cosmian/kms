@@ -46,6 +46,8 @@ mod secret_data;
 mod security;
 mod shared;
 mod ssh;
+#[cfg(feature = "non-fips")]
+mod support_bundle;
 mod symmetric;
 pub(crate) mod utils;
 mod vendor_id;

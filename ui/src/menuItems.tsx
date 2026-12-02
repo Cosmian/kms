@@ -3,6 +3,7 @@ import {
     ApartmentOutlined,
     AuditOutlined,
     CloudOutlined,
+    CustomerServiceOutlined,
     DatabaseOutlined,
     ExperimentOutlined,
     EyeInvisibleOutlined,
@@ -350,6 +351,13 @@ const baseMenu: MenuItem[] = [
         label: "Server Health",
         icon: <MedicineBoxOutlined />,
         collapsedlabel: "Health",
+    },
+    {
+        key: "support-bundle",
+        feature: "crypto_officer",
+        label: "Support Bundle",
+        icon: <CustomerServiceOutlined />,
+        collapsedlabel: "Support",
     },
     {
         key: "kv-secrets",

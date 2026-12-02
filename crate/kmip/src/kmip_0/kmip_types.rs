@@ -1040,7 +1040,7 @@ impl Serialize for CryptographicUsageMask {
     where
         S: serde::Serializer,
     {
-        serializer.serialize_i32(i32::try_from(self.bits()).map_err(serde::ser::Error::custom)?)
+        serialize_u32_mask(self.bits(), serializer)
     }
 }
 impl<'de> Deserialize<'de> for CryptographicUsageMask {
@@ -1048,53 +1048,51 @@ impl<'de> Deserialize<'de> for CryptographicUsageMask {
     where
         D: serde::Deserializer<'de>,
     {
-        struct CryptographicUsageMaskVisitor;
-
-        impl Visitor<'_> for CryptographicUsageMaskVisitor {
-            type Value = CryptographicUsageMask;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("struct CryptographicUsageMask")
-            }
-
-            fn visit_u32<E>(self, v: u32) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(CryptographicUsageMask(v))
-            }
-
-            // used by the TTLV representation
-            fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(CryptographicUsageMask(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-
-            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(CryptographicUsageMask(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-
-            // used by the direct JSON representation
-            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(CryptographicUsageMask(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-        }
-        deserializer.deserialize_any(CryptographicUsageMaskVisitor)
+        deserialize_u32_mask(deserializer, "CryptographicUsageMask").map(Self)
     }
+}
+
+/// KMIP masks are TTLV `Integer` (i32) on the wire but u32 in memory.
+pub(crate) fn serialize_u32_mask<S: serde::Serializer>(
+    bits: u32,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_i32(i32::try_from(bits).map_err(serde::ser::Error::custom)?)
+}
+
+/// Counterpart of [`serialize_u32_mask`]: accepts the TTLV `i32` form and the JSON `u64` form.
+pub(crate) fn deserialize_u32_mask<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+    name: &'static str,
+) -> Result<u32, D::Error> {
+    struct MaskVisitor(&'static str);
+
+    impl Visitor<'_> for MaskVisitor {
+        type Value = u32;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            write!(formatter, "struct {}", self.0)
+        }
+
+        fn visit_u32<E: de::Error>(self, v: u32) -> Result<Self::Value, E> {
+            Ok(v)
+        }
+
+        // used by the TTLV representation
+        fn visit_i32<E: de::Error>(self, v: i32) -> Result<Self::Value, E> {
+            u32::try_from(v).map_err(de::Error::custom)
+        }
+
+        fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            u32::try_from(v).map_err(de::Error::custom)
+        }
+
+        // used by the direct JSON representation
+        fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            u32::try_from(v).map_err(de::Error::custom)
+        }
+    }
+    deserializer.deserialize_any(MaskVisitor(name))
 }
 
 /// The Certificate Type attribute is a type of certificate (e.g., X.509).

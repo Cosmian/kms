@@ -150,7 +150,7 @@ configured token in the `KMS_PKCS11_CONFIG` YAML).
 
 See [`crate/hsm/gcp_cloud_hsm/README.md`](https://github.com/Cosmian/kms/blob/develop/crate/hsm/gcp_cloud_hsm/README.md)
 for the live test invocation. CI connects to a persistent Cloud KMS HSM-tier key ring (currently torn
-down, so the live job is disabled in `.github/workflows/test_all.yml`) and runs
+down, so the live job is disabled in `.github/workflows/test-all.yml`) and runs
 `mise run test:hsm:gcp-cloud-hsm`, downloading `libkmsp11.so` and provisioning the service account
 credentials and PKCS#11 config file at runtime.
 

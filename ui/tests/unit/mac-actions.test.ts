@@ -4,7 +4,8 @@ import { describe, expect, test, vi } from "vitest";
 
 import MacCompute from "../../src/actions/MAC/MacCompute";
 import MacVerify from "../../src/actions/MAC/MacVerify";
-import { getMacOptions, HEX_BYTES_PATTERN, hexToBytes } from "../../src/actions/MAC/macParams";
+import { getMacOptions, HEX_BYTES_PATTERN } from "../../src/actions/MAC/macParams";
+import { hexToBytes } from "../../src/utils/utils";
 import { smokeRender } from "./test-utils";
 
 interface TtlvItem {

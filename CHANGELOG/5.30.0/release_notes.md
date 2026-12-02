@@ -453,3 +453,104 @@ Closes #1496
 ---
 
 Closes #1411
+
+## Added after the second consolidation (#1571, #1578, #1593)
+
+Branch files merged after the second consolidation, verbatim.
+
+### docs_ekm-sql-server-provider.md
+
+#### Documentation
+
+- Microsoft SQL Server EKM: aligned the integration page with the `ekm_sql_server` provider 0.2.0 (deployment script steps and flags, configuration field reference, supported algorithms, uninstall procedure, integration test prerequisites, troubleshooting) and added the Auth Verifier block to `config.toml.example`.
+
+#### Testing
+
+- Added `ekm_provider` server test pinning the KMIP calls the SQL Server EKM provider relies on (key names and tags, Pre-Active state, RSA-OAEP-SHA256 and AES-CBC round trips).
+
+### feat_dell-storage-kmip-compat.md
+
+#### Documentation
+
+- Added integration pages for Dell Data Domain (DD Encryption) and Dell SAN storage (PowerStore, PowerMax, Unity XT). The SAN page states that Dell's KTP client only accepts qualified KMIP vendors, so Dell E-Lab qualification is required.
+
+#### Testing
+
+- Added the `dell_data_domain` and `dell_san_ktp` test vectors (KMIP 1.2, derived from Dell documentation, not live captures), including Application Specific Information over KMIP 1.x.
+- Added `ttlv_tests::integrations::dell_san`, replaying the `dell_san_ktp` vector requests (Username and Password credentials) over the KMIP socket on port 5696.
+
+### feat_tde-auth-verifier-login-and-client-secrets.md
+
+#### Features
+
+##### Clients
+- `secret://` URIs work in `ckms.toml` for `ckms`, the PKCS#11 library and the CNG KSP. The backend is selected with `CKMS_SECRET_BACKEND` (`vault | aws-ssm | azure-kv | cosmian-kms`), with the same credential environment variables as the server. Values are resolved in memory and never written back to the file.
+- PKCS#11: the `C_Login` PIN accepts `<user>:<password>` when `[http_config.cosmian_conf]` is set; the library logs in to the Auth Verifier and uses the JWT it issues (Oracle TDE `IDENTIFIED BY "user:password"`). A PIN without `:` is still a JWT.
+
+##### Server
+- The `secret://` resolver moves to the new crate `cosmian_kms_secret_backends`, shared with the clients. Server flags and environment variables are unchanged.
+
+#### Testing
+
+- Server: Locate by KMIP `Name` for an RSA key pair and an AES key created as the EKM SQL Server provider does.
+- `ckms`: unit tests of secret resolution, end-to-end tests with the `cosmian-kms` backend (`ckms` and `ckms pkcs11 verify`), provider tests of the PIN modes, and an Auth Verifier login test run by `mise run test:ui:auth`.
+
+#### Documentation
+
+- Secret backends: client configuration section. Oracle TDE: Auth Verifier login/password. MS SQL Server EKM: credential modes and key names (provider 0.2.0).
+
+### fix_5.30-upgrade-blockers.md
+
+#### Bug Fixes
+
+##### Upgrade from 5.29.x
+- Keep the order of the `jwt_auth_provider` entries (command-line flags or TOML list). It was random at every start, so with two or more providers a user's identity flipped between `email` and `email#<issuer>` across restarts and cluster nodes. The first provider keeps the bare `email`.
+- Refuse a configuration rejected by the 5.30 startup checks (no authentication on a non-loopback bind, non-random `ui_session_salt`, `http://` verifier URLs, authentication bypass options) before the database is opened. A refused start no longer migrates the database, so the previous release still opens it.
+- Make a software RSA `key_encryption_key` work when `key_encryption_key_wrapping_algorithm` is unset: it wraps with `CKM_RSA_AES_KEY_WRAP` (as with `rsa-oaep`). Before, every wrap failed with `BlockCipherMode is only used for a SymmetricKey object`, so `rsa-oaep` had to be set; databases of 5.29.0 and earlier therefore already carry the configured algorithm.
+- Run the 5.30 `StoredStateSync` migration step in batches of 1000 rows, each batch committed on its own: memory stays bounded and an interrupted run resumes instead of starting over.
+
+##### Packaging
+- Print a warning with the last 20 log lines at the end of a Debian or RPM upgrade when `cosmian_kms.service` is not running afterwards (for example a kept `kms.toml` that 5.30 refuses). The package stays installed.
+- Helm: default to `strategy.type=Recreate` so that two KMS versions never run on one database during an upgrade, and raise the `startupProbe` budget to 60 minutes so that a long database migration is not killed. **Upgrade action:** with `--reuse-values`, add `--set strategy.type=Recreate` (see [Upgrading to 5.30](documentation/docs/installation/upgrading/upgrade_to_5_30.md)).
+
+#### Documentation
+
+- Upgrade guide to 5.30: effect of `crypto_officer_users` on object creation, the `kek_row_bound` recovery, strict configuration parsing (`[auth]` table of old packaged `kms.toml`), the refusal before the database is opened, the package warning.
+- Remove the 58-character UID limit of an RSA key encryption key from the 5.30.0 release notes: it does not apply.
+
+### fix_azure-ekm-rekey-lineage.md
+
+#### Bug Fixes
+
+##### Azure EKM
+- Keep the key id registered in Azure Managed HSM usable after `Re-Key` / `Re-Key Key Pair`. `/metadata` and `/wrapkey` now use the newest generation of the key (found by following the Replacement Object links) and `/unwrapkey` opens data wrapped by any generation, newest first. Previously both returned `KeyDisabled` once the registered key was Deactivated. The Azure identity's grant on the registered key covers its rotation lineage, only through the `/azureekm` routes; a successor owned by another user ends the lineage. After an RSA rotation `/metadata` returns the new public key.
+
+### test_idemia-aes-gcm-kek-matrix.md
+
+#### Bug Fixes
+
+##### Windows installer and service
+
+- **Hardening:** the server installer now installs in `C:\Program Files\Cosmian KMS Server` instead of `%LOCALAPPDATA%\Cosmian KMS Server`. The `CosmianKMS` service runs as `LocalSystem`; from the user-writable directory, any process of the installing user could replace `cosmian_kms.exe` or `kms.toml` and obtain SYSTEM at the next service start. `data`, `logs` and `kms.toml` are now accessible to `SYSTEM` and Administrators only.
+- The service used a data path relative to its working directory and created its SQLite database in `C:\Windows\System32\cosmian-kms\sqlite-data`, orphaned by the uninstaller. The installer now sets `root_data_path` and `rolling_log_dir` to `<install dir>\data` and `<install dir>\logs`. **Upgrade action:** nothing to do, the installer copies an existing `C:\Windows\System32\cosmian-kms\sqlite-data` database to `<install dir>\data\sqlite-data` (the original is left in place and can be deleted once the upgraded server is verified) and moves the files of a previous `%LOCALAPPDATA%` install.
+- The uninstaller no longer deletes `<install dir>\data` (the key database).
+- A fresh install binds `127.0.0.1:9998` instead of `0.0.0.0:9998`, so the service starts without an authentication method. **Upgrade action:** to accept remote clients, set `hostname` in the `[http]` section of `kms.toml`, configure authentication and open the firewall port.
+- The service now handles the host `Shutdown` control, stops gracefully, and reports a non-zero exit code when the server fails, so the recovery actions of the service apply (`sc failureflag`).
+- `cosmian_kms.exe` run from a console finds the `kms.toml` that sits next to it, as the service does.
+- The CLI installer reports when the CNG KSP could not be registered (it runs without elevation) with the elevated command to run, no longer offers to launch `ckms` on the finish page, unregisters the KSP before deleting `ckms.exe`, and the server and CLI uninstallers remove their `PATH` entry without turning `%VAR%` entries of `PATH` into fixed values.
+
+##### HSM
+
+- Windows, FIPS build: an OpenSSL-based PKCS#11 library built with mingw (SoftHSM2, the backend of the Idemia SPHERE simulator) no longer fails to log in (`Failed logging in. Return code: 160`, `CKR_PIN_INCORRECT`) on the first HSM operation. The KMS now hides its `OPENSSL_CONF` from the library's `msvcrt.dll` environment before loading it, so the library does not load the KMS's OpenSSL FIPS provider a second time.
+
+#### Documentation
+
+- Windows: service management, silent install, upgrade, firewall and uninstall behaviour of the server installer; corrected installation directories (`Cosmian KMS Server`, `Cosmian KMS CLI`), default configuration path and CLI examples.
+
+#### CI
+
+- The Windows package smoke test also runs for the non-FIPS server installer and checks the install location, ACLs, data directory and service recovery settings.
+
+#### Testing
+
+- Idemia SPHERE simulator: `test_hsm_idemia.ps1 -SimulatorLevel <FIPS|NON_FIPS>` runs a KMS build against either simulator security level (all four FIPS / non-FIPS combinations). All four combinations run the same steps (key-level tests, vectors, startup, shared-server suites, `cosmian_kms.exe` start with KMIP smoke) with an HSM-held AES-GCM key-encryption key; FIPS builds reach the simulator through the IV-generating shim. The `windows-hsm-idemia` CI leg also runs the combination with the other simulator level.

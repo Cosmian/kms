@@ -998,6 +998,18 @@
         "errorCluster": "Erreur lors de la récupération de l'état du cluster : {{error}}",
         "errorUnexpectedResponse": "Réponse inattendue du serveur"
     },
+    "supportBundle": {
+        "title": "Archive de support",
+        "intro": "Téléchargez une archive à joindre à votre demande de support Eviden. Elle aide l'équipe de support à diagnostiquer les problèmes de ce serveur KMS.",
+        "contentsManifest": "Version du serveur, mode FIPS, version d'OpenSSL, système d'exploitation",
+        "contentsConfig": "Configuration du serveur, sans les secrets",
+        "contentsStatus": "État de santé, du cluster et des HSM",
+        "contentsLogs": "Les fichiers journaux les plus récents du serveur (si la journalisation dans des fichiers est activée)",
+        "redactionNotice": "Les mots de passe, codes PIN, jetons, clés et identifiants de connexion sont supprimés. Les noms d'utilisateur, adresses e-mail et adresses IP sont remplacés par des pseudonymes. Aucune clé, aucun journal d'audit ni contenu de la base de données n'est inclus.",
+        "logsNotice": "Si le serveur journalise uniquement dans la console, joignez ces journaux (journalctl, docker logs) séparément.",
+        "download": "Télécharger l'archive de support",
+        "error": "Échec du téléchargement : {{error}}"
+    },
     "setRotationPolicy": {
         "title": "Définir la politique de rotation",
         "intro": "Configurer une politique de rotation périodique automatique sur une clé.",

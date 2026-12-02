@@ -143,6 +143,7 @@
     "hsm-status": "HSM Status",
     "server-health": "Server Health",
     "inventory": "Inventory",
+    "support-bundle": "Support Bundle",
     "kv-secrets": "Secrets (KV)",
     "hyperscalers": "Hyperscalers",
     "azure": "Azure",

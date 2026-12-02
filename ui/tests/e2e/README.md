@@ -790,6 +790,17 @@ graph LR
     E["Mocked 401"] --> F["Error alert shown<br/>Layout still renders"]
 ```
 
+### support-bundle
+
+Tests the Support Bundle page (`/ui/support-bundle`, Crypto Officers only). `/ui/config` and
+`/support/bundle` are mocked, so no Crypto Officer is needed on the test server.
+
+```mermaid
+graph LR
+    A[Click download] --> B["Browser download<br/>kms-support-bundle-DATE.tar.gz"]
+    C[Server answers 401] --> D["Error alert shows<br/>the server refusal"]
+```
+
 ### sitemap
 
 ```mermaid

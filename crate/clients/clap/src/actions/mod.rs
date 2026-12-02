@@ -27,6 +27,7 @@ pub mod rsa;
 pub mod secret_data;
 pub mod shared;
 pub mod ssh;
+pub mod support_bundle;
 pub mod symmetric;
 pub mod vault;
 pub mod version;

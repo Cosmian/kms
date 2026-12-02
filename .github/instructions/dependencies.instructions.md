@@ -105,7 +105,7 @@ Gate: pre-commit hook `github-actions-sha-pin`; Dependabot (`github-actions`) ke
 
 Gate: pre-commit hook `no-curl-pipe-shell` (workflows, actions, `.mise/`).
 
-- [ ] Download from an immutable, versioned URL (a release asset, never a "latest" endpoint) to a file, verify its SHA-256, then run it. Pattern: `.github/actions/install-mise/action.yml` (`sha256sum -c`); in mise scripts use `compute_sha256` from `.mise/lib/common.sh`.
+- [ ] Download from an immutable, versioned URL (a release asset, never a "latest" endpoint) to a file, verify its SHA-256, then run it. Pattern: `.github/actions/setup/install-mise/action.yml` (`sha256sum -c`); in mise scripts use `compute_sha256` from `.mise/lib/common.sh`.
 - [ ] Put the command that recomputes the hash in a comment next to it.
 
 ## Known non-conforming code (do not copy)

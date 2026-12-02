@@ -6,7 +6,7 @@ on:
   push:
     tags:
       - '**'
-      - '!ansible-v*' # collection releases are published by ansible-galaxy-publish.yml
+      - '!ansible-v*' # collection releases are published by publish-ansible-galaxy.yml
   workflow_dispatch:
   pull_request:
   schedule:
@@ -35,7 +35,7 @@ jobs:
           # On pull_request the checkout is the test merge commit, whose first parent is the base branch tip.
           fetch-depth: 2
 
-      - uses: ./.github/actions/install-mise
+      - uses: ./.github/actions/setup/install-mise
 
       - name: Classify changed files
         id: classify
@@ -45,7 +45,6 @@ jobs:
           NO_SECRETS: ${{ github.repository != 'Cosmian/kms' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name !=
             github.repository) }}
           DEPENDABOT: ${{ github.event_name == 'pull_request' && github.actor == 'dependabot[bot]' }}
-          GITHUB_TOKEN: ${{ github.token }}
         run: |
           mise run dev:ci-changes --self-test
           flags=()
@@ -74,7 +73,7 @@ jobs:
       contents: read
     needs: changes
     if: needs.changes.outputs.suites-matrix != '[]'
-    uses: ./.github/workflows/test_all.yml
+    uses: ./.github/workflows/test-all.yml
     secrets: inherit
     with:
       suites-matrix: ${{ needs.changes.outputs.suites-matrix }}

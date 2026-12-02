@@ -5,6 +5,7 @@
   - [Severity Rating](#severity-rating)
   - [Known Vulnerabilities](#known-vulnerabilities)
     - [2026](#2026)
+      - [COSMIAN-2026-085 — Windows server installer ran a LocalSystem service from a user-writable directory](#cosmian-2026-085--windows-server-installer-ran-a-localsystem-service-from-a-user-writable-directory)
       - [COSMIAN-2026-084 — Kubernetes Operator Pod injection bypassed the namespace UID allowlist](#cosmian-2026-084--kubernetes-operator-pod-injection-bypassed-the-namespace-uid-allowlist)
       - [COSMIAN-2026-083 — A CRL fetch error marked an imported certificate Compromised](#cosmian-2026-083--a-crl-fetch-error-marked-an-imported-certificate-compromised)
       - [COSMIAN-2026-082 — SSRF via DNS names resolving to internal addresses in CRL Distribution Points](#cosmian-2026-082--ssrf-via-dns-names-resolving-to-internal-addresses-in-crl-distribution-points)
@@ -144,6 +145,25 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 ## Known Vulnerabilities
 
 ### 2026
+
+#### COSMIAN-2026-085 — Windows server installer ran a LocalSystem service from a user-writable directory
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | High |
+| Published  | Pending |
+| Affected   | from 5.0.0 before 5.30.0 |
+| Fixed in   | 5.30.0 |
+| Found by   | Windows installer review |
+| References | [Branch changelog](CHANGELOG/5.30.0/test_idemia-aes-gcm-kek-matrix.md) |
+
+**Summary:** The Windows server installer installed the KMS in `%LOCALAPPDATA%\Cosmian KMS Server`, a directory writable by the installing user, while the `CosmianKMS` service runs as `LocalSystem`.
+
+**Impact:** Any process running as the installing user could replace `cosmian_kms.exe` or `kms.toml` and obtain `SYSTEM` privileges at the next service start (local privilege escalation).
+
+**Mitigation:** Upgrade to 5.30.0. The installer now installs in `C:\Program Files\Cosmian KMS Server`, and `data`, `logs` and `kms.toml` are accessible to `SYSTEM` and Administrators only. Treat a previous per-user install as exposed to local users: reinstall with 5.30.0 and rotate secrets stored in its `kms.toml`.
+
+---
 
 #### COSMIAN-2026-084 — Kubernetes Operator Pod injection bypassed the namespace UID allowlist
 
@@ -2009,6 +2029,7 @@ This is a separate code path from COSMIAN-2026-009 (Google CSE `original_kacls_u
 
 | ID                  | Severity | Affected                                                                | Fixed in | Title                                                                                               |
 | ------------------- | -------- | ----------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
+| COSMIAN-2026-085    | High | from 5.0.0 before 5.30.0 | 5.30.0 | Windows server installer ran a LocalSystem service from a user-writable directory |
 | COSMIAN-2026-084    | High     | from 5.29.0 before 5.30.0                                                | 5.30.0    | Kubernetes Operator Pod injection bypassed the namespace UID allowlist                              |
 | COSMIAN-2026-083    | Low | before 5.30.0 | 5.30.0 | A CRL fetch error marked an imported certificate Compromised |
 | COSMIAN-2026-082    | Moderate | from 5.27.0 before 5.30.0 | 5.30.0 | SSRF via DNS names resolving to internal addresses in CRL Distribution Points |
