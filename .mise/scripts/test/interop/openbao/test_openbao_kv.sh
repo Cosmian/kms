@@ -40,11 +40,6 @@ SECRET_NAME="$$"
 FULL_PATH="${KV_MOUNT}/${SECRET_PATH}"
 DATA_URI="/v1/${KV_MOUNT}/data/${SECRET_PATH}"
 
-# Print a JSON field: json_field '<json>' '<python expression on d>'.
-json_field() {
-  printf '%s' "$1" | python3 -c "import sys, json; d = json.load(sys.stdin); print($2)"
-}
-
 # Fail with a message unless $1 == $2.
 assert_eq() {
   [[ "$1" == "$2" ]] || print_error "$3: expected '$2', got '$1'"

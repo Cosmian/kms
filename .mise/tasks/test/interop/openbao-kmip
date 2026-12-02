@@ -196,14 +196,11 @@ bao_status() {
   docker logs "${BAO_NAME}" >&2 || true
   return 1
 }
-json_field() {
-  python3 -c "import json, sys; print(json.load(sys.stdin)['$1'])"
-}
 
 print_status "Starting OpenBao with the KMIP seal..."
 start_bao
 STATUS="$(bao_status)" || print_error "OpenBao did not answer"
-[[ "$(printf '%s' "${STATUS}" | json_field type)" == "kmip" ]] ||
+[[ "$(json_field "${STATUS}" "d['type']")" == "kmip" ]] ||
   print_error "the seal type is not kmip: ${STATUS}"
 
 # OpenBao's KMIP seal picks the AES-GCM IV itself, stores it, and sends it with Encrypt (it ignores
@@ -235,21 +232,21 @@ bao_cli operator init -recovery-shares=1 -recovery-threshold=1 -format=json >"${
   print_error "operator init failed (see the OpenBao and KMS logs)"
 for _ in $(seq 1 30); do
   STATUS="$(bao_status)"
-  [[ "$(printf '%s' "${STATUS}" | json_field sealed)" == "False" ]] && break
+  [[ "$(json_field "${STATUS}" "d['sealed']")" == "False" ]] && break
   sleep 1
 done
-[[ "$(printf '%s' "${STATUS}" | json_field initialized)" == "True" ]] || print_error "OpenBao is not initialized"
-[[ "$(printf '%s' "${STATUS}" | json_field sealed)" == "False" ]] || print_error "OpenBao is still sealed"
+[[ "$(json_field "${STATUS}" "d['initialized']")" == "True" ]] || print_error "OpenBao is not initialized"
+[[ "$(json_field "${STATUS}" "d['sealed']")" == "False" ]] || print_error "OpenBao is still sealed"
 print_success "OpenBao is initialized and unsealed with the KMS key (no software seal fallback)"
 
 print_status "Restarting OpenBao: it must unseal itself again through the KMS..."
 docker restart "${BAO_NAME}" >/dev/null
 for _ in $(seq 1 40); do
   STATUS="$(bao_status)"
-  [[ "$(printf '%s' "${STATUS}" | json_field sealed)" == "False" ]] && break
+  [[ "$(json_field "${STATUS}" "d['sealed']")" == "False" ]] && break
   sleep 1
 done
-[[ "$(printf '%s' "${STATUS}" | json_field sealed)" == "False" ]] ||
+[[ "$(json_field "${STATUS}" "d['sealed']")" == "False" ]] ||
   print_error "OpenBao did not unseal after the restart"
 print_success "OpenBao unsealed again after the restart"
 
