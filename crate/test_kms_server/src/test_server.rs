@@ -544,6 +544,7 @@ async fn create_kek_in_db() -> Result<(PathBuf, String), KmsClientError> {
                     | CryptographicUsageMask::WrapKey
                     | CryptographicUsageMask::UnwrapKey,
             ),
+            sensitive: Some(true),
             object_type: Some(ObjectType::SymmetricKey),
             unique_identifier: Some(UniqueIdentifier::TextString(kek_id.to_owned())),
             ..Default::default()
@@ -699,6 +700,7 @@ async fn create_hsm_kek_in_db() -> Result<(PathBuf, String), KmsClientError> {
                     | CryptographicUsageMask::WrapKey
                     | CryptographicUsageMask::UnwrapKey,
             ),
+            sensitive: Some(true),
             object_type: Some(ObjectType::SymmetricKey),
             unique_identifier: Some(UniqueIdentifier::TextString(kek_id.clone())),
             ..Default::default()
