@@ -196,7 +196,8 @@ flowchart TB
     Nightly -- "branch refs" --> Hashes --> Docs --> Trigger --> Pkg
     Nightly -- "tag refs" --> Pkg
     subgraph PkgJobs["packaging.yml jobs"]
-        Packages["packages<br/>deb · rpm · dmg · pkcs11 zip"]
+        Packages["packages and<br/>packages-other<br/>deb · rpm · dmg<br/>pkcs11 zip · SBOMs"]
+        RelNotes["release-notes<br/>tags: CHANGELOG entry<br/>as release description"]
         PubRel["publish-release<br/>package.cosmian.com · GitHub release on tags"]
         PubSbom["publish-sbom"]
         PkgTests["tests<br/>packaging-tests.yml"]
@@ -207,15 +208,17 @@ flowchart TB
         Apk["apk<br/>packaging-apk.yml: apk then publish-apk"]
         Mon["build-monitoring-archive then publish-monitoring"]
     end
-    Pkg --> Packages & WinPkg & WinPkgFips & Docker & K8s & Apk & Mon
-    Packages --> PubRel & PubSbom & PkgTests
+    Pkg --> Packages & RelNotes & WinPkg & WinPkgFips & Docker & K8s & Apk & Mon
+    Packages --> PubSbom
+    Packages --> PubRel & PkgTests
 ```
 
 ### Matrices
 
 |Job|Matrix|
 |---|---|
-|`packages`|3 runners (ubuntu-24.04, ubuntu-24.04-arm, macos-15) × fips / non-fips × static / dynamic|
+|`packages` (also builds the SBOMs)|ubuntu-24.04 × fips / non-fips × static / dynamic|
+|`packages-other`|2 runners (ubuntu-24.04-arm, macos-15) × fips / non-fips × static / dynamic|
 |`packaging-tests`|7 distributions × 2 architectures|
 |docker images|fips / non-fips × amd64 / arm64|
 |apk|fips / non-fips × 2 architectures|
@@ -227,3 +230,14 @@ The deb/rpm server and CLI builds (`.mise/scripts/package/package_common.sh`) an
 SBOMs (`mise run sbom:generate --target server|ckms`) describe the packaged build: they reuse the
 `result-server-<variant>-<link>` and `result-cli-<variant>-<link>` links that packaging created in the same
 job instead of rebuilding the server and CLI.
+
+### SBOM and release notes
+
+`publish-sbom` needs only `packages` (the ubuntu-24.04 legs, where the SBOMs are generated), not the slower arm64 and
+macOS legs of `packages-other`, so SBOMs reach package.cosmian.com as soon as those four legs finish. Signing and the
+packaging tests still wait for both jobs.
+
+On a tag, `release-notes` runs `.mise/scripts/release/publish_github_release.sh`: it extracts the `## [<tag>]` entry of
+`CHANGELOG.md` and creates (or edits) the GitHub Release with it as description, before any asset upload job attaches
+files. The asset uploads keep that description. When `CHANGELOG.md` has no entry for the tag, the description is a link
+to the release page and the job logs a warning.
