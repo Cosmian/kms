@@ -763,4 +763,34 @@ mod tests {
             assert!(!out.contains(leaked), "{leaked} leaked in:\n{out}");
         }
     }
+
+    /// Every possible cut position, including the ones inside a multi-byte character.
+    #[test]
+    fn read_tail_cuts_at_a_line_start_for_every_limit() {
+        let content = "première ligne é\nsecond line ü\nthird ligne 日本\nlast\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kms.2026-12-01");
+        std::fs::write(&path, content).unwrap();
+        let len = u64::try_from(content.len()).unwrap();
+
+        assert_eq!(read_tail(&path, len).unwrap(), (content.to_owned(), false));
+        for max in 1..len {
+            let (text, truncated) = read_tail(&path, max).unwrap();
+            assert!(truncated, "max={max}");
+            let body = text.strip_prefix(TRUNCATION_MARKER).expect("marker");
+            assert!(
+                body.len() <= usize::try_from(max).unwrap(),
+                "max={max}: {body:?}"
+            );
+            let tail = String::from_utf8_lossy(
+                &content.as_bytes()[content.len() - usize::try_from(max).unwrap()..],
+            )
+            .into_owned();
+            // No partial first line: what is kept begins right after a newline of the tail.
+            if let Some((_, after_first_newline)) = tail.split_once('\n') {
+                assert_eq!(body, after_first_newline, "max={max}");
+                assert!(content.ends_with(body));
+            }
+        }
+    }
 }

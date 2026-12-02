@@ -76,6 +76,9 @@ logs can be read from a file instead of `journalctl` or `docker logs`. Files are
 
 To disable file logging, set `rolling_log_dir` to an empty string (`--rolling-log-dir ""`,
 `KMS_ROLLING_LOG_DIR=` or `rolling_log_dir = ""` in the `[logging]` section).
+When a configuration file is used (`-c`, `COSMIAN_KMS_CONF` or the default `/etc/cosmian/kms.toml`),
+command line arguments and environment variables are ignored: on a packaged install, set
+`rolling_log_dir = ""` in the `[logging]` section.
 
 The server does not rotate away old files: remove or archive them with your usual log
 management (for example `logrotate`).
