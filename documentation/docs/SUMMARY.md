@@ -171,6 +171,7 @@
     - [HAProxy and Keepalived](installation/haproxy_keepalived.md)
     - [Cluster coordination](installation/cluster_coordination.md)
   - [Upgrading](installation/upgrading/index.md)
+    - [Upgrading with cosmian_kms upgrade](installation/upgrading/automatic_upgrade.md)
     - [Database Migrations](installation/upgrading/database_migrations.md)
     - [Upgrading to 5.30](installation/upgrading/upgrade_to_5_30.md)
 - [Configuration]()
