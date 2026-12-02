@@ -7,38 +7,9 @@ use serde::Deserialize;
 
 use crate::{core::KMS, result::KResult};
 
-// HTTP-date IMF-fixdate lookups (RFC 7231 §7.1.1.1)
-const HTTP_DATE_DAY_NAMES: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const HTTP_DATE_MONTH_NAMES: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-
 /// HTTP-date IMF-fixdate (RFC 7231 §7.1.1.1): `Thu, 01 Jan 1970 00:00:00 GMT`.
-///
-/// Always GMT with fixed-width fields. `number_days_from_sunday()` returns 0–6 and `month()` is
-/// a 1-indexed `Month` enum.
 fn http_date(t: std::time::SystemTime) -> String {
-    let dt = time::OffsetDateTime::from(t);
-    let weekday_idx = usize::from(dt.weekday().number_days_from_sunday());
-    let month_idx = usize::from(u8::from(dt.month())).saturating_sub(1);
-    let day_name = HTTP_DATE_DAY_NAMES
-        .get(weekday_idx)
-        .copied()
-        .unwrap_or("Thu");
-    let month_name = HTTP_DATE_MONTH_NAMES
-        .get(month_idx)
-        .copied()
-        .unwrap_or("Jan");
-    format!(
-        "{}, {:02} {} {:04} {:02}:{:02}:{:02} GMT",
-        day_name,
-        dt.day(),
-        month_name,
-        dt.year(),
-        dt.hour(),
-        dt.minute(),
-        dt.second()
-    )
+    actix_web::http::header::HttpDate::from(t).to_string()
 }
 
 /// Query parameters for the CRL generation endpoint.
