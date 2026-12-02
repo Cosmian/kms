@@ -93,3 +93,25 @@ impl SecretBackend for AzureKvBackend {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{SecretResponse, TokenResponse};
+
+    /// Azure AD client-credentials token response.
+    #[test]
+    fn token_response_exposes_access_token() {
+        let body = r#"{"token_type":"Bearer","expires_in":3599,"ext_expires_in":3599,"access_token":"tok"}"#;
+        let response: TokenResponse = serde_json::from_str(body).unwrap();
+        assert_eq!(response.access_token.as_deref(), Some("tok"));
+    }
+
+    /// Key Vault `GET /secrets/{name}` response (REST API reference).
+    #[test]
+    fn secret_response_exposes_value() {
+        let body = r#"{"value":"s3cr3t","id":"https://v.vault.azure.net/secrets/db/abc",
+            "attributes":{"enabled":true,"created":1493938410,"updated":1493938410}}"#;
+        let response: SecretResponse = serde_json::from_str(body).unwrap();
+        assert_eq!(response.value.as_deref(), Some("s3cr3t"));
+    }
+}

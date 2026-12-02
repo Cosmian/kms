@@ -153,3 +153,26 @@ impl SecretBackend for AwsSsmBackend {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::GetParameterResponse;
+
+    /// Response shape of SSM `GetParameter` (AWS API reference).
+    #[test]
+    fn get_parameter_response_exposes_value() {
+        let body = r#"{"Parameter":{"ARN":"arn:aws:ssm:eu-west-1:1:parameter/db","DataType":"text",
+            "LastModifiedDate":1.6e9,"Name":"/db","Type":"SecureString","Value":"s3cr3t","Version":1}}"#;
+        let response: GetParameterResponse = serde_json::from_str(body).unwrap();
+        assert_eq!(
+            response.parameter.and_then(|p| p.value).as_deref(),
+            Some("s3cr3t")
+        );
+    }
+
+    #[test]
+    fn get_parameter_response_without_parameter_has_no_value() {
+        let response: GetParameterResponse = serde_json::from_str("{}").unwrap();
+        assert!(response.parameter.is_none());
+    }
+}
