@@ -1,12 +1,26 @@
 //! AWS Systems Manager Parameter Store backend.
 
 use openssl::{hash::MessageDigest, pkey::PKey, sign::Signer};
+use serde::Deserialize;
 use time::{OffsetDateTime, macros::format_description};
 
 use super::{
     AwsSsmBackendConfig, SecretBackend, SecretBackendError, SecretResult,
     common::{http_json, parse_uri, require_non_empty, resolve_async},
 };
+
+/// The part of the SSM `GetParameter` response that is read.
+#[derive(Deserialize)]
+struct GetParameterResponse {
+    #[serde(rename = "Parameter")]
+    parameter: Option<SsmParameter>,
+}
+
+#[derive(Deserialize)]
+struct SsmParameter {
+    #[serde(rename = "Value")]
+    value: Option<String>,
+}
 
 pub(super) struct AwsSsmBackend {
     access_key_id: String,
@@ -29,7 +43,7 @@ impl AwsSsmBackend {
         region: &str,
         param: &str,
         uri: &str,
-    ) -> SecretResult<serde_json::Value> {
+    ) -> SecretResult<GetParameterResponse> {
         let now = OffsetDateTime::now_utc();
         let dt = now
             .format(format_description!(
@@ -131,15 +145,11 @@ impl SecretBackend for AwsSsmBackend {
         };
 
         resolve_async(async move {
-            let json = backend.call_ssm(&region, &param_name, &uri_owned).await?;
+            let response = backend.call_ssm(&region, &param_name, &uri_owned).await?;
 
-            json.get("Parameter")
-                .and_then(|p| p.get("Value"))
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| {
-                    SecretBackendError(format!("AWS SSM missing Parameter.Value for {uri_owned}"))
-                })
-                .map(str::to_owned)
+            response.parameter.and_then(|p| p.value).ok_or_else(|| {
+                SecretBackendError(format!("AWS SSM missing Parameter.Value for {uri_owned}"))
+            })
         })
     }
 }

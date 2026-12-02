@@ -1,5 +1,7 @@
 //! Shared helper functions for all secret backends.
 
+use serde::de::DeserializeOwned;
+
 use crate::{SecretBackendError, SecretResult};
 
 /// Run an async future on a dedicated thread with a fresh single-threaded
@@ -47,13 +49,13 @@ pub(super) fn require_non_empty(value: &str, name: &str, backend: &str) -> Secre
     Ok(())
 }
 
-/// Send an HTTP request and return the parsed JSON body,
+/// Send an HTTP request and return the JSON body deserialized as `T`,
 /// or a descriptive error including the URI and backend name.
-pub(super) async fn http_json(
+pub(super) async fn http_json<T: DeserializeOwned>(
     req: reqwest::RequestBuilder,
     uri: &str,
     backend: &str,
-) -> SecretResult<serde_json::Value> {
+) -> SecretResult<T> {
     let resp = req
         .send()
         .await

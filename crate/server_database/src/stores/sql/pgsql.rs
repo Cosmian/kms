@@ -367,12 +367,11 @@ macro_rules! pg_retry_tx {
     }};
 }
 
-macro_rules! get_pgsql_query {
-    ($name:literal) => {
-        pgsql_queries()?
-            .get($name)
-            .ok_or_else(|| db_error!("{} SQL query can't be found", $name))?
-    };
+/// The SQL text of the named query.
+fn pgsql_query(name: &str) -> DbResult<&'static String> {
+    pgsql_queries()?
+        .get(name)
+        .ok_or_else(|| db_error!("{name} SQL query can't be found"))
 }
 
 /// Append a lifecycle event for `uid` (the new state is derived onto `objects` by trigger).
@@ -382,7 +381,7 @@ async fn insert_state_event(
     state: State,
 ) -> DbResult<()> {
     let stmt = tx
-        .prepare_cached(get_pgsql_query!("insert-object-state-event"))
+        .prepare_cached(pgsql_query("insert-object-state-event")?)
         .await
         .map_err(DbError::from)?;
     tx.execute(&stmt, &[&uid, &state.to_string()])
@@ -397,7 +396,7 @@ async fn tombstone_state_events(
     uid: &str,
 ) -> DbResult<()> {
     let stmt = tx
-        .prepare_cached(get_pgsql_query!("tombstone-object-state-events"))
+        .prepare_cached(pgsql_query("tombstone-object-state-events")?)
         .await
         .map_err(DbError::from)?;
     tx.execute(&stmt, &[&uid]).await.map_err(DbError::from)?;
@@ -407,8 +406,8 @@ async fn tombstone_state_events(
 /// Remove the lifecycle events (and their tombstones) of a deleted object.
 async fn delete_state_events(tx: &deadpool_postgres::Transaction<'_>, uid: &str) -> DbResult<()> {
     for name in [
-        get_pgsql_query!("delete-object-state-event-tombstones"),
-        get_pgsql_query!("delete-object-state-events"),
+        pgsql_query("delete-object-state-event-tombstones")?,
+        pgsql_query("delete-object-state-events")?,
     ] {
         let stmt = tx.prepare_cached(name).await.map_err(DbError::from)?;
         tx.execute(&stmt, &[&uid]).await.map_err(DbError::from)?;
@@ -491,10 +490,8 @@ impl PgPool {
         });
         let pool = cfg
             .create_pool(None, tls.clone())
-            .map_err(|e| DbError::DatabaseError(e.to_string()))?;
-        let lock_pool = lock_cfg
-            .create_pool(None, tls)
-            .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+            .map_err(|e| db_error!(e))?;
+        let lock_pool = lock_cfg.create_pool(None, tls).map_err(|e| db_error!(e))?;
 
         let pool = Self { pool, lock_pool };
         let applied = pool.bootstrap(clear_database, target).await?;
@@ -506,14 +503,14 @@ impl PgPool {
     async fn convert_attributes_to_jsonb(&self) -> DbResult<()> {
         let client = pg_get_client(&self.pool).await?;
         let is_jsonb: bool = client
-            .query_one(get_pgsql_query!("is-attributes-jsonb"), &[])
+            .query_one(pgsql_query("is-attributes-jsonb")?, &[])
             .await
             .map_err(DbError::from)?
             .try_get(0)
             .map_err(DbError::from)?;
         if !is_jsonb {
             client
-                .batch_execute(get_pgsql_query!("alter-attributes-jsonb"))
+                .batch_execute(pgsql_query("alter-attributes-jsonb")?)
                 .await
                 .map_err(DbError::from)?;
         }
@@ -525,11 +522,11 @@ impl PgPool {
         let mut client = pg_get_client(&self.pool).await?;
         let tx = client.transaction().await.map_err(DbError::from)?;
         let update_stmt = tx
-            .prepare(get_pgsql_query!("update-wrapping-key-id"))
+            .prepare(pgsql_query("update-wrapping-key-id")?)
             .await
             .map_err(DbError::from)?;
         let null_rows = tx
-            .query(get_pgsql_query!("select-objects-null-wrapping-key"), &[])
+            .query(pgsql_query("select-objects-null-wrapping-key")?, &[])
             .await
             .map_err(DbError::from)?;
         for row in &null_rows {
@@ -561,12 +558,12 @@ impl PgPool {
         loop {
             let tx = client.transaction().await.map_err(DbError::from)?;
             let update_stmt = tx
-                .prepare(get_pgsql_query!("update-object-state-json"))
+                .prepare(pgsql_query("update-object-state-json")?)
                 .await
                 .map_err(DbError::from)?;
             let rows = tx
                 .query(
-                    get_pgsql_query!("select-objects-state-sync"),
+                    pgsql_query("select-objects-state-sync")?,
                     &[&after, &STATE_SYNC_BATCH],
                 )
                 .await
@@ -610,14 +607,11 @@ impl PgPool {
         let mut client = pg_get_client(&self.pool).await?;
         let tx = client.transaction().await.map_err(DbError::from)?;
         let missing_rows = tx
-            .query(
-                get_pgsql_query!("select-certificates-missing-serial-tag"),
-                &[],
-            )
+            .query(pgsql_query("select-certificates-missing-serial-tag")?, &[])
             .await
             .map_err(DbError::from)?;
         let insert_tag_stmt = tx
-            .prepare(get_pgsql_query!("insert-tags-if-absent"))
+            .prepare(pgsql_query("insert-tags-if-absent")?)
             .await
             .map_err(DbError::from)?;
         for row in &missing_rows {
@@ -642,29 +636,21 @@ impl PgPool {
     }
 
     pub(crate) async fn health_check(&self) -> DbResult<()> {
-        let client = self
-            .pool
-            .get()
-            .await
-            .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+        let client = self.pool.get().await.map_err(|e| db_error!(e))?;
         client
-            .query_one(get_pgsql_query!("health-check"), &[])
+            .query_one(pgsql_query("health-check")?, &[])
             .await
             .map(|_| ())
-            .map_err(|e| DbError::DatabaseError(e.to_string()))
+            .map_err(|e| db_error!(e))
     }
 
     pub(crate) async fn try_acquire_cron_lock(
         &self,
         lock_name: &str,
     ) -> DbResult<Option<Box<dyn ClusterLockGuard>>> {
-        let client = self
-            .lock_pool
-            .get()
-            .await
-            .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+        let client = self.lock_pool.get().await.map_err(|e| db_error!(e))?;
         let row = client
-            .query_one(get_pgsql_query!("try-cron-lock").as_str(), &[&lock_name])
+            .query_one(pgsql_query("try-cron-lock")?.as_str(), &[&lock_name])
             .await
             .map_err(DbError::from)?;
         if row.get::<_, bool>(0) {
@@ -685,19 +671,15 @@ impl PgPool {
         is_leader: bool,
         stale_before: i64,
     ) -> DbResult<()> {
-        let mut client = self
-            .pool
-            .get()
-            .await
-            .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+        let mut client = self.pool.get().await.map_err(|e| db_error!(e))?;
         let tx = client.transaction().await.map_err(DbError::from)?;
         if is_leader {
-            tx.execute(get_pgsql_query!("clear-cluster-leader").as_str(), &[])
+            tx.execute(pgsql_query("clear-cluster-leader")?.as_str(), &[])
                 .await
                 .map_err(DbError::from)?;
         }
         tx.execute(
-            get_pgsql_query!("upsert-cluster-node").as_str(),
+            pgsql_query("upsert-cluster-node")?.as_str(),
             &[&node_id, &version, &last_heartbeat, &is_leader],
         )
         .await
@@ -707,7 +689,7 @@ impl PgPool {
         // DELETE on stale rows inside the transaction could deadlock with another node's heartbeat.
         client
             .execute(
-                get_pgsql_query!("delete-stale-cluster-nodes").as_str(),
+                pgsql_query("delete-stale-cluster-nodes")?.as_str(),
                 &[&stale_before],
             )
             .await
@@ -719,14 +701,10 @@ impl PgPool {
         &self,
         minimum_heartbeat: i64,
     ) -> DbResult<Vec<ClusterNode>> {
-        let client = self
-            .pool
-            .get()
-            .await
-            .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+        let client = self.pool.get().await.map_err(|e| db_error!(e))?;
         let rows = client
             .query(
-                get_pgsql_query!("select-live-cluster-nodes").as_str(),
+                pgsql_query("select-live-cluster-nodes")?.as_str(),
                 &[&minimum_heartbeat],
             )
             .await
@@ -811,7 +789,7 @@ impl ClusterLockGuard for PgCronLock {
         };
         let row = client
             .query_one(
-                get_pgsql_query!("release-cron-lock").as_str(),
+                pgsql_query("release-cron-lock")?.as_str(),
                 &[&self.lock_name],
             )
             .await
@@ -860,7 +838,7 @@ impl ObjectsStore for PgPool {
             // joined into the new row by the insert trigger.
             tombstone_state_events(tx, uid).await?;
             let stmt = tx
-                .prepare_cached(get_pgsql_query!("insert-objects"))
+                .prepare_cached(pgsql_query("insert-objects")?)
                 .await
                 .map_err(DbError::from)?;
             tx.execute(
@@ -879,7 +857,7 @@ impl ObjectsStore for PgPool {
             insert_state_event(tx, uid, attributes.state.unwrap_or(State::PreActive)).await?;
             if !tags.is_empty() {
                 let transaction_stmt = tx
-                    .prepare_cached(get_pgsql_query!("insert-tags"))
+                    .prepare_cached(pgsql_query("insert-tags")?)
                     .await
                     .map_err(DbError::from)?;
                 for tag in tags {
@@ -900,7 +878,7 @@ impl ObjectsStore for PgPool {
     async fn retrieve(&self, uid: &str) -> InterfaceResult<Option<ObjectWithMetadata>> {
         pg_retry!(self.pool, |client| {
             let stmt = client
-                .prepare_cached(get_pgsql_query!("select-object"))
+                .prepare_cached(pgsql_query("select-object")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let rows = client
@@ -934,7 +912,7 @@ impl ObjectsStore for PgPool {
     async fn retrieve_state(&self, uid: &str) -> InterfaceResult<Option<(State, Attributes)>> {
         pg_retry!(self.pool, |client| {
             let stmt = client
-                .prepare_cached(get_pgsql_query!("select-object-state"))
+                .prepare_cached(pgsql_query("select-object-state")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let rows = client
@@ -958,7 +936,7 @@ impl ObjectsStore for PgPool {
     async fn retrieve_tags(&self, uid: &str) -> InterfaceResult<HashSet<String>> {
         pg_retry!(self.pool, |client| {
             let stmt = client
-                .prepare_cached(get_pgsql_query!("select-tags"))
+                .prepare_cached(pgsql_query("select-tags")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let rows = client
@@ -987,7 +965,7 @@ impl ObjectsStore for PgPool {
             let attrs_param = Json(attributes);
             let wrapping_key_id = object.wrapping_key_uid();
             let stmt = tx
-                .prepare_cached(get_pgsql_query!("update-object-with-object"))
+                .prepare_cached(pgsql_query("update-object-with-object")?)
                 .await
                 .map_err(DbError::from)?;
             tx.execute(&stmt, &[&object_json, &attrs_param, &wrapping_key_id, &uid])
@@ -995,14 +973,14 @@ impl ObjectsStore for PgPool {
                 .map_err(DbError::from)?;
             if let Some(tags) = tags {
                 let delete_stmt = tx
-                    .prepare_cached(get_pgsql_query!("delete-tags"))
+                    .prepare_cached(pgsql_query("delete-tags")?)
                     .await
                     .map_err(DbError::from)?;
                 tx.execute(&delete_stmt, &[&uid])
                     .await
                     .map_err(DbError::from)?;
                 let insert_stmt = tx
-                    .prepare_cached(get_pgsql_query!("insert-tags"))
+                    .prepare_cached(pgsql_query("insert-tags")?)
                     .await
                     .map_err(DbError::from)?;
                 for tag in tags {
@@ -1036,17 +1014,17 @@ impl ObjectsStore for PgPool {
         async fn transact(tx: &deadpool_postgres::Transaction<'_>, uid: &str) -> DbResult<()> {
             delete_state_events(tx, uid).await?;
             let d1 = tx
-                .prepare_cached(get_pgsql_query!("delete-object"))
+                .prepare_cached(pgsql_query("delete-object")?)
                 .await
                 .map_err(DbError::from)?;
             tx.execute(&d1, &[&uid]).await.map_err(DbError::from)?;
             let d2 = tx
-                .prepare_cached(get_pgsql_query!("delete-tags"))
+                .prepare_cached(pgsql_query("delete-tags")?)
                 .await
                 .map_err(DbError::from)?;
             tx.execute(&d2, &[&uid]).await.map_err(DbError::from)?;
             let d3 = tx
-                .prepare_cached(get_pgsql_query!("delete-read-access-for-object"))
+                .prepare_cached(pgsql_query("delete-read-access-for-object")?)
                 .await
                 .map_err(DbError::from)?;
             tx.execute(&d3, &[&uid]).await.map_err(DbError::from)?;
@@ -1078,7 +1056,7 @@ impl ObjectsStore for PgPool {
                         // must not be joined into the new row by the insert trigger.
                         tombstone_state_events(tx, uid).await?;
                         let stmt = tx
-                            .prepare_cached(get_pgsql_query!("insert-objects"))
+                            .prepare_cached(pgsql_query("insert-objects")?)
                             .await
                             .map_err(DbError::from)?;
                         let owner_s: &str = owner;
@@ -1099,7 +1077,7 @@ impl ObjectsStore for PgPool {
                             .await?;
                         if !tags.is_empty() {
                             let insert_stmt = tx
-                                .prepare_cached(get_pgsql_query!("insert-tags"))
+                                .prepare_cached(pgsql_query("insert-tags")?)
                                 .await
                                 .map_err(DbError::from)?;
                             for tag in tags {
@@ -1116,12 +1094,11 @@ impl ObjectsStore for PgPool {
                         let attrs_param = Json(attributes);
                         let wrapping_key_id = object.wrapping_key_uid();
                         if let AtomicOperation::UpdateObjectIfVersion((.., expected)) = op {
-                            let expected = i64::try_from(*expected)
-                                .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+                            let expected = i64::try_from(*expected).map_err(|e| db_error!(e))?;
                             let stmt = tx
-                                .prepare_cached(get_pgsql_query!(
-                                    "update-object-with-object-if-version"
-                                ))
+                                .prepare_cached(pgsql_query(
+                                    "update-object-with-object-if-version",
+                                )?)
                                 .await
                                 .map_err(DbError::from)?;
                             let n = tx
@@ -1144,7 +1121,7 @@ impl ObjectsStore for PgPool {
                             }
                         } else {
                             let stmt = tx
-                                .prepare_cached(get_pgsql_query!("update-object-with-object"))
+                                .prepare_cached(pgsql_query("update-object-with-object")?)
                                 .await
                                 .map_err(DbError::from)?;
                             tx.execute(
@@ -1156,14 +1133,14 @@ impl ObjectsStore for PgPool {
                         }
                         if let Some(tags) = tags {
                             let delete_stmt = tx
-                                .prepare_cached(get_pgsql_query!("delete-tags"))
+                                .prepare_cached(pgsql_query("delete-tags")?)
                                 .await
                                 .map_err(DbError::from)?;
                             tx.execute(&delete_stmt, &[&uid])
                                 .await
                                 .map_err(DbError::from)?;
                             let insert_stmt = tx
-                                .prepare_cached(get_pgsql_query!("insert-tags"))
+                                .prepare_cached(pgsql_query("insert-tags")?)
                                 .await
                                 .map_err(DbError::from)?;
                             for tag in tags {
@@ -1183,11 +1160,11 @@ impl ObjectsStore for PgPool {
                     } => {
                         let object_json = serde_json::to_string(object).map_err(DbError::from)?;
                         let attrs_param = Json(attributes);
-                        let expected_version = i64::try_from(*expected_version)
-                            .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+                        let expected_version =
+                            i64::try_from(*expected_version).map_err(|e| db_error!(e))?;
                         let wrapping_key_id = object.wrapping_key_uid();
                         let stmt = tx
-                            .prepare_cached(get_pgsql_query!("update-object-if-owned-version"))
+                            .prepare_cached(pgsql_query("update-object-if-owned-version")?)
                             .await
                             .map_err(DbError::from)?;
                         let destroyed_state = State::Destroyed.to_string();
@@ -1213,14 +1190,14 @@ impl ObjectsStore for PgPool {
                         }
                         if let Some(tags) = tags {
                             let delete_stmt = tx
-                                .prepare_cached(get_pgsql_query!("delete-tags"))
+                                .prepare_cached(pgsql_query("delete-tags")?)
                                 .await
                                 .map_err(DbError::from)?;
                             tx.execute(&delete_stmt, &[&uid])
                                 .await
                                 .map_err(DbError::from)?;
                             let insert_stmt = tx
-                                .prepare_cached(get_pgsql_query!("insert-tags"))
+                                .prepare_cached(pgsql_query("insert-tags")?)
                                 .await
                                 .map_err(DbError::from)?;
                             for tag in tags {
@@ -1246,7 +1223,7 @@ impl ObjectsStore for PgPool {
                         let wrapping_key_id = object.wrapping_key_uid();
                         tombstone_state_events(tx, uid).await?;
                         let stmt = tx
-                            .prepare_cached(get_pgsql_query!("upsert-object"))
+                            .prepare_cached(pgsql_query("upsert-object")?)
                             .await
                             .map_err(DbError::from)?;
                         let st = state.to_string();
@@ -1272,14 +1249,14 @@ impl ObjectsStore for PgPool {
                         insert_state_event(tx, uid, *state).await?;
                         if let Some(tags) = tags {
                             let delete_stmt = tx
-                                .prepare_cached(get_pgsql_query!("delete-tags"))
+                                .prepare_cached(pgsql_query("delete-tags")?)
                                 .await
                                 .map_err(DbError::from)?;
                             tx.execute(&delete_stmt, &[&uid])
                                 .await
                                 .map_err(DbError::from)?;
                             let insert_stmt = tx
-                                .prepare_cached(get_pgsql_query!("insert-tags"))
+                                .prepare_cached(pgsql_query("insert-tags")?)
                                 .await
                                 .map_err(DbError::from)?;
                             for tag in tags {
@@ -1293,17 +1270,17 @@ impl ObjectsStore for PgPool {
                     AtomicOperation::Delete(uid) => {
                         delete_state_events(tx, uid).await?;
                         let d1 = tx
-                            .prepare_cached(get_pgsql_query!("delete-object"))
+                            .prepare_cached(pgsql_query("delete-object")?)
                             .await
                             .map_err(DbError::from)?;
                         tx.execute(&d1, &[&uid]).await.map_err(DbError::from)?;
                         let d2 = tx
-                            .prepare_cached(get_pgsql_query!("delete-tags"))
+                            .prepare_cached(pgsql_query("delete-tags")?)
                             .await
                             .map_err(DbError::from)?;
                         tx.execute(&d2, &[&uid]).await.map_err(DbError::from)?;
                         let d3 = tx
-                            .prepare_cached(get_pgsql_query!("delete-read-access-for-object"))
+                            .prepare_cached(pgsql_query("delete-read-access-for-object")?)
                             .await
                             .map_err(DbError::from)?;
                         tx.execute(&d3, &[&uid]).await.map_err(DbError::from)?;
@@ -1321,7 +1298,7 @@ impl ObjectsStore for PgPool {
         let owner_s: &str = owner;
         pg_retry!(self.pool, |client| {
             let stmt = client
-                .prepare_cached(get_pgsql_query!("has-row-objects"))
+                .prepare_cached(pgsql_query("has-row-objects")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let row = client
@@ -1335,7 +1312,7 @@ impl ObjectsStore for PgPool {
     async fn get_parameter(&self, name: &'static str) -> InterfaceResult<Option<String>> {
         pg_retry!(self.pool, |client| {
             let row = client
-                .query_opt(get_pgsql_query!("select-parameter"), &[&name])
+                .query_opt(pgsql_query("select-parameter")?, &[&name])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             row.map(|row| row.try_get::<usize, String>(0))
@@ -1355,14 +1332,11 @@ impl ObjectsStore for PgPool {
     ) -> InterfaceResult<String> {
         pg_retry!(self.pool, |client| {
             client
-                .execute(
-                    get_pgsql_query!("insert-parameter-if-absent"),
-                    &[&name, &value],
-                )
+                .execute(pgsql_query("insert-parameter-if-absent")?, &[&name, &value])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let row = client
-                .query_one(get_pgsql_query!("select-parameter"), &[&name])
+                .query_one(pgsql_query("select-parameter")?, &[&name])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             Ok(row.get::<usize, String>(0))
@@ -1377,7 +1351,7 @@ impl ObjectsStore for PgPool {
             let len_i32: i32 =
                 i32::try_from(tags.len()).map_err(|e| InterfaceError::Db(e.to_string()))?;
             let stmt = client
-                .prepare_cached(get_pgsql_query!("list-uids-for-tags"))
+                .prepare_cached(pgsql_query("list-uids-for-tags")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let rows = client
@@ -1439,7 +1413,7 @@ impl ObjectsStore for PgPool {
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
         let user_s: &str = user;
         pg_retry!(self.pool, |client| {
-            let sql = get_pgsql_query!("find-wrapped-by");
+            let sql = pgsql_query("find-wrapped-by")?;
             let rows = client
                 .query(sql, &[&wrapping_key_uid, &user_s])
                 .await
@@ -1461,7 +1435,7 @@ impl ObjectsStore for PgPool {
 
     async fn find_all_wrapped_by(&self, wrapping_key_uid: &str) -> InterfaceResult<Vec<String>> {
         pg_retry!(self.pool, |client| {
-            let sql = get_pgsql_query!("select-ids-wrapped-by");
+            let sql = pgsql_query("select-ids-wrapped-by")?;
             let rows = client
                 .query(sql, &[&wrapping_key_uid])
                 .await
@@ -1576,7 +1550,7 @@ impl ObjectsStore for PgPool {
     async fn count_all_non_destroyed(&self) -> InterfaceResult<u64> {
         pg_retry!(self.pool, |client| {
             let row = client
-                .query_one(get_pgsql_query!("count-all-non-destroyed"), &[])
+                .query_one(pgsql_query("count-all-non-destroyed")?, &[])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let count: i64 = row.get(0);
@@ -1597,7 +1571,7 @@ impl ObjectsStore for PgPool {
         pg_retry!(self.pool, |client| {
             let row = client
                 .query_opt(
-                    get_pgsql_query!("reserve-gcm-invocations"),
+                    pgsql_query("reserve-gcm-invocations")?,
                     &[&uid, &invocations, &max],
                 )
                 .await
@@ -1609,7 +1583,7 @@ impl ObjectsStore for PgPool {
     async fn delete_gcm_invocations(&self, uid: &str) -> InterfaceResult<()> {
         pg_retry!(self.pool, |client| {
             client
-                .execute(get_pgsql_query!("delete-gcm-invocations"), &[&uid])
+                .execute(pgsql_query("delete-gcm-invocations")?, &[&uid])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             Ok(())
@@ -1620,7 +1594,7 @@ impl ObjectsStore for PgPool {
         pg_retry!(self.pool, |client| {
             // Filters on the ObjectType attribute; avoids parsing the object JSON.
             let row = client
-                .query_one(get_pgsql_query!("count-non-destroyed-keys"), &[])
+                .query_one(pgsql_query("count-non-destroyed-keys")?, &[])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let count: i64 = row.get(0);
@@ -1631,7 +1605,7 @@ impl ObjectsStore for PgPool {
     async fn key_inventory(&self) -> InterfaceResult<Vec<(KeyInventoryBucket, u64)>> {
         pg_retry!(self.pool, |client| {
             let rows = client
-                .query(get_pgsql_query!("key-inventory"), &[])
+                .query(pgsql_query("key-inventory")?, &[])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             rows.iter()
@@ -1652,7 +1626,7 @@ impl ObjectsStore for PgPool {
     async fn key_deactivation_dates(&self) -> InterfaceResult<Vec<time::OffsetDateTime>> {
         pg_retry!(self.pool, |client| {
             let rows = client
-                .query(get_pgsql_query!("key-deactivation-dates"), &[])
+                .query(pgsql_query("key-deactivation-dates")?, &[])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let raw = rows
@@ -1669,7 +1643,7 @@ impl DbParameters for PgPool {
     async fn get_parameter(&self, name: &str) -> DbResult<Option<String>> {
         let client = pg_get_client(&self.pool).await?;
         let parameters_exist: bool = client
-            .query_one(get_pgsql_query!("has-table-parameters"), &[])
+            .query_one(pgsql_query("has-table-parameters")?, &[])
             .await
             .map_err(DbError::from)?
             .try_get(0)
@@ -1678,7 +1652,7 @@ impl DbParameters for PgPool {
             return Ok(None);
         }
         let row = client
-            .query_opt(get_pgsql_query!("select-parameter"), &[&name])
+            .query_opt(pgsql_query("select-parameter")?, &[&name])
             .await
             .map_err(DbError::from)?;
         row.map(|row| row.try_get(0).map_err(DbError::from))
@@ -1687,7 +1661,7 @@ impl DbParameters for PgPool {
 
     async fn set_parameter(&self, name: &str, value: &str) -> DbResult<()> {
         let client = pg_get_client(&self.pool).await?;
-        let sql = get_pgsql_query!("upsert-parameter");
+        let sql = pgsql_query("upsert-parameter")?;
         client
             .execute(sql, &[&name, &value])
             .await
@@ -1706,7 +1680,7 @@ impl Migrate for PgPool {
     async fn has_data(&self) -> DbResult<bool> {
         let client = pg_get_client(&self.pool).await?;
         Ok(client
-            .query_opt(get_pgsql_query!("has-objects"), &[])
+            .query_opt(pgsql_query("has-objects")?, &[])
             .await
             .map_err(DbError::from)?
             .is_some())
@@ -1715,7 +1689,7 @@ impl Migrate for PgPool {
     async fn acquire_migration_lock(&self) -> DbResult<Self::MigrationLock> {
         // Detached, so the pool slot is freed while the session (and the lock) lives on.
         let client = deadpool_postgres::Object::take(pg_get_client(&self.pool).await?);
-        let lock_query = get_pgsql_query!("select-migration-advisory-lock");
+        let lock_query = pgsql_query("select-migration-advisory-lock")?;
         wait_for_migration_lock(
             "PostgreSQL advisory lock (1263358785, 2)",
             MIGRATION_LOCK_TIMEOUT,
@@ -1963,7 +1937,7 @@ impl PermissionsStore for PgPool {
         let user_s: &str = user;
         pg_retry!(self.pool, |client| {
             let stmt = client
-                .prepare_cached(get_pgsql_query!("select-objects-access-obtained"))
+                .prepare_cached(pgsql_query("select-objects-access-obtained")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let rows = client
@@ -1992,7 +1966,7 @@ impl PermissionsStore for PgPool {
     ) -> InterfaceResult<HashMap<String, HashSet<KmipOperation>>> {
         pg_retry!(self.pool, |client| {
             let stmt = client
-                .prepare_cached(get_pgsql_query!("select-rows-read_access-with-object-id"))
+                .prepare_cached(pgsql_query("select-rows-read_access-with-object-id")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let rows = client
@@ -2025,7 +1999,7 @@ impl PermissionsStore for PgPool {
         pg_retry!(self.pool, |client| {
             let json = Json(&combined);
             let stmt = client
-                .prepare_cached(get_pgsql_query!("upsert-row-read_access"))
+                .prepare_cached(pgsql_query("upsert-row-read_access")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             client
@@ -2048,7 +2022,7 @@ impl PermissionsStore for PgPool {
         pg_retry!(self.pool, |client| {
             if remaining.is_empty() {
                 let d = client
-                    .prepare_cached(get_pgsql_query!("delete-rows-read_access"))
+                    .prepare_cached(pgsql_query("delete-rows-read_access")?)
                     .await
                     .map_err(|e| InterfaceError::from(DbError::from(e)))?;
                 client
@@ -2059,7 +2033,7 @@ impl PermissionsStore for PgPool {
             }
             let json = Json(&remaining);
             let u = client
-                .prepare_cached(get_pgsql_query!("update-rows-read_access-with-permission"))
+                .prepare_cached(pgsql_query("update-rows-read_access-with-permission")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             client
@@ -2079,7 +2053,7 @@ impl PermissionsStore for PgPool {
         let user_s: &str = user;
         pg_retry!(self.pool, |client| {
             let stmt = client
-                .prepare_cached(get_pgsql_query!("select-user-accesses-for-object"))
+                .prepare_cached(pgsql_query("select-user-accesses-for-object")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let mut perms: HashSet<KmipOperation> = client
@@ -2121,7 +2095,7 @@ impl PermissionsStore for PgPool {
         pg_retry_tx!(self.pool, |tx| {
             // Revoke only this user's prior active record, then insert the new one.
             let revoke_stmt = tx
-                .prepare(get_pgsql_query!("revoke-crypto-officer-activation"))
+                .prepare(pgsql_query("revoke-crypto-officer-activation")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             tx.execute(
@@ -2131,7 +2105,7 @@ impl PermissionsStore for PgPool {
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let insert_stmt = tx
-                .prepare(get_pgsql_query!("insert-crypto-officer-activation"))
+                .prepare(pgsql_query("insert-crypto-officer-activation")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             tx.execute(&insert_stmt, &[&sealed.as_str(), &activated_by_s.as_str()])
@@ -2147,9 +2121,7 @@ impl PermissionsStore for PgPool {
     ) -> InterfaceResult<Option<String>> {
         pg_retry!(self.pool, |client| {
             let stmt = client
-                .prepare(get_pgsql_query!(
-                    "select-active-crypto-officer-activation-by"
-                ))
+                .prepare(pgsql_query("select-active-crypto-officer-activation-by")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let rows = client
@@ -2163,9 +2135,7 @@ impl PermissionsStore for PgPool {
     async fn is_any_crypto_officer_activated(&self) -> InterfaceResult<bool> {
         pg_retry!(self.pool, |client| {
             let stmt = client
-                .prepare(get_pgsql_query!(
-                    "select-any-active-crypto-officer-activation"
-                ))
+                .prepare(pgsql_query("select-any-active-crypto-officer-activation")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let rows = client
@@ -2184,7 +2154,7 @@ impl PermissionsStore for PgPool {
     ) -> InterfaceResult<()> {
         pg_retry!(self.pool, |client| {
             let stmt = client
-                .prepare(get_pgsql_query!("revoke-crypto-officer-activation"))
+                .prepare(pgsql_query("revoke-crypto-officer-activation")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             client
@@ -2206,7 +2176,7 @@ impl PermissionsStore for PgPool {
         let crl_number_i = crl_number_to_sql(crl_number);
         pg_retry!(self.pool, |client| {
             let stmt = client
-                .prepare(get_pgsql_query!("upsert-crl"))
+                .prepare(pgsql_query("upsert-crl")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             client
@@ -2229,7 +2199,7 @@ impl PermissionsStore for PgPool {
     async fn get_crl(&self, issuer_id: &str) -> InterfaceResult<Option<(Vec<u8>, String)>> {
         pg_retry!(self.pool, |client| {
             let stmt = client
-                .prepare(get_pgsql_query!("select-crl"))
+                .prepare(pgsql_query("select-crl")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let rows = client
@@ -2247,7 +2217,7 @@ impl PermissionsStore for PgPool {
     async fn list_crl_issuers(&self) -> InterfaceResult<Vec<(String, String)>> {
         pg_retry!(self.pool, |client| {
             let stmt = client
-                .prepare(get_pgsql_query!("list-crl-issuers"))
+                .prepare(pgsql_query("list-crl-issuers")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let rows = client
@@ -2268,7 +2238,7 @@ impl PermissionsStore for PgPool {
     async fn get_max_crl_number(&self) -> InterfaceResult<Option<u64>> {
         pg_retry!(self.pool, |client| {
             let rows = client
-                .query(get_pgsql_query!("select-max-crl-number"), &[])
+                .query(pgsql_query("select-max-crl-number")?, &[])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             // MAX() returns one row; the value is NULL when the table is empty.
@@ -2281,14 +2251,14 @@ impl PermissionsStore for PgPool {
         pg_retry!(self.pool, |client| {
             client
                 .execute(
-                    get_pgsql_query!("insert-ui-session-revocation"),
+                    pgsql_query("insert-ui-session-revocation")?,
                     &[&sid, &expires_at],
                 )
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             // Housekeeping only: a failed purge must not lose the revocation just written.
             if let Err(e) = client
-                .execute(get_pgsql_query!("purge-ui-session-revocations"), &[&now])
+                .execute(pgsql_query("purge-ui-session-revocations")?, &[&now])
                 .await
             {
                 tracing::warn!("Failed to purge expired UI session revocations: {e}");
@@ -2300,7 +2270,7 @@ impl PermissionsStore for PgPool {
     async fn is_ui_session_revoked(&self, sid: &str) -> InterfaceResult<bool> {
         pg_retry!(self.pool, |client| {
             let rows = client
-                .query(get_pgsql_query!("select-ui-session-revocation"), &[&sid])
+                .query(pgsql_query("select-ui-session-revocation")?, &[&sid])
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             Ok(!rows.is_empty())
@@ -2663,10 +2633,9 @@ mod tests {
 
     /// `base` with its host optionally replaced and `params` appended as query pairs.
     fn pg_tls_url(base: &str, host: Option<&str>, params: &[(&str, &str)]) -> DbResult<String> {
-        let mut url = url::Url::parse(base).map_err(|e| DbError::DatabaseError(e.to_string()))?;
+        let mut url = url::Url::parse(base).map_err(|e| db_error!(e))?;
         if let Some(host) = host {
-            url.set_host(Some(host))
-                .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+            url.set_host(Some(host)).map_err(|e| db_error!(e))?;
         }
         url.query_pairs_mut().extend_pairs(params);
         Ok(url.into())

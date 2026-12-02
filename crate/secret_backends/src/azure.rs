@@ -1,9 +1,23 @@
 //! Azure Key Vault backend.
 
+use serde::Deserialize;
+
 use super::{
     AzureKvBackendConfig, SecretBackend, SecretBackendError, SecretResult,
     common::{http_json, parse_uri, require_non_empty, resolve_async},
 };
+
+/// The part of the Azure AD token response that is read.
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: Option<String>,
+}
+
+/// The part of the Key Vault secret response that is read.
+#[derive(Deserialize)]
+struct SecretResponse {
+    value: Option<String>,
+}
 
 pub(super) struct AzureKvBackend {
     tenant_id: String,
@@ -26,7 +40,7 @@ impl AzureKvBackend {
             "https://login.microsoftonline.com/{}/oauth2/v2.0/token",
             self.tenant_id
         );
-        let json = http_json(
+        let response: TokenResponse = http_json(
             reqwest::Client::new().post(&token_url).form(&[
                 ("grant_type", "client_credentials"),
                 ("client_id", self.client_id.as_str()),
@@ -38,10 +52,9 @@ impl AzureKvBackend {
         )
         .await?;
 
-        json.get("access_token")
-            .and_then(serde_json::Value::as_str)
+        response
+            .access_token
             .ok_or_else(|| SecretBackendError("No access_token in Azure AD response".to_owned()))
-            .map(str::to_owned)
     }
 }
 
@@ -65,21 +78,18 @@ impl SecretBackend for AzureKvBackend {
         resolve_async(async move {
             let token = backend.acquire_token(&uri_owned).await?;
 
-            let json = http_json(
+            let response: SecretResponse = http_json(
                 reqwest::Client::new().get(&kv_url).bearer_auth(&token),
                 &uri_owned,
                 "Azure KV",
             )
             .await?;
 
-            json.get("value")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| {
-                    SecretBackendError(format!(
-                        "Field 'value' not found in Azure KV secret at {uri_owned}"
-                    ))
-                })
-                .map(str::to_owned)
+            response.value.ok_or_else(|| {
+                SecretBackendError(format!(
+                    "Field 'value' not found in Azure KV secret at {uri_owned}"
+                ))
+            })
         })
     }
 }

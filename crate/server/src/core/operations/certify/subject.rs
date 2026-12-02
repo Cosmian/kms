@@ -130,7 +130,10 @@ impl Subject {
                 // CSR extensions live inside the requestedExtensions (extensionRequest) attribute
                 let Ok(der) = req.to_der() else { return false };
                 let Ok((_, csr)) = X509CertificationRequest::from_der(&der) else {
-                    return false;
+                    // x509-parser is stricter than OpenSSL (for example duplicate extensions):
+                    // a CSR OpenSSL accepted must still be checked, otherwise the caller would
+                    // inject a second CDP. Raw OID search is the conservative fallback.
+                    return der.windows(cdp_oid.len()).any(|window| window == cdp_oid);
                 };
                 csr.certification_request_info
                     .iter_attributes()
@@ -202,5 +205,37 @@ mod tests {
         crldp_der.extend_from_slice(b"http://example.com/crl");
         assert!(csr_subject("2.5.29.31", &crldp_der).has_crl_distribution_points());
         assert!(!csr_subject("2.5.29.19", &[0x30, 0x00]).has_crl_distribution_points());
+    }
+
+    /// OpenSSL accepts a CSR carrying the same extension twice; the strict parser rejects it.
+    /// The CDP must still be detected so that no second one is injected.
+    #[test]
+    fn csr_rejected_by_strict_parser_still_detects_crl_distribution_points() {
+        let mut crldp_der = vec![0x30, 0x1E, 0x30, 0x1C, 0xA0, 0x1A, 0xA0, 0x18, 0x86, 0x16];
+        crldp_der.extend_from_slice(b"http://example.com/crl");
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+        let mut stack = Stack::new().unwrap();
+        for _ in 0..2 {
+            stack
+                .push(
+                    X509Extension::new_from_der(
+                        &Asn1Object::from_str("2.5.29.31").unwrap(),
+                        false,
+                        &Asn1OctetString::new_from_bytes(&crldp_der).unwrap(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+        }
+        let mut builder = X509ReqBuilder::new().unwrap();
+        builder.set_pubkey(&key).unwrap();
+        builder.add_extensions(&stack).unwrap();
+        builder.sign(&key, MessageDigest::sha256()).unwrap();
+        let subject = Subject::X509Req(
+            UniqueIdentifier::TextString("csr".to_owned()),
+            builder.build(),
+        );
+        assert!(subject.has_crl_distribution_points());
     }
 }
