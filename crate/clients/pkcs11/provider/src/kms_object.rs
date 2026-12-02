@@ -1827,3 +1827,101 @@ mod tests {
         assert_eq!(label, "a-user-label");
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::{ecdsa_der_to_raw, ecdsa_raw_to_der};
+
+    /// `(coordinate size, raw r || s, DER ECDSA-Sig-Value)` for P-256, P-384 and P-521. Each case
+    /// has a first half with the high bit set (needs a DER sign byte) and a second half with
+    /// leading zero bytes (stripped by DER).
+    fn vectors() -> [(usize, Vec<u8>, Vec<u8>); 3] {
+        [
+            (
+                32,
+                [&[0x80][..], &[0x11; 31], &[0x00, 0x00, 0x7f], &[0x22; 29]].concat(),
+                [
+                    &[0x30, 0x43, 0x02, 0x21, 0x00, 0x80][..],
+                    &[0x11; 31],
+                    &[0x02, 0x1e, 0x7f],
+                    &[0x22; 29],
+                ]
+                .concat(),
+            ),
+            (
+                48,
+                [&[0xff][..], &[0x55; 47], &[0x00, 0x01], &[0x66; 46]].concat(),
+                [
+                    &[0x30, 0x64, 0x02, 0x31, 0x00, 0xff][..],
+                    &[0x55; 47],
+                    &[0x02, 0x2f, 0x01],
+                    &[0x66; 46],
+                ]
+                .concat(),
+            ),
+            (
+                66,
+                [&[0x01][..], &[0x33; 65], &[0x00, 0x80], &[0x44; 64]].concat(),
+                [
+                    &[0x30, 0x81, 0x88, 0x02, 0x42, 0x01][..],
+                    &[0x33; 65],
+                    &[0x02, 0x42, 0x00, 0x80],
+                    &[0x44; 64],
+                ]
+                .concat(),
+            ),
+        ]
+    }
+
+    #[test]
+    fn valid_vectors_are_byte_exact_in_both_directions() {
+        for (n, raw, der) in vectors() {
+            assert_eq!(ecdsa_raw_to_der(&raw, n).unwrap(), der, "n={n}");
+            assert_eq!(ecdsa_der_to_raw(&der, n).unwrap(), raw, "n={n}");
+        }
+    }
+
+    #[test]
+    fn raw_to_der_rejects_a_wrong_length() {
+        assert_eq!(
+            ecdsa_raw_to_der(&[1; 63], 32).unwrap_err().to_string(),
+            "ECDSA raw: expected 64 bytes, got 63"
+        );
+    }
+
+    #[test]
+    fn der_to_raw_malformed_inputs() {
+        let (n, raw, der) = vectors().into_iter().next().unwrap();
+
+        let truncated = &der[..der.len() - 1];
+        assert_eq!(
+            ecdsa_der_to_raw(truncated, n).unwrap_err().to_string(),
+            "ECDSA DER: truncated SEQUENCE content"
+        );
+
+        let mut wrong_tag = der.clone();
+        wrong_tag[0] = 0x31;
+        assert_eq!(
+            ecdsa_der_to_raw(&wrong_tag, n).unwrap_err().to_string(),
+            "ECDSA DER: expected SEQUENCE tag (0x30), found 0x31"
+        );
+
+        // Bytes after the SEQUENCE are ignored.
+        let mut trailing = der;
+        trailing.push(0x00);
+        assert_eq!(ecdsa_der_to_raw(&trailing, n).unwrap(), raw);
+
+        // `r` with a redundant leading zero: 34 bytes once the first sign byte is removed.
+        let non_minimal = [
+            &[0x30, 0x44, 0x02, 0x22, 0x00, 0x00, 0x80][..],
+            &[0x11; 31],
+            &[0x02, 0x1e, 0x7f],
+            &[0x22; 29],
+        ]
+        .concat();
+        assert_eq!(
+            ecdsa_der_to_raw(&non_minimal, n).unwrap_err().to_string(),
+            "ECDSA DER: component larger than curve field size (32 bytes)"
+        );
+    }
+}
