@@ -121,17 +121,17 @@
     <rect x="483" y="239" width="141" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="487.0" y="252">KMIP CreateKeyPair</text>
     <rect x="483" y="255" width="200" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
-    <text class="lbl" x="487.0" y="268">(private key stays in KMS)</text>
+    <text class="lbl" x="487.0" y="262">(private key stays in KMS)</text>
     <circle cx="453" cy="276" r="10" fill="#f14611"/>
     <text class="num" x="453" y="280" text-anchor="middle">4</text>
-    <rect x="483" y="299" width="163" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
-    <text class="lbl" x="487.0" y="312">Public key + key UUID</text>
-    <circle cx="453" cy="320" r="10" fill="#f14611"/>
-    <text class="num" x="453" y="324" text-anchor="middle">5</text>
-    <rect x="353" y="343" width="215" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
-    <text class="lbl" x="357.0" y="356">Key handle (public key blob)</text>
-    <circle cx="323" cy="364" r="10" fill="#f14611"/>
-    <text class="num" x="323" y="368" text-anchor="middle">6</text>
+    <rect x="483" y="293" width="163" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="487.0" y="306">Public key + key UUID</text>
+    <circle cx="627" cy="320" r="10" fill="#f14611"/>
+    <text class="num" x="627" y="324" text-anchor="middle">5</text>
+    <rect x="353" y="337" width="215" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="357.0" y="350">Key handle (public key blob)</text>
+    <circle cx="497" cy="364" r="10" fill="#f14611"/>
+    <text class="num" x="497" y="368" text-anchor="middle">6</text>
     <rect x="353" y="387" width="82" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="357.0" y="400">Submit CSR</text>
     <rect x="353" y="403" width="134" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
@@ -140,8 +140,8 @@
     <text class="num" x="323" y="428" text-anchor="middle">7</text>
     <rect x="353" y="447" width="141" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="357.0" y="460">Signed certificate</text>
-    <circle cx="323" cy="468" r="10" fill="#f14611"/>
-    <text class="num" x="323" y="472" text-anchor="middle">8</text>
+    <circle cx="757" cy="468" r="10" fill="#f14611"/>
+    <text class="num" x="757" y="472" text-anchor="middle">8</text>
     <text class="nt" x="475" y="522" text-anchor="middle">All subsequent Sign / Decrypt operations</text>
     <text class="nt" x="475" y="538" text-anchor="middle">are forwarded to Eviden KMS via the KSP</text>
     <rect x="353" y="559" width="282" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
@@ -154,11 +154,11 @@
     <text class="num" x="453" y="628" text-anchor="middle">10</text>
     <rect x="483" y="647" width="75" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="487.0" y="660">Signature</text>
-    <circle cx="453" cy="668" r="10" fill="#f14611"/>
-    <text class="num" x="453" y="672" text-anchor="middle">11</text>
+    <circle cx="627" cy="668" r="10" fill="#f14611"/>
+    <text class="num" x="627" y="672" text-anchor="middle">11</text>
     <rect x="353" y="691" width="119" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="357.0" y="704">Signature bytes</text>
-    <circle cx="323" cy="712" r="10" fill="#f14611"/>
-    <text class="num" x="323" y="716" text-anchor="middle">12</text>
+    <circle cx="497" cy="712" r="10" fill="#f14611"/>
+    <text class="num" x="497" y="716" text-anchor="middle">12</text>
   </g>
 </svg>

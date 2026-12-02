@@ -12,6 +12,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -83,16 +84,36 @@
   </g>
   <g id="labels">
     <text class="lbl" x="410.0" y="88" text-anchor="middle">GET cacerts</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
     <text class="lbl" x="410.0" y="132" text-anchor="middle">CA chain</text>
+    <circle cx="702" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="144" text-anchor="middle">2</text>
     <text class="lbl" x="410.0" y="176" text-anchor="middle">GET csrattrs</text>
+    <circle cx="118" cy="184" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="188" text-anchor="middle">3</text>
     <text class="lbl" x="410.0" y="220" text-anchor="middle">CSR attributes</text>
+    <circle cx="702" cy="228" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="232" text-anchor="middle">4</text>
     <text class="lbl" x="410.0" y="264" text-anchor="middle">POST simpleenroll with CSR and</text>
     <text class="lbl" x="410.0" y="280" text-anchor="middle">TLS client cert or Basic</text>
-    <text class="lbl" x="670.0" y="336" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">Template checks then sign with the CA key</text>
+    <circle cx="118" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="292" text-anchor="middle">5</text>
+    <text class="lbl" x="646" y="336" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">Template checks then sign with the CA key</text>
+    <circle cx="658" cy="332" r="10" fill="#f14611"/>
+    <text class="num" x="658" y="336" text-anchor="middle">6</text>
     <text class="lbl" x="410.0" y="368" text-anchor="middle">Device certificate</text>
+    <circle cx="702" cy="376" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="380" text-anchor="middle">7</text>
     <text class="nt" x="410" y="430" text-anchor="middle">Before expiry</text>
     <text class="lbl" x="410.0" y="464" text-anchor="middle">POST simplereenroll with new CSR over mutual TLS</text>
-    <text class="lbl" x="670.0" y="520" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">Same Subject and SAN, certificate Active</text>
+    <circle cx="118" cy="472" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="476" text-anchor="middle">8</text>
+    <text class="lbl" x="646" y="520" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">Same Subject and SAN, certificate Active</text>
+    <circle cx="658" cy="516" r="10" fill="#f14611"/>
+    <text class="num" x="658" y="520" text-anchor="middle">9</text>
     <text class="lbl" x="410.0" y="552" text-anchor="middle">Renewed certificate</text>
+    <circle cx="702" cy="560" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="564" text-anchor="middle">10</text>
   </g>
 </svg>

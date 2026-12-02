@@ -128,15 +128,10 @@ const CertificateImportForm: React.FC = () => {
                         >
                             <FormUpload
                                 beforeUpload={(file) => {
-                                    const reader = new FileReader();
-                                    reader.onload = (e) => {
-                                        const arrayBuffer = e.target?.result;
-                                        if (arrayBuffer && arrayBuffer instanceof ArrayBuffer) {
-                                            const bytes = new Uint8Array(arrayBuffer);
-                                            form.setFieldsValue({ certificateFile: bytes });
-                                        }
-                                    };
-                                    reader.readAsArrayBuffer(file);
+                                    void file.arrayBuffer().then((arrayBuffer) => {
+                                        const bytes = new Uint8Array(arrayBuffer);
+                                        form.setFieldsValue({ certificateFile: bytes });
+                                    });
                                     return false;
                                 }}
                                 maxCount={1}

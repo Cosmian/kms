@@ -121,6 +121,7 @@ impl Default for ClapConfig {
             logging: LoggingConfig::default(),
             info: false,
             print_default_config: false,
+            support_bundle: false,
             hsm: HsmConfig::default(),
             hsm_instances: vec![],
             key_encryption_key: None,
@@ -205,6 +206,14 @@ pub struct ClapConfig {
     #[clap(long, default_value = "false")]
     #[serde(skip)]
     pub print_default_config: bool,
+
+    /// Write a redacted diagnostic archive for Eviden support to
+    /// ./kms-support-bundle-<UTC timestamp>.tar.gz and exit. Uses this host's configuration
+    /// and log files; does not start the server, open the database or HSMs, or require a
+    /// Crypto Officer. Usage: `cosmian_kms [-c kms.toml] --support-bundle`
+    #[clap(long, default_value = "false", verbatim_doc_comment)]
+    #[serde(skip)]
+    pub support_bundle: bool,
 
     /// Legacy single-HSM configuration (flat CLI flags / top-level TOML fields).
     /// Keys use the old prefix convention: `hsm::<slot_id>::<key_id>`.
@@ -597,6 +606,8 @@ impl ClapConfig {
         let has_extra_args = args_vec.len() > 1;
         // Parse preliminarily to capture the optional config path (this also handles --help / --version)
         let preliminary = Self::parse_from(args_vec);
+        // Meta flag: absent from the TOML file, so it survives the file load below.
+        let support_bundle = preliminary.support_bundle;
 
         // --print-default-config is a meta flag: it must bypass any config file so that
         // it always outputs the built-in defaults regardless of what is on disk.
@@ -674,7 +685,9 @@ impl ClapConfig {
                      env variables are ignored.",
                     path.display()
                 )?;
-                return load_file(&path);
+                let mut config = load_file(&path)?;
+                config.support_bundle = support_bundle;
+                return Ok(config);
             }
             if path.exists() {
                 return Err(KmsError::ServerError(format!(
@@ -696,7 +709,9 @@ impl ClapConfig {
                      and env variables are ignored.",
                     env_path.display()
                 )?;
-                return load_file(&env_path);
+                let mut config = load_file(&env_path)?;
+                config.support_bundle = support_bundle;
+                return Ok(config);
             }
             if env_path.exists() {
                 writeln!(
@@ -722,7 +737,7 @@ impl ClapConfig {
             // If the user also passed CLI arguments (beyond the binary name itself) they
             // would silently be ignored because the file takes precedence.  This is almost
             // certainly a mistake, so fail fast with a clear message.
-            if has_extra_args && !info_only {
+            if has_extra_args && !info_only && !support_bundle {
                 return Err(KmsError::ServerError(format!(
                     "Configuration file found at the default path ({}) but extra command-line \
                      arguments were also provided. When a configuration file is present, all \
@@ -744,6 +759,7 @@ impl ClapConfig {
             if info_only {
                 config.info = true;
             }
+            config.support_bundle = support_bundle;
             return Ok(config);
         }
 
@@ -1135,6 +1151,22 @@ mod tests {
         });
     }
 
+    /// `--support-bundle` is not a TOML key: it must survive loading the `-c` file.
+    #[test]
+    fn support_bundle_flag_survives_config_file_load() {
+        with_clean_env(|| {
+            let file = write_temp("[http]\nport=12345\n");
+            let path = file.to_str().unwrap();
+            let with_flag = ClapConfig::load_from_args(["kms", "-c", path, "--support-bundle"])
+                .expect("load with flag");
+            assert!(with_flag.support_bundle);
+            assert_eq!(with_flag.http.port, 12345);
+            let without = ClapConfig::load_from_args(["kms", "-c", path]).expect("load");
+            assert!(!without.support_bundle);
+            cleanup_temp(&file);
+        });
+    }
+
     #[test]
     fn precedence_env_config_over_default() {
         with_clean_env(|| {
@@ -1228,6 +1260,37 @@ mod tests {
                 eprintln!(
                     "Skipping default_config_with_extra_args_is_error: cannot write to default \
                      path"
+                );
+            }
+        });
+    }
+
+    /// `sudo cosmian_kms --support-bundle` with the default config file present must not be
+    /// rejected as "extra command-line arguments", and must keep the flag.
+    #[test]
+    fn default_config_accepts_support_bundle_flag() {
+        with_clean_env(|| {
+            if default_path_exists() {
+                eprintln!(
+                    "Skipping default_config_accepts_support_bundle_flag: default config \
+                     already exists"
+                );
+                return;
+            }
+            let default_path = PathBuf::from(super::get_default_config_path());
+            if let Some(parent) = default_path.parent() {
+                drop(std::fs::create_dir_all(parent));
+            }
+            if std::fs::write(&default_path, "[http]\nport=34567\n").is_ok() {
+                let _cleanup = RemoveOnDrop(default_path);
+                let cfg = ClapConfig::load_from_args(["kms", "--support-bundle"])
+                    .expect("--support-bundle is allowed with a default config file");
+                assert!(cfg.support_bundle);
+                assert_eq!(cfg.http.port, 34567);
+            } else {
+                eprintln!(
+                    "Skipping default_config_accepts_support_bundle_flag: cannot write to \
+                     default path"
                 );
             }
         });

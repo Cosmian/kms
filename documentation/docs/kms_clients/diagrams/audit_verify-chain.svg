@@ -100,34 +100,38 @@
   <g id="labels">
     <text class="lbl" x="200" y="88" text-anchor="middle">ckms audit verify</text>
     <text class="lbl" x="200" y="104" text-anchor="middle">--path audit.jsonl</text>
-    <circle cx="122" cy="112" r="10" fill="#f14611"/>
-    <text class="num" x="122" y="116" text-anchor="middle">1</text>
+    <circle cx="78" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="116" text-anchor="middle">1</text>
     <text class="lbl" x="410" y="148" text-anchor="middle">read events</text>
     <text class="lbl" x="410" y="164" text-anchor="middle">in order</text>
-    <circle cx="322" cy="172" r="10" fill="#f14611"/>
-    <text class="num" x="322" y="176" text-anchor="middle">2</text>
+    <circle cx="283" cy="172" r="10" fill="#f14611"/>
+    <text class="num" x="283" y="176" text-anchor="middle">2</text>
     <text class="lbl" x="410" y="208" text-anchor="middle">events</text>
+    <circle cx="542" cy="216" r="10" fill="#f14611"/>
+    <text class="num" x="542" y="220" text-anchor="middle">3</text>
     <text class="lbl" x="351" y="283">row_hash = fresh</text>
     <text class="lbl" x="351" y="299">hash of fields?</text>
-    <circle cx="278" cy="276" r="10" fill="#f14611"/>
-    <text class="num" x="278" y="280" text-anchor="middle">3</text>
     <text class="lbl" x="351" y="365">prev_hash = previous</text>
     <text class="lbl" x="351" y="381">row_hash? (zeros first)</text>
-    <circle cx="278" cy="358" r="10" fill="#f14611"/>
-    <text class="num" x="278" y="362" text-anchor="middle">4</text>
     <text class="lbl" x="620" y="416" text-anchor="middle">audit:reanchor event:</text>
     <text class="lbl" x="620" y="432" text-anchor="middle">read the sealed file</text>
-    <circle cx="322" cy="440" r="10" fill="#f14611"/>
-    <text class="num" x="322" y="444" text-anchor="middle">5</text>
+    <circle cx="283" cy="440" r="10" fill="#f14611"/>
+    <text class="num" x="283" y="444" text-anchor="middle">6</text>
     <text class="lbl" x="620" y="476" text-anchor="middle">file content</text>
+    <circle cx="742" cy="484" r="10" fill="#f14611"/>
+    <text class="num" x="742" y="488" text-anchor="middle">7</text>
     <text class="lbl" x="351" y="551">SHA-256 = digest</text>
     <text class="lbl" x="351" y="567">in the event?</text>
-    <circle cx="278" cy="544" r="10" fill="#f14611"/>
-    <text class="num" x="278" y="548" text-anchor="middle">6</text>
     <text class="lbl" x="200" y="602" text-anchor="middle">exit 0: all intact</text>
     <text class="lbl" x="200" y="618" text-anchor="middle">exit 1: broken or tampered</text>
     <text class="lbl" x="200" y="634" text-anchor="middle">or missing evidence</text>
-    <circle cx="278" cy="642" r="10" fill="#f14611"/>
-    <text class="num" x="278" y="646" text-anchor="middle">7</text>
+    <circle cx="283" cy="276" r="10" fill="#f14611"/>
+    <text class="num" x="283" y="280" text-anchor="middle">4</text>
+    <circle cx="283" cy="358" r="10" fill="#f14611"/>
+    <text class="num" x="283" y="362" text-anchor="middle">5</text>
+    <circle cx="283" cy="544" r="10" fill="#f14611"/>
+    <text class="num" x="283" y="548" text-anchor="middle">8</text>
+    <circle cx="317" cy="642" r="10" fill="#f14611"/>
+    <text class="num" x="317" y="646" text-anchor="middle">9</text>
   </g>
 </svg>

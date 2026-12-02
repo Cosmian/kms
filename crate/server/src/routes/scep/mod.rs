@@ -19,8 +19,6 @@ mod ca_caps;
 mod ca_cert;
 mod pki_operation;
 
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, HttpResponse, routes,
     web::{Data, Payload, Query},
@@ -53,7 +51,7 @@ fn bad_request(message: &str) -> HttpResponse {
 #[get("/scep/pkiclient.exe")]
 pub(crate) async fn scep_get(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     query: Query<ScepQuery>,
 ) -> KResult<HttpResponse> {
     if !kms.params.scep.enabled {
@@ -83,7 +81,7 @@ pub(crate) async fn scep_get(
 #[post("/scep/pkiclient.exe")]
 pub(crate) async fn scep_post(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     query: Query<ScepQuery>,
     payload: Payload,
 ) -> KResult<HttpResponse> {

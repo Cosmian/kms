@@ -160,6 +160,25 @@ kms_init_env() {
   export VARIANT VARIANT_NAME LINK
 }
 
+# Validate the --variant/--link values parsed by packaging scripts that own their argument loop.
+# Usage: require_variant_link <variant> <link>
+require_variant_link() {
+  case "$1" in
+    fips | non-fips) : ;;
+    *)
+      echo "Error: --variant must be 'fips' or 'non-fips'" >&2
+      exit 1
+      ;;
+  esac
+  case "$2" in
+    static | dynamic) : ;;
+    *)
+      echo "Error: --link must be 'static' or 'dynamic'" >&2
+      exit 1
+      ;;
+  esac
+}
+
 require_cmd() {
   local cmd="$1"
   shift || true
@@ -175,15 +194,16 @@ require_cmd() {
 has_cmd() { command -v "$1" >/dev/null 2>&1; }
 
 # Run a command, retrying on failure (transient network errors on CI runners: DNS, 5xx).
-# Usage: retry <command> [args...]   (3 attempts, 10 s then 20 s backoff)
+# Usage: [RETRY_ATTEMPTS=<n>] [RETRY_DELAY=<s>] retry <command> [args...]
+# Defaults: 3 attempts, 10 s then 20 s backoff (attempt k waits k * RETRY_DELAY seconds).
 retry() {
-  local attempt=1 max=3
+  local attempt=1 max="${RETRY_ATTEMPTS:-3}" delay="${RETRY_DELAY:-10}"
   until "$@"; do
     if [ "$attempt" -ge "$max" ]; then
       return 1
     fi
-    print_warning "'$1' failed (attempt ${attempt}/${max}); retrying in $((attempt * 10))s"
-    sleep $((attempt * 10))
+    print_warning "'$1' failed (attempt ${attempt}/${max}); retrying in $((attempt * delay))s"
+    sleep $((attempt * delay))
     attempt=$((attempt + 1))
   done
 }
@@ -284,16 +304,18 @@ wait_for_port() {
   done
 }
 
-# Retry a command once per second until it succeeds or the timeout expires.
+# Retry a command until it succeeds or the timeout expires.
+# Usage: [WAIT_INTERVAL=<s>] wait_for_command <timeout_sec> <command> [args...]
+# Polls once per second unless WAIT_INTERVAL says otherwise.
 wait_for_command() {
-  local timeout="$1"
+  local timeout="$1" interval="${WAIT_INTERVAL:-1}"
   shift
   local start now
   start=$(date +%s)
   while ! "$@"; do
     now=$(date +%s)
     [ $((now - start)) -ge "${timeout}" ] && return 1
-    sleep 1
+    sleep "${interval}"
   done
 }
 

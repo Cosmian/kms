@@ -82,16 +82,22 @@
   </g>
   <g id="labels">
     <text class="lbl" x="410" y="100" text-anchor="middle">Encrypt part 1: Init Indicator, parameters, Data</text>
-    <circle cx="142" cy="108" r="10" fill="#f14611"/>
-    <text class="num" x="142" y="112" text-anchor="middle">1</text>
+    <circle cx="98" cy="108" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="112" text-anchor="middle">1</text>
     <text class="lbl" x="410" y="144" text-anchor="middle">Ciphertext of part 1 + server-generated IV + Correlation Value</text>
+    <circle cx="722" cy="152" r="10" fill="#f14611"/>
+    <text class="num" x="722" y="156" text-anchor="middle">2</text>
     <text class="lbl" x="410" y="188" text-anchor="middle">Encrypt part 2: Correlation Value, Data</text>
-    <circle cx="142" cy="196" r="10" fill="#f14611"/>
-    <text class="num" x="142" y="200" text-anchor="middle">2</text>
+    <circle cx="98" cy="196" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="200" text-anchor="middle">3</text>
     <text class="lbl" x="410" y="232" text-anchor="middle">Ciphertext of part 2</text>
+    <circle cx="722" cy="240" r="10" fill="#f14611"/>
+    <text class="num" x="722" y="244" text-anchor="middle">4</text>
     <text class="lbl" x="410" y="276" text-anchor="middle">Encrypt last part: Correlation Value, Final Indicator, Data</text>
-    <circle cx="142" cy="284" r="10" fill="#f14611"/>
-    <text class="num" x="142" y="288" text-anchor="middle">3</text>
+    <circle cx="98" cy="284" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="288" text-anchor="middle">5</text>
     <text class="lbl" x="410" y="320" text-anchor="middle">Last ciphertext + authentication tag</text>
+    <circle cx="722" cy="328" r="10" fill="#f14611"/>
+    <text class="num" x="722" y="332" text-anchor="middle">6</text>
   </g>
 </svg>

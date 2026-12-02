@@ -98,7 +98,7 @@ use crate::{
                 encrypt_with_transit_key_put, rotate_transit_key, rotate_transit_key_put,
             },
         },
-        ssh, swagger,
+        ssh, support_bundle, swagger,
         ui_auth::{configure_auth_routes, get_ui_config},
     },
     socket_server::{SocketServer, SocketServerParams},
@@ -1552,7 +1552,7 @@ pub async fn prepare_kms_server(
             )
             .app_data(ui_session_cookie.clone())
             .app_data(login_as_limiter.clone())
-            .app_data(Data::new(kms_server_for_http.clone())) // Set the shared reference to the `KMS` instance.
+            .app_data(Data::from(kms_server_for_http.clone())) // Set the shared reference to the `KMS` instance.
             // 64 MB — realistic maximum for KMIP payloads including wrapped keys and certificates.
             // The previous 10 GB limit allowed unauthenticated clients to exhaust server RAM (DoS).
             .app_data(PayloadConfig::new(64 * 1024 * 1024))
@@ -1709,46 +1709,11 @@ pub async fn prepare_kms_server(
         }
 
         if enable_azure_ekm {
-            if kms_server.params.azure_ekm.disable_client_auth {
-                warn!(
-                    "Azure EKM client authentication is disabled, this should only be done in tests, and won't work for production environments."
-                );
-            }
-
-            let base_path = kms_server
-                .params
-                .azure_ekm
-                .path_prefix
-                .as_ref()
-                .map_or_else(
-                    // for unknown reasons, an "azure-ekm" base path will get compiled to "azure_ekm" in the binary, but underscores go against the path specs.
-                    || "/azureekm".to_owned(),
-                    |prefix| format!("/azureekm/{prefix}"),
-                );
-
-            info!("azure EKM API enabled at {}", base_path);
-
-            let azure_ekm_scope = web::scope(&base_path)
-                .app_data(azure_ekm::ekm_json_config())
-                .wrap(Condition::new(
-                    !kms_server.params.azure_ekm.disable_client_auth,
-                    ensure_auth_middleware(kms_server_for_http.clone(), use_cert_auth),
-                ))
-                .wrap(Condition::new(
-                    !kms_server.params.azure_ekm.disable_client_auth && use_cert_auth,
-                    from_fn(tls_auth_fn),
-                ))
-                .wrap(audit_middleware)
-                .wrap(
-                    // EKM is a server-to-server mTLS API: deny all browser cross-origin requests.
-                    Cors::default(),
-                )
-                .service(azure_ekm::get_proxy_info)
-                .service(azure_ekm::get_key_metadata)
-                .service(azure_ekm::wrap_key)
-                .service(azure_ekm::unwrap_key);
-
-            app = app.service(azure_ekm_scope);
+            app = app.service(azure_ekm::scope(
+                &kms_server_for_http,
+                use_cert_auth,
+                audit_middleware,
+            ));
         }
 
         #[cfg(feature = "non-fips")]
@@ -1963,6 +1928,7 @@ pub async fn prepare_kms_server(
                 "/kv-secrets{_:.*}",
                 "/hsm-status{_:.*}",
                 "/server-health{_:.*}",
+                "/support-bundle{_:.*}",
                 "/ssh-certificate{_:.*}",
                 "/ssh-ca{_:.*}",
                 "/generate-password{_:.*}",
@@ -2135,6 +2101,7 @@ pub async fn prepare_kms_server(
             .service(get_server_info)
             .service(get_hsm_status)
             .service(cluster::get_cluster_status)
+            .service(support_bundle::get_support_bundle)
             .service(access::get_current_user)
             .service(access::list_owned_objects)
             .service(access::list_access_rights_obtained)
@@ -2747,7 +2714,7 @@ mod tests {
         let allow_origin_of = async |cors: Cors, request: test::TestRequest| {
             let app = test::init_service(
                 App::new()
-                    .app_data(Data::new(kms.clone()))
+                    .app_data(Data::from(kms.clone()))
                     .service(web::scope("/ms_dke").wrap(cors).service(ms_dke::decrypt)),
             )
             .await;
@@ -2926,7 +2893,7 @@ mod tests {
         let auth = TestAuthStack::new(Some(live_auth_verifier().await)).await;
         let app = test::init_service(
             App::new()
-                .app_data(Data::new(Arc::clone(&auth.kms)))
+                .app_data(Data::from(Arc::clone(&auth.kms)))
                 .app_data(Data::new(test_ui_session_cookie()))
                 .route("/test-login", web::post().to(login))
                 .service(web::scope("/ui").service(wrap_native_auth(
@@ -3009,7 +2976,7 @@ mod tests {
 
         let auth = TestAuthStack::new(Some(live_auth_verifier().await)).await;
         let app = test::init_service(
-            App::new().app_data(Data::new(auth.kms.clone())).service(
+            App::new().app_data(Data::from(auth.kms.clone())).service(
                 kv_scope("/v1/kv", kv::configure_routes, true, &auth.stack())
                     .guard(kv::mount_guard("/v1/kv")),
             ),
@@ -3062,7 +3029,7 @@ mod tests {
             .expect("test KMS");
         let app = test::init_service(
             App::new()
-                .app_data(Data::new(kms))
+                .app_data(Data::from(kms))
                 .service(public_endpoints(&["http://ui.example".to_owned()])),
         )
         .await;
@@ -3138,7 +3105,7 @@ mod tests {
         let auth = TestAuthStack::new(None).await;
         let app = test::init_service(
             App::new()
-                .app_data(Data::new(auth.kms.clone()))
+                .app_data(Data::from(auth.kms.clone()))
                 .app_data(Data::new(test_ui_session_cookie()))
                 .route("/login", web::post().to(login))
                 .service(

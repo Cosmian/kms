@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, HttpResponse, get,
     web::{Data, Path, Query},
@@ -46,7 +44,7 @@ pub(crate) struct CrlQueryParams {
 #[get("/certificates/{issuer_id}/crl")]
 pub(crate) async fn get_crl(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     path: Path<String>,
     query: Query<CrlQueryParams>,
 ) -> KResult<HttpResponse> {
@@ -116,10 +114,7 @@ pub(crate) async fn get_crl(
 /// **HTTP caching**: responses include `Cache-Control: public, max-age=N` (derived from
 /// `nextUpdate − 60s`) and `Last-Modified` headers so relying parties can cache the CRL.
 #[get("/public/certificates/{issuer_id}/crl")]
-pub(crate) async fn get_crl_public(
-    kms: Data<Arc<KMS>>,
-    path: Path<String>,
-) -> KResult<HttpResponse> {
+pub(crate) async fn get_crl_public(kms: Data<KMS>, path: Path<String>) -> KResult<HttpResponse> {
     let issuer_id = path.into_inner();
 
     info!(

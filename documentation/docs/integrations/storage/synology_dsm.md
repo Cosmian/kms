@@ -187,7 +187,7 @@ mise run test:synology_dsm --variant non-fips
 ### GitHub Actions CI
 
 The Synology DSM simulation is included in the CI matrix in
-`.github/workflows/test_all.yml` under the `synology_dsm` job (non-FIPS only):
+`.github/workflows/test-all.yml` under the `synology_dsm` job (non-FIPS only):
 
 ```yaml
 matrix:

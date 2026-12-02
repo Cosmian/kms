@@ -48,6 +48,7 @@ import MacComputeForm from "./actions/MAC/MacCompute";
 import MacVerifyForm from "./actions/MAC/MacVerify";
 import HsmStatus from "./actions/Objects/HsmStatus";
 import ServerHealth from "./actions/Objects/ServerHealth";
+import SupportBundle from "./actions/Objects/SupportBundle";
 import KvSecrets from "./actions/Secrets/KvSecrets";
 import GeneratePassword from "./actions/Secrets/GeneratePassword";
 import SshCa from "./actions/Secrets/SshCa";
@@ -107,7 +108,6 @@ type AppContentProps = {
 };
 
 const LS_DARKMODE_KEY = "darkMode";
-const initialDarkMode = localStorage.getItem(LS_DARKMODE_KEY);
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
@@ -144,10 +144,6 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
     const [authMethod, setAuthMethod] = useState<AuthMethod>(undefined);
     const [configuredMethods, setConfiguredMethods] = useState<AuthMethod[]>([]);
     const [loginError, setLoginError] = useState<string | undefined>(undefined);
-
-    useEffect(() => {
-        setIsDarkMode(initialDarkMode == "true" ? true : false);
-    }, [setIsDarkMode]);
 
     useEffect(() => {
         localStorage.setItem(LS_DARKMODE_KEY, JSON.stringify(isDarkMode));
@@ -475,6 +471,9 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="kv-secrets" element={<KvSecrets />} />
                         </Route>
                         <Route path="server-health" element={<ServerHealth />} />
+                        <Route element={<FeatureRoute feature="crypto_officer" />}>
+                            <Route path="support-bundle" element={<SupportBundle />} />
+                        </Route>
                         <Route path="ssh-certificate" element={<SshCertificate />} />
                         <Route path="ssh-ca" element={<SshCa />} />
                         <Route path="generate-password" element={<GeneratePassword />} />
@@ -528,7 +527,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
 };
 
 function App() {
-    const [isDarkMode, setIsDarkMode] = useState(false);
+    const [isDarkMode, setIsDarkMode] = useState(() => localStorage.getItem(LS_DARKMODE_KEY) === "true");
     const [isWasmReady, setIsWasmReady] = useState(false);
     const [wasmError, setWasmError] = useState(false);
     const branding = useBranding();

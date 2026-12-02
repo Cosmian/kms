@@ -13,6 +13,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -111,36 +112,54 @@
     <text class="s" x="718" y="84" text-anchor="middle">(e.g. AI agent)</text>
   </g>
   <g id="labels">
-    <rect x="117.2" y="115" width="175.6" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="205" y="128" text-anchor="middle">1a. Configure KeyManager</text>
-    <rect x="17.15" y="131" width="375.7" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="205" y="144" text-anchor="middle">KMIP Locate (x-spire-server-id, x-spire-trust-domain)</text>
-    <rect x="82.7" y="147" width="244.6" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="205" y="160" text-anchor="middle">→ recover existing keys on restart</text>
+    <rect x="117.2" y="109" width="175.6" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="122" text-anchor="middle">Configure KeyManager</text>
+    <rect x="17.15" y="125" width="375.7" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="138" text-anchor="middle">KMIP Locate (x-spire-server-id, x-spire-trust-domain)</text>
+    <rect x="82.7" y="141" width="244.6" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="154" text-anchor="middle">→ recover existing keys on restart</text>
+    <circle cx="329.5" cy="168" r="10" fill="#f14611"/>
+    <text class="num" x="329.5" y="172" text-anchor="middle">1</text>
     <text class="lbl" x="205.0" y="204" text-anchor="middle">[] (empty on first start)</text>
-    <rect x="145" y="235" width="196.3" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="243.15" y="248" text-anchor="middle">1b. GenerateKey (x509-CA-A)</text>
-    <rect x="100.15" y="251" width="286" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="243.15" y="264" text-anchor="middle">KMIP CreateKeyPair (EC P-256) + Activate</text>
-    <rect x="7" y="267" width="472.3" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="243.15" y="280" text-anchor="middle">+ custom attrs: x-spire-server-id, x-spire-key-id, x-spire-key-type</text>
+    <circle cx="80.5" cy="212" r="10" fill="#f14611"/>
+    <text class="num" x="80.5" y="216" text-anchor="middle">2</text>
+    <rect x="145" y="229" width="196.3" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="243.15" y="242" text-anchor="middle">GenerateKey (x509-CA-A)</text>
+    <rect x="100.15" y="245" width="286" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="243.15" y="258" text-anchor="middle">KMIP CreateKeyPair (EC P-256) + Activate</text>
+    <rect x="7" y="261" width="472.3" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="243.15" y="274" text-anchor="middle">+ custom attrs: x-spire-server-id, x-spire-key-id, x-spire-key-type</text>
+    <circle cx="329.5" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="329.5" y="292" text-anchor="middle">3</text>
     <rect x="103.4" y="311" width="203.2" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="205" y="324" text-anchor="middle">PrivateKeyUID + PublicKeyUID</text>
-    <rect x="144.8" y="355" width="120.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="205" y="368" text-anchor="middle">1c. GetPublicKey</text>
-    <rect x="37.85" y="371" width="334.3" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="205" y="384" text-anchor="middle">KMIP Get (transparent key format, PublicKeyUID)</text>
+    <circle cx="80.5" cy="332" r="10" fill="#f14611"/>
+    <text class="num" x="80.5" y="336" text-anchor="middle">4</text>
+    <rect x="144.8" y="349" width="120.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="362" text-anchor="middle">GetPublicKey</text>
+    <rect x="37.85" y="365" width="334.3" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="378" text-anchor="middle">KMIP Get (transparent key format, PublicKeyUID)</text>
+    <circle cx="329.5" cy="392" r="10" fill="#f14611"/>
+    <text class="num" x="329.5" y="396" text-anchor="middle">5</text>
     <text class="lbl" x="205.0" y="428" text-anchor="middle">DER-encoded PKIX public key</text>
-    <text class="nt" x="410" y="490" text-anchor="middle">2. SPIRE Agent attests</text>
+    <circle cx="80.5" cy="436" r="10" fill="#f14611"/>
+    <text class="num" x="80.5" y="440" text-anchor="middle">6</text>
+    <text class="nt" x="410" y="490" text-anchor="middle">SPIRE Agent attests</text>
     <text class="nt" x="410" y="506" text-anchor="middle">(join_token / x509pop / k8s_psat)</text>
     <rect x="509.95" y="527" width="210.1" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="615" y="540" text-anchor="middle">3. Workload API (unix socket)</text>
+<text class="lbl" x="615" y="540" text-anchor="middle">Workload API (unix socket)</text>
     <rect x="513.4" y="543" width="203.2" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="615" y="556" text-anchor="middle">fetch X.509-SVID or JWT-SVID</text>
-    <rect x="75.8" y="587" width="258.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="205" y="600" text-anchor="middle">4. SignData (SVID signing, periodic)</text>
-    <rect x="58.55" y="603" width="292.9" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="205" y="616" text-anchor="middle">KMIP Sign (DigestedData, ECDSAWithSHA256)</text>
+    <circle cx="490.5" cy="564" r="10" fill="#f14611"/>
+    <text class="num" x="490.5" y="568" text-anchor="middle">7</text>
+    <rect x="75.8" y="581" width="258.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="594" text-anchor="middle">SignData (SVID signing, periodic)</text>
+    <rect x="58.55" y="597" width="292.9" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="205" y="610" text-anchor="middle">KMIP Sign (DigestedData, ECDSAWithSHA256)</text>
+    <circle cx="329.5" cy="624" r="10" fill="#f14611"/>
+    <text class="num" x="329.5" y="628" text-anchor="middle">8</text>
     <text class="lbl" x="205.0" y="660" text-anchor="middle">ECDSA signature</text>
+    <circle cx="80.5" cy="668" r="10" fill="#f14611"/>
+    <text class="num" x="80.5" y="672" text-anchor="middle">9</text>
   </g>
 </svg>
