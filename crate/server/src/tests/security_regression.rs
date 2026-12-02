@@ -1880,3 +1880,149 @@ async fn test_non_fips_create_key_pair_rejects_system_tags() -> KResult<()> {
         "CoverCrypt CreateKeyPair must reject `_`-prefixed tags"
     );
     Ok(())
+}
+
+/// Step 4 (#1544): raw KMIP `Create(FPE_FF1)` without tags still receives the mutable `fpe-ff1`
+/// discovery label (and `_kk`, with no `_fpe_ff1` protected marker), `Locate` finds it, and
+/// removing `fpe-ff1` does not affect FPE encryption or decryption.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_fpe_ff1_mutable_discovery_tag_and_crypto_independence() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::CryptographicUsageMask,
+        kmip_2_1::{
+            extra::tagging::SYSTEM_TAG_SYMMETRIC_KEY,
+            kmip_attributes::Attributes,
+            kmip_objects::ObjectType,
+            kmip_operations::{Create, Locate},
+            kmip_types::KeyFormatType,
+        },
+        time_normalize,
+    };
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("fpe_owner@example.com");
+
+    // Raw KMIP Create without any client-supplied tags.
+    let create_req = Create {
+        object_type: ObjectType::SymmetricKey,
+        attributes: Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::FPE_FF1),
+            cryptographic_length: Some(256),
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+            ),
+            key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+            object_type: Some(ObjectType::SymmetricKey),
+            activation_date: Some(time_normalize()?),
+            ..Attributes::default()
+        },
+        protection_storage_masks: None,
+    };
+    let created = kms.create(create_req, &owner).await?;
+    let uid = created.unique_identifier.to_string();
+
+    let tags = kms.database.retrieve_tags(&uid).await?;
+    assert!(tags.contains("fpe-ff1"), "missing fpe-ff1 stamp: {tags:?}");
+    assert!(tags.contains(SYSTEM_TAG_SYMMETRIC_KEY));
+    assert!(!tags.contains("_fpe_ff1"));
+
+    // Locate by `fpe-ff1` finds the key.
+    let mut filter = Attributes::default();
+    filter.set_tags(VENDOR_ID_COSMIAN, ["fpe-ff1"])?;
+    let located = kms
+        .locate(
+            Locate {
+                attributes: filter,
+                ..Locate::default()
+            },
+            &owner,
+        )
+        .await?;
+    assert_eq!(located.located_items, Some(1));
+
+    // Remove the mutable `fpe-ff1` label and verify FPE Encrypt/Decrypt still succeeds.
+    let owm = kms
+        .database
+        .retrieve_object(&uid)
+        .await?
+        .expect("FPE key exists");
+    let mut stripped = tags;
+    stripped.remove("fpe-ff1");
+    kms.database
+        .update_object(&uid, owm.object(), owm.attributes(), Some(&stripped))
+        .await?;
+    assert!(!kms.database.retrieve_tags(&uid).await?.contains("fpe-ff1"));
+
+    let plaintext = b"1234567890123456";
+    let enc = kms
+        .encrypt(
+            Encrypt {
+                unique_identifier: Some(created.unique_identifier.clone()),
+                cryptographic_parameters: Some(CryptographicParameters {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::FPE_FF1),
+                    ..Default::default()
+                }),
+                data: Some(plaintext.as_slice().into()),
+                i_v_counter_nonce: Some(b"tweak123".as_slice().into()),
+                ..Default::default()
+            },
+            &owner,
+        )
+        .await?;
+    let ct = enc.data.expect("FPE ciphertext");
+    assert_eq!(ct.len(), plaintext.len());
+
+    let dec = kms
+        .decrypt(
+            Decrypt {
+                unique_identifier: Some(created.unique_identifier),
+                cryptographic_parameters: Some(CryptographicParameters {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::FPE_FF1),
+                    ..Default::default()
+                }),
+                data: Some(ct.to_vec()),
+                i_v_counter_nonce: Some(b"tweak123".as_slice().into()),
+                ..Default::default()
+            },
+            &owner,
+        )
+        .await?;
+    assert_eq!(dec.data.expect("FPE plaintext").as_slice(), plaintext);
+    Ok(())
+}
+
+/// Step 4 (#1544): `FPE_FF1` key creation remains refused in FIPS builds.
+#[cfg(not(feature = "non-fips"))]
+#[tokio::test]
+async fn test_fpe_ff1_create_refused_in_fips() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::CryptographicUsageMask,
+        kmip_2_1::{
+            kmip_attributes::Attributes, kmip_objects::ObjectType, kmip_operations::Create,
+            kmip_types::KeyFormatType,
+        },
+    };
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("fpe_fips@example.com");
+    let create_req = Create {
+        object_type: ObjectType::SymmetricKey,
+        attributes: Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::FPE_FF1),
+            cryptographic_length: Some(256),
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+            ),
+            key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+            object_type: Some(ObjectType::SymmetricKey),
+            ..Attributes::default()
+        },
+        protection_storage_masks: None,
+    };
+    assert!(
+        kms.create(create_req, &owner).await.is_err(),
+        "FPE_FF1 creation must remain refused in FIPS mode"
+    );
+    Ok(())
+}
