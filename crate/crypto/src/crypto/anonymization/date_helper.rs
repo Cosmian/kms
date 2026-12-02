@@ -1,9 +1,9 @@
-use std::str::FromStr;
-
 use time::{OffsetDateTime, error::ComponentRange, format_description::well_known::Rfc3339};
 
 use super::AnoError;
 
+#[derive(strum::EnumString)]
+#[strum(parse_err_ty = AnoError, parse_err_fn = unknown_time_unit)]
 pub enum TimeUnit {
     Second,
     Minute,
@@ -13,22 +13,8 @@ pub enum TimeUnit {
     Year,
 }
 
-impl FromStr for TimeUnit {
-    type Err = AnoError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "Second" => Ok(Self::Second),
-            "Minute" => Ok(Self::Minute),
-            "Hour" => Ok(Self::Hour),
-            "Day" => Ok(Self::Day),
-            "Month" => Ok(Self::Month),
-            "Year" => Ok(Self::Year),
-            _ => Err(AnoError::AnonymizationError(format!(
-                "Unknown time unit {value}"
-            ))),
-        }
-    }
+fn unknown_time_unit(value: &str) -> AnoError {
+    AnoError::AnonymizationError(format!("Unknown time unit {value}"))
 }
 
 /// Parses an RFC3339 date string.

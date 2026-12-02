@@ -31,6 +31,7 @@ non-fips = [
   "dep:rand_chacha",
   "dep:rand_distr",
   "dep:sha2",
+  "dep:strum",
   "dep:k256",
   "dep:num-traits",
   "dep:pgp",
@@ -66,6 +67,7 @@ rust-ini = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true, optional = true }
+strum = { workspace = true, features = ["derive"], optional = true }
 thiserror = { workspace = true }
 time = { workspace = true, features = ["formatting", "parsing", "macros"] }
 uuid = { workspace = true }
