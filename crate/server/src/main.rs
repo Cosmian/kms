@@ -109,6 +109,13 @@ fn main() {
 }
 
 async fn run() -> KResult<()> {
+    // Early dispatch: "upgrade" replaces the installed package by a newer signed release. It runs
+    // before `.env` loading so that a stray `.env` cannot point it at another database than the
+    // one `cosmian_kms.service` uses.
+    if std::env::args().nth(1).as_deref() == Some("upgrade") {
+        return cosmian_kms_server::upgrade::run_upgrade().await;
+    }
+
     // Load variable from a .env file
     dotenv().ok();
 

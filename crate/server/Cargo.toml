@@ -118,6 +118,7 @@ openssl-sys = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry-otlp = { workspace = true }
 opentelemetry_sdk = { workspace = true }
+percent-encoding = { workspace = true }
 proteccio_pkcs11_loader = { workspace = true }
 regex = { workspace = true, features = ["std", "unicode-perl", "unicode-case"] }
 reqwest = { workspace = true, features = [ # Remove "default" which includes rustls

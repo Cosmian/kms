@@ -1831,6 +1831,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
+ "percent-encoding",
  "proteccio_pkcs11_loader",
  "regex",
  "reqwest 0.12.28",

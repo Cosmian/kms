@@ -13,6 +13,7 @@ pub mod routes;
 pub mod socket_server;
 pub mod start_kms_server;
 pub mod tls_config;
+pub mod upgrade;
 #[cfg(windows)]
 pub mod windows_service;
 
