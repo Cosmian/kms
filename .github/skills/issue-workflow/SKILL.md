@@ -87,7 +87,7 @@ This extends `AGENTS.md` §5 step 1. Run all lines that apply:
 
 Follow `AGENTS.md` §6.
 
-- New or changed user-visible behavior → run `/docs-writer` for the page under `documentation/docs/` using the outline approved in step 3. Add or update the entry in `documentation/docs/SUMMARY.md`. Integrations also need a README row.
+- New or changed user-visible behavior → run `/docs-writer` for the page under `documentation/docs/` using the outline approved in step 3. Add or update the entry in both `documentation/docs/SUMMARY.md` and `documentation/nav.yml` (same order). Integrations also need a README row.
 - CLI flag or server config change: the `generate-docs` pre-commit hook regenerates the CLI and config reference. Commit the regenerated files.
 - Public Rust items: `///` docs per `AGENTS.md` §4.
 - UI strings: update every locale bundle under `ui/src/i18n/` (`i18n.instructions.md`).

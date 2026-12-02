@@ -1,7 +1,7 @@
 import { Button, Card, Checkbox, Form, Input, Select, Space } from "antd";
-import React, { useEffect, useRef, useState } from "react";
+import React from "react";
 import { useTranslation } from "react-i18next";
-import { useAuth } from "../../contexts/useAuth";
+import { useActionState } from "../../hooks/useActionState";
 import { sendKmipRequest } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
 
@@ -18,42 +18,29 @@ type CreateResponse = {
 
 const FpeKeyCreateForm: React.FC = () => {
     const [form] = Form.useForm<FpeKeyCreateFormData>();
-    const [res, setRes] = useState<undefined | string>(undefined);
-    const [isLoading, setIsLoading] = useState(false);
-    const { serverUrl } = useAuth();
+    const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
-    const responseRef = useRef<HTMLDivElement>(null);
 
-    useEffect(() => {
-        if (res && responseRef.current) {
-            responseRef.current.scrollIntoView({ behavior: "smooth" });
-        }
-    }, [res]);
-
-    const onFinish = async (values: FpeKeyCreateFormData) => {
-        setIsLoading(true);
-        setRes(undefined);
-        try {
-            const w = wasm as unknown as {
-                create_fpe_key_ttlv_request?: (keyId: string | undefined, tags: string[], sensitive: boolean) => object;
-            };
-            if (!w.create_fpe_key_ttlv_request) {
-                setRes(`${t("common:errorPrefix")}${t("fpeKeysCreate.wasmUnavailable")}`);
-                return;
+    const onFinish = (values: FpeKeyCreateFormData) =>
+        execute(async () => {
+            try {
+                const w = wasm as unknown as {
+                    create_fpe_key_ttlv_request?: (keyId: string | undefined, tags: string[], sensitive: boolean) => object;
+                };
+                if (!w.create_fpe_key_ttlv_request) {
+                    return `${t("common:errorPrefix")}${t("fpeKeysCreate.wasmUnavailable")}`;
+                }
+                const request = w.create_fpe_key_ttlv_request(values.keyId, values.tags, values.sensitive);
+                const result_str = await sendKmipRequest(request, serverUrl);
+                if (result_str) {
+                    const result: CreateResponse = await wasm.parse_create_ttlv_response(result_str);
+                    return t("fpeKeysCreate.created", { id: result.UniqueIdentifier });
+                }
+            } catch (e) {
+                console.error("Error creating FPE key:", e);
+                return `${t("common:errorPrefix")}${t("fpeKeysCreate.createError", { error: e })}`;
             }
-            const request = w.create_fpe_key_ttlv_request(values.keyId, values.tags, values.sensitive);
-            const result_str = await sendKmipRequest(request, serverUrl);
-            if (result_str) {
-                const result: CreateResponse = await wasm.parse_create_ttlv_response(result_str);
-                setRes(t("fpeKeysCreate.created", { id: result.UniqueIdentifier }));
-            }
-        } catch (e) {
-            setRes(`${t("common:errorPrefix")}${t("fpeKeysCreate.createError", { error: e })}`);
-            console.error("Error creating FPE key:", e);
-        } finally {
-            setIsLoading(false);
-        }
-    };
+        });
 
     return (
         <div className="p-6">

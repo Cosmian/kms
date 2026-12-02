@@ -92,10 +92,12 @@
     <text class="num" x="78" y="324" text-anchor="middle">4</text>
     <text class="lbl" x="320" y="364" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Seal the generation, start a new one</text>
     <text class="lbl" x="320" y="380" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">first row: audit:reanchor</text>
-    <circle cx="78" cy="388" r="10" fill="#f14611"/>
-    <text class="num" x="78" y="392" text-anchor="middle">5</text>
     <text class="zl" x="16" y="351">OPT</text>
     <text class="s" x="53.2" y="351" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[a row is corrupted]</text>
+    <circle cx="78" cy="388" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="392" text-anchor="middle">5</text>
     <text class="lbl" x="144" y="430" text-anchor="start">Start serving traffic</text>
+    <circle cx="78" cy="418" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="422" text-anchor="middle">6</text>
   </g>
 </svg>

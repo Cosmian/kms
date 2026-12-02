@@ -1,7 +1,6 @@
 //! Encrypt
 //! ----------------
 //! KMS uses this API to encrypt data using a key in an external key manager.
-use std::sync::Arc;
 
 use actix_web::{
     HttpRequest, HttpResponse, post,
@@ -182,7 +181,7 @@ pub(crate) async fn encrypt(
     req_http: HttpRequest,
     key_id: Path<String>,
     request: Json<EncryptRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let request = request.into_inner();
     let key_id = key_id.into_inner();
@@ -193,7 +192,6 @@ pub(crate) async fn encrypt(
         request.requestMetadata.awsPrincipalArn
     );
     debug!("encrypt request: {}", request.requestMetadata);
-    let kms = kms.into_inner();
     match encrypt_inner(req_http, request, key_id, &kms)
         .await
         .map(Json)
@@ -207,7 +205,7 @@ pub(crate) async fn encrypt_inner(
     _req_http: HttpRequest,
     request: EncryptRequest,
     key_id_or_tags: String,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<EncryptResponse> {
     // The request is trusted because it passed SigV4 verification (see `Sigv4MWare`).
     // The operation runs as the reserved `AWS_XKS_SERVICE_USER`, which holds a least-privilege

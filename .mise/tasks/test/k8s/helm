@@ -44,23 +44,33 @@ helm template cosmian-kms "${CHART_DIR}" \
   --set "ingress.hosts[0].paths[0].pathType=Prefix" |
   grep -c "^---" >/dev/null
 
-# 4b. Update strategy: absent by default, rendered when set
+# 4b. Update strategy: Recreate by default, RollingUpdate on request
 echo "Running helm template (update strategy)..."
 strategy_default=$(helm template cosmian-kms "${CHART_DIR}" -s templates/deployment.yaml)
-strategy_recreate=$(helm template cosmian-kms "${CHART_DIR}" -s templates/deployment.yaml \
-  --set strategy.type=Recreate)
-if grep -q '^  strategy:' <<<"${strategy_default}"; then
-  echo "ERROR: default render must not set a Deployment strategy" >&2
-  exit 1
-fi
-grep -q '^    type: Recreate' <<<"${strategy_recreate}" || {
-  echo "ERROR: --set strategy.type=Recreate did not render the strategy" >&2
+strategy_rolling=$(helm template cosmian-kms "${CHART_DIR}" -s templates/deployment.yaml \
+  --set strategy.type=RollingUpdate)
+grep -q '^    type: Recreate' <<<"${strategy_default}" || {
+  echo "ERROR: default render must use the Recreate strategy" >&2
   exit 1
 }
-grep -q '^    rollingUpdate: null' <<<"${strategy_recreate}" || {
+grep -q '^    rollingUpdate: null' <<<"${strategy_default}" || {
   echo "ERROR: strategy.type=Recreate must clear the defaulted rollingUpdate block" >&2
   exit 1
 }
+grep -q '^    type: RollingUpdate' <<<"${strategy_rolling}" || {
+  echo "ERROR: --set strategy.type=RollingUpdate did not render the strategy" >&2
+  exit 1
+}
+strategy_surge=$(helm template cosmian-kms "${CHART_DIR}" -s templates/deployment.yaml \
+  --set strategy.rollingUpdate.maxUnavailable=0)
+if grep -q 'maxUnavailable' <<<"${strategy_surge}"; then
+  echo "ERROR: a rollingUpdate override must be ignored with the default Recreate strategy" >&2
+  exit 1
+fi
+if grep -q 'rollingUpdate: null' <<<"${strategy_rolling}"; then
+  echo "ERROR: strategy.type=RollingUpdate must not clear the rollingUpdate block" >&2
+  exit 1
+fi
 
 # 5. Template with HPA and PDB disabled (minimal footprint)
 echo "Running helm template (minimal: no HPA, no PDB)..."

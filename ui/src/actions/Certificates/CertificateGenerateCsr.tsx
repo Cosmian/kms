@@ -44,8 +44,7 @@ const CertificateGenerateCsrForm: React.FC = () => {
     useEffect(() => {
         try {
             // Same enumeration as the Certify page; the KEM algorithms cannot sign a CSR and RSA 1024 is too weak.
-            const w = wasm as unknown as { get_certificate_algorithms?: () => AlgoOption[] };
-            const options = w.get_certificate_algorithms ? w.get_certificate_algorithms() : [];
+            const options = wasm.get_certificate_algorithms() as AlgoOption[];
             setAlgorithmOptions(options.filter((option) => !option.value.includes("kem") && option.value !== "rsa1024"));
         } catch (e) {
             console.error("Error loading certificate algorithms from WASM:", e);

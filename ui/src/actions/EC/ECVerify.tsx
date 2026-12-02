@@ -73,7 +73,7 @@ const ECVerifyForm: React.FC = () => {
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const response = await wasmClient.parse_signature_verify_ttlv_response(result_str);
-                const respObj = response as unknown as Record<string, unknown>;
+                const respObj = response as Record<string, unknown>;
                 const validityRaw = respObj.ValidityIndicator ?? respObj.validity_indicator ?? respObj.validityIndicator;
                 const validity = typeof validityRaw === "string" ? validityRaw : String(validityRaw ?? "Unknown");
                 return t("ecVerify.validity", { validity });
@@ -101,16 +101,11 @@ const ECVerifyForm: React.FC = () => {
                             <FormUploadDragger
                                 beforeUpload={(file) => {
                                     form.setFieldValue("dataFileName", file.name);
-                                    const reader = new FileReader();
-                                    reader.onload = (e) => {
-                                        const arrayBuffer = e.target?.result;
-                                        if (arrayBuffer && arrayBuffer instanceof ArrayBuffer) {
-                                            const bytes = new Uint8Array(arrayBuffer);
-                                            setDataBytes(bytes);
-                                            form.setFieldsValue({ dataFile: bytes });
-                                        }
-                                    };
-                                    reader.readAsArrayBuffer(file);
+                                    void file.arrayBuffer().then((arrayBuffer) => {
+                                        const bytes = new Uint8Array(arrayBuffer);
+                                        setDataBytes(bytes);
+                                        form.setFieldsValue({ dataFile: bytes });
+                                    });
                                     return false;
                                 }}
                                 maxCount={1}
@@ -128,16 +123,11 @@ const ECVerifyForm: React.FC = () => {
                             <FormUploadDragger
                                 beforeUpload={(file) => {
                                     form.setFieldValue("signatureFileName", file.name);
-                                    const reader = new FileReader();
-                                    reader.onload = (e) => {
-                                        const arrayBuffer = e.target?.result;
-                                        if (arrayBuffer && arrayBuffer instanceof ArrayBuffer) {
-                                            const bytes = new Uint8Array(arrayBuffer);
-                                            setSigBytes(bytes);
-                                            form.setFieldsValue({ signatureFile: bytes });
-                                        }
-                                    };
-                                    reader.readAsArrayBuffer(file);
+                                    void file.arrayBuffer().then((arrayBuffer) => {
+                                        const bytes = new Uint8Array(arrayBuffer);
+                                        setSigBytes(bytes);
+                                        form.setFieldsValue({ signatureFile: bytes });
+                                    });
                                     return false;
                                 }}
                                 maxCount={1}

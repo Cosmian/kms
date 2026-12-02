@@ -38,7 +38,7 @@ pub struct LocateObjectsAction {
     #[clap(
         long = "algorithm",
         short = 'a',
-        value_parser = CryptographicAlgorithmParser,
+        value_parser = IterParser::<CryptographicAlgorithm>::new(),
         verbatim_doc_comment
     )]
     pub(crate) cryptographic_algorithm: Option<CryptographicAlgorithm>,
@@ -57,7 +57,7 @@ pub struct LocateObjectsAction {
     /// Running the locate sub-command with a wrong value will list all the possible values.
     /// e.g. `ckms locate --key-format-type WRONG`
     #[clap(long = "key-format-type", short = 'f',
-        value_parser = KeyFormatTypeParser,verbatim_doc_comment)]
+        value_parser = IterParser::<KeyFormatType>::new(),verbatim_doc_comment)]
     pub(crate) key_format_type: Option<KeyFormatType>,
 
     /// Object type (case insensitive)
@@ -74,7 +74,7 @@ pub struct LocateObjectsAction {
     /// * `PGPKey`
     /// * `CertificateRequest`
     #[clap(long, short = 'o',
-        value_parser = ObjectTypeParser,verbatim_doc_comment)]
+        value_parser = IterParser::<ObjectType>::new(),verbatim_doc_comment)]
     pub(crate) object_type: Option<ObjectType>,
 
     /// Locate an object which has a link to this public key id.
@@ -130,96 +130,27 @@ impl LocateObjectsAction {
     }
 }
 
-/// Parse a string entered by the user into a `CryptographicAlgorithm`
-#[derive(Clone)]
-struct CryptographicAlgorithmParser;
+/// Case-insensitive clap parser for any enum that is iterable and displayable;
+/// on failure the error lists every accepted value.
+struct IterParser<T>(std::marker::PhantomData<fn() -> T>);
 
-impl clap::builder::TypedValueParser for CryptographicAlgorithmParser {
-    type Value = CryptographicAlgorithm;
-
-    fn parse_ref(
-        &self,
-        cmd: &clap::Command,
-        arg: Option<&clap::Arg>,
-        value: &std::ffi::OsStr,
-    ) -> Result<Self::Value, clap::Error> {
-        CryptographicAlgorithm::iter()
-            .find(|algo| {
-                OsString::from(algo.to_string().to_lowercase()) == value.to_ascii_lowercase()
-            })
-            .ok_or_else(|| {
-                let mut err = clap::Error::new(ErrorKind::ValueValidation).with_cmd(cmd);
-                if let Some(arg) = arg {
-                    err.insert(
-                        ContextKind::InvalidArg,
-                        ContextValue::String(arg.to_string()),
-                    );
-                }
-                err.insert(
-                    ContextKind::InvalidValue,
-                    ContextValue::String(value.to_string_lossy().to_string()),
-                );
-                err.insert(
-                    ContextKind::SuggestedValue,
-                    ContextValue::Strings(
-                        CryptographicAlgorithm::iter()
-                            .map(|algo| algo.to_string())
-                            .collect::<Vec<String>>(),
-                    ),
-                );
-                err
-            })
+impl<T> IterParser<T> {
+    const fn new() -> Self {
+        Self(std::marker::PhantomData)
     }
 }
 
-/// Parse a string entered by the user into a `KeyFormatType`
-#[derive(Clone)]
-struct KeyFormatTypeParser;
-
-impl clap::builder::TypedValueParser for KeyFormatTypeParser {
-    type Value = KeyFormatType;
-
-    fn parse_ref(
-        &self,
-        cmd: &clap::Command,
-        arg: Option<&clap::Arg>,
-        value: &std::ffi::OsStr,
-    ) -> Result<Self::Value, clap::Error> {
-        KeyFormatType::iter()
-            .find(|algo| {
-                OsString::from(algo.to_string().to_lowercase()) == value.to_ascii_lowercase()
-            })
-            .ok_or_else(|| {
-                let mut err = clap::Error::new(ErrorKind::ValueValidation).with_cmd(cmd);
-                if let Some(arg) = arg {
-                    err.insert(
-                        ContextKind::InvalidArg,
-                        ContextValue::String(arg.to_string()),
-                    );
-                }
-                err.insert(
-                    ContextKind::InvalidValue,
-                    ContextValue::String(value.to_string_lossy().to_string()),
-                );
-                err.insert(
-                    ContextKind::SuggestedValue,
-                    ContextValue::Strings(
-                        KeyFormatType::iter()
-                            .map(|algo| algo.to_string())
-                            .collect::<Vec<String>>(),
-                    ),
-                );
-                err
-            })
+impl<T> Clone for IterParser<T> {
+    fn clone(&self) -> Self {
+        Self::new()
     }
 }
 
-/// Parse a string entered by the user into a `ObjectType`
-#[derive(Clone)]
-struct ObjectTypeParser;
-
-impl clap::builder::TypedValueParser for ObjectTypeParser {
-    type Value = ObjectType;
+impl<T> clap::builder::TypedValueParser for IterParser<T>
+where
+    T: IntoEnumIterator + std::fmt::Display + Clone + Send + Sync + 'static,
+{
+    type Value = T;
 
     fn parse_ref(
         &self,
@@ -227,9 +158,9 @@ impl clap::builder::TypedValueParser for ObjectTypeParser {
         arg: Option<&clap::Arg>,
         value: &std::ffi::OsStr,
     ) -> Result<Self::Value, clap::Error> {
-        ObjectType::iter()
-            .find(|object_type| {
-                OsString::from(object_type.to_string().to_lowercase()) == value.to_ascii_lowercase()
+        T::iter()
+            .find(|item| {
+                OsString::from(item.to_string().to_lowercase()) == value.to_ascii_lowercase()
             })
             .ok_or_else(|| {
                 let mut err = clap::Error::new(ErrorKind::ValueValidation).with_cmd(cmd);
@@ -245,11 +176,7 @@ impl clap::builder::TypedValueParser for ObjectTypeParser {
                 );
                 err.insert(
                     ContextKind::SuggestedValue,
-                    ContextValue::Strings(
-                        ObjectType::iter()
-                            .map(|object_type| object_type.to_string())
-                            .collect::<Vec<String>>(),
-                    ),
+                    ContextValue::Strings(T::iter().map(|item| item.to_string()).collect()),
                 );
                 err
             })

@@ -397,6 +397,31 @@ ORDER BY name DESC LIMIT 5;
 
 ---
 
+## Automated Integration Test
+
+The repository runs this integration end to end against the
+`percona/percona-distribution-postgresql:17` Docker image (Percona Server for PostgreSQL 17 with `pg_tde` 2.x).
+The test starts the KMS with a KMIP socket and mutual TLS, then, in the container:
+
+1. creates the `pg_tde` extension and registers the KMS as a KMIP key provider;
+2. creates the principal key `key_01` (the KMS receives a KMIP `Register`) and makes it the default key;
+3. creates a `tde_heap` table and an unencrypted control table holding the same secret, checks
+   `pg_tde_is_encrypted`, and checks on disk that only the control table file contains the secret in clear;
+4. restarts PostgreSQL and reads the table again: the KMS receives a KMIP `Get` and `GetAttributes` batch
+   for the principal key;
+5. stops the KMS and checks that the encrypted table can no longer be served.
+
+```bash
+mise run test:interop:percona-pg-tde --variant fips
+```
+
+The container reaches the KMS through the `kmserver.acme.com` host name, which resolves to the Docker host
+and matches the CN of the test server certificate. The captured `pg_tde` 2.2 KMIP requests
+(`Locate`, `Register`, `Get` + `GetAttributes`) are also replayed by the Rust test `test_postgres_pg_tde_2_2`
+in `crate/server/src/tests/ttlv_tests/integrations/postgres.rs`.
+
+---
+
 ## Troubleshooting & Solutions
 
 ### Common Issues and Diagnostic Flow

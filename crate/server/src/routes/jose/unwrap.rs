@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, post,
     web::{Data, Json},
@@ -53,7 +51,7 @@ use crate::core::{KMS, ObjectHandle, retrieve_object_utils::retrieve_object_for_
 #[post("/keys/unwrap")]
 pub(crate) async fn unwrap_key(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<KeyUnwrapRequest>,
 ) -> CryptoResult<KeyUnwrapResponse> {
     let user = kms.get_user(&req);

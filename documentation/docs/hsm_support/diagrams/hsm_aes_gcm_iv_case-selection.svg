@@ -12,6 +12,7 @@
       .edge{fill:none;stroke:#57606a;stroke-width:1.6}
       .ret{stroke-dasharray:5 4}
       .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -82,13 +83,25 @@
   <g id="labels">
     <text class="lbl" x="410.0" y="116" text-anchor="middle">Case A: PKCS#11 v3.0 message API,</text>
     <text class="lbl" x="410.0" y="132" text-anchor="middle">the HSM generates the IV</text>
+    <circle cx="118" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="144" text-anchor="middle">1</text>
     <text class="lbl" x="410.0" y="176" text-anchor="middle">ciphertext, tag, IV</text>
+    <circle cx="702" cy="184" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="188" text-anchor="middle">2</text>
     <text class="lbl" x="410.0" y="278" text-anchor="middle">Case B: classic CKM_AES_GCM,</text>
     <text class="lbl" x="410.0" y="294" text-anchor="middle">KMS-chosen random IV</text>
+    <circle cx="118" cy="302" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="306" text-anchor="middle">3</text>
     <text class="lbl" x="410.0" y="338" text-anchor="middle">ciphertext and tag</text>
+    <circle cx="702" cy="346" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="350" text-anchor="middle">4</text>
     <text class="lbl" x="410.0" y="412" text-anchor="middle">Case C: classic CKM_AES_GCM,</text>
     <text class="lbl" x="410.0" y="428" text-anchor="middle">zeroed IV buffer</text>
+    <circle cx="118" cy="436" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="440" text-anchor="middle">5</text>
     <text class="lbl" x="410.0" y="472" text-anchor="middle">ciphertext, tag, IV written back by the HSM</text>
+    <circle cx="702" cy="480" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="484" text-anchor="middle">6</text>
     <text class="zl" x="42" y="258">ALT</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="81.2" y="258">[Caller IV allowed: non-FIPS build with supports_caller_iv]</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="42" y="386">[Every other case, in particular any FIPS build]</text>

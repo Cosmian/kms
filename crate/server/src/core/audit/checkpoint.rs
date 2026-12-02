@@ -254,9 +254,10 @@ mod tests {
             extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
             kmip_operations::SignatureVerify,
             kmip_types::{
-                CryptographicParameters, RecommendedCurve, UniqueIdentifier, ValidityIndicator,
+                CryptographicAlgorithm, CryptographicParameters, RecommendedCurve,
+                UniqueIdentifier, ValidityIndicator,
             },
-            requests::{EcKeyUsage, create_ec_key_pair_request},
+            requests::{EcKeyUsage, create_ec_key_pair_request, create_pqc_key_pair_request},
         },
     };
 
@@ -355,6 +356,86 @@ mod tests {
                     hashing_algorithm: Some(HashingAlgorithm::SHA256),
                     ..Default::default()
                 }),
+                data: Some(checkpoint_message(head_id, &details.head_hash)),
+                signature_data: Some(details.signature.clone()),
+                ..Default::default()
+            };
+            async move {
+                kms.signature_verify(request, &user)
+                    .await
+                    .unwrap()
+                    .validity_indicator
+            }
+        };
+        assert_eq!(verify(1).await, Some(ValidityIndicator::Valid));
+        assert_eq!(verify(0).await, Some(ValidityIndicator::Invalid));
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// An ML-DSA signing key signs the raw checkpoint message (no digest): the signature
+    /// verifies for the anchored head and for no other.
+    #[tokio::test]
+    async fn checkpoint_is_signed_with_ml_dsa() {
+        let path = std::env::temp_dir().join(format!(
+            "kms_audit_checkpoint_mldsa_{}.jsonl",
+            std::process::id()
+        ));
+        std::fs::remove_file(&path).ok();
+        let mut config = https_clap_config();
+        config.audit.audit_enable = true;
+        config.audit.audit_channel_capacity = 128;
+        config.audit.audit_max_backlog = 64;
+        config.audit.file.audit_file_path = Some(path.clone());
+        let kms = test_kms_with_config(config).await.unwrap();
+        let user = UserId::from(kms.params.default_username.as_str());
+
+        let pair = kms
+            .create_key_pair(
+                create_pqc_key_pair_request(
+                    VENDOR_ID_COSMIAN,
+                    EMPTY_TAGS,
+                    CryptographicAlgorithm::MLDSA_65,
+                    false,
+                )
+                .unwrap(),
+                &user,
+            )
+            .await
+            .unwrap();
+        let params = AuditCheckpointParams {
+            signing_key: pair.private_key_unique_identifier.to_string(),
+            every_events: 1,
+            every: Duration::from_secs(1),
+            tsa_url: None,
+        };
+        let store = kms.audit_store.clone().expect("audit is enabled");
+        assert!(
+            store
+                .persist(vec![draft("Encrypt"), draft("Decrypt")], true)
+                .await
+        );
+
+        write_checkpoint(&kms, &store, &params, &user, store.committed_head())
+            .await
+            .unwrap();
+
+        let events = read_events(&path);
+        assert_eq!(events.len(), 3, "{events:?}");
+        let details: CheckpointDetails =
+            serde_json::from_str(events[2].details.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            (details.head_id, details.head_hash),
+            (1, events[1].row_hash)
+        );
+
+        let verify = |head_id: i64| {
+            let kms = kms.clone();
+            let user = user.clone();
+            let request = SignatureVerify {
+                unique_identifier: Some(UniqueIdentifier::TextString(
+                    pair.public_key_unique_identifier.to_string(),
+                )),
+                cryptographic_parameters: None,
                 data: Some(checkpoint_message(head_id, &details.head_hash)),
                 signature_data: Some(details.signature.clone()),
                 ..Default::default()

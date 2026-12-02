@@ -94,27 +94,37 @@
     <circle cx="404" cy="92" r="10" fill="#f14611"/>
     <text class="num" x="404" y="96" text-anchor="middle">1</text>
     <text class="lbl" x="583" y="128" text-anchor="middle">private key ids</text>
+    <circle cx="762" cy="136" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="140" text-anchor="middle">2</text>
     <text class="lbl" x="261" y="172" text-anchor="middle">az keyvault key create</text>
     <text class="lbl" x="261" y="188" text-anchor="middle">(RSA-HSM 4096, ops import)</text>
     <circle cx="448" cy="196" r="10" fill="#f14611"/>
-    <text class="num" x="448" y="200" text-anchor="middle">2</text>
+    <text class="num" x="448" y="200" text-anchor="middle">3</text>
     <text class="lbl" x="261" y="232" text-anchor="middle">KEK kid</text>
+    <circle cx="74" cy="240" r="10" fill="#f14611"/>
+    <text class="num" x="74" y="244" text-anchor="middle">4</text>
     <text class="lbl" x="261" y="276" text-anchor="middle">az keyvault key download</text>
     <circle cx="448" cy="284" r="10" fill="#f14611"/>
-    <text class="num" x="448" y="288" text-anchor="middle">3</text>
+    <text class="num" x="448" y="288" text-anchor="middle">5</text>
     <text class="lbl" x="261" y="320" text-anchor="middle">KEK-BYOK.public.pem</text>
+    <circle cx="74" cy="328" r="10" fill="#f14611"/>
+    <text class="num" x="74" y="332" text-anchor="middle">6</text>
     <text class="lbl" x="583" y="364" text-anchor="middle">ckms azure byok import</text>
     <text class="lbl" x="583" y="380" text-anchor="middle">(PEM, kid, id)</text>
     <circle cx="404" cy="388" r="10" fill="#f14611"/>
-    <text class="num" x="404" y="392" text-anchor="middle">4</text>
+    <text class="num" x="404" y="392" text-anchor="middle">7</text>
     <text class="lbl" x="583" y="424" text-anchor="middle">KEK id with tags</text>
+    <circle cx="762" cy="432" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="436" text-anchor="middle">8</text>
     <text class="lbl" x="583" y="468" text-anchor="middle">ckms azure byok export</text>
     <circle cx="404" cy="476" r="10" fill="#f14611"/>
-    <text class="num" x="404" y="480" text-anchor="middle">5</text>
+    <text class="num" x="404" y="480" text-anchor="middle">9</text>
     <text class="lbl" x="583" y="512" text-anchor="middle">&lt;key&gt;.byok file</text>
+    <circle cx="762" cy="520" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="524" text-anchor="middle">10</text>
     <text class="lbl" x="261" y="556" text-anchor="middle">az keyvault key import</text>
     <text class="lbl" x="261" y="572" text-anchor="middle">--byok-file</text>
     <circle cx="448" cy="580" r="10" fill="#f14611"/>
-    <text class="num" x="448" y="584" text-anchor="middle">6</text>
+    <text class="num" x="448" y="584" text-anchor="middle">11</text>
   </g>
 </svg>

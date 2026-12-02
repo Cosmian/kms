@@ -15,7 +15,7 @@ setup_test_logging
 
 # azure_ekm_disable_client_auth is refused by a KMS built without the `insecure` feature.
 if [ "${VARIANT}" = "non-fips" ]; then
-  FEATURES_FLAG=(--features non-fips,insecure)
+  FEATURES_FLAG=(--features "non-fips,insecure")
 else
   FEATURES_FLAG=(--features insecure)
 fi
