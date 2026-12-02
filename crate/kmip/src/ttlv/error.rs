@@ -13,7 +13,8 @@ pub const UNKNOWN_TAG: &str = "Unknown tag value";
 /// `Unknown Enumeration` result reason.
 pub const UNKNOWN_ENUMERATION: &str = "Unknown enumeration value";
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
 pub struct TtlvError {
     pub error: String,
 }
@@ -26,14 +27,6 @@ impl TtlvError {
         }
     }
 }
-
-impl Display for TtlvError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.error)
-    }
-}
-
-impl std::error::Error for TtlvError {}
 
 impl ser::Error for TtlvError {
     fn custom<T>(msg: T) -> Self

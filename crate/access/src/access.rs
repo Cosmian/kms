@@ -14,13 +14,22 @@ use cosmian_kmip::{
 use serde::{Deserialize, Serialize};
 
 /// Error type for [`CryptoOfficerConfig::validate`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CryptoOfficerConfigError {
     /// `require_ceremony = true` requires at least 3 CO users.
     ///
     /// With XOR n-of-n and only n = 2, the key creator knows K and S1 and can
     /// trivially derive S2 = K ⊕ S1, defeating dual control. n ≥ 3 is required
     /// for genuine split knowledge (NIST SP 800-57 Part 2 Rev 1 §4.6).
+    #[error(
+        "crypto_officer_require_ceremony = true requires at least {minimum} \
+         crypto_officer_users (got {count}). \
+         With XOR n-of-n split keys, the key creator knows the master key K \
+         and their own share S1, so they can derive any other share (S_i = K ⊕ S1 ⊕ … \
+         for n=2: S2 = K ⊕ S1) — bypassing dual control entirely. \
+         With n ≥ {minimum}, the creator knows K and S1 but can only derive \
+         S2 ⊕ S3 ⊕ … without knowing individual shares, preserving split knowledge."
+    )]
     InsufficientCandidates {
         /// Number of configured CO users.
         count: usize,
@@ -28,25 +37,6 @@ pub enum CryptoOfficerConfigError {
         minimum: usize,
     },
 }
-
-impl fmt::Display for CryptoOfficerConfigError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InsufficientCandidates { count, minimum } => write!(
-                f,
-                "crypto_officer_require_ceremony = true requires at least {minimum} \
-                 crypto_officer_users (got {count}). \
-                 With XOR n-of-n split keys, the key creator knows the master key K \
-                 and their own share S1, so they can derive any other share (S_i = K ⊕ S1 ⊕ … \
-                 for n=2: S2 = K ⊕ S1) — bypassing dual control entirely. \
-                 With n ≥ {minimum}, the creator knows K and S1 but can only derive \
-                 S2 ⊕ S3 ⊕ … without knowing individual shares, preserving split knowledge."
-            ),
-        }
-    }
-}
-
-impl std::error::Error for CryptoOfficerConfigError {}
 
 /// KMS server-level roles as defined by:
 /// - **ISO/IEC 19790:2012 §7.4** (adopted by FIPS 140-3): mandates `CryptoOfficer` and `User`
