@@ -493,6 +493,11 @@ mod tests {
         assert!(args.contains(&"--protocol=TCP".to_owned()));
         assert_eq!(db, "kms");
         assert_eq!(password.as_deref().map(String::as_str), Some("kms"));
+        // An explicit socket must not be overridden by TCP.
+        let sock = Url::parse("mysql://kms@localhost/kms?socket=/run/mysqld/mysqld.sock")?;
+        let (args, _, _) = mysql_args(&sock)?;
+        assert!(args.contains(&"--socket=/run/mysqld/mysqld.sock".to_owned()));
+        assert!(!args.contains(&"--protocol=TCP".to_owned()));
         let bad = Url::parse("mysql://kms@localhost/kms?foo=1")?;
         mysql_args(&bad).unwrap_err();
         Ok(())
