@@ -100,11 +100,10 @@ KMS_PID=$!
 wait_for_port 127.0.0.1 "${HTTPS_PORT}" 120 || print_error "the KMS HTTPS port did not open"
 wait_for_port 127.0.0.1 "${KMIP_PORT}" 60 || print_error "the KMS KMIP socket did not open"
 
-kmip_post() {
-  curl -sS --cacert "${CERTS_DIR}/ca.crt" --cert "${CERTS_DIR}/client.crt" \
-    --key "${CERTS_DIR}/client.key" -X POST -H "Content-Type: application/json" \
-    -d "$1" "https://localhost:${HTTPS_PORT}/kmip/2_1"
-}
+export KMS_URL="https://localhost:${HTTPS_PORT}"
+export KMS_CACERT="${CERTS_DIR}/ca.crt"
+export KMS_CLIENT_CERT="${CERTS_DIR}/client.crt"
+export KMS_CLIENT_KEY="${CERTS_DIR}/client.key"
 
 # --- The wrapping key, created by the OpenBao identity so it owns it, then activated.
 print_status "Creating and activating the AES-256 wrapping key..."

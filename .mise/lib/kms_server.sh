@@ -13,9 +13,13 @@
 #   kms_start_from_bin <binary> [--config <path>] [extra_bin_args...]
 #   kms_stop
 #   kms_write_ckms_conf [url] [client_cert_pem] [client_key_pem]
+#   kmip_post <json_payload>
+#   kv_status <token> <method> <uri> [json_body]
 #
 # Globals set:
 #   KMS_PID, KMS_CONFIG_FILE, KMS_LOG_FILE, KMS_PORT, KMS_URL, KMS_CKMS_CONF
+# Optional TLS globals for kmip_post / kv_status:
+#   KMS_CACERT, KMS_CLIENT_CERT, KMS_CLIENT_KEY
 
 # ── Guard ─────────────────────────────────────────────────────────────────────
 [ -n "${_MISE_KMS_SERVER_SH_LOADED:-}" ] && return 0
@@ -39,6 +43,9 @@ KMS_LOG_FILE=""
 KMS_PORT=""
 KMS_URL=""
 KMS_CKMS_CONF=""
+KMS_CACERT="${KMS_CACERT:-}"
+KMS_CLIENT_CERT="${KMS_CLIENT_CERT:-}"
+KMS_CLIENT_KEY="${KMS_CLIENT_KEY:-}"
 _KMS_SQLITE_DIR=""
 _KMS_TMP_DIR=""
 
@@ -189,4 +196,31 @@ kms_stop() {
   KMS_CKMS_CONF=""
   _KMS_TMP_DIR=""
   _KMS_SQLITE_DIR=""
+}
+
+# POST a JSON-TTLV payload to /kmip/2_1 and print the response body (even on 4xx).
+# Optional TLS globals: KMS_CACERT, KMS_CLIENT_CERT, KMS_CLIENT_KEY.
+# Usage: kmip_post <json_payload>
+kmip_post() {
+  if [ -n "${KMS_CLIENT_CERT:-}${KMS_CLIENT_KEY:-}" ] && { [ -z "${KMS_CLIENT_CERT:-}" ] || [ -z "${KMS_CLIENT_KEY:-}" ]; }; then
+    echo "kmip_post: KMS_CLIENT_CERT and KMS_CLIENT_KEY must be set together" >&2
+    return 1
+  fi
+  local base_url="${KMS_URL:-http://127.0.0.1:${KMS_PORT:?}}"
+  local curl_args=(-sS -X POST -H "Content-Type: application/json" -d "$1")
+  if [ -n "${KMS_CACERT:-}" ]; then curl_args+=(--cacert "${KMS_CACERT}"); fi
+  if [ -n "${KMS_CLIENT_CERT:-}" ]; then curl_args+=(--cert "${KMS_CLIENT_CERT}" --key "${KMS_CLIENT_KEY}"); fi
+  run_isolated curl "${curl_args[@]}" "${base_url}/kmip/2_1"
+}
+
+# HTTP status code of a Vault KV API call using X-Vault-Token.
+# Optional TLS global: KMS_CACERT.
+# Usage: kv_status <token> <method> <uri> [json_body]
+kv_status() {
+  local token="$1" method="$2" uri="$3" body="${4:-}"
+  local base_url="${KMS_URL:-http://127.0.0.1:${KMS_PORT:?}}"
+  local curl_args=(-sS -o /dev/null -w '%{http_code}' -X "${method}" -H "X-Vault-Token: ${token}")
+  if [ -n "${KMS_CACERT:-}" ]; then curl_args+=(--cacert "${KMS_CACERT}"); fi
+  if [ -n "${body}" ]; then curl_args+=(-H 'Content-Type: application/json' -d "${body}"); fi
+  run_isolated curl "${curl_args[@]}" "${base_url}${uri}"
 }

@@ -28,12 +28,17 @@ BAO_CACERT_HOST="${BAO_CACERT_HOST:-}"
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=.mise/lib/common.sh
 source "${SCRIPT_DIR}/../../../../lib/common.sh"
+# shellcheck source=.mise/lib/kms_server.sh
+source "${SCRIPT_DIR}/../../../../lib/kms_server.sh"
 
 require_cmd docker "Docker is required to run the OpenBao CLI."
 require_cmd python3 "python3 is required to parse CLI JSON output."
 require_cmd curl "curl is required for the TTL and authorization checks."
 BAO_IMAGE="${BAO_IMAGE:-$(compose_image openbao)}"
 source "${SCRIPT_DIR}/bao_cli.sh"
+
+export KMS_URL="${BAO_ADDR/host.docker.internal/localhost}"
+export KMS_CACERT="${BAO_CACERT_HOST}"
 
 SECRET_PATH="openbao-ci/$$"
 SECRET_NAME="$$"
@@ -54,20 +59,6 @@ assert_fails() {
     print_error "${label}: command unexpectedly succeeded"
   fi
   print_success "${label}"
-}
-
-# HTTP status of a KV call made with curl (the CLI hides status codes). Args: token method uri [body]
-kv_status() {
-  local token="$1" method="$2" uri="$3" body="${4:-}"
-  local curl_args=(-s -o /dev/null -w '%{http_code}' -X "${method}" -H "X-Vault-Token: ${token}")
-  [[ -n "${BAO_CACERT_HOST}" ]] && curl_args+=(--cacert "${BAO_CACERT_HOST}")
-  [[ -n "${body}" ]] && curl_args+=(-H 'Content-Type: application/json' -d "${body}")
-  curl "${curl_args[@]}" "$(curl_base_url)${uri}"
-}
-
-# The KMS URL reachable from the host (the container may use host.docker.internal instead).
-curl_base_url() {
-  echo "${BAO_ADDR/host.docker.internal/localhost}"
 }
 
 print_header "OpenBao kv scenario (${BAO_IMAGE}, mount '${KV_MOUNT}')"
