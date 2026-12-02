@@ -64,20 +64,22 @@ On Linux, logs can be redirected to syslog instead of stdout by setting:
 
 ## Rolling log files
 
-The server can write daily rolling log files. File logging is **disabled** unless
-`rolling_log_dir` is explicitly configured (via `--rolling-log-dir`, the
-`KMS_ROLLING_LOG_DIR` environment variable, or the TOML configuration).
-
-Log files are named `<name>.YYYY-MM-DD`, where `<name>` defaults to `kms`.
-
-When `rolling_log_dir` is set without specifying a path (e.g. via the
-configuration wizard), the recommended platform-specific defaults are:
+The server writes daily rolling log files **by default**, in addition to the console, so that the
+logs can be read from a file instead of `journalctl` or `docker logs`. Files are named
+`<name>.YYYY-MM-DD`, where `<name>` defaults to `kms`.
 
 | Platform | Default directory                                        |
 | -------- | ------------------------------------------------------- |
-| Linux    | `/var/log/`                                             |
-| Windows  | `C:\\Users\\<username>\\AppData\\Local\\Cosmian KMS Server` |
+| Linux    | `/var/log/cosmian` (the `LogsDirectory` of the systemd service) |
+| Windows  | `%LOCALAPPDATA%\\Cosmian KMS Server`                    |
 | macOS    | `~/Library/Logs/`                                       |
+
+To disable file logging, set `rolling_log_dir` to an empty string (`--rolling-log-dir ""` or
+`rolling_log_dir = ""` in the `[logging]` section). An empty `KMS_ROLLING_LOG_DIR` environment
+variable is rejected by the command line parser.
+
+The server does not rotate away old files: remove or archive them with your usual log
+management (for example `logrotate`).
 
 > **Warning (Windows):** The server does **not** expand Windows environment variables
 > such as `%LOCALAPPDATA%` in configuration files. If you override `rolling_log_dir`
@@ -111,3 +113,27 @@ The directory and file name can be overridden via:
   file (`[logging]` section),
 - the `--rolling-log-dir` / `--rolling-log-name` command line arguments,
 - the `KMS_ROLLING_LOG_DIR` / `KMS_ROLLING_LOG_NAME` environment variables.
+
+## Support bundle
+
+To help Eviden support diagnose a problem, an active Crypto Officer can download a single
+`.tar.gz` archive from the server. It contains a manifest (version, FIPS mode, OpenSSL version,
+operating system), the server configuration, the health, cluster and HSM status, and the three
+newest rolling log files (the last 16 MiB of each). The audit log, the database content and key
+material are never included.
+
+Passwords, PINs, tokens, keys and connection credentials are removed. User names, e-mail
+addresses and IP addresses are replaced by pseudonyms derived from a random salt that is
+discarded once the bundle is built, so the same value has the same pseudonym within one bundle
+only.
+
+Download it with any of:
+
+- the **Support Bundle** page of the Web UI,
+- `ckms server support-bundle --output kms-support-bundle.tar.gz`,
+- `GET /support/bundle`.
+
+Log files are only included when [rolling log files](#rolling-log-files) are enabled (the
+default). When file logging is disabled, the manifest says so: attach the service logs (`journalctl`,
+`docker logs`) to the support request separately. Redaction is heuristic: review the archive
+before sending it.

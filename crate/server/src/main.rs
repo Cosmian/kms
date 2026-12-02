@@ -141,41 +141,39 @@ async fn run() -> KResult<()> {
     // ── Pre-validate rolling log directory ──────────────────────────────────
     // tracing-appender panics if the directory is not writable.  Gracefully
     // disable file logging when the configured path cannot be used.
-    let log_to_file = clap_config.logging.rolling_log_dir.clone().and_then(|dir| {
-        // Attempt to create the directory hierarchy.
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            eprintln!(
-                "WARNING: Cannot create rolling log directory '{}': {e}. \
+    let log_to_file = clap_config
+        .logging
+        .rolling_log_target()
+        .and_then(|(dir, name)| {
+            // Attempt to create the directory hierarchy.
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                eprintln!(
+                    "WARNING: Cannot create rolling log directory '{}': {e}. \
                      File logging disabled. Use --rolling-log-dir or KMS_ROLLING_LOG_DIR \
                      to specify an alternative writable path.",
-                dir.display()
-            );
-            return None;
-        }
-        // Verify write access by creating and removing a temporary probe file.
-        let probe = dir.join(".cosmian_kms_write_probe");
-        match std::fs::File::create(&probe) {
-            Ok(file) => {
-                drop(file);
-                std::fs::remove_file(&probe).ok();
-            }
-            Err(e) => {
-                eprintln!(
-                    "WARNING: Rolling log directory '{}' is not writable: {e}. \
-                         File logging disabled. Use --rolling-log-dir or KMS_ROLLING_LOG_DIR \
-                         to specify an alternative writable path.",
                     dir.display()
                 );
                 return None;
             }
-        }
-        let name = clap_config
-            .logging
-            .rolling_log_name
-            .clone()
-            .unwrap_or_else(|| "kms".to_owned());
-        Some((dir, name))
-    });
+            // Verify write access by creating and removing a temporary probe file.
+            let probe = dir.join(".cosmian_kms_write_probe");
+            match std::fs::File::create(&probe) {
+                Ok(file) => {
+                    drop(file);
+                    std::fs::remove_file(&probe).ok();
+                }
+                Err(e) => {
+                    eprintln!(
+                        "WARNING: Rolling log directory '{}' is not writable: {e}. \
+                         File logging disabled. Use --rolling-log-dir or KMS_ROLLING_LOG_DIR \
+                         to specify an alternative writable path.",
+                        dir.display()
+                    );
+                    return None;
+                }
+            }
+            Some((dir, name))
+        });
 
     // Initialize the tracing system
     let _otel_guard = tracing_init(&TracingConfig {

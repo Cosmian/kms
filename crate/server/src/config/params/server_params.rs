@@ -1026,14 +1026,7 @@ impl ServerParams {
             )?,
             key_wrapping_key: conf.key_encryption_key,
             default_unwrap_types: parse_default_unwrap_types(conf.default_unwrap_type)?,
-            rolling_log: conf.logging.rolling_log_dir.map(|dir| {
-                (
-                    dir,
-                    conf.logging
-                        .rolling_log_name
-                        .unwrap_or_else(|| "kms".to_owned()),
-                )
-            }),
+            rolling_log: conf.logging.rolling_log_target(),
             otel_params: if conf.logging.otlp.is_some()
                 || conf.logging.enable_metering
                 || conf.logging.environment.is_some()

@@ -36,7 +36,7 @@ const MAX_LOG_FILES: usize = 3;
 const MAX_LOG_BYTES_PER_FILE: u64 = 16 * 1024 * 1024;
 const UNAUTHORIZED: &str = "downloading a support bundle requires an active Crypto Officer (see [roles] crypto_officer_users)";
 const TRUNCATION_MARKER: &str = "[... earlier content truncated by the support bundle ...]\n";
-const NO_FILE_LOGGING_NOTE: &str = "File logging is disabled (--rolling-log-dir / KMS_ROLLING_LOG_DIR is not set): attach the service logs (journalctl -u cosmian_kms, docker logs <container>) to the support request separately.";
+const NO_FILE_LOGGING_NOTE: &str = "File logging is disabled (rolling_log_dir is empty, or its directory was not writable at startup): attach the service logs (journalctl -u cosmian_kms, docker logs <container>) to the support request separately.";
 /// Classic ustar limit: names are not split in a prefix field.
 const TAR_MAX_NAME_LEN: usize = 100;
 const TAR_BLOCK: usize = 512;
