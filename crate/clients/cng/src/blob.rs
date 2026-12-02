@@ -1192,4 +1192,150 @@ mod characterization_tests {
             assert_eq!(out, expected, "len {len}");
         }
     }
+
+    // ── Real keys (OpenSSL-generated fixtures) ──────────────────────────────────
+
+    const RSA_2048_PEM: &str =
+        include_str!("../../../../test_data/certificates/openssl/rsa-2048-private-key.pem");
+    const RSA_4096_PEM: &str =
+        include_str!("../../../../test_data/certificates/openssl/rsa-4096-private-key.pem");
+
+    fn rsa_fixture(pem: &str) -> openssl::rsa::Rsa<openssl::pkey::Private> {
+        openssl::pkey::PKey::private_key_from_pem(pem.as_bytes())
+            .unwrap()
+            .rsa()
+            .unwrap()
+    }
+
+    #[test]
+    fn characterization_rsa_public_blob_from_real_keys() {
+        for (pem, header) in [
+            (
+                RSA_2048_PEM,
+                "525341310008000003000000000100000000000000000000",
+            ),
+            (
+                RSA_4096_PEM,
+                "525341310010000003000000000200000000000000000000",
+            ),
+        ] {
+            let rsa = rsa_fixture(pem);
+            let expected = rsa_public_blob(&rsa.e().to_vec(), &rsa.n().to_vec());
+            assert_eq!(head_hex(&expected, 24), header);
+            let spki = rsa.public_key_to_der().unwrap();
+            let pkcs1 = rsa.public_key_to_der_pkcs1().unwrap();
+            assert_eq!(rsa_public_blob_from_spki_der(&spki).unwrap(), expected);
+            assert_eq!(rsa_public_blob_from_pkcs1_der(&pkcs1).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn characterization_ec_public_blob_from_real_keys() {
+        use openssl::{bn::BigNumContext, ec::PointConversionForm, pkey::PKey};
+
+        for (pem, curve, head_ecdsa, head_ecdh) in [
+            (
+                include_str!(
+                    "../../../../test_data/certificates/openssl/prime256v1-public-key.pem"
+                ),
+                EcCurve::P256,
+                "4543533120000000",
+                "45434b3120000000",
+            ),
+            (
+                include_str!("../../../../test_data/certificates/openssl/secp384r1-public-key.pem"),
+                EcCurve::P384,
+                "4543533330000000",
+                "45434b3330000000",
+            ),
+            (
+                include_str!("../../../../test_data/certificates/openssl/secp521r1-public-key.pem"),
+                EcCurve::P521,
+                "4543533542000000",
+                "45434b3542000000",
+            ),
+        ] {
+            let key = PKey::public_key_from_pem(pem.as_bytes()).unwrap();
+            let spki = key.public_key_to_der().unwrap();
+            let ec = key.ec_key().unwrap();
+            let point = ec
+                .public_key()
+                .to_bytes(
+                    ec.group(),
+                    PointConversionForm::UNCOMPRESSED,
+                    &mut BigNumContext::new().unwrap(),
+                )
+                .unwrap();
+            for (ecdsa, head) in [(true, head_ecdsa), (false, head_ecdh)] {
+                let expected = ec_public_blob_from_uncompressed(curve, &point, ecdsa).unwrap();
+                assert_eq!(head_hex(&expected, 8), head);
+                assert_eq!(
+                    ec_public_blob_from_spki_der(&spki, ecdsa).unwrap(),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn characterization_ec_public_blob_from_real_key_errors() {
+        let key = openssl::pkey::PKey::public_key_from_pem(
+            include_str!("../../../../test_data/certificates/openssl/secp224r1-public-key.pem")
+                .as_bytes(),
+        )
+        .unwrap();
+        let spki = key.public_key_to_der().unwrap();
+        assert_eq!(
+            ec_public_blob_from_spki_der(&spki, true)
+                .unwrap_err()
+                .to_string(),
+            "algorithm not supported: Unsupported EC curve OID: [2b, 81, 04, 00, 21]"
+        );
+        assert_eq!(
+            ec_public_blob_from_spki_der(&spki[..10], true)
+                .unwrap_err()
+                .to_string(),
+            "invalid parameter: DER value truncated"
+        );
+    }
+
+    #[test]
+    fn characterization_pkcs8_from_real_rsa_blobs_matches_openssl() {
+        for pem in [RSA_2048_PEM, RSA_4096_PEM] {
+            let rsa = rsa_fixture(pem);
+            let pad = |bn: &openssl::bn::BigNumRef, len: usize| {
+                bn.to_vec_padded(i32::try_from(len).unwrap()).unwrap()
+            };
+            let (cb_n, cb_p) = (
+                usize::try_from(rsa.n().num_bytes()).unwrap(),
+                usize::try_from(rsa.p().unwrap().num_bytes()).unwrap(),
+            );
+            let e = rsa.e().to_vec();
+            let mut blob = Vec::new();
+            blob.extend_from_slice(&BCRYPT_RSAFULLPRIVATE_MAGIC.to_le_bytes());
+            blob.extend_from_slice(&u32::try_from(cb_n * 8).unwrap().to_le_bytes());
+            for cb in [e.len(), cb_n, cb_p, cb_p] {
+                blob.extend_from_slice(&u32::try_from(cb).unwrap().to_le_bytes());
+            }
+            blob.extend_from_slice(&e);
+            blob.extend_from_slice(&pad(rsa.n(), cb_n));
+            for bn in [
+                rsa.p().unwrap(),
+                rsa.q().unwrap(),
+                rsa.dmp1().unwrap(),
+                rsa.dmq1().unwrap(),
+                rsa.iqmp().unwrap(),
+            ] {
+                blob.extend_from_slice(&pad(bn, cb_p));
+            }
+            blob.extend_from_slice(&pad(rsa.d(), cb_n));
+            assert_eq!(
+                pkcs8_from_rsa_full_private_blob(&blob).unwrap(),
+                openssl::pkey::PKey::from_rsa(rsa)
+                    .unwrap()
+                    .private_key_to_pkcs8()
+                    .unwrap()
+            );
+        }
+    }
 }

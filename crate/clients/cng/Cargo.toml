@@ -49,5 +49,6 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+openssl = { workspace = true }
 serial_test = { workspace = true }
 test_kms_server = { workspace = true }

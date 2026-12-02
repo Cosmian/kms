@@ -1379,6 +1379,7 @@ dependencies = [
  "bitflags 2.13.2",
  "ckms",
  "cosmian_logger",
+ "openssl",
  "serial_test",
  "test_kms_server",
  "thiserror 2.0.21",

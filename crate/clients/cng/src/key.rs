@@ -891,6 +891,21 @@ mod characterization_tests {
     }
 
     #[test]
+    fn characterization_decode_pem_to_der_crlf_and_missing_footer() {
+        let body = PEM_LINES.get(1..PEM_LINES.len() - 1).unwrap().join("\r\n");
+        let pem =
+            format!("-----BEGIN PRIVATE KEY-----  \r\n{body}\r\n-----END PRIVATE KEY-----  \r\n");
+        assert_eq!(
+            to_hex(&decode_pem_to_der(pem.as_bytes()).unwrap()),
+            RSA_DER_HEX
+        );
+        assert_eq!(
+            decode_pem_to_der(b"-----BEGIN PRIVATE KEY-----\nAQID\n").unwrap(),
+            vec![1, 2, 3]
+        );
+    }
+
+    #[test]
     fn characterization_rsa3_fixture_converts_to_fixture_der_structure() {
         let der = crate::blob::pkcs8_from_rsa_full_private_blob(&unhex(RSA3_BLOB_HEX)).unwrap();
         assert_eq!(der.len(), 1219);
