@@ -406,7 +406,7 @@ impl Scrubber {
                 ),
                 (
                     compile(
-                        r#"(?i)\b([a-z0-9_-]*(?:password|passwd|pwd|secret|token|api_?key|access_key|private_key|pin|salt|cookie)[a-z0-9_-]*)(\s*[:=]\s*(?:Some\()?"?)([^\s",}&;)]+)"#,
+                        r#"(?i)\b((?:[a-z0-9_-]*(?:password|passwd|pwd|secret|token|api_?key|access_key|private_key|salt|cookie)[a-z0-9_-]*)|(?:[a-z0-9]+[_-])*pin(?:[_-][a-z0-9]+)*)(\s*[:=]\s*(?:Some\()?"?)([^\s",}&;)]+)"#,
                     )?,
                     "${1}${2}[REDACTED]",
                 ),
@@ -439,10 +439,12 @@ impl Scrubber {
         for (re, replacement) in &self.redactions {
             text = replace(re, text, *replacement);
         }
-        // shortcut: heuristic blob detection, may miss short or single-case secrets; upgrade to an allow-list dump if a leak is found.
+        // shortcut: heuristic blob detection, may miss short or single-case secrets, and lets absolute paths through; upgrade to an allow-list dump if a leak is found.
         text = replace(&self.base64_blob, text, |c: &Captures| {
             let blob = group(c, 0);
-            if blob.bytes().any(|b| b.is_ascii_digit())
+            let is_absolute_path = blob.starts_with('/') && blob.matches('/').count() >= 2;
+            if !is_absolute_path
+                && blob.bytes().any(|b| b.is_ascii_digit())
                 && blob.bytes().any(|b| b.is_ascii_uppercase())
                 && blob.bytes().any(|b| b.is_ascii_lowercase())
             {
@@ -722,12 +724,30 @@ mod tests {
             assert!(!text.contains(alice), "{name} leaks a user identity");
         }
         let config = String::from_utf8_lossy(&entries[1].1);
-        assert!(
-            config.contains("\"user-"),
-            "the Crypto Officer must appear as a pseudonym in:\n{config}"
-        );
         let manifest: serde_json::Value = serde_json::from_slice(&entries[0].1).unwrap();
         assert_eq!(manifest["logs"]["file_logging_enabled"], true);
+        // The requester's pseudonym is the same one the configuration holds for that user.
+        let requested_by = manifest["requested_by"].as_str().unwrap();
+        assert!(
+            config.contains(requested_by),
+            "{requested_by} missing from:\n{config}"
+        );
         Ok(())
+    }
+
+    #[test]
+    fn scrub_keeps_diagnostics_and_paths() {
+        let path =
+            "/Users/Build01/kms/target/debug/build/openssl-sys-0123abcd/out/openssl-install/ssl";
+        let blob = "dGhpcy1pcy1hLXNlY3JldC1rZXktMTIzNDU2Nzg5MEFCQ0RFRg==";
+        let out = scrubber(1, &[]).scrub(&format!(
+            "key_wrapping_algorithm: AesKeyWrap\nunwrapping=true\nhsm_pin=1234\npin: 9876\nOPENSSLDIR: \"{path}\"\nsecret {blob}\n"
+        ));
+        assert!(out.contains("key_wrapping_algorithm: AesKeyWrap"), "{out}");
+        assert!(out.contains("unwrapping=true"), "{out}");
+        assert!(out.contains(path), "{out}");
+        for leaked in ["1234", "9876", blob] {
+            assert!(!out.contains(leaked), "{leaked} leaked in:\n{out}");
+        }
     }
 }
