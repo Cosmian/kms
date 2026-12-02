@@ -8,7 +8,10 @@ use actix_web::{
     post,
     web::{self, Data, Json, JsonConfig, Path, Query},
 };
-use cosmian_kms_server_database::reexport::cosmian_kms_interfaces::AtomicOperation;
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::kmip_2_1::extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
+    cosmian_kms_interfaces::AtomicOperation,
+};
 use cosmian_logger::{info, trace, warn};
 use serde::Deserialize;
 
@@ -83,6 +86,8 @@ impl KMS {
     /// Return `true` when `uid` is bound to Azure EKM (via [`AZURE_EKM_SYSTEM_TAG`] or a
     /// pre-existing `*.managedhsmclient.azure.net` mTLS ACL grant).
     pub(crate) async fn is_azure_ekm_key(&self, uid: &str) -> KResult<bool> {
+        // Tags and Managed HSM grants live on the private key of an RSA pair.
+        let uid = uid.strip_suffix(SYSTEM_TAG_PUBLIC_KEY).unwrap_or(uid);
         if self
             .database
             .retrieve_tags(uid)

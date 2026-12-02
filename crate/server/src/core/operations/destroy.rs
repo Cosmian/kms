@@ -160,6 +160,21 @@ pub(crate) async fn recursively_destroy_object(
                 "DENIED".to_owned(),
             ));
         }
+        // A rotation-retired Azure EKM key may still protect Azure data: it must be revoked
+        // explicitly (after its Managed HSM reference is gone) before it can be destroyed.
+        if effective_state == State::Deactivated
+            && owm.attributes().revocation_reason.is_none()
+            && kms.is_azure_ekm_key(owm.id()).await?
+        {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Permission_Denied,
+                format!(
+                    "Destroy: key {} is bound to Azure EKM; revoke it explicitly once its \
+                     Managed HSM key reference is removed",
+                    owm.id()
+                ),
+            ));
+        }
 
         // perform the chain of destroy operations depending on the type of object
         count += 1;

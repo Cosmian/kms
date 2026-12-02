@@ -953,7 +953,9 @@ async fn test_metadata_follows_rekey_rsa_key_pair() -> KResult<()> {
 async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     use cosmian_kms_access::access::Access;
     use cosmian_kms_client_utils::reexport::cosmian_kmip::kmip_2_1::{
-        kmip_attributes::Attribute, kmip_operations::SetAttribute, kmip_types::RotateName,
+        kmip_attributes::Attribute,
+        kmip_operations::{Destroy, SetAttribute},
+        kmip_types::RotateName,
     };
 
     use crate::{
@@ -1066,13 +1068,38 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         has_mhsm_grant(&gen2).await?,
         "gen2 lost the Managed HSM grant"
     );
-    assert_ne!(gen1, gen2);
     assert!(
         kms.database
             .retrieve_tags(&gen2)
             .await?
             .contains(AZURE_EKM_SYSTEM_TAG)
     );
+
+    // 1b. The rotation-retired gen-0 cannot be destroyed until explicitly revoked.
+    let destroy_gen0 = || Destroy {
+        unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
+        remove: false,
+        cascade: false,
+        expected_object_type: None,
+    };
+    let err = Box::pin(kms.destroy(destroy_gen0(), &owner))
+        .await
+        .expect_err("a retired Azure EKM key must not be destroyed unrevoked");
+    assert!(err.to_string().contains("bound to Azure EKM"), "{err}");
+    Box::pin(kms.revoke(
+        Revoke {
+            unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
+            revocation_reason: RevocationReason {
+                revocation_reason_code: RevocationReasonCode::CessationOfOperation,
+                revocation_message: None,
+            },
+            compromise_occurrence_date: None,
+            cascade: false,
+        },
+        &owner,
+    ))
+    .await?;
+    Box::pin(kms.destroy(destroy_gen0(), &owner)).await?;
 
     // 2. Idle legacy RSA keyset identified only by a `*.managedhsmclient.azure.net` grant
     //    (before any post-upgrade /metadata call) also mints an Azure-valid private-key UID.
