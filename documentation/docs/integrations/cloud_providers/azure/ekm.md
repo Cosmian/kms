@@ -265,6 +265,12 @@ az keyvault role assignment create \
 
 After a KMIP `Re-Key` (or `Re-Key Key Pair`), keep using the `--external-key-id` registered in Azure: no new Azure key or role assignment is needed. The `/azureekm` routes follow the key's Replacement Object links, so `wrapkey` and `metadata` use the newest generation and `unwrapkey` still opens data wrapped by older generations. The grant on the registered key covers its rotation lineage on these routes only; the replacement keys themselves stay owned by the original key owner. For an RSA key, `metadata` returns the new public key after rotation.
 
+For a key bound to Azure, the KMS also:
+
+- gives the replacement key a UUID as its UID, which is valid as an external key identifier, and copies the Managed HSM access rights of the old key to it, so that a new Azure key version can reference it directly (`az keyvault key create --hsm-name <hsm-name> --name <azure-key-name> --external-key-id <new-kms-key-uid>`);
+- keeps the old key Active for 25 hours after the `Re-Key`, then deactivates it. Microsoft documents no fixed switch-over time: services pick up a new key version ["from one hour to 24 hours or more"](https://learn.microsoft.com/en-us/azure/key-vault/keys/how-to-configure-key-rotation), so 25 hours is a margin over the 24 hours Azure Storage documents. Set the `DeactivationDate` attribute of the old key to end the period earlier or later;
+- refuses to destroy a bound key that was not explicitly revoked (`ckms sym keys revoke -k <old-kms-key-uid> "rotated"`), because destroying it makes every Azure request for it fail with `KeyNotFound`.
+
 ## Testing the integration
 
 For testing purposes or for debugging, you can temporarily disable client authentication by commenting out the following configuration fields. This requires a KMS built with the `insecure` feature (`cargo build -p cosmian_kms_server --features insecure`): the official release binaries and images refuse to start with `azure_ekm_disable_client_auth = true`.
