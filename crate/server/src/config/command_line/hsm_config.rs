@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fmt};
+use std::collections::HashMap;
 
 use clap::Args;
 use serde::{Deserialize, Serialize};
@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 const HSM_ADMIN_DEFAULT: &str = "admin";
 
 /// Supported HSM models.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::IntoStaticStr, strum::VariantArray,
+)]
+#[strum(serialize_all = "snake_case")]
 pub enum HsmModel {
     Luna,
     Proteccio,
@@ -23,43 +26,9 @@ pub enum HsmModel {
 }
 
 impl HsmModel {
-    pub const VARIANTS: &'static [Self] = &[
-        Self::Luna,
-        Self::Proteccio,
-        Self::Crypt2pay,
-        Self::Utimaco,
-        Self::Softhsm2,
-        Self::Smartcardhsm,
-        Self::Kryoptic,
-        Self::AwsCloudhsm,
-        Self::AzureCloudHsm,
-        Self::GcpCloudHsm,
-        Self::IdemiaSphere,
-        Self::Other,
-    ];
-
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Luna => "luna",
-            Self::Proteccio => "proteccio",
-            Self::Crypt2pay => "crypt2pay",
-            Self::Utimaco => "utimaco",
-            Self::Softhsm2 => "softhsm2",
-            Self::Smartcardhsm => "smartcardhsm",
-            Self::Kryoptic => "kryoptic",
-            Self::AwsCloudhsm => "aws_cloudhsm",
-            Self::AzureCloudHsm => "azure_cloud_hsm",
-            Self::GcpCloudHsm => "gcp_cloud_hsm",
-            Self::IdemiaSphere => "idemia_sphere",
-            Self::Other => "other",
-        }
-    }
-}
-
-impl fmt::Display for HsmModel {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+    pub fn as_str(self) -> &'static str {
+        self.into()
     }
 }
 
@@ -154,6 +123,8 @@ impl HsmConfig {
 
 #[cfg(test)]
 mod characterization_tests {
+    use strum::VariantArray as _;
+
     use super::HsmModel;
 
     #[test]

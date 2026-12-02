@@ -115,8 +115,14 @@ pub struct OcspConfig {
 }
 
 /// OCSP nonce handling policy (RFC 9654 §2.1).
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq, strum::EnumString)]
 #[serde(rename_all = "lowercase")]
+#[strum(
+    serialize_all = "lowercase",
+    ascii_case_insensitive,
+    parse_err_ty = String,
+    parse_err_fn = invalid_nonce_policy
+)]
 pub enum NoncePolicyConfig {
     /// Echo the nonce if present; proceed without one if absent.  *(default)*
     #[default]
@@ -127,19 +133,11 @@ pub enum NoncePolicyConfig {
     Ignore,
 }
 
-impl std::str::FromStr for NoncePolicyConfig {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "optional" => Ok(Self::Optional),
-            "required" => Ok(Self::Required),
-            "ignore" => Ok(Self::Ignore),
-            other => Err(format!(
-                "Invalid nonce policy '{other}'; valid values are: optional, required, ignore"
-            )),
-        }
-    }
+fn invalid_nonce_policy(s: &str) -> String {
+    format!(
+        "Invalid nonce policy '{}'; valid values are: optional, required, ignore",
+        s.to_lowercase()
+    )
 }
 
 impl Default for OcspConfig {

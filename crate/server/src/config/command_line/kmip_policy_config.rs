@@ -1,5 +1,3 @@
-use std::fmt;
-
 use clap::Args;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{BlockCipherMode, HashingAlgorithm, MaskGenerator, PaddingMethod},
@@ -8,27 +6,19 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use serde::{Deserialize, Serialize};
 
 /// Selector for the built-in KMIP algorithm policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::IntoStaticStr, strum::VariantArray,
+)]
+#[strum(serialize_all = "UPPERCASE")]
 pub enum KmipPolicyId {
     Default,
     Custom,
 }
 
 impl KmipPolicyId {
-    pub const VARIANTS: &'static [Self] = &[Self::Default, Self::Custom];
-
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Default => "DEFAULT",
-            Self::Custom => "CUSTOM",
-        }
-    }
-}
-
-impl fmt::Display for KmipPolicyId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+    pub fn as_str(self) -> &'static str {
+        self.into()
     }
 }
 
@@ -343,6 +333,8 @@ impl KmipAllowlistsConfig {
 
 #[cfg(test)]
 mod characterization_tests {
+    use strum::VariantArray as _;
+
     use super::KmipPolicyId;
 
     #[test]

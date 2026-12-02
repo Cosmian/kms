@@ -50,7 +50,8 @@ fn mask_db_url_password(url: &str) -> String {
 }
 
 /// Supported database backends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::IntoStaticStr)]
+#[strum(serialize_all = "kebab-case")]
 pub enum DatabaseType {
     Sqlite,
     Postgresql,
@@ -70,20 +71,8 @@ impl DatabaseType {
     ];
 
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Sqlite => "sqlite",
-            Self::Postgresql => "postgresql",
-            Self::Mysql => "mysql",
-            #[cfg(feature = "non-fips")]
-            Self::RedisFindex => "redis-findex",
-        }
-    }
-}
-
-impl Display for DatabaseType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
+    pub fn as_str(self) -> &'static str {
+        self.into()
     }
 }
 
