@@ -98,7 +98,7 @@ use crate::{
                 encrypt_with_transit_key_put, rotate_transit_key, rotate_transit_key_put,
             },
         },
-        ssh, swagger,
+        ssh, support_bundle, swagger,
         ui_auth::{configure_auth_routes, get_ui_config},
     },
     socket_server::{SocketServer, SocketServerParams},
@@ -1928,6 +1928,7 @@ pub async fn prepare_kms_server(
                 "/kv-secrets{_:.*}",
                 "/hsm-status{_:.*}",
                 "/server-health{_:.*}",
+                "/support-bundle{_:.*}",
                 "/ssh-certificate{_:.*}",
                 "/ssh-ca{_:.*}",
                 "/generate-password{_:.*}",
@@ -2100,6 +2101,7 @@ pub async fn prepare_kms_server(
             .service(get_server_info)
             .service(get_hsm_status)
             .service(cluster::get_cluster_status)
+            .service(support_bundle::get_support_bundle)
             .service(access::get_current_user)
             .service(access::list_owned_objects)
             .service(access::list_access_rights_obtained)

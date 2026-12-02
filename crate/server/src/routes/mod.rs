@@ -39,6 +39,7 @@ pub mod root_redirect;
 pub(crate) mod scep;
 pub(crate) mod spire;
 pub(crate) mod ssh;
+pub(crate) mod support_bundle;
 pub mod swagger;
 #[cfg(feature = "non-fips")]
 pub(crate) mod tokenize;
@@ -199,8 +200,27 @@ pub(crate) async fn get_server_info(
 ) -> KResult<Json<ServerInfo>> {
     info!("GET /server-info {}", kms.get_user(&req));
     let fips_mode = !cfg!(feature = "non-fips");
-    let hsm_instances: Vec<HsmInstanceStatus> = kms
-        .params
+    let hsm_instances = hsm_instance_statuses(&kms);
+    Ok(Json(ServerInfo {
+        version: format!(
+            "{} ({}-{})",
+            crate_version!().to_owned(),
+            openssl::version::version(),
+            if cfg!(feature = "non-fips") {
+                "non-FIPS"
+            } else {
+                "FIPS"
+            }
+        ),
+        fips_mode,
+        hsm_instances,
+        default_username: kms.params.default_username.clone(),
+    }))
+}
+
+/// All configured HSM instances with their slots sorted by id.
+pub(crate) fn hsm_instance_statuses(kms: &KMS) -> Vec<HsmInstanceStatus> {
+    kms.params
         .hsm_instances
         .iter()
         .map(|inst| {
@@ -219,22 +239,7 @@ pub(crate) async fn get_server_info(
                 slots,
             }
         })
-        .collect();
-    Ok(Json(ServerInfo {
-        version: format!(
-            "{} ({}-{})",
-            crate_version!().to_owned(),
-            openssl::version::version(),
-            if cfg!(feature = "non-fips") {
-                "non-FIPS"
-            } else {
-                "FIPS"
-            }
-        ),
-        fips_mode,
-        hsm_instances,
-        default_username: kms.params.default_username.clone(),
-    }))
+        .collect()
 }
 
 pub(crate) async fn cli_archive_download(
