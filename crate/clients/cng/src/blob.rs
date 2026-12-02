@@ -8,6 +8,14 @@
 /// References:
 /// - <https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/ns-bcrypt-bcrypt_rsakey_blob>
 /// - <https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/ns-bcrypt-bcrypt_ecckey_blob>
+use openssl::{
+    bn::{BigNum, BigNumContext},
+    ec::PointConversionForm,
+    nid::Nid,
+    pkey::PKey,
+    rsa::Rsa,
+};
+
 use crate::error::{KspError, KspResult};
 
 // ─── RSA ─────────────────────────────────────────────────────────────────────
@@ -58,21 +66,23 @@ pub(crate) fn rsa_public_blob(public_exponent: &[u8], modulus: &[u8]) -> Vec<u8>
 /// Parse PKCS#1 RSA public-key DER bytes and return a `BCRYPT_RSAKEY_BLOB`.
 ///
 /// PKCS#1 `RSAPublicKey` ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER }
-///
-/// We do a minimal hand-rolled DER parse to avoid adding heavy `der`/`pkcs1`
-/// dependencies to this lightweight crate.
 pub(crate) fn rsa_public_blob_from_pkcs1_der(der: &[u8]) -> KspResult<Vec<u8>> {
-    let (modulus, exponent) = parse_pkcs1_public_der(der)?;
-    Ok(rsa_public_blob(&exponent, &modulus))
+    let rsa = Rsa::public_key_from_der_pkcs1(der).map_err(|e| invalid_rsa_public_key(&e))?;
+    Ok(rsa_public_blob(&rsa.e().to_vec(), &rsa.n().to_vec()))
 }
 
 /// Parse a `SubjectPublicKeyInfo` (SPKI) DER and return a `BCRYPT_RSAKEY_BLOB`.
 ///
 /// SPKI wraps a PKCS#1 `RSAPublicKey` in an `AlgorithmIdentifier` + BIT STRING.
 pub(crate) fn rsa_public_blob_from_spki_der(spki_der: &[u8]) -> KspResult<Vec<u8>> {
-    // Strip the SPKI outer SEQUENCE + AlgorithmIdentifier to reach the RSAPublicKey
-    let pkcs1_der = spki_inner_key(spki_der)?;
-    rsa_public_blob_from_pkcs1_der(pkcs1_der)
+    let rsa = PKey::public_key_from_der(spki_der)
+        .and_then(|key| key.rsa())
+        .map_err(|e| invalid_rsa_public_key(&e))?;
+    Ok(rsa_public_blob(&rsa.e().to_vec(), &rsa.n().to_vec()))
+}
+
+fn invalid_rsa_public_key(e: &openssl::error::ErrorStack) -> KspError {
+    KspError::InvalidParameter(format!("invalid RSA public key DER: {e}"))
 }
 
 // ─── EC ──────────────────────────────────────────────────────────────────────
@@ -186,172 +196,39 @@ pub(crate) fn ec_public_blob_from_uncompressed(
 }
 
 /// Parse an EC `SubjectPublicKeyInfo` (SPKI) DER and produce a
-/// `BCRYPT_ECCKEY_BLOB`.  Detects the curve from the OID.
+/// `BCRYPT_ECCKEY_BLOB`.  Detects the curve from the key's named curve.
 pub(crate) fn ec_public_blob_from_spki_der(spki_der: &[u8], ecdsa: bool) -> KspResult<Vec<u8>> {
-    let (curve, point) = spki_ec_inner_key(spki_der)?;
-    ec_public_blob_from_uncompressed(curve, point, ecdsa)
-}
-
-// ─── Minimal DER helpers ─────────────────────────────────────────────────────
-
-/// Skip a DER TLV and return the value slice.
-fn der_read_tlv(data: &[u8]) -> KspResult<(&[u8], &[u8])> {
-    let [_tag, len_byte, ..] = data else {
-        return Err(KspError::InvalidParameter("DER too short".to_owned()));
+    let invalid = |e: openssl::error::ErrorStack| {
+        KspError::InvalidParameter(format!("invalid EC public key DER: {e}"))
     };
-    let (len, hdr) = if len_byte & 0x80 == 0 {
-        (usize::from(*len_byte), 2_usize)
-    } else {
-        let n = usize::from(len_byte & 0x7F);
-        if data.len() < 2 + n {
-            return Err(KspError::InvalidParameter(
-                "DER length truncated".to_owned(),
-            ));
+    let ec_key = PKey::public_key_from_der(spki_der)
+        .and_then(|key| key.ec_key())
+        .map_err(invalid)?;
+    let group = ec_key.group();
+    let curve = match group.curve_name() {
+        Some(Nid::X9_62_PRIME256V1) => EcCurve::P256,
+        Some(Nid::SECP384R1) => EcCurve::P384,
+        Some(Nid::SECP521R1) => EcCurve::P521,
+        other => {
+            let name = other
+                .and_then(|nid| nid.short_name().ok())
+                .unwrap_or("explicit parameters");
+            return Err(KspError::AlgorithmNotSupported(format!(
+                "Unsupported EC curve: {name}"
+            )));
         }
-        let mut l = 0_usize;
-        for b in data.iter().skip(2).take(n) {
-            l = l
-                .checked_shl(8)
-                .ok_or_else(|| KspError::InvalidParameter("DER length overflow".to_owned()))?
-                | usize::from(*b);
-        }
-        (l, 2 + n)
     };
-    let end = hdr + len;
-    match (data.get(hdr..end), data.get(end..)) {
-        (Some(value), Some(rest)) => Ok((value, rest)),
-        _ => Err(KspError::InvalidParameter("DER value truncated".to_owned())),
-    }
-}
-
-/// Strip leading zero byte from a DER INTEGER value (ASN.1 sign byte).
-fn strip_leading_zero(v: &[u8]) -> &[u8] {
-    if v.first() == Some(&0) {
-        v.get(1..).unwrap_or(v)
-    } else {
-        v
-    }
-}
-
-/// Parse a minimal PKCS#1 `RSAPublicKey` DER and return (modulus, exponent).
-fn parse_pkcs1_public_der(der: &[u8]) -> KspResult<(Vec<u8>, Vec<u8>)> {
-    // SEQUENCE { INTEGER modulus, INTEGER exponent }
-    let (seq, _) = der_read_tlv(der)?;
-    if der.first() != Some(&0x30) {
-        return Err(KspError::InvalidParameter(
-            "Expected SEQUENCE in RSA public key".to_owned(),
-        ));
-    }
-    let (mod_val, rest) = der_read_tlv(seq)?;
-    if seq.first() != Some(&0x02) {
-        return Err(KspError::InvalidParameter(
-            "Expected INTEGER (modulus)".to_owned(),
-        ));
-    }
-    let modulus = strip_leading_zero(mod_val).to_vec();
-
-    let (exp_val, _) = der_read_tlv(rest)?;
-    if rest.first() != Some(&0x02) {
-        return Err(KspError::InvalidParameter(
-            "Expected INTEGER (exponent)".to_owned(),
-        ));
-    }
-    let exponent = strip_leading_zero(exp_val).to_vec();
-
-    Ok((modulus, exponent))
-}
-
-/// Strip the SPKI `AlgorithmIdentifier` wrapper from an RSA key and return the
-/// inner PKCS#1 `RSAPublicKey` DER bytes.
-fn spki_inner_key(spki: &[u8]) -> KspResult<&[u8]> {
-    // SEQUENCE (outer SPKI)
-    if spki.first() != Some(&0x30) {
-        return Err(KspError::InvalidParameter(
-            "Expected SPKI SEQUENCE".to_owned(),
-        ));
-    }
-    let (spki_body, _) = der_read_tlv(spki)?;
-    // First element is AlgorithmIdentifier SEQUENCE — skip it
-    let (_algo, rest) = der_read_tlv(spki_body)?;
-    // Second element is BIT STRING containing the key
-    if rest.first() != Some(&0x03) {
-        return Err(KspError::InvalidParameter(
-            "Expected BIT STRING in SPKI".to_owned(),
-        ));
-    }
-    let (bit_string, _) = der_read_tlv(rest)?;
-    // BIT STRING starts with unused-bits byte (always 0x00 for aligned keys)
-    bit_string
-        .get(1..)
-        .ok_or_else(|| KspError::InvalidParameter("BIT STRING too short".to_owned()))
-}
-
-/// OIDs for EC named curves.
-const OID_PRIME256V1: &[u8] = &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07];
-const OID_SECP384R1: &[u8] = &[0x2B, 0x81, 0x04, 0x00, 0x22];
-const OID_SECP521R1: &[u8] = &[0x2B, 0x81, 0x04, 0x00, 0x23];
-
-/// Extract the EC curve and uncompressed point from a `SubjectPublicKeyInfo` DER.
-fn spki_ec_inner_key(spki: &[u8]) -> KspResult<(EcCurve, &[u8])> {
-    if spki.first() != Some(&0x30) {
-        return Err(KspError::InvalidParameter(
-            "Expected SPKI SEQUENCE".to_owned(),
-        ));
-    }
-    let (spki_body, _) = der_read_tlv(spki)?;
-
-    // AlgorithmIdentifier SEQUENCE
-    if spki_body.first() != Some(&0x30) {
-        return Err(KspError::InvalidParameter(
-            "Expected AlgorithmIdentifier SEQUENCE".to_owned(),
-        ));
-    }
-    let (algo_body, rest) = der_read_tlv(spki_body)?;
-
-    // First OID inside algo: id-ecPublicKey (1.2.840.10045.2.1) — skip it
-    if algo_body.first() != Some(&0x06) {
-        return Err(KspError::InvalidParameter(
-            "Expected OID in AlgorithmIdentifier".to_owned(),
-        ));
-    }
-    let (_ec_algo_oid, curve_rest) = der_read_tlv(algo_body)?;
-
-    // Second OID: named curve
-    if curve_rest.first() != Some(&0x06) {
-        return Err(KspError::InvalidParameter(
-            "Expected curve OID in AlgorithmIdentifier".to_owned(),
-        ));
-    }
-    let (curve_oid_bytes, _) = der_read_tlv(curve_rest)?;
-    let curve = if curve_oid_bytes == OID_PRIME256V1 {
-        EcCurve::P256
-    } else if curve_oid_bytes == OID_SECP384R1 {
-        EcCurve::P384
-    } else if curve_oid_bytes == OID_SECP521R1 {
-        EcCurve::P521
-    } else {
-        return Err(KspError::AlgorithmNotSupported(format!(
-            "Unsupported EC curve OID: {curve_oid_bytes:02x?}"
-        )));
-    };
-
-    // BIT STRING containing uncompressed point
-    if rest.first() != Some(&0x03) {
-        return Err(KspError::InvalidParameter(
-            "Expected BIT STRING in EC SPKI".to_owned(),
-        ));
-    }
-    let (bit_string, _) = der_read_tlv(rest)?;
-    let point = bit_string
-        .get(1..)
-        .ok_or_else(|| KspError::InvalidParameter("BIT STRING too short".to_owned()))?;
-    Ok((curve, point))
+    let point = BigNumContext::new()
+        .and_then(|mut ctx| {
+            ec_key
+                .public_key()
+                .to_bytes(group, PointConversionForm::UNCOMPRESSED, &mut ctx)
+        })
+        .map_err(invalid)?;
+    ec_public_blob_from_uncompressed(curve, &point, ecdsa)
 }
 
 // ─── RSA private key import: BCRYPT_RSAFULLPRIVATE_BLOB → PKCS#8 DER ────────
-
-/// RSA OID (1.2.840.113549.1.1.1) used in PKCS#8 `AlgorithmIdentifier`.
-const OID_RSA_ENCRYPTION: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01];
 
 /// Parse a `BCRYPT_RSAFULLPRIVATE_BLOB` and encode it as PKCS#8 DER.
 ///
@@ -412,19 +289,24 @@ pub(crate) fn pkcs8_from_rsa_full_private_blob(blob: &[u8]) -> KspResult<Vec<u8>
     let coefficient = next_field(cb_prime1)?;
     let private_exponent = next_field(cb_modulus)?;
 
-    // Build PKCS#1 RSAPrivateKey DER
-    let pkcs1 = encode_rsa_private_key_der(&RsaPrivateKeyComponents {
-        modulus,
-        public_exponent,
-        private_exponent,
-        prime1,
-        prime2,
-        exponent1,
-        exponent2,
-        coefficient,
-    });
-    // Wrap in PKCS#8 PrivateKeyInfo
-    Ok(encode_pkcs8_rsa(&pkcs1))
+    let invalid = |e: openssl::error::ErrorStack| {
+        KspError::InvalidParameter(format!("invalid RSA private key blob: {e}"))
+    };
+    let component = |field: &[u8]| BigNum::from_slice(field).map_err(invalid);
+    let key = Rsa::from_private_components(
+        component(modulus)?,
+        component(public_exponent)?,
+        component(private_exponent)?,
+        component(prime1)?,
+        component(prime2)?,
+        component(exponent1)?,
+        component(exponent2)?,
+        component(coefficient)?,
+    )
+    .map_err(invalid)?;
+    PKey::from_rsa(key)
+        .and_then(|key| key.private_key_to_pkcs8())
+        .map_err(invalid)
 }
 
 /// Byte length of the `BCRYPT_RSAKEY_BLOB` header.
@@ -448,124 +330,6 @@ fn blob_u32(blob: &[u8], offset: usize) -> KspResult<u32> {
 fn usize_from_u32(value: u32) -> KspResult<usize> {
     usize::try_from(value)
         .map_err(|e| KspError::InvalidParameter(format!("RSA blob field length: {e}")))
-}
-
-/// Components of an RSA private key, as big-endian byte strings (PKCS#1 `RSAPrivateKey`).
-struct RsaPrivateKeyComponents<'a> {
-    modulus: &'a [u8],
-    public_exponent: &'a [u8],
-    private_exponent: &'a [u8],
-    prime1: &'a [u8],
-    prime2: &'a [u8],
-    exponent1: &'a [u8],
-    exponent2: &'a [u8],
-    coefficient: &'a [u8],
-}
-
-/// Encode a DER INTEGER with sign padding if necessary.
-fn der_encode_uint(value: &[u8]) -> Vec<u8> {
-    let v = strip_leading_zero_for_encode(value);
-    let needs_pad = v.first().is_some_and(|b| b & 0x80 != 0);
-    let len = v.len() + usize::from(needs_pad);
-    let mut out = Vec::with_capacity(2 + len + 2); // tag + length + pad + value
-    out.push(0x02); // INTEGER tag
-    der_encode_length(&mut out, len);
-    if needs_pad {
-        out.push(0x00);
-    }
-    out.extend_from_slice(v);
-    out
-}
-
-/// Strip leading zeros from CNG blob fields (which are fixed-width, big-endian).
-const fn strip_leading_zero_for_encode(v: &[u8]) -> &[u8] {
-    let mut s = v;
-    while let [0, rest @ ..] = s {
-        if rest.is_empty() {
-            break;
-        }
-        s = rest;
-    }
-    s
-}
-
-/// Encode DER length (lengths of 2^24 bytes or more are not supported).
-fn der_encode_length(out: &mut Vec<u8>, len: usize) {
-    let [b0, b1, b2, ..] = len.to_le_bytes();
-    if len < 0x80 {
-        out.push(b0);
-    } else if len < 0x100 {
-        out.extend([0x81, b0]);
-    } else if len < 0x1_0000 {
-        out.extend([0x82, b1, b0]);
-    } else {
-        out.extend([0x83, b2, b1, b0]);
-    }
-}
-
-/// Encode PKCS#1 `RSAPrivateKey` DER.
-fn encode_rsa_private_key_der(key: &RsaPrivateKeyComponents<'_>) -> Vec<u8> {
-    let fields = [
-        der_encode_uint(&[0]), // version 0
-        der_encode_uint(key.modulus),
-        der_encode_uint(key.public_exponent),
-        der_encode_uint(key.private_exponent),
-        der_encode_uint(key.prime1),
-        der_encode_uint(key.prime2),
-        der_encode_uint(key.exponent1),
-        der_encode_uint(key.exponent2),
-        der_encode_uint(key.coefficient),
-    ];
-    let inner_len: usize = fields.iter().map(Vec::len).sum();
-
-    let mut seq = Vec::with_capacity(4 + inner_len);
-    seq.push(0x30); // SEQUENCE tag
-    der_encode_length(&mut seq, inner_len);
-    for field in &fields {
-        seq.extend_from_slice(field);
-    }
-    seq
-}
-
-/// Wrap a PKCS#1 `RSAPrivateKey` DER in PKCS#8 `PrivateKeyInfo`.
-///
-/// ```text
-/// PrivateKeyInfo ::= SEQUENCE {
-///   version INTEGER (0),
-///   privateKeyAlgorithm AlgorithmIdentifier { rsaEncryption, NULL },
-///   privateKey OCTET STRING (RSAPrivateKey DER)
-/// }
-/// ```
-fn encode_pkcs8_rsa(pkcs1_der: &[u8]) -> Vec<u8> {
-    // version INTEGER 0
-    let version = der_encode_uint(&[0]);
-
-    // AlgorithmIdentifier SEQUENCE { OID rsaEncryption, NULL }
-    let mut algo_id = Vec::new();
-    algo_id.push(0x30); // SEQUENCE
-    let oid_tlv_len = 2 + OID_RSA_ENCRYPTION.len() + 2; // OID TLV + NULL TLV
-    der_encode_length(&mut algo_id, oid_tlv_len);
-    algo_id.push(0x06); // OID tag
-    der_encode_length(&mut algo_id, OID_RSA_ENCRYPTION.len());
-    algo_id.extend_from_slice(OID_RSA_ENCRYPTION);
-    algo_id.push(0x05); // NULL tag
-    algo_id.push(0x00); // NULL length
-
-    // privateKey OCTET STRING
-    let mut priv_key_oct = Vec::with_capacity(4 + pkcs1_der.len());
-    priv_key_oct.push(0x04); // OCTET STRING tag
-    der_encode_length(&mut priv_key_oct, pkcs1_der.len());
-    priv_key_oct.extend_from_slice(pkcs1_der);
-
-    // Outer SEQUENCE
-    let inner_len = version.len() + algo_id.len() + priv_key_oct.len();
-    let mut pkcs8 = Vec::with_capacity(4 + inner_len);
-    pkcs8.push(0x30); // SEQUENCE tag
-    der_encode_length(&mut pkcs8, inner_len);
-    pkcs8.extend_from_slice(&version);
-    pkcs8.extend_from_slice(&algo_id);
-    pkcs8.extend_from_slice(&priv_key_oct);
-    pkcs8
 }
 
 #[cfg(test)]
@@ -655,28 +419,6 @@ mod tests {
         assert_eq!(cb_key, 32);
         assert_eq!(&blob[8..40], x.as_slice());
         assert_eq!(&blob[40..72], y.as_slice());
-    }
-
-    #[test]
-    fn rsa_private_key_der_is_stable() {
-        let der = encode_rsa_private_key_der(&RsaPrivateKeyComponents {
-            modulus: &[0xC5; 8],
-            public_exponent: &[0x01, 0x00, 0x01],
-            private_exponent: &[0x11; 8],
-            prime1: &[0x23; 4],
-            prime2: &[0x29; 4],
-            exponent1: &[0x31; 4],
-            exponent2: &[0x37; 4],
-            coefficient: &[0x3B; 4],
-        });
-        let expected: [u8; 61] = [
-            0x30, 0x3b, 0x02, 0x01, 0x00, 0x02, 0x09, 0x00, 0xc5, 0xc5, 0xc5, 0xc5, 0xc5, 0xc5,
-            0xc5, 0xc5, 0x02, 0x03, 0x01, 0x00, 0x01, 0x02, 0x08, 0x11, 0x11, 0x11, 0x11, 0x11,
-            0x11, 0x11, 0x11, 0x02, 0x04, 0x23, 0x23, 0x23, 0x23, 0x02, 0x04, 0x29, 0x29, 0x29,
-            0x29, 0x02, 0x04, 0x31, 0x31, 0x31, 0x31, 0x02, 0x04, 0x37, 0x37, 0x37, 0x37, 0x02,
-            0x04, 0x3b, 0x3b, 0x3b, 0x3b,
-        ];
-        assert_eq!(der, expected);
     }
 }
 
@@ -805,57 +547,27 @@ mod characterization_tests {
 
     #[test]
     fn characterization_rsa_public_blob_from_pkcs1_der_errors() {
-        let err = |d: &[u8]| rsa_public_blob_from_pkcs1_der(d).unwrap_err().to_string();
-        assert_eq!(err(&[]), "invalid parameter: DER too short");
-        assert_eq!(err(&[0x30]), "invalid parameter: DER too short");
-        assert_eq!(
-            err(&[0x31, 0x00]),
-            "invalid parameter: Expected SEQUENCE in RSA public key"
-        );
-        assert_eq!(
-            err(&[0x30, 0x05, 0x01]),
-            "invalid parameter: DER value truncated"
-        );
-        assert_eq!(
-            err(&[0x30, 0x81]),
-            "invalid parameter: DER length truncated"
-        );
-        assert_eq!(
-            err(&tlv(0x30, &[0x03, 0x01, 0x05, 0x02, 0x01, 0x03])),
-            "invalid parameter: Expected INTEGER (modulus)"
-        );
-        assert_eq!(
-            err(&tlv(0x30, &[0x02, 0x01, 0x05, 0x03, 0x01, 0x03])),
-            "invalid parameter: Expected INTEGER (exponent)"
-        );
-        assert_eq!(
-            err(&tlv(0x30, &[0x02, 0x01, 0x05])),
-            "invalid parameter: DER too short"
-        );
-    }
-
-    #[test]
-    fn characterization_der_read_tlv_long_forms() {
-        // 0x81 form, 0x84 form with leading zero length bytes, and trailing data returned.
-        let (val, rest) = der_read_tlv(&[0x04, 0x81, 0x02, 0xAA, 0xBB, 0xCC]).unwrap();
-        assert_eq!((val, rest), (&[0xAA, 0xBB][..], &[0xCC][..]));
-        let (val, rest) = der_read_tlv(&[0x04, 0x84, 0x00, 0x00, 0x00, 0x01, 0xAA]).unwrap();
-        assert_eq!((val, rest), (&[0xAA][..], &[][..]));
-        let (val, rest) = der_read_tlv(&[0x04, 0x00]).unwrap();
-        assert_eq!((val, rest), (&[][..], &[][..]));
-        // The tag byte is not checked.
-        let (val, _) = der_read_tlv(&[0xFF, 0x01, 0x09]).unwrap();
-        assert_eq!(val, &[0x09][..]);
-    }
-
-    #[test]
-    fn characterization_strip_leading_zero() {
-        assert_eq!(strip_leading_zero(&[0, 1, 2]), &[1, 2][..]);
-        assert_eq!(strip_leading_zero(&[0, 0, 2]), &[0, 2][..]);
-        let empty: &[u8] = &[];
-        assert_eq!(strip_leading_zero(&[0]), empty);
-        assert_eq!(strip_leading_zero(&[]), empty);
-        assert_eq!(strip_leading_zero(&[5, 0]), &[5, 0][..]);
+        // OpenSSL reports malformed DER without naming the cause.
+        for der in [
+            &[][..],
+            &[0x30],
+            &[0x31, 0x00],
+            &[0x30, 0x05, 0x01],
+            &[0x30, 0x81],
+        ] {
+            let message = rsa_public_blob_from_pkcs1_der(der).unwrap_err().to_string();
+            assert!(
+                message.starts_with("invalid parameter: invalid RSA public key DER: "),
+                "{message}"
+            );
+        }
+        for body in [
+            &[0x03, 0x01, 0x05, 0x02, 0x01, 0x03][..],
+            &[0x02, 0x01, 0x05, 0x03, 0x01, 0x03],
+            &[0x02, 0x01, 0x05],
+        ] {
+            rsa_public_blob_from_pkcs1_der(&tlv(0x30, body)).unwrap_err();
+        }
     }
 
     #[test]
@@ -872,39 +584,28 @@ mod characterization_tests {
 
     #[test]
     fn characterization_rsa_public_blob_from_spki_der_errors() {
-        let err = |d: &[u8]| rsa_public_blob_from_spki_der(d).unwrap_err().to_string();
-        assert_eq!(err(&[]), "invalid parameter: Expected SPKI SEQUENCE");
-        assert_eq!(
-            err(&[0x31, 0x00]),
-            "invalid parameter: Expected SPKI SEQUENCE"
-        );
-        assert_eq!(err(&[0x30]), "invalid parameter: DER too short");
-        // algorithm sequence only, no BIT STRING (rest is empty)
-        assert_eq!(
-            err(&tlv(0x30, &tlv(0x30, &[0x05, 0x00]))),
-            "invalid parameter: Expected BIT STRING in SPKI"
-        );
-        // second element is not a BIT STRING
-        let mut body = tlv(0x30, &[0x05, 0x00]);
-        body.extend_from_slice(&tlv(0x04, &[0x00, 0x01]));
-        assert_eq!(
-            err(&tlv(0x30, &body)),
-            "invalid parameter: Expected BIT STRING in SPKI"
-        );
-        // empty BIT STRING
-        let mut body = tlv(0x30, &[0x05, 0x00]);
-        body.extend_from_slice(&[0x03, 0x00]);
-        assert_eq!(
-            err(&tlv(0x30, &body)),
-            "invalid parameter: BIT STRING too short"
-        );
-        // inner PKCS#1 not a sequence
-        let mut body = tlv(0x30, &[0x05, 0x00]);
-        body.extend_from_slice(&tlv(0x03, &[0x00, 0x31, 0x00]));
-        assert_eq!(
-            err(&tlv(0x30, &body)),
-            "invalid parameter: Expected SEQUENCE in RSA public key"
-        );
+        let mut no_bit_string = tlv(0x30, &[0x05, 0x00]);
+        no_bit_string.extend_from_slice(&tlv(0x04, &[0x00, 0x01]));
+        let mut empty_bit_string = tlv(0x30, &[0x05, 0x00]);
+        empty_bit_string.extend_from_slice(&[0x03, 0x00]);
+        let mut inner_not_a_sequence = tlv(0x30, &[0x05, 0x00]);
+        inner_not_a_sequence.extend_from_slice(&tlv(0x03, &[0x00, 0x31, 0x00]));
+        for der in [
+            vec![],
+            vec![0x31, 0x00],
+            vec![0x30],
+            tlv(0x30, &tlv(0x30, &[0x05, 0x00])),
+            tlv(0x30, &no_bit_string),
+            tlv(0x30, &empty_bit_string),
+            tlv(0x30, &inner_not_a_sequence),
+        ] {
+            // OpenSSL reports malformed DER without naming the cause.
+            let message = rsa_public_blob_from_spki_der(&der).unwrap_err().to_string();
+            assert!(
+                message.starts_with("invalid parameter: invalid RSA public key DER: "),
+                "{message}"
+            );
+        }
     }
 
     #[test]
@@ -984,19 +685,15 @@ mod characterization_tests {
 
     #[test]
     fn characterization_ec_public_blob_from_spki_der_curves() {
-        for (oid, curve, coord) in [
-            (&P256_OID[..], EcCurve::P256, 32),
-            (&P384_OID[..], EcCurve::P384, 48),
-            (&P521_OID[..], EcCurve::P521, 66),
+        // Synthetic points are not on the curve: OpenSSL validates the key, the real-key
+        // tests cover the accepted curves.
+        for (oid, coord) in [
+            (&P256_OID[..], 32),
+            (&P384_OID[..], 48),
+            (&P521_OID[..], 66),
         ] {
-            let p = point(coord);
-            let spki = ec_spki(oid, &p);
-            for ecdsa in [true, false] {
-                assert_eq!(
-                    ec_public_blob_from_spki_der(&spki, ecdsa).unwrap(),
-                    ec_public_blob_from_uncompressed(curve, &p, ecdsa).unwrap()
-                );
-            }
+            let spki = ec_spki(oid, &point(coord));
+            ec_public_blob_from_spki_der(&spki, true).unwrap_err();
         }
         let spki = ec_spki(&P256_OID, &point(32));
         assert_eq!(
@@ -1007,49 +704,34 @@ mod characterization_tests {
 
     #[test]
     fn characterization_ec_public_blob_from_spki_der_errors() {
-        let err = |d: &[u8]| {
-            ec_public_blob_from_spki_der(d, true)
-                .unwrap_err()
-                .to_string()
-        };
-        assert_eq!(err(&[]), "invalid parameter: Expected SPKI SEQUENCE");
-        assert_eq!(err(&[0x30]), "invalid parameter: DER too short");
-        assert_eq!(
-            err(&tlv(0x30, &tlv(0x31, &[]))),
-            "invalid parameter: Expected AlgorithmIdentifier SEQUENCE"
-        );
-        assert_eq!(
-            err(&tlv(0x30, &tlv(0x30, &tlv(0x04, &[1])))),
-            "invalid parameter: Expected OID in AlgorithmIdentifier"
-        );
-        assert_eq!(
-            err(&tlv(0x30, &tlv(0x30, &tlv(0x06, &EC_PUB_OID)))),
-            "invalid parameter: Expected curve OID in AlgorithmIdentifier"
-        );
-        let mut algo = tlv(0x06, &EC_PUB_OID);
-        algo.extend_from_slice(&tlv(0x06, &[0x2A, 0x86]));
-        assert_eq!(
-            err(&tlv(0x30, &tlv(0x30, &algo))),
-            "algorithm not supported: Unsupported EC curve OID: [2a, 86]"
-        );
         let mut algo = tlv(0x06, &EC_PUB_OID);
         algo.extend_from_slice(&tlv(0x06, &P256_OID));
-        let mut body = tlv(0x30, &algo);
-        assert_eq!(
-            err(&tlv(0x30, &body)),
-            "invalid parameter: Expected BIT STRING in EC SPKI"
-        );
-        body.extend_from_slice(&tlv(0x04, &[0, 1]));
-        assert_eq!(
-            err(&tlv(0x30, &body)),
-            "invalid parameter: Expected BIT STRING in EC SPKI"
-        );
-        let mut body = tlv(0x30, &algo);
-        body.extend_from_slice(&[0x03, 0x00]);
-        assert_eq!(
-            err(&tlv(0x30, &body)),
-            "invalid parameter: BIT STRING too short"
-        );
+        let mut no_bit_string = tlv(0x30, &algo);
+        no_bit_string.extend_from_slice(&tlv(0x04, &[0, 1]));
+        let mut empty_bit_string = tlv(0x30, &algo);
+        empty_bit_string.extend_from_slice(&[0x03, 0x00]);
+        let mut unknown_curve = tlv(0x06, &EC_PUB_OID);
+        unknown_curve.extend_from_slice(&tlv(0x06, &[0x2A, 0x86]));
+        for der in [
+            vec![],
+            vec![0x30],
+            tlv(0x30, &tlv(0x31, &[])),
+            tlv(0x30, &tlv(0x30, &tlv(0x04, &[1]))),
+            tlv(0x30, &tlv(0x30, &tlv(0x06, &EC_PUB_OID))),
+            tlv(0x30, &tlv(0x30, &unknown_curve)),
+            tlv(0x30, &tlv(0x30, &algo)),
+            tlv(0x30, &no_bit_string),
+            tlv(0x30, &empty_bit_string),
+        ] {
+            // OpenSSL reports malformed DER without naming the cause.
+            let message = ec_public_blob_from_spki_der(&der, true)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                message.starts_with("invalid parameter: invalid EC public key DER: "),
+                "{message}"
+            );
+        }
     }
 
     /// Build a `BCRYPT_RSAFULLPRIVATE_BLOB` with the given field lengths; each
@@ -1171,28 +853,6 @@ mod characterization_tests {
         );
     }
 
-    #[test]
-    fn characterization_der_encode_helpers() {
-        assert_eq!(der_encode_uint(&[0]), vec![0x02, 0x01, 0x00]);
-        assert_eq!(der_encode_uint(&[]), vec![0x02, 0x00]);
-        assert_eq!(der_encode_uint(&[0x80]), vec![0x02, 0x02, 0x00, 0x80]);
-        assert_eq!(der_encode_uint(&[0, 0, 0x7F]), vec![0x02, 0x01, 0x7F]);
-        for (len, expected) in [
-            (0_usize, vec![0x00]),
-            (0x7F, vec![0x7F]),
-            (0x80, vec![0x81, 0x80]),
-            (0xFF, vec![0x81, 0xFF]),
-            (0x100, vec![0x82, 0x01, 0x00]),
-            (0xFFFF, vec![0x82, 0xFF, 0xFF]),
-            (0x1_0000, vec![0x83, 0x01, 0x00, 0x00]),
-            (0x12_3456, vec![0x83, 0x12, 0x34, 0x56]),
-        ] {
-            let mut out = Vec::new();
-            der_encode_length(&mut out, len);
-            assert_eq!(out, expected, "len {len}");
-        }
-    }
-
     // ── Real keys (OpenSSL-generated fixtures) ──────────────────────────────────
 
     const RSA_2048_PEM: &str =
@@ -1279,23 +939,24 @@ mod characterization_tests {
 
     #[test]
     fn characterization_ec_public_blob_from_real_key_errors() {
-        let key = openssl::pkey::PKey::public_key_from_pem(
-            include_str!("../../../../test_data/certificates/openssl/secp224r1-public-key.pem")
-                .as_bytes(),
-        )
+        let key = openssl::pkey::PKey::public_key_from_pem(include_bytes!(
+            "../../../../test_data/certificates/openssl/secp224r1-public-key.pem"
+        ))
         .unwrap();
         let spki = key.public_key_to_der().unwrap();
         assert_eq!(
             ec_public_blob_from_spki_der(&spki, true)
                 .unwrap_err()
                 .to_string(),
-            "algorithm not supported: Unsupported EC curve OID: [2b, 81, 04, 00, 21]"
+            "algorithm not supported: Unsupported EC curve: secp224r1"
         );
-        assert_eq!(
-            ec_public_blob_from_spki_der(&spki[..10], true)
-                .unwrap_err()
-                .to_string(),
-            "invalid parameter: DER value truncated"
+        // OpenSSL reports a truncated DER without naming the cause.
+        let message = ec_public_blob_from_spki_der(&spki[..10], true)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.starts_with("invalid parameter: invalid EC public key DER: "),
+            "{message}"
         );
     }
 

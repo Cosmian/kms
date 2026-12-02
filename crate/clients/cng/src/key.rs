@@ -404,22 +404,10 @@ impl CngKeyCtx {
 }
 
 /// Decode a PEM-encoded private key to raw DER bytes.
-/// Strips `-----BEGIN ... -----` and `-----END ... -----` headers and base64-decodes.
 fn decode_pem_to_der(pem_bytes: &[u8]) -> KspResult<Vec<u8>> {
-    use base64::Engine;
-
-    let pem_str = std::str::from_utf8(pem_bytes)
-        .map_err(|_e| KspError::InvalidParameter("PEM is not valid UTF-8".into()))?;
-
-    // Collect all lines that are not headers/footers
-    let b64: String = pem_str
-        .lines()
-        .filter(|line| !line.starts_with("-----"))
-        .collect();
-
-    base64::engine::general_purpose::STANDARD
-        .decode(b64.as_bytes())
-        .map_err(|e| KspError::InvalidParameter(format!("PEM base64 decode failed: {e}")))
+    pem::parse(pem_bytes)
+        .map(pem::Pem::into_contents)
+        .map_err(|e| KspError::InvalidParameter(format!("PEM decode failed: {e}")))
 }
 
 #[cfg(test)]
@@ -758,7 +746,10 @@ mod characterization_tests {
             Some(b"-----\xff\xfe".to_vec()),
             KeyAlgorithm::Rsa { bits: 2048 },
         );
-        assert_eq!(err, "invalid parameter: PEM is not valid UTF-8");
+        assert_eq!(
+            err,
+            "invalid parameter: PEM decode failed: malformedframing"
+        );
     }
 
     #[test]
@@ -769,7 +760,7 @@ mod characterization_tests {
         );
         assert_eq!(
             err,
-            "invalid parameter: PEM base64 decode failed: Invalid symbol 33, offset 0."
+            "invalid parameter: PEM decode failed: invalid data: Invalid symbol 33, offset 0."
         );
     }
 
@@ -875,19 +866,19 @@ mod characterization_tests {
         );
         let der = decode_pem_to_der(pem.as_bytes()).unwrap();
         assert_eq!(to_hex(&der), RSA_DER_HEX);
-        assert_eq!(
-            decode_pem_to_der(b"-----BEGIN-----\nAQID\n-----END-----").unwrap(),
-            vec![1, 2, 3]
-        );
-        assert_eq!(decode_pem_to_der(b"").unwrap(), Vec::<u8>::new());
-        assert_eq!(
-            decode_pem_to_der(&[0xFF]).unwrap_err().to_string(),
-            "invalid parameter: PEM is not valid UTF-8"
-        );
-        assert_eq!(
-            decode_pem_to_der(b"A").unwrap_err().to_string(),
-            "invalid parameter: PEM base64 decode failed: Invalid input length: 1"
-        );
+        // `pem` requires matching, labelled armor.
+        for malformed in [
+            &b"-----BEGIN-----\nAQID\n-----END-----"[..],
+            b"",
+            &[0xFF],
+            b"A",
+        ] {
+            let message = decode_pem_to_der(malformed).unwrap_err().to_string();
+            assert!(
+                message.starts_with("invalid parameter: PEM decode failed: "),
+                "{message}"
+            );
+        }
     }
 
     #[test]
@@ -899,10 +890,8 @@ mod characterization_tests {
             to_hex(&decode_pem_to_der(pem.as_bytes()).unwrap()),
             RSA_DER_HEX
         );
-        assert_eq!(
-            decode_pem_to_der(b"-----BEGIN PRIVATE KEY-----\nAQID\n").unwrap(),
-            vec![1, 2, 3]
-        );
+        // A missing footer is now rejected.
+        decode_pem_to_der(b"-----BEGIN PRIVATE KEY-----\nAQID\n").unwrap_err();
     }
 
     #[test]
@@ -1010,9 +999,10 @@ mod characterization_tests {
         fn assert_imported(client: &Arc<KmsClient>, name: &str, blob: Vec<u8>) {
             let ctx = finalize_ctx(client, name, Some(blob), KeyAlgorithm::Rsa { bits: 2048 });
             // BASE: the public export of an imported private key fails to parse.
-            assert_eq!(
-                ctx.export_public_blob().unwrap_err().to_string(),
-                "invalid parameter: Expected INTEGER (exponent)"
+            let message = ctx.export_public_blob().unwrap_err().to_string();
+            assert!(
+                message.starts_with("invalid parameter: invalid RSA public key DER: "),
+                "{message}"
             );
             let exported = ctx.export_private_pkcs8().unwrap();
             assert_eq!(exported.len(), 1219);
