@@ -175,15 +175,16 @@ require_cmd() {
 has_cmd() { command -v "$1" >/dev/null 2>&1; }
 
 # Run a command, retrying on failure (transient network errors on CI runners: DNS, 5xx).
-# Usage: retry <command> [args...]   (3 attempts, 10 s then 20 s backoff)
+# Usage: [RETRY_ATTEMPTS=<n>] [RETRY_DELAY=<s>] retry <command> [args...]
+# Defaults: 3 attempts, 10 s then 20 s backoff (attempt k waits k * RETRY_DELAY seconds).
 retry() {
-  local attempt=1 max=3
+  local attempt=1 max="${RETRY_ATTEMPTS:-3}" delay="${RETRY_DELAY:-10}"
   until "$@"; do
     if [ "$attempt" -ge "$max" ]; then
       return 1
     fi
-    print_warning "'$1' failed (attempt ${attempt}/${max}); retrying in $((attempt * 10))s"
-    sleep $((attempt * 10))
+    print_warning "'$1' failed (attempt ${attempt}/${max}); retrying in $((attempt * delay))s"
+    sleep $((attempt * delay))
     attempt=$((attempt + 1))
   done
 }
