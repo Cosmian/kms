@@ -159,6 +159,18 @@ mod tests {
         Some((status, serde_json::from_slice(&bytes).ok()?))
     }
 
+    #[test]
+    fn display_is_the_bracketed_code_then_the_message() {
+        assert_eq!(
+            AzureEkmErrorReply::invalid_request("bad").to_string(),
+            "[InvalidRequest] bad"
+        );
+        assert_eq!(
+            AzureEkmErrorReply::key_disabled("k1").to_string(),
+            "[KeyDisabled] Key 'k1' is disabled"
+        );
+    }
+
     #[tokio::test]
     async fn every_spec_error_code_maps_to_its_http_status_and_json_body() {
         let cases = [
