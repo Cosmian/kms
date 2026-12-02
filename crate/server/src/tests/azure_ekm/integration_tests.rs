@@ -1157,6 +1157,10 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
             && until_deactivation <= time::Duration::hours(25),
         "{until_deactivation}"
     );
+    // Still wrapping in the grace period; once deactivated it only unwraps (SP 800-57 §7.4).
+    ekm_wrap(&kms, &mhsm_user, aes_keyset, &WrapAlgorithm::A256KWP, &dek)
+        .await
+        .expect("the rotated key still wraps during the grace period");
     kms.set_attribute(
         SetAttribute {
             unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
@@ -1167,6 +1171,22 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         &owner,
     )
     .await?;
+    let refused = ekm_wrap(&kms, &mhsm_user, aes_keyset, &WrapAlgorithm::A256KWP, &dek)
+        .await
+        .expect_err("a deactivated key must not wrap");
+    assert!(refused.to_string().contains("KeyDisabled"), "{refused}");
+    assert_eq!(
+        ekm_unwrap(
+            &kms,
+            &mhsm_user,
+            aes_keyset,
+            &WrapAlgorithm::A256KWP,
+            &wrapped
+        )
+        .await
+        .expect("a rotation-retired key still unwraps"),
+        dek
+    );
     let destroy_gen0 = || Destroy {
         unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
         remove: false,
@@ -1190,6 +1210,16 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         &owner,
     ))
     .await?;
+    let refused = ekm_unwrap(
+        &kms,
+        &mhsm_user,
+        aes_keyset,
+        &WrapAlgorithm::A256KWP,
+        &wrapped,
+    )
+    .await
+    .expect_err("a revoked key must not unwrap");
+    assert!(refused.to_string().contains("KeyDisabled"), "{refused}");
     Box::pin(kms.destroy(destroy_gen0(), &owner)).await?;
 
     // 2. Idle legacy RSA keyset identified only by a `*.managedhsmclient.azure.net` grant
