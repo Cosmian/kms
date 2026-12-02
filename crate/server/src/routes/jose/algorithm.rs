@@ -1,5 +1,3 @@
-use std::{fmt, str::FromStr};
-
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{
         BlockCipherMode, CryptographicUsageMask, HashingAlgorithm, PaddingMethod,
@@ -16,17 +14,33 @@ use super::CryptoApiError;
 /// JOSE `alg` identifier per RFC 7518.
 ///
 /// Covers key-management, signature, and MAC algorithms supported by `/v1/crypto`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    strum::IntoStaticStr,
+    strum::Display,
+    strum::EnumString,
+    strum::VariantNames,
+)]
+#[strum(parse_err_ty = String, parse_err_fn = unknown_jose_alg)]
 pub(crate) enum JoseAlgorithm {
     /// Direct key agreement — no key wrapping (RFC 7518 §4.5)
     #[serde(rename = "dir")]
+    #[strum(serialize = "dir")]
     Dir,
     // ── RSA-OAEP key management (RFC 7518 §4.3) ──
     /// RSAES-OAEP using SHA-1 and MGF1 with SHA-1
     #[serde(rename = "RSA-OAEP")]
+    #[strum(serialize = "RSA-OAEP")]
     RsaOaep,
     /// RSAES-OAEP using SHA-256 and MGF1 with SHA-256
     #[serde(rename = "RSA-OAEP-256")]
+    #[strum(serialize = "RSA-OAEP-256")]
     RsaOaep256,
     // ── ECDH-ES key management (RFC 7518 §4.6) ──
     //
@@ -36,12 +50,15 @@ pub(crate) enum JoseAlgorithm {
     // curve-agnostic since the JOSE `alg` string is shared between EC and OKP keys.
     /// ECDH-ES Direct Key Agreement — the derived key is the CEK directly
     #[serde(rename = "ECDH-ES")]
+    #[strum(serialize = "ECDH-ES")]
     EcdhEs,
     /// ECDH-ES with AES-128 Key Wrap of a random CEK
     #[serde(rename = "ECDH-ES+A128KW")]
+    #[strum(serialize = "ECDH-ES+A128KW")]
     EcdhEsA128KW,
     /// ECDH-ES with AES-256 Key Wrap of a random CEK
     #[serde(rename = "ECDH-ES+A256KW")]
+    #[strum(serialize = "ECDH-ES+A256KW")]
     EcdhEsA256KW,
     // ── RSA PKCS#1 v1.5 signatures (RFC 7518 §3.3) ──
     RS256,
@@ -64,114 +81,54 @@ pub(crate) enum JoseAlgorithm {
     MLDSA44,
 }
 
+fn unknown_jose_alg(s: &str) -> String {
+    format!(
+        "Unknown JOSE alg identifier '{s}'. Supported: {}.",
+        <JoseAlgorithm as strum::VariantNames>::VARIANTS.join(", ")
+    )
+}
+
 impl JoseAlgorithm {
     /// Return the static string identifier for this JOSE algorithm.
     #[must_use]
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Dir => "dir",
-            Self::RsaOaep => "RSA-OAEP",
-            Self::RsaOaep256 => "RSA-OAEP-256",
-            Self::EcdhEs => "ECDH-ES",
-            Self::EcdhEsA128KW => "ECDH-ES+A128KW",
-            Self::EcdhEsA256KW => "ECDH-ES+A256KW",
-            Self::RS256 => "RS256",
-            Self::RS384 => "RS384",
-            Self::RS512 => "RS512",
-            Self::PS256 => "PS256",
-            Self::PS384 => "PS384",
-            Self::PS512 => "PS512",
-            Self::ES256 => "ES256",
-            Self::ES384 => "ES384",
-            Self::ES512 => "ES512",
-            Self::HS256 => "HS256",
-            Self::HS384 => "HS384",
-            Self::HS512 => "HS512",
-            Self::EdDSA => "EdDSA",
-            Self::MLDSA44 => "MLDSA44",
-        }
-    }
-}
-
-impl fmt::Display for JoseAlgorithm {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for JoseAlgorithm {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "dir" => Ok(Self::Dir),
-            "RSA-OAEP" => Ok(Self::RsaOaep),
-            "RSA-OAEP-256" => Ok(Self::RsaOaep256),
-            "ECDH-ES" => Ok(Self::EcdhEs),
-            "ECDH-ES+A128KW" => Ok(Self::EcdhEsA128KW),
-            "ECDH-ES+A256KW" => Ok(Self::EcdhEsA256KW),
-            "RS256" => Ok(Self::RS256),
-            "RS384" => Ok(Self::RS384),
-            "RS512" => Ok(Self::RS512),
-            "PS256" => Ok(Self::PS256),
-            "PS384" => Ok(Self::PS384),
-            "PS512" => Ok(Self::PS512),
-            "ES256" => Ok(Self::ES256),
-            "ES384" => Ok(Self::ES384),
-            "ES512" => Ok(Self::ES512),
-            "HS256" => Ok(Self::HS256),
-            "HS384" => Ok(Self::HS384),
-            "HS512" => Ok(Self::HS512),
-            "EdDSA" => Ok(Self::EdDSA),
-            "MLDSA44" => Ok(Self::MLDSA44),
-            other => Err(format!(
-                "Unknown JOSE alg identifier '{other}'. Supported: dir, RSA-OAEP, RSA-OAEP-256, \
-                 ECDH-ES, ECDH-ES+A128KW, ECDH-ES+A256KW, RS256, RS384, RS512, PS256, PS384, \
-                 PS512, ES256, ES384, ES512, HS256, HS384, HS512, EdDSA, MLDSA44."
-            )),
-        }
+    pub(crate) fn as_str(self) -> &'static str {
+        self.into()
     }
 }
 
 /// JOSE `enc` content-encryption algorithm identifier (RFC 7518 §5.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    strum::IntoStaticStr,
+    strum::Display,
+    strum::EnumString,
+    strum::VariantNames,
+)]
+#[strum(parse_err_ty = String, parse_err_fn = unknown_jose_enc)]
 pub(crate) enum JoseEncAlgorithm {
     A128GCM,
     A192GCM,
     A256GCM,
 }
 
+fn unknown_jose_enc(s: &str) -> String {
+    format!(
+        "Unsupported content-encryption algorithm '{s}'. Supported: {}.",
+        <JoseEncAlgorithm as strum::VariantNames>::VARIANTS.join(", ")
+    )
+}
+
 impl JoseEncAlgorithm {
     /// Return the static string identifier for this content-encryption algorithm.
     #[must_use]
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::A128GCM => "A128GCM",
-            Self::A192GCM => "A192GCM",
-            Self::A256GCM => "A256GCM",
-        }
-    }
-}
-
-impl fmt::Display for JoseEncAlgorithm {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for JoseEncAlgorithm {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "A128GCM" => Ok(Self::A128GCM),
-            "A192GCM" => Ok(Self::A192GCM),
-            "A256GCM" => Ok(Self::A256GCM),
-            other => Err(format!(
-                "Unsupported content-encryption algorithm '{other}'. \
-                 Supported: A128GCM, A192GCM, A256GCM."
-            )),
-        }
+    pub(crate) fn as_str(self) -> &'static str {
+        self.into()
     }
 }
 
