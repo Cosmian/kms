@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -21,13 +21,7 @@ use crate::{
 /// # Errors
 /// If the file cannot be opened or read, an error is returned.
 pub fn read_bytes_from_file(file: &impl AsRef<Path>) -> Result<Vec<u8>, KmsClientError> {
-    let mut buffer = Vec::new();
-    File::open(file)
-        .with_context(|| format!("could not open the file {}", file.as_ref().display()))?
-        .read_to_end(&mut buffer)
-        .with_context(|| format!("could not read the file {}", file.as_ref().display()))?;
-
-    Ok(buffer)
+    fs::read(file).with_context(|| format!("could not read the file {}", file.as_ref().display()))
 }
 
 /// Read an object T from a JSON file
@@ -633,7 +627,7 @@ mod characterization_tests {
         let missing = scratch.path("missing.bin");
         let err = read_bytes_from_file(&missing).unwrap_err().to_string();
         assert!(
-            err.contains(&format!("could not open the file {}", missing.display())),
+            err.contains(&format!("could not read the file {}", missing.display())),
             "{err}"
         );
     }
