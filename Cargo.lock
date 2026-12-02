@@ -1829,6 +1829,7 @@ dependencies = [
  "jsonwebtoken",
  "kryoptic_pkcs11_loader",
  "luna_pkcs11_loader",
+ "moka",
  "num-bigint-dig 0.9.1",
  "openssl",
  "openssl-sys",

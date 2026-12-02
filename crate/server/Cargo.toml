@@ -107,6 +107,7 @@ idemia_sphere_pkcs11_loader = { workspace = true }
 ipnet = { workspace = true, features = ["serde"] }
 jsonwebtoken = { workspace = true }
 kryoptic_pkcs11_loader = { workspace = true }
+moka = { workspace = true, features = ["sync"] }
 num-bigint-dig = { workspace = true, features = [
   "std",
   "rand",
