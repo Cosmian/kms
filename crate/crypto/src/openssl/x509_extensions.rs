@@ -1033,7 +1033,24 @@ certificatePolicies=2.5.29.32
 }
 #[cfg(test)]
 mod characterization_tests {
-    use super::{der_encode_base128, der_encode_length, der_encode_oid, der_encode_sequence};
+    use super::{
+        build_certificate_policies_extension, der_encode_base128, der_encode_length,
+        der_encode_oid, der_encode_sequence,
+    };
+
+    fn policies_der(value: &str) -> Vec<u8> {
+        build_certificate_policies_extension(value)
+            .unwrap()
+            .to_der()
+            .unwrap()
+    }
+
+    fn policies_err(value: &str) -> String {
+        build_certificate_policies_extension(value)
+            .err()
+            .unwrap()
+            .to_string()
+    }
 
     #[test]
     fn characterization_der_encode_length_all_ranges() {
@@ -1061,5 +1078,92 @@ mod characterization_tests {
 
         let base128_val = der_encode_base128(840);
         assert_eq!(base128_val, vec![0x86, 0x48]);
+    }
+
+    #[test]
+    fn characterization_certificate_policies_der() {
+        let cases = [
+            ("1.2.3.4", "30100603551d2004093007300506032a0304"),
+            (
+                "critical,1.2.3.4",
+                "30130603551d200101ff04093007300506032a0304",
+            ),
+            (
+                "1.2.840.113549.1.1.1",
+                "30160603551d20040f300d300b06092a864886f70d010101",
+            ),
+            (
+                "1.2.3.4,1.2.3.5",
+                "30170603551d200410300e300506032a0304300506032a0305",
+            ),
+            (
+                "1.2.3.4,CPS:http://a.b",
+                "302a0603551d2004233021301f06032a03043018301606082b06010505070201160a687474703a2f2f612e62",
+            ),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(hex::encode(policies_der(input)), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn characterization_certificate_policies_long_cps_url() {
+        let cases = [
+            (
+                127_usize,
+                "3081a40603551d2004819c30819930819606032a030430818e30818b06082b06010505070201167f",
+            ),
+            (
+                128,
+                "3081a60603551d2004819e30819b30819806032a030430819030818d06082b06010505070201168180",
+            ),
+            (
+                300,
+                "308201580603551d200482014f3082014b3082014706032a03043082013e3082013a06082b060105050702011682012c",
+            ),
+        ];
+        for (n, header) in cases {
+            let url = "a".repeat(n);
+            let der = policies_der(&format!("1.2.3.4,CPS:{url}"));
+            let expected = [hex::decode(header).unwrap(), url.into_bytes()].concat();
+            assert_eq!(der, expected, "n={n}");
+        }
+    }
+
+    #[test]
+    fn characterization_certificate_policies_65536_byte_cps_url() {
+        // The hand-written encoder keeps only the two low bytes of the length and truncates it.
+        let url = "a".repeat(65_536);
+        let der = policies_der(&format!("1.2.3.4,CPS:{url}"));
+        assert!(der.windows(4).any(|w| w == [0x16, 0x82, 0x00, 0x00]));
+    }
+
+    #[test]
+    fn characterization_certificate_policies_oid_edge_cases() {
+        for oid in ["1.2", "3.1.2", "1.2.4294967296"] {
+            assert!(build_certificate_policies_extension(oid).is_ok(), "{oid}");
+        }
+        assert_eq!(
+            policies_err("1..2"),
+            "Not Supported: invalid OID `1..2`: cannot parse integer from empty string"
+        );
+        assert!(build_certificate_policies_extension("1.2.3.4,CPS:http://é").is_ok());
+    }
+
+    #[test]
+    fn characterization_certificate_policies_error_paths() {
+        assert_eq!(
+            policies_err("CPS:http://x,1.2.3"),
+            "Not Supported: certificatePolicies: CPS qualifier appears before any policy OID"
+        );
+        assert_eq!(
+            policies_err("critical"),
+            "Not Supported: certificatePolicies: at least one policy OID is required"
+        );
+        assert_eq!(
+            policies_err("1.2.3,foo"),
+            "Not Supported: certificatePolicies: unsupported token `foo`. \
+             Accepted: `critical`, a dotted OID, `CPS:url`, or `CPS.N:url`"
+        );
     }
 }
