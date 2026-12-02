@@ -52,10 +52,7 @@ const FIPS_MODE: bool = true;
 /// GET /support/bundle — gzip-compressed tar archive for Eviden support, secrets removed and
 /// identities pseudonymized. Active Crypto Officers only; the download is audited like any route.
 #[get("/support/bundle")]
-pub(crate) async fn get_support_bundle(
-    req: HttpRequest,
-    kms: Data<Arc<KMS>>,
-) -> KResult<HttpResponse> {
+pub(crate) async fn get_support_bundle(req: HttpRequest, kms: Data<KMS>) -> KResult<HttpResponse> {
     let user = kms.get_user(&req);
     info!("GET /support/bundle {user}");
     // Fail closed: `is_crypto_officer` is false when no Crypto Officer is configured.
@@ -64,7 +61,7 @@ pub(crate) async fn get_support_bundle(
     }
     let now = OffsetDateTime::now_utc();
     let stamp = bundle_stamp(now)?;
-    let body = build_support_bundle(&kms, &user, now).await?;
+    let body = build_support_bundle(&kms.into_inner(), &user, now).await?;
     Ok(HttpResponse::Ok()
         .content_type("application/gzip")
         .insert_header((header::CACHE_CONTROL, "no-store"))
@@ -738,7 +735,7 @@ mod tests {
 
         let app = actix_test::init_service(
             App::new()
-                .app_data(Data::new(kms.clone()))
+                .app_data(Data::from(kms.clone()))
                 .service(get_support_bundle),
         )
         .await;
