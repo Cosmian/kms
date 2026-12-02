@@ -14,3 +14,8 @@
 
 - `default.nix` reads the workspace version with `builtins.fromTOML`.
 - Package signing (`sign_packages`) moved to `.mise/lib/package_signing.sh`, sourced by the packaging scripts instead of being extracted with `sed`.
+
+## Bug Fixes
+
+### UI
+- Saving a decrypted file now writes the exact decrypted bytes; binary files were previously decoded as text and corrupted.

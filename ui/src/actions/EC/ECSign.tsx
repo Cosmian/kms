@@ -36,7 +36,7 @@ const ECSignForm: React.FC = () => {
             if (result_str) {
                 const response = await wasmClient.parse_sign_ttlv_response(result_str);
                 // Support different casings or encodings from wasm response without using `any`
-                const respObj = response as unknown as Record<string, unknown>;
+                const respObj = response as Record<string, unknown>;
                 const sigCandidate = respObj.SignatureData ?? respObj.signature_data ?? respObj.signatureData;
                 let signature: Uint8Array;
                 if (sigCandidate instanceof Uint8Array) {

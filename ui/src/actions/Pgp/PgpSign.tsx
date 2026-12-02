@@ -30,7 +30,7 @@ const PgpSignForm: React.FC = () => {
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const response = await parse_sign_ttlv_response(result_str);
-                const respObj = response as unknown as Record<string, unknown>;
+                const respObj = response as Record<string, unknown>;
                 const sigCandidate = respObj.SignatureData ?? respObj.signature_data ?? respObj.signatureData;
                 let signature: Uint8Array;
                 if (sigCandidate instanceof Uint8Array) {
