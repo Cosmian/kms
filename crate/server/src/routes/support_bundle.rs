@@ -243,7 +243,9 @@ fn collect_logs(
             // `DirEntry::metadata` does not follow symlinks: only regular files are read.
             Ok(entry) => {
                 if let Some(file_name) = entry.file_name().to_str()
-                    && file_name.starts_with(&prefix)
+                    && file_name
+                        .strip_prefix(&prefix)
+                        .is_some_and(is_rolling_log_date)
                     && entry.metadata().is_ok_and(|m| m.is_file())
                 {
                     names.push(file_name.to_owned());
@@ -271,6 +273,15 @@ fn collect_logs(
         }
     }
     (files, errors)
+}
+
+/// `YYYY-MM-DD`, the suffix `tracing-appender` gives a daily rolling file.
+fn is_rolling_log_date(suffix: &str) -> bool {
+    suffix.len() == 10
+        && suffix.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        })
 }
 
 /// The last `max` bytes of a file, cut at a line start. Returns the text and whether it was cut.
@@ -653,6 +664,8 @@ mod tests {
         )
         .unwrap();
         std::fs::write(tmp.path().join("other.2026-12-01"), "not ours\n").unwrap();
+        // Not `<name>.YYYY-MM-DD`: must neither be bundled nor take the slot of a real log.
+        std::fs::write(tmp.path().join("kms.zzz-not-a-date"), "junk\n").unwrap();
 
         let mut conf = ClapConfig {
             db: MainDBConfig {
