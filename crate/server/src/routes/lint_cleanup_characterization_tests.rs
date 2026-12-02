@@ -267,7 +267,7 @@ async fn characterization_get_crypto_officer_status_without_role() {
     let kms = crate::tests::test_utils::test_kms().await.unwrap();
     let app = actix_test::init_service(
         App::new()
-            .app_data(Data::new(kms))
+            .app_data(Data::from(kms))
             .service(get_crypto_officer_status),
     )
     .await;

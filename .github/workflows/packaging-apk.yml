@@ -27,7 +27,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/setup-nix-mise
+      - uses: ./.github/actions/setup/setup-nix-mise
         with:
           cleanup-runner: 'true'
           extra-nix-config: http-connections = 8
@@ -84,16 +84,12 @@ jobs:
           name: apk_${{ matrix.features }}_${{ matrix.runner }}
           path: ${{ runner.temp }}/a
 
-      - name: Set up GPG
-        uses: ./.github/actions/import-gpg-key
+      - name: Sign packages
+        uses: ./.github/actions/release/sign-artifacts
         with:
+          directory: ${{ runner.temp }}/a
           gpg-private-key: ${{ secrets.GPG_SIGNING_KEY }}
           passphrase: ${{ secrets.GPG_SIGNING_KEY_PASSPHRASE }}
-
-      - name: Sign packages
-        run: bash .mise/scripts/package/sign_artifacts.sh "${RUNNER_TEMP}/a"
-        env:
-          GPG_SIGNING_KEY_PASSPHRASE: ${{ secrets.GPG_SIGNING_KEY_PASSPHRASE }}
 
       - name: Upload signed apk packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -121,12 +117,12 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/install-mise
+      - uses: ./.github/actions/setup/install-mise
 
       - name: Install musl-tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq musl-tools linux-libc-dev
+        uses: ./.github/actions/setup/apt-install
+        with:
+          packages: musl-tools linux-libc-dev
 
       - name: Build throwaway OpenSSL for the cross-check
         run: mise run test:pkg:musl-openssl-prebuild
@@ -195,7 +191,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/install-mise
+      - uses: ./.github/actions/setup/install-mise
 
       - name: Install rustup via pinned rustup-init (musl-native build; toolchain comes from rust-toolchain.toml)
         env:
@@ -217,7 +213,7 @@ jobs:
           rm rustup-init
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - uses: ./.github/actions/install-rust
+      - uses: ./.github/actions/setup/install-rust
 
       - name: Build natively on Alpine (no cross-compilation)
         run: mise run test:pkg:alpine-native-build --variant ${{ matrix.features }}
@@ -343,7 +339,7 @@ jobs:
           find "${RUNNER_TEMP}/package-artifacts" -maxdepth 2 -type f -print
 
       - name: Push to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -354,7 +350,7 @@ jobs:
             ${{ runner.temp }}/package-artifacts/result-apk-cli-${{ matrix.features }}/*
 
       - name: Publish GitHub Release assets
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') && matrix.features == 'non-fips'
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
           files: |

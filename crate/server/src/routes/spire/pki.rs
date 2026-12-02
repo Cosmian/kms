@@ -24,8 +24,6 @@
 //!   `{ "data": { "certificate": "<PEM>", "issuing_ca": "<PEM>",
 //!     "ca_chain": ["<PEM>", ...] } }`
 
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, route,
     web::{Bytes, Data, Json},
@@ -226,7 +224,7 @@ async fn find_ca_private_key_uid(
 #[route("/root/sign-intermediate", method = "POST", method = "PUT")]
 pub(crate) async fn sign_intermediate(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     mount: Data<PkiMountPolicy>,
     body: Bytes,
 ) -> SpireResult<Json<SignIntermediateResponse>> {
@@ -789,7 +787,7 @@ mod characterization_tests {
     async fn call(kms: &Arc<KMS>, body: &Value) -> (u16, Value) {
         let app = actix_test::init_service(
             App::new()
-                .app_data(Data::new(kms.clone()))
+                .app_data(Data::from(kms.clone()))
                 .app_data(Data::new(
                     kms.params.vault.pki_mounts.first().unwrap().clone(),
                 ))
@@ -1017,7 +1015,7 @@ mod mount_policy_tests {
     /// PUT `body` to `/v1/<mount>/root/sign-intermediate` as `user` (`None`: default user).
     async fn call(kms: &Arc<KMS>, mount: &str, user: Option<&str>, body: &Value) -> (u16, Value) {
         let mut app = App::new()
-            .app_data(Data::new(kms.clone()))
+            .app_data(Data::from(kms.clone()))
             .wrap(from_fn(inject_user));
         for policy in &kms.params.vault.pki_mounts {
             app = app.service(

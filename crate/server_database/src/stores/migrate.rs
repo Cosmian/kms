@@ -1,6 +1,5 @@
 use std::{str::FromStr, time::Duration};
 
-use async_trait::async_trait;
 use cosmian_kmip::{
     kmip_0::kmip_types::State,
     kmip_2_1::{extra::tagging::SYSTEM_TAG_CERTIFICATE_SERIAL_PREFIX, kmip_objects::Object},
@@ -243,7 +242,6 @@ pub(crate) enum DbState {
 }
 
 /// Backend metadata: SQL `parameters` rows or plain Redis keys, with stable serialization.
-#[async_trait(?Send)]
 pub(crate) trait DbParameters {
     /// Unknown names are absent; startup readers must also handle an uncreated parameters table.
     async fn get_parameter(&self, name: &str) -> DbResult<Option<String>>;
@@ -281,7 +279,6 @@ pub(crate) trait DbParameters {
 }
 
 /// Startup-only migrations, serialized before any pool is exposed to request handlers.
-#[async_trait(?Send)]
 pub(crate) trait Migrate: DbParameters {
     /// Owns the backend's lock or session until dropped, including error paths.
     type MigrationLock;
@@ -558,7 +555,10 @@ mod tests {
         }
     }
 
-    #[async_trait(?Send)]
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "in-memory test backend implements an async trait without awaiting"
+    )]
     impl DbParameters for InMemoryMigrationBackend {
         async fn get_parameter(&self, name: &str) -> DbResult<Option<String>> {
             Ok(self.parameters.borrow().get(name).cloned())
@@ -572,7 +572,10 @@ mod tests {
         }
     }
 
-    #[async_trait(?Send)]
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "in-memory test backend implements an async trait without awaiting"
+    )]
     impl Migrate for InMemoryMigrationBackend {
         type MigrationLock = InMemoryMigrationLock;
 

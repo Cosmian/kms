@@ -1,7 +1,7 @@
 import { Alert, Button, Card, Form, Input, Space } from "antd";
-import React, { useEffect, useRef, useState } from "react";
+import React from "react";
 import { useTranslation } from "react-i18next";
-import { useAuth } from "../../contexts/useAuth";
+import { useActionState } from "../../hooks/useActionState";
 import { postNoTTLVRequest } from "../../utils/utils";
 
 interface WordPatternFormData {
@@ -12,40 +12,28 @@ interface WordPatternFormData {
 
 const TokenizeWordPatternMaskForm: React.FC = () => {
     const [form] = Form.useForm<WordPatternFormData>();
-    const [res, setRes] = useState<string | undefined>(undefined);
-    const [isLoading, setIsLoading] = useState(false);
-    const { serverUrl } = useAuth();
+    const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
-    const responseRef = useRef<HTMLDivElement>(null);
 
-    useEffect(() => {
-        if (res && responseRef.current) {
-            responseRef.current.scrollIntoView({ behavior: "smooth" });
-        }
-    }, [res]);
-
-    const onFinish = async (values: WordPatternFormData) => {
-        setIsLoading(true);
-        setRes(undefined);
-        try {
-            const response = await postNoTTLVRequest(
-                "/tokenize/word-pattern-mask",
-                { data: values.data, pattern: values.pattern, replace: values.replace },
-                serverUrl,
-            );
-            const typed = response as { result?: string; code?: number; message?: string };
-            if (typed.result !== undefined) {
-                setRes(t("tokenizeWordPatternMask.resultPrefix", { value: typed.result }));
-            } else {
-                setRes(`${t("common:errorPrefix")}${typed.message ?? t("tokenizeWordPatternMask.unknownError")}`);
+    const onFinish = (values: WordPatternFormData) =>
+        execute(async () => {
+            try {
+                const response = await postNoTTLVRequest(
+                    "/tokenize/word-pattern-mask",
+                    { data: values.data, pattern: values.pattern, replace: values.replace },
+                    serverUrl,
+                );
+                const typed = response as { result?: string; code?: number; message?: string };
+                if (typed.result !== undefined) {
+                    return t("tokenizeWordPatternMask.resultPrefix", { value: typed.result });
+                } else {
+                    return `${t("common:errorPrefix")}${typed.message ?? t("tokenizeWordPatternMask.unknownError")}`;
+                }
+            } catch (e) {
+                console.error("Word pattern mask error:", e);
+                return `${t("common:errorPrefix")}${e}`;
             }
-        } catch (e) {
-            setRes(`${t("common:errorPrefix")}${e}`);
-            console.error("Word pattern mask error:", e);
-        } finally {
-            setIsLoading(false);
-        }
-    };
+        });
 
     return (
         <div className="rounded-lg p-6 m-4">

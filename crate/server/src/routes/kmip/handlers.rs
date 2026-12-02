@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Instant};
+use std::time::Instant;
 
 use actix_web::{
     HttpRequest, HttpResponse,
@@ -252,7 +252,7 @@ fn invalid_response_message_with_reason(
 pub(crate) async fn kmip_2_1_json(
     req_http: HttpRequest,
     body: Bytes,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<HttpResponse> {
     // Only a JSON Content-Type is accepted: it makes cross-origin browser requests subject
     // to a CORS preflight, so another origin cannot submit KMIP with the user's session cookie.
@@ -357,7 +357,7 @@ async fn handle_ttlv(
 pub(crate) async fn kmip(
     req_http: HttpRequest,
     body: Bytes,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<HttpResponse> {
     let content_type = req_http
         .headers()
@@ -375,11 +375,7 @@ pub(crate) async fn kmip(
 }
 
 /// Handle KMIP requests with JSON content type
-pub(crate) async fn kmip_json(
-    req_http: HttpRequest,
-    body: Bytes,
-    kms: Data<Arc<KMS>>,
-) -> HttpResponse {
+pub(crate) async fn kmip_json(req_http: HttpRequest, body: Bytes, kms: Data<KMS>) -> HttpResponse {
     let json =
         kmip_json_inner(req_http, body, kms)
             .await
@@ -408,7 +404,7 @@ pub(crate) async fn kmip_json(
 async fn kmip_json_inner(
     req_http: HttpRequest,
     body: Bytes,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> Result<TTLV, (KmsError, (i32, i32))> {
     let invalid = |error: String| {
         (
@@ -460,7 +456,7 @@ async fn kmip_json_inner(
 pub(crate) async fn kmip_binary(
     req_http: HttpRequest,
     body: Bytes,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let user = kms.get_user(&req_http);
 
@@ -504,7 +500,7 @@ pub(crate) async fn handle_ttlv_bytes(
     user: &UserId,
     client_ip: Option<&str>,
     ttlv_bytes: &[u8],
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> Vec<u8> {
     let Some(store) = kms.audit_store.as_ref() else {
         return handle_ttlv_bytes_parsed(user, ttlv_bytes, None, kms)
@@ -585,7 +581,7 @@ async fn handle_ttlv_bytes_parsed(
     user: &UserId,
     ttlv_bytes: &[u8],
     request_ttlv: Option<TTLV>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> (Vec<u8>, Option<TTLV>) {
     let (major, minor) = match TTLV::find_version(ttlv_bytes) {
         Ok(version) => version,
@@ -662,7 +658,7 @@ async fn handle_ttlv_bytes_inner(
     request_ttlv: Option<TTLV>,
     major: i32,
     minor: i32,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<(Vec<u8>, TTLV)> {
     if !is_supported_version(major, minor) {
         return Err(KmsError::Kmip21Error(

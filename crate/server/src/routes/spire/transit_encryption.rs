@@ -19,7 +19,7 @@
 //!
 //! Ciphertext body layout matches Vault: `nonce (12 bytes) || ciphertext || tag (16 bytes)`.
 
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use actix_web::{
     HttpRequest, post, put,
@@ -347,7 +347,7 @@ fn decrypt_error(e: KmsError) -> SpireApiError {
 #[post("/encrypt/{name}")]
 pub(crate) async fn encrypt_with_transit_key(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     name: Path<String>,
     body: Json<EncryptTransitRequest>,
 ) -> SpireResult<Json<EncryptTransitResponse>> {
@@ -358,7 +358,7 @@ pub(crate) async fn encrypt_with_transit_key(
 #[put("/encrypt/{name}")]
 pub(crate) async fn encrypt_with_transit_key_put(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     name: Path<String>,
     body: Json<EncryptTransitRequest>,
 ) -> SpireResult<Json<EncryptTransitResponse>> {
@@ -439,7 +439,7 @@ async fn encrypt_impl(
 #[post("/decrypt/{name}")]
 pub(crate) async fn decrypt_with_transit_key(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     name: Path<String>,
     body: Json<DecryptTransitRequest>,
 ) -> SpireResult<Json<DecryptTransitResponse>> {
@@ -450,7 +450,7 @@ pub(crate) async fn decrypt_with_transit_key(
 #[put("/decrypt/{name}")]
 pub(crate) async fn decrypt_with_transit_key_put(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     name: Path<String>,
     body: Json<DecryptTransitRequest>,
 ) -> SpireResult<Json<DecryptTransitResponse>> {
@@ -514,7 +514,7 @@ async fn decrypt_impl(
 #[post("/keys/{name}/rotate")]
 pub(crate) async fn rotate_transit_key(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     name: Path<String>,
 ) -> SpireResult<Json<TransitKeyInfoWrapper>> {
     rotate_impl(&req, &kms, name.into_inner()).await
@@ -524,7 +524,7 @@ pub(crate) async fn rotate_transit_key(
 #[put("/keys/{name}/rotate")]
 pub(crate) async fn rotate_transit_key_put(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     name: Path<String>,
 ) -> SpireResult<Json<TransitKeyInfoWrapper>> {
     rotate_impl(&req, &kms, name.into_inner()).await
@@ -650,7 +650,7 @@ mod tests {
         let username = UserId::from(user);
         let app = actix_test::init_service(
             App::new()
-                .app_data(Data::new(kms.clone()))
+                .app_data(Data::from(kms.clone()))
                 .app_data(JsonConfig::default().content_type_required(false))
                 .wrap_fn(move |req, srv| {
                     req.extensions_mut().insert(AuthenticatedUser {

@@ -112,10 +112,10 @@
     <text class="lbl" x="203.3" y="180" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">under _acme-challenge</text>
     <circle cx="328.7" cy="188" r="10" fill="#f14611"/>
     <text class="num" x="328.7" y="192" text-anchor="middle">2</text>
-    <text class="lbl" x="306.7" y="224" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Add the TXT record</text>
+    <text class="lbl" x="306.7" y="218" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Add the TXT record</text>
     <circle cx="78" cy="232" r="10" fill="#f14611"/>
     <text class="num" x="78" y="236" text-anchor="middle">3</text>
-    <text class="lbl" x="203.3" y="268" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Wait for propagation, press Enter</text>
+    <text class="lbl" x="203.3" y="262" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Wait for propagation, press Enter</text>
     <circle cx="78" cy="276" r="10" fill="#f14611"/>
     <text class="num" x="78" y="280" text-anchor="middle">4</text>
     <text class="lbl" x="203.3" y="312" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Certificate files written</text>

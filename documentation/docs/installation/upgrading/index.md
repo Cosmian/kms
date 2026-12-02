@@ -14,6 +14,10 @@ Every release page lists what changes by area and what to do on an existing inst
 6. Run the "Verify the upgrade" list of the release page.
 7. To go back, restore the pre-upgrade backup and the pre-upgrade `kms.toml`, and start the old binary.
 
+## Automatic upgrade
+
+On a Linux server installed from a Cosmian `.deb` or `.rpm` package and managed by systemd, `cosmian_kms upgrade` performs steps 3 to 5 and the rollback of step 7 for you, with signature verification. See [Upgrading with `cosmian_kms upgrade`](./automatic_upgrade.md).
+
 ## Release pages
 
 | Release | Page | Highlights |

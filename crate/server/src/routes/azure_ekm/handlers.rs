@@ -1,15 +1,22 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use actix_web::{HttpResponse, web::Data};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{BlockCipherMode, ErrorReason, HashingAlgorithm, PaddingMethod, State},
-    kmip_2_1::{
-        kmip_data_structures::KeyMaterial,
-        kmip_objects::Object,
-        kmip_operations::{Decrypt, Encrypt, Get},
-        kmip_types::{CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier},
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::{
+        kmip_0::kmip_types::{BlockCipherMode, HashingAlgorithm, PaddingMethod, State},
+        kmip_2_1::{
+            KmipOperation,
+            kmip_data_structures::KeyMaterial,
+            kmip_objects::Object,
+            kmip_operations::{Decrypt, Encrypt, Get},
+            kmip_types::{
+                CryptographicAlgorithm, CryptographicParameters, LinkType, LinkedObjectIdentifier,
+                UniqueIdentifier,
+            },
+        },
     },
+    cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use zeroize::Zeroizing;
 
@@ -39,8 +46,8 @@ const AZURE_EKM_REQUIRED_AES_KEY_LENGTH: i32 = 256;
 /// Fail with the Azure EKM `KeyDisabled` error when the key is not in a usable state.
 ///
 /// `accepted_states` are those of the KMIP operation that performs the wrap (`Encrypt`)
-/// or unwrap (`Decrypt`). `Deactivated` keys never get here: the preceding `Get` refuses
-/// them, which `get_and_validate_kek_algorithm` also reports as `KeyDisabled`.
+/// or unwrap (`Decrypt`). `Deactivated` keys never get here: `validate_kek_algorithm`
+/// refuses them first, as `KeyDisabled`.
 fn ensure_key_enabled(
     key_name: &str,
     state: State,
@@ -56,13 +63,22 @@ fn ensure_key_enabled(
 pub(crate) async fn get_key_metadata_handler(
     key_name: String,
     user: UserId,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<HttpResponse> {
+    let (owner, lineage) =
+        match resolve_key_lineage(&kms, &key_name, &user, &[KmipOperation::Get]).await {
+            Ok(v) => v,
+            Err(reply) => return Ok(reply.into()),
+        };
+    let head_uid = lineage
+        .last()
+        .map_or(key_name.as_str(), |h| h.id())
+        .to_owned();
     let get_request = Get {
-        unique_identifier: Some(UniqueIdentifier::TextString(key_name.clone())),
+        unique_identifier: Some(UniqueIdentifier::TextString(head_uid.clone())),
         ..Default::default()
     };
-    match kms.get(get_request, &user).await {
+    match kms.get(get_request, &owner).await {
         Ok(resp) => {
             match resp.object {
                 Object::SymmetricKey(_) | Object::PublicKey(_) | Object::PrivateKey(_) => {
@@ -116,7 +132,7 @@ pub(crate) async fn get_key_metadata_handler(
                                     (m.to_bytes_be().1, pe.to_bytes_be().1)
                                 } else {
                                     let (m, e) = get_rsa_key_metadata_from_public_key(
-                                        &kms, &key_name, &user,
+                                        &kms, &head_uid, &owner,
                                     )
                                     .await?;
                                     (m.to_bytes_be().1, e.to_bytes_be().1)
@@ -152,66 +168,107 @@ pub(crate) async fn get_key_metadata_handler(
     }
 }
 
-/// Retrieve and validate a wrapping/unwrapping key from KMS (the kek)
-/// Simply refactored because we need it in both wrap and unwrap handlers
+/// The registered Azure EKM key followed by its Re-Key successors, oldest first.
 ///
-/// Returns the cryptographic algorithm after validation
-async fn get_and_validate_kek_algorithm(
+/// Azure keeps calling the id it registered, but Re-Key gives the replacement a new id
+/// linked by `ReplacementObjectLink`. The caller's rights are checked on the registered key
+/// only and extend to its successors, because Azure cannot be re-granted per generation;
+/// a successor owned by another user ends the lineage. Returns the owner the KMIP
+/// operations must run as.
+async fn resolve_key_lineage(
     kms: &KMS,
     key_name: &str,
     user: &UserId,
-    request_alg: &WrapAlgorithm,
-    accepted_states: &[State],
-) -> Result<CryptographicAlgorithm, AzureEkmErrorReply> {
-    let key_object = kms
-        .get(
-            Get {
-                unique_identifier: Some(UniqueIdentifier::TextString(key_name.to_owned())),
-                ..Default::default()
-            },
-            user,
-        )
-        .await
-        .map_err(|e| match e {
-            KmsError::ItemNotFound(_) => AzureEkmErrorReply::key_not_found(key_name),
-            // Get refuses a Deactivated key with Permission Denied (export_get.rs).
-            KmsError::Kmip21Error(
-                ErrorReason::Wrong_Key_Lifecycle_State | ErrorReason::Permission_Denied,
-                _,
-            ) => AzureEkmErrorReply::key_disabled(key_name),
-            _ => e.into(),
-        })?
-        .object;
-
-    // The `Get` above established that the user is allowed to access the key:
-    // now check that the key is in a state where it can be used.
-    let state = kms
+    operations: &[KmipOperation],
+) -> Result<(UserId, Vec<Arc<ObjectWithMetadata>>), AzureEkmErrorReply> {
+    let registered = kms
         .database
         .retrieve_object_arc(key_name)
         .await
         .map_err(KmsError::from)?
-        .ok_or_else(|| AzureEkmErrorReply::key_not_found(key_name))?
-        .effective_state();
-    ensure_key_enabled(key_name, state, accepted_states)?;
+        .ok_or_else(|| AzureEkmErrorReply::key_not_found(key_name))?;
+    for op in operations {
+        if !kms
+            .is_owm_authorized_with_get_wildcard(&registered, user, *op)
+            .await?
+        {
+            // Same split as `load_keyset_member`: a caller without any grant learns nothing.
+            let has_grant = !kms
+                .database
+                .list_user_operations_on_object(key_name, user, true)
+                .await
+                .map_err(KmsError::from)?
+                .is_empty();
+            return Err(if has_grant {
+                AzureEkmErrorReply::unauthorized(key_name)
+            } else {
+                AzureEkmErrorReply::key_not_found(key_name)
+            });
+        }
+    }
+    let owner = registered.owner_id().clone();
+    let mut seen = HashSet::from([registered.id().to_owned()]);
+    let mut lineage = vec![registered];
+    while let Some(last) = lineage.last() {
+        let Some(LinkedObjectIdentifier::TextString(next_uid)) =
+            last.attributes().get_link(LinkType::ReplacementObjectLink)
+        else {
+            break;
+        };
+        if !seen.insert(next_uid.clone()) {
+            return Err(AzureEkmErrorReply::internal_error(format!(
+                "Replacement links of key '{key_name}' form a cycle"
+            )));
+        }
+        let Some(next) = kms
+            .database
+            .retrieve_object_arc(&next_uid)
+            .await
+            .map_err(KmsError::from)?
+        else {
+            break;
+        };
+        if next.owner_id() != &owner {
+            break;
+        }
+        lineage.push(next);
+    }
+    if let Some(head) = lineage.last().filter(|h| h.id() != key_name) {
+        cosmian_logger::debug!(
+            "Azure EKM: key '{key_name}' resolved to '{}' for user {user}",
+            head.id()
+        );
+    }
+    Ok((owner, lineage))
+}
 
-    let kek_algorithm = *key_object
-        .key_block()
-        .map_err(KmsError::from)?
-        .cryptographic_algorithm()
-        .ok_or_else(|| {
-            AzureEkmErrorReply::internal_error("Key has no cryptographic algorithm set".to_owned())
-        })?;
+/// Validate the head of a key lineage (the kek) against the requested wrap algorithm.
+/// Shared by the wrap and unwrap handlers.
+///
+/// Returns the cryptographic algorithm after validation
+fn validate_kek_algorithm(
+    key_name: &str,
+    head: &ObjectWithMetadata,
+    request_alg: &WrapAlgorithm,
+    accepted_states: &[State],
+) -> Result<CryptographicAlgorithm, AzureEkmErrorReply> {
+    // KMIP Get refuses a stored `Deactivated` key (export_get.rs); keep that refusal.
+    if head.state() == State::Deactivated {
+        return Err(AzureEkmErrorReply::key_disabled(key_name));
+    }
+    ensure_key_enabled(key_name, head.effective_state(), accepted_states)?;
+
+    let key_block = head.object().key_block().map_err(KmsError::from)?;
+    let kek_algorithm = *key_block.cryptographic_algorithm().ok_or_else(|| {
+        AzureEkmErrorReply::internal_error("Key has no cryptographic algorithm set".to_owned())
+    })?;
 
     // According to KMS docs, if the algorithm is present the length is also present, so if we reach this line, there is no more error risk
     match (&kek_algorithm, request_alg) {
         (CryptographicAlgorithm::AES, WrapAlgorithm::A256KW | WrapAlgorithm::A256KWP) => {
-            let key_length = key_object
-                .key_block()
-                .map_err(KmsError::from)?
-                .cryptographic_length
-                .ok_or_else(|| {
-                    AzureEkmErrorReply::internal_error("Key has no cryptographic length.")
-                })?;
+            let key_length = key_block.cryptographic_length.ok_or_else(|| {
+                AzureEkmErrorReply::internal_error("Key has no cryptographic length.")
+            })?;
             if key_length != AZURE_EKM_REQUIRED_AES_KEY_LENGTH {
                 return Err(AzureEkmErrorReply::invalid_request(format!(
                     "AES KEK must be {AZURE_EKM_REQUIRED_AES_KEY_LENGTH} bits, found {key_length} bits"
@@ -281,20 +338,24 @@ pub(crate) async fn wrap_key_handler(
         }
     }
 
-    let kek_algorithm = get_and_validate_kek_algorithm(
+    let (owner, lineage) = resolve_key_lineage(
         kms,
         key_name,
         user,
-        &request.alg,
-        EncryptOp::accepted_states(),
+        &[KmipOperation::Get, EncryptOp::KMIP_OP],
     )
     .await?;
+    let head = lineage
+        .last()
+        .ok_or_else(|| AzureEkmErrorReply::internal_error("Empty key lineage"))?;
+    let kek_algorithm =
+        validate_kek_algorithm(key_name, head, &request.alg, EncryptOp::accepted_states())?;
 
     // Perform the wrap operation based on key type
     let wrapped_key_bytes = match kek_algorithm {
         CryptographicAlgorithm::AES => {
             // AES Key Wrap using KMIP Encrypt operation
-            wrap_with_aes(kms, key_name, user, dek_bytes, &request.alg).await?
+            wrap_with_aes(kms, head.id(), &owner, dek_bytes, &request.alg).await?
         }
         CryptographicAlgorithm::RSA => {
             // RSA-OAEP wrap using KMIP Encrypt operation
@@ -302,7 +363,7 @@ pub(crate) async fn wrap_key_handler(
                 WrapAlgorithm::RsaOaep => HashingAlgorithm::SHA1,
                 _ => HashingAlgorithm::SHA256,
             };
-            wrap_with_rsa(kms, key_name, user, dek_bytes, hashing_algorithm).await?
+            wrap_with_rsa(kms, head.id(), &owner, dek_bytes, hashing_algorithm).await?
         }
         _ => {
             return Err(AzureEkmErrorReply::internal_error(format!(
@@ -421,36 +482,66 @@ pub(crate) async fn unwrap_key_handler(
     }
     // No other length validation here: Invalid lengths produce clean crypto errors.
 
-    let kek_algorithm = get_and_validate_kek_algorithm(
+    let (owner, lineage) = resolve_key_lineage(
         kms,
         key_name,
         user,
-        &request.alg,
-        DecryptOp::accepted_states(),
+        &[KmipOperation::Get, DecryptOp::KMIP_OP],
     )
     .await?;
-
-    let unwrapped_dek_bytes = match kek_algorithm {
-        CryptographicAlgorithm::AES => {
-            unwrap_with_aes(kms, key_name, user, wrapped_dek_bytes, &request.alg).await?
-        }
-        CryptographicAlgorithm::RSA => {
-            let hashing_algorithm = match request.alg {
-                WrapAlgorithm::RsaOaep => HashingAlgorithm::SHA1,
-                _ => HashingAlgorithm::SHA256,
-            };
-            unwrap_with_rsa(kms, key_name, user, wrapped_dek_bytes, hashing_algorithm).await?
-        }
-        _ => {
-            return Err(AzureEkmErrorReply::internal_error(format!(
-                "Unsupported key algorithm: {kek_algorithm:?}",
-            )));
-        }
+    let head = lineage
+        .last()
+        .ok_or_else(|| AzureEkmErrorReply::internal_error("Empty key lineage"))?;
+    // The state gate applies to the head only: retired predecessors are Deactivated by design.
+    let kek_algorithm =
+        validate_kek_algorithm(key_name, head, &request.alg, DecryptOp::accepted_states())?;
+    let hashing_algorithm = match request.alg {
+        WrapAlgorithm::RsaOaep => HashingAlgorithm::SHA1,
+        _ => HashingAlgorithm::SHA256,
     };
-    let unwrapped_base64url = URL_SAFE_NO_PAD.encode(&unwrapped_dek_bytes);
-    Ok(UnwrapKeyResponse {
-        value: unwrapped_base64url,
-    })
+
+    // Head first, then older generations: a wrong KEK is detected by AES-KW/KWP and RSA-OAEP.
+    let mut first_err = None;
+    for generation in lineage.iter().rev() {
+        let attempt = match kek_algorithm {
+            CryptographicAlgorithm::AES => {
+                unwrap_with_aes(
+                    kms,
+                    generation.id(),
+                    &owner,
+                    wrapped_dek_bytes.clone(),
+                    &request.alg,
+                )
+                .await
+            }
+            CryptographicAlgorithm::RSA => {
+                unwrap_with_rsa(
+                    kms,
+                    generation.id(),
+                    &owner,
+                    wrapped_dek_bytes.clone(),
+                    hashing_algorithm,
+                )
+                .await
+            }
+            _ => {
+                return Err(AzureEkmErrorReply::internal_error(format!(
+                    "Unsupported key algorithm: {kek_algorithm:?}",
+                )));
+            }
+        };
+        match attempt {
+            Ok(dek) => {
+                return Ok(UnwrapKeyResponse {
+                    value: URL_SAFE_NO_PAD.encode(&dek),
+                });
+            }
+            Err(e) => {
+                first_err.get_or_insert(e);
+            }
+        }
+    }
+    Err(first_err.unwrap_or_else(|| AzureEkmErrorReply::internal_error("Empty key lineage")))
 }
 
 /// Pivot: decrypt `data` with the key identified by `key_uid` using KMIP Decrypt.

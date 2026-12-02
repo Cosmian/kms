@@ -58,11 +58,8 @@ impl Integer {
             )));
         }
 
-        let max_value = (&BigUint::from(radix))
-            .pow(u32::try_from(digits).map_err(|e| FPEError::ConversionError(e.to_string()))?)
-            - BigUint::one();
-        let alphabet = &"0123456789abcdef"
-            [0..usize::try_from(radix).map_err(|e| FPEError::ConversionError(e.to_string()))?];
+        let max_value = (&BigUint::from(radix)).pow(u32::try_from(digits)?) - BigUint::one();
+        let alphabet = &"0123456789abcdef"[0..usize::try_from(radix)?];
 
         Ok(Self {
             radix,
