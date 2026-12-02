@@ -1,5 +1,3 @@
-use std::fmt;
-
 use actix_web::{HttpResponse, ResponseError};
 use cosmian_logger::debug;
 use serde::Serialize;
@@ -8,19 +6,14 @@ use crate::{error::KmsError, routes::azure_ekm::SUPPORTED_API_VERSIONS};
 
 // If an error response is returned (with a non-200 HTTP status code), the proxy is required to
 // include the following JSON body in its response.
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, thiserror::Error)]
+#[error("[{code}] {message}")]
 pub(crate) struct AzureEkmErrorReply {
     // for some reason, the spec wants the code to be a string, refer to page 9...
     // due to likeliness of typos, proper constructors will be provided below
     // please keep the `code` attribute private.
     code: String,
     message: String,
-}
-
-impl fmt::Display for AzureEkmErrorReply {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "[{}] {}", self.code, self.message)
-    }
 }
 
 impl From<AzureEkmErrorReply> for HttpResponse {
