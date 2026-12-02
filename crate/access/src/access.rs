@@ -516,3 +516,28 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use std::error::Error;
+
+    use super::CryptoOfficerConfigError;
+
+    #[test]
+    fn insufficient_candidates_message_and_source() {
+        let err = CryptoOfficerConfigError::InsufficientCandidates {
+            count: 1,
+            minimum: 3,
+        };
+        assert_eq!(
+            err.to_string(),
+            "crypto_officer_require_ceremony = true requires at least 3 crypto_officer_users \
+             (got 1). With XOR n-of-n split keys, the key creator knows the master key K and \
+             their own share S1, so they can derive any other share (S_i = K ⊕ S1 ⊕ … for n=2: \
+             S2 = K ⊕ S1) — bypassing dual control entirely. With n ≥ 3, the creator knows K \
+             and S1 but can only derive S2 ⊕ S3 ⊕ … without knowing individual shares, \
+             preserving split knowledge."
+        );
+        assert!(err.source().is_none());
+    }
+}

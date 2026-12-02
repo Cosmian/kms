@@ -110,3 +110,37 @@ impl From<std::num::TryFromIntError> for TtlvError {
         Self::new(&err.to_string())
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use std::error::Error;
+
+    use super::TtlvError;
+
+    #[test]
+    fn display_is_the_bare_message() {
+        assert_eq!(TtlvError::new("some error").to_string(), "some error");
+    }
+
+    #[test]
+    fn has_no_source() {
+        assert!(TtlvError::new("x").source().is_none());
+    }
+
+    #[test]
+    fn serde_custom_formats_the_message() {
+        assert_eq!(
+            <TtlvError as serde::ser::Error>::custom(42).to_string(),
+            "42"
+        );
+        assert_eq!(
+            <TtlvError as serde::de::Error>::custom("boom").to_string(),
+            "boom"
+        );
+    }
+
+    #[test]
+    fn from_str_keeps_the_text() {
+        assert_eq!(TtlvError::from("abc").error, "abc");
+    }
+}
