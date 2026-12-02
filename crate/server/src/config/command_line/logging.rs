@@ -101,7 +101,13 @@ pub struct LoggingConfig {
     ///
     /// WARNING: Windows environment variables (e.g. %LOCALAPPDATA%) are NOT
     /// expanded in this option. Use the fully-resolved path.
-    #[clap(long, env("KMS_ROLLING_LOG_DIR"), verbatim_doc_comment)]
+    // clap's default `PathBuf` parser rejects an empty value, the documented way to disable it.
+    #[clap(
+        long,
+        env("KMS_ROLLING_LOG_DIR"),
+        value_parser = |value: &str| Ok::<_, std::convert::Infallible>(PathBuf::from(value)),
+        verbatim_doc_comment
+    )]
     pub rolling_log_dir: Option<PathBuf>,
 
     /// The name of the rolling log file: <rolling_log_name>.YYYY-MM-DD.
@@ -168,5 +174,35 @@ mod tests {
             ..LoggingConfig::default()
         };
         assert_eq!(disabled.rolling_log_target(), None);
+    }
+
+    /// The documented opt-outs, through the real argument parser and the real TOML loader.
+    #[test]
+    fn empty_rolling_log_dir_disables_file_logging_from_cli_and_toml() {
+        use crate::config::ClapConfig;
+
+        let from_cli = ClapConfig::load_from_args([
+            "cosmian_kms",
+            "--print-default-config",
+            "--rolling-log-dir",
+            "",
+        ])
+        .unwrap();
+        assert_eq!(from_cli.logging.rolling_log_target(), None);
+
+        let enabled =
+            ClapConfig::load_from_args(["cosmian_kms", "--print-default-config"]).unwrap();
+        assert!(enabled.logging.rolling_log_target().is_some());
+
+        let dir = tempfile::tempdir().unwrap();
+        let toml = dir.path().join("kms.toml");
+        std::fs::write(&toml, "[logging]\nrolling_log_dir = \"\"\n").unwrap();
+        let from_toml = ClapConfig::load_from_args([
+            "cosmian_kms".to_owned(),
+            "-c".to_owned(),
+            toml.display().to_string(),
+        ])
+        .unwrap();
+        assert_eq!(from_toml.logging.rolling_log_target(), None);
     }
 }
