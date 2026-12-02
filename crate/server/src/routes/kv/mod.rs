@@ -704,7 +704,12 @@ async fn hard_delete_path(
             version_owm.state(),
             State::Destroyed | State::Destroyed_Compromised
         ) {
-            operations.extend(destroy_version_operations(kms.vendor_id(), version_owm)?);
+            let existing_tags = kms.database.retrieve_tags(version_owm.id()).await?;
+            operations.extend(destroy_version_operations(
+                kms.vendor_id(),
+                version_owm,
+                existing_tags,
+            )?);
         }
     }
     kms.database.atomic(owm.owner_id(), &operations).await?;

@@ -102,6 +102,23 @@ impl KMS {
         Box::pin(operations::create(self, request, user)).await
     }
 
+    /// Internal `Create` helper that atomically attaches server-owned system tags alongside
+    /// validated user tags.
+    pub(crate) async fn create_with_system_tags(
+        &self,
+        request: Create,
+        user: &UserId,
+        system_tags: &[&str],
+    ) -> KResult<CreateResponse> {
+        Box::pin(operations::create_with_system_tags(
+            self,
+            request,
+            user,
+            system_tags,
+        ))
+        .await
+    }
+
     /// This operation requests the server to generate a new public/private key
     /// pair and register the two corresponding new Managed Cryptographic Object
     /// The request contains attributes to be assigned to the objects (e.g.,
@@ -127,6 +144,26 @@ impl KMS {
         Box::pin(operations::create_key_pair(self, request, user))
             .instrument(span)
             .await
+    }
+
+    /// Internal `CreateKeyPair` helper that atomically attaches server-owned system tags to
+    /// both generated keys.
+    pub(crate) async fn create_key_pair_with_system_tags(
+        &self,
+        request: CreateKeyPair,
+        user: &UserId,
+        system_tags: &[&str],
+    ) -> KResult<CreateKeyPairResponse> {
+        let span = tracing::span!(tracing::Level::ERROR, "create_key_pair");
+
+        Box::pin(operations::create_key_pair_with_system_tags(
+            self,
+            request,
+            user,
+            system_tags,
+        ))
+        .instrument(span)
+        .await
     }
 
     /// This operation requests the server to split an existing Managed Cryptographic Object

@@ -4,7 +4,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_2_1::{
         KmipOperation,
         attribute_policy::AttributeEditPolicy,
-        extra::tagging::VENDOR_ID_COSMIAN,
+        extra::tagging::{VENDOR_ATTR_TAG, VENDOR_ID_COSMIAN},
         kmip_attributes::{Attribute, Attributes},
         kmip_types::Tag,
     },
@@ -97,14 +97,42 @@ pub(crate) fn reject_server_vendor_attributes(attributes: &Attributes) -> KResul
     Ok(())
 }
 
-/// Rejects client writes to server-owned custom attributes (see [`is_server_vendor_attribute`]).
+/// Whether a custom attribute is the KMS tag storage attribute (`(kms_vendor_id, "tag")`).
+///
+/// Tags are indexed in the DB tag table and modified through the dedicated REST tag API,
+/// never by mutating `VendorAttribute` directly through KMIP attribute operations.
+pub(crate) fn is_tag_vendor_attribute(
+    kms_vendor_id: &str,
+    vendor_identification: &str,
+    attribute_name: &str,
+) -> bool {
+    vendor_identification == kms_vendor_id && attribute_name == VENDOR_ATTR_TAG
+}
+
+/// Whether a custom attribute is protected against client KMIP `AddAttribute`/`ModifyAttribute`/
+/// `SetAttribute`/`DeleteAttribute` calls.
+pub(crate) fn is_protected_attribute_edit(
+    kms_vendor_id: &str,
+    vendor_identification: &str,
+    attribute_name: &str,
+) -> bool {
+    is_server_vendor_attribute(vendor_identification, attribute_name)
+        || is_tag_vendor_attribute(kms_vendor_id, vendor_identification, attribute_name)
+}
+
+/// Rejects client writes to server-owned custom attributes and the KMS tag vendor attribute.
 pub(crate) fn check_vendor_attribute(
+    kms_vendor_id: &str,
     attribute: &Attribute,
     operation: KmipOperation,
 ) -> KResult<()> {
     match attribute {
         Attribute::VendorAttribute(va)
-            if is_server_vendor_attribute(&va.vendor_identification, &va.attribute_name) =>
+            if is_protected_attribute_edit(
+                kms_vendor_id,
+                &va.vendor_identification,
+                &va.attribute_name,
+            ) =>
         {
             Err(read_only_error(operation))
         }

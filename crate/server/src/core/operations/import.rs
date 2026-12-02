@@ -11,7 +11,7 @@ use cosmian_kms_server_database::reexport::{
             extra::tagging::{
                 SYSTEM_TAG_CERTIFICATE, SYSTEM_TAG_OPAQUE_OBJECT, SYSTEM_TAG_PGP_KEY,
                 SYSTEM_TAG_PRIVATE_KEY, SYSTEM_TAG_PUBLIC_KEY, SYSTEM_TAG_SECRET_DATA,
-                SYSTEM_TAG_SYMMETRIC_KEY, set_certificate_serial_tag,
+                SYSTEM_TAG_SYMMETRIC_KEY, is_recomputed_system_tag, set_certificate_serial_tag,
             },
             kmip_attributes::Attributes,
             kmip_data_structures::KeyValue,
@@ -216,7 +216,7 @@ pub(crate) async fn import(kms: &KMS, request: Import, user: &UserId) -> KResult
     }
 
     // process the request based on the object type,
-    let (uid, operations) = match request.object.object_type() {
+    let (uid, mut operations) = match request.object.object_type() {
         ObjectType::SymmetricKey => Box::pin(process_symmetric_key(kms, request, user)).await?,
         ObjectType::Certificate => process_certificate(kms.vendor_id(), request, user)?,
         ObjectType::PublicKey => Box::pin(process_public_key(kms, request, user)).await?,
@@ -230,6 +230,7 @@ pub(crate) async fn import(kms: &KMS, request: Import, user: &UserId) -> KResult
             )));
         }
     };
+    preserve_existing_system_feature_tags(kms, &mut operations).await?;
     kms.constraints.check_new_objects(&operations)?;
     // execute the operations
     kms.database.atomic(user, &operations).await?;
@@ -238,6 +239,34 @@ pub(crate) async fn import(kms: &KMS, request: Import, user: &UserId) -> KResult
     Ok(ImportResponse {
         unique_identifier: UniqueIdentifier::TextString(uid),
     })
+}
+
+/// Keep server-owned `_`-prefixed feature tags (such as `_aws_xks` or `_azure_ekm`) when
+/// replace-mode `Import` overwrites an existing owned UID, while still refreshing object-type
+/// and `_serial=` tags from the newly imported object.
+async fn preserve_existing_system_feature_tags(
+    kms: &KMS,
+    operations: &mut [AtomicOperation],
+) -> KResult<()> {
+    for operation in operations {
+        if let AtomicOperation::Upsert((op_uid, object, attributes, Some(tags), _state)) = operation
+        {
+            let existing_tags = kms.database.retrieve_tags(op_uid).await?;
+            let mut added = false;
+            for tag in existing_tags {
+                if tag.starts_with('_') && !is_recomputed_system_tag(&tag) && tags.insert(tag) {
+                    added = true;
+                }
+            }
+            if added {
+                attributes.set_tags(kms.vendor_id(), tags.iter())?;
+                if let Ok(object_attributes) = object.attributes_mut() {
+                    object_attributes.set_tags(kms.vendor_id(), tags.iter())?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// If the user specified tags, we will use these and remove them from the request.

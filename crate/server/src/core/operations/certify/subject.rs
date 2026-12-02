@@ -62,6 +62,8 @@ pub(crate) enum Subject {
         X509,
         /// The attributes of the certificate to renew
         Box<Attributes>,
+        /// Authoritative DB tag index entries for the certificate being renewed
+        HashSet<String>,
     ),
     PublicKeyAndSubjectName(
         /// Unique identifier of the certificate to create
@@ -85,7 +87,7 @@ impl Subject {
     pub(crate) fn subject_name(&self) -> &X509NameRef {
         match self {
             Self::X509Req(_, req) => req.subject_name(),
-            Self::Certificate(_, x509, _) => x509.subject_name(),
+            Self::Certificate(_, x509, _, _) => x509.subject_name(),
             Self::PublicKeyAndSubjectName(_, _owm, sn) => sn.as_ref(),
             Self::KeypairAndSubjectName(_, _keypair, sn) => sn.as_ref(),
         }
@@ -96,7 +98,7 @@ impl Subject {
             Self::X509Req(_, req) => req
                 .public_key()
                 .map_err(|e| kms_error!("No public key: {e}")),
-            Self::Certificate(_, x509, _) => x509
+            Self::Certificate(_, x509, _, _) => x509
                 .public_key()
                 .map_err(|e| kms_error!("No public key: {e}")),
             Self::PublicKeyAndSubjectName(_, owm, _sn) => {
@@ -114,7 +116,7 @@ impl Subject {
                 .extensions()
                 .map(|stack| stack.into_iter().collect::<Vec<_>>())
                 .map_err(|e| kms_error!("No extensions: {e}")),
-            Self::Certificate(_, x509, _) => {
+            Self::Certificate(_, x509, _, _) => {
                 openssl_certificate_extensions(x509).map_err(Into::into)
             }
             _ => Ok(vec![]),
@@ -133,7 +135,7 @@ impl Subject {
         };
         let cdp_oid = cdp_oid.as_slice();
         match self {
-            Self::Certificate(_, x509, _) => {
+            Self::Certificate(_, x509, _, _) => {
                 let Ok(der) = x509.to_der() else { return false };
                 let Ok((_, parsed)) = X509Certificate::from_der(&der) else {
                     return false;
@@ -161,9 +163,9 @@ impl Subject {
         }
     }
 
-    pub(crate) fn tags(&self, vendor_id: &str) -> HashSet<String> {
+    pub(crate) fn tags(&self) -> HashSet<String> {
         match self {
-            Self::Certificate(_, _, attributes) => attributes.get_tags(vendor_id),
+            Self::Certificate(_, _, _, db_tags) => db_tags.clone(),
             // It is an open question whether the tags from an existing public key should be
             // added to those of the certificate. For now, we return an empty set.
             _ => HashSet::new(),

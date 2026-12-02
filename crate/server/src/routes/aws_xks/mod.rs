@@ -23,6 +23,70 @@ mod tests;
 
 use crate::{error::KmsError, result::KResultHelper};
 
+/// Protected server-managed system tag stamped on AWS XKS keys.
+pub(crate) const AWS_XKS_SYSTEM_TAG: &str = "_aws_xks";
+
+/// Unprivileged legacy discovery alias kept alongside [`AWS_XKS_SYSTEM_TAG`] for
+/// compatibility with existing operator `Locate` scripts. Never trusted for access grants.
+pub(crate) const AWS_XKS_LEGACY_TAG: &str = "aws-xks";
+
+/// Return `true` when `owm` is an AES-256 symmetric key (the only key shape AWS XKS uses).
+pub(crate) fn is_aes_256_symmetric_key(
+    owm: &cosmian_kms_server_database::reexport::cosmian_kms_interfaces::ObjectWithMetadata,
+) -> bool {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_objects::ObjectType, kmip_types::CryptographicAlgorithm,
+    };
+
+    owm.object().object_type() == ObjectType::SymmetricKey
+        && owm.attributes().cryptographic_algorithm == Some(CryptographicAlgorithm::AES)
+        && owm.attributes().cryptographic_length == Some(256)
+}
+
+/// Idempotently add [`AWS_XKS_SYSTEM_TAG`] to `uid` using an optimistic version-checked
+/// update so concurrent writes or existing tags are never clobbered.
+///
+/// Returns `Ok(true)` when the tag was added, `Ok(false)` when it was already present or the
+/// object disappeared concurrently.
+pub(crate) async fn stamp_aws_xks_tag(
+    kms: &crate::core::KMS,
+    uid: &str,
+) -> crate::result::KResult<bool> {
+    use cosmian_kms_server_database::reexport::cosmian_kms_interfaces::AtomicOperation;
+
+    for _attempt in 0..3 {
+        let Some(owm) = kms.database.retrieve_object(uid).await? else {
+            return Ok(false);
+        };
+        let mut tags = kms.database.retrieve_tags(uid).await?;
+        if !tags.insert(AWS_XKS_SYSTEM_TAG.to_owned()) {
+            return Ok(false);
+        }
+        let mut attributes = owm.attributes().clone();
+        attributes.set_tags(kms.vendor_id(), &tags)?;
+        let mut object = owm.object().clone();
+        if let Ok(object_attributes) = object.attributes_mut() {
+            object_attributes.set_tags(kms.vendor_id(), &tags)?;
+        }
+        let op = match owm.version() {
+            Some(version) => AtomicOperation::UpdateObjectIfVersion((
+                uid.to_owned(),
+                object,
+                attributes,
+                Some(tags),
+                version,
+            )),
+            None => AtomicOperation::UpdateObject((uid.to_owned(), object, attributes, Some(tags))),
+        };
+        match kms.database.atomic(owm.owner_id(), &[op]).await {
+            Ok(_) => return Ok(true),
+            Err(cosmian_kms_server_database::DbError::Conflict(_)) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(false)
+}
+
 /// Reserved KMS identity under which every AWS XKS operation is executed.
 ///
 /// The AWS XKS proxy authenticates the caller (AWS KMS) through the shared `SigV4` secret in
