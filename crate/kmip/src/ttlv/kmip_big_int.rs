@@ -339,3 +339,37 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use num_bigint_dig::{BigInt, Sign};
+
+    use crate::ttlv::kmip_big_int::KmipBigInt;
+
+    #[test]
+    fn u32_digits_are_little_endian_limbs() {
+        let cases: [(BigInt, i8, Vec<u32>); 5] = [
+            (BigInt::from(0), 0, vec![0]),
+            (BigInt::from(1), 1, vec![1]),
+            (BigInt::from(1_u64 << 32), 1, vec![0, 1]),
+            (BigInt::from(-((1_i64 << 40) + 5)), -1, vec![5, 256]),
+            (
+                BigInt::from_bytes_be(Sign::Plus, &[1, 2, 3, 4, 5, 6, 7, 8, 9]),
+                1,
+                vec![0x0607_0809, 0x0203_0405, 0x01],
+            ),
+        ];
+        for (value, sign, digits) in cases {
+            let big_int = KmipBigInt::from(value);
+            let (s, d) = big_int.to_u32_digits().unwrap();
+            assert_eq!((s, &d), (sign, &digits));
+            assert_eq!(KmipBigInt::from_u32_digits(sign, &digits).unwrap(), big_int);
+        }
+    }
+
+    #[test]
+    fn invalid_sign_is_rejected() {
+        let err = KmipBigInt::from_u32_digits(2, &[1]).unwrap_err();
+        assert_eq!(err.to_string(), "Invalid sign value: 2");
+    }
+}
