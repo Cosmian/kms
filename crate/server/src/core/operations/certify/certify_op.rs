@@ -145,7 +145,8 @@ pub(crate) async fn certify_for_owner(
     attributes.state = Some(state);
 
     let (operations, unique_identifier) = match subject {
-        Subject::X509Req(unique_identifier, _) | Subject::Certificate(unique_identifier, _, _) => {
+        Subject::X509Req(unique_identifier, _)
+        | Subject::Certificate(unique_identifier, _, _, _) => {
             trace!("Certify X509Req or Certificate:{unique_identifier}");
             (
                 vec![
