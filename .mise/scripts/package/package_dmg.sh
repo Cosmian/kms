@@ -27,20 +27,7 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-case "$VARIANT" in
-  fips | non-fips) : ;;
-  *)
-    echo "Error: --variant must be 'fips' or 'non-fips'" >&2
-    exit 1
-    ;;
-esac
-case "$LINK" in
-  static | dynamic) : ;;
-  *)
-    echo "Error: --link must be 'static' or 'dynamic'" >&2
-    exit 1
-    ;;
-esac
+require_variant_link "$VARIANT" "$LINK"
 
 # Get version from Cargo.toml
 VERSION_STR=$("$REPO_ROOT/.mise/scripts/release/get_version.sh")

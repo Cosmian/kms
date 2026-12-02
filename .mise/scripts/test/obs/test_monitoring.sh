@@ -196,59 +196,43 @@ docker run --rm --name "${GRAFANA_CONTAINER}" \
 # ── Wait for OTel collector gRPC port ────────────────────────────────────────
 
 echo "==> Waiting for OTel collector gRPC on port ${OTEL_GRPC_PORT}..."
-waited=0
-while ! nc -z 127.0.0.1 "${OTEL_GRPC_PORT}" 2>/dev/null; do
-  if [ "${waited}" -ge 90 ]; then
-    echo "ERROR: OTel collector did not become ready within 90s." >&2
-    docker logs "${COLLECTOR_CONTAINER}" 2>&1 || true
-    exit 1
-  fi
-  sleep 1
-  waited=$((waited + 1))
-done
-echo "    OTel collector gRPC ready (${waited}s)."
+waited=${SECONDS}
+if ! wait_for_port 127.0.0.1 "${OTEL_GRPC_PORT}" 90; then
+  echo "ERROR: OTel collector did not become ready within 90s." >&2
+  docker logs "${COLLECTOR_CONTAINER}" 2>&1 || true
+  exit 1
+fi
+echo "    OTel collector gRPC ready ($((SECONDS - waited))s)."
 
 # Also wait for the Prometheus metrics port (used by VictoriaMetrics scraper)
 echo "==> Waiting for OTel collector Prometheus port ${OTEL_PROM_PORT}..."
-waited=0
-while ! nc -z 127.0.0.1 "${OTEL_PROM_PORT}" 2>/dev/null; do
-  if [ "${waited}" -ge 30 ]; then
-    echo "ERROR: OTel collector Prometheus port did not become ready within 30s." >&2
-    exit 1
-  fi
-  sleep 1
-  waited=$((waited + 1))
-done
-echo "    OTel collector Prometheus port ready (${waited}s)."
+waited=${SECONDS}
+if ! wait_for_port 127.0.0.1 "${OTEL_PROM_PORT}" 30; then
+  echo "ERROR: OTel collector Prometheus port did not become ready within 30s." >&2
+  exit 1
+fi
+echo "    OTel collector Prometheus port ready ($((SECONDS - waited))s)."
 
 # ── Wait for VictoriaMetrics ──────────────────────────────────────────────────
 echo "==> Waiting for VictoriaMetrics on port ${VM_PORT}..."
-waited=0
-while ! curl -sf "http://127.0.0.1:${VM_PORT}/api/v1/query?query=up" >/dev/null 2>&1; do
-  if [ "${waited}" -ge 45 ]; then
-    echo "ERROR: VictoriaMetrics did not become ready within 45s." >&2
-    docker logs "${VM_CONTAINER}" 2>&1 || true
-    exit 1
-  fi
-  sleep 1
-  waited=$((waited + 1))
-done
-echo "    VictoriaMetrics ready (${waited}s)."
+waited=${SECONDS}
+if ! wait_for_command 45 curl -sf -o /dev/null "http://127.0.0.1:${VM_PORT}/api/v1/query?query=up"; then
+  echo "ERROR: VictoriaMetrics did not become ready within 45s." >&2
+  docker logs "${VM_CONTAINER}" 2>&1 || true
+  exit 1
+fi
+echo "    VictoriaMetrics ready ($((SECONDS - waited))s)."
 
 # ── Wait for Grafana ──────────────────────────────────────────────────────────
 
 echo "==> Waiting for Grafana on port ${GRAFANA_PORT}..."
-waited=0
-while ! curl -sf "http://127.0.0.1:${GRAFANA_PORT}/api/health" >/dev/null 2>&1; do
-  if [ "${waited}" -ge 90 ]; then
-    echo "ERROR: Grafana did not become ready within 90s." >&2
-    docker logs "${GRAFANA_CONTAINER}" 2>&1 || true
-    exit 1
-  fi
-  sleep 2
-  waited=$((waited + 2))
-done
-echo "    Grafana ready (${waited}s)."
+waited=${SECONDS}
+if ! WAIT_INTERVAL=2 wait_for_command 90 curl -sf -o /dev/null "http://127.0.0.1:${GRAFANA_PORT}/api/health"; then
+  echo "ERROR: Grafana did not become ready within 90s." >&2
+  docker logs "${GRAFANA_CONTAINER}" 2>&1 || true
+  exit 1
+fi
+echo "    Grafana ready ($((SECONDS - waited))s)."
 # ── Build KMS ─────────────────────────────────────────────────────────────────
 
 echo "==> Building KMS server + ckms CLI..."

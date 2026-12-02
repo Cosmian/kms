@@ -56,22 +56,7 @@ case "$FORMAT" in
     ;;
 
 esac
-case "$VARIANT" in
-  fips | non-fips) : ;;
-  *)
-    echo "Error: --variant must be 'fips' or 'non-fips'" >&2
-    exit 1
-    ;;
-
-esac
-case "$LINK" in
-  static | dynamic) : ;;
-  *)
-    echo "Error: --link must be 'static' or 'dynamic'" >&2
-    exit 1
-    ;;
-
-esac
+require_variant_link "$VARIANT" "$LINK"
 
 # Ensure expected-hash files exist for this platform/variant/link before building
 ensure_expected_hashes() {

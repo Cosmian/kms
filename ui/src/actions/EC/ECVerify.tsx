@@ -73,7 +73,7 @@ const ECVerifyForm: React.FC = () => {
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const response = await wasmClient.parse_signature_verify_ttlv_response(result_str);
-                const respObj = response as unknown as Record<string, unknown>;
+                const respObj = response as Record<string, unknown>;
                 const validityRaw = respObj.ValidityIndicator ?? respObj.validity_indicator ?? respObj.validityIndicator;
                 const validity = typeof validityRaw === "string" ? validityRaw : String(validityRaw ?? "Unknown");
                 return t("ecVerify.validity", { validity });

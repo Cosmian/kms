@@ -75,20 +75,10 @@ const ImportAzureKekForm: React.FC = () => {
                         >
                             <FormUpload
                                 beforeUpload={(file) => {
-                                    const reader = new FileReader();
-                                    reader.onload = (e) => {
-                                        const content = e.target?.result;
-                                        if (typeof content === "string") {
-                                            // For PEM files, we need to convert to bytes
-                                            const encoder = new TextEncoder();
-                                            const bytes = encoder.encode(content);
-                                            form.setFieldsValue({ kekFile: bytes });
-                                        } else if (content instanceof ArrayBuffer) {
-                                            const bytes = new Uint8Array(content);
-                                            form.setFieldsValue({ kekFile: bytes });
-                                        }
-                                    };
-                                    reader.readAsText(file);
+                                    // PEM files are stored as their UTF-8 bytes
+                                    void file.text().then((content) => {
+                                        form.setFieldsValue({ kekFile: new TextEncoder().encode(content) });
+                                    });
                                     return false;
                                 }}
                                 maxCount={1}

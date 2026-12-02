@@ -38,8 +38,7 @@ const CertificateCertifyForm: React.FC = () => {
 
     useEffect(() => {
         try {
-            const w = wasm as unknown as { get_certificate_algorithms?: () => AlgoOption[] };
-            const opts = w.get_certificate_algorithms ? w.get_certificate_algorithms() : [];
+            const opts = wasm.get_certificate_algorithms() as AlgoOption[];
             setAlgorithmOptions(opts);
         } catch (e) {
             console.error("Error loading certificate algorithms from WASM:", e);

@@ -22,7 +22,7 @@ pub use stores::{
     KeyInventoryBucket, ObjectWithMetadata, ObjectsStore, PermissionsStore, SealReason,
     WriteOutcome, extract_serial_hex_from_object,
 };
-pub use user_id::UserId;
+pub use user_id::{EmptyUserId, UserId};
 
 /// Number of seconds in one day — the finest granularity PKCS#11 `CK_DATE` can represent.
 pub const SECS_PER_DAY: i64 = 24 * 3600;

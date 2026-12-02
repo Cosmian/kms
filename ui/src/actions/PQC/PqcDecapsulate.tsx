@@ -30,7 +30,7 @@ const PqcDecapsulateForm: React.FC = () => {
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const response = await parse_decrypt_ttlv_response(result_str);
-                const respObj = response as unknown as Record<string, unknown>;
+                const respObj = response as Record<string, unknown>;
                 const data = respObj.Data as Uint8Array | number[] | undefined;
                 if (data) {
                     const ssBytes = data instanceof Uint8Array ? data : new Uint8Array(data);

@@ -84,7 +84,7 @@ pub(crate) struct HealthQuery {
 /// when it is served from another origin.
 pub(crate) async fn get_health(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     query: Query<HealthQuery>,
 ) -> KResult<HttpResponse> {
     info!("GET /health {}", kms.get_user(&req));
@@ -274,7 +274,7 @@ async fn check_hsm(kms: &KMS, index: usize, slots: Vec<usize>) -> Result<(), Str
     .collect()
 }
 
-async fn health_dependencies(kms: &Arc<KMS>) -> (DependencyHealth, Vec<DependencyHealth>) {
+async fn health_dependencies(kms: &KMS) -> (DependencyHealth, Vec<DependencyHealth>) {
     let db_name = match kms.database.main_db_kind() {
         MainDbKind::Sqlite => "sqlite",
         MainDbKind::Postgres => "postgres",
