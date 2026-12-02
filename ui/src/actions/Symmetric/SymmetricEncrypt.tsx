@@ -94,15 +94,10 @@ const SymmetricEncryptForm: React.FC = () => {
                             <FormUploadDragger
                                 beforeUpload={(file) => {
                                     form.setFieldValue("fileName", file.name);
-                                    const reader = new FileReader();
-                                    reader.onload = (e) => {
-                                        const arrayBuffer = e.target?.result;
-                                        if (arrayBuffer && arrayBuffer instanceof ArrayBuffer) {
-                                            const bytes = new Uint8Array(arrayBuffer);
-                                            form.setFieldsValue({ inputFile: bytes });
-                                        }
-                                    };
-                                    reader.readAsArrayBuffer(file);
+                                    void file.arrayBuffer().then((arrayBuffer) => {
+                                        const bytes = new Uint8Array(arrayBuffer);
+                                        form.setFieldsValue({ inputFile: bytes });
+                                    });
                                     return false;
                                 }}
                                 maxCount={1}

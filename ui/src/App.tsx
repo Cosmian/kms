@@ -107,7 +107,6 @@ type AppContentProps = {
 };
 
 const LS_DARKMODE_KEY = "darkMode";
-const initialDarkMode = localStorage.getItem(LS_DARKMODE_KEY);
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
@@ -144,10 +143,6 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
     const [authMethod, setAuthMethod] = useState<AuthMethod>(undefined);
     const [configuredMethods, setConfiguredMethods] = useState<AuthMethod[]>([]);
     const [loginError, setLoginError] = useState<string | undefined>(undefined);
-
-    useEffect(() => {
-        setIsDarkMode(initialDarkMode == "true" ? true : false);
-    }, [setIsDarkMode]);
 
     useEffect(() => {
         localStorage.setItem(LS_DARKMODE_KEY, JSON.stringify(isDarkMode));
@@ -528,7 +523,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
 };
 
 function App() {
-    const [isDarkMode, setIsDarkMode] = useState(false);
+    const [isDarkMode, setIsDarkMode] = useState(() => localStorage.getItem(LS_DARKMODE_KEY) === "true");
     const [isWasmReady, setIsWasmReady] = useState(false);
     const [wasmError, setWasmError] = useState(false);
     const branding = useBranding();

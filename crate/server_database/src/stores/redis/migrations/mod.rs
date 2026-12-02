@@ -2,7 +2,6 @@
 
 use std::sync::LazyLock;
 
-use async_trait::async_trait;
 use cosmian_logger::reexport::tracing;
 use redis::Script;
 use uuid::Uuid;
@@ -97,7 +96,6 @@ impl Drop for RedisMigrationLock {
     }
 }
 
-#[async_trait(?Send)]
 impl DbParameters for RedisWithFindex {
     async fn get_parameter(&self, name: &str) -> DbResult<Option<String>> {
         redis::cmd("GET")
@@ -123,7 +121,6 @@ impl DbParameters for RedisWithFindex {
     }
 }
 
-#[async_trait(?Send)]
 impl Migrate for RedisWithFindex {
     type MigrationLock = RedisMigrationLock;
 

@@ -1665,7 +1665,6 @@ impl ObjectsStore for PgPool {
     }
 }
 
-#[async_trait(?Send)]
 impl DbParameters for PgPool {
     async fn get_parameter(&self, name: &str) -> DbResult<Option<String>> {
         let client = pg_get_client(&self.pool).await?;
@@ -1697,7 +1696,6 @@ impl DbParameters for PgPool {
     }
 }
 
-#[async_trait(?Send)]
 impl Migrate for PgPool {
     type MigrationLock = PgMigrationLock;
 

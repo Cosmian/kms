@@ -9,10 +9,7 @@ use std::{
 
 use kmip_derive::{KmipEnumDeserialize, KmipEnumSerialize, kmip_enum};
 use num_bigint_dig::BigInt;
-use serde::{
-    Deserialize, Serialize,
-    de::{self, Visitor},
-};
+use serde::{Deserialize, Serialize};
 use strum::Display;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -21,7 +18,7 @@ use crate::{
     error::KmipError,
     kmip_0::kmip_types::{
         BlockCipherMode, DRBGAlgorithm, FIPS186Variation, HashingAlgorithm, KeyRoleType,
-        MaskGenerator, PaddingMethod, RNGAlgorithm,
+        MaskGenerator, PaddingMethod, RNGAlgorithm, deserialize_u32_mask, serialize_u32_mask,
     },
     kmip_2_1::extra::tagging::VENDOR_ATTR_TAG,
 };
@@ -480,7 +477,7 @@ impl Serialize for ProtectionStorageMasks {
     where
         S: serde::Serializer,
     {
-        serializer.serialize_i32(i32::try_from(self.bits()).map_err(serde::ser::Error::custom)?)
+        serialize_u32_mask(self.bits(), serializer)
     }
 }
 impl<'de> Deserialize<'de> for ProtectionStorageMasks {
@@ -488,52 +485,7 @@ impl<'de> Deserialize<'de> for ProtectionStorageMasks {
     where
         D: serde::Deserializer<'de>,
     {
-        struct ProtectionStorageMasksVisitor;
-
-        impl Visitor<'_> for ProtectionStorageMasksVisitor {
-            type Value = ProtectionStorageMasks;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("struct ProtectionStorageMasks")
-            }
-
-            fn visit_u32<E>(self, v: u32) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(ProtectionStorageMasks(v))
-            }
-
-            // used by the TTLV representation
-            fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(ProtectionStorageMasks(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-
-            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(ProtectionStorageMasks(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-
-            // used by the direct JSON representation
-            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(ProtectionStorageMasks(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-        }
-        deserializer.deserialize_any(ProtectionStorageMasksVisitor)
+        deserialize_u32_mask(deserializer, "ProtectionStorageMasks").map(Self)
     }
 }
 
@@ -578,7 +530,7 @@ impl Serialize for StorageStatusMask {
     where
         S: serde::Serializer,
     {
-        serializer.serialize_i32(i32::try_from(self.bits()).map_err(serde::ser::Error::custom)?)
+        serialize_u32_mask(self.bits(), serializer)
     }
 }
 
@@ -587,52 +539,7 @@ impl<'de> Deserialize<'de> for StorageStatusMask {
     where
         D: serde::Deserializer<'de>,
     {
-        struct StorageStatusMaskVisitor;
-
-        impl Visitor<'_> for StorageStatusMaskVisitor {
-            type Value = StorageStatusMask;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("struct StorageStatusMask")
-            }
-
-            fn visit_u32<E>(self, v: u32) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(StorageStatusMask(v))
-            }
-
-            // used by the TTLV representation
-            fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(StorageStatusMask(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-
-            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(StorageStatusMask(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-
-            // used by the direct JSON representation
-            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(StorageStatusMask(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-        }
-        deserializer.deserialize_any(StorageStatusMaskVisitor)
+        deserialize_u32_mask(deserializer, "StorageStatusMask").map(Self)
     }
 }
 
@@ -2487,5 +2394,34 @@ mod certificate_attributes_wire_tests {
             from_ttlv::<CertificateAttributes>(&ttlv).unwrap(),
             attributes
         );
+    }
+}
+
+#[cfg(test)]
+mod mask_serde_tests {
+    use super::{ProtectionStorageMasks, StorageStatusMask};
+    use crate::kmip_0::kmip_types::CryptographicUsageMask;
+
+    /// Masks are plain integers in JSON; negative values are not valid masks.
+    #[test]
+    fn masks_json_round_trip_as_integers() {
+        assert_eq!(
+            serde_json::from_str::<CryptographicUsageMask>("12")
+                .unwrap()
+                .bits(),
+            12
+        );
+        assert_eq!(
+            serde_json::from_str::<ProtectionStorageMasks>("12")
+                .unwrap()
+                .bits(),
+            12
+        );
+        let status = serde_json::from_str::<StorageStatusMask>("12").unwrap();
+        assert_eq!(status.bits(), 12);
+        assert_eq!(serde_json::to_string(&status).unwrap(), "12");
+        serde_json::from_str::<CryptographicUsageMask>("-1").unwrap_err();
+        serde_json::from_str::<ProtectionStorageMasks>("-1").unwrap_err();
+        serde_json::from_str::<StorageStatusMask>("-1").unwrap_err();
     }
 }

@@ -586,10 +586,12 @@ pub trait ObjectsStore {
     }
 }
 
-/// Extract the X.509 serial number as an uppercase hex string from a KMS `Object`.
+/// Extract the X.509 serial number from a KMS `Object` (`None` if not a certificate or not valid DER).
 ///
-/// Returns `None` if the object is not a certificate or parsing fails.
-fn extract_serial_hex_from_object(object: &Object) -> Option<String> {
+/// Returns the serial exactly as OpenSSL's `BN_bn2hex` prints it (uppercase hex), so it matches
+/// the OCSP layer's serial tags and the `SYSTEM_TAG_CERTIFICATE_SERIAL_PREFIX` system tags.
+#[must_use]
+pub fn extract_serial_hex_from_object(object: &Object) -> Option<String> {
     use cosmian_kmip::kmip_2_1::kmip_objects::Object;
 
     let cert_bytes = match object {

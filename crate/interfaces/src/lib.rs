@@ -20,7 +20,7 @@ pub use object_handle::{HsmUidParts, ObjectHandle};
 pub use stores::{
     AtomicOperation, AuditSink, ChainHead, DestroyedFilter, FindOptions, GCM_MAX_INVOCATIONS,
     KeyInventoryBucket, ObjectWithMetadata, ObjectsStore, PermissionsStore, SealReason,
-    WriteOutcome,
+    WriteOutcome, extract_serial_hex_from_object,
 };
 pub use user_id::UserId;
 

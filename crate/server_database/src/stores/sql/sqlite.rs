@@ -1334,7 +1334,6 @@ impl ObjectsStore for SqlitePool {
     }
 }
 
-#[async_trait(?Send)]
 impl DbParameters for SqlitePool {
     async fn get_parameter(&self, name: &str) -> DbResult<Option<String>> {
         let has_parameters = get_sqlite_query!("has-table-parameters");
@@ -1377,7 +1376,6 @@ impl DbParameters for SqlitePool {
     }
 }
 
-#[async_trait(?Send)]
 impl Migrate for SqlitePool {
     type MigrationLock = SqliteMigrationLock;
 
