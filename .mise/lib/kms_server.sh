@@ -43,9 +43,6 @@ KMS_LOG_FILE=""
 KMS_PORT=""
 KMS_URL=""
 KMS_CKMS_CONF=""
-KMS_CACERT="${KMS_CACERT:-}"
-KMS_CLIENT_CERT="${KMS_CLIENT_CERT:-}"
-KMS_CLIENT_KEY="${KMS_CLIENT_KEY:-}"
 _KMS_SQLITE_DIR=""
 _KMS_TMP_DIR=""
 
@@ -202,14 +199,10 @@ kms_stop() {
 # Optional TLS globals: KMS_CACERT, KMS_CLIENT_CERT, KMS_CLIENT_KEY.
 # Usage: kmip_post <json_payload>
 kmip_post() {
-  if [ -n "${KMS_CLIENT_CERT:-}${KMS_CLIENT_KEY:-}" ] && { [ -z "${KMS_CLIENT_CERT:-}" ] || [ -z "${KMS_CLIENT_KEY:-}" ]; }; then
-    echo "kmip_post: KMS_CLIENT_CERT and KMS_CLIENT_KEY must be set together" >&2
-    return 1
-  fi
   local base_url="${KMS_URL:-http://127.0.0.1:${KMS_PORT:?}}"
   local curl_args=(-sS -X POST -H "Content-Type: application/json" -d "$1")
   if [ -n "${KMS_CACERT:-}" ]; then curl_args+=(--cacert "${KMS_CACERT}"); fi
-  if [ -n "${KMS_CLIENT_CERT:-}" ]; then curl_args+=(--cert "${KMS_CLIENT_CERT}" --key "${KMS_CLIENT_KEY}"); fi
+  if [ -n "${KMS_CLIENT_CERT:-}" ]; then curl_args+=(--cert "${KMS_CLIENT_CERT}" --key "${KMS_CLIENT_KEY:?}"); fi
   run_isolated curl "${curl_args[@]}" "${base_url}/kmip/2_1"
 }
 
