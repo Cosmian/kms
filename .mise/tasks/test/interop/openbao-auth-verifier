@@ -57,9 +57,6 @@ av_curl() { # <method> <path> <json-body>
   curl -fsS -b "${COOKIE_JAR}" -c "${COOKIE_JAR}" -H "Content-Type: application/json" \
     -X "$1" "${AV_URL}$2" ${3:+-d "$3"}
 }
-json_field() { # json_field '<json>' '<python expression on d>'
-  printf '%s' "$1" | python3 -c "import sys, json; d = json.load(sys.stdin); print($2)"
-}
 
 curl -fsS -c "${COOKIE_JAR}" -u admin:change_me -H "Content-Type: application/json" \
   -X POST "${AV_URL}/login?realm=_" -d '{"public_key_pem":null,"totp_code":null}' >/dev/null

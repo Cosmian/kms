@@ -10,8 +10,8 @@
 #                       docker_ready, ensure_macos_sdk_env, ensure_macos_frameworks_ldflags,
 #                       setup_test_logging, run_isolated, run_pnpm, wait_for_command,
 #                       wait_for_port, compute_sha256
-#   Test helpers:       set_toml_value, assert_contains, build_test_deps, run_db_tests,
-#                       check_and_test_db
+#   Test helpers:       set_toml_value, assert_contains, json_field, free_port,
+#                       build_test_deps, run_db_tests, check_and_test_db
 
 # ── Guard against double-sourcing ─────────────────────────────────────────────
 [ -n "${_MISE_COMMON_SH_LOADED:-}" ] && return 0
@@ -354,6 +354,29 @@ assert_contains() {
     print_error "FAIL: $3 (expected to match: $2)"
   fi
   print_success "PASS: $3"
+}
+
+# Print a field or expression from JSON input: json_field '<json>' '<python expr on d>'.
+json_field() {
+  printf '%s' "$1" | python3 -c "import sys, json; d = json.load(sys.stdin); print($2)"
+}
+
+# Stop any local TCP listeners bound to <port> (best-effort cleanup before server start).
+free_port() {
+  local port="$1" pids=""
+  if command -v ss >/dev/null 2>&1; then
+    pids=$(ss -ltnp 2>/dev/null | awk -v p=":${port}$" '$4 ~ p && match($NF, /pid=[0-9]+/) {print substr($NF, RSTART + 4, RLENGTH - 4)}' || true)
+  elif command -v lsof >/dev/null 2>&1; then
+    pids=$(lsof -iTCP:"${port}" -sTCP:LISTEN -t 2>/dev/null || true)
+  fi
+  if [ -n "${pids}" ]; then
+    print_warning "Freeing port ${port} (PIDs: ${pids//$'\n'/ })…"
+    local pid
+    while IFS= read -r pid; do
+      if [ -n "${pid}" ]; then kill "${pid}" 2>/dev/null || true; fi
+    done <<<"${pids}"
+    sleep 0.5
+  fi
 }
 
 build_test_deps() {
