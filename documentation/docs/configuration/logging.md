@@ -118,29 +118,4 @@ The directory and file name can be overridden via:
 
 ## Support bundle
 
-To help Eviden support diagnose a problem, an active Crypto Officer can download a single
-`.tar.gz` archive from the server. It contains a manifest (version, FIPS mode, OpenSSL version,
-operating system), the server configuration, the health, cluster and HSM status, and the three
-newest rolling log files (the last 16 MiB of each). The audit log, the database content and key
-material are never included.
-
-Passwords, PINs, tokens, keys and connection credentials are removed. User names, e-mail
-addresses and IP addresses are replaced by pseudonyms derived from a random salt that is
-discarded once the bundle is built, so the same value has the same pseudonym within one bundle
-only.
-
-Download it with any of:
-
-- the **Support Bundle** page of the Web UI,
-- `ckms server support-bundle --output kms-support-bundle.tar.gz`,
-- `GET /support/bundle`.
-- `cosmian_kms [-c kms.toml] --support-bundle` on the KMS host: writes
-  `kms-support-bundle-<UTC timestamp>.tar.gz` in the current directory. It needs read access to
-  the configuration and log files (no Crypto Officer, no login), starts no server and opens
-  neither the database nor the HSMs, so the health and cluster entries only say "not collected":
-  use one of the other methods for live status.
-
-Log files are only included when [rolling log files](#rolling-log-files) are enabled (the
-default). When file logging is disabled, the manifest says so: attach the service logs (`journalctl`,
-`docker logs`) to the support request separately. Redaction is heuristic: review the archive
-before sending it.
+The newest rolling log files are part of the [support bundle](../troubleshooting/support_bundle.md) sent to Eviden support.

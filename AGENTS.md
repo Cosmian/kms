@@ -371,7 +371,7 @@ Run **`/docs-writer`** for new or updated documentation pages. Run **`/adr`** fo
 
 Key rules:
 
-- `documentation/docs/` — canonical docs; `documentation/docs/SUMMARY.md` — navigation source of truth.
+- `documentation/docs/` — canonical docs; `documentation/docs/SUMMARY.md` (mdBook) and `documentation/nav.yml` (combined site, PDF) — navigation; keep both in the same order, `nav.yml` wins on order (see `docs.instructions.md`).
 - `README.md` — brief summary + links only; no full duplication.
 - Integrations: doc file in `documentation/docs/integrations/`, nav in `SUMMARY.md`, row in README — all three must match.
 - Technical examples: copy from test `assert_eq!` first; live KMS output second; never invent examples.
