@@ -7,21 +7,20 @@
 //! for `hyper_util::client::legacy::connect::HttpConnector`.
 
 use std::{
-    fmt::Write,
     future::Future,
-    io,
     pin::Pin,
     task::{Context, Poll},
 };
 
+use base64::Engine;
+use http::HeaderValue;
 use hyper::Uri;
-use hyper_util::{client::legacy::connect::HttpConnector, rt::TokioIo};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
+use hyper_util::{
+    client::legacy::connect::{HttpConnector, proxy::Tunnel},
+    rt::TokioIo,
 };
+use tokio::net::TcpStream;
 use tower_service::Service;
-use tracing::debug;
 
 use super::ProxyParams;
 
@@ -109,101 +108,39 @@ impl Service<Uri> for SmartConnector {
                 Ok(TokioIo::new(stream))
             });
         };
+        // The explicit port keeps the 80/443 default; `Tunnel` alone would default to 443.
+        let tunnel = proxy_tunnel(&proxy_params, self.direct.clone());
         Box::pin(async move {
-            let tunnel = establish_connect_tunnel(&proxy_params, &host, port).await?;
-            Ok(TokioIo::new(tunnel))
+            let dst: Uri = format!("{host}:{port}").parse()?;
+            tunnel?
+                .call(dst)
+                .await
+                .map_err(|e| format!("proxy CONNECT to {host}:{port} failed: {e}").into())
         })
     }
 }
 
-/// Establish an HTTP CONNECT tunnel through the proxy.
-///
-/// Connects to the proxy, sends `CONNECT host:port HTTP/1.1`, reads the
-/// response, and returns the raw `TcpStream` ready for TLS upgrade.
-async fn establish_connect_tunnel(
-    proxy_params: &ProxyParams,
-    target_host: &str,
-    target_port: u16,
-) -> Result<TcpStream, Box<dyn std::error::Error + Send + Sync>> {
-    let proxy_host = proxy_params
-        .url
-        .host_str()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "proxy URL has no host"))?;
-    let proxy_port = proxy_params.url.port_or_known_default().unwrap_or(8080);
-    let proxy_addr = format!("{proxy_host}:{proxy_port}");
-
-    debug!("CONNECT tunnel: {proxy_addr} → {target_host}:{target_port}");
-
-    // Connect to the proxy
-    let mut stream = TcpStream::connect(&proxy_addr).await.map_err(|e| {
-        Box::<dyn std::error::Error + Send + Sync>::from(format!(
-            "Failed to connect to proxy {proxy_addr}: {e}"
-        ))
-    })?;
-
-    // Build CONNECT request
-    let mut request = format!(
-        "CONNECT {target_host}:{target_port} HTTP/1.1\r\n\
-         Host: {target_host}:{target_port}\r\n"
+/// Build the CONNECT tunnel through the proxy, with its `Proxy-Authorization` header if any.
+fn proxy_tunnel(
+    params: &ProxyParams,
+    connector: HttpConnector,
+) -> Result<Tunnel<HttpConnector>, Box<dyn std::error::Error + Send + Sync>> {
+    let host = params.url.host_str().ok_or("proxy URL has no host")?;
+    let port = params.url.port_or_known_default().unwrap_or(8080);
+    let tunnel = Tunnel::new(format!("http://{host}:{port}").parse()?, connector);
+    let auth = params.basic_auth_username.as_ref().map_or_else(
+        || params.custom_auth_header.clone(),
+        |username| {
+            let password = params.basic_auth_password.as_deref().unwrap_or("");
+            let credentials =
+                base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
+            Some(format!("Basic {credentials}"))
+        },
     );
-
-    // Add proxy authentication
-    if let Some(ref username) = proxy_params.basic_auth_username {
-        use base64::Engine;
-        let password = proxy_params.basic_auth_password.as_deref().unwrap_or("");
-        let credentials =
-            base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
-        let _ = write!(request, "Proxy-Authorization: Basic {credentials}\r\n");
-    } else if let Some(ref auth_value) = proxy_params.custom_auth_header {
-        let _ = write!(request, "Proxy-Authorization: {auth_value}\r\n");
-    }
-
-    request.push_str("\r\n");
-
-    // Send CONNECT request
-    stream.write_all(request.as_bytes()).await?;
-
-    // Read response headers byte-by-byte until \r\n\r\n
-    let mut header_buf = Vec::with_capacity(512);
-    let mut tmp = [0_u8; 1];
-    loop {
-        stream.read_exact(&mut tmp).await.map_err(|e| {
-            Box::<dyn std::error::Error + Send + Sync>::from(format!(
-                "Proxy closed connection during CONNECT response: {e}"
-            ))
-        })?;
-        header_buf.push(tmp[0]);
-        if header_buf.len() >= 4
-            && header_buf.get(header_buf.len() - 4..) == Some(b"\r\n\r\n".as_slice())
-        {
-            break;
-        }
-        if header_buf.len() > 8_192 {
-            return Err(Box::new(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Proxy CONNECT response headers too large (>8KB)",
-            )));
-        }
-    }
-
-    // Parse status code from first line
-    let response_str = String::from_utf8_lossy(&header_buf);
-    let status_code: u16 = response_str
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-
-    if status_code != 200 {
-        return Err(Box::new(io::Error::other(format!(
-            "Proxy CONNECT to {target_host}:{target_port} failed with status {status_code}: {}",
-            response_str.lines().next().unwrap_or("unknown")
-        ))));
-    }
-
-    debug!("CONNECT tunnel established: {target_host}:{target_port}");
-    Ok(stream)
+    Ok(match auth {
+        Some(value) => tunnel.with_auth(HeaderValue::try_from(value)?),
+        None => tunnel,
+    })
 }
 
 #[cfg(test)]
