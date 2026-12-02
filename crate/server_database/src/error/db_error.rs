@@ -10,7 +10,9 @@ use cosmian_kms_interfaces::InterfaceError;
 use cosmian_logger::reexport::tracing;
 #[cfg(feature = "non-fips")]
 use cosmian_sse_memories::{ADDRESS_LENGTH, Address, RedisMemoryError};
+use deadpool_postgres::PoolError;
 use thiserror::Error;
+use tokio_postgres::error::SqlState;
 
 use crate::DbError::CryptographicError;
 
@@ -102,6 +104,12 @@ pub enum DbError {
     #[error("Sql error: {0}")]
     SqlError(String),
 
+    // A transient PostgreSQL failure (deadlock, serialization failure, lost or refused
+    // connection): retrying on a fresh connection or transaction can succeed.
+    // See `InterfaceError::Transient`.
+    #[error("Sql error: {0}")]
+    Transient(String),
+
     // When a the UnwrappedCache (LRU cache) returns an error
     #[error("Unwrapped cache error: {0}")]
     UnwrappedCache(String),
@@ -118,6 +126,45 @@ pub enum DbError {
 
     #[error("Crypto-core error: {0}")]
     CryptoCoreError(#[from] CryptoCoreError),
+}
+
+impl DbError {
+    /// `true` when the failure is transient and the operation may be retried.
+    pub(crate) const fn is_transient(&self) -> bool {
+        matches!(self, Self::Transient(_))
+    }
+}
+
+/// SQLSTATEs that a retry on a fresh connection or transaction can cure: deadlock,
+/// serialization failure, and the connection failures seen during a failover or restart.
+const TRANSIENT_SQLSTATES: [SqlState; 9] = [
+    SqlState::T_R_DEADLOCK_DETECTED,
+    SqlState::T_R_SERIALIZATION_FAILURE,
+    SqlState::SQLCLIENT_UNABLE_TO_ESTABLISH_SQLCONNECTION,
+    SqlState::CONNECTION_DOES_NOT_EXIST,
+    SqlState::SQLSERVER_REJECTED_ESTABLISHMENT_OF_SQLCONNECTION,
+    SqlState::CONNECTION_FAILURE,
+    SqlState::ADMIN_SHUTDOWN,
+    SqlState::CRASH_SHUTDOWN,
+    SqlState::CANNOT_CONNECT_NOW,
+];
+
+/// Whether `e` is a transient failure: a transient SQLSTATE, a closed connection, or a
+/// refused/reset/broken socket anywhere in the error's source chain.
+fn is_transient_pg_error(e: &tokio_postgres::Error) -> bool {
+    e.code()
+        .is_some_and(|code| TRANSIENT_SQLSTATES.contains(code))
+        || e.is_closed()
+        || std::iter::successors(std::error::Error::source(e), |s| s.source())
+            .filter_map(|s| s.downcast_ref::<std::io::Error>())
+            .any(|io| {
+                matches!(
+                    io.kind(),
+                    std::io::ErrorKind::ConnectionRefused
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::BrokenPipe
+                )
+            })
 }
 
 #[derive(Error, Debug)]
@@ -196,28 +243,38 @@ impl From<rusqlite::Error> for DbError {
 
 impl From<tokio_postgres::Error> for DbError {
     fn from(e: tokio_postgres::Error) -> Self {
-        // Normalize common constraint violations to user-friendly messages
-        if let Some(db_err) = e.as_db_error() {
-            use tokio_postgres::error::SqlState;
+        let transient = is_transient_pg_error(&e);
+        let message = if let Some(db_err) = e.as_db_error() {
+            // Normalize common constraint violations to user-friendly messages
             if *db_err.code() == SqlState::UNIQUE_VIOLATION {
                 return Self::Kmip21Error(
                     ErrorReason::Object_Already_Exists,
                     "one or more objects already exist".to_owned(),
                 );
             }
-            // Display collapses this to "db error"; keep the SQLSTATE for
-            // `is_pg_retryable_error`, but log the message (may name tables/constraints)
-            // instead of returning it, since `SqlError` can reach the client.
+            // Display collapses this to "db error"; keep the SQLSTATE, but log the message
+            // (may name tables/constraints) instead of returning it, since `SqlError` can
+            // reach the client.
             tracing::debug!(code = %db_err.code().code(), message = %db_err.message(), "PostgreSQL error");
-            return Self::SqlError(db_err.code().code().to_owned());
+            db_err.code().code().to_owned()
+        } else {
+            e.to_string()
+        };
+        if transient {
+            Self::Transient(message)
+        } else {
+            Self::SqlError(message)
         }
-        Self::SqlError(e.to_string())
     }
 }
 
 impl From<deadpool_postgres::PoolError> for DbError {
     fn from(e: deadpool_postgres::PoolError) -> Self {
-        Self::SqlError(e.to_string())
+        if matches!(&e, PoolError::Backend(pg) if is_transient_pg_error(pg)) {
+            Self::Transient(e.to_string())
+        } else {
+            Self::SqlError(e.to_string())
+        }
     }
 }
 
@@ -274,6 +331,7 @@ impl From<InterfaceError> for DbError {
             InterfaceError::Unauthorized(s) => Self::Unauthorized(s),
             InterfaceError::InvalidRequest(s) => Self::InvalidRequest(s),
             InterfaceError::Conflict(s) => Self::Conflict(s),
+            InterfaceError::Transient(s) => Self::Transient(s),
             x => Self::Store(x.to_string()),
         }
     }
@@ -347,6 +405,7 @@ impl From<DbError> for InterfaceError {
             DbError::InvalidRequest(msg) => Self::InvalidRequest(msg),
             DbError::NotSupported(msg) => Self::NotSupported(msg),
             DbError::Conflict(msg) => Self::Conflict(msg),
+            DbError::Transient(msg) => Self::Transient(msg),
             other => Self::Db(other.to_string()),
         }
     }
@@ -362,14 +421,13 @@ mod characterization_tests {
     use deadpool_postgres::PoolError;
 
     use super::DbError;
-    use crate::stores::{PG_MAX_RETRIES, is_pg_retryable_error, pg_retry_backoff_ms};
+    use crate::stores::{PG_MAX_RETRIES, pg_retry_backoff_ms};
 
     /// Whether the retry loops of `pgsql.rs` treat `e` as transient, from both the `DbError`
     /// and the `InterfaceError` it is converted to.
     fn retryable(e: DbError) -> bool {
-        let db = is_pg_retryable_error(&e.to_string());
-        let iface = is_pg_retryable_error(&InterfaceError::from(e).to_string());
-        assert_eq!(db, iface);
+        let db = e.is_transient();
+        assert_eq!(db, InterfaceError::from(e).is_transient());
         db
     }
 
@@ -379,12 +437,11 @@ mod characterization_tests {
         assert_eq!(delays, [50, 100, 200, 400, 800, 1600, 3200]);
     }
 
-    /// A refused connection reaches the retry loops through `pool.get()`. The text-based
-    /// classifier misses it: the driver error displays as "error connecting to server" without
-    /// its `io::Error` cause, so the refusal is not retried today.
+    /// A refused connection reaches the retry loops through `pool.get()`. The driver error
+    /// displays as "error connecting to server" without its `io::Error` cause, which the old
+    /// text-based classifier missed; the typed classification reads the cause.
     #[tokio::test]
-    async fn refused_connection_is_not_matched_by_its_text()
-    -> Result<(), Box<dyn std::error::Error>> {
+    async fn refused_connection_is_retryable() -> Result<(), Box<dyn std::error::Error>> {
         let cfg = deadpool_postgres::Config {
             url: Some("postgresql://kms:kms@127.0.0.1:1/kms".to_owned()),
             ..Default::default()
@@ -396,11 +453,11 @@ mod characterization_tests {
         let Err(pool_err) = pool.get().await else {
             return Err("a connection to 127.0.0.1:1 must be refused".into());
         };
-        assert!(!retryable(DbError::from(pool_err)));
+        assert!(retryable(DbError::from(pool_err)));
         let Err(PoolError::Backend(pg)) = pool.get().await else {
             return Err("expected PoolError::Backend".into());
         };
-        assert!(!retryable(DbError::from(pg)));
+        assert!(retryable(DbError::from(pg)));
         Ok(())
     }
 
