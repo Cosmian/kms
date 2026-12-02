@@ -56,22 +56,6 @@ cargo build --bin cosmian_kms "${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"}"
 popd >/dev/null
 
 # ── Free ports ────────────────────────────────────────────────────────────────
-free_port() {
-  local port="$1"
-  local pids=""
-  if command -v ss >/dev/null 2>&1; then
-    pids=$(ss -ltnp 2>/dev/null | awk -v p=":${port}" '$4 ~ p {gsub(/.*pid=([0-9]+).*/,"\\1",$NF); print $NF}')
-  elif command -v lsof >/dev/null 2>&1; then
-    pids=$(lsof -iTCP:"${port}" -sTCP:LISTEN -t 2>/dev/null || true)
-  fi
-  if [ -n "${pids:-}" ]; then
-    print_warning "Freeing port ${port} (PIDs: ${pids})…"
-    # shellcheck disable=SC2086
-    kill $pids 2>/dev/null || true
-    sleep 0.5
-  fi
-}
-
 free_port "${KMS_PORT}"
 free_port "${KMIP_PORT}"
 
