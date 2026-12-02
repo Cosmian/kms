@@ -5,12 +5,12 @@
 set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 
-# .github/actions/install-mise downloads the pinned mise binary from
+# .github/actions/setup/install-mise downloads the pinned mise binary from
 # https://package.cosmian.com/mise/<version>/ (GitHub releases only as a fallback) and
 # verifies the SHA-256 pin. Run this task with --upload after bumping MISE_VERSION in that
 # action, so CI does not depend on GitHub releases being available.
 
-ACTION="${MISE_CONFIG_ROOT}/.github/actions/install-mise/action.yml"
+ACTION="${MISE_CONFIG_ROOT}/.github/actions/setup/install-mise/action.yml"
 VERSION="$(sed -n 's/^ *MISE_VERSION="\(v[0-9.]*\)"/\1/p' "${ACTION}" | head -n 1)"
 [ -n "${VERSION}" ] || print_error "MISE_VERSION not found in ${ACTION}"
 require_cmd curl

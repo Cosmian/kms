@@ -1,0 +1,38 @@
+---
+name: Sign artifacts
+description: >
+  Import the package-signing GPG key, then detached-sign (ASCII-armored) every package under
+  `directory` with .mise/scripts/package/sign_artifacts.sh. Only for the isolated sign jobs: build
+  jobs run third-party code and never hold the key. Requires a prior checkout. Composite actions
+  cannot read `secrets` (actions/runner ADR 1144), so the key and passphrase are inputs.
+
+inputs:
+  directory:
+    description: Directory holding the packages; signatures are written next to them
+    required: true
+  gpg-private-key:
+    description: Armored GPG private key (secrets.GPG_SIGNING_KEY)
+    required: true
+  passphrase:
+    description: Passphrase of the key (secrets.GPG_SIGNING_KEY_PASSPHRASE)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Set up GPG
+      uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7
+      with:
+        gpg_private_key: ${{ inputs.gpg-private-key }}
+        passphrase: ${{ inputs.passphrase }}
+
+    - name: List keys
+      shell: bash
+      run: gpg -K
+
+    - name: Sign packages
+      shell: bash
+      env:
+        ARTIFACT_DIR: ${{ inputs.directory }}
+        GPG_SIGNING_KEY_PASSPHRASE: ${{ inputs.passphrase }}
+      run: bash .mise/scripts/package/sign_artifacts.sh "$ARTIFACT_DIR"

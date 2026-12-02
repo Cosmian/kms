@@ -1,7 +1,7 @@
 import { Button, Card, Form, Input, InputNumber, Radio, Select, Space, Tag } from "antd";
 import React, { useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { getNoTTLVRequest, sendKmipRequest } from "../../utils/utils";
+import { getNoTTLVRequest, hexToBytes, sendKmipRequest } from "../../utils/utils";
 import {
     create_secret_data_ttlv_request,
     derive_key_asymmetric_ttlv_request,
@@ -30,14 +30,6 @@ const SYMMETRIC_ALGORITHMS = [
 const KEY_LENGTHS = [{ length: 128 }, { length: 192 }, { length: 256 }];
 
 const HEX_PATTERN = /^[0-9a-fA-F]+$/;
-
-function hexToBytes(hex: string): Uint8Array {
-    const bytes = new Uint8Array(hex.length / 2);
-    for (let i = 0; i < hex.length; i += 2) {
-        bytes[i / 2] = parseInt(hex.substring(i, i + 2), 16);
-    }
-    return bytes;
-}
 
 interface DeriveKeyFormData {
     sourceType: "key_id" | "password";

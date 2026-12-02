@@ -2,8 +2,8 @@
 name: Nightly Packaging
 
 # Triggered nightly (schedule), manually, on tag pushes, or on push to
-# develop/main.  Bot commits from nix-update-hashes.yml,
-# update-generated-docs.yml and package-and-commit-sbom.yml carry [skip ci]
+# develop/main.  Bot commits from generated-nix-hashes.yml,
+# generated-docs.yml and generated-sbom.yml carry [skip ci]
 # so they do NOT re-trigger this workflow.
 
 on:
@@ -37,14 +37,14 @@ jobs:
   #   2. Regenerate docs, CBOM, licenses and log index and commit them.
   #   3. Dispatch packaging.yml, wait for it, then retrieve and commit SBOMs.
   #
-  # Packaging is dispatched by package-and-commit-sbom.yml, after all the
+  # Packaging is dispatched by generated-sbom.yml, after all the
   # generated-file commits, so the build includes them and runs only once.
   # ─────────────────────────────────────────────────────────────────────────
   update-nix-hashes:
     permissions:
       contents: read
     if: github.repository == 'Cosmian/kms' && !startsWith(github.ref, 'refs/tags/')
-    uses: ./.github/workflows/nix-update-hashes.yml
+    uses: ./.github/workflows/generated-nix-hashes.yml
     with:
       ref: ${{ github.ref_name }}
       trigger_packaging: false
@@ -55,7 +55,7 @@ jobs:
       contents: read
     if: github.repository == 'Cosmian/kms' && !startsWith(github.ref, 'refs/tags/')
     needs: update-nix-hashes
-    uses: ./.github/workflows/update-generated-docs.yml
+    uses: ./.github/workflows/generated-docs.yml
     with:
       ref: ${{ github.ref_name }}
     secrets: inherit
@@ -65,7 +65,7 @@ jobs:
       contents: read
     if: github.repository == 'Cosmian/kms' && !startsWith(github.ref, 'refs/tags/')
     needs: [update-nix-hashes, update-generated-docs]
-    uses: ./.github/workflows/package-and-commit-sbom.yml
+    uses: ./.github/workflows/generated-sbom.yml
     with:
       ref: ${{ github.ref_name }}
     secrets: inherit

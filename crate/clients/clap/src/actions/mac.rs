@@ -14,7 +14,7 @@ use cosmian_kms_client::{
 };
 
 use crate::{
-    actions::console,
+    actions::{console, shared::utils::parse_hex_string},
     error::{KmsCliError, result::KmsCliResult},
 };
 
@@ -153,7 +153,7 @@ pub struct MacAction {
     #[clap(
         long,
         short = 'd',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e))
+        value_parser = parse_hex_string
     )]
     pub data: Option<String>,
 
@@ -161,7 +161,7 @@ pub struct MacAction {
     /// The correlation value is represented as a hexadecimal string.
     #[clap(long,
         short = 'c',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e))
+        value_parser = parse_hex_string
 )]
     pub correlation_value: Option<String>,
 
@@ -246,7 +246,7 @@ pub struct MacVerifyAction {
     #[clap(
         long,
         short = 'd',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e))
+        value_parser = parse_hex_string
     )]
     pub data: String,
 
@@ -254,7 +254,7 @@ pub struct MacVerifyAction {
     #[clap(
         long = "mac",
         short = 'm',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e))
+        value_parser = parse_hex_string
     )]
     pub mac_hex: String,
 }

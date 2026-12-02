@@ -10,6 +10,7 @@
       .edge{fill:none;stroke:#57606a;stroke-width:1.6}
       .ret{stroke-dasharray:5 4}
       .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -105,25 +106,49 @@
   </g>
   <g id="labels">
     <text class="lbl" x="211.0" y="88" text-anchor="middle">LEARN --force</text>
+    <circle cx="89.5" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="100" text-anchor="middle">1</text>
     <text class="lbl" x="410.0" y="132" text-anchor="middle">C_FindObjects</text>
     <text class="lbl" x="410.0" y="148" text-anchor="middle">(certificates and</text>
     <text class="lbl" x="410.0" y="164" text-anchor="middle">private keys)</text>
+    <circle cx="288.5" cy="172" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="176" text-anchor="middle">2</text>
     <text class="lbl" x="609.0" y="208" text-anchor="middle">Locate objects</text>
     <text class="lbl" x="609.0" y="224" text-anchor="middle">tagged gnupg-card</text>
+    <circle cx="487.5" cy="232" r="10" fill="#f14611"/>
+    <text class="num" x="487.5" y="236" text-anchor="middle">3</text>
     <text class="lbl" x="609.0" y="268" text-anchor="middle">certificate and</text>
     <text class="lbl" x="609.0" y="284" text-anchor="middle">private key</text>
+    <circle cx="730.5" cy="292" r="10" fill="#f14611"/>
+    <text class="num" x="730.5" y="296" text-anchor="middle">4</text>
     <text class="lbl" x="410.0" y="328" text-anchor="middle">objects with matching</text>
     <text class="lbl" x="410.0" y="344" text-anchor="middle">CKA_ID</text>
+    <circle cx="531.5" cy="352" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="356" text-anchor="middle">5</text>
     <text class="lbl" x="211.0" y="388" text-anchor="middle">key fingerprint</text>
     <text class="lbl" x="211.0" y="404" text-anchor="middle">and subject</text>
+    <circle cx="332.5" cy="412" r="10" fill="#f14611"/>
+    <text class="num" x="332.5" y="416" text-anchor="middle">6</text>
     <text class="lbl" x="211.0" y="448" text-anchor="middle">SETDATA digest,</text>
     <text class="lbl" x="211.0" y="464" text-anchor="middle">then PKSIGN</text>
+    <circle cx="89.5" cy="472" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="476" text-anchor="middle">7</text>
     <text class="lbl" x="410.0" y="508" text-anchor="middle">C_Sign with CKM_RSA_PKCS</text>
     <text class="lbl" x="410.0" y="524" text-anchor="middle">(DigestInfo)</text>
+    <circle cx="288.5" cy="532" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="536" text-anchor="middle">8</text>
     <text class="lbl" x="609.0" y="568" text-anchor="middle">Sign</text>
     <text class="lbl" x="609.0" y="584" text-anchor="middle">(pre-computed digest)</text>
+    <circle cx="487.5" cy="592" r="10" fill="#f14611"/>
+    <text class="num" x="487.5" y="596" text-anchor="middle">9</text>
     <text class="lbl" x="609.0" y="628" text-anchor="middle">RSA signature</text>
+    <circle cx="730.5" cy="636" r="10" fill="#f14611"/>
+    <text class="num" x="730.5" y="640" text-anchor="middle">10</text>
     <text class="lbl" x="410.0" y="672" text-anchor="middle">signature</text>
+    <circle cx="531.5" cy="680" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="684" text-anchor="middle">11</text>
     <text class="lbl" x="211.0" y="716" text-anchor="middle">signature</text>
+    <circle cx="332.5" cy="724" r="10" fill="#f14611"/>
+    <text class="num" x="332.5" y="728" text-anchor="middle">12</text>
   </g>
 </svg>

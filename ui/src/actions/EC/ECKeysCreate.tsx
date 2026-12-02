@@ -1,5 +1,5 @@
 import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Space } from "antd";
-import React, { useEffect, useState } from "react";
+import React, { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { sendKmipRequest } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
@@ -27,27 +27,14 @@ const ECKeyCreateForm: React.FC = () => {
     const [form] = Form.useForm<ECKeyCreateFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
-    const [curveOptions, setCurveOptions] = useState<{ value: string; label: string }[]>([]);
-
-    useEffect(() => {
+    const curveOptions = useMemo(() => {
         try {
-            const w = wasm as unknown as { get_ec_algorithms?: () => { value: string; label: string }[] };
-            const opts = w.get_ec_algorithms ? w.get_ec_algorithms() : [];
-            setCurveOptions(opts);
+            return wasm.get_ec_algorithms() as { value: string; label: string }[];
         } catch (e) {
             console.error("Error loading EC algorithms from WASM:", e);
+            return [];
         }
     }, []);
-
-    // When curve options load, set the default curve automatically
-    useEffect(() => {
-        if (curveOptions.length > 0) {
-            const current = form.getFieldValue("curve");
-            if (!current) {
-                form.setFieldsValue({ curve: curveOptions[0].value });
-            }
-        }
-    }, [curveOptions, form]);
 
     const onFinish = async (values: ECKeyCreateFormData) => {
         await execute(async () => {
@@ -105,7 +92,7 @@ const ECKeyCreateForm: React.FC = () => {
                 onFinish={onFinish}
                 layout="vertical"
                 initialValues={{
-                    // curve set via useEffect when options are available
+                    curve: curveOptions[0]?.value,
                     tags: [],
                     sensitive: false,
                     enrollKeyset: false,

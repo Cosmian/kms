@@ -61,12 +61,11 @@ use crate::{
     },
 };
 
-macro_rules! get_audit_query {
-    ($name:literal) => {
-        audit_queries()?
-            .get($name)
-            .ok_or_else(|| db_error!("{} SQL query can't be found", $name))?
-    };
+/// The SQL text of the named audit query.
+fn audit_query(name: &str) -> DbResult<&'static String> {
+    audit_queries()?
+        .get(name)
+        .ok_or_else(|| db_error!("{name} SQL query can't be found"))
 }
 
 /// `tokio_postgres::Error`'s `Display` only prints a generic "db error" for a server-side
@@ -117,8 +116,7 @@ fn build_pool(url: &str, max_size: usize, recycling_method: RecyclingMethod) -> 
         ..Default::default()
     });
 
-    cfg.create_pool(None, tls)
-        .map_err(|e| DbError::DatabaseError(e.to_string()))
+    cfg.create_pool(None, tls).map_err(|e| db_error!(e))
 }
 
 /// Opens a single, unpooled `PostgreSQL` session for holding the instance's advisory
@@ -227,10 +225,7 @@ impl PgAuditSink {
         let mut contention_logged = false;
         loop {
             let acquired: bool = lock_session
-                .query_one(
-                    get_audit_query!("select-audit-advisory-lock"),
-                    &[&instance_id],
-                )
+                .query_one(audit_query("select-audit-advisory-lock")?, &[&instance_id])
                 .await
                 .map_err(DbError::from)?
                 .get(0);
@@ -343,7 +338,7 @@ impl PgAuditSink {
     /// of silently accepted.
     async fn verify_provisioned_schema(client: &deadpool_postgres::Object) -> DbResult<()> {
         client
-            .query(get_audit_query!("select-audit-schema-columns"), &[])
+            .query(audit_query("select-audit-schema-columns")?, &[])
             .await
             .map_err(|e| {
                 DbError::DatabaseError(format!(
@@ -353,7 +348,7 @@ impl PgAuditSink {
                 ))
             })?;
         let enabled = client
-            .query(get_audit_query!("select-audit-enabled-guard-triggers"), &[])
+            .query(audit_query("select-audit-enabled-guard-triggers")?, &[])
             .await
             .map_err(DbError::from)?
             .iter()
@@ -385,7 +380,7 @@ impl PgAuditSink {
         let client = pool.get().await.map_err(DbError::from)?;
         let row = client
             .query_opt(
-                get_audit_query!("select-audit-event-chain-fields"),
+                audit_query("select-audit-event-chain-fields")?,
                 &[&instance_id, &generation, &id],
             )
             .await
@@ -466,7 +461,7 @@ impl PgAuditSink {
         event: &AuditEvent,
     ) -> DbResult<WriteOutcome> {
         let client = pool.get().await.map_err(DbError::from)?;
-        let query = get_audit_query!("insert-audit-event");
+        let query = audit_query("insert-audit-event")?;
         // Deref past the pool wrapper (`Object<Manager>` -> `ClientWrapper` -> `Client`):
         // `insert_event_row` is generic over `tokio_postgres::GenericClient`, which the
         // pool wrapper itself does not implement, only the plain client does.
@@ -525,7 +520,7 @@ impl PgAuditSink {
         let client = self.pool.get().await.map_err(DbError::from)?;
         if let Some(row) = client
             .query_opt(
-                get_audit_query!("select-audit-control-generation"),
+                audit_query("select-audit-control-generation")?,
                 &[&self.instance_id],
             )
             .await
@@ -536,7 +531,7 @@ impl PgAuditSink {
 
         let max_generation: Option<i64> = client
             .query_one(
-                get_audit_query!("select-audit-latest-generation"),
+                audit_query("select-audit-latest-generation")?,
                 &[&self.instance_id],
             )
             .await
@@ -545,7 +540,7 @@ impl PgAuditSink {
         if let Some(generation) = max_generation {
             client
                 .execute(
-                    get_audit_query!("upsert-audit-control-generation"),
+                    audit_query("upsert-audit-control-generation")?,
                     &[&self.instance_id, &generation],
                 )
                 .await
@@ -563,7 +558,7 @@ impl PgAuditSink {
         let client = self.pool.get().await.map_err(DbError::from)?;
         client
             .execute(
-                get_audit_query!("upsert-audit-control-generation"),
+                audit_query("upsert-audit-control-generation")?,
                 &[&self.instance_id, &generation],
             )
             .await
@@ -586,7 +581,7 @@ impl PgAuditSink {
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             let rows = client
                 .query(
-                    get_audit_query!("select-audit-events-page"),
+                    audit_query("select-audit-events-page")?,
                     &[&self.instance_id, &generation, &after_id, &AUDIT_PAGE_SIZE],
                 )
                 .await
@@ -653,7 +648,7 @@ impl PgAuditSink {
             let client = self.pool.get().await.map_err(DbError::from)?;
             let rows = client
                 .query(
-                    get_audit_query!("select-audit-generation-evidence"),
+                    audit_query("select-audit-generation-evidence")?,
                     &[&self.instance_id, &generation, &after_id, &AUDIT_PAGE_SIZE],
                 )
                 .await
@@ -749,7 +744,7 @@ impl PgAuditSink {
         })?;
 
         tx.execute(
-            get_audit_query!("upsert-audit-control-generation"),
+            audit_query("upsert-audit-control-generation")?,
             &[&self.instance_id, &new_generation],
         )
         .await
@@ -762,7 +757,7 @@ impl PgAuditSink {
 
         Self::insert_event_row(
             &tx,
-            get_audit_query!("insert-audit-event"),
+            audit_query("insert-audit-event")?,
             &self.instance_id,
             new_generation,
             &reanchor,
@@ -912,7 +907,7 @@ impl PgAuditReader {
     pub async fn list_instances(&self) -> DbResult<Vec<String>> {
         let client = self.pool.get().await.map_err(DbError::from)?;
         let rows = client
-            .query(get_audit_query!("select-audit-instances"), &[])
+            .query(audit_query("select-audit-instances")?, &[])
             .await
             .map_err(DbError::from)?;
         Ok(rows.iter().map(|r| r.get(0)).collect())
@@ -927,10 +922,7 @@ impl PgAuditReader {
     pub async fn list_generations(&self, instance_id: &str) -> DbResult<Vec<i64>> {
         let client = self.pool.get().await.map_err(DbError::from)?;
         let rows = client
-            .query(
-                get_audit_query!("select-audit-generations"),
-                &[&instance_id],
-            )
+            .query(audit_query("select-audit-generations")?, &[&instance_id])
             .await
             .map_err(DbError::from)?;
         Ok(rows.iter().map(|r| r.get(0)).collect())
@@ -958,7 +950,7 @@ impl PgAuditReader {
         let client = self.pool.get().await.map_err(DbError::from)?;
         let rows = client
             .query(
-                get_audit_query!("select-audit-events-page"),
+                audit_query("select-audit-events-page")?,
                 &[&instance_id, &generation, &after_id, &AUDIT_PAGE_SIZE],
             )
             .await

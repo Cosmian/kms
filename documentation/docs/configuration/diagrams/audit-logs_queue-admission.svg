@@ -115,22 +115,28 @@
     <circle cx="78" cy="112" r="10" fill="#f14611"/>
     <text class="num" x="78" y="116" text-anchor="middle">1</text>
     <text class="lbl" x="350.7" y="150" text-anchor="start">Execute the operation</text>
+    <circle cx="284.7" cy="138" r="10" fill="#f14611"/>
+    <text class="num" x="284.7" y="142" text-anchor="middle">2</text>
     <text class="lbl" x="410" y="196" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Queue the audit event</text>
     <circle cx="284.7" cy="204" r="10" fill="#f14611"/>
-    <text class="num" x="284.7" y="208" text-anchor="middle">2</text>
+    <text class="num" x="284.7" y="208" text-anchor="middle">3</text>
     <text class="lbl" x="203.3" y="248" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Response</text>
-    <circle cx="328.7" cy="256" r="10" fill="#f14611"/>
-    <text class="num" x="328.7" y="260" text-anchor="middle">3</text>
     <text class="lbl" x="616.7" y="292" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Write the event</text>
     <text class="lbl" x="616.7" y="308" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">(after the response)</text>
+    <circle cx="491.3" cy="316" r="10" fill="#f14611"/>
+    <text class="num" x="491.3" y="320" text-anchor="middle">5</text>
     <text class="lbl" x="203.3" y="368" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">continue: normal response</text>
     <text class="lbl" x="203.3" y="384" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">event dropped, error logged</text>
     <circle cx="328.7" cy="392" r="10" fill="#f14611"/>
-    <text class="num" x="328.7" y="396" text-anchor="middle">3</text>
+    <text class="num" x="328.7" y="396" text-anchor="middle">6</text>
     <text class="lbl bad" x="203.3" y="428" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">reject: HTTP 503</text>
     <text class="lbl bad" x="203.3" y="444" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">operation already executed</text>
+    <circle cx="328.7" cy="452" r="10" fill="#f14611"/>
+    <text class="num" x="328.7" y="456" text-anchor="middle">7</text>
     <text class="zl" x="16" y="235">ALT</text>
     <text class="s" x="53.2" y="235" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[event queued]</text>
+    <circle cx="328.7" cy="256" r="10" fill="#f14611"/>
+    <text class="num" x="328.7" y="260" text-anchor="middle">4</text>
     <text class="s" x="16" y="347" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[queue full or writer stopped]</text>
   </g>
 </svg>

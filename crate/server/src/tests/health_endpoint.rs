@@ -91,7 +91,7 @@ async fn test_cluster_status_requires_authentication() {
     let kms = test_utils::test_kms().await.expect("instantiate KMS");
     let app = test::init_service(
         App::new()
-            .app_data(Data::new(kms.clone()))
+            .app_data(Data::from(kms.clone()))
             .service(routes::cluster::get_cluster_status)
             .wrap(ensure_auth_middleware(kms.clone(), true)),
     )

@@ -63,7 +63,12 @@ let
             || rel == "resources"
             || lib.hasPrefix "resources/" rel
             || rel == "pkg"
-            || lib.hasPrefix "pkg/" rel;
+            || lib.hasPrefix "pkg/" rel
+            # Exact files only: the git-ignored private key must never enter the Nix store.
+            || rel == "nix"
+            || rel == "nix/signing-keys"
+            || rel == "nix/signing-keys/cosmian-kms-public.asc"
+            || rel == "nix/signing-keys/key-id.txt";
           extra = builtins.any (p: rel == p || lib.hasPrefix "${p}/" rel) extraPaths;
         in
         lib.cleanSourceFilter path type && (!isEphemeral) && (basePaths || extra);

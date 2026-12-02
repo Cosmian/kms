@@ -120,14 +120,11 @@ const CovercryptMasterKeyForm: React.FC = () => {
                                     <FormUploadDragger
                                         accept=".json"
                                         beforeUpload={(file) => {
-                                            const reader = new FileReader();
-                                            reader.onload = (e) => {
-                                                const text = e.target?.result as string;
+                                            void file.text().then((text) => {
                                                 if (text) {
                                                     form.setFieldsValue({ specification: text });
                                                 }
-                                            };
-                                            reader.readAsText(file);
+                                            });
                                             return false;
                                         }}
                                         maxCount={1}

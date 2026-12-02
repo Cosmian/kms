@@ -1,6 +1,6 @@
 //! `GET /.well-known/est/csrattrs` (RFC 7030 §4.5).
 
-use std::{borrow::Cow, sync::Arc};
+use std::borrow::Cow;
 
 use actix_web::{HttpRequest, HttpResponse, get, web::Data};
 use cosmian_kms_server_database::reexport::cosmian_kms_crypto::openssl::oid::asn1_object;
@@ -78,7 +78,7 @@ fn csr_attrs(template: &CertTemplate) -> KResult<Vec<u8>> {
 ///
 /// The other template constraints (subject, SANs, EKUs) are enforced after submission.
 #[get("/.well-known/est/csrattrs")]
-pub(crate) async fn get_csrattrs(_req: HttpRequest, kms: Data<Arc<KMS>>) -> KResult<HttpResponse> {
+pub(crate) async fn get_csrattrs(_req: HttpRequest, kms: Data<KMS>) -> KResult<HttpResponse> {
     if !kms.params.est.enabled {
         return Ok(HttpResponse::NotFound().finish());
     }

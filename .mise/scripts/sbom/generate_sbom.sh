@@ -647,6 +647,11 @@ python3 "$CPE_SCRIPT" \
 rm -f "$CARGO_SBOM_JSON"
 echo ""
 
+# Eviden PSIRT minimum fields (group, supplier.name, metadata.authors); needs the final CPE.
+echo "Running PSIRT minimum-field enrichment..."
+python3 "$SCRIPT_DIR/enrich_psirt.py" --sbom "$OUTPUT_DIR/bom.cdx.json"
+echo ""
+
 # Summary
 echo "========================================="
 echo "SBOM Generation Complete"

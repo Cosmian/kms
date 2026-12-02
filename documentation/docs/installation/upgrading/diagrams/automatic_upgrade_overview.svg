@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="300" viewBox="0 0 820 300" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">cosmian_kms upgrade: verify, back up, install, health check, roll back on failure</title>
+  <desc id="d">The command downloads and GPG-verifies the current and target packages, stops the service and backs up the configuration, the installed files and the database, installs the target package, starts the service and waits for the new version to answer. Any failure after the backup rolls everything back to the original state.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .m{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .fail{fill:none;stroke:#cf222e;stroke-width:1.6;stroke-dasharray:5 4}
+      .kms{fill:#fff1ec;stroke:#f14611;stroke-width:1.5}
+      .cli{fill:#e8f0fb;stroke:#1565c0;stroke-width:1.5}
+      .ok{fill:#e9f7ec;stroke:#1a7f37;stroke-width:1.5}
+      .err{fill:#ffebe9;stroke:#cf222e;stroke-width:1.5}
+    </style>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ae" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#cf222e"/>
+    </marker>
+  </defs>
+  <g id="zones"></g>
+  <g id="edges">
+    <path class="edge" d="M150 90H178" marker-end="url(#ah)"/>
+    <path class="edge" d="M318 90H346" marker-end="url(#ah)"/>
+    <path class="edge" d="M486 90H514" marker-end="url(#ah)"/>
+    <path class="edge" d="M654 90H682" marker-end="url(#ah)"/>
+    <path class="fail" d="M416 130V210" marker-end="url(#ae)"/>
+    <path class="fail" d="M584 130V170H416" />
+  </g>
+  <g id="nodes">
+    <rect class="cli" x="10" y="50" width="140" height="80" rx="10"/>
+    <rect class="cli" x="178" y="50" width="140" height="80" rx="10"/>
+    <rect class="kms" x="346" y="50" width="140" height="80" rx="10"/>
+    <rect class="kms" x="514" y="50" width="140" height="80" rx="10"/>
+    <rect class="ok" x="682" y="50" width="128" height="80" rx="10"/>
+    <rect class="err" x="276" y="210" width="280" height="70" rx="10"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="80" y="82" text-anchor="middle">1. Download</text>
+    <text class="s" x="80" y="100" text-anchor="middle">current + target</text>
+    <text class="s" x="80" y="116" text-anchor="middle">GPG-verified</text>
+    <text class="t" x="248" y="82" text-anchor="middle">2. Stop and back up</text>
+    <text class="s" x="248" y="100" text-anchor="middle">/etc, /usr/local,</text>
+    <text class="s" x="248" y="116" text-anchor="middle">database</text>
+    <text class="t" x="416" y="82" text-anchor="middle">3. Install</text>
+    <text class="s" x="416" y="100" text-anchor="middle">dpkg / rpm,</text>
+    <text class="s" x="416" y="116" text-anchor="middle">kms.toml kept</text>
+    <text class="t" x="584" y="82" text-anchor="middle">4. Start</text>
+    <text class="s" x="584" y="100" text-anchor="middle">wait for /version</text>
+    <text class="s" x="584" y="116" text-anchor="middle">and /health</text>
+    <text class="t" x="746" y="82" text-anchor="middle">Upgraded</text>
+    <text class="s" x="746" y="100" text-anchor="middle">backup kept</text>
+    <text class="t" x="416" y="238" text-anchor="middle">Roll back on any failure</text>
+    <text class="s" x="416" y="256" text-anchor="middle">previous package, files, database, service state</text>
+    <text class="m" x="436" y="196">failure</text>
+  </g>
+</svg>

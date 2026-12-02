@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn get_default_rolling_log_dir() -> PathBuf {
-    PathBuf::from("/var/log/")
+    // Matches `LogsDirectory=cosmian` of the systemd unit, the only writable log location of the
+    // hardened service.
+    PathBuf::from("/var/log/cosmian")
 }
 
 #[cfg(target_os = "windows")]
@@ -31,6 +33,31 @@ pub fn get_default_rolling_log_dir() -> PathBuf {
         || PathBuf::from("/tmp"),
         |home| PathBuf::from(home).join("Library/Logs"),
     )
+}
+
+/// File name prefix of the rolling log files when `rolling_log_name` is not set.
+const DEFAULT_ROLLING_LOG_NAME: &str = "kms";
+
+impl LoggingConfig {
+    /// Directory and file name prefix of the rolling log files, or `None` when file logging is
+    /// disabled with an empty `rolling_log_dir`. File logging is on by default so that the logs
+    /// can be read (and bundled by `/support/bundle`) without `journalctl`.
+    #[must_use]
+    pub fn rolling_log_target(&self) -> Option<(PathBuf, String)> {
+        let dir = self
+            .rolling_log_dir
+            .clone()
+            .unwrap_or_else(get_default_rolling_log_dir);
+        if dir.as_os_str().is_empty() {
+            return None;
+        }
+        let name = self
+            .rolling_log_name
+            .clone()
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| DEFAULT_ROLLING_LOG_NAME.to_owned());
+        Some((dir, name))
+    }
 }
 
 #[derive(Debug, Default, Args, ConfigArgs, Deserialize, Serialize, Clone)]
@@ -65,19 +92,26 @@ pub struct LoggingConfig {
     pub log_to_syslog: bool,
 
     /// The directory for daily rolling logs: <rolling_log_name>.YYYY-MM-DD.
-    /// File logging is disabled unless this option is explicitly set.
-    /// Suggested paths:
-    ///   Linux: /var/log/
-    ///   Windows: C:\Users\<username>\AppData\Local\Cosmian KMS Server
+    /// File logging is enabled by default. An empty value (`--rolling-log-dir ""`) disables it.
+    /// The server disables file logging with a warning when the directory is not writable.
+    /// Defaults:
+    ///   Linux: /var/log/cosmian
+    ///   Windows: %LOCALAPPDATA%\Cosmian KMS Server
     ///   macOS: ~/Library/Logs/
     ///
     /// WARNING: Windows environment variables (e.g. %LOCALAPPDATA%) are NOT
-    /// expanded. Use the fully-resolved path.
-    #[clap(long, env("KMS_ROLLING_LOG_DIR"), verbatim_doc_comment)]
+    /// expanded in this option. Use the fully-resolved path.
+    // clap's default `PathBuf` parser rejects an empty value, the documented way to disable it.
+    #[clap(
+        long,
+        env("KMS_ROLLING_LOG_DIR"),
+        value_parser = |value: &str| Ok::<_, std::convert::Infallible>(PathBuf::from(value)),
+        verbatim_doc_comment
+    )]
     pub rolling_log_dir: Option<PathBuf>,
 
     /// The name of the rolling log file: <rolling_log_name>.YYYY-MM-DD.
-    /// Defaults to `cosmian_kms` if not set.
+    /// Defaults to `kms` if not set.
     #[clap(long, env("KMS_ROLLING_LOG_NAME"), verbatim_doc_comment)]
     pub rolling_log_name: Option<String>,
 
@@ -103,4 +137,72 @@ pub struct LoggingConfig {
         verbatim_doc_comment
     )]
     pub ansi_colors: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_logging_is_on_by_default() {
+        let (dir, name) = LoggingConfig::default().rolling_log_target().unwrap();
+        assert_eq!(dir, get_default_rolling_log_dir());
+        assert_eq!(name, "kms");
+    }
+
+    #[test]
+    fn explicit_values_win_and_empty_values_are_handled() {
+        let custom = LoggingConfig {
+            rolling_log_dir: Some(PathBuf::from("/data/logs")),
+            rolling_log_name: Some("audit".to_owned()),
+            ..LoggingConfig::default()
+        };
+        assert_eq!(
+            custom.rolling_log_target(),
+            Some((PathBuf::from("/data/logs"), "audit".to_owned()))
+        );
+
+        let empty_name = LoggingConfig {
+            rolling_log_dir: Some(PathBuf::from("/data/logs")),
+            rolling_log_name: Some(String::new()),
+            ..LoggingConfig::default()
+        };
+        assert_eq!(empty_name.rolling_log_target().unwrap().1, "kms");
+
+        let disabled = LoggingConfig {
+            rolling_log_dir: Some(PathBuf::new()),
+            ..LoggingConfig::default()
+        };
+        assert_eq!(disabled.rolling_log_target(), None);
+    }
+
+    /// The documented opt-outs, through the real argument parser and the real TOML loader.
+    #[test]
+    fn empty_rolling_log_dir_disables_file_logging_from_cli_and_toml() {
+        use crate::config::ClapConfig;
+
+        let from_cli = ClapConfig::load_from_args([
+            "cosmian_kms",
+            "--print-default-config",
+            "--rolling-log-dir",
+            "",
+        ])
+        .unwrap();
+        assert_eq!(from_cli.logging.rolling_log_target(), None);
+
+        let enabled =
+            ClapConfig::load_from_args(["cosmian_kms", "--print-default-config"]).unwrap();
+        assert!(enabled.logging.rolling_log_target().is_some());
+
+        let dir = tempfile::tempdir().unwrap();
+        let toml = dir.path().join("kms.toml");
+        std::fs::write(&toml, "[logging]\nrolling_log_dir = \"\"\n").unwrap();
+        let from_toml = ClapConfig::load_from_args([
+            "cosmian_kms".to_owned(),
+            "-c".to_owned(),
+            toml.display().to_string(),
+        ])
+        .unwrap();
+        assert_eq!(from_toml.logging.rolling_log_target(), None);
+    }
 }

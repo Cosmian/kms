@@ -199,7 +199,7 @@ async fn ocsp_status(
 ) -> KResult<OpenSslOcspStatus> {
     let app = test::init_service(
         App::new()
-            .app_data(Data::new(kms.clone()))
+            .app_data(Data::from(kms.clone()))
             .service(ocsp::post_ocsp),
     )
     .await;

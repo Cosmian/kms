@@ -30,8 +30,9 @@ use crate::{
     migrate_block_cipher_mode_if_needed,
     stores::{
         migrate::{
-            DbParameters, MIGRATION_LOCK_TIMEOUT, Migrate, MigrationStep, certificate_serial_tag,
-            synced_state_json, wait_for_migration_lock,
+            DbParameters, MIGRATION_LOCK_TIMEOUT, Migrate, MigrationStep, STATE_SYNC_BATCH,
+            certificate_serial_tag, is_last_state_sync_batch, synced_state_json,
+            wait_for_migration_lock,
         },
         mysql_queries,
         sql::{
@@ -124,18 +125,11 @@ fn mysql_deadlock_backoff_ms(attempt: u32) -> u64 {
     50_u64 * (1_u64 << cap)
 }
 
-#[macro_export]
-macro_rules! get_mysql_query {
-    ($name:literal) => {
-        mysql_queries()?
-            .get($name)
-            .ok_or_else(|| db_error!("{} SQL query can't be found", $name))?
-    };
-    ($name:expr) => {
-        mysql_queries()?
-            .get($name)
-            .ok_or_else(|| db_error!("{} SQL query can't be found", $name))?
-    };
+/// The SQL text of the named query.
+fn mysql_query(name: &str) -> DbResult<&'static String> {
+    mysql_queries()?
+        .get(name)
+        .ok_or_else(|| db_error!("{name} SQL query can't be found"))
 }
 
 fn my_sql_row_to_owm(row: &mysql_async::Row) -> Result<ObjectWithMetadata, DbError> {
@@ -336,9 +330,9 @@ impl MySqlPool {
     /// leaves its marker unset, and the idempotent scan re-runs cleanly on the next start.
     async fn backfill_wrapping_key_id(&self) -> DbResult<()> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
-        let update_sql = get_mysql_query!("update-wrapping-key-id");
+        let update_sql = mysql_query("update-wrapping-key-id")?;
         let null_rows: Vec<(String, String)> = conn
-            .query(get_mysql_query!("select-objects-null-wrapping-key"))
+            .query(mysql_query("select-objects-null-wrapping-key")?)
             .await
             .map_err(DbError::from)?;
         for (id, object_json) in &null_rows {
@@ -359,42 +353,54 @@ impl MySqlPool {
         Ok(())
     }
 
-    /// Same autocommit shape as the wrapping-key backfill; the sync is idempotent.
+    /// Autocommit per batch (keyset pagination on `id`); the sync is idempotent, so an
+    /// interrupted run resumes and the marker is set only after the last batch.
     async fn sync_stored_state(&self) -> DbResult<()> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
-        let update_sql = get_mysql_query!("update-object-state-json");
-        let rows: Vec<(String, String, Value, String, String)> = conn
-            .query(get_mysql_query!("select-objects-state-sync"))
-            .await
-            .map_err(DbError::from)?;
-        for (id, object_json, attributes, state, attributes_text) in rows {
-            if let Some((object, synced)) =
-                synced_state_json(&id, &state, &object_json, attributes.clone())
-            {
-                conn.exec_drop(
-                    update_sql,
-                    (
-                        object,
-                        synced.to_string(),
-                        &id,
-                        &object_json,
-                        &attributes_text,
-                        &state,
-                    ),
+        let update_sql = mysql_query("update-object-state-json")?;
+        let mut after = String::new();
+        loop {
+            let rows: Vec<(String, String, Value, String, String)> = conn
+                .exec(
+                    mysql_query("select-objects-state-sync")?,
+                    (&after, STATE_SYNC_BATCH),
                 )
                 .await
                 .map_err(DbError::from)?;
+            let last_batch = is_last_state_sync_batch(rows.len());
+            let last_id = rows.last().map(|row| row.0.clone());
+            for (id, object_json, attributes, state, attributes_text) in rows {
+                if let Some((object, synced)) =
+                    synced_state_json(&id, &state, &object_json, attributes.clone())
+                {
+                    conn.exec_drop(
+                        update_sql,
+                        (
+                            object,
+                            synced.to_string(),
+                            &id,
+                            &object_json,
+                            &attributes_text,
+                            &state,
+                        ),
+                    )
+                    .await
+                    .map_err(DbError::from)?;
+                }
+            }
+            match last_id {
+                Some(id) if !last_batch => after = id,
+                _ => return Ok(()),
             }
         }
-        Ok(())
     }
 
     /// Same autocommit shape as the wrapping-key backfill; `INSERT IGNORE` keeps it idempotent.
     async fn backfill_certificate_serial_tags(&self) -> DbResult<()> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
-        let insert_sql = get_mysql_query!("insert-tags-if-absent");
+        let insert_sql = mysql_query("insert-tags-if-absent")?;
         let missing_rows: Vec<(String, String)> = conn
-            .query(get_mysql_query!("select-certificates-missing-serial-tag"))
+            .query(mysql_query("select-certificates-missing-serial-tag")?)
             .await
             .map_err(DbError::from)?;
         for (id, object_json) in &missing_rows {
@@ -417,7 +423,7 @@ impl MySqlPool {
 
     pub(crate) async fn health_check(&self) -> DbResult<()> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
-        conn.query_drop(get_mysql_query!("health-check"))
+        conn.query_drop(mysql_query("health-check")?)
             .await
             .map_err(DbError::from)
     }
@@ -432,7 +438,7 @@ impl MySqlPool {
         let mut conn = self.lock_pool.get_conn().await.map_err(DbError::from)?;
         // NULL (a GET_LOCK internal error) must not panic the row conversion.
         let acquired: Option<Option<i64>> = match conn
-            .exec_first(get_mysql_query!("try-cron-lock"), (lock_name,))
+            .exec_first(mysql_query("try-cron-lock")?, (lock_name,))
             .await
         {
             Ok(acquired) => acquired,
@@ -477,12 +483,12 @@ impl MySqlPool {
             .await
             .map_err(DbError::from)?;
         if is_leader {
-            tx.query_drop(get_mysql_query!("clear-cluster-leader"))
+            tx.query_drop(mysql_query("clear-cluster-leader")?)
                 .await
                 .map_err(DbError::from)?;
         }
         tx.exec_drop(
-            get_mysql_query!("upsert-cluster-node"),
+            mysql_query("upsert-cluster-node")?,
             (node_id, version, last_heartbeat, is_leader),
         )
         .await
@@ -490,12 +496,9 @@ impl MySqlPool {
         tx.commit().await.map_err(DbError::from)?;
         // Outside the transaction: this full scan would otherwise wait on another node's row
         // while holding ours, and two concurrent heartbeats would deadlock.
-        conn.exec_drop(
-            get_mysql_query!("delete-stale-cluster-nodes"),
-            (stale_before,),
-        )
-        .await
-        .map_err(DbError::from)
+        conn.exec_drop(mysql_query("delete-stale-cluster-nodes")?, (stale_before,))
+            .await
+            .map_err(DbError::from)
     }
 
     pub(crate) async fn list_cluster_nodes(
@@ -505,7 +508,7 @@ impl MySqlPool {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
         let rows: Vec<(String, String, i64, i8)> = conn
             .exec(
-                get_mysql_query!("select-live-cluster-nodes"),
+                mysql_query("select-live-cluster-nodes")?,
                 (minimum_heartbeat,),
             )
             .await
@@ -528,10 +531,10 @@ impl MySqlPool {
     // - Lock wait timeout: 10s (avoid long stalls under contention)
     async fn get_configured_conn(&self) -> DbResult<mysql_async::Conn> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
-        conn.query_drop(get_mysql_query!("set-session-isolation-read-committed"))
+        conn.query_drop(mysql_query("set-session-isolation-read-committed")?)
             .await
             .map_err(DbError::from)?;
-        conn.query_drop(get_mysql_query!("set-session-lock-wait-timeout"))
+        conn.query_drop(mysql_query("set-session-lock-wait-timeout")?)
             .await
             .map_err(DbError::from)?;
         Ok(conn)
@@ -549,7 +552,7 @@ impl ClusterLockGuard for MySqlCronLock {
         // NULL (lock not held) must reach the error branch, not panic the row conversion.
         let released: Option<Option<i64>> = self
             .conn
-            .exec_first(get_mysql_query!("release-cron-lock"), (&self.lock_name,))
+            .exec_first(mysql_query("release-cron-lock")?, (&self.lock_name,))
             .await
             .map_err(DbError::from)?;
         if released.flatten() == Some(1) {
@@ -570,8 +573,8 @@ async fn try_acquire_cron_lease(
 ) -> DbResult<Option<Box<dyn ClusterLockGuard>>> {
     let holder = Uuid::new_v4().to_string();
     // The macro's `?` needs a `DbError` context: resolve the queries outside the driver block.
-    let insert_lease = get_mysql_query!("insert-cron-lease");
-    let acquire_lease = get_mysql_query!("acquire-cron-lease");
+    let insert_lease = mysql_query("insert-cron-lease")?;
+    let acquire_lease = mysql_query("acquire-cron-lease")?;
     let mut conn = pool.get_conn().await.map_err(DbError::from)?;
     let attempt = async {
         conn.exec_drop(insert_lease, (lease_name,)).await?;
@@ -612,7 +615,7 @@ impl ClusterLockGuard for MySqlCronLease {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
         // 0 rows: the lease expired and was taken over; nothing to release.
         conn.exec_drop(
-            get_mysql_query!("release-cron-lease"),
+            mysql_query("release-cron-lease")?,
             (&self.name, &self.holder),
         )
         .await
@@ -622,7 +625,7 @@ impl ClusterLockGuard for MySqlCronLease {
     async fn renew(&mut self) -> DbResult<()> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
         conn.exec_drop(
-            get_mysql_query!("renew-cron-lease"),
+            mysql_query("renew-cron-lease")?,
             (CRON_LEASE_TTL_SECS, &self.name, &self.holder),
         )
         .await
@@ -733,7 +736,7 @@ impl ObjectsStore for MySqlPool {
     async fn retrieve_state(&self, uid: &str) -> InterfaceResult<Option<(State, Attributes)>> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
         let row_opt: Option<mysql_async::Row> = conn
-            .exec_first(get_mysql_query!("select-object-state"), (uid,))
+            .exec_first(mysql_query("select-object-state")?, (uid,))
             .await
             .map_err(DbError::from)?;
         if let Some(row) = row_opt {
@@ -936,7 +939,7 @@ impl ObjectsStore for MySqlPool {
     async fn get_parameter(&self, name: &'static str) -> InterfaceResult<Option<String>> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
         Ok(conn
-            .exec_first(get_mysql_query!("select-parameter"), (name,))
+            .exec_first(mysql_query("select-parameter")?, (name,))
             .await
             .map_err(DbError::from)?)
     }
@@ -951,14 +954,11 @@ impl ObjectsStore for MySqlPool {
         value: &str,
     ) -> InterfaceResult<String> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
-        conn.exec_drop(
-            get_mysql_query!("insert-parameter-if-absent"),
-            (name, value),
-        )
-        .await
-        .map_err(DbError::from)?;
+        conn.exec_drop(mysql_query("insert-parameter-if-absent")?, (name, value))
+            .await
+            .map_err(DbError::from)?;
         let stored: Option<String> = conn
-            .exec_first(get_mysql_query!("select-parameter"), (name,))
+            .exec_first(mysql_query("select-parameter")?, (name,))
             .await
             .map_err(DbError::from)?;
         Ok(stored.ok_or_else(|| DbError::DatabaseError(format!("parameter {name} not stored")))?)
@@ -1014,7 +1014,7 @@ impl ObjectsStore for MySqlPool {
         user: &UserId,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
         let user_s: &str = user;
-        let sql = get_mysql_query!("find-wrapped-by");
+        let sql = mysql_query("find-wrapped-by")?;
         let mut conn = self
             .pool
             .get_conn()
@@ -1036,7 +1036,7 @@ impl ObjectsStore for MySqlPool {
     }
 
     async fn find_all_wrapped_by(&self, wrapping_key_uid: &str) -> InterfaceResult<Vec<String>> {
-        let sql = get_mysql_query!("select-ids-wrapped-by");
+        let sql = mysql_query("select-ids-wrapped-by")?;
         let mut conn = self
             .pool
             .get_conn()
@@ -1142,7 +1142,7 @@ impl ObjectsStore for MySqlPool {
     async fn count_all_non_destroyed(&self) -> InterfaceResult<u64> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
         let count: Option<u64> = conn
-            .query_first(get_mysql_query!("count-all-non-destroyed"))
+            .query_first(mysql_query("count-all-non-destroyed")?)
             .await
             .map_err(DbError::from)?;
         Ok(count.unwrap_or(0))
@@ -1187,7 +1187,7 @@ impl ObjectsStore for MySqlPool {
 
     async fn delete_gcm_invocations(&self, uid: &str) -> InterfaceResult<()> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
-        conn.exec_drop(get_mysql_query!("delete-gcm-invocations"), (uid,))
+        conn.exec_drop(mysql_query("delete-gcm-invocations")?, (uid,))
             .await
             .map_err(DbError::from)?;
         Ok(())
@@ -1198,7 +1198,7 @@ impl ObjectsStore for MySqlPool {
         // Filters on the ObjectType attribute instead of parsing the full
         // object JSON.
         let count: Option<u64> = conn
-            .query_first(get_mysql_query!("count-non-destroyed-keys"))
+            .query_first(mysql_query("count-non-destroyed-keys")?)
             .await
             .map_err(DbError::from)?;
         Ok(count.unwrap_or(0))
@@ -1207,7 +1207,7 @@ impl ObjectsStore for MySqlPool {
     async fn key_inventory(&self) -> InterfaceResult<Vec<(KeyInventoryBucket, u64)>> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
         let rows: Vec<(String, Option<String>, Option<i64>, Option<String>, i64)> = conn
-            .query(get_mysql_query!("key-inventory"))
+            .query(mysql_query("key-inventory")?)
             .await
             .map_err(DbError::from)?;
         Ok(rows
@@ -1221,33 +1221,32 @@ impl ObjectsStore for MySqlPool {
     async fn key_deactivation_dates(&self) -> InterfaceResult<Vec<time::OffsetDateTime>> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
         let raw: Vec<String> = conn
-            .query(get_mysql_query!("key-deactivation-dates"))
+            .query(mysql_query("key-deactivation-dates")?)
             .await
             .map_err(DbError::from)?;
         Ok(parse_deactivation_dates(raw))
     }
 }
 
-#[async_trait(?Send)]
 impl DbParameters for MySqlPool {
     async fn get_parameter(&self, name: &str) -> DbResult<Option<String>> {
         let mut conn = self.get_configured_conn().await?;
         if conn
-            .query_first::<mysql_async::Row, _>(get_mysql_query!("has-table-parameters"))
+            .query_first::<mysql_async::Row, _>(mysql_query("has-table-parameters")?)
             .await
             .map_err(DbError::from)?
             .is_none()
         {
             return Ok(None);
         }
-        conn.exec_first(get_mysql_query!("select-parameter"), (name,))
+        conn.exec_first(mysql_query("select-parameter")?, (name,))
             .await
             .map_err(DbError::from)
     }
 
     async fn set_parameter(&self, name: &str, value: &str) -> DbResult<()> {
         let mut conn = self.get_configured_conn().await?;
-        let sql = get_mysql_query!("upsert-parameter");
+        let sql = mysql_query("upsert-parameter")?;
         conn.exec_drop(sql, (name, value))
             .await
             .map_err(DbError::from)?;
@@ -1255,7 +1254,6 @@ impl DbParameters for MySqlPool {
     }
 }
 
-#[async_trait(?Send)]
 impl Migrate for MySqlPool {
     type MigrationLock = MySqlMigrationLock;
 
@@ -1266,7 +1264,7 @@ impl Migrate for MySqlPool {
     async fn has_data(&self) -> DbResult<bool> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
         Ok(conn
-            .query_first::<mysql_async::Row, _>(get_mysql_query!("has-objects"))
+            .query_first::<mysql_async::Row, _>(mysql_query("has-objects")?)
             .await
             .map_err(DbError::from)?
             .is_some())
@@ -1280,12 +1278,12 @@ impl Migrate for MySqlPool {
             .await
             .map_err(DbError::from)?;
         drop(pooled);
-        conn.query_drop(get_mysql_query!("create-table-migration-lock"))
+        conn.query_drop(mysql_query("create-table-migration-lock")?)
             .await
             .map_err(DbError::from)?;
-        let has_row = get_mysql_query!("has-migration-lock-row");
-        let insert_row = get_mysql_query!("insert-migration-lock-row");
-        let lock_row = get_mysql_query!("select-migration-lock");
+        let has_row = mysql_query("has-migration-lock-row")?;
+        let insert_row = mysql_query("insert-migration-lock-row")?;
+        let lock_row = mysql_query("select-migration-lock")?;
         wait_for_migration_lock(
             "MySQL table kms_migration_lock",
             MIGRATION_LOCK_TIMEOUT,
@@ -1525,11 +1523,11 @@ impl PermissionsStore for MySqlPool {
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         // Revoke only this user's prior active record.
-        let revoke_sql = get_mysql_query!("revoke-crypto-officer-activation");
+        let revoke_sql = mysql_query("revoke-crypto-officer-activation")?;
         tx.exec_drop(revoke_sql, (revoked_by, activated_by))
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-        let insert_sql = get_mysql_query!("insert-crypto-officer-activation");
+        let insert_sql = mysql_query("insert-crypto-officer-activation")?;
         tx.exec_drop(insert_sql, (sealed_record, activated_by))
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
@@ -1543,7 +1541,7 @@ impl PermissionsStore for MySqlPool {
         &self,
         user: &str,
     ) -> InterfaceResult<Option<String>> {
-        let sql = get_mysql_query!("select-active-crypto-officer-activation-by");
+        let sql = mysql_query("select-active-crypto-officer-activation-by")?;
         let mut conn = self
             .pool
             .get_conn()
@@ -1557,7 +1555,7 @@ impl PermissionsStore for MySqlPool {
     }
 
     async fn is_any_crypto_officer_activated(&self) -> InterfaceResult<bool> {
-        let sql = get_mysql_query!("select-any-active-crypto-officer-activation");
+        let sql = mysql_query("select-any-active-crypto-officer-activation")?;
         let mut conn = self
             .pool
             .get_conn()
@@ -1575,7 +1573,7 @@ impl PermissionsStore for MySqlPool {
         revoked_by: &str,
         activated_by: &str,
     ) -> InterfaceResult<()> {
-        let sql = get_mysql_query!("revoke-crypto-officer-activation");
+        let sql = mysql_query("revoke-crypto-officer-activation")?;
         let mut conn = self
             .pool
             .get_conn()
@@ -1595,7 +1593,7 @@ impl PermissionsStore for MySqlPool {
         generated_at: &str,
         next_update: &str,
     ) -> InterfaceResult<()> {
-        let sql = get_mysql_query!("upsert-crl");
+        let sql = mysql_query("upsert-crl")?;
 
         let crl_number_i = crl_number_to_sql(crl_number);
         let mut conn = self
@@ -1613,7 +1611,7 @@ impl PermissionsStore for MySqlPool {
     }
 
     async fn get_crl(&self, issuer_id: &str) -> InterfaceResult<Option<(Vec<u8>, String)>> {
-        let sql = get_mysql_query!("select-crl");
+        let sql = mysql_query("select-crl")?;
         let mut conn = self
             .pool
             .get_conn()
@@ -1631,7 +1629,7 @@ impl PermissionsStore for MySqlPool {
     }
 
     async fn list_crl_issuers(&self) -> InterfaceResult<Vec<(String, String)>> {
-        let sql = get_mysql_query!("list-crl-issuers");
+        let sql = mysql_query("list-crl-issuers")?;
         let mut conn = self
             .pool
             .get_conn()
@@ -1658,7 +1656,7 @@ impl PermissionsStore for MySqlPool {
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         let row_opt: Option<mysql_async::Row> = conn
-            .exec_first(get_mysql_query!("select-max-crl-number"), ())
+            .exec_first(mysql_query("select-max-crl-number")?, ())
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         // MAX() returns one row; the value is NULL when the table is empty.
@@ -1678,14 +1676,14 @@ impl PermissionsStore for MySqlPool {
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         conn.exec_drop(
-            get_mysql_query!("insert-ui-session-revocation"),
+            mysql_query("insert-ui-session-revocation")?,
             (sid, expires_at),
         )
         .await
         .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         // Housekeeping only: a failed purge must not lose the revocation just written.
         if let Err(e) = conn
-            .exec_drop(get_mysql_query!("purge-ui-session-revocations"), (now,))
+            .exec_drop(mysql_query("purge-ui-session-revocations")?, (now,))
             .await
         {
             warn!("Failed to purge expired UI session revocations: {e}");
@@ -1700,7 +1698,7 @@ impl PermissionsStore for MySqlPool {
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         let row_opt: Option<mysql_async::Row> = conn
-            .exec_first(get_mysql_query!("select-ui-session-revocation"), (sid,))
+            .exec_first(mysql_query("select-ui-session-revocation")?, (sid,))
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         Ok(row_opt.is_some())
@@ -1724,7 +1722,7 @@ pub(super) async fn create_(
     let uid = uid.unwrap_or_else(|| Uuid::new_v4().to_string());
     let wrapping_key_id = object.wrapping_key_uid();
     tx.exec_drop(
-        get_mysql_query!("insert-objects"),
+        mysql_query("insert-objects")?,
         (
             uid.clone(),
             object_json,
@@ -1737,7 +1735,7 @@ pub(super) async fn create_(
     .await
     .map_err(DbError::from)?;
     for tag in tags {
-        tx.exec_drop(get_mysql_query!("insert-tags"), (uid.clone(), tag.as_str()))
+        tx.exec_drop(mysql_query("insert-tags")?, (uid.clone(), tag.as_str()))
             .await
             .map_err(DbError::from)?;
     }
@@ -1748,7 +1746,7 @@ pub(super) async fn create_(
 pub(super) async fn retrieve_(uid: &str, pool: &Pool) -> DbResult<Option<ObjectWithMetadata>> {
     let mut conn = pool.get_conn().await.map_err(DbError::from)?;
     let row_opt: Option<mysql_async::Row> = conn
-        .exec_first(get_mysql_query!("select-object"), (uid,))
+        .exec_first(mysql_query("select-object")?, (uid,))
         .await
         .map_err(DbError::from)?;
     row_opt.map(|r| my_sql_row_to_owm(&r)).transpose()
@@ -1757,7 +1755,7 @@ pub(super) async fn retrieve_(uid: &str, pool: &Pool) -> DbResult<Option<ObjectW
 async fn retrieve_tags_(uid: &str, pool: &Pool) -> DbResult<HashSet<String>> {
     let mut conn = pool.get_conn().await.map_err(DbError::from)?;
     let rows: Vec<mysql_async::Row> = conn
-        .exec(get_mysql_query!("select-tags"), (uid,))
+        .exec(mysql_query("select-tags")?, (uid,))
         .await
         .map_err(DbError::from)?;
     let tags = rows
@@ -1789,7 +1787,7 @@ pub(super) async fn update_object_(
 
     if let Some(version) = expected_version {
         tx.exec_drop(
-            get_mysql_query!("update-object-with-object-if-version"),
+            mysql_query("update-object-with-object-if-version")?,
             (object_json, attributes_json, wrapping_key_id, uid, version),
         )
         .await
@@ -1803,7 +1801,7 @@ pub(super) async fn update_object_(
         }
     } else {
         tx.exec_drop(
-            get_mysql_query!("update-object-with-object"),
+            mysql_query("update-object-with-object")?,
             (object_json, attributes_json, wrapping_key_id, uid),
         )
         .await
@@ -1813,12 +1811,12 @@ pub(super) async fn update_object_(
     // Insert the new tags if any
     if let Some(tags) = tags {
         // delete the existing tags
-        tx.exec_drop(get_mysql_query!("delete-tags"), (uid,))
+        tx.exec_drop(mysql_query("delete-tags")?, (uid,))
             .await
             .map_err(DbError::from)?;
 
         for tag in tags {
-            tx.exec_drop(get_mysql_query!("insert-tags"), (uid, tag.as_str()))
+            tx.exec_drop(mysql_query("insert-tags")?, (uid, tag.as_str()))
                 .await
                 .map_err(DbError::from)?;
         }
@@ -1860,7 +1858,7 @@ pub(super) async fn force_state_(
     tx: &mut Transaction<'_>,
 ) -> DbResult<()> {
     tx.exec_drop(
-        get_mysql_query!("update-object-with-state"),
+        mysql_query("update-object-with-state")?,
         (state.to_string(), uid),
     )
     .await
@@ -1879,7 +1877,7 @@ pub(super) async fn update_state_(
     // the row lock makes a concurrent writer on another Galera node fail certification (1213)
     // and retry on the joined state
     let stored: Option<Option<String>> = tx
-        .exec_first(get_mysql_query!("select-object-state-for-update"), (uid,))
+        .exec_first(mysql_query("select-object-state-for-update")?, (uid,))
         .await
         .map_err(DbError::from)?;
     let joined = match stored.flatten() {
@@ -1965,14 +1963,11 @@ async fn reserve_gcm_invocations_(
     tx: &mut Transaction<'_>,
 ) -> DbResult<Option<u64>> {
     // the row must exist to be locked
-    tx.exec_drop(get_mysql_query!("init-gcm-invocations"), (uid,))
+    tx.exec_drop(mysql_query("init-gcm-invocations")?, (uid,))
         .await
         .map_err(DbError::from)?;
     let current: i64 = tx
-        .exec_first(
-            get_mysql_query!("select-gcm-invocations-for-update"),
-            (uid,),
-        )
+        .exec_first(mysql_query("select-gcm-invocations-for-update")?, (uid,))
         .await
         .map_err(DbError::from)?
         .unwrap_or_default();
@@ -1980,25 +1975,22 @@ async fn reserve_gcm_invocations_(
     if total > GCM_MAX_INVOCATIONS {
         return Ok(None);
     }
-    tx.exec_drop(
-        get_mysql_query!("update-gcm-invocations"),
-        (invocations, uid),
-    )
-    .await
-    .map_err(DbError::from)?;
+    tx.exec_drop(mysql_query("update-gcm-invocations")?, (invocations, uid))
+        .await
+        .map_err(DbError::from)?;
     Ok(Some(total))
 }
 
 pub(super) async fn delete_(uid: &str, tx: &mut Transaction<'_>) -> DbResult<()> {
-    tx.exec_drop(get_mysql_query!("delete-object"), (uid,))
+    tx.exec_drop(mysql_query("delete-object")?, (uid,))
         .await
         .map_err(DbError::from)?;
 
-    tx.exec_drop(get_mysql_query!("delete-tags"), (uid,))
+    tx.exec_drop(mysql_query("delete-tags")?, (uid,))
         .await
         .map_err(DbError::from)?;
 
-    tx.exec_drop(get_mysql_query!("delete-read-access-for-object"), (uid,))
+    tx.exec_drop(mysql_query("delete-read-access-for-object")?, (uid,))
         .await
         .map_err(DbError::from)?;
 
@@ -2027,7 +2019,7 @@ pub(super) async fn upsert_(
     // SQLite and PostgreSQL enforce this via `WHERE objects.owner=$5` on ON CONFLICT DO UPDATE.
     // In MySQL, `ON DUPLICATE KEY UPDATE` cannot have a WHERE clause.
     let existing_owner_row: Option<mysql_async::Row> = tx
-        .exec_first(get_mysql_query!("select-object-for-update"), (uid,))
+        .exec_first(mysql_query("select-object-for-update")?, (uid,))
         .await
         .map_err(DbError::from)?;
     if let Some(row) = existing_owner_row {
@@ -2038,20 +2030,20 @@ pub(super) async fn upsert_(
             )));
         }
         tx.exec_drop(
-            get_mysql_query!("replace-object-with-object"),
+            mysql_query("replace-object-with-object")?,
             (&object_json, &attributes_json, wrapping_key_id, uid),
         )
         .await
         .map_err(DbError::from)?;
         tx.exec_drop(
-            get_mysql_query!("update-object-with-state"),
+            mysql_query("update-object-with-state")?,
             (state.to_string(), uid),
         )
         .await
         .map_err(DbError::from)?;
     } else {
         tx.exec_drop(
-            get_mysql_query!("insert-objects"),
+            mysql_query("insert-objects")?,
             (
                 uid,
                 object_json,
@@ -2067,11 +2059,11 @@ pub(super) async fn upsert_(
 
     // Insert the new tags if present
     if let Some(tags) = tags {
-        tx.exec_drop(get_mysql_query!("delete-tags"), (uid,))
+        tx.exec_drop(mysql_query("delete-tags")?, (uid,))
             .await
             .map_err(DbError::from)?;
         for tag in tags {
-            tx.exec_drop(get_mysql_query!("insert-tags"), (uid, tag.as_str()))
+            tx.exec_drop(mysql_query("insert-tags")?, (uid, tag.as_str()))
                 .await
                 .map_err(DbError::from)?;
         }
@@ -2086,7 +2078,7 @@ pub(super) async fn list_uids_for_tags_(
     pool: &Pool,
 ) -> DbResult<HashSet<String>> {
     let tags_params = tags.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
-    let raw_sql = get_mysql_query!("select-uids-from-tags").replace("@TAGS", &tags_params);
+    let raw_sql = mysql_query("select-uids-from-tags")?.replace("@TAGS", &tags_params);
     let mut conn = pool.get_conn().await.map_err(DbError::from)?;
     let mut params: Vec<mysql_async::Value> = Vec::with_capacity(tags.len() + 1);
     for tag in tags {
@@ -2111,7 +2103,7 @@ pub(super) async fn list_accesses_(
     let mut conn = pool.get_conn().await.map_err(DbError::from)?;
     let rows: Vec<mysql_async::Row> = conn
         .exec(
-            get_mysql_query!("select-rows-read_access-with-object-id"),
+            mysql_query("select-rows-read_access-with-object-id")?,
             (uid,),
         )
         .await
@@ -2140,7 +2132,7 @@ pub(super) async fn list_user_granted_access_rights_(
     debug!("Owner = {}", user);
     let mut conn = pool.get_conn().await.map_err(DbError::from)?;
     let rows: Vec<mysql_async::Row> = conn
-        .exec(get_mysql_query!("select-objects-access-obtained"), (user,))
+        .exec(mysql_query("select-objects-access-obtained")?, (user,))
         .await
         .map_err(DbError::from)?;
     let mut ids: HashMap<String, (String, State, HashSet<KmipOperation>)> =
@@ -2188,7 +2180,7 @@ async fn perms(pool: &Pool, uid: &str, userid: &str) -> DbResult<HashSet<KmipOpe
     let mut conn = pool.get_conn().await.map_err(DbError::from)?;
     let row_opt: Option<mysql_async::Row> = conn
         .exec_first(
-            get_mysql_query!("select-user-accesses-for-object"),
+            mysql_query("select-user-accesses-for-object")?,
             (uid, userid),
         )
         .await
@@ -2220,12 +2212,9 @@ pub(super) async fn insert_access_(
         DbError::ConversionError(format!("failed serializing the permissions to JSON: {e}").into())
     })?;
     let mut conn = pool.get_conn().await.map_err(DbError::from)?;
-    conn.exec_drop(
-        get_mysql_query!("upsert-row-read_access"),
-        (uid, userid, json),
-    )
-    .await
-    .map_err(DbError::from)?;
+    conn.exec_drop(mysql_query("upsert-row-read_access")?, (uid, userid, json))
+        .await
+        .map_err(DbError::from)?;
     trace!("Insert read access right in DB: {uid} / {userid}");
     Ok(())
 }
@@ -2243,7 +2232,7 @@ pub(super) async fn remove_access_(
         .collect::<HashSet<_>>();
     let mut conn = pool.get_conn().await.map_err(DbError::from)?;
     if perms.is_empty() {
-        conn.exec_drop(get_mysql_query!("delete-rows-read_access"), (uid, userid))
+        conn.exec_drop(mysql_query("delete-rows-read_access")?, (uid, userid))
             .await
             .map_err(DbError::from)?;
         return Ok(());
@@ -2252,7 +2241,7 @@ pub(super) async fn remove_access_(
         DbError::ConversionError(format!("failed serializing the permissions to JSON: {e}").into())
     })?;
     conn.exec_drop(
-        get_mysql_query!("update-rows-read_access-with-permission"),
+        mysql_query("update-rows-read_access-with-permission")?,
         (json, uid, userid),
     )
     .await
@@ -2263,7 +2252,7 @@ pub(super) async fn remove_access_(
 pub(super) async fn is_object_owned_by_(uid: &str, owner: &str, pool: &Pool) -> DbResult<bool> {
     let mut conn = pool.get_conn().await.map_err(DbError::from)?;
     let row_opt: Option<mysql_async::Row> = conn
-        .exec_first(get_mysql_query!("has-row-objects"), (uid, owner))
+        .exec_first(mysql_query("has-row-objects")?, (uid, owner))
         .await
         .map_err(DbError::from)?;
     Ok(row_opt.is_some())
@@ -2352,7 +2341,7 @@ pub(super) async fn atomic_(
             } => {
                 // The row lock taken here holds until the update below commits.
                 let row: Option<mysql_async::Row> = tx
-                    .exec_first(get_mysql_query!("select-object-for-update"), (uid,))
+                    .exec_first(mysql_query("select-object-for-update")?, (uid,))
                     .await
                     .map_err(DbError::from)?;
                 let Some(row) = row else {
@@ -2426,8 +2415,6 @@ pub(super) async fn atomic_(
     }
     Ok(uids)
 }
-
-// impl_sql_migrate!(MySqlPool, get_mysql_query);
 
 #[cfg(test)]
 mod tests {
@@ -2537,8 +2524,7 @@ mod tests {
 
     /// The mTLS server URL with `params` appended as query pairs.
     fn mysql_tls_url(params: &[(&str, &str)]) -> DbResult<String> {
-        let mut url =
-            Url::parse(mtls_mysql_url()).map_err(|e| DbError::DatabaseError(e.to_string()))?;
+        let mut url = Url::parse(mtls_mysql_url()).map_err(|e| db_error!(e))?;
         url.query_pairs_mut().extend_pairs(params);
         Ok(url.into())
     }
@@ -2560,8 +2546,7 @@ mod tests {
     /// Each case is `(label, url, expected_message)`: `None` expects an encrypted session,
     /// `Some(fragment)` expects a refusal whose message contains `fragment`.
     async fn assert_mysql_tls_outcomes(cases: Vec<(&str, String, Option<&str>)>) -> DbResult<()> {
-        let url =
-            Url::parse(mtls_mysql_url()).map_err(|e| DbError::DatabaseError(e.to_string()))?;
+        let url = Url::parse(mtls_mysql_url()).map_err(|e| db_error!(e))?;
         let address = format!(
             "{}:{}",
             url.host_str().unwrap_or("127.0.0.1"),

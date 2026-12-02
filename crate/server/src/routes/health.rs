@@ -84,34 +84,12 @@ pub(crate) struct HealthQuery {
 /// when it is served from another origin.
 pub(crate) async fn get_health(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     query: Query<HealthQuery>,
 ) -> KResult<HttpResponse> {
     info!("GET /health {}", kms.get_user(&req));
 
-    let start = Instant::now();
-
-    let (db_dep, hsm_deps) = health_dependencies(&kms).await;
-    let kmip_dep = kmip_socket_dependency(&kms);
-    let audit_dep = audit_dependency(&kms);
-    let global_status = overall_status(
-        db_dep.status,
-        &hsm_deps,
-        kmip_dep.as_ref(),
-        audit_dep.as_ref(),
-        kms.params.audit_fail_closed(),
-    );
-
-    let response = HealthResponse {
-        status: global_status,
-        latency_ms: start.elapsed().as_millis(),
-        dependencies: Dependencies {
-            database: db_dep,
-            hsm: hsm_deps,
-            kmip: kmip_dep,
-            audit: audit_dep,
-        },
-    };
+    let response = health_report(&kms).await;
 
     let http_response = if is_unavailable(response.status, query.strict) {
         actix_web::HttpResponse::ServiceUnavailable().json(response)
@@ -120,6 +98,34 @@ pub(crate) async fn get_health(
     };
 
     Ok(http_response)
+}
+
+/// Health of this node and its dependencies, as served by `/health` (error details already
+/// redacted).
+pub(crate) async fn health_report(kms: &Arc<KMS>) -> HealthResponse {
+    let start = Instant::now();
+
+    let (db_dep, hsm_deps) = health_dependencies(kms).await;
+    let kmip_dep = kmip_socket_dependency(kms);
+    let audit_dep = audit_dependency(kms);
+    let global_status = overall_status(
+        db_dep.status,
+        &hsm_deps,
+        kmip_dep.as_ref(),
+        audit_dep.as_ref(),
+        kms.params.audit_fail_closed(),
+    );
+
+    HealthResponse {
+        status: global_status,
+        latency_ms: start.elapsed().as_millis(),
+        dependencies: Dependencies {
+            database: db_dep,
+            hsm: hsm_deps,
+            kmip: kmip_dep,
+            audit: audit_dep,
+        },
+    }
 }
 
 fn dependency(
@@ -274,7 +280,7 @@ async fn check_hsm(kms: &KMS, index: usize, slots: Vec<usize>) -> Result<(), Str
     .collect()
 }
 
-async fn health_dependencies(kms: &Arc<KMS>) -> (DependencyHealth, Vec<DependencyHealth>) {
+async fn health_dependencies(kms: &KMS) -> (DependencyHealth, Vec<DependencyHealth>) {
     let db_name = match kms.database.main_db_kind() {
         MainDbKind::Sqlite => "sqlite",
         MainDbKind::Postgres => "postgres",

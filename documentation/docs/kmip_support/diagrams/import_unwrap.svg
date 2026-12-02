@@ -82,17 +82,25 @@
   <g id="labels">
     <text class="lbl" x="410" y="100" text-anchor="middle">Get: user key id, KeyWrappingSpecification</text>
     <text class="lbl" x="410" y="116" text-anchor="middle">(wrapping key id, RFC 5649)</text>
-    <circle cx="142" cy="124" r="10" fill="#f14611"/>
-    <text class="num" x="142" y="128" text-anchor="middle">1</text>
+    <circle cx="98" cy="124" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="128" text-anchor="middle">1</text>
     <text class="lbl" x="410" y="160" text-anchor="middle">Wrapped key + KeyWrappingData (saved as a JSON file)</text>
+    <circle cx="722" cy="168" r="10" fill="#f14611"/>
+    <text class="num" x="722" y="172" text-anchor="middle">2</text>
     <text class="lbl" x="410" y="204" text-anchor="middle">Import (-u): KeyWrapType NotWrapped, KeyWrappingData,</text>
     <text class="lbl" x="410" y="220" text-anchor="middle">empty UniqueIdentifier</text>
-    <circle cx="142" cy="228" r="10" fill="#f14611"/>
-    <text class="num" x="142" y="232" text-anchor="middle">2</text>
+    <circle cx="98" cy="228" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="232" text-anchor="middle">3</text>
     <text class="lbl" x="656" y="286" text-anchor="end">Unwrap with the symmetric key</text>
     <text class="lbl" x="656" y="302" text-anchor="end">named in KeyWrappingData</text>
+    <circle cx="678" cy="272" r="10" fill="#f14611"/>
+    <text class="num" x="678" y="276" text-anchor="middle">4</text>
     <text class="lbl" x="656" y="354" text-anchor="end">Register the key under a</text>
     <text class="lbl" x="656" y="370" text-anchor="end">new Unique Identifier</text>
+    <circle cx="678" cy="340" r="10" fill="#f14611"/>
+    <text class="num" x="678" y="344" text-anchor="middle">5</text>
     <text class="lbl" x="410" y="400" text-anchor="middle">ImportResponse: Unique Identifier</text>
+    <circle cx="722" cy="408" r="10" fill="#f14611"/>
+    <text class="num" x="722" y="412" text-anchor="middle">6</text>
   </g>
 </svg>
