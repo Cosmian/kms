@@ -64,20 +64,24 @@ On Linux, logs can be redirected to syslog instead of stdout by setting:
 
 ## Rolling log files
 
-The server can write daily rolling log files. File logging is **disabled** unless
-`rolling_log_dir` is explicitly configured (via `--rolling-log-dir`, the
-`KMS_ROLLING_LOG_DIR` environment variable, or the TOML configuration).
-
-Log files are named `<name>.YYYY-MM-DD`, where `<name>` defaults to `kms`.
-
-When `rolling_log_dir` is set without specifying a path (e.g. via the
-configuration wizard), the recommended platform-specific defaults are:
+The server writes daily rolling log files **by default**, in addition to the console, so that the
+logs can be read from a file instead of `journalctl` or `docker logs`. Files are named
+`<name>.YYYY-MM-DD`, where `<name>` defaults to `kms`.
 
 | Platform | Default directory                                        |
 | -------- | ------------------------------------------------------- |
-| Linux    | `/var/log/`                                             |
-| Windows  | `C:\\Users\\<username>\\AppData\\Local\\Cosmian KMS Server` |
+| Linux    | `/var/log/cosmian` (the `LogsDirectory` of the systemd service) |
+| Windows  | `%LOCALAPPDATA%\\Cosmian KMS Server`                    |
 | macOS    | `~/Library/Logs/`                                       |
+
+To disable file logging, set `rolling_log_dir` to an empty string (`--rolling-log-dir ""`,
+`KMS_ROLLING_LOG_DIR=` or `rolling_log_dir = ""` in the `[logging]` section).
+When a configuration file is used (`-c`, `COSMIAN_KMS_CONF` or the default `/etc/cosmian/kms.toml`),
+command line arguments and environment variables are ignored: on a packaged install, set
+`rolling_log_dir = ""` in the `[logging]` section.
+
+The server does not rotate away old files: remove or archive them with your usual log
+management (for example `logrotate`).
 
 > **Warning (Windows):** The server does **not** expand Windows environment variables
 > such as `%LOCALAPPDATA%` in configuration files. If you override `rolling_log_dir`
@@ -111,3 +115,7 @@ The directory and file name can be overridden via:
   file (`[logging]` section),
 - the `--rolling-log-dir` / `--rolling-log-name` command line arguments,
 - the `KMS_ROLLING_LOG_DIR` / `KMS_ROLLING_LOG_NAME` environment variables.
+
+## Support bundle
+
+The newest rolling log files are part of the [support bundle](../troubleshooting/support_bundle.md) sent to Eviden support.

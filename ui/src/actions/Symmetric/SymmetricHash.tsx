@@ -23,8 +23,7 @@ const SymmetricHashForm: React.FC = () => {
 
     useEffect(() => {
         try {
-            const w = wasm as unknown as { get_hash_algorithms?: () => { value: string; label: string }[] };
-            const opts = w.get_hash_algorithms ? w.get_hash_algorithms() : [];
+            const opts = wasm.get_hash_algorithms() as { value: string; label: string }[];
             setAlgorithmOptions(opts);
         } catch (e) {
             console.error("Error loading hash algorithms from WASM:", e);
@@ -50,7 +49,7 @@ const SymmetricHashForm: React.FC = () => {
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const response = wasm.parse_hash_ttlv_response(result_str);
-                const respObj = response as unknown as Record<string, unknown>;
+                const respObj = response as Record<string, unknown>;
                 const hashData = respObj.data ?? respObj.Data;
                 let hashBytes: Uint8Array;
                 if (hashData instanceof Uint8Array) {
@@ -107,15 +106,10 @@ const SymmetricHashForm: React.FC = () => {
                                     <FormUploadDragger
                                         beforeUpload={(file) => {
                                             form.setFieldValue("fileName", file.name);
-                                            const reader = new FileReader();
-                                            reader.onload = (e) => {
-                                                const arrayBuffer = e.target?.result;
-                                                if (arrayBuffer && arrayBuffer instanceof ArrayBuffer) {
-                                                    const bytes = new Uint8Array(arrayBuffer);
-                                                    form.setFieldsValue({ inputFile: bytes });
-                                                }
-                                            };
-                                            reader.readAsArrayBuffer(file);
+                                            void file.arrayBuffer().then((arrayBuffer) => {
+                                                const bytes = new Uint8Array(arrayBuffer);
+                                                form.setFieldsValue({ inputFile: bytes });
+                                            });
                                             return false;
                                         }}
                                         maxCount={1}

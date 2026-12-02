@@ -134,7 +134,9 @@ function Build-UI {
 
         # Install dependencies
         Write-Host "Installing dependencies with $packageManager..."
-        & $packageManager install --frozen-lockfile
+        # `copy`, not the default hardlinks: on a ReFS volume TypeScript's native realpath resolves a
+        # hardlinked node_modules file to its pnpm store path and `tsc -b` fails with TS6231.
+        & $packageManager install --frozen-lockfile --package-import-method=copy
         if ($LASTEXITCODE -ne 0) {
             Write-Error "$packageManager install failed with exit code $LASTEXITCODE"
             exit $LASTEXITCODE

@@ -12,6 +12,7 @@
       .edge{fill:none;stroke:#57606a;stroke-width:1.6}
       .ret{stroke-dasharray:5 4}
       .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -86,22 +87,42 @@
   <g id="labels">
     <text class="lbl" x="184.0" y="100">Split the frame into IV, ciphertext and tag</text>
     <text class="lbl" x="184.0" y="116">(shorter than 28 bytes: error)</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
     <text class="lbl" x="410.0" y="178" text-anchor="middle">C_MessageDecryptInit (CKM_AES_GCM)</text>
     <text class="lbl" x="410.0" y="250" text-anchor="middle">error</text>
     <text class="lbl" x="184.0" y="306">Remember the refusal for this slot</text>
+    <circle cx="118" cy="302" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="306" text-anchor="middle">4</text>
     <text class="lbl" x="410.0" y="338" text-anchor="middle">C_DecryptInit and C_Decrypt</text>
     <text class="lbl" x="410.0" y="354" text-anchor="middle">(classic, IV from the frame)</text>
+    <circle cx="118" cy="362" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="366" text-anchor="middle">5</text>
     <text class="lbl" x="410.0" y="398" text-anchor="middle">plaintext, or an authentication error</text>
+    <circle cx="702" cy="406" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="410" text-anchor="middle">6</text>
     <text class="lbl" x="410.0" y="464" text-anchor="middle">C_DecryptMessage (stored IV, detached tag)</text>
     <text class="lbl" x="410.0" y="508" text-anchor="middle">plaintext, or an authentication error, never retried</text>
+    <circle cx="702" cy="516" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="520" text-anchor="middle">8</text>
     <text class="zl" x="42" y="230">ALT</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="81.2" y="230">[Init refused as unsupported]</text>
+    <circle cx="702" cy="258" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="262" text-anchor="middle">3</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="42" y="446">[Init accepted]</text>
+    <circle cx="118" cy="472" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="476" text-anchor="middle">7</text>
     <text class="lbl" x="410.0" y="586" text-anchor="middle">C_DecryptInit and C_Decrypt</text>
     <text class="lbl" x="410.0" y="602" text-anchor="middle">(classic, IV from the frame)</text>
+    <circle cx="118" cy="610" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="614" text-anchor="middle">9</text>
     <text class="lbl" x="410.0" y="646" text-anchor="middle">plaintext, or an authentication error</text>
+    <circle cx="702" cy="654" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="658" text-anchor="middle">10</text>
     <text class="zl" x="34" y="158">ALT</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="73.2" y="158">[Profile has supports_message, five message-decrypt functions resolved, no earlier refusal]</text>
+    <circle cx="118" cy="186" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="190" text-anchor="middle">2</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="34" y="568">[Message API not usable]</text>
   </g>
 </svg>

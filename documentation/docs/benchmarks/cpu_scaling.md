@@ -138,7 +138,7 @@ and is a regression signal worth investigating.
 
 ## CI integration
 
-The `flamegraph.yml` GitHub Actions workflow runs:
+The `perf-flamegraph.yml` GitHub Actions workflow runs:
 
 - **On demand** via `workflow_dispatch` (configurable worker counts and profile time).
 - **Weekly** (Monday 03:00 UTC) against the default branch.

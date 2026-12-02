@@ -14,6 +14,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -81,16 +82,28 @@
   </g>
   <g id="labels">
     <text class="lbl" x="184.0" y="100">Draw a random 12-byte IV from KmsRng</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
     <text class="lbl" x="410.0" y="132" text-anchor="middle">C_EncryptInit (CKM_AES_GCM, CK_AES_GCM_PARAMS</text>
     <text class="lbl" x="410.0" y="148" text-anchor="middle">with that IV, 128-bit tag)</text>
+    <circle cx="118" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="160" text-anchor="middle">2</text>
     <text class="lbl" x="410.0" y="220" text-anchor="middle">CKR_ACTION_PROHIBITED (27)</text>
     <text class="nt" x="410" y="282" text-anchor="middle">Encrypt error returned, and startup refused if this HSM key is the</text>
     <text class="nt" x="410" y="298" text-anchor="middle">configured key_encryption_key. Use the FIPS build or a key-wrap algorithm</text>
     <text class="lbl" x="410.0" y="354" text-anchor="middle">C_Encrypt</text>
     <text class="lbl" x="410.0" y="398" text-anchor="middle">ciphertext and tag</text>
+    <circle cx="702" cy="406" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="410" text-anchor="middle">5</text>
     <text class="lbl" x="184.0" y="454">Return the KMS-chosen IV, ciphertext and tag</text>
+    <circle cx="118" cy="450" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="454" text-anchor="middle">6</text>
     <text class="zl" x="34" y="200">ALT</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="73.2" y="200">[HSM in FIPS mode refuses a caller-chosen IV]</text>
+    <circle cx="702" cy="228" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="232" text-anchor="middle">3</text>
     <text class="s" paint-order="stroke" stroke="#fff" stroke-width="4" x="34" y="336">[HSM accepts it]</text>
+    <circle cx="118" cy="362" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="366" text-anchor="middle">4</text>
   </g>
 </svg>

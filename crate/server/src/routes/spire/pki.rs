@@ -22,8 +22,6 @@
 //!   `{ "data": { "certificate": "<PEM>", "issuing_ca": "<PEM>",
 //!     "ca_chain": ["<PEM>", ...] } }`
 
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, route,
     web::{Bytes, Data, Json},
@@ -220,7 +218,7 @@ async fn find_ca_private_key_uid(
 #[route("/root/sign-intermediate", method = "POST", method = "PUT")]
 pub(crate) async fn sign_intermediate(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Bytes,
 ) -> SpireResult<Json<SignIntermediateResponse>> {
     let user = kms.get_user(&req);
@@ -736,7 +734,7 @@ mod characterization_tests {
     async fn call(kms: &Arc<KMS>, body: &Value) -> (u16, Value) {
         let app = actix_test::init_service(
             App::new()
-                .app_data(Data::new(kms.clone()))
+                .app_data(Data::from(kms.clone()))
                 .service(sign_intermediate),
         )
         .await;

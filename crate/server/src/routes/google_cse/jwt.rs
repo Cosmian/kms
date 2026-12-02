@@ -529,7 +529,7 @@ fn reject_reserved_cse_user(email: &str) -> KResult<()> {
 pub(super) async fn validate_tokens(
     authentication_token: &str,
     authorization_token: &str,
-    kms: &Arc<KMS>,
+    kms: &KMS,
     cse_config: &Option<GoogleCseConfig>,
     roles: Option<&[Role]>,
 ) -> KResult<TokenExtractedContent> {

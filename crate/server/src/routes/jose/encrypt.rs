@@ -1,4 +1,4 @@
-use std::{borrow::Cow, sync::Arc};
+use std::borrow::Cow;
 
 use actix_web::{
     HttpRequest, post,
@@ -52,7 +52,7 @@ use crate::{
 #[post("/encrypt")]
 pub(crate) async fn encrypt(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<EncryptRequest>,
 ) -> CryptoResult<CryptoEncryptResponse> {
     let user = kms.get_user(&req);
