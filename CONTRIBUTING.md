@@ -165,6 +165,9 @@ For React/TypeScript/WASM conventions, see
   Mozilla/Google/… audits into `supply-chain/imports.lock`, which may already cover the bumped version), then add an
   exemption for what is still reported (`cargo vet suggest` lists it) on the PR branch before merging. Routine bumps
   are done by hand (`cargo update -p <crate> --precise <version>`).
+  `maint-rustsec-autofix.yml` runs daily: it bumps crates flagged by `cargo audit` to their newest compatible release,
+  adds the unaudited `cargo vet` exemptions they need and opens one PR (never auto-merged; review the exemptions).
+  Advisories it cannot fix are listed in the issue "RustSec advisories needing a manual bump".
 - **Python test dependencies** — edit the human-authored `.in` file next to the requirements (for example
   `.mise/scripts/test/interop/requirements-jose.in`), then regenerate the hash-pinned lockfile with
   `pip-compile --generate-hashes --output-file=<name>.txt <name>.in` and commit both. Never hand-edit the `.txt`;
