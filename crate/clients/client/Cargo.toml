@@ -60,5 +60,7 @@ tokio = { workspace = true, features = [
   "rt-multi-thread",
   "macros",
   "time",
+  "net",
+  "io-util",
 ] }
 toml = { workspace = true }

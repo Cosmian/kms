@@ -205,3 +205,140 @@ async fn establish_connect_tunnel(
     debug!("CONNECT tunnel established: {target_host}:{target_port}");
     Ok(stream)
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use hyper::Uri;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        task::JoinHandle,
+    };
+    use tower_service::Service;
+    use url::Url;
+
+    use super::{ProxyParams, SmartConnector};
+
+    const OK_REPLY: &str = "HTTP/1.1 200 Connection established\r\n\r\n";
+
+    fn params(port: u16) -> ProxyParams {
+        ProxyParams {
+            url: Url::parse(&format!("http://127.0.0.1:{port}")).unwrap(),
+            basic_auth_username: None,
+            basic_auth_password: None,
+            custom_auth_header: None,
+            exclusion_list: vec![],
+        }
+    }
+
+    /// Accept one connection, read the request up to the blank line, write `reply` and return
+    /// the request bytes.
+    async fn fake_proxy(reply: &'static str) -> (u16, JoinHandle<Vec<u8>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0_u8; 1];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).await.unwrap();
+                request.push(byte[0]);
+            }
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            request
+        });
+        (port, handle)
+    }
+
+    async fn connect(params: ProxyParams, target: &str) -> Result<(), String> {
+        let uri: Uri = target.parse().unwrap();
+        SmartConnector::with_proxy(params)
+            .call(uri)
+            .await
+            .map(drop)
+            .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn bypass_rules() {
+        assert!(SmartConnector::direct().should_bypass("any.host"));
+        let mut proxied = params(1);
+        proxied.exclusion_list = vec!["localhost".to_owned(), ".example.com".to_owned()];
+        let connector = SmartConnector::with_proxy(proxied);
+        for host in ["localhost", "example.com", "a.example.com"] {
+            assert!(connector.should_bypass(host), "{host}");
+        }
+        for host in ["notexample.com", "LOCALHOST", "other.host"] {
+            assert!(!connector.should_bypass(host), "{host}");
+        }
+    }
+
+    #[tokio::test]
+    async fn connect_request_without_auth() {
+        let (port, request) = fake_proxy(OK_REPLY).await;
+        connect(params(port), "https://target.kms:9998/")
+            .await
+            .unwrap();
+        assert_eq!(
+            request.await.unwrap(),
+            b"CONNECT target.kms:9998 HTTP/1.1\r\nHost: target.kms:9998\r\n\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn connect_request_with_basic_auth() {
+        let (port, request) = fake_proxy(OK_REPLY).await;
+        let mut with_auth = params(port);
+        with_auth.basic_auth_username = Some("user".to_owned());
+        with_auth.basic_auth_password = Some("pass".to_owned());
+        connect(with_auth, "https://target.kms:9998/")
+            .await
+            .unwrap();
+        assert_eq!(
+            request.await.unwrap(),
+            b"CONNECT target.kms:9998 HTTP/1.1\r\nHost: target.kms:9998\r\n\
+              Proxy-Authorization: Basic dXNlcjpwYXNz\r\n\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn connect_request_with_custom_auth_header() {
+        let (port, request) = fake_proxy(OK_REPLY).await;
+        let mut with_auth = params(port);
+        with_auth.custom_auth_header = Some("Bearer token123".to_owned());
+        connect(with_auth, "https://target.kms:9998/")
+            .await
+            .unwrap();
+        assert_eq!(
+            request.await.unwrap(),
+            b"CONNECT target.kms:9998 HTTP/1.1\r\nHost: target.kms:9998\r\n\
+              Proxy-Authorization: Bearer token123\r\n\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn default_ports_follow_the_scheme() {
+        for (target, connect_line) in [
+            ("https://target.kms/", "CONNECT target.kms:443 HTTP/1.1"),
+            ("http://target.kms/", "CONNECT target.kms:80 HTTP/1.1"),
+        ] {
+            let (port, request) = fake_proxy(OK_REPLY).await;
+            connect(params(port), target).await.unwrap();
+            let request = String::from_utf8(request.await.unwrap()).unwrap();
+            assert_eq!(request.lines().next(), Some(connect_line), "{target}");
+        }
+    }
+
+    #[tokio::test]
+    async fn unsuccessful_replies_are_errors() {
+        for reply in [
+            "HTTP/1.1 407 Proxy Authentication Required\r\n\r\n",
+            "HTTP/1.1 403 Forbidden\r\n\r\n",
+        ] {
+            let (port, _request) = fake_proxy(reply).await;
+            connect(params(port), "https://target.kms:9998/")
+                .await
+                .unwrap_err();
+        }
+    }
+}
