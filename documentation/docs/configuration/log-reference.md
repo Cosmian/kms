@@ -831,6 +831,7 @@ Crate path: `crate/server`
 | `info` | `bound {bound} stored objects to their row ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`, `failed` | - |
 | `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `debug` | `Azure EKM: key '{key_name}' resolved to '{}' for user {user}` | `src/routes/azure_ekm/handlers.rs` | `key_name`, `user` | - |
+| `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
 
 ### `cosmian_kms_server_database`
 

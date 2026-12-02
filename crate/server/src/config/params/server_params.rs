@@ -363,6 +363,10 @@ pub struct ServerParams {
     /// Open Telemetry configuration
     pub otel_params: Option<OpenTelemetryConfig>,
 
+    /// Daily rolling log directory and file name prefix (`<name>.YYYY-MM-DD`), when file logging
+    /// is configured. Read by the support bundle; `None` means logs only go to stdout/syslog/OTLP.
+    pub rolling_log: Option<(PathBuf, String)>,
+
     /// The non-revocable key ID used for demo purposes
     pub non_revocable_key_id: Option<Vec<String>>,
 
@@ -1022,6 +1026,7 @@ impl ServerParams {
             )?,
             key_wrapping_key: conf.key_encryption_key,
             default_unwrap_types: parse_default_unwrap_types(conf.default_unwrap_type)?,
+            rolling_log: conf.logging.rolling_log_target(),
             otel_params: if conf.logging.otlp.is_some()
                 || conf.logging.enable_metering
                 || conf.logging.environment.is_some()

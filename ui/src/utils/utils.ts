@@ -257,6 +257,30 @@ export const getNoTTLVRequest = async (path: string, serverUrl: string, timeoutM
     return await response.json();
 };
 
+/** GET `path` and return the raw response bytes (binary downloads such as archives). */
+export const getBytesRequest = async (path: string, serverUrl: string, timeoutMs = 30_000): Promise<Uint8Array> => {
+    const kmsUrl = serverUrl + path;
+
+    const controller = new AbortController();
+    const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
+
+    const response = await fetch(kmsUrl, {
+        method: "GET",
+        credentials: "include",
+        signal: controller.signal,
+        headers: {},
+    });
+
+    clearTimeout(timeoutHandle);
+
+    if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`${response.status}: ${stripHtml(errorText)}`);
+    }
+
+    return new Uint8Array(await response.arrayBuffer());
+};
+
 export const downloadFile = (data: string | Uint8Array, filename: string, mimeType: string) => {
     const blobData =
         data instanceof Uint8Array ? [data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer] : [data];

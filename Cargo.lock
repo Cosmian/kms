@@ -1814,6 +1814,7 @@ dependencies = [
  "der 0.7.10",
  "dialoguer",
  "dotenvy",
+ "flate2",
  "futures",
  "gcp_cloud_hsm_pkcs11_loader",
  "governor",
