@@ -17,6 +17,7 @@ use cosmian_kms_interfaces::{
     SigningKeyMetadata,
 };
 use cosmian_logger::{debug, trace};
+use openssl::{bn::BigNum, ecdsa::EcdsaSig, error::ErrorStack};
 use pkcs11_sys::{
     CK_AES_GCM_PARAMS, CK_ATTRIBUTE, CK_BBOOL, CK_DATE, CK_FALSE, CK_HKDF_PARAMS, CK_KEY_TYPE,
     CK_MECHANISM, CK_MECHANISM_TYPE, CK_OBJECT_CLASS, CK_OBJECT_HANDLE, CK_RSA_PKCS_MGF_TYPE,
@@ -319,6 +320,11 @@ pub struct DerivedKeySpec<'a> {
     pub len_bytes: usize,
     /// If `true`, the derived key is marked non-extractable.
     pub sensitive: bool,
+}
+
+/// Map an `OpenSSL` ECDSA signature codec failure.
+fn ecdsa_error(e: &ErrorStack) -> HError {
+    HError::Default(format!("ECDSA: {e}"))
 }
 
 impl Session {
@@ -1943,61 +1949,13 @@ impl Session {
                 raw.len()
             )));
         }
-        let half = raw.len() / 2;
-        let (r, s) = raw.split_at(half);
-        let r = Self::der_encode_unsigned_integer(r)?;
-        let s = Self::der_encode_unsigned_integer(s)?;
-        let mut content = Vec::with_capacity(r.len() + s.len());
-        content.extend_from_slice(&r);
-        content.extend_from_slice(&s);
-        let mut der = vec![0x30_u8];
-        Self::der_push_length(&mut der, content.len())?;
-        der.extend_from_slice(&content);
-        Ok(der)
-    }
-
-    /// DER-encode a big-endian unsigned integer as an ASN.1 `INTEGER` (strips leading zero
-    /// bytes, then re-adds a single `0x00` prefix byte if the high bit would otherwise make the
-    /// value look negative).
-    fn der_encode_unsigned_integer(value: &[u8]) -> HResult<Vec<u8>> {
-        let leading_zeros = value
-            .iter()
-            .take(value.len().saturating_sub(1))
-            .take_while(|&&b| b == 0)
-            .count();
-        let trimmed = value.get(leading_zeros..).unwrap_or(value);
-        let needs_zero_pad = trimmed.first().is_some_and(|b| *b & 0x80 != 0);
-        let content_len = trimmed.len() + usize::from(needs_zero_pad);
-        let mut out = vec![0x02_u8];
-        Self::der_push_length(&mut out, content_len)?;
-        if needs_zero_pad {
-            out.push(0);
-        }
-        out.extend_from_slice(trimmed);
-        Ok(out)
-    }
-
-    /// Push a DER length (short or long form) onto `out`.
-    fn der_push_length(out: &mut Vec<u8>, len: usize) -> HResult<()> {
-        if len < 0x80 {
-            out.push(u8::try_from(len).map_err(|e| {
-                HError::Default(format!("ECDSA: DER length conversion failed: {e}"))
-            })?);
-        } else {
-            let bytes = len.to_be_bytes();
-            let first_nonzero = bytes
-                .iter()
-                .position(|b| *b != 0)
-                .unwrap_or(bytes.len() - 1);
-            let len_bytes = bytes.get(first_nonzero..).unwrap_or(&bytes);
-            out.push(
-                0x80 | u8::try_from(len_bytes.len()).map_err(|e| {
-                    HError::Default(format!("ECDSA: DER length conversion failed: {e}"))
-                })?,
-            );
-            out.extend_from_slice(len_bytes);
-        }
-        Ok(())
+        let (r, s) = raw.split_at(raw.len() / 2);
+        EcdsaSig::from_private_components(
+            BigNum::from_slice(r).map_err(|e| ecdsa_error(&e))?,
+            BigNum::from_slice(s).map_err(|e| ecdsa_error(&e))?,
+        )
+        .and_then(|sig| sig.to_der())
+        .map_err(|e| ecdsa_error(&e))
     }
 
     /// Sign using a parameter-less mechanism (raw PKCS#1 v1.5 or one of its hash-prefixed
@@ -2476,99 +2434,14 @@ impl Session {
     /// (OASIS Cryptoki v3.0 §2.3.1): each half zero-padded to `byte_size` (the curve's field
     /// size in bytes).
     fn ecdsa_der_to_raw(der: &[u8], byte_size: usize) -> HResult<Vec<u8>> {
-        let (tag, rest) = der.split_first().ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: unexpected end of input".to_owned())
-        })?;
-        if *tag != 0x30 {
-            return Err(HError::Default(format!(
-                "ECDSA: DER signature: expected SEQUENCE tag (0x30), found {tag:#04x}"
-            )));
-        }
-        let (seq_len, rest) = Self::der_parse_length(rest)?;
-        let content = rest.get(..seq_len).ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: truncated SEQUENCE content".to_owned())
-        })?;
-        let (r, content) = Self::der_parse_unsigned_integer(content)?;
-        let (s, _) = Self::der_parse_unsigned_integer(content)?;
-        if r.len() > byte_size || s.len() > byte_size {
-            return Err(HError::Default(format!(
-                "ECDSA: DER signature component larger than curve field size ({byte_size} bytes)"
-            )));
-        }
-        let mut raw = vec![0_u8; 2 * byte_size];
-        let r_start = byte_size.checked_sub(r.len()).ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: `r` longer than field size".to_owned())
-        })?;
-        raw.get_mut(r_start..byte_size)
-            .ok_or_else(|| {
-                HError::Default("ECDSA: DER signature: `r` slice out of bounds".to_owned())
-            })?
-            .copy_from_slice(r);
-        let s_start = (2 * byte_size).checked_sub(s.len()).ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: `s` longer than field size".to_owned())
-        })?;
-        raw.get_mut(s_start..)
-            .ok_or_else(|| {
-                HError::Default("ECDSA: DER signature: `s` slice out of bounds".to_owned())
-            })?
-            .copy_from_slice(s);
-        Ok(raw)
-    }
-
-    /// Parse a single DER-encoded `INTEGER` TLV at the start of `input`, returning its raw
-    /// big-endian content bytes (with a single leading sign-padding `0x00` byte stripped, if
-    /// present) and the remaining unparsed input.
-    fn der_parse_unsigned_integer(input: &[u8]) -> HResult<(&[u8], &[u8])> {
-        let (tag, rest) = input.split_first().ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: unexpected end of input".to_owned())
-        })?;
-        if *tag != 0x02 {
-            return Err(HError::Default(format!(
-                "ECDSA: DER signature: expected INTEGER tag (0x02), found {tag:#04x}"
-            )));
-        }
-        let (len, rest) = Self::der_parse_length(rest)?;
-        let (content, rest) = if rest.len() >= len {
-            rest.split_at(len)
-        } else {
-            return Err(HError::Default(
-                "ECDSA: DER signature: truncated INTEGER content".to_owned(),
-            ));
-        };
-        // Strip a single leading 0x00 sign-padding byte (present when the high bit of the
-        // first significant byte would otherwise be mistaken for a negative sign).
-        let content = if content.len() > 1 && content.first() == Some(&0) {
-            content.get(1..).unwrap_or(content)
-        } else {
-            content
-        };
-        Ok((content, rest))
-    }
-
-    /// Parse a DER length (short or long form) at the start of `input`, returning the decoded
-    /// length and the remaining unparsed input.
-    fn der_parse_length(input: &[u8]) -> HResult<(usize, &[u8])> {
-        let (first, rest) = input.split_first().ok_or_else(|| {
-            HError::Default("ECDSA: DER signature: unexpected end of input".to_owned())
-        })?;
-        if *first & 0x80 == 0 {
-            return Ok((usize::from(*first), rest));
-        }
-        let num_bytes = usize::from(*first & 0x7F);
-        if num_bytes == 0 || num_bytes > size_of::<usize>() || rest.len() < num_bytes {
-            return Err(HError::Default(
-                "ECDSA: DER signature: invalid long-form length".to_owned(),
-            ));
-        }
-        let (len_bytes, rest) = rest.split_at(num_bytes);
-        let mut buf = [0_u8; size_of::<usize>()];
-        let pad = size_of::<usize>().saturating_sub(num_bytes);
-        buf.get_mut(pad..)
-            .ok_or_else(|| {
-                HError::Default("ECDSA: DER signature: invalid length encoding".to_owned())
-            })?
-            .copy_from_slice(len_bytes);
-        Ok((usize::from_be_bytes(buf), rest))
+        let pad = i32::try_from(byte_size)
+            .map_err(|e| HError::Default(format!("ECDSA: invalid field size {byte_size}: {e}")))?;
+        let sig = EcdsaSig::from_der(der).map_err(|e| ecdsa_error(&e))?;
+        Ok([
+            sig.r().to_vec_padded(pad).map_err(|e| ecdsa_error(&e))?,
+            sig.s().to_vec_padded(pad).map_err(|e| ecdsa_error(&e))?,
+        ]
+        .concat())
     }
 
     /// Verify using a mechanism with no parameters (`pParameter = NULL`).
@@ -5143,29 +5016,20 @@ mod characterization_tests {
     fn der_to_raw_malformed_inputs() {
         let (n, raw, der) = vectors().into_iter().next().unwrap();
 
+        // OpenSSL reports malformed DER without naming the cause.
         let truncated = &der[..der.len() - 1];
-        assert_eq!(
-            Session::ecdsa_der_to_raw(truncated, n)
-                .unwrap_err()
-                .to_string(),
-            "ECDSA: DER signature: truncated SEQUENCE content"
-        );
+        Session::ecdsa_der_to_raw(truncated, n).unwrap_err();
 
         let mut wrong_tag = der.clone();
         wrong_tag[0] = 0x31;
-        assert_eq!(
-            Session::ecdsa_der_to_raw(&wrong_tag, n)
-                .unwrap_err()
-                .to_string(),
-            "ECDSA: DER signature: expected SEQUENCE tag (0x30), found 0x31"
-        );
+        Session::ecdsa_der_to_raw(&wrong_tag, n).unwrap_err();
 
         // Bytes after the SEQUENCE are ignored.
         let mut trailing = der;
         trailing.push(0x00);
         assert_eq!(Session::ecdsa_der_to_raw(&trailing, n).unwrap(), raw);
 
-        // `r` with a redundant leading zero: 33 significant bytes once the sign byte is removed.
+        // `r` with a redundant leading zero is not minimal DER.
         let non_minimal = [
             &[0x30, 0x44, 0x02, 0x22, 0x00, 0x00, 0x80][..],
             &[0x11; 31],
@@ -5173,11 +5037,6 @@ mod characterization_tests {
             &[0x22; 29],
         ]
         .concat();
-        assert_eq!(
-            Session::ecdsa_der_to_raw(&non_minimal, n)
-                .unwrap_err()
-                .to_string(),
-            "ECDSA: DER signature component larger than curve field size (32 bytes)"
-        );
+        Session::ecdsa_der_to_raw(&non_minimal, n).unwrap_err();
     }
 }
