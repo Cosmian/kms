@@ -26,7 +26,7 @@ Preconditions, all checked before anything is changed:
 
 ```sh
 /usr/sbin/cosmian_kms upgrade            # latest release on package.cosmian.com
-/usr/sbin/cosmian_kms upgrade --to 5.30.0 --yes
+/usr/sbin/cosmian_kms upgrade --to <X.Y.Z> --yes
 ```
 
 Without `--yes` the command shows the installed and target versions, the variant and the package format, and asks for confirmation. When the target equals the installed version it prints `Cosmian KMS is already at <version>` and exits with status 0.
@@ -72,7 +72,7 @@ If any step fails after the backup, the command rolls back and exits with an err
 Database URLs the automatic backup cannot translate to client options (multi-host PostgreSQL strings, unknown MySQL options) are refused before anything changes, with a message that points to `--skip-db-backup`.
 
 !!! note
-    `--skip-db-backup` means the rollback relies on the previous version being able to read the database the new version migrated. On a database shared with other nodes, writes made by those nodes during the upgrade are lost on restore.
+    With `--skip-db-backup` the command restores no database on rollback. A server release must not open a database that a newer release has migrated (see [Upgrading to 5.30](./upgrade_to_5_30.md)), so when the new version has already migrated the database, a rollback needs **your own backup** restored before the old version starts. On a database shared with other nodes, writes made by those nodes during the upgrade are also lost on restore.
 
 ## Recover an interrupted upgrade
 
