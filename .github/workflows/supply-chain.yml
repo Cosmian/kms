@@ -124,9 +124,9 @@ jobs:
 
       # sshd + rrsync (rsync package) back the restricted-upload integration tests.
       - name: Install sshd and rsync
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq openssh-server rsync
+        uses: ./.github/actions/setup/apt-install
+        with:
+          packages: openssh-server rsync
 
       - name: Install cargo-audit
         run: cargo install --locked cargo-audit@0.23.0
