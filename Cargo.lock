@@ -1702,6 +1702,7 @@ name = "cosmian_kms_interfaces"
 version = "5.30.0"
 dependencies = [
  "async-trait",
+ "bitflags 2.13.2",
  "cosmian_kmip",
  "cosmian_kms_access",
  "cosmian_logger",
