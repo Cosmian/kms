@@ -1003,7 +1003,26 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
             .await?
             .contains(AZURE_EKM_SYSTEM_TAG)
     );
-
+    let mhsm = "contoso.managedhsmclient.azure.net";
+    kms.grant_access(
+        &Access {
+            unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
+            user_id: mhsm.to_owned(),
+            operation_types: vec![KmipOperation::Get, KmipOperation::Encrypt],
+        },
+        &owner,
+    )
+    .await?;
+    let has_mhsm_grant = async |uid: &str| -> KResult<bool> {
+        Ok(kms
+            .database
+            .list_object_operations_granted(uid)
+            .await?
+            .get(mhsm)
+            .is_some_and(|ops| {
+                ops.contains(&KmipOperation::Encrypt) || ops.contains(&KmipOperation::Decrypt)
+            }))
+    };
     let gen1 = Box::pin(rekey(
         &kms,
         ReKey {
@@ -1018,6 +1037,10 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     .unique_identifier
     .to_string();
     assert!(validate_key_name(&gen1).is_ok(), "gen1='{gen1}'");
+    assert!(
+        has_mhsm_grant(&gen1).await?,
+        "gen1 lost the Managed HSM grant"
+    );
     assert!(
         kms.database
             .retrieve_tags(&gen1)
@@ -1039,6 +1062,10 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     .unique_identifier
     .to_string();
     assert!(validate_key_name(&gen2).is_ok(), "gen2='{gen2}'");
+    assert!(
+        has_mhsm_grant(&gen2).await?,
+        "gen2 lost the Managed HSM grant"
+    );
     assert_ne!(gen1, gen2);
     assert!(
         kms.database
@@ -1073,7 +1100,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     kms.grant_access(
         &Access {
             unique_identifier: Some(UniqueIdentifier::TextString(rsa_keyset.to_owned())),
-            user_id: "contoso.managedhsmclient.azure.net".to_owned(),
+            user_id: mhsm.to_owned(),
             operation_types: vec![KmipOperation::Get, KmipOperation::Decrypt],
         },
         &owner,
@@ -1095,6 +1122,10 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     let new_pk_uid = rsa_gen1.public_key_unique_identifier.to_string();
     assert!(validate_key_name(&new_sk_uid).is_ok(), "sk='{new_sk_uid}'");
     assert_eq!(new_pk_uid, format!("{new_sk_uid}_pk"));
+    assert!(
+        has_mhsm_grant(&new_sk_uid).await?,
+        "new sk lost the Managed HSM grant"
+    );
     assert!(
         kms.database
             .retrieve_tags(&new_sk_uid)
