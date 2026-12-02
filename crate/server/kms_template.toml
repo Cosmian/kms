@@ -741,6 +741,16 @@ scep_allow_renewal_without_challenge = false
 # `san_*_regex` is set).
 # allow_any_identity = false
 
+# Issuance profiles bound to issuers. The key is a tag of a CA private key or certificate and the
+# value the name of a `[templates.<name>]` section: every `Certify` / `ReCertify` (and
+# auto-rotation) signed by that issuer is then refused when the CSR, the requested extensions or
+# the validity violate the template (EKUs, CA:TRUE, keyCertSign, SAN / subject patterns, key type,
+# maximum validity); a request without validity gets `default_validity_days`. An issuer
+# without a tag is unconstrained. The tag must not also be the `ca_key_label` of a Vault PKI mount:
+# a mount carries its own profile.
+# [issuer_profiles]
+# web-ca = "iot_device"
+
 [audit]
 enabled = false
 channel_capacity = 0

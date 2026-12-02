@@ -1,8 +1,12 @@
 use std::{cmp::min, collections::HashSet};
 
+use cosmian_kms_access::audit::{
+    AuditEventDraft, AuditResult, OperationAuditContext, RequestAuditContext, audit_now,
+};
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         creation_time,
+        kmip_0::kmip_types::ErrorReason,
         kmip_2_1::{
             extra::{
                 VENDOR_ATTR_X509_EXTENSION,
@@ -22,18 +26,20 @@ use cosmian_kms_server_database::reexport::{
         },
     },
 };
-use cosmian_logger::{debug, warn};
+use cosmian_logger::{debug, error, warn};
 use openssl::{
     asn1::{Asn1Integer, Asn1OctetString, Asn1Time},
     hash::MessageDigest,
     nid::Nid,
     x509::{X509, X509Extension, extension::KeyUsage},
 };
+use uuid::Uuid;
 
 use super::{
     issuer::{Issuer, IssuerKey},
     rfc9608, rfc9881, rfc9909, rfc9935,
     subject::Subject,
+    template::{CertTemplate, check_requested_extensions},
 };
 use crate::{
     core::{
@@ -41,20 +47,56 @@ use crate::{
         certificate::oracle_signing::{placeholder_signing_key, sign_certificate_with_oracle},
     },
     error::KmsError,
+    middlewares::UserId,
     result::{KResult, KResultHelper},
+    routes::enrollment::log_safe,
 };
 
 const X509_VERSION3: i32 = 2;
 
+/// Build and sign the certificate of `subject` with `issuer`, for `user`.
+///
+/// Single choke point of every certificate issuance (`Certify`, `ReCertify`, auto-rotation,
+/// EST / SCEP and the Vault PKI mounts): the issuance profile bound to the issuer, if any, is
+/// enforced here on the request and on the certificate, before anything is persisted.
 pub(crate) async fn build_and_sign_certificate(
     kms: &KMS,
     issuer: &Issuer<'_>,
     subject: &Subject,
     request: Certify,
     kms_public_url: Option<&str>,
+    user: &UserId,
 ) -> KResult<(Object, HashSet<String>, Attributes)> {
     let vendor_id = kms.vendor_id();
     debug!("Building and signing certificate");
+    let profile = issuer.profile();
+    // Every refusal by the profile is audited, whichever path issued the request.
+    let refuse = |e: KmsError| match profile {
+        Some(profile) => audit_profile_refusal(kms, user, issuer, profile, e),
+        None => e,
+    };
+    let enforce_profile = |certificate: &X509| {
+        profile
+            .map_or(Ok(()), |profile| profile.check_certificate(certificate))
+            .map_err(refuse)
+    };
+    if let Subject::X509Req(_, csr) = subject {
+        // RFC 2986 §3: the requester must prove possession of the private key
+        let invalid_csr = |error: &dyn std::fmt::Display| {
+            KmsError::Kmip21Error(
+                ErrorReason::Invalid_CSR,
+                format!("Certify: invalid certificate request: {error}"),
+            )
+        };
+        let public_key = csr.public_key().map_err(|e| invalid_csr(&e))?;
+        if !csr.verify(&public_key).map_err(|e| invalid_csr(&e))? {
+            return Err(invalid_csr(&"the signature does not verify"));
+        }
+        if profile.is_some() {
+            // `Certify` copies every CSR extension into the certificate: only vetted ones pass.
+            check_requested_extensions(&csr.to_der()?).map_err(refuse)?;
+        }
+    }
     // recover the attributes
     let mut attributes = request.attributes.unwrap_or_default();
     // Set the object type
@@ -78,8 +120,11 @@ pub(crate) async fn build_and_sign_certificate(
     // Create a new Asn1Time object for the current time
     let now = Asn1Time::days_from_now(0).context("could not get a date in ASN.1")?;
     // retrieve the number of days for the validity of the certificate
-    let mut number_of_days =
-        u32::try_from(attributes.remove_validity_days(vendor_id).unwrap_or(365))?;
+    let requested_days = attributes.remove_validity_days(vendor_id);
+    let mut number_of_days = match profile {
+        Some(profile) => profile.validity_days(requested_days).map_err(refuse)?,
+        None => u32::try_from(requested_days.unwrap_or(365))?,
+    };
 
     // the number of days cannot exceed that of the issuer certificate
     if let Some(issuer_not_after) = issuer.not_after() {
@@ -137,7 +182,9 @@ pub(crate) async fn build_and_sign_certificate(
         IssuerKey::Local(key) => {
             // The digest must match the *issuer's signing key* type, not the subject key.
             x509_builder.sign(key, x509_signing_digest(key))?;
-            x509_builder.build()
+            let certificate = x509_builder.build();
+            enforce_profile(&certificate)?;
+            certificate
         }
         IssuerKey::Oracle(key) => {
             // HSM key: OpenSSL serialises the certificate with a throwaway key, the HSM then
@@ -147,6 +194,8 @@ pub(crate) async fn build_and_sign_certificate(
                 x509_builder.sign(&placeholder, MessageDigest::sha256())?;
                 x509_builder.build()
             };
+            // before the HSM signs anything
+            enforce_profile(&draft)?;
             Box::pin(sign_certificate_with_oracle(kms, key, &draft)).await?
         }
     };
@@ -195,6 +244,44 @@ pub(crate) async fn build_and_sign_certificate(
         tags,
         attributes,
     ))
+}
+
+/// Record the refusal of a certificate by the issuance profile of its issuer, in the audit store
+/// when enabled and in the log, and hand `error` back to the caller.
+fn audit_profile_refusal(
+    kms: &KMS,
+    user: &UserId,
+    issuer: &Issuer<'_>,
+    profile: &CertTemplate,
+    error: KmsError,
+) -> KmsError {
+    let reason = log_safe(&error.to_string());
+    warn!(
+        "certify audit: `{user}` refused by the issuance profile `{}` of issuer {}: {reason}",
+        profile.name,
+        issuer.unique_identifier()
+    );
+    if let Some(store) = &kms.audit_store {
+        let draft = AuditEventDraft::build(
+            &RequestAuditContext {
+                timestamp: audit_now(),
+                user: user.to_string(),
+                client_ip: None,
+                duration_ms: 0,
+                request_id: Some(Uuid::new_v4()),
+            },
+            OperationAuditContext {
+                operation: "CertifyProfileRefusal".to_owned(),
+                object_uid: Some(issuer.unique_identifier().to_string()),
+                algorithm: None,
+            },
+            AuditResult::Failure(reason),
+        );
+        if !store.enqueue(std::iter::once(draft)) {
+            error!("certify audit: the profile refusal event could not be queued");
+        }
+    }
+    error
 }
 
 /// RFC 9881 (ML-DSA) / RFC 9935 (ML-KEM): extract the KMIP `CryptographicAlgorithm` from a
@@ -358,7 +445,7 @@ fn inject_server_crl_dp(
         return Ok(false);
     };
     // Only inject for non-self-signed certificates (issuer has a CA certificate).
-    let Issuer::PrivateKeyAndCertificate(issuer_id, _, _) = issuer else {
+    let Issuer::PrivateKeyAndCertificate(issuer_id, ..) = issuer else {
         return Ok(false);
     };
     let crl_url = format!(

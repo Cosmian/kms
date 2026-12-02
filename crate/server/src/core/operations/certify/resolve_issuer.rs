@@ -22,6 +22,7 @@ use super::{
     issuer::{Issuer, IssuerKey},
     rfc9935,
     subject::Subject,
+    template::CertTemplate,
 };
 use crate::{
     core::{
@@ -143,11 +144,60 @@ pub(crate) async fn get_issuer<'a>(
             issuer_private_key.object().attributes().ok(),
         )?,
     }
+    let profile = Box::pin(issuer_profile(
+        kms,
+        &issuer_private_key,
+        &[issuer_certificate.id()],
+    ))
+    .await?;
     Ok(Issuer::PrivateKeyAndCertificate(
         UniqueIdentifier::TextString(issuer_certificate.id().to_owned()),
         issuer_key,
         issuer_x509,
+        profile,
     ))
+}
+
+/// The issuance profile bound to the tags of the issuer private key, of the certificates
+/// `certificate_ids` and of the certificate linked from the key (`[issuer_profiles]`, or the CA
+/// key label of a Vault PKI mount), if any.
+///
+/// # Errors
+/// Fails closed: when the tags cannot be read, or select two different profiles.
+async fn issuer_profile(
+    kms: &KMS,
+    private_key: &ObjectWithMetadata,
+    certificate_ids: &[&str],
+) -> KResult<Option<Arc<CertTemplate>>> {
+    let profiles = &kms.params.issuer_profiles;
+    if profiles.is_empty() {
+        return Ok(None);
+    }
+    // The binding must not depend on the certificate the caller names: a copy of the CA
+    // certificate imported untagged would lift it. The certificate linked from the key counts too.
+    let linked = private_key
+        .attributes()
+        .get_link(LinkType::CertificateLink)
+        .map(|id| id.to_string());
+    let uids = std::iter::once(private_key.id())
+        .chain(certificate_ids.iter().copied())
+        .chain(linked.as_deref());
+    let mut found: Option<&Arc<CertTemplate>> = None;
+    for uid in uids {
+        for tag in kms.database.retrieve_tags(uid).await? {
+            let Some(profile) = profiles.get(&tag) else {
+                continue;
+            };
+            if let Some(other) = found.filter(|other| other.name != profile.name) {
+                return Err(KmsError::InvalidRequest(format!(
+                    "Certify: the tags of the issuer select two issuance profiles ('{}' and '{}')",
+                    other.name, profile.name
+                )));
+            }
+            found = Some(profile);
+        }
+    }
+    Ok(found.cloned())
 }
 
 /// Load the issuer signing key: in memory for database keys, by reference for HSM keys
@@ -240,10 +290,13 @@ async fn issuer_for_self_signed_certificate<'a>(
                 user,
             ))
             .await?;
+            let certificate_id = unique_identifier.to_string();
+            let profile = issuer_profile(kms, &private_key, &[&certificate_id]).await?;
             Ok(Issuer::PrivateKeyAndCertificate(
                 unique_identifier.clone(),
                 issuer_key,
                 certificate.clone(),
+                profile,
             ))
         }
         Subject::PublicKeyAndSubjectName(unique_identifier, public_key, subject_name) => {
@@ -285,16 +338,20 @@ async fn issuer_for_self_signed_certificate<'a>(
                 user,
             )
             .await?;
+            let certificate_ids: Vec<&str> = certificate.iter().map(|c| c.id()).collect();
+            let profile = issuer_profile(kms, &private_key, &certificate_ids).await?;
             match certificate {
                 Some(certificate) => Ok(Issuer::PrivateKeyAndCertificate(
                     unique_identifier.clone(),
                     issuer_key,
                     kmip_certificate_to_openssl(certificate.object())?,
+                    profile,
                 )),
                 None => Ok(Issuer::PrivateKeyAndSubjectName(
                     unique_identifier.clone(),
                     issuer_key,
                     subject_name,
+                    profile,
                 )),
             }
         }
@@ -324,6 +381,8 @@ async fn issuer_for_self_signed_certificate<'a>(
                     &keypair_data.private_key_object,
                 )?),
                 subject_name,
+                // the key pair is created by this very Certify: no tag a profile could be bound to
+                None,
             ))
         }
     }

@@ -500,6 +500,11 @@ pub struct ServerParams {
 
     /// SCEP (RFC 8894) parameters.
     pub scep: ScepParams,
+
+    /// Issuance profiles by issuer key / certificate tag (`[issuer_profiles]` and the CA key
+    /// labels of the Vault PKI mounts): every `Certify` / `ReCertify` signed by an issuer
+    /// carrying one of these tags is checked against the profile.
+    pub issuer_profiles: HashMap<String, Arc<CertTemplate>>,
 }
 
 /// Resolved settings for signed audit checkpoints (validated by [`ServerParams::try_from`]).
@@ -887,6 +892,32 @@ impl ServerParams {
             };
         let est_template = resolve_template("est_template", conf.est.template.as_deref())?;
         let scep_template = resolve_template("scep_template", conf.scep.template.as_deref())?;
+        let mut issuer_profiles = HashMap::new();
+        for (tag, name) in &conf.issuer_profiles {
+            if tag.trim().is_empty() {
+                return Err(KmsError::ServerError(
+                    "[issuer_profiles]: the issuer tag must not be empty".to_owned(),
+                ));
+            }
+            if let Some(template) =
+                resolve_template(&format!("issuer_profiles.\"{tag}\""), Some(name))?
+            {
+                issuer_profiles.insert(tag.clone(), Arc::new(template));
+            }
+        }
+        for mount in &pki_mounts {
+            if let Some(profile) = &mount.profile
+                && issuer_profiles
+                    .insert(mount.ca_key_label.clone(), Arc::new(profile.clone()))
+                    .is_some()
+            {
+                return Err(KmsError::ServerError(format!(
+                    "the CA key label `{}` of vault PKI mount `{}` is also bound in \
+                     [issuer_profiles]: a CA key has one issuance profile",
+                    mount.ca_key_label, mount.name
+                )));
+            }
+        }
         // A shared enrollment secret is an online-guessable credential: refuse empty or very
         // short ones (lockout and the optional rate limiter slow guessing down, they do not
         // make a weak secret safe).
@@ -1276,6 +1307,7 @@ impl ServerParams {
                 allow_renewal_without_challenge: conf.scep.allow_renewal_without_challenge,
                 template: scep_template,
             },
+            issuer_profiles,
         };
 
         // Cross-field validation: force_default_username=true collapses all identities to a

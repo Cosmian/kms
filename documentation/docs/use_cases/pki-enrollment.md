@@ -194,6 +194,41 @@ A violation is answered with HTTP `422` (EST) or a `badRequest` reply (SCEP).
 `subject_cn_regex` (or `allow_any_identity = true`); the server refuses to start otherwise. The
 enrollment secret authenticates a class of devices, not the name a device asks for.
 
+### Profiles on every `Certify`
+
+A template is not limited to EST and SCEP. Bind it to a CA with `[issuer_profiles]`: the key is a
+tag of the CA private key (or of the certificate linked from it), the value a `[templates.<name>]` section.
+
+```toml
+[issuer_profiles]
+web-ca = "web"
+```
+
+Every certificate signed by that CA is then checked against the template, whichever path asks
+for it: `Certify` (key pair, public key or CSR), `ReCertify`, the auto-rotation of a certificate,
+the EST and SCEP enrollments, and the Vault-compatible `sign-intermediate` route. The check reads
+the CSR (or the requested extensions) and the signed certificate: key type and size, EKUs
+(`extendedKeyUsage` is required unless the template lists `anyExtendedKeyUsage`), subject and SAN
+patterns, `basicConstraints` `CA:TRUE` and `keyUsage` `keyCertSign` (refused unless
+`allow_ca = true`), and the validity. A validity above `max_validity_days` is refused, and a
+request without validity gets `default_validity_days`. A refusal is an invalid-request error
+naming the violated constraint, and is recorded in the audit trail as a
+`CertifyProfileRefusal` event naming the CA. A CA without a tag is unconstrained, exactly as
+before. Tags selecting two different profiles are refused, and the Vault PKI mounts carry their
+own profile (a mount `ca_key_label` cannot also be an `[issuer_profiles]` key).
+
+`Certify` from a CSR verifies the CSR signature (proof of possession, RFC 2986 §3) whether or not a
+profile is bound, and refuses a CSR that does not verify. A caller that holds no CSR (for example a
+protocol front end that receives a public key and a subject) does not need a placeholder CSR:
+`Certify` accepts a registered public key plus a subject name, and the profile applies to it
+exactly as to a CSR.
+
+Adding a profile to a CA also applies to the renewal (`ReCertify`, auto-rotation) of the
+certificates it already signed: a certificate that does not comply is no longer renewed, and the
+renewal gets `default_validity_days`. A profile-bound CA signs RSA, EC and Ed25519 subject keys
+only. A profile with `allow_ca = true` does not limit the CA certificates it signs (no
+`pathLenConstraint` check): the Vault PKI mounts inject `pathlen:0` themselves.
+
 ## Security model
 
 Protocol-specific notes are on the [EST](pki-enrollment-est.md#security-notes) and

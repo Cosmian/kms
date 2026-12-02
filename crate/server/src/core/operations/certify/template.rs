@@ -1,9 +1,11 @@
-//! Per-endpoint certificate templates.
+//! Certificate issuance profiles.
 //!
-//! A [`CertTemplate`] constrains what a CSR submitted through an automated enrollment
-//! protocol (EST RFC 7030, SCEP RFC 8894) may obtain: key type and size, Extended Key
-//! Usages, Subject / SAN patterns and validity. `certify()` itself forwards a CSR as-is,
-//! so these checks MUST run before the `Certify` request is built.
+//! A [`CertTemplate`] is the single profile type constraining what an issuer may sign: key type
+//! and size, Extended Key Usages, Subject / SAN patterns, CA capability and validity. It is
+//! enforced on EST (RFC 7030) and SCEP (RFC 8894) CSRs through [`CertTemplate::apply`], and,
+//! when it is bound to an issuer key (`[issuer_profiles]`, or a Vault PKI mount's CA key), on
+//! every certificate `Certify` / `ReCertify` signs through [`CertTemplate::check_certificate`].
+//! A Vault PKI mount's policy resolves to a `CertTemplate` too (see `pki_mount`).
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::kmip_2_1::kmip_attributes::Attributes,
@@ -12,14 +14,14 @@ use cosmian_kms_server_database::reexport::{
 use openssl::{
     nid::Nid,
     pkey::{Id, PKey, Public},
-    x509::X509Req,
+    x509::{X509NameRef, X509Ref, X509Req},
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use x509_parser::{
     cri_attributes::ParsedCriAttribute,
     extensions::GeneralName,
-    prelude::{FromDer, ParsedExtension, X509CertificationRequest},
+    prelude::{FromDer, ParsedExtension, X509Certificate, X509CertificationRequest},
 };
 
 use crate::{error::KmsError, result::KResult};
@@ -48,7 +50,11 @@ const ALLOWED_CSR_EXTENSIONS: &[Nid] = &[
     Nid::EXT_KEY_USAGE,
 ];
 
-/// Issuance policy applied to CSRs received through one enrollment endpoint.
+/// Accepted values of `allowed_algorithms` (EC curves are in their canonical form).
+pub(crate) const ALGORITHMS: &[&str] = &["rsa", "prime256v1", "secp384r1", "secp521r1", "ed25519"];
+
+/// Issuance profile applied to the certificates of one issuer, or to the CSRs received through
+/// one enrollment endpoint.
 ///
 /// Regular expressions are **anchored** (`^(?:pattern)$`) before use, so a pattern must
 /// describe the full value.
@@ -62,13 +68,19 @@ pub struct CertTemplate {
     /// Accepted EC curves (e.g. `prime256v1`, `secp384r1`). Must not be empty; the default is
     /// the NIST P-256/P-384/P-521 set.
     pub allowed_ec_curves: Vec<String>,
+    /// Accepted key algorithms among `rsa`, `prime256v1`, `secp384r1`, `secp521r1` and
+    /// `ed25519`. Empty (the default) accepts RSA and the `allowed_ec_curves`; `ed25519` is
+    /// accepted only when listed here.
+    pub allowed_algorithms: Vec<String>,
     /// Accepted / injected Extended Key Usages, dotted OIDs or names such as `clientAuth`.
     /// Must not be empty; the default is `clientAuth`. When the CSR requests none, these are
-    /// injected in the certificate.
+    /// injected in the certificate. A certificate without any EKU is refused (an issuer
+    /// profile cannot let a certificate be valid for every purpose), unless it is a CA
+    /// certificate and `allow_ca` is set, or `anyExtendedKeyUsage` is listed (no constraint).
     pub allowed_ekus: Vec<String>,
     /// Upper bound on the certificate validity, in days.
     pub max_validity_days: u32,
-    /// Validity used when the enrollment protocol carries no requested validity.
+    /// Validity used when the request carries no requested validity.
     pub default_validity_days: u32,
     /// Regular expression every subject `CN` must match.
     pub subject_cn_regex: Option<String>,
@@ -81,13 +93,22 @@ pub struct CertTemplate {
     /// not define the UPN; it is used by Windows MDM client certificates); without it, UPN SANs
     /// are refused.
     pub san_upn_regex: Option<String>,
+    /// Regular expression every URI SAN must match. When set (or when
+    /// `san_uri_trust_domains` is), a certificate must carry at least one URI SAN.
+    pub san_uri_regex: Option<String>,
+    /// SPIFFE trust domains every URI SAN must belong to (`spiffe://<domain>/...`).
+    pub san_uri_trust_domains: Vec<String>,
     /// Accept any subject CN. A template must either set `subject_cn_regex` or opt in
     /// explicitly with `allow_any_identity = true`: the enrollment secret authenticates the
     /// device class, not the name it asks for. When `true`, the `serialNumber`, `UID` and
     /// `emailAddress` subject attributes (which relying parties may use to identify a user) are
-    /// accepted too, and, if no `san_*_regex` is set, any SAN (including iPAddress and URI,
-    /// which have no pattern and are otherwise always refused).
+    /// accepted too, and, if no `san_*_regex` is set, any SAN (including iPAddress and URI
+    /// without `san_uri_*`, which have no pattern and are otherwise always refused).
     pub allow_any_identity: bool,
+    /// Let the issuer sign CA certificates (`basicConstraints` `CA:TRUE`, `keyCertSign`,
+    /// `cRLSign`). Refused by default: a profile bound to an issuer is for end-entity
+    /// certificates.
+    pub allow_ca: bool,
 }
 
 impl Default for CertTemplate {
@@ -98,6 +119,7 @@ impl Default for CertTemplate {
             allowed_ec_curves: ["prime256v1", "secp384r1", "secp521r1"]
                 .map(str::to_owned)
                 .to_vec(),
+            allowed_algorithms: vec![],
             allowed_ekus: vec!["clientAuth".to_owned()],
             max_validity_days: 365,
             default_validity_days: 90,
@@ -105,7 +127,10 @@ impl Default for CertTemplate {
             san_dns_regex: None,
             san_email_regex: None,
             san_upn_regex: None,
+            san_uri_regex: None,
+            san_uri_trust_domains: vec![],
             allow_any_identity: false,
+            allow_ca: false,
         }
     }
 }
@@ -189,14 +214,15 @@ pub(crate) fn ensure_extension_requests_readable(
     Ok(())
 }
 
-/// Result of parsing the interesting extension requests of a CSR.
+/// Result of parsing the interesting extensions of a CSR or of a certificate.
 #[derive(Default, Debug)]
-struct CsrRequests {
+pub(crate) struct CsrRequests {
     ekus: Option<Vec<String>>,
     dns: Vec<String>,
     emails: Vec<String>,
     upns: Vec<String>,
-    /// SAN entries of a type for which the template has no pattern (URI, IP, …).
+    uris: Vec<String>,
+    /// SAN entries of a type for which the template has no pattern (IP, …).
     other_san_types: Vec<&'static str>,
 }
 
@@ -225,11 +251,15 @@ fn upn_from_other_name(value: &[u8]) -> Option<String> {
 fn parse_csr_requests(csr_der: &[u8]) -> KResult<CsrRequests> {
     let (_, csr) = X509CertificationRequest::from_der(csr_der)
         .map_err(|e| invalid(format!("invalid CSR: {e}")))?;
+    collect_requests(csr.requested_extensions().into_iter().flatten())
+}
+
+/// EKUs and SANs carried by `extensions`.
+fn collect_requests<'a>(
+    extensions: impl Iterator<Item = &'a ParsedExtension<'a>>,
+) -> KResult<CsrRequests> {
     let mut out = CsrRequests::default();
-    let Some(exts) = csr.requested_extensions() else {
-        return Ok(out);
-    };
-    for ext in exts {
+    for ext in extensions {
         match ext {
             ParsedExtension::ExtendedKeyUsage(eku) => {
                 let list = out.ekus.get_or_insert_with(Vec::new);
@@ -257,6 +287,7 @@ fn parse_csr_requests(csr_der: &[u8]) -> KResult<CsrRequests> {
                     match gn {
                         GeneralName::DNSName(d) => out.dns.push((*d).to_owned()),
                         GeneralName::RFC822Name(e) => out.emails.push((*e).to_owned()),
+                        GeneralName::URI(u) => out.uris.push((*u).to_owned()),
                         GeneralName::OtherName(oid, value)
                             if nid_of(&oid.to_id_string()) == Nid::MS_UPN =>
                         {
@@ -344,6 +375,7 @@ impl CertTemplate {
             &self.san_dns_regex,
             &self.san_email_regex,
             &self.san_upn_regex,
+            &self.san_uri_regex,
         ]
         .into_iter()
         .flatten()
@@ -354,6 +386,31 @@ impl CertTemplate {
         }
         for e in &self.allowed_ekus {
             eku_to_oid(e)?;
+        }
+        for algorithm in &self.allowed_algorithms {
+            if !ALGORITHMS.contains(&canonical_curve(algorithm).as_str()) {
+                return Err(invalid(format!(
+                    "template '{}': unknown algorithm '{algorithm}' (one of {})",
+                    self.name,
+                    ALGORITHMS.join(", ")
+                )));
+            }
+        }
+        for domain in &self.san_uri_trust_domains {
+            if domain.is_empty()
+                || !domain
+                    .bytes()
+                    .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-' | b'_'))
+                || domain.starts_with('.')
+                || domain.ends_with('.')
+                || domain.contains("..")
+            {
+                return Err(invalid(format!(
+                    "template '{}': invalid trust domain '{domain}' (lower-case letters, digits, \
+                     '.', '-' and '_' only)",
+                    self.name
+                )));
+            }
         }
         if self.allowed_ekus.is_empty() || self.allowed_ec_curves.is_empty() {
             return Err(invalid(format!(
@@ -395,7 +452,7 @@ impl CertTemplate {
 
     /// Validate `csr` against this template. Returns `KmsError::InvalidRequest` (HTTP 422)
     /// describing the first violation, or the requests parsed from the CSR.
-    fn validate_csr(&self, csr: &X509Req) -> KResult<CsrRequests> {
+    pub(crate) fn validate_csr(&self, csr: &X509Req) -> KResult<CsrRequests> {
         // Proof of possession of the private key (RFC 2986 §3, RFC 7030 §3.4).
         let public_key = csr
             .public_key()
@@ -417,53 +474,79 @@ impl CertTemplate {
         check_requested_extensions(&csr_der)?;
         let requests = parse_csr_requests(&csr_der)?;
         self.check_ekus(requests.ekus.as_deref())?;
-        self.check_subject(csr)?;
+        self.check_subject(csr.subject_name())?;
         self.check_sans(&requests)?;
         Ok(requests)
     }
 
     fn check_public_key(&self, public_key: &PKey<Public>) -> KResult<()> {
-        match public_key.id() {
-            Id::RSA => {
-                let bits = public_key.bits();
-                if bits < self.min_rsa_key_bits {
-                    return Err(invalid(format!(
-                        "RSA key size {bits} is below the template minimum of {}",
-                        self.min_rsa_key_bits
-                    )));
-                }
-            }
-            Id::EC => {
-                let ec = public_key.ec_key()?;
-                let curve = ec
+        let algorithm = match public_key.id() {
+            Id::RSA => "rsa".to_owned(),
+            Id::ED25519 => "ed25519".to_owned(),
+            Id::EC => canonical_curve(
+                public_key
+                    .ec_key()?
                     .group()
                     .curve_name()
-                    .ok_or_else(|| invalid("EC key uses explicit (unnamed) curve parameters"))?;
-                let name = curve.short_name()?;
-                let wanted = canonical_curve(name);
+                    .ok_or_else(|| invalid("EC key uses explicit (unnamed) curve parameters"))?
+                    .short_name()?,
+            ),
+            other => {
+                return Err(invalid(format!(
+                    "public key type {other:?} is not accepted by the template (RSA, EC or \
+                     Ed25519 only)"
+                )));
+            }
+        };
+        if if self.allowed_algorithms.is_empty() {
+            algorithm == "ed25519"
+        } else {
+            !self
+                .allowed_algorithms
+                .iter()
+                .any(|a| canonical_curve(a) == algorithm)
+        } {
+            return Err(invalid(format!(
+                "public key algorithm '{algorithm}' is not allowed by the template"
+            )));
+        }
+        match public_key.id() {
+            Id::RSA if public_key.bits() < self.min_rsa_key_bits => Err(invalid(format!(
+                "RSA key size {} is below the template minimum of {}",
+                public_key.bits(),
+                self.min_rsa_key_bits
+            ))),
+            Id::EC
                 if !self
                     .allowed_ec_curves
                     .iter()
-                    .any(|c| canonical_curve(c) == wanted)
-                {
-                    return Err(invalid(format!(
-                        "EC curve '{name}' is not allowed by the template"
-                    )));
-                }
+                    .any(|c| canonical_curve(c) == algorithm) =>
+            {
+                Err(invalid(format!(
+                    "EC curve '{algorithm}' is not allowed by the template"
+                )))
             }
-            other => {
-                return Err(invalid(format!(
-                    "public key type {other:?} is not accepted for enrollment (RSA or EC only)"
-                )));
-            }
+            _ => Ok(()),
         }
-        Ok(())
+    }
+
+    /// `true` when `anyExtendedKeyUsage` is listed: no EKU constraint.
+    fn allows_any_eku(&self) -> bool {
+        let Ok(any) = oid_string(Nid::ANYEXTENDEDKEYUSAGE) else {
+            return false;
+        };
+        self.allowed_ekus
+            .iter()
+            .any(|e| eku_to_oid(e).is_ok_and(|oid| oid == any))
     }
 
     fn check_ekus(&self, requested: Option<&[String]>) -> KResult<()> {
         let Some(requested) = requested else {
             return Ok(());
         };
+        if self.allows_any_eku() {
+            return Ok(());
+        }
         let allowed = self
             .allowed_ekus
             .iter()
@@ -479,12 +562,12 @@ impl CertTemplate {
         Ok(())
     }
 
-    fn check_subject(&self, csr: &X509Req) -> KResult<()> {
+    fn check_subject(&self, subject: &X509NameRef) -> KResult<()> {
         if !self.allow_any_identity {
             // Attributes that relying parties map to a person or an account are not a device
             // identity: refuse them unless the template opts in.
             for nid in [Nid::SERIALNUMBER, Nid::USERID, Nid::PKCS9_EMAILADDRESS] {
-                if csr.subject_name().entries_by_nid(nid).next().is_some() {
+                if subject.entries_by_nid(nid).next().is_some() {
                     return Err(invalid(format!(
                         "subject attribute {} is not allowed by the template",
                         nid.short_name()?
@@ -497,7 +580,7 @@ impl CertTemplate {
         };
         let re = anchored(pattern)?;
         let mut seen = false;
-        for entry in csr.subject_name().entries_by_nid(Nid::COMMONNAME) {
+        for entry in subject.entries_by_nid(Nid::COMMONNAME) {
             seen = true;
             let cn = entry
                 .data()
@@ -543,13 +626,143 @@ impl CertTemplate {
                 )));
             }
         }
-        if !any_san && let Some(kind) = requests.other_san_types.first() {
+        self.check_uris(&requests.uris)?;
+        let uri_kind = (self.uri_unconstrained() && !requests.uris.is_empty())
+            .then_some("uniformResourceIdentifier");
+        let other = requests.other_san_types.first().copied().or(uri_kind);
+        if !any_san && let Some(kind) = other {
             return Err(invalid(format!(
                 "SAN type {kind} is not allowed by the template (requires allow_any_identity \
                      = true and no san_*_regex)"
             )));
         }
         Ok(())
+    }
+
+    const fn uri_unconstrained(&self) -> bool {
+        self.san_uri_trust_domains.is_empty() && self.san_uri_regex.is_none()
+    }
+
+    /// Check URI SANs against `san_uri_trust_domains` and `san_uri_regex`. A template with
+    /// neither accepts anything here (the generic SAN rule of [`Self::check_sans`] applies).
+    ///
+    /// # Errors
+    /// Names the first offending URI, or the absence of any.
+    pub(crate) fn check_uris(&self, uris: &[String]) -> KResult<()> {
+        if self.uri_unconstrained() {
+            return Ok(());
+        }
+        if uris.is_empty() {
+            return Err(invalid(format!(
+                "template '{}' requires a URI SAN (SPIFFE ID)",
+                self.name
+            )));
+        }
+        let re = self.san_uri_regex.as_deref().map(anchored).transpose()?;
+        for uri in uris {
+            if !self.san_uri_trust_domains.is_empty() {
+                let allowed = uri
+                    .strip_prefix("spiffe://")
+                    .map(|rest| rest.split_once('/').map_or(rest, |(domain, _)| domain))
+                    .is_some_and(|domain| self.san_uri_trust_domains.iter().any(|d| d == domain));
+                if !allowed {
+                    return Err(invalid(format!(
+                        "URI SAN '{uri}' is not in a trust domain allowed by the template '{}'",
+                        self.name
+                    )));
+                }
+            }
+            if re.as_ref().is_some_and(|re| !re.is_match(uri)) {
+                return Err(invalid(format!(
+                    "URI SAN '{uri}' does not match the san_uri_regex of the template '{}'",
+                    self.name
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Validity in days to issue for: the template default when none is `requested`.
+    ///
+    /// # Errors
+    /// Refuses a request outside `1..=max_validity_days`.
+    pub(crate) fn validity_days(&self, requested: Option<i32>) -> KResult<u32> {
+        let Some(days) = requested else {
+            return Ok(self.default_validity_days);
+        };
+        u32::try_from(days)
+            .ok()
+            .filter(|d| (1..=self.max_validity_days).contains(d))
+            .ok_or_else(|| {
+                invalid(format!(
+                    "requested validity of {days} days is outside the 1..={} days allowed by the \
+                     template '{}'",
+                    self.max_validity_days, self.name
+                ))
+            })
+    }
+
+    /// Check a certificate about to be signed: what `Certify` produced, whatever the input
+    /// (CSR, public key, key pair, renewal, extension file).
+    ///
+    /// # Errors
+    /// Names the violated constraint.
+    pub(crate) fn check_certificate(&self, certificate: &X509Ref) -> KResult<()> {
+        self.check_public_key(&certificate.public_key()?)?;
+        let der = certificate.to_der()?;
+        let (_, parsed) = X509Certificate::from_der(&der)
+            .map_err(|e| invalid(format!("certificate cannot be validated: {e}")))?;
+        let (mut is_ca, mut signs_certificates) = (false, false);
+        let (mut key_cert_sign, mut name_constraints) = (false, false);
+        for ext in parsed.extensions() {
+            match ext.parsed_extension() {
+                ParsedExtension::ParseError { .. } => {
+                    return Err(invalid(format!(
+                        "extension {} is not valid DER",
+                        ext.oid.to_id_string()
+                    )));
+                }
+                ParsedExtension::BasicConstraints(bc) => is_ca |= bc.ca,
+                ParsedExtension::KeyUsage(ku) => {
+                    key_cert_sign |= ku.key_cert_sign();
+                    signs_certificates |= ku.key_cert_sign() || ku.crl_sign();
+                }
+                ParsedExtension::NameConstraints(_) => name_constraints = true,
+                _ => {}
+            }
+        }
+        // RFC 5280 §4.2.1.9 (keyCertSign needs cA) and §4.2.1.10 (nameConstraints: CA only)
+        if !is_ca && (key_cert_sign || name_constraints) {
+            return Err(invalid(
+                "keyCertSign and nameConstraints require basicConstraints CA:TRUE".to_owned(),
+            ));
+        }
+        if !self.allow_ca && (is_ca || signs_certificates) {
+            return Err(invalid(format!(
+                "basicConstraints CA:TRUE, keyCertSign and cRLSign are not allowed by the \
+                 template '{}' (allow_ca = false)",
+                self.name
+            )));
+        }
+        let requests = collect_requests(
+            parsed
+                .extensions()
+                .iter()
+                .map(x509_parser::extensions::X509Extension::parsed_extension),
+        )?;
+        if requests.ekus.as_ref().is_none_or(Vec::is_empty)
+            && !(is_ca && self.allow_ca)
+            && !self.allows_any_eku()
+        {
+            return Err(invalid(format!(
+                "the template '{}' requires an extendedKeyUsage extension limited to: {}",
+                self.name,
+                self.allowed_ekus.join(", ")
+            )));
+        }
+        self.check_ekus(requests.ekus.as_deref())?;
+        self.check_subject(certificate.subject_name())?;
+        self.check_sans(&requests)
     }
 
     /// Validate `csr` and write the template-driven issuance controls into the `Certify`

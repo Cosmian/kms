@@ -247,6 +247,7 @@ impl RekeyOperation for CertificateRekey {
             &subject,
             certify_request,
             kms.params.kms_public_url.as_deref(),
+            user,
         ))
         .await?;
 

@@ -299,6 +299,7 @@ pub fn run_configure_wizard() -> KResult<()> {
         est: advanced.est,
         scep: advanced.scep,
         templates: advanced.templates,
+        issuer_profiles: advanced.issuer_profiles,
         default_username: auth_result.default_username,
         force_default_username: auth_result.force_default_username,
         region_role,
