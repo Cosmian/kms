@@ -554,6 +554,24 @@ mod tests {
         assert!(cache.lookup(&hash).is_none(), "should be expired after TTL");
     }
 
+    /// An expired token can be inserted again and is served from the cache with the new value.
+    #[test]
+    fn cache_entry_can_be_reinserted_after_expiry() {
+        let cache = SpireTokenCache::new(1);
+        let hash = compute_hash("reinsert-me");
+        let user = |policies: Vec<String>| SpireAuthenticatedUser {
+            entity: "again".into(),
+            policies,
+        };
+        cache.insert(hash, user(vec![]));
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(cache.lookup(&hash).is_none(), "expired after TTL");
+        cache.insert(hash, user(vec!["p".into()]));
+        let found = cache.lookup(&hash).expect("served after re-insert");
+        assert_eq!(found.entity, "again");
+        assert_eq!(found.policies, vec!["p"]);
+    }
+
     /// Insert, then lookup with a different hash returns None.
     #[test]
     fn cache_lookup_wrong_hash_returns_none() {
