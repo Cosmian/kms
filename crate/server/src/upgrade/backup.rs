@@ -234,6 +234,10 @@ fn mysql_args(url: &Url) -> KResult<(Vec<String>, String, Option<Zeroizing<Strin
         };
         args.push(format!("--{flag}={value}"));
     }
+    // The mysql client treats `localhost` as a Unix socket and ignores --port; sqlx uses TCP.
+    if !args.iter().any(|a| a.starts_with("--socket=")) {
+        args.push("--protocol=TCP".to_owned());
+    }
     let password = url.password().map(decode).transpose()?.map(Zeroizing::new);
     Ok((args, db, password))
 }
@@ -486,6 +490,7 @@ mod tests {
         let (args, db, password) = mysql_args(&url)?;
         assert!(args.contains(&"--ssl-mode=REQUIRED".to_owned()));
         assert!(args.contains(&"--user=kms".to_owned()));
+        assert!(args.contains(&"--protocol=TCP".to_owned()));
         assert_eq!(db, "kms");
         assert_eq!(password.as_deref().map(String::as_str), Some("kms"));
         let bad = Url::parse("mysql://kms@localhost/kms?foo=1")?;

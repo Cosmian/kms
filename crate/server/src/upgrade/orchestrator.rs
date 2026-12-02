@@ -126,6 +126,14 @@ pub(super) async fn run(args: UpgradeArgs) -> KResult<()> {
         );
     }
 
+    // Operator-supplied relative paths mean the shell's cwd: resolve them before the chdir.
+    let explicit_config = args
+        .config
+        .as_deref()
+        .map(std::path::absolute)
+        .transpose()?;
+    let backup_dir = std::path::absolute(&args.backup_dir)?;
+
     // Relative DB paths resolve against the cwd exactly as in the service.
     let working_dir = match unit_property("WorkingDirectory").await?.as_str() {
         "" => PathBuf::from("/"),
@@ -133,7 +141,7 @@ pub(super) async fn run(args: UpgradeArgs) -> KResult<()> {
     };
     std::env::set_current_dir(&working_dir)?;
 
-    let config_path = match args.config.clone() {
+    let config_path = match explicit_config {
         Some(path) => path,
         None => unit_property("Environment")
             .await?
@@ -148,7 +156,6 @@ pub(super) async fn run(args: UpgradeArgs) -> KResult<()> {
         );
     }
     let config_path = std::path::absolute(config_path)?;
-    let backup_dir = std::path::absolute(&args.backup_dir)?;
     let runtime = load_runtime(&config_path)?;
     let db_backup = plan_db_backup(&runtime.db_params, &backup_dir, args.skip_db_backup)?;
 
@@ -311,9 +318,14 @@ fn lock_backup_dir(backup_dir: &Path) -> KResult<File> {
     }
 }
 
+/// Record `phase` on disk, then in memory: a failed save must not make a rollback believe the
+/// upgrade is further along than the journal says.
 async fn set_phase(journal: &mut Journal, session: &Path, phase: Phase) -> KResult<()> {
+    let mut next = journal.clone();
+    next.phase = phase;
+    next.save(session).await?;
     journal.phase = phase;
-    journal.save(session).await
+    Ok(())
 }
 
 async fn execute(

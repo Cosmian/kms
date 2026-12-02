@@ -386,7 +386,8 @@ pub(super) async fn install(format: PackageFormat, file: &Path, downgrade: bool)
         PackageFormat::Rpm => {
             let mut cmd = command("rpm", ["-U"]);
             if downgrade {
-                cmd.arg("--oldpackage");
+                // Same version: the target may have failed before replacing the current package.
+                cmd.args(["--oldpackage", "--replacepkgs"]);
             }
             ("rpm", cmd)
         }
