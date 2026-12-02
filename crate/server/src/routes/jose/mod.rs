@@ -310,3 +310,103 @@ mod lenient_str_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::{ecdsa_der_to_p1363, ecdsa_p1363_to_der};
+
+    /// `(coordinate size, P1363 r || s, DER ECDSA-Sig-Value)` for P-256, P-384 and P-521. Each case
+    /// has a first half with the high bit set (needs a DER sign byte) and a second half with
+    /// leading zero bytes (stripped by DER).
+    fn vectors() -> [(usize, Vec<u8>, Vec<u8>); 3] {
+        [
+            (
+                32,
+                [&[0x80][..], &[0x11; 31], &[0x00, 0x00, 0x7f], &[0x22; 29]].concat(),
+                [
+                    &[0x30, 0x43, 0x02, 0x21, 0x00, 0x80][..],
+                    &[0x11; 31],
+                    &[0x02, 0x1e, 0x7f],
+                    &[0x22; 29],
+                ]
+                .concat(),
+            ),
+            (
+                48,
+                [&[0xff][..], &[0x55; 47], &[0x00, 0x01], &[0x66; 46]].concat(),
+                [
+                    &[0x30, 0x64, 0x02, 0x31, 0x00, 0xff][..],
+                    &[0x55; 47],
+                    &[0x02, 0x2f, 0x01],
+                    &[0x66; 46],
+                ]
+                .concat(),
+            ),
+            (
+                66,
+                [&[0x01][..], &[0x33; 65], &[0x00, 0x80], &[0x44; 64]].concat(),
+                [
+                    &[0x30, 0x81, 0x88, 0x02, 0x42, 0x01][..],
+                    &[0x33; 65],
+                    &[0x02, 0x42, 0x00, 0x80],
+                    &[0x44; 64],
+                ]
+                .concat(),
+            ),
+        ]
+    }
+
+    #[test]
+    fn valid_vectors_are_byte_exact_in_both_directions() {
+        for (n, p1363, der) in vectors() {
+            assert_eq!(ecdsa_p1363_to_der(&p1363).unwrap(), der, "n={n}");
+            assert_eq!(ecdsa_der_to_p1363(&der, n).unwrap(), p1363, "n={n}");
+        }
+    }
+
+    #[test]
+    fn p1363_to_der_rejects_odd_and_empty_input() {
+        for input in [&[][..], &[1, 2, 3]] {
+            assert_eq!(
+                ecdsa_p1363_to_der(input).unwrap_err().to_string(),
+                "P1363 ECDSA signature must have even, non-zero length"
+            );
+        }
+    }
+
+    #[test]
+    fn der_to_p1363_malformed_inputs() {
+        let (n, p1363, der) = vectors().into_iter().next().unwrap();
+
+        let truncated = &der[..der.len() - 1];
+        assert_eq!(
+            ecdsa_der_to_p1363(truncated, n).unwrap_err().to_string(),
+            "Invalid ECDSA DER signature: s value truncated"
+        );
+
+        let mut wrong_tag = der.clone();
+        wrong_tag[0] = 0x31;
+        assert_eq!(
+            ecdsa_der_to_p1363(&wrong_tag, n).unwrap_err().to_string(),
+            "Invalid ECDSA DER signature: bad SEQUENCE tag or too short"
+        );
+
+        // Bytes after the SEQUENCE are ignored.
+        let mut trailing = der;
+        trailing.push(0x00);
+        assert_eq!(ecdsa_der_to_p1363(&trailing, n).unwrap(), p1363);
+
+        // `r` with a redundant leading zero: 33 significant bytes once the sign byte is removed.
+        let non_minimal = [
+            &[0x30, 0x44, 0x02, 0x22, 0x00, 0x00, 0x80][..],
+            &[0x11; 31],
+            &[0x02, 0x1e, 0x7f],
+            &[0x22; 29],
+        ]
+        .concat();
+        assert_eq!(
+            ecdsa_der_to_p1363(&non_minimal, n).unwrap_err().to_string(),
+            "Invalid ECDSA DER signature: r (33) or s (30) exceeds coord_size (32)"
+        );
+    }
+}
