@@ -23,6 +23,7 @@ docker compose -f "${REPO_ROOT}/docker-compose.yml" up -d otel-collector jaeger 
 
 KMS_HTTP_HOST=127.0.0.1
 KMS_HTTP_PORT=$(kms_pick_free_port)
+KMS_URL="http://${KMS_HTTP_HOST}:${KMS_HTTP_PORT}"
 
 OTLP_GRPC_PORT=${OTLP_GRPC_PORT:-${KMS_SLOT_OTEL_GRPC_PORT:-4317}}
 PROM_PORT=${PROM_PORT:-${KMS_SLOT_OTEL_METRICS_PORT:-8889}}
@@ -205,36 +206,6 @@ cleanup() {
   fi
 
   return "$status"
-}
-
-wait_for_kms_listen() {
-  local url="http://${KMS_HTTP_HOST}:${KMS_HTTP_PORT}/kmip/2_1"
-  echo "Waiting for KMS to accept HTTP connections..."
-
-  for _ in {1..240}; do
-    # If the process died early, surface logs.
-    if ! kill -0 "${KMS_PID}" 2>/dev/null; then
-      echo "KMS process exited early. KMS log tail:" >&2
-      if ! tail -n 200 "${LOG_PATH}" >&2; then
-        echo "Failed to read KMS log: ${LOG_PATH}" >&2
-      fi
-      exit 1
-    fi
-
-    # Probe KMIP endpoint with empty JSON body. Any HTTP response code means the server is up.
-    if curl_clean_env -sS -o /dev/null -w "%{http_code}" -X POST "${url}" -H "Content-Type: application/json" -d '{}' 2>/dev/null | grep -Eq '^[0-9]{3}$'; then
-      return 0
-    fi
-
-    sleep 0.5
-  done
-
-  echo "Timed out waiting for KMS to accept HTTP connections." >&2
-  echo "KMS log tail:" >&2
-  if ! tail -n 200 "${LOG_PATH}" >&2; then
-    echo "Failed to read KMS log: ${LOG_PATH}" >&2
-  fi
-  return 1
 }
 
 kmip_post() {
@@ -595,7 +566,7 @@ EOF
 
   KMS_PID=$!
 
-  wait_for_kms_listen
+  kms_wait_ready "${KMS_URL}/kmip/2_1" "${KMS_PID}" "${LOG_PATH}" 120
 
   echo "Creating + activating symmetric keys via KMIP JSON endpoint..."
 

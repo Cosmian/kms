@@ -538,27 +538,28 @@ _warn_system_kms_conf() {
 }
 
 # Wait for a running KMS server to accept HTTP requests.
-# Usage: kms_wait_ready <probe_url> <kms_pid> <log_file> [<timeout_secs>]
+# Usage: kms_wait_ready <probe_url> <kms_pid> <log_file> [<timeout_secs>] [<curl_args...>]
 kms_wait_ready() {
   local probe_url="$1" kms_pid="$2" log_file="$3" timeout="${4:-60}"
+  shift 3
+  if [ $# -gt 0 ]; then shift; fi
   require_cmd curl "curl is required for kms_wait_ready"
   local _i
   for _i in $(seq 1 "$timeout"); do
-    if env -u LD_PRELOAD -u LD_LIBRARY_PATH \
-      curl -sS --max-time 2 -o /dev/null -w "%{http_code}" \
+    if run_isolated curl -sS --max-time 2 -o /dev/null -w "%{http_code}" "$@" \
       -X POST -H "Content-Type: application/json" -d '{}' "$probe_url" 2>/dev/null |
-      grep -Eq '^[0-9]{3}$'; then
+      grep -Eq '^[1-5][0-9]{2}$'; then
       return 0
     fi
     sleep 1
     if ! kill -0 "$kms_pid" 2>/dev/null; then
       echo "ERROR: KMS server process exited early; log:" >&2
-      cat "$log_file" >&2
+      tail -n 200 "$log_file" >&2 2>/dev/null || true
       exit 1
     fi
   done
   echo "ERROR: KMS server did not start in ${timeout}s; log:" >&2
-  cat "$log_file" >&2
+  tail -n 200 "$log_file" >&2 2>/dev/null || true
   exit 1
 }
 
