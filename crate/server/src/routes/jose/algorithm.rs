@@ -424,3 +424,72 @@ pub(crate) const fn cek_size_bytes(enc: JoseEncAlgorithm) -> usize {
         JoseEncAlgorithm::A256GCM => 32,
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::{JoseAlgorithm, JoseEncAlgorithm};
+
+    #[test]
+    fn alg_names_round_trip() {
+        let table = [
+            (JoseAlgorithm::Dir, "dir"),
+            (JoseAlgorithm::RsaOaep, "RSA-OAEP"),
+            (JoseAlgorithm::RsaOaep256, "RSA-OAEP-256"),
+            (JoseAlgorithm::EcdhEs, "ECDH-ES"),
+            (JoseAlgorithm::EcdhEsA128KW, "ECDH-ES+A128KW"),
+            (JoseAlgorithm::EcdhEsA256KW, "ECDH-ES+A256KW"),
+            (JoseAlgorithm::RS256, "RS256"),
+            (JoseAlgorithm::RS384, "RS384"),
+            (JoseAlgorithm::RS512, "RS512"),
+            (JoseAlgorithm::PS256, "PS256"),
+            (JoseAlgorithm::PS384, "PS384"),
+            (JoseAlgorithm::PS512, "PS512"),
+            (JoseAlgorithm::ES256, "ES256"),
+            (JoseAlgorithm::ES384, "ES384"),
+            (JoseAlgorithm::ES512, "ES512"),
+            (JoseAlgorithm::HS256, "HS256"),
+            (JoseAlgorithm::HS384, "HS384"),
+            (JoseAlgorithm::HS512, "HS512"),
+            (JoseAlgorithm::EdDSA, "EdDSA"),
+            (JoseAlgorithm::MLDSA44, "MLDSA44"),
+        ];
+        for (variant, name) in table {
+            assert_eq!(variant.as_str(), name);
+            assert_eq!(variant.to_string(), name);
+            assert_eq!(name.parse::<JoseAlgorithm>(), Ok(variant));
+        }
+    }
+
+    #[test]
+    fn enc_names_round_trip() {
+        let table = [
+            (JoseEncAlgorithm::A128GCM, "A128GCM"),
+            (JoseEncAlgorithm::A192GCM, "A192GCM"),
+            (JoseEncAlgorithm::A256GCM, "A256GCM"),
+        ];
+        for (variant, name) in table {
+            assert_eq!(variant.as_str(), name);
+            assert_eq!(variant.to_string(), name);
+            assert_eq!(name.parse::<JoseEncAlgorithm>(), Ok(variant));
+        }
+    }
+
+    #[test]
+    fn unknown_names_report_the_supported_list() {
+        assert_eq!(
+            "INVALID".parse::<JoseAlgorithm>(),
+            Err(
+                "Unknown JOSE alg identifier 'INVALID'. Supported: dir, RSA-OAEP, RSA-OAEP-256, \
+                 ECDH-ES, ECDH-ES+A128KW, ECDH-ES+A256KW, RS256, RS384, RS512, PS256, PS384, \
+                 PS512, ES256, ES384, ES512, HS256, HS384, HS512, EdDSA, MLDSA44."
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            "A128CBC".parse::<JoseEncAlgorithm>(),
+            Err("Unsupported content-encryption algorithm 'A128CBC'. \
+                 Supported: A128GCM, A192GCM, A256GCM."
+                .to_owned())
+        );
+    }
+}
