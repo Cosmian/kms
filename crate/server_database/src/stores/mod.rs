@@ -15,9 +15,11 @@ pub(crate) use redis::additional_redis_findex_tests;
 pub use redis::redis_master_key_from_password;
 #[cfg(feature = "non-fips")]
 pub(crate) use redis::{REDIS_WITH_FINDEX_MASTER_KEY_LENGTH, RedisWithFindex};
-#[cfg(test)]
-pub(crate) use sql::get_lock_refused;
 pub(crate) use sql::{MySqlPool, PgPool, SqlitePool};
+#[cfg(test)]
+pub(crate) use sql::{
+    PG_MAX_RETRIES, get_lock_refused, is_pg_retryable_error, pg_retry_backoff_ms,
+};
 
 const PGSQL_FILE_QUERIES: &str = include_str!("sql/query.sql");
 const MYSQL_FILE_QUERIES: &str = include_str!("sql/query_mysql.sql");
