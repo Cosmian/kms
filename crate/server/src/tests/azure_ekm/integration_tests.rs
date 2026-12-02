@@ -3,7 +3,7 @@ use std::{collections::HashSet, sync::Arc};
 use actix_web::{body::to_bytes, web::Data};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use cosmian_kms_client_utils::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{CryptographicUsageMask, RevocationReason, RevocationReasonCode},
+    kmip_0::kmip_types::{CryptographicUsageMask, RevocationReason, RevocationReasonCode, State},
     kmip_2_1::{
         extra::tagging::EMPTY_TAGS,
         kmip_attributes::Attributes,
@@ -1075,7 +1075,34 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
             .contains(AZURE_EKM_SYSTEM_TAG)
     );
 
-    // 1b. The rotation-retired gen-0 cannot be destroyed until explicitly revoked.
+    // 1b. The rotated gen-0 stays Active for the 25 h grace period (Azure services still wrap
+    //     with it), then it is rotation-retired and cannot be destroyed until explicitly revoked.
+    let gen0 = kms
+        .database
+        .retrieve_object_arc(aes_keyset)
+        .await?
+        .expect("gen-0 exists");
+    let until_deactivation = gen0
+        .attributes()
+        .deactivation_date
+        .expect("grace deactivation date")
+        - time::OffsetDateTime::now_utc();
+    assert_eq!(gen0.effective_state(), State::Active);
+    assert!(
+        until_deactivation > time::Duration::hours(24)
+            && until_deactivation <= time::Duration::hours(25),
+        "{until_deactivation}"
+    );
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
+            new_attribute: Attribute::DeactivationDate(
+                time::OffsetDateTime::now_utc() - time::Duration::seconds(1),
+            ),
+        },
+        &owner,
+    )
+    .await?;
     let destroy_gen0 = || Destroy {
         unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
         remove: false,
