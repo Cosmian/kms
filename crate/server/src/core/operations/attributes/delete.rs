@@ -141,7 +141,7 @@ pub(crate) async fn delete_attribute(
     }
     if request.current_attribute.is_some() && attributes == attributes_before {
         // KMIP 2.1 §6.1.13: a Current Attribute matching no instance is an error.
-        let reason = if Vec::<Attribute>::from(attributes_before.clone())
+        let reason = if Vec::<Attribute>::from(attributes_before)
             .iter()
             .any(|a| a.tag() == request.current_attribute.as_ref().and_then(Attribute::tag))
         {
@@ -154,7 +154,6 @@ pub(crate) async fn delete_attribute(
             "DeleteAttribute: no matching attribute to delete".to_owned(),
         ));
     }
-    let before_references = attributes.clone();
     if let Some(attribute_references) = request.attribute_references {
         for attribute_reference in attribute_references {
             match attribute_reference {
@@ -261,14 +260,15 @@ pub(crate) async fn delete_attribute(
         }
     }
 
-    if attributes == before_references && attributes == attributes_before {
+    // Deletions only remove fields, so an unchanged set means nothing was deleted at all.
+    if attributes == attributes_before {
         return Err(KmsError::Kmip21Error(
             ErrorReason::Attribute_Not_Found,
             "DeleteAttribute: the attribute is not set on the object".to_owned(),
         ));
     }
     let echoed_attribute =
-        removed_attribute.or_else(|| deleted_attribute(&attributes_before, &attributes));
+        removed_attribute.or_else(|| deleted_attribute(attributes_before, &attributes));
     attributes.last_change_date = Some(time_normalize()?);
 
     let tags = kms.database.retrieve_tags(&id).await?;
@@ -292,10 +292,10 @@ pub(crate) async fn delete_attribute(
 /// KMIP 1.4 §4.16 Table 205 requires a Delete Attribute response to name the
 /// deleted attribute. Diffing the two attribute sets keeps this generic: no
 /// per-tag bookkeeping is needed and it stays correct as new attributes are added.
-fn deleted_attribute(before: &Attributes, after: &Attributes) -> Option<Attribute> {
+fn deleted_attribute(before: Attributes, after: &Attributes) -> Option<Attribute> {
     // Only convert before into attributes list, check after field-by-field or contains
     let after_attributes: Vec<Attribute> = after.clone().into();
-    Vec::<Attribute>::from(before.clone())
+    Vec::<Attribute>::from(before)
         .into_iter()
         .find(|candidate| !after_attributes.contains(candidate))
 }

@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, get,
     web::{Data, Json},
@@ -27,7 +25,7 @@ struct ClusterStatus {
 #[get("/cluster/status")]
 pub(crate) async fn get_cluster_status(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<ClusterStatus>> {
     info!("GET /cluster/status {}", kms.get_user(&req));
     let minimum_heartbeat = time::OffsetDateTime::now_utc()

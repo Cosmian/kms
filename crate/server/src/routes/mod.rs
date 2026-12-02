@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 use actix_files::NamedFile;
 use actix_web::{
@@ -122,7 +122,7 @@ impl actix_web::error::ResponseError for KmsError {
 ///
 /// Registered by `start_kms_server::public_endpoints`, which makes it readable by the Web UI
 /// when it is served from another origin.
-pub(crate) async fn get_version(req: HttpRequest, kms: Data<Arc<KMS>>) -> KResult<Json<String>> {
+pub(crate) async fn get_version(req: HttpRequest, kms: Data<KMS>) -> KResult<Json<String>> {
     info!("GET /version {}", kms.get_user(&req));
     Ok(Json(format!(
         "{} ({})",
@@ -167,7 +167,7 @@ pub(crate) struct HsmInstanceStatus {
 #[get("/hsm/status")]
 pub(crate) async fn get_hsm_status(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<Vec<HsmInstanceStatus>>> {
     info!("GET /hsm/status {}", kms.get_user(&req));
     let instances: Vec<HsmInstanceStatus> = kms
@@ -193,10 +193,7 @@ pub(crate) async fn get_hsm_status(
 /// Get high-level server information: version, FIPS mode, and HSM status.
 /// This endpoint is public (no authentication required) so the UI can query it before login.
 #[get("/server-info")]
-pub(crate) async fn get_server_info(
-    req: HttpRequest,
-    kms: Data<Arc<KMS>>,
-) -> KResult<Json<ServerInfo>> {
+pub(crate) async fn get_server_info(req: HttpRequest, kms: Data<KMS>) -> KResult<Json<ServerInfo>> {
     info!("GET /server-info {}", kms.get_user(&req));
     let fips_mode = !cfg!(feature = "non-fips");
     let hsm_instances: Vec<HsmInstanceStatus> = kms
@@ -237,10 +234,7 @@ pub(crate) async fn get_server_info(
     }))
 }
 
-pub(crate) async fn cli_archive_download(
-    req: HttpRequest,
-    kms: Data<Arc<KMS>>,
-) -> Result<NamedFile> {
+pub(crate) async fn cli_archive_download(req: HttpRequest, kms: Data<KMS>) -> Result<NamedFile> {
     info!("GET /download-cli {}", kms.get_user(&req));
 
     // Path to the actual file on disk you want to serve

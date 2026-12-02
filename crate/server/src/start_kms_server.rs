@@ -1552,7 +1552,7 @@ pub async fn prepare_kms_server(
             )
             .app_data(ui_session_cookie.clone())
             .app_data(login_as_limiter.clone())
-            .app_data(Data::new(kms_server_for_http.clone())) // Set the shared reference to the `KMS` instance.
+            .app_data(Data::from(kms_server_for_http.clone())) // Set the shared reference to the `KMS` instance.
             // 64 MB — realistic maximum for KMIP payloads including wrapped keys and certificates.
             // The previous 10 GB limit allowed unauthenticated clients to exhaust server RAM (DoS).
             .app_data(PayloadConfig::new(64 * 1024 * 1024))
@@ -2712,7 +2712,7 @@ mod tests {
         let allow_origin_of = async |cors: Cors, request: test::TestRequest| {
             let app = test::init_service(
                 App::new()
-                    .app_data(Data::new(kms.clone()))
+                    .app_data(Data::from(kms.clone()))
                     .service(web::scope("/ms_dke").wrap(cors).service(ms_dke::decrypt)),
             )
             .await;
@@ -2891,7 +2891,7 @@ mod tests {
         let auth = TestAuthStack::new(Some(live_auth_verifier().await)).await;
         let app = test::init_service(
             App::new()
-                .app_data(Data::new(Arc::clone(&auth.kms)))
+                .app_data(Data::from(Arc::clone(&auth.kms)))
                 .app_data(Data::new(test_ui_session_cookie()))
                 .route("/test-login", web::post().to(login))
                 .service(web::scope("/ui").service(wrap_native_auth(
@@ -2974,7 +2974,7 @@ mod tests {
 
         let auth = TestAuthStack::new(Some(live_auth_verifier().await)).await;
         let app = test::init_service(
-            App::new().app_data(Data::new(auth.kms.clone())).service(
+            App::new().app_data(Data::from(auth.kms.clone())).service(
                 kv_scope("/v1/kv", kv::configure_routes, true, &auth.stack())
                     .guard(kv::mount_guard("/v1/kv")),
             ),
@@ -3027,7 +3027,7 @@ mod tests {
             .expect("test KMS");
         let app = test::init_service(
             App::new()
-                .app_data(Data::new(kms))
+                .app_data(Data::from(kms))
                 .service(public_endpoints(&["http://ui.example".to_owned()])),
         )
         .await;
@@ -3103,7 +3103,7 @@ mod tests {
         let auth = TestAuthStack::new(None).await;
         let app = test::init_service(
             App::new()
-                .app_data(Data::new(auth.kms.clone()))
+                .app_data(Data::from(auth.kms.clone()))
                 .app_data(Data::new(test_ui_session_cookie()))
                 .route("/login", web::post().to(login))
                 .service(
