@@ -12,6 +12,18 @@ runs:
       shell: bash
       run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
 
+    # dtolnay/rust-toolchain runs `rustup default <tc> --force-non-host`; rustup < 1.28
+    # rejects that flag on `default` (non-fatal there, but it fails the step).
+    # Self-update is disabled on distro-packaged rustup: warn instead of failing.
+    - name: Update rustup if too old
+      shell: bash
+      run: |
+        command -v rustup >/dev/null || exit 0
+        ver=$(rustup --version 2>/dev/null | sed -n 's/^rustup \([0-9]*\.[0-9]*\).*/\1/p')
+        if [[ -n "${ver}" && "$(printf '%s\n1.28\n' "${ver}" | sort -V | head -n1)" != "1.28" ]]; then
+          rustup self update || echo "::warning::rustup ${ver} is too old and cannot self-update; 'rustup default --force-non-host' will log an error"
+        fi
+
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
       with:
