@@ -1,0 +1,38 @@
+use test_kms_server::start_default_test_kms_server_with_multi_crypto_officer_users;
+
+use crate::{
+    error::result::CosmianResult,
+    tests::utils::{load_client_config, run_ckms, run_ckms_expect_error},
+};
+
+#[tokio::test]
+async fn test_support_bundle() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server_with_multi_crypto_officer_users().await;
+    // `cert_owner` is a configured Crypto Officer, `cert_user` is not.
+    let owner = load_client_config("cert_owner.toml", ctx);
+    let user = load_client_config("cert_user.toml", ctx);
+    let dir = tempfile::tempdir()?;
+    let bundle = dir.path().join("bundle.tar.gz");
+    let denied = dir.path().join("denied.tar.gz");
+
+    let stdout = run_ckms(
+        &owner,
+        &[
+            "server",
+            "support-bundle",
+            "--output",
+            &bundle.to_string_lossy(),
+        ],
+    )?;
+    assert!(stdout.contains("Support bundle written to"), "{stdout}");
+    // gzip magic number
+    assert_eq!(std::fs::read(&bundle)?.get(..2), Some(&[0x1f_u8, 0x8b][..]));
+
+    let stderr = run_ckms_expect_error(
+        &user,
+        &["server", "support-bundle", "-o", &denied.to_string_lossy()],
+    )?;
+    assert!(stderr.contains("Crypto Officer"), "{stderr}");
+    assert!(!denied.exists());
+    Ok(())
+}

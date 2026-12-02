@@ -4314,6 +4314,8 @@ Server-related commands
 
 **`query`** [[26.3]](#263-ckms-server-query)  Query server capabilities and metadata (KMIP Query)
 
+**`support-bundle`** [[26.4]](#264-ckms-server-support-bundle)  Download a redacted diagnostic archive for Eviden support
+
 ---
 
 ## 26.1 ckms server version
@@ -4342,6 +4344,19 @@ Query server capabilities and metadata (KMIP Query)
 
 ### Usage
 `ckms server query`
+
+
+---
+
+## 26.4 ckms server support-bundle
+
+Download a redacted diagnostic archive for Eviden support
+
+### Usage
+`ckms server support-bundle [options]`
+### Arguments
+`--output [-o] <OUTPUT>` Path of the `.tar.gz` archive to write
+
 
 
 

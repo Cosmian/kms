@@ -832,6 +832,12 @@ impl KmsClient {
         self.get_no_ttlv("/version", None::<&()>).await
     }
 
+    /// Download the support bundle (`.tar.gz`, secrets removed, identities pseudonymized).
+    /// Requires an active Crypto Officer.
+    pub async fn support_bundle(&self) -> Result<Vec<u8>, KmsClientError> {
+        self.get_bytes("/support/bundle", None::<&()>).await
+    }
+
     /// This operation requests `google_cse` status of the server
     pub async fn google_cse_status(&self) -> Result<StatusResponse, KmsClientError> {
         self.get_no_ttlv("/google_cse/status", None::<&()>).await
