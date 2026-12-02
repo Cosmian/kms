@@ -43,48 +43,22 @@ pub(crate) fn is_aes_256_symmetric_key(
         && owm.attributes().cryptographic_length == Some(256)
 }
 
-/// Idempotently add [`AWS_XKS_SYSTEM_TAG`] to `uid` using an optimistic version-checked
-/// update so concurrent writes or existing tags are never clobbered.
+/// Idempotently add [`AWS_XKS_SYSTEM_TAG`] to `uid` through the version-checked
+/// [`crate::core::KMS::update_tags`], so concurrent writes or existing tags are never clobbered.
 ///
 /// Returns `Ok(true)` when the tag was added, `Ok(false)` when it was already present or the
-/// object disappeared concurrently.
+/// object does not exist.
 pub(crate) async fn stamp_aws_xks_tag(
     kms: &crate::core::KMS,
     uid: &str,
 ) -> crate::result::KResult<bool> {
-    use cosmian_kms_server_database::reexport::cosmian_kms_interfaces::AtomicOperation;
-
-    for _attempt in 0..3 {
-        let Some(owm) = kms.database.retrieve_object(uid).await? else {
-            return Ok(false);
-        };
-        let mut tags = kms.database.retrieve_tags(uid).await?;
-        if !tags.insert(AWS_XKS_SYSTEM_TAG.to_owned()) {
-            return Ok(false);
-        }
-        let mut attributes = owm.attributes().clone();
-        attributes.set_tags(kms.vendor_id(), &tags)?;
-        let mut object = owm.object().clone();
-        if let Ok(object_attributes) = object.attributes_mut() {
-            object_attributes.set_tags(kms.vendor_id(), &tags)?;
-        }
-        let op = match owm.version() {
-            Some(version) => AtomicOperation::UpdateObjectIfVersion((
-                uid.to_owned(),
-                object,
-                attributes,
-                Some(tags),
-                version,
-            )),
-            None => AtomicOperation::UpdateObject((uid.to_owned(), object, attributes, Some(tags))),
-        };
-        match kms.database.atomic(owm.owner_id(), &[op]).await {
-            Ok(_) => return Ok(true),
-            Err(cosmian_kms_server_database::DbError::Conflict(_)) => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(false)
+    let mut added = false;
+    kms.update_tags(uid, |tags| {
+        added = tags.insert(AWS_XKS_SYSTEM_TAG.to_owned());
+        added
+    })
+    .await?;
+    Ok(added)
 }
 
 /// Reserved KMS identity under which every AWS XKS operation is executed.

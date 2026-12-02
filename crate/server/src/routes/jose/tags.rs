@@ -34,11 +34,13 @@ pub(crate) async fn add_tags(
 
     validate_user_tags(&body.tags)?;
 
-    let (uid, mut all_tags) =
-        fetch_all_tags(&kms, &kid, &user, KmipOperation::AddAttribute).await?;
-    all_tags.extend(body.tags.into_iter());
-
-    persist_tags(&kms, &uid, &all_tags).await?;
+    let uid = authorize_tag_change(&kms, &kid, &user, KmipOperation::AddAttribute).await?;
+    let all_tags = update_tags(&kms, &uid, |tags| {
+        let before = tags.len();
+        tags.extend(body.tags.iter().cloned());
+        tags.len() != before
+    })
+    .await?;
 
     Ok(Json(tags_response(kid, all_tags)))
 }
@@ -63,12 +65,14 @@ pub(crate) async fn remove_tags(
 
     validate_user_tags(&body.tags)?;
 
-    let (uid, mut all_tags) =
-        fetch_all_tags(&kms, &kid, &user, KmipOperation::DeleteAttribute).await?;
+    let uid = authorize_tag_change(&kms, &kid, &user, KmipOperation::DeleteAttribute).await?;
     let to_remove: HashSet<String> = body.tags.into_iter().collect();
-    all_tags.retain(|t| !to_remove.contains(t));
-
-    persist_tags(&kms, &uid, &all_tags).await?;
+    let all_tags = update_tags(&kms, &uid, |tags| {
+        let before = tags.len();
+        tags.retain(|t| !to_remove.contains(t));
+        tags.len() != before
+    })
+    .await?;
 
     Ok(Json(tags_response(kid, all_tags)))
 }
@@ -146,27 +150,38 @@ async fn fetch_all_tags(
     Ok((uid, tags))
 }
 
-/// Persist `new_all_tags` (the complete set, including system tags) to the DB.
-///
-/// Requires the full `Object` struct that `update_object` needs.  We fetch it
-/// here via `retrieve_object`; this is safe because `fetch_all_tags` already
-/// verified access.
-async fn persist_tags(
+/// Authorize `operation` on `kid` and return the resolved UID.
+async fn authorize_tag_change(
     kms: &KMS,
     kid: &str,
-    new_all_tags: &HashSet<String>,
-) -> Result<(), CryptoApiError> {
-    let owm = kms
-        .database
-        .retrieve_object_arc(kid)
-        .await
-        .map_err(|e| CryptoApiError::from(KmsError::from(e)))?
-        .ok_or_else(|| CryptoApiError::NotFound(format!("Key '{kid}' not found")))?;
+    user: &UserId,
+    operation: KmipOperation,
+) -> Result<String, CryptoApiError> {
+    let owm = Box::pin(retrieve_object_for_operation(
+        ObjectHandle::from(kid),
+        operation,
+        kms,
+        user,
+    ))
+    .await
+    .map_err(CryptoApiError::from)?;
+    Ok(owm.id().to_owned())
+}
 
-    kms.database
-        .update_object(kid, owm.object(), owm.attributes(), Some(new_all_tags))
+/// Apply `edit` to the tags of `uid` with a version-checked write (see [`KMS::update_tags`]):
+/// a `_` system marker stamped concurrently by the server is never erased by this edit.
+async fn update_tags<F>(
+    kms: &KMS,
+    uid: &str,
+    edit: F,
+) -> Result<HashSet<String>, CryptoApiError>
+where
+    F: FnMut(&mut HashSet<String>) -> bool,
+{
+    kms.update_tags(uid, edit)
         .await
-        .map_err(|e| CryptoApiError::from(KmsError::from(e)))
+        .map_err(CryptoApiError::from)?
+        .ok_or_else(|| CryptoApiError::NotFound(format!("Key '{uid}' not found")))
 }
 
 fn tags_response(kid: String, all_tags: HashSet<String>) -> TagsResponse {
@@ -194,7 +209,7 @@ mod tests {
         requests::symmetric_key_create_request,
     };
 
-    use super::fetch_all_tags;
+    use super::{fetch_all_tags, update_tags};
     use crate::{middlewares::UserId, result::KResult, tests::test_utils::test_kms};
 
     /// A user holding only `Encrypt` may read tags but not add or remove them.
@@ -243,6 +258,67 @@ mod tests {
                 .await
                 .unwrap(),
         );
+        Ok(())
+    }
+
+    /// #1544: a REST tag edit must not erase a `_` marker the server stamps between the
+    /// edit's read and its write. The concurrent stamp is injected inside the edit closure,
+    /// so the first write is a stale-version conflict and the retry keeps both tags.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_tag_edit_keeps_concurrently_stamped_system_tag() -> KResult<()> {
+        let kms = test_kms().await?;
+        let alice = UserId::from("alice");
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            ["payments"],
+            false,
+            None,
+        )?;
+        let kid = kms
+            .create(request, &alice)
+            .await?
+            .unique_identifier
+            .to_string();
+
+        let mut calls = 0_u32;
+        let final_tags = update_tags(&kms, &kid, |tags| {
+            calls += 1;
+            if calls == 1 {
+                // Another writer stamps a system marker after this edit read the tags.
+                tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(async {
+                        let owm = kms
+                            .database
+                            .retrieve_object(&kid)
+                            .await
+                            .expect("read")
+                            .expect("key exists");
+                        let mut stamped = kms.database.retrieve_tags(&kid).await.expect("tags");
+                        stamped.insert("_azure_ekm".to_owned());
+                        kms.database
+                            .update_object(&kid, owm.object(), owm.attributes(), Some(&stamped))
+                            .await
+                            .expect("concurrent stamp");
+                    });
+                });
+            }
+            tags.insert("rest-added".to_owned())
+        })
+        .await
+        .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
+
+        assert_eq!(
+            calls, 2,
+            "the stale first write must conflict and be retried"
+        );
+        let stored = kms.database.retrieve_tags(&kid).await?;
+        assert_eq!(stored, final_tags);
+        assert!(stored.contains("_azure_ekm"), "{stored:?}");
+        assert!(stored.contains("rest-added"), "{stored:?}");
+        assert!(stored.contains("payments"), "{stored:?}");
         Ok(())
     }
 }
