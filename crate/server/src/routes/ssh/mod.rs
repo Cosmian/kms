@@ -2,7 +2,7 @@ pub(crate) mod certificate;
 mod storage;
 mod types;
 
-use std::{collections::HashSet, sync::Arc};
+use std::collections::HashSet;
 
 use actix_web::{
     HttpRequest, HttpResponse, get, post, put,
@@ -47,7 +47,7 @@ const PASSWORD_ALPHABET: &[u8; 62] =
 #[put("/v1/ssh/config/ca")]
 pub(crate) async fn configure_ca(
     request: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<ConfigureCaRequest>,
 ) -> KResult<HttpResponse> {
     let user = authenticated_user(&kms, &request)?;
@@ -102,7 +102,7 @@ pub(crate) async fn configure_ca(
 /// (`*` is valid because credentials are never involved); this lets a Web UI hosted on another
 /// origin display it after configuring the CA.
 #[get("/v1/ssh/public_key")]
-pub(crate) async fn get_public_key(kms: Data<Arc<KMS>>) -> KResult<HttpResponse> {
+pub(crate) async fn get_public_key(kms: Data<KMS>) -> KResult<HttpResponse> {
     let configuration = get_ca_configuration(&kms).await?;
     Ok(HttpResponse::Ok()
         .content_type("text/plain; charset=utf-8")
@@ -113,7 +113,7 @@ pub(crate) async fn get_public_key(kms: Data<Arc<KMS>>) -> KResult<HttpResponse>
 #[put("/v1/ssh/roles/{name}")]
 pub(crate) async fn put_role(
     request: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     name: Path<String>,
     body: Json<PutRoleRequest>,
 ) -> KResult<HttpResponse> {
@@ -153,7 +153,7 @@ pub(crate) async fn put_role(
 #[post("/v1/ssh/sign/{role}")]
 pub(crate) async fn sign(
     request: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     role: Path<String>,
     body: Json<SignRequest>,
 ) -> KResult<Json<DataWrapper<SignedKeyData>>> {
@@ -243,7 +243,7 @@ pub(crate) async fn sign(
 #[post("/v1/secrets/password")]
 pub(crate) async fn generate_password(
     request: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     _body: Json<PasswordRequest>,
 ) -> KResult<Json<DataWrapper<PasswordData>>> {
     let user = authenticated_user(&kms, &request)?;
@@ -372,6 +372,8 @@ fn validate_sign_request(body: &SignRequest, policy: &RolePolicy) -> KResult<u64
     reason = "Result-returning tests assert with assert!/assert_eq!"
 )]
 mod tests {
+    use std::sync::Arc;
+
     use actix_web::{
         App, HttpMessage,
         body::{BoxBody, MessageBody},
@@ -611,7 +613,7 @@ mod tests {
         .await?;
 
         let app =
-            actix_test::init_service(App::new().app_data(Data::new(kms)).service(get_public_key))
+            actix_test::init_service(App::new().app_data(Data::from(kms)).service(get_public_key))
                 .await;
         let request = actix_test::TestRequest::get()
             .uri("/v1/ssh/public_key")
@@ -644,7 +646,7 @@ mod tests {
         let kms = crate::tests::test_utils::test_kms().await?;
         let app = actix_test::init_service(
             App::new()
-                .app_data(Data::new(kms))
+                .app_data(Data::from(kms))
                 .service(generate_password),
         )
         .await;
@@ -676,7 +678,7 @@ mod tests {
         let kms = crate::tests::test_utils::test_kms().await?;
         let app = actix_test::init_service(
             App::new()
-                .app_data(Data::new(kms))
+                .app_data(Data::from(kms))
                 .service(generate_password),
         )
         .await;
@@ -708,7 +710,7 @@ mod tests {
         let ca_uid = create_ec_ca(&kms, "admin").await?;
         let app = actix_test::init_service(
             App::new()
-                .app_data(Data::new(kms.clone()))
+                .app_data(Data::from(kms.clone()))
                 .wrap(from_fn(inject_test_user))
                 .service(configure_ca)
                 .service(put_role)
@@ -821,7 +823,7 @@ mod tests {
         let ca_uid = create_ec_ca(&kms, "admin").await?;
         let app = actix_test::init_service(
             App::new()
-                .app_data(Data::new(kms.clone()))
+                .app_data(Data::from(kms.clone()))
                 .wrap(from_fn(inject_test_user))
                 .service(configure_ca),
         )
@@ -854,7 +856,7 @@ mod tests {
         save_role(&kms, &policy()).await?;
         let app = actix_test::init_service(
             App::new()
-                .app_data(Data::new(kms))
+                .app_data(Data::from(kms))
                 .wrap(from_fn(inject_test_user))
                 .service(sign),
         )
@@ -887,7 +889,7 @@ mod tests {
         save_role(&kms, &policy()).await?;
         let app = actix_test::init_service(
             App::new()
-                .app_data(Data::new(kms))
+                .app_data(Data::from(kms))
                 .wrap(from_fn(inject_test_user))
                 .service(sign),
         )
@@ -921,7 +923,7 @@ mod tests {
         save_role(&kms, &policy()).await?;
         let app = actix_test::init_service(
             App::new()
-                .app_data(Data::new(kms))
+                .app_data(Data::from(kms))
                 .wrap(from_fn(inject_test_user))
                 .service(sign),
         )
@@ -946,7 +948,7 @@ mod tests {
         let kms = kms_with_officers(&["admin"]).await?;
         let app = actix_test::init_service(
             App::new()
-                .app_data(Data::new(kms.clone()))
+                .app_data(Data::from(kms.clone()))
                 .wrap(from_fn(inject_test_user))
                 .service(put_role),
         )
@@ -992,7 +994,7 @@ mod tests {
         let kms = kms_with_officers(&["carol"]).await?;
         let app = actix_test::init_service(
             App::new()
-                .app_data(Data::new(kms))
+                .app_data(Data::from(kms))
                 .wrap(from_fn(inject_test_user))
                 .service(generate_password),
         )

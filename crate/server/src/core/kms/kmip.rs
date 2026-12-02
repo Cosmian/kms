@@ -1,20 +1,17 @@
 use cosmian_kms_access::events::EventType;
-use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_operations::{DiscoverVersions, DiscoverVersionsResponse},
-    kmip_2_1::kmip_operations::{
-        Activate, ActivateResponse, AddAttribute, AddAttributeResponse, Certify, CertifyResponse,
-        Create, CreateKeyPair, CreateKeyPairResponse, CreateResponse, CreateSplitKey,
-        CreateSplitKeyResponse, Decrypt, DecryptResponse, DeleteAttribute, DeleteAttributeResponse,
-        DeriveKey, DeriveKeyResponse, Destroy, DestroyResponse, Encrypt, EncryptResponse, Export,
-        ExportResponse, Get, GetAttributes, GetAttributesResponse, GetResponse, Hash, HashResponse,
-        Import, ImportResponse, JoinSplitKey, JoinSplitKeyResponse, Locate, LocateResponse, MAC,
-        MACResponse, MACVerify, MACVerifyResponse, ModifyAttribute, ModifyAttributeResponse,
-        PKCS11, PKCS11Response, Query, QueryResponse, RNGRetrieve, RNGRetrieveResponse, RNGSeed,
-        RNGSeedResponse, ReCertify, ReCertifyResponse, ReKey, ReKeyKeyPair, ReKeyKeyPairResponse,
-        ReKeyResponse, Register, RegisterResponse, Revoke, RevokeResponse, SetAttribute,
-        SetAttributeResponse, Sign, SignResponse, SignatureVerify, SignatureVerifyResponse,
-        Validate, ValidateResponse,
-    },
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::{
+    Activate, ActivateResponse, AddAttribute, AddAttributeResponse, Certify, CertifyResponse,
+    Create, CreateKeyPair, CreateKeyPairResponse, CreateResponse, CreateSplitKey,
+    CreateSplitKeyResponse, Decrypt, DecryptResponse, DeleteAttribute, DeleteAttributeResponse,
+    DeriveKey, DeriveKeyResponse, Destroy, DestroyResponse, Encrypt, EncryptResponse, Export,
+    ExportResponse, Get, GetAttributes, GetAttributesResponse, GetResponse, Hash, HashResponse,
+    Import, ImportResponse, JoinSplitKey, JoinSplitKeyResponse, Locate, LocateResponse, MAC,
+    MACResponse, MACVerify, MACVerifyResponse, ModifyAttribute, ModifyAttributeResponse, PKCS11,
+    PKCS11Response, Query, QueryResponse, RNGRetrieve, RNGRetrieveResponse, RNGSeed,
+    RNGSeedResponse, ReCertify, ReCertifyResponse, ReKey, ReKeyKeyPair, ReKeyKeyPairResponse,
+    ReKeyResponse, Register, RegisterResponse, Revoke, RevokeResponse, SetAttribute,
+    SetAttributeResponse, Sign, SignResponse, SignatureVerify, SignatureVerifyResponse, Validate,
+    ValidateResponse,
 };
 use tracing::Instrument;
 
@@ -169,34 +166,6 @@ impl KMS {
         user: &UserId,
     ) -> KResult<JoinSplitKeyResponse> {
         Box::pin(operations::join_split_key(self, request, user)).await
-    }
-
-    /// This request is used by the client to determine a list of protocol versions
-    /// that is supported by the server.
-    /// The request payload contains an optional list of protocol versions
-    /// that is supported by the client. The protocol versions SHALL be ranked
-    /// in order of preference (highest preference first).
-    // The response payload contains a list of protocol versions that is supported by the server.
-    // The protocol versions are ranked in order of preference (highest preference first).
-    // If the client provides the server with a list of supported protocol versions
-    // in the request payload, the server SHALL return only the protocol versions
-    // that are supported by both the client and server.
-    // The server SHOULD list all the protocol versions supported by both client and server.
-    // If the protocol version specified in the request header is not specified in the request
-    // payload and the server does not support any protocol version specified in the request payload,
-    // the server SHALL return an empty list in the response payload.
-    // If no protocol versions are specified in the request payload,
-    // the server SHOULD simply return all the protocol versions that are supported by the server.
-    pub(crate) async fn discover_versions(
-        &self,
-        request: DiscoverVersions,
-        _user: &str,
-    ) -> DiscoverVersionsResponse {
-        let span = tracing::span!(tracing::Level::ERROR, "discover_versions");
-
-        operations::discover_versions(request)
-            .instrument(span)
-            .await
     }
 
     /// This operation requests the server to perform a decryption operation on

@@ -20,10 +20,7 @@ pub(crate) mod error;
 pub(crate) mod metadata;
 pub(crate) mod types;
 
-use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use actix_web::{
     HttpRequest, HttpResponse,
@@ -242,7 +239,7 @@ enum MetadataTarget {
 /// `vault kv put` / `bao kv put` send `PUT`; `POST` is the documented KV v2 alias.
 async fn put_secret(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     path: Path<String>,
     body: Json<PutSecretRequest>,
 ) -> KvResult<Json<DataWrapper<PutSecretData>>> {
@@ -423,7 +420,7 @@ async fn version_object(
 /// `GET /data/{path}[?version=N]` — read the latest (`N` absent or `0`) or a specific version.
 async fn get_secret(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     path: Path<String>,
     query: Query<VersionQuery>,
 ) -> KvResult<Json<DataWrapper<GetSecretData>>> {
@@ -478,7 +475,7 @@ async fn get_secret(
 /// the underlying object is kept — only `GET` treats it as absent).
 async fn soft_delete_secret(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     path: Path<String>,
 ) -> KvResult<HttpResponse> {
     let kms: &KMS = &kms;
@@ -512,7 +509,7 @@ struct ListQuery {
 /// `GET ?list=true` form, so both are accepted.
 async fn read_or_list_metadata(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     path: Path<String>,
     query: Query<ListQuery>,
 ) -> KvResult<Json<DataWrapper<serde_json::Value>>> {
@@ -637,7 +634,7 @@ fn list_entry_name(prefix: &str, full_path: &str) -> Option<String> {
 /// Only the KV mount answers. Any other path is a 404, which the CLI reads as "KV v1" and which
 /// keeps this scope from claiming anything else under `/v1/sys`.
 async fn mount_preflight(
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     path: Path<String>,
 ) -> KvResult<Json<DataWrapper<MountInfo>>> {
     let mount = &kms.params.kv.mount;
@@ -663,7 +660,7 @@ async fn mount_preflight(
 /// `DELETE /metadata/{path}` — hard-delete every version and the metadata itself.
 async fn hard_delete_path(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     path: Path<String>,
 ) -> KvResult<HttpResponse> {
     let kms: &KMS = &kms;

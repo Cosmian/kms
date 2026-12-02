@@ -842,6 +842,7 @@ Crate path: `crate/server`
 | `info` | `DELETE /events/subscriptions` | `src/routes/events.rs` | - | - |
 | `info` | `POST /events/subscriptions` | `src/routes/events.rs` | - | - |
 | `debug` | `[events] {} delivered to {}` | `src/core/events/dispatcher.rs` | - | - |
+| `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
 
 ### `cosmian_kms_server_database`
 

@@ -20,9 +20,9 @@ pub use object_handle::{HsmUidParts, ObjectHandle};
 pub use stores::{
     AtomicOperation, AuditSink, ChainHead, DestroyedFilter, EventDeadLetterRow,
     EventSubscriptionRow, FindOptions, GCM_MAX_INVOCATIONS, KeyInventoryBucket, ObjectWithMetadata,
-    ObjectsStore, PermissionsStore, SealReason, WriteOutcome,
+    ObjectsStore, PermissionsStore, SealReason, WriteOutcome, extract_serial_hex_from_object,
 };
-pub use user_id::UserId;
+pub use user_id::{EmptyUserId, UserId};
 
 /// Number of seconds in one day — the finest granularity PKCS#11 `CK_DATE` can represent.
 pub const SECS_PER_DAY: i64 = 24 * 3600;

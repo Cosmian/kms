@@ -35,6 +35,7 @@ test("hides only the optional sections the server disables, including nested ite
     expect(keys).toContain("kv-secrets");
     expect(keys).not.toContain("hsm-status");
     expect(keys).not.toContain("fpe");
+    expect(keys).not.toContain("support-bundle");
     expect(menu.find((item) => item.key === "hyperscalers")?.children?.map((item) => item.key)).toEqual(["azure", "aws"]);
     expect(menu.find((item) => item.key === "access-rights")?.children?.map((item) => item.key)).not.toContain(
         "access-rights/crypto-officer",

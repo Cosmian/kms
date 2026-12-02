@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, HttpResponse, delete, post,
     web::{Data, Json, Path},
@@ -59,7 +57,7 @@ use crate::{
 #[post("/keys")]
 pub(crate) async fn create_key(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     body: Json<KeyCreateRequest>,
 ) -> Result<Json<KeyCreateResponse>, CryptoApiError> {
     let user = kms.get_user(&req);
@@ -136,7 +134,7 @@ pub(crate) async fn create_key(
 #[delete("/keys/{kid}")]
 pub(crate) async fn delete_key(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     kid: Path<String>,
 ) -> Result<HttpResponse, CryptoApiError> {
     let user = kms.get_user(&req);
@@ -204,7 +202,7 @@ async fn public_jwk_members(
 // ─── Internal: symmetric key generation ─────────────────────────────────────
 
 async fn generate_symmetric_key(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -266,7 +264,7 @@ async fn generate_symmetric_key(
 // ─── Internal: EC key pair generation ───────────────────────────────────────
 
 async fn generate_ec_key_pair(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -371,7 +369,7 @@ fn rsa_public_usage_from_alg(alg: Option<&str>) -> CryptographicUsageMask {
 }
 
 async fn generate_rsa_key_pair(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -456,7 +454,7 @@ async fn generate_rsa_key_pair(
 // ─── Internal: OKP (Ed25519, X25519 non-FIPS) key pair generation ───────────
 
 async fn generate_okp_key_pair(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -570,7 +568,7 @@ async fn generate_okp_key_pair(
 // ─── Internal: symmetric key import ─────────────────────────────────────────
 
 async fn import_symmetric_key(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -723,7 +721,7 @@ pub(super) async fn policy_checked_import(
 /// bidirectional links (`PublicKeyLink` on the private key, `PrivateKeyLink` on
 /// the public key).
 async fn import_public_key_for_private(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     pkey: &PKey<openssl::pkey::Private>,
     private_key_uid: &str,
@@ -784,7 +782,7 @@ async fn import_public_key_for_private(
 // ─── Internal: EC key import ────────────────────────────────────────────────
 
 async fn import_ec_key(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -958,7 +956,7 @@ async fn import_ec_key(
 // ─── Internal: RSA key import ───────────────────────────────────────────────
 
 async fn import_rsa_key(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -1137,7 +1135,7 @@ fn rsa_public_components(body: &KeyCreateRequest) -> Result<(BigNum, BigNum), Cr
 /// The key is stored as a standalone `PublicKey` (no private-key link, no `jwks` tag: the
 /// KMS does not publish third-party keys). `key_ops` selects the usage mask.
 async fn import_rsa_public_key(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {
@@ -1211,7 +1209,7 @@ async fn import_rsa_public_key(
 // ─── Internal: OKP (Ed25519, X25519 non-FIPS) key import ────────────────────
 
 async fn import_okp_key(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     user: &UserId,
     body: &KeyCreateRequest,
 ) -> Result<KeyCreateResponse, CryptoApiError> {

@@ -173,9 +173,10 @@ Possible values:  `"true", "false"` [default: `"false"`]
 chain so a rotated file that does not start at the genesis can be verified.
 Applies to a single `--path` file only.
 
-`--checkpoint-key <CHECKPOINT_KEY>` PEM public key of the checkpoint signing key (`--audit-signing-key` on the server).
-Verifies every `audit:checkpoint` event: its signature, the head it anchors, and its
-RFC 3161 token. File sources only.
+`--checkpoint-key <CHECKPOINT_KEY>` PEM public key(s) of the checkpoint signing key (`--audit-signing-key` on the server).
+Repeat the flag to accept every key used across signing-key rotations: a checkpoint is
+valid if any key verifies it. Verifies every `audit:checkpoint` event: its signature,
+the head it anchors, and its RFC 3161 token.
 
 `--tsa-ca <TSA_CA>` PEM file with the trusted time-stamping authority CA certificate(s). Without it a
 checkpoint's RFC 3161 token is only checked against the signature it covers, not
@@ -4418,6 +4419,8 @@ Server-related commands
 
 **`query`** [[27.3]](#273-ckms-server-query)  Query server capabilities and metadata (KMIP Query)
 
+**`support-bundle`** [[26.4]](#264-ckms-server-support-bundle)  Download a redacted diagnostic archive for Eviden support
+
 ---
 
 ## 27.1 ckms server version
@@ -4446,6 +4449,19 @@ Query server capabilities and metadata (KMIP Query)
 
 ### Usage
 `ckms server query`
+
+
+---
+
+## 26.4 ckms server support-bundle
+
+Download a redacted diagnostic archive for Eviden support
+
+### Usage
+`ckms server support-bundle [options]`
+### Arguments
+`--output [-o] <OUTPUT>` Path of the `.tar.gz` archive to write
+
 
 
 

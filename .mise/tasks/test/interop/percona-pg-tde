@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+#MISE description="Run Percona pg_tde (PostgreSQL 17 TDE) against the KMS over KMIP"
+#USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="fips" {
+#USAGE   choices "fips" "non-fips"
+#USAGE }
+#USAGE flag "-l --link <link>" env="LINK" help="Linkage type" default="static" {
+#USAGE   choices "static" "dynamic"
+#USAGE }
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
+kms_init_env "${usage_variant:-fips}" "${usage_link:-static}"
+setup_test_logging
+if [ "${CI:-}" != true ]; then
+  docker_ready || skip_test "Docker is not running"
+fi
+require_cmd docker "Docker is required to run the Percona PostgreSQL container."
+require_cmd python3 # free-port picker of kms_server.sh
+IMAGE="$(compose_image percona-pg-tde)"
+
+print_header "Running Percona pg_tde KMIP tests (${VARIANT_NAME})"
+
+HTTP_PORT="$(kms_pick_free_port)"
+KMIP_PORT="$(kms_pick_free_port)"
+CERTS="${MISE_CONFIG_ROOT}/test_data/certificates/client_server"
+KMS_HOST=kmserver.acme.com # the server certificate CN; the container maps it to the Docker host
+CONTAINER="kms-pg-tde-$$"
+PGDATA=/tmp/pgdata
+SECRET=TOPSECRETVALUE
+WORK_DIR="$(mktemp -d)"
+KMS_PID=""
+
+# shellcheck disable=SC2329
+cleanup() {
+  set +e
+  if [ -n "${KMS_PID}" ]; then
+    kill "${KMS_PID}" 2>/dev/null
+    wait "${KMS_PID}" 2>/dev/null
+  fi
+  docker rm -f "${CONTAINER}" >/dev/null 2>&1
+  rm -rf -- "${WORK_DIR:?}"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+# ── KMS ───────────────────────────────────────────────────────────────────────
+# Complete mTLS fixture (HTTPS with client-certificate authentication plus the KMIP socket listener);
+# only scalar values change (rule://test-configs §3).
+set_toml_value() { # <file> <key> <already-quoted-value>
+  grep -qE "^$2 *= " "$1" || print_error "key '$2' missing in $1"
+  sed -E "s|^($2 *= *).*|\1$3|" "$1" >"$1.tmp" && mv "$1.tmp" "$1"
+}
+KMS_TOML="${WORK_DIR}/kms.toml"
+mkdir -p "${WORK_DIR}/workspace"
+cp "${MISE_CONFIG_ROOT}/test_data/configs/server/auth/cert.toml" "${KMS_TOML}"
+set_toml_value "${KMS_TOML}" port "${HTTP_PORT}"
+set_toml_value "${KMS_TOML}" sqlite_path "\"${WORK_DIR}/data\""
+set_toml_value "${KMS_TOML}" root_data_path "\"${WORK_DIR}/workspace\""
+set_toml_value "${KMS_TOML}" socket_server_port "${KMIP_PORT}"
+# The fixture sets google_cse_disable_tokens_validation, which a KMS built without the `insecure` feature refuses.
+kms_build_server --features insecure
+cd "${MISE_CONFIG_ROOT}" # the fixture references its certificates relative to the repository root
+RUST_LOG=info COSMIAN_KMS_CONF="${KMS_TOML}" "$(get_kms_bin)" >"${WORK_DIR}/kms.log" 2>&1 &
+KMS_PID=$!
+if ! wait_for_command 60 grep -q "Socket server listening on 0.0.0.0:${KMIP_PORT}" "${WORK_DIR}/kms.log"; then
+  tail -n 20 "${WORK_DIR}/kms.log" >&2
+  print_error "KMS did not open the KMIP port ${KMIP_PORT}"
+fi
+
+# ── PostgreSQL 17 with pg_tde ─────────────────────────────────────────────────
+# The container user (uid 26) must read the bind-mounted client certificate and key.
+mkdir -p "${WORK_DIR}/certs"
+cp "${CERTS}/ca/ca.crt" "${WORK_DIR}/certs/ca.crt"
+cp "${CERTS}/owner/owner.client.acme.com.crt" "${WORK_DIR}/certs/client.crt"
+cp "${CERTS}/owner/owner.client.acme.com.key" "${WORK_DIR}/certs/client.key"
+chmod 755 "${WORK_DIR}" "${WORK_DIR}/certs"
+chmod 644 "${WORK_DIR}"/certs/*
+
+print_status "Starting ${IMAGE}"
+docker run -d --name "${CONTAINER}" --add-host "${KMS_HOST}:host-gateway" \
+  -v "${WORK_DIR}/certs:/kmip-certs:ro" --entrypoint sleep "${IMAGE}" infinity >/dev/null
+
+pg() { docker exec "${CONTAINER}" "$@"; }
+sql() { pg psql -U postgres -v ON_ERROR_STOP=1 -At -c "$1"; }
+kms_ops() { grep -c "operation(s): \[$1\]" "${WORK_DIR}/kms.log" || true; }
+check() { # check <description> <condition-command...>
+  local what="$1"
+  shift
+  "$@" || print_error "${what}"
+  print_status "OK: ${what}"
+}
+
+pg initdb -D "${PGDATA}" -U postgres --auth=trust >/dev/null
+pg bash -c "echo \"shared_preload_libraries = 'pg_tde'\" >> ${PGDATA}/postgresql.conf"
+pg pg_ctl -D "${PGDATA}" -l /tmp/pg.log -w start >/dev/null
+
+sql "CREATE EXTENSION pg_tde"
+sql "SELECT pg_tde_add_global_key_provider_kmip('kms', '${KMS_HOST}', ${KMIP_PORT}, '/kmip-certs/client.crt', '/kmip-certs/client.key', '/kmip-certs/ca.crt')" >/dev/null
+sql "SELECT pg_tde_create_key_using_global_key_provider('key_01', 'kms')" >/dev/null
+sql "SELECT pg_tde_set_default_key_using_global_key_provider('key_01', 'kms')" >/dev/null
+check "the principal key was registered in the KMS" test "$(kms_ops Register)" -ge 1
+
+sql "CREATE TABLE secrets (id int, s text) USING tde_heap"
+sql "INSERT INTO secrets VALUES (1, '${SECRET}')" >/dev/null
+sql "CREATE TABLE control (id int, s text) USING heap"
+sql "INSERT INTO control VALUES (1, '${SECRET}')" >/dev/null
+sql "CHECKPOINT" >/dev/null
+check "the tde_heap table is reported encrypted" test "$(sql "SELECT pg_tde_is_encrypted('secrets'::regclass)")" = t
+check "the control heap table is not" test "$(sql "SELECT pg_tde_is_encrypted('control'::regclass)")" = f
+tde_file="${PGDATA}/$(sql "SELECT pg_relation_filepath('secrets')")"
+control_file="${PGDATA}/$(sql "SELECT pg_relation_filepath('control')")"
+check "the plaintext is in the unencrypted heap file (control)" pg grep -q "${SECRET}" "${control_file}"
+check "the plaintext is absent from the tde_heap file" bash -c "! docker exec ${CONTAINER} grep -q ${SECRET} ${tde_file}"
+
+# Restart: the principal key is fetched again from the KMS (Get + GetAttributes) to decrypt the table.
+gets_before="$(kms_ops 'Get, GetAttributes')"
+pg pg_ctl -D "${PGDATA}" -m fast -w restart >/dev/null
+check "the table is readable after a restart" test "$(sql "SELECT s FROM secrets WHERE id = 1")" = "${SECRET}"
+check "the restart retrieved the key from the KMS" test "$(kms_ops 'Get, GetAttributes')" -gt "${gets_before}"
+
+# Without the KMS, the principal key is unreachable: the cluster cannot serve the encrypted table.
+kill "${KMS_PID}"
+wait "${KMS_PID}" 2>/dev/null || true
+KMS_PID=""
+if pg pg_ctl -D "${PGDATA}" -m fast -w restart >/dev/null 2>&1 && sql "SELECT s FROM secrets" >/dev/null 2>&1; then
+  print_error "the encrypted table was readable although the KMS was stopped"
+fi
+print_status "OK: the encrypted table is unreadable while the KMS is stopped"
+
+print_success "Percona pg_tde tests completed"

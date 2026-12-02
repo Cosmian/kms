@@ -142,6 +142,7 @@
     "access-rights/crypto-officer": "Crypto Officer",
     "hsm-status": "État du HSM",
     "server-health": "Santé du serveur",
+    "support-bundle": "Archive de support",
     "kv-secrets": "Secrets (KV)",
     "hyperscalers": "Fournisseurs cloud",
     "azure": "Azure",

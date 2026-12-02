@@ -61,6 +61,12 @@ Options:
       --print-default-config
           Serialize the default server configuration as TOML to stdout and exit. This is used to keep the documentation in sync with the Rust struct
 
+      --support-bundle
+          Write a redacted diagnostic archive for Eviden support to
+          ./kms-support-bundle-<UTC timestamp>.tar.gz and exit. Uses this host's configuration
+          and log files; does not start the server, open the database or HSMs, or require a
+          Crypto Officer. Usage: `cosmian_kms [-c kms.toml] --support-bundle`
+
       --hsm-model <HSM_MODEL>
           The HSM model.
           `Thales Luna SA`, `Trustway Proteccio`, `Trustway Crypt2pay`, `Utimaco General Purpose HSM`,
@@ -579,20 +585,21 @@ Options:
 
       --rolling-log-dir <ROLLING_LOG_DIR>
           The directory for daily rolling logs: <rolling_log_name>.YYYY-MM-DD.
-          File logging is disabled unless this option is explicitly set.
-          Suggested paths:
-            Linux: /var/log/
-            Windows: C:\Users\<username>\AppData\Local\Cosmian KMS Server
+          File logging is enabled by default. An empty value (`--rolling-log-dir ""`) disables it.
+          The server disables file logging with a warning when the directory is not writable.
+          Defaults:
+            Linux: /var/log/cosmian
+            Windows: %LOCALAPPDATA%\Cosmian KMS Server
             macOS: ~/Library/Logs/
 
           WARNING: Windows environment variables (e.g. %LOCALAPPDATA%) are NOT
-          expanded. Use the fully-resolved path.
+          expanded in this option. Use the fully-resolved path.
 
           [env: KMS_ROLLING_LOG_DIR=]
 
       --rolling-log-name <ROLLING_LOG_NAME>
           The name of the rolling log file: <rolling_log_name>.YYYY-MM-DD.
-          Defaults to `cosmian_kms` if not set.
+          Defaults to `kms` if not set.
 
           [env: KMS_ROLLING_LOG_NAME=]
 
@@ -1033,8 +1040,9 @@ Options:
           [default: 0]
 
       --audit-signing-key <AUDIT_SIGNING_KEY>
-          UID of the EC private key that signs checkpoints (ECDSA, SHA-256).
+          UID of the private key that signs checkpoints (EC, RSA, Ed25519 or ML-DSA).
 
+          EC keys sign with ECDSA over SHA-256; ML-DSA keys (FIPS 204) sign the raw message.
           Setting it enables checkpoints. The key must be usable for Sign by the server's
           default username (`--default-username`). Verify with `ckms audit verify
           --checkpoint-key <public key PEM>`.

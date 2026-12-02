@@ -32,6 +32,9 @@ export const formatFileSize = (bytes: number): string => {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
+/** Even-length hex string (as enforced by the form rules) to bytes. */
+export const hexToBytes = (hex: string): Uint8Array => Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16));
+
 export const fetchWhoAmI = async (serverUrl: string): Promise<{ user_id: string } | null> => {
     try {
         const kmsUrl = serverUrl + "/ui/whoami";
@@ -265,6 +268,30 @@ export const getNoTTLVRequest = async (path: string, serverUrl: string, timeoutM
     return await response.json();
 };
 
+/** GET `path` and return the raw response bytes (binary downloads such as archives). */
+export const getBytesRequest = async (path: string, serverUrl: string, timeoutMs = 30_000): Promise<Uint8Array> => {
+    const kmsUrl = serverUrl + path;
+
+    const controller = new AbortController();
+    const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
+
+    const response = await fetch(kmsUrl, {
+        method: "GET",
+        credentials: "include",
+        signal: controller.signal,
+        headers: {},
+    });
+
+    clearTimeout(timeoutHandle);
+
+    if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`${response.status}: ${stripHtml(errorText)}`);
+    }
+
+    return new Uint8Array(await response.arrayBuffer());
+};
+
 export const downloadFile = (data: string | Uint8Array, filename: string, mimeType: string) => {
     const blobData =
         data instanceof Uint8Array ? [data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer] : [data];
@@ -282,22 +309,9 @@ export const downloadFile = (data: string | Uint8Array, filename: string, mimeTy
 };
 
 export const saveDecryptedFile = (data: Uint8Array, fileName: string, mimeType: string) => {
-    let url: string;
-    if (mimeType === "application/pdf") {
-        let binary = "";
-        const bytes = new Uint8Array(data);
-        const len = bytes.byteLength;
-        for (let i = 0; i < len; i++) {
-            binary += String.fromCharCode(bytes[i]);
-        }
-        const base64 = btoa(binary);
-        url = "data:application/pdf;base64," + base64;
-    } else {
-        const decoder = new TextDecoder("utf-8");
-        const text = decoder.decode(new Uint8Array(data));
-        const blob = new Blob([text], { type: "application/octet-stream" });
-        url = URL.createObjectURL(blob);
-    }
+    // Raw bytes: decoding as UTF-8 text would corrupt any binary plaintext.
+    const blob = new Blob([new Uint8Array(data)], { type: mimeType === "application/pdf" ? mimeType : "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
     link.download = fileName;

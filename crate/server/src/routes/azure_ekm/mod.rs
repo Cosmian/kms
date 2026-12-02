@@ -146,7 +146,7 @@ pub(crate) async fn get_proxy_info(
     http_req: HttpRequest,
     query: Query<AzureEkmQueryParams>,
     body: Json<ProxyInfoRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     info!(
         "POST /ekm/info api-version={} user={}",
@@ -177,7 +177,7 @@ pub(crate) async fn get_key_metadata(
     key_name: Path<String>,
     query: Query<AzureEkmQueryParams>,
     body: Json<KeyMetadataRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let key_name = key_name.into_inner();
     let user = kms.get_user(&http_req);
@@ -204,7 +204,7 @@ pub(crate) async fn wrap_key(
     key_name: Path<String>,
     query: Query<AzureEkmQueryParams>,
     body: Json<WrapKeyRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let key_name = key_name.into_inner();
     let user = kms.get_user(&http_req);
@@ -236,7 +236,7 @@ pub(crate) async fn unwrap_key(
     key_name: Path<String>,
     query: Query<AzureEkmQueryParams>,
     body: Json<UnwrapKeyRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let key_name = key_name.into_inner();
     let user = kms.get_user(&http_req);

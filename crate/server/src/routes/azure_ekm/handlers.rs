@@ -63,7 +63,7 @@ fn ensure_key_enabled(
 pub(crate) async fn get_key_metadata_handler(
     key_name: String,
     user: UserId,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<HttpResponse> {
     let (owner, lineage) =
         match resolve_key_lineage(&kms, &key_name, &user, &[KmipOperation::Get]).await {
