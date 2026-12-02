@@ -12,11 +12,14 @@ GitHub runs only files placed directly in `.github/workflows/` (subfolders are i
 |`generated-*`|regenerate committed files; only `generated-commit.yml` pushes|`generated-commit.yml`, `generated-docs.yml`, `generated-nix-hashes.yml`, `generated-sbom.yml`|
 |`publish-*`|publish to external registries|`publish-cargo.yml`, `publish-ansible-galaxy.yml`|
 |`perf-*`|benchmarks and profiling|`perf-benchmark.yml`, `perf-flamegraph.yml`|
-|`maint-*`|repository maintenance|`maint-linkcheck.yml`, `maint-cache-cleanup.yml`|
+|`maint-*`|repository maintenance|`maint-linkcheck.yml`, `maint-cache-cleanup.yml`, `maint-rustsec-autofix.yml`|
 
 |Folder|Actions|
 |---|---|
-|`.github/actions/setup/`|`install-mise`, `install-rust`, `setup-nix`, `setup-nix-mise`, `cleanup-runner`, `cache-openssl-buildrs`, `setup-go-kmip`|
+|`.github/actions/setup/`|`install-mise`, `install-rust`, `setup-nix`, `setup-nix-mise`, `cleanup-runner`, `cache-openssl-buildrs`, `setup-go-kmip`, `apt-install`|
+
+Apt installs on GitHub-hosted runners go through `.github/actions/setup/apt-install` (retries when the Ubuntu mirror is mid-sync); never write a bare `apt-get update` in a workflow step.
+
 |`.github/actions/windows/`|`build-static-openssl`, `vs-ninja`|
 |`.github/actions/k8s/`|`docker-login-ghcr`, `setup-helm-minikube`|
 |`.github/actions/release/`|`push-package-cosmian`, `sign-artifacts`|
@@ -112,7 +115,7 @@ Separately, `packaging-kubernetes.yml` runs the full Kubernetes Minikube E2E mat
 
 The DB scoping also applies locally: `mise run test:db:psql`, `test:db:mysql`, `test:db:percona`, `test:db:mariadb` and `test:db:redis` no longer run DB-independent server, crypto and KMIP unit tests. Use `test:db:sqlite` for the full workspace suite.
 
-A nightly failure notifies only the GitHub user who last edited the `main.yml` cron line.
+A nightly failure notifies only the GitHub user who last edited the `main.yml` cron line. `maint-rustsec-autofix.yml` (daily 04:30 UTC) opens one PR for fixable RustSec advisories and reports the ones it cannot fix in the tracking issue "RustSec advisories needing a manual bump".
 
 ### Caches
 
@@ -162,7 +165,7 @@ Publish jobs run on fresh `ubuntu-24.04` runners in the `package-publish` enviro
 
 |Credential|Held by|Never present in|
 |---|---|---|
-|`PAT_TOKEN`|`generated-commit.yml` (last step only), `sync-branches`, dispatch/wait steps|jobs that build, generate docs or hashes, or compile (`prepare-build`, `generate-nix-hashes`, `generate-docs`, `retrieve-sbom`)|
+|`PAT_TOKEN`|`generated-commit.yml` (last step only), `maint-rustsec-autofix.yml` `open-pr` (no checkout), `sync-branches`, dispatch/wait steps|jobs that build, generate docs or hashes, or compile (`prepare-build`, `generate-nix-hashes`, `generate-docs`, `retrieve-sbom`, `maint-rustsec-autofix.yml` `fix`)|
 |`CRATES_IO`|`publish-cargo.yml` `publish` job (environment `crates-io`, `--no-verify`)|`verify` (the compiling `--dry-run`)|
 |`PACKAGE_COSMIAN_SSH_PRIVATE_KEY`|publish jobs in environment `package-publish`|every build, test and Git job|
 
