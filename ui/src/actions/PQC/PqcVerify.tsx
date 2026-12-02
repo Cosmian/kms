@@ -69,16 +69,11 @@ const PqcVerifyForm: React.FC = () => {
                             <FormUploadDragger
                                 beforeUpload={(file) => {
                                     form.setFieldValue("dataFileName", file.name);
-                                    const reader = new FileReader();
-                                    reader.onload = (e) => {
-                                        const arrayBuffer = e.target?.result;
-                                        if (arrayBuffer && arrayBuffer instanceof ArrayBuffer) {
-                                            const bytes = new Uint8Array(arrayBuffer);
-                                            setDataBytes(bytes);
-                                            form.setFieldsValue({ dataFile: bytes });
-                                        }
-                                    };
-                                    reader.readAsArrayBuffer(file);
+                                    void file.arrayBuffer().then((arrayBuffer) => {
+                                        const bytes = new Uint8Array(arrayBuffer);
+                                        setDataBytes(bytes);
+                                        form.setFieldsValue({ dataFile: bytes });
+                                    });
                                     return false;
                                 }}
                                 maxCount={1}
@@ -96,16 +91,11 @@ const PqcVerifyForm: React.FC = () => {
                             <FormUploadDragger
                                 beforeUpload={(file) => {
                                     form.setFieldValue("signatureFileName", file.name);
-                                    const reader = new FileReader();
-                                    reader.onload = (e) => {
-                                        const arrayBuffer = e.target?.result;
-                                        if (arrayBuffer && arrayBuffer instanceof ArrayBuffer) {
-                                            const bytes = new Uint8Array(arrayBuffer);
-                                            setSigBytes(bytes);
-                                            form.setFieldsValue({ signatureFile: bytes });
-                                        }
-                                    };
-                                    reader.readAsArrayBuffer(file);
+                                    void file.arrayBuffer().then((arrayBuffer) => {
+                                        const bytes = new Uint8Array(arrayBuffer);
+                                        setSigBytes(bytes);
+                                        form.setFieldsValue({ signatureFile: bytes });
+                                    });
                                     return false;
                                 }}
                                 maxCount={1}

@@ -32,6 +32,9 @@ export const formatFileSize = (bytes: number): string => {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
+/** Even-length hex string (as enforced by the form rules) to bytes. */
+export const hexToBytes = (hex: string): Uint8Array => Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16));
+
 export const fetchWhoAmI = async (serverUrl: string): Promise<{ user_id: string } | null> => {
     try {
         const kmsUrl = serverUrl + "/ui/whoami";
