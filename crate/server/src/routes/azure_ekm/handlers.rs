@@ -9,7 +9,7 @@ use cosmian_kms_server_database::reexport::{
             KmipOperation,
             kmip_data_structures::KeyMaterial,
             kmip_objects::Object,
-            kmip_operations::{Decrypt, Encrypt, Get},
+            kmip_operations::{Decrypt, Encrypt},
             kmip_types::{
                 CryptographicAlgorithm, CryptographicParameters, LinkType, LinkedObjectIdentifier,
                 UniqueIdentifier,
@@ -70,21 +70,22 @@ pub(crate) async fn get_key_metadata_handler(
             Ok(v) => v,
             Err(reply) => return Ok(reply.into()),
         };
-    let head_uid = lineage
+    let head = lineage
         .last()
-        .map_or(key_name.as_str(), |h| h.id())
-        .to_owned();
-    let get_request = Get {
-        unique_identifier: Some(UniqueIdentifier::TextString(head_uid.clone())),
-        ..Default::default()
-    };
-    match kms.get(get_request, &owner).await {
-        Ok(resp) => {
-            match resp.object {
+        .ok_or_else(|| KmsError::ServerError("Empty key lineage".to_owned()))?;
+    let head_uid = head.id().to_owned();
+    // KMIP `Get` refuses sensitive and non-extractable keys, which EKM never exports: the
+    // metadata is read from the stored key instead.
+    if let Err(reply) = ensure_key_enabled(
+        &key_name,
+        head.effective_state(),
+        EncryptOp::accepted_states(),
+    ) {
+        return Ok(reply.into());
+    }
+    match head.object() {
                 Object::SymmetricKey(_) | Object::PublicKey(_) | Object::PrivateKey(_) => {
-                    let object = resp.object;
-
-                    let key_block = object.key_block()?;
+                    let key_block = head.object().key_block()?;
 
                     let algorithm = key_block.cryptographic_algorithm().ok_or_else(|| {
                         KmsError::ServerError("Cryptographic algorithm not set.".to_owned())
@@ -121,14 +122,23 @@ pub(crate) async fn get_key_metadata_handler(
                                 )
                                 .into());
                             }
-                            let key_material = key_block.key_material()?;
+                            // A server-wrapped private key must be unwrapped to read its modulus.
+                            let unwrapped;
+                            let object = if head.object().is_wrapped() {
+                                unwrapped = kms
+                                    .get_unwrapped(head.id(), head.object(), &owner)
+                                    .await?;
+                                &unwrapped
+                            } else {
+                                head.object()
+                            };
 
                             let (mod_bytes, exp_bytes) =
-                                if let KeyMaterial::TransparentRSAPrivateKey {
+                                if let Ok(KeyMaterial::TransparentRSAPrivateKey {
                                     modulus: m,
                                     public_exponent: Some(pe),
                                     ..
-                                } = key_material
+                                }) = object.key_block()?.key_material()
                                 {
                                     (m.to_bytes_be().1, pe.to_bytes_be().1)
                                 } else {
@@ -155,18 +165,6 @@ pub(crate) async fn get_key_metadata_handler(
                     }
                 }
                 _ => Ok(AzureEkmErrorReply::operation_not_allowed("metadata", &key_name).into()),
-            }
-        }
-        Err(e) => {
-            if (matches!(e, KmsError::ItemNotFound(_)) || e.to_string().contains("not found")) {
-                return Ok(AzureEkmErrorReply::key_not_found(&key_name).into()); // as required by Azure EKM specs
-            }
-            if matches!(e, KmsError::Unauthorized(_)) {
-                return Ok(AzureEkmErrorReply::unauthorized(&key_name).into());
-            }
-            // Otherwise, it's an internal error
-            Ok(AzureEkmErrorReply::internal_error(format!("Failed to retrieve key: {e}")).into())
-        }
     }
 }
 

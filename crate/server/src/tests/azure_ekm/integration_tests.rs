@@ -28,6 +28,7 @@ use crate::{
     middlewares::UserId,
     result::KResult,
     routes::azure_ekm::{
+        error::AzureEkmErrorReply,
         handlers::{get_key_metadata_handler, unwrap_key_handler, wrap_key_handler},
         models::{RequestContext, UnwrapKeyRequest, WrapAlgorithm, WrapKeyRequest},
     },
@@ -949,6 +950,50 @@ async fn test_metadata_follows_rekey_rsa_key_pair() -> KResult<()> {
     Ok(())
 }
 
+/// Wrap `value` (base64url) with the KEK `key` as `user`; returns the wrapped base64url value.
+async fn ekm_wrap(
+    kms: &KMS,
+    user: &UserId,
+    key: &str,
+    alg: &WrapAlgorithm,
+    value: &str,
+) -> Result<String, AzureEkmErrorReply> {
+    let request = WrapKeyRequest {
+        request_context: RequestContext {
+            request_id: Some("test-ekm-wrap".to_owned()),
+            correlation_id: "test-ekm-wrap-corr".to_owned(),
+            pool_name: "test-pool".to_owned(),
+        },
+        alg: alg.clone(),
+        value: value.to_owned(),
+    };
+    wrap_key_handler(kms, key, user, request)
+        .await
+        .map(|response| response.value)
+}
+
+/// Unwrap `value` (base64url) with the KEK `key` as `user`; returns the DEK base64url value.
+async fn ekm_unwrap(
+    kms: &KMS,
+    user: &UserId,
+    key: &str,
+    alg: &WrapAlgorithm,
+    value: &str,
+) -> Result<String, AzureEkmErrorReply> {
+    let request = UnwrapKeyRequest {
+        request_context: RequestContext {
+            request_id: Some("test-ekm-unwrap".to_owned()),
+            correlation_id: "test-ekm-unwrap-corr".to_owned(),
+            pool_name: "test-pool".to_owned(),
+        },
+        alg: alg.clone(),
+        value: value.to_owned(),
+    };
+    unwrap_key_handler(kms, key, user, request)
+        .await
+        .map(|response| response.value)
+}
+
 #[tokio::test]
 async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     use cosmian_kms_access::access::Access;
@@ -968,7 +1013,8 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     let owner = UserId::from("ekm_owner");
 
     // 1. AES named keyset bound via /metadata: gen-1 and gen-2 must be Azure-valid (no '@')
-    //    and keep resolving via `name@latest` while inheriting `_azure_ekm`.
+    //    and keep resolving via `name@latest` while inheriting `_azure_ekm`. Sensitive KEKs
+    //    must work: EKM never exports key material.
     let aes_keyset = "ekm-aes-keyset";
     kms.create(
         symmetric_key_create_request(
@@ -977,7 +1023,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
             256,
             CryptographicAlgorithm::AES,
             EMPTY_TAGS,
-            false,
+            true,
             None,
         )?,
         &owner,
@@ -995,7 +1041,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     let meta_resp = get_key_metadata_handler(
         aes_keyset.to_owned(),
         owner.clone(),
-        Data::new(Arc::clone(&kms)),
+        Data::from(Arc::clone(&kms)),
     )
     .await?;
     assert!(meta_resp.status().is_success());
@@ -1015,6 +1061,24 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         &owner,
     )
     .await?;
+    // Managed HSM (granted `get` only through the grant above) wraps and unwraps with it.
+    let mhsm_user = UserId::from(mhsm);
+    let dek = URL_SAFE_NO_PAD.encode(b"0123456789abcdef");
+    let wrapped = ekm_wrap(&kms, &mhsm_user, aes_keyset, &WrapAlgorithm::A256KWP, &dek)
+        .await
+        .expect("a sensitive AES KEK wraps");
+    assert_eq!(
+        ekm_unwrap(
+            &kms,
+            &mhsm_user,
+            aes_keyset,
+            &WrapAlgorithm::A256KWP,
+            &wrapped
+        )
+        .await
+        .expect("a sensitive AES KEK unwraps"),
+        dek
+    );
     let has_mhsm_grant = async |uid: &str| -> KResult<bool> {
         Ok(kms
             .database
@@ -1137,7 +1201,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
             Some(UniqueIdentifier::TextString(rsa_keyset.to_owned())),
             EMPTY_TAGS,
             2048,
-            false,
+            true,
             None,
         )?,
         &owner,
@@ -1185,6 +1249,38 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
             .retrieve_tags(&new_sk_uid)
             .await?
             .contains(AZURE_EKM_SYSTEM_TAG)
+    );
+    // A sensitive RSA KEK, granted on the private key only, serves metadata, wrap and unwrap.
+    assert!(
+        get_key_metadata_handler(
+            new_sk_uid.clone(),
+            mhsm_user.clone(),
+            Data::from(Arc::clone(&kms)),
+        )
+        .await?
+        .status()
+        .is_success()
+    );
+    let wrapped = ekm_wrap(
+        &kms,
+        &mhsm_user,
+        &new_sk_uid,
+        &WrapAlgorithm::RsaOaep256,
+        &dek,
+    )
+    .await
+    .expect("a sensitive RSA KEK wraps");
+    assert_eq!(
+        ekm_unwrap(
+            &kms,
+            &mhsm_user,
+            &new_sk_uid,
+            &WrapAlgorithm::RsaOaep256,
+            &wrapped
+        )
+        .await
+        .expect("a sensitive RSA KEK unwraps"),
+        dek
     );
     Ok(())
 }
