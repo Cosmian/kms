@@ -1373,4 +1373,32 @@ mod tests {
             Err(InterfaceError::InvalidRequest(_))
         ));
     }
+
+    #[test]
+    fn key_usage_flags_set_semantics() {
+        let all = [
+            KeyUsageFlags::ENCRYPT,
+            KeyUsageFlags::DECRYPT,
+            KeyUsageFlags::SIGN,
+            KeyUsageFlags::VERIFY,
+            KeyUsageFlags::WRAP,
+            KeyUsageFlags::UNWRAP,
+        ];
+        assert!((KeyUsageFlags::ENCRYPT | KeyUsageFlags::VERIFY).contains(KeyUsageFlags::ENCRYPT));
+        assert!(!(KeyUsageFlags::ENCRYPT | KeyUsageFlags::VERIFY).contains(KeyUsageFlags::DECRYPT));
+        assert!(KeyUsageFlags::empty().contains(KeyUsageFlags::empty()));
+        assert_eq!(KeyUsageFlags::default(), KeyUsageFlags::empty());
+        let mut flags = KeyUsageFlags::empty();
+        flags |= KeyUsageFlags::SIGN;
+        assert_eq!(flags, KeyUsageFlags::SIGN);
+        for (i, a) in all.iter().enumerate() {
+            let others = all
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| j != &i)
+                .fold(KeyUsageFlags::empty(), |acc, (_, f)| acc | *f);
+            assert!(!others.contains(*a), "constants overlap: {a:?}");
+            assert!((others | *a).contains(*a));
+        }
+    }
 }
