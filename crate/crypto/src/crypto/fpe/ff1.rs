@@ -1,4 +1,4 @@
-use core::{cmp, fmt};
+use core::cmp;
 
 use num_bigint_dig::BigUint;
 use num_traits::{ToPrimitive, identities::Zero};
@@ -36,86 +36,35 @@ fn aes256_ecb_block(
     <[u8; BLOCK_LEN]>::try_from(out.get(..BLOCK_LEN).ok_or(FAILED)?).map_err(|_e| FAILED)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("The radix {0} is not in the range 2..=(1 << 16)")]
 pub(crate) struct InvalidRadix(pub(crate) u32);
 
-impl fmt::Display for InvalidRadix {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "The radix {} is not in the range 2..=(1 << 16)", self.0)
-    }
-}
-
-impl std::error::Error for InvalidRadix {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum FF1Error {
-    InvalidRadix(InvalidRadix),
+    #[error(transparent)]
+    InvalidRadix(#[from] InvalidRadix),
     /// Key length must be exactly 32 bytes (AES-256).
+    #[error("Invalid key length for AES-256-FF1: expected 32 bytes")]
     InvalidKeyLength,
+    #[error("FF1fr requires at least 8 Feistel rounds")]
     InsufficientFeistelRounds,
 }
 
-impl From<InvalidRadix> for FF1Error {
-    fn from(e: InvalidRadix) -> Self {
-        Self::InvalidRadix(e)
-    }
-}
-
-impl fmt::Display for FF1Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidRadix(e) => e.fmt(f),
-            Self::InvalidKeyLength => {
-                write!(f, "Invalid key length for AES-256-FF1: expected 32 bytes")
-            }
-            Self::InsufficientFeistelRounds => {
-                write!(f, "FF1fr requires at least 8 Feistel rounds")
-            }
-        }
-    }
-}
-
-impl std::error::Error for FF1Error {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum NumeralStringError {
+    #[error("The given numeral string is invalid for radix {0}")]
     InvalidForRadix(u32),
-    TooLong {
-        ns_len: usize,
-        max_len: usize,
-    },
-    TooShort {
-        ns_len: usize,
-        min_len: usize,
-    },
+    #[error("The given numeral string is too long for FF1 ({ns_len} > {max_len})")]
+    TooLong { ns_len: usize, max_len: usize },
+    #[error("The given numeral string is too short for FF1 ({ns_len} < {min_len})")]
+    TooShort { ns_len: usize, min_len: usize },
+    #[error("The tweak is longer than u32::MAX bytes")]
     TweakTooLong,
     /// An internal invariant was violated (names the failing operation).
+    #[error("FF1 internal error: {0} failed")]
     Internal(&'static str),
 }
-
-impl fmt::Display for NumeralStringError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidForRadix(radix) => {
-                write!(f, "The given numeral string is invalid for radix {radix}")
-            }
-            Self::TooLong { ns_len, max_len } => write!(
-                f,
-                "The given numeral string is too long for FF1 ({ns_len} > {max_len})",
-            ),
-            Self::TooShort { ns_len, min_len } => write!(
-                f,
-                "The given numeral string is too short for FF1 ({ns_len} < {min_len})",
-            ),
-            Self::TweakTooLong => {
-                write!(f, "The tweak is longer than u32::MAX bytes")
-            }
-            Self::Internal(operation) => write!(f, "FF1 internal error: {operation} failed"),
-        }
-    }
-}
-
-impl std::error::Error for NumeralStringError {}
 
 const MIN_NS_LEN: u32 = 2;
 const MAX_NS_LEN: usize = 4_294_967_295; // u32::MAX

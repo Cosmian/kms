@@ -1241,7 +1241,6 @@ impl ObjectsStore for MySqlPool {
     }
 }
 
-#[async_trait(?Send)]
 impl DbParameters for MySqlPool {
     async fn get_parameter(&self, name: &str) -> DbResult<Option<String>> {
         let mut conn = self.get_configured_conn().await?;
@@ -1268,7 +1267,6 @@ impl DbParameters for MySqlPool {
     }
 }
 
-#[async_trait(?Send)]
 impl Migrate for MySqlPool {
     type MigrationLock = MySqlMigrationLock;
 

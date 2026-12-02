@@ -1,7 +1,4 @@
-use std::{
-    collections::HashSet,
-    fmt::{self, Display, Formatter},
-};
+use std::collections::HashSet;
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::kmip_2_1::{
@@ -29,22 +26,6 @@ pub(crate) struct KeyPairData {
     pub(crate) public_key_id: UniqueIdentifier,
     pub(crate) public_key_object: Object,
     pub(crate) public_key_tags: HashSet<String>,
-}
-
-impl Display for KeyPairData {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "KeyPairData {{ private_key_id: {}, private_key_object: {}, private_key_tags: {:?}, \
-             public_key_id: {}, public_key_object: {}, public_key_tags: {:?} }}",
-            self.private_key_id,
-            self.private_key_object,
-            self.private_key_tags,
-            self.public_key_id,
-            self.public_key_object,
-            self.public_key_tags
-        )
-    }
 }
 
 /// The party that gets signed by the issuer and gets the certificate
