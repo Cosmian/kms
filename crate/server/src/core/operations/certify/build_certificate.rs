@@ -23,11 +23,17 @@ use cosmian_kms_server_database::reexport::{
     },
 };
 use cosmian_logger::{debug, warn};
+use der::{Encode, asn1::Ia5String};
 use openssl::{
     asn1::{Asn1Integer, Asn1OctetString, Asn1Time},
     hash::MessageDigest,
     nid::Nid,
     x509::{X509, X509Extension, extension::KeyUsage},
+};
+use x509_cert::ext::pkix::{
+    CrlDistributionPoints,
+    crl::dp::DistributionPoint,
+    name::{DistributionPointName, GeneralName},
 };
 
 use super::{
@@ -378,61 +384,24 @@ fn inject_server_crl_dp(
     Ok(true)
 }
 
-/// DER of a `CRLDistributionPoints` value with a single full-name URI entry.
+/// DER of a `CRLDistributionPoints` value (RFC 5280 §4.2.1.13) with a single full-name URI entry.
 fn crl_distribution_points_der(crl_url: &str) -> KResult<Vec<u8>> {
-    // Build crlDistributionPoints with a single full-name URI entry.
-    // The OID 2.5.29.31 is id-ce-cRLDistributionPoints (RFC 5280 §4.2.1.13).
-    // We encode the extension value manually as ASN.1 DER:
-    //   SEQUENCE { SEQUENCE { [0] { [0] { [6] <uri-bytes> } } } }
-    let uri_bytes = crl_url.as_bytes();
-    let uri_len = uri_bytes.len();
-    // Build inner DER: [6] IMPLICIT IA5String of length uri_len
-    // 0x86 = context-specific primitive tag 6
-    let mut ia5 = vec![0x86_u8]; // [6] IMPLICIT
-    encode_der_length(&mut ia5, uri_len)?;
-    ia5.extend_from_slice(uri_bytes);
-    // 0xA0 = [0] CONSTRUCTED (GeneralName CHOICE fullName)
-    let mut general_name = vec![0xA0_u8]; // [0] CONSTRUCTED
-    encode_der_length(&mut general_name, ia5.len())?;
-    general_name.extend_from_slice(&ia5);
-    // 0xA0 = [0] distributionPoint CHOICE
-    let mut dp_name = vec![0xA0_u8]; // [0] CONSTRUCTED
-    encode_der_length(&mut dp_name, general_name.len())?;
-    dp_name.extend_from_slice(&general_name);
-    // 0x30 = SEQUENCE (DistributionPoint)
-    let mut dp_seq = vec![0x30_u8]; // SEQUENCE
-    encode_der_length(&mut dp_seq, dp_name.len())?;
-    dp_seq.extend_from_slice(&dp_name);
-    // 0x30 = SEQUENCE OF DistributionPoint
-    let mut outer = vec![0x30_u8]; // SEQUENCE
-    encode_der_length(&mut outer, dp_seq.len())?;
-    outer.extend_from_slice(&dp_seq);
-    Ok(outer)
-}
-
-/// Encode a DER length field into `buf` (short or long form).
-///
-/// Supports lengths up to 65 535 (two-byte long form). Lengths above this
-/// limit are rejected with an error to prevent silent DER truncation.
-fn encode_der_length(buf: &mut Vec<u8>, len: usize) -> KResult<()> {
-    if let Ok(len_u8) = u8::try_from(len) {
-        if len_u8 >= 0x80 {
-            // one-byte long form (short form: len fits in 7 bits)
-            buf.push(0x81_u8);
-        }
-        buf.push(len_u8);
-    } else if let Ok(len_u16) = u16::try_from(len) {
-        // two-byte long form
-        buf.push(0x82_u8);
-        buf.extend_from_slice(&len_u16.to_be_bytes());
-    } else {
-        return Err(KmsError::InvalidRequest(format!(
-            "CRL Distribution Point URI produces a DER length of {len} bytes, \
-which exceeds the maximum supported value of 65535. \
-Shorten kms_public_url or the issuer identifier."
-        )));
-    }
-    Ok(())
+    let uri = Ia5String::new(crl_url).map_err(|e| {
+        KmsError::InvalidRequest(format!(
+            "CRL Distribution Point URI `{crl_url}` is not an IA5String: {e}"
+        ))
+    })?;
+    CrlDistributionPoints(vec![DistributionPoint {
+        distribution_point: Some(DistributionPointName::FullName(vec![
+            GeneralName::UniformResourceIdentifier(uri),
+        ])),
+        reasons: None,
+        crl_issuer: None,
+    }])
+    .to_der()
+    .map_err(|e| {
+        KmsError::ServerError(format!("Failed to DER-encode CRL distribution points: {e}"))
+    })
 }
 
 /// RFC 9608 §2–§3 — delegate to [`rfc9608::apply_extensions`].
@@ -471,48 +440,6 @@ pub(crate) fn generate_serial_number(rng: &KmsRng) -> KResult<Asn1Integer> {
 
 #[cfg(test)]
 mod characterization_tests {
-    //! Characterization tests pinning BASE behavior of `encode_der_length`.
-
-    use super::encode_der_length;
-
-    fn encoded(len: usize) -> Vec<u8> {
-        let mut buf = vec![0xAA_u8];
-        encode_der_length(&mut buf, len).unwrap();
-        buf
-    }
-
-    #[test]
-    fn characterization_encode_der_length_short_form() {
-        assert_eq!(encoded(0), vec![0xAA, 0x00]);
-        assert_eq!(encoded(1), vec![0xAA, 0x01]);
-        assert_eq!(encoded(127), vec![0xAA, 0x7F]);
-    }
-
-    #[test]
-    fn characterization_encode_der_length_one_byte_long_form() {
-        assert_eq!(encoded(128), vec![0xAA, 0x81, 0x80]);
-        assert_eq!(encoded(200), vec![0xAA, 0x81, 0xC8]);
-        assert_eq!(encoded(255), vec![0xAA, 0x81, 0xFF]);
-    }
-
-    #[test]
-    fn characterization_encode_der_length_two_byte_long_form() {
-        assert_eq!(encoded(256), vec![0xAA, 0x82, 0x01, 0x00]);
-        assert_eq!(encoded(0x1234), vec![0xAA, 0x82, 0x12, 0x34]);
-        assert_eq!(encoded(65535), vec![0xAA, 0x82, 0xFF, 0xFF]);
-    }
-
-    #[test]
-    fn characterization_encode_der_length_too_large() {
-        let mut buf = vec![0xAA_u8];
-        let err = encode_der_length(&mut buf, 65536).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "Invalid Request: CRL Distribution Point URI produces a DER length of 65536 bytes, which exceeds the maximum supported value of 65535. Shorten kms_public_url or the issuer identifier."
-        );
-        assert_eq!(buf, vec![0xAA]);
-    }
-
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier;
     use openssl::{
         ec::{EcGroup, EcKey},
@@ -549,12 +476,10 @@ mod characterization_tests {
     }
 
     #[test]
-    fn characterization_crl_distribution_points_der_rejects_65536_bytes() {
-        let err = crl_distribution_points_der(&"a".repeat(65_536)).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "Invalid Request: CRL Distribution Point URI produces a DER length of 65536 bytes, which exceeds the maximum supported value of 65535. Shorten kms_public_url or the issuer identifier."
-        );
+    fn characterization_crl_distribution_points_der_accepts_65536_bytes() {
+        // The hand-written encoder rejected lengths above 65535.
+        let der = crl_distribution_points_der(&"a".repeat(65_536)).unwrap();
+        assert!(der.starts_with(&[0x30, 0x83]) || der.starts_with(&[0x30, 0x84]));
     }
 
     #[test]
