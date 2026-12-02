@@ -215,7 +215,7 @@ async fn issuer_for_self_signed_certificate<'a>(
              certificate) in the request Attributes"
                 .to_owned()
         )),
-        Subject::Certificate(unique_identifier, certificate, certificate_attributes) => {
+        Subject::Certificate(unique_identifier, certificate, certificate_attributes, _) => {
             // the user is renewing a self-signed certificate. See if we can find
             // a linked private key
             let private_key = fetch_object_from_attributes(

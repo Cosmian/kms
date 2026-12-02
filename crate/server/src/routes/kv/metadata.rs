@@ -485,8 +485,8 @@ pub(crate) async fn save_metadata(
 pub(crate) fn destroy_version_operations(
     vendor_id: &str,
     owm: &ObjectWithMetadata,
+    mut tags: HashSet<String>,
 ) -> KvResult<[AtomicOperation; 2]> {
-    let mut tags = owm.attributes().get_tags(vendor_id);
     tags.retain(|tag| !tag.starts_with(TTL_ACTIVE_TAG_PREFIX));
     let mut attributes = owm.attributes().clone();
     attributes
@@ -593,7 +593,8 @@ async fn expire_version(kms: &KMS, uid: &str, now: i64) -> KvResult<bool> {
             .and_then(|t| t.format(&Rfc3339).ok())
             .ok_or_else(|| KvApiError::InternalError("invalid sweep time".to_owned()))?;
     }
-    let [wipe, mark_destroyed] = destroy_version_operations(kms.vendor_id(), &owm)?;
+    let existing_tags = kms.database.retrieve_tags(owm.id()).await?;
+    let [wipe, mark_destroyed] = destroy_version_operations(kms.vendor_id(), &owm, existing_tags)?;
     let operations = [
         metadata_update_operation(kms, &meta_owm, &metadata)?,
         wipe,

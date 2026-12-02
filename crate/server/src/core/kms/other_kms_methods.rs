@@ -8,7 +8,7 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{ErrorReason, SecretDataType},
         kmip_2_1::{
-            extra::tagging::SYSTEM_TAG_SECRET_DATA,
+            extra::tagging::{SYSTEM_TAG_DSA, SYSTEM_TAG_SECRET_DATA},
             kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
             kmip_objects::{Object, SecretData},
             kmip_operations::Create,
@@ -288,7 +288,6 @@ impl KMS {
                 use cosmian_kms_server_database::reexport::cosmian_kmip::{
                     SafeBigInt,
                     kmip_2_1::{
-                        extra::tagging::SYSTEM_TAG_COVER_CRYPT_USER_KEY,
                         kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
                         kmip_objects::Object,
                         kmip_types::{
@@ -341,8 +340,7 @@ impl KMS {
                 attributes.cryptographic_length = Some(requested_bits);
                 attributes.key_format_type = Some(KeyFormatType::TransparentDSAPrivateKey);
                 let mut tags = attributes.get_tags(self.vendor_id());
-                tags.insert(SYSTEM_TAG_COVER_CRYPT_USER_KEY.to_owned());
-                tags.insert("_dsa".to_owned());
+                tags.insert(SYSTEM_TAG_DSA.to_owned());
                 attributes.set_tags(self.vendor_id(), tags.clone())?;
                 if attributes.unique_identifier.is_none() {
                     attributes.unique_identifier = Some(UniqueIdentifier::TextString(
@@ -466,7 +464,7 @@ impl KMS {
                     cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::KeyFormatType::TransparentDSAPrivateKey,
                 );
                 let mut tags = attributes.get_tags(self.vendor_id());
-                tags.insert("_dsa".to_owned());
+                tags.insert(SYSTEM_TAG_DSA.to_owned());
                 attributes.set_tags(self.vendor_id(), tags.clone())?;
                 if attributes.unique_identifier.is_none() {
                     attributes.unique_identifier = Some(
