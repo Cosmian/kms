@@ -41,6 +41,13 @@ pub fn create_master_keypair(
         private_key_attributes: msk_attributes,
         public_key_attributes: mpk_attributes,
     } = identity;
+    Attributes::check_user_tags(&common_attributes.get_tags(vendor_id))?;
+    if let Some(attrs) = &msk_attributes {
+        Attributes::check_user_tags(&attrs.get_tags(vendor_id))?;
+    }
+    if let Some(attrs) = &mpk_attributes {
+        Attributes::check_user_tags(&attrs.get_tags(vendor_id))?;
+    }
     let access_structure = access_structure_from_attributes(vendor_id, &common_attributes)?;
 
     debug!("server: access_structure: {access_structure:?}");

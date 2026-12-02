@@ -41,7 +41,11 @@ pub(crate) async fn add_attribute(
     // Read-only guard — these attributes are server-managed.
     check_read_only(request.new_attribute.tag(), KmipOperation::AddAttribute)?;
     check_rotation_attribute(&request.new_attribute, "AddAttribute")?;
-    check_vendor_attribute(&request.new_attribute, KmipOperation::AddAttribute)?;
+    check_vendor_attribute(
+        kms.vendor_id(),
+        &request.new_attribute,
+        KmipOperation::AddAttribute,
+    )?;
     // KMIP 2.1 §4.59: clients set Total and Unit only; the server owns the Count.
     if let Attribute::UsageLimits(limits) = &mut request.new_attribute {
         limits.reset_count();
@@ -173,8 +177,6 @@ pub(crate) async fn add_attribute(
     // update the last change date
     attributes.last_change_date = Some(time_normalize()?);
 
-    let tags = kms.database.retrieve_tags(&id).await?;
-
     match object.object_type() {
         ObjectType::PublicKey
         | ObjectType::PrivateKey
@@ -197,7 +199,7 @@ pub(crate) async fn add_attribute(
 
     debug!("Added object attribute");
     kms.database
-        .update_object(&id, &object, &attributes, Some(&tags))
+        .update_object(&id, &object, &attributes, None)
         .await?;
 
     Ok(AddAttributeResponse {
