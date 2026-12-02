@@ -13,8 +13,19 @@ use openssl::{
         },
     },
 };
+use x509_cert::{
+    der::{
+        Encode,
+        asn1::{Any, Ia5String, ObjectIdentifier},
+        oid::db::rfc5280::ID_QT_CPS,
+    },
+    ext::pkix::{
+        CertificatePolicies,
+        certpolicy::{PolicyInformation, PolicyQualifierInfo},
+    },
+};
 
-use super::oid::{asn1_object, oid_string};
+use super::oid::asn1_object;
 use crate::{crypto_bail, error::CryptoError};
 
 /// X509 Extension section parser.
@@ -326,22 +337,34 @@ pub fn parse_v3_ca(
 /// Returns an error for unknown qualifier tokens or malformed OID notation.
 fn build_certificate_policies_extension(value: &str) -> Result<X509Extension, CryptoError> {
     let mut critical = false;
-    // Each entry: (policy_oid_dotted, cps_urls)
-    let mut policies: Vec<(String, Vec<String>)> = Vec::new();
+    let mut policies: Vec<PolicyInformation> = Vec::new();
 
     for token in value.split(',') {
         let token = token.trim();
         if token.eq_ignore_ascii_case("critical") {
             critical = true;
         } else if is_dotted_oid(token) {
-            policies.push((token.to_owned(), Vec::new()));
+            policies.push(PolicyInformation {
+                policy_identifier: policy_oid(token)?,
+                policy_qualifiers: None,
+            });
         } else if let Some(url) = strip_cps_qualifier(token) {
             let last = policies.last_mut().ok_or_else(|| {
                 CryptoError::NotSupported(
                     "certificatePolicies: CPS qualifier appears before any policy OID".to_owned(),
                 )
             })?;
-            last.1.push(url.to_owned());
+            let ia5 = Ia5String::new(url).map_err(|e| {
+                CryptoError::NotSupported(format!(
+                    "certificatePolicies: CPS URL `{url}` is not an IA5String: {e}"
+                ))
+            })?;
+            last.policy_qualifiers
+                .get_or_insert_with(Vec::new)
+                .push(PolicyQualifierInfo {
+                    policy_qualifier_id: ID_QT_CPS,
+                    qualifier: Some(Any::encode_from(&ia5).map_err(der_error)?),
+                });
         } else {
             return Err(CryptoError::NotSupported(format!(
                 "certificatePolicies: unsupported token `{token}`. \
@@ -356,40 +379,32 @@ fn build_certificate_policies_extension(value: &str) -> Result<X509Extension, Cr
         ));
     }
 
-    // Encode SEQUENCE OF PolicyInformation
-    let mut policies_content = Vec::new();
-    // id-qt-cps OID bytes – pre-encoded for efficiency
-    let cps_oid_der = der_encode_oid(&oid_string(Nid::ID_QT_CPS)?)?;
-
-    for (oid_str, cps_urls) in &policies {
-        let oid_der = der_encode_oid(oid_str)?;
-
-        let policy_info_inner = if cps_urls.is_empty() {
-            oid_der
-        } else {
-            let mut qualifiers_content = Vec::new();
-            for url in cps_urls {
-                // PolicyQualifierInfo ::= SEQUENCE { policyQualifierId OID, qualifier IA5String }
-                let ia5_der = der_encode_ia5string(url);
-                let pqi_inner: Vec<u8> = [cps_oid_der.as_slice(), ia5_der.as_slice()].concat();
-                qualifiers_content.extend_from_slice(&der_encode_sequence(&pqi_inner));
-            }
-            // PolicyInformation ::= SEQUENCE { policyIdentifier OID, policyQualifiers SEQUENCE }
-            [
-                oid_der.as_slice(),
-                der_encode_sequence(&qualifiers_content).as_slice(),
-            ]
-            .concat()
-        };
-        policies_content.extend_from_slice(&der_encode_sequence(&policy_info_inner));
-    }
-
     // extnValue OCTET STRING wraps the DER of SEQUENCE OF PolicyInformation
-    let ext_value_der = der_encode_sequence(&policies_content);
+    let ext_value_der = CertificatePolicies(policies).to_der().map_err(der_error)?;
     let ext_oid = asn1_object(Nid::CERTIFICATE_POLICIES)?;
     let octet_string = Asn1OctetString::new_from_bytes(&ext_value_der)?;
     X509Extension::new_from_der(ext_oid.as_ref(), critical, octet_string.as_ref())
         .map_err(CryptoError::from)
+}
+
+/// Arcs are parsed as `u32` first: `ObjectIdentifier::new` multiplies without overflow
+/// checks and would panic (debug) or wrap (release) on an arc above `u32::MAX`.
+fn policy_oid(token: &str) -> Result<ObjectIdentifier, CryptoError> {
+    let invalid = |e: &dyn std::fmt::Display| {
+        CryptoError::NotSupported(format!(
+            "certificatePolicies: invalid policy OID `{token}`: {e}"
+        ))
+    };
+    let arcs = token
+        .split('.')
+        .map(str::parse::<u32>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| invalid(&e))?;
+    ObjectIdentifier::from_arcs(arcs).map_err(|e| invalid(&e))
+}
+
+fn der_error(e: x509_cert::der::Error) -> CryptoError {
+    CryptoError::NotSupported(format!("certificatePolicies: DER encoding failed: {e}"))
 }
 
 /// Returns `true` when `s` looks like a dotted-decimal OID
@@ -415,89 +430,6 @@ fn strip_cps_qualifier(token: &str) -> Option<&str> {
         return after_dot.get(colon + 1..);
     }
     None
-}
-
-// ── Minimal DER encoding helpers ─────────────────────────────────────────────
-
-/// Encode a DER length field (short-form or two-octet long-form).
-///
-/// Certificate-extension values are always < 64 KiB, so the two low bytes of `len` suffice.
-fn der_encode_length(len: usize) -> Vec<u8> {
-    let [.., hi, lo] = len.to_be_bytes();
-    if len < 128 {
-        vec![lo]
-    } else if len < 256 {
-        vec![0x81, lo]
-    } else {
-        vec![0x82, hi, lo]
-    }
-}
-
-/// Wrap `content` in a DER SEQUENCE (tag `0x30`).
-fn der_encode_sequence(content: &[u8]) -> Vec<u8> {
-    let mut out = vec![0x30];
-    out.extend_from_slice(&der_encode_length(content.len()));
-    out.extend_from_slice(content);
-    out
-}
-
-/// Encode a dotted-decimal OID string as a DER OID TLV (tag `0x06`).
-fn der_encode_oid(oid_str: &str) -> Result<Vec<u8>, CryptoError> {
-    let components: Vec<u64> = oid_str
-        .split('.')
-        .map(str::parse::<u64>)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| CryptoError::NotSupported(format!("invalid OID `{oid_str}`: {e}")))?;
-
-    // Split off the first two arcs — both are required by the OID grammar.
-    let (first, remainder) = components.split_first().ok_or_else(|| {
-        CryptoError::NotSupported(format!("OID `{oid_str}` must have at least two components"))
-    })?;
-    let (second, rest) = remainder.split_first().ok_or_else(|| {
-        CryptoError::NotSupported(format!("OID `{oid_str}` must have at least two components"))
-    })?;
-
-    let mut content = Vec::new();
-    // First two arcs are merged: value = 40 * first + second
-    content.extend_from_slice(&der_encode_base128(first * 40 + second));
-    for &arc in rest {
-        content.extend_from_slice(&der_encode_base128(arc));
-    }
-
-    let mut out = vec![0x06]; // OID tag
-    out.extend_from_slice(&der_encode_length(content.len()));
-    out.extend_from_slice(&content);
-    Ok(out)
-}
-
-/// Encode `n` in base-128 big-endian (DER OID arc encoding).
-fn der_encode_base128(mut n: u64) -> Vec<u8> {
-    if n == 0 {
-        return vec![0x00];
-    }
-    let mut bytes = Vec::new();
-    while n > 0 {
-        let [.., low] = n.to_be_bytes();
-        bytes.push(low & 0x7F);
-        n >>= 7;
-    }
-    bytes.reverse();
-    // Set the high bit on every byte except the last
-    if let Some((_, all_but_last)) = bytes.split_last_mut() {
-        for b in all_but_last {
-            *b |= 0x80;
-        }
-    }
-    bytes
-}
-
-/// Encode a string as a DER `IA5String` (tag `0x16`).
-fn der_encode_ia5string(s: &str) -> Vec<u8> {
-    let bytes = s.as_bytes();
-    let mut out = vec![0x16]; // IA5String tag
-    out.extend_from_slice(&der_encode_length(bytes.len()));
-    out.extend_from_slice(bytes);
-    out
 }
 
 /// Within a value, there can be properties (ie: `email:test@example.com`).
@@ -1033,10 +965,7 @@ certificatePolicies=2.5.29.32
 }
 #[cfg(test)]
 mod characterization_tests {
-    use super::{
-        build_certificate_policies_extension, der_encode_base128, der_encode_length,
-        der_encode_oid, der_encode_sequence,
-    };
+    use super::build_certificate_policies_extension;
 
     fn policies_der(value: &str) -> Vec<u8> {
         build_certificate_policies_extension(value)
@@ -1050,34 +979,6 @@ mod characterization_tests {
             .err()
             .unwrap()
             .to_string()
-    }
-
-    #[test]
-    fn characterization_der_encode_length_all_ranges() {
-        assert_eq!(der_encode_length(0), vec![0x00]);
-        assert_eq!(der_encode_length(127), vec![0x7F]);
-        assert_eq!(der_encode_length(128), vec![0x81, 0x80]);
-        assert_eq!(der_encode_length(255), vec![0x81, 0xFF]);
-        assert_eq!(der_encode_length(256), vec![0x82, 0x01, 0x00]);
-        assert_eq!(der_encode_length(0x1234), vec![0x82, 0x12, 0x34]);
-        assert_eq!(der_encode_length(0xFFFF), vec![0x82, 0xFF, 0xFF]);
-    }
-
-    #[test]
-    fn characterization_der_encode_sequence_and_oid() {
-        let content = [0x01, 0x02, 0x03];
-        let seq = der_encode_sequence(&content);
-        assert_eq!(seq, vec![0x30, 0x03, 0x01, 0x02, 0x03]);
-
-        let oid = der_encode_oid("1.2.840.113549.1.1.1").unwrap();
-        let expected = hex::decode("06092a864886f70d010101").unwrap();
-        assert_eq!(oid, expected);
-
-        let base128_0 = der_encode_base128(0);
-        assert_eq!(base128_0, vec![0x00]);
-
-        let base128_val = der_encode_base128(840);
-        assert_eq!(base128_val, vec![0x86, 0x48]);
     }
 
     #[test]
@@ -1132,22 +1033,25 @@ mod characterization_tests {
 
     #[test]
     fn characterization_certificate_policies_65536_byte_cps_url() {
-        // The hand-written encoder keeps only the two low bytes of the length and truncates it.
+        // The length needs the 3-octet long form; the old encoder wrote `82 00 00`.
         let url = "a".repeat(65_536);
         let der = policies_der(&format!("1.2.3.4,CPS:{url}"));
-        assert!(der.windows(4).any(|w| w == [0x16, 0x82, 0x00, 0x00]));
+        assert!(der.windows(4).any(|w| w == [0x16, 0x83, 0x01, 0x00]));
     }
 
     #[test]
     fn characterization_certificate_policies_oid_edge_cases() {
-        for oid in ["1.2", "3.1.2", "1.2.4294967296"] {
-            assert!(build_certificate_policies_extension(oid).is_ok(), "{oid}");
+        // At least 3 arcs, first arc <= 2, arcs <= u32::MAX (checked before const-oid, which
+        // overflows on larger arcs); an arc above u32::MAX must error, never panic.
+        for oid in ["1.2", "3.1.2", "1.2.4294967296", "1.2.99999999999999999999"] {
+            assert!(build_certificate_policies_extension(oid).is_err(), "{oid}");
         }
-        assert_eq!(
-            policies_err("1..2"),
-            "Not Supported: invalid OID `1..2`: cannot parse integer from empty string"
+        assert!(
+            policies_err("1..2")
+                .starts_with("Not Supported: certificatePolicies: invalid policy OID `1..2`: ")
         );
-        assert!(build_certificate_policies_extension("1.2.3.4,CPS:http://é").is_ok());
+        // IA5String is 7-bit ASCII.
+        assert!(build_certificate_policies_extension("1.2.3.4,CPS:http://é").is_err());
     }
 
     #[test]

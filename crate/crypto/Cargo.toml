@@ -69,6 +69,7 @@ sha2 = { workspace = true, optional = true }
 thiserror = { workspace = true }
 time = { workspace = true, features = ["formatting", "parsing", "macros"] }
 uuid = { workspace = true }
+x509-cert = { workspace = true }
 x509-parser = { workspace = true }
 zeroize = { workspace = true, features = ["zeroize_derive", "serde"] }
 

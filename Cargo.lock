@@ -1664,6 +1664,7 @@ dependencies = [
  "time",
  "tokio",
  "uuid",
+ "x509-cert",
  "x509-parser 0.17.0",
  "zeroize",
 ]
