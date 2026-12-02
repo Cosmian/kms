@@ -29,6 +29,7 @@ set -euo pipefail
 
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/ckms.sh"
 
 kms_init_env "${usage_variant:-fips}" "${usage_link:-static}"
 setup_test_logging
@@ -40,7 +41,6 @@ print_header "Step 1: Build KMS server + ckms CLI (${VARIANT_NAME})"
 kms_build_all
 
 WORKDIR="$(mktemp -d /tmp/kms-pki-revocation-test-XXXXXX)"
-CKMS_BIN="$(get_ckms_bin)"
 
 cleanup() {
   kms_stop
@@ -92,8 +92,6 @@ start_kms_pki() {
   kms_write_ckms_conf >/dev/null
 }
 
-ckms() { "${CKMS_BIN}" --conf-path "${KMS_CKMS_CONF}" "$@"; }
-
 # Issue a self-signed CA certificate. Usage: issue_ca <cert-id> [ext-file]
 issue_ca() {
   ckms certificates certify --certificate-id "$1" --generate-key-pair \
@@ -115,16 +113,6 @@ issue_leaf() {
 }
 
 export_pem() { ckms certificates export "$2" --certificate-id "$1" --format pem >/dev/null; }
-
-assert_contains() {
-  if ! grep -Eqi "$2" <<<"$1"; then
-    echo "----- unexpected output -----" >&2
-    echo "$1" >&2
-    echo "------------------------------" >&2
-    print_error "FAIL: $3 (expected to match: $2)"
-  fi
-  print_success "PASS: $3"
-}
 
 # `ckms certificates validate` prints "Valid" / "Invalid" / "Unknown" on stdout.
 assert_validate() {

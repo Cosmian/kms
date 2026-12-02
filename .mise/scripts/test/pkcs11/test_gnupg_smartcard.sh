@@ -77,14 +77,10 @@ trap cleanup EXIT INT TERM
 # On return CKMS_CONF points at the KEK-enabled server.
 hsm_kek_bootstrap "${REPO_ROOT}" "gnupg_smartcard" "${WORK_DIR}" "${KMS_BIN}" "${CKMS_BIN}"
 
-json_field() {
-  python3 -c 'import json, sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$1" "$2"
-}
-
 echo "--- Creating RSA keypair tagged 'gnupg-card' ---"
 rsa_json="$(COSMIAN_KMS_CLI_FORMAT=json "${CKMS_BIN}" rsa keys create --size_in_bits 2048 --tag gnupg-card)"
-rsa_sk_id="$(json_field "${rsa_json}" private_key_unique_identifier)"
-rsa_pk_id="$(json_field "${rsa_json}" public_key_unique_identifier)"
+rsa_sk_id="$(json_field "${rsa_json}" "d['private_key_unique_identifier']")"
+rsa_pk_id="$(json_field "${rsa_json}" "d['public_key_unique_identifier']")"
 echo "RSA private key id: ${rsa_sk_id}, public key id: ${rsa_pk_id}"
 
 # No issuer is given: the server self-signs using the PrivateKeyLink of the
@@ -95,7 +91,7 @@ cert_json="$(COSMIAN_KMS_CLI_FORMAT=json "${CKMS_BIN}" certificates certify \
   --subject-name "CN=gnupg-smartcard-test,O=Cosmian" \
   --days 1095 \
   --tag gnupg-card)"
-cert_id="$(json_field "${cert_json}" unique_identifier)"
+cert_id="$(json_field "${cert_json}" "d['unique_identifier']")"
 echo "Certificate id: ${cert_id}"
 
 # ── pkcs11-tool cross-check: cert and private key share the identical CKA_ID ──

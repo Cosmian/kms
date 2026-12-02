@@ -24,6 +24,8 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/../../common.sh"
 source "${SCRIPT_DIR}/../../../lib/kms_build.sh"
 source "${SCRIPT_DIR}/../../../lib/kms_server.sh"
+# shellcheck source=.mise/lib/ckms.sh
+source "${MISE_CONFIG_ROOT:-$(get_repo_root "${SCRIPT_DIR}")}/.mise/lib/ckms.sh"
 
 init_build_env "$@"
 setup_test_logging
@@ -82,21 +84,11 @@ path = "${AUDIT_JSONL}"
 EOF
 
 kms_start_from_bin "${kms_bin}"
-ckms_conf=$(kms_write_ckms_conf)
+kms_write_ckms_conf >/dev/null
 
 # ── Exercise KMIP operations ──────────────────────────────────────────────────
 
 echo "==> Exercising KMIP operations..."
-
-ckms_json() {
-  COSMIAN_KMS_CLI_FORMAT=json "${ckms_bin}" --conf-path "${ckms_conf}" "$@"
-}
-ckms_run() {
-  "${ckms_bin}" --conf-path "${ckms_conf}" "$@"
-}
-extract_uid() {
-  grep -o '"unique_identifier": *"[^"]*"' | head -1 | sed 's/"unique_identifier": *"//;s/"$//'
-}
 
 CREATE_OUT=$(ckms_json sym keys create --algorithm aes --number-of-bits 256)
 SYM_UID=$(echo "${CREATE_OUT}" | extract_uid)

@@ -14,6 +14,8 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/../../../lib/common.sh"
 source "${SCRIPT_DIR}/../../../lib/kms_build.sh"
 source "${SCRIPT_DIR}/../../../lib/kms_server.sh"
+# shellcheck source=.mise/lib/ckms.sh
+source "${MISE_CONFIG_ROOT:-$(get_repo_root "${SCRIPT_DIR}")}/.mise/lib/ckms.sh"
 
 OUTPUT=""
 while [ $# -gt 0 ]; do
@@ -61,17 +63,7 @@ path = "${OUTPUT}"
 EOF
 
 kms_start_from_bin "${kms_bin}"
-ckms_conf=$(kms_write_ckms_conf)
-
-ckms_json() {
-  COSMIAN_KMS_CLI_FORMAT=json "${ckms_bin}" --conf-path "${ckms_conf}" "$@"
-}
-ckms_run() {
-  "${ckms_bin}" --conf-path "${ckms_conf}" "$@" >/dev/null
-}
-extract_uid() {
-  grep -o '"unique_identifier": *"[^"]*"' | head -1 | sed 's/"unique_identifier": *"//;s/"$//'
-}
+kms_write_ckms_conf >/dev/null
 
 echo "==> Driving KMIP operations (Create, Encrypt, Decrypt, Revoke, Destroy, 1 deliberate Failure)..."
 CREATE_OUT=$(ckms_json sym keys create --algorithm aes --number-of-bits 256)

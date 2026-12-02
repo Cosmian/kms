@@ -23,6 +23,7 @@ docker compose -f "${REPO_ROOT}/docker-compose.yml" up -d otel-collector jaeger 
 
 KMS_HTTP_HOST=127.0.0.1
 KMS_HTTP_PORT=$(kms_pick_free_port)
+KMS_URL="http://${KMS_HTTP_HOST}:${KMS_HTTP_PORT}"
 
 OTLP_GRPC_PORT=${OTLP_GRPC_PORT:-${KMS_SLOT_OTEL_GRPC_PORT:-4317}}
 PROM_PORT=${PROM_PORT:-${KMS_SLOT_OTEL_METRICS_PORT:-8889}}
@@ -207,44 +208,6 @@ cleanup() {
   return "$status"
 }
 
-wait_for_kms_listen() {
-  local url="http://${KMS_HTTP_HOST}:${KMS_HTTP_PORT}/kmip/2_1"
-  echo "Waiting for KMS to accept HTTP connections..."
-
-  for _ in {1..240}; do
-    # If the process died early, surface logs.
-    if ! kill -0 "${KMS_PID}" 2>/dev/null; then
-      echo "KMS process exited early. KMS log tail:" >&2
-      if ! tail -n 200 "${LOG_PATH}" >&2; then
-        echo "Failed to read KMS log: ${LOG_PATH}" >&2
-      fi
-      exit 1
-    fi
-
-    # Probe KMIP endpoint with empty JSON body. Any HTTP response code means the server is up.
-    if curl_clean_env -sS -o /dev/null -w "%{http_code}" -X POST "${url}" -H "Content-Type: application/json" -d '{}' 2>/dev/null | grep -Eq '^[0-9]{3}$'; then
-      return 0
-    fi
-
-    sleep 0.5
-  done
-
-  echo "Timed out waiting for KMS to accept HTTP connections." >&2
-  echo "KMS log tail:" >&2
-  if ! tail -n 200 "${LOG_PATH}" >&2; then
-    echo "Failed to read KMS log: ${LOG_PATH}" >&2
-  fi
-  return 1
-}
-
-kmip_post() {
-  local payload="$1"
-  # Don't use -f: we want the response body even on HTTP 4xx.
-  curl_clean_env -sS -X POST "http://${KMS_HTTP_HOST}:${KMS_HTTP_PORT}/kmip/2_1" \
-    -H "Content-Type: application/json" \
-    -d "${payload}"
-}
-
 create_aes_key() {
   # Create an AES-256 key by sending a KMIP JSON-TTLV Operation.
   # This must match the documented request shape in `documentation/docs/kmip/_create.md`.
@@ -293,7 +256,7 @@ activate_key() {
   kmip_post "{\"tag\":\"Activate\",\"type\":\"Structure\",\"value\":[{\"tag\":\"UniqueIdentifier\",\"type\":\"TextString\",\"value\":\"${uid}\"}]}"
 }
 
-extract_uid() {
+kmip_extract_uid() {
   # Extract UniqueIdentifier from the KMIP JSON response.
   # Use perl for portability (macOS awk lacks some gawk features).
   perl -0777 -ne 'if (m/"tag"\s*:\s*"UniqueIdentifier".*?"value"\s*:\s*"([^"]+)"/s) { print "$1\n"; }'
@@ -595,7 +558,7 @@ EOF
 
   KMS_PID=$!
 
-  wait_for_kms_listen
+  kms_wait_ready "${KMS_URL}/kmip/2_1" "${KMS_PID}" "${LOG_PATH}" 120
 
   echo "Creating + activating symmetric keys via KMIP JSON endpoint..."
 
@@ -621,7 +584,7 @@ EOF
       fi
       exit 1
     fi
-    uid=$(printf '%s' "${resp}" | extract_uid)
+    uid=$(printf '%s' "${resp}" | kmip_extract_uid)
     if [ -z "${uid}" ]; then
       echo "Failed to parse unique identifier from Create response (iteration ${i})." >&2
       echo "Response was: ${resp}" >&2
@@ -697,13 +660,13 @@ EOF
   # "wrapping_key_id": the server encrypts its material at rest with the KEK,
   # so every subsequent Encrypt call triggers get_unwrapped() → cache metrics.
   echo "Building wrapped-key scenario for kms.cache.operations.total..."
-  cache_kek_uid=$(create_aes_key | extract_uid)
+  cache_kek_uid=$(create_aes_key | kmip_extract_uid)
   if [ -z "${cache_kek_uid}" ]; then
     echo "ERROR: failed to create KEK for cache scenario" >&2
     exit 1
   fi
   activate_key "${cache_kek_uid}" >/dev/null
-  cache_data_uid=$(create_aes_key_wrapped_by "${cache_kek_uid}" | extract_uid)
+  cache_data_uid=$(create_aes_key_wrapped_by "${cache_kek_uid}" | kmip_extract_uid)
   if [ -z "${cache_data_uid}" ]; then
     echo "ERROR: failed to create wrapped data key for cache scenario" >&2
     exit 1
@@ -738,7 +701,7 @@ EOF
   # Deactivates in 3 days: inside every window (7, 30 and 90 days).
   expiring_date=$(perl -MPOSIX -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(time + 3 * 86400))')
   expiring_resp=$(create_aes_key_deactivating_at "${expiring_date}")
-  if [ -z "$(printf '%s' "${expiring_resp}" | extract_uid)" ]; then
+  if [ -z "$(printf '%s' "${expiring_resp}" | kmip_extract_uid)" ]; then
     print_error "Create of the expiring AES key failed: ${expiring_resp}"
   fi
 
