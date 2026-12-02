@@ -518,7 +518,7 @@ mod tests {
 
     use super::{
         CertificateTbs, SshSignatureAlgorithm, build_certificate_tbs, finish_certificate,
-        open_ssh_public_key, verify_signature,
+        open_ssh_public_key, put_mpint, put_string, verify_signature,
     };
 
     #[test]
@@ -644,6 +644,28 @@ mod tests {
         assert!(certificate.starts_with("ssh-ed25519-cert-v01@openssh.com "));
         let parsed = Certificate::from_openssh(&certificate)?;
         assert_eq!(parsed.to_openssh()?, certificate);
+        Ok(())
+    }
+
+    #[test]
+    fn wire_encoding_of_strings_and_mpints() -> Result<(), Box<dyn std::error::Error>> {
+        let string = |value: &[u8]| -> Result<String, Box<dyn std::error::Error>> {
+            let mut out = Vec::new();
+            put_string(&mut out, value)?;
+            Ok(hex::encode(out))
+        };
+        let mpint = |value: &[u8]| -> Result<String, Box<dyn std::error::Error>> {
+            let mut out = Vec::new();
+            put_mpint(&mut out, value)?;
+            Ok(hex::encode(out))
+        };
+        assert_eq!(string(b"")?, "00000000");
+        assert_eq!(string(b"ssh-rsa")?, "000000077373682d727361");
+        assert_eq!(mpint(&[])?, "00000000");
+        assert_eq!(mpint(&[0, 0])?, "00000000");
+        assert_eq!(mpint(&[0x7f])?, "000000017f");
+        assert_eq!(mpint(&[0x80])?, "000000020080");
+        assert_eq!(mpint(&[0, 0, 0x01, 0x02])?, "000000020102");
         Ok(())
     }
 }
