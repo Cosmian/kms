@@ -130,6 +130,7 @@ reqwest = { workspace = true, features = [ # Remove "default" which includes rus
 serde = { workspace = true }
 serde_ignored = { workspace = true }
 serde_json = { workspace = true }
+ssh-encoding = { workspace = true }
 ssh-key = { workspace = true }
 luna_pkcs11_loader = { workspace = true }
 smartcardhsm_pkcs11_loader = { workspace = true }

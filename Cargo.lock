@@ -1846,6 +1846,7 @@ dependencies = [
  "serial_test",
  "smartcardhsm_pkcs11_loader",
  "softhsm2_pkcs11_loader",
+ "ssh-encoding",
  "ssh-key",
  "strum 0.27.2",
  "tempfile",
