@@ -12,7 +12,7 @@ name: Benchmark
 # `all` runs the seven. Only `software` supports `server_version` (a released version).
 
 on:
-  # Called by other workflows (e.g. the release workflow) to record a baseline.
+  # Called by packaging.yml on release tags to publish the release baseline (server_version = tag).
   workflow_call:
     inputs:
       server_version:

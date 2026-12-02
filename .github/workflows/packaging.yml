@@ -319,6 +319,20 @@ jobs:
             ${{ runner.temp }}/package-artifacts/result-pkcs11-zip-${{ matrix.features }}-${{ matrix.link }}/cosmian-pkcs11-*
             ./nix/signing-keys/cosmian-kms-public.asc
 
+  # Release baseline: benchmark the just-published server .deb and publish its report under
+  # kms/<tag>/benchmarks/ckms_bench/, which the nightly develop benchmark then compares against.
+  benchmark:
+    permissions:
+      contents: read
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: publish-release
+    uses: ./.github/workflows/perf-benchmark.yml
+    with:
+      server_version: ${{ github.ref_name }}
+      benchmark: software
+      variant: non-fips
+    secrets: inherit
+
   publish-sbom:
     if: |
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
