@@ -83,3 +83,33 @@ pub fn datetime_to_rfc3339(
         ))
     })
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use std::str::FromStr;
+
+    use super::{AnoError, TimeUnit};
+
+    #[test]
+    fn time_unit_names_are_capitalized() {
+        assert!(matches!(TimeUnit::from_str("Second"), Ok(TimeUnit::Second)));
+        assert!(matches!(TimeUnit::from_str("Minute"), Ok(TimeUnit::Minute)));
+        assert!(matches!(TimeUnit::from_str("Hour"), Ok(TimeUnit::Hour)));
+        assert!(matches!(TimeUnit::from_str("Day"), Ok(TimeUnit::Day)));
+        assert!(matches!(TimeUnit::from_str("Month"), Ok(TimeUnit::Month)));
+        assert!(matches!(TimeUnit::from_str("Year"), Ok(TimeUnit::Year)));
+    }
+
+    #[test]
+    fn unknown_time_unit_is_rejected_with_its_name() {
+        for (input, expected) in [
+            ("second", "Unknown time unit second"),
+            ("Week", "Unknown time unit Week"),
+        ] {
+            match TimeUnit::from_str(input) {
+                Err(AnoError::AnonymizationError(message)) => assert_eq!(message, expected),
+                _ => panic!("`{input}` must be rejected"),
+            }
+        }
+    }
+}

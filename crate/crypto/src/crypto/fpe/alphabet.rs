@@ -478,3 +478,44 @@ impl Alphabet {
         Self::from(AlphabetPreset::Base64)
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::{Alphabet, AlphabetPreset};
+
+    #[test]
+    fn preset_names_round_trip() {
+        let table = [
+            (AlphabetPreset::Numeric, "numeric"),
+            (AlphabetPreset::Hexadecimal, "hexadecimal"),
+            (AlphabetPreset::AlphaLower, "alpha_lower"),
+            (AlphabetPreset::AlphaUpper, "alpha_upper"),
+            (AlphabetPreset::Alpha, "alpha"),
+            (AlphabetPreset::AlphaNumeric, "alpha_numeric"),
+            (AlphabetPreset::Chinese, "chinese"),
+            (AlphabetPreset::Latin1Sup, "latin1sup"),
+            (AlphabetPreset::Latin1SupAlphanum, "latin1sup_alphanum"),
+            (AlphabetPreset::Utf, "utf"),
+            (AlphabetPreset::AsciiPrintable, "ascii_printable"),
+            (AlphabetPreset::Base64, "base64"),
+        ];
+        for (preset, name) in table {
+            assert_eq!(preset.name(), name);
+            assert_eq!(preset.to_string(), name);
+            assert_eq!(AlphabetPreset::from_name(name), Some(preset));
+        }
+    }
+
+    #[test]
+    fn preset_lookup_is_case_sensitive() {
+        assert_eq!(AlphabetPreset::from_name("Numeric"), None);
+    }
+
+    #[test]
+    fn preset_name_selects_the_preset_alphabet() {
+        assert_eq!(
+            Alphabet::from_preset_or_custom("numeric").unwrap().chars,
+            Alphabet::numeric().chars
+        );
+    }
+}
