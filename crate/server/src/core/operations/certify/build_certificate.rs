@@ -367,6 +367,19 @@ fn inject_server_crl_dp(
         issuer_id
     );
     debug!("Auto-injecting CRL Distribution Point: {crl_url}");
+    let outer = crl_distribution_points_der(&crl_url)?;
+    let oid = asn1_object(Nid::CRL_DISTRIBUTION_POINTS)?;
+    let val = Asn1OctetString::new_from_bytes(&outer)?;
+    x509_builder.append_extension(X509Extension::new_from_der(
+        oid.as_ref(),
+        false,
+        val.as_ref(),
+    )?)?;
+    Ok(true)
+}
+
+/// DER of a `CRLDistributionPoints` value with a single full-name URI entry.
+fn crl_distribution_points_der(crl_url: &str) -> KResult<Vec<u8>> {
     // Build crlDistributionPoints with a single full-name URI entry.
     // The OID 2.5.29.31 is id-ce-cRLDistributionPoints (RFC 5280 §4.2.1.13).
     // We encode the extension value manually as ASN.1 DER:
@@ -394,14 +407,7 @@ fn inject_server_crl_dp(
     let mut outer = vec![0x30_u8]; // SEQUENCE
     encode_der_length(&mut outer, dp_seq.len())?;
     outer.extend_from_slice(&dp_seq);
-    let oid = asn1_object(Nid::CRL_DISTRIBUTION_POINTS)?;
-    let val = Asn1OctetString::new_from_bytes(&outer)?;
-    x509_builder.append_extension(X509Extension::new_from_der(
-        oid.as_ref(),
-        false,
-        val.as_ref(),
-    )?)?;
-    Ok(true)
+    Ok(outer)
 }
 
 /// Encode a DER length field into `buf` (short or long form).
@@ -505,5 +511,68 @@ mod characterization_tests {
             "Invalid Request: CRL Distribution Point URI produces a DER length of 65536 bytes, which exceeds the maximum supported value of 65535. Shorten kms_public_url or the issuer identifier."
         );
         assert_eq!(buf, vec![0xAA]);
+    }
+
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier;
+    use openssl::{
+        ec::{EcGroup, EcKey},
+        nid::Nid,
+        pkey::PKey,
+        x509::{X509, X509NameBuilder},
+    };
+
+    use super::{crl_distribution_points_der, inject_server_crl_dp};
+    use crate::core::operations::certify::issuer::{Issuer, IssuerKey};
+
+    #[test]
+    fn characterization_crl_distribution_points_der_short_and_long_lengths() {
+        let url = "https://kms.example.com/public/certificates/ca-1/crl";
+        assert_eq!(url.len(), 52);
+        assert_eq!(
+            crl_distribution_points_der(url).unwrap(),
+            [
+                hex::decode("303c303aa038a0368634").unwrap(),
+                url.as_bytes().to_vec()
+            ]
+            .concat()
+        );
+        let url = format!("https://kms.example.com/{}", "a".repeat(106));
+        assert_eq!(url.len(), 130);
+        assert_eq!(
+            crl_distribution_points_der(&url).unwrap(),
+            [
+                hex::decode("30818e30818ba08188a08185868182").unwrap(),
+                url.into_bytes()
+            ]
+            .concat()
+        );
+    }
+
+    #[test]
+    fn characterization_crl_distribution_points_der_rejects_65536_bytes() {
+        let err = crl_distribution_points_der(&"a".repeat(65_536)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Invalid Request: CRL Distribution Point URI produces a DER length of 65536 bytes, which exceeds the maximum supported value of 65535. Shorten kms_public_url or the issuer identifier."
+        );
+    }
+
+    #[test]
+    fn characterization_inject_server_crl_dp_is_skipped_without_url_or_ca() {
+        let mut builder = X509::builder().unwrap();
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let pkey = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_nid(Nid::COMMONNAME, "test").unwrap();
+        let name = name.build();
+        let issuer = Issuer::PrivateKeyAndSubjectName(
+            UniqueIdentifier::TextString("ca".to_owned()),
+            IssuerKey::Local(pkey),
+            &name,
+        );
+        assert!(!inject_server_crl_dp(&mut builder, &issuer, None).unwrap());
+        assert!(
+            !inject_server_crl_dp(&mut builder, &issuer, Some("https://kms.example.com")).unwrap()
+        );
     }
 }
