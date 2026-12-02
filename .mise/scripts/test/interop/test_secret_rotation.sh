@@ -232,13 +232,6 @@ kv_read_password() { # kv_read_password <token>
   body="$(curl --silent --request GET "${KMS_URL}/v1/kv/data/${KV_PATH}" --header "X-Vault-Token: $1")"
   json_get "${body}" data.data.password
 }
-# kv_status <token> <method> <uri> [json-body]: HTTP status of a KV call.
-kv_status() {
-  local args=(--silent --output /dev/null --write-out '%{http_code}' --request "$2"
-    --header "X-Vault-Token: $1" --header "Content-Type: application/json")
-  if [[ -n "${4:-}" ]]; then args+=(--data "$4"); fi
-  curl "${args[@]}" "${KMS_URL}$3"
-}
 # denied <status>: the KMS refused the call without revealing more than "unavailable".
 denied() { [[ "$1" == 403 || "$1" == 404 ]]; }
 # metadata_uid <owner-token>: UID of the path's metadata object, found by its KV tag.

@@ -9,6 +9,7 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/../../common.sh"
+source "${SCRIPT_DIR}/../../../lib/kms_server.sh"
 
 init_build_env "$@"
 setup_test_logging
@@ -44,15 +45,6 @@ cleanup() {
   [ -n "${KMS_CONF_PATH:-}" ] && { rm -f "${KMS_CONF_PATH}" || true; }
 }
 trap cleanup EXIT
-
-# KMIP helper functions
-kmip_post() {
-  local payload="$1"
-  # Don't use -f: we want the response body even on HTTP 4xx.
-  curl -sS -X POST "http://${KMS_HTTP_HOST}:${KMS_HTTP_PORT}/kmip/2_1" \
-    -H "Content-Type: application/json" \
-    -d "${payload}"
-}
 
 activate_key() {
   local uid="$1"

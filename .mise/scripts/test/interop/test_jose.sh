@@ -15,6 +15,7 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/../../common.sh"
+source "${SCRIPT_DIR}/../../../lib/kms_server.sh"
 
 init_build_env "$@"
 setup_test_logging
@@ -75,14 +76,6 @@ kmip_bytestring() {
     grep -o "\"tag\":\"$2\",\"type\":\"ByteString\",\"value\":\"[^\"]*\"" |
     grep -o '"value":"[^"]*"' |
     sed 's/"value":"//;s/"$//'
-}
-
-# POST JSON to the KMIP 2.1 endpoint and return the full response body.
-# NOTE: Only used for key EXPORT (Get), never for key creation.
-kmip_post() {
-  curl -sS -X POST "${KMS_URL}/kmip/2_1" \
-    -H "Content-Type: application/json" \
-    -d "$1"
 }
 
 # POST JSON to /v1/crypto/<endpoint> and return the full response body.

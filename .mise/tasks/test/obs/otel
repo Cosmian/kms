@@ -208,14 +208,6 @@ cleanup() {
   return "$status"
 }
 
-kmip_post() {
-  local payload="$1"
-  # Don't use -f: we want the response body even on HTTP 4xx.
-  curl_clean_env -sS -X POST "http://${KMS_HTTP_HOST}:${KMS_HTTP_PORT}/kmip/2_1" \
-    -H "Content-Type: application/json" \
-    -d "${payload}"
-}
-
 create_aes_key() {
   # Create an AES-256 key by sending a KMIP JSON-TTLV Operation.
   # This must match the documented request shape in `documentation/docs/kmip/_create.md`.
