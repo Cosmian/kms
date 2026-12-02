@@ -125,6 +125,24 @@ async fn run() -> KResult<()> {
         return Ok(());
     }
 
+    // Host-side support bundle: dispatched before the tracing/OTLP/syslog setup below so that it
+    // opens no telemetry, writes nothing into the log directory and stays out of the bundle.
+    if clap_config.support_bundle {
+        cosmian_kms_server::openssl_providers::init_openssl_providers()
+            .context("unable to load the required OpenSSL provider")?;
+        let params = ServerParams::try_from(clap_config)?;
+        let output = cosmian_kms_server::routes::support_bundle::write_support_bundle(
+            &params,
+            &std::env::current_dir()?,
+        )?;
+        writeln!(
+            std::io::stdout().lock(),
+            "Support bundle written to {}",
+            output.display()
+        )?;
+        return Ok(());
+    }
+
     let info_only = clap_config.info;
 
     // Reject plaintext OTLP endpoints unless explicitly allowed

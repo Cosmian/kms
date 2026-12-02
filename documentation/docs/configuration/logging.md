@@ -134,6 +134,11 @@ Download it with any of:
 - the **Support Bundle** page of the Web UI,
 - `ckms server support-bundle --output kms-support-bundle.tar.gz`,
 - `GET /support/bundle`.
+- `cosmian_kms [-c kms.toml] --support-bundle` on the KMS host: writes
+  `kms-support-bundle-<UTC timestamp>.tar.gz` in the current directory. It needs read access to
+  the configuration and log files (no Crypto Officer, no login), starts no server and opens
+  neither the database nor the HSMs, so the health and cluster entries only say "not collected":
+  use one of the other methods for live status.
 
 Log files are only included when [rolling log files](#rolling-log-files) are enabled (the
 default). When file logging is disabled, the manifest says so: attach the service logs (`journalctl`,

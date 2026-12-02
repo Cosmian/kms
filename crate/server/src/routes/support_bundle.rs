@@ -20,6 +20,7 @@ use actix_web::{
     http::header::{self, ContentDisposition, DispositionParam, DispositionType},
     web::Data,
 };
+use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::KmsRng;
 use cosmian_logger::info;
 use flate2::{Compression, write::GzEncoder};
 use regex::{Captures, Regex, Replacer};
@@ -28,7 +29,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339, macros::form
 use zeroize::Zeroizing;
 
 use super::{cluster, health, hsm_instance_statuses};
-use crate::{core::KMS, error::KmsError, middlewares::UserId, result::KResult};
+use crate::{
+    config::ServerParams, core::KMS, error::KmsError, middlewares::UserId, result::KResult,
+};
 
 /// Newest rolling log files included in a bundle.
 const MAX_LOG_FILES: usize = 3;
@@ -101,6 +104,7 @@ struct BundleInput {
     health: String,
     cluster: String,
     hsm: String,
+    generated_by: &'static str,
 }
 
 /// Build the archive. Status data is gathered here (async); reading logs, scrubbing and
@@ -110,37 +114,86 @@ pub(crate) async fn build_support_bundle(
     requester: &UserId,
     now: OffsetDateTime,
 ) -> KResult<Vec<u8>> {
-    let mut salt = Zeroizing::new([0_u8; 16]);
-    kms.rng
-        .fill_bytes(salt.as_mut_slice())
-        .map_err(|e| KmsError::ServerError(format!("KMS RNG failed: {e}")))?;
-
-    // The default username (e.g. `admin`) is generic: replacing it everywhere would garble text.
-    let mut known_users = kms.params.crypto_officer.users.clone();
-    known_users.push(requester.as_str().to_owned());
-    known_users.retain(|user| *user != kms.params.default_username);
-
     let health = pretty(&health::health_report(kms).await)?;
     let cluster = match cluster::cluster_status(kms).await {
         Ok(status) => pretty(&status)?,
         Err(e) => pretty(&serde_json::json!({ "error": e.to_string() }))?,
     };
-    let input = BundleInput {
-        salt,
-        known_users,
-        requester: requester.as_str().to_owned(),
-        rolling_log: kms.params.rolling_log.clone(),
-        stamp: bundle_stamp(now)?,
+    let input = bundle_input(
+        &kms.params,
+        &kms.rng,
+        requester.as_str(),
         now,
-        // Already redacted by its `Debug` impl; scrubbed again below as a second line of defence.
-        config: format!("{:#?}", kms.params),
         health,
         cluster,
-        hsm: pretty(&hsm_instance_statuses(kms))?,
-    };
+        "GET /support/bundle",
+    )?;
     tokio::task::spawn_blocking(move || assemble_bundle(input))
         .await
         .map_err(|e| server_error("the build task failed", e))?
+}
+
+/// Inputs that come from the configuration alone. `health` and `cluster` are JSON strings.
+fn bundle_input(
+    params: &ServerParams,
+    rng: &KmsRng,
+    requester: &str,
+    now: OffsetDateTime,
+    health: String,
+    cluster: String,
+    generated_by: &'static str,
+) -> KResult<BundleInput> {
+    let mut salt = Zeroizing::new([0_u8; 16]);
+    rng.fill_bytes(salt.as_mut_slice())
+        .map_err(|e| KmsError::ServerError(format!("KMS RNG failed: {e}")))?;
+
+    // The default username (e.g. `admin`) is generic: replacing it everywhere would garble text.
+    let mut known_users = params.crypto_officer.users.clone();
+    known_users.push(requester.to_owned());
+    known_users.retain(|user| *user != params.default_username);
+
+    Ok(BundleInput {
+        salt,
+        known_users,
+        requester: requester.to_owned(),
+        rolling_log: params.rolling_log.clone(),
+        stamp: bundle_stamp(now)?,
+        now,
+        // Already redacted by its `Debug` impl; scrubbed again below as a second line of defence.
+        config: format!("{params:#?}"),
+        health,
+        cluster,
+        hsm: pretty(&hsm_instance_statuses(params))?,
+        generated_by,
+    })
+}
+
+const NOT_COLLECTED: &str = "not collected by cosmian_kms --support-bundle (no connection to the database or HSMs); use GET /support/bundle or ckms server support-bundle for live status";
+
+/// `cosmian_kms --support-bundle`: build the bundle from this host's configuration and write
+/// it to `dir` as `kms-support-bundle-<stamp>.tar.gz` (same name as the HTTP download). No
+/// Crypto Officer check: reading the server configuration and logs on the host is already
+/// the required privilege. Never opens the database, HSMs, audit store or telemetry (so health
+/// and cluster status are not collected); the only filesystem side effects are the empty data
+/// directories that building `ServerParams` creates, as at server start, and the archive.
+/// Returns the written path.
+pub fn write_support_bundle(params: &ServerParams, dir: &Path) -> KResult<PathBuf> {
+    let now = OffsetDateTime::now_utc();
+    let not_collected = pretty(&serde_json::json!({ "error": NOT_COLLECTED }))?;
+    let input = bundle_input(
+        params,
+        &KmsRng::new(),
+        &params.default_username,
+        now,
+        not_collected.clone(),
+        not_collected,
+        "cosmian_kms --support-bundle",
+    )?;
+    let output = dir.join(format!("kms-support-bundle-{}.tar.gz", bundle_stamp(now)?));
+    let bundle = assemble_bundle(input)?;
+    std::fs::write(&output, bundle)
+        .map_err(|e| server_error(&format!("cannot write {}", output.display()), e))?;
+    Ok(output)
 }
 
 struct LogFile {
@@ -162,6 +215,7 @@ fn assemble_bundle(input: BundleInput) -> KResult<Vec<u8>> {
         health,
         cluster,
         hsm,
+        generated_by,
     } = input;
     let scrubber = Scrubber::new(salt, known_users)?;
     let root = format!("kms-support-bundle-{stamp}");
@@ -180,6 +234,7 @@ fn assemble_bundle(input: BundleInput) -> KResult<Vec<u8>> {
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         "requested_by": scrubber.pseudonym("user", &requester),
+        "generated_by": generated_by,
         "logs": {
             "file_logging_enabled": rolling_log.is_some(),
             "files": logs.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(),
@@ -739,6 +794,7 @@ mod tests {
         let config = String::from_utf8_lossy(&entries[1].1);
         let manifest: serde_json::Value = serde_json::from_slice(&entries[0].1).unwrap();
         assert_eq!(manifest["logs"]["file_logging_enabled"], true);
+        assert_eq!(manifest["generated_by"], "GET /support/bundle");
         // The requester's pseudonym is the same one the configuration holds for that user.
         let requested_by = manifest["requested_by"].as_str().unwrap();
         assert!(
@@ -746,6 +802,77 @@ mod tests {
             "{requested_by} missing from:\n{config}"
         );
         Ok(())
+    }
+
+    #[test]
+    fn host_bundle_is_read_only_and_needs_no_crypto_officer() {
+        crate::openssl_providers::init_openssl_providers_for_tests();
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("never-created");
+        let logs = tmp.path().join("logs");
+        std::fs::create_dir(&logs).unwrap();
+        std::fs::write(
+            logs.join("kms.2026-12-01"),
+            "password=hunter2 user=alice@example.com\n",
+        )
+        .unwrap();
+        let mut conf = ClapConfig {
+            db: MainDBConfig {
+                database_type: Some("sqlite".to_owned()),
+                sqlite_path: db.clone(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        conf.logging.rolling_log_dir = Some(logs);
+        conf.logging.rolling_log_name = None;
+        let params = ServerParams::try_from(conf).unwrap();
+
+        let out = write_support_bundle(&params, tmp.path()).unwrap();
+
+        assert_eq!(out.parent(), Some(tmp.path()));
+        let file_name = out.file_name().unwrap().to_str().unwrap();
+        assert!(
+            Regex::new(r"^kms-support-bundle-\d{8}T\d{6}Z\.tar\.gz$")
+                .unwrap()
+                .is_match(file_name),
+            "{file_name}"
+        );
+        // `ServerParams::try_from` creates the (empty) data directory, as at server start; no
+        // database file may appear in it.
+        assert!(
+            !db.exists() || std::fs::read_dir(&db).unwrap().next().is_none(),
+            "the database must never be opened"
+        );
+        let entries = parse_tar(&std::fs::read(&out).unwrap());
+        let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
+        let root = names[0].split('/').next().unwrap().to_owned();
+        assert_eq!(
+            names,
+            [
+                "manifest.json",
+                "config.txt",
+                "health.json",
+                "cluster-status.json",
+                "hsm-status.json",
+                "logs/kms.2026-12-01",
+            ]
+            .map(|n| format!("{root}/{n}"))
+        );
+        assert!(
+            String::from_utf8_lossy(&entries[2].1)
+                .contains("not collected by cosmian_kms --support-bundle")
+        );
+        let manifest: serde_json::Value = serde_json::from_slice(&entries[0].1).unwrap();
+        assert_eq!(manifest["generated_by"], "cosmian_kms --support-bundle");
+        for (name, content) in &entries {
+            let text = String::from_utf8_lossy(content);
+            assert!(!text.contains("hunter2"), "{name} leaks a password");
+            assert!(
+                !text.contains("alice@example.com"),
+                "{name} leaks an identity"
+            );
+        }
     }
 
     #[test]

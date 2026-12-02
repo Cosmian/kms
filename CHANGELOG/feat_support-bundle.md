@@ -3,6 +3,7 @@
 ### Support
 
 - New `GET /support/bundle` endpoint, `ckms server support-bundle [-o FILE]` command and Web UI page "Support Bundle" (Crypto Officers only): download a `.tar.gz` for Eviden support with a manifest, the server configuration, health, cluster and HSM status, and the newest rolling log files. Passwords, PINs, tokens, keys and connection credentials are removed; user names, e-mail addresses and IP addresses are replaced by pseudonyms derived from a per-bundle random salt. When file logging is disabled, the manifest says so and the service logs must be attached separately.
+- New `cosmian_kms [-c kms.toml] --support-bundle` option: builds the same support bundle on the KMS host from its configuration and log files and writes `kms-support-bundle-<UTC timestamp>.tar.gz` in the current directory, then exits. No Crypto Officer or login is required (host access is the trust boundary); the database, HSMs and telemetry are never opened, so health and cluster status are marked "not collected". The manifest records how the bundle was generated (`generated_by`).
 
 ### Logging
 

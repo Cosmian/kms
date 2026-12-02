@@ -61,6 +61,12 @@ Options:
       --print-default-config
           Serialize the default server configuration as TOML to stdout and exit. This is used to keep the documentation in sync with the Rust struct
 
+      --support-bundle
+          Write a redacted diagnostic archive for Eviden support to
+          ./kms-support-bundle-<UTC timestamp>.tar.gz and exit. Uses this host's configuration
+          and log files; does not start the server, open the database or HSMs, or require a
+          Crypto Officer. Usage: `cosmian_kms [-c kms.toml] --support-bundle`
+
       --hsm-model <HSM_MODEL>
           The HSM model.
           `Thales Luna SA`, `Trustway Proteccio`, `Trustway Crypt2pay`, `Utimaco General Purpose HSM`,

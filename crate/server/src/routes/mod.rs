@@ -13,7 +13,7 @@ use clap::crate_version;
 use cosmian_logger::{error, info, warn};
 use serde::Serialize;
 
-use crate::{core::KMS, error::KmsError, result::KResult};
+use crate::{config::ServerParams, core::KMS, error::KmsError, result::KResult};
 
 const CLI_ARCHIVE_FOLDER: &str = "./resources";
 const CLI_ARCHIVE_FILE_NAME: &str = "cli.zip";
@@ -39,7 +39,7 @@ pub mod root_redirect;
 pub(crate) mod scep;
 pub(crate) mod spire;
 pub(crate) mod ssh;
-pub(crate) mod support_bundle;
+pub mod support_bundle;
 pub mod swagger;
 #[cfg(feature = "non-fips")]
 pub(crate) mod tokenize;
@@ -200,7 +200,7 @@ pub(crate) async fn get_server_info(
 ) -> KResult<Json<ServerInfo>> {
     info!("GET /server-info {}", kms.get_user(&req));
     let fips_mode = !cfg!(feature = "non-fips");
-    let hsm_instances = hsm_instance_statuses(&kms);
+    let hsm_instances = hsm_instance_statuses(&kms.params);
     Ok(Json(ServerInfo {
         version: format!(
             "{} ({}-{})",
@@ -219,8 +219,8 @@ pub(crate) async fn get_server_info(
 }
 
 /// All configured HSM instances with their slots sorted by id.
-pub(crate) fn hsm_instance_statuses(kms: &KMS) -> Vec<HsmInstanceStatus> {
-    kms.params
+pub(crate) fn hsm_instance_statuses(params: &ServerParams) -> Vec<HsmInstanceStatus> {
+    params
         .hsm_instances
         .iter()
         .map(|inst| {
