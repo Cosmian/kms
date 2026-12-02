@@ -441,7 +441,9 @@ jobs:
 
       - name: Install OpenVPN
         if: matrix.hsm-type == 'crypt2pay'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq openvpn
+        uses: ./.github/actions/setup/apt-install
+        with:
+          packages: openvpn
 
       # Installs the vendor client library and configuration on the host; the task copies them
       # into the Kubernetes Secrets and the client image. Crypt2pay is reached through OpenVPN.

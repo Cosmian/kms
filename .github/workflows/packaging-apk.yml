@@ -120,9 +120,9 @@ jobs:
       - uses: ./.github/actions/setup/install-mise
 
       - name: Install musl-tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq musl-tools linux-libc-dev
+        uses: ./.github/actions/setup/apt-install
+        with:
+          packages: musl-tools linux-libc-dev
 
       - name: Build throwaway OpenSSL for the cross-check
         run: mise run test:pkg:musl-openssl-prebuild
