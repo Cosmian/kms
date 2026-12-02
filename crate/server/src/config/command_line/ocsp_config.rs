@@ -155,3 +155,31 @@ impl Default for OcspConfig {
         }
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::NoncePolicyConfig;
+
+    #[test]
+    fn nonce_policy_parsing_is_case_insensitive() {
+        for (input, expected) in [
+            ("optional", NoncePolicyConfig::Optional),
+            ("OPTIONAL", NoncePolicyConfig::Optional),
+            ("Required", NoncePolicyConfig::Required),
+            ("ignore", NoncePolicyConfig::Ignore),
+        ] {
+            assert_eq!(input.parse::<NoncePolicyConfig>(), Ok(expected), "{input}");
+        }
+    }
+
+    #[test]
+    fn unknown_nonce_policy_lists_the_valid_values() {
+        assert_eq!(
+            "Bogus".parse::<NoncePolicyConfig>(),
+            Err(
+                "Invalid nonce policy 'bogus'; valid values are: optional, required, ignore"
+                    .to_owned()
+            )
+        );
+    }
+}

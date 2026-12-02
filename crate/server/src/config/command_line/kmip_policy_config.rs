@@ -340,3 +340,20 @@ impl KmipAllowlistsConfig {
         }
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::KmipPolicyId;
+
+    #[test]
+    fn policy_names_and_variant_order() {
+        assert_eq!(KmipPolicyId::Default.as_str(), "DEFAULT");
+        assert_eq!(KmipPolicyId::Custom.as_str(), "CUSTOM");
+        assert_eq!(KmipPolicyId::Default.to_string(), "DEFAULT");
+        assert_eq!(KmipPolicyId::Custom.to_string(), "CUSTOM");
+        assert_eq!(
+            KmipPolicyId::VARIANTS,
+            &[KmipPolicyId::Default, KmipPolicyId::Custom]
+        );
+    }
+}

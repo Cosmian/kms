@@ -151,3 +151,32 @@ impl HsmConfig {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::HsmModel;
+
+    #[test]
+    fn model_names_and_variant_order() {
+        let table = [
+            (HsmModel::Luna, "luna"),
+            (HsmModel::Proteccio, "proteccio"),
+            (HsmModel::Crypt2pay, "crypt2pay"),
+            (HsmModel::Utimaco, "utimaco"),
+            (HsmModel::Softhsm2, "softhsm2"),
+            (HsmModel::Smartcardhsm, "smartcardhsm"),
+            (HsmModel::Kryoptic, "kryoptic"),
+            (HsmModel::AwsCloudhsm, "aws_cloudhsm"),
+            (HsmModel::AzureCloudHsm, "azure_cloud_hsm"),
+            (HsmModel::GcpCloudHsm, "gcp_cloud_hsm"),
+            (HsmModel::IdemiaSphere, "idemia_sphere"),
+            (HsmModel::Other, "other"),
+        ];
+        for (model, name) in table {
+            assert_eq!(model.as_str(), name);
+            assert_eq!(model.to_string(), name);
+        }
+        let variants: Vec<HsmModel> = table.iter().map(|(model, _)| *model).collect();
+        assert_eq!(HsmModel::VARIANTS, variants.as_slice());
+    }
+}
