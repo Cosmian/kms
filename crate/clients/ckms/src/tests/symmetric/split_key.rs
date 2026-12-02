@@ -251,3 +251,69 @@ async fn test_split_sensitive_key_refused() -> CosmianResult<()> {
     );
     Ok(())
 }
+
+/// `-m` and `-o` accept their values case-insensitively (and `-o` its aliases) and reject the
+/// others at argument-parsing time.
+#[tokio::test]
+async fn test_split_and_join_value_spellings() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+
+    let key_id = create_symmetric_key(&conf, &[])?;
+    let shares = create_split_key(&conf, &key_id, 2, &["-m", "XOR"])?;
+    assert_eq!(shares.len(), 2, "expected 2 share UIDs, got: {shares:?}");
+
+    for object_type in [
+        "symmetric-key",
+        "symmetric_key",
+        "SYMMETRIC_KEY",
+        "symmetrickey",
+        "sym",
+        "Sym",
+    ] {
+        let uid = join_split_key(&conf, &shares, &["-o", object_type])?;
+        assert!(!uid.is_empty(), "-o {object_type}");
+    }
+    // The server may refuse to join symmetric shares into another object type; only the
+    // acceptance of the spelling by the CLI is under test.
+    for object_type in [
+        "secret-data",
+        "secret_data",
+        "secretdata",
+        "secret",
+        "SECRET",
+    ] {
+        let mut args = vec!["sym", "keys", "join-split-key"];
+        args.extend(shares.iter().map(String::as_str));
+        args.extend(["-o", object_type]);
+        let outcome = run_ckms(&conf, &args);
+        let message = match &outcome {
+            Ok(stdout) => stdout.clone(),
+            Err(e) => e.to_string(),
+        };
+        assert!(
+            !message.contains("invalid value"),
+            "-o {object_type}: {message}"
+        );
+    }
+
+    let stderr = run_ckms_expect_error(
+        &conf,
+        &[
+            "sym",
+            "keys",
+            "create-split-key",
+            "--key-id",
+            &key_id,
+            "-m",
+            "bogus",
+        ],
+    )?;
+    assert!(stderr.contains("invalid value 'bogus'"), "{stderr}");
+    let mut args = vec!["sym", "keys", "join-split-key"];
+    args.extend(shares.iter().map(String::as_str));
+    args.extend(["-o", "bogus"]);
+    let stderr = run_ckms_expect_error(&conf, &args)?;
+    assert!(stderr.contains("invalid value 'bogus'"), "{stderr}");
+    Ok(())
+}

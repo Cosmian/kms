@@ -297,3 +297,25 @@ impl MacCommands {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::CHashingAlgorithm;
+
+    #[test]
+    fn hashing_algorithm_display() {
+        for (algorithm, name) in [
+            (CHashingAlgorithm::SHA1, "sha1"),
+            (CHashingAlgorithm::SHA224, "sha224"),
+            (CHashingAlgorithm::SHA256, "sha256"),
+            (CHashingAlgorithm::SHA384, "sha384"),
+            (CHashingAlgorithm::SHA512, "sha512"),
+            (CHashingAlgorithm::SHA3_224, "sha3-224"),
+            (CHashingAlgorithm::SHA3_256, "sha3-256"),
+            (CHashingAlgorithm::SHA3_384, "sha3-384"),
+            (CHashingAlgorithm::SHA3_512, "sha3-512"),
+        ] {
+            assert_eq!(algorithm.to_string(), name);
+        }
+    }
+}

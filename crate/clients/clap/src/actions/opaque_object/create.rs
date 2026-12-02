@@ -111,3 +111,39 @@ impl CreateOpaqueObjectAction {
         Ok(uid)
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use clap::Parser as _;
+
+    use super::{CreateOpaqueObjectAction, OpaqueTypeArg};
+
+    fn parse(value: &str) -> Result<CreateOpaqueObjectAction, clap::Error> {
+        CreateOpaqueObjectAction::try_parse_from(["opaque", "--type", value])
+    }
+
+    #[test]
+    fn type_values_are_case_insensitive() {
+        for value in ["vendor", "VENDOR"] {
+            assert!(matches!(
+                parse(value).unwrap().opaque_type,
+                OpaqueTypeArg::Vendor
+            ));
+        }
+        for value in ["unknown", "Unknown"] {
+            assert!(matches!(
+                parse(value).unwrap().opaque_type,
+                OpaqueTypeArg::Unknown
+            ));
+        }
+    }
+
+    #[test]
+    fn unknown_type_is_rejected() {
+        let message = parse("bogus").unwrap_err().to_string();
+        assert!(
+            message.contains("invalid value 'bogus' for '--type"),
+            "{message}"
+        );
+    }
+}

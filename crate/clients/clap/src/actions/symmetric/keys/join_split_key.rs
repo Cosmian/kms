@@ -99,3 +99,55 @@ impl JoinSplitKeyAction {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use clap::Parser as _;
+
+    use super::{JoinSplitKeyAction, ObjectTypeArg};
+
+    fn parse(object_type: &str) -> Result<JoinSplitKeyAction, clap::Error> {
+        JoinSplitKeyAction::try_parse_from(["join", "a", "b", "-o", object_type])
+    }
+
+    #[test]
+    fn object_type_spellings() {
+        for value in [
+            "symmetric-key",
+            "symmetric_key",
+            "SYMMETRIC_KEY",
+            "symmetrickey",
+            "sym",
+            "Sym",
+        ] {
+            assert!(
+                matches!(
+                    parse(value).unwrap().object_type,
+                    ObjectTypeArg::SymmetricKey
+                ),
+                "{value}"
+            );
+        }
+        for value in [
+            "secret-data",
+            "secret_data",
+            "secretdata",
+            "secret",
+            "SECRET",
+        ] {
+            assert!(
+                matches!(parse(value).unwrap().object_type, ObjectTypeArg::SecretData),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_object_type_is_rejected() {
+        let message = parse("bogus").err().unwrap().to_string();
+        assert!(
+            message.contains("invalid value 'bogus' for '--object-type"),
+            "{message}"
+        );
+    }
+}

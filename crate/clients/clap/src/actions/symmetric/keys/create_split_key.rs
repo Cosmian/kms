@@ -199,3 +199,33 @@ impl CreateSplitKeyAction {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use clap::Parser as _;
+
+    use super::{CreateSplitKeyAction, SplitKeyMethodArg};
+
+    fn parse(method: &str) -> Result<CreateSplitKeyAction, clap::Error> {
+        CreateSplitKeyAction::try_parse_from(["split", "-k", "KEY", "-m", method])
+    }
+
+    #[test]
+    fn method_values_are_case_insensitive() {
+        for value in ["xor", "XOR"] {
+            assert!(matches!(
+                parse(value).unwrap().method,
+                SplitKeyMethodArg::Xor
+            ));
+        }
+    }
+
+    #[test]
+    fn unknown_method_is_rejected() {
+        let message = parse("bogus").err().unwrap().to_string();
+        assert!(
+            message.contains("invalid value 'bogus' for '--method"),
+            "{message}"
+        );
+    }
+}

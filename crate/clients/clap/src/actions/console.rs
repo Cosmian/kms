@@ -221,3 +221,37 @@ impl Stdout {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod characterization_tests {
+    use serial_test::serial;
+
+    use super::{COSMIAN_KMS_CLI_FORMAT, Stdout};
+
+    /// Run `Stdout::write` with the output format taken from the environment.
+    #[expect(unsafe_code, reason = "env::set_var is unsafe in edition 2024")]
+    fn write_with_format(format: &str) -> Result<(), String> {
+        // SAFETY: serialized by `#[serial(cli_format)]` on every caller.
+        unsafe { std::env::set_var(COSMIAN_KMS_CLI_FORMAT, format) };
+        let result = Stdout::new("x").write().map_err(|e| e.to_string());
+        // SAFETY: same serialization as above.
+        unsafe { std::env::remove_var(COSMIAN_KMS_CLI_FORMAT) };
+        result
+    }
+
+    #[test]
+    #[serial(cli_format)]
+    fn output_format_is_case_insensitive() {
+        write_with_format("JSON").unwrap();
+        write_with_format("Quiet").unwrap();
+    }
+
+    #[test]
+    #[serial(cli_format)]
+    fn unknown_output_format_is_rejected() {
+        assert_eq!(
+            write_with_format("xml").unwrap_err(),
+            "Invalid output format: xml. Supported values are: json, text, quiet"
+        );
+    }
+}
