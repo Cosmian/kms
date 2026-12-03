@@ -2036,7 +2036,7 @@ sequenceDiagram
 
 ## 13. Docker, Helm & Packaging
 
-**Tasks:** `test:pkg:docker`, `test:db:upgrade`, `test:k8s:helm`, `test:k8s:kms-image`, `test:k8s:operator-image`, `test:k8s:csi-provider-image`
+**Tasks:** `test:pkg:docker`, `test:pkg:docker-scan`, `test:db:upgrade`, `test:k8s:helm`, `test:k8s:kms-image`, `test:k8s:operator-image`, `test:k8s:csi-provider-image`
 
 The Kubernetes image and live-HSM smoke deployments also explicitly set `kms.insecureAllowUnauthenticated=true`; the image and chart do not opt in by default. The Alpine package smoke script ([`test_alpine_musl.sh`](../../scripts/test/pkg/test_alpine_musl.sh)) passes `KMS_INSECURE_ALLOW_UNAUTHENTICATED=true` to its temporary container, whose published port is loopback-only.
 
@@ -2093,6 +2093,34 @@ sequenceDiagram
     KMS-->>Script: HTTP 200 + version JSON
     Script->>KMS: assert FIPS or non-FIPS build in /version
     Script->>Compose: load balancer shutdown + Oracle TDE HSM tests
+```
+
+### `test:pkg:docker-scan`
+
+**Description:** Vulnerability scan of an already-loaded KMS image. Flags: `--variant fips|non-fips` and `-i/--image` (env `DOCKER_IMAGE_NAME`, an image in the local Docker daemon). [`scan_docker_image.sh`](../../scripts/test/pkg/scan_docker_image.sh) builds `image-scan-tools` (Syft and Grype) with `nix-build`, writes the image SBOM (SPDX and CycloneDX) to `target/image-scan/<variant>/`, then runs Grype on that SBOM and on `Cargo.lock` and `ui/pnpm-lock.yaml` (the Rust crates and the Web UI bundle are compiled into the image, where Syft cannot see them). It fails on any fixable finding of severity `GRYPE_FAIL_ON` or above (default `high`), minus the matches marked `not_affected` or `fixed` in `sbom/openvex.json`.
+
+The Grype vulnerability database comes from `grype.anchore.io`, which intermittently times out. It is fetched once with `grype db update` (5 attempts, 15 s steps) before the scans; the task fails if it never downloads, and the three scans then run with `GRYPE_DB_AUTO_UPDATE=false`.
+
+#### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    participant Task as docker-scan task
+    participant Script as scan script
+    participant Syft as Syft
+    participant Grype as Grype
+
+    Task->>Script: run (DOCKER_IMAGE_NAME, VARIANT)
+    Script->>Script: nix-build image-scan-tools
+    Script->>Grype: db update (up to 5 attempts)
+    Grype-->>Script: vulnerability database downloaded
+    Script->>Syft: scan docker image
+    Syft-->>Script: SPDX and CycloneDX SBOMs
+    Script->>Grype: scan the image SBOM
+    Script->>Grype: scan Cargo.lock
+    Script->>Grype: scan ui/pnpm-lock.yaml
+    Grype-->>Script: findings (fixable, at or above GRYPE_FAIL_ON, minus VEX)
+    Script-->>Task: exit non-zero if any scan found something
 ```
 
 ---

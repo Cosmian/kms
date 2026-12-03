@@ -20,6 +20,23 @@ mkdir -p "${OUT_DIR}"
 syft version
 grype version
 
+# The vulnerability DB download from grype.anchore.io fails intermittently (TLS handshake
+# timeout). Fetch it once, with retries, then keep the three scans off the network.
+db_ready=0
+for attempt in 1 2 3 4 5; do
+  if grype db update; then
+    db_ready=1
+    break
+  fi
+  echo "grype db update failed (attempt ${attempt}/5)" >&2
+  sleep $((attempt * 15))
+done
+[ "${db_ready}" = 1 ] || {
+  echo "ERROR: cannot download the grype vulnerability database" >&2
+  exit 1
+}
+export GRYPE_DB_AUTO_UPDATE=false
+
 syft scan "docker:${DOCKER_IMAGE_NAME}" \
   -o "spdx-json=${OUT_DIR}/sbom.spdx.json" \
   -o "cyclonedx-json=${OUT_DIR}/sbom.cdx.json"
