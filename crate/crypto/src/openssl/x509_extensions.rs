@@ -1043,7 +1043,14 @@ mod characterization_tests {
     fn characterization_certificate_policies_oid_edge_cases() {
         // At least 3 arcs, first arc <= 2, arcs <= u32::MAX (checked before const-oid, which
         // overflows on larger arcs); an arc above u32::MAX must error, never panic.
-        for oid in ["1.2", "3.1.2", "1.2.4294967296", "1.2.99999999999999999999"] {
+        // const-oid also caps the second arc at 39 whatever the first arc.
+        for oid in [
+            "1.2",
+            "3.1.2",
+            "1.2.4294967296",
+            "1.2.99999999999999999999",
+            "2.999.1",
+        ] {
             assert!(build_certificate_policies_extension(oid).is_err(), "{oid}");
         }
         assert!(

@@ -172,7 +172,8 @@ fn dll_directory() -> Option<PathBuf> {
     const FLAGS: u32 =
         GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
     const BUF_CAP: u32 = 32_768;
-    // A `#[used]` static lives inside this DLL's image (no function-pointer thunks).
+    // A `#[used]` static lives inside this DLL's image (no function-pointer thunks); `u16`
+    // matches the `lp_module_name` pointee type, avoiding alignment casts.
     #[used]
     static DLL_ANCHOR: u16 = 0;
     let addr = &raw const DLL_ANCHOR;

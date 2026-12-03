@@ -24,10 +24,9 @@ cosmian_kms_interfaces = { workspace = true }
 cosmian_logger = { workspace = true }
 libloading = { workspace = true }
 lru = { workspace = true }
-# Used exclusively by the shared HSM test suite (`tests_shared.rs`, always compiled into this
-# crate's public lib so vendor crates can reuse it) to independently verify HSM-signed ECDSA
-# signatures against the exported public key. Production signing/keygen code (`session/`,
-# `kms_hsm.rs`) does not depend on openssl — DER encoding there is done manually.
+# `session/` converts ECDSA signatures between DER and the PKCS#11 raw `r || s` form with
+# `openssl::ecdsa::EcdsaSig` (plain ASN.1 encoding, no provider operation). The shared HSM test
+# suite (`tests_shared.rs`) also uses it to verify HSM-signed signatures against the exported key.
 openssl = { workspace = true }
 pkcs11-sys = { workspace = true }
 serde_json = { workspace = true }
