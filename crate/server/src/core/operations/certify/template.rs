@@ -160,6 +160,19 @@ pub(crate) fn canonical_curve(name: &str) -> String {
 pub(crate) fn csr_basic_constraints(csr_der: &[u8]) -> KResult<Option<bool>> {
     let (_, csr) = X509CertificationRequest::from_der(csr_der)
         .map_err(|e| invalid(format!("invalid CSR: {e}")))?;
+    ensure_extension_requests_readable(&csr)?;
+    Ok(csr.requested_extensions().and_then(|mut exts| {
+        exts.find_map(|ext| match ext {
+            ParsedExtension::BasicConstraints(bc) => Some(bc.ca),
+            _ => None,
+        })
+    }))
+}
+
+/// Refuse a CSR whose extensions OpenSSL would copy from an attribute this parser cannot read.
+pub(crate) fn ensure_extension_requests_readable(
+    csr: &X509CertificationRequest<'_>,
+) -> KResult<()> {
     for attr in csr.certification_request_info.iter_attributes() {
         let oid = attr.oid.to_id_string();
         if matches!(nid_of(&oid), Nid::MS_EXT_REQ | Nid::EXT_REQ)
@@ -173,12 +186,7 @@ pub(crate) fn csr_basic_constraints(csr_der: &[u8]) -> KResult<Option<bool>> {
             )));
         }
     }
-    Ok(csr.requested_extensions().and_then(|mut exts| {
-        exts.find_map(|ext| match ext {
-            ParsedExtension::BasicConstraints(bc) => Some(bc.ca),
-            _ => None,
-        })
-    }))
+    Ok(())
 }
 
 /// Result of parsing the interesting extension requests of a CSR.
@@ -272,7 +280,7 @@ fn parse_csr_requests(csr_der: &[u8]) -> KResult<CsrRequests> {
 /// extensionRequest attribute or extension OID. `Certify` appends every extension while the
 /// checks of this module read the first match, so a duplicate (e.g. `CA:FALSE` followed by
 /// `CA:TRUE`) would evade them (RFC 5280 §4.2 forbids duplicate extensions anyway).
-fn check_requested_extensions(csr_der: &[u8]) -> KResult<()> {
+pub(crate) fn check_requested_extensions(csr_der: &[u8]) -> KResult<()> {
     let (_, csr) = X509CertificationRequest::from_der(csr_der)
         .map_err(|e| invalid(format!("invalid CSR: {e}")))?;
     let mut extension_requests = 0_usize;

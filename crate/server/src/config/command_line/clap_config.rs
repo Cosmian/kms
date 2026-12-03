@@ -8,8 +8,11 @@ use serde::{Deserialize, Serialize};
 use super::{
     AuditConfig, AuthVerifierConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig, HttpConfig,
     IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig, RolesConfig,
-    ScepConfig, WorkspaceConfig, kv_config::KvConfig, logging::LoggingConfig, ui_config::UiConfig,
-    vault_config::VaultConfig,
+    ScepConfig, WorkspaceConfig,
+    kv_config::KvConfig,
+    logging::LoggingConfig,
+    ui_config::UiConfig,
+    vault_config::{VaultConfig, VaultPkiConfig},
 };
 use crate::{
     config::{AzureEkmConfig, ProxyConfig, SocketServerConfig, TlsConfig},
@@ -146,6 +149,7 @@ impl Default for ClapConfig {
             est: EstConfig::default(),
             scep: ScepConfig::default(),
             templates: HashMap::new(),
+            vault_pki: VaultPkiConfig::default(),
         }
     }
 }
@@ -419,6 +423,12 @@ pub struct ClapConfig {
     #[clap(skip)]
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub templates: HashMap<String, CertTemplate>,
+
+    /// Vault PKI mounts (`[[vault_pki.mounts]]`), each with its own CA key and issuance policy.
+    /// TOML-only: nested tables have no flat CLI surface.
+    #[clap(skip)]
+    #[serde(default, skip_serializing_if = "VaultPkiConfig::is_empty")]
+    pub vault_pki: VaultPkiConfig,
 }
 
 impl ClapConfig {

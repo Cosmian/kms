@@ -168,6 +168,62 @@ its linked certificate is absent.
 > The token determines the **owner** of all KMS objects created or used during the
 > request, ensuring strict multi-tenant isolation.
 
+#### Several PKI mounts (one CA per environment)
+
+One KMS can act as the upstream authority of several SPIRE deployments (environment, region,
+business unit), each with its own CA key and policy. Declare one `[[vault_pki.mounts]]` table
+per mount in the server TOML file; there is no command-line equivalent.
+
+```toml
+[vault]
+vault_api_enabled = true
+vault_auth_verifier_url = "https://auth.example.com"
+
+[[vault_pki.mounts]]
+name = "eu-prod"                                  # served at /v1/eu-prod/root/sign-intermediate
+ca_key_label = "ca-eu-prod"                       # tag of the CA private key of this mount
+allowed_trust_domains = ["eu.example.org"]
+uri_san_patterns = ["spiffe://eu\\.example\\.org/.*"]
+max_ttl_days = 30
+allowed_algorithms = ["prime256v1", "secp384r1"]
+name_constraints = true
+
+[[vault_pki.mounts]]
+name = "us-staging"
+ca_key_label = "ca-us-staging"
+allowed_trust_domains = ["us.staging.example.org"]
+max_ttl_days = 90
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `name` | yes | Mount name, a single path segment. Unique, and different from `vault_transit_mount`, `kv_mount`, `auth`, `crypto`, `secrets` and `sys`. |
+| `ca_key_label` | yes | KMIP tag of the CA private key, owned by `default_username`. Unique across mounts: one CA per mount. |
+| `allowed_trust_domains` | no | SPIFFE trust domains of the CSR URI SANs (`spiffe://<domain>/...`). Lower-case letters, digits, `.`, `-`, `_`. |
+| `uri_san_patterns` | no | Regular expressions, anchored on the whole URI, that every CSR URI SAN must match (one of them). |
+| `max_ttl_days` | no | Longest validity. A longer `ttl` or an unparsable one is refused with `400`; no `ttl` means this value. |
+| `allowed_algorithms` | no | Accepted CSR public key algorithms: `rsa`, `prime256v1`, `secp384r1`, `secp521r1`, `ed25519`. |
+| `name_constraints` | no | Adds a critical `nameConstraints` extension permitting only `allowed_trust_domains` URIs to the issued intermediate, so it cannot issue URI SANs outside its trust domains (other name forms such as DNS or e-mail are not constrained). Requires `allowed_trust_domains`. |
+
+Behavior:
+
+- The path selects the mount: its CA key signs, its policy applies. A path under no configured
+  mount is a `404`. The server refuses to start on a duplicate name or CA label, or an invalid
+  policy.
+- When `allowed_trust_domains` or `uri_san_patterns` is set, the CSR must carry at least one URI
+  SAN and **every URI SAN of the CSR** (the ones the CA signs) and of the request's `uri_sans`
+  must satisfy it. A policy violation is a `400`.
+- Access is per mount, as the `certify` access right is held on the CA private key of the mount:
+  `ckms access-rights grant spire:<entity> certify --object-uid <ca-key-uid-of-the-mount>`. A grant
+  on `eu-prod` does not open `us-staging` (`403`).
+- Without any `[[vault_pki.mounts]]`, the single mount `vault_pki_mount` / `vault_pki_ca_key_label`
+  is served exactly as before, with no policy.
+- The policy is checked on the CSR that is signed: `csr` must be one PEM `CERTIFICATE REQUEST`
+  block (on every mount). On a configured mount the CSR may only request `subjectAltName`,
+  `keyUsage` (without `keyCertSign`/`cRLSign`) and `extendedKeyUsage`, each at most once, and an RSA
+  key must have at least 2048 bits. Violations are a `400` and are logged. The CSR proof of
+  possession is not verified.
+
 ### Two planes: data plane vs management plane
 
 This deployment has **two distinct access planes**, and conflating them is the most
@@ -999,6 +1055,7 @@ Enable the SPIRE-compatible API on the KMS with these flags/environment variable
 | `--vault-pki-mount`                          | `KMS_VAULT_PKI_MOUNT`                          | `pki`          | Mount name served at `/v1/<mount>/root/sign-intermediate`.                                                                                                                    |
 | `--vault-pki-ca-key-label`                   | `KMS_VAULT_PKI_CA_KEY_LABEL`                   | `vault_pki_ca` | KMIP tag of the KMS key used as the PKI engine's signing key. Must already exist in the KMS.                                                                                  |
 | `--vault-token-cache-ttl-secs`               | `KMS_VAULT_TOKEN_CACHE_TTL_SECS`               | `30`           | Lifetime of cached `lookup-self` results. Set to `0` to disable caching.                                                                                                      |
+| *(TOML only)* `[[vault_pki.mounts]]`          | —                                              | *(none)*       | One entry per PKI mount, each with its own CA key and issuance policy. When present, `vault_pki_mount` and `vault_pki_ca_key_label` are ignored. See [Several PKI mounts](#several-pki-mounts-one-ca-per-environment). |
 
 > **No extra proxy configuration is needed.** The `/v1/auth/*` proxy reuses
 > `vault_auth_verifier_url` and the same TLS client built from
