@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:b7cb7e53-c8b4-4f4c-aab0-495c6a8bdc60",
+  "serialNumber": "urn:uuid:ab6eab41-868e-418e-b8a0-ca56acfb7b5c",
   "metadata": {
-    "timestamp": "2026-12-02T15:22:19.853705+00:00",
+    "timestamp": "2026-12-03T05:12:23.241012+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,7 +24,7 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/hzn1q89ipzdz310mzcnyyy235b6r9rdg-cosmian-kms-cli-dynamic-5.30.0.drv",
+      "bom-ref": "/nix/store/5l05z7w2myhn5ji7b49sr3d2ilq0fbxk-cosmian-kms-cli-dynamic-5.30.0.drv",
       "name": "cosmian-kms-cli-dynamic",
       "version": "5.30.0",
       "purl": "pkg:nix/cosmian-kms-cli-dynamic@5.30.0",
@@ -32,11 +32,11 @@
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/qxck3bsarxznr8grz2lax2yi4p5jy485-cosmian-kms-cli-dynamic-5.30.0"
+          "value": "/nix/store/3s0dk9ag3pj0gjshsm9d93ivcqw19mgh-cosmian-kms-cli-dynamic-5.30.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/hzn1q89ipzdz310mzcnyyy235b6r9rdg-cosmian-kms-cli-dynamic-5.30.0.drv"
+          "value": "/nix/store/5l05z7w2myhn5ji7b49sr3d2ilq0fbxk-cosmian-kms-cli-dynamic-5.30.0.drv"
         }
       ]
     },
@@ -27200,7 +27200,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/hzn1q89ipzdz310mzcnyyy235b6r9rdg-cosmian-kms-cli-dynamic-5.30.0.drv"
+      "ref": "/nix/store/5l05z7w2myhn5ji7b49sr3d2ilq0fbxk-cosmian-kms-cli-dynamic-5.30.0.drv"
     }
   ],
   "vulnerabilities": []
