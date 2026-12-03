@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:20db12ab-fc31-4e3f-a66d-a4b742bb3d29",
+  "serialNumber": "urn:uuid:ab6eab41-868e-418e-b8a0-ca56acfb7b5c",
   "metadata": {
-    "timestamp": "2026-12-03T01:16:09.654060+00:00",
+    "timestamp": "2026-12-03T05:12:23.241012+00:00",
     "properties": [
       {
         "name": "sbom_type",
