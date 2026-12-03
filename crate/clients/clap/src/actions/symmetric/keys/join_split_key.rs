@@ -1,4 +1,4 @@
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use cosmian_kms_client::{
     KmsClient,
     kmip_2_1::{
@@ -31,29 +31,17 @@ pub struct JoinSplitKeyAction {
     pub share_ids: Vec<String>,
 
     /// The type of object to reconstruct.
-    #[clap(long, short = 'o', default_value = "symmetric-key")]
+    #[clap(long, short = 'o', ignore_case = true, default_value = "symmetric-key")]
     pub object_type: ObjectTypeArg,
 }
 
 /// CLI-friendly enum for the reconstructed object type.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, ValueEnum)]
 pub enum ObjectTypeArg {
+    #[value(alias = "symmetric_key", alias = "symmetrickey", alias = "sym")]
     SymmetricKey,
+    #[value(alias = "secret_data", alias = "secretdata", alias = "secret")]
     SecretData,
-}
-
-impl std::str::FromStr for ObjectTypeArg {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().replace('_', "-").as_str() {
-            "symmetric-key" | "symmetrickey" | "sym" => Ok(Self::SymmetricKey),
-            "secret-data" | "secretdata" | "secret" => Ok(Self::SecretData),
-            other => Err(format!(
-                "unknown object type `{other}`. Accepted: symmetric-key, secret-data"
-            )),
-        }
-    }
 }
 
 impl From<&ObjectTypeArg> for ObjectType {

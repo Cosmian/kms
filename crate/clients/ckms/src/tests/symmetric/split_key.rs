@@ -177,7 +177,8 @@ async fn test_create_split_key_polynomial_method_is_not_supported() -> CosmianRe
         ],
     )?;
     assert!(
-        stderr.contains("unknown split key method") || stderr.contains("Accepted: xor"),
+        stderr.contains("invalid value 'polynomial-gf28'")
+            && stderr.contains("[possible values: xor]"),
         "expected method rejection, got: {stderr}"
     );
 

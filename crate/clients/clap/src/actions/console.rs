@@ -1,5 +1,6 @@
-use std::{collections::HashMap, io::Write, str::FromStr};
+use std::{collections::HashMap, io::Write};
 
+use clap::ValueEnum;
 use cosmian_kms_client::{
     kmip_2_1::{kmip_attributes::Attribute, kmip_types::UniqueIdentifier},
     reexport::cosmian_kms_access::access::{
@@ -9,35 +10,15 @@ use cosmian_kms_client::{
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{
-    cli_bail,
-    error::{KmsCliError, result::KmsCliResult},
-};
+use crate::{cli_error, error::result::KmsCliResult};
 
 pub const COSMIAN_KMS_CLI_FORMAT: &str = "COSMIAN_KMS_CLI_FORMAT";
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum OutputFormat {
     Text,
     Json,
     Quiet,
-}
-
-impl FromStr for OutputFormat {
-    type Err = KmsCliError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value.to_lowercase().as_str() {
-            "json" => Ok(Self::Json),
-            "text" => Ok(Self::Text),
-            "quiet" => Ok(Self::Quiet),
-            _ => {
-                cli_bail!(
-                    "Invalid output format: {value}. Supported values are: json, text, quiet"
-                );
-            }
-        }
-    }
 }
 
 #[derive(Serialize, Default)]
@@ -132,7 +113,13 @@ impl Stdout {
         let mut out = std::io::stdout().lock();
         // Check if the output format should be JSON
         let output_format = match std::env::var(COSMIAN_KMS_CLI_FORMAT) {
-            Ok(output_format_var_env) => output_format_var_env.parse::<OutputFormat>()?,
+            Ok(output_format_var_env) => {
+                <OutputFormat as ValueEnum>::from_str(&output_format_var_env, true).map_err(|_e| {
+                    cli_error!(
+                        "Invalid output format: {output_format_var_env}. Supported values are: json, text, quiet"
+                    )
+                })?
+            }
             Err(_) => OutputFormat::Text,
         };
 
