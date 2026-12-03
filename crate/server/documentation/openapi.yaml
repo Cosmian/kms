@@ -33,6 +33,8 @@ tags:
     description: Access-control and permission management for KMS objects
   - name: Server
     description: Server information and HSM status
+  - name: Inventory
+    description: Cryptographic inventory (CycloneDX CBOM) of the keys and certificates held by the KMS
   - name: Certificates
     description: X.509 certificate lifecycle — CRL generation, OCSP status (RFC 6960)
   - name: SSH Certificates
@@ -2527,6 +2529,84 @@ paths:
                 $ref: '#/components/schemas/SuccessResponse'
 
   # ── Server ───────────────────────────────────────────────────────────────────
+
+  /v1/inventory/cbom:
+    get:
+      tags: [Inventory]
+      summary: Export the cryptographic inventory (CycloneDX 1.6 CBOM)
+      description: >
+        Returns one page of the keys and certificates the caller may see (every object for an
+        active Crypto Officer) as CycloneDX 1.6 `cryptographic-asset` components: algorithm,
+        size or curve, state, dates, tags, HSM residency, certificate subject, issuer and
+        validity, and a quantum-vulnerability verdict per asset (`cosmian:quantum-safety`:
+        `vulnerable`, `at-risk`, `safe` or `unknown`, per NIST IR 8547; `cosmian:quantum-vulnerable`
+        is `true` for `vulnerable` and `at-risk`). Key material is never returned. When a Crypto
+        Officer role is configured, only an active Crypto Officer may call this endpoint. The page
+        is described by the `cosmian:cbom-*` metadata properties; `cosmian:cbom-next-offset` is
+        present while more assets follow.
+      operationId: getCryptographicInventoryCbom
+      security:
+        - bearerAuth: []
+        - mtls: []
+      parameters:
+        - name: owner
+          in: query
+          description: Only objects owned by this user. Another owner than the caller requires the Crypto Officer role.
+          schema:
+            type: string
+        - name: tags
+          in: query
+          description: Comma-separated tags; the objects must carry all of them.
+          schema:
+            type: string
+        - name: state
+          in: query
+          description: Only objects in this KMIP state. Destroyed objects are omitted otherwise.
+          schema:
+            type: string
+            enum: [PreActive, Active, Deactivated, Compromised, Destroyed, Destroyed_Compromised]
+        - name: offset
+          in: query
+          description: Number of assets to skip (at most 1000000).
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          description: Page size.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 1000
+      responses:
+        '200':
+          description: One page of the CycloneDX 1.6 CBOM
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bomFormat, specVersion, version, components]
+                properties:
+                  bomFormat:
+                    type: string
+                    enum: [CycloneDX]
+                  specVersion:
+                    type: string
+                    enum: ['1.6']
+                  version:
+                    type: integer
+                  metadata:
+                    type: object
+                  components:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          description: Unauthorized — missing credentials, caller is not an active Crypto Officer while the role is configured, or a non-Crypto-Officer filters on another owner
+        '422':
+          description: Invalid `limit`, `offset` or `state`
 
   /server-info:
     get:

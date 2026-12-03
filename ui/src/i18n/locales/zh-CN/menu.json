@@ -142,6 +142,7 @@
     "access-rights/crypto-officer": "加密官",
     "hsm-status": "HSM 状态",
     "server-health": "服务器健康状态",
+    "inventory": "清单",
     "support-bundle": "支持诊断包",
     "kv-secrets": "密钥值 (KV)",
     "hyperscalers": "云服务提供商",
