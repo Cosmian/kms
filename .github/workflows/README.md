@@ -167,6 +167,7 @@ Publish jobs run on fresh `ubuntu-24.04` runners in the `package-publish` enviro
 |---|---|---|
 |`PAT_TOKEN`|`generated-commit.yml` (last step only), `maint-rustsec-autofix.yml` `open-pr` (no checkout), `sync-branches`, dispatch/wait steps|jobs that build, generate docs or hashes, or compile (`prepare-build`, `generate-nix-hashes`, `generate-docs`, `retrieve-sbom`, `maint-rustsec-autofix.yml` `fix`)|
 |`CRATES_IO`|`publish-cargo.yml` `publish` job (environment `crates-io`, `--no-verify`)|`verify` (the compiling `--dry-run`)|
+|PyPI trusted-publishing OIDC token (no stored secret)|`python-client.yml` `publish-pypi` job (environment `pypi`, tags only)|`build-wheels` (compiles the extension)|
 |`PACKAGE_COSMIAN_SSH_PRIVATE_KEY`|publish jobs in environment `package-publish`|every build, test and Git job|
 
 Builders upload a data-only `changes.patch`; `generated-commit.yml` applies it onto the same commit, takes its helper scripts from the workflow's own commit (never from `base-sha`), requires `base-sha` to be reachable from the target branch or the default branch (`check_base_lineage.sh`), accepts only plain-file changes at the caller's exact paths (`validate_generated_changes.py`), transplants that single commit onto the branch tip and pushes without force. `mise run dev:ci-security` (supply-chain job `release-security`) tests these boundaries, and `.mise/scripts/dev/test_release_security.py --probe` runs in the builders to prove dependency code sees no release credential.

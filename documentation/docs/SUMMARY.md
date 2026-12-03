@@ -162,6 +162,8 @@
     - [KMIP clients and conformance]()
       - [PyKMIP](integrations/pykmip.md)
       - [KMIP compliance tests (ovh/kmip-go)](integrations/kmip_go.md)
+    - [Client libraries]()
+      - [Python client (cosmian-kms)](integrations/python_client.md)
 - [Quick start](quick_start.md)
 - [Installation]()
   - [Getting started](installation/installation_getting_started.md)
