@@ -20,7 +20,7 @@
 //! # Example Usage
 //! ```ignore
 //! let kmip_big_int = KmipBigInt::new();  // Your BigInt value
-//! let deserializer = KmipBigIntDeserializer::instantiate(&kmip_big_int)?;
+//! let deserializer = KmipBigIntDeserializer::instantiate(&kmip_big_int);
 //! let value = MyType::deserialize(deserializer)?;
 //! ```
 //!
@@ -51,11 +51,12 @@ impl std::fmt::Debug for KmipBigIntDeserializer {
 }
 
 impl KmipBigIntDeserializer {
-    pub fn instantiate(kmip_big_int: &KmipBigInt) -> Result<Self> {
-        Ok(Self {
+    #[must_use]
+    pub fn instantiate(kmip_big_int: &KmipBigInt) -> Self {
+        Self {
             sign: kmip_big_int.sign(),
-            u32_be: VecDeque::from(kmip_big_int.to_u32_digits()?.1),
-        })
+            u32_be: VecDeque::from(kmip_big_int.to_u32_digits().1),
+        }
     }
 }
 
@@ -399,7 +400,7 @@ mod tests {
         let limbs = [0xF123_4567_u32, 0xE0DE_ADBE, 0x1234_5678];
         let bytes: Vec<u8> = limbs.iter().flat_map(|l| l.to_be_bytes()).collect();
         let big = KmipBigInt::from(BigInt::from_bytes_be(Sign::Plus, &bytes));
-        let deserializer = KmipBigIntDeserializer::instantiate(&big).unwrap();
+        let deserializer = KmipBigIntDeserializer::instantiate(&big);
         for out in [format!("{deserializer:?}"), format!("{deserializer:#?}")] {
             assert_eq!(out, "KmipBigIntDeserializer(<3 limbs>)");
         }

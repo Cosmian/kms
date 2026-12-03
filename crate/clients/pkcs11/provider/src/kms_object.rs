@@ -45,12 +45,10 @@ use cosmian_pkcs11_module::{
         SignatureAlgorithm,
     },
 };
+use openssl::{bn::BigNum, ecdsa::EcdsaSig, error::ErrorStack};
 use zeroize::Zeroizing;
 
-use crate::error::{
-    Pkcs11Error,
-    result::{Pkcs11Result, Pkcs11ResultHelper},
-};
+use crate::error::{Pkcs11Error, result::Pkcs11Result};
 
 /// The GCM authentication tag length (in bytes) used by the KMS's AES-GCM backend
 /// (`AES_128_GCM_MAC_LENGTH`/`AES_192_GCM_MAC_LENGTH`/`AES_256_GCM_MAC_LENGTH` in
@@ -1175,39 +1173,13 @@ fn signature_algorithm_to_kmip_params(
 /// # Returns
 /// Raw signature in r || s format, each component zero-padded to `byte_size`
 fn ecdsa_der_to_raw(der: &[u8], byte_size: usize) -> Pkcs11Result<Vec<u8>> {
-    let (tag, rest) = der
-        .split_first()
-        .context("ECDSA DER: unexpected end of input")?;
-    if *tag != 0x30 {
-        return Err(Pkcs11Error::Default(format!(
-            "ECDSA DER: expected SEQUENCE tag (0x30), found {tag:#04x}"
-        )));
-    }
-    let (seq_len, rest) = der_parse_length(rest)?;
-    let content = rest
-        .get(..seq_len)
-        .context("ECDSA DER: truncated SEQUENCE content")?;
-    let (r, content) = der_parse_unsigned_integer(content)?;
-    let (s, _) = der_parse_unsigned_integer(content)?;
-
-    if r.len() > byte_size || s.len() > byte_size {
-        return Err(Pkcs11Error::Default(format!(
-            "ECDSA DER: component larger than curve field size ({byte_size} bytes)"
-        )));
-    }
-
-    let mut raw = vec![0_u8; 2 * byte_size];
-    let r_start = byte_size.saturating_sub(r.len());
-    raw.get_mut(r_start..byte_size)
-        .context("ECDSA DER: r slice out of bounds")?
-        .copy_from_slice(r);
-
-    let s_start = (2 * byte_size).saturating_sub(s.len());
-    raw.get_mut(s_start..)
-        .context("ECDSA DER: s slice out of bounds")?
-        .copy_from_slice(s);
-
-    Ok(raw)
+    let pad = i32::try_from(byte_size)?;
+    let sig = EcdsaSig::from_der(der).map_err(|e| ecdsa_error(&e))?;
+    Ok([
+        sig.r().to_vec_padded(pad).map_err(|e| ecdsa_error(&e))?,
+        sig.s().to_vec_padded(pad).map_err(|e| ecdsa_error(&e))?,
+    ]
+    .concat())
 }
 
 /// Convert raw PKCS#11 ECDSA signature (r || s) to DER-encoded format.
@@ -1220,142 +1192,17 @@ pub(crate) fn ecdsa_raw_to_der(raw: &[u8], byte_size: usize) -> Pkcs11Result<Vec
             raw.len()
         )));
     }
-
-    let r = raw
-        .get(0..byte_size)
-        .context("ECDSA raw: r component out of bounds")?;
-    let s = raw
-        .get(byte_size..2 * byte_size)
-        .context("ECDSA raw: s component out of bounds")?;
-
-    // Strip leading zeros from r and s
-    let r_trimmed = r
-        .iter()
-        .copied()
-        .skip_while(|&b| b == 0)
-        .collect::<Vec<u8>>();
-    let s_trimmed = s
-        .iter()
-        .copied()
-        .skip_while(|&b| b == 0)
-        .collect::<Vec<u8>>();
-
-    let r_trimmed = if r_trimmed.is_empty() {
-        vec![0_u8]
-    } else {
-        r_trimmed
-    };
-    let s_trimmed = if s_trimmed.is_empty() {
-        vec![0_u8]
-    } else {
-        s_trimmed
-    };
-
-    // Add padding byte if high bit is set
-    let r_needs_padding = r_trimmed.first().is_some_and(|&b| b & 0x80 != 0);
-    let s_needs_padding = s_trimmed.first().is_some_and(|&b| b & 0x80 != 0);
-
-    let r_len = r_trimmed.len() + usize::from(r_needs_padding);
-    let s_len = s_trimmed.len() + usize::from(s_needs_padding);
-
-    // Build DER: SEQUENCE { INTEGER r, INTEGER s }
-    let mut der = Vec::new();
-    der.push(0x30); // SEQUENCE tag
-
-    let seq_len = 2 + r_len + 2 + s_len; // two INTEGER tags + lengths + data
-    encode_der_length(&mut der, seq_len);
-
-    // INTEGER r
-    der.push(0x02); // INTEGER tag
-    encode_der_length(&mut der, r_len);
-    if r_needs_padding {
-        der.push(0x00);
-    }
-    der.extend_from_slice(&r_trimmed);
-
-    // INTEGER s
-    der.push(0x02); // INTEGER tag
-    encode_der_length(&mut der, s_len);
-    if s_needs_padding {
-        der.push(0x00);
-    }
-    der.extend_from_slice(&s_trimmed);
-
-    Ok(der)
+    let (r, s) = raw.split_at(byte_size);
+    EcdsaSig::from_private_components(
+        BigNum::from_slice(r).map_err(|e| ecdsa_error(&e))?,
+        BigNum::from_slice(s).map_err(|e| ecdsa_error(&e))?,
+    )
+    .and_then(|sig| sig.to_der())
+    .map_err(|e| ecdsa_error(&e))
 }
 
-/// Encode a DER length value (supports both short and long form).
-fn encode_der_length(der: &mut Vec<u8>, len: usize) {
-    if len < 128 {
-        der.push(u8::try_from(len).unwrap_or(127));
-    } else {
-        let mut len_bytes = Vec::new();
-        let mut tmp = len;
-        while tmp > 0 {
-            len_bytes.push(u8::try_from(tmp & 0xFF).unwrap_or(0));
-            tmp >>= 8;
-        }
-        len_bytes.reverse();
-        der.push(0x80 | u8::try_from(len_bytes.len()).unwrap_or(0xFF));
-        der.extend_from_slice(&len_bytes);
-    }
-}
-
-/// Parse DER length encoding (supports both short form and long form).
-fn der_parse_length(input: &[u8]) -> Pkcs11Result<(usize, &[u8])> {
-    let (len_byte, rest) = input
-        .split_first()
-        .context("ECDSA DER: unexpected end of input")?;
-
-    if len_byte & 0x80 == 0 {
-        // Short form
-        Ok((usize::from(*len_byte), rest))
-    } else {
-        // Long form
-        let len_len = usize::from(len_byte & 0x7f);
-        if rest.len() < len_len {
-            return Err(Pkcs11Error::Default(
-                "ECDSA DER: truncated length encoding".to_owned(),
-            ));
-        }
-        let (len_bytes, rest) = rest.split_at(len_len);
-        let mut len = 0_usize;
-        for byte in len_bytes {
-            len = (len << 8) | usize::from(*byte);
-        }
-        Ok((len, rest))
-    }
-}
-
-fn der_parse_unsigned_integer(input: &[u8]) -> Pkcs11Result<(&[u8], &[u8])> {
-    let (tag, rest) = input
-        .split_first()
-        .context("ECDSA DER: unexpected end of input")?;
-    if *tag != 0x02 {
-        return Err(Pkcs11Error::Default(format!(
-            "ECDSA DER: expected INTEGER tag (0x02), found {tag:#04x}"
-        )));
-    }
-    let (len, rest) = der_parse_length(rest)?;
-    let (content, rest) = if rest.len() >= len {
-        rest.split_at(len)
-    } else {
-        return Err(Pkcs11Error::Default(
-            "ECDSA DER: truncated INTEGER content".to_owned(),
-        ));
-    };
-
-    // Strip leading 0x00 sign-padding byte if present
-    let content = if content.len() > 1
-        && content.starts_with(&[0])
-        && content.get(1).is_some_and(|b| b & 0x80 != 0)
-    {
-        content.get(1..).unwrap_or(&[])
-    } else {
-        content
-    };
-
-    Ok((content, rest))
+fn ecdsa_error(e: &ErrorStack) -> Pkcs11Error {
+    Pkcs11Error::Default(format!("ECDSA DER: {e}"))
 }
 
 pub(crate) async fn kms_sign_async(
@@ -1720,14 +1567,14 @@ mod tests {
     #[test]
     fn test_ecdsa_der_to_raw_p256() -> Result<(), Box<dyn std::error::Error>> {
         let der_sig = vec![
-            0x30, 0x44, // SEQUENCE, length 68 bytes
+            0x30, 0x45, // SEQUENCE, length 69 bytes
             0x02, 0x20, // INTEGER, length 32 bytes
             0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
             0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00, 0x01, 0x02, 0x03, 0x04,
-            0x05, 0x06, 0x07, 0x08, 0x02, 0x20, // INTEGER, length 32 bytes
-            0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
-            0x88, 0x99, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0xaa, 0xbb, 0xcc, 0xdd,
-            0xee, 0xff, 0x00, 0x11,
+            0x05, 0x06, 0x07, 0x08, 0x02, 0x21, // INTEGER, length 33 bytes (sign byte)
+            0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
+            0x77, 0x88, 0x99, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0xaa, 0xbb, 0xcc,
+            0xdd, 0xee, 0xff, 0x00, 0x11,
         ];
         let raw = ecdsa_der_to_raw(&der_sig, 32)?;
         if raw.len() != 64 {
@@ -1825,5 +1672,95 @@ mod tests {
     fn disk_encryption_label_honours_a_custom_disk_tag() {
         let label = disk_encryption_label(tags(&["custom", "a-user-label"]), "custom", "uid");
         assert_eq!(label, "a-user-label");
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::{ecdsa_der_to_raw, ecdsa_raw_to_der};
+
+    /// `(coordinate size, raw r || s, DER ECDSA-Sig-Value)` for P-256, P-384 and P-521. Each case
+    /// has a first half with the high bit set (needs a DER sign byte) and a second half with
+    /// leading zero bytes (stripped by DER).
+    fn vectors() -> [(usize, Vec<u8>, Vec<u8>); 3] {
+        [
+            (
+                32,
+                [&[0x80][..], &[0x11; 31], &[0x00, 0x00, 0x7f], &[0x22; 29]].concat(),
+                [
+                    &[0x30, 0x43, 0x02, 0x21, 0x00, 0x80][..],
+                    &[0x11; 31],
+                    &[0x02, 0x1e, 0x7f],
+                    &[0x22; 29],
+                ]
+                .concat(),
+            ),
+            (
+                48,
+                [&[0xff][..], &[0x55; 47], &[0x00, 0x01], &[0x66; 46]].concat(),
+                [
+                    &[0x30, 0x64, 0x02, 0x31, 0x00, 0xff][..],
+                    &[0x55; 47],
+                    &[0x02, 0x2f, 0x01],
+                    &[0x66; 46],
+                ]
+                .concat(),
+            ),
+            (
+                66,
+                [&[0x01][..], &[0x33; 65], &[0x00, 0x80], &[0x44; 64]].concat(),
+                [
+                    &[0x30, 0x81, 0x88, 0x02, 0x42, 0x01][..],
+                    &[0x33; 65],
+                    &[0x02, 0x42, 0x00, 0x80],
+                    &[0x44; 64],
+                ]
+                .concat(),
+            ),
+        ]
+    }
+
+    #[test]
+    fn valid_vectors_are_byte_exact_in_both_directions() {
+        for (n, raw, der) in vectors() {
+            assert_eq!(ecdsa_raw_to_der(&raw, n).unwrap(), der, "n={n}");
+            assert_eq!(ecdsa_der_to_raw(&der, n).unwrap(), raw, "n={n}");
+        }
+    }
+
+    #[test]
+    fn raw_to_der_rejects_a_wrong_length() {
+        assert_eq!(
+            ecdsa_raw_to_der(&[1; 63], 32).unwrap_err().to_string(),
+            "ECDSA raw: expected 64 bytes, got 63"
+        );
+    }
+
+    #[test]
+    fn der_to_raw_malformed_inputs() {
+        let (n, raw, der) = vectors().into_iter().next().unwrap();
+
+        // OpenSSL reports malformed DER without naming the cause.
+        let truncated = &der[..der.len() - 1];
+        ecdsa_der_to_raw(truncated, n).unwrap_err();
+
+        let mut wrong_tag = der.clone();
+        wrong_tag[0] = 0x31;
+        ecdsa_der_to_raw(&wrong_tag, n).unwrap_err();
+
+        // Bytes after the SEQUENCE are ignored.
+        let mut trailing = der;
+        trailing.push(0x00);
+        assert_eq!(ecdsa_der_to_raw(&trailing, n).unwrap(), raw);
+
+        // `r` with a redundant leading zero is not minimal DER.
+        let non_minimal = [
+            &[0x30, 0x44, 0x02, 0x22, 0x00, 0x00, 0x80][..],
+            &[0x11; 31],
+            &[0x02, 0x1e, 0x7f],
+            &[0x22; 29],
+        ]
+        .concat();
+        ecdsa_der_to_raw(&non_minimal, n).unwrap_err();
     }
 }
