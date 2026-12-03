@@ -400,7 +400,13 @@ fn policy_oid(token: &str) -> Result<ObjectIdentifier, CryptoError> {
         .map(str::parse::<u32>)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| invalid(&e))?;
-    ObjectIdentifier::from_arcs(arcs).map_err(|e| invalid(&e))
+    let oid = ObjectIdentifier::from_arcs(arcs.iter().copied()).map_err(|e| invalid(&e))?;
+    // shortcut: const-oid 0.9 encodes wrongly the arcs whose base-128 form reaches 0x80 (128,
+    // 16384..16511, 2^21, ...); reject them instead of signing a wrong OID. Drop with const-oid 0.10.
+    if !oid.arcs().eq(arcs.iter().copied()) {
+        return Err(invalid(&"arc cannot be DER-encoded by const-oid 0.9"));
+    }
+    Ok(oid)
 }
 
 fn der_error(e: x509_cert::der::Error) -> CryptoError {
@@ -1050,6 +1056,11 @@ mod characterization_tests {
             "1.2.4294967296",
             "1.2.99999999999999999999",
             "2.999.1",
+            // const-oid 0.9 encodes these arcs wrongly (80 00 instead of 81 00).
+            "1.2.3.128",
+            "1.3.6.1.4.1.16394.1",
+            // Encodings of 39 bytes or more exceed const-oid's `MAX_SIZE`.
+            "1.3.6.1.4.1.311.21.8.16777215.16777215.16777215.16777215.16777215.16777215.1.16777215.16777215",
         ] {
             assert!(build_certificate_policies_extension(oid).is_err(), "{oid}");
         }

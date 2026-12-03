@@ -367,11 +367,7 @@ fn inject_server_crl_dp(
     let Issuer::PrivateKeyAndCertificate(issuer_id, _, _) = issuer else {
         return Ok(false);
     };
-    let crl_url = format!(
-        "{}/public/certificates/{}/crl",
-        base_url.trim_end_matches('/'),
-        issuer_id
-    );
+    let crl_url = server_crl_url(base_url, &issuer_id.to_string())?;
     debug!("Auto-injecting CRL Distribution Point: {crl_url}");
     let outer = crl_distribution_points_der(&crl_url)?;
     let oid = asn1_object(Nid::CRL_DISTRIBUTION_POINTS)?;
@@ -382,6 +378,24 @@ fn inject_server_crl_dp(
         val.as_ref(),
     )?)?;
     Ok(true)
+}
+
+/// The public CRL URL of `issuer_id` under the server's public URL. The issuer identifier is
+/// percent-encoded and an internationalized host is punycoded, so the URL is always ASCII (an
+/// `IA5String`); the CRL route decodes the path segment.
+fn server_crl_url(base_url: &str, issuer_id: &str) -> KResult<String> {
+    let mut url = url::Url::parse(base_url).map_err(|e| {
+        KmsError::InvalidRequest(format!(
+            "kms_public_url `{base_url}` is not a valid URL: {e}"
+        ))
+    })?;
+    url.path_segments_mut()
+        .map_err(|()| {
+            KmsError::InvalidRequest(format!("kms_public_url `{base_url}` cannot hold a path"))
+        })?
+        .pop_if_empty()
+        .extend(["public", "certificates", issuer_id, "crl"]);
+    Ok(url.into())
 }
 
 /// DER of a `CRLDistributionPoints` value (RFC 5280 §4.2.1.13) with a single full-name URI entry.
@@ -448,7 +462,7 @@ mod characterization_tests {
         x509::{X509, X509NameBuilder},
     };
 
-    use super::{crl_distribution_points_der, inject_server_crl_dp};
+    use super::{crl_distribution_points_der, inject_server_crl_dp, server_crl_url};
     use crate::core::operations::certify::issuer::{Issuer, IssuerKey};
 
     #[test]
@@ -472,6 +486,23 @@ mod characterization_tests {
                 url.into_bytes()
             ]
             .concat()
+        );
+    }
+
+    #[test]
+    fn crl_url_is_ascii_and_percent_encodes_the_issuer_id() {
+        assert_eq!(
+            server_crl_url("https://kms.example.com/", "ca-1").unwrap(),
+            "https://kms.example.com/public/certificates/ca-1/crl"
+        );
+        assert_eq!(
+            server_crl_url("http://localhost:9998/kms", "autorité-ca").unwrap(),
+            "http://localhost:9998/kms/public/certificates/autorit%C3%A9-ca/crl"
+        );
+        assert!(
+            server_crl_url("https://société.fr", "ca")
+                .unwrap()
+                .is_ascii()
         );
     }
 
