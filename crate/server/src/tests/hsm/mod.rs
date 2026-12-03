@@ -285,25 +285,29 @@ fn hsm_clap_config(owner: &str, kek_id: Option<Uuid>) -> KResult<ClapConfig> {
 }
 
 async fn create_kek(kek_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<()> {
-    create_sym_key(kek_uid, owner, kms).await?;
-    Ok(())
+    create_sym_key_with_sensitivity(kek_uid, owner, kms, true).await
 }
 
 async fn create_sym_key(key_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<()> {
-    // create the key encryption key
-    // Sensitive=false so that export-based tests can retrieve the key material (HSM keys are
-    // sensitive by default); HSM tests that specifically exercise non-extractable keys
-    // create their own sensitive key directly.
+    create_sym_key_with_sensitivity(key_uid, owner, kms, false).await
+}
+
+async fn create_sym_key_with_sensitivity(
+    key_uid: &str,
+    owner: &str,
+    kms: &Arc<KMS>,
+    sensitive: bool,
+) -> KResult<()> {
     let mut create_request = symmetric_key_create_request(
         VENDOR_ID_COSMIAN,
         Some(UniqueIdentifier::TextString(key_uid.to_owned())),
         256,
         CryptographicAlgorithm::AES,
         EMPTY_TAGS,
-        false,
+        sensitive,
         None,
     )?;
-    create_request.attributes.sensitive = Some(false);
+    create_request.attributes.sensitive = Some(sensitive);
     let response = send_message(
         kms.clone(),
         owner,
