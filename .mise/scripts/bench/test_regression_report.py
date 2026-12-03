@@ -115,7 +115,7 @@ class GateTest(unittest.TestCase):
         # +3% everywhere and two 15% outliers with non-overlapping CIs: diagnostic rows only.
         code, report = run_gate(crit_rows(scale=1.03, outliers=2), load_rows())
         self.assertEqual(code, 0, report)
-        self.assertIn('REGRESSION', report)
+        self.assertEqual(report.count('| REGRESSION |'), 2, report)
         self.assertNotIn('GEOMEAN REGRESSION', report)
 
     def test_global_criterion_slowdown_fails(self) -> None:
