@@ -566,7 +566,14 @@ function App() {
     const lightTheme: ThemeConfig = {
         algorithm: theme.defaultAlgorithm,
         token: {
-            colorPrimary: "#c73f1b" /* Cosmian brand orange — eviden.css --cosmian-accent-dark (>= 4.5:1 on white) */,
+            colorPrimary: "#FF6D43" /* Eviden brand orange — fills only (buttons, switches, selection) */,
+            /* Text-type tokens keep the darker shade: eviden.css --cosmian-accent-dark (>= 4.5:1 on white) */
+            colorLink: "#c73f1b",
+            colorLinkHover: "#a83414",
+            colorLinkActive: "#a83414",
+            colorPrimaryText: "#c73f1b",
+            colorPrimaryTextHover: "#a83414",
+            colorPrimaryTextActive: "#a83414",
             colorText: "#1a1a1a" /* Eviden brand ink — matches eviden.css --cosmian-dark */,
             fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
         },
@@ -589,7 +596,11 @@ function App() {
                 trackHeight: 32,
                 handleSize: 28,
             },
+            Menu: {
+                itemSelectedColor: "#c73f1b",
+            },
             Button: {
+                primaryColor: "#1a1a1a" /* white on #FF6D43 is ~2.9:1; ink is ~7:1 */,
                 defaultHoverBorderColor: "#50767a" /* darkened teal (>= 4.5:1 on white) */,
                 defaultHoverColor: "#50767a",
             },

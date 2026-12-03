@@ -14,7 +14,7 @@
     "hiddenPqcAlgorithms": ["ml-kem-512-p256", "ml-kem-768-p256", "ml-kem-512-curve25519", "ml-kem-768-curve25519"],
     "tokens": {
         "light": {
-            "colorPrimary": "#c73f1b",
+            "colorPrimary": "#FF6D43",
             "colorText": "#1a1a1a"
         },
         "dark": {
