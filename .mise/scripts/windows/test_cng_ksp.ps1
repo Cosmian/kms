@@ -156,6 +156,10 @@ $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
 if ($IsAdmin) {
     Write-Host "Running as Administrator: registry steps will be executed."
 } else {
+    if ($env:CI -eq "true") {
+        Write-Fail "CI runner is not Administrator: KSP registration and the Intune tests cannot be skipped in CI"
+        exit 1
+    }
     Write-Host "WARNING: Not running as Administrator. Registry register/unregister steps will be skipped." -ForegroundColor Yellow
 }
 
@@ -448,7 +452,110 @@ server_url = "$KMS_URL"
             exit 1
         }
 
-        Write-Ok "Intune PFX Import workflow: PASSED (Add + ExportPublicBcrypt + ExportPublicPEM + ExportPrivate refused)"
+        # -- 8c. OAEP hash matrix: .NET RSACng (same stack as the Intune connector) <-> KSP --
+        Write-Step "Testing KSP OAEP interop (.NET RSACng <-> KSP, SHA-256/384/512)"
+        $kspProviderName = "Cosmian KMS Key Storage Provider"
+        $ksp = New-Object System.Security.Cryptography.CngProvider($kspProviderName)
+        $kspKey = $null
+        $kspRsa = $null
+        $pubKey = $null
+        $pubRsa = $null
+        try {
+            # Private side: NCryptOpenKey / NCryptDecrypt on the KSP.
+            $kspKey = [System.Security.Cryptography.CngKey]::Open($intuneKeyName, $ksp)
+            $kspRsa = New-Object System.Security.Cryptography.RSACng($kspKey)
+
+            # Public side: the KSP's own NCryptExportKey blob imported into the software KSP.
+            $blob = $kspKey.Export([System.Security.Cryptography.CngKeyBlobFormat]::GenericPublicBlob)
+            $pubKey = [System.Security.Cryptography.CngKey]::Import($blob, [System.Security.Cryptography.CngKeyBlobFormat]::GenericPublicBlob)
+            $pubRsa = New-Object System.Security.Cryptography.RSACng($pubKey)
+
+            $plain = New-Object byte[] 32
+            $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+            try { $rng.GetBytes($plain) } finally { $rng.Dispose() }
+
+            foreach ($schemeName in @("OaepSHA256", "OaepSHA384", "OaepSHA512")) {
+                $pad = [System.Security.Cryptography.RSAEncryptionPadding]::$schemeName
+                try {
+                    $ct = $pubRsa.Encrypt($plain, $pad)
+                    $pt = $kspRsa.Decrypt($ct, $pad)
+                } catch {
+                    Write-Fail "KSP OAEP round-trip failed for ${schemeName}: $($_.Exception.Message)"
+                    exit 1
+                }
+                if ([Convert]::ToBase64String($pt) -ne [Convert]::ToBase64String($plain)) {
+                    Write-Fail "KSP OAEP round-trip returned wrong plaintext for $schemeName"
+                    exit 1
+                }
+                Write-Ok "KSP OAEP round-trip OK: $schemeName"
+            }
+
+            # The OAEP hash from BCRYPT_OAEP_PADDING_INFO must be honoured: SHA-256 ciphertext
+            # must not decrypt under SHA-512.
+            $ct256 = $pubRsa.Encrypt($plain, [System.Security.Cryptography.RSAEncryptionPadding]::OaepSHA256)
+            $mismatchRejected = $false
+            try {
+                $null = $kspRsa.Decrypt($ct256, [System.Security.Cryptography.RSAEncryptionPadding]::OaepSHA512)
+            } catch [System.Security.Cryptography.CryptographicException] {
+                $mismatchRejected = $true
+            }
+            if (-not $mismatchRejected) {
+                Write-Fail "KSP ignored the OAEP hash from BCRYPT_OAEP_PADDING_INFO"
+                exit 1
+            }
+            Write-Ok "KSP OAEP decrypt with a different hash correctly fails"
+
+            # -- 8d. Intune's own encryption path (offline) -> KSP decrypt --------
+            Write-Step "Testing New-IntuneUserPfxCertificate -> KSP decrypt"
+            $pfxPassword = "Ci-" + [guid]::NewGuid().ToString("N")
+            $secure = ConvertTo-SecureString $pfxPassword -AsPlainText -Force
+            $pfxPath = Join-Path $env:TEMP "intune-ci-test.pfx"
+            $cert = $null
+            try {
+                $cert = New-SelfSignedCertificate -Subject "CN=intune-ci-pfx" `
+                    -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy Exportable
+                Export-PfxCertificate -Cert $cert -FilePath $pfxPath -Password $secure | Out-Null
+
+                foreach ($scheme in @("OaepSha256", "OaepSha384", "OaepSha512")) {
+                    $obj = New-IntuneUserPfxCertificate -PathToPfxFile $pfxPath $secure `
+                        "intune-ci@example.com" $kspProviderName $intuneKeyName "smimeEncryption" `
+                        -PaddingScheme $scheme
+                    if ($obj.KeyName -ne $intuneKeyName -or $obj.ProviderName -ne $kspProviderName) {
+                        Write-Fail "New-IntuneUserPfxCertificate ($scheme) returned wrong KeyName/ProviderName"
+                        exit 1
+                    }
+                    if ([string]::IsNullOrEmpty($obj.EncryptedPfxPassword)) {
+                        Write-Fail "New-IntuneUserPfxCertificate ($scheme) returned an empty EncryptedPfxPassword"
+                        exit 1
+                    }
+                    $padName = $scheme -replace '^OaepSha', 'OaepSHA'
+                    $pad = [System.Security.Cryptography.RSAEncryptionPadding]::$padName
+                    try {
+                        $decrypted = $kspRsa.Decrypt([Convert]::FromBase64String($obj.EncryptedPfxPassword), $pad)
+                    } catch {
+                        Write-Fail "KSP could not decrypt the Intune-encrypted PFX password ($scheme): $($_.Exception.Message)"
+                        exit 1
+                    }
+                    $asUtf8 = [System.Text.Encoding]::UTF8.GetString($decrypted)
+                    $asUtf16 = [System.Text.Encoding]::Unicode.GetString($decrypted)
+                    if ($asUtf8 -ne $pfxPassword -and $asUtf16 -ne $pfxPassword) {
+                        Write-Fail "Decrypted Intune PFX password does not match ($scheme)"
+                        exit 1
+                    }
+                    Write-Ok "New-IntuneUserPfxCertificate -> KSP decrypt OK: $scheme"
+                }
+            } finally {
+                if ($null -ne $cert) { Remove-Item -Path "Cert:\CurrentUser\My\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue }
+                Remove-Item -Force $pfxPath -ErrorAction SilentlyContinue
+            }
+        } finally {
+            if ($null -ne $kspRsa) { $kspRsa.Dispose() }
+            if ($null -ne $kspKey) { $kspKey.Dispose() }
+            if ($null -ne $pubRsa) { $pubRsa.Dispose() }
+            if ($null -ne $pubKey) { $pubKey.Dispose() }
+        }
+
+        Write-Ok "Intune PFX Import workflow: PASSED (Add + ExportPublicBcrypt + ExportPublicPEM + ExportPrivate refused + OAEP SHA256/384/512 interop + New-IntuneUserPfxCertificate round-trip)"
     } else {
         Write-Step "Skipping Intune PFX Import test (not Administrator)"
         Write-Host "  [SKIP] Add-IntuneKspKey requires a registered KSP (Administrator)" -ForegroundColor Yellow

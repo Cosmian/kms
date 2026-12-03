@@ -464,3 +464,49 @@ fn test_rsa_encrypt_decrypt_oaep() {
 
     cleanup_key_pair(&client, &priv_id, &pub_id);
 }
+
+#[test]
+#[serial]
+fn test_rsa_encrypt_decrypt_oaep_sha384_sha512() {
+    use ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kmip::kmip_0::kmip_types::{
+        HashingAlgorithm, PaddingMethod,
+    };
+
+    let client = test_client();
+    let (priv_id, pub_id) =
+        backend::create_rsa_key_pair(&client, TEST_VENDOR_ID, "test-enc-oaep-sha2", 2048)
+            .expect("create_rsa_key_pair failed");
+
+    let plaintext = b"CNG KSP OAEP SHA-384/512 round-trip test";
+    for hash in [HashingAlgorithm::SHA384, HashingAlgorithm::SHA512] {
+        let ct =
+            backend::encrypt_data(&client, &pub_id, plaintext, PaddingMethod::OAEP, Some(hash))
+                .expect("encrypt_data OAEP failed");
+        let pt = backend::decrypt_data(&client, &priv_id, &ct, PaddingMethod::OAEP, Some(hash))
+            .expect("decrypt_data OAEP failed");
+        assert_eq!(&*pt, plaintext, "OAEP round-trip must recover plaintext");
+    }
+
+    // A ciphertext made with one OAEP hash must not decrypt under another.
+    let ct = backend::encrypt_data(
+        &client,
+        &pub_id,
+        plaintext,
+        PaddingMethod::OAEP,
+        Some(HashingAlgorithm::SHA256),
+    )
+    .expect("encrypt_data OAEP SHA-256 failed");
+    let mismatched = backend::decrypt_data(
+        &client,
+        &priv_id,
+        &ct,
+        PaddingMethod::OAEP,
+        Some(HashingAlgorithm::SHA512),
+    );
+    assert!(
+        mismatched.is_err(),
+        "OAEP decrypt with a different hash must fail"
+    );
+
+    cleanup_key_pair(&client, &priv_id, &pub_id);
+}
