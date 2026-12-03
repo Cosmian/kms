@@ -18,8 +18,8 @@ use std::{
 
 use cosmian_kms_crypto::crypto::KmsRng;
 use cosmian_kms_interfaces::{
-    CryptoAlgorithm, EcCurve, HSM, HashingAlgorithm, HsmObjectFilter, KeyMaterial, KeyType,
-    KeyUsageFlags, MacAlgorithm,
+    CryptoAlgorithm, EcCurve, EncryptedContent, HSM, HashingAlgorithm, HsmObjectFilter,
+    KeyMaterial, KeyType, KeyUsageFlags, MacAlgorithm,
 };
 use cosmian_logger::{debug, info, log_init, trace, warn};
 use libloading::Library;
@@ -358,6 +358,15 @@ pub fn export_aes_key_bytes(slot: &Arc<SlotManager>) -> HResult<()> {
     let (extractable, key_bytes, encrypted) = result?;
     assert_eq!(extractable, Some(true), "CKA_EXTRACTABLE must be true");
     assert_eq!(key_bytes.len(), 32, "AES-256 export must contain 32 bytes");
+    assert_key_decrypts_hsm_ciphertext(&key_bytes, encrypted, data)
+}
+
+/// Check that `key_bytes` decrypts the AES-GCM `encrypted` content the HSM produced to `data`.
+fn assert_key_decrypts_hsm_ciphertext(
+    key_bytes: &[u8],
+    encrypted: EncryptedContent,
+    data: &[u8],
+) -> HResult<()> {
     let iv = encrypted
         .iv
         .ok_or_else(|| HError::Default("HSM encryption returned no IV".to_owned()))?;
@@ -366,7 +375,7 @@ pub fn export_aes_key_bytes(slot: &Arc<SlotManager>) -> HResult<()> {
         .ok_or_else(|| HError::Default("HSM encryption returned no GCM tag".to_owned()))?;
     let plaintext = openssl::symm::decrypt_aead(
         openssl::symm::Cipher::aes_256_gcm(),
-        &key_bytes,
+        key_bytes,
         Some(&iv),
         &[],
         &encrypted.ciphertext,
@@ -375,6 +384,59 @@ pub fn export_aes_key_bytes(slot: &Arc<SlotManager>) -> HResult<()> {
     .map_err(|e| HError::Default(format!("Exported key cannot decrypt HSM ciphertext: {e}")))?;
     assert_eq!(plaintext, data);
     Ok(())
+}
+
+/// `HSM::wrap_key` (`C_WrapKey`, RSA-OAEP SHA-256) of an extractable AES-256 key under an RSA
+/// public key of the same slot: the wrapped block opens with the RSA private key to the key
+/// bytes, and a missing key is refused. The AES-GCM cross-check is returned last, so a FIPS
+/// build whose HSM generates no IV still runs the wrap assertions.
+pub fn wrap_key_through_hsm_trait<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+where
+    P: crate::hsm_capabilities::HsmProvider,
+    BaseHsm<P>: Sized,
+{
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        // the HSM session-permit wait uses `tokio::time::timeout`
+        .enable_time()
+        .build()
+        .map_err(|e| HError::Default(e.to_string()))?;
+    let slot = get_slot(hsm, cfg)?;
+    let before = object_handles(&slot)?;
+    let session = slot.open_session(true)?;
+    let data = b"wrap the real HSM key under a public key";
+    let result = (|| -> HResult<_> {
+        let key_id = test_object_id();
+        let handle =
+            session.generate_aes_key(key_id.as_bytes(), AesKeySize::Aes256, false, None)?;
+        let sk_id = test_object_id();
+        let pk_id = sk_id.clone() + "_pk";
+        let (sk, _pk) = session.generate_rsa_key_pair(
+            sk_id.as_bytes(),
+            pk_id.as_bytes(),
+            RsaKeySize::Rsa3072,
+            true,
+            None,
+        )?;
+        let wrapped = runtime
+            .block_on(hsm.wrap_key(cfg.slot_id_for_tests, pk_id.as_bytes(), key_id.as_bytes()))
+            .map_err(|e| HError::Default(e.to_string()))?;
+        let missing = runtime
+            .block_on(hsm.wrap_key(
+                cfg.slot_id_for_tests,
+                pk_id.as_bytes(),
+                b"kms-test-missing-key",
+            ))
+            .is_err();
+        let key_bytes = session.decrypt(sk, HsmEncryptionAlgorithm::RsaOaepSha256, &wrapped)?;
+        let encrypted = session.encrypt(handle, HsmEncryptionAlgorithm::AesGcm, data, None);
+        Ok((wrapped, key_bytes, missing, encrypted))
+    })();
+    destroy_created_since(&slot, &before)?;
+    let (wrapped, key_bytes, missing, encrypted) = result?;
+    assert_eq!(wrapped.len(), 3072 / 8, "one RSA-3072 OAEP block");
+    assert_eq!(key_bytes.len(), 32, "AES-256 wrap must contain 32 bytes");
+    assert!(missing, "wrapping a missing key must fail");
+    assert_key_decrypts_hsm_ciphertext(&key_bytes, encrypted?, data)
 }
 
 #[expect(

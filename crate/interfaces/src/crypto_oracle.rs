@@ -749,6 +749,14 @@ pub trait CryptoOracle: Send + Sync {
         ))
     }
 
+    /// `C_WrapKey` of the key `uid` under the key `wrapping_key_id` of the same HSM slot
+    /// (RSA-OAEP SHA-256): the wrapped key never leaves the HSM in clear.
+    async fn wrap_key(&self, _uid: &str, _wrapping_key_id: &str) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "wrapping a key with C_WrapKey is not supported".to_owned(),
+        ))
+    }
+
     /// Get the key type
     /// On HSMs, this should be a single call to the HSM.
     /// # Arguments

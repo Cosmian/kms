@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
@@ -9,11 +9,11 @@ use cosmian_kms_server_database::reexport::{
             KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
             kmip_attributes::Attributes,
-            kmip_data_structures::{KeyValue, KeyWrappingSpecification},
-            kmip_objects::{Object, ObjectType},
+            kmip_data_structures::{KeyBlock, KeyValue, KeyWrappingSpecification},
+            kmip_objects::{Object, ObjectType, SymmetricKey},
             kmip_types::{
                 CryptographicAlgorithm, CryptographicParameters, EncodingOption,
-                EncryptionKeyInformation, LinkType, UniqueIdentifier,
+                EncryptionKeyInformation, KeyFormatType, LinkType, UniqueIdentifier,
             },
         },
     },
@@ -22,7 +22,9 @@ use cosmian_kms_server_database::reexport::{
         symmetric::rfc5649::rfc5649_wrap,
         wrap::{key_data_to_wrap, wrap_object_with_key},
     },
-    cosmian_kms_interfaces::{AtomicOperation, CryptoAlgorithm, EncryptedContent, KeyType},
+    cosmian_kms_interfaces::{
+        AtomicOperation, CryptoAlgorithm, EncryptedContent, KeyType, ObjectWithMetadata,
+    },
 };
 use cosmian_logger::{debug, error, info, trace, warn};
 use zeroize::Zeroizing;
@@ -629,71 +631,14 @@ async fn wrap_using_kms(
     handle: ObjectHandle<'_>,
 ) -> KResult<()> {
     let wrapping_key_uid = handle.as_str();
-    trace!("Checking permissions to wrap with key {wrapping_key_uid}");
-    // fetch the wrapping key
-    let wrapping_key = kms
-        .database
-        .retrieve_object_arc(wrapping_key_uid)
-        .await
-        .context("wrap using KMS")?;
-    let not_accessible = || {
-        KmsError::Unauthorized(format!(
-            "The wrapping key {wrapping_key_uid} does not exist or is not accessible"
-        ))
-    };
-    let wrapping_key = wrapping_key.ok_or_else(not_accessible)?;
-    trace!("Wrapping key retrieved successfully: {wrapping_key}");
-
-    // in the case the key is a Private Key, we need to fetch the corresponding private key or certificate
-    let object_type = wrapping_key.object().object_type();
-    let wrapping_key = match object_type {
-        ObjectType::PublicKey | ObjectType::Certificate | ObjectType::SymmetricKey => wrapping_key,
-        ObjectType::PrivateKey => {
-            let attributes = wrapping_key.attributes();
-            let pk_id = attributes.get_link(LinkType::PublicKeyLink);
-            let pk_id = pk_id.map_or_else(
-                || wrapping_key_uid.to_owned() + SYSTEM_TAG_PUBLIC_KEY,
-                |pk_id| pk_id.to_string(),
-            );
-            // fetch the private key
-            let wrapping_key = kms
-                .database
-                .retrieve_object_arc(&pk_id)
-                .await
-                .context("wrapping using the KMS")?;
-            wrapping_key.ok_or_else(not_accessible)?
-        }
-        // the type of another user's object is not revealed either
-        _ if wrapping_key.owner() != user => return Err(not_accessible()),
-        _ => kms_bail!("wrap_key: unsupported object type: {}", object_type),
-    };
+    let wrapping_key = authorized_local_wrapping_key(kms, user, wrapping_key_uid).await?;
     // The server-configured key_encryption_key is a shared server resource accessible
-    // to all users, so skip the ownership check for it (mirrors the bypass in
-    // `wrap_using_crypto_oracle` — issue #761).
+    // to all users (mirrors the bypass in `wrap_using_crypto_oracle` — issue #761).
     let is_server_kek = kms
         .params
         .key_wrapping_key
         .as_deref()
         .is_some_and(|kek| kek == wrapping_key_uid);
-    // Permission comes before any check on the key itself (state, usage mask): those errors
-    // would otherwise reveal the state of another user's key.
-    if !is_server_kek && wrapping_key.owner() != user {
-        let ops = kms
-            .database
-            .list_user_operations_on_object(wrapping_key.id(), user, false)
-            .await?;
-        if !ops
-            .iter()
-            .any(|p| [KmipOperation::Encrypt, KmipOperation::Get].contains(p))
-        {
-            return Err(not_accessible());
-        }
-    }
-    if wrapping_key.state() != State::Active {
-        return Err(KmsError::NotSupported(format!(
-            "The wrapping key {wrapping_key_uid} is not active"
-        )));
-    }
     // `wrap_and_cache` defaults the server KEK to AES-KWP, which cannot wrap with an RSA key.
     // Only that exact default is rewritten, for a software RSA KEK without a configured
     // algorithm: it wraps like `rsa-oaep`, with CKM_RSA_AES_KEY_WRAP (padding None, SHA-256),
@@ -744,6 +689,178 @@ async fn wrap_using_kms(
         },
     )
     .await
+}
+
+/// Fetch the software wrapping key `wrapping_key_uid` (the public key of a private one) and check
+/// that `user` may wrap with it and that it is active.
+async fn authorized_local_wrapping_key(
+    kms: &KMS,
+    user: &UserId,
+    wrapping_key_uid: &str,
+) -> KResult<Arc<ObjectWithMetadata>> {
+    trace!("Checking permissions to wrap with key {wrapping_key_uid}");
+    // fetch the wrapping key
+    let wrapping_key = kms
+        .database
+        .retrieve_object_arc(wrapping_key_uid)
+        .await
+        .context("wrap using KMS")?;
+    let not_accessible = || {
+        KmsError::Unauthorized(format!(
+            "The wrapping key {wrapping_key_uid} does not exist or is not accessible"
+        ))
+    };
+    let wrapping_key = wrapping_key.ok_or_else(not_accessible)?;
+    trace!("Wrapping key retrieved successfully: {wrapping_key}");
+
+    // in the case the key is a Private Key, we need to fetch the corresponding private key or certificate
+    let object_type = wrapping_key.object().object_type();
+    let wrapping_key = match object_type {
+        ObjectType::PublicKey | ObjectType::Certificate | ObjectType::SymmetricKey => wrapping_key,
+        ObjectType::PrivateKey => {
+            let attributes = wrapping_key.attributes();
+            let pk_id = attributes.get_link(LinkType::PublicKeyLink);
+            let pk_id = pk_id.map_or_else(
+                || wrapping_key_uid.to_owned() + SYSTEM_TAG_PUBLIC_KEY,
+                |pk_id| pk_id.to_string(),
+            );
+            // fetch the private key
+            let wrapping_key = kms
+                .database
+                .retrieve_object_arc(&pk_id)
+                .await
+                .context("wrapping using the KMS")?;
+            wrapping_key.ok_or_else(not_accessible)?
+        }
+        // the type of another user's object is not revealed either
+        _ if wrapping_key.owner() != user => return Err(not_accessible()),
+        _ => kms_bail!("wrap_key: unsupported object type: {}", object_type),
+    };
+    let is_server_kek = kms
+        .params
+        .key_wrapping_key
+        .as_deref()
+        .is_some_and(|kek| kek == wrapping_key_uid);
+    // Permission comes before any check on the key itself (state, usage mask): those errors
+    // would otherwise reveal the state of another user's key.
+    if !is_server_kek && wrapping_key.owner() != user {
+        let ops = kms
+            .database
+            .list_user_operations_on_object(wrapping_key.id(), user, false)
+            .await?;
+        if !ops
+            .iter()
+            .any(|p| [KmipOperation::Encrypt, KmipOperation::Get].contains(p))
+        {
+            return Err(not_accessible());
+        }
+    }
+    if wrapping_key.state() != State::Active {
+        return Err(KmsError::NotSupported(format!(
+            "The wrapping key {wrapping_key_uid} is not active"
+        )));
+    }
+    Ok(wrapping_key)
+}
+
+/// Wrap the sensitive HSM key `hsm_uid` under the KMS public key named by
+/// `key_wrapping_specification`, with `C_WrapKey` run by the HSM, and return the wrapped key.
+///
+/// A sensitive HSM key cannot be read by the KMS (the HSM refuses `CKA_VALUE`): it leaves the HSM
+/// only wrapped, so the key never transits in clear between the HSM and the KMS. The wrapping key
+/// is a KMS database RSA public key `P`, and the HSM must hold a trusted copy of it on the same
+/// slot (a `KTOP`) whose `CKA_ID` or `CKA_LABEL` is `P`'s UID; the HSM refuses the wrap otherwise.
+/// The result is a raw RSA-OAEP (SHA-256) block naming `P`, with no TTLV encoding because
+/// `C_WrapKey` wraps the raw key value: once imported, the existing local unwrap with the
+/// private key of `P` reads it.
+///
+/// `user` needs the same rights as for any wrap with a database key (owner, or an
+/// `Encrypt`/`Get` grant, and an active key allowed to wrap keys).
+pub(crate) async fn wrap_hsm_key_under_trusted_copy(
+    kms: &KMS,
+    user: &UserId,
+    hsm_uid: &str,
+    prefix: &str,
+    cryptographic_length: Option<i32>,
+    key_wrapping_specification: &KeyWrappingSpecification,
+) -> KResult<Object> {
+    let eki = key_wrapping_specification
+        .encryption_key_information
+        .as_ref();
+    let Some(wrapping_key_uid) = eki.and_then(|eki| eki.unique_identifier.as_str()) else {
+        return Err(KmsError::InvalidRequest(
+            "unable to wrap key: wrapping key uid is missing".to_owned(),
+        ));
+    };
+    if ObjectHandle::from(wrapping_key_uid).is_hsm() {
+        return Err(KmsError::InvalidRequest(
+            "export of a sensitive HSM key: wrap it with the KMS public key whose copy is loaded \
+             in the HSM (KTOP), not with an HSM key"
+                .to_owned(),
+        ));
+    }
+    let wrapping_key = authorized_local_wrapping_key(kms, user, wrapping_key_uid).await?;
+    if wrapping_key.object().object_type() != ObjectType::PublicKey
+        || !wrapping_key
+            .object()
+            .key_block()
+            .is_ok_and(|kb| kb.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA))
+    {
+        return Err(KmsError::InvalidRequest(
+            "export of a sensitive HSM key: the wrapping key must be an RSA public key".to_owned(),
+        ));
+    }
+    if !wrapping_key
+        .attributes()
+        .is_usage_authorized_for(CryptographicUsageMask::WrapKey)?
+    {
+        return Err(KmsError::NotSupported(format!(
+            "The key: {wrapping_key_uid} is not meant to wrap keys"
+        )));
+    }
+    let params = eki.and_then(|eki| eki.cryptographic_parameters.as_ref());
+    let requested = requested_hsm_algorithm(params)?;
+    if params.is_some_and(|p| p.padding_method == Some(PaddingMethod::None))
+        || !matches!(requested, None | Some(CryptoAlgorithm::RsaOaepSha256))
+    {
+        return Err(KmsError::InvalidRequest(
+            "export of a sensitive HSM key: C_WrapKey supports RSA-OAEP with SHA-256 only"
+                .to_owned(),
+        ));
+    }
+
+    let lock = kms.crypto_oracles.read().await;
+    let crypto_oracle = lock.get(prefix).ok_or_else(|| {
+        KmsError::InvalidRequest(format!("Wrap: unknown crypto oracle prefix: {prefix}"))
+    })?;
+    let wrapped = crypto_oracle.wrap_key(hsm_uid, wrapping_key.id()).await;
+    if let Some(metrics) = &kms.metrics {
+        let model =
+            crate::core::uid_utils::hsm_model_from_prefix(&kms.params.hsm_instances, prefix);
+        metrics.record_hsm_operation("Wrap", model, outcome_label(&wrapped));
+    }
+    let wrapped = wrapped?;
+
+    // `C_WrapKey` wraps the raw key value, whatever encoding the client asked for
+    let key_wrapping_data = KeyWrappingSpecification {
+        encryption_key_information: Some(EncryptionKeyInformation {
+            unique_identifier: UniqueIdentifier::TextString(wrapping_key.id().to_owned()),
+            cryptographic_parameters: Some(CryptoAlgorithm::RsaOaepSha256.to_kmip()),
+        }),
+        encoding_option: Some(EncodingOption::NoEncoding),
+        ..KeyWrappingSpecification::default()
+    }
+    .get_key_wrapping_data();
+    Ok(Object::SymmetricKey(SymmetricKey {
+        key_block: KeyBlock {
+            key_format_type: KeyFormatType::Raw,
+            key_compression_type: None,
+            key_value: Some(KeyValue::ByteString(wrapped.into())),
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length,
+            key_wrapping_data: Some(key_wrapping_data),
+        },
+    }))
 }
 
 /// A software wrapping key, as stored in the database or as an unpublished replacement.

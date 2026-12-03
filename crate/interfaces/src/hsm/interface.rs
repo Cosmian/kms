@@ -470,6 +470,20 @@ pub trait HSM: Send + Sync {
         ))
     }
 
+    /// Wrap the secret key `key_id` with the public key `wrapping_key_id`, both on `slot_id`, by
+    /// `C_WrapKey` with RSA-OAEP (SHA-256, MGF1-SHA-256). The HSM enforces that the key may be
+    /// wrapped (`CKA_EXTRACTABLE`, `CKA_WRAP_WITH_TRUSTED`) and that the wrapping key may wrap.
+    async fn wrap_key(
+        &self,
+        _slot_id: usize,
+        _wrapping_key_id: &[u8],
+        _key_id: &[u8],
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "wrapping a key with C_WrapKey is not supported".to_owned(),
+        ))
+    }
+
     /// Get the type of the key.
     /// This should be a single call to the HSM.
     /// # Arguments

@@ -44,7 +44,7 @@ use pkcs11_sys::CK_OBJECT_HANDLE;
 use zeroize::Zeroizing;
 
 use crate::{
-    AesKeySize, BaseHsm, RsaKeySize, Session, SessionGuard, SlotManager,
+    AesKeySize, BaseHsm, RsaKeySize, RsaOaepDigest, Session, SessionGuard, SlotManager,
     base_hsm::aes_key_wrap_mechanism, hsm_capabilities::HsmProvider, session::AES_GMAC_IV_LENGTH,
 };
 
@@ -421,6 +421,22 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
         self.with_session(slot_id, false, move |_, session| {
             let handle = session.get_object_handle(&key_id)?;
             Ok(session.set_wrap_attributes(handle, enabled)?)
+        })
+        .await
+    }
+
+    async fn wrap_key(
+        &self,
+        slot_id: usize,
+        wrapping_key_id: &[u8],
+        key_id: &[u8],
+    ) -> InterfaceResult<Vec<u8>> {
+        let wrapping_key_id = wrapping_key_id.to_vec();
+        let key_id = key_id.to_vec();
+        self.with_session(slot_id, false, move |_, session| {
+            let wrapping = session.get_object_handle(&wrapping_key_id)?;
+            let key = session.get_object_handle(&key_id)?;
+            Ok(session.wrap_aes_key_with_rsa_oaep(wrapping, key, RsaOaepDigest::SHA256)?)
         })
         .await
     }

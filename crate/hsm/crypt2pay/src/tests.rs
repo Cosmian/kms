@@ -118,6 +118,30 @@ fn test_hsm_crypt2pay_exportable_aes_key() -> HResult<()> {
     shared::export_aes_key_bytes(&slot)
 }
 
+/// `HSM::wrap_key` on the real HSM; in FIPS the HSM must generate the GCM IV, so only that
+/// cross-check may be refused, after the wrap assertions ran.
+#[cfg(not(feature = "non-fips"))]
+#[test]
+#[ignore = "Requires Linux, Crypt2pay PKCS#11 library, and a real Crypt2pay HSM"]
+fn test_hsm_crypt2pay_wrap_key_under_trusted_copy() -> HResult<()> {
+    let config = &cfg()?;
+    let hsm = shared::instantiate::<Crypt2payCapabilityProvider>(config)?;
+    match shared::wrap_key_through_hsm_trait(&hsm, config) {
+        Ok(()) => Ok(()),
+        Err(error) if error.to_string().contains("did not generate an AES-GCM IV") => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(feature = "non-fips")]
+#[test]
+#[ignore = "Requires Linux, Crypt2pay PKCS#11 library, and a real Crypt2pay HSM"]
+fn test_hsm_crypt2pay_wrap_key_under_trusted_copy() -> HResult<()> {
+    let config = &cfg()?;
+    let hsm = shared::instantiate::<Crypt2payCapabilityProvider>(config)?;
+    shared::wrap_key_through_hsm_trait(&hsm, config)
+}
+
 #[test]
 #[ignore = "Requires Linux, Crypt2pay PKCS#11 library, and HSM environment"]
 fn test_hsm_crypt2pay_aes_gcm_encrypt() -> HResult<()> {

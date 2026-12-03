@@ -1098,6 +1098,13 @@ impl CryptoOracle for HsmStore {
             .await
     }
 
+    async fn wrap_key(&self, uid: &str, wrapping_key_id: &str) -> InterfaceResult<Vec<u8>> {
+        let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
+        self.hsm
+            .wrap_key(slot_id, wrapping_key_id.as_bytes(), key_id.as_bytes())
+            .await
+    }
+
     async fn get_key_metadata(&self, uid: &str) -> InterfaceResult<Option<KeyMetadata>> {
         let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
         self.hsm.get_key_metadata(slot_id, key_id.as_bytes()).await
