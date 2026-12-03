@@ -251,6 +251,8 @@ pub(crate) struct RedisWithFindex {
     /// Key inventory and deactivation dates from the last full scan, refreshed
     /// by `reconcile_counts`; `None` until the first scan.
     key_scan: Arc<tokio::sync::RwLock<Option<KeyScan>>>,
+    /// Active startup migration lease token, fencing `DbParameters` writes while held.
+    pub(crate) migration_lock_token: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 /// How a `UidState`'s physical write must be guarded.
@@ -454,6 +456,7 @@ impl RedisWithFindex {
             ceremony_derivation_key,
             ceremony_active_cos_key,
             key_scan: Arc::new(tokio::sync::RwLock::new(None)),
+            migration_lock_token: Arc::new(std::sync::Mutex::new(None)),
         };
 
         let applied = redis_with_findex.bootstrap(clear_database, target).await?;

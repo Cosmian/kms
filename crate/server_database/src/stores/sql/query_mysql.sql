@@ -278,6 +278,12 @@ WHERE (objects.owner = ? OR read_access.userid = ?)
 -- name: select-ids-wrapped-by
 SELECT id FROM objects WHERE wrapping_key_id = ?;
 
+-- name: has-table-objects
+SELECT 1
+FROM information_schema.tables
+WHERE table_schema = DATABASE()
+  AND table_name = 'objects';
+
 -- name: has-objects
 SELECT 1 FROM objects LIMIT 1;
 
