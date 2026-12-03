@@ -8,7 +8,7 @@
 #
 # Callers / triggers
 # ──────────────────
-# nightly.yml — non-tag refs only (branches/schedule/workflow_dispatch); tag
+# nightly.yml — non-tag refs only (schedule/workflow_dispatch); tag
 #               refs are already in sync via release.yml.
 # release.yml — Job: runs on the release branch after `prepare` (and after
 #               `update-nix-hashes`, to avoid two independent workflows
@@ -140,7 +140,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # Publisher: Git only. [skip ci] prevents push-triggered workflows (e.g. nightly.yml) from re-running
+  # Publisher: Git only. [skip ci] prevents push-triggered workflows from re-running
   # on this automated commit and creating a loop.
   update-generated-docs:
     name: Commit generated docs

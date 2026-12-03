@@ -180,7 +180,7 @@ Administrator prerequisites (not creatable from the repository): environments `c
 
 ### Triggers
 
-`nightly.yml` runs on the schedule (daily 00:00 UTC), on pushes to `develop` and `main`, on tags and on manual
+`nightly.yml` runs on the schedule (daily 00:00 UTC, on `develop`), on tags and on manual
 dispatch. Bot commits from `generated-nix-hashes.yml`, `generated-docs.yml` and `generated-sbom.yml` (pushed by `generated-commit.yml`, the Git-only publisher) carry `[skip ci]`, so they do not
 re-trigger it. All jobs are restricted to `Cosmian/kms`: they need secrets that forks do not have.
 
@@ -188,7 +188,7 @@ re-trigger it. All jobs are restricted to `Cosmian/kms`: they need secrets that 
 
 ```mermaid
 flowchart TB
-    Nightly["nightly.yml<br/>schedule 00:00 UTC · push develop/main · tags · dispatch"]
+    Nightly["nightly.yml<br/>schedule 00:00 UTC · tags · dispatch"]
     Hashes["generated-nix-hashes.yml<br/>ubuntu-24.04 · macos-15 · commits with skip ci"]
     Docs["generated-docs.yml<br/>docs · CBOM · licenses · log index · commits with skip ci"]
     Trigger["generated-sbom.yml<br/>dispatch packaging.yml · wait · commit SBOMs with skip ci"]
