@@ -4149,6 +4149,8 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/negative/certify/invalid_object_type").await
     }
 
+    // The vector creates an ECDH CA key pair without a FIPS-compatible usage mask, like `certify_chain`.
+    #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_neg_certify_policy_oid_two_arcs() -> Result<(), KmsClientError> {
         crate::init_test_logging();
