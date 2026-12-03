@@ -105,8 +105,9 @@ function Install-SqlServer {
         $setupArgs = @(
             "/Q", "/IACCEPTSQLSERVERLICENSETERMS", "/ACTION=Install", "/FEATURES=SQLENGINE",
             "/INSTANCENAME=MSSQLSERVER",
-            "/SQLSYSADMINACCOUNTS=$env:USERDOMAIN\$env:USERNAME",
-            "/SQLSVCACCOUNT=NT SERVICE\MSSQLSERVER",
+            # Quoted by hand: Start-Process joins the array without quoting. The service account
+            # defaults to NT SERVICE\MSSQLSERVER, which the provider scripts expect.
+            "/SQLSYSADMINACCOUNTS=`"$env:USERDOMAIN\$env:USERNAME`"",
             "/SKIPRULES=RebootRequiredCheck"
         )
         $setup = Start-Process -FilePath "${drive}:\setup.exe" -ArgumentList $setupArgs -Wait -PassThru
