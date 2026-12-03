@@ -3,7 +3,8 @@ use std::{sync::Arc, time::Duration};
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{
-            BlockCipherMode, CryptographicUsageMask, HashingAlgorithm, PaddingMethod, State,
+            BlockCipherMode, CryptographicUsageMask, ErrorReason, HashingAlgorithm, PaddingMethod,
+            State,
         },
         kmip_2_1::{
             KmipOperation,
@@ -793,7 +794,8 @@ pub(crate) async fn wrap_hsm_key_under_trusted_copy(
         ));
     };
     if ObjectHandle::from(wrapping_key_uid).is_hsm() {
-        return Err(KmsError::InvalidRequest(
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Sensitive,
             "export of a sensitive HSM key: wrap it with the KMS public key whose copy is loaded \
              in the HSM (KTOP), not with an HSM key"
                 .to_owned(),
