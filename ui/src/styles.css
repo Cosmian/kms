@@ -7,16 +7,16 @@
 
 /* ── Cosmian design tokens — mirrors documentation/theme/css/eviden.css ─────── */
 :root {
-    --cosmian-accent: #f14611; /* Cosmian primary orange */
-    --cosmian-accent-dark: #c73f1b; /* Light-theme accent (>= 4.5:1 on white) */
+    --cosmian-accent: #ff6d43; /* Eviden brand orange — fills, logo; never small text */
+    --cosmian-accent-dark: #c73f1b; /* Small-text accent (>= 4.5:1 on white) */
     --cosmian-accent-hover: #f97850; /* Light orange — gradient / hover */
     --cosmian-dark: #1a1a1a; /* Eviden brand ink */
     --cosmian-teal: #82c0c7; /* Secondary accent */
     --cosmian-teal-light: rgba(130, 192, 199, 0.15);
-    --cosmian-orange-light: rgba(241, 70, 17, 0.08);
-    --cosmian-orange-mid: rgba(241, 70, 17, 0.18);
-    --inline-code-bg: rgba(241, 70, 17, 0.07);
-    --inline-code-border: rgba(241, 70, 17, 0.25);
+    --cosmian-orange-light: rgba(255, 109, 67, 0.08);
+    --cosmian-orange-mid: rgba(255, 109, 67, 0.18);
+    --inline-code-bg: rgba(255, 109, 67, 0.07);
+    --inline-code-border: rgba(255, 109, 67, 0.25);
 
     /* mdBook "navy" dark theme (the documentation's preferred dark theme,
        documentation/book/css/variables.css) */
@@ -32,8 +32,8 @@ html.dark {
     --cosmian-fg: #bcbdd0;
     --cosmian-sidebar-bg: #282d3f;
     --cosmian-sidebar-fg: #c8c9db;
-    --inline-code-bg: rgba(241, 70, 17, 0.12);
-    --inline-code-border: rgba(241, 70, 17, 0.3);
+    --inline-code-bg: rgba(255, 109, 67, 0.12);
+    --inline-code-border: rgba(255, 109, 67, 0.3);
     color-scheme: dark;
 }
 
