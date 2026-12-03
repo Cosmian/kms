@@ -4150,6 +4150,12 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_neg_certify_policy_oid_two_arcs() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/certify/policy_oid_two_arcs").await
+    }
+
+    #[tokio::test]
     async fn test_neg_spec_certify_item_not_found() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/certify/item_not_found").await
