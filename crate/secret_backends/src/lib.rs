@@ -177,6 +177,38 @@ pub fn resolve_config(value: &mut toml::Value, config: &SecretBackendConfig) -> 
     }
 }
 
+/// Resolve secret URIs in a KMS server configuration.
+///
+/// Unlike client configuration, a server configuration cannot use unresolved `secret://`
+/// references as literal values because they may be credentials such as HSM PINs.
+///
+/// # Errors
+/// Returns an error if resolution fails or if the server has no selected backend while the
+/// configuration still contains a `secret://` reference.
+pub fn resolve_server_config(
+    value: &mut toml::Value,
+    config: &SecretBackendConfig,
+) -> SecretResult<()> {
+    resolve_config(value, config)?;
+    if config.backend.is_none() && has_secret_uri(value) {
+        return Err(SecretBackendError(
+            "KMS configuration contains an unresolved secret:// reference; select a backend with \
+             KMS_SECRET_BACKEND"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn has_secret_uri(value: &toml::Value) -> bool {
+    match value {
+        toml::Value::String(value) => value.starts_with("secret://"),
+        toml::Value::Table(table) => table.values().any(has_secret_uri),
+        toml::Value::Array(values) => values.iter().any(has_secret_uri),
+        _ => false,
+    }
+}
+
 // ─── Integration tests ──────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -195,6 +227,31 @@ mod tests {
             .and_then(toml::Value::as_str)
             .map(str::to_owned)
             .ok_or_else(|| SecretBackendError("test_field missing after resolve".to_owned()))
+    }
+
+    #[test]
+    fn client_resolution_without_backend_preserves_secret_uris() {
+        let config = SecretBackendConfig::default();
+        let resolved = resolve_single_uri("secret://hsm-pin", &config).expect("resolve URI");
+        assert_eq!(resolved, "secret://hsm-pin");
+    }
+
+    #[test]
+    fn server_resolution_without_backend_rejects_nested_secret_uris() {
+        let mut value = toml::Value::Table(toml::map::Map::from_iter([(
+            "credentials".to_owned(),
+            toml::Value::Array(vec![toml::Value::String("secret://hsm-pin".to_owned())]),
+        )]));
+        let error = resolve_server_config(&mut value, &SecretBackendConfig::default())
+            .expect_err("server must reject unresolved secret references");
+        assert!(error.0.contains("KMS_SECRET_BACKEND"), "{error}");
+    }
+
+    #[test]
+    fn server_resolution_without_secret_uris_succeeds_without_backend() {
+        let mut value = toml::Value::String("plain value".to_owned());
+        resolve_server_config(&mut value, &SecretBackendConfig::default())
+            .expect("server config without secret references");
     }
 
     #[test]

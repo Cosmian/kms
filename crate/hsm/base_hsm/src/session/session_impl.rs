@@ -4322,6 +4322,9 @@ impl Session {
 
     /// Whether an object with this `CKA_ID` or `CKA_LABEL` exists. Unlike
     /// [`Self::get_object_handle`], a lookup failure is an error, not "not found".
+    ///
+    /// # Errors
+    /// Returns an error if the HSM cannot complete the object lookup.
     pub fn object_exists(&self, object_id: &[u8]) -> HResult<bool> {
         Ok(self.object_handles_cache.get(object_id)?.is_some()
             || !self.find_by_id_or_label(object_id)?.is_empty())
@@ -4345,6 +4348,9 @@ impl Session {
 
     /// Read `CKA_SENSITIVE`, `CKA_EXTRACTABLE`, `CKA_NEVER_EXTRACTABLE` and `CKA_LOCAL` of a key.
     /// Each attribute is read on its own so that one the HSM refuses does not hide the others.
+    ///
+    /// # Errors
+    /// Returns an error if the HSM call fails or an attribute read cannot be completed.
     pub fn get_key_provenance(&self, object_handle: CK_OBJECT_HANDLE) -> HResult<KeyProvenance> {
         Ok(KeyProvenance {
             sensitive: self.read_bool_attribute(object_handle, CKA_SENSITIVE)?,

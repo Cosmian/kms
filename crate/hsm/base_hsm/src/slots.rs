@@ -228,6 +228,18 @@ impl UserPinState {
     }
 }
 
+fn user_pin_state_from_optional_flags(
+    flags: Option<CK_FLAGS>,
+    slot_id: usize,
+) -> HResult<UserPinState> {
+    let flags = flags.ok_or_else(|| {
+        HError::Default(format!(
+            "HSM slot {slot_id}: C_GetTokenInfo is unavailable; refusing login because the PIN counter cannot be checked"
+        ))
+    })?;
+    Ok(UserPinState::from_token_flags(flags))
+}
+
 struct LoginSessionState {
     password: Option<Zeroizing<String>>,
     session: Option<Session>,
@@ -286,7 +298,7 @@ impl SlotManager {
     pub fn instantiate(
         hsm_lib: Arc<HsmLib>,
         slot_id: usize,
-        login_password: Option<String>,
+        login_password: Option<Zeroizing<String>>,
         hsm_capabilities: HsmCapabilities,
     ) -> HResult<Self> {
         let object_handles_cache = Arc::new(ObjectHandlesCache::new());
@@ -301,7 +313,7 @@ impl SlotManager {
             supported_oaep_hash_cache,
             message_mechanism_support,
             login_state: Mutex::new(LoginSessionState {
-                password: login_password.map(Zeroizing::new),
+                password: login_password,
                 session: None,
             }),
             session_pool,
@@ -398,15 +410,17 @@ impl SlotManager {
 
     /// Read the user PIN counter flags of the token of this slot.
     ///
-    /// A library that does not export `C_GetTokenInfo` is reported as [`UserPinState::Healthy`]
-    /// since nothing can be known.
+    /// Login is refused if the library cannot report the PIN counter state.
     ///
     /// # Errors
+    /// * Returns an error if `C_GetTokenInfo` is unavailable.
     /// * Returns an error if `C_GetTokenInfo` fails.
     pub fn user_pin_state(&self) -> HResult<UserPinState> {
         if self.hsm_lib.C_GetTokenInfo.is_none() {
-            debug!("C_GetTokenInfo is not exported: the PIN counter cannot be checked");
-            return Ok(UserPinState::Healthy);
+            debug!(
+                "C_GetTokenInfo is not exported: refusing login because the PIN counter cannot be checked"
+            );
+            return user_pin_state_from_optional_flags(None, self.slot_id);
         }
         let slot_id: CK_SLOT_ID = CK_SLOT_ID::try_from(self.slot_id)?;
         let mut info = CK_TOKEN_INFO::default();
@@ -417,7 +431,7 @@ impl SlotManager {
             slot_id,
             &raw mut info
         );
-        Ok(UserPinState::from_token_flags(info.flags))
+        user_pin_state_from_optional_flags(Some(info.flags), self.slot_id)
     }
 
     /// Whether this slot authenticates with a PIN (whether the login already happened or not).
@@ -673,7 +687,7 @@ mod tests {
     use pkcs11_sys::{CKF_USER_PIN_COUNT_LOW, CKF_USER_PIN_FINAL_TRY, CKF_USER_PIN_LOCKED};
     use tokio::sync::Semaphore;
 
-    use super::{UserPinState, acquire_with_timeout};
+    use super::{UserPinState, acquire_with_timeout, user_pin_state_from_optional_flags};
 
     #[test]
     fn pin_state_follows_the_most_severe_token_flag() {
@@ -698,6 +712,13 @@ mod tests {
         assert!(UserPinState::CountLow.login_refusal(3).is_none());
         assert!(UserPinState::FinalTry.login_refusal(3).is_some());
         assert!(UserPinState::Locked.login_refusal(3).is_some());
+    }
+
+    #[test]
+    fn unavailable_token_info_refuses_to_assume_a_healthy_pin() {
+        let err = user_pin_state_from_optional_flags(None, 3)
+            .expect_err("an unknown PIN counter must block login");
+        assert!(err.to_string().contains("PIN counter cannot be checked"));
     }
 
     #[tokio::test(start_paused = true)]

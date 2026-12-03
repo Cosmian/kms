@@ -14,7 +14,11 @@ use super::{
     attributes::policy::reject_hsm_rotation_attributes, key_ops::ObjectLifecycleExt, pgp_ops,
 };
 use crate::{
-    core::{KMS, uid_utils::ObjectHandle, wrapping::wrap_and_cache},
+    core::{
+        KMS,
+        uid_utils::ObjectHandle,
+        wrapping::{require_sensitive_bootstrap_kek, wrap_and_cache},
+    },
     error::KmsError,
     kms_bail,
     middlewares::UserId,
@@ -50,6 +54,12 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
     kms.enforce_create_permission(owner).await?;
     super::attributes::policy::reject_server_vendor_attributes(&request.attributes)?;
     reject_inapplicable_attributes("Create", request.object_type, &request.attributes)?;
+    require_sensitive_bootstrap_kek(
+        kms,
+        request.object_type,
+        request.attributes.unique_identifier.as_ref(),
+        request.attributes.sensitive,
+    )?;
     // System tags (`_` prefix) are the server's: a user-supplied one could forge the KV store's
     // `_kv::` tags (see the Import path, which strips them).
     Attributes::check_user_tags(&request.attributes.get_tags(kms.vendor_id()))?;

@@ -4,6 +4,7 @@ use cosmian_kms_access::access::CryptoOfficerConfig;
 use cosmian_kms_server_database::{
     CeremonyKeys, MainDbParams,
     reexport::cosmian_kmip::{
+        SensitiveString,
         kmip_0::kmip_types::{BlockCipherMode, HashingAlgorithm, PaddingMethod},
         kmip_2_1::{
             kmip_objects::ObjectType,
@@ -42,7 +43,7 @@ pub struct HsmInstanceParams {
     /// KMS usernames with admin access to this HSM instance.
     pub admin: Vec<String>,
     /// Slot-number → optional PIN mapping passed to `BaseHsm::instantiate`.
-    pub slot_passwords: HashMap<usize, Option<String>>,
+    pub slot_passwords: HashMap<usize, Option<SensitiveString>>,
     /// Routing prefix for object UIDs managed by this instance.
     /// Format: `"hsm::<model>"` (e.g. `"hsm::softhsm2"`, `"hsm::utimaco"`).
     pub prefix: String,
@@ -2260,6 +2261,8 @@ mod tests {
 mod hsm_debug_tests {
     use std::collections::HashMap;
 
+    use cosmian_kms_server_database::reexport::cosmian_kmip::SensitiveString;
+
     use super::HsmInstanceParams;
 
     #[test]
@@ -2267,7 +2270,10 @@ mod hsm_debug_tests {
         let params = HsmInstanceParams {
             model: "softhsm2".to_owned(),
             admin: vec!["admin".to_owned()],
-            slot_passwords: HashMap::from([(1, Some("pin-secret".to_owned())), (2, None)]),
+            slot_passwords: HashMap::from([
+                (1, Some(SensitiveString::from("pin-secret"))),
+                (2, None),
+            ]),
             prefix: "hsm::softhsm2".to_owned(),
         };
         let debug = format!("{params:?} {params:#?}");

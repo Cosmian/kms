@@ -8,6 +8,8 @@
 
 use std::{fs, io::ErrorKind, path::Path};
 
+use zeroize::Zeroizing;
+
 use super::{SecretBackend, SecretBackendError, SecretResult, SystemdCredsBackendConfig};
 
 pub(super) struct SystemdCredsBackend {
@@ -52,7 +54,7 @@ impl SecretBackend for SystemdCredsBackend {
                 ))
             })?;
         let path = Path::new(directory).join(name);
-        let content = fs::read_to_string(&path).map_err(|e| {
+        let content = Zeroizing::new(fs::read_to_string(&path).map_err(|e| {
             if e.kind() == ErrorKind::NotFound {
                 SecretBackendError(format!(
                     "systemd credential '{name}' not found in {directory}; declare it with \
@@ -63,7 +65,7 @@ impl SecretBackend for SystemdCredsBackend {
                     "cannot read systemd credential '{name}' from {directory}: {e}"
                 ))
             }
-        })?;
+        })?);
         // `echo secret | systemd-creds encrypt` stores a trailing newline that is not part of
         // the secret.
         let secret = content
@@ -80,39 +82,31 @@ impl SecretBackend for SystemdCredsBackend {
 
 #[cfg(test)]
 mod tests {
-    use std::process;
-
     use super::*;
 
-    /// Credentials directory removed on drop, unique per test.
-    struct TestDir(std::path::PathBuf);
+    struct TestDir(tempfile::TempDir);
 
     impl TestDir {
-        fn new(test: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("kms-creds-{}-{test}", process::id()));
-            drop(fs::remove_dir_all(&dir));
-            fs::create_dir_all(&dir).expect("create test credentials directory");
-            Self(dir)
+        fn new() -> Self {
+            Self(tempfile::TempDir::new().expect("create test credentials directory"))
         }
 
         fn backend(&self) -> SystemdCredsBackend {
             SystemdCredsBackend {
-                directory: Some(self.0.to_string_lossy().into_owned()),
+                directory: Some(self.0.path().to_string_lossy().into_owned()),
             }
         }
-    }
 
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
+        fn path(&self) -> &Path {
+            self.0.path()
         }
     }
 
     #[test]
     fn resolves_credential_file_and_strips_trailing_newline() {
-        let dir = TestDir::new("resolve");
-        fs::write(dir.0.join("hsm-pin"), "1234\n").expect("write credential");
-        fs::write(dir.0.join("raw"), "5678").expect("write credential");
+        let dir = TestDir::new();
+        fs::write(dir.path().join("hsm-pin"), "1234\n").expect("write credential");
+        fs::write(dir.path().join("raw"), "5678").expect("write credential");
         let backend = dir.backend();
         assert_eq!(
             backend.resolve("secret://hsm-pin").expect("resolve"),
@@ -131,7 +125,7 @@ mod tests {
 
     #[test]
     fn missing_file_is_an_error_naming_the_credential() {
-        let dir = TestDir::new("missing");
+        let dir = TestDir::new();
         let err = dir
             .backend()
             .resolve("secret://hsm-pin")
@@ -141,8 +135,8 @@ mod tests {
 
     #[test]
     fn empty_credential_is_rejected() {
-        let dir = TestDir::new("empty");
-        fs::write(dir.0.join("hsm-pin"), "\n").expect("write credential");
+        let dir = TestDir::new();
+        fs::write(dir.path().join("hsm-pin"), "\n").expect("write credential");
         dir.backend()
             .resolve("secret://hsm-pin")
             .expect_err("an empty credential must fail");
@@ -150,7 +144,7 @@ mod tests {
 
     #[test]
     fn names_escaping_the_directory_are_rejected() {
-        let dir = TestDir::new("escape");
+        let dir = TestDir::new();
         let backend = dir.backend();
         for uri in [
             "secret://../etc/passwd",

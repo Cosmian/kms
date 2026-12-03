@@ -12,6 +12,7 @@ use pkcs11_sys::{
 };
 #[cfg(feature = "non-fips")]
 use pkcs11_sys::{CKM_RSA_PKCS, CKM_SHA_1};
+use zeroize::Zeroizing;
 
 use crate::{
     HError, HResult, SlotManager,
@@ -141,7 +142,7 @@ pub(crate) fn aes_key_wrap_mechanism(
 }
 
 struct SlotState {
-    password: Option<String>,
+    password: Option<Zeroizing<String>>,
     slot: Option<Arc<SlotManager>>,
 }
 
@@ -159,7 +160,7 @@ impl<P: HsmProvider> BaseHsm<P> {
 
     pub fn instantiate<Pth: AsRef<std::ffi::OsStr>>(
         path: Pth,
-        passwords: HashMap<usize, Option<String>>,
+        passwords: HashMap<usize, Option<Zeroizing<String>>>,
     ) -> HResult<Self> {
         debug!("Using PKCS#11 library with {:?}", P::capabilities());
         let capabilities = P::capabilities();

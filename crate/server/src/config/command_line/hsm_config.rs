@@ -1,9 +1,17 @@
 use std::{collections::HashMap, fmt};
 
-use clap::Args;
+use clap::{Args, builder::TypedValueParser};
+use cosmian_kms_server_database::reexport::cosmian_kmip::SensitiveString;
+use openssl::memcmp;
 use serde::{Deserialize, Serialize};
 
 const HSM_ADMIN_DEFAULT: &str = "admin";
+
+fn is_no_login_password(password: &SensitiveString) -> bool {
+    const NO_LOGIN: &[u8] = b"<NO_LOGIN>";
+    let password_bytes = password.as_bytes();
+    password_bytes.len() == NO_LOGIN.len() && memcmp::eq(password_bytes, NO_LOGIN)
+}
 
 /// Supported HSM models.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,20 +136,21 @@ pub struct HsmConfig {
         verbatim_doc_comment,
         long,
         env = "KMS_HSM_PASSWORD",
-        requires = "hsm_slot"
+        requires = "hsm_slot",
+        value_parser = clap::builder::StringValueParser::new().map(SensitiveString::from)
     )]
-    pub hsm_password: Vec<String>,
+    pub hsm_password: Vec<SensitiveString>,
 }
 
 impl HsmConfig {
     /// Build the `slot_passwords` map expected by `BaseHsm::instantiate`.
     #[must_use]
-    pub fn slot_passwords(&self) -> HashMap<usize, Option<String>> {
+    pub fn slot_passwords(&self) -> HashMap<usize, Option<SensitiveString>> {
         self.hsm_slot
             .iter()
             .zip(&self.hsm_password)
             .map(|(s, p)| {
-                let pw = if p == "<NO_LOGIN>" {
+                let pw = if is_no_login_password(p) {
                     None
                 } else {
                     Some(p.clone())
@@ -149,5 +158,28 @@ impl HsmConfig {
                 (*s, pw)
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slot_passwords_redact_pins_and_preserve_no_login_sentinel() {
+        let config = HsmConfig {
+            hsm_slot: vec![1, 2],
+            hsm_password: vec![
+                SensitiveString::from("pin-secret"),
+                SensitiveString::from("<NO_LOGIN>"),
+            ],
+            ..Default::default()
+        };
+        let slot_passwords = config.slot_passwords();
+
+        assert!(matches!(slot_passwords.get(&1), Some(Some(_))));
+        assert!(matches!(slot_passwords.get(&2), Some(None)));
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("pin-secret"), "{debug}");
     }
 }

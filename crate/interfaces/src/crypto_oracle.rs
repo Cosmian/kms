@@ -832,6 +832,9 @@ pub trait CryptoOracle: Send + Sync {
 
     /// Read the attributes proving that key `uid` was generated in the HSM and cannot be
     /// extracted. Returns `None` when the key does not exist.
+    ///
+    /// # Errors
+    /// Returns an error when the oracle cannot read key provenance.
     async fn get_key_provenance(&self, _uid: &str) -> InterfaceResult<Option<KeyProvenance>> {
         Err(InterfaceError::Default(
             "reading key provenance is not supported".to_owned(),

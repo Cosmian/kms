@@ -12,7 +12,7 @@ pub(crate) use unwrap::{
 pub(crate) use wrap::KEK_ROW_BOUND_PARAM;
 pub(crate) use wrap::{
     LocalWrappingKey, bind_stored_objects, ensure_kek_provenance, ensure_kek_wrapping,
-    wrap_and_cache, wrap_object, wrap_with_local_key,
+    require_sensitive_bootstrap_kek, wrap_and_cache, wrap_object, wrap_with_local_key,
 };
 
 use crate::{core::KMS, error::KmsError, result::KResult};

@@ -13,6 +13,7 @@ use std::{
 
 use cosmian_kms_base_hsm::{AesKeySize, HsmLib, SlotManager, hsm_capabilities::HsmCapabilities};
 use pkcs11_sys::CK_OBJECT_HANDLE;
+use zeroize::Zeroizing;
 
 use super::error::BenchResult;
 
@@ -49,7 +50,12 @@ pub(crate) fn open_pool(
     // (`aes.gcm.supports_caller_iv` stays `true`).
     let mut caps = HsmCapabilities::default();
     caps.aes.gcm.supports_message = hsm_prefix.is_some();
-    let slot = SlotManager::instantiate(lib.clone(), PROVIDER_SLOT_ID, Some(String::new()), caps)?;
+    let slot = SlotManager::instantiate(
+        lib.clone(),
+        PROVIDER_SLOT_ID,
+        Some(Zeroizing::new(String::new())),
+        caps,
+    )?;
     let sessions = (0..pool_size)
         .map(|_| slot.open_session(true))
         .collect::<cosmian_kms_base_hsm::HResult<Vec<_>>>()?;

@@ -35,7 +35,11 @@ use cosmian_logger::{debug, info, trace};
 use uuid::Uuid;
 use crate::middlewares::UserId;
 use crate::{
-    core::{KMS, uid_utils::ObjectHandle, wrapping::wrap_and_cache},
+    core::{
+        KMS,
+        uid_utils::ObjectHandle,
+        wrapping::{require_sensitive_bootstrap_kek, wrap_and_cache},
+    },
     error::KmsError,
     kms_bail,
     result::KResult,
@@ -75,6 +79,21 @@ pub(crate) async fn create_key_pair(
             || Uuid::new_v4().to_string(),
             std::string::ToString::to_string,
         );
+    let private_attributes = request.private_key_attributes.as_ref();
+    let sensitive = private_attributes
+        .and_then(|attributes| attributes.sensitive)
+        .or_else(|| {
+            request
+                .common_attributes
+                .as_ref()
+                .and_then(|attributes| attributes.sensitive)
+        });
+    require_sensitive_bootstrap_kek(
+        kms,
+        ObjectType::PrivateKey,
+        private_attributes.and_then(|attributes| attributes.unique_identifier.as_ref()),
+        sensitive,
+    )?;
     let pk_uid = sk_uid.clone() + SYSTEM_TAG_PUBLIC_KEY;
 
     // Extract rotate_name before `request` is consumed by `generate_key_pair`.

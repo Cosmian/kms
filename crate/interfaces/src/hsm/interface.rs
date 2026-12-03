@@ -496,6 +496,9 @@ pub trait HSM: Send + Sync {
 
     /// Read the attributes showing whether the key was generated in the HSM and can never be
     /// extracted. Returns `None` when the key does not exist.
+    ///
+    /// # Errors
+    /// Returns an error when the HSM cannot read key provenance.
     async fn get_key_provenance(
         &self,
         _slot_id: usize,

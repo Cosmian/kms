@@ -89,16 +89,15 @@ async fn test_ckms_access_token_from_cosmian_kms_secret_backend() -> CosmianResu
 async fn test_ckms_access_token_from_systemd_creds_secret_backend() -> CosmianResult<()> {
     let target: &TestsContext = start_default_test_kms_server_with_jwt_auth().await;
 
-    let dir = env::temp_dir().join(format!("ckms_systemd_creds_{}", std::process::id()));
-    fs::create_dir_all(&dir)?;
-    fs::write(dir.join("kms-token"), format!("{AUTH0_TOKEN}\n"))?;
+    let dir = tempfile::TempDir::new()?;
+    fs::write(dir.path().join("kms-token"), format!("{AUTH0_TOKEN}\n"))?;
 
     let template = load_client_config("jwt.toml", target);
     let mut conf = ClientConfig::from_toml(&template)?;
     // The fixture URL host is 0.0.0.0, which Windows refuses to connect to (os error 10049).
     conf.kms_config.http_config.server_url = format!("http://localhost:{}", target.server_port);
     conf.kms_config.http_config.access_token = Some("secret://kms-token".to_owned());
-    let conf_path = dir.join("ckms.toml").to_string_lossy().into_owned();
+    let conf_path = dir.path().join("ckms.toml").to_string_lossy().into_owned();
     conf.to_toml(&conf_path)?;
 
     let run = |credentials_directory: Option<&Path>| {
@@ -113,7 +112,7 @@ async fn test_ckms_access_token_from_systemd_creds_secret_backend() -> CosmianRe
         recover_cmd_logs(&mut cmd)
     };
 
-    let with_credentials = run(Some(&dir));
+    let with_credentials = run(Some(dir.path()));
     assert!(
         with_credentials.status.success(),
         "with the credential: {}",
@@ -129,6 +128,5 @@ async fn test_ckms_access_token_from_systemd_creds_secret_backend() -> CosmianRe
         "the error must name the credential: {}",
         String::from_utf8_lossy(&without_directory.stderr)
     );
-    fs::remove_dir_all(&dir)?;
     Ok(())
 }

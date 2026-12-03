@@ -3,6 +3,8 @@
 Store sensitive configuration values — database passwords, API keys, tokens — in
 an external secret manager instead of plain text in the KMS TOML config file.
 
+The shell examples use the `DB_PASSWORD` environment variable rather than a literal secret.
+
 ![KMS resolves secret:// URIs from one external backend at startup](diagrams/secret_backends_overview.svg)
 
 ## How it works
@@ -12,6 +14,8 @@ an external secret manager instead of plain text in the KMS TOML config file.
 1. In your `kms.toml` (or, for the clients, `ckms.toml` — see [Client configuration](#client-configuration-ckmstoml)), replace any sensitive value with a `secret://...` URI.
 2. Start the KMS with `--backend <backend>` (or set `KMS_SECRET_BACKEND` env var).
 3. At startup the KMS resolves every `secret://` URI **once**, then applies the config normally.
+
+For the KMS server, startup fails if a `secret://` reference remains and no backend is selected. This prevents unresolved references from being accepted as literal credentials.
 
 The config file never contains actual secrets — only references.
 
@@ -75,7 +79,7 @@ Fetches a **SecureString** parameter. The leading `/` is prepended automatically
 ```bash
 aws ssm put-parameter \
   --name /kms/db-password \
-  --value "my-db-password" \
+  --value "$DB_PASSWORD" \
   --type SecureString \
   --region eu-west-1
 ```
@@ -109,7 +113,7 @@ Azure AD, then fetches the secret from the Key Vault REST API (v7.4).
 az keyvault secret set \
   --vault-name myvault \
   --name db-password \
-  --value "my-db-password"
+  --value "$DB_PASSWORD"
 ```
 
 ### 2. Reference it in `kms.toml`
@@ -147,7 +151,7 @@ credentials used by downstream KMS instances.
 ### 1. Import a secret into the vault KMS
 
 ```bash
-ckms secret-data create --value "my-db-password" --type password
+ckms secret-data create --value "$DB_PASSWORD" --type password
 # → UniqueIdentifier: 550e8400-e29b-41d4-a716-446655440000
 ```
 
@@ -251,7 +255,8 @@ fields a command does not change keep their `secret://` references in the file. 
 and a token obtained by `ckms login` replace the value of the field they change (`access_token`,
 `refresh_token`). When `CKMS_SECRET_BACKEND` is unset, `secret://` strings are used
 as they are. A secret that cannot be fetched is an error (for the PKCS#11 library,
-`CKR_FUNCTION_FAILED` with the reason in the library log).
+`CKR_FUNCTION_FAILED` with the reason in the library log). This client behavior does not apply to
+the KMS server, which rejects unresolved references at startup.
 
 For the PKCS#11 library running inside Oracle, set these variables in the Oracle process
 environment: see [Making variables persistent for the Oracle Database process](../integrations/databases/oracle_tde.md#making-variables-persistent-for-the-oracle-database-process-linux).

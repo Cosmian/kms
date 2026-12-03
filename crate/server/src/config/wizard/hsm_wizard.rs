@@ -1,5 +1,6 @@
 //! HSM configuration step of the KMS configuration wizard.
 
+use cosmian_kms_server_database::reexport::cosmian_kmip::SensitiveString;
 use dialoguer::{Confirm, Input, Select, theme::ColorfulTheme};
 
 use super::PromptResultExt;
@@ -51,7 +52,7 @@ pub(crate) fn configure_hsm() -> KResult<HsmConfig> {
         .collect();
 
     let mut hsm_slot: Vec<usize> = Vec::new();
-    let mut hsm_password: Vec<String> = Vec::new();
+    let mut hsm_password: Vec<SensitiveString> = Vec::new();
 
     loop {
         let slot: String = Input::with_theme(&theme)
@@ -76,7 +77,7 @@ pub(crate) fn configure_hsm() -> KResult<HsmConfig> {
             .prompt_err()?;
 
         hsm_slot.push(slot_num);
-        hsm_password.push(password);
+        hsm_password.push(SensitiveString::from(password));
 
         let add_more = Confirm::with_theme(&theme)
             .with_prompt("Add another HSM slot?")

@@ -63,6 +63,8 @@ The unwrapped key is then cached in the KMS memory, so later requests skip the H
 A KMS that restarts without an operator needs the HSM PIN, and must not weaken the HSM when it
 does. Three controls cover this.
 
+![Systemd supplies an HSM PIN and KMS checks KEK custody](diagrams/index_unattended-start.svg)
+
 ### PIN from a TPM-sealed credential
 
 Do not write the PIN in `kms.toml`. Seal it with `systemd-creds` and reference it as
@@ -83,18 +85,25 @@ flags (`C_GetTokenInfo`):
 
 In the last two cases the `/health` endpoint reports the HSM as down. Log in once with the correct
 PIN using the HSM tooling to reset the counter (or have the security officer unlock the PIN),
-then restart the KMS. An HSM library that does not export `C_GetTokenInfo` is not
-checked.
+then restart the KMS. If the HSM library does not export `C_GetTokenInfo`, the KMS refuses PIN
+login because it cannot verify that an attempt will not lock the token.
 
 ### Key encryption key custody check
 
-When `key_encryption_key` points to an HSM key, the KMS refuses to start unless that key
-reports `CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=false` and `CKA_NEVER_EXTRACTABLE=true`. On
-SoftHSM2 it must also report `CKA_LOCAL=true`; other HSMs are not asked for `CKA_LOCAL`, because
-it is not reliable on all of them. An attribute the HSM does not return counts as a failure.
-A key encryption key that does not exist yet is accepted, and created later by the bootstrap flow.
+When `key_encryption_key` points to an HSM key, the KMS checks that it reports
+`CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=false` and `CKA_NEVER_EXTRACTABLE=true` at startup and
+before using it to wrap stored objects. On SoftHSM2 it must also report `CKA_LOCAL=true`; other
+HSMs are not asked for `CKA_LOCAL`, because it is not reliable on all of them. An attribute the
+HSM does not return counts as a failure.
 
-A key encryption key created by a previous version as extractable, or imported into the HSM,
-stops the KMS at startup with the failed attributes in the error. Create a new HSM key
-encryption key, which is sensitive and non-extractable by default, and re-wrap the stored
-objects with it.
+A key encryption key that does not exist yet is accepted at startup so it can be created by the
+bootstrap flow. Its Create or CreateKeyPair request must explicitly set `Sensitive=true`; after
+creation, the KMS checks the actual HSM attributes and rejects the key if it does not meet the
+custody requirements. The rejected key is left in the HSM; an operator must remove it using the
+HSM tooling before retrying.
+
+A previously created KEK that is extractable, not sensitive, or has unreadable required attributes
+stops the KMS at startup. SoftHSM2 also rejects imported KEKs because it reliably reports
+`CKA_LOCAL=false` for them. Other HSMs are not checked for `CKA_LOCAL`, so an imported key can be
+accepted if it reports the other required attributes. Create a compliant HSM key encryption key
+and re-wrap the stored objects with it.
