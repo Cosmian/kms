@@ -82,20 +82,20 @@
     <circle cx="88" cy="120" r="10" fill="#f14611"/>
     <text class="num" x="88" y="124" text-anchor="middle">1</text>
     <text class="lbl" x="516" y="181" text-anchor="start">Rotate the listed attributes in the</text>
+    <circle cx="453" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="453" y="168" text-anchor="middle">2</text>
     <text class="lbl" x="516" y="197" text-anchor="start">Policy of the master secret key</text>
-    <circle cx="448" cy="164" r="10" fill="#f14611"/>
-    <text class="num" x="448" y="168" text-anchor="middle">2</text>
     <text class="lbl" x="516" y="253" text-anchor="start">Update the Policy held by the</text>
+    <circle cx="453" cy="236" r="10" fill="#f14611"/>
+    <text class="num" x="453" y="240" text-anchor="middle">3</text>
     <text class="lbl" x="516" y="269" text-anchor="start">Master Public Key</text>
-    <circle cx="448" cy="236" r="10" fill="#f14611"/>
-    <text class="num" x="448" y="240" text-anchor="middle">3</text>
     <text class="lbl" x="516" y="325" text-anchor="start">Re-key all non-revoked User Decryption</text>
+    <circle cx="453" cy="308" r="10" fill="#f14611"/>
+    <text class="num" x="453" y="312" text-anchor="middle">4</text>
     <text class="lbl" x="516" y="341" text-anchor="start">Keys holding the rotated attributes</text>
-    <circle cx="448" cy="308" r="10" fill="#f14611"/>
-    <text class="num" x="448" y="312" text-anchor="middle">4</text>
     <text class="lbl" x="290" y="364" text-anchor="middle">Private and Public Key</text>
     <text class="lbl" x="290" y="380" text-anchor="middle">Unique Identifiers</text>
-    <circle cx="492" cy="388" r="10" fill="#f14611"/>
-    <text class="num" x="492" y="392" text-anchor="middle">5</text>
+    <circle cx="487" cy="388" r="10" fill="#f14611"/>
+    <text class="num" x="487" y="392" text-anchor="middle">5</text>
   </g>
 </svg>

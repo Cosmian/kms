@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Capture what a generation step changed as a data-only artifact for commit-generated.yml.
+# Capture what a generation step changed as a data-only artifact for generated-commit.yml.
 #
 # Writes OUT_DIR/changes.patch (git diff --binary HEAD over the exact PATHS) and OUT_DIR/base-sha.txt.
 # An empty patch means "nothing changed"; the artifact upload must still fail when this script did not run.

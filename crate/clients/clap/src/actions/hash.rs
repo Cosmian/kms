@@ -5,7 +5,10 @@ use cosmian_kms_client::{
 };
 
 use super::mac::CHashingAlgorithm;
-use crate::{actions::console, error::result::KmsCliResult};
+use crate::{
+    actions::{console, shared::utils::parse_hex_string},
+    error::result::KmsCliResult,
+};
 
 /// Hash arbitrary data.
 #[derive(Parser, Debug)]
@@ -26,13 +29,13 @@ pub struct HashAction {
     /// The data to be hashed in hexadecimal format.
     #[clap(long,
         short = 'd',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e)))]
+        value_parser = parse_hex_string)]
     pub data: Option<String>,
 
     /// Specifies the existing stream or by-parts cryptographic operation (as returned from a previous call to this operation).
     #[clap(long,
         short = 'c',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e)))]
+        value_parser = parse_hex_string)]
     pub correlation_value: Option<String>,
 
     /// Initial operation as Boolean

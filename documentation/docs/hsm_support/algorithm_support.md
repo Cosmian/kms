@@ -167,7 +167,7 @@ no GCM IV.
   every curve row: per-curve skips show up as warnings in the test log (e.g. Kryoptic's
   P-224/Ed448).
 - CI runs SoftHSM2, Kryoptic, and the Utimaco simulator on every build, and Proteccio and
-  Crypt2Pay on upstream builds (`.github/workflows/test_all.yml`). The AWS CloudHSM, GCP Cloud
+  Crypt2Pay on upstream builds (`.github/workflows/test-all.yml`). The AWS CloudHSM, GCP Cloud
   HSM, and Azure Cloud HSM jobs are disabled. GCP Cloud HSM's suite covers AES only
   (`generate_aes_key`, `aes_gcm_encrypt`, `aes_cbc_encrypt`); its other algorithm rows are — (not
   tested). Azure Cloud HSM's suite (`test_hsm_azure_cloud_hsm_all`) covers AES/RSA/EC key

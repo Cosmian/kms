@@ -94,8 +94,6 @@
     <circle cx="114" cy="112" r="10" fill="#f14611"/>
     <text class="num" x="114" y="116" text-anchor="middle">1</text>
     <text class="lbl" x="465" y="172">Admin or decrypt grant?</text>
-    <circle cx="387" cy="156" r="10" fill="#f14611"/>
-    <text class="num" x="387" y="160" text-anchor="middle">2</text>
     <text class="lbl" x="545.5" y="206" text-anchor="middle">Decrypt with the HSM key</text>
     <circle cx="392" cy="214" r="10" fill="#f14611"/>
     <text class="num" x="392" y="218" text-anchor="middle">3</text>
@@ -104,6 +102,8 @@
     <text class="num" x="699" y="262" text-anchor="middle">4</text>
     <text class="lbl" x="272.5" y="278" text-anchor="middle">Export to the</text>
     <text class="lbl" x="272.5" y="294" text-anchor="middle">output file</text>
+    <circle cx="387" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="387" y="160" text-anchor="middle">2</text>
     <circle cx="426" cy="302" r="10" fill="#f14611"/>
     <text class="num" x="426" y="306" text-anchor="middle">5</text>
   </g>

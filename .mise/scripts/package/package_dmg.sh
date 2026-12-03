@@ -27,20 +27,7 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-case "$VARIANT" in
-  fips | non-fips) : ;;
-  *)
-    echo "Error: --variant must be 'fips' or 'non-fips'" >&2
-    exit 1
-    ;;
-esac
-case "$LINK" in
-  static | dynamic) : ;;
-  *)
-    echo "Error: --link must be 'static' or 'dynamic'" >&2
-    exit 1
-    ;;
-esac
+require_variant_link "$VARIANT" "$LINK"
 
 # Get version from Cargo.toml
 VERSION_STR=$("$REPO_ROOT/.mise/scripts/release/get_version.sh")
@@ -291,23 +278,15 @@ else
   echo "Warning: smoke test script not found: $SMOKE_TEST_SCRIPT" >&2
 fi
 
-# Source sign_packages from package_common.sh via tmpfile (process substitution
-# source <(...) is unreliable on macOS bash; tmpfile is portable and explicit).
-COMMON_LIB="$SCRIPT_DIR/package_common.sh"
-if [ -f "$COMMON_LIB" ]; then
-  _sign_tmp=$(mktemp)
-  sed -n '/^sign_packages()/,/^}/p' "$COMMON_LIB" >"$_sign_tmp"
-  # shellcheck disable=SC1090
-  source "$_sign_tmp"
-  rm -f "$_sign_tmp"
-  # Only sign packages when executing inside GitHub Actions (GITHUB_ACTION is
-  # provided by the runner). Avoid attempting signing on developer machines
-  # where the signing key/material isn't available.
-  if [ -n "${GITHUB_ACTION:-}" ]; then
-    sign_packages "$RESULT_DIR/$DMG_NAME"
-  else
-    echo "Skipping package signing (not running in GitHub Actions)."
-  fi
+# shellcheck source=.mise/lib/package_signing.sh
+source "${REPO_ROOT}/.mise/lib/package_signing.sh"
+# Only sign packages when executing inside GitHub Actions (GITHUB_ACTION is
+# provided by the runner). Avoid attempting signing on developer machines
+# where the signing key/material isn't available.
+if [ -n "${GITHUB_ACTION:-}" ]; then
+  sign_packages "$RESULT_DIR/$DMG_NAME"
+else
+  echo "Skipping package signing (not running in GitHub Actions)."
 fi
 
 # Copy public key to result directory if it exists
@@ -453,10 +432,8 @@ echo "$CLI_DMG_SHA256  $CLI_DMG_NAME" >"$CLI_CHECKSUM_FILE"
 echo "Wrote checksum: $CLI_CHECKSUM_FILE ($CLI_DMG_SHA256)"
 
 # GPG sign the ckms DMG (same pattern as server DMG above)
-if [ -f "$COMMON_LIB" ]; then
-  if [ -n "${GITHUB_ACTION:-}" ]; then
-    sign_packages "$RESULT_DIR/$CLI_DMG_NAME"
-  else
-    echo "Skipping ckms DMG signing (not running in GitHub Actions)."
-  fi
+if [ -n "${GITHUB_ACTION:-}" ]; then
+  sign_packages "$RESULT_DIR/$CLI_DMG_NAME"
+else
+  echo "Skipping ckms DMG signing (not running in GitHub Actions)."
 fi

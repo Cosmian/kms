@@ -94,17 +94,13 @@ docker run --rm --name "${RSYSLOG_CONTAINER}" \
 
 # Wait for rsyslog TCP listener to be ready
 echo "==> Waiting for rsyslog TCP listener on port ${SYSLOG_TCP_PORT}..."
-waited=0
-while ! nc -z 127.0.0.1 "${SYSLOG_TCP_PORT}" 2>/dev/null; do
-  if [ "${waited}" -ge 30 ]; then
-    echo "ERROR: rsyslog did not become ready within 30s." >&2
-    docker logs "${RSYSLOG_CONTAINER}" 2>/dev/null >&2 || true
-    exit 1
-  fi
-  sleep 1
-  waited=$((waited + 1))
-done
-echo "    rsyslog is ready (${waited}s)."
+waited=${SECONDS}
+if ! wait_for_port 127.0.0.1 "${SYSLOG_TCP_PORT}" 30; then
+  echo "ERROR: rsyslog did not become ready within 30s." >&2
+  docker logs "${RSYSLOG_CONTAINER}" 2>/dev/null >&2 || true
+  exit 1
+fi
+echo "    rsyslog is ready ($((SECONDS - waited))s)."
 
 # ── Build ─────────────────────────────────────────────────────────────────────
 
@@ -245,15 +241,12 @@ fi
 # ── Wait for rsyslog to flush ─────────────────────────────────────────────────
 
 echo "==> Waiting for rsyslog to write messages to file..."
-waited=0
-while [ "${waited}" -lt 20 ]; do
-  rsyslog_lines=$(grep -c 'CEF:' "${RSYSLOG_LOG}" 2>/dev/null || echo 0)
-  if [ "${rsyslog_lines}" -ge "${cef_lines}" ]; then
-    break
-  fi
-  sleep 1
-  waited=$((waited + 1))
-done
+rsyslog_flushed() {
+  local lines
+  lines=$(grep -c 'CEF:' "${RSYSLOG_LOG}" 2>/dev/null || true)
+  [ "${lines:-0}" -ge "${cef_lines}" ]
+}
+wait_for_command 20 rsyslog_flushed || true
 
 # Stop rsyslog so it flushes all buffers
 docker rm -f "${RSYSLOG_CONTAINER}" 2>/dev/null || true

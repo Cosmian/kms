@@ -39,8 +39,9 @@ use crate::{
     migrate_block_cipher_mode_if_needed,
     stores::{
         migrate::{
-            DbParameters, MIGRATION_LOCK_TIMEOUT, Migrate, MigrationStep, certificate_serial_tag,
-            synced_state_json, wait_for_migration_lock,
+            DbParameters, MIGRATION_LOCK_TIMEOUT, Migrate, MigrationStep, STATE_SYNC_BATCH,
+            certificate_serial_tag, is_last_state_sync_batch, synced_state_json,
+            wait_for_migration_lock,
         },
         pgsql_queries, sqlite_queries,
     },
@@ -140,14 +141,14 @@ fn sqlite_converted_queries() -> DbResult<&'static HashMap<String, String>> {
     Ok(CELL.get_or_init(|| map))
 }
 
-macro_rules! get_sqlite_query {
-    ($name:literal) => {
-        sqlite_converted_queries()?
-            .get($name)
-            .map(|s| s.as_str())
-            .ok_or_else(|| db_error!("{} SQL query can't be found", $name))?
-    };
+/// The SQL text of the named query (`SQLite` overrides first, `$n` placeholders as `?n`).
+fn sqlite_query(name: &str) -> DbResult<&'static str> {
+    sqlite_converted_queries()?
+        .get(name)
+        .map(String::as_str)
+        .ok_or_else(|| db_error!("{name} SQL query can't be found"))
 }
+
 /// Returns whether `error` indicates a transient `SQLite` lock (`SQLITE_BUSY`/`SQLITE_LOCKED`),
 /// as opposed to a genuine, non-recoverable failure.
 fn is_transient_lock_error(error: &DbError) -> bool {
@@ -210,7 +211,7 @@ impl SqlitePool {
     /// `PRAGMAs` to each. Returns them in a `Vec`.
     async fn open_connections(path: &Path, count: usize) -> DbResult<Vec<Connection>> {
         let mut conns = Vec::with_capacity(count);
-        let pragmas = get_sqlite_query!("connection-pragmas");
+        let pragmas = sqlite_query("connection-pragmas")?;
         for _ in 0..count {
             // Opening a connection and applying its startup PRAGMAs can transiently race
             // against a previous writer connection to the same file that has not finished
@@ -291,36 +292,35 @@ impl SqlitePool {
 
     async fn create_schema(&self, clear_database: bool) -> DbResult<()> {
         let ddl = [
-            get_sqlite_query!("create-table-parameters"),
-            get_sqlite_query!("create-table-objects"),
-            get_sqlite_query!("create-table-read_access"),
-            get_sqlite_query!("create-table-tags"),
-            get_sqlite_query!("create-index-objects-owner"),
-            get_sqlite_query!("create-index-objects-state"),
-            get_sqlite_query!("create-index-read_access-userid"),
-            get_sqlite_query!("create-index-tags-tag-id"),
-            get_sqlite_query!("create-index-objects-rotate-lookup"),
-            get_sqlite_query!("create-index-objects-rotate-auto"),
-            get_sqlite_query!("create-index-objects-type-state"),
-            get_sqlite_query!("create-table-crypto_officer_activations"),
-            get_sqlite_query!("create-table-crls"),
-            get_sqlite_query!("create-table-ui_session_revocations"),
-            get_sqlite_query!("create-table-gcm_invocations"),
-            get_sqlite_query!("create-table-cluster-nodes"),
+            sqlite_query("create-table-parameters")?,
+            sqlite_query("create-table-objects")?,
+            sqlite_query("create-table-read_access")?,
+            sqlite_query("create-table-tags")?,
+            sqlite_query("create-index-objects-owner")?,
+            sqlite_query("create-index-objects-state")?,
+            sqlite_query("create-index-read_access-userid")?,
+            sqlite_query("create-index-tags-tag-id")?,
+            sqlite_query("create-index-objects-rotate-lookup")?,
+            sqlite_query("create-index-objects-rotate-auto")?,
+            sqlite_query("create-index-objects-type-state")?,
+            sqlite_query("create-table-crypto_officer_activations")?,
+            sqlite_query("create-table-crls")?,
+            sqlite_query("create-table-ui_session_revocations")?,
+            sqlite_query("create-table-gcm_invocations")?,
+            sqlite_query("create-table-cluster-nodes")?,
         ];
         let cleanup = [
-            get_sqlite_query!("clean-table-objects"),
-            get_sqlite_query!("clean-table-read_access"),
-            get_sqlite_query!("clean-table-tags"),
-            get_sqlite_query!("clean-table-crls"),
-            get_sqlite_query!("clean-table-ui_session_revocations"),
-            get_sqlite_query!("clean-table-gcm_invocations"),
+            sqlite_query("clean-table-objects")?,
+            sqlite_query("clean-table-read_access")?,
+            sqlite_query("clean-table-tags")?,
+            sqlite_query("clean-table-crls")?,
+            sqlite_query("clean-table-ui_session_revocations")?,
+            sqlite_query("clean-table-gcm_invocations")?,
         ];
-        let purge_gcm_invocations = get_sqlite_query!("purge-orphan-gcm-invocations");
-        let tombstone_revoked_co =
-            get_sqlite_query!("tombstone-revoked-crypto-officer-activations");
-        let table_info_objects_sql = get_sqlite_query!("table-info-objects");
-        let add_version_sql = get_sqlite_query!("add-column-version");
+        let purge_gcm_invocations = sqlite_query("purge-orphan-gcm-invocations")?;
+        let tombstone_revoked_co = sqlite_query("tombstone-revoked-crypto-officer-activations")?;
+        let table_info_objects_sql = sqlite_query("table-info-objects")?;
+        let add_version_sql = sqlite_query("add-column-version")?;
         retry_on_transient_lock(|| async {
             self.writer
                 .call(
@@ -365,9 +365,9 @@ impl SqlitePool {
     }
 
     async fn ensure_wrapping_key_schema(&self) -> DbResult<()> {
-        let table_info_objects_sql = get_sqlite_query!("table-info-objects");
-        let add_wrapping_sql = get_sqlite_query!("add-column-wrapping-key-id");
-        let idx_wrapping_sql = get_sqlite_query!("create-index-objects-wrapping-key-id");
+        let table_info_objects_sql = sqlite_query("table-info-objects")?;
+        let add_wrapping_sql = sqlite_query("add-column-wrapping-key-id")?;
+        let idx_wrapping_sql = sqlite_query("create-index-objects-wrapping-key-id")?;
         retry_on_transient_lock(|| async {
             self.writer
                 .call(
@@ -400,9 +400,9 @@ impl SqlitePool {
     }
 
     async fn ensure_activation_schema(&self) -> DbResult<()> {
-        let table_info_co_sql = get_sqlite_query!("table-info-crypto-officer-activations");
-        let add_co_col_sql = get_sqlite_query!("add-column-co-activated-by");
-        let idx_co_active_sql = get_sqlite_query!("create-unique-index-co-activations-active");
+        let table_info_co_sql = sqlite_query("table-info-crypto-officer-activations")?;
+        let add_co_col_sql = sqlite_query("add-column-co-activated-by")?;
+        let idx_co_active_sql = sqlite_query("create-unique-index-co-activations-active")?;
         retry_on_transient_lock(|| async {
             self.writer
                 .call(
@@ -435,8 +435,8 @@ impl SqlitePool {
     }
 
     async fn backfill_wrapping_key_id(&self) -> DbResult<()> {
-        let select_null_wrapping_sql = get_sqlite_query!("select-objects-null-wrapping-key");
-        let update_wrapping_sql = get_sqlite_query!("update-wrapping-key-id");
+        let select_null_wrapping_sql = sqlite_query("select-objects-null-wrapping-key")?;
+        let update_wrapping_sql = sqlite_query("update-wrapping-key-id")?;
         retry_on_transient_lock(|| async {
             self.writer
                 .call(
@@ -478,60 +478,82 @@ impl SqlitePool {
         .await
     }
 
-    /// The scan and updates share a transaction, so an interrupted run leaves nothing half-synced.
+    /// Each batch (keyset pagination on `id`) commits on its own; the step is idempotent, so an
+    /// interrupted run resumes and the marker is set only after the last batch.
     async fn sync_stored_state(&self) -> DbResult<()> {
-        let select_sql = get_sqlite_query!("select-objects-state-sync");
-        let update_sql = get_sqlite_query!("update-object-state-json");
-        retry_on_transient_lock(|| async {
-            self.writer
-                .call(
-                    move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
-                        let tx = c.transaction()?;
-                        let rows: Vec<(String, String, String, String)> = {
-                            let mut stmt = tx.prepare(select_sql)?;
-                            let mut rows = stmt.query([])?;
-                            let mut out = Vec::new();
-                            while let Some(row) = rows.next()? {
-                                out.push((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?));
-                            }
-                            out
-                        };
-                        for (id, object_json, attributes_json, state) in &rows {
-                            let Ok(attributes) = serde_json::from_str(attributes_json) else {
-                                tracing::warn!(
-                                    uid = %id,
-                                    "state sync: skipping object with unparsable attributes"
-                                );
-                                continue;
-                            };
-                            if let Some((object, attributes)) =
-                                synced_state_json(id, state, object_json, attributes)
-                            {
-                                tx.execute(
-                                    update_sql,
-                                    rusqlite::params![
-                                        object,
-                                        attributes.to_string(),
-                                        id,
-                                        object_json,
-                                        attributes_json,
-                                        state
-                                    ],
-                                )?;
-                            }
-                        }
-                        tx.commit()?;
-                        Ok(())
-                    },
-                )
-                .await
-        })
-        .await
+        let select_sql = sqlite_query("select-objects-state-sync")?;
+        let update_sql = sqlite_query("update-object-state-json")?;
+        let mut after = String::new();
+        loop {
+            let next = retry_on_transient_lock(|| {
+                let after = after.clone();
+                async move {
+                    self.writer
+                        .call(
+                            move |c: &mut rusqlite::Connection| -> Result<Option<String>, rusqlite::Error> {
+                                let tx = c.transaction()?;
+                                let rows: Vec<(String, String, String, String)> = {
+                                    let mut stmt = tx.prepare(select_sql)?;
+                                    let mut rows =
+                                        stmt.query(rusqlite::params![after, STATE_SYNC_BATCH])?;
+                                    let mut out = Vec::new();
+                                    while let Some(row) = rows.next()? {
+                                        out.push((
+                                            row.get(0)?,
+                                            row.get(1)?,
+                                            row.get(2)?,
+                                            row.get(3)?,
+                                        ));
+                                    }
+                                    out
+                                };
+                                for (id, object_json, attributes_json, state) in &rows {
+                                    let Ok(attributes) = serde_json::from_str(attributes_json)
+                                    else {
+                                        tracing::warn!(
+                                            uid = %id,
+                                            "state sync: skipping object with unparsable attributes"
+                                        );
+                                        continue;
+                                    };
+                                    if let Some((object, attributes)) =
+                                        synced_state_json(id, state, object_json, attributes)
+                                    {
+                                        tx.execute(
+                                            update_sql,
+                                            rusqlite::params![
+                                                object,
+                                                attributes.to_string(),
+                                                id,
+                                                object_json,
+                                                attributes_json,
+                                                state
+                                            ],
+                                        )?;
+                                    }
+                                }
+                                tx.commit()?;
+                                Ok(if is_last_state_sync_batch(rows.len()) {
+                                    None
+                                } else {
+                                    rows.last().map(|row| row.0.clone())
+                                })
+                            },
+                        )
+                        .await
+                }
+            })
+            .await?;
+            match next {
+                Some(id) => after = id,
+                None => return Ok(()),
+            }
+        }
     }
 
     async fn backfill_certificate_serial_tags(&self) -> DbResult<()> {
-        let select_missing = get_sqlite_query!("select-certificates-missing-serial-tag");
-        let insert_tag = get_sqlite_query!("insert-tags-if-absent");
+        let select_missing = sqlite_query("select-certificates-missing-serial-tag")?;
+        let insert_tag = sqlite_query("insert-tags-if-absent")?;
         retry_on_transient_lock(|| async {
             self.writer
                 .call(
@@ -577,7 +599,7 @@ impl SqlitePool {
     }
 
     pub(crate) async fn health_check(&self) -> DbResult<()> {
-        let sql = get_sqlite_query!("health-check");
+        let sql = sqlite_query("health-check")?;
         self.writer
             .call(move |c| c.query_row(sql, [], |_row| Ok(())))
             .await
@@ -593,9 +615,9 @@ impl SqlitePool {
     ) -> DbResult<()> {
         let node_id = node_id.to_owned();
         let version = version.to_owned();
-        let clear_leader = get_sqlite_query!("clear-cluster-leader");
-        let upsert = get_sqlite_query!("upsert-cluster-node");
-        let delete_stale = get_sqlite_query!("delete-stale-cluster-nodes");
+        let clear_leader = sqlite_query("clear-cluster-leader")?;
+        let upsert = sqlite_query("upsert-cluster-node")?;
+        let delete_stale = sqlite_query("delete-stale-cluster-nodes")?;
         self.writer
             .call(move |conn| -> Result<(), rusqlite::Error> {
                 let tx = conn.transaction()?;
@@ -616,7 +638,7 @@ impl SqlitePool {
         &self,
         minimum_heartbeat: i64,
     ) -> DbResult<Vec<ClusterNode>> {
-        let select = get_sqlite_query!("select-live-cluster-nodes");
+        let select = sqlite_query("select-live-cluster-nodes")?;
         self.writer
             .call(move |conn| -> Result<Vec<ClusterNode>, rusqlite::Error> {
                 let mut statement = conn.prepare(select)?;
@@ -676,8 +698,7 @@ fn sqlite_row_to_owm(row: &Row<'_>) -> Result<ObjectWithMetadata, DbError> {
     let object: Object = serde_json::from_str(&object_json)?;
     let object = migrate_block_cipher_mode_if_needed(object);
     let attributes: Attributes = serde_json::from_str(&attributes_json)?;
-    let state =
-        State::try_from(state_str.as_str()).map_err(|e| DbError::DatabaseError(e.to_string()))?;
+    let state = State::try_from(state_str.as_str()).map_err(|e| db_error!(e))?;
     let version: i64 = row.get(5)?;
     let owm = ObjectWithMetadata::new(id, object, owner, state, attributes);
     Ok(owm.with_version(u64::try_from(version).unwrap_or_default()))
@@ -702,8 +723,8 @@ impl ObjectsStore for SqlitePool {
         let owner_s: String = owner.as_str().to_owned();
         let wrapping_key_id = object.wrapping_key_uid();
 
-        let insert_object = get_sqlite_query!("insert-objects");
-        let insert_tag = get_sqlite_query!("insert-tags");
+        let insert_object = sqlite_query("insert-objects")?;
+        let insert_tag = sqlite_query("insert-tags")?;
 
         let tags_owned: HashSet<String> = tags.clone();
         let uid_for_closure = uid.clone();
@@ -737,7 +758,7 @@ impl ObjectsStore for SqlitePool {
     }
 
     async fn retrieve(&self, uid: &str) -> InterfaceResult<Option<ObjectWithMetadata>> {
-        let select_object: &str = get_sqlite_query!("select-object");
+        let select_object: &str = sqlite_query("select-object")?;
         let uid_s = uid.to_owned();
         let res = self.reader()
             .call(move |c: &mut rusqlite::Connection| -> Result<Option<ObjectWithMetadata>, rusqlite::Error> {
@@ -754,7 +775,7 @@ impl ObjectsStore for SqlitePool {
     }
 
     async fn retrieve_state(&self, uid: &str) -> InterfaceResult<Option<(State, Attributes)>> {
-        let sql: &str = get_sqlite_query!("select-object-state");
+        let sql: &str = sqlite_query("select-object-state")?;
         let uid_s = uid.to_owned();
         let res = self
             .reader()
@@ -778,7 +799,7 @@ impl ObjectsStore for SqlitePool {
     }
 
     async fn retrieve_tags(&self, uid: &str) -> InterfaceResult<HashSet<String>> {
-        let sql: &str = get_sqlite_query!("select-tags");
+        let sql: &str = sqlite_query("select-tags")?;
         let uid_s = uid.to_owned();
         let tags = self
             .reader()
@@ -811,9 +832,9 @@ impl ObjectsStore for SqlitePool {
             .map_err(|e| InterfaceError::Db(format!("failed serializing attributes: {e}")))?;
         let wrapping_key_id = object.wrapping_key_uid();
 
-        let sql_update: &'static str = get_sqlite_query!("update-object-with-object");
-        let sql_delete_tags: &'static str = get_sqlite_query!("delete-tags");
-        let sql_insert_tag: &'static str = get_sqlite_query!("insert-tags");
+        let sql_update: &'static str = sqlite_query("update-object-with-object")?;
+        let sql_delete_tags: &'static str = sqlite_query("delete-tags")?;
+        let sql_insert_tag: &'static str = sqlite_query("insert-tags")?;
 
         let uid_s = uid.to_owned();
         let tags_owned: Option<HashSet<String>> = tags.cloned();
@@ -840,7 +861,7 @@ impl ObjectsStore for SqlitePool {
     }
 
     async fn update_state(&self, uid: &str, state: State) -> InterfaceResult<()> {
-        let sql: &'static str = get_sqlite_query!("update-object-with-state");
+        let sql: &'static str = sqlite_query("update-object-with-state")?;
         let state_s = state.to_string();
         let uid_s = uid.to_owned();
         self.writer
@@ -857,9 +878,9 @@ impl ObjectsStore for SqlitePool {
     }
 
     async fn delete(&self, uid: &str) -> InterfaceResult<()> {
-        let del_obj: &'static str = get_sqlite_query!("delete-object");
-        let del_tags: &'static str = get_sqlite_query!("delete-tags");
-        let del_access: &'static str = get_sqlite_query!("delete-read-access-for-object");
+        let del_obj: &'static str = sqlite_query("delete-object")?;
+        let del_tags: &'static str = sqlite_query("delete-tags")?;
+        let del_access: &'static str = sqlite_query("delete-read-access-for-object")?;
         let uid_s = uid.to_owned();
         self.writer
             .call(
@@ -901,7 +922,7 @@ impl ObjectsStore for SqlitePool {
     }
 
     async fn is_object_owned_by(&self, uid: &str, owner: &UserId) -> InterfaceResult<bool> {
-        let sql: &'static str = get_sqlite_query!("has-row-objects");
+        let sql: &'static str = sqlite_query("has-row-objects")?;
         let uid_s = uid.to_owned();
         let owner_s: String = owner.as_str().to_owned();
         let owned = self
@@ -930,8 +951,8 @@ impl ObjectsStore for SqlitePool {
         name: &'static str,
         value: &str,
     ) -> InterfaceResult<String> {
-        let insert_param: &'static str = get_sqlite_query!("insert-parameter-if-absent");
-        let select_param: &'static str = get_sqlite_query!("select-parameter");
+        let insert_param: &'static str = sqlite_query("insert-parameter-if-absent")?;
+        let select_param: &'static str = sqlite_query("select-parameter")?;
         let value_s = value.to_owned();
         let stored = retry_on_transient_lock(|| {
             let value_s = value_s.clone();
@@ -961,7 +982,7 @@ impl ObjectsStore for SqlitePool {
             .map(|i| format!("${i}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let raw_sql = get_sqlite_query!("select-uids-from-tags")
+        let raw_sql = sqlite_query("select-uids-from-tags")?
             .replace("@TAGS", &placeholders)
             .replace("@LEN", &format!("${}", tags.len() + 1));
         let sql = replace_dollars_with_qn(&raw_sql);
@@ -1036,7 +1057,7 @@ impl ObjectsStore for SqlitePool {
         wrapping_key_uid: &str,
         user: &UserId,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
-        let sql: &'static str = get_sqlite_query!("find-wrapped-by");
+        let sql: &'static str = sqlite_query("find-wrapped-by")?;
         let uid_s = wrapping_key_uid.to_owned();
         let user_s: String = user.as_str().to_owned();
         let rows = self
@@ -1072,7 +1093,7 @@ impl ObjectsStore for SqlitePool {
     }
 
     async fn find_all_wrapped_by(&self, wrapping_key_uid: &str) -> InterfaceResult<Vec<String>> {
-        let sql: &'static str = get_sqlite_query!("select-ids-wrapped-by");
+        let sql: &'static str = sqlite_query("select-ids-wrapped-by")?;
         let uid_s = wrapping_key_uid.to_owned();
         let ids = self
             .reader()
@@ -1205,7 +1226,7 @@ impl ObjectsStore for SqlitePool {
     }
 
     async fn count_all_non_destroyed(&self) -> InterfaceResult<u64> {
-        let sql = get_sqlite_query!("count-all-non-destroyed");
+        let sql = sqlite_query("count-all-non-destroyed")?;
         let count = self
             .reader()
             .call(
@@ -1225,7 +1246,7 @@ impl ObjectsStore for SqlitePool {
         if invocations > GCM_MAX_INVOCATIONS {
             return Ok(None);
         }
-        let sql = get_sqlite_query!("reserve-gcm-invocations");
+        let sql = sqlite_query("reserve-gcm-invocations")?;
         let uid = uid.to_owned();
         // within the cap, so it fits an i64
         let (invocations, max) = (invocations.cast_signed(), GCM_MAX_INVOCATIONS.cast_signed());
@@ -1244,7 +1265,7 @@ impl ObjectsStore for SqlitePool {
     }
 
     async fn delete_gcm_invocations(&self, uid: &str) -> InterfaceResult<()> {
-        let sql = get_sqlite_query!("delete-gcm-invocations");
+        let sql = sqlite_query("delete-gcm-invocations")?;
         let uid = uid.to_owned();
         self.writer
             .call(
@@ -1260,7 +1281,7 @@ impl ObjectsStore for SqlitePool {
     async fn count_non_destroyed_keys(&self) -> InterfaceResult<u64> {
         // Filters on the ObjectType attribute (served by idx_objects_type_state)
         // instead of parsing the full object JSON.
-        let sql = get_sqlite_query!("count-non-destroyed-keys");
+        let sql = sqlite_query("count-non-destroyed-keys")?;
         let count = self
             .reader()
             .call(
@@ -1273,7 +1294,7 @@ impl ObjectsStore for SqlitePool {
     }
 
     async fn key_inventory(&self) -> InterfaceResult<Vec<(KeyInventoryBucket, u64)>> {
-        let sql = get_sqlite_query!("key-inventory");
+        let sql = sqlite_query("key-inventory")?;
         let rows = self
             .reader()
             .call(
@@ -1296,7 +1317,7 @@ impl ObjectsStore for SqlitePool {
     }
 
     async fn key_deactivation_dates(&self) -> InterfaceResult<Vec<time::OffsetDateTime>> {
-        let sql = get_sqlite_query!("key-deactivation-dates");
+        let sql = sqlite_query("key-deactivation-dates")?;
         let raw = self
             .reader()
             .call(
@@ -1311,11 +1332,10 @@ impl ObjectsStore for SqlitePool {
     }
 }
 
-#[async_trait(?Send)]
 impl DbParameters for SqlitePool {
     async fn get_parameter(&self, name: &str) -> DbResult<Option<String>> {
-        let has_parameters = get_sqlite_query!("has-table-parameters");
-        let select_param = get_sqlite_query!("select-parameter");
+        let has_parameters = sqlite_query("has-table-parameters")?;
+        let select_param = sqlite_query("select-parameter")?;
         let name = name.to_owned();
         self.reader()
             .call(
@@ -1333,7 +1353,7 @@ impl DbParameters for SqlitePool {
     }
 
     async fn set_parameter(&self, name: &str, value: &str) -> DbResult<()> {
-        let upsert_param: &'static str = get_sqlite_query!("upsert-parameter");
+        let upsert_param: &'static str = sqlite_query("upsert-parameter")?;
         retry_on_transient_lock(|| {
             let name = name.to_owned();
             let value = value.to_owned();
@@ -1354,7 +1374,6 @@ impl DbParameters for SqlitePool {
     }
 }
 
-#[async_trait(?Send)]
 impl Migrate for SqlitePool {
     type MigrationLock = SqliteMigrationLock;
 
@@ -1363,7 +1382,7 @@ impl Migrate for SqlitePool {
     const UNVERSIONED_BASELINE: Option<&'static str> = Some("5.15.0");
 
     async fn has_data(&self) -> DbResult<bool> {
-        let has_objects = get_sqlite_query!("has-objects");
+        let has_objects = sqlite_query("has-objects")?;
         self.reader()
             .call(move |c| c.prepare_cached(has_objects)?.exists([]))
             .await
@@ -1388,7 +1407,7 @@ impl Migrate for SqlitePool {
     }
 
     async fn ensure_schema(&self, clear_database: bool) -> DbResult<()> {
-        let enable_wal_sql = get_sqlite_query!("enable-wal");
+        let enable_wal_sql = sqlite_query("enable-wal")?;
         retry_on_transient_lock(|| async {
             self.writer
                 .call(move |c| c.execute_batch(enable_wal_sql))
@@ -1398,7 +1417,7 @@ impl Migrate for SqlitePool {
         self.create_schema(clear_database).await?;
         self.ensure_wrapping_key_schema().await?;
         self.ensure_activation_schema().await?;
-        let optimize_sql = get_sqlite_query!("optimize-planner");
+        let optimize_sql = sqlite_query("optimize-planner")?;
         retry_on_transient_lock(|| async {
             self.writer
                 .call(
@@ -1429,7 +1448,7 @@ impl PermissionsStore for SqlitePool {
         &self,
         user: &UserId,
     ) -> InterfaceResult<HashMap<String, (String, State, HashSet<KmipOperation>)>> {
-        let sql: &'static str = get_sqlite_query!("select-objects-access-obtained");
+        let sql: &'static str = sqlite_query("select-objects-access-obtained")?;
         let user_s: String = user.as_str().to_owned();
         let list = self
             .reader()
@@ -1464,7 +1483,7 @@ impl PermissionsStore for SqlitePool {
         &self,
         uid: &str,
     ) -> InterfaceResult<HashMap<String, HashSet<KmipOperation>>> {
-        let sql: &'static str = get_sqlite_query!("select-rows-read_access-with-object-id");
+        let sql: &'static str = sqlite_query("select-rows-read_access-with-object-id")?;
         let uid_s = uid.to_owned();
         let map = self.reader()
             .call(move |c: &mut rusqlite::Connection| -> Result<HashMap<String, HashSet<KmipOperation>>, rusqlite::Error> {
@@ -1490,8 +1509,8 @@ impl PermissionsStore for SqlitePool {
         user: &UserId,
         operations: HashSet<KmipOperation>,
     ) -> InterfaceResult<()> {
-        let sql_select: &'static str = get_sqlite_query!("select-user-accesses-for-object");
-        let sql_upsert: &'static str = get_sqlite_query!("upsert-row-read_access");
+        let sql_select: &'static str = sqlite_query("select-user-accesses-for-object")?;
+        let sql_upsert: &'static str = sqlite_query("upsert-row-read_access")?;
         let uid_s = uid.to_owned();
         let user_s: String = user.as_str().to_owned();
         self.writer
@@ -1527,9 +1546,9 @@ impl PermissionsStore for SqlitePool {
         user: &UserId,
         operations: HashSet<KmipOperation>,
     ) -> InterfaceResult<()> {
-        let sql_select: &'static str = get_sqlite_query!("select-user-accesses-for-object");
-        let sql_delete: &'static str = get_sqlite_query!("delete-rows-read_access");
-        let sql_update: &'static str = get_sqlite_query!("update-rows-read_access-with-permission");
+        let sql_select: &'static str = sqlite_query("select-user-accesses-for-object")?;
+        let sql_delete: &'static str = sqlite_query("delete-rows-read_access")?;
+        let sql_update: &'static str = sqlite_query("update-rows-read_access-with-permission")?;
         let uid_s = uid.to_owned();
         let user_s: String = user.as_str().to_owned();
         let operations = operations.clone();
@@ -1581,8 +1600,8 @@ impl PermissionsStore for SqlitePool {
         activated_by: &str,
         revoked_by: &str,
     ) -> InterfaceResult<()> {
-        let revoke_sql: &'static str = get_sqlite_query!("revoke-crypto-officer-activation");
-        let insert_sql: &'static str = get_sqlite_query!("insert-crypto-officer-activation");
+        let revoke_sql: &'static str = sqlite_query("revoke-crypto-officer-activation")?;
+        let insert_sql: &'static str = sqlite_query("insert-crypto-officer-activation")?;
         let sealed = sealed_record.to_owned();
         let activated_by_s = activated_by.to_owned();
         let revoked_by_s = revoked_by.to_owned();
@@ -1608,7 +1627,7 @@ impl PermissionsStore for SqlitePool {
         &self,
         user: &str,
     ) -> InterfaceResult<Option<String>> {
-        let sql: &'static str = get_sqlite_query!("select-active-crypto-officer-activation-by");
+        let sql: &'static str = sqlite_query("select-active-crypto-officer-activation-by")?;
         let user_s = user.to_owned();
         let result: Option<String> = self
             .reader()
@@ -1623,7 +1642,7 @@ impl PermissionsStore for SqlitePool {
     }
 
     async fn is_any_crypto_officer_activated(&self) -> InterfaceResult<bool> {
-        let sql: &'static str = get_sqlite_query!("select-any-active-crypto-officer-activation");
+        let sql: &'static str = sqlite_query("select-any-active-crypto-officer-activation")?;
         let count: i64 = self
             .reader()
             .call(
@@ -1640,7 +1659,7 @@ impl PermissionsStore for SqlitePool {
         revoked_by: &str,
         activated_by: &str,
     ) -> InterfaceResult<()> {
-        let sql: &'static str = get_sqlite_query!("revoke-crypto-officer-activation");
+        let sql: &'static str = sqlite_query("revoke-crypto-officer-activation")?;
         let revoked_by_s = revoked_by.to_owned();
         let activated_by_s = activated_by.to_owned();
         self.writer
@@ -1664,7 +1683,7 @@ impl PermissionsStore for SqlitePool {
         generated_at: &str,
         next_update: &str,
     ) -> InterfaceResult<()> {
-        let sql: &'static str = get_sqlite_query!("upsert-crl");
+        let sql: &'static str = sqlite_query("upsert-crl")?;
         let issuer_id_s = issuer_id.to_owned();
         let crl_der_v = crl_der.to_vec();
 
@@ -1694,7 +1713,7 @@ impl PermissionsStore for SqlitePool {
     }
 
     async fn get_crl(&self, issuer_id: &str) -> InterfaceResult<Option<(Vec<u8>, String)>> {
-        let sql: &'static str = get_sqlite_query!("select-crl");
+        let sql: &'static str = sqlite_query("select-crl")?;
         let issuer_id_s = issuer_id.to_owned();
         let result: Option<(Vec<u8>, String)> = self
             .reader()
@@ -1714,7 +1733,7 @@ impl PermissionsStore for SqlitePool {
     }
 
     async fn list_crl_issuers(&self) -> InterfaceResult<Vec<(String, String)>> {
-        let sql: &'static str = get_sqlite_query!("list-crl-issuers");
+        let sql: &'static str = sqlite_query("list-crl-issuers")?;
         let result: Vec<(String, String)> = self
             .reader()
             .call(
@@ -1733,7 +1752,7 @@ impl PermissionsStore for SqlitePool {
     }
 
     async fn get_max_crl_number(&self) -> InterfaceResult<Option<u64>> {
-        let sql = get_sqlite_query!("select-max-crl-number");
+        let sql = sqlite_query("select-max-crl-number")?;
         let max: Option<i64> = self
             .reader()
             .call(
@@ -1750,8 +1769,8 @@ impl PermissionsStore for SqlitePool {
     }
 
     async fn revoke_ui_session(&self, sid: &str, expires_at: i64, now: i64) -> InterfaceResult<()> {
-        let purge_sql: &'static str = get_sqlite_query!("purge-ui-session-revocations");
-        let insert_sql: &'static str = get_sqlite_query!("insert-ui-session-revocation");
+        let purge_sql: &'static str = sqlite_query("purge-ui-session-revocations")?;
+        let insert_sql: &'static str = sqlite_query("insert-ui-session-revocation")?;
         let sid_s = sid.to_owned();
         self.writer
             .call(
@@ -1768,7 +1787,7 @@ impl PermissionsStore for SqlitePool {
     }
 
     async fn is_ui_session_revoked(&self, sid: &str) -> InterfaceResult<bool> {
-        let sql: &'static str = get_sqlite_query!("select-ui-session-revocation");
+        let sql: &'static str = sqlite_query("select-ui-session-revocation")?;
         let sid_s = sid.to_owned();
         let found: Option<i64> = self
             .reader()
@@ -1830,7 +1849,7 @@ impl SqlitePool {
     }
 
     async fn perms(&self, uid: &str, userid: &str) -> DbResult<HashSet<KmipOperation>> {
-        let sql: &'static str = get_sqlite_query!("select-user-accesses-for-object");
+        let sql: &'static str = sqlite_query("select-user-accesses-for-object")?;
         let uid_s = uid.to_owned();
         let user_s = userid.to_owned();
         self.reader()
@@ -2012,17 +2031,17 @@ fn apply_owned_ops(
     ops: &[OwnedOp],
 ) -> DbResult<Vec<String>> {
     let mut uids = Vec::with_capacity(ops.len());
-    let ins_obj_sql = get_sqlite_query!("insert-objects");
-    let ins_tag_sql = get_sqlite_query!("insert-tags");
-    let upd_obj_sql = get_sqlite_query!("update-object-with-object");
-    let update_if_owned_version_sql = get_sqlite_query!("update-object-if-owned-version");
-    let upd_obj_if_version_sql = get_sqlite_query!("update-object-with-object-if-version");
-    let del_tag_sql = get_sqlite_query!("delete-tags");
-    let ups_obj_sql = get_sqlite_query!("upsert-object");
-    let upd_st_sql = get_sqlite_query!("update-object-with-state");
-    let del_obj_sql = get_sqlite_query!("delete-object");
-    let del_acc_sql = get_sqlite_query!("delete-read-access-for-object");
-    let exists_obj_sql = get_sqlite_query!("exists-object");
+    let ins_obj_sql = sqlite_query("insert-objects")?;
+    let ins_tag_sql = sqlite_query("insert-tags")?;
+    let upd_obj_sql = sqlite_query("update-object-with-object")?;
+    let update_if_owned_version_sql = sqlite_query("update-object-if-owned-version")?;
+    let upd_obj_if_version_sql = sqlite_query("update-object-with-object-if-version")?;
+    let del_tag_sql = sqlite_query("delete-tags")?;
+    let ups_obj_sql = sqlite_query("upsert-object")?;
+    let upd_st_sql = sqlite_query("update-object-with-state")?;
+    let del_obj_sql = sqlite_query("delete-object")?;
+    let del_acc_sql = sqlite_query("delete-read-access-for-object")?;
+    let exists_obj_sql = sqlite_query("exists-object")?;
 
     for op in ops {
         match op {

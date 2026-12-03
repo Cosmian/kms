@@ -13,6 +13,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -204,54 +205,80 @@
     <text class="s" x="747" y="1252" text-anchor="middle">(e.g. Mistral agent)</text>
   </g>
   <g id="labels">
-    <rect x="133.8" y="143" width="148" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="207.8" y="156" text-anchor="middle">0. Create PKI CA key</text>
-    <rect x="51" y="159" width="313.6" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="207.8" y="172" text-anchor="middle">ckms certificates certify --tag vault_pki_ca</text>
+    <rect x="133.8" y="137" width="148" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="207.8" y="150" text-anchor="middle">Create PKI CA key</text>
+    <rect x="51" y="153" width="313.6" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="207.8" y="166" text-anchor="middle">ckms certificates certify --tag vault_pki_ca</text>
+    <circle cx="51" cy="180" r="10" fill="#f14611"/>
+    <text class="num" x="51" y="184" text-anchor="middle">1</text>
     <rect x="71.7" y="203" width="272.2" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="207.8" y="216" text-anchor="middle">200 OK (key stored, tag: vault_pki_ca)</text>
-    <rect x="45.7" y="247" width="189.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="140.4" y="260" text-anchor="middle">1a. Admin login (directly)</text>
-    <rect x="25" y="263" width="230.8" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="140.4" y="276" text-anchor="middle">POST /login?realm=_ (HTTP Basic)</text>
+    <circle cx="364.6" cy="224" r="10" fill="#f14611"/>
+    <text class="num" x="364.6" y="228" text-anchor="middle">2</text>
+    <rect x="45.7" y="241" width="189.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="140.4" y="254" text-anchor="middle">Admin login (directly)</text>
+    <rect x="25" y="257" width="230.8" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="140.4" y="270" text-anchor="middle">POST /login?realm=_ (HTTP Basic)</text>
+    <circle cx="51" cy="284" r="10" fill="#f14611"/>
+    <text class="num" x="51" y="288" text-anchor="middle">3</text>
     <text class="lbl" x="140.4" y="320" text-anchor="middle">session cookie</text>
+    <circle cx="229.8" cy="328" r="10" fill="#f14611"/>
+    <text class="num" x="229.8" y="332" text-anchor="middle">4</text>
     <rect x="7" y="351" width="458.5" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="236.25" y="364" text-anchor="middle">1b. Create the SPIRE server AppRole, read role_id, mint secret_id</text>
+<text class="lbl" x="236.25" y="364" text-anchor="middle">Create the SPIRE server AppRole, read role_id, mint secret_id</text>
     <rect x="58.75" y="367" width="355" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="236.25" y="380" text-anchor="middle">POST .../role/{name} · GET .../role/{name}/role-id</text>
     <rect x="127.75" y="383" width="217" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="236.25" y="396" text-anchor="middle">POST .../role/{name}/secret-id</text>
+    <circle cx="51" cy="404" r="10" fill="#f14611"/>
+    <text class="num" x="51" y="408" text-anchor="middle">5</text>
     <rect x="69.85" y="427" width="141.1" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="140.4" y="440" text-anchor="middle">role_id + secret_id</text>
+    <circle cx="229.8" cy="448" r="10" fill="#f14611"/>
+    <text class="num" x="229.8" y="452" text-anchor="middle">6</text>
     <text class="nt" x="275" y="502" text-anchor="middle">Admin configures SPIRE with the role_id + secret_id</text>
     <rect x="349.8" y="523" width="120.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="410" y="536" text-anchor="middle">2. AppRole login</text>
+<text class="lbl" x="410" y="536" text-anchor="middle">AppRole login</text>
     <rect x="311.85" y="539" width="196.3" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="410" y="552" text-anchor="middle">POST /v1/auth/approle/login</text>
     <rect x="336" y="555" width="148" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="410" y="568" text-anchor="middle">{role_id, secret_id}</text>
-    <rect x="180.5" y="599" width="189.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="275.2" y="612" text-anchor="middle">proxy /v1/auth/* → /auth/*</text>
+<text class="lbl" x="410" y="562" text-anchor="middle">{role_id, secret_id}</text>
+    <circle cx="499.4" cy="576" r="10" fill="#f14611"/>
+    <text class="num" x="499.4" y="580" text-anchor="middle">7</text>
+    <rect x="180.5" y="593" width="189.4" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="275.2" y="606" text-anchor="middle">proxy /v1/auth/* → /auth/*</text>
+    <circle cx="364.6" cy="620" r="10" fill="#f14611"/>
+    <text class="num" x="364.6" y="624" text-anchor="middle">8</text>
     <text class="lbl" x="342.6" y="656" text-anchor="middle">Vault token (hvs.xxxx)</text>
-    <rect x="325.65" y="687" width="168.7" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="410" y="700" text-anchor="middle">3. Sign intermediate CA</text>
-    <rect x="284.25" y="703" width="251.5" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="410" y="716" text-anchor="middle">POST /v1/pki/root/sign-intermediate</text>
-    <rect x="301.5" y="719" width="217" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="410" y="732" text-anchor="middle">(X-Vault-Token, CSR, uri_sans)</text>
+    <circle cx="185.8" cy="664" r="10" fill="#f14611"/>
+    <text class="num" x="185.8" y="668" text-anchor="middle">9</text>
+    <rect x="325.65" y="681" width="168.7" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="410" y="694" text-anchor="middle">Sign intermediate CA</text>
+    <rect x="284.25" y="697" width="251.5" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="410" y="710" text-anchor="middle">POST /v1/pki/root/sign-intermediate</text>
+    <rect x="301.5" y="713" width="217" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="410" y="726" text-anchor="middle">(X-Vault-Token, CSR, uri_sans)</text>
+    <circle cx="499.4" cy="740" r="10" fill="#f14611"/>
+    <text class="num" x="499.4" y="744" text-anchor="middle">10</text>
     <text class="nt" x="474" y="794" text-anchor="middle">validate X-Vault-Token via AuthV</text>
     <text class="nt" x="474" y="810" text-anchor="middle">(30 s cache), KMIP Certify</text>
     <rect x="329.1" y="831" width="161.8" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="410" y="844" text-anchor="middle">signed cert + ca_chain</text>
-    <text class="nt" x="545" y="906" text-anchor="middle">4. SPIRE Agent attests to SPIRE Server</text>
+    <circle cx="320.6" cy="852" r="10" fill="#f14611"/>
+    <text class="num" x="320.6" y="856" text-anchor="middle">11</text>
+    <text class="nt" x="545" y="906" text-anchor="middle">SPIRE Agent attests to SPIRE Server</text>
     <text class="nt" x="545" y="922" text-anchor="middle">(join_token in this demo)</text>
     <rect x="574.55" y="943" width="210.1" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
-<text class="lbl" x="679.6" y="956" text-anchor="middle">5. Workload API (unix socket)</text>
+<text class="lbl" x="679.6" y="956" text-anchor="middle">Workload API (unix socket)</text>
     <rect x="626.3" y="959" width="106.6" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
 <text class="lbl" x="679.6" y="972" text-anchor="middle">fetch JWT-SVID</text>
+    <circle cx="590.2" cy="980" r="10" fill="#f14611"/>
+    <text class="num" x="590.2" y="984" text-anchor="middle">12</text>
     <rect x="546.2" y="1015" width="161.8" height="36" rx="4" fill="#fff" fill-opacity=".92"/>
-    <text class="lbl" x="703.0" y="1028" text-anchor="end">6. Validate SPIFFE ID,</text>
+    <text class="lbl" x="703.0" y="1028" text-anchor="end">Validate SPIFFE ID,</text>
     <text class="lbl" x="703.0" y="1044" text-anchor="end">trust domain, expiry</text>
+    <circle cx="725" cy="1024" r="10" fill="#f14611"/>
+    <text class="num" x="725" y="1028" text-anchor="middle">13</text>
     <text class="nt" x="612" y="1096" text-anchor="middle">The workload&#x27;s identity is its SPIFFE SVID —</text>
     <text class="nt" x="612" y="1112" text-anchor="middle">it never calls the KMS and holds no AppRole credentials.</text>
   </g>

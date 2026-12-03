@@ -32,8 +32,7 @@ const SymKeyCreateForm: React.FC = () => {
 
     useEffect(() => {
         try {
-            const w = wasm as unknown as { get_symmetric_algorithms?: () => { value: string; label: string }[] };
-            const opts = w.get_symmetric_algorithms ? w.get_symmetric_algorithms() : [];
+            const opts = wasm.get_symmetric_algorithms() as { value: string; label: string }[];
             setAlgoOptions(opts);
         } catch (e) {
             console.error("Error loading symmetric algorithms from WASM:", e);

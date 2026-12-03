@@ -1,4 +1,4 @@
-use std::{collections::HashSet, sync::Arc};
+use std::collections::HashSet;
 
 use actix_web::{
     HttpRequest, delete, get, post,
@@ -21,7 +21,7 @@ use crate::{
 #[post("/keys/{kid}/tags")]
 pub(crate) async fn add_tags(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     kid: Path<String>,
     body: Json<TagsRequest>,
 ) -> Result<Json<TagsResponse>, CryptoApiError> {
@@ -50,7 +50,7 @@ pub(crate) async fn add_tags(
 #[delete("/keys/{kid}/tags")]
 pub(crate) async fn remove_tags(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     kid: Path<String>,
     body: Json<TagsRequest>,
 ) -> Result<Json<TagsResponse>, CryptoApiError> {
@@ -79,7 +79,7 @@ pub(crate) async fn remove_tags(
 #[get("/keys/{kid}/tags")]
 pub(crate) async fn list_tags(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
     kid: Path<String>,
 ) -> Result<Json<TagsResponse>, CryptoApiError> {
     let user = kms.get_user(&req);
@@ -120,7 +120,7 @@ fn validate_user_tags(tags: &[String]) -> Result<(), CryptoApiError> {
 /// `Encrypt` grant could rewrite tags, breaking tag-based lookups or publishing a key
 /// on the unauthenticated JWKS endpoint via the `jwks` tag.
 async fn fetch_all_tags(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     kid: &str,
     user: &UserId,
     operation: KmipOperation,
@@ -152,7 +152,7 @@ async fn fetch_all_tags(
 /// here via `retrieve_object`; this is safe because `fetch_all_tags` already
 /// verified access.
 async fn persist_tags(
-    kms: &Arc<KMS>,
+    kms: &KMS,
     kid: &str,
     new_all_tags: &HashSet<String>,
 ) -> Result<(), CryptoApiError> {

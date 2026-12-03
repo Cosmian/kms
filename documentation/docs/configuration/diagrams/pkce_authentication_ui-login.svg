@@ -112,8 +112,8 @@
     <text class="lbl" x="252" y="228" text-anchor="middle">302 to the IdP authorization endpoint:</text>
     <text class="lbl" x="252" y="244" text-anchor="middle">response_type=code, scope=openid email,</text>
     <text class="lbl" x="252" y="260" text-anchor="middle">code_challenge_method=S256</text>
-    <circle cx="442" cy="268" r="10" fill="#f14611"/>
-    <text class="num" x="442" y="272" text-anchor="middle">2</text>
+    <circle cx="437" cy="268" r="10" fill="#f14611"/>
+    <text class="num" x="437" y="272" text-anchor="middle">2</text>
     <text class="lbl" x="582" y="304" text-anchor="middle">Authorization request + code_challenge</text>
     <circle cx="63" cy="312" r="10" fill="#f14611"/>
     <text class="num" x="63" y="316" text-anchor="middle">3</text>
@@ -124,16 +124,16 @@
     <text class="lbl" x="252" y="452" text-anchor="middle">GET /ui/callback?code=...</text>
     <circle cx="63" cy="460" r="10" fill="#f14611"/>
     <text class="num" x="63" y="464" text-anchor="middle">5</text>
-    <text class="lbl" x="582" y="496" text-anchor="middle">Token request: code + code_verifier</text>
-    <text class="lbl" x="582" y="512" text-anchor="middle">(client_id, optional client_secret in the form body)</text>
-    <circle cx="398" cy="520" r="10" fill="#f14611"/>
-    <text class="num" x="398" y="524" text-anchor="middle">6</text>
+    <text class="lbl" x="582" y="490" text-anchor="middle">Token request: code + code_verifier</text>
+    <text class="lbl" x="582" y="506" text-anchor="middle">(client_id, optional client_secret in the form body)</text>
+    <circle cx="403" cy="520" r="10" fill="#f14611"/>
+    <text class="num" x="403" y="524" text-anchor="middle">6</text>
     <text class="lbl" x="582" y="556" text-anchor="middle">Access and ID tokens</text>
     <text class="lbl" x="582" y="572" text-anchor="middle">(verifier matches the challenge)</text>
-    <circle cx="767" cy="580" r="10" fill="#f14611"/>
-    <text class="num" x="767" y="584" text-anchor="middle">7</text>
+    <circle cx="762" cy="580" r="10" fill="#f14611"/>
+    <text class="num" x="762" y="584" text-anchor="middle">7</text>
     <text class="lbl" x="252" y="676" text-anchor="middle">Session cookie: user logged in</text>
-    <circle cx="442" cy="684" r="10" fill="#f14611"/>
-    <text class="num" x="442" y="688" text-anchor="middle">8</text>
+    <circle cx="437" cy="684" r="10" fill="#f14611"/>
+    <text class="num" x="437" y="688" text-anchor="middle">8</text>
   </g>
 </svg>
