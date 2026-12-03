@@ -46,6 +46,9 @@ pub(crate) struct SpireTokenCache {
     inner: moka::sync::Cache<[u8; 32], SpireAuthenticatedUser>,
 }
 
+/// Longest cache TTL (100 years); moka rejects anything above 1000 years.
+const MAX_TTL_SECS: u64 = 100 * 365 * 24 * 3600;
+
 /// Maximum number of cached tokens.
 const DEFAULT_MAX_ENTRIES: u64 = 100_000;
 
@@ -57,7 +60,8 @@ impl SpireTokenCache {
     fn with_max_entries(ttl_secs: u64, max_entries: u64) -> Arc<Self> {
         Arc::new(Self {
             inner: moka::sync::Cache::builder()
-                .time_to_live(Duration::from_secs(ttl_secs))
+                // moka panics above 1000 years; the TTL is an unbounded operator setting.
+                .time_to_live(Duration::from_secs(ttl_secs.min(MAX_TTL_SECS)))
                 .max_capacity(max_entries)
                 .build(),
         })
@@ -535,6 +539,22 @@ mod tests {
         let (cache, _hash, _token) = make_cache_with_user("alice");
         let wrong_hash = compute_hash("bob-token");
         assert!(cache.lookup(&wrong_hash).is_none());
+    }
+
+    /// `0` disables caching and a huge TTL must not panic at startup.
+    #[test]
+    fn cache_ttl_edge_values() {
+        let user = || SpireAuthenticatedUser {
+            entity: "e".into(),
+            policies: vec![],
+        };
+        let hash = compute_hash("edge");
+        let disabled = SpireTokenCache::new(0);
+        disabled.insert(hash, user());
+        assert!(disabled.lookup(&hash).is_none());
+        let long = SpireTokenCache::new(u64::MAX);
+        long.insert(hash, user());
+        assert!(long.lookup(&hash).is_some());
     }
 
     /// The entry count never exceeds the configured capacity.
