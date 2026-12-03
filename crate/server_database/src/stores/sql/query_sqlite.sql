@@ -1,7 +1,7 @@
 -- SQLite-specific SQL queries.
 --
 -- These queries override entries from query.sql when SQLite JSON syntax diverges
--- from the PostgreSQL / shared syntax.  The `get_sqlite_query!` macro checks this
+-- from the PostgreSQL / shared syntax.  The `sqlite_query` function checks this
 -- file first and falls back to `pgsql_queries()` (query.sql) for any name not found here.
 
 -- ── Optimistic locking: per-object `version` counter, bumped by every write ──

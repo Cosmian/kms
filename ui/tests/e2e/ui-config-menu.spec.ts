@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { gotoAndWait } from "./helpers";
 
-const optionalSections = ["kv-secrets", "hsm-status", "google-cse", "access-rights/crypto-officer"];
+const optionalSections = ["kv-secrets", "hsm-status", "google-cse", "access-rights/crypto-officer", "support-bundle"];
 const flags = { kv: false, hsm: false, google_cse: false, crypto_officer: false };
 
 async function mockUiConfig(page: Page, config?: typeof flags) {
@@ -42,6 +42,7 @@ test("enabled sections appear and a bookmarked page stays open", async ({ page }
     await expect(page).toHaveURL(/\/ui\/kv-secrets$/);
     for (const [section, parent] of [
         ["kv-secrets", undefined],
+        ["support-bundle", undefined],
         ["hsm-status", undefined],
         ["access-rights/crypto-officer", "access-rights"],
         ["google-cse", "hyperscalers"],

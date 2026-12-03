@@ -1053,22 +1053,6 @@ impl Database {
     }
 }
 
-/// Extract the X.509 serial number from a KMS `Object` (`None` if not a certificate or not valid DER).
-///
-/// Returns the serial exactly as OpenSSL's `BN_bn2hex` prints it, so it matches the OCSP layer's serial tags.
-pub(crate) fn extract_serial_hex_from_object(object: &Object) -> Option<String> {
-    let cert_bytes = match object {
-        Object::Certificate(c) => &c.certificate_value,
-        _ => return None,
-    };
-    let serial = openssl::x509::X509::from_der(cert_bytes)
-        .ok()?
-        .serial_number()
-        .to_bn()
-        .ok()?;
-    serial.to_hex_str().ok().map(|hex| hex.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
@@ -1092,9 +1076,10 @@ mod tests {
     use tempfile::TempDir;
     use time::OffsetDateTime;
 
-    use super::{Database, GCM_LEASE_BLOCK, Object, extract_serial_hex_from_object};
+    use super::{Database, GCM_LEASE_BLOCK, Object};
     use crate::core::{
         DbMetricsRecorder, MainDbKind, MainDbParams, database_objects::reject_reserved_uid,
+        extract_serial_hex_from_object,
     };
 
     async fn test_db() -> (Database, TempDir) {

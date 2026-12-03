@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+#MISE description="Bump crates with RustSec vulnerabilities to their newest semver-compatible release and record cargo vet exemptions"
+#USAGE flag "--out <dir>" help="Directory that receives pr-body.md when at least one advisory was fixed"
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+
+REPO_ROOT="$(get_repo_root)"
+PYTHON="$(pick_python312)"
+require_cmd cargo
+cargo audit --version >/dev/null 2>&1 || print_error "cargo-audit is not installed (cargo install --locked cargo-audit@0.23.0)"
+cargo vet --version >/dev/null 2>&1 || print_error "cargo-vet is not installed (cargo install --locked cargo-vet@0.10.2)"
+[ -n "${usage_out:-}" ] || print_error "--out <dir> is required"
+
+print_header "RustSec autofix"
+cd "${REPO_ROOT}"
+mkdir -p "${usage_out}"
+"${PYTHON}" "${REPO_ROOT}/.mise/scripts/audit/rustsec_autofix.py" --out "${usage_out}"
+print_success "RustSec autofix done"

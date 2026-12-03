@@ -29,7 +29,6 @@
 //! HTTP Method: POST
 //!
 //! API specs: <https://github.com/aws/aws-kms-xksproxy-api-spec/blob/main/xks_proxy_api_spec.md#gethealthstatus>
-use std::sync::Arc;
 
 use actix_web::{
     HttpRequest, HttpResponse, post,
@@ -113,7 +112,7 @@ pub(crate) struct GetHealthStatusResponse {
 pub(crate) async fn get_health_status(
     _req_http: HttpRequest,
     request: Json<GetHealthStatusRequest>,
-    _kms: Data<Arc<KMS>>,
+    _kms: Data<KMS>,
 ) -> HttpResponse {
     let request = request.into_inner();
     info!(

@@ -849,6 +849,7 @@ Crate path: `crate/server`
 | `debug` | `[certificate-expiry] skipping '{uid}': not a parsable X.509 certificate` | `src/core/operations/certificate_expiry.rs` | `uid` | - |
 | `debug` | `[certificate-expiry] Skipping the scan on follower region` | `src/cron.rs` | - | - |
 | `info` | `certificate.expiry.warning: {} expires within {threshold_days} day(s)` | `src/core/operations/certificate_expiry.rs` | `threshold_days` | - |
+| `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
 
 ### `cosmian_kms_server_database`
 

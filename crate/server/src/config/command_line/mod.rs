@@ -26,6 +26,7 @@ mod workspace;
 
 pub use audit_config::{
     AuditCheckpointConfig, AuditConfig, AuditFailureMode, AuditFileConfig, AuditPostgresConfig,
+    validate_tsa_url,
 };
 pub use auth_verifier_config::AuthVerifierConfig;
 pub use azure_ekm_config::AzureEkmConfig;

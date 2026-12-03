@@ -1,5 +1,5 @@
 import { Button, Card, Checkbox, Form, Input, Select, Space } from "antd";
-import React, { useEffect } from "react";
+import React from "react";
 import { useTranslation } from "react-i18next";
 import { sendKmipRequest } from "../../utils/utils";
 import { create_opaque_object_ttlv_request, parse_import_ttlv_response } from "../../wasm/pkg";
@@ -24,13 +24,6 @@ const OpaqueObjectForm: React.FC = () => {
     const [form] = Form.useForm<OpaqueObjectFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
-    const objectValue = Form.useWatch("objectValue", form);
-
-    useEffect(() => {
-        if (!objectValue) {
-            form.setFieldsValue({ objectType: "Opaque" });
-        }
-    }, [objectValue, form]);
 
     const onFinish = async (values: OpaqueObjectFormData) => {
         await execute(async () => {

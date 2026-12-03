@@ -38,8 +38,7 @@ const CertificateCertifyForm: React.FC = () => {
 
     useEffect(() => {
         try {
-            const w = wasm as unknown as { get_certificate_algorithms?: () => AlgoOption[] };
-            const opts = w.get_certificate_algorithms ? w.get_certificate_algorithms() : [];
+            const opts = wasm.get_certificate_algorithms() as AlgoOption[];
             setAlgorithmOptions(opts);
         } catch (e) {
             console.error("Error loading certificate algorithms from WASM:", e);
@@ -192,15 +191,10 @@ const CertificateCertifyForm: React.FC = () => {
                                 >
                                     <FormUploadDragger
                                         beforeUpload={(file) => {
-                                            const reader = new FileReader();
-                                            reader.onload = (e) => {
-                                                const arrayBuffer = e.target?.result;
-                                                if (arrayBuffer && arrayBuffer instanceof ArrayBuffer) {
-                                                    const bytes = new Uint8Array(arrayBuffer);
-                                                    form.setFieldsValue({ certificateSigningRequest: bytes });
-                                                }
-                                            };
-                                            reader.readAsArrayBuffer(file);
+                                            void file.arrayBuffer().then((arrayBuffer) => {
+                                                const bytes = new Uint8Array(arrayBuffer);
+                                                form.setFieldsValue({ certificateSigningRequest: bytes });
+                                            });
                                             return false;
                                         }}
                                         maxCount={1}
@@ -319,15 +313,10 @@ const CertificateCertifyForm: React.FC = () => {
                         >
                             <FormUploadDragger
                                 beforeUpload={(file) => {
-                                    const reader = new FileReader();
-                                    reader.onload = (e) => {
-                                        const arrayBuffer = e.target?.result;
-                                        if (arrayBuffer && arrayBuffer instanceof ArrayBuffer) {
-                                            const bytes = new Uint8Array(arrayBuffer);
-                                            form.setFieldsValue({ certificateExtensions: bytes });
-                                        }
-                                    };
-                                    reader.readAsArrayBuffer(file);
+                                    void file.arrayBuffer().then((arrayBuffer) => {
+                                        const bytes = new Uint8Array(arrayBuffer);
+                                        form.setFieldsValue({ certificateExtensions: bytes });
+                                    });
                                     return false;
                                 }}
                                 maxCount={1}

@@ -7,6 +7,6 @@ pub use audit_sink::{AuditSink, ChainHead, SealReason, WriteOutcome};
 pub use object_with_metadata::ObjectWithMetadata;
 pub use objects_store::{
     AtomicOperation, DestroyedFilter, FindOptions, GCM_MAX_INVOCATIONS, KeyInventoryBucket,
-    ObjectsStore,
+    ObjectsStore, extract_serial_hex_from_object,
 };
 pub use permissions_store::{EventDeadLetterRow, EventSubscriptionRow, PermissionsStore};

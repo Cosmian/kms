@@ -2841,6 +2841,29 @@ paths:
                   leader:
                     type: [string, 'null']
 
+  /support/bundle:
+    get:
+      tags: [Server]
+      summary: Support bundle
+      description: |
+        Returns a gzip-compressed tar archive to send to Eviden support: manifest, redacted server
+        configuration, health, cluster and HSM status, and the newest rolling log files. Secrets are
+        removed; user identities, e-mail and IP addresses are pseudonymized. Requires an active Crypto Officer.
+      operationId: getSupportBundle
+      security:
+        - bearerAuth: []
+        - mtls: []
+      responses:
+        '200':
+          description: Support bundle archive (.tar.gz)
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: The caller is not an active Crypto Officer
+
   # ── Certificates ─────────────────────────────────────────────────────────────
 
   /certificates:

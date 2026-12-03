@@ -1,7 +1,5 @@
 //! Certificate discovery: `GET /certificates`.
 
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, get,
     web::{Data, Json, Query},
@@ -17,7 +15,7 @@ use crate::{core::KMS, core::operations::certificate_expiry::list_certificates, 
 pub(crate) async fn list(
     req: HttpRequest,
     query: Query<ListCertificatesQuery>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<CertificatePage>> {
     let user = kms.get_user(&req);
     info!(user = user.as_str(), "GET /certificates");

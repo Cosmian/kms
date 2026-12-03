@@ -164,25 +164,25 @@ const LocateForm: React.FC = () => {
 
     useEffect(() => {
         try {
-            const algos = wasm.get_crypto_algorithms() as unknown as AlgoOption[];
+            const algos = wasm.get_crypto_algorithms() as AlgoOption[];
             if (Array.isArray(algos)) setCryptoAlgorithms(algos);
         } catch {
             /* ignore if WASM not ready */
         }
         try {
-            const kf = wasm.get_key_format_types() as unknown as AlgoOption[];
+            const kf = wasm.get_key_format_types() as AlgoOption[];
             if (Array.isArray(kf)) setKeyFormatTypes(kf);
         } catch {
             /* ignore if WASM not ready */
         }
         try {
-            const ot = wasm.get_object_types() as unknown as AlgoOption[];
+            const ot = wasm.get_object_types() as AlgoOption[];
             if (Array.isArray(ot)) setObjectTypes(ot);
         } catch {
             /* ignore if WASM not ready */
         }
         try {
-            const os = wasm.get_object_states() as unknown as AlgoOption[];
+            const os = wasm.get_object_states() as AlgoOption[];
             if (Array.isArray(os)) setObjectStates(os);
         } catch {
             /* ignore if WASM not ready */

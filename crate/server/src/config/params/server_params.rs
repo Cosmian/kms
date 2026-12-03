@@ -23,6 +23,7 @@ use crate::{
             OpenTelemetryConfig, kmip_policy_params::KmipAllowlistsParams,
             proxy_params::ProxyParams,
         },
+        validate_tsa_url,
     },
     core::operations::certify::template::CertTemplate,
     error::KmsError,
@@ -361,6 +362,10 @@ pub struct ServerParams {
 
     /// Open Telemetry configuration
     pub otel_params: Option<OpenTelemetryConfig>,
+
+    /// Daily rolling log directory and file name prefix (`<name>.YYYY-MM-DD`), when file logging
+    /// is configured. Read by the support bundle; `None` means logs only go to stdout/syslog/OTLP.
+    pub rolling_log: Option<(PathBuf, String)>,
 
     /// The non-revocable key ID used for demo purposes
     pub non_revocable_key_id: Option<Vec<String>>,
@@ -752,24 +757,8 @@ impl ServerParams {
             ));
         }
         if let Some(url) = cp.audit_tsa_url.as_deref() {
-            let Some(rest) = url
-                .strip_prefix("http://")
-                .or_else(|| url.strip_prefix("https://"))
-            else {
-                return Err(KmsError::InvalidRequest(
-                    "--audit-tsa-url must be an http:// or https:// URL".to_owned(),
-                ));
-            };
-            // Credentials would leak into logs, `Debug` output and the audit chain.
-            if rest
-                .split(['/', '?', '#'])
-                .next()
-                .is_some_and(|a| a.contains('@'))
-            {
-                return Err(KmsError::InvalidRequest(
-                    "--audit-tsa-url must not contain credentials (user:password@)".to_owned(),
-                ));
-            }
+            validate_tsa_url(url)
+                .map_err(|e| KmsError::InvalidRequest(format!("--audit-tsa-url {e}")))?;
         }
         Ok(Some(AuditCheckpointParams {
             signing_key,
@@ -1075,6 +1064,7 @@ impl ServerParams {
             )?,
             key_wrapping_key: conf.key_encryption_key,
             default_unwrap_types: parse_default_unwrap_types(conf.default_unwrap_type)?,
+            rolling_log: conf.logging.rolling_log_target(),
             otel_params: if conf.logging.otlp.is_some()
                 || conf.logging.enable_metering
                 || conf.logging.environment.is_some()
