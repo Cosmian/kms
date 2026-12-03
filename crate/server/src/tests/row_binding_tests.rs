@@ -266,6 +266,21 @@ async fn test_import_kek_wrapped_object_binds_new_row() -> KResult<()> {
 /// restart.
 #[tokio::test]
 async fn test_rsa_kek_wraps_objects_larger_than_an_oaep_block() -> KResult<()> {
+    Box::pin(rsa_kek_wraps_objects_larger_than_an_oaep_block(Some(
+        "rsa-oaep",
+    )))
+    .await
+}
+
+/// The default (no `key_encryption_key_wrapping_algorithm`) uses `CKM_RSA_AES_KEY_WRAP` too: a 5.29
+/// database with a software RSA KEK and UIDs longer than one OAEP block binds at the first 5.30
+/// start.
+#[tokio::test]
+async fn test_rsa_kek_default_algorithm_wraps_objects_larger_than_an_oaep_block() -> KResult<()> {
+    Box::pin(rsa_kek_wraps_objects_larger_than_an_oaep_block(None)).await
+}
+
+async fn rsa_kek_wraps_objects_larger_than_an_oaep_block(algorithm: Option<&str>) -> KResult<()> {
     let first = https_clap_config();
     let sqlite_path = first.db.sqlite_path.clone();
     let kms = Box::pin(test_kms_with_config(first)).await?;
@@ -286,7 +301,7 @@ async fn test_rsa_kek_wraps_objects_larger_than_an_oaep_block() -> KResult<()> {
     conf.db.sqlite_path = sqlite_path.clone();
     conf.db.disable_unwrapped_cache = true;
     conf.key_encryption_key = Some(kek.clone());
-    conf.key_encryption_key_wrapping_algorithm = Some("rsa-oaep".to_owned());
+    conf.key_encryption_key_wrapping_algorithm = algorithm.map(str::to_owned);
     let kms = Box::pin(test_kms_with_config(conf)).await?;
     let owner = UserId::from(OWNER);
 
@@ -311,7 +326,7 @@ async fn test_rsa_kek_wraps_objects_larger_than_an_oaep_block() -> KResult<()> {
     conf.db.sqlite_path = sqlite_path;
     conf.db.disable_unwrapped_cache = true;
     conf.key_encryption_key = Some(kek.clone());
-    conf.key_encryption_key_wrapping_algorithm = Some("rsa-oaep".to_owned());
+    conf.key_encryption_key_wrapping_algorithm = algorithm.map(str::to_owned);
     let kms = Box::pin(test_kms_with_config(conf)).await?;
     for uid in [&long_uid, &rsa_uid] {
         assert_stored_wrapped_by_kek(&kms, uid, &kek).await;

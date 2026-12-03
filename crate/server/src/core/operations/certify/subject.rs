@@ -1,7 +1,4 @@
-use std::{
-    collections::HashSet,
-    fmt::{self, Display, Formatter},
-};
+use std::collections::HashSet;
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::kmip_2_1::{
@@ -17,7 +14,9 @@ use openssl::{
     pkey::{PKey, Public},
     x509::{X509, X509Extension, X509Name, X509NameRef, X509Req},
 };
-use x509_parser::prelude::{FromDer, X509Certificate};
+use x509_parser::prelude::{
+    FromDer, ParsedCriAttribute, X509Certificate, X509CertificationRequest,
+};
 
 use crate::{kms_error, result::KResult};
 
@@ -29,22 +28,6 @@ pub(crate) struct KeyPairData {
     pub(crate) public_key_id: UniqueIdentifier,
     pub(crate) public_key_object: Object,
     pub(crate) public_key_tags: HashSet<String>,
-}
-
-impl Display for KeyPairData {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "KeyPairData {{ private_key_id: {}, private_key_object: {}, private_key_tags: {:?}, \
-             public_key_id: {}, public_key_object: {}, public_key_tags: {:?} }}",
-            self.private_key_id,
-            self.private_key_object,
-            self.private_key_tags,
-            self.public_key_id,
-            self.public_key_object,
-            self.public_key_tags
-        )
-    }
 }
 
 /// The party that gets signed by the issuer and gets the certificate
@@ -144,18 +127,23 @@ impl Subject {
                     .any(|ext| ext.oid.as_bytes() == cdp_oid)
             }
             Self::X509Req(_, req) => {
-                // CSR extensions live inside a requestedExtensions attribute
-                req.extensions().is_ok_and(|stack| {
-                    // Check if any extension OID matches id-ce-cRLDistributionPoints.
-                    // We cannot inspect the OID bytes from openssl::x509::X509Extension
-                    // directly, so we encode each extension to DER and search for the OID.
-                    stack.iter().any(|ext| {
-                        ext.to_der().is_ok_and(|der| {
-                            // OID appears near the start; simple byte search suffices.
-                            der.windows(cdp_oid.len()).any(|w| w == cdp_oid)
-                        })
+                // CSR extensions live inside the requestedExtensions (extensionRequest) attribute
+                let Ok(der) = req.to_der() else { return false };
+                let Ok((_, csr)) = X509CertificationRequest::from_der(&der) else {
+                    // x509-parser is stricter than OpenSSL (for example duplicate extensions):
+                    // a CSR OpenSSL accepted must still be checked, otherwise the caller would
+                    // inject a second CDP. Raw OID search is the conservative fallback.
+                    return der.windows(cdp_oid.len()).any(|window| window == cdp_oid);
+                };
+                csr.certification_request_info
+                    .iter_attributes()
+                    .any(|attr| match attr.parsed_attribute() {
+                        ParsedCriAttribute::ExtensionRequest(requested) => requested
+                            .extensions
+                            .iter()
+                            .any(|ext| ext.oid.as_bytes() == cdp_oid),
+                        _ => false,
                     })
-                })
             }
             _ => false,
         }
@@ -168,5 +156,86 @@ impl Subject {
             // added to those of the certificate. For now, we return an empty set.
             _ => HashSet::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier;
+    use openssl::{
+        asn1::{Asn1Object, Asn1OctetString},
+        ec::{EcGroup, EcKey},
+        hash::MessageDigest,
+        nid::Nid,
+        pkey::PKey,
+        stack::Stack,
+        x509::{X509Extension, X509ReqBuilder},
+    };
+
+    use super::Subject;
+
+    fn csr_subject(ext_oid: &str, der: &[u8]) -> Subject {
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+        let mut stack = Stack::new().unwrap();
+        stack
+            .push(
+                X509Extension::new_from_der(
+                    &Asn1Object::from_str(ext_oid).unwrap(),
+                    false,
+                    &Asn1OctetString::new_from_bytes(der).unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let mut builder = X509ReqBuilder::new().unwrap();
+        builder.set_pubkey(&key).unwrap();
+        builder.add_extensions(&stack).unwrap();
+        builder.sign(&key, MessageDigest::sha256()).unwrap();
+        Subject::X509Req(
+            UniqueIdentifier::TextString("csr".to_owned()),
+            builder.build(),
+        )
+    }
+
+    #[test]
+    fn csr_with_crl_distribution_points_is_detected() {
+        // DistributionPoint { fullName [0] { uniformResourceIdentifier "http://example.com/crl" } }
+        let mut crldp_der = vec![0x30, 0x1E, 0x30, 0x1C, 0xA0, 0x1A, 0xA0, 0x18, 0x86, 0x16];
+        crldp_der.extend_from_slice(b"http://example.com/crl");
+        assert!(csr_subject("2.5.29.31", &crldp_der).has_crl_distribution_points());
+        assert!(!csr_subject("2.5.29.19", &[0x30, 0x00]).has_crl_distribution_points());
+    }
+
+    /// OpenSSL accepts a CSR carrying the same extension twice; the strict parser rejects it.
+    /// The CDP must still be detected so that no second one is injected.
+    #[test]
+    fn csr_rejected_by_strict_parser_still_detects_crl_distribution_points() {
+        let mut crldp_der = vec![0x30, 0x1E, 0x30, 0x1C, 0xA0, 0x1A, 0xA0, 0x18, 0x86, 0x16];
+        crldp_der.extend_from_slice(b"http://example.com/crl");
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+        let mut stack = Stack::new().unwrap();
+        for _ in 0..2 {
+            stack
+                .push(
+                    X509Extension::new_from_der(
+                        &Asn1Object::from_str("2.5.29.31").unwrap(),
+                        false,
+                        &Asn1OctetString::new_from_bytes(&crldp_der).unwrap(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+        }
+        let mut builder = X509ReqBuilder::new().unwrap();
+        builder.set_pubkey(&key).unwrap();
+        builder.add_extensions(&stack).unwrap();
+        builder.sign(&key, MessageDigest::sha256()).unwrap();
+        let subject = Subject::X509Req(
+            UniqueIdentifier::TextString("csr".to_owned()),
+            builder.build(),
+        );
+        assert!(subject.has_crl_distribution_points());
     }
 }

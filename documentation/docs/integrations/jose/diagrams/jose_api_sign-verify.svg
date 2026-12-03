@@ -12,6 +12,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -82,18 +83,34 @@
   </g>
   <g id="labels">
     <text class="lbl" x="410.0" y="88" text-anchor="middle">POST /v1/crypto/keys {&quot;kty&quot;:&quot;RSA&quot;,&quot;alg&quot;:&quot;PS256&quot;}</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
     <text class="lbl" x="410.0" y="132" text-anchor="middle">{&quot;kid&quot;:&quot;&lt;priv-uuid&gt;&quot;,&quot;kid_public&quot;:&quot;&lt;pub-uuid&gt;&quot;}</text>
+    <circle cx="702" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="144" text-anchor="middle">2</text>
     <text class="lbl" x="410.0" y="176" text-anchor="middle">POST /v1/crypto/sign</text>
     <text class="lbl" x="410.0" y="192" text-anchor="middle">{&quot;kid&quot;:&quot;&lt;priv-uuid&gt;&quot;,&quot;alg&quot;:&quot;PS256&quot;,&quot;data&quot;:&quot;&lt;b64&gt;&quot;}</text>
+    <circle cx="118" cy="200" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="204" text-anchor="middle">3</text>
     <text class="nt" x="680" y="254" text-anchor="middle">RSA-PSS sign with private key</text>
     <text class="lbl" x="410.0" y="288" text-anchor="middle">{&quot;protected&quot;:&quot;&lt;b64-header&gt;&quot;,&quot;signature&quot;:&quot;&lt;b64&gt;&quot;}</text>
+    <circle cx="702" cy="296" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="300" text-anchor="middle">4</text>
     <text class="lbl" x="410.0" y="332" text-anchor="middle">POST /v1/crypto/verify</text>
     <text class="lbl" x="410.0" y="348" text-anchor="middle">{&quot;protected&quot;:&quot;&lt;b64-header&gt;&quot;,&quot;data&quot;:&quot;&lt;b64&gt;&quot;,&quot;signature&quot;:&quot;&lt;b64&gt;&quot;}</text>
+    <circle cx="118" cy="356" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="360" text-anchor="middle">5</text>
     <text class="nt" x="680" y="410" text-anchor="middle">Decode protected header → kid</text>
     <text class="nt" x="680" y="426" text-anchor="middle">Fetch public key</text>
     <text class="nt" x="680" y="442" text-anchor="middle">RSA-PSS verify</text>
     <text class="lbl" x="410.0" y="476" text-anchor="middle">{&quot;kid&quot;:&quot;&lt;pub-uuid&gt;&quot;,&quot;valid&quot;:true}</text>
+    <circle cx="702" cy="484" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="488" text-anchor="middle">6</text>
     <text class="lbl" x="410.0" y="520" text-anchor="middle">DELETE /v1/crypto/keys/&lt;priv-uuid&gt;</text>
+    <circle cx="118" cy="528" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="532" text-anchor="middle">7</text>
     <text class="lbl" x="410.0" y="564" text-anchor="middle">204 No Content (cascades to public key)</text>
+    <circle cx="702" cy="572" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="576" text-anchor="middle">8</text>
   </g>
 </svg>

@@ -43,7 +43,7 @@ pub(crate) async fn login(
     session_cookie: web::Data<UiSessionCookie>,
     oidc_runtime: web::Data<OidcRuntimeConfig>,
     kms_url: web::Data<String>,
-    kms: web::Data<Arc<KMS>>,
+    kms: web::Data<KMS>,
 ) -> HttpResponse {
     let Some(ref discovered) = oidc_runtime.discovered else {
         return HttpResponse::InternalServerError()
@@ -894,10 +894,7 @@ struct UiConfigResponse {
 
 /// Report only the optional UI sections available to the authenticated UI caller.
 #[get("")]
-pub(crate) async fn get_ui_config(
-    req: HttpRequest,
-    kms: web::Data<Arc<KMS>>,
-) -> KResult<HttpResponse> {
+pub(crate) async fn get_ui_config(req: HttpRequest, kms: web::Data<KMS>) -> KResult<HttpResponse> {
     trace!("GET /ui/config");
     let method = req
         .extensions()
@@ -1671,7 +1668,7 @@ mod tests {
                 }))
                 .app_data(web::Data::new(saml_runtime(None).await))
                 .app_data(web::Data::new(KMS_URL.to_owned()))
-                .app_data(web::Data::new(kms))
+                .app_data(web::Data::from(kms))
                 .app_data(web::Data::new(test_ui_session_cookie()))
                 .service(login)
                 .service(callback)

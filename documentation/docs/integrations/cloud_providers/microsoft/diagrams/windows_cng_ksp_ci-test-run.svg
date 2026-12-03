@@ -174,89 +174,115 @@
     <text class="num" x="63" y="116" text-anchor="middle">1</text>
     <rect x="93" y="135" width="112" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="148">Binaries ready</text>
+    <circle cx="238.67" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="238.67" y="160" text-anchor="middle">2</text>
     <rect x="93" y="179" width="223" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="192">Start KMS (SQLite, port 9998)</text>
     <circle cx="63" cy="200" r="10" fill="#f14611"/>
-    <text class="num" x="63" y="204" text-anchor="middle">2</text>
+    <text class="num" x="63" y="204" text-anchor="middle">3</text>
     <rect x="125" y="235" width="119" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="129.0" y="248">Write ckms.toml</text>
     <rect x="125" y="251" width="223" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="129.0" y="264">(server_url = localhost:9998)</text>
-    <circle cx="63.0" cy="244" r="10" fill="#f14611"/>
-    <text class="num" x="63.0" y="248" text-anchor="middle">3</text>
+    <circle cx="63" cy="244" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="248" text-anchor="middle">4</text>
     <rect x="93" y="295" width="193" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="308">GET /version (smoke-test)</text>
     <circle cx="63" cy="316" r="10" fill="#f14611"/>
-    <text class="num" x="63" y="320" text-anchor="middle">4</text>
+    <text class="num" x="63" y="320" text-anchor="middle">5</text>
     <rect x="93" y="339" width="52" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="352">200 OK</text>
+    <circle cx="370.33" cy="360" r="10" fill="#f14611"/>
+    <text class="num" x="370.33" y="364" text-anchor="middle">6</text>
     <rect x="93" y="383" width="134" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="396">ckms cng register</text>
     <rect x="93" y="399" width="156" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="412">(write HKLM KSP key)</text>
     <circle cx="63" cy="420" r="10" fill="#f14611"/>
-    <text class="num" x="63" y="424" text-anchor="middle">5</text>
+    <text class="num" x="63" y="424" text-anchor="middle">7</text>
     <rect x="93" y="443" width="156" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="456">Registry key created</text>
+    <circle cx="502" cy="464" r="10" fill="#f14611"/>
+    <text class="num" x="502" y="468" text-anchor="middle">8</text>
     <rect x="93" y="487" width="141" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="500">Run cng_verify.exe</text>
     <rect x="93" y="503" width="171" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="516">(NCrypt surface tests)</text>
     <circle cx="63" cy="524" r="10" fill="#f14611"/>
-    <text class="num" x="63" y="528" text-anchor="middle">6</text>
+    <text class="num" x="63" y="528" text-anchor="middle">9</text>
     <rect x="356" y="547" width="252" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="360.3333333333333" y="560">NCrypt* calls via cosmian_cng.dll</text>
+    <circle cx="633.67" cy="568" r="10" fill="#f14611"/>
+    <text class="num" x="633.67" y="572" text-anchor="middle">10</text>
     <rect x="356" y="591" width="112" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="360.3333333333333" y="604">Key operations</text>
+    <circle cx="326.33" cy="612" r="10" fill="#f14611"/>
+    <text class="num" x="326.33" y="616" text-anchor="middle">11</text>
     <rect x="93" y="635" width="126" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="648">All tests passed</text>
+    <circle cx="633.67" cy="656" r="10" fill="#f14611"/>
+    <text class="num" x="633.67" y="660" text-anchor="middle">12</text>
     <rect x="93" y="679" width="126" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="692">cargo test --lib</text>
     <rect x="93" y="695" width="200" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="708">(in-process backend tests)</text>
     <circle cx="63" cy="716" r="10" fill="#f14611"/>
-    <text class="num" x="63" y="720" text-anchor="middle">7</text>
+    <text class="num" x="63" y="720" text-anchor="middle">13</text>
     <rect x="356" y="739" width="119" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="360.3333333333333" y="752">KMIP operations</text>
+    <circle cx="765.33" cy="760" r="10" fill="#f14611"/>
+    <text class="num" x="765.33" y="764" text-anchor="middle">14</text>
     <rect x="93" y="783" width="97" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="796">Tests passed</text>
+    <circle cx="765.33" cy="804" r="10" fill="#f14611"/>
+    <text class="num" x="765.33" y="808" text-anchor="middle">15</text>
     <rect x="93" y="827" width="156" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="840">ckms cng list-keys /</text>
     <rect x="93" y="843" width="119" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="856">ckms cng status</text>
     <circle cx="63" cy="864" r="10" fill="#f14611"/>
-    <text class="num" x="63" y="868" text-anchor="middle">8</text>
+    <text class="num" x="63" y="868" text-anchor="middle">16</text>
     <rect x="93" y="887" width="149" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="900">Key list and status</text>
+    <circle cx="370.33" cy="908" r="10" fill="#f14611"/>
+    <text class="num" x="370.33" y="912" text-anchor="middle">17</text>
     <rect x="93" y="931" width="141" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="944">Add-IntuneKspKey +</text>
     <rect x="93" y="947" width="171" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="960">Export-IntunePublicKey</text>
     <circle cx="63" cy="968" r="10" fill="#f14611"/>
-    <text class="num" x="63" y="972" text-anchor="middle">8b</text>
+    <text class="num" x="63" y="972" text-anchor="middle">18</text>
     <rect x="356" y="991" width="200" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="360.3333333333333" y="1004">NCryptCreatePersistedKey →</text>
     <rect x="356" y="1007" width="267" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="360.3333333333333" y="1020">NCryptFinalizeKey → NCryptExportKey</text>
+    <circle cx="897" cy="1028" r="10" fill="#f14611"/>
+    <text class="num" x="897" y="1032" text-anchor="middle">19</text>
     <rect x="356" y="1051" width="104" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="360.3333333333333" y="1064">Key created +</text>
     <rect x="356" y="1067" width="156" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="360.3333333333333" y="1080">public blob exported</text>
+    <circle cx="326.33" cy="1088" r="10" fill="#f14611"/>
+    <text class="num" x="326.33" y="1092" text-anchor="middle">20</text>
     <rect x="93" y="1111" width="200" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="1124">Intune PFX workflow passed</text>
+    <circle cx="897" cy="1132" r="10" fill="#f14611"/>
+    <text class="num" x="897" y="1136" text-anchor="middle">21</text>
     <rect x="125" y="1167" width="141" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="129.0" y="1180">Parse KMS logs for</text>
     <rect x="125" y="1183" width="104" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="129.0" y="1196">ERROR / PANIC</text>
-    <circle cx="63.0" cy="1176" r="10" fill="#f14611"/>
-    <text class="num" x="63.0" y="1180" text-anchor="middle">9</text>
+    <circle cx="63" cy="1176" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="1180" text-anchor="middle">22</text>
     <rect x="93" y="1227" width="149" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="1240">ckms cng unregister</text>
     <rect x="93" y="1243" width="163" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="1256">(remove HKLM KSP key)</text>
     <circle cx="63" cy="1264" r="10" fill="#f14611"/>
-    <text class="num" x="63" y="1268" text-anchor="middle">10</text>
+    <text class="num" x="63" y="1268" text-anchor="middle">23</text>
     <rect x="93" y="1287" width="119" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="97.0" y="1300">Stop KMS server</text>
+    <circle cx="63" cy="1308" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="1312" text-anchor="middle">24</text>
   </g>
 </svg>

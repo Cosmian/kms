@@ -12,6 +12,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -104,17 +105,25 @@
     <text class="lbl" x="152.0" y="156">wrapping_key=&quot;hsm::softhsm2::0::kpriv&quot;,</text>
     <rect x="148" y="159" width="141" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="152.0" y="172">store_in_hsm=true}</text>
+    <circle cx="118" cy="180" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="184" text-anchor="middle">1</text>
     <rect x="418" y="203" width="230" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="422.0" y="216">C_UnwrapKey(CKM_RSA_PKCS_OAEP,</text>
     <rect x="418" y="219" width="193" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="422.0" y="232">handle_kpriv, Kpub(Ksym))</text>
+    <circle cx="388" cy="240" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="244" text-anchor="middle">2</text>
     <text class="nt" x="578" y="294" text-anchor="middle">Decrypt + store AES key</text>
     <text class="nt" x="578" y="310" text-anchor="middle">CKA_SENSITIVE=TRUE</text>
     <text class="nt" x="578" y="326" text-anchor="middle">CKA_EXTRACTABLE=FALSE</text>
     <rect x="418" y="347" width="156" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
-    <text class="lbl" x="422.0" y="360">handle_ksym (opaque)</text>
-    <rect x="148" y="391" width="378" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
-    <text class="lbl" x="152.0" y="404">{&quot;UniqueIdentifier&quot;: &quot;hsm::softhsm2::0::ksym_123&quot;}</text>
+    <text class="lbl" x="422.0" y="354">handle_ksym (opaque)</text>
+    <circle cx="702" cy="368" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="372" text-anchor="middle">3</text>
+    <rect x="148" y="385" width="378" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
+    <text class="lbl" x="152.0" y="398">{&quot;UniqueIdentifier&quot;: &quot;hsm::softhsm2::0::ksym_123&quot;}</text>
+    <circle cx="432" cy="412" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="416" text-anchor="middle">4</text>
     <text class="nt" x="410" y="466" text-anchor="middle">Step 2 — Decrypt with persisted Ksym (subsequent calls)</text>
     <rect x="148" y="487" width="178" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="152.0" y="500">POST /v1/crypto/decrypt</text>
@@ -122,13 +131,21 @@
     <text class="lbl" x="152.0" y="516">{protected: {alg:&quot;dir&quot;, enc:&quot;A256GCM&quot;,</text>
     <rect x="148" y="519" width="415" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="152.0" y="532">kid:&quot;hsm::softhsm2::0::ksym_123&quot;}, iv, ciphertext, tag}</text>
+    <circle cx="118" cy="540" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="544" text-anchor="middle">5</text>
     <rect x="418" y="563" width="326" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="422.0" y="576">C_Decrypt(handle_ksym, iv||ciphertext||tag)</text>
+    <circle cx="388" cy="584" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="588" text-anchor="middle">6</text>
     <rect x="418" y="607" width="45" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="422.0" y="620">value</text>
+    <circle cx="702" cy="628" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="632" text-anchor="middle">7</text>
     <rect x="148" y="651" width="274" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="152.0" y="664">{&quot;kid&quot;:&quot;hsm::softhsm2::0::ksym_123&quot;,</text>
     <rect x="148" y="667" width="215" height="18" rx="3" fill="#fff" fill-opacity=".9"/>
     <text class="lbl" x="152.0" y="680">&quot;data&quot;:&quot;&lt;base64url(value)&gt;&quot;}</text>
+    <circle cx="432" cy="688" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="692" text-anchor="middle">8</text>
   </g>
 </svg>

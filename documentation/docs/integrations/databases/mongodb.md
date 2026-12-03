@@ -11,8 +11,73 @@ This guide walks through the manual setup process for enabling Client-Side Field
 | **Protocol** | KMIP 1.0 over TCP/TLS with mutual certificate authentication |
 | **Port** | 5696 (IANA-registered KMIP port) |
 | **Key type** | AES-256 symmetric key |
-| **MongoDB version** | MongoDB Enterprise 6.0 and above |
+| **MongoDB version** | Explicit encryption: MongoDB Community or Enterprise 6.0 and above. Automatic encryption: MongoDB Enterprise 6.0 and above, or Atlas |
 | **Eviden KMS feature** | Requires non-FIPS build |
+
+---
+
+## Explicit encryption on MongoDB Community
+
+Explicit encryption (`ClientEncryption`) needs neither the crypt shared library nor MongoDB Enterprise: the application encrypts and decrypts each field itself, and the key vault is an ordinary collection. This path is tested against a MongoDB Community container and the KMS.
+
+### How the key is held
+
+`create_data_key("kmip")` makes libmongocrypt register the key material as a KMIP **Secret Data** object on the KMS (KMIP `Register`, then `Activate`) and stores a data encryption key (DEK) document in `encryption.__keyVault` whose `masterKey` is `{provider: "kmip", keyId: "<KMS unique identifier>"}`. Every encrypt or decrypt with a new `ClientEncryption` sends a KMIP `Get` for that identifier over mutual TLS. Destroy the Secret Data object on the KMS and the encrypted fields can no longer be decrypted.
+
+### Requirements
+
+- The KMS socket server is enabled (`--socket-server-start`, KMIP port `5696` by default) with `--clients-ca-cert-file`, so that every KMIP connection presents a client certificate.
+- The KMS server certificate carries a **subject alternative name** equal to the host in the `endpoint`. PyMongo verifies the host name with Python's `ssl` module, which ignores the certificate common name, and refuses `tlsAllowInvalidHostnames` for KMS connections.
+- `pymongo[encryption]` (it installs `pymongocrypt` and the libmongocrypt library).
+
+### Create a key and encrypt a field
+
+```python
+from bson.codec_options import CodecOptions
+from pymongo import MongoClient
+from pymongo.encryption import Algorithm, ClientEncryption
+
+kms_providers = {"kmip": {"endpoint": "your-cosmian_kms-server:5696"}}
+tls_options = {"kmip": {
+    "tlsCAFile": "/opt/kms-certs/ca.pem",
+    "tlsCertificateKeyFile": "/opt/kms-certs/client.pem",  # client certificate followed by its private key
+}}
+
+client = MongoClient("mongodb://localhost:27017")
+client_encryption = ClientEncryption(
+    kms_providers, "encryption.__keyVault", client, CodecOptions(), kms_tls_options=tls_options
+)
+
+dek_id = client_encryption.create_data_key("kmip", key_alt_names=["yourSecretKeyAlias"])
+ciphertext = client_encryption.encrypt(
+    "123-45-6789",
+    Algorithm.AEAD_AES_256_CBC_HMAC_SHA_512_Deterministic,
+    key_alt_name="yourSecretKeyAlias",
+)
+client.medical.patients.insert_one({"name": "Doe", "ssn": ciphertext})
+
+stored = client.medical.patients.find_one({"name": "Doe"})
+print(client_encryption.decrypt(stored["ssn"]))  # 123-45-6789
+```
+
+The deterministic algorithm makes `find_one({"ssn": ciphertext})` work by equality; use `AEAD_AES_256_CBC_HMAC_SHA_512_Random` when equality queries are not needed.
+
+### Verify that the key is on the KMS
+
+The `keyId` of the DEK's `masterKey` is the unique identifier of an object of the KMS:
+
+```bash
+ckms attributes get -i <keyId>   # "ObjectType": "SecretData"
+```
+
+### Automated test
+
+`mise run test:interop:mongodb` (non-FIPS only, needs Docker and Python 3.12) builds the KMS, starts it with the complete `test_data/configs/server/auth/cert.toml` fixture, starts `mongo:7.0` and runs `.mise/scripts/test/interop/mongodb_csfle_helper.py` with the hash-pinned `requirements-mongodb-csfle.txt`. It checks that:
+
+1. the DEK document references a KMIP key, and that key exists on the KMS as Secret Data;
+2. a field is encrypted, is opaque in MongoDB, matches by equality when deterministic, and decrypts again;
+3. a KMIP client without a TLS client certificate is refused by the KMS;
+4. a new client decrypts through the KMS, and cannot once the Secret Data is revoked and destroyed on the KMS.
 
 ---
 
@@ -166,7 +231,7 @@ print("Encrypted document inserted.")
 - Replace `your-cosmian_kms-server:port` with your KMIP endpoint (e.g. `cosmian-kms.example.com:5696`).
 - Replace certificate paths if different.
 - The `ssn` field will be transparently encrypted on insert, and decrypted on read.
-- This setup requires MongoDB Enterprise, as CSFLE is not supported in the Community Edition.
+- Automatic encryption (this guide's `AutoEncryptionOpts` steps) requires MongoDB Enterprise or Atlas. On MongoDB Community, use [explicit encryption](#explicit-encryption-on-mongodb-community).
 
 ---
 
@@ -280,4 +345,4 @@ Encrypted fields will be automatically decrypted in the returned documents, prov
 ## Additional Notes
 
 - Make sure the key vault namespace (`encryption.__keyVault`) matches the namespace used during encryption.
-- This method works only with MongoDB Enterprise or MongoDB Atlas with CSFLE support.
+- Automatic encryption works only with MongoDB Enterprise or MongoDB Atlas. Explicit encryption works on every edition.

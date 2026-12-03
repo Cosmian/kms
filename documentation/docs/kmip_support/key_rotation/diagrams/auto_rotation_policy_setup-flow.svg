@@ -96,17 +96,17 @@
     <circle cx="88" cy="120" r="10" fill="#f14611"/>
     <text class="num" x="88" y="124" text-anchor="middle">1</text>
     <text class="lbl" x="275" y="156" text-anchor="middle">Key (UID = keyset name)</text>
-    <circle cx="462" cy="164" r="10" fill="#f14611"/>
-    <text class="num" x="462" y="168" text-anchor="middle">2</text>
+    <circle cx="457" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="457" y="168" text-anchor="middle">2</text>
     <text class="lbl" x="275" y="192" text-anchor="middle">sym keys set-rotation-policy</text>
     <text class="lbl" x="275" y="208" text-anchor="middle">--interval 3600 --offset 60</text>
     <text class="lbl" x="275" y="224" text-anchor="middle">--rotation-name my-keyset</text>
     <circle cx="88" cy="232" r="10" fill="#f14611"/>
     <text class="num" x="88" y="236" text-anchor="middle">3</text>
     <text class="lbl" x="486" y="293" text-anchor="start">x-rotate-generation = 0,</text>
-    <text class="lbl" x="486" y="309" text-anchor="start">x-rotate-latest = true</text>
     <circle cx="418" cy="276" r="10" fill="#f14611"/>
     <text class="num" x="418" y="280" text-anchor="middle">4</text>
+    <text class="lbl" x="486" y="309" text-anchor="start">x-rotate-latest = true</text>
     <text class="lbl" x="585" y="392" text-anchor="middle">Re-Key my-keyset: first about</text>
     <text class="lbl" x="585" y="408" text-anchor="middle">60 + 3600 s after Initial Date,</text>
     <text class="lbl" x="585" y="424" text-anchor="middle">then every 3600 s</text>
