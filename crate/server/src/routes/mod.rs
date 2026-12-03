@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 use actix_files::NamedFile;
 use actix_web::{
@@ -13,7 +13,7 @@ use clap::crate_version;
 use cosmian_logger::{error, info, warn};
 use serde::Serialize;
 
-use crate::{core::KMS, error::KmsError, result::KResult};
+use crate::{config::ServerParams, core::KMS, error::KmsError, result::KResult};
 
 const CLI_ARCHIVE_FOLDER: &str = "./resources";
 const CLI_ARCHIVE_FILE_NAME: &str = "cli.zip";
@@ -39,6 +39,7 @@ pub mod root_redirect;
 pub(crate) mod scep;
 pub(crate) mod spire;
 pub(crate) mod ssh;
+pub mod support_bundle;
 pub mod swagger;
 #[cfg(feature = "non-fips")]
 pub(crate) mod tokenize;
@@ -122,7 +123,7 @@ impl actix_web::error::ResponseError for KmsError {
 ///
 /// Registered by `start_kms_server::public_endpoints`, which makes it readable by the Web UI
 /// when it is served from another origin.
-pub(crate) async fn get_version(req: HttpRequest, kms: Data<Arc<KMS>>) -> KResult<Json<String>> {
+pub(crate) async fn get_version(req: HttpRequest, kms: Data<KMS>) -> KResult<Json<String>> {
     info!("GET /version {}", kms.get_user(&req));
     Ok(Json(format!(
         "{} ({})",
@@ -167,7 +168,7 @@ pub(crate) struct HsmInstanceStatus {
 #[get("/hsm/status")]
 pub(crate) async fn get_hsm_status(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<Vec<HsmInstanceStatus>>> {
     info!("GET /hsm/status {}", kms.get_user(&req));
     let instances: Vec<HsmInstanceStatus> = kms
@@ -193,14 +194,30 @@ pub(crate) async fn get_hsm_status(
 /// Get high-level server information: version, FIPS mode, and HSM status.
 /// This endpoint is public (no authentication required) so the UI can query it before login.
 #[get("/server-info")]
-pub(crate) async fn get_server_info(
-    req: HttpRequest,
-    kms: Data<Arc<KMS>>,
-) -> KResult<Json<ServerInfo>> {
+pub(crate) async fn get_server_info(req: HttpRequest, kms: Data<KMS>) -> KResult<Json<ServerInfo>> {
     info!("GET /server-info {}", kms.get_user(&req));
     let fips_mode = !cfg!(feature = "non-fips");
-    let hsm_instances: Vec<HsmInstanceStatus> = kms
-        .params
+    let hsm_instances = hsm_instance_statuses(&kms.params);
+    Ok(Json(ServerInfo {
+        version: format!(
+            "{} ({}-{})",
+            crate_version!().to_owned(),
+            openssl::version::version(),
+            if cfg!(feature = "non-fips") {
+                "non-FIPS"
+            } else {
+                "FIPS"
+            }
+        ),
+        fips_mode,
+        hsm_instances,
+        default_username: kms.params.default_username.clone(),
+    }))
+}
+
+/// All configured HSM instances with their slots sorted by id.
+pub(crate) fn hsm_instance_statuses(params: &ServerParams) -> Vec<HsmInstanceStatus> {
+    params
         .hsm_instances
         .iter()
         .map(|inst| {
@@ -219,28 +236,10 @@ pub(crate) async fn get_server_info(
                 slots,
             }
         })
-        .collect();
-    Ok(Json(ServerInfo {
-        version: format!(
-            "{} ({}-{})",
-            crate_version!().to_owned(),
-            openssl::version::version(),
-            if cfg!(feature = "non-fips") {
-                "non-FIPS"
-            } else {
-                "FIPS"
-            }
-        ),
-        fips_mode,
-        hsm_instances,
-        default_username: kms.params.default_username.clone(),
-    }))
+        .collect()
 }
 
-pub(crate) async fn cli_archive_download(
-    req: HttpRequest,
-    kms: Data<Arc<KMS>>,
-) -> Result<NamedFile> {
+pub(crate) async fn cli_archive_download(req: HttpRequest, kms: Data<KMS>) -> Result<NamedFile> {
     info!("GET /download-cli {}", kms.get_user(&req));
 
     // Path to the actual file on disk you want to serve

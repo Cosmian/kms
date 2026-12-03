@@ -12,6 +12,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -87,12 +88,24 @@
     <text class="nt" x="410" y="106" text-anchor="middle">The job timers of both nodes</text>
     <text class="nt" x="410" y="122" text-anchor="middle">fire at about the same time</text>
     <text class="lbl" x="275.0" y="156" text-anchor="middle">try lock &quot;auto-rotation&quot;</text>
+    <circle cx="118" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="168" text-anchor="middle">1</text>
     <text class="lbl" x="275.0" y="200" text-anchor="middle">granted</text>
+    <circle cx="432" cy="208" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="212" text-anchor="middle">2</text>
     <text class="lbl" x="545.0" y="244" text-anchor="middle">try lock &quot;auto-rotation&quot;</text>
+    <circle cx="702" cy="252" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="256" text-anchor="middle">3</text>
     <text class="lbl" x="545.0" y="288" text-anchor="middle">refused (held by Node 1)</text>
+    <circle cx="388" cy="296" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="300" text-anchor="middle">4</text>
     <text class="nt" x="680" y="350" text-anchor="middle">skips this run, does not wait</text>
     <text class="lbl" x="184.0" y="396">run the job</text>
+    <circle cx="118" cy="392" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="396" text-anchor="middle">5</text>
     <text class="lbl" x="275.0" y="428" text-anchor="middle">release lock</text>
+    <circle cx="118" cy="436" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="440" text-anchor="middle">6</text>
     <text class="nt" x="410" y="490" text-anchor="middle">On the next run,</text>
     <text class="nt" x="410" y="506" text-anchor="middle">either node may take the lock</text>
   </g>

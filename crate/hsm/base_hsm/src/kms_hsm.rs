@@ -74,8 +74,7 @@ fn generate_hsm_keypair(
             session.generate_rsa_key_pair(sk_id, pk_id, key_size, sensitive, Some(tags))?;
         }
         HsmKeypairAlgorithm::EC => {
-            let curve = EcCurve::from_key_length_in_bits(key_length_in_bits)
-                .map_err(|e| InterfaceError::Default(e.to_string()))?;
+            let curve = EcCurve::from_key_length_in_bits(key_length_in_bits)?;
             session.generate_ec_key_pair(sk_id, pk_id, curve, sensitive, Some(tags))?;
         }
         HsmKeypairAlgorithm::Ed25519 => {
@@ -114,8 +113,7 @@ fn generate_hsm_keypair(
             session.generate_rsa_key_pair(sk_id, pk_id, key_size, sensitive, Some(tags))?;
         }
         HsmKeypairAlgorithm::EC => {
-            let curve = EcCurve::from_key_length_in_bits(key_length_in_bits)
-                .map_err(|e| InterfaceError::Default(e.to_string()))?;
+            let curve = EcCurve::from_key_length_in_bits(key_length_in_bits)?;
             session.generate_ec_key_pair(sk_id, pk_id, curve, sensitive, Some(tags))?;
         }
         HsmKeypairAlgorithm::Secp256k1 => {
@@ -168,10 +166,7 @@ impl<P: HsmProvider> BaseHsm<P> {
         F: FnOnce(&SlotManager, &Session) -> InterfaceResult<T> + Send + 'static,
     {
         let slot = self.get_slot(slot_id)?;
-        let permit = slot
-            .acquire_session_permit()
-            .await
-            .map_err(|e| InterfaceError::Default(e.to_string()))?;
+        let permit = slot.acquire_session_permit().await?;
         tokio::task::spawn_blocking(move || {
             let checked_out = if for_signature {
                 slot.checkout_session_for_signature()?

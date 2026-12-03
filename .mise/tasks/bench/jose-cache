@@ -1,4 +1,4 @@
-#!/usr/bin/env -S usage bash
+#!/usr/bin/env bash
 #MISE description="Benchmark the JOSE caches (CEK cache in UnwrappedCache): same JOSE load sweep with the unwrapped cache ON then OFF"
 #USAGE flag "-v --variant <v>"      env="BENCH_VARIANT"     default="non-fips"   help="FIPS variant" { choices "fips" "non-fips" }
 #USAGE flag "-l --link <l>"         env="BENCH_LINK"        default="static"     help="Linkage type" { choices "static" "dynamic" }
@@ -23,8 +23,8 @@ BENCH_WARMUP="${usage_warmup:-5}"
 BENCH_COOLDOWN="${usage_cooldown:-2}"
 BENCH_SANITY="${usage_sanity:-}"
 # Read by bench_collect_env / bench_generate_report.
-BENCH_MODE="encrypt"
-BENCH_PROTOCOL="jose"
+export BENCH_MODE="encrypt"
+export BENCH_PROTOCOL="jose"
 export BENCH_HSM_BACKEND="none"
 
 kms_init_env "${BENCH_VARIANT}" "${BENCH_LINK}"

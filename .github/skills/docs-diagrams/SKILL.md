@@ -17,10 +17,11 @@ Rules (contract, naming, palette, components): `.github/instructions/diagrams.in
    - Overview (`<page_stem>_overview.svg`): actors, ckms/clients, KMS, storage, HSM, external services, trust zones, protocols/ports the page names. If an architecture diagram already sits lower on the page, move its embed to the introduction (only when the prose around it does not depend on its position) instead of drawing a second one.
    - Sequence diagram per distinct interaction flow (≥ 2 parties, ≥ 3 messages), embedded in the section describing the flow, after its first paragraph. Skip when a diagram of that flow exists or the flow is a single call.
    - Nothing to draw (pure tables, link lists, audit/SBOM reports) or the diagram would only repeat the section's shared overview: add `<!-- diagrams: none: <reason> -->` before the first `##`.
-4. **Draw** per `diagrams.instructions.md`; embed with `![<SVG title>](diagrams/<file>.svg)` between blank lines; prose is not changed.
+4. **Draw** per `diagrams.instructions.md`; embed with `![<SVG title>](diagrams/<file>.svg)` between blank lines; prose is not changed. Sequence diagrams: run `python3 .mise/scripts/docs/number_sequence_steps.py <file.svg>` after drawing; never hand-place step badges.
 5. **Check** each page:
 
 ```bash
+python3 .mise/scripts/docs/number_sequence_steps.py --check documentation/docs/<dir>/diagrams/<file>.svg   # sequence diagrams only
 python3 .mise/scripts/docs/check_svg_diagrams.py documentation/docs/<page>.md
 rsvg-convert -w 1640 documentation/docs/<dir>/diagrams/<file>.svg -o /tmp/<file>.png
 ```

@@ -129,13 +129,13 @@
     <circle cx="719" cy="288" r="10" fill="#f14611"/>
     <text class="num" x="719" y="292" text-anchor="middle">5</text>
     <text class="lbl" x="368" y="348">Encrypt / decrypt</text>
-    <circle cx="290" cy="332" r="10" fill="#f14611"/>
-    <text class="num" x="290" y="336" text-anchor="middle">6</text>
     <text class="lbl" x="214.5" y="382" text-anchor="middle">Response</text>
     <circle cx="329" cy="390" r="10" fill="#f14611"/>
     <text class="num" x="329" y="394" text-anchor="middle">7</text>
     <text class="nt" x="64" y="448">Steps 2 to 5 run once per key: the unwrapped key is cached in the KMS memory (step 6 reuses it).</text>
     <text class="nt" x="64" y="464">Later requests skip the database and the HSM until the cache entry expires.</text>
     <text class="nt" x="64" y="480">The cache eviction time is configurable (unwrapped_cache_max_age, default 15 minutes).</text>
+    <circle cx="290" cy="332" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="336" text-anchor="middle">6</text>
   </g>
 </svg>

@@ -12,6 +12,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -89,13 +90,25 @@
   </g>
   <g id="labels">
     <text class="lbl" x="275.0" y="88" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">peek(&quot;key-1&quot;, wrapped_obj)</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
     <text class="lbl" x="275.0" y="132" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">None (no entry)</text>
+    <circle cx="432" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="144" text-anchor="middle">2</text>
     <text class="lbl" x="410.0" y="176" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">unwrap_object(wrapped_obj)</text>
+    <circle cx="118" cy="184" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="188" text-anchor="middle">3</text>
     <text class="nt" x="739" y="238" text-anchor="middle">KEK unwrap</text>
     <text class="lbl" x="410.0" y="272" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">unwrapped Object</text>
+    <circle cx="702" cy="280" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="284" text-anchor="middle">4</text>
     <text class="lbl" x="275.0" y="316" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">insert(&quot;key-1&quot;, wrapped_obj,</text>
     <text class="lbl" x="275.0" y="332" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">unwrapped_obj)</text>
+    <circle cx="118" cy="340" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="344" text-anchor="middle">5</text>
     <text class="nt" x="255" y="394" text-anchor="middle">Stores fingerprint(wrapped) + unwrapped</text>
     <text class="lbl" x="184.0" y="440" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">return unwrapped</text>
+    <circle cx="118" cy="436" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="440" text-anchor="middle">6</text>
   </g>
 </svg>

@@ -22,6 +22,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Hash, Eq, PartialEq, Serialize, Deserialize)]
 pub struct UserId(String);
 
+/// Error returned by [`UserId::try_new`] when the string is empty.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("UserId must not be empty")]
+pub struct EmptyUserId;
+
 impl UserId {
     /// Try to wrap a string as a `UserId`, rejecting empty strings.
     ///
@@ -31,10 +36,10 @@ impl UserId {
     ///
     /// # Errors
     /// Returns an error if the string is empty.
-    pub fn try_new(s: impl Into<String>) -> Result<Self, String> {
+    pub fn try_new(s: impl Into<String>) -> Result<Self, EmptyUserId> {
         let s = s.into();
         if s.is_empty() {
-            return Err("UserId must not be empty".to_owned());
+            return Err(EmptyUserId);
         }
         Ok(Self(s))
     }
