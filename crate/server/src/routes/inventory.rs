@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, get,
     web::{Data, Json, Query},
@@ -49,7 +47,7 @@ const fn default_limit() -> usize {
 pub(crate) async fn get_cbom(
     req: HttpRequest,
     params: Query<CbomParams>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<Value>> {
     let user = kms.get_user(&req);
     info!(user = user.as_str(), "GET /v1/inventory/cbom {user}");
