@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:396bc79b-adc0-4f9b-9954-32af3a4ad212",
+  "serialNumber": "urn:uuid:08579e97-a6f6-4883-97d0-597adc64fea3",
   "metadata": {
-    "timestamp": "2026-12-03T07:13:51.432243+00:00",
+    "timestamp": "2026-12-03T09:11:48.811512+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -25975,17 +25975,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/react-router@7.18.7(@types/react@19.3.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "bom-ref": "pkg:npm/react-router@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
       "name": "react-router",
-      "version": "7.18.7(@types/react@19.3.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
-      "purl": "pkg:npm/react-router@7.18.7(@types/react@19.3.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "version": "7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "purl": "pkg:npm/react-router@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:shopify:react-router:7.18.7__types_react_19.3.1__react-dom_19.3.1_react_19.3.1___react_19.3.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:shopify:react-router:7.18.7__types_react_19.3.3__react-dom_19.3.1_react_19.3.1___react_19.3.1:*:*:*:*:*:*:*",
       "group": "shopify",
       "supplier": {
         "name": "shopify"
@@ -26011,17 +26011,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/react-router-dom@7.18.7(@types/react@19.3.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "bom-ref": "pkg:npm/react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
       "name": "react-router-dom",
-      "version": "7.18.7(@types/react@19.3.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
-      "purl": "pkg:npm/react-router-dom@7.18.7(@types/react@19.3.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "version": "7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
+      "purl": "pkg:npm/react-router-dom@7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:react-router-dom:react-router-dom:7.18.7__types_react_19.3.1__react-dom_19.3.1_react_19.3.1___react_19.3.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:react-router-dom:react-router-dom:7.18.7__types_react_19.3.3__react-dom_19.3.1_react_19.3.1___react_19.3.1:*:*:*:*:*:*:*",
       "group": "react-router-dom",
       "supplier": {
         "name": "react-router-dom"
@@ -26515,17 +26515,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/tinybench@6.2.4",
+      "bom-ref": "pkg:npm/tinybench@6.2.5",
       "name": "tinybench",
-      "version": "6.2.4",
-      "purl": "pkg:npm/tinybench@6.2.4",
+      "version": "6.2.5",
+      "purl": "pkg:npm/tinybench@6.2.5",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:tinybench:tinybench:6.2.4:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:tinybench:tinybench:6.2.5:*:*:*:*:*:*:*",
       "group": "tinybench",
       "supplier": {
         "name": "tinybench"
@@ -26533,17 +26533,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/tinyexec@1.3.1",
+      "bom-ref": "pkg:npm/tinyexec@1.4.0",
       "name": "tinyexec",
-      "version": "1.3.1",
-      "purl": "pkg:npm/tinyexec@1.3.1",
+      "version": "1.4.0",
+      "purl": "pkg:npm/tinyexec@1.4.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:tinyexec:tinyexec:1.3.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:tinyexec:tinyexec:1.4.0:*:*:*:*:*:*:*",
       "group": "tinyexec",
       "supplier": {
         "name": "tinyexec"
@@ -26893,17 +26893,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/vite@7.3.8(@types/node@25.9.10)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1)",
+      "bom-ref": "pkg:npm/vite@7.3.8(@types/node@25.9.12)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1)",
       "name": "vite",
-      "version": "7.3.8(@types/node@25.9.10)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1)",
-      "purl": "pkg:npm/vite@7.3.8(@types/node@25.9.10)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1)",
+      "version": "7.3.8(@types/node@25.9.12)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1)",
+      "purl": "pkg:npm/vite@7.3.8(@types/node@25.9.12)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1)",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:vitejs:vite:7.3.8__types_node_25.9.10__jiti_2.7.0__lightningcss_1.33.0__yaml_2.9.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:vitejs:vite:7.3.8__types_node_25.9.12__jiti_2.7.0__lightningcss_1.33.0__yaml_2.9.1:*:*:*:*:*:*:*",
       "group": "vitejs",
       "supplier": {
         "name": "vitejs"
@@ -26911,17 +26911,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/vitest@5.1.1",
+      "bom-ref": "pkg:npm/vitest@5.1.2",
       "name": "vitest",
-      "version": "5.1.1",
-      "purl": "pkg:npm/vitest@5.1.1",
+      "version": "5.1.2",
+      "purl": "pkg:npm/vitest@5.1.2",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:vitest.dev:vitest:5.1.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:vitest.dev:vitest:5.1.2:*:*:*:*:*:*:*",
       "group": "vitest.dev",
       "supplier": {
         "name": "vitest.dev"
@@ -26929,17 +26929,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/vitest@5.1.1(@types/node@25.9.10)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.10)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
+      "bom-ref": "pkg:npm/vitest@5.1.2(@types/node@25.9.12)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.12)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
       "name": "vitest",
-      "version": "5.1.1(@types/node@25.9.10)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.10)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
-      "purl": "pkg:npm/vitest@5.1.1(@types/node@25.9.10)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.10)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
+      "version": "5.1.2(@types/node@25.9.12)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.12)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
+      "purl": "pkg:npm/vitest@5.1.2(@types/node@25.9.12)(jsdom@26.1.0)(vite@7.3.8(@types/node@25.9.12)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:vitest.dev:vitest:5.1.1__types_node_25.9.10__jsdom_26.1.0__vite_7.3.8__types_node_25.9.10__jiti_2.7.0__lightningcss_1.33.0__yaml_2.9.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:vitest.dev:vitest:5.1.2__types_node_25.9.12__jsdom_26.1.0__vite_7.3.8__types_node_25.9.12__jiti_2.7.0__lightningcss_1.33.0__yaml_2.9.1:*:*:*:*:*:*:*",
       "group": "vitest.dev",
       "supplier": {
         "name": "vitest.dev"
