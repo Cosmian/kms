@@ -4,7 +4,7 @@
 #
 # Runs only in the isolated `sign` jobs of the packaging workflows: the build jobs execute third-party
 # code (Nix, cargo) and hold no signing secret. The key must already be imported into the GPG keyring
-# (.github/actions/import-gpg-key) and GPG_SIGNING_KEY_PASSPHRASE must be set.
+# (.github/actions/release/sign-artifacts) and GPG_SIGNING_KEY_PASSPHRASE must be set.
 
 set -euo pipefail
 
@@ -17,13 +17,8 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
 export REPO_ROOT # read by sign_packages
 
-# package_common.sh parses its own arguments when executed, so extract the function only
-# (same approach as package_dmg.sh).
-_sign_tmp=$(mktemp)
-sed -n '/^sign_packages()/,/^}/p' "$SCRIPT_DIR/package_common.sh" >"$_sign_tmp"
-# shellcheck disable=SC1090
-source "$_sign_tmp"
-rm -f "$_sign_tmp"
+# shellcheck source=.mise/lib/package_signing.sh
+source "${REPO_ROOT}/.mise/lib/package_signing.sh"
 
 export REQUIRE_SIGNING=1
 

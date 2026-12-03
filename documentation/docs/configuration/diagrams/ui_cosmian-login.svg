@@ -101,14 +101,14 @@
     <circle cx="63" cy="132" r="10" fill="#f14611"/>
     <text class="num" x="63" y="136" text-anchor="middle">1</text>
     <text class="lbl" x="537" y="168" text-anchor="middle">Login request for the realm</text>
-    <circle cx="353" cy="176" r="10" fill="#f14611"/>
-    <text class="num" x="353" y="180" text-anchor="middle">2</text>
+    <circle cx="358" cy="176" r="10" fill="#f14611"/>
+    <text class="num" x="358" y="180" text-anchor="middle">2</text>
     <text class="lbl" x="537" y="212" text-anchor="middle">Session token</text>
-    <circle cx="722" cy="220" r="10" fill="#f14611"/>
-    <text class="num" x="722" y="224" text-anchor="middle">3</text>
+    <circle cx="717" cy="220" r="10" fill="#f14611"/>
+    <text class="num" x="717" y="224" text-anchor="middle">3</text>
     <text class="lbl" x="230" y="316" text-anchor="middle">KMS session cookie</text>
     <text class="lbl" x="230" y="332" text-anchor="middle">(user identity only)</text>
-    <circle cx="397" cy="340" r="10" fill="#f14611"/>
-    <text class="num" x="397" y="344" text-anchor="middle">4</text>
+    <circle cx="392" cy="340" r="10" fill="#f14611"/>
+    <text class="num" x="392" y="344" text-anchor="middle">4</text>
   </g>
 </svg>

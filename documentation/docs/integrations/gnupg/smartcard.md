@@ -112,6 +112,25 @@ or attach it to an existing key with `gpg --edit-key <MASTER_KEY_ID>` → `addca
 are described in the GNUPG INTEGRATION section of the
 [upstream manual](https://github.com/alonbl/gnupg-pkcs11-scd/blob/master/gnupg-pkcs11-scd/gnupg-pkcs11-scd.1).
 
+To script the registration, bind a new OpenPGP key to the PKCS#11 key through its keygrip, shown as
+`KEYPAIRINFO` by `scd learn`. `gpg --quick-generate-key ... card` does not work here, because
+`gnupg-pkcs11-scd` is not an OpenPGP card and cannot report OpenPGP key attributes.
+
+```bash
+GRIP="$(gpg-connect-agent 'scd learn --force' /bye | awk '$2 == "KEYPAIRINFO" {print $3; exit}')"
+cat > card-key.params <<EOF
+Key-Type: RSA
+Key-Grip: ${GRIP}
+Key-Usage: cert,sign,encrypt
+Name-Real: Card User
+Name-Email: card@example.com
+Expire-Date: 0
+%no-protection
+%commit
+EOF
+gpg --batch --generate-key card-key.params
+```
+
 ---
 
 ## Environment variables

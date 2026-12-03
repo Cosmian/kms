@@ -998,6 +998,18 @@
         "errorCluster": "获取集群状态时出错：{{error}}",
         "errorUnexpectedResponse": "服务器返回了意外的响应"
     },
+    "supportBundle": {
+        "title": "支持诊断包",
+        "intro": "下载一个归档文件并附加到您的 Eviden 支持请求中，以帮助支持团队诊断此 KMS 服务器的问题。",
+        "contentsManifest": "服务器版本、FIPS 模式、OpenSSL 版本、操作系统",
+        "contentsConfig": "服务器配置（已移除机密信息）",
+        "contentsStatus": "健康状态、集群状态和 HSM 状态",
+        "contentsLogs": "最新的服务器日志文件（启用文件日志时）",
+        "redactionNotice": "密码、PIN 码、令牌、密钥和连接凭据均已移除。用户名、电子邮件地址和 IP 地址将被替换为假名。不包含任何密钥材料、审计日志或数据库内容。",
+        "logsNotice": "如果服务器仅将日志输出到控制台，请另行附上这些日志（journalctl、docker logs）。",
+        "download": "下载支持诊断包",
+        "error": "下载失败：{{error}}"
+    },
     "setRotationPolicy": {
         "title": "设置轮换策略",
         "intro": "为密钥配置自动定期轮换策略。",

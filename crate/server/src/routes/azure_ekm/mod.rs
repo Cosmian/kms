@@ -1,14 +1,19 @@
 use std::sync::Arc;
 
+use actix_cors::Cors;
 use actix_web::{
-    HttpRequest, HttpResponse, post,
-    web::{Data, Json, JsonConfig, Path, Query},
+    HttpRequest, HttpResponse,
+    dev::HttpServiceFactory,
+    middleware::{Condition, from_fn},
+    post,
+    web::{self, Data, Json, JsonConfig, Path, Query},
 };
 use cosmian_logger::{info, trace, warn};
 use serde::Deserialize;
 
 use crate::{
     core::KMS,
+    middlewares::{AuditMiddleware, ensure_auth_middleware, tls_auth_fn},
     routes::azure_ekm::{
         error::AzureEkmErrorReply,
         handlers::{get_key_metadata_handler, unwrap_key_handler, wrap_key_handler},
@@ -90,13 +95,58 @@ pub(crate) fn ekm_json_config() -> JsonConfig {
     JsonConfig::default().error_handler(azure_ekm_json_error_handler)
 }
 
+/// The `/azureekm[/<path_prefix>]` scope with its production middleware stack.
+///
+/// Shared by the HTTP server and the route tests, so the tests exercise the same order:
+/// CORS (deny cross-origin), audit, mTLS user extraction, then `ensure_auth`.
+pub(crate) fn scope(
+    kms: &Arc<KMS>,
+    use_cert_auth: bool,
+    audit_middleware: AuditMiddleware,
+) -> impl HttpServiceFactory + use<> {
+    let disable_client_auth = kms.params.azure_ekm.disable_client_auth;
+    if disable_client_auth {
+        warn!(
+            "Azure EKM client authentication is disabled, this should only be done in tests, and won't work for production environments."
+        );
+    }
+
+    let base_path = kms.params.azure_ekm.path_prefix.as_ref().map_or_else(
+        // for unknown reasons, an "azure-ekm" base path will get compiled to "azure_ekm" in the binary, but underscores go against the path specs.
+        || "/azureekm".to_owned(),
+        |prefix| format!("/azureekm/{prefix}"),
+    );
+
+    info!("azure EKM API enabled at {}", base_path);
+
+    web::scope(&base_path)
+        .app_data(ekm_json_config())
+        .wrap(Condition::new(
+            !disable_client_auth,
+            ensure_auth_middleware(kms.clone(), use_cert_auth),
+        ))
+        .wrap(Condition::new(
+            !disable_client_auth && use_cert_auth,
+            from_fn(tls_auth_fn),
+        ))
+        .wrap(audit_middleware)
+        .wrap(
+            // EKM is a server-to-server mTLS API: deny all browser cross-origin requests.
+            Cors::default(),
+        )
+        .service(get_proxy_info)
+        .service(get_key_metadata)
+        .service(wrap_key)
+        .service(unwrap_key)
+}
+
 // Post request handlers below. The request being trivial, it also directly handles its request.
 #[post("/info")]
 pub(crate) async fn get_proxy_info(
     http_req: HttpRequest,
     query: Query<AzureEkmQueryParams>,
     body: Json<ProxyInfoRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     info!(
         "POST /ekm/info api-version={} user={}",
@@ -127,7 +177,7 @@ pub(crate) async fn get_key_metadata(
     key_name: Path<String>,
     query: Query<AzureEkmQueryParams>,
     body: Json<KeyMetadataRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let key_name = key_name.into_inner();
     let user = kms.get_user(&http_req);
@@ -154,7 +204,7 @@ pub(crate) async fn wrap_key(
     key_name: Path<String>,
     query: Query<AzureEkmQueryParams>,
     body: Json<WrapKeyRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let key_name = key_name.into_inner();
     let user = kms.get_user(&http_req);
@@ -186,7 +236,7 @@ pub(crate) async fn unwrap_key(
     key_name: Path<String>,
     query: Query<AzureEkmQueryParams>,
     body: Json<UnwrapKeyRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let key_name = key_name.into_inner();
     let user = kms.get_user(&http_req);

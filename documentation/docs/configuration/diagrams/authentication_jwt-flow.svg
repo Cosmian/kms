@@ -107,10 +107,12 @@
     <circle cx="742" cy="260" r="10" fill="#f14611"/>
     <text class="num" x="742" y="264" text-anchor="middle">4</text>
     <text class="lbl" x="565" y="296" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">JWKS</text>
+    <circle cx="388" cy="304" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="308" text-anchor="middle">5</text>
     <text class="s" x="565" y="338" text-anchor="middle">Check alg (never none), signature, audience,</text>
     <text class="s" x="565" y="354" text-anchor="middle">email_verified = true</text>
     <text class="lbl" x="410" y="400" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Request authenticated (username = email claim)</text>
     <circle cx="742" cy="408" r="10" fill="#f14611"/>
-    <text class="num" x="742" y="412" text-anchor="middle">5</text>
+    <text class="num" x="742" y="412" text-anchor="middle">6</text>
   </g>
 </svg>

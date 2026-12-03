@@ -777,6 +777,13 @@ services:
   curl:
     image: curlimages/curl:8.10.1
     profiles: [images]
+  percona-pg-tde:
+    # PostgreSQL 17 + pg_tde (percona/percona-server-postgresql is not published on Docker Hub).
+    image: percona/percona-distribution-postgresql:17
+    profiles: [images]
+  mongodb:
+    image: mongo:7.0
+    profiles: [images]
 
 volumes:
   spire-data-a:

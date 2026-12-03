@@ -25,8 +25,6 @@ pub(crate) const fn min_plaintext_length(alphabet_len: usize) -> usize {
 ///
 /// Each variant corresponds to a predefined character set. To build a custom
 /// alphabet use [`str::parse::<Alphabet>`] or [`Alphabet::from_preset_or_custom`].
-// DEV NOTE (not shown in docs): When adding or renaming a preset, keep
-// PRESET_NAMES array below (canonical name used by the CLI) in sync.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlphabetPreset {
     /// Digits 0–9
@@ -57,20 +55,20 @@ pub enum AlphabetPreset {
 }
 
 impl AlphabetPreset {
-    /// All preset names, in definition order.
-    pub const PRESET_NAMES: &'static [&'static str] = &[
-        "numeric",
-        "hexadecimal",
-        "alpha_lower",
-        "alpha_upper",
-        "alpha",
-        "alpha_numeric",
-        "chinese",
-        "latin1sup",
-        "latin1sup_alphanum",
-        "utf",
-        "ascii_printable",
-        "base64",
+    /// All presets, in definition order.
+    const ALL: [Self; 12] = [
+        Self::Numeric,
+        Self::Hexadecimal,
+        Self::AlphaLower,
+        Self::AlphaUpper,
+        Self::Alpha,
+        Self::AlphaNumeric,
+        Self::Chinese,
+        Self::Latin1Sup,
+        Self::Latin1SupAlphanum,
+        Self::Utf,
+        Self::AsciiPrintable,
+        Self::Base64,
     ];
 
     /// Canonical name used in the HTTP API and on the command line.
@@ -95,21 +93,7 @@ impl AlphabetPreset {
     /// Returns the preset matching `s`, or `None` if `s` is not a known preset name.
     #[must_use]
     pub fn from_name(s: &str) -> Option<Self> {
-        match s {
-            "numeric" => Some(Self::Numeric),
-            "hexadecimal" => Some(Self::Hexadecimal),
-            "alpha_lower" => Some(Self::AlphaLower),
-            "alpha_upper" => Some(Self::AlphaUpper),
-            "alpha" => Some(Self::Alpha),
-            "alpha_numeric" => Some(Self::AlphaNumeric),
-            "chinese" => Some(Self::Chinese),
-            "latin1sup" => Some(Self::Latin1Sup),
-            "latin1sup_alphanum" => Some(Self::Latin1SupAlphanum),
-            "utf" => Some(Self::Utf),
-            "ascii_printable" => Some(Self::AsciiPrintable),
-            "base64" => Some(Self::Base64),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|preset| preset.name() == s)
     }
 }
 
@@ -295,12 +279,8 @@ impl Alphabet {
             return Err(FPEError::KeySize(key.len(), KEY_LENGTH));
         }
 
-        let fpe_ff = FF1h::new(
-            key,
-            u32::try_from(self.alphabet_len())
-                .map_err(|e| FPEError::ConversionError(e.to_string()))?,
-        )
-        .map_err(|e| FPEError::OperationFailed(format!("failed instantiating FF1: {e}")))?;
+        let fpe_ff = FF1h::new(key, u32::try_from(self.alphabet_len())?)
+            .map_err(|e| FPEError::OperationFailed(format!("failed instantiating FF1: {e}")))?;
         let ciphertext_ns = fpe_ff
             .encrypt(tweak, &FlexibleNumeralString::from(stripped_input))
             .map_err(|e| FPEError::OperationFailed(format!("FF1 encryption failed: {e}")))?;
@@ -337,12 +317,8 @@ impl Alphabet {
         }
         let (stripped_input, non_alphabet_chars) = self.rebase(ciphertext);
 
-        let fpe_ff = FF1h::new(
-            key,
-            u32::try_from(self.alphabet_len())
-                .map_err(|e| FPEError::ConversionError(e.to_string()))?,
-        )
-        .map_err(|e| FPEError::OperationFailed(format!("failed instantiating FF1: {e}")))?;
+        let fpe_ff = FF1h::new(key, u32::try_from(self.alphabet_len())?)
+            .map_err(|e| FPEError::OperationFailed(format!("failed instantiating FF1: {e}")))?;
         let plaintext_ns = fpe_ff
             .decrypt(tweak, &FlexibleNumeralString::from(stripped_input))
             .map_err(|e| FPEError::OperationFailed(format!("FF1 decryption failed: {e}")))?;

@@ -1,0 +1,3 @@
+# Frozen Python dependencies for the MongoDB CSFLE (explicit encryption) KMIP test.
+# pymongo[encryption] pulls pymongocrypt (libmongocrypt wheel), certifi and dnspython.
+pymongo[encryption]>=4.15,<5

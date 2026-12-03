@@ -2,14 +2,14 @@
 # (.mise/scripts/dev/ci_changes.py), whose JSON list of skipped units gates the jobs.
 # - Every pattern is a Python regex compiled with re.VERBOSE (whitespace and `# comments` ignored) and
 #   applied with re.search to each repo-relative path the PR changes (renames list old and new path).
-# - `full`: one matching file runs every unit.
+# - `full`: one matching file runs every unit. `docker-compose.yml` is in `full` but a change confined to services listed in `[compose]` runs only their units.
 # - A unit runs when a changed file matches one of its `sets` or its `files`.
 # - `strict = true`: the unit runs only when its own `sets`/`files` match; `full` and unmatched files never force it.
 # - A changed file matching no unit must match `ignore`, otherwise every unit runs (fail-safe for new paths).
 # - CI wiring (.github/workflows/, .github/actions/) triggers no unit except the shared setup (`ci_setup`), which runs one leg per setup path.
 # - Unit keys: test-group.yml suite ids. A unit with setup = "nix" (xks-remote excepted) runs the mise task test:<unit>;
 #   every other unit runs .github/actions/legs/<unit>/ from test-group.yml. Each unit is a set of legs (runners x variants) of the one
-#   `test-suites` matrix job of test_all.yml; ci_changes.py builds the matrix. Optional keys, defaults in brackets:
+#   `test-suites` matrix job of test-all.yml; ci_changes.py builds the matrix. Optional keys, defaults in brackets:
 # - `variants`: non-empty list among `fips`, `non-fips` [one leg without variant]. `bench` (variant -> HSM models) is optional.
 # - `runners`: non-empty list of runner labels [ubuntu-24.04]; legs = runners x variants.
 # - `setup`: `nix` (Nix shell + mise), `plain` (mise only) or `windows` [nix]; picks the setup steps of test-group.yml.
@@ -114,12 +114,12 @@ windows = '''
 | ^\.mise/scripts/windows/(common|install_ninja)\.ps1$
 '''
 
-# Shared setup of every leg: the test_all.yml matrix, the test-group.yml setup steps and the toolchain actions. A change
+# Shared setup of every leg: the test-all.yml matrix, the test-group.yml setup steps and the toolchain actions. A change
 # runs one leg per setup path (plain Linux, nix, macOS, Windows); every other CI file is ignored.
 ci_setup = '''
-  ^\.github/workflows/(test-group|test_all)\.yml$
-| ^\.github/actions/(install-rust|install-mise|setup-nix|setup-nix-mise|cache-openssl-buildrs|cleanup-runner
-                     |build-static-openssl|windows-vs-ninja)/
+  ^\.github/workflows/(test-group|test-all)\.yml$
+| ^\.github/actions/setup/(install-rust|install-mise|setup-nix|setup-nix-mise|cache-openssl-buildrs|cleanup-runner)/
+| ^\.github/actions/windows/(build-static-openssl|vs-ninja)/
 '''
 
 # PKI group: the `pki` legs and the macOS leg `pki-macos`.
@@ -196,7 +196,7 @@ events = ["schedule", "tag", "workflow_dispatch"]
 timeout = 30
 lock = "xks-remote"
 
-# ── test-group.yml suites (key = `suite` input of the `test-suites` job of test_all.yml) ──
+# ── test-group.yml suites (key = `suite` input of the `test-suites` job of test-all.yml) ──
 [units."db:sqlite"]
 sets = ["rust", "db_shared"]
 files = '^\.mise/tasks/test/db/sqlite$'
@@ -295,7 +295,7 @@ bench = {fips = "softhsm2 utimaco crypt2pay-simulator", non-fips = "softhsm2 uti
 # suite ran.
 # Not in CI: aws-cloudhsm, azure-cloud-hsm and gcp-cloud-hsm (clusters torn down to limit cloud costs) and
 # Luna (no reachable partition). To bring one back, add its unit here with its `lock`, make its task fail loudly
-# on a missing secret when `CI=true` (upstream `env:` gate), and pass its secrets through test_all.yml and
+# on a missing secret when `CI=true` (upstream `env:` gate), and pass its secrets through test-all.yml and
 # test-group.yml (names in crate/hsm/<name>/README.md).
 [units."hsm:crypt2pay"]
 files = '^crate/hsm/crypt2pay/'
@@ -426,6 +426,15 @@ sets = ["kmip_wire", "interop_shared"]
 files = '^\.mise/tasks/test/interop/kmipkit$ | ^\.mise/scripts/kmipkit-fixes\.patch$'
 variants = ["non-fips"]
 
+[units."interop:mongodb"]
+sets = ["kmip_wire", "interop_shared"]
+files = '''
+  ^\.mise/tasks/test/interop/mongodb$
+| ^\.mise/scripts/test/interop/(test_mongodb_csfle\.sh|mongodb_csfle_helper\.py|requirements-mongodb-csfle\.(in|txt))$
+| ^crate/server/src/(socket_server|tls_config)\.rs$
+'''
+variants = ["non-fips"]
+
 [units."interop:openbao"]
 sets = ["interop_shared"]
 files = '^\.mise/tasks/test/interop/openbao$ | ^\.mise/scripts/test/interop/openbao/ | ^crate/server/src/routes/kv/'
@@ -441,9 +450,27 @@ sets = ["kmip_wire", "interop_shared"]
 files = '^\.mise/tasks/test/interop/openbao-kmip$ | ^\.mise/scripts/test/interop/openbao/'
 variants = ["fips", "non-fips"]
 
+[units."interop:percona-pg-tde"]
+sets = ["kmip_wire", "interop_shared"]
+files = '^\.mise/tasks/test/interop/percona-pg-tde$'
+variants = ["fips"]
+
 [units."interop:pykmip"]
 sets = ["kmip_wire", "interop_shared", "ci_setup"]
 files = '^\.mise/tasks/test/interop/pykmip$ | ^\.mise/scripts/test/interop/test_pykmip\.sh$ | ^\.mise/scripts/pykmip/'
+variants = ["non-fips"]
+
+[units."interop:sops"]
+sets = ["interop_shared"]
+files = '''
+  ^\.mise/tasks/test/interop/sops$
+| ^\.mise/scripts/test/interop/sops\.sh$
+| ^\.mise/lib/(spire_test|pkcs11_helpers|nix_helpers)\.sh$
+| ^shell\.nix$
+| ^authentication$
+| ^crate/clients/pkcs11/
+| ^crate/server/src/routes/spire/transit
+'''
 variants = ["non-fips"]
 
 [units."interop:ssh-secrets"]
@@ -506,3 +533,18 @@ setup = "windows"
 runners = ["windows-2022"]
 timeout = 60
 no-fork-pr = true
+
+# docker-compose.yml: a change that stays inside service blocks runs only the units listed here for those services.
+# A change outside the service blocks (x- anchors, volumes, networks), in a service not listed here, or a file
+# added or deleted, stays in `full` (runs everything). List only services whose consumers are all known.
+[compose]
+percona-pg-tde = ["interop:percona-pg-tde"]
+mariadb = ["db:mariadb"]
+mysql-mtls = ["db:mysql"]
+postgres-mtls = ["db:psql"]
+pg-failover-1 = ["db:psql"]
+pg-failover-2 = ["db:psql"]
+pgedge-1 = ["db:pgedge", "db:multi-region-guards"]
+pgedge-2 = ["db:pgedge", "db:multi-region-guards"]
+galera-1 = ["db:galera", "db:multi-region-guards"]
+galera-2 = ["db:galera", "db:multi-region-guards"]

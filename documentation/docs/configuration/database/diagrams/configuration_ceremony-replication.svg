@@ -167,19 +167,19 @@
     <rect x="564" y="601" width="184" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
     <rect x="362" y="429" width="260" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
     <rect x="78" y="369" width="171" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
-    <rect x="239" y="325" width="178" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
-    <rect x="191" y="309" width="274" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
-    <rect x="68" y="161" width="191" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
-    <rect x="62" y="145" width="205" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="239" y="319" width="178" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="191" y="303" width="274" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="68" y="155" width="191" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="62" y="139" width="205" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
     <text class="nt" x="164" y="126" text-anchor="middle">Leader Region Ceremony Activation</text>
-    <text class="lbl" x="164.0" y="160" text-anchor="middle">POST /access/crypto_officer/</text>
-    <text class="lbl" x="164.0" y="176" text-anchor="middle">ceremony/activate (Shares)</text>
+    <text class="lbl" x="164.0" y="154" text-anchor="middle">POST /access/crypto_officer/</text>
+    <text class="lbl" x="164.0" y="170" text-anchor="middle">ceremony/activate (Shares)</text>
     <circle cx="60" cy="184" r="10" fill="#f14611"/>
     <text class="num" x="60" y="188" text-anchor="middle">1</text>
     <text class="nt" x="404" y="238" text-anchor="middle">Validate shares &amp; reconstruct master key</text>
     <text class="nt" x="430" y="290" text-anchor="middle">AES-256-GCM seal record using local CeremonyKeys</text>
-    <text class="lbl" x="328.0" y="324" text-anchor="middle">INSERT INTO crypto_officer_activations</text>
-    <text class="lbl" x="328.0" y="340" text-anchor="middle">(user_id, sealed_record)</text>
+    <text class="lbl" x="328.0" y="318" text-anchor="middle">INSERT INTO crypto_officer_activations</text>
+    <text class="lbl" x="328.0" y="334" text-anchor="middle">(user_id, sealed_record)</text>
     <circle cx="224" cy="348" r="10" fill="#f14611"/>
     <text class="num" x="224" y="352" text-anchor="middle">2</text>
     <text class="lbl" x="164.0" y="384" text-anchor="middle">200 OK (Alice is active</text>

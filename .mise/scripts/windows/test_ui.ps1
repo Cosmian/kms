@@ -85,7 +85,9 @@ Copy-Item (Join-Path $PkgSrc "*") -Destination $PkgDst -Recurse -Force
 Write-Host "==> Installing UI dependencies ..." -ForegroundColor Cyan
 Push-Location $UiDir
 try {
-    Invoke-Checked $pnpmCmd @("install", "--frozen-lockfile")
+    # `copy`, not the default hardlinks: on a ReFS volume TypeScript's native realpath resolves a
+    # hardlinked node_modules file to its pnpm store path and `tsc -b` fails with TS6231.
+    Invoke-Checked $pnpmCmd @("install", "--frozen-lockfile", "--package-import-method=copy")
 
     Write-Host "==> Building UI (VITE_KMS_URL=http://127.0.0.1:9998, VITE_DEV_MODE=true) ..." -ForegroundColor Cyan
     # Write a .env.production.local file so Vite picks up the variables even

@@ -1,5 +1,5 @@
 import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Space } from "antd";
-import React, { useEffect, useState } from "react";
+import React, { useMemo } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useBranding } from "../../contexts/useBranding";
 import { sendKmipRequest } from "../../utils/utils";
@@ -26,27 +26,16 @@ const PqcKeysCreateForm: React.FC = () => {
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
     const branding = useBranding();
-    const [algorithmOptions, setAlgorithmOptions] = useState<{ value: string; label: string }[]>([]);
-
-    useEffect(() => {
+    const algorithmOptions = useMemo(() => {
         try {
-            const w = wasm as unknown as { get_pqc_algorithms?: () => { value: string; label: string }[] };
-            const opts = w.get_pqc_algorithms ? w.get_pqc_algorithms() : [];
+            const opts = wasm.get_pqc_algorithms() as { value: string; label: string }[];
             const hidden = branding.hiddenPqcAlgorithms ?? [];
-            setAlgorithmOptions(opts.filter((o) => !hidden.includes(o.value)));
+            return opts.filter((o) => !hidden.includes(o.value));
         } catch (e) {
             console.error("Error loading PQC algorithms from WASM:", e);
+            return [];
         }
     }, [branding.hiddenPqcAlgorithms]);
-
-    useEffect(() => {
-        if (algorithmOptions.length > 0) {
-            const current = form.getFieldValue("algorithm");
-            if (!current) {
-                form.setFieldsValue({ algorithm: algorithmOptions[0].value });
-            }
-        }
-    }, [algorithmOptions, form]);
 
     const onFinish = async (values: PqcKeyCreateFormData) => {
         await execute(async () => {
@@ -108,6 +97,7 @@ const PqcKeysCreateForm: React.FC = () => {
                 onFinish={onFinish}
                 layout="vertical"
                 initialValues={{
+                    algorithm: algorithmOptions[0]?.value,
                     tags: [],
                     sensitive: false,
                     enrollKeyset: false,
