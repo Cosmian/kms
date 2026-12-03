@@ -1788,10 +1788,7 @@ impl PermissionsStore for MySqlPool {
         .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         // Housekeeping only: a failed purge must not lose the dead letter just written.
         if let Err(e) = conn
-            .exec_drop(
-                mysql_query("purge-event-dead-letters")?,
-                (purge_before,),
-            )
+            .exec_drop(mysql_query("purge-event-dead-letters")?, (purge_before,))
             .await
         {
             warn!("Failed to purge old event dead letters: {e}");

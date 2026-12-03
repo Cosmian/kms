@@ -1,6 +1,6 @@
 //! REST API of the key lifecycle event notifications. Reserved to Crypto Officers.
 
-use std::{str::FromStr, sync::Arc};
+use std::str::FromStr;
 
 use actix_web::{
     HttpRequest, delete, get, post,
@@ -91,7 +91,7 @@ fn to_subscription(row: &EventSubscriptionRow) -> KResult<EventSubscription> {
 pub(crate) async fn create_subscription(
     req: HttpRequest,
     body: Json<CreateEventSubscription>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<CreatedEventSubscription>> {
     authorize(&req, &kms).await?;
     let definition = body.into_inner();
@@ -121,7 +121,7 @@ pub(crate) async fn create_subscription(
 #[get("/events/subscriptions")]
 pub(crate) async fn list_subscriptions(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<Vec<EventSubscription>>> {
     authorize(&req, &kms).await?;
     let rows = kms.database.list_event_subscriptions().await?;
@@ -135,7 +135,7 @@ pub(crate) async fn list_subscriptions(
 pub(crate) async fn delete_subscription(
     req: HttpRequest,
     id: Path<String>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<SuccessResponse>> {
     authorize(&req, &kms).await?;
     if !kms.database.delete_event_subscription(&id).await? {
@@ -154,7 +154,7 @@ pub(crate) async fn delete_subscription(
 #[get("/events/dead_letters")]
 pub(crate) async fn list_dead_letters(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<Vec<EventDeadLetter>>> {
     authorize(&req, &kms).await?;
     let rows = kms
@@ -182,7 +182,7 @@ pub(crate) async fn list_dead_letters(
 pub(crate) async fn delete_dead_letter(
     req: HttpRequest,
     id: Path<String>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<SuccessResponse>> {
     authorize(&req, &kms).await?;
     if !kms.database.delete_event_dead_letter(&id).await? {

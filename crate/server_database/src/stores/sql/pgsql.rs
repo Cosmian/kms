@@ -2352,10 +2352,7 @@ impl PermissionsStore for PgPool {
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             // Housekeeping only: a failed purge must not lose the dead letter just written.
             if let Err(e) = client
-                .execute(
-                    pgsql_query("purge-event-dead-letters")?,
-                    &[&purge_before],
-                )
+                .execute(pgsql_query("purge-event-dead-letters")?, &[&purge_before])
                 .await
             {
                 tracing::warn!("Failed to purge old event dead letters: {e}");
