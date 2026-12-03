@@ -29,8 +29,7 @@ const PgpKeyCreateForm: React.FC = () => {
 
     useEffect(() => {
         try {
-            const w = wasm as unknown as { get_pgp_algorithms?: () => { value: string; label: string }[] };
-            const opts = w.get_pgp_algorithms ? w.get_pgp_algorithms() : [];
+            const opts = wasm.get_pgp_algorithms() as { value: string; label: string }[];
             setAlgoOptions(opts);
         } catch (e) {
             console.error("Error loading OpenPGP algorithms from WASM:", e);

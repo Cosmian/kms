@@ -12,6 +12,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -89,17 +90,25 @@
     <text class="nt" x="410" y="106" text-anchor="middle">Same key — two protocol versions</text>
     <rect x="289.7" y="129" width="240.6" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="410.0" y="140" text-anchor="middle">GetAttributeList(uid)  [v1.2 wire]</text>
+    <circle cx="118" cy="148" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="152" text-anchor="middle">1</text>
     <rect x="296.6" y="173" width="226.8" height="15" fill="#fff" fill-opacity=".92"/>
     <rect x="375.95" y="189" width="68.1" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="410.0" y="184" text-anchor="middle">[Unique Identifier, Object Type,</text>
     <text class="lbl" x="410.0" y="200" text-anchor="middle">…, Fresh]</text>
+    <circle cx="702" cy="208" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="212" text-anchor="middle">2</text>
     <text class="nt" x="242" y="262" text-anchor="middle">Always Sensitive absent</text>
     <rect x="424.7" y="285" width="240.6" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="545.0" y="296" text-anchor="middle">GetAttributeList(uid)  [v1.4 wire]</text>
+    <circle cx="388" cy="304" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="308" text-anchor="middle">3</text>
     <rect x="448.85" y="329" width="192.3" height="15" fill="#fff" fill-opacity=".92"/>
     <rect x="490.25" y="345" width="109.5" height="15" fill="#fff" fill-opacity=".92"/>
     <text class="lbl" x="545.0" y="340" text-anchor="middle">[… Fresh, Always Sensitive,</text>
     <text class="lbl" x="545.0" y="356" text-anchor="middle">Extractable, …]</text>
+    <circle cx="702" cy="364" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="368" text-anchor="middle">4</text>
     <text class="nt" x="515" y="418" text-anchor="middle">Always Sensitive present</text>
   </g>
 </svg>

@@ -61,7 +61,7 @@ async fn policy_app(
 ) -> impl Service<Request, Response = ServiceResponse<impl MessageBody>, Error = actix_web::Error> {
     test::init_service(
         App::new()
-            .app_data(Data::new(kms))
+            .app_data(Data::from(kms))
             .service(routes::kmip::kmip_2_1_json)
             .service(web::scope("/v1/crypto").service(routes::jose::create_key_handler))
             .service(web::scope("/v1/transit").service(routes::spire::transit::create_transit_key)),
@@ -282,7 +282,7 @@ async fn jose_crypto_operations_honour_kmip_policy() {
         .private_key_unique_identifier
         .to_string();
     let app = test::init_service(
-        App::new().app_data(Data::new(kms)).service(
+        App::new().app_data(Data::from(kms)).service(
             web::scope("/v1/crypto")
                 .service(routes::jose::sign_handler)
                 .service(routes::jose::verify_handler)

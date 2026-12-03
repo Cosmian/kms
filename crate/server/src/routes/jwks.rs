@@ -67,7 +67,7 @@ struct RawJwkSet {
 /// The handler is registered inside a `web::scope("/.well-known")` scope so the
 /// full request path is `/.well-known/jwks.json`.
 #[get("/jwks.json")]
-pub(crate) async fn get_jwks(req: HttpRequest, kms: Data<Arc<KMS>>) -> KResult<HttpResponse> {
+pub(crate) async fn get_jwks(req: HttpRequest, kms: Data<KMS>) -> KResult<HttpResponse> {
     info!("GET /.well-known/jwks.json");
 
     let (jwk_set, truncated) = Box::pin(build_jwk_set(&kms)).await?;

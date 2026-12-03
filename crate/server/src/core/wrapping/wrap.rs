@@ -638,6 +638,42 @@ async fn wrap_using_kms(
             "The wrapping key {wrapping_key_uid} is not active"
         )));
     }
+    // `wrap_and_cache` defaults the server KEK to AES-KWP, which cannot wrap with an RSA key.
+    // Only that exact default is rewritten, for a software RSA KEK without a configured
+    // algorithm: it wraps like `rsa-oaep`, with CKM_RSA_AES_KEY_WRAP (padding None, SHA-256),
+    // so objects larger than one OAEP block fit. Any other parameters are kept; a caller that
+    // sends exactly the default for the server KEK gets the same rewrite (it failed before).
+    let aes_kwp_default = CryptographicParameters {
+        block_cipher_mode: Some(BlockCipherMode::AESKeyWrapPadding),
+        ..CryptographicParameters::default()
+    };
+    let rsa_default_specification;
+    let key_wrapping_specification = if is_server_kek
+        && kms.params.key_wrapping_algorithm.is_none()
+        && wrapping_key
+            .object()
+            .key_block()
+            .is_ok_and(|kb| kb.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA))
+        && key_wrapping_specification
+            .encryption_key_information
+            .as_ref()
+            .and_then(|eki| eki.cryptographic_parameters.as_ref())
+            == Some(&aes_kwp_default)
+    {
+        let mut specification = key_wrapping_specification.clone();
+        if let Some(eki) = specification.encryption_key_information.as_mut() {
+            eki.cryptographic_parameters = Some(CryptographicParameters {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                padding_method: Some(PaddingMethod::None),
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..CryptographicParameters::default()
+            });
+        }
+        rsa_default_specification = specification;
+        &rsa_default_specification
+    } else {
+        key_wrapping_specification
+    };
 
     wrap_with_local_key(
         object,

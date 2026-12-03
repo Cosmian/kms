@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+#MISE description="Build the Atos PSIRT SBOM delivery (KMS_sbom.cdx.json + KMS_info.csv) of a released version, and optionally push it to main of PL-BYD-PSIRT/CYP-NonRestricted"
+#USAGE arg "<version>" help="Released KMS version, an existing git tag (e.g. 5.30.0)"
+#USAGE flag "--push" help="Clone the PSIRT repo, commit the delivery on its main branch and push it (the PSIRT repo has no per-product branches)"
+#USAGE flag "--ssh-key <ssh_key>" env="PSIRT_SSH_KEY" help="SSH private key with access to the PSIRT repo" default="~/.ssh/id_rsa_psirt"
+set -euo pipefail
+# shellcheck source=.mise/lib/common.sh
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+
+# Source of the constants below: Confluence "SBOM delivery" page (DRD space), KMS row.
+PSIRT_REPO="git@github.com:PL-BYD-PSIRT/CYP-NonRestricted.git"
+# The shipped default product: FIPS server, static OpenSSL.
+SOURCE_SBOM="sbom/server/fips/static/bom.cdx.json"
+PRODUCT_NAME="Eviden KMS"
+PRODUCT_OWNER="Emmanuel COSTE emmanuel.coste@atos.ai"
+PRODUCT_SECURITY_OFFICER="Emmanuel COSTE emmanuel.coste@atos.ai"
+DEVELOPERS="Emmanuel Coste, Thomas Ramahefasolo, Francois Colasdelanoue, Remy Francois, Hatem Mnaouer, Pauline Ramon"
+NOTIFICATION_RECIPIENTS="[Emmanuel COSTE|mailto:emmanuel.coste@atos.ai]"
+
+# shellcheck disable=SC2154  # usage_* are injected by mise from the #USAGE header
+version="${usage_version}"
+# shellcheck disable=SC2154
+ssh_key="${usage_ssh_key/#\~/$HOME}"
+
+require_cmd git
+require_cmd jq
+[[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || print_error "Version '${version}' must look like X.Y.Z"
+REPO_ROOT="$(get_repo_root)"
+git -C "${REPO_ROOT}" rev-parse -q --verify "refs/tags/${version}" >/dev/null ||
+  print_error "Tag ${version} not found (git fetch --tags)"
+
+PRODUCT_DIR="Data Protection/KMS/Eviden KMS ${version}"
+OUT_DIR="${REPO_ROOT}/target/psirt/${PRODUCT_DIR}"
+rm -rf -- "${OUT_DIR:?}"
+mkdir -p "${OUT_DIR}"
+
+# Committed SBOM at the tag: independent of the current checkout.
+git -C "${REPO_ROOT}" show "${version}:${SOURCE_SBOM}" >"${OUT_DIR}/KMS_sbom.cdx.json"
+found="$(jq -r '.bomFormat + " " + .metadata.component.version' "${OUT_DIR}/KMS_sbom.cdx.json")"
+[ "${found}" = "CycloneDX ${version}" ] || print_error "SBOM at tag ${version} reports version ${found}"
+# Tag SBOMs may predate the PSIRT fields: add them with the current enrichment step.
+"$(pick_python312)" "${REPO_ROOT}/.mise/scripts/sbom/enrich_psirt.py" --sbom "${OUT_DIR}/KMS_sbom.cdx.json"
+
+printf '"%s","%s",\n' \
+  "Product Name" "${PRODUCT_NAME}" \
+  "Product Version" "${version}" \
+  "Product Owner" "${PRODUCT_OWNER}" \
+  "Product Security Officer / CTO" "${PRODUCT_SECURITY_OFFICER}" \
+  "Developer(s)" "${DEVELOPERS}" \
+  "Notification Recipients" "${NOTIFICATION_RECIPIENTS}" >"${OUT_DIR}/KMS_info.csv"
+
+if [ "${usage_push:-false}" != "true" ]; then
+  print_success "PSIRT delivery built in ${OUT_DIR}"
+  exit 0
+fi
+
+[ -f "${ssh_key}" ] && [ -r "${ssh_key}" ] || print_error "SSH key ${ssh_key} is not a readable file"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf -- "${WORK_DIR:?}"' EXIT
+export GIT_SSH_COMMAND="ssh -i '${ssh_key}' -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15"
+git clone --depth 1 "${PSIRT_REPO}" "${WORK_DIR}/psirt" ||
+  print_error "Cannot clone ${PSIRT_REPO} with ${ssh_key}: request PSIRT access for this key"
+
+cd "${WORK_DIR}/psirt"
+git checkout main
+mkdir -p "${PRODUCT_DIR}"
+cp "${OUT_DIR}/KMS_sbom.cdx.json" "${OUT_DIR}/KMS_info.csv" "${PRODUCT_DIR}/"
+if [ -z "$(git status --porcelain -- "${PRODUCT_DIR}")" ]; then
+  print_success "Delivery for ${version} already up to date"
+  exit 0
+fi
+git add -- "${PRODUCT_DIR}"
+git commit -m "Add Eviden KMS ${version} SBOM"
+git push origin main
+print_success "PSIRT delivery for ${version} pushed on main"

@@ -12,6 +12,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -96,14 +97,26 @@
     <text class="nt" x="545" y="106" text-anchor="middle">Before CA compromise</text>
     <text class="lbl" x="545.0" y="140" text-anchor="middle">OCSP request for</text>
     <text class="lbl" x="545.0" y="156" text-anchor="middle">leaf certificate</text>
+    <circle cx="702" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="168" text-anchor="middle">1</text>
     <text class="lbl" x="545.0" y="200" text-anchor="middle">good</text>
+    <circle cx="388" cy="208" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="212" text-anchor="middle">2</text>
     <text class="lbl" x="275.0" y="244" text-anchor="middle">Revoke CA</text>
     <text class="lbl" x="275.0" y="260" text-anchor="middle">(reason: CA compromise)</text>
+    <circle cx="118" cy="268" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="272" text-anchor="middle">3</text>
     <text class="nt" x="545" y="322" text-anchor="middle">After CA compromise</text>
     <text class="lbl" x="545.0" y="356" text-anchor="middle">OCSP request for the</text>
     <text class="lbl" x="545.0" y="372" text-anchor="middle">same leaf certificate</text>
+    <circle cx="702" cy="380" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="384" text-anchor="middle">4</text>
     <text class="lbl" x="454.0" y="428">CA state is Compromised</text>
     <text class="lbl" x="454.0" y="444">cascade to every certificate it issued</text>
+    <circle cx="388" cy="424" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="428" text-anchor="middle">5</text>
     <text class="lbl" x="545.0" y="478" text-anchor="middle">revoked (reason: cACompromise)</text>
+    <circle cx="388" cy="486" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="490" text-anchor="middle">6</text>
   </g>
 </svg>

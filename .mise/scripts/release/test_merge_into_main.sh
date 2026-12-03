@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Exercise only disposable repositories: no remotes, protected branches or tags.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf -- "${WORK_DIR:?}"' EXIT
+
+# main = base + previous release commits; release/test diverges from base.
+setup_case() {
+  local scenario="$1"
+  mkdir "${WORK_DIR}/${scenario}"
+  cd "${WORK_DIR}/${scenario}"
+  git init -q -b main
+  git config user.name 'Release merge test'
+  git config user.email 'release-merge-test@example.invalid'
+  git config commit.gpgsign false
+  printf 'version = "1"\n' >Cargo.toml
+  printf 'base\n' >sbom.json
+  git add .
+  git commit -qm base
+  git branch release/test
+  printf 'version = "2"\n' >Cargo.toml
+  printf 'main sbom\n' >sbom.json
+  printf 'old\n' >only-on-main.txt
+  git add .
+  git commit -qm 'build: release 1'
+  if [[ "${scenario}" == hotfix ]]; then
+    printf 'hotfix\n' >hotfix.txt
+    git add .
+    git commit -qm 'fix: urgent hotfix'
+  fi
+  MAIN_HEAD="$(git rev-parse HEAD)"
+  git checkout -q release/test
+  printf 'version = "3"\n' >Cargo.toml
+  printf 'release sbom\n' >sbom.json
+  git add .
+  git commit -qm release
+  RELEASE_HEAD="$(git rev-parse HEAD)"
+  git checkout -q main
+}
+
+# (a) conflicting files + (b) main-only file: tree identical to release, two parents.
+setup_case generated-only
+bash "${SCRIPT_DIR}/merge_into_main.sh" release/test
+[[ "$(git rev-parse HEAD^1)" == "${MAIN_HEAD}" ]]
+[[ "$(git rev-parse HEAD^2)" == "${RELEASE_HEAD}" ]]
+git diff --exit-code HEAD release/test
+[[ ! -e only-on-main.txt ]]
+[[ -z "$(git status --porcelain)" ]]
+
+# (c) a non-release commit on main must fail loudly and leave main untouched.
+setup_case hotfix
+if bash "${SCRIPT_DIR}/merge_into_main.sh" release/test; then
+  echo 'ERROR: hotfix scenario unexpectedly succeeded' >&2
+  exit 1
+fi
+[[ "$(git rev-parse HEAD)" == "${MAIN_HEAD}" ]]
+[[ -z "$(git status --porcelain)" ]]
+printf 'Release main-merge regression checks passed.\n'
