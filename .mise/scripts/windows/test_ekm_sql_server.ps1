@@ -24,9 +24,11 @@ $ProgressPreference = "SilentlyContinue"
 
 # -- Configuration ------------------------------------------------------------
 
-# Branch, tag or commit of Cosmian/ekm_sql_server to test. Track `main` so provider
-# regressions surface here; pin a tag or SHA if unrelated provider changes turn builds red.
-$EkmRef = "main"
+# Commit of Cosmian/ekm_sql_server (branch, tag or SHA also work) to test. Pinned, so that a
+# change merged into the provider's `main` cannot turn KMS builds red. Bump it deliberately,
+# in a PR that shows this unit green: the provider's own CI is a build only.
+# Pin: main after PR #8 (suite fixed for 0.2.0, shared tokio runtime, key activation).
+$EkmRef = "f0286be8a401e9b51f60fe1f7a5f55f586f42a67"
 $EkmRepoUrl = "https://github.com/Cosmian/ekm_sql_server"
 
 # SQL Server 2022 Developer edition (has the Enterprise EKM feature; free for dev/test).
