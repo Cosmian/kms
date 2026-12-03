@@ -48,6 +48,7 @@ The **Eviden KMS** is a high-performance, [**source available**](https://github.
     - [Mysql Enterprise](./integrations/databases/mysql.md)
     - [Microsoft SQL Server External (EKM)](./integrations/databases/ms_sql_server.md)
     - [PostgreSQL (Percona)](./integrations/databases/percona.md)
+    - [ScyllaDB](./integrations/databases/scylladb.md)
     - [EDB Postgres Advanced Server TDE](./integrations/databases/edb_postgres_tde.md)
     - [SAP ASE TDE](./integrations/databases/sap_ase_tde.md)
     - [IBM Db2 LUW TDE](./integrations/databases/ibm_db2_luw_tde.md)

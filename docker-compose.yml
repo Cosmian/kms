@@ -777,6 +777,10 @@ services:
   curl:
     image: curlimages/curl:8.10.1
     profiles: [images]
+  scylladb:
+    # ScyllaDB: KMIP encryption at rest runs in the public image without a licence key.
+    image: scylladb/scylla:2026.1.16
+    profiles: [images]
   percona-pg-tde:
     # PostgreSQL 17 + pg_tde (percona/percona-server-postgresql is not published on Docker Hub).
     image: percona/percona-distribution-postgresql:17

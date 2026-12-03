@@ -158,6 +158,7 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 | `test:interop:kmip-go` | non-fips | KMIP 1.0–1.4 compliance tests (ovh/kmip-go) |
 | `test:interop:jose` | non-fips | JOSE REST API + jwcrypto interoperability |
 | `test:interop:edb-tde` | non-fips | EDB TDE KMIP compliance |
+| `test:interop:scylladb` | fips | ScyllaDB encryption at rest (table + commitlog) against the KMS over KMIP |
 | `test:interop:percona-pg-tde` | fips | Percona PostgreSQL 17 `pg_tde` against the KMS over KMIP (table encryption, key retrieval after restart) |
 | `test:pkg:docker` | fips | Docker image smoke tests |
 | `test:pkg:docker-scan` | fips | Syft SBOM + Grype scan of a Docker image, `Cargo.lock` and `ui/pnpm-lock.yaml` (fails on fixable High/Critical) |
