@@ -871,6 +871,11 @@ retry_initial_delay_ms = 1000
 request_timeout_seconds = 10
 # Days a dead letter (event that could not be delivered) is kept.
 dead_letter_retention_days = 30
+# Warn this many days before an active certificate expires: one `expiring` event per
+# certificate and threshold (see `GET /certificates` to list them).
+certificate_expiry_warning_days = [30, 7, 1]
+# Hours between two certificate expiry scans; 0 disables the scan.
+certificate_expiry_scan_hours = 24
 ```
 
 ---

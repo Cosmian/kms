@@ -339,6 +339,24 @@ fn configure_events(theme: &ColorfulTheme) -> KResult<EventsConfig> {
         .interact_text()
         .prompt_err()?;
     let webhook = webhook.trim();
+    let defaults = EventsConfig::default();
+    let warning_days: String = Input::with_theme(theme)
+        .with_prompt("Days before expiry at which a certificate warning is sent (comma-separated)")
+        .default("30,7,1".to_owned())
+        .validate_with(|days: &String| {
+            days.split(',')
+                .map(|d| d.trim().parse::<u32>())
+                .collect::<Result<Vec<_>, _>>()
+                .map(|_| ())
+                .map_err(|e| format!("expected a list of whole days: {e}"))
+        })
+        .interact_text()
+        .prompt_err()?;
+    let scan_hours: u32 = Input::with_theme(theme)
+        .with_prompt("Hours between two certificate expiry scans (0 disables the scan)")
+        .default(defaults.events_certificate_expiry_scan_hours)
+        .interact_text()
+        .prompt_err()?;
 
     Ok(EventsConfig {
         events_enable: true,
@@ -348,7 +366,12 @@ fn configure_events(theme: &ColorfulTheme) -> KResult<EventsConfig> {
         } else {
             vec![webhook.to_owned()]
         },
-        ..EventsConfig::default()
+        events_certificate_expiry_warning_days: warning_days
+            .split(',')
+            .filter_map(|d| d.trim().parse().ok())
+            .collect(),
+        events_certificate_expiry_scan_hours: scan_hours,
+        ..defaults
     })
 }
 

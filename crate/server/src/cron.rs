@@ -5,7 +5,10 @@ use tokio::sync::oneshot;
 
 use crate::core::{
     KMS,
-    operations::{dispatch_renewal_warnings, run_auto_rotation},
+    operations::{
+        certificate_expiry::run_certificate_expiry_scan, dispatch_renewal_warnings,
+        run_auto_rotation,
+    },
 };
 
 const CLUSTER_HEARTBEAT_INTERVAL_SECS: u64 = 5;
@@ -226,6 +229,55 @@ pub fn spawn_auto_rotation_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
                     }
                     _ = &mut shutdown_rx => {
                         debug!("[auto-rotate-cron] Shutdown signal received; stopping cron thread");
+                        break;
+                    }
+                }
+            }
+        });
+    });
+
+    shutdown_tx
+}
+
+/// Spawn a background thread that periodically publishes the certificate expiry warnings
+/// (`--events-certificate-expiry-scan-hours`). A scan runs on one node of a cluster and in the
+/// leader region only: it publishes events and records the scan time in the database.
+///
+/// Returns a `oneshot::Sender<()>` that cleanly stops the thread when sent.
+pub fn spawn_certificate_expiry_cron(
+    kms: Arc<KMS>,
+    interval: std::time::Duration,
+) -> oneshot::Sender<()> {
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+
+    std::thread::spawn(move || {
+        let rt = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(e) => {
+                warn!("[certificate-expiry] Failed to build runtime, no expiry scan: {e}");
+                return;
+            }
+        };
+
+        rt.block_on(async move {
+            let mut interval = tokio::time::interval(interval);
+            let mut shutdown_rx = shutdown_rx;
+            loop {
+                tokio::select! {
+                    _ = interval.tick() => {
+                        if is_follower_region(&kms) {
+                            debug!("[certificate-expiry] Skipping the scan on follower region");
+                            continue;
+                        }
+                        run_with_cluster_lock(&kms, "certificate-expiry", || async {
+                            run_certificate_expiry_scan(&kms).await;
+                        }).await;
+                    }
+                    _ = &mut shutdown_rx => {
+                        debug!("[certificate-expiry] Shutdown signal received; stopping");
                         break;
                     }
                 }

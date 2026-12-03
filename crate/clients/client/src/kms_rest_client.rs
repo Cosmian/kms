@@ -24,6 +24,7 @@ use cosmian_kms_client_utils::reexport::{
         Access, AccessRightsObtainedResponse, ObjectOwnedResponse, SuccessResponse,
         UserAccessResponse,
     },
+    cosmian_kms_access::certificates::{CertificatePage, ListCertificatesQuery},
     cosmian_kms_access::events::{
         CreateEventSubscription, CreatedEventSubscription, EventDeadLetter, EventSubscription,
     },
@@ -837,6 +838,14 @@ impl KmsClient {
     ) -> Result<CreatedEventSubscription, KmsClientError> {
         self.post_no_ttlv("/events/subscriptions", Some(subscription))
             .await
+    }
+
+    /// List the certificates visible to the caller, soonest expiry first (`GET /certificates`).
+    pub async fn list_certificates(
+        &self,
+        query: &ListCertificatesQuery,
+    ) -> Result<CertificatePage, KmsClientError> {
+        self.get_no_ttlv("/certificates", Some(query)).await
     }
 
     /// List the event notification subscriptions (Crypto Officers only).

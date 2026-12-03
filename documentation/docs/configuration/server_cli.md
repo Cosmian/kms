@@ -1117,6 +1117,21 @@ Options:
           [env: KMS_EVENTS_DEAD_LETTER_RETENTION_DAYS=]
           [default: 30]
 
+      --events-certificate-expiry-warning-days <EVENTS_CERTIFICATE_EXPIRY_WARNING_DAYS>
+          Warn this many days (comma-separated, each a threshold) before an active certificate
+          expires: one `expiring` event per certificate and threshold, published by the
+          certificate expiry scan.
+
+          [env: KMS_EVENTS_CERTIFICATE_EXPIRY_WARNING_DAYS=]
+          [default: 30,7,1]
+
+      --events-certificate-expiry-scan-hours <EVENTS_CERTIFICATE_EXPIRY_SCAN_HOURS>
+          Hours between two certificate expiry scans; 0 disables the scan (the discovery
+          endpoint `GET /certificates` stays available).
+
+          [env: KMS_EVENTS_CERTIFICATE_EXPIRY_SCAN_HOURS=]
+          [default: 24]
+
       --crl-default-validity-days <CRL_DEFAULT_VALIDITY_DAYS>
           Default CRL validity period in days for CA certificates managed by this server.
 

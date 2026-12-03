@@ -42,6 +42,9 @@ const QUEUE_CAPACITY: usize = 4096;
 /// Minimal length of `--events-signing-secret`, in bytes.
 const MIN_SIGNING_SECRET_BYTES: usize = 32;
 
+/// Largest `--events-certificate-expiry-warning-days` threshold.
+const MAX_EXPIRY_WARNING_DAYS: u32 = 3650;
+
 /// An event to publish. Fields left `None` are filled from the database by the dispatcher.
 pub(crate) struct EventDraft {
     pub(crate) event_type: EventType,
@@ -242,6 +245,20 @@ pub(crate) fn resolve_params(conf: &EventsConfig) -> KResult<Option<EventsParams
     for url in &conf.events_webhook_urls {
         validate_webhook_url(url, conf.events_allow_insecure_targets)?;
     }
+    let mut warning_days = conf.events_certificate_expiry_warning_days.clone();
+    warning_days.sort_unstable();
+    warning_days.dedup();
+    if conf.events_certificate_expiry_scan_hours > 0
+        && (warning_days.is_empty()
+            || warning_days
+                .iter()
+                .any(|d| !(1..=MAX_EXPIRY_WARNING_DAYS).contains(d)))
+    {
+        return Err(KmsError::InvalidRequest(format!(
+            "--events-certificate-expiry-warning-days needs at least one threshold, each between 1 \
+             and {MAX_EXPIRY_WARNING_DAYS} days"
+        )));
+    }
     Ok(Some(EventsParams {
         signing_secret,
         webhook_urls: conf.events_webhook_urls.clone(),
@@ -251,6 +268,10 @@ pub(crate) fn resolve_params(conf: &EventsConfig) -> KResult<Option<EventsParams
         request_timeout: std::time::Duration::from_secs(conf.events_request_timeout_seconds),
         dead_letter_retention: std::time::Duration::from_secs(
             u64::from(conf.events_dead_letter_retention_days) * 86_400,
+        ),
+        certificate_expiry_warning_days: warning_days,
+        certificate_expiry_scan_interval: std::time::Duration::from_secs(
+            u64::from(conf.events_certificate_expiry_scan_hours) * 3600,
         ),
     }))
 }
@@ -337,6 +358,22 @@ mod tests {
         bad(&|c| c.events_signing_secret = Some("ab".repeat(8)));
         bad(&|c| c.events_signing_secret = Some("zz".repeat(32)));
         bad(&|c| c.events_max_attempts = 0);
+        bad(&|c| c.events_certificate_expiry_warning_days = vec![]);
+        bad(&|c| c.events_certificate_expiry_warning_days = vec![30, 0]);
+        bad(&|c| c.events_certificate_expiry_warning_days = vec![MAX_EXPIRY_WARNING_DAYS + 1]);
+        let mut unordered = valid.clone();
+        unordered.events_certificate_expiry_warning_days = vec![7, 30, 7, 1];
+        assert_eq!(
+            resolve_params(&unordered)
+                .unwrap()
+                .unwrap()
+                .certificate_expiry_warning_days,
+            vec![1, 7, 30]
+        );
+        let mut no_scan = valid.clone();
+        no_scan.events_certificate_expiry_warning_days = vec![];
+        no_scan.events_certificate_expiry_scan_hours = 0;
+        assert!(resolve_params(&no_scan).unwrap().is_some());
         bad(&|c| c.events_webhook_urls = vec!["http://example.com/hook".to_owned()]);
         bad(&|c| c.events_webhook_urls = vec!["https://169.254.169.254/latest".to_owned()]);
         bad(&|c| c.events_webhook_urls = vec!["https://user:pw@example.com/hook".to_owned()]);

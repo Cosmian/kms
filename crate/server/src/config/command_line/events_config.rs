@@ -93,6 +93,30 @@ pub struct EventsConfig {
     )]
     #[serde(rename = "dead_letter_retention_days")]
     pub events_dead_letter_retention_days: u32,
+
+    /// Warn this many days (comma-separated, each a threshold) before an active certificate
+    /// expires: one `expiring` event per certificate and threshold, published by the
+    /// certificate expiry scan.
+    #[clap(
+        long = "events-certificate-expiry-warning-days",
+        env = "KMS_EVENTS_CERTIFICATE_EXPIRY_WARNING_DAYS",
+        value_delimiter = ',',
+        default_value = "30,7,1",
+        verbatim_doc_comment
+    )]
+    #[serde(rename = "certificate_expiry_warning_days")]
+    pub events_certificate_expiry_warning_days: Vec<u32>,
+
+    /// Hours between two certificate expiry scans; 0 disables the scan (the discovery
+    /// endpoint `GET /certificates` stays available).
+    #[clap(
+        long = "events-certificate-expiry-scan-hours",
+        env = "KMS_EVENTS_CERTIFICATE_EXPIRY_SCAN_HOURS",
+        default_value = "24",
+        verbatim_doc_comment
+    )]
+    #[serde(rename = "certificate_expiry_scan_hours")]
+    pub events_certificate_expiry_scan_hours: u32,
 }
 
 impl Default for EventsConfig {
@@ -106,6 +130,8 @@ impl Default for EventsConfig {
             events_retry_initial_delay_ms: 1000,
             events_request_timeout_seconds: 10,
             events_dead_letter_retention_days: 30,
+            events_certificate_expiry_warning_days: vec![30, 7, 1],
+            events_certificate_expiry_scan_hours: 24,
         }
     }
 }

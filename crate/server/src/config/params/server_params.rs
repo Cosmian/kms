@@ -531,6 +531,10 @@ pub struct EventsParams {
     pub request_timeout: Duration,
     /// How long a dead letter is kept.
     pub dead_letter_retention: Duration,
+    /// Days before expiry at which a certificate warning is published, ascending.
+    pub certificate_expiry_warning_days: Vec<u32>,
+    /// Interval of the certificate expiry scan; zero disables it.
+    pub certificate_expiry_scan_interval: Duration,
 }
 
 impl fmt::Debug for EventsParams {
