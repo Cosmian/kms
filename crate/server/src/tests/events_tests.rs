@@ -477,7 +477,7 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
         ($kms:expr) => {
             actix_web::test::init_service(
                 actix_web::App::new()
-                    .app_data(Data::new($kms.clone()))
+                    .app_data(Data::from($kms.clone()))
                     .service(routes::create_subscription)
                     .service(routes::list_subscriptions)
                     .service(routes::delete_subscription),
