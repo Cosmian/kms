@@ -26,7 +26,7 @@ $ProgressPreference = "SilentlyContinue"
 
 # Branch, tag or commit of Cosmian/ekm_sql_server to test. Track `main` so provider
 # regressions surface here; pin a tag or SHA if unrelated provider changes turn builds red.
-$EkmRef = "ci/parameterised-integration-tests"  # TODO: debug — remove before shipping (restore "main" once ekm_sql_server PR #6 is merged)
+$EkmRef = "main"
 $EkmRepoUrl = "https://github.com/Cosmian/ekm_sql_server"
 
 # SQL Server 2022 Developer edition (has the Enterprise EKM feature; free for dev/test).
