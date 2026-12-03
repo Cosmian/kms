@@ -466,8 +466,9 @@ server_url = "$KMS_URL"
             $kspRsa = New-Object System.Security.Cryptography.RSACng($kspKey)
 
             # Public side: the KSP's own NCryptExportKey blob imported into the software KSP.
-            $blob = $kspKey.Export([System.Security.Cryptography.CngKeyBlobFormat]::GenericPublicBlob)
-            $pubKey = [System.Security.Cryptography.CngKey]::Import($blob, [System.Security.Cryptography.CngKeyBlobFormat]::GenericPublicBlob)
+            $rsaPubFormat = New-Object System.Security.Cryptography.CngKeyBlobFormat("RSAPUBLICBLOB")
+            $blob = $kspKey.Export($rsaPubFormat)
+            $pubKey = [System.Security.Cryptography.CngKey]::Import($blob, $rsaPubFormat)
             $pubRsa = New-Object System.Security.Cryptography.RSACng($pubKey)
 
             $plain = New-Object byte[] 32
