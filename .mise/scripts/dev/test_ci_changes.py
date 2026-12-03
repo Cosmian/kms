@@ -44,7 +44,10 @@ WINDOWS_PLATFORM = {
     'windows-cng-ksp',
     'windows-hsm-idemia',
     'windows-est',
+    'windows-ekm-sql-server',
 }
+# Runs on KMIP wire, operation, crypto, access, interface and database-store changes: the provider drives them.
+EKM = {'windows-ekm-sql-server'}
 STRICT = {
     'cargo-clippy',
     'cargo-machete',
@@ -171,6 +174,7 @@ FULL_SUITES = [
     *leg('windows-cng-ksp', **WIN),
     *leg('windows-hsm-idemia', 'non-fips', 'fips', timeout=120, **WIN),
     *leg('windows-est', timeout=60, **WIN),
+    *leg('windows-ekm-sql-server', timeout=90, **WIN),
 ]
 
 
@@ -187,6 +191,7 @@ LEG_ACTIONS = {
     'pki-macos',
     'windows-cargo-test',
     'windows-cng-ksp',
+    'windows-ekm-sql-server',
     'windows-est',
     'windows-hsm-idemia',
     'windows-ui',
@@ -249,7 +254,7 @@ class Ui(unittest.TestCase):
 class RustCoreCrates(unittest.TestCase):
     def test_server_operation(self) -> None:
         self.assertEqual(
-            run('crate/server/src/core/operations/encrypt.rs'), SERVER_WIDE
+            run('crate/server/src/core/operations/encrypt.rs'), SERVER_WIDE | EKM
         )
 
     def test_server_test_file_runs_the_workspace_tests(self) -> None:
@@ -260,14 +265,17 @@ class RustCoreCrates(unittest.TestCase):
         )
 
     def test_crypto(self) -> None:
-        self.assertEqual(run('crate/crypto/src/openssl/mod.rs'), SERVER_WIDE)
+        self.assertEqual(run('crate/crypto/src/openssl/mod.rs'), SERVER_WIDE | EKM)
 
     def test_kmip_runs_only_kmip_interop_clients(self) -> None:
-        self.assertEqual(run('crate/kmip/src/lib.rs'), SERVER_WIDE | KMIP_INTEROP)
+        self.assertEqual(
+            run('crate/kmip/src/lib.rs'), SERVER_WIDE | KMIP_INTEROP | EKM
+        )
 
     def test_kmip_endpoint(self) -> None:
         self.assertEqual(
-            run('crate/server/src/routes/kmip/mod.rs'), SERVER_WIDE | KMIP_INTEROP
+            run('crate/server/src/routes/kmip/mod.rs'),
+            SERVER_WIDE | KMIP_INTEROP | EKM,
         )
 
     def test_kmip_socket_server_runs_mongodb_interop(self) -> None:
@@ -293,7 +301,7 @@ class Database(unittest.TestCase):
     def test_shared_sql_runs_every_backend(self) -> None:
         self.assertEqual(
             run('crate/server_database/src/stores/sql/query.sql'),
-            (SERVER_WIDE | DB_LEGS)
+            (SERVER_WIDE | DB_LEGS | EKM)
             - {'cargo-clippy', 'cargo-machete'},  # SQL is not Rust source
         )
 
@@ -648,7 +656,7 @@ class Matrices(unittest.TestCase):
     def test_everything_runs_every_leg_in_toml_order(self) -> None:
         for legs in (self.legs([]), self.everything('pull_request')):
             self.assertEqual(legs, FULL_SUITES)
-            self.assertEqual(len(legs), 69)
+            self.assertEqual(len(legs), 70)
 
     def test_no_nix_legs_come_runner_major(self) -> None:
         legs = [g for g in FULL_SUITES if g['suite'] == 'no-nix']
@@ -724,7 +732,7 @@ class Matrices(unittest.TestCase):
     def test_nightly_runs_every_unit(self) -> None:
         legs = self.everything('schedule')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 74)
+        self.assertEqual(len(legs), 75)
         self.assertEqual(suites, set(EVERYTHING))
         self.assertEqual(
             [g['lock'] for g in legs if g['suite'].startswith('hsm:')],
@@ -734,19 +742,19 @@ class Matrices(unittest.TestCase):
     def test_tag_runs_the_real_publish_instead_of_the_dry_run(self) -> None:
         legs = self.everything('tag')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 73)
+        self.assertEqual(len(legs), 74)
         self.assertEqual(suites, set(EVERYTHING) - {'cargo-publish-dry-run'})
         self.assertIn('xks-remote', suites)
 
     def test_dispatch_runs_every_leg(self) -> None:
         legs = self.everything('workflow_dispatch')
-        self.assertEqual(len(legs), 74)
+        self.assertEqual(len(legs), 75)
         self.assertEqual({g['suite'] for g in legs}, set(EVERYTHING))
 
     def test_nightly_of_a_fork_repository(self) -> None:
         legs = self.everything('schedule', secrets=False)
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 69)
+        self.assertEqual(len(legs), 70)
         self.assertFalse(suites & {'cloud', 'hsm:crypt2pay', 'hsm:proteccio'})
         self.assertTrue(suites >= {'cargo-publish-dry-run', 'windows-est'})
 
@@ -865,7 +873,10 @@ class FailSafe(unittest.TestCase):
             run('test_data'),
             EVERYTHING
             - {'cargo-clippy', 'cargo-machete'}
-            - (WINDOWS_PLATFORM - {'windows-ui', 'windows-cng-ksp'}),
+            - (
+                WINDOWS_PLATFORM
+                - {'windows-ui', 'windows-cng-ksp', 'windows-ekm-sql-server'}
+            ),
         )
         self.assertTrue({'cargo-machete', 'cargo-clippy'}.isdisjoint(run('test_data')))
         for (
@@ -879,9 +890,11 @@ class FailSafe(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn(unit, run(path))
         self.assertIn('db:sqlite', run('pkg/kms.toml'))
-        for path in ('Cargo.toml', 'crate/crypto/build.rs'):
-            with self.subTest(path=path):
-                self.assertEqual(run(path), EVERYTHING - WINDOWS_PLATFORM)
+        self.assertEqual(run('Cargo.toml'), EVERYTHING - WINDOWS_PLATFORM)
+        # crate/crypto/ is also an input of the EKM SQL Server unit.
+        self.assertEqual(
+            run('crate/crypto/build.rs'), EVERYTHING - (WINDOWS_PLATFORM - EKM)
+        )
         for path in (
             'mise.toml',
             '.mise/lib/common.sh',
@@ -909,7 +922,7 @@ class MixedChanges(unittest.TestCase):
     def test_core_plus_ui_is_server_wide_plus_ui(self) -> None:
         self.assertEqual(
             run('crate/crypto/src/lib.rs', 'ui/src/App.tsx'),
-            SERVER_WIDE | {'ui', 'windows-ui'},
+            SERVER_WIDE | EKM | {'ui', 'windows-ui'},
         )
 
 
@@ -964,6 +977,7 @@ UNIT_SAMPLES = {
     'windows-cng-ksp': '.mise/scripts/windows/test_cng_ksp.ps1',
     'windows-hsm-idemia': '.mise/scripts/windows/test_hsm_idemia.ps1',
     'windows-est': '.mise/scripts/windows/test_est_windows.ps1',
+    'windows-ekm-sql-server': '.mise/scripts/windows/test_ekm_sql_server.ps1',
 }
 
 
@@ -1376,7 +1390,7 @@ class Main(unittest.TestCase):
     def test_nightly_never_reads_the_diff_and_runs_xks(self) -> None:
         text, legs = self.run_all('--event', 'schedule')
         self.assertIn('not a pull request: run everything', text)
-        self.assertEqual(len(legs), 74)
+        self.assertEqual(len(legs), 75)
         self.assertIn('xks-remote', {g['suite'] for g in legs})
         self.assertIn('RUN  hsm:proteccio', text)
         self.assertIn('RUN  xks-remote', text)
@@ -1384,14 +1398,14 @@ class Main(unittest.TestCase):
     def test_nightly_without_secrets_keeps_windows_but_not_upstream_units(self) -> None:
         _, legs = self.run_all('--event', 'schedule', '--no-secrets')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 69)
+        self.assertEqual(len(legs), 70)
         self.assertIn('windows-cargo-test', suites)
         self.assertFalse(suites & {'cloud', 'hsm:crypt2pay', 'hsm:proteccio'})
 
     def test_tag_and_dispatch_runs(self) -> None:
         _, tag = self.run_all('--event', 'tag')
         _, dispatch = self.run_all('--event', 'workflow_dispatch')
-        self.assertEqual((len(tag), len(dispatch)), (73, 74))
+        self.assertEqual((len(tag), len(dispatch)), (74, 75))
 
     def test_fork_pr_without_secrets_drops_cloud_and_windows(self) -> None:
         self.run_main(

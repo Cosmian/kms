@@ -537,6 +537,22 @@ runners = ["windows-2022"]
 timeout = 60
 no-fork-pr = true
 
+[units.windows-ekm-sql-server]
+strict = true
+sets = ["windows"]
+files = '''
+  ^crate/server/src/(routes/kmip/|core/operations/|middlewares/|config/command_line/tls_config\.rs$)
+| ^crate/(kmip|crypto|access|interfaces)/
+| ^crate/server_database/(?!src/stores/(redis|audit)/|src/stores/sql/(mysql\.rs|pgsql\.rs|pgsql_object_state_events\.sql|query_mysql\.sql)$)  # the test KMS runs on SQLite
+| ^crate/server/src/tests/ekm_provider\.rs$
+| ^test_data$  # submodule pointer: holds the mTLS fixture ekm_sql_server_mtls.toml and the client certificates
+| ^\.mise/scripts/windows/test_ekm_sql_server\.ps1$
+'''
+setup = "windows"
+runners = ["windows-2022"]
+timeout = 90
+no-fork-pr = true
+
 # docker-compose.yml: a change that stays inside service blocks runs only the units listed here for those services.
 # A change outside the service blocks (x- anchors, volumes, networks), in a service not listed here, or a file
 # added or deleted, stays in `full` (runs everything). List only services whose consumers are all known.

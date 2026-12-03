@@ -465,6 +465,10 @@ target = "finalize_config.ps1"
 src = "../../pkg/windows/remove_path_entry.ps1"
 target = "remove_path_entry.ps1"
 
+[[package.metadata.packager.resources]]
+src = "../../pkg/windows/add_path_entry.ps1"
+target = "add_path_entry.ps1"
+
 # UI dist files (from project-root ui/dist/)
 [[package.metadata.packager.resources]]
 src = "../../ui/dist"
