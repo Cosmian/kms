@@ -10,6 +10,7 @@ import { ActionResponse } from "../../components/common/ActionResponse";
 interface SplitKeyFormData {
     keyId?: string;
     shareCount: number;
+    threshold?: number;
 }
 
 type CreateSymKeyResponse = {
@@ -26,9 +27,11 @@ const SplitKeyForm: React.FC = () => {
     const { t } = useTranslation("actions");
     const [form] = Form.useForm<SplitKeyFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
+    const shareCount = Form.useWatch("shareCount", form);
 
     const onFinish = async (values: SplitKeyFormData) => {
         const n = values.shareCount ?? 2;
+        const threshold = values.threshold ?? n;
 
         await execute(async () => {
             // ── Step 1: Transparently create an AES-256 symmetric key ──────────
@@ -49,7 +52,7 @@ const SplitKeyForm: React.FC = () => {
             const createdKeyId = symResp.UniqueIdentifier;
 
             // ── Step 2: Split the newly created key ────────────────────────────
-            const splitReq = buildCreateSplitKeyRequest(createdKeyId, n);
+            const splitReq = buildCreateSplitKeyRequest(createdKeyId, n, threshold);
             let splitRespStr: string | null;
             try {
                 splitRespStr = await sendKmipRequest(splitReq, serverUrl);
@@ -116,6 +119,20 @@ const SplitKeyForm: React.FC = () => {
                             rules={[{ required: true, message: t("splitKey.shareCountRequired") }]}
                         >
                             <InputNumber min={2} max={20} data-testid="split-key-share-count-input" style={{ width: 120 }} />
+                        </Form.Item>
+
+                        <Form.Item
+                            name="threshold"
+                            label={t("splitKey.thresholdLabel")}
+                            tooltip={t("splitKey.thresholdTooltip")}
+                        >
+                            <InputNumber
+                                min={2}
+                                max={shareCount}
+                                placeholder={String(shareCount ?? 2)}
+                                data-testid="split-key-threshold-input"
+                                style={{ width: 120 }}
+                            />
                         </Form.Item>
                     </Card>
 

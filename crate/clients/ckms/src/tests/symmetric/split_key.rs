@@ -152,18 +152,14 @@ async fn test_join_split_key_with_missing_share_fails() -> CosmianResult<()> {
     Ok(())
 }
 
-/// SK-4: Requesting a polynomial method that is not yet implemented must fail
-/// with a clear `NotSupported` error — NOT silently execute XOR.
+/// SK-4: Polynomial methods the server does not implement (GF(2^16), prime field) are
+/// rejected by the CLI — NOT silently mapped to XOR.
 #[tokio::test]
-async fn test_create_split_key_polynomial_method_is_not_supported() -> CosmianResult<()> {
+async fn test_create_split_key_unsupported_polynomial_method_is_rejected() -> CosmianResult<()> {
     let ctx = start_default_test_kms_server().await;
     let conf = owner_config(ctx);
 
     let key_id = create_symmetric_key(&conf, &[])?;
-
-    // The CLI only accepts "xor"; requesting a polynomial method requires
-    // bypassing the CLI and calling the server directly via the HTTP client.
-    // We test this via the CLI error path for an unknown method string.
     let stderr = run_ckms_expect_error(
         &conf,
         &[
@@ -173,12 +169,106 @@ async fn test_create_split_key_polynomial_method_is_not_supported() -> CosmianRe
             "--key-id",
             &key_id,
             "--method",
-            "polynomial-gf28",
+            "polynomial-gf216",
         ],
     )?;
     assert!(
-        stderr.contains("unknown split key method") || stderr.contains("Accepted: xor"),
+        stderr.contains("unknown split key method") && stderr.contains("polynomial-gf28"),
         "expected method rejection, got: {stderr}"
+    );
+
+    Ok(())
+}
+
+/// SK-4b: Shamir 2-of-3 via `--parts`/`--threshold`: any 2 shares rebuild the key,
+/// and fewer than the threshold are refused.
+#[tokio::test]
+async fn test_create_split_key_shamir_2_of_3_and_join() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+
+    let key_id = create_symmetric_key(&conf, &[])?;
+    // `--threshold` below the share count selects Shamir sharing without `--method`.
+    let shares = create_split_key(&conf, &key_id, 3, &["--threshold", "2"])?;
+    assert_eq!(shares.len(), 3, "expected 3 shares, got: {shares:?}");
+
+    for pair in [[0, 1], [0, 2], [1, 2]] {
+        let subset: Vec<String> = pair
+            .iter()
+            .filter_map(|&i| shares.get(i).cloned())
+            .collect();
+        join_split_key(&conf, &subset, &[])?;
+    }
+    join_split_key(&conf, &shares, &[])?;
+
+    // 3-of-5 explicitly with `--method polynomial-gf28`: two shares are not enough.
+    let other_key_id = create_symmetric_key(&conf, &[])?;
+    let shares = create_split_key(
+        &conf,
+        &other_key_id,
+        5,
+        &["--threshold", "3", "--method", "polynomial-gf28"],
+    )?;
+    let first = shares.first().expect("at least one share");
+    let second = shares.get(1).expect("at least two shares");
+    let stderr = run_ckms_expect_error(&conf, &["sym", "keys", "join-split-key", first, second])?;
+    assert!(
+        stderr.contains("requires between 3 and 5"),
+        "expected threshold error, got: {stderr}"
+    );
+
+    // The `--parts` alias, the `-t` short flag and the long method name.
+    let third_key_id = create_symmetric_key(&conf, &[])?;
+    let stdout = run_ckms(
+        &conf,
+        &[
+            "sym",
+            "keys",
+            "create-split-key",
+            "--key-id",
+            &third_key_id,
+            "--parts",
+            "3",
+            "-t",
+            "2",
+            "--method",
+            "polynomial-sharing-gf28",
+        ],
+    )?;
+    assert!(
+        stdout.contains("any 2 of them reconstruct the key"),
+        "unexpected summary: {stdout}"
+    );
+
+    Ok(())
+}
+
+/// SK-4c: XOR is n-of-n; an explicit XOR with a lower threshold is refused.
+#[tokio::test]
+async fn test_create_split_key_xor_with_threshold_below_parts_fails() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+
+    let key_id = create_symmetric_key(&conf, &[])?;
+    let stderr = run_ckms_expect_error(
+        &conf,
+        &[
+            "sym",
+            "keys",
+            "create-split-key",
+            "--key-id",
+            &key_id,
+            "--total-parts",
+            "3",
+            "--threshold",
+            "2",
+            "--method",
+            "xor",
+        ],
+    )?;
+    assert!(
+        stderr.contains("XOR split_key_method requires threshold"),
+        "expected XOR threshold error, got: {stderr}"
     );
 
     Ok(())

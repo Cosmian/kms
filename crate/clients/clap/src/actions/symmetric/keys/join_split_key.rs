@@ -11,7 +11,7 @@ use crate::{
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
-/// Reconstruct a key from split-key shares using XOR-based split knowledge.
+/// Reconstruct a key from split-key shares (XOR n-of-n or Shamir M-of-N).
 ///
 /// Provide at least `threshold` share UIDs (the minimum number of shares required to
 /// reconstruct the key). The reconstructed key is stored as a new managed object and

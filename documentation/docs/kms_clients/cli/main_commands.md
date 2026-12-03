@@ -5464,9 +5464,9 @@ Create, destroy, import, export, split and join symmetric keys
 
 **`create`** [[31.1.2]](#3112-ckms-sym-keys-create)  Create a new symmetric key
 
-**`create-split-key`** [[31.1.3]](#3113-ckms-sym-keys-create-split-key)  Split an existing symmetric key into multiple shares using XOR-based split knowledge.
+**`create-split-key`** [[31.1.3]](#3113-ckms-sym-keys-create-split-key)  Split an existing symmetric key into multiple shares (split knowledge).
 
-**`join-split-key`** [[31.1.4]](#3114-ckms-sym-keys-join-split-key)  Reconstruct a key from split-key shares using XOR-based split knowledge.
+**`join-split-key`** [[31.1.4]](#3114-ckms-sym-keys-join-split-key)  Reconstruct a key from split-key shares (XOR n-of-n or Shamir M-of-N).
 
 **`re-key`** [[31.1.5]](#3115-ckms-sym-keys-re-key)  Refresh an existing symmetric key
 
@@ -5550,16 +5550,18 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ## 31.1.3 ckms sym keys create-split-key
 
-Split an existing symmetric key into multiple shares using XOR-based split knowledge.
+Split an existing symmetric key into multiple shares (split knowledge).
 
 ### Usage
 `ckms sym keys create-split-key [options]`
 ### Arguments
 `--key-id [-k] <KEY_ID>` The unique identifier of the key to split
 
-`--total-parts [-p] <TOTAL_PARTS>` Total number of share objects to create (n >= 2). All shares are required to reconstruct the key (XOR n-of-n, no configurable threshold). Ignored when ceremony mode is enabled for an eligible Crypto Officer candidate (or by the server's global `require_ceremony` setting); otherwise the requested count is used
+`--total-parts [-p] <TOTAL_PARTS>` Total number of share objects to create (N >= 2, at most 255). Ignored when ceremony mode is enabled for an eligible Crypto Officer candidate (or by the server's global `require_ceremony` setting); otherwise the requested count is used
 
-`--method [-m] <METHOD>` The splitting method. Accepted value: `xor` (XOR n-of-n, all shares required)
+`--threshold [-t] <THRESHOLD>` Number of shares (M, 2 <= M <= N) required to reconstruct the key. Defaults to `--total-parts` (all shares required)
+
+`--method [-m] <METHOD>` The splitting method. Accepted values: `xor` (n-of-n, all shares required) and `polynomial-gf28` (Shamir M-of-N, alias `shamir`). Defaults to `xor`, or to `polynomial-gf28` when `--threshold` is below `--total-parts`
 
 `--ceremony <CEREMONY>` Stamp the `x-cosmian-crypto-officer-ceremony` vendor attribute on the key before splitting. When ceremony mode is enabled for an eligible Crypto Officer candidate (or by the server's global `require_ceremony` setting), the server distributes shares to different Crypto Officer candidates; otherwise it creates an ordinary caller-owned split
 
@@ -5571,7 +5573,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ## 31.1.4 ckms sym keys join-split-key
 
-Reconstruct a key from split-key shares using XOR-based split knowledge.
+Reconstruct a key from split-key shares (XOR n-of-n or Shamir M-of-N).
 
 ### Usage
 `ckms sym keys join-split-key [options] <SHARE_IDS> <SHARE_IDS>...

@@ -2478,3 +2478,80 @@ async fn test_global_ceremony_non_candidate_split_is_ordinary() -> KResult<()> {
     );
     Ok(())
 }
+
+// ─── Shamir M-of-N (PolynomialSharingGf28) ───────────────────────────────────
+
+/// Split `key_uid` 2-of-3 with Shamir sharing; return share UIDs.
+async fn split_key_shamir(kms: &KMS, owner: &str, key_uid: &str) -> KResult<Vec<String>> {
+    let req = CreateSplitKey {
+        object_type: ObjectType::SymmetricKey,
+        unique_identifier: Some(UniqueIdentifier::TextString(key_uid.to_owned())),
+        split_key_parts: 3,
+        split_key_threshold: 2,
+        split_key_method: SplitKeyMethod::PolynomialSharingGf28,
+        prime_field_size: None,
+        attributes: None,
+        protection_storage_masks: None,
+    };
+    let resp = Box::pin(kms.create_split_key(req, &UserId::from(owner))).await?;
+    resp.unique_identifier
+        .iter()
+        .map(uid_string)
+        .collect::<KResult<Vec<_>>>()
+}
+
+/// Shares of two different keys must not be mixed, whatever the split method.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_shamir_cross_key_share_mixing_rejected() -> KResult<()> {
+    let alice = "alice@example.com";
+    let kms = config_only_co_kms(vec![alice.to_owned()]).await?;
+    let key_a_uid = create_key(&kms, alice).await?;
+    let key_b_uid = create_key(&kms, alice).await?;
+    let shares_a = split_key_shamir(&kms, alice, &key_a_uid).await?;
+    let shares_b = split_key_shamir(&kms, alice, &key_b_uid).await?;
+
+    let err = join_shares(
+        &kms,
+        alice,
+        &[shares_a[0].clone(), shares_b[1].clone()],
+        ObjectType::SymmetricKey,
+    )
+    .await
+    .expect_err("mixing shares of two keys must fail")
+    .to_string();
+    assert!(err.contains("same original key"), "got: {err}");
+    Ok(())
+}
+
+/// A ceremony split is always n-of-n, even when a Shamir threshold below the share count is
+/// requested: dual control must not be weakened by the method.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_ceremony_split_with_shamir_threshold_is_forced_n_of_n() -> KResult<()> {
+    let alice = "alice@example.com";
+    let bob = "bob@example.com";
+    let carol = "carol@example.com";
+    let provisioner = "admin";
+    let kms = ceremony_kms(vec![alice.to_owned(), bob.to_owned(), carol.to_owned()]).await?;
+
+    let key_uid = create_key(&kms, provisioner).await?;
+    let share_uids = split_key_shamir(&kms, provisioner, &key_uid).await?;
+    assert_eq!(share_uids.len(), 3);
+    for share_uid in &share_uids {
+        let owm = kms
+            .database
+            .retrieve_object(share_uid)
+            .await?
+            .expect("share must exist");
+        let cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_objects::Object::SplitKey(
+            sk,
+        ) = owm.object()
+        else {
+            panic!("share {share_uid} is not a SplitKey");
+        };
+        assert_eq!(sk.split_key_threshold, 3, "ceremony shares must be n-of-n");
+        assert_eq!(sk.split_key_parts, 3);
+    }
+    Ok(())
+}
