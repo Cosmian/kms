@@ -17,8 +17,10 @@ pub(super) const INDEX_URL: &str = "https://package.cosmian.com/kms/";
 pub(super) const BINARY: &str = "/usr/sbin/cosmian_kms";
 
 // Key rotation means older binaries refuse newer releases (fail-closed).
-const SIGNING_KEY_ASC: &str = include_str!("../../../../nix/signing-keys/cosmian-kms-public.asc");
-const SIGNING_KEY_ID: &str = include_str!("../../../../nix/signing-keys/key-id.txt");
+// Copies of `nix/signing-keys/`: `cargo publish` packages only this crate, so the build cannot
+// reach outside it. `embedded_signing_key_matches_the_packaging_key` keeps them in sync.
+const SIGNING_KEY_ASC: &str = include_str!("signing_key.asc");
+const SIGNING_KEY_ID: &str = include_str!("signing_key_id.txt");
 
 const FIPS_MODULE: &str = "/usr/local/cosmian/lib/ossl-modules/fips.so";
 const DYNAMIC_LIBCRYPTO: &str = "/usr/local/cosmian/lib/libcrypto.so.3";
@@ -451,6 +453,20 @@ mod tests {
     fn signing_key_is_a_public_key_packet() -> KResult<()> {
         let key = dearmor(SIGNING_KEY_ASC)?;
         assert!(matches!(key.first(), Some(0x99 | 0xC6)));
+        Ok(())
+    }
+
+    #[test]
+    fn embedded_signing_key_matches_the_packaging_key() -> KResult<()> {
+        let keys = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nix/signing-keys");
+        assert_eq!(
+            SIGNING_KEY_ASC,
+            std::fs::read_to_string(keys.join("cosmian-kms-public.asc"))?
+        );
+        assert_eq!(
+            SIGNING_KEY_ID,
+            std::fs::read_to_string(keys.join("key-id.txt"))?
+        );
         Ok(())
     }
 
