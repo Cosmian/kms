@@ -79,13 +79,21 @@
   </g>
   <g id="labels">
     <text class="lbl" x="164" y="122">Convert the CSR from PEM to DER</text>
+    <circle cx="98" cy="108" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="112" text-anchor="middle">1</text>
     <text class="lbl" x="410" y="152" text-anchor="middle">Certify: CSR, issuer private key id,</text>
     <text class="lbl" x="410" y="168" text-anchor="middle">validity 365 days, tag MyCert</text>
-    <circle cx="142" cy="176" r="10" fill="#f14611"/>
-    <text class="num" x="142" y="180" text-anchor="middle">1</text>
+    <circle cx="98" cy="176" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="180" text-anchor="middle">2</text>
     <text class="lbl" x="656" y="234" text-anchor="end">Infer the issuer certificate</text>
     <text class="lbl" x="656" y="250" text-anchor="end">from the links of the issuer key</text>
+    <circle cx="678" cy="220" r="10" fill="#f14611"/>
+    <text class="num" x="678" y="224" text-anchor="middle">3</text>
     <text class="lbl" x="656" y="302" text-anchor="end">Generate and sign the certificate</text>
+    <circle cx="678" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="678" y="292" text-anchor="middle">4</text>
     <text class="lbl" x="410" y="332" text-anchor="middle">CertifyResponse: certificate Unique Identifier</text>
+    <circle cx="722" cy="340" r="10" fill="#f14611"/>
+    <text class="num" x="722" y="344" text-anchor="middle">5</text>
   </g>
 </svg>

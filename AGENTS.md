@@ -371,7 +371,7 @@ Run **`/docs-writer`** for new or updated documentation pages. Run **`/adr`** fo
 
 Key rules:
 
-- `documentation/docs/` — canonical docs; `documentation/docs/SUMMARY.md` — navigation source of truth.
+- `documentation/docs/` — canonical docs; `documentation/docs/SUMMARY.md` (mdBook) and `documentation/nav.yml` (combined site, PDF) — navigation; keep both in the same order, `nav.yml` wins on order (see `docs.instructions.md`).
 - `README.md` — brief summary + links only; no full duplication.
 - Integrations: doc file in `documentation/docs/integrations/`, nav in `SUMMARY.md`, row in README — all three must match.
 - Technical examples: copy from test `assert_eq!` first; live KMS output second; never invent examples.
@@ -534,7 +534,7 @@ Deb and RPM packages are built via Nix. Vendor hash files live in `nix/expected-
 > **AI agent note — Nix hash mismatch**: When CI reports a hash mismatch, first verify
 > that `Cargo.lock` or `ui/pnpm-lock.yaml` actually changed intentionally in this PR.
 > If not, revert the lock file. If the change is intentional, **do not renew the hashes**
-> and do not edit `nix/expected-hashes/`: the nightly workflow (`nix-update-hashes.yml`)
+> and do not edit `nix/expected-hashes/`: the nightly workflow (`generated-nix-hashes.yml`)
 > recomputes them. Only a nightly run or an explicit user request may renew them.
 
 ---

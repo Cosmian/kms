@@ -94,19 +94,25 @@
   </g>
   <g id="labels">
     <text class="lbl" x="265" y="104" text-anchor="middle">decrypt --key-id base UID</text>
-    <circle cx="142" cy="112" r="10" fill="#f14611"/>
-    <text class="num" x="142" y="116" text-anchor="middle">1</text>
+    <circle cx="98" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="116" text-anchor="middle">1</text>
     <text class="lbl" x="555" y="148" text-anchor="middle">scan slot: keyset generations</text>
-    <circle cx="432" cy="156" r="10" fill="#f14611"/>
-    <text class="num" x="432" y="160" text-anchor="middle">2</text>
+    <circle cx="388" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="160" text-anchor="middle">2</text>
     <text class="lbl" x="555" y="192" text-anchor="middle">decrypt with newest generation</text>
-    <circle cx="432" cy="200" r="10" fill="#f14611"/>
-    <text class="num" x="432" y="204" text-anchor="middle">3</text>
+    <circle cx="388" cy="200" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="204" text-anchor="middle">3</text>
     <text class="lbl bad" x="555" y="236" text-anchor="middle">wrong key</text>
+    <circle cx="717" cy="244" r="10" fill="#f14611"/>
+    <text class="num" x="717" y="248" text-anchor="middle">4</text>
     <text class="lbl" x="555" y="280" text-anchor="middle">decrypt with next generation</text>
-    <circle cx="432" cy="288" r="10" fill="#f14611"/>
-    <text class="num" x="432" y="292" text-anchor="middle">4</text>
+    <circle cx="388" cy="288" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="292" text-anchor="middle">5</text>
     <text class="lbl" x="555" y="324" text-anchor="middle">plaintext</text>
+    <circle cx="717" cy="332" r="10" fill="#f14611"/>
+    <text class="num" x="717" y="336" text-anchor="middle">6</text>
     <text class="lbl" x="265" y="368" text-anchor="middle">plaintext</text>
+    <circle cx="427" cy="376" r="10" fill="#f14611"/>
+    <text class="num" x="427" y="380" text-anchor="middle">7</text>
   </g>
 </svg>

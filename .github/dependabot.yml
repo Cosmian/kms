@@ -6,7 +6,9 @@ version: 2
 # ignored: they usually break the build and must be done by hand with the matching code changes.
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/*/*
     schedule:
       interval: daily
     ignore:

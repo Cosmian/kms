@@ -12,6 +12,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -97,16 +98,30 @@
     <text class="nt" x="275" y="106" text-anchor="middle">One-time setup</text>
     <text class="lbl" x="275.0" y="140" text-anchor="middle">Certify delegated signer</text>
     <text class="lbl" x="275.0" y="156" text-anchor="middle">(issuer: CA, EKU: OCSPSigning)</text>
+    <circle cx="118" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="168" text-anchor="middle">1</text>
     <text class="lbl" x="275.0" y="200" text-anchor="middle">Set ocsp_responder_cert_uid</text>
+    <circle cx="118" cy="208" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="212" text-anchor="middle">2</text>
     <text class="nt" x="545" y="262" text-anchor="middle">Per request</text>
     <text class="lbl" x="545.0" y="296" text-anchor="middle">OCSP request</text>
+    <circle cx="702" cy="304" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="308" text-anchor="middle">3</text>
     <text class="lbl" x="454.0" y="352">Sign response with delegated key</text>
     <text class="lbl" x="454.0" y="368">(CA private key never used)</text>
+    <circle cx="388" cy="348" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="352" text-anchor="middle">4</text>
     <text class="lbl" x="545.0" y="402" text-anchor="middle">OCSPResponse +</text>
     <text class="lbl" x="545.0" y="418" text-anchor="middle">delegated cert chain</text>
-    <text class="lbl" x="670.0" y="474" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">Verify delegated cert is signed by the CA</text>
-    <text class="lbl" x="670.0" y="490" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">and carries the OCSPSigning EKU</text>
-    <text class="lbl" x="670.0" y="536" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">Verify response signature</text>
-    <text class="lbl" x="670.0" y="552" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">using the delegated cert</text>
+    <circle cx="388" cy="426" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="430" text-anchor="middle">5</text>
+    <text class="lbl" x="646" y="474" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">Verify delegated cert is signed by the CA</text>
+    <text class="lbl" x="622" y="490" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">and carries the OCSPSigning EKU</text>
+    <circle cx="658" cy="470" r="10" fill="#f14611"/>
+    <text class="num" x="658" y="474" text-anchor="middle">6</text>
+    <text class="lbl" x="646" y="536" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">Verify response signature</text>
+    <text class="lbl" x="646" y="552" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="4">using the delegated cert</text>
+    <circle cx="658" cy="532" r="10" fill="#f14611"/>
+    <text class="num" x="658" y="536" text-anchor="middle">7</text>
   </g>
 </svg>

@@ -72,6 +72,7 @@ repos:
     rev: 0.6.8
     hooks:
       - id: fix-smartquotes
+        exclude: ^sbom/
       - id: fix-ligatures
       - id: fix-spaces
       - id: forbid-bidi-controls
@@ -163,7 +164,7 @@ repos:
         exclude: test_data|documentation/docs|crate/clients/clap/src/tests/google_cmd/identities.rs|crate/clients/ckms/src/tests/google_cmd/identities.rs|crate/server/src/tests|crate/clients/clap/src/tests/shared/export_import.rs|crate/clients/ckms/src/tests/shared/export_import.rs|crate/crypto/src/crypto/rsa/ckm_rsa_aes_key_wrap.rs|crate/clients/cng/src/key.rs|crate/crypto/src/crypto/openpgp/mod.rs|crate/clients/client_utils/src/openpgp_format.rs|crate/test_kms_server/src/pgp_tests.rs|crate/clients/ckms/src/tests/pgp/|crate/crypto/src/crypto/elliptic_curves/sign.rs
       - id: double-quote-string-fixer
       - id: end-of-file-fixer
-        exclude: documentation/docs/cli/main_commands.md|documentation/docs
+        exclude: documentation/docs/cli/main_commands.md|documentation/docs|^sbom/
       - id: file-contents-sorter
       - id: fix-byte-order-marker
       - id: fix-encoding-pragma
@@ -243,6 +244,13 @@ repos:
         args: [--multiline]
         files: ^(\.github/(workflows|actions)/.*\.ya?ml|\.mise/.*|scripts/.*)$
 
+      - id: no-mise-tool-downloads
+        name: mise needs no tool downloaded at run time
+        description: 'mise parses #USAGE itself. A `usage bash` shebang or a [tools] table makes every CI job download a binary from GitHub releases, which fails intermittently (corrupt download, checksum mismatch).'
+        language: pygrep
+        entry: '^(#!/usr/bin/env -S usage\b|\[tools\])'
+        files: ^(mise\.toml|\.mise/tasks/.*)$
+
       - id: no-direct-kms-instantiate
         name: Tests reuse in-process KMS helpers
         description: 'Use crate::tests::test_utils::{test_kms, test_kms_with_config}; see rust.instructions.md § Test KMS servers.'
@@ -301,7 +309,7 @@ repos:
         entry: mise run audit:npm --base origin/develop
         language: system
         pass_filenames: false
-        files: ^ui/(package\.json|pnpm-lock\.yaml|osv-scanner\.toml|\.npmrc)$
+        files: ^ui/(package\.json|pnpm-lock\.yaml|osv-scanner\.toml|\.npmrc|src/.*\.(ts|tsx))$
         stages: [pre-push]
 
   # ═══════════════════════════════════════════════════════════════════════

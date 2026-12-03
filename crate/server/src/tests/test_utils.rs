@@ -368,7 +368,7 @@ pub(crate) async fn test_app(
     }
 
     let mut app = App::new()
-        .app_data(Data::new(kms_server.clone()))
+        .app_data(Data::from(kms_server.clone()))
         .service(routes::root_redirect::root_redirect_to_ui)
         .service(crate::start_kms_server::public_endpoints(&[]))
         .service(routes::cluster::get_cluster_status)
@@ -480,7 +480,7 @@ pub(crate) async fn test_app_with_kms(
     google_cse_config: Option<routes::google_cse::GoogleCseConfig>,
 ) -> impl Service<Request, Response = ServiceResponse<impl MessageBody>, Error = actix_web::Error> {
     let mut app = App::new()
-        .app_data(Data::new(kms_server.clone()))
+        .app_data(Data::from(kms_server.clone()))
         .service(routes::root_redirect::root_redirect_to_ui)
         .service(crate::start_kms_server::public_endpoints(&[]))
         .service(routes::cluster::get_cluster_status)
@@ -541,7 +541,7 @@ pub(crate) fn spawn_google_cse_http_server(
 ) -> String {
     let port = listener.local_addr().expect("no local address").port();
     let server = actix_web::HttpServer::new(move || {
-        App::new().app_data(Data::new(kms.clone())).service(
+        App::new().app_data(Data::from(kms.clone())).service(
             web::scope("/google_cse")
                 .app_data(Data::new(google_cse_config.clone()))
                 .service(routes::google_cse::privileged_unwrap),
@@ -601,7 +601,7 @@ pub(crate) async fn test_app_with_audit_mode(
     }
 
     let mut app = App::new()
-        .app_data(Data::new(kms_server.clone()))
+        .app_data(Data::from(kms_server.clone()))
         .wrap(AuditMiddleware::new(
             Some(store),
             vec![],
@@ -684,7 +684,7 @@ pub(crate) async fn test_app_with_audit_and_auth(
     let store = AuditStore::start(audit_path, 128).expect("cannot start audit store");
 
     let app = App::new()
-        .app_data(Data::new(kms_server.clone()))
+        .app_data(Data::from(kms_server.clone()))
         .service(routes::kmip::kmip_2_1_json)
         .service(routes::kmip::kmip)
         .wrap(ensure_auth_middleware(kms_server.clone(), true))

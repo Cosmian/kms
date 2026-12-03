@@ -12,7 +12,7 @@
 //! 5. KMIP socket server
 //! 6. Authentication (API key, JWT/OIDC, client certificates)
 //! 7. HSM
-//! 8. Logging
+//! 8. Logging and audit log
 //! 9. Proxy
 //! 10. Advanced (workspace, key management, MS DKE, KMIP policy, Google CSE,
 //!     Azure EKM, AWS XKS, UI)
@@ -20,6 +20,7 @@
 use std::io::Write as _;
 
 mod advanced_wizard;
+mod audit_wizard;
 mod auth_wizard;
 mod cert_gen;
 mod db_wizard;
@@ -222,9 +223,16 @@ pub fn run_configure_wizard() -> KResult<()> {
     writeln!(std::io::stdout().lock())?;
 
     // ── [8/10] Logging ────────────────────────────────────────────────────────
-    writeln!(std::io::stdout().lock(), "[8/10] Logging configuration")?;
-    writeln!(std::io::stdout().lock(), "────────────────────────────")?;
+    writeln!(
+        std::io::stdout().lock(),
+        "[8/10] Logging and audit configuration"
+    )?;
+    writeln!(
+        std::io::stdout().lock(),
+        "───────────────────────────────────────"
+    )?;
     let logging = logging_wizard::configure_logging()?;
+    let audit = audit_wizard::configure_audit()?;
     writeln!(std::io::stdout().lock())?;
 
     // ── [9/10] Proxy ──────────────────────────────────────────────────────────
@@ -267,6 +275,7 @@ pub fn run_configure_wizard() -> KResult<()> {
         ui_config: advanced.ui_config,
         hsm,
         logging,
+        audit,
         proxy,
         workspace: advanced.workspace,
         vendor_identification: advanced.vendor_identification,

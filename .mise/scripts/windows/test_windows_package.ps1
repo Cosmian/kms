@@ -176,12 +176,15 @@ function Assert-NoUnprivilegedAccess {
     $writeMask = $rights::WriteData -bor $rights::AppendData -bor $rights::WriteAttributes -bor
         $rights::WriteExtendedAttributes -bor $rights::Delete -bor $rights::DeleteSubdirectoriesAndFiles -bor
         $rights::ChangePermissions -bor $rights::TakeOwnership
-    foreach ($rule in (Get-Acl -LiteralPath $Path).Access) {
+    # Ask for SIDs directly: translating NTAccount names throws on unmappable (orphaned) entries.
+    $sidType = [System.Security.Principal.SecurityIdentifier]
+    foreach ($rule in (Get-Acl -LiteralPath $Path).GetAccessRules($true, $true, $sidType)) {
         if ($rule.AccessControlType -ne "Allow") { continue }
-        $sid = $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
+        $sid = $rule.IdentityReference.Value
         if ($sid -notin $UnprivilegedSids) { continue }
         if (-not $WriteOnly -or (($rule.FileSystemRights -band $writeMask) -ne 0)) {
-            throw "$Path grants $($rule.FileSystemRights) to $($rule.IdentityReference) (must not for standard users)"
+            $who = try { $rule.IdentityReference.Translate([System.Security.Principal.NTAccount]).Value } catch { $sid }
+            throw "$Path grants $($rule.FileSystemRights) to $who (must not for standard users)"
         }
     }
 }

@@ -926,7 +926,7 @@ async fn process_operation(
                 Operation::DestroyResponse(kms.destroy(kmip_request, user).await?)
             }
             Operation::DiscoverVersions(kmip_request) => Operation::DiscoverVersionsResponse(
-                kms.discover_versions(kmip_request, user).await,
+                crate::core::operations::discover_versions(kmip_request),
             ),
             Operation::Encrypt(kmip_request) => {
                 Operation::EncryptResponse(

@@ -12,6 +12,7 @@
       .life{stroke:#8c959f;stroke-dasharray:4 4}
       .note{fill:#fff8c5;stroke:#d4a72c}
       .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -86,16 +87,28 @@
   </g>
   <g id="labels">
     <text class="lbl" x="255.0" y="88" text-anchor="middle">read old key (version v)</text>
+    <circle cx="78" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="100" text-anchor="middle">1</text>
     <text class="lbl" x="565.0" y="132" text-anchor="middle">read old key (version v)</text>
+    <circle cx="742" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="742" y="144" text-anchor="middle">2</text>
     <text class="nt" x="410" y="194" text-anchor="middle">each prepares its replacement and</text>
     <text class="nt" x="410" y="210" text-anchor="middle">dependant updates in memory</text>
     <text class="lbl" x="255.0" y="244" text-anchor="middle">one atomic batch: create replacement A,</text>
     <text class="lbl" x="255.0" y="260" text-anchor="middle">retire old key if version = v,</text>
     <text class="lbl" x="255.0" y="276" text-anchor="middle">rewrap dependants</text>
+    <circle cx="78" cy="284" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="288" text-anchor="middle">3</text>
     <text class="lbl" x="255.0" y="320" text-anchor="middle">OK (old key is now at version v+1)</text>
+    <circle cx="432" cy="328" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="332" text-anchor="middle">4</text>
     <text class="lbl" x="565.0" y="364" text-anchor="middle">one atomic batch: create replacement B,</text>
     <text class="lbl" x="565.0" y="380" text-anchor="middle">retire old key if version = v,</text>
     <text class="lbl" x="565.0" y="396" text-anchor="middle">rewrap dependants</text>
+    <circle cx="742" cy="404" r="10" fill="#f14611"/>
+    <text class="num" x="742" y="408" text-anchor="middle">5</text>
     <text class="lbl" x="565.0" y="440" text-anchor="middle">Conflict, nothing persisted</text>
+    <circle cx="388" cy="448" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="452" text-anchor="middle">6</text>
   </g>
 </svg>
