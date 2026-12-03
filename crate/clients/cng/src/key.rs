@@ -404,8 +404,18 @@ impl CngKeyCtx {
 }
 
 /// Decode a PEM-encoded private key to raw DER bytes.
+///
+/// Blank lines are dropped first: `pem` reads everything before the first blank line as RFC 1421
+/// headers, whereas tools that wrap PEM add trailing or inner blank lines.
 fn decode_pem_to_der(pem_bytes: &[u8]) -> KspResult<Vec<u8>> {
-    pem::parse(pem_bytes)
+    let text = std::str::from_utf8(pem_bytes)
+        .map_err(|_e| KspError::InvalidParameter("PEM is not valid UTF-8".into()))?;
+    let compact: String = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    pem::parse(compact)
         .map(pem::Pem::into_contents)
         .map_err(|e| KspError::InvalidParameter(format!("PEM decode failed: {e}")))
 }
@@ -746,10 +756,7 @@ mod characterization_tests {
             Some(b"-----\xff\xfe".to_vec()),
             KeyAlgorithm::Rsa { bits: 2048 },
         );
-        assert_eq!(
-            err,
-            "invalid parameter: PEM decode failed: malformedframing"
-        );
+        assert_eq!(err, "invalid parameter: PEM is not valid UTF-8");
     }
 
     #[test]
@@ -867,12 +874,11 @@ mod characterization_tests {
         let der = decode_pem_to_der(pem.as_bytes()).unwrap();
         assert_eq!(to_hex(&der), RSA_DER_HEX);
         // `pem` requires matching, labelled armor.
-        for malformed in [
-            &b"-----BEGIN-----\nAQID\n-----END-----"[..],
-            b"",
-            &[0xFF],
-            b"A",
-        ] {
+        assert_eq!(
+            decode_pem_to_der(&[0xFF]).unwrap_err().to_string(),
+            "invalid parameter: PEM is not valid UTF-8"
+        );
+        for malformed in [&b"-----BEGIN-----\nAQID\n-----END-----"[..], b"", b"A"] {
             let message = decode_pem_to_der(malformed).unwrap_err().to_string();
             assert!(
                 message.starts_with("invalid parameter: PEM decode failed: "),
@@ -888,6 +894,12 @@ mod characterization_tests {
             format!("-----BEGIN PRIVATE KEY-----  \r\n{body}\r\n-----END PRIVATE KEY-----  \r\n");
         assert_eq!(
             to_hex(&decode_pem_to_der(pem.as_bytes()).unwrap()),
+            RSA_DER_HEX
+        );
+        // Blank lines (also after CRLF) are ignored, as before.
+        let with_blank = format!("{}\r\n\r\n", pem.trim_end());
+        assert_eq!(
+            to_hex(&decode_pem_to_der(with_blank.as_bytes()).unwrap()),
             RSA_DER_HEX
         );
         // A missing footer is now rejected.

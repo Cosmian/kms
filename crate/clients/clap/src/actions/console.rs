@@ -21,6 +21,15 @@ pub enum OutputFormat {
     Quiet,
 }
 
+/// The output format selected by `COSMIAN_KMS_CLI_FORMAT` (text when unset).
+fn output_format(variable: Option<&str>) -> KmsCliResult<OutputFormat> {
+    variable.map_or(Ok(OutputFormat::Text), |value| {
+        <OutputFormat as ValueEnum>::from_str(value, true).map_err(|_e| {
+            cli_error!("Invalid output format: {value}. Supported values are: json, text, quiet")
+        })
+    })
+}
+
 #[derive(Serialize, Default)]
 pub struct Stdout {
     str_out: String,
@@ -112,16 +121,7 @@ impl Stdout {
     pub fn write(&self) -> KmsCliResult<()> {
         let mut out = std::io::stdout().lock();
         // Check if the output format should be JSON
-        let output_format = match std::env::var(COSMIAN_KMS_CLI_FORMAT) {
-            Ok(output_format_var_env) => {
-                <OutputFormat as ValueEnum>::from_str(&output_format_var_env, true).map_err(|_e| {
-                    cli_error!(
-                        "Invalid output format: {output_format_var_env}. Supported values are: json, text, quiet"
-                    )
-                })?
-            }
-            Err(_) => OutputFormat::Text,
-        };
+        let output_format = output_format(std::env::var(COSMIAN_KMS_CLI_FORMAT).ok().as_deref())?;
 
         match output_format {
             OutputFormat::Text => {
@@ -211,33 +211,25 @@ impl Stdout {
 
 #[cfg(test)]
 mod characterization_tests {
-    use serial_test::serial;
-
-    use super::{COSMIAN_KMS_CLI_FORMAT, Stdout};
-
-    /// Run `Stdout::write` with the output format taken from the environment.
-    #[expect(unsafe_code, reason = "env::set_var is unsafe in edition 2024")]
-    fn write_with_format(format: &str) -> Result<(), String> {
-        // SAFETY: serialized by `#[serial(cli_format)]` on every caller.
-        unsafe { std::env::set_var(COSMIAN_KMS_CLI_FORMAT, format) };
-        let result = Stdout::new("x").write().map_err(|e| e.to_string());
-        // SAFETY: same serialization as above.
-        unsafe { std::env::remove_var(COSMIAN_KMS_CLI_FORMAT) };
-        result
-    }
+    use super::{OutputFormat, output_format};
 
     #[test]
-    #[serial(cli_format)]
     fn output_format_is_case_insensitive() {
-        write_with_format("JSON").unwrap();
-        write_with_format("Quiet").unwrap();
+        assert!(matches!(output_format(None), Ok(OutputFormat::Text)));
+        assert!(matches!(
+            output_format(Some("JSON")),
+            Ok(OutputFormat::Json)
+        ));
+        assert!(matches!(
+            output_format(Some("Quiet")),
+            Ok(OutputFormat::Quiet)
+        ));
     }
 
     #[test]
-    #[serial(cli_format)]
     fn unknown_output_format_is_rejected() {
         assert_eq!(
-            write_with_format("xml").unwrap_err(),
+            output_format(Some("xml")).unwrap_err().to_string(),
             "Invalid output format: xml. Supported values are: json, text, quiet"
         );
     }

@@ -7,6 +7,7 @@
 //! for `hyper_util::client::legacy::connect::HttpConnector`.
 
 use std::{
+    fmt::Write as _,
     future::Future,
     pin::Pin,
     task::{Context, Poll},
@@ -102,20 +103,26 @@ impl Service<Uri> for SmartConnector {
         // CONNECT tunnel through proxy
         // `should_bypass` returns true when proxy_params is None,
         // so if we reach here proxy_params is always Some.
-        let Some(proxy_params) = self.proxy_params.clone() else {
+        let Some(proxy_params) = &self.proxy_params else {
             return Box::pin(async move {
                 let stream = TcpStream::connect(format!("{host}:{port}")).await?;
                 Ok(TokioIo::new(stream))
             });
         };
         // The explicit port keeps the 80/443 default; `Tunnel` alone would default to 443.
-        let tunnel = proxy_tunnel(&proxy_params, self.direct.clone());
+        let tunnel = proxy_tunnel(proxy_params, self.direct.clone());
         Box::pin(async move {
             let dst: Uri = format!("{host}:{port}").parse()?;
-            tunnel?
-                .call(dst)
-                .await
-                .map_err(|e| format!("proxy CONNECT to {host}:{port} failed: {e}").into())
+            tunnel?.call(dst).await.map_err(|e| {
+                // `TunnelError` displays without its cause (the OS error, e.g. refused).
+                let mut message = format!("proxy CONNECT to {host}:{port} failed: {e}");
+                let mut source = std::error::Error::source(&e);
+                while let Some(cause) = source {
+                    let _ = write!(message, ": {cause}");
+                    source = cause.source();
+                }
+                message.into()
+            })
         })
     }
 }
