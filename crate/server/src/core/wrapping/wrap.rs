@@ -399,6 +399,18 @@ pub(super) fn requested_hsm_algorithm(
             CryptographicAlgorithm::RSA
         });
     }
+    // CKM_RSA_AES_KEY_WRAP (RSA, padding None): the HSM computes its RSA-OAEP part
+    if p.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA)
+        && p.padding_method == Some(PaddingMethod::None)
+    {
+        return Ok(Some(
+            if p.hashing_algorithm == Some(HashingAlgorithm::SHA1) {
+                CryptoAlgorithm::RsaOaepSha1
+            } else {
+                CryptoAlgorithm::RsaOaepSha256
+            },
+        ));
+    }
     Ok(CryptoAlgorithm::from_kmip(&p)?)
 }
 
@@ -883,12 +895,17 @@ async fn wrap_using_crypto_oracle(
 
     // Determine the key data to wrap based on the key format type and encoding
     let data_to_wrap = key_data_to_wrap(object, key_wrapping_specification)?;
-    let requested = requested_hsm_algorithm(
-        key_wrapping_specification
-            .encryption_key_information
-            .as_ref()
-            .and_then(|e| e.cryptographic_parameters.as_ref()),
-    )?;
+    let params = key_wrapping_specification
+        .encryption_key_information
+        .as_ref()
+        .and_then(|e| e.cryptographic_parameters.as_ref());
+    let requested = requested_hsm_algorithm(params)?;
+    // explicit CKM_RSA_AES_KEY_WRAP: wrap with an ephemeral AES key whatever the size, so the
+    // HSM never receives the key material
+    let rsa_aes_key_wrap = params.is_some_and(|p| {
+        p.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA)
+            && p.padding_method == Some(PaddingMethod::None)
+    });
 
     // encrypt the key using the crypto oracle
     let lock = kms.crypto_oracles.read().await;
@@ -909,7 +926,9 @@ async fn wrap_using_crypto_oracle(
             metadata.key_type,
             KeyType::RsaPrivateKey | KeyType::RsaPublicKey
         )
-        && data_to_wrap.len() > (metadata.key_length_in_bits / 8).saturating_sub(2 * hash_len + 2)
+        && (rsa_aes_key_wrap
+            || data_to_wrap.len()
+                > (metadata.key_length_in_bits / 8).saturating_sub(2 * hash_len + 2))
     {
         let mut ephemeral = Zeroizing::new(vec![0_u8; AES_KWP_KEY_LENGTH]);
         kms.rng.fill_bytes(&mut ephemeral)?;

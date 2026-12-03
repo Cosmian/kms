@@ -1473,6 +1473,12 @@ fn parse_kek_wrapping_algorithm(
             hashing_algorithm: Some(HashingAlgorithm::SHA256),
             ..Default::default()
         },
+        "rsa-aes-key-wrap" => CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+            padding_method: Some(PaddingMethod::None),
+            hashing_algorithm: Some(HashingAlgorithm::SHA256),
+            ..Default::default()
+        },
         other => {
             return Err(KmsError::ServerError(format!(
                 "invalid key_encryption_key_wrapping_algorithm: {other}"
@@ -1806,9 +1812,9 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, PaddingMethod, ServerParams,
-        ensure_svid_providers_have_audience, normalized_pg_authority, parse_kek_wrapping_algorithm,
-        resolve_kv_mount,
+        AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, HashingAlgorithm,
+        PaddingMethod, ServerParams, ensure_svid_providers_have_audience, normalized_pg_authority,
+        parse_kek_wrapping_algorithm, resolve_kv_mount,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
@@ -2228,6 +2234,12 @@ mod tests {
             .expect("rsa-oaep yields parameters");
         assert_eq!(p.cryptographic_algorithm, Some(CryptographicAlgorithm::RSA));
         assert_eq!(p.padding_method, Some(PaddingMethod::OAEP));
+        let p = parse_kek_wrapping_algorithm(Some("rsa-aes-key-wrap"), true)
+            .expect("rsa-aes-key-wrap parses")
+            .expect("rsa-aes-key-wrap yields parameters");
+        assert_eq!(p.cryptographic_algorithm, Some(CryptographicAlgorithm::RSA));
+        assert_eq!(p.padding_method, Some(PaddingMethod::None));
+        assert_eq!(p.hashing_algorithm, Some(HashingAlgorithm::SHA256));
         assert!(
             parse_kek_wrapping_algorithm(None, false)
                 .expect("an unset algorithm is valid")

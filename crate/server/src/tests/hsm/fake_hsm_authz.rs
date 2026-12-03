@@ -7,7 +7,10 @@
 //! The fake "cipher" is a bitwise NOT: enough to tell plaintext from ciphertext.
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use async_trait::async_trait;
@@ -19,7 +22,7 @@ use cosmian_kms_interfaces::{
 };
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{CertificateType, KeyWrapType},
+        kmip_0::kmip_types::{CertificateType, HashingAlgorithm, KeyWrapType, PaddingMethod},
         kmip_2_1::{
             KmipOperation,
             extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
@@ -28,10 +31,11 @@ use cosmian_kms_server_database::reexport::{
                 KeyBlock, KeyMaterial as KmipKeyMaterial, KeyValue, KeyWrappingSpecification,
             },
             kmip_objects::{Certificate, Object, ObjectType, SymmetricKey},
-            kmip_operations::{Encrypt, Export, Import, Register},
+            kmip_operations::{Encrypt, Export, Import, ReKey, Register},
             kmip_types::{
-                CryptographicAlgorithm, EncodingOption, EncryptionKeyInformation, KeyFormatType,
-                Link, LinkType, LinkedObjectIdentifier, UniqueIdentifier,
+                CryptographicAlgorithm, CryptographicParameters, EncodingOption,
+                EncryptionKeyInformation, KeyFormatType, Link, LinkType, LinkedObjectIdentifier,
+                UniqueIdentifier,
             },
             requests::{create_rsa_key_pair_request, symmetric_key_create_request},
         },
@@ -92,6 +96,8 @@ fn key_type(key_id: &[u8], key: &FakeKey) -> KeyType {
 struct FakeHsm {
     keys: HashMap<Vec<u8>, FakeKey>,
     fail_encrypt: bool,
+    /// Number of `decrypt` calls received, i.e. KMS to HSM round trips on the unwrap path.
+    decrypt_calls: AtomicUsize,
 }
 
 impl FakeHsm {
@@ -128,7 +134,11 @@ impl FakeHsm {
                 rotate_generation: None,
             },
         );
-        Self { keys, fail_encrypt }
+        Self {
+            keys,
+            fail_encrypt,
+            decrypt_calls: AtomicUsize::new(0),
+        }
     }
 }
 
@@ -248,6 +258,7 @@ impl HSM for FakeHsm {
         _algorithm: CryptoAlgorithm,
         data: &[u8],
     ) -> InterfaceResult<Zeroizing<Vec<u8>>> {
+        self.decrypt_calls.fetch_add(1, Ordering::SeqCst);
         if self.keys.get(key_id).is_some_and(is_rsa) {
             let len = usize::from(*data.first().unwrap_or(&0));
             let message = data.get(1..=len).ok_or_else(|| {
@@ -369,18 +380,23 @@ async fn kms_with_fake_hsm_conf_and_encrypt_failure(
     conf: ClapConfig,
     fail_encrypt: bool,
 ) -> KResult<Arc<KMS>> {
+    Ok(kms_with_fake_hsm_handle(conf, fail_encrypt).await?.0)
+}
+
+/// Like [`kms_with_fake_hsm_conf_and_encrypt_failure`], also returning the fake HSM to read its
+/// call counters.
+async fn kms_with_fake_hsm_handle(
+    conf: ClapConfig,
+    fail_encrypt: bool,
+) -> KResult<(Arc<KMS>, Arc<FakeHsm>)> {
     let kms = Box::pin(test_kms_with_config(conf)).await?;
-    let store = HsmStore::new(
-        Arc::new(FakeHsm::new(fail_encrypt)),
-        &[ADMIN.to_owned()],
-        kms.vendor_id(),
-        "hsm",
-    );
+    let hsm = Arc::new(FakeHsm::new(fail_encrypt));
+    let store = HsmStore::new(hsm.clone(), &[ADMIN.to_owned()], kms.vendor_id(), "hsm");
     kms.database
         .register_objects_store("hsm", Arc::new(store.clone()))
         .await;
     kms.register_crypto_oracle("hsm", Box::new(store)).await;
-    Ok(kms)
+    Ok((kms, hsm))
 }
 
 #[tokio::test]
@@ -985,8 +1001,6 @@ async fn test_unwrapped_cache_hit_is_authorized_like_a_miss() -> KResult<()> {
 /// UID exceeds the 190 bytes of one block.
 #[tokio::test]
 async fn test_hsm_rsa_kek_wraps_objects_larger_than_an_oaep_block() -> KResult<()> {
-    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::PaddingMethod;
-
     let mut conf = https_clap_config();
     conf.key_encryption_key = Some(HSM_RSA_KEK.to_owned());
     conf.db.disable_unwrapped_cache = true;
@@ -1028,5 +1042,151 @@ async fn test_hsm_rsa_kek_wraps_objects_larger_than_an_oaep_block() -> KResult<(
         // the unwrapped cache is disabled: this unwraps the stored key with the HSM
         encrypt(&kms, OUTSIDER, uid).await?;
     }
+    Ok(())
+}
+
+/// The wrapped key bytes of `key_block`.
+fn wrapped_block(key_block: &KeyBlock) -> KResult<&[u8]> {
+    match &key_block.key_value {
+        Some(KeyValue::ByteString(bytes)) => Ok(bytes),
+        _ => Err(KmsError::ServerError(
+            "the key is not a wrapped byte string".to_owned(),
+        )),
+    }
+}
+
+/// Server config: HSM RSA KEK wrapping with `rsa-aes-key-wrap`.
+fn rsa_aes_key_wrap_conf(disable_unwrapped_cache: bool) -> ClapConfig {
+    let mut conf = https_clap_config();
+    conf.key_encryption_key = Some(HSM_RSA_KEK.to_owned());
+    conf.key_encryption_key_wrapping_algorithm = Some("rsa-aes-key-wrap".to_owned());
+    conf.db.disable_unwrapped_cache = disable_unwrapped_cache;
+    conf
+}
+
+/// `Create` a 256-bit AES key with a generated UID, as `user`.
+async fn create_aes_key(kms: &KMS, user: &str) -> KResult<String> {
+    let request = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        EMPTY_TAGS,
+        false,
+        None,
+    )?;
+    Ok(kms
+        .create(request, &UserId::from(user))
+        .await?
+        .unique_identifier
+        .to_string())
+}
+
+/// `rsa-aes-key-wrap`: whatever the size of the wrapped object, the HSM receives only the
+/// 32-byte ephemeral AES key, never the AES key itself, at creation and at `ReKey`.
+#[tokio::test]
+async fn test_hsm_rsa_aes_key_wrap_never_sends_the_key_to_the_hsm() -> KResult<()> {
+    let kms = kms_with_fake_hsm_conf(rsa_aes_key_wrap_conf(true)).await?;
+    let uid = create_aes_key(&kms, OUTSIDER).await?;
+    let rekeyed = kms
+        .rekey(
+            ReKey {
+                unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                ..ReKey::default()
+            },
+            &UserId::from(OUTSIDER),
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    for uid in [&uid, &rekeyed] {
+        let stored = kms
+            .database
+            .retrieve_object_arc(uid)
+            .await?
+            .ok_or_else(|| KmsError::ItemNotFound(uid.clone()))?;
+        let key_block = stored.object().key_block()?;
+        let padding = key_block
+            .key_wrapping_data
+            .as_ref()
+            .and_then(|data| data.encryption_key_information.as_ref())
+            .and_then(|info| info.cryptographic_parameters.as_ref())
+            .and_then(|parameters| parameters.padding_method);
+        assert_eq!(padding, Some(PaddingMethod::None), "{uid}");
+        // the fake RSA block is `len ‖ !data`: 32 bytes reached the HSM, not the TTLV key
+        assert_eq!(wrapped_block(key_block)?.first(), Some(&32), "{uid}");
+        // the unwrapped cache is disabled: this unwraps the stored key with the HSM
+        assert_eq!(export_unwrapped_bytes(&kms, OUTSIDER, uid).await?.len(), 32);
+    }
+    // the replacement key is Active
+    encrypt(&kms, OUTSIDER, &rekeyed).await?;
+    Ok(())
+}
+
+/// A KEK-wrapped key can be exported wrapped by a partner's RSA public key (with
+/// `default_unwrap_type` removing the KEK layer first), and the partner recovers the same key.
+#[tokio::test]
+async fn test_kek_wrapped_key_exports_under_a_partner_public_key() -> KResult<()> {
+    let mut conf = rsa_aes_key_wrap_conf(true);
+    conf.default_unwrap_type = Some(vec!["SymmetricKey".to_owned()]);
+    let kms = kms_with_fake_hsm_conf(conf).await?;
+    let uid = create_aes_key(&kms, OUTSIDER).await?;
+    let request =
+        create_rsa_key_pair_request(VENDOR_ID_COSMIAN, None, EMPTY_TAGS, 2048, false, None)?;
+    let partner_pk = kms
+        .create_key_pair(request, &UserId::from(OUTSIDER))
+        .await?
+        .public_key_unique_identifier
+        .to_string();
+
+    let export = Export {
+        unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+        key_wrapping_specification: Some(KeyWrappingSpecification {
+            encryption_key_information: Some(EncryptionKeyInformation {
+                unique_identifier: UniqueIdentifier::TextString(partner_pk.clone()),
+                cryptographic_parameters: Some(CryptographicParameters {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                    padding_method: Some(PaddingMethod::OAEP),
+                    hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                    ..CryptographicParameters::default()
+                }),
+            }),
+            encoding_option: Some(EncodingOption::NoEncoding),
+            ..KeyWrappingSpecification::default()
+        }),
+        ..Export::default()
+    };
+    let exported = kms.export(export, &UserId::from(OUTSIDER)).await?.object;
+    let key_block = exported.key_block()?;
+    let wrapping_uid = key_block
+        .key_wrapping_data
+        .as_ref()
+        .and_then(|data| data.encryption_key_information.as_ref())
+        .and_then(|info| info.unique_identifier.as_str());
+    assert_eq!(wrapping_uid, Some(partner_pk.as_str()));
+    assert_eq!(wrapped_block(key_block)?.len(), 256);
+
+    let imported = import_unwrapped(&kms, OUTSIDER, exported).await?;
+    assert_eq!(
+        export_unwrapped_bytes(&kms, OUTSIDER, &imported).await?,
+        export_unwrapped_bytes(&kms, OUTSIDER, &uid).await?
+    );
+    Ok(())
+}
+
+/// With the unwrapped cache, only the first use after creation may reach the HSM.
+#[tokio::test]
+async fn test_unwrapped_cache_avoids_hsm_round_trips() -> KResult<()> {
+    let (kms, hsm) = kms_with_fake_hsm_handle(rsa_aes_key_wrap_conf(false), false).await?;
+    let uid = create_aes_key(&kms, OUTSIDER).await?;
+    encrypt(&kms, OUTSIDER, &uid).await?;
+    let after_first = hsm.decrypt_calls.load(Ordering::SeqCst);
+    assert!(
+        after_first <= 1,
+        "{after_first} HSM decrypts for one encrypt"
+    );
+    encrypt(&kms, OUTSIDER, &uid).await?;
+    encrypt(&kms, OUTSIDER, &uid).await?;
+    assert_eq!(hsm.decrypt_calls.load(Ordering::SeqCst), after_first);
     Ok(())
 }

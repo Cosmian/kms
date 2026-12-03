@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{CryptographicUsageMask, HashingAlgorithm, PaddingMethod, State},
+        kmip_0::kmip_types::{CryptographicUsageMask, PaddingMethod, State},
         kmip_2_1::{
             KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
@@ -15,7 +15,7 @@ use cosmian_kms_server_database::reexport::{
         symmetric::rfc5649::rfc5649_unwrap,
         wrap::{decode_unwrapped_key, unwrap_key_block},
     },
-    cosmian_kms_interfaces::{CryptoAlgorithm, ObjectWithMetadata},
+    cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use cosmian_logger::{debug, warn};
 
@@ -385,13 +385,7 @@ async fn unwrap_using_crypto_oracle(
         p.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA)
             && p.padding_method == Some(PaddingMethod::None)
     });
-    let requested = match hybrid {
-        Some(p) if p.hashing_algorithm == Some(HashingAlgorithm::SHA1) => {
-            Some(CryptoAlgorithm::RsaOaepSha1)
-        }
-        Some(_) => Some(CryptoAlgorithm::RsaOaepSha256),
-        None => requested_hsm_algorithm(params)?,
-    };
+    let requested = requested_hsm_algorithm(params)?;
     let lock = kms.crypto_oracles.read().await;
     let crypto_oracle = lock.get(prefix).ok_or_else(|| {
         KmsError::InvalidRequest(format!("Encrypt: unknown crypto oracle prefix: {prefix}"))

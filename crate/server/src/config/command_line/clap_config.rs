@@ -239,11 +239,20 @@ pub struct ClapConfig {
     /// encryption key, `rsa-oaep` an RSA one. Unset: AES-GCM for an HSM AES key, RSA-OAEP
     /// (SHA-256) for an HSM RSA key, AES-KWP for a software AES key, `CKM_RSA_AES_KEY_WRAP` (as
     /// `rsa-oaep`) for a software RSA key. Startup probing covers HSM AES keys only.
+    /// `rsa-aes-key-wrap` (`CKM_RSA_AES_KEY_WRAP`: RSA-OAEP SHA-256 of an ephemeral AES-256 key,
+    /// then AES-KWP) needs an RSA key; with an HSM RSA key, the HSM receives only the ephemeral
+    /// key, never the wrapped key material.
     #[clap(
         verbatim_doc_comment,
         long,
         env = "KMS_KEY_ENCRYPTION_KEY_WRAPPING_ALGORITHM",
-        value_parser(["aes-gcm", "aes-key-wrap", "aes-key-wrap-padding", "rsa-oaep"])
+        value_parser([
+            "aes-gcm",
+            "aes-key-wrap",
+            "aes-key-wrap-padding",
+            "rsa-oaep",
+            "rsa-aes-key-wrap"
+        ])
     )]
     pub key_encryption_key_wrapping_algorithm: Option<String>,
 
