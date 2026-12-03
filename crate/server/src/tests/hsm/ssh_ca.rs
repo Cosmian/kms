@@ -156,7 +156,7 @@ async fn issue_and_check(kms: &Arc<KMS>, slot: usize, kind: CaKind) -> KResult<(
     let ca_uid = create_hsm_ca(kms, slot, kind, true).await?;
     let app = actix_test::init_service(
         App::new()
-            .app_data(Data::new(kms.clone()))
+            .app_data(Data::from(kms.clone()))
             .wrap(from_fn(inject_test_user))
             .service(configure_ca)
             .service(get_public_key)
@@ -318,7 +318,7 @@ async fn extractable_hsm_ca_is_rejected(kms: &Arc<KMS>, slot: usize) -> KResult<
     let ca_uid = create_hsm_ca(kms, slot, CaKind::EcP256, false).await?;
     let app = actix_test::init_service(
         App::new()
-            .app_data(Data::new(kms.clone()))
+            .app_data(Data::from(kms.clone()))
             .service(configure_ca),
     )
     .await;

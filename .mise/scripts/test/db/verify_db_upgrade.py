@@ -676,6 +676,16 @@ def check_rewrap(owner: KmipClient, snapshot: JSON) -> None:
     for ciphertext in snapshot['ciphertexts']:
         if ciphertext['uid'] == 'mig_wrapped' and ciphertext['actor'] == 'owner':
             decrypt_and_check(owner, ciphertext)
+    snapshot['rekeyed'] = {
+        uid: extract_normalized_attributes(owner.kmip(build_get_attributes(uid)))
+        for uid in snapshot['objects']
+    }
+    # the old KEK and every key rewrapped under the new one change bytes or state
+    snapshot['rekeyed_uids'] = ['mig_kek'] + [
+        uid
+        for uid, attrs in snapshot['rekeyed'].items()
+        if new_uid in attrs.get('linkedobjectidentifier', [])
+    ]
 
 
 def verify_against_snapshot(
@@ -699,6 +709,9 @@ def verify_against_snapshot(
             owner.kmip(build_get_attributes(uid))
         )
         expected = baseline['attributes']
+        if phase == 'compatible-rollback':
+            # ReKey (candidate-restart) deactivates the KEK and relinks wrapped keys
+            expected = snapshot['rekeyed'][uid]
         if phase in ('candidate-restart', 'compatible-rollback') and uid == MUTATED_UID:
             expected = {
                 **expected,
@@ -725,7 +738,10 @@ def verify_against_snapshot(
                 1,
                 sum(tag.startswith('_serial=') for tag in tags),
             )
-        if baseline['material_digest'] is not None:
+        # ReKey changes the KEK (Get is then denied) and the wrapped bytes of its dependents
+        if baseline['material_digest'] is not None and not (
+            phase == 'compatible-rollback' and uid in snapshot['rekeyed_uids']
+        ):
             check(
                 uid,
                 'material digest',
@@ -751,7 +767,8 @@ def verify_against_snapshot(
         mutate_candidate(owner, snapshot)
     elif phase in ('candidate-restart', 'compatible-rollback'):
         decrypt_and_check(owner, snapshot['candidate'])
-        check_rewrap(owner, snapshot)
+        if phase == 'candidate-restart':
+            check_rewrap(owner, snapshot)
     elif phase == 'restore':
         assert_denied(owner, build_get_attributes(CANARY_UID))
 
@@ -876,7 +893,7 @@ def main(argv: list[str] | None = None) -> int:
                 mutate=args.mutate,
                 old_version=args.old_version,
             )
-            if args.mutate:
+            if args.mutate or args.phase == 'candidate-restart':
                 write_snapshot(args.snapshot, snapshot)
         print(
             f'PASS {args.phase}: {len(snapshot["objects"])} objects, seed={args.seed}'

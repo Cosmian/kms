@@ -181,16 +181,16 @@
     <text class="s" x="747" y="1110" text-anchor="middle">(TLS Client)</text>
   </g>
   <g id="labels">
-    <rect x="598" y="809" width="164" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="598" y="803" width="164" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
     <rect x="477" y="673" width="136" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
-    <rect x="466" y="629" width="157" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
-    <rect x="411" y="613" width="267" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="466" y="623" width="157" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="411" y="607" width="267" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
     <rect x="536" y="473" width="288" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
-    <rect x="332" y="377" width="157" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
-    <rect x="321" y="361" width="178" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="332" y="371" width="157" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="321" y="355" width="178" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
     <rect x="69" y="317" width="143" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
-    <rect x="186" y="273" width="178" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
-    <rect x="142" y="257" width="267" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="186" y="267" width="178" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="142" y="251" width="267" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
     <rect x="20" y="145" width="240" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
     <text class="nt" x="140" y="126" text-anchor="middle">CRL Generation (Leader only)</text>
     <text class="lbl" x="140.4" y="160" text-anchor="middle">GET /certificates/{issuer_id}/crl</text>
@@ -198,45 +198,45 @@
     <circle cx="51" cy="184" r="10" fill="#f14611"/>
     <text class="num" x="51" y="188" text-anchor="middle">1</text>
     <text class="nt" x="208" y="238" text-anchor="middle">Sign CRL with CA key (crlNumber N+1)</text>
-    <text class="lbl" x="275.20000000000005" y="272" text-anchor="middle">UPSERT INTO crls (issuer_id, crl_der,</text>
-    <text class="lbl" x="275.20000000000005" y="288" text-anchor="middle">crl_number, next_update)</text>
-    <circle cx="186" cy="296" r="10" fill="#f14611"/>
-    <text class="num" x="186" y="300" text-anchor="middle">2</text>
+    <text class="lbl" x="275.20000000000005" y="266" text-anchor="middle">UPSERT INTO crls (issuer_id, crl_der,</text>
+    <text class="lbl" x="275.20000000000005" y="282" text-anchor="middle">crl_number, next_update)</text>
+    <circle cx="185.8" cy="296" r="10" fill="#f14611"/>
+    <text class="num" x="185.8" y="300" text-anchor="middle">2</text>
     <text class="lbl" x="140.4" y="332" text-anchor="middle">200 OK (Signed CRL)</text>
-    <circle cx="230" cy="340" r="10" fill="#f14611"/>
-    <text class="num" x="230" y="344" text-anchor="middle">3</text>
-    <text class="lbl" x="410.0" y="376" text-anchor="middle">Asynchronous replication</text>
-    <text class="lbl" x="410.0" y="392" text-anchor="middle">of crls table (Spock)</text>
-    <circle cx="321" cy="400" r="10" fill="#f14611"/>
-    <text class="num" x="321" y="404" text-anchor="middle">4</text>
+    <circle cx="229.8" cy="340" r="10" fill="#f14611"/>
+    <text class="num" x="229.8" y="344" text-anchor="middle">3</text>
+    <text class="lbl" x="410.0" y="370" text-anchor="middle">Asynchronous replication</text>
+    <text class="lbl" x="410.0" y="386" text-anchor="middle">of crls table (Spock)</text>
+    <circle cx="320.6" cy="400" r="10" fill="#f14611"/>
+    <text class="num" x="320.6" y="404" text-anchor="middle">4</text>
     <text class="nt" x="680" y="454" text-anchor="middle">Public CDP Distribution (Any region)</text>
     <text class="lbl" x="679.6" y="488" text-anchor="middle">GET /public/certificates/{issuer_id}/crl</text>
     <text class="lbl" x="679.6" y="504" text-anchor="middle">(Unauthenticated)</text>
     <circle cx="769" cy="512" r="10" fill="#f14611"/>
     <text class="num" x="769" y="516" text-anchor="middle">5</text>
     <text class="nt" x="612" y="586" text-anchor="middle">Serve from memory</text>
-    <text class="lbl" x="544.8" y="628" text-anchor="middle">SELECT crl_der, next_update FROM crls</text>
-    <text class="lbl" x="544.8" y="644" text-anchor="middle">WHERE issuer_id = ...</text>
-    <circle cx="634" cy="652" r="10" fill="#f14611"/>
-    <text class="num" x="634" y="656" text-anchor="middle">6</text>
+    <text class="lbl" x="544.8" y="622" text-anchor="middle">SELECT crl_der, next_update FROM crls</text>
+    <text class="lbl" x="544.8" y="638" text-anchor="middle">WHERE issuer_id = ...</text>
     <text class="lbl" x="544.8" y="688" text-anchor="middle">Replicated CRL row</text>
-    <circle cx="455" cy="696" r="10" fill="#f14611"/>
-    <text class="num" x="455" y="700" text-anchor="middle">7</text>
+    <circle cx="455.4" cy="696" r="10" fill="#f14611"/>
+    <text class="num" x="455.4" y="700" text-anchor="middle">7</text>
     <text class="nt" x="612" y="750" text-anchor="middle">Populate in-memory cache</text>
     <text class="zl" x="26" y="556">ALT</text>
     <text class="s" x="65.2" y="556">[In-memory cache hit]</text>
     <text class="s" x="26" y="624">[Cold start / cache miss]</text>
-    <text class="lbl" x="679.6" y="808" text-anchor="middle">200 OK</text>
-    <text class="lbl" x="679.6" y="824" text-anchor="middle">(application/pkix-crl)</text>
-    <circle cx="590" cy="832" r="10" fill="#f14611"/>
-    <text class="num" x="590" y="836" text-anchor="middle">8</text>
+    <circle cx="634.2" cy="652" r="10" fill="#f14611"/>
+    <text class="num" x="634.2" y="656" text-anchor="middle">6</text>
+    <text class="lbl" x="679.6" y="802" text-anchor="middle">200 OK</text>
+    <text class="lbl" x="679.6" y="818" text-anchor="middle">(application/pkix-crl)</text>
+    <circle cx="590.2" cy="832" r="10" fill="#f14611"/>
+    <text class="num" x="590.2" y="836" text-anchor="middle">8</text>
     <text class="nt" x="343" y="886" text-anchor="middle">Attempted Generation on Follower</text>
     <text class="lbl" x="342.6" y="920" text-anchor="middle">GET /certificates/{issuer_id}/crl</text>
     <circle cx="51" cy="928" r="10" fill="#f14611"/>
     <text class="num" x="51" y="932" text-anchor="middle">9</text>
     <text class="lbl" x="342.6" y="964" text-anchor="middle">422 Unprocessable Entity</text>
     <text class="lbl" x="342.6" y="980" text-anchor="middle">(target leader region)</text>
-    <circle cx="634" cy="988" r="10" fill="#f14611"/>
-    <text class="num" x="634" y="992" text-anchor="middle">10</text>
+    <circle cx="634.2" cy="988" r="10" fill="#f14611"/>
+    <text class="num" x="634.2" y="992" text-anchor="middle">10</text>
   </g>
 </svg>

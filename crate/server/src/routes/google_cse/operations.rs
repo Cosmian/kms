@@ -212,10 +212,7 @@ pub struct CertsResponse {
 /// - `CertsResponse`: The elements of RSA public key.
 /// # Errors
 /// - Error is raised when public RSA key can't be found
-pub async fn display_rsa_public_key(
-    kms: &Arc<KMS>,
-    current_kacls_url: &str,
-) -> KResult<CertsResponse> {
+pub async fn display_rsa_public_key(kms: &KMS, current_kacls_url: &str) -> KResult<CertsResponse> {
     debug!("get rsa public key on {current_kacls_url}");
     let get_request = Get {
         unique_identifier: Some(UniqueIdentifier::TextString(format!(
@@ -301,7 +298,7 @@ async fn get_user_and_resource_name(
     authentication_token: &str,
     authorization_token: &str,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<(String, Option<Vec<u8>>)> {
     if kms.params.google_cse.disable_tokens_validation {
         debug!("no token validation");
@@ -343,7 +340,7 @@ pub async fn wrap(
     req_http: &HttpRequest,
     request: WrapRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<WrapResponse> {
     debug!("entering");
 
@@ -403,7 +400,7 @@ pub async fn unwrap(
     req_http: &HttpRequest,
     request: UnwrapRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<UnwrapResponse> {
     debug!("entering");
 
@@ -488,7 +485,7 @@ pub async fn private_key_sign(
     req_http: &HttpRequest,
     request: PrivateKeySignRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<PrivateKeySignResponse> {
     debug!("entering");
     let roles: &[Role; 1] = &[Role::Signer];
@@ -579,7 +576,7 @@ pub async fn private_key_decrypt(
     req_http: &HttpRequest,
     request: PrivateKeyDecryptRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<PrivateKeyDecryptResponse> {
     debug!("entering");
     let roles: &[Role; 1] = &[Role::Decrypter];
@@ -702,7 +699,7 @@ pub async fn digest(
     req_http: &HttpRequest,
     request: DigestRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<DigestResponse> {
     debug!("entering");
 
@@ -743,7 +740,7 @@ async fn authenticate_privileged(
     authentication: &str,
     resource_name: Option<&str>,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<PrivilegedCaller> {
     let google_cse_kacls_url = build_google_cse_url(kms.params.kms_public_url.as_deref())?;
     validate_cse_privileged_token(
@@ -765,7 +762,7 @@ async fn authenticate_privileged(
 async fn authenticate_privileged_user(
     authentication: &str,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<String> {
     match authenticate_privileged(authentication, None, cse_config, kms).await? {
         PrivilegedCaller::User(email) => Ok(email),
@@ -800,7 +797,7 @@ pub async fn privileged_wrap(
     req_http: &HttpRequest,
     request: PrivilegedWrapRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<PrivilegedWrapResponse> {
     debug!("entering");
 
@@ -843,7 +840,7 @@ pub async fn privileged_unwrap(
     req_http: &HttpRequest,
     request: PrivilegedUnwrapRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<PrivilegedUnwrapResponse> {
     debug!("entering");
     if kms.params.google_cse.disable_tokens_validation {
@@ -916,7 +913,7 @@ pub async fn privileged_private_key_decrypt(
     req_http: &HttpRequest,
     request: PrivilegedPrivateKeyDecryptRequest,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<PrivilegedPrivateKeyDecryptResponse> {
     debug!("entering");
     let user = authenticate_privileged_user(&request.authentication, cse_config, kms).await?;
@@ -1114,7 +1111,7 @@ pub async fn rewrap(
     request: RewrapRequest,
     kacls_url: &str,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<RewrapResponse> {
     // SECURITY: the URL is validated (SSRF) and its resolved address pinned in the client.
     rewrap_with_client(req_http, request, kacls_url, cse_config, kms, kacls_client).await
@@ -1130,7 +1127,7 @@ pub(crate) async fn rewrap_with_client<F>(
     request: RewrapRequest,
     kacls_url: &str,
     cse_config: &Arc<Option<GoogleCseConfig>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
     connect: F,
 ) -> KResult<RewrapResponse>
 where
@@ -1262,7 +1259,7 @@ async fn cse_wrapped_key_decrypt(
     wrapping_key_id: UniqueIdentifier,
     user: String,
     resource_name: Option<Vec<u8>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<Zeroizing<Vec<u8>>> {
     trace!("wrapped_key length: {} chars", wrapped_key.len());
     let mut wrapped_key_bytes = general_purpose::STANDARD.decode(&wrapped_key)?;
@@ -1336,7 +1333,7 @@ async fn cse_key_encrypt(
     key: String,
     user: String,
     resource_name: Option<Vec<u8>>,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<String> {
     let encryption_request = Encrypt {
         unique_identifier: Some(UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned())),

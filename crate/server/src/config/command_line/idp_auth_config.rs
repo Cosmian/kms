@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use clap::Args;
 use clap_config_fallback::ConfigArgs;
@@ -71,14 +71,16 @@ impl IdpAuthConfig {
     /// where `JWKS_URI` and `JWT_AUDIENCE_*` are optional and can be empty.
     ///
     /// Duplicate configurations (same JWT issuer URI, JWKS URI, and audience list) are automatically
-    /// deduplicated, with the last one taking precedence. The entire audience list is compared
+    /// deduplicated, keeping the position of the first occurrence; the first provider is the one
+    /// whose users keep the bare `email` identity. The entire audience list is compared
     /// for equality when determining duplicates.
     pub(crate) fn extract_idp_configs(self) -> Result<Option<Vec<IdpConfigStruct>>, KmsError> {
         self.jwt_auth_provider
             .map(|provider_configs| {
-                // Key the map by the full triple to handle exact duplicates (last one wins)
+                // Exact duplicates (same full triple) are dropped; order is the configuration order
                 type IdpKey = (String, Option<String>, Option<Vec<String>>);
-                let mut configs: HashMap<IdpKey, IdpConfigStruct> = HashMap::new();
+                let mut seen: HashSet<IdpKey> = HashSet::new();
+                let mut configs: Vec<IdpConfigStruct> = Vec::new();
 
                 for provider_config in provider_configs {
                     let parts: Vec<&str> = provider_config.split(',').collect();
@@ -117,13 +119,14 @@ impl IdpAuthConfig {
                         jwt_audience: jwt_audience.clone(),
                     };
 
-                    // Insert using the full triple as key to handle exact duplicates (last one wins)
+                    // Duplicates are identical triples: keeping the first occurrence is equivalent
                     let key = (jwt_issuer_uri, jwks_uri, jwt_audience);
-                    configs.insert(key, idp_config);
+                    if seen.insert(key) {
+                        configs.push(idp_config);
+                    }
                 }
 
-                // Convert HashMap values back to Vec
-                Ok(configs.into_values().collect())
+                Ok(configs)
             })
             .transpose()
     }
@@ -150,6 +153,26 @@ mod tests {
         let extracted = idp_list.extract_idp_configs().unwrap().unwrap();
         assert_eq!(extracted.len(), 3); // One duplicate should be removed
         info!("Extracted IDP Configs: {:#?}", extracted);
+    }
+
+    /// The first provider keeps the bare `email` identity: the order must be stable across restarts.
+    #[test]
+    fn extract_idp_configs_keeps_configuration_order() {
+        let mut providers: Vec<String> = (0..8).map(|i| format!("https://issuer{i}.com")).collect();
+        providers.push("https://issuer0.com".to_owned()); // duplicate of the first
+        let extracted = IdpAuthConfig {
+            jwt_auth_provider: Some(providers),
+            jwt_svid_auth: false,
+        }
+        .extract_idp_configs()
+        .unwrap()
+        .unwrap();
+        let issuers: Vec<&str> = extracted
+            .iter()
+            .map(|c| c.jwt_issuer_uri.as_str())
+            .collect();
+        let expected: Vec<String> = (0..8).map(|i| format!("https://issuer{i}.com")).collect();
+        assert_eq!(issuers, expected);
     }
 
     #[test]

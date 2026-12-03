@@ -348,4 +348,7 @@ stdenv.mkDerivation {
     homepage = "https://github.com/Cosmian/kms";
     platforms = platforms.unix;
   };
+
+  # Exposes the vendor FODs to .mise/scripts/release/nix_build_update_hash.sh; passthru does not change the drv.
+  passthru = { inherit wasmPkg uiBuild; };
 }

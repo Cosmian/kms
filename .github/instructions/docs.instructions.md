@@ -22,6 +22,9 @@ Organize content into four types:
 - `documentation/docs/SUMMARY.md` (mdBook) and `documentation/nav.yml` are the **two navigation sources** — keep both in sync.
 - When adding or removing a page, update **both** `SUMMARY.md` and `nav.yml` — do not rely on auto-discovery.
 - Integrations require: doc file in `documentation/docs/integrations/`, nav entry in `SUMMARY.md` + `nav.yml`, row in `README.md`.
+- **Menu order** (identical in both files; `nav.yml` is the reference for the order): Why use the Eviden KMS (its children, in order: Use cases, HSM Support, KMIP Support, PKI Support, Integrations), Quick start, Installation, Configuration, Troubleshooting & support, CLI & Web UI, Certifications and compliance, Benchmarks. Place a new page in the matching group; never reorder top-level entries without the user's request.
+- Configuration groups: Server configuration, Databases, Security, Web UI, Observability, Audit & SIEM. Support and diagnostics pages (for example `troubleshooting/support_bundle.md`) go under Troubleshooting & support. The CLI and Web UI pages (`kms_clients/`) are listed as "CLI & Web UI".
+- `nav.yml` layout: `---`, `nav:`, 2-space list indent at the top level, then +4 spaces per level (2/6/10/14); a `SUMMARY.md` entry that has both a page and children becomes a group whose first child is `Overview: <page>`. `SUMMARY.md` uses 2-space nesting. Check both with `python3 -c "import yaml;yaml.safe_load(open('documentation/nav.yml'))"` and by comparing the page sequence (`grep -o '[a-z0-9_./-]*\.md'`) of the two files.
 - Root `README.md` — brief summary + link added when a new doc page is added; never duplicate full content.
 - CLI-visible changes also require regenerating `documentation/docs/kms_clients/`  — see `cli-ui-sync.instructions.md` (Rule 4.15).
 

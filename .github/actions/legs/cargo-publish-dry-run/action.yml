@@ -23,7 +23,7 @@ runs:
         docker-images: true
         swap-storage: true
 
-    - uses: ./.github/actions/cleanup-runner
+    - uses: ./.github/actions/setup/cleanup-runner
       if: github.event_name != 'pull_request'
 
     # ── cargo-publish-dry-run: ensures the publication of crates is possible (no git deps, etc.) ──

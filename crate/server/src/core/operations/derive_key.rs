@@ -654,15 +654,11 @@ async fn derive_key_asymmetric(
     kms.database
         .atomic(user, &operations)
         .await
-        .map_err(KmsError::from)
-        .map_err(|e| {
-            if matches!(e, KmsError::Conflict(_)) {
-                e
-            } else {
-                KmsError::InvalidRequest(format!(
-                    "DeriveKey: failed to persist asymmetric derived object and links: {e}"
-                ))
-            }
+        .map_err(|e| match KmsError::from(e) {
+            conflict @ KmsError::Conflict(_) => conflict,
+            other => KmsError::InvalidRequest(format!(
+                "DeriveKey: failed to persist asymmetric derived object and links: {other}"
+            )),
         })?;
     debug!("DeriveKey asymmetric operation completed successfully");
 

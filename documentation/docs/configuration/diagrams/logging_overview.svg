@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="288" viewBox="0 0 820 288" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">Log level settings and the three log outputs of the KMS server</title>
-  <desc id="d">The log level, set by RUST_LOG, the rust_log setting or --rust-log, controls what the Eviden KMS server writes. Logs go to the console by default, optionally to syslog on Linux, and to daily rolling files when rolling_log_dir is set.</desc>
+  <desc id="d">The log level, set by RUST_LOG, the rust_log setting or --rust-log, controls what the Eviden KMS server writes. Logs go to the console by default, optionally to syslog on Linux, and, by default, to daily rolling files (an empty rolling_log_dir disables them).</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -109,7 +109,7 @@
     <rect x="512" y="196" width="284" height="64" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
     <use href="#i-doc" x="524" y="218" width="20" height="20"/>
     <text class="t" x="554" y="216.5">Rolling daily files</text>
-    <text class="s" x="554" y="232.5">off unless rolling_log_dir is set</text>
+    <text class="s" x="554" y="232.5">on by default (empty dir disables)</text>
     <text class="s" x="554" y="248.5">&lt;name&gt;.YYYY-MM-DD, default kms</text>
   </g>
   <g id="labels">

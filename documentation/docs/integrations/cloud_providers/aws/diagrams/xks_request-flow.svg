@@ -94,16 +94,18 @@
     <circle cx="392" cy="152" r="10" fill="#f14611"/>
     <text class="num" x="392" y="156" text-anchor="middle">2</text>
     <text class="lbl" x="694" y="214" text-anchor="end">verify SigV4 with the shared</text>
+    <circle cx="718" cy="196" r="10" fill="#f14611"/>
+    <text class="num" x="718" y="200" text-anchor="middle">3</text>
     <text class="lbl" x="694" y="230" text-anchor="end">access key id and secret</text>
-    <circle cx="762" cy="196" r="10" fill="#f14611"/>
-    <text class="num" x="762" y="200" text-anchor="middle">3</text>
     <text class="lbl" x="694" y="266" text-anchor="end">run as the XKS service identity</text>
+    <circle cx="718" cy="248" r="10" fill="#f14611"/>
+    <text class="num" x="718" y="252" text-anchor="middle">4</text>
     <text class="lbl" x="694" y="282" text-anchor="end">(Encrypt, Decrypt, GetAttributes)</text>
-    <circle cx="762" cy="248" r="10" fill="#f14611"/>
-    <text class="num" x="762" y="252" text-anchor="middle">4</text>
     <text class="lbl" x="577" y="364" text-anchor="middle">result</text>
     <circle cx="762" cy="372" r="10" fill="#f14611"/>
     <text class="num" x="762" y="376" text-anchor="middle">5</text>
     <text class="lbl" x="249" y="408" text-anchor="middle">result</text>
+    <circle cx="436" cy="416" r="10" fill="#f14611"/>
+    <text class="num" x="436" y="420" text-anchor="middle">6</text>
   </g>
 </svg>

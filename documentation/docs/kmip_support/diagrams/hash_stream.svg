@@ -82,16 +82,22 @@
   </g>
   <g id="labels">
     <text class="lbl" x="410" y="100" text-anchor="middle">Hash SHA256, Data 61, Init Indicator</text>
-    <circle cx="142" cy="108" r="10" fill="#f14611"/>
-    <text class="num" x="142" y="112" text-anchor="middle">1</text>
+    <circle cx="98" cy="108" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="112" text-anchor="middle">1</text>
     <text class="lbl" x="410" y="144" text-anchor="middle">Correlation Value</text>
+    <circle cx="722" cy="152" r="10" fill="#f14611"/>
+    <text class="num" x="722" y="156" text-anchor="middle">2</text>
     <text class="lbl" x="410" y="188" text-anchor="middle">Hash SHA256, Data 62, Correlation Value</text>
-    <circle cx="142" cy="196" r="10" fill="#f14611"/>
-    <text class="num" x="142" y="200" text-anchor="middle">2</text>
+    <circle cx="98" cy="196" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="200" text-anchor="middle">3</text>
     <text class="lbl" x="410" y="232" text-anchor="middle">Correlation Value</text>
+    <circle cx="722" cy="240" r="10" fill="#f14611"/>
+    <text class="num" x="722" y="244" text-anchor="middle">4</text>
     <text class="lbl" x="410" y="276" text-anchor="middle">Hash SHA256, Data 63, Correlation Value, Final Indicator</text>
-    <circle cx="142" cy="284" r="10" fill="#f14611"/>
-    <text class="num" x="142" y="288" text-anchor="middle">3</text>
+    <circle cx="98" cy="284" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="288" text-anchor="middle">5</text>
     <text class="lbl" x="410" y="320" text-anchor="middle">Data: BA7816BF...F20015AD (SHA-256 digest)</text>
+    <circle cx="722" cy="328" r="10" fill="#f14611"/>
+    <text class="num" x="722" y="332" text-anchor="middle">6</text>
   </g>
 </svg>
