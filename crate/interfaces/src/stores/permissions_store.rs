@@ -5,6 +5,40 @@ use cosmian_kmip::{kmip_0::kmip_types::State, kmip_2_1::KmipOperation};
 
 use crate::{InterfaceResult, UserId};
 
+/// A stored event subscription (webhook sink with its filters).
+///
+/// The URL and the filters travel as one JSON document, so adding a filter never changes the
+/// storage layout. The webhook signing secret is never stored: it is derived from the
+/// server-wide signing secret and the subscription `id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventSubscriptionRow {
+    /// Random identifier (UUID).
+    pub id: String,
+    /// User that created the subscription.
+    pub owner: String,
+    /// JSON document: webhook URL and filters.
+    pub definition: String,
+    /// Creation time, Unix seconds.
+    pub created_at: i64,
+}
+
+/// An event whose delivery failed after all retries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventDeadLetterRow {
+    /// Random identifier (UUID).
+    pub id: String,
+    /// The subscription (or `config:<n>` for a webhook of the server configuration).
+    pub subscription_id: String,
+    /// The `CloudEvents` JSON document that could not be delivered.
+    pub event: String,
+    /// Number of delivery attempts made.
+    pub attempts: i64,
+    /// Last delivery error; contains no secret.
+    pub last_error: String,
+    /// Time of the last failure, Unix seconds.
+    pub failed_at: i64,
+}
+
 /// Trait that the stores must implement to store permissions
 #[async_trait(?Send)]
 pub trait PermissionsStore {
@@ -150,4 +184,30 @@ pub trait PermissionsStore {
     /// Whether the Web UI session `sid` was revoked. An entry may outlive the session's
     /// expiry until the next revocation purges it; the expired session is refused anyway.
     async fn is_ui_session_revoked(&self, sid: &str) -> InterfaceResult<bool>;
+
+    // ── Event notifications (webhook subscriptions and dead letters) ───────
+
+    /// Persist a new event subscription.
+    async fn insert_event_subscription(&self, row: &EventSubscriptionRow) -> InterfaceResult<()>;
+
+    /// All the event subscriptions, oldest first.
+    async fn list_event_subscriptions(&self) -> InterfaceResult<Vec<EventSubscriptionRow>>;
+
+    /// Delete a subscription and its dead letters; `false` when it does not exist.
+    async fn delete_event_subscription(&self, id: &str) -> InterfaceResult<bool>;
+
+    /// Persist a dead letter and drop the dead letters whose `failed_at` is before `purge_before`
+    /// (Unix seconds), so that the table stays bounded.
+    async fn insert_event_dead_letter(
+        &self,
+        row: &EventDeadLetterRow,
+        purge_before: i64,
+    ) -> InterfaceResult<()>;
+
+    /// The `limit` most recent dead letters, newest first.
+    async fn list_event_dead_letters(&self, limit: i64)
+    -> InterfaceResult<Vec<EventDeadLetterRow>>;
+
+    /// Delete one dead letter; `false` when it does not exist.
+    async fn delete_event_dead_letter(&self, id: &str) -> InterfaceResult<bool>;
 }

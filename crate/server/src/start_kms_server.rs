@@ -79,7 +79,7 @@ use crate::{
     routes::{
         access,
         aws_xks::{self, AWS_XKS_SERVICE_USER},
-        azure_ekm, cli_archive_download, cli_archive_exists, cluster, crl, csr, est,
+        azure_ekm, cli_archive_download, cli_archive_exists, cluster, crl, csr, est, events,
         get_hsm_status, get_server_info, get_version,
         google_cse::{self, GoogleCseConfig},
         health, jose, jwks,
@@ -565,6 +565,7 @@ pub async fn start_kms_server(
     crate::core::wrapping::bind_stored_objects(&kms_server)
         .await
         .context("start KMS server: binding stored objects to their database row")?;
+    crate::core::events::start(&kms_server);
 
     let cluster_heartbeat_shutdown_tx = cron::spawn_cluster_heartbeat_cron(kms_server.clone());
 
@@ -1918,6 +1919,7 @@ pub async fn prepare_kms_server(
                 "/certificates{_:.*}",
                 "/attributes{_:.*}",
                 "/access-rights{_:.*}",
+                "/events",
                 "/derive-key{_:.*}",
                 "/azure{_:.*}",
                 "/aws{_:.*}",
@@ -2119,6 +2121,11 @@ pub async fn prepare_kms_server(
             .service(access::get_crypto_officer_status)
             .service(access::disable_crypto_officer)
             .service(access::activate_crypto_officer_ceremony)
+            .service(events::create_subscription)
+            .service(events::list_subscriptions)
+            .service(events::delete_subscription)
+            .service(events::list_dead_letters)
+            .service(events::delete_dead_letter)
             .service(
                 web::resource("/download-cli")
                     .route(web::get().to(cli_archive_download))

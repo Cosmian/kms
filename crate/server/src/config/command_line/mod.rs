@@ -5,6 +5,7 @@ mod clap_config;
 mod crl_config;
 mod db;
 mod est_config;
+mod events_config;
 mod google_cse_config;
 mod hsm_config;
 mod http_config;
@@ -37,6 +38,7 @@ pub use clap_config::{
 pub use crl_config::CrlConfig;
 pub use db::{DEFAULT_SQLITE_PATH, DatabaseType, MainDBConfig};
 pub use est_config::EstConfig;
+pub use events_config::EventsConfig;
 pub use google_cse_config::GoogleCseConfig;
 pub use hsm_config::{HsmConfig, HsmModel};
 pub use http_config::{HttpConfig, default_cors_origins};

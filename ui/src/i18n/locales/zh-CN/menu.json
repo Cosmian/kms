@@ -163,5 +163,6 @@
     "cc/keys/destroy": "销毁",
     "cc/encrypt": "加密",
     "cc/decrypt": "解密",
-    "cc/access-structure": "访问结构"
+    "cc/access-structure": "访问结构",
+    "events": "事件"
 }

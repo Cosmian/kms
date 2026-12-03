@@ -759,3 +759,24 @@ every_events = 1000
 every_seconds = 300
 # RFC 3161 time-stamping authority (http:// or https://, no credentials in the URL).
 # tsa_url = "https://tsa.example.com/tsr"
+
+[events]
+# Push key lifecycle events (created, activated, rotated, revoked, destroyed, expiring) as
+# CloudEvents 1.0 JSON to HTTPS webhooks. Subscriptions are managed by Crypto Officers
+# (`ckms events ...`); `webhook_urls` below receive every event.
+enabled = false
+# Hex-encoded secret (at least 32 bytes) the per-webhook HMAC-SHA256 signing keys derive from.
+# Required when `enabled = true`; prefer the KMS_EVENTS_SIGNING_SECRET environment variable.
+# signing_secret = "<64+ hex characters>"
+# Webhooks that receive every event.
+webhook_urls = []
+# Allow http:// and private, loopback or link-local webhook targets (testing only).
+allow_insecure_targets = false
+# Delivery attempts per event and webhook; the delay doubles between attempts.
+max_attempts = 5
+# Delay before the first retry (milliseconds).
+retry_initial_delay_ms = 1000
+# Timeout of one delivery attempt (seconds).
+request_timeout_seconds = 10
+# Days a dead letter (event that could not be delivered) is kept.
+dead_letter_retention_days = 30

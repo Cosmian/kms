@@ -11,6 +11,7 @@ mod curve_25519_tests;
 mod derive_key_tests;
 mod ekm_provider;
 mod enrollment_tests;
+mod events_tests;
 pub(crate) mod google_cse;
 mod health_endpoint;
 mod hsm;

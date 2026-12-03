@@ -20,6 +20,7 @@ The KMS object-store schema has nine tables shared by all SQL backends, plus `ob
 | `crypto_officer_activations` | Records of the Crypto Officer activation ceremony |
 | `crls` | Most recently signed CRL per issuer CA (RFC 5280 §5), for CDP serving after restart |
 | `ui_session_revocations` | Web UI sessions revoked by logout, shared by every KMS instance on the database |
+| `event_subscriptions`, `event_dead_letters` | Webhook subscriptions to key lifecycle events, and the events that could not be delivered |
 | `gcm_invocations` | Number of AES-GCM invocations with a random IV made with each key (NIST SP 800-38D §8.3) |
 | `cluster_nodes` | Recent node heartbeats, KMS version, and elected leader |
 | `object_state_events`, `object_state_event_tombstones` | Insert-only object lifecycle log from which `objects.state` is derived (PostgreSQL only) |
@@ -333,6 +334,46 @@ is replicated like the other ones:
 **Downgrade.** SAFE. An older KMS ignores this table. The Web UI cookies of the two releases are not
 interchangeable (the session key derivation changed), so a revoked session cannot be replayed on an
 older node.
+
+## `event_subscriptions` and `event_dead_letters`
+
+Created at startup with `CREATE TABLE IF NOT EXISTS`, whether or not event notifications are
+enabled (see [Event notifications](../event-notifications.md)).
+
+`event_subscriptions` holds the webhook subscriptions created by Crypto Officers:
+
+| Column | Type | Description |
+| ------ | ---- | ----------- |
+| `id` | `VARCHAR(64)` | Primary key. Random UUID. |
+| `owner` | `VARCHAR(255)` | The Crypto Officer that created the subscription. |
+| `definition` | `TEXT` | JSON document: webhook URL and the event type, object type and tag filters. |
+| `created_at` | `BIGINT` | Creation time (Unix seconds). |
+
+`event_dead_letters` holds the events that could not be delivered after all the retries:
+
+| Column | Type | Description |
+| ------ | ---- | ----------- |
+| `id` | `VARCHAR(64)` | Primary key. Random UUID. |
+| `subscription_id` | `VARCHAR(64)` | The subscription, or `config:<n>` for a webhook of `kms.toml`. Logical link, deleting a subscription deletes its dead letters. |
+| `payload` | `TEXT` | The CloudEvent that was not delivered. Holds object identifiers and metadata, no key material. |
+| `attempts` | `BIGINT` | Delivery attempts made. |
+| `last_error` | `TEXT` | Last delivery error, without the URL. |
+| `failed_at` | `BIGINT` | Time of the last failure (Unix seconds). Older rows are purged when a new dead letter is stored. |
+
+The Redis-with-Findex backend stores the same documents in the hashes `events:subscriptions` and
+`events:dead_letters` (field = `id`, value = JSON).
+
+- PostgreSQL with Spock (multi-region): both tables are in the replication set created by
+  `spock.repset_add_all_tables('default', ARRAY['public'])`, so a subscription made in one region applies
+  to the events of every region. On a deployment set up before these tables existed, add them on every
+  node after upgrading: `SELECT spock.repset_add_table('default', 'event_subscriptions');` and the same
+  for `event_dead_letters`. Rows have random primary keys, so concurrent inserts never conflict.
+- MySQL with Galera: both tables replicate synchronously like the others; no setup is needed.
+- Redis-with-Findex: not a multi-region backend; in a cluster the instances share the same Redis.
+- Cluster: both tables are in the shared database. The subscriptions are shared; the queue and the delivery of an event stay in the memory of the instance that handled the operation (at most once on a crash). A change made through another instance, or replicated from another region, is seen within 30 seconds. See [Several instances and regions](../event-notifications.md#several-instances-and-regions).
+
+**Downgrade.** SAFE. An older KMS ignores these tables (and Redis hashes) and delivers no event; no
+existing table or column changes.
 
 ## `gcm_invocations`
 

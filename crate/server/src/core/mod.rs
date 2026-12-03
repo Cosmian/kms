@@ -2,6 +2,7 @@ pub(crate) mod audit;
 pub(crate) mod certificate;
 #[cfg(feature = "non-fips")]
 pub(crate) mod cover_crypt;
+pub(crate) mod events;
 pub(crate) mod kms;
 pub(crate) mod operations;
 pub(crate) mod otel_metrics;

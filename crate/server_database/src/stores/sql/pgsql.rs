@@ -6,8 +6,9 @@ use cosmian_kmip::{
     kmip_2_1::{KmipOperation, kmip_attributes::Attributes, kmip_objects::Object},
 };
 use cosmian_kms_interfaces::{
-    AtomicOperation, FindOptions, GCM_MAX_INVOCATIONS, InterfaceError, InterfaceResult,
-    KeyInventoryBucket, ObjectWithMetadata, ObjectsStore, PermissionsStore, UserId,
+    AtomicOperation, EventDeadLetterRow, EventSubscriptionRow, FindOptions, GCM_MAX_INVOCATIONS,
+    InterfaceError, InterfaceResult, KeyInventoryBucket, ObjectWithMetadata, ObjectsStore,
+    PermissionsStore, UserId,
 };
 use cosmian_logger::reexport::tracing;
 use deadpool_postgres::{Config as PgConfig, GenericClient, ManagerConfig, Pool, RecyclingMethod};
@@ -1718,6 +1719,8 @@ impl Migrate for PgPool {
             "create-table-ui_session_revocations",
             "create-table-gcm_invocations",
             "create-table-cluster-nodes",
+            "create-table-event_subscriptions",
+            "create-table-event_dead_letters",
             "create-table-object_state_events",
             "create-table-object_state_event_tombstones",
         ] {
@@ -1908,6 +1911,8 @@ impl Migrate for PgPool {
                 "clean-table-crls",
                 "clean-table-ui_session_revocations",
                 "clean-table-gcm_invocations",
+                "clean-table-event_subscriptions",
+                "clean-table-event_dead_letters",
             ] {
                 let sql = self.get_query(name)?;
                 client.batch_execute(sql).await.map_err(DbError::from)?;
@@ -2274,6 +2279,118 @@ impl PermissionsStore for PgPool {
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             Ok(!rows.is_empty())
+        })
+    }
+
+    async fn insert_event_subscription(&self, row: &EventSubscriptionRow) -> InterfaceResult<()> {
+        pg_retry!(self.pool, |client| {
+            client
+                .execute(
+                    pgsql_query("insert-event-subscription")?,
+                    &[&row.id, &row.owner, &row.definition, &row.created_at],
+                )
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            Ok(())
+        })
+    }
+
+    async fn list_event_subscriptions(&self) -> InterfaceResult<Vec<EventSubscriptionRow>> {
+        pg_retry!(self.pool, |client| {
+            let rows = client
+                .query(pgsql_query("list-event-subscriptions")?, &[])
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            Ok(rows
+                .iter()
+                .map(|r| EventSubscriptionRow {
+                    id: r.get(0),
+                    owner: r.get(1),
+                    definition: r.get(2),
+                    created_at: r.get(3),
+                })
+                .collect())
+        })
+    }
+
+    async fn delete_event_subscription(&self, id: &str) -> InterfaceResult<bool> {
+        pg_retry!(self.pool, |client| {
+            client
+                .execute(
+                    pgsql_query("delete-event-dead-letters-of-subscription")?,
+                    &[&id],
+                )
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            let deleted = client
+                .execute(pgsql_query("delete-event-subscription")?, &[&id])
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            Ok(deleted > 0)
+        })
+    }
+
+    async fn insert_event_dead_letter(
+        &self,
+        row: &EventDeadLetterRow,
+        purge_before: i64,
+    ) -> InterfaceResult<()> {
+        pg_retry!(self.pool, |client| {
+            client
+                .execute(
+                    pgsql_query("insert-event-dead-letter")?,
+                    &[
+                        &row.id,
+                        &row.subscription_id,
+                        &row.event,
+                        &row.attempts,
+                        &row.last_error,
+                        &row.failed_at,
+                    ],
+                )
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            // Housekeeping only: a failed purge must not lose the dead letter just written.
+            if let Err(e) = client
+                .execute(pgsql_query("purge-event-dead-letters")?, &[&purge_before])
+                .await
+            {
+                tracing::warn!("Failed to purge old event dead letters: {e}");
+            }
+            Ok(())
+        })
+    }
+
+    async fn list_event_dead_letters(
+        &self,
+        limit: i64,
+    ) -> InterfaceResult<Vec<EventDeadLetterRow>> {
+        pg_retry!(self.pool, |client| {
+            let rows = client
+                .query(pgsql_query("list-event-dead-letters")?, &[&limit])
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            Ok(rows
+                .iter()
+                .map(|r| EventDeadLetterRow {
+                    id: r.get(0),
+                    subscription_id: r.get(1),
+                    event: r.get(2),
+                    attempts: r.get(3),
+                    last_error: r.get(4),
+                    failed_at: r.get(5),
+                })
+                .collect())
+        })
+    }
+
+    async fn delete_event_dead_letter(&self, id: &str) -> InterfaceResult<bool> {
+        pg_retry!(self.pool, |client| {
+            let deleted = client
+                .execute(pgsql_query("delete-event-dead-letter")?, &[&id])
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            Ok(deleted > 0)
         })
     }
 }

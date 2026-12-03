@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use cosmian_kms_access::events::EventType;
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     kmip_objects::ObjectType,
     kmip_operations::{ReCertify, ReKey, ReKeyKeyPair},
@@ -204,6 +205,16 @@ async fn finish_rotation(
             if let Some(ref m) = kms.metrics {
                 m.record_key_auto_rotation(uid, algorithm, "success");
             }
+            kms.publish_event(
+                EventType::Rotated,
+                new_uid,
+                owner,
+                &[
+                    ("replaces", uid.to_owned()),
+                    ("automatic", "true".to_owned()),
+                ],
+            )
+            .await;
             // Re-arm the replacement key with the original rotation policy so that
             // auto-rotation continues indefinitely without operator intervention.
             // `set_rotation_metadata_from` zeroes `rotate_interval` to prevent
@@ -328,6 +339,17 @@ pub(crate) async fn dispatch_renewal_warnings(kms: &KMS, warned: &mut HashMap<St
         if let Some(ref m) = kms.metrics {
             m.record_rotation_warning(uid, &algorithm, threshold);
         }
+
+        kms.publish_event(
+            EventType::Expiring,
+            uid,
+            &UserId::from(owner.as_str()),
+            &[
+                ("days_remaining", days.to_string()),
+                ("threshold_days", threshold.to_string()),
+            ],
+        )
+        .await;
 
         warned.insert(uid.clone(), threshold);
     }

@@ -218,6 +218,7 @@
     - [Audit events reference](configuration/audit-events.md)
     - [CEF export format](configuration/cef-export.md)
     - [SIEM integration](configuration/siems.md)
+    - [Event notifications](configuration/event-notifications.md)
 - [Troubleshooting & support]()
   - [Support bundle](troubleshooting/support_bundle.md)
 - [CLI & Web UI]()

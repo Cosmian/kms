@@ -18,9 +18,9 @@ pub use hsm::{
 };
 pub use object_handle::{HsmUidParts, ObjectHandle};
 pub use stores::{
-    AtomicOperation, AuditSink, ChainHead, DestroyedFilter, FindOptions, GCM_MAX_INVOCATIONS,
-    KeyInventoryBucket, ObjectWithMetadata, ObjectsStore, PermissionsStore, SealReason,
-    WriteOutcome, extract_serial_hex_from_object,
+    AtomicOperation, AuditSink, ChainHead, DestroyedFilter, EventDeadLetterRow,
+    EventSubscriptionRow, FindOptions, GCM_MAX_INVOCATIONS, KeyInventoryBucket, ObjectWithMetadata,
+    ObjectsStore, PermissionsStore, SealReason, WriteOutcome, extract_serial_hex_from_object,
 };
 pub use user_id::{EmptyUserId, UserId};
 

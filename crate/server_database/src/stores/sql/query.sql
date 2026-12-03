@@ -342,6 +342,60 @@ SELECT 1 FROM ui_session_revocations WHERE sid = $1;
 -- name: clean-table-ui_session_revocations
 DELETE FROM ui_session_revocations;
 
+-- ── Event notifications ───────────────────────────────────────────────────────
+-- Webhook subscriptions and the events whose delivery failed. Both are insert-only rows keyed by
+-- a random UUID; the webhook signing secret is derived, never stored.
+
+-- name: create-table-event_subscriptions
+CREATE TABLE IF NOT EXISTS event_subscriptions (
+    id         VARCHAR(64)  NOT NULL PRIMARY KEY,
+    owner      VARCHAR(255) NOT NULL,
+    definition TEXT         NOT NULL,
+    created_at BIGINT       NOT NULL
+);
+
+-- name: create-table-event_dead_letters
+CREATE TABLE IF NOT EXISTS event_dead_letters (
+    id              VARCHAR(64) NOT NULL PRIMARY KEY,
+    subscription_id VARCHAR(64) NOT NULL,
+    payload         TEXT        NOT NULL,
+    attempts        BIGINT      NOT NULL,
+    last_error      TEXT        NOT NULL,
+    failed_at       BIGINT      NOT NULL
+);
+
+-- name: insert-event-subscription
+INSERT INTO event_subscriptions (id, owner, definition, created_at) VALUES ($1, $2, $3, $4);
+
+-- name: list-event-subscriptions
+SELECT id, owner, definition, created_at FROM event_subscriptions ORDER BY created_at, id;
+
+-- name: delete-event-subscription
+DELETE FROM event_subscriptions WHERE id = $1;
+
+-- name: delete-event-dead-letters-of-subscription
+DELETE FROM event_dead_letters WHERE subscription_id = $1;
+
+-- name: insert-event-dead-letter
+INSERT INTO event_dead_letters (id, subscription_id, payload, attempts, last_error, failed_at)
+    VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: purge-event-dead-letters
+DELETE FROM event_dead_letters WHERE failed_at < $1;
+
+-- name: list-event-dead-letters
+SELECT id, subscription_id, payload, attempts, last_error, failed_at
+    FROM event_dead_letters ORDER BY failed_at DESC, id LIMIT $1;
+
+-- name: delete-event-dead-letter
+DELETE FROM event_dead_letters WHERE id = $1;
+
+-- name: clean-table-event_subscriptions
+DELETE FROM event_subscriptions;
+
+-- name: clean-table-event_dead_letters
+DELETE FROM event_dead_letters;
+
 -- name: alter-column-attributes-jsonb
 ALTER TABLE objects ALTER COLUMN attributes TYPE jsonb USING attributes::jsonb;
 
