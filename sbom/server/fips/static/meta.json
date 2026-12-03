@@ -3,9 +3,9 @@
   "build": {
     "variant": "fips",
     "derivation": "kms-server-fips-static-openssl",
-    "output_path": "/nix/store/d2q73956y7i9hj86pa8ragi2521arckx-cosmian-kms-server-5.30.0",
-    "sbomnix_target": "/nix/store/d2q73956y7i9hj86pa8ragi2521arckx-cosmian-kms-server-5.30.0",
-    "timestamp": "2026-12-03T05:20:43Z",
+    "output_path": "/nix/store/x4pxs2k6x6d46sjk52vdqg5gcp1dnia5-cosmian-kms-server-5.30.0",
+    "sbomnix_target": "/nix/store/x4pxs2k6x6d46sjk52vdqg5gcp1dnia5-cosmian-kms-server-5.30.0",
+    "timestamp": "2026-12-03T07:13:33Z",
     "generator": {
       "tool": "sbomnix",
       "version": "v1.8.0"
