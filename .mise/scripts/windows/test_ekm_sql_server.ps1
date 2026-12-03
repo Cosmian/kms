@@ -256,6 +256,11 @@ try {
     Get-Process cosmian_kms -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Push-Location $RepoRoot
     try {
+        # Static OpenSSL from the vcpkg install of test-group.yml: manifest mode (project-relative)
+        # or classic mode, as in cargo_test.ps1.
+        $manifestDir = Join-Path $RepoRoot "vcpkg_installed\x64-windows-static"
+        $env:OPENSSL_DIR = if (Test-Path $manifestDir) { $manifestDir }
+        else { "$env:VCPKG_INSTALLATION_ROOT\packages\openssl_x64-windows-static" }
         Invoke-Native cargo @("build", "-p", "cosmian_kms_server", "--bin", "cosmian_kms", "--features", $FEATURES) "Failed to build the KMS server"
     }
     finally { Pop-Location }
