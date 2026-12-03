@@ -35,6 +35,12 @@ symmetric keys can be used for multi-part encryption (`Feature Not Supported` ot
 items always uses a fresh random IV per item: a request that supplies an IV for several items is rejected with
 `Invalid Field`.
 
+Covercrypt (non-FIPS) uses the same bulk format. When the plaintext that follows the encryption policy in the
+request data is a serialized `BulkData`, the server encapsulates once for the whole request and returns a `BulkData`
+of ciphertexts, each made of the shared encapsulation followed by its own encrypted payload, so every ciphertext
+can also be decrypted on its own. Decrypting a `BulkData` of such ciphertexts opens the shared encapsulation once
+instead of once per item.
+
 ![Multi-part encryption: init, correlation value and final part](diagrams/encrypt_multi-part.svg)
 
 IV and tag rules:

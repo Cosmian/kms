@@ -4,14 +4,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use cosmian_crypto_core::bytes_ser_de::{Deserializer, Serializer};
 use cosmian_kms_client_utils::export_utils::tag_from_object;
 use cosmian_logger::info;
 use serde::{Serialize, de::DeserializeOwned};
+use zeroize::Zeroizing;
 
 use crate::{
     cosmian_kmip::{
-        kmip_2_1::kmip_objects::Object,
+        kmip_2_1::{extra::BulkData, kmip_objects::Object},
         ttlv::{TTLV, from_ttlv, to_ttlv},
     },
     error::{KmsClientError, result::KmsClientResultHelper},
@@ -214,28 +214,16 @@ pub fn write_single_encrypted_data(
 }
 
 /// Read all bytes from multiple files and serialize them
-/// into a unique vector using LEB128 serialization (bulk mode)
+/// into a unique vector as a generic `BulkData` (bulk mode)
 /// # Errors
 /// If the file cannot be opened or read, an error is returned.
 pub fn read_bytes_from_files_to_bulk(input_files: &[PathBuf]) -> Result<Vec<u8>, KmsClientError> {
-    let mut ser = Serializer::new();
-
-    // number of files to decrypt
-    let nb_input_files = u64::try_from(input_files.len()).map_err(|e| {
-        KmsClientError::Conversion(format!(
-            "number of input files is too big for architecture: {} bytes. Error: {e}",
-            input_files.len()
-        ))
-    })?;
-    ser.write_leb128_u64(nb_input_files)?;
-
-    input_files.iter().try_for_each(|input_file| {
-        let content = read_bytes_from_file(input_file)?;
-        ser.write_vec(&content)?;
-        Ok::<_, KmsClientError>(())
-    })?;
-
-    Ok(ser.finalize().to_vec())
+    let contents = input_files
+        .iter()
+        .map(|input_file| read_bytes_from_file(input_file).map(Zeroizing::new))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut serialized = BulkData::new(contents).serialize()?;
+    Ok(std::mem::take(&mut *serialized))
 }
 
 /// Write bulk decrypted data
@@ -251,21 +239,10 @@ pub fn write_bulk_decrypted_data(
     input_files: &[PathBuf],
     output_file: Option<&PathBuf>,
 ) -> Result<(), KmsClientError> {
-    let mut de = Deserializer::new(plaintext);
+    let bulk = BulkData::deserialize(plaintext)?;
+    let nb_chunks = bulk.len();
 
-    // number of decrypted chunks
-    let nb_chunks = {
-        let len = de.read_leb128_u64()?;
-        usize::try_from(len).map_err(|e| {
-            KmsClientError::Conversion(format!(
-                "size of vector is too big for architecture: {len} bytes. Error: {e}",
-            ))
-        })?
-    };
-
-    (0..nb_chunks).try_for_each(|idx| {
-        let chunk_data = de.read_vec_as_ref()?;
-
+    bulk.iter().enumerate().try_for_each(|(idx, chunk_data)| {
         // Write plaintext data to its own file
         // Reuse input file names if there are multiple inputs (and ignore `output_file`)
         let input_file = input_files.get(idx).ok_or_else(|| {
@@ -311,21 +288,10 @@ pub fn write_bulk_encrypted_data(
     input_files: &[PathBuf],
     output_file: Option<&PathBuf>,
 ) -> Result<(), KmsClientError> {
-    let mut de = Deserializer::new(plaintext);
+    let bulk = BulkData::deserialize(plaintext)?;
+    let nb_chunks = bulk.len();
 
-    // number of encrypted chunks
-    let nb_chunks = {
-        let len = de.read_leb128_u64()?;
-        usize::try_from(len).map_err(|e| {
-            KmsClientError::Conversion(format!(
-                "size of vector is too big for architecture: {len} bytes. Error: {e}",
-            ))
-        })?
-    };
-
-    (0..nb_chunks).try_for_each(|idx| {
-        let chunk_data = de.read_vec_as_ref()?;
-
+    bulk.iter().enumerate().try_for_each(|(idx, chunk_data)| {
         // Write encrypted data to its own file
         // Reuse input file names if there are multiple inputs (and ignore `output_file`)
         let input_file = input_files.get(idx).ok_or_else(|| {
@@ -360,20 +326,17 @@ mod characterization_tests {
 
     use std::path::PathBuf;
 
-    use cosmian_crypto_core::bytes_ser_de::Serializer;
+    use crate::cosmian_kmip::kmip_2_1::extra::BulkData;
 
     #[cfg(unix)]
     use super::write_private_bytes_to_file;
     use super::{write_bulk_decrypted_data, write_bulk_encrypted_data};
 
     fn bulk(chunks: &[&[u8]]) -> Vec<u8> {
-        let mut ser = Serializer::new();
-        ser.write_leb128_u64(u64::try_from(chunks.len()).unwrap())
-            .unwrap();
-        for chunk in chunks {
-            ser.write_vec(chunk).unwrap();
-        }
-        ser.finalize().to_vec()
+        BulkData::from(chunks.iter().map(|c| c.to_vec()).collect::<Vec<_>>())
+            .serialize()
+            .unwrap()
+            .to_vec()
     }
 
     /// A fresh, empty, uniquely named scratch directory removed on drop.

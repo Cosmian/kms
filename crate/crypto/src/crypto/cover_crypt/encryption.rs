@@ -1,15 +1,15 @@
 use cosmian_cover_crypt::{AccessPolicy, MasterPublicKey, api::Covercrypt, traits::KemAc};
 use cosmian_crypto_core::{
     Aes256Gcm, Dem, Instantiable, Nonce, RandomFixedSizeCBytes, SymmetricKey,
-    bytes_ser_de::{Deserializer, Serializable, Serializer},
-    reexport::zeroize::Zeroizing,
+    bytes_ser_de::Serializable, reexport::zeroize::Zeroizing,
 };
 use cosmian_kmip::{
     DataToEncrypt, LenDisplay,
     kmip_2_1::{
+        extra::BulkData,
         kmip_objects::Object,
         kmip_operations::{Encrypt, EncryptResponse},
-        kmip_types::{CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier},
+        kmip_types::UniqueIdentifier,
     },
 };
 use cosmian_logger::{debug, trace};
@@ -41,65 +41,34 @@ impl CoverCryptEncryption {
         })
     }
 
-    /// Encrypt multiple LEB128-serialized payloads
+    /// Encrypt several plaintexts under a single encapsulation (one `encaps` per request).
     ///
-    /// The input plaintext data is serialized using LEB128 (bulk mode).  Each
-    /// chunk of data is encrypted and serialized back to LEB128.
-    ///
-    /// Bulk encryption / decryption scheme
-    ///
-    /// ENC request
-    /// | `nb_chunks` (LEB128) | `chunk_size` (LEB128) | `chunk_data` (plaintext)
-    ///                           <-------------- `nb_chunks` times ------------>
-    ///
-    /// ENC response
-    /// | EH | `nb_chunks` (LEB128) | `chunk_size` (LEB128) | `chunk_data` (encrypted)
-    ///                                <-------------- `nb_chunks` times ------------>
-    ///
-    /// DEC request
-    /// | `nb_chunks` (LEB128) | size(EH + `chunk_data`) (LEB128) | EH | `chunk_data` (encrypted)
-    ///                                                             <------ chunk with EH ------>
-    ///                          <------------------------ `nb_chunks` times ------------------->
-    ///
-    /// DEC response
-    /// | `nb_chunks` (LEB128) | `chunk_size` (LEB128) | `chunk_data` (plaintext)
-    ///                           <------------- `nb_chunks` times ------------->
+    /// Each ciphertext is `EH || nonce || ciphertext || tag`, exactly as in a single
+    /// encryption, so every item can be decrypted on its own. The ciphertexts are returned
+    /// as a generic serialized `BulkData`; decryption opens the shared EH only once.
     fn bulk_encrypt(
         &self,
         mpk: &MasterPublicKey,
-        ptx: &[u8],
+        ptxs: &BulkData,
         ad: Option<&[u8]>,
         ap: &AccessPolicy,
     ) -> Result<Vec<u8>, CryptoError> {
-        let mut de = Deserializer::new(ptx);
-        let mut ser = Serializer::new();
-
         let (seed, enc) = self.cover_crypt.encaps(mpk, ap)?;
         let key = SymmetricKey::derive(&seed, b"Covercrypt AEAD key")?;
         let enc = enc.serialize()?;
 
         trace!("encryption_policy: {ap:?}",);
 
-        let nb_chunks = {
-            let len = de.read_leb128_u64()?;
-            ser.write_leb128_u64(len)?;
-            usize::try_from(len).map_err(|e| {
-                CryptoError::Kmip(format!(
-                    "size of vector is too big for architecture: {len} bytes. Error: {e:?}"
-                ))
-            })?
-        };
-
-        // Encrypt each chunk and serialize it along with a copy of the
-        // Covercrypt encapsulation.
-        for _ in 0..nb_chunks {
-            let ptx = de.read_vec_as_ref()?;
-            let ctx = self.aead_encrypt(&key, ptx, ad)?;
-            let res = [&**enc, &ctx].concat();
-            ser.write_vec(&res)?;
-        }
-
-        Ok(ser.finalize().to_vec())
+        let ctxs = ptxs
+            .iter()
+            .map(|ptx| {
+                let ctx = self.aead_encrypt(&key, ptx, ad)?;
+                Ok(Zeroizing::new([&**enc, &ctx].concat()))
+            })
+            .collect::<Result<Vec<_>, CryptoError>>()?;
+        // ciphertexts are not secret: move the buffer out instead of copying it
+        let mut serialized = BulkData::new(ctxs).serialize()?;
+        Ok(std::mem::take(&mut *serialized))
     }
 
     fn single_encrypt(
@@ -165,15 +134,11 @@ impl EncryptionSystem for CoverCryptEncryption {
                         || CryptoError::Kmip("missing encryption policy".to_owned()),
                     )?)?;
 
-                    if let Some(CryptographicParameters {
-                        cryptographic_algorithm: Some(CryptographicAlgorithm::CoverCryptBulk),
-                        ..
-                    }) = request.cryptographic_parameters
-                    {
-                        self.bulk_encrypt(&mpk, &ptx.plaintext, ad, &ap)
-                    } else {
-                        self.single_encrypt(&mpk, &ptx.plaintext, ad, &ap)
-                    }
+                    // A plaintext that is a serialized `BulkData` is encrypted item by item
+                    BulkData::deserialize(&ptx.plaintext).map_or_else(
+                        |_| self.single_encrypt(&mpk, &ptx.plaintext, ad, &ap),
+                        |bulk| self.bulk_encrypt(&mpk, &bulk, ad, &ap),
+                    )
                 })
                 .transpose()?;
 

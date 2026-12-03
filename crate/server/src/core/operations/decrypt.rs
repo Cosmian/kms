@@ -338,14 +338,16 @@ fn decrypt_bulk(
     match &key_block.key_format_type {
         #[cfg(feature = "non-fips")]
         KeyFormatType::CoverCryptSecretKey => {
-            // Clone the request once, then only swap the `data` field per ciphertext
-            // to avoid cloning the whole Decrypt request on every iteration.
-            let mut request = request.clone();
-            for mut ciphertext in <BulkData as Into<Vec<Zeroizing<Vec<u8>>>>>::into(bulk_data) {
-                request.data = Some(std::mem::take(&mut *ciphertext));
-                let response = decrypt_with_covercrypt(owm, &request)?;
-                plaintexts.push(response.data.unwrap_or_default().into_zeroizing());
-            }
+            // The encapsulation shared by the items is opened once, not once per item.
+            plaintexts =
+                CovercryptDecryption::instantiate(Covercrypt::default(), owm.id(), owm.object())?
+                    .decrypt_bulk(
+                    &bulk_data,
+                    request
+                        .authenticated_encryption_additional_data
+                        .as_deref()
+                        .map(Vec::as_slice),
+                )?;
         }
 
         KeyFormatType::TransparentECPrivateKey

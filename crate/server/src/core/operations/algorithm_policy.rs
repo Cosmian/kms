@@ -984,8 +984,7 @@ fn validate_algorithm(
         | CryptographicAlgorithm::HMACSHA3384
         | CryptographicAlgorithm::HMACSHA3512
         | CryptographicAlgorithm::Ed448
-        | CryptographicAlgorithm::CoverCrypt
-        | CryptographicAlgorithm::CoverCryptBulk => {}
+        | CryptographicAlgorithm::CoverCrypt => {}
         CryptographicAlgorithm::Ed25519
         | CryptographicAlgorithm::MLKEM_512
         | CryptographicAlgorithm::MLKEM_768
