@@ -90,11 +90,14 @@ An RSA KEK wraps with `CKM_RSA_AES_KEY_WRAP` (RSA-OAEP of an ephemeral AES-256 k
 padding), so neither the UID length nor the key type is limited. An HSM RSA KEK builds it from the HSM's RSA-OAEP,
 and uses plain RSA-OAEP while the object fits one block (190 bytes with a 2048-bit key and SHA-256).
 
-At every start with a KEK, the server wraps again, bound to their row, the objects wrapped by the KEK
-that carry no binding (query `select-ids-wrapped-by`). It trusts the rows it finds at that moment: it
-cannot tell a ciphertext moved before the first start of this version from a genuine row. An object
-bound to another row is left unchanged and fails on read. Without a KEK, objects are stored in clear and
-are not bound.
+On the first start with a KEK (or after `key_encryption_key` changes), the server wraps again, bound to
+their row, the objects wrapped by the KEK that carry no binding (query `select-ids-wrapped-by`), then
+records `kek_row_bound` = KEK UID so later restarts skip the scan. On PostgreSQL and MySQL/MariaDB HA
+clusters, concurrent replicas wait for that marker before serving traffic (multi-replica HA is not
+supported on SQLite or Redis-with-Findex; see [High availability](../../installation/high_availability_mode.md#rules-common-to-profiles-2-to-5)).
+The scan trusts the rows it finds at that moment: it cannot tell a ciphertext moved before the first
+start of this version from a genuine row. An object bound to another row is left unchanged and fails on
+read. Without a KEK, objects are stored in clear and are not bound.
 
 **Downgrade (row binding).** BREAKING for mixed-version operation, DEGRADED for a downgrade (verdict of
 `/kms-db-compat`; the change needs the approval given in
@@ -105,10 +108,14 @@ are not bound.
   unwrapped key value keeps the attribute `x-cosmian-stored-uid`. The previous release does not reattach
   the stored attributes to a key value that has attributes, so a bound object that is itself used by the
   previous release to wrap or unwrap other keys is refused with a missing usage mask.
-- Rows the previous release writes carry no binding. This version refuses them until it is restarted, which binds
-  them again: do not run both versions at once on one database with a KEK (rolling upgrades are not supported).
-- To downgrade, stop every instance of this version, start the previous release, and bind again by
-  starting this version when upgrading back.
+- Rows the previous release writes carry no binding. Once `kek_row_bound` is set, this version skips the
+  startup scan and refuses those rows with `key material is not bound to this row` until `kek_row_bound` is
+  deleted (`DELETE FROM parameters WHERE name = 'kek_row_bound';` on SQLite, PostgreSQL and MySQL,
+  `DEL kms::parameter::kek_row_bound` on Redis-with-Findex) and this version is restarted: do not run both
+  versions at once on one database with a KEK (rolling upgrades are not supported).
+- To downgrade, stop every instance of this version and start the previous release. Before upgrading back,
+  stop the previous release and delete `kek_row_bound` (see above) if the previous release wrote any
+  KEK-wrapped objects, so starting this version binds them.
 - A software RSA KEK wraps with `CKM_RSA_AES_KEY_WRAP`, which the previous release reads. An HSM RSA KEK keeps RSA-OAEP
   for an object that fits one block; a larger object (long UID, RSA private key) is wrapped with
   `CKM_RSA_AES_KEY_WRAP`, which the previous release cannot read from an HSM KEK: the previous release could not store
@@ -165,12 +172,14 @@ Known parameters:
 | `attributes_jsonb_converted` | PostgreSQL-only marker recording that `objects.attributes` was converted to `jsonb`. |
 | `min_compatible_version` | Oldest KMS release able to serve this database; startup is refused only when it is newer than the binary (`db_version` is the fallback when it is absent). Never lowered. |
 | `wrapping_key_id_backfilled` | One-time marker recording that the `objects.wrapping_key_id` backfill completed. |
-| `kek_row_bound` | UID of the `key_encryption_key` under which every stored object is bound to its database row. Written only by a startup pass that hit no error (rows bound to another row are logged, not retried), so the scan is skipped while the UID is unchanged and rerun after a KEK change. Delete it to force a new scan (for example after an older server ran on the database). |
+| `kek_row_bound` | UID of the `key_encryption_key` under which every stored object is bound to its database row. Written only by a startup pass that hit no error (rows bound to another row are logged, not retried), so the scan is skipped while the UID is unchanged and rerun after a KEK change. On Redis-Findex it is stored AES-256-GCM encrypted under `kms::parameter::kek_row_bound`. Delete it (`DELETE FROM parameters WHERE name = 'kek_row_bound';` on SQL, `DEL kms::parameter::kek_row_bound` on Redis-Findex) to force a new scan after an older server ran on the database. |
 | `certificate_serial_tag_backfilled` | One-time marker recording that the `_serial=<HEX>` tag backfill for existing certificates completed. |
 | `stored_state_synced` | One-time marker recording that the `StoredStateSync` startup step (lifecycle `State` written into the stored attributes and key-block attributes) completed. |
 | `kv_metadata_uid_key` | Hex-encoded 32-byte key initialized by the leader region at startup; followers only read it after replication. It derives internal identifiers for the [KV secret store](../secret_backends.md#internal-record-identifiers) and SSH CA/role records. On Redis-Findex it is stored AES-256-GCM encrypted under `kms::parameter::kv_metadata_uid_key`. |
 
 **Downgrade (`min_compatible_version`).** SAFE for a rollback inside the compatibility window: the older binary starts, leaves `db_version` and the schema untouched, and ignores the parameter. A KMS that predates the parameter ignores it and keeps refusing on `db_version`. **Replication.** The parameter lives in `parameters`, in the shared database, and is stamped under the migration lock; `name` is the primary key, so concurrent starts of different versions in a cluster resolve by last write, and the stamping never lowers an existing value. Operators of an upgraded Spock deployment need to run nothing: the table already exists and is replicated.
+
+**Replication (`kek_row_bound`).** On PostgreSQL and MySQL/MariaDB clusters sharing one database, the `bind-stored-objects` lock serializes the startup scan so one replica binds the rows while the others wait for `kek_row_bound`. On a multi-region PostgreSQL/Spock deployment, the lock is local to each region's database while `objects` and `parameters` replicate asynchronously: stop all `<= 5.29.x` writers in every region and let Spock replication catch up before starting this version (or changing `key_encryption_key`), otherwise a region that finishes first replicates `kek_row_bound` before remote unbound rows arrive and causes other regions to skip them. If a row was missed that way, delete `kek_row_bound` on each region after replication catches up and restart.
 
 **Downgrade (`stored_state_synced`).** DEGRADED, cosmetic. An older KMS reads the lifecycle state from the `objects.state` column (the stored attribute `State` only matters while the column is `PreActive`) and ignores the marker, so the rewritten JSON is harmless. The database keeps `db_version` at this version, so the step does not run again on a later upgrade, and state JSON that the older KMS let lag stays as it is. The swapped-role gate run (`mise run test:db:upgrade --backend sqlite --old-kms <this build> --new-kms <5.29.0 build>`) fails at the first `GetAttributes` of `mig_kek` with `one or more objects already exist`; it fails identically when the old server is the unmodified `develop` build, so the failure is not caused by this step (its cause was not investigated), and the run cannot confirm the state-JSON rewrite on its own. The claim above comes from reading the 5.29.0 read path, not from a passing downgrade run.
 
