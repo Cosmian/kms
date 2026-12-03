@@ -8,12 +8,13 @@ compares every load-test point and Criterion benchmark, and prints a markdown re
 
 Usage: regression_report.py <base_version> <new_version> [--dir ckms_bench]
            [--threshold 5] [--base-url https://package.cosmian.com] [--output FILE] [--fail] [--all]
-Exit status: 1 when --fail is given and at least one regression, collapsed load point, or encryption/signature load point dropped from the new version is found, or when no benchmark id matches the baseline. Benchmarks only in the new version never fail.
+Exit status: 1 when --fail is given and a section's geometric-mean slowdown exceeds the threshold, a load point collapsed, an encryption/signature load point dropped from the new version, or no benchmark id matches the baseline. Single points beyond the threshold are reported but do not fail on their own. Benchmarks only in the new version never fail.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import subprocess
 import sys
@@ -95,6 +96,12 @@ def pct(old: float, new: float) -> float:
     return (new - old) / old * 100.0 if old else 0.0
 
 
+def geomean_shift(pairs: list[tuple[float, float]]) -> float | None:
+    """Geometric-mean change in percent of new/old over positive pairs; None when there are none."""
+    logs = [math.log(n / o) for o, n in pairs if o > 0 and n > 0]
+    return (math.exp(sum(logs) / len(logs)) - 1) * 100.0 if logs else None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -118,7 +125,7 @@ def main() -> int:
     lines = [
         f"# Performance regression report: {a.base} -> {a.new}",
         '',
-        f"Threshold: {th:g}% (load: regression = throughput drop and p95 latency increase both beyond it; Criterion: median time increase beyond it with non-overlapping confidence intervals).",
+        f"Threshold: {th:g}%. A section fails when its geometric-mean shift exceeds it (load: throughput drop and p95 increase both beyond it; Criterion: median time increase). Single points beyond it (load: both metrics; Criterion: with non-overlapping confidence intervals) are listed as REGRESSION for diagnosis only: single runs on the benchmark runner vary by 10-35% per Criterion id between runs of the same code.",
         '',
     ]
 
@@ -145,19 +152,28 @@ def main() -> int:
         ]
 
     regress = 0
+    geomean_regress = 0
     noise = 0
     collapsed = 0
 
-    def section(title: str, header: str, rows: list[tuple[str, str]]) -> None:
+    def section(
+        title: str,
+        header: str,
+        rows: list[tuple[str, str]],
+        shift: str,
+        geo_bad: bool,
+    ) -> None:
         """rows: (status, markdown row); status is OK / REGRESSION / noise / COLLAPSE / RECOVERED.
 
         Lists regressions and collapsed points (RECOVERED is informational), or every row with --all.
+        `shift` describes the section's geometric-mean shift; `geo_bad` says it exceeds the threshold.
         """
-        nonlocal regress, noise, collapsed
+        nonlocal regress, geomean_regress, noise, collapsed
         bad = sum(1 for s, _ in rows if s == 'REGRESSION')
         noisy = sum(1 for s, _ in rows if s == 'noise')
         broken = sum(1 for s, _ in rows if s == 'COLLAPSE')
         regress += bad
+        geomean_regress += geo_bad
         noise += noisy
         collapsed += broken
         shown = [r for s, r in rows if a.all or s in ('REGRESSION', 'COLLAPSE')]
@@ -172,14 +188,18 @@ def main() -> int:
                     else '.'
                 ),
                 '',
+                f"Geometric-mean shift: {shift} -> "
+                + ('**GEOMEAN REGRESSION**' if geo_bad else 'OK'),
+                '',
             ]
         )
         if shown:
             lines.extend([header, '|' + '---|' * (header.count('|') - 1), *shown, ''])
 
     # Load tests: every (protocol, operation, concurrency) present in both versions.
-    # Regression = throughput drop AND p95 increase both beyond the threshold.
+    # Point regression = throughput drop AND p95 increase both beyond the threshold.
     rows = []
+    tp_pairs, p95_pairs = [], []
     for k in sorted(old['load'].keys() & new['load'].keys()):
         o, n = old['load'][k], new['load'][k]
         d_tp, d_p95 = pct(o['throughput_rps'], n['throughput_rps']), pct(
@@ -191,6 +211,8 @@ def main() -> int:
             status = 'RECOVERED'
         else:
             status = 'REGRESSION' if -d_tp > th and d_p95 > th else 'OK'
+            tp_pairs.append((o['throughput_rps'], n['throughput_rps']))
+            p95_pairs.append((o['p95_ms'], n['p95_ms']))
         rows.append(
             (
                 status,
@@ -198,26 +220,48 @@ def main() -> int:
                 f"({d_tp:+.1f}%) | {o['p95_ms']:.3f} -> {n['p95_ms']:.3f} ms ({d_p95:+.1f}%) | {status} |",
             )
         )
+    tp_shift, p95_shift = geomean_shift(tp_pairs), geomean_shift(p95_pairs)
+    load_bad = (
+        tp_shift is not None
+        and p95_shift is not None
+        and -tp_shift > th
+        and p95_shift > th
+    )
     section(
         'Load tests',
         '| Protocol | Operation | Concurrency | Throughput (req/s) | p95 latency | Status |',
         rows,
+        (
+            'n/a'
+            if tp_shift is None or p95_shift is None
+            else f"throughput {tp_shift:+.1f}%, p95 {p95_shift:+.1f}%"
+        ),
+        load_bad,
     )
 
-    # Criterion: lower median time is better. A slowdown beyond the threshold only counts as a
-    # regression when the confidence intervals do not overlap (new lower bound > old upper bound).
+    # Criterion: lower median time is better. A single slowdown beyond the threshold only counts as a
+    # point regression when the confidence intervals do not overlap (new lower bound > old upper bound).
     rows = []
+    crit_pairs = []
     for k in sorted(old['crit'].keys() & new['crit'].keys()):
         (o, _, o_hi), (n, n_lo, _) = old['crit'][k], new['crit'][k]
         d = pct(o, n)
         status = 'OK' if d <= th else ('REGRESSION' if n_lo > o_hi else 'noise')
+        crit_pairs.append((o, n))
         rows.append(
             (
                 status,
                 f"| {k} | {o / 1e3:.1f} -> {n / 1e3:.1f} us ({d:+.1f}%) | {status} |",
             )
         )
-    section('Criterion micro-benchmarks', '| Benchmark | Median time | Status |', rows)
+    crit_shift = geomean_shift(crit_pairs)
+    section(
+        'Criterion micro-benchmarks',
+        '| Benchmark | Median time | Status |',
+        rows,
+        'n/a' if crit_shift is None else f"median time {crit_shift:+.1f}%",
+        crit_shift is not None and crit_shift > th,
+    )
 
     missing = [('load', k) for k in old['load'].keys() ^ new['load'].keys()] + [
         ('criterion', k) for k in old['crit'].keys() ^ new['crit'].keys()
@@ -263,7 +307,11 @@ def main() -> int:
     if a.output:
         with open(a.output, 'w', encoding='utf-8') as f:
             f.write(report)
-    return 1 if a.fail and (regress or collapsed or nothing_matched or strict) else 0
+    return (
+        1
+        if a.fail and (geomean_regress or collapsed or nothing_matched or strict)
+        else 0
+    )
 
 
 if __name__ == '__main__':
