@@ -113,6 +113,7 @@
       - [MongoDB](integrations/databases/mongodb.md)
       - [MySQL Enterprise Edition](integrations/databases/mysql.md)
       - [PostgreSQL Percona Database](integrations/databases/percona.md)
+      - [ScyllaDB Encryption at Rest](integrations/databases/scylladb.md)
       - [Microsoft SQL Server External (EKM)](integrations/databases/ms_sql_server.md)
       - [Oracle Database TDE](integrations/databases/oracle_tde.md)
       - [EDB Postgres Advanced Server TDE](integrations/databases/edb_postgres_tde.md)

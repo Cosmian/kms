@@ -77,6 +77,7 @@ KMIP_INTEROP = {
     'interop:openbao-kmip',
     'interop:percona-pg-tde',
     'interop:pykmip',
+    'interop:scylladb',
 }
 
 
@@ -165,6 +166,7 @@ FULL_SUITES = [
     *leg('interop:openbao-kmip', *BOTH),
     *leg('interop:percona-pg-tde', 'fips'),
     *leg('interop:pykmip', 'non-fips'),
+    *leg('interop:scylladb', 'fips'),
     *leg('interop:sops', 'non-fips'),
     *leg('interop:ssh-secrets', *BOTH),
     *leg('windows-cargo-test', **WIN),
@@ -759,7 +761,7 @@ class Matrices(unittest.TestCase):
     def test_fork_pull_request(self) -> None:
         legs = self.legs([], secrets=False, fork_pr=True)
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 59)
+        self.assertEqual(len(legs), 60)
         self.assertFalse(suites & {'cloud', 'xks-remote', 'cargo-publish-dry-run'})
         self.assertFalse({u for u in suites if u.startswith('windows-')})
 
@@ -967,6 +969,7 @@ UNIT_SAMPLES = {
     'interop:openbao-kmip': '.mise/tasks/test/interop/openbao-kmip',
     'interop:percona-pg-tde': '.mise/tasks/test/interop/percona-pg-tde',
     'interop:pykmip': '.mise/tasks/test/interop/pykmip',
+    'interop:scylladb': '.mise/tasks/test/interop/scylladb',
     'interop:sops': '.mise/tasks/test/interop/sops',
     'interop:ssh-secrets': '.mise/tasks/test/interop/ssh-secrets',
     'windows-cargo-test': 'crate/server/src/lib.rs',
