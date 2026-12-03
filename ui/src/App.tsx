@@ -1,5 +1,4 @@
-import { ConfigProvider, Result, theme } from "antd";
-import type { ThemeConfig } from "antd";
+import { ConfigProvider, Result } from "antd";
 import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import AccessGrantForm from "./actions/Access/AccessGrant";
@@ -98,6 +97,7 @@ import { useAppLocale } from "./i18n/useAppLocale";
 import LoginPage from "./pages/LoginPage";
 import NotFoundPage from "./pages/NotFoundPage";
 import { DARK_THEME } from "./theme/darkTokens";
+import { LIGHT_THEME } from "./theme/lightTokens";
 import { AuthMethod, fetchAuthMethods, fetchWhoAmI, getNoTTLVRequest, shouldAutoLoginWithCert } from "./utils/utils";
 import init, * as wasmModule from "./wasm/pkg";
 
@@ -563,58 +563,14 @@ function App() {
         return null;
     }
 
-    const lightTheme: ThemeConfig = {
-        algorithm: theme.defaultAlgorithm,
-        token: {
-            colorPrimary: "#FF6D43" /* Eviden brand orange — fills only (buttons, switches, selection) */,
-            /* Text-type tokens keep the darker shade: eviden.css --cosmian-accent-dark (>= 4.5:1 on white) */
-            colorLink: "#c73f1b",
-            colorLinkHover: "#a83414",
-            colorLinkActive: "#a83414",
-            colorPrimaryText: "#c73f1b",
-            colorPrimaryTextHover: "#a83414",
-            colorPrimaryTextActive: "#a83414",
-            colorText: "#1a1a1a" /* Eviden brand ink — matches eviden.css --cosmian-dark */,
-            fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-        },
-        components: {
-            Layout: {
-                headerBg: "#ffffff",
-                footerPadding: "5px 50px",
-                /* Sider collapse trigger: transparent (matches sidebar bg) + accessible dark icon (≥4.5:1) */
-                triggerBg: "#fafafa",
-                triggerColor: "#595959",
-            },
-            Card: {
-                colorBgContainer: "#ffffff",
-                borderRadiusLG: 8,
-            },
-            Form: {
-                itemMarginBottom: 40,
-            },
-            Switch: {
-                trackHeight: 32,
-                handleSize: 28,
-            },
-            Menu: {
-                itemSelectedColor: "#c73f1b",
-            },
-            Button: {
-                primaryColor: "#1a1a1a" /* white on #FF6D43 is ~2.9:1; ink is ~7:1 */,
-                defaultHoverBorderColor: "#50767a" /* darkened teal (>= 4.5:1 on white) */,
-                defaultHoverColor: "#50767a",
-            },
-        },
-    };
-
     return (
         <BrowserRouter basename="/ui">
             <ConfigProvider
                 locale={antdLocale}
                 theme={{
-                    ...(isDarkMode ? DARK_THEME : lightTheme),
+                    ...(isDarkMode ? DARK_THEME : LIGHT_THEME),
                     token: {
-                        ...((isDarkMode ? DARK_THEME : lightTheme).token ?? {}),
+                        ...((isDarkMode ? DARK_THEME : LIGHT_THEME).token ?? {}),
                         ...(isDarkMode ? branding.tokens?.dark : branding.tokens?.light),
                     },
                 }}

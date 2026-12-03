@@ -1,6 +1,7 @@
 import { theme } from "antd";
 import { describe, expect, it } from "vitest";
 import { DARK_THEME } from "../../src/theme/darkTokens";
+import { LIGHT_THEME } from "../../src/theme/lightTokens";
 
 type Rgb = [number, number, number];
 
@@ -61,6 +62,28 @@ const pairs: Array<[string, string, string, number]> = [
 
 describe("dark theme WCAG AA contrast", () => {
     it.each(pairs)("%s (%s on %s) >= %s:1", (_name, fg, bg, min) => {
+        expect(contrast(fg, bg)).toBeGreaterThanOrEqual(min);
+    });
+});
+
+describe("light theme: brand-orange fills keep text readable", () => {
+    const lt = theme.getDesignToken(LIGHT_THEME);
+    const lc = LIGHT_THEME.components ?? {};
+    const white = "#ffffff";
+    const lightPairs: Array<[string, string, string, number]> = [
+        ["link", lt.colorLink, white, 4.5],
+        ["link hover", lt.colorLinkHover, white, 4.5],
+        ["link active", lt.colorLinkActive, white, 4.5],
+        ["primary text", lt.colorPrimaryText, white, 4.5],
+        ["primary text hover", lt.colorPrimaryTextHover, white, 4.5],
+        ["primary text active", lt.colorPrimaryTextActive, white, 4.5],
+        ["selected menu item", String(lc.Menu?.itemSelectedColor), white, 4.5],
+        ["selected tab", String(lc.Tabs?.itemSelectedColor), white, 4.5],
+        ["tab hover", String(lc.Tabs?.itemHoverColor), white, 4.5],
+        ["primary button label", String(lc.Button?.primaryColor), lt.colorPrimary, 4.5],
+        ["primary button label (hover)", String(lc.Button?.primaryColor), lt.colorPrimaryHover, 4.5],
+    ];
+    it.each(lightPairs)("%s", (_name, fg, bg, min) => {
         expect(contrast(fg, bg)).toBeGreaterThanOrEqual(min);
     });
 });
