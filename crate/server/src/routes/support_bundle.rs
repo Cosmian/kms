@@ -61,7 +61,7 @@ pub(crate) async fn get_support_bundle(req: HttpRequest, kms: Data<KMS>) -> KRes
     }
     let now = OffsetDateTime::now_utc();
     let stamp = bundle_stamp(now)?;
-    let body = build_support_bundle(&kms, &user, now).await?;
+    let body = build_support_bundle(&kms.into_inner(), &user, now).await?;
     Ok(HttpResponse::Ok()
         .content_type("application/gzip")
         .insert_header((header::CACHE_CONTROL, "no-store"))

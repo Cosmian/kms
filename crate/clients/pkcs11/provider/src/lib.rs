@@ -161,23 +161,24 @@ mod pkcs11_symmetric_key;
 fn dll_directory() -> Option<PathBuf> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
 
-    unsafe extern "system" {
-        fn GetModuleHandleExW(dw_flags: u32, lp_module_name: *const u16, phm: *mut usize) -> i32;
-        fn GetModuleFileNameW(h_module: usize, lp_filename: *mut u16, n_size: u32) -> u32;
-    }
+    use windows_sys::Win32::{
+        Foundation::HMODULE,
+        System::LibraryLoader::{
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            GetModuleFileNameW, GetModuleHandleExW,
+        },
+    };
 
-    // GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS (0x4) |
-    // GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT (0x2)
-    // Use a `#[used]` static so the linker guarantees it lives inside this
-    // DLL's image — avoids thunk issues with function-pointer addresses.
-    const FLAGS: u32 = 0x0000_0004 | 0x0000_0002;
-    // u16 anchor: same type as the lp_module_name parameter, avoiding alignment casts.
+    const FLAGS: u32 =
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
     const BUF_CAP: u32 = 32_768;
+    // A `#[used]` static lives inside this DLL's image (no function-pointer thunks); `u16`
+    // matches the `lp_module_name` pointee type, avoiding alignment casts.
     #[used]
     static DLL_ANCHOR: u16 = 0;
     let addr = &raw const DLL_ANCHOR;
 
-    let mut h_module: usize = 0;
+    let mut h_module: HMODULE = std::ptr::null_mut();
     if unsafe { GetModuleHandleExW(FLAGS, addr, addr_of_mut!(h_module)) } != 0 {
         let mut buf = vec![0_u16; 32_768_usize];
         let len = unsafe { GetModuleFileNameW(h_module, buf.as_mut_ptr(), BUF_CAP) };

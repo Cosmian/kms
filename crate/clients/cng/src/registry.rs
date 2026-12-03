@@ -350,15 +350,7 @@ fn copy_dll_to_system32(source: &Path) -> Result<(), String> {
 fn schedule_delete_on_reboot(path: &Path) {
     use std::os::windows::ffi::OsStrExt;
 
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn MoveFileExW(
-            lpExistingFileName: *const u16,
-            lpNewFileName: *const u16,
-            dwFlags: u32,
-        ) -> i32;
-    }
-    const MOVEFILE_DELAY_UNTIL_REBOOT: u32 = 0x0000_0004;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
 
     let wide: Vec<u16> = path
         .as_os_str()

@@ -43,4 +43,17 @@ pub enum InterfaceError {
     /// An optimistic-lock check failed: the object was modified concurrently.
     #[error("Conflict: {0}")]
     Conflict(String),
+
+    /// A transient SQL failure (deadlock, serialization failure, lost or refused connection):
+    /// retrying with a fresh connection or transaction can succeed. Displays like `Db`.
+    #[error("Database Error: Sql error: {0}")]
+    Transient(String),
+}
+
+impl InterfaceError {
+    /// `true` when retrying the operation on a fresh connection or transaction can succeed.
+    #[must_use]
+    pub const fn is_transient(&self) -> bool {
+        matches!(self, Self::Transient(_))
+    }
 }

@@ -18,6 +18,7 @@ doctest = false
 
 [dependencies]
 async-trait = { workspace = true }
+bitflags = { workspace = true }
 cosmian_kmip = { workspace = true }
 cosmian_kms_access = { workspace = true }
 cosmian_logger = { workspace = true }

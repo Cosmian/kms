@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -21,13 +21,7 @@ use crate::{
 /// # Errors
 /// If the file cannot be opened or read, an error is returned.
 pub fn read_bytes_from_file(file: &impl AsRef<Path>) -> Result<Vec<u8>, KmsClientError> {
-    let mut buffer = Vec::new();
-    File::open(file)
-        .with_context(|| format!("could not open the file {}", file.as_ref().display()))?
-        .read_to_end(&mut buffer)
-        .with_context(|| format!("could not read the file {}", file.as_ref().display()))?;
-
-    Ok(buffer)
+    fs::read(file).with_context(|| format!("could not read the file {}", file.as_ref().display()))
 }
 
 /// Read an object T from a JSON file
@@ -364,7 +358,7 @@ mod characterization_tests {
 
     #[cfg(unix)]
     use super::write_private_bytes_to_file;
-    use super::{write_bulk_decrypted_data, write_bulk_encrypted_data};
+    use super::{read_bytes_from_file, write_bulk_decrypted_data, write_bulk_encrypted_data};
 
     fn bulk(chunks: &[&[u8]]) -> Vec<u8> {
         let mut ser = Serializer::new();
@@ -621,5 +615,20 @@ mod characterization_tests {
             assert_eq!(mode & 0o777, 0o600, "{}", path.display());
             assert_eq!(std::fs::read(path).unwrap(), content);
         }
+    }
+
+    #[test]
+    fn read_bytes_from_file_returns_the_content_or_names_the_path() {
+        let scratch = Scratch::new("read_bytes");
+        let file = scratch.path("data.bin");
+        std::fs::write(&file, [1_u8, 2, 3]).unwrap();
+        assert_eq!(read_bytes_from_file(&file).unwrap(), vec![1, 2, 3]);
+
+        let missing = scratch.path("missing.bin");
+        let err = read_bytes_from_file(&missing).unwrap_err().to_string();
+        assert!(
+            err.contains(&format!("could not read the file {}", missing.display())),
+            "{err}"
+        );
     }
 }

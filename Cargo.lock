@@ -1375,10 +1375,11 @@ checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 name = "cosmian_cng"
 version = "5.30.0"
 dependencies = [
- "base64 0.22.1",
  "bitflags 2.13.2",
  "ckms",
  "cosmian_logger",
+ "openssl",
+ "pem 3.0.6",
  "serial_test",
  "test_kms_server",
  "thiserror 2.0.21",
@@ -1490,6 +1491,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "thiserror 2.0.21",
  "time",
  "uuid",
 ]
@@ -1658,11 +1660,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "strum 0.27.2",
  "tempfile",
  "thiserror 2.0.21",
  "time",
  "tokio",
  "uuid",
+ "x509-cert",
  "x509-parser 0.17.0",
  "zeroize",
 ]
@@ -1701,6 +1705,7 @@ name = "cosmian_kms_interfaces"
 version = "5.30.0"
 dependencies = [
  "async-trait",
+ "bitflags 2.13.2",
  "cosmian_kmip",
  "cosmian_kms_access",
  "cosmian_logger",
@@ -1825,6 +1830,7 @@ dependencies = [
  "jsonwebtoken",
  "kryoptic_pkcs11_loader",
  "luna_pkcs11_loader",
+ "moka",
  "num-bigint-dig 0.9.1",
  "openssl",
  "openssl-sys",
@@ -1841,6 +1847,7 @@ dependencies = [
  "serial_test",
  "smartcardhsm_pkcs11_loader",
  "softhsm2_pkcs11_loader",
+ "ssh-encoding",
  "ssh-key",
  "strum 0.27.2",
  "tempfile",
@@ -1943,6 +1950,7 @@ dependencies = [
  "tokio",
  "tracing-error",
  "tracing-subscriber",
+ "windows-sys 0.59.0",
  "winresource",
  "x509-cert",
  "zeroize",

@@ -7,11 +7,10 @@ use serde::Deserialize;
 
 use crate::{core::KMS, result::KResult};
 
-// HTTP-date IMF-fixdate lookups (RFC 7231 §7.1.1.1)
-const HTTP_DATE_DAY_NAMES: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const HTTP_DATE_MONTH_NAMES: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
+/// HTTP-date IMF-fixdate (RFC 7231 §7.1.1.1): `Thu, 01 Jan 1970 00:00:00 GMT`.
+fn http_date(t: std::time::SystemTime) -> String {
+    actix_web::http::header::HttpDate::from(t).to_string()
+}
 
 /// Query parameters for the CRL generation endpoint.
 #[derive(Debug, Deserialize)]
@@ -144,38 +143,7 @@ pub(crate) async fn get_crl_public(kms: Data<KMS>, path: Path<String>) -> KResul
     let last_modified = std::time::SystemTime::now()
         .checked_sub(elapsed)
         .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-    // Format as HTTP-date IMF-fixdate (RFC 7231 §7.1.1.1): "Thu, 01 Jan 1970 00:00:00 GMT"
-    // Must always use GMT and fixed-width day/month/year fields.
-    // `number_days_from_sunday()` returns 0–6; `month()` is a Month enum (1-indexed).
-    let last_modified_str = {
-        use std::time::UNIX_EPOCH;
-        let secs = last_modified
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let dt = time::OffsetDateTime::from_unix_timestamp(i64::try_from(secs).unwrap_or(0))
-            .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
-        let weekday_idx = usize::from(dt.weekday().number_days_from_sunday());
-        let month_idx = usize::from(u8::from(dt.month())).saturating_sub(1);
-        let day_name = HTTP_DATE_DAY_NAMES
-            .get(weekday_idx)
-            .copied()
-            .unwrap_or("Thu");
-        let month_name = HTTP_DATE_MONTH_NAMES
-            .get(month_idx)
-            .copied()
-            .unwrap_or("Jan");
-        format!(
-            "{}, {:02} {} {:04} {:02}:{:02}:{:02} GMT",
-            day_name,
-            dt.day(),
-            month_name,
-            dt.year(),
-            dt.hour(),
-            dt.minute(),
-            dt.second()
-        )
-    };
+    let last_modified_str = http_date(last_modified);
 
     // RFC 7234 / HTTP caching: Cache-Control + Expires so relying parties
     // (browsers, TLS stacks, CDNs) can cache the CRL up to its nextUpdate.
@@ -195,26 +163,9 @@ pub(crate) async fn get_crl_public(kms: Data<KMS>, path: Path<String>) -> KResul
         .unwrap_or(now);
         let secs_until_expiry = (next_update - now).whole_seconds().max(0);
         let max_age = (secs_until_expiry - 60).max(0);
-        let expires_dt = now + time::Duration::seconds(max_age);
-        let weekday_idx = usize::from(expires_dt.weekday().number_days_from_sunday());
-        let month_idx = usize::from(u8::from(expires_dt.month())).saturating_sub(1);
-        let day_name = HTTP_DATE_DAY_NAMES
-            .get(weekday_idx)
-            .copied()
-            .unwrap_or("Thu");
-        let month_name = HTTP_DATE_MONTH_NAMES
-            .get(month_idx)
-            .copied()
-            .unwrap_or("Jan");
-        let expires = format!(
-            "{}, {:02} {} {:04} {:02}:{:02}:{:02} GMT",
-            day_name,
-            expires_dt.day(),
-            month_name,
-            expires_dt.year(),
-            expires_dt.hour(),
-            expires_dt.minute(),
-            expires_dt.second()
+        let expires = http_date(
+            std::time::SystemTime::now()
+                + std::time::Duration::from_secs(u64::try_from(max_age).unwrap_or(0)),
         );
         (format!("public, max-age={max_age}, no-transform"), expires)
     };
@@ -226,4 +177,24 @@ pub(crate) async fn get_crl_public(kms: Data<KMS>, path: Path<String>) -> KResul
         .append_header(("Expires", expires_str))
         .append_header(("Content-Disposition", "inline; filename=\"crl.der\""))
         .body(crl_der))
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use super::http_date;
+
+    #[test]
+    fn http_date_is_imf_fixdate() {
+        assert_eq!(http_date(UNIX_EPOCH), "Thu, 01 Jan 1970 00:00:00 GMT");
+        assert_eq!(
+            http_date(UNIX_EPOCH + Duration::from_secs(784_111_777)),
+            "Sun, 06 Nov 1994 08:49:37 GMT"
+        );
+        assert_eq!(
+            http_date(UNIX_EPOCH + Duration::from_hours(498_936)),
+            "Wed, 02 Dec 2026 00:00:00 GMT"
+        );
+    }
 }

@@ -4890,6 +4890,8 @@ Create (register) an `OpaqueObject` by importing raw bytes.
 
 `--type <OPAQUE_TYPE>` Opaque data type (defaults to Vendor)
 
+Possible values:  `"unknown", "vendor"` [default: `"vendor"`]
+
 `--id <ID>` Optional object unique identifier to assign; otherwise server generates one
 
 `--tag [-t] <TAG>` Tags to associate with the object. Repeat to add multiple tags
@@ -5561,6 +5563,8 @@ Split an existing symmetric key into multiple shares using XOR-based split knowl
 
 `--method [-m] <METHOD>` The splitting method. Accepted value: `xor` (XOR n-of-n, all shares required)
 
+Possible values:  `"xor"` [default: `"xor"`]
+
 `--ceremony <CEREMONY>` Stamp the `x-cosmian-crypto-officer-ceremony` vendor attribute on the key before splitting. When ceremony mode is enabled for an eligible Crypto Officer candidate (or by the server's global `require_ceremony` setting), the server distributes shares to different Crypto Officer candidates; otherwise it creates an ordinary caller-owned split
 
 Possible values:  `"true", "false"` [default: `"false"`]
@@ -5580,6 +5584,8 @@ Reconstruct a key from split-key shares using XOR-based split knowledge.
 ` <SHARE_IDS>` The unique identifiers of the split key shares to join. At least `threshold` shares must be specified
 
 `--object-type [-o] <OBJECT_TYPE>` The type of object to reconstruct
+
+Possible values:  `"symmetric-key", "secret-data"` [default: `"symmetric-key"`]
 
 
 

@@ -106,7 +106,8 @@ async fn kacls_client(url_str: &str) -> KResult<Client> {
     Ok(builder.build()?)
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(serialize_all = "lowercase")]
 pub enum Role {
     Reader,
     Signer,
@@ -119,16 +120,8 @@ pub enum Role {
 
 impl Role {
     #[must_use]
-    pub const fn str(role: &Self) -> &str {
-        match role {
-            Self::Reader => "reader",
-            Self::Signer => "signer",
-            Self::Writer => "writer",
-            Self::Upgrader => "upgrader",
-            Self::Migrator => "migrator",
-            Self::Verifier => "verifier",
-            Self::Decrypter => "decrypter",
-        }
+    pub fn str(role: &Self) -> &'static str {
+        role.into()
     }
 }
 
