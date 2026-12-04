@@ -1445,13 +1445,13 @@ async fn test_create_with_rotation_attributes_enrolls_the_key_in_auto_rotation()
     Ok(())
 }
 
-/// BPCE scenario 3, Option A (the diagram of `scenario_3.md`). `Create` and `ReKey` generate the
+/// HSM RSA KEK with rsa-aes-key-wrap, Option A. `Create` and `ReKey` generate the
 /// AES key, store it as `c ‖ wk` (`c` the RSA block holding the 32-byte transport value T, `wk`
 /// the AES-KWP wrapped key) and cache the clear key, so neither reaches the HSM again. The old
 /// version becomes `Deactivated` and still decrypts. A cache miss costs one `C_Decrypt` of `c`.
 #[tokio::test]
-async fn test_bpce_option_a_creation_rotation_and_cache_miss() -> KResult<()> {
-    const DATA: &[u8] = b"bpce scenario 3";
+async fn test_kek_option_a_creation_rotation_and_cache_miss() -> KResult<()> {
+    const DATA: &[u8] = b"kek wrap test";
     let sqlite_path = get_tmp_sqlite_path();
     let conf = || {
         let mut conf = rsa_aes_key_wrap_conf(false);
@@ -1633,7 +1633,7 @@ async fn test_sensitive_hsm_key_exports_under_trusted_copy_and_is_cached() -> KR
     let (kms, hsm) = kms_with_fake_hsm_handle(rsa_aes_key_wrap_conf(false), false).await?;
     let request = create_rsa_key_pair_request(
         VENDOR_ID_COSMIAN,
-        Some(UniqueIdentifier::TextString("bpce_ktop".to_owned())),
+        Some(UniqueIdentifier::TextString("test_ktop".to_owned())),
         EMPTY_TAGS,
         2048,
         false,
@@ -1678,7 +1678,7 @@ async fn test_sensitive_hsm_key_exports_under_trusted_copy_and_is_cached() -> KR
 
     // stored as is: wrapped by the public key, neither in clear nor re-wrapped by the KEK
     let import = Import {
-        unique_identifier: UniqueIdentifier::TextString("bpce-aes-v1".to_owned()),
+        unique_identifier: UniqueIdentifier::TextString("test-aes-v1".to_owned()),
         object_type: ObjectType::SymmetricKey,
         replace_existing: None,
         key_wrap_type: None,
@@ -1695,17 +1695,17 @@ async fn test_sensitive_hsm_key_exports_under_trusted_copy_and_is_cached() -> KR
         object: wrapped,
     };
     kms.import(import, &UserId::from(ADMIN)).await?;
-    assert!(is_stored_wrapped_by(&kms, "bpce-aes-v1", &pk).await?);
+    assert!(is_stored_wrapped_by(&kms, "test-aes-v1", &pk).await?);
     assert_eq!(
-        export_unwrapped_bytes(&kms, ADMIN, "bpce-aes-v1").await?,
+        export_unwrapped_bytes(&kms, ADMIN, "test-aes-v1").await?,
         vec![5_u8; 32]
     );
 
     // operations are served from the unwrapped cache: no more HSM round trips
-    encrypt(&kms, ADMIN, "bpce-aes-v1").await?;
+    encrypt(&kms, ADMIN, "test-aes-v1").await?;
     let decrypts = hsm.decrypt_calls.load(Ordering::SeqCst);
-    encrypt(&kms, ADMIN, "bpce-aes-v1").await?;
-    encrypt(&kms, ADMIN, "bpce-aes-v1").await?;
+    encrypt(&kms, ADMIN, "test-aes-v1").await?;
+    encrypt(&kms, ADMIN, "test-aes-v1").await?;
     assert_eq!(hsm.decrypt_calls.load(Ordering::SeqCst), decrypts);
     assert_eq!(hsm.wrap_key_calls.load(Ordering::SeqCst), 1);
     Ok(())

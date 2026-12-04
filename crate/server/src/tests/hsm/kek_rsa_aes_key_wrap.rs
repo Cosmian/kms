@@ -1,6 +1,6 @@
-//! BPCE scenario 3, Option A: an HSM RSA key encryption key with `rsa-aes-key-wrap` keeps the
-//! AES key material out of the KMS to HSM channel, and with `key_encryption_key_transport_key`
-//! the transport value as well (`mise run test:hsm:crypt2pay`).
+//! Option A: an HSM RSA key encryption key with `rsa-aes-key-wrap` keeps the AES key material
+//! out of the KMS to HSM channel, and with `key_encryption_key_transport_key` the transport
+//! value as well (`mise run test:hsm:crypt2pay`, `mise run test:hsm:crypt2pay-simulator`).
 
 use std::sync::Arc;
 
@@ -30,7 +30,7 @@ use crate::{
     },
 };
 
-const DATA: &[u8] = b"bpce scenario 3";
+const DATA: &[u8] = b"kek wrap test";
 
 /// Stored wrapping UID, wrapping padding and wrapped-key length of `uid`.
 async fn stored_wrapping(

@@ -2322,15 +2322,15 @@ mod tests {
             .expect("rsa-aes-key-wrap parses");
         let rsa_oaep =
             parse_kek_wrapping_algorithm(Some("rsa-oaep"), true).expect("rsa-oaep parses");
-        let kek = Some("hsm::1::bpce_kek");
+        let kek = Some("hsm::1::test_kek");
         assert_eq!(
             parse_kek_transport_key(
-                Some("hsm::1::bpce_transport".to_owned()),
+                Some("hsm::1::test_transport".to_owned()),
                 kek,
                 rsa_aes_key_wrap.as_ref()
             )
             .expect("same slot, rsa-aes-key-wrap"),
-            Some("hsm::1::bpce_transport".to_owned())
+            Some("hsm::1::test_transport".to_owned())
         );
         assert!(
             parse_kek_transport_key(None, None, None)
