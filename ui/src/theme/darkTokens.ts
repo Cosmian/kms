@@ -17,7 +17,8 @@ const DARK_PALETTE = {
     textDisabled: "#8c90a6" /* exempt from WCAG, kept readable */,
     menuText: "#c8c9db",
     link: "#6cc0ee" /* seed (AntD derives ~#5fa6cd, 5.1:1 on elevated) */,
-    primary: "#ff9a75" /* seed: AntD derives ~#dc8666 (>= 4.5:1 as text on every surface) */,
+    primaryText: "#ff9a75" /* orange as text on dark surfaces (>= 4.5:1) */,
+    primary: "#f14611" /* develop: Cosmian primary orange */,
     onPrimary: "#161923" /* ink on primary/danger fills (white would be < 4.5:1) */,
     primaryLight: "#ff9d7b" /* menu hover / link hover */,
     primaryLighter: "#ff9873" /* selected menu item */,
@@ -31,7 +32,10 @@ const D = DARK_PALETTE;
 export const DARK_THEME: ThemeConfig = {
     algorithm: theme.darkAlgorithm,
     token: {
-        colorPrimary: D.primary,
+        colorPrimary: D.primary /* develop orange: fills only */,
+        colorPrimaryText: D.primaryText,
+        colorPrimaryTextHover: D.primaryLight,
+        colorPrimaryTextActive: D.primaryLighter,
         colorInfo: D.link,
         colorLink: D.link,
         colorLinkHover: D.primaryLight,
@@ -85,7 +89,7 @@ export const DARK_THEME: ThemeConfig = {
             colorBgContainer: D.bg,
             optionSelectedBg: D.primary,
             optionSelectedColor: D.onPrimary,
-            colorIcon: D.primary,
+            colorIcon: D.primaryText,
         },
         Card: {
             colorBgContainer: D.card,

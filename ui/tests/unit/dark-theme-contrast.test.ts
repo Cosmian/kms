@@ -42,7 +42,7 @@ const pairs: Array<[string, string, string, number]> = [
         [`placeholder on ${s}`, t.colorTextPlaceholder, bg, 4.5],
         [`link on ${s}`, t.colorLink, bg, 4.5],
         [`link hover on ${s}`, t.colorLinkHover, bg, 4.5],
-        [`primary as text on ${s}`, t.colorPrimary, bg, 4.5],
+        [`primary text on ${s}`, t.colorPrimaryText, bg, 4.5],
         [`error on ${s}`, t.colorError, bg, 4.5],
         [`disabled text on ${s}`, t.colorTextDisabled, bg, 3],
         [`border on ${s}`, t.colorBorder, bg, 3],
