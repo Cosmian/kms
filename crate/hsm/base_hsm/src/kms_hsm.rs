@@ -35,7 +35,7 @@ use std::collections::HashSet;
 
 use async_trait::async_trait;
 use cosmian_kms_interfaces::{
-    CryptoAlgorithm, EcCurve, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
+    CryptoAlgorithm, EcCurve, EcdhRewrap, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
     HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, InterfaceError, InterfaceResult, KeyMetadata,
     KeyType, MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
 };
@@ -77,6 +77,10 @@ fn generate_hsm_keypair(
             let curve = EcCurve::from_key_length_in_bits(key_length_in_bits)?;
             session.generate_ec_key_pair(sk_id, pk_id, curve, sensitive, Some(tags))?;
         }
+        HsmKeypairAlgorithm::Ecdh => {
+            let curve = EcCurve::from_key_length_in_bits(key_length_in_bits)?;
+            session.generate_ecdh_key_pair(sk_id, pk_id, curve, sensitive, Some(tags))?;
+        }
         HsmKeypairAlgorithm::Ed25519 => {
             session.generate_ec_key_pair(sk_id, pk_id, EcCurve::Ed25519, sensitive, Some(tags))?;
         }
@@ -115,6 +119,10 @@ fn generate_hsm_keypair(
         HsmKeypairAlgorithm::EC => {
             let curve = EcCurve::from_key_length_in_bits(key_length_in_bits)?;
             session.generate_ec_key_pair(sk_id, pk_id, curve, sensitive, Some(tags))?;
+        }
+        HsmKeypairAlgorithm::Ecdh => {
+            let curve = EcCurve::from_key_length_in_bits(key_length_in_bits)?;
+            session.generate_ecdh_key_pair(sk_id, pk_id, curve, sensitive, Some(tags))?;
         }
         HsmKeypairAlgorithm::Secp256k1 => {
             session.generate_ec_key_pair(
@@ -437,6 +445,38 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
             let wrapping = session.get_object_handle(&wrapping_key_id)?;
             let key = session.get_object_handle(&key_id)?;
             Ok(session.wrap_aes_key_with_rsa_oaep(wrapping, key, RsaOaepDigest::SHA256)?)
+        })
+        .await
+    }
+
+    async fn rewrap_under_ecdh(
+        &self,
+        slot_id: usize,
+        rsa_key_id: &[u8],
+        ec_key_id: &[u8],
+        request: EcdhRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        let rsa_key_id = rsa_key_id.to_vec();
+        let ec_key_id = ec_key_id.to_vec();
+        let wrapped = request.wrapped.to_vec();
+        let peer_point = request.peer_point.to_vec();
+        let shared_info = request.shared_info.to_vec();
+        let digest = if request.oaep_sha256 {
+            RsaOaepDigest::SHA256
+        } else {
+            RsaOaepDigest::SHA1
+        };
+        self.with_session(slot_id, false, move |_, session| {
+            let rsa_key = session.get_object_handle(&rsa_key_id)?;
+            let ec_key = session.get_object_handle(&ec_key_id)?;
+            Ok(session.rewrap_rsa_oaep_under_ecdh(
+                rsa_key,
+                digest,
+                &wrapped,
+                ec_key,
+                &peer_point,
+                &shared_info,
+            )?)
         })
         .await
     }

@@ -11,8 +11,9 @@ use cosmian_kmip::kmip_2_1::{
 use zeroize::Zeroizing;
 
 use crate::{
-    CryptoAlgorithm, InterfaceError, InterfaceResult, KeyMetadata, KeyType, MacAlgorithm,
-    MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata, crypto_oracle::EncryptedContent,
+    CryptoAlgorithm, EcdhRewrap, InterfaceError, InterfaceResult, KeyMetadata, KeyType,
+    MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
+    crypto_oracle::EncryptedContent,
 };
 
 /// Supported key algorithms
@@ -26,6 +27,9 @@ pub enum HsmKeypairAlgorithm {
     RSA,
     /// FIPS-approved NIST elliptic curve selected by `key_length_in_bits`.
     EC,
+    /// FIPS-approved NIST elliptic curve selected by `key_length_in_bits`, for ECDH key agreement
+    /// only (KMIP `ECDH`): the private key gets `CKA_DERIVE` instead of `CKA_SIGN`.
+    Ecdh,
     /// secp256k1 (`CKM_EC_KEY_PAIR_GEN`) for non-FIPS ECDSA signing.
     #[cfg(feature = "non-fips")]
     Secp256k1,
@@ -481,6 +485,22 @@ pub trait HSM: Send + Sync {
     ) -> InterfaceResult<Vec<u8>> {
         Err(InterfaceError::Default(
             "wrapping a key with C_WrapKey is not supported".to_owned(),
+        ))
+    }
+
+    /// `C_UnwrapKey` (RSA-OAEP) of `request.wrapped` under the private key `rsa_key_id` into a
+    /// session key, then `C_WrapKey` (`CKM_AES_KEY_WRAP`, RFC 3394) of it under the AES-256 key
+    /// that `CKM_ECDH1_DERIVE` (`CKD_SHA256_KDF`) derives from the EC private key `ec_key_id` and
+    /// `request.peer_point`, both keys on `slot_id`. See [`crate::CryptoOracle::rewrap_under_ecdh`].
+    async fn rewrap_under_ecdh(
+        &self,
+        _slot_id: usize,
+        _rsa_key_id: &[u8],
+        _ec_key_id: &[u8],
+        _request: EcdhRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "re-wrapping under an ECDH key is not supported".to_owned(),
         ))
     }
 

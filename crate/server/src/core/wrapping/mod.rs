@@ -17,6 +17,7 @@ pub(crate) use wrap::{
 
 use crate::{core::KMS, error::KmsError, result::KResult};
 
+mod kek_transport;
 mod unwrap;
 mod wrap;
 

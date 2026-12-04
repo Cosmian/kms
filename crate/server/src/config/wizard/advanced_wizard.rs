@@ -37,6 +37,7 @@ pub struct AdvancedConfig {
     pub vendor_identification: String,
     pub key_encryption_key: Option<String>,
     pub key_encryption_key_wrapping_algorithm: Option<String>,
+    pub key_encryption_key_transport_key: Option<String>,
     pub default_unwrap_type: Option<Vec<String>>,
     pub crypto_officer_users: Option<Vec<String>>,
     pub crypto_officer_require_ceremony: bool,
@@ -145,6 +146,21 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     } else {
         None
     };
+    let key_encryption_key_transport_key =
+        if key_encryption_key_wrapping_algorithm.as_deref() == Some("rsa-aes-key-wrap") {
+            let transport: String = Input::with_theme(&theme)
+                .with_prompt(
+                    "HSM EC P-256 transport key on the KEK slot, so the CKM_RSA_AES_KEY_WRAP value \
+                     never crosses the KMS-HSM channel in clear (e.g. hsm::0::transport; \
+                     leave empty to skip)",
+                )
+                .allow_empty(true)
+                .interact_text()
+                .prompt_err()?;
+            (!transport.trim().is_empty()).then_some(transport)
+        } else {
+            None
+        };
 
     let mut unwrap_type_labels: Vec<&str> = vec!["All"];
     unwrap_type_labels.extend(ObjectType::iter().map(|t| -> &'static str { t.into() }));
@@ -297,6 +313,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         vendor_identification,
         key_encryption_key,
         key_encryption_key_wrapping_algorithm,
+        key_encryption_key_transport_key,
         default_unwrap_type,
         crypto_officer_users,
         crypto_officer_require_ceremony,

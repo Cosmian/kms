@@ -228,6 +228,7 @@ mod message_signature_tests;
 mod aes;
 mod aes_key_wrap;
 mod ec;
+mod ecdh_rewrap;
 mod eddsa;
 mod message_aead;
 pub(crate) mod message_context;

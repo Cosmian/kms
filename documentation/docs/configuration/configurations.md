@@ -480,6 +480,19 @@ Commonly used with HSM integration to protect all KMS keys with a master KEK sto
 
 With an HSM RSA KEK, `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"` always wraps with `CKM_RSA_AES_KEY_WRAP`: the HSM only receives a random 32-byte AES key (RSA-OAEP SHA-256), never the wrapped key material, which an object that fits one RSA-OAEP block would otherwise be (plain RSA-OAEP through `C_Encrypt`). It is opt-in: the previous release cannot read this format from an HSM KEK (see [Database tables](database/tables.md#objects)).
 
+With `rsa-aes-key-wrap`, the random AES key itself still crosses the KMS-HSM channel in clear: sent to the HSM for encryption at wrap, returned by the HSM at each unwrap (inside the PKCS#11 TLS channel). `key_encryption_key_transport_key` removes that transit. Set it to an HSM EC P-256 key-agreement private key on the KEK slot, created with `ckms ec keys create --curve nist-p256 --usage key-agreement --sensitive true hsm::<slot>::transport` (KMIP algorithm `ECDH`: the HSM private key gets `CKA_DERIVE`). The server checks it at startup with one transport round trip and refuses to start if the round trip fails:
+
+```toml
+key_encryption_key = "hsm::<slot>::kek"
+key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"
+key_encryption_key_transport_key = "hsm::<slot>::transport"
+```
+
+- At wrap, the server encrypts the random AES key itself with the KEK public key (`<kek>_pk`); nothing is sent to the HSM.
+- At unwrap, the server generates an ephemeral P-256 key pair. The HSM recovers the random AES key into a session object (`C_UnwrapKey`), derives a key by ECDH between the transport key and the ephemeral public key with the ANSI X9.63 SHA-256 KDF (`C_DeriveKey`, `CKD_SHA256_KDF`), and returns the random AES key AES-KW wrapped under it (`C_WrapKey`, `CKM_AES_KEY_WRAP`). Only the server, holding the ephemeral private key, re-derives the key.
+
+This protects against an observer of the KMS-HSM channel. It does not protect against an attacker who can modify that channel and substitute the ephemeral public key: the TLS channel to the HSM remains the protection against that. The stored format does not change: objects already wrapped with `CKM_RSA_AES_KEY_WRAP` are unwrapped through the transport key too, and the setting can be removed again. Objects wrapped with plain RSA-OAEP before `rsa-aes-key-wrap` was enabled are still unwrapped by `C_Decrypt`, which returns their key material in clear over the channel. A `ReKey` does not change them (the old version keeps its wrapping); export them unwrapped and import them again to re-wrap the same key material with `CKM_RSA_AES_KEY_WRAP`, at the cost of that last `C_Decrypt`.
+
 Each object wrapped by the KEK is also bound to its database row: the wrapped plaintext records the row UID, and the server refuses an object whose ciphertext was copied from another row. At startup, the server binds the objects wrapped by the KEK before this protection existed (see [Database tables](database/tables.md#objects)). Without a KEK, objects are stored in clear and are not bound.
 
 ---

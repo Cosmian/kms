@@ -233,7 +233,17 @@ async fn test_hsm_ssh_ca() {
 #[ignore = "Requires a working HSM setup"]
 async fn test_hsm_rsa_aes_key_wrap_kek() -> KResult<()> {
     log_init(option_env!("RUST_LOG"));
-    Box::pin(bpce_scenario3::test_rsa_aes_key_wrap_kek()).await
+    Box::pin(bpce_scenario3::test_rsa_aes_key_wrap_kek(false)).await
+}
+
+/// BPCE scenario 3, Option A with `key_encryption_key_transport_key` (ECDH transport of the
+/// `CKM_RSA_AES_KEY_WRAP` value): needs `CKM_ECDH1_DERIVE` with `CKD_SHA256_KDF`, which
+/// `SoftHSM2` lacks (`mise run test:hsm:crypt2pay`).
+#[tokio::test]
+#[ignore = "Requires a working HSM setup"]
+async fn test_hsm_rsa_aes_key_wrap_kek_transport() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+    Box::pin(bpce_scenario3::test_rsa_aes_key_wrap_kek(true)).await
 }
 
 fn hsm_clap_config(owner: &str, kek_id: Option<Uuid>) -> KResult<ClapConfig> {

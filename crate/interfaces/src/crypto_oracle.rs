@@ -705,6 +705,20 @@ pub struct EncryptedContent {
     pub cryptographic_algorithm: Option<CryptoAlgorithm>,
 }
 
+/// Request to re-wrap the `CKM_RSA_AES_KEY_WRAP` transport value under an ECDH-derived key, so
+/// the value leaves the HSM only wrapped: see [`CryptoOracle::rewrap_under_ecdh`].
+#[derive(Debug, Clone, Copy)]
+pub struct EcdhRewrap<'a> {
+    /// RSA-OAEP block holding the transport value.
+    pub wrapped: &'a [u8],
+    /// `true`: OAEP with SHA-256 and MGF1-SHA-256; `false`: SHA-1 and MGF1-SHA-1.
+    pub oaep_sha256: bool,
+    /// Uncompressed SEC1 point of the requester's ephemeral P-256 key.
+    pub peer_point: &'a [u8],
+    /// `SharedInfo` of the ANSI X9.63 SHA-256 KDF (Crypt2pay accepts at most 64 bytes).
+    pub shared_info: &'a [u8],
+}
+
 #[async_trait]
 pub trait CryptoOracle: Send + Sync {
     /// Encrypt data
@@ -754,6 +768,22 @@ pub trait CryptoOracle: Send + Sync {
     async fn wrap_key(&self, _uid: &str, _wrapping_key_id: &str) -> InterfaceResult<Vec<u8>> {
         Err(InterfaceError::Default(
             "wrapping a key with C_WrapKey is not supported".to_owned(),
+        ))
+    }
+
+    /// Recover the transport value RSA-OAEP wrapped under the private key `rsa_uid` as an HSM
+    /// session key and return it AES-KW (RFC 3394) wrapped under the AES-256 key derived inside the
+    /// HSM by ECDH between the EC private key `ec_uid` (same slot) and `request.peer_point`, with
+    /// the ANSI X9.63 SHA-256 KDF over `request.shared_info`. The value never leaves the HSM in
+    /// clear: only the holder of the ephemeral private key re-derives the wrapping key.
+    async fn rewrap_under_ecdh(
+        &self,
+        _rsa_uid: &str,
+        _ec_uid: &str,
+        _request: EcdhRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "re-wrapping under an ECDH key is not supported".to_owned(),
         ))
     }
 

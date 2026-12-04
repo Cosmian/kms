@@ -1,5 +1,6 @@
 //! BPCE scenario 3, Option A: an HSM RSA key encryption key with `rsa-aes-key-wrap` keeps the
-//! AES key material out of the KMS to HSM channel (`mise run test:hsm:crypt2pay`).
+//! AES key material out of the KMS to HSM channel, and with `key_encryption_key_transport_key`
+//! the transport value as well (`mise run test:hsm:crypt2pay`).
 
 use std::sync::Arc;
 
@@ -9,14 +10,14 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         extra::tagging::VENDOR_ID_COSMIAN,
         kmip_data_structures::KeyValue,
         kmip_operations::ReKey,
-        kmip_types::{CryptographicAlgorithm, UniqueIdentifier},
-        requests::symmetric_key_create_request,
+        kmip_types::{CryptographicAlgorithm, RecommendedCurve, UniqueIdentifier},
+        requests::{EcKeyUsage, create_ec_key_pair_request, symmetric_key_create_request},
     },
 };
 use uuid::Uuid;
 
 use crate::{
-    core::KMS,
+    core::{KMS, wrapping::ensure_kek_wrapping},
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -78,15 +79,27 @@ async fn create_aes_key(kms: &Arc<KMS>, owner: &str) -> KResult<String> {
         .to_string())
 }
 
-pub(super) async fn test_rsa_aes_key_wrap_kek() -> KResult<()> {
+/// `transport`: also configure `key_encryption_key_transport_key` with an ECDH key created
+/// through KMIP (`CreateKeyPair` with algorithm `ECDH`, hence `CKA_DERIVE`) on the KEK slot.
+pub(super) async fn test_rsa_aes_key_wrap_kek(transport: bool) -> KResult<()> {
     let owner = Uuid::new_v4().to_string();
     let kek_uuid = Uuid::new_v4();
+    let transport_uuid = Uuid::new_v4();
     let sqlite_path = get_tmp_sqlite_path();
     let config = |disable_unwrapped_cache: bool| -> KResult<_> {
         let mut conf = hsm_clap_config(&owner, Some(kek_uuid))?;
         conf.db.sqlite_path = sqlite_path.clone();
         conf.key_encryption_key_wrapping_algorithm = Some("rsa-aes-key-wrap".to_owned());
         conf.db.disable_unwrapped_cache = disable_unwrapped_cache;
+        if transport {
+            let slot = conf
+                .key_encryption_key
+                .as_deref()
+                .and_then(|kek| kek.rsplit_once("::"))
+                .map(|(slot, _)| slot.to_owned())
+                .ok_or_else(|| KmsError::Default("Missing KEK".to_owned()))?;
+            conf.key_encryption_key_transport_key = Some(format!("{slot}::{transport_uuid}"));
+        }
         Ok(conf)
     };
 
@@ -96,9 +109,24 @@ pub(super) async fn test_rsa_aes_key_wrap_kek() -> KResult<()> {
         .key_encryption_key
         .clone()
         .ok_or_else(|| KmsError::Default("Missing KEK".to_owned()))?;
+    let transport_uid = conf.key_encryption_key_transport_key.clone();
     let kms = test_kms_with_config(conf).await?;
     create_key_pair(&kek_uid, &owner, &kms).await?;
-
+    if let Some(transport_uid) = &transport_uid {
+        let request = create_ec_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            Some(UniqueIdentifier::TextString(transport_uid.clone())),
+            EMPTY_TAGS,
+            RecommendedCurve::P256,
+            EcKeyUsage::KeyAgreement,
+            true,
+            None,
+        )?;
+        kms.create_key_pair(request, &UserId::from(owner.as_str()))
+            .await?;
+        // the startup probe: one transport round trip through the HSM
+        ensure_kek_wrapping(&kms).await?;
+    }
     let uid = create_aes_key(&kms, &owner).await?;
     let (wrapping_uid, padding, len) = stored_wrapping(&kms, &uid).await?;
     assert_eq!(wrapping_uid.as_deref(), Some(kek_uid.as_str()));
