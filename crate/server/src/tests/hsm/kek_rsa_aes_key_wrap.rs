@@ -1,4 +1,4 @@
-//! Option A: an HSM RSA key encryption key with `rsa-aes-key-wrap` keeps the AES key material
+//! An HSM RSA key encryption key with `rsa-aes-key-wrap` keeps the AES key material
 //! out of the KMS to HSM channel, and with `key_encryption_key_transport_key` the transport
 //! value as well (`mise run test:hsm:crypt2pay`, `mise run test:hsm:crypt2pay-simulator`).
 

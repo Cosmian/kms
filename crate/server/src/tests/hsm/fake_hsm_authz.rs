@@ -1445,12 +1445,12 @@ async fn test_create_with_rotation_attributes_enrolls_the_key_in_auto_rotation()
     Ok(())
 }
 
-/// HSM RSA KEK with rsa-aes-key-wrap, Option A. `Create` and `ReKey` generate the
+/// HSM RSA KEK with `rsa-aes-key-wrap`. `Create` and `ReKey` generate the
 /// AES key, store it as `c ‖ wk` (`c` the RSA block holding the 32-byte transport value T, `wk`
 /// the AES-KWP wrapped key) and cache the clear key, so neither reaches the HSM again. The old
 /// version becomes `Deactivated` and still decrypts. A cache miss costs one `C_Decrypt` of `c`.
 #[tokio::test]
-async fn test_kek_option_a_creation_rotation_and_cache_miss() -> KResult<()> {
+async fn test_kek_creation_rotation_and_cache_miss() -> KResult<()> {
     const DATA: &[u8] = b"kek wrap test";
     let sqlite_path = get_tmp_sqlite_path();
     let conf = || {

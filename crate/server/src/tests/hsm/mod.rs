@@ -228,7 +228,7 @@ async fn test_hsm_ssh_ca() {
     Box::pin(ssh_ca::test_hsm_ssh_ca()).await.unwrap();
 }
 
-/// HSM RSA KEK with rsa-aes-key-wrap, Option A (`rsa-aes-key-wrap` HSM RSA KEK), standalone (`mise run test:hsm:crypt2pay`).
+/// `rsa-aes-key-wrap` HSM RSA KEK, standalone (`mise run test:hsm:crypt2pay`).
 #[tokio::test]
 #[ignore = "Requires a working HSM setup"]
 async fn test_hsm_rsa_aes_key_wrap_kek() -> KResult<()> {
@@ -236,7 +236,7 @@ async fn test_hsm_rsa_aes_key_wrap_kek() -> KResult<()> {
     Box::pin(kek_rsa_aes_key_wrap::test_rsa_aes_key_wrap_kek(false)).await
 }
 
-/// HSM RSA KEK with rsa-aes-key-wrap, Option A with `key_encryption_key_transport_key` (ECDH transport of the
+/// `rsa-aes-key-wrap` HSM RSA KEK with `key_encryption_key_transport_key` (ECDH transport of the
 /// `CKM_RSA_AES_KEY_WRAP` value): needs `CKM_ECDH1_DERIVE` with `CKD_SHA256_KDF`, which
 /// `SoftHSM2` lacks (`mise run test:hsm:crypt2pay`).
 #[tokio::test]

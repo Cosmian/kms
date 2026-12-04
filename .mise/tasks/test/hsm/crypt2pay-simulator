@@ -66,7 +66,7 @@ LD_PRELOAD="${C2P_SHIM_DIR}/c2p_no_inotify.so${LD_PRELOAD:+:${LD_PRELOAD}}" \
   ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
   -- --nocapture tests::test_crypt2pay_simulator_all --ignored --exact 2>&1
 
-# HSM RSA KEK with rsa-aes-key-wrap, Option A through the KMS: rsa-aes-key-wrap HSM RSA KEK, without and with the
+# `rsa-aes-key-wrap` HSM RSA KEK through the KMS, without and with the
 # ECDH transport key (key_encryption_key_transport_key)
 LD_PRELOAD="${C2P_SHIM_DIR}/c2p_no_inotify.so${LD_PRELOAD:+:${LD_PRELOAD}}" \
   CRYPT2PAY_PKCS11_LIB=/lib/libpkcs11c2p.so \
