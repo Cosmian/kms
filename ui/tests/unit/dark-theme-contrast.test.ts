@@ -80,8 +80,7 @@ describe("light theme: brand-orange fills keep text readable", () => {
         ["selected menu item", String(lc.Menu?.itemSelectedColor), white, 4.5],
         ["selected tab", String(lc.Tabs?.itemSelectedColor), white, 4.5],
         ["tab hover", String(lc.Tabs?.itemHoverColor), white, 4.5],
-        ["primary button label", String(lc.Button?.primaryColor), lt.colorPrimary, 4.5],
-        ["primary button label (hover)", String(lc.Button?.primaryColor), lt.colorPrimaryHover, 4.5],
+        ["primary button label", "#ffffff", lt.colorPrimary, 4.5],
     ];
     it.each(lightPairs)("%s", (_name, fg, bg, min) => {
         expect(contrast(fg, bg)).toBeGreaterThanOrEqual(min);

@@ -7,8 +7,8 @@
 
 /* ── Cosmian design tokens — mirrors documentation/theme/css/eviden.css ─────── */
 :root {
-    --cosmian-accent: #f14611; /* Cosmian brand orange — fills, logo; never small text */
-    --cosmian-accent-dark: #c73f1b; /* Small-text accent (>= 4.5:1 on white) */
+    --cosmian-accent: #f14611; /* Cosmian primary orange */
+    --cosmian-accent-dark: #c73f1b; /* Light-theme accent (>= 4.5:1 on white) */
     --cosmian-accent-hover: #f97850; /* Light orange — gradient / hover */
     --cosmian-dark: #1a1a1a; /* Eviden brand ink */
     --cosmian-teal: #82c0c7; /* Secondary accent */

@@ -56,10 +56,14 @@ const DEFAULT_BRANDING: Branding = {
 
     tokens: {
         light: {
-            colorPrimary: "#f14611",
+            colorPrimary: "#c73f1b",
             colorText: "#1a1a1a",
         },
-        dark: {} /* dark tokens live in src/theme/darkTokens.ts */,
+        dark: {
+            colorPrimary: "#f14611",
+            colorText: "#bcbdd0",
+            colorBgBase: "#161923",
+        },
     },
 };
 

@@ -1,14 +1,14 @@
 import { theme, type ThemeConfig } from "antd";
 
 /**
- * Light-theme AntD config. `colorPrimary` is the Cosmian brand orange and is used for
- * fills only; every text-type token keeps the darker #c73f1b (>= 4.5:1 on white).
+ * Light-theme AntD config: `colorPrimary` and the pinned text tokens share one hue
+ * (>= 4.5:1 on white).
  * Checked by `tests/unit/dark-theme-contrast.test.ts`.
  */
 export const LIGHT_THEME: ThemeConfig = {
     algorithm: theme.defaultAlgorithm,
     token: {
-        colorPrimary: "#f14611" /* Cosmian brand orange — fills only (buttons, switches, selection) */,
+        colorPrimary: "#c73f1b" /* Cosmian brand orange — eviden.css --cosmian-accent-dark (>= 4.5:1 on white) */,
         /* Text-type tokens keep the darker shade: eviden.css --cosmian-accent-dark (>= 4.5:1 on white) */
         colorLink: "#c73f1b",
         colorLinkHover: "#a83414",
@@ -48,7 +48,6 @@ export const LIGHT_THEME: ThemeConfig = {
             itemSelectedColor: "#c73f1b",
         },
         Button: {
-            primaryColor: "#1a1a1a" /* white on #f14611 is ~2.9:1; ink is ~7:1 */,
             defaultHoverBorderColor: "#50767a" /* darkened teal (>= 4.5:1 on white) */,
             defaultHoverColor: "#50767a",
         },
