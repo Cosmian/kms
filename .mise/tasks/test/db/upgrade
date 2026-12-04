@@ -25,6 +25,10 @@ kms_init_env "${usage_variant:-fips}" "static"
 REPO_ROOT="$(get_repo_root "${MISE_CONFIG_ROOT}")"
 GATE="${REPO_ROOT}/.mise/scripts/test/db/run_db_upgrade_gate.sh"
 
+# The gate's KMIP JSON transport is shared; fail fast (<2 s) if it is broken.
+require_cmd python3
+python3 "${REPO_ROOT}/.mise/scripts/lib/test_kmip_json.py"
+
 new_image="${usage_new_image:-}"
 new_kms="${usage_new_kms:-}"
 ckms="${usage_ckms:-}"

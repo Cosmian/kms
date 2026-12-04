@@ -230,7 +230,7 @@ variants = ["non-fips"]
 
 [units."db:upgrade"]
 # Every release >= 5.9.0 upgraded to the branch build (~1 h); nightly, tags and dispatch only.
-files = '^\.mise/tasks/test/db/upgrade$ | ^\.mise/scripts/test/db/(run_db_upgrade_gate\.sh|populate_db\.sh|verify_db_upgrade\.py|kmip_json_client\.py)$'
+files = '^\.mise/tasks/test/db/upgrade$ | ^\.mise/scripts/test/db/(run_db_upgrade_gate\.sh|populate_db\.sh|verify_db_upgrade\.py)$ | ^\.mise/scripts/lib/(kmip_json|test_kmip_json)\.py$'
 variants = ["fips", "non-fips"]
 events = ["schedule", "tag", "workflow_dispatch"]
 timeout = 300
@@ -271,6 +271,7 @@ files = '''
 | ^\.mise/tasks/test/cloud/
 | ^\.mise/scripts/test/cloud/(azure_ekm_test|azure_ekm_mtls_test|test_secret_aws|test_secret_azure|test_secret_vault
                        |test_secret_cosmian_kms|test_xks)\.sh$
+| ^\.mise/scripts/lib/kmip_json\.py$
 '''
 variants = ["fips", "non-fips"]
 upstream = true
@@ -405,6 +406,7 @@ files = '''
 | ^\.mise/tasks/test/(interop|hsm)/jose$
 | ^\.mise/lib/kryoptic\.sh$
 | ^\.mise/scripts/test/interop/(test_jose\.sh|jose_interop_helper\.py|requirements-jose\.(in|txt))$
+| ^\.mise/scripts/lib/kmip_json\.py$
 '''
 variants = ["non-fips"]
 
