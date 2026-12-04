@@ -10,6 +10,7 @@ export const LIGHT_THEME: ThemeConfig = {
     token: {
         colorPrimary: "#c73f1b" /* Cosmian brand orange — eviden.css --cosmian-accent-dark (>= 4.5:1 on white) */,
         /* Text-type tokens keep the darker shade: eviden.css --cosmian-accent-dark (>= 4.5:1 on white) */
+        colorPrimaryHover: "#a83414" /* darker on hover so white label stays >= 4.5:1 (AntD derives a lighter one at 3.66:1) */,
         colorLink: "#c73f1b",
         colorLinkHover: "#a83414",
         colorLinkActive: "#a83414",
