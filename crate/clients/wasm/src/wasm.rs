@@ -891,6 +891,7 @@ pub fn create_ec_key_pair_ttlv_request(
     private_key_id: Option<String>,
     tags: Vec<String>,
     recommended_curve: &str,
+    usage: &str,
     sensitive: bool,
     wrapping_key_id: Option<String>,
 ) -> Result<JsValue, JsValue> {
@@ -901,12 +902,18 @@ pub fn create_ec_key_pair_ttlv_request(
     let recommended_curve: RecommendedCurve = Curve::from_str(recommended_curve)
         .map_err(|e| JsValue::from_str(&format!("Invalid recommended curve: {e}")))?
         .into();
+    let usage = match usage {
+        "sign" => EcKeyUsage::Sign,
+        "key-agreement" => EcKeyUsage::KeyAgreement,
+        "sign-and-key-agreement" => EcKeyUsage::SignAndKeyAgreement,
+        other => return Err(JsValue::from_str(&format!("Invalid EC key usage: {other}"))),
+    };
     let request: CreateKeyPair = create_ec_key_pair_request(
         vendor_id,
         private_key_id,
         tags,
         recommended_curve,
-        EcKeyUsage::SignAndKeyAgreement,
+        usage,
         sensitive,
         wrapping_key_id.as_ref(),
     )
