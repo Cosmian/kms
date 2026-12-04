@@ -54,7 +54,7 @@ repos:
     rev: v1.31.1
     hooks:
       - id: typos
-        exclude: ui/src/i18n/locales/fr/|ui/src/i18n/locales/zh-CN/|crate/test_server/src/test_jwt.rs|crate/pkcs11/documentation/veracrypt_ckms.svg|crate/server/src/tests/google_cse/|documentation/docs/pkcs11/images|documentation/docs/kms_clients/pkcs11/images|crate/server/resources|documentation/docs/algorithms.md|crate/server/src/tests/certificates/chain/root/ca/|documentation/docs/pki/smime.md|documentation/docs/hsms/proteccio.md|crate/crypto/src/crypto/rsa/ckm_rsa_aes_key_wrap.rs|crate/clients/ckms/src/tests/shared/export_import.rs|ui/src/Locate.tsx|kmip/|.mise/scripts/oracle/README_HSM.md|crate/pkcs11/documentation/veracrypt_ckms.svg|documentation/docs/pkcs11/images|nix/signing-keys/cosmian-kms-public.asc|sbom/|documentation/docs/certifications_and_compliance/cryptographic_algorithms/benchmarks/|crate/clients/clap/src/tests/shared/export_import.rs|crate/crypto/src/crypto/fpe/ff1.rs|documentation/docs/benchmarks/|.mise/scripts/bench/bench_run_flamegraph.sh|docs.instructions.md|crate/server/src/tests/jose/rfc_vectors.rs|crate/clients/cng/src/key.rs
+        exclude: ui/src/i18n/locales/fr/|ui/src/i18n/locales/zh-CN/|crate/test_server/src/test_jwt.rs|crate/pkcs11/documentation/veracrypt_ckms.svg|crate/server/src/tests/google_cse/|documentation/docs/pkcs11/images|documentation/docs/kms_clients/pkcs11/images|crate/server/resources|documentation/docs/algorithms.md|crate/server/src/tests/certificates/chain/root/ca/|documentation/docs/pki/smime.md|documentation/docs/hsms/proteccio.md|crate/crypto/src/crypto/rsa/ckm_rsa_aes_key_wrap.rs|crate/clients/ckms/src/tests/shared/export_import.rs|ui/src/Locate.tsx|kmip/|.mise/scripts/oracle/README_HSM.md|crate/pkcs11/documentation/veracrypt_ckms.svg|documentation/docs/pkcs11/images|nix/signing-keys/cosmian-kms-public.asc|crate/server/src/upgrade/signing_key.asc|sbom/|documentation/docs/certifications_and_compliance/cryptographic_algorithms/benchmarks/|crate/clients/clap/src/tests/shared/export_import.rs|crate/crypto/src/crypto/fpe/ff1.rs|documentation/docs/benchmarks/|.mise/scripts/bench/bench_run_flamegraph.sh|docs.instructions.md|crate/server/src/tests/jose/rfc_vectors.rs|crate/clients/cng/src/key.rs
 
   # ── Whitespace / line-endings ─────────────────────────────────────────
   - repo: https://github.com/Lucas-C/pre-commit-hooks
@@ -244,6 +244,13 @@ repos:
         args: [--multiline]
         files: ^(\.github/(workflows|actions)/.*\.ya?ml|\.mise/.*|scripts/.*)$
 
+      - id: no-mise-tool-downloads
+        name: mise needs no tool downloaded at run time
+        description: 'mise parses #USAGE itself. A `usage bash` shebang or a [tools] table makes every CI job download a binary from GitHub releases, which fails intermittently (corrupt download, checksum mismatch).'
+        language: pygrep
+        entry: '^(#!/usr/bin/env -S usage\b|\[tools\])'
+        files: ^(mise\.toml|\.mise/tasks/.*)$
+
       - id: no-direct-kms-instantiate
         name: Tests reuse in-process KMS helpers
         description: 'Use crate::tests::test_utils::{test_kms, test_kms_with_config}; see rust.instructions.md § Test KMS servers.'
@@ -302,7 +309,7 @@ repos:
         entry: mise run audit:npm --base origin/develop
         language: system
         pass_filenames: false
-        files: ^ui/(package\.json|pnpm-lock\.yaml|osv-scanner\.toml|\.npmrc)$
+        files: ^ui/(package\.json|pnpm-lock\.yaml|osv-scanner\.toml|\.npmrc|src/.*\.(ts|tsx))$
         stages: [pre-push]
 
   # ═══════════════════════════════════════════════════════════════════════

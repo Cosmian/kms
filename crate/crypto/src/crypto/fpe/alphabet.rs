@@ -25,9 +25,10 @@ pub(crate) const fn min_plaintext_length(alphabet_len: usize) -> usize {
 ///
 /// Each variant corresponds to a predefined character set. To build a custom
 /// alphabet use [`str::parse::<Alphabet>`] or [`Alphabet::from_preset_or_custom`].
-// DEV NOTE (not shown in docs): When adding or renaming a preset, keep
-// PRESET_NAMES array below (canonical name used by the CLI) in sync.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::IntoStaticStr, strum::EnumString,
+)]
+#[strum(serialize_all = "snake_case")]
 pub enum AlphabetPreset {
     /// Digits 0–9
     Numeric,
@@ -44,8 +45,10 @@ pub enum AlphabetPreset {
     /// CJK Unified Ideographs (U+4E00–U+9FFF)
     Chinese,
     /// Latin-1 and Latin-1 Supplement printable characters (supports French)
+    #[strum(serialize = "latin1sup")]
     Latin1Sup,
     /// Latin-1 Supplement alphanumeric characters only (supports French)
+    #[strum(serialize = "latin1sup_alphanum")]
     Latin1SupAlphanum,
     /// First ~65 000 Unicode code points
     Utf,
@@ -57,65 +60,16 @@ pub enum AlphabetPreset {
 }
 
 impl AlphabetPreset {
-    /// All preset names, in definition order.
-    pub const PRESET_NAMES: &'static [&'static str] = &[
-        "numeric",
-        "hexadecimal",
-        "alpha_lower",
-        "alpha_upper",
-        "alpha",
-        "alpha_numeric",
-        "chinese",
-        "latin1sup",
-        "latin1sup_alphanum",
-        "utf",
-        "ascii_printable",
-        "base64",
-    ];
-
     /// Canonical name used in the HTTP API and on the command line.
     #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Numeric => "numeric",
-            Self::Hexadecimal => "hexadecimal",
-            Self::AlphaLower => "alpha_lower",
-            Self::AlphaUpper => "alpha_upper",
-            Self::Alpha => "alpha",
-            Self::AlphaNumeric => "alpha_numeric",
-            Self::Chinese => "chinese",
-            Self::Latin1Sup => "latin1sup",
-            Self::Latin1SupAlphanum => "latin1sup_alphanum",
-            Self::Utf => "utf",
-            Self::AsciiPrintable => "ascii_printable",
-            Self::Base64 => "base64",
-        }
+    pub fn name(self) -> &'static str {
+        self.into()
     }
 
     /// Returns the preset matching `s`, or `None` if `s` is not a known preset name.
     #[must_use]
     pub fn from_name(s: &str) -> Option<Self> {
-        match s {
-            "numeric" => Some(Self::Numeric),
-            "hexadecimal" => Some(Self::Hexadecimal),
-            "alpha_lower" => Some(Self::AlphaLower),
-            "alpha_upper" => Some(Self::AlphaUpper),
-            "alpha" => Some(Self::Alpha),
-            "alpha_numeric" => Some(Self::AlphaNumeric),
-            "chinese" => Some(Self::Chinese),
-            "latin1sup" => Some(Self::Latin1Sup),
-            "latin1sup_alphanum" => Some(Self::Latin1SupAlphanum),
-            "utf" => Some(Self::Utf),
-            "ascii_printable" => Some(Self::AsciiPrintable),
-            "base64" => Some(Self::Base64),
-            _ => None,
-        }
-    }
-}
-
-impl Display for AlphabetPreset {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.name())
+        s.parse().ok()
     }
 }
 
@@ -295,12 +249,8 @@ impl Alphabet {
             return Err(FPEError::KeySize(key.len(), KEY_LENGTH));
         }
 
-        let fpe_ff = FF1h::new(
-            key,
-            u32::try_from(self.alphabet_len())
-                .map_err(|e| FPEError::ConversionError(e.to_string()))?,
-        )
-        .map_err(|e| FPEError::OperationFailed(format!("failed instantiating FF1: {e}")))?;
+        let fpe_ff = FF1h::new(key, u32::try_from(self.alphabet_len())?)
+            .map_err(|e| FPEError::OperationFailed(format!("failed instantiating FF1: {e}")))?;
         let ciphertext_ns = fpe_ff
             .encrypt(tweak, &FlexibleNumeralString::from(stripped_input))
             .map_err(|e| FPEError::OperationFailed(format!("FF1 encryption failed: {e}")))?;
@@ -337,12 +287,8 @@ impl Alphabet {
         }
         let (stripped_input, non_alphabet_chars) = self.rebase(ciphertext);
 
-        let fpe_ff = FF1h::new(
-            key,
-            u32::try_from(self.alphabet_len())
-                .map_err(|e| FPEError::ConversionError(e.to_string()))?,
-        )
-        .map_err(|e| FPEError::OperationFailed(format!("failed instantiating FF1: {e}")))?;
+        let fpe_ff = FF1h::new(key, u32::try_from(self.alphabet_len())?)
+            .map_err(|e| FPEError::OperationFailed(format!("failed instantiating FF1: {e}")))?;
         let plaintext_ns = fpe_ff
             .decrypt(tweak, &FlexibleNumeralString::from(stripped_input))
             .map_err(|e| FPEError::OperationFailed(format!("FF1 decryption failed: {e}")))?;
@@ -500,5 +446,46 @@ impl Alphabet {
     #[must_use]
     pub fn base64() -> Self {
         Self::from(AlphabetPreset::Base64)
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::{Alphabet, AlphabetPreset};
+
+    #[test]
+    fn preset_names_round_trip() {
+        let table = [
+            (AlphabetPreset::Numeric, "numeric"),
+            (AlphabetPreset::Hexadecimal, "hexadecimal"),
+            (AlphabetPreset::AlphaLower, "alpha_lower"),
+            (AlphabetPreset::AlphaUpper, "alpha_upper"),
+            (AlphabetPreset::Alpha, "alpha"),
+            (AlphabetPreset::AlphaNumeric, "alpha_numeric"),
+            (AlphabetPreset::Chinese, "chinese"),
+            (AlphabetPreset::Latin1Sup, "latin1sup"),
+            (AlphabetPreset::Latin1SupAlphanum, "latin1sup_alphanum"),
+            (AlphabetPreset::Utf, "utf"),
+            (AlphabetPreset::AsciiPrintable, "ascii_printable"),
+            (AlphabetPreset::Base64, "base64"),
+        ];
+        for (preset, name) in table {
+            assert_eq!(preset.name(), name);
+            assert_eq!(preset.to_string(), name);
+            assert_eq!(AlphabetPreset::from_name(name), Some(preset));
+        }
+    }
+
+    #[test]
+    fn preset_lookup_is_case_sensitive() {
+        assert_eq!(AlphabetPreset::from_name("Numeric"), None);
+    }
+
+    #[test]
+    fn preset_name_selects_the_preset_alphabet() {
+        assert_eq!(
+            Alphabet::from_preset_or_custom("numeric").unwrap().chars,
+            Alphabet::numeric().chars
+        );
     }
 }

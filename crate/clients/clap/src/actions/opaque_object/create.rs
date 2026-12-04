@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use cosmian_kmip::kmip_2_1::{
     kmip_objects::{Object, OpaqueObject},
     kmip_types::{OpaqueDataType, UniqueIdentifier},
@@ -29,7 +29,7 @@ pub struct CreateOpaqueObjectAction {
     pub data: Option<String>,
 
     /// Opaque data type (defaults to Vendor)
-    #[clap(long = "type", default_value = "vendor")]
+    #[clap(long = "type", ignore_case = true, default_value = "vendor")]
     pub opaque_type: OpaqueTypeArg,
 
     /// Optional object unique identifier to assign; otherwise server generates one
@@ -41,25 +41,11 @@ pub struct CreateOpaqueObjectAction {
     pub tags: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, ValueEnum)]
 pub enum OpaqueTypeArg {
     Unknown,
     #[default]
     Vendor,
-}
-
-impl std::str::FromStr for OpaqueTypeArg {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_ascii_lowercase().as_str() {
-            "unknown" => Ok(Self::Unknown),
-            "vendor" => Ok(Self::Vendor),
-            other => Err(format!(
-                "Invalid opaque type '{other}'. Use one of: unknown, vendor"
-            )),
-        }
-    }
 }
 
 impl From<OpaqueTypeArg> for OpaqueDataType {
@@ -109,5 +95,41 @@ impl CreateOpaqueObjectAction {
         stdout.write()?;
 
         Ok(uid)
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use clap::Parser as _;
+
+    use super::{CreateOpaqueObjectAction, OpaqueTypeArg};
+
+    fn parse(value: &str) -> Result<CreateOpaqueObjectAction, clap::Error> {
+        CreateOpaqueObjectAction::try_parse_from(["opaque", "--type", value])
+    }
+
+    #[test]
+    fn type_values_are_case_insensitive() {
+        for value in ["vendor", "VENDOR"] {
+            assert!(matches!(
+                parse(value).unwrap().opaque_type,
+                OpaqueTypeArg::Vendor
+            ));
+        }
+        for value in ["unknown", "Unknown"] {
+            assert!(matches!(
+                parse(value).unwrap().opaque_type,
+                OpaqueTypeArg::Unknown
+            ));
+        }
+    }
+
+    #[test]
+    fn unknown_type_is_rejected() {
+        let message = parse("bogus").unwrap_err().to_string();
+        assert!(
+            message.contains("invalid value 'bogus' for '--type"),
+            "{message}"
+        );
     }
 }

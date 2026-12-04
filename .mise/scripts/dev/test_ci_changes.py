@@ -44,7 +44,10 @@ WINDOWS_PLATFORM = {
     'windows-cng-ksp',
     'windows-hsm-idemia',
     'windows-est',
+    'windows-ekm-sql-server',
 }
+# Runs on KMIP wire, operation, crypto, access, interface and database-store changes: the provider drives them.
+EKM = {'windows-ekm-sql-server'}
 STRICT = {
     'cargo-clippy',
     'cargo-machete',
@@ -70,8 +73,11 @@ KMIP_INTEROP = {
     'interop:iris',
     'interop:kmip-go',
     'interop:kmipkit',
+    'interop:mongodb',
     'interop:openbao-kmip',
+    'interop:percona-pg-tde',
     'interop:pykmip',
+    'interop:scylladb',
 }
 
 
@@ -154,10 +160,13 @@ FULL_SUITES = [
     *leg('interop:jose', 'non-fips'),
     *leg('interop:kmip-go', *BOTH),
     *leg('interop:kmipkit', 'non-fips'),
+    *leg('interop:mongodb', 'non-fips'),
     *leg('interop:openbao', *BOTH),
     *leg('interop:openbao-auth-verifier', *BOTH),
     *leg('interop:openbao-kmip', *BOTH),
+    *leg('interop:percona-pg-tde', 'fips'),
     *leg('interop:pykmip', 'non-fips'),
+    *leg('interop:scylladb', 'fips'),
     *leg('interop:sops', 'non-fips'),
     *leg('interop:ssh-secrets', *BOTH),
     *leg('windows-cargo-test', **WIN),
@@ -165,6 +174,7 @@ FULL_SUITES = [
     *leg('windows-cng-ksp', **WIN),
     *leg('windows-hsm-idemia', 'non-fips', 'fips', timeout=120, **WIN),
     *leg('windows-est', timeout=60, **WIN),
+    *leg('windows-ekm-sql-server', timeout=90, **WIN),
 ]
 
 
@@ -181,6 +191,7 @@ LEG_ACTIONS = {
     'pki-macos',
     'windows-cargo-test',
     'windows-cng-ksp',
+    'windows-ekm-sql-server',
     'windows-est',
     'windows-hsm-idemia',
     'windows-ui',
@@ -243,19 +254,37 @@ class Ui(unittest.TestCase):
 class RustCoreCrates(unittest.TestCase):
     def test_server_operation(self) -> None:
         self.assertEqual(
-            run('crate/server/src/core/operations/encrypt.rs'), SERVER_WIDE
+            run('crate/server/src/core/operations/encrypt.rs'), SERVER_WIDE | EKM
+        )
+
+    def test_server_test_file_runs_the_workspace_tests(self) -> None:
+        # tests/ is carved out of the server-wide pattern but still compiles into the workspace lib tests.
+        self.assertLessEqual(
+            WORKSPACE,
+            run('crate/server/src/tests/ttlv_tests/integrations/postgres.rs'),
         )
 
     def test_crypto(self) -> None:
-        self.assertEqual(run('crate/crypto/src/openssl/mod.rs'), SERVER_WIDE)
+        self.assertEqual(run('crate/crypto/src/openssl/mod.rs'), SERVER_WIDE | EKM)
 
     def test_kmip_runs_only_kmip_interop_clients(self) -> None:
-        self.assertEqual(run('crate/kmip/src/lib.rs'), SERVER_WIDE | KMIP_INTEROP)
+        self.assertEqual(
+            run('crate/kmip/src/lib.rs'), SERVER_WIDE | KMIP_INTEROP | EKM
+        )
 
     def test_kmip_endpoint(self) -> None:
         self.assertEqual(
-            run('crate/server/src/routes/kmip/mod.rs'), SERVER_WIDE | KMIP_INTEROP
+            run('crate/server/src/routes/kmip/mod.rs'),
+            SERVER_WIDE | KMIP_INTEROP | EKM,
         )
+
+    def test_kmip_socket_server_runs_mongodb_interop(self) -> None:
+        for path in (
+            'crate/server/src/socket_server.rs',
+            'crate/server/src/tls_config.rs',
+        ):
+            with self.subTest(path=path):
+                self.assertIn('interop:mongodb', run(path))
 
     def test_ckms_client(self) -> None:
         self.assertEqual(run('crate/clients/ckms/src/main.rs'), SERVER_WIDE)
@@ -272,7 +301,7 @@ class Database(unittest.TestCase):
     def test_shared_sql_runs_every_backend(self) -> None:
         self.assertEqual(
             run('crate/server_database/src/stores/sql/query.sql'),
-            (SERVER_WIDE | DB_LEGS)
+            (SERVER_WIDE | DB_LEGS | EKM)
             - {'cargo-clippy', 'cargo-machete'},  # SQL is not Rust source
         )
 
@@ -288,6 +317,10 @@ class Database(unittest.TestCase):
                 'interop:ssh-secrets',
             },
         )
+
+    def test_unattributed_compose_change_runs_every_db_leg(self) -> None:
+        # docker-compose.yml matches `full`: without an attribution every DB leg runs.
+        self.assertEqual(run('docker-compose.yml'), EVERYTHING - CFG.strict)
 
     def test_mysql_store_runs_all_three_mysql_flavours(self) -> None:
         self.assertEqual(
@@ -321,6 +354,62 @@ class Database(unittest.TestCase):
 
     def test_db_task_script_runs_its_leg_only(self) -> None:
         self.assertEqual(run('.mise/tasks/test/db/psql'), {'db:psql'})
+
+
+class ComposeAttribution(unittest.TestCase):
+    OLD = (
+        'x-anchor: &a {}\n'
+        'services:\n'
+        '  mariadb:\n'
+        '    image: mariadb:1\n'
+        '  curl:\n'
+        '    image: curl:1\n'
+        '  postgres:\n'
+        '    image: postgres:1\n'
+        '\n'
+        'volumes:\n'
+        '  data:\n'
+    )
+
+    def units(self, new: str) -> set[str] | None:
+        return ci_changes.compose_units(CFG, self.OLD, new)
+
+    def test_service_added_after_the_last_one(self) -> None:
+        new = self.OLD.replace(
+            '\nvolumes:', '  percona-pg-tde:\n    image: p:1\n\nvolumes:'
+        )
+        self.assertEqual(self.units(new), {'interop:percona-pg-tde'})
+
+    def test_listed_services_trigger_their_units(self) -> None:
+        one = self.OLD.replace('mariadb:1', 'mariadb:2')
+        self.assertEqual(self.units(one), {'db:mariadb'})
+        two = one.replace('\nvolumes:', '  pgedge-1:\n    image: e:1\n\nvolumes:')
+        self.assertEqual(
+            self.units(two), {'db:mariadb', 'db:pgedge', 'db:multi-region-guards'}
+        )
+
+    def test_unattributable_change_is_none(self) -> None:
+        self.assertIsNone(self.units(self.OLD.replace('postgres:1', 'postgres:2')))
+        self.assertIsNone(self.units(self.OLD.replace('data:', 'other:')))
+        self.assertIsNone(self.units(self.OLD.replace('&a {}', '&a {x: 1}')))
+
+    def test_blank_line_change_triggers_nothing(self) -> None:
+        self.assertEqual(self.units(self.OLD.replace('\n\n', '\n\n\n')), set())
+
+    def test_classify_wiring(self) -> None:
+        unit = {'interop:percona-pg-tde'}
+        skipped, _ = ci_changes.classify(CFG, ['docker-compose.yml'], unit)
+        self.assertEqual(EVERYTHING - set(skipped), unit)
+        skipped, _ = ci_changes.classify(
+            CFG, ['docker-compose.yml', 'Cargo.lock'], unit
+        )
+        self.assertEqual(EVERYTHING - set(skipped), run('Cargo.lock'))
+
+    def test_listed_services_exist_in_the_real_file(self) -> None:
+        services = ci_changes.split_compose(
+            (ci_changes.REPO / 'docker-compose.yml').read_text()
+        )[1]
+        self.assertLessEqual(CFG.compose.keys(), services.keys())
 
 
 class FeatureCrates(unittest.TestCase):
@@ -410,12 +499,12 @@ class CiWorkflows(unittest.TestCase):
             run(
                 '.github/ci-paths.toml',
                 '.github/workflows/main.yml',
-                '.github/workflows/test_all.yml',
+                '.github/workflows/test-all.yml',
                 '.github/workflows/test-group.yml',
                 '.github/workflows/test_windows.yml',
                 '.mise/scripts/dev/ci_changes.py',
             ),
-            # only the shared setup (test_all.yml, test-group.yml) triggers legs: the setup probes
+            # only the shared setup (test-all.yml, test-group.yml) triggers legs: the setup probes
             SETUP_PROBES,
         )
 
@@ -436,7 +525,7 @@ class CiWorkflows(unittest.TestCase):
                 self.assertTrue(build <= run(path))
         for path in (
             '.github/workflows/main.yml',
-            '.github/workflows/test_all.yml',
+            '.github/workflows/test-all.yml',
             'crate/server/README.md',
             'ui/src/App.tsx',
         ):
@@ -477,13 +566,13 @@ class CiWorkflows(unittest.TestCase):
     def test_no_nix_and_windows_cargo_test_need_rust_source(self) -> None:
         for path in (
             '.github/workflows/main.yml',
-            '.github/workflows/test_all.yml',
+            '.github/workflows/test-all.yml',
             '.mise/tasks/test/db/psql',
             '.mise/tasks/test/interop/pykmip',
             'ui/src/App.tsx',
             'documentation/docs/index.md',
             'vcpkg.json',
-            '.github/actions/windows-vs-ninja/action.yml',
+            '.github/actions/windows/vs-ninja/action.yml',
             '.mise/scripts/windows/cargo_test.ps1',
             '.mise/scripts/windows/test_ui.ps1',
         ):
@@ -518,18 +607,18 @@ class CiWorkflows(unittest.TestCase):
     def test_shared_ci_setup_runs_one_leg_per_setup_path(self) -> None:
         for path in (
             '.github/workflows/test-group.yml',
-            '.github/workflows/test_all.yml',
+            '.github/workflows/test-all.yml',
             *(
                 f".github/actions/{a}/action.yml"
                 for a in (
-                    'install-rust',
-                    'install-mise',
-                    'setup-nix',
-                    'setup-nix-mise',
-                    'cache-openssl-buildrs',
-                    'cleanup-runner',
-                    'build-static-openssl',
-                    'windows-vs-ninja',
+                    'setup/install-rust',
+                    'setup/install-mise',
+                    'setup/setup-nix',
+                    'setup/setup-nix-mise',
+                    'setup/cache-openssl-buildrs',
+                    'setup/cleanup-runner',
+                    'windows/build-static-openssl',
+                    'windows/vs-ninja',
                 )
             ),
         ):
@@ -540,9 +629,9 @@ class CiWorkflows(unittest.TestCase):
         for path in (
             *(f".github/actions/legs/{u}/action.yml" for u in LEG_ACTIONS | {'db'}),
             '.github/workflows/main.yml',
-            '.github/workflows/cargo-publish.yml',
-            '.github/workflows/ansible.yml',
-            '.github/workflows/ansible-galaxy-publish.yml',
+            '.github/workflows/publish-cargo.yml',
+            '.github/workflows/test-ansible.yml',
+            '.github/workflows/publish-ansible-galaxy.yml',
             '.github/workflows/brand-new.yml',
             '.github/actions/brand-new/action.yml',
         ):
@@ -551,7 +640,7 @@ class CiWorkflows(unittest.TestCase):
 
 
 class Matrices(unittest.TestCase):
-    """outputs(): the legs main.yml feeds to test_all.yml."""
+    """outputs(): the legs main.yml feeds to test-all.yml."""
 
     def legs(self, files: list[str], **kwargs: object) -> list[dict[str, object]]:
         skipped, _ = ci_changes.classify(CFG, files)
@@ -567,7 +656,7 @@ class Matrices(unittest.TestCase):
     def test_everything_runs_every_leg_in_toml_order(self) -> None:
         for legs in (self.legs([]), self.everything('pull_request')):
             self.assertEqual(legs, FULL_SUITES)
-            self.assertEqual(len(legs), 66)
+            self.assertEqual(len(legs), 70)
 
     def test_no_nix_legs_come_runner_major(self) -> None:
         legs = [g for g in FULL_SUITES if g['suite'] == 'no-nix']
@@ -588,7 +677,7 @@ class Matrices(unittest.TestCase):
             [
                 '.github/ci-paths.toml',
                 '.github/workflows/main.yml',
-                '.github/workflows/test_all.yml',
+                '.github/workflows/test-all.yml',
                 '.github/workflows/test-group.yml',
                 '.mise/scripts/dev/ci_changes.py',
             ]
@@ -643,7 +732,7 @@ class Matrices(unittest.TestCase):
     def test_nightly_runs_every_unit(self) -> None:
         legs = self.everything('schedule')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 71)
+        self.assertEqual(len(legs), 75)
         self.assertEqual(suites, set(EVERYTHING))
         self.assertEqual(
             [g['lock'] for g in legs if g['suite'].startswith('hsm:')],
@@ -653,26 +742,26 @@ class Matrices(unittest.TestCase):
     def test_tag_runs_the_real_publish_instead_of_the_dry_run(self) -> None:
         legs = self.everything('tag')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 70)
+        self.assertEqual(len(legs), 74)
         self.assertEqual(suites, set(EVERYTHING) - {'cargo-publish-dry-run'})
         self.assertIn('xks-remote', suites)
 
     def test_dispatch_runs_every_leg(self) -> None:
         legs = self.everything('workflow_dispatch')
-        self.assertEqual(len(legs), 71)
+        self.assertEqual(len(legs), 75)
         self.assertEqual({g['suite'] for g in legs}, set(EVERYTHING))
 
     def test_nightly_of_a_fork_repository(self) -> None:
         legs = self.everything('schedule', secrets=False)
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 66)
+        self.assertEqual(len(legs), 70)
         self.assertFalse(suites & {'cloud', 'hsm:crypt2pay', 'hsm:proteccio'})
         self.assertTrue(suites >= {'cargo-publish-dry-run', 'windows-est'})
 
     def test_fork_pull_request(self) -> None:
         legs = self.legs([], secrets=False, fork_pr=True)
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 57)
+        self.assertEqual(len(legs), 60)
         self.assertFalse(suites & {'cloud', 'xks-remote', 'cargo-publish-dry-run'})
         self.assertFalse({u for u in suites if u.startswith('windows-')})
 
@@ -784,7 +873,10 @@ class FailSafe(unittest.TestCase):
             run('test_data'),
             EVERYTHING
             - {'cargo-clippy', 'cargo-machete'}
-            - (WINDOWS_PLATFORM - {'windows-ui', 'windows-cng-ksp'}),
+            - (
+                WINDOWS_PLATFORM
+                - {'windows-ui', 'windows-cng-ksp', 'windows-ekm-sql-server'}
+            ),
         )
         self.assertTrue({'cargo-machete', 'cargo-clippy'}.isdisjoint(run('test_data')))
         for (
@@ -798,9 +890,11 @@ class FailSafe(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn(unit, run(path))
         self.assertIn('db:sqlite', run('pkg/kms.toml'))
-        for path in ('Cargo.toml', 'crate/crypto/build.rs'):
-            with self.subTest(path=path):
-                self.assertEqual(run(path), EVERYTHING - WINDOWS_PLATFORM)
+        self.assertEqual(run('Cargo.toml'), EVERYTHING - WINDOWS_PLATFORM)
+        # crate/crypto/ is also an input of the EKM SQL Server unit.
+        self.assertEqual(
+            run('crate/crypto/build.rs'), EVERYTHING - (WINDOWS_PLATFORM - EKM)
+        )
         for path in (
             'mise.toml',
             '.mise/lib/common.sh',
@@ -828,7 +922,7 @@ class MixedChanges(unittest.TestCase):
     def test_core_plus_ui_is_server_wide_plus_ui(self) -> None:
         self.assertEqual(
             run('crate/crypto/src/lib.rs', 'ui/src/App.tsx'),
-            SERVER_WIDE | {'ui', 'windows-ui'},
+            SERVER_WIDE | EKM | {'ui', 'windows-ui'},
         )
 
 
@@ -869,10 +963,13 @@ UNIT_SAMPLES = {
     'interop:jose': 'crate/server/src/routes/jose/mod.rs',
     'interop:kmip-go': '.mise/tasks/test/interop/kmip-go',
     'interop:kmipkit': '.mise/tasks/test/interop/kmipkit',
+    'interop:mongodb': '.mise/tasks/test/interop/mongodb',
     'interop:openbao': '.mise/tasks/test/interop/openbao',
     'interop:openbao-auth-verifier': '.mise/tasks/test/interop/openbao-auth-verifier',
     'interop:openbao-kmip': '.mise/tasks/test/interop/openbao-kmip',
+    'interop:percona-pg-tde': '.mise/tasks/test/interop/percona-pg-tde',
     'interop:pykmip': '.mise/tasks/test/interop/pykmip',
+    'interop:scylladb': '.mise/tasks/test/interop/scylladb',
     'interop:sops': '.mise/tasks/test/interop/sops',
     'interop:ssh-secrets': '.mise/tasks/test/interop/ssh-secrets',
     'windows-cargo-test': 'crate/server/src/lib.rs',
@@ -880,6 +977,7 @@ UNIT_SAMPLES = {
     'windows-cng-ksp': '.mise/scripts/windows/test_cng_ksp.ps1',
     'windows-hsm-idemia': '.mise/scripts/windows/test_hsm_idemia.ps1',
     'windows-est': '.mise/scripts/windows/test_est_windows.ps1',
+    'windows-ekm-sql-server': '.mise/scripts/windows/test_ekm_sql_server.ps1',
 }
 
 
@@ -1000,6 +1098,9 @@ class LoadConfig(unittest.TestCase):
     def test_missing_ignore_and_units_are_rejected(self) -> None:
         self.rejects("full = 'x'\n[units.a]\nfiles = 'x'\n")
         self.rejects("full = 'x'\nignore = 'y'\n")
+        self.rejects(
+            "full = 'x'\nignore = 'y'\n[units.a]\nfiles = 'x'\n[compose]\ns = ['nope']\n"
+        )
 
     def test_set_may_be_used_by_several_units_and_units_keep_file_order(self) -> None:
         cfg = load(MINI)
@@ -1289,7 +1390,7 @@ class Main(unittest.TestCase):
     def test_nightly_never_reads_the_diff_and_runs_xks(self) -> None:
         text, legs = self.run_all('--event', 'schedule')
         self.assertIn('not a pull request: run everything', text)
-        self.assertEqual(len(legs), 71)
+        self.assertEqual(len(legs), 75)
         self.assertIn('xks-remote', {g['suite'] for g in legs})
         self.assertIn('RUN  hsm:proteccio', text)
         self.assertIn('RUN  xks-remote', text)
@@ -1297,14 +1398,14 @@ class Main(unittest.TestCase):
     def test_nightly_without_secrets_keeps_windows_but_not_upstream_units(self) -> None:
         _, legs = self.run_all('--event', 'schedule', '--no-secrets')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 66)
+        self.assertEqual(len(legs), 70)
         self.assertIn('windows-cargo-test', suites)
         self.assertFalse(suites & {'cloud', 'hsm:crypt2pay', 'hsm:proteccio'})
 
     def test_tag_and_dispatch_runs(self) -> None:
         _, tag = self.run_all('--event', 'tag')
         _, dispatch = self.run_all('--event', 'workflow_dispatch')
-        self.assertEqual((len(tag), len(dispatch)), (70, 71))
+        self.assertEqual((len(tag), len(dispatch)), (74, 75))
 
     def test_fork_pr_without_secrets_drops_cloud_and_windows(self) -> None:
         self.run_main(

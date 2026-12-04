@@ -41,8 +41,12 @@ require_cmd cargo
 # The vendor library (libnethsm.so) fails in C_Initialize (CKR_FUNCTION_FAILED) when the
 # nix-shell FIPS OpenSSL bootstrap variables are inherited, so run the test with a clean
 # OpenSSL environment (same as the nethsmstatus check in prepare_proteccio.sh).
+# RUST_LOG makes the composite log each completed step (info! markers of tests_shared, no secrets):
+# a CKR_FUNCTION_FAILED on the shared network HSM (CI runs 45951017126 and 46799526557) otherwise
+# reports no step name.
 env -u LD_PRELOAD -u LD_LIBRARY_PATH -u OPENSSL_CONF -u OPENSSL_MODULES \
   PROTECCIO_PKCS11_LIB=/lib/libnethsm.so \
+  RUST_LOG="${RUST_LOG:-cosmian_kms_base_hsm=info}" \
   HSM_USER_PASSWORD="${PROTECCIO_PASSWORD}" \
   HSM_SLOT_ID="${PROTECCIO_SLOT}" \
   cargo test \

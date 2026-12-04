@@ -271,27 +271,6 @@ impl Session {
                 _ => return self.load_find_context_by_class(attributes, pkcs11_sys::CKO_PROFILE),
             }
         }
-        if attributes
-            .get(crate::core::attribute::AttributeType::ProfileId)
-            .is_some()
-        {
-            // A template combining `CKA_PROFILE_ID` with an explicit, *different*
-            // `CKA_CLASS` (e.g. `CKO_PRIVATE_KEY`) asks for an object that is
-            // simultaneously a profile object and something else: no object in this
-            // module's model ever satisfies both (profile objects carry no other
-            // class-identifying attributes, and non-profile objects never carry
-            // `CKA_PROFILE_ID`), so it correctly yields no matches instead of being
-            // incorrectly routed to the profile-only fast path below, which would
-            // otherwise ignore the requested class and any other template attributes
-            // entirely.
-            match attributes.get_class() {
-                Ok(class) if class != pkcs11_sys::CKO_PROFILE => {
-                    self.clear_find_objects_ctx();
-                    return Ok(());
-                }
-                _ => return self.load_find_context_by_class(attributes, pkcs11_sys::CKO_PROFILE),
-            }
-        }
         // Find all objects
         let all_objects = backend()?.find_all_objects()?;
         for object in all_objects {

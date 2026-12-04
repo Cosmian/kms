@@ -411,18 +411,19 @@ quiet = false
 log_to_syslog = false
 
 # The directory for daily rolling logs: <rolling_log_name>.YYYY-MM-DD.
-# File logging is disabled unless this option is explicitly set.
-# Suggested paths:
-#   Linux: /var/log/
-#   Windows: C:\Users\<username>\AppData\Local\Cosmian KMS Server
+# File logging is enabled by default. An empty value (`--rolling-log-dir ""`) disables it.
+# The server disables file logging with a warning when the directory is not writable.
+# Defaults:
+#   Linux: /var/log/cosmian
+#   Windows: %LOCALAPPDATA%\Cosmian KMS Server
 #   macOS: ~/Library/Logs/
 #
 # WARNING: Windows environment variables (e.g. %LOCALAPPDATA%) are NOT
-# expanded. Use the fully-resolved path.
-# rolling_log_dir = "/var/log/"
+# expanded in this option. Use the fully-resolved path.
+# rolling_log_dir = "/var/log/cosmian"
 # The name of the rolling log file: <rolling_log_name>.YYYY-MM-DD.
-# Defaults to `cosmian_kms` if not set.
-# rolling_log_name = "cosmian_kms"
+# Defaults to `kms` if not set.
+# rolling_log_name = "kms"
 
 # Enable metering in addition to tracing when telemetry is enabled
 # enable_metering = false
@@ -840,7 +841,7 @@ max_backlog = 0
 # instance_id = "kms-primary"
 
 [audit.checkpoint]
-# UID or keyset name of the EC private key that signs checkpoints (ECDSA, SHA-256).
+# UID or keyset name of the private key that signs checkpoints (EC, RSA, Ed25519 or ML-DSA).
 # Setting it enables signed checkpoints; the server refuses to start if the key cannot sign.
 # signing_key = "audit-signing-key"
 # Write a checkpoint after this many new events.

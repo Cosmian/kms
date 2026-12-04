@@ -2,6 +2,7 @@
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::SensitiveString;
 use dialoguer::{Confirm, Input, Select, theme::ColorfulTheme};
+use strum::VariantArray as _;
 
 use super::PromptResultExt;
 use crate::{

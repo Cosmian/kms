@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fmt};
+use std::collections::HashMap;
 
 use clap::{Args, builder::TypedValueParser};
 use cosmian_kms_server_database::reexport::cosmian_kmip::SensitiveString;
@@ -14,7 +14,10 @@ fn is_no_login_password(password: &SensitiveString) -> bool {
 }
 
 /// Supported HSM models.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::IntoStaticStr, strum::VariantArray,
+)]
+#[strum(serialize_all = "snake_case")]
 pub enum HsmModel {
     Luna,
     Proteccio,
@@ -31,43 +34,9 @@ pub enum HsmModel {
 }
 
 impl HsmModel {
-    pub const VARIANTS: &'static [Self] = &[
-        Self::Luna,
-        Self::Proteccio,
-        Self::Crypt2pay,
-        Self::Utimaco,
-        Self::Softhsm2,
-        Self::Smartcardhsm,
-        Self::Kryoptic,
-        Self::AwsCloudhsm,
-        Self::AzureCloudHsm,
-        Self::GcpCloudHsm,
-        Self::IdemiaSphere,
-        Self::Other,
-    ];
-
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Luna => "luna",
-            Self::Proteccio => "proteccio",
-            Self::Crypt2pay => "crypt2pay",
-            Self::Utimaco => "utimaco",
-            Self::Softhsm2 => "softhsm2",
-            Self::Smartcardhsm => "smartcardhsm",
-            Self::Kryoptic => "kryoptic",
-            Self::AwsCloudhsm => "aws_cloudhsm",
-            Self::AzureCloudHsm => "azure_cloud_hsm",
-            Self::GcpCloudHsm => "gcp_cloud_hsm",
-            Self::IdemiaSphere => "idemia_sphere",
-            Self::Other => "other",
-        }
-    }
-}
-
-impl fmt::Display for HsmModel {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+    pub fn as_str(self) -> &'static str {
+        self.into()
     }
 }
 
@@ -163,6 +132,8 @@ impl HsmConfig {
 
 #[cfg(test)]
 mod tests {
+    use strum::VariantArray as _;
+
     use super::*;
 
     #[test]
@@ -181,5 +152,29 @@ mod tests {
         assert!(matches!(slot_passwords.get(&2), Some(None)));
         let debug = format!("{config:?}");
         assert!(!debug.contains("pin-secret"), "{debug}");
+    }
+
+    #[test]
+    fn model_names_and_variant_order() {
+        let table = [
+            (HsmModel::Luna, "luna"),
+            (HsmModel::Proteccio, "proteccio"),
+            (HsmModel::Crypt2pay, "crypt2pay"),
+            (HsmModel::Utimaco, "utimaco"),
+            (HsmModel::Softhsm2, "softhsm2"),
+            (HsmModel::Smartcardhsm, "smartcardhsm"),
+            (HsmModel::Kryoptic, "kryoptic"),
+            (HsmModel::AwsCloudhsm, "aws_cloudhsm"),
+            (HsmModel::AzureCloudHsm, "azure_cloud_hsm"),
+            (HsmModel::GcpCloudHsm, "gcp_cloud_hsm"),
+            (HsmModel::IdemiaSphere, "idemia_sphere"),
+            (HsmModel::Other, "other"),
+        ];
+        for (model, name) in table {
+            assert_eq!(model.as_str(), name);
+            assert_eq!(model.to_string(), name);
+        }
+        let variants: Vec<HsmModel> = table.iter().map(|(model, _)| *model).collect();
+        assert_eq!(HsmModel::VARIANTS, variants.as_slice());
     }
 }

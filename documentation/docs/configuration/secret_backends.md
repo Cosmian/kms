@@ -265,7 +265,7 @@ environment: see [Making variables persistent for the Oracle Database process](.
 
 ## Vault-compatible KV Secret Store
 
-For an end-to-end walkthrough with the `bao` CLI, see [OpenBao, Part 2](../integrations/openbao.md#part-2--use-the-kms-as-a-kv-v2-secret-store). To publish credentials rotated outside the KMS to this store, see [SSH certificates and external secret rotation](../integrations/ssh_certificates_and_secret_rotation.md#rotate-an-external-credential-and-publish-it-to-kv).
+For an end-to-end walkthrough with the `bao` CLI, see [OpenBao, Part 2](../integrations/openbao.md#part-2--use-the-kms-as-a-kv-v2-secret-store). To publish credentials rotated outside the KMS to this store, see [External secret rotation](../integrations/external_secret_rotation.md#rotate-an-external-credential-and-publish-it-to-kv).
 
 The KMS can expose a Vault KV v2-compatible secret store backed by KMIP `SecretData` objects. Enable it in the server configuration:
 

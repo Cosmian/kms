@@ -827,10 +827,11 @@ Crate path: `crate/server`
 | `debug` | `[audit-checkpoint] shutdown signal received` | `src/core/audit/checkpoint.rs` | - | - |
 | `error` | `[audit-checkpoint] Failed to build runtime, audit checkpoints are NOT written: {e}` | `src/cron.rs` | `e` | - |
 | `warn` | `stored object {uid} is bound to row {bound_uid}: left untouched` | `src/core/wrapping/wrap.rs` | `uid`, `bound_uid` | - |
-| `info` | `another server instance is binding stored objects: skipping` | `src/core/wrapping/wrap.rs` | - | - |
 | `info` | `bound {bound} stored objects to their row ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`, `failed` | - |
 | `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
+| `info` | `waiting for another server instance to finish binding stored objects` | `src/core/wrapping/wrap.rs` | - | - |
 | `debug` | `Azure EKM: key '{key_name}' resolved to '{}' for user {user}` | `src/routes/azure_ekm/handlers.rs` | `key_name`, `user` | - |
+| `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1278,8 +1279,6 @@ Crate path: `crate/clients/client`
 | `warn` | `Failed to set TLS 1.3 ciphersuites '{}' (using defaults): {}` | `src/http_client/tls.rs` | — | — |
 | `warn` | `Unknown TLS 1.2 IANA cipher suite '{}' (skipping)` | `src/http_client/tls.rs` | — | — |
 | `info` | `Using proxy: {:?}` | `src/http_client/client.rs` | — | — |
-| `debug` | `CONNECT tunnel established: {target_host}:{target_port}` | `src/http_client/proxy.rs` | `target_host`, `target_port` | — |
-| `debug` | `CONNECT tunnel: {proxy_addr} → {target_host}:{target_port}` | `src/http_client/proxy.rs` | `proxy_addr`, `target_host`, `target_port` | — |
 | `warn` | `` ckms config: `{}` is deprecated — rename it to `{}` in your                          ckms.toml to silence this warning. `` | `src/http_client/client.rs` | - | - |
 | `debug` | `Connection error, retrying with backoff (is_connect): {e}` | `src/http_client/client.rs` | `e` | - |
 | `warn` | `Failed to load system CA bundle {bundle}: {e}` | `src/http_client/tls.rs` | `bundle`, `e` | - |

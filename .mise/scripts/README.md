@@ -158,6 +158,8 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 | `test:interop:kmip-go` | non-fips | KMIP 1.0–1.4 compliance tests (ovh/kmip-go) |
 | `test:interop:jose` | non-fips | JOSE REST API + jwcrypto interoperability |
 | `test:interop:edb-tde` | non-fips | EDB TDE KMIP compliance |
+| `test:interop:scylladb` | fips | ScyllaDB encryption at rest (table + commitlog) against the KMS over KMIP |
+| `test:interop:percona-pg-tde` | fips | Percona PostgreSQL 17 `pg_tde` against the KMS over KMIP (table encryption, key retrieval after restart) |
 | `test:pkg:docker` | fips | Docker image smoke tests |
 | `test:pkg:docker-scan` | fips | Syft SBOM + Grype scan of a Docker image, `Cargo.lock` and `ui/pnpm-lock.yaml` (fails on fixable High/Critical) |
 | `test:pkg:docker-oracle` | — | Oracle TDE remote upgrade smoke test (non-fips, amd64 only) |
@@ -249,7 +251,7 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 | `release:version` | Print workspace version from `Cargo.toml` |
 | `release:bump` | Bump version across all `Cargo.toml` and config files |
 | `release:extract-changelog` | Extract a version's changelog entry into a file |
-| `release:nix-update-hashes` | Build all Nix derivations and update vendor hashes |
+| `release:nix-update-hashes` | Build all Nix vendor (fixed-output) derivations and update vendor hashes |
 | `release:update-hashes` | Fetch correct vendor hashes from a CI run |
 | `release:publish-github-release` | Extract changelog notes and create/update the GitHub Release for a tag |
 | `release:notify-discord` | Send a KMS release announcement to the Discord channel |

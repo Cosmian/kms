@@ -32,7 +32,7 @@
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "react-i18next": "^17.1.13",
-        "react-router-dom": "^7.18.6",
+        "react-router-dom": "^7.18.7",
         "tailwindcss": "^4.3.5"
     },
     "devDependencies": {
@@ -40,8 +40,8 @@
         "@playwright/test": "^1.65.1",
         "@testing-library/jest-dom": "^6.9.1",
         "@testing-library/react": "^16.3.3",
-        "@types/node": "^25.9.9",
-        "@types/react": "^19.3.0",
+        "@types/node": "^25.9.12",
+        "@types/react": "^19.3.3",
         "@types/react-dom": "^19.3.0",
         "@vitejs/plugin-react-swc": "^3.11.0",
         "eslint": "^9.39.3",
@@ -54,7 +54,7 @@
         "typescript": "~5.9.3",
         "typescript-eslint": "^8.74.0",
         "vite": "^7.3.8",
-        "vitest": "^5.1.1"
+        "vitest": "^5.1.2"
     },
     "pnpm": {
         "supportedArchitectures": {
@@ -72,11 +72,12 @@
         },
         "overrides": {
             "esbuild": "^0.28.1",
-            "ws": "^8.20.1",
+            "ws": "^8.23.0",
             "brace-expansion": "^5.0.12",
             "nanoid": "3.3.18",
             "@babel/runtime": "^7.26.10",
-            "minimatch": "^11.0.1",
+            "minimatch": "^11.0.8",
+            "cross-spawn": "7.1.2",
             "picomatch": "^4.0.4",
             "rollup": "^4.59.0",
             "ajv": "^6.14.0",

@@ -17,6 +17,11 @@ This creates:
 - `cosmian-kms-private.asc` - Private key for signing (encrypted with passphrase)
 - `key-id.txt` - GPG key ID used by packaging scripts
 
+`cosmian_kms upgrade` embeds the public key and key ID. After generating or rotating a key, copy
+`cosmian-kms-public.asc` and `key-id.txt` to `crate/server/src/upgrade/signing_key.asc` and
+`signing_key_id.txt` (the crate cannot read outside its directory when published to crates.io);
+the `embedded_signing_key_matches_the_packaging_key` test fails if they differ.
+
 ## Signing Packages
 
 Packages are automatically signed during the packaging process if:

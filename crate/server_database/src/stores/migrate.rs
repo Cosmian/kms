@@ -1,6 +1,5 @@
 use std::{str::FromStr, time::Duration};
 
-use async_trait::async_trait;
 use cosmian_kmip::{
     kmip_0::kmip_types::State,
     kmip_2_1::{extra::tagging::SYSTEM_TAG_CERTIFICATE_SERIAL_PREFIX, kmip_objects::Object},
@@ -44,6 +43,10 @@ pub(crate) fn is_last_state_sync_batch(len: usize) -> bool {
 /// Oldest KMS release able to serve a database written by this binary. Bump only with an
 /// intentional breaking storage change (see the database-compatibility rules).
 pub(crate) const MIN_COMPATIBLE_VERSION: &str = "5.30.0";
+
+/// Ephemeral target version recorded while an upgrade is in flight (`db_state = "upgrading"`),
+/// cleared once the upgrade finishes so older binaries refuse a crashed newer migration.
+pub(crate) const UPGRADING_TO_PARAM: &str = "upgrading_to";
 
 /// Maximum time a starting instance waits for another instance's migration lock.
 pub(crate) const MIGRATION_LOCK_TIMEOUT: Duration = Duration::from_mins(31);
@@ -243,13 +246,15 @@ pub(crate) enum DbState {
 }
 
 /// Backend metadata: SQL `parameters` rows or plain Redis keys, with stable serialization.
-#[async_trait(?Send)]
 pub(crate) trait DbParameters {
     /// Unknown names are absent; startup readers must also handle an uncreated parameters table.
     async fn get_parameter(&self, name: &str) -> DbResult<Option<String>>;
 
     /// Store the text verbatim; the provided state setter owns JSON serialization.
     async fn set_parameter(&self, name: &str, value: &str) -> DbResult<()>;
+
+    /// Remove a parameter if present; requires an existing parameters table on SQL backends.
+    async fn delete_parameter(&self, name: &str) -> DbResult<()>;
 
     async fn get_db_version(&self) -> DbResult<Option<String>> {
         self.get_parameter("db_version").await
@@ -281,7 +286,6 @@ pub(crate) trait DbParameters {
 }
 
 /// Startup-only migrations, serialized before any pool is exposed to request handlers.
-#[async_trait(?Send)]
 pub(crate) trait Migrate: DbParameters {
     /// Owns the backend's lock or session until dropped, including error paths.
     type MigrationLock;
@@ -309,130 +313,142 @@ pub(crate) trait Migrate: DbParameters {
     /// Data changes only: implementations must be idempotent and must not manage markers.
     async fn apply_step(&self, step: MigrationStep) -> DbResult<()>;
 
-    /// Requires an existing schema and a held migration lock; prefer `bootstrap` at startup.
-    async fn upgrade_to(&self, target: &str) -> DbResult<Vec<MigrationStep>> {
-        let target_version = target.parse::<Version>()?;
-        if self.get_db_state().await? == Some(DbState::Upgrading) {
-            tracing::warn!("Interrupted database migration detected; resuming");
-        }
-        let stored_version = self.get_db_version().await?;
-        let recorded = match stored_version.as_deref() {
-            Some(version) => version,
-            None if !self.has_data().await? => {
-                stamp_versions(self, target).await?;
-                self.set_db_state(DbState::Ready).await?;
-                return Ok(Vec::new());
-            }
-            None => {
-                let baseline = Self::UNVERSIONED_BASELINE.ok_or_else(|| {
-                    db_error!(
-                        "Legacy database: it holds data but no recorded KMS version \
-                         (pre-5.12.0 Redis/Findex data is unsupported; export and re-import)."
-                    )
-                })?;
-                tracing::info!(
-                    baseline,
-                    "Unversioned database with data; assuming the migration baseline"
-                );
-                baseline
-            }
-        };
-        let recorded_version = recorded.parse::<Version>()?;
-        refuse_if_incompatible(
-            self.get_min_compatible_version()
-                .await?
-                .as_deref()
-                .or(Some(recorded)),
-            target,
-            target_version,
-        )?;
-        refuse_if_newer_migration_interrupted(
-            self,
-            recorded,
-            recorded_version,
-            target,
-            target_version,
-        )
-        .await?;
-        if let Some(minimum) = Self::MIN_RECORDED_VERSION
-            && recorded_version < minimum.parse::<Version>()?
-        {
-            return Err(older_database_error(recorded, minimum));
-        }
-        let applied = apply_pending_steps(self, recorded_version, target_version).await?;
-        stamp_versions(self, target).await?;
-        if recorded_version <= target_version {
-            // A newer compatible writer owns the state; never stamp it from an older binary.
-            self.set_db_state(DbState::Ready).await?;
-        }
-        tracing::info!(
-            target,
-            applied_steps = applied.len(),
-            "Database migration completed"
-        );
-        Ok(applied)
-    }
-
     /// Validate the recorded version before DDL, then keep the lock through the final ready stamp.
     async fn bootstrap(&self, clear_database: bool, target: &str) -> DbResult<Vec<MigrationStep>> {
         let lock = self.acquire_migration_lock().await?;
-        let result = async {
-            let target_version = target.parse::<Version>()?;
-            let mut newer_writer = false;
-            if let Some(recorded) = self.get_db_version().await? {
-                let recorded_version = recorded.parse::<Version>()?;
-                if !clear_database {
-                    refuse_if_incompatible(
-                        self.get_min_compatible_version()
-                            .await?
-                            .as_deref()
-                            .or(Some(recorded.as_str())),
-                        target,
-                        target_version,
-                    )?;
-                    refuse_if_newer_migration_interrupted(
-                        self,
-                        &recorded,
-                        recorded_version,
-                        target,
-                        target_version,
-                    )
-                    .await?;
-                    if let Some(minimum) = Self::MIN_RECORDED_VERSION
-                        && recorded_version < minimum.parse::<Version>()?
-                    {
-                        return Err(older_database_error(&recorded, minimum));
-                    }
-                }
-                newer_writer = recorded_version > target_version;
-                if newer_writer && !clear_database {
-                    tracing::info!(
-                        recorded = %recorded,
-                        target,
-                        "Database written by a newer compatible KMS: leaving its schema untouched"
-                    );
-                }
-            }
-            // Under the N-1 expand policy a newer compatible writer already created a superset
-            // of this binary's schema, so the DDL (functions, triggers, purges) is skipped.
-            if clear_database || !newer_writer {
-                self.ensure_schema(clear_database).await?;
-            }
-            if clear_database {
-                self.set_db_version(target).await?;
-                self.set_min_compatible_version(min_compatible_floor(target)?)
-                    .await?;
-                self.set_db_state(DbState::Ready).await?;
-                return Ok(Vec::new());
-            }
-            self.upgrade_to(target).await
-        }
-        .await;
+        let result = run_bootstrap(self, clear_database, target).await;
         if let Err(error) = self.release_migration_lock(lock).await {
             tracing::warn!(%error, "Failed to release database migration lock");
         }
         result
     }
+}
+
+async fn run_bootstrap(
+    db: &(impl Migrate + ?Sized),
+    clear_database: bool,
+    target: &str,
+) -> DbResult<Vec<MigrationStep>> {
+    let target_version = target.parse::<Version>()?;
+    if clear_database {
+        db.ensure_schema(true).await?;
+        db.set_db_version(target).await?;
+        db.set_min_compatible_version(min_compatible_floor(target)?)
+            .await?;
+        db.delete_parameter(UPGRADING_TO_PARAM).await?;
+        db.set_db_state(DbState::Ready).await?;
+        return Ok(Vec::new());
+    }
+
+    let stored_version = db.get_db_version().await?;
+    let stored_min_compatible = db.get_min_compatible_version().await?;
+    let stored_state = db.get_db_state().await?;
+    let stored_upgrading_to = db.get_parameter(UPGRADING_TO_PARAM).await?;
+    let recorded_pair = match stored_version.as_deref() {
+        Some(version) => Some((version, version.parse::<Version>()?, false)),
+        None if db.has_data().await? => {
+            let baseline = unversioned_baseline(db)?;
+            Some((baseline, baseline.parse::<Version>()?, true))
+        }
+        None => None,
+    };
+
+    if let Some((recorded, recorded_version, from_baseline)) = recorded_pair {
+        refuse_if_incompatible(
+            stored_min_compatible.as_deref().or(Some(recorded)),
+            target,
+            target_version,
+        )?;
+        check_minimum_recorded(recorded, recorded_version, db_min_recorded(db))?;
+        if from_baseline {
+            tracing::info!(
+                baseline = recorded,
+                "Unversioned database with data; assuming the migration baseline"
+            );
+        }
+    }
+    if stored_state == Some(DbState::Upgrading) {
+        refuse_if_newer_migration_interrupted(
+            stored_upgrading_to.as_deref(),
+            stored_version.as_deref(),
+            target,
+            target_version,
+        )?;
+        tracing::warn!("Interrupted database migration detected; resuming");
+    }
+
+    let newer_writer = recorded_pair.is_some_and(|(_, recorded, _)| recorded > target_version);
+    let mut marked_upgrading = false;
+    if let Some((recorded, recorded_version, _)) = recorded_pair {
+        if newer_writer {
+            tracing::info!(
+                recorded = %recorded,
+                target,
+                "Database written by a newer compatible KMS: leaving its schema untouched"
+            );
+        } else if recorded_version < target_version {
+            db.set_parameter(UPGRADING_TO_PARAM, target).await?;
+            db.set_db_state(DbState::Upgrading).await?;
+            marked_upgrading = true;
+        }
+    }
+
+    // Under the N-1 expand policy a newer compatible writer already created a superset
+    // of this binary's schema, so the DDL (functions, triggers, purges) is skipped.
+    if !newer_writer {
+        db.ensure_schema(false).await?;
+    }
+
+    let Some((_, recorded_version, _)) = recorded_pair else {
+        stamp_versions(db, false, stored_min_compatible.as_deref(), target).await?;
+        if stored_upgrading_to.is_some() {
+            db.delete_parameter(UPGRADING_TO_PARAM).await?;
+        }
+        db.set_db_state(DbState::Ready).await?;
+        return Ok(Vec::new());
+    };
+
+    let applied = apply_pending_steps(db, recorded_version, target_version).await?;
+    stamp_versions(db, newer_writer, stored_min_compatible.as_deref(), target).await?;
+    if marked_upgrading || stored_upgrading_to.is_some() {
+        db.delete_parameter(UPGRADING_TO_PARAM).await?;
+    }
+    if !newer_writer {
+        // A newer compatible writer owns the state; never stamp it from an older binary.
+        db.set_db_state(DbState::Ready).await?;
+    }
+    tracing::info!(
+        target,
+        applied_steps = applied.len(),
+        "Database migration completed"
+    );
+    Ok(applied)
+}
+
+const fn db_min_recorded<M: Migrate + ?Sized>(_: &M) -> Option<&'static str> {
+    M::MIN_RECORDED_VERSION
+}
+
+fn unversioned_baseline<M: Migrate + ?Sized>(_: &M) -> DbResult<&'static str> {
+    M::UNVERSIONED_BASELINE.ok_or_else(|| {
+        db_error!(
+            "Legacy database: it holds data but no recorded KMS version \
+             (pre-5.12.0 Redis/Findex data is unsupported; export and re-import)."
+        )
+    })
+}
+
+fn check_minimum_recorded(
+    recorded: &str,
+    recorded_version: Version,
+    minimum: Option<&'static str>,
+) -> DbResult<()> {
+    if let Some(minimum) = minimum
+        && recorded_version < minimum.parse::<Version>()?
+    {
+        return Err(older_database_error(recorded, minimum));
+    }
+    Ok(())
 }
 
 /// A binary never requires a reader newer than itself (migration tests run older targets).
@@ -446,23 +462,25 @@ fn min_compatible_floor(target: &str) -> DbResult<&str> {
     )
 }
 
-/// `stored` unless it parses newer than `floor`: stamps never lower a version.
-fn at_least(stored: Option<String>, floor: &str) -> DbResult<String> {
-    match stored {
-        Some(stored) if stored.parse::<Version>()? > floor.parse::<Version>()? => Ok(stored),
-        _ => Ok(floor.to_owned()),
+/// Record `db_version` (newest writer) and `min_compatible_version` without ever lowering either.
+async fn stamp_versions(
+    db: &(impl DbParameters + ?Sized),
+    newer_writer: bool,
+    stored_min_compatible: Option<&str>,
+    target: &str,
+) -> DbResult<()> {
+    if !newer_writer {
+        db.set_db_version(target).await?;
     }
-}
-
-/// Record `db_version` (newest writer) and `min_compatible_version` after a successful start.
-async fn stamp_versions(db: &(impl DbParameters + ?Sized), target: &str) -> DbResult<()> {
-    let db_version = at_least(db.get_db_version().await?, target)?;
-    db.set_db_version(&db_version).await?;
-    let min_compatible = at_least(
-        db.get_min_compatible_version().await?,
-        min_compatible_floor(target)?,
-    )?;
-    db.set_min_compatible_version(&min_compatible).await
+    let floor = min_compatible_floor(target)?;
+    let keep_stored = match stored_min_compatible {
+        Some(stored) => stored.parse::<Version>()? >= floor.parse::<Version>()?,
+        None => false,
+    };
+    if !keep_stored {
+        db.set_min_compatible_version(floor).await?;
+    }
+    Ok(())
 }
 
 /// Refuse a database whose required reader (`min_compatible_version`, else the legacy
@@ -480,21 +498,22 @@ fn refuse_if_incompatible(
     }
 }
 
-/// A newer binary that crashed mid-migration leaves `upgrading` with a `min_compatible_version`
-/// that is only raised at the end: an older binary must not start over the half-migrated data.
-async fn refuse_if_newer_migration_interrupted(
-    db: &(impl DbParameters + ?Sized),
-    recorded: &str,
-    recorded_version: Version,
+/// A newer binary that crashed mid-upgrade (DDL or data step) leaves `db_state = upgrading` and
+/// `upgrading_to` (or `db_version`) above `target`: an older binary must not start over it.
+fn refuse_if_newer_migration_interrupted(
+    upgrading_to: Option<&str>,
+    recorded: Option<&str>,
     target: &str,
     target_version: Version,
 ) -> DbResult<()> {
-    if recorded_version > target_version && db.get_db_state().await? == Some(DbState::Upgrading) {
-        return Err(db_error!(
-            "Database version {recorded} was left mid-migration (state upgrading) by a newer \
-             KMS than {target}: refusing to start. Resume the migration with KMS {recorded} or \
-             later."
-        ));
+    for candidate in [upgrading_to, recorded].into_iter().flatten() {
+        if candidate.parse::<Version>()? > target_version {
+            return Err(db_error!(
+                "Database version {candidate} was left mid-migration (state upgrading) by a \
+                 newer KMS than {target}: refusing to start. Resume the migration with KMS \
+                 {candidate} or later."
+            ));
+        }
     }
     Ok(())
 }
@@ -505,15 +524,10 @@ async fn apply_pending_steps(
     target: Version,
 ) -> DbResult<Vec<MigrationStep>> {
     let mut applied = Vec::new();
-    let mut upgrading = false;
     for step in MIGRATION_STEPS {
         let version = step.version().parse::<Version>()?;
         if !(recorded < version && version <= target) {
             continue;
-        }
-        if !upgrading {
-            database.set_db_state(DbState::Upgrading).await?;
-            upgrading = true;
         }
         if database.get_parameter(step.marker()).await?.as_deref() != Some("true") {
             tracing::info!(
@@ -544,6 +558,7 @@ mod tests {
     #[derive(Default)]
     struct InMemoryMigrationBackend {
         parameters: RefCell<HashMap<String, String>>,
+        fail_schema: Cell<bool>,
         fail_step: Cell<Option<MigrationStep>>,
         attempted: RefCell<Vec<MigrationStep>>,
         locked: Rc<Cell<bool>>,
@@ -558,7 +573,10 @@ mod tests {
         }
     }
 
-    #[async_trait(?Send)]
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "in-memory test backend implements an async trait without awaiting"
+    )]
     impl DbParameters for InMemoryMigrationBackend {
         async fn get_parameter(&self, name: &str) -> DbResult<Option<String>> {
             Ok(self.parameters.borrow().get(name).cloned())
@@ -570,9 +588,17 @@ mod tests {
                 .insert(name.to_owned(), value.to_owned());
             Ok(())
         }
+
+        async fn delete_parameter(&self, name: &str) -> DbResult<()> {
+            self.parameters.borrow_mut().remove(name);
+            Ok(())
+        }
     }
 
-    #[async_trait(?Send)]
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "in-memory test backend implements an async trait without awaiting"
+    )]
     impl Migrate for InMemoryMigrationBackend {
         type MigrationLock = InMemoryMigrationLock;
 
@@ -591,6 +617,7 @@ mod tests {
         async fn ensure_schema(&self, clear_database: bool) -> DbResult<()> {
             db_ensure!(!clear_database, "Unexpected test database clear");
             self.schema_runs.set(self.schema_runs.get() + 1);
+            db_ensure!(!self.fail_schema.get(), "Injected schema DDL failure");
             Ok(())
         }
 
@@ -778,9 +805,29 @@ mod tests {
     #[tokio::test]
     async fn test_interrupted_newer_migration_is_refused_even_if_compatible() -> DbResult<()> {
         let database = InMemoryMigrationBackend::default();
-        database.set_db_version("5.31.0").await?;
-        database.set_min_compatible_version("5.30.0").await?;
-        database.set_db_state(DbState::Upgrading).await?;
+        database.bootstrap(false, "5.30.0").await?;
+
+        // Real 5.30.0 -> 5.31.0 upgrade crashes inside `ensure_schema`: `db_version` is still
+        // 5.30.0, so `upgrading_to` is what protects a rollback to 5.30.0.
+        database.fail_schema.set(true);
+        let schema_err = database
+            .bootstrap(false, "5.31.0")
+            .await
+            .err()
+            .ok_or_else(|| db_error!("Injected schema failure must abort 5.31.0"))?;
+        db_ensure!(
+            schema_err.to_string().contains("Injected schema DDL"),
+            "Unexpected: {schema_err}"
+        );
+        db_ensure!(
+            versions(&database).await? == ("5.30.0".to_owned(), "5.30.0".to_owned()),
+            "A crashed schema upgrade must not advance db_version"
+        );
+        db_ensure!(
+            database.get_parameter(UPGRADING_TO_PARAM).await?.as_deref() == Some("5.31.0"),
+            "The in-flight target must be recorded before DDL"
+        );
+        let schema_runs = database.schema_runs.get();
 
         let error = database
             .bootstrap(false, "5.30.0")
@@ -788,20 +835,114 @@ mod tests {
             .err()
             .ok_or_else(|| db_error!("A half-migrated newer database must be refused"))?;
         db_ensure!(
-            error.to_string().contains("mid-migration"),
+            error.to_string().contains("mid-migration") && error.to_string().contains("5.31.0"),
             "Unexpected: {error}"
         );
         db_ensure!(
-            versions(&database).await? == ("5.31.0".to_owned(), "5.30.0".to_owned()),
-            "A refusal must not change the stored versions"
+            database.schema_runs.get() == schema_runs,
+            "A refusal must precede DDL"
         );
         db_ensure!(
             database.get_db_state().await? == Some(DbState::Upgrading),
             "A refusal must not change the state"
         );
+
+        database.fail_schema.set(false);
+        database.bootstrap(false, "5.31.0").await?;
         db_ensure!(
-            database.schema_runs.get() == 0,
+            database.get_parameter(UPGRADING_TO_PARAM).await?.is_none(),
+            "Completing the resumed upgrade must clear upgrading_to"
+        );
+        db_ensure!(
+            database.get_db_state().await? == Some(DbState::Ready),
+            "Resumed upgrade must finish ready"
+        );
+        database.bootstrap(false, "5.30.0").await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_interrupted_newer_step_migration_is_refused_by_intermediate_binary()
+    -> DbResult<()> {
+        let database = InMemoryMigrationBackend::default();
+        seed(&database, "5.20.0", None).await?;
+        database.fail_step.set(Some(MigrationStep::StoredStateSync));
+
+        let step_err = database
+            .bootstrap(false, "5.31.0")
+            .await
+            .err()
+            .ok_or_else(|| db_error!("Injected step failure must abort 5.31.0"))?;
+        db_ensure!(
+            step_err.to_string().contains("StoredStateSync"),
+            "Unexpected: {step_err}"
+        );
+        db_ensure!(
+            database.get_db_version().await?.as_deref() == Some("5.29.0"),
+            "Checkpoint must remain at 5.29.0"
+        );
+        let schema_runs = database.schema_runs.get();
+
+        let error = database
+            .bootstrap(false, "5.30.0")
+            .await
+            .err()
+            .ok_or_else(|| db_error!("5.30.0 must refuse a migration started by 5.31.0"))?;
+        db_ensure!(
+            error.to_string().contains("5.31.0") && error.to_string().contains("mid-migration"),
+            "Unexpected: {error}"
+        );
+        db_ensure!(
+            database.schema_runs.get() == schema_runs,
             "A refusal must precede DDL"
+        );
+
+        database.fail_step.set(None);
+        database.bootstrap(false, "5.31.0").await?;
+        db_ensure!(
+            database.get_parameter(UPGRADING_TO_PARAM).await?.is_none()
+                && versions(&database).await? == ("5.31.0".to_owned(), "5.30.0".to_owned()),
+            "Resumed 5.31.0 upgrade must complete cleanly"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_unversioned_populated_schema_failure_records_upgrading_to() -> DbResult<()> {
+        // Simulates a populated 5.15-5.29 SQL database (`db_version` absent) whose first 5.31.0
+        // start fails inside `ensure_schema`: `upgrading_to` must already be set so 5.30.0 refuses.
+        let database = InMemoryMigrationBackend::default();
+        database.fail_schema.set(true);
+
+        let schema_err = database
+            .bootstrap(false, "5.31.0")
+            .await
+            .err()
+            .ok_or_else(|| db_error!("Injected schema failure must abort 5.31.0"))?;
+        db_ensure!(
+            schema_err.to_string().contains("Injected schema DDL"),
+            "Unexpected: {schema_err}"
+        );
+        db_ensure!(
+            database.get_db_version().await?.is_none()
+                && database.get_parameter(UPGRADING_TO_PARAM).await?.as_deref() == Some("5.31.0")
+                && database.get_db_state().await? == Some(DbState::Upgrading),
+            "Unversioned populated DB must persist upgrading_to before DDL"
+        );
+        let schema_runs = database.schema_runs.get();
+
+        let error = database
+            .bootstrap(false, "5.30.0")
+            .await
+            .err()
+            .ok_or_else(|| db_error!("5.30.0 must refuse crashed unversioned 5.31.0 upgrade"))?;
+        db_ensure!(
+            error.to_string().contains("5.31.0") && error.to_string().contains("mid-migration"),
+            "Unexpected: {error}"
+        );
+        db_ensure!(
+            database.schema_runs.get() == schema_runs,
+            "Refusal must precede DDL"
         );
         Ok(())
     }

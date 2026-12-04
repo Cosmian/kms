@@ -1,21 +1,20 @@
-# SSH certificates and external secret rotation
+# SSH certificates
 
-This guide covers the KMS SSH certificate API and a rotation pattern for the credential of any external system (a database, a directory, a service account) stored in the Vault-compatible KV v2 API. The SSH certificate API uses an existing KMS-managed signing key; the password endpoint generates a value but does not change the external system or write to KV. PostgreSQL and MySQL appear below as worked examples of the one step that depends on the system.
+Use the KMS SSH certificate API to sign short-lived SSH user certificates with an existing KMS-managed CA key. The CA private key never leaves the KMS or its HSM.
 
-For the separate OpenSSH PKCS#11 integration, see [OpenSSH keys in the KMS](openssh.md). For KV configuration and supported Vault-compatible operations, see [Vault-compatible KV Secret Store](../configuration/secret_backends.md#vault-compatible-kv-secret-store).
+For the separate OpenSSH PKCS#11 integration, see [OpenSSH keys in the KMS](openssh.md).
 
-![Eviden KMS issues SSH certificates and publishes rotated secrets](diagrams/ssh_certificates_and_secret_rotation_overview.svg)
+![Eviden KMS issues short-lived SSH certificates](diagrams/ssh_certificates_and_secret_rotation_overview.svg)
 
 ## Overview
 
-The KMS plays two independent roles here: it signs short-lived SSH user certificates with a CA key that never leaves the KMS, and it generates passwords that an external orchestrator rotates and publishes to KV v2.
+A Crypto Officer configures the SSH CA and roles. A user obtains a short-lived certificate for their public key and presents it to an SSH host that trusts the CA.
 
 ## Prerequisites
 
 - A running KMS instance with an active RSA or NIST ECDSA private key that permits `Sign`. Ed25519 CA keys are supported only in non-FIPS builds.
 - An authenticated Crypto Officer to configure the SSH CA and roles.
-- A caller listed in the role's `allowed_users` (or an active Crypto Officer); it needs no right on the CA key. For password generation, the KMS `Create` permission.
-- For the rotation example, an enabled KV v2 mount and a token authorized to write the target path, and administrative access to the system whose credential is rotated.
+- A caller listed in the role's `allowed_users` (or an active Crypto Officer); it needs no right on the CA key.
 
 The CA key remains in the KMS. HSM-backed signing uses the HSM oracle; the SSH API does not export the CA private key or fall back to software signing.
 
@@ -135,102 +134,22 @@ A certificate carries a validity window, `valid_after` to `valid_before`:
 
 ## Generate a password for an external rotation
 
-`POST /v1/secrets/password` requires the caller's KMS `Create` permission. It returns a fresh 32-character alphanumeric value in `data.password`; it neither stores nor logs the password.
-
-```bash
-ckms password
-```
-
-The endpoint does not modify the external system or publish the value to KV, and it knows nothing about the system the password is for. The application orchestrating a rotation is responsible for both operations and for recovering from partial failure.
+See [Generate a password for an external rotation](external_secret_rotation.md#generate-a-password-for-an-external-rotation).
 
 ## Rotate an external credential and publish it to KV
 
-The procedure has four steps. Only step 2 depends on the system being rotated; the KMS is involved in steps 1 and 3 only.
-
-1. Generate the password and keep a pending copy in a permission-restricted file.
-2. Change the credential in the external system.
-3. Publish the same password to a KV v2 path.
-4. Remove the pending file.
-
-The pending copy lets the same credential be published again if the KV write fails after the external system has changed. The examples run `ckms` with two configuration files: `KMS_CONF` authenticates the identity allowed to generate passwords (`[http_config]` with `server_url` and `access_token`), and `KV_CONF` authenticates the KV writer (`server_url` and `vault_token`). Set those two paths in the environment, plus the connection details of the system being rotated (the examples use `DATABASE_URL`, `DB_HOST`, `DB_ADMIN_USER` and `DB_ADMIN_PASSWORD`). Use a TLS-verified connection to the external system. Protect the pending file's directory with encrypted storage and access controls.
-
-![Rotating a secret with a pending file](diagrams/ssh_certificates_and_secret_rotation_rotation-sequence.svg)
-
-First generate the password and write it to the pending file without printing it:
-
-```bash
-set -euo pipefail
-umask 077
-pending_file=$(mktemp "${TMPDIR:-/tmp}/kms-rotation.XXXXXX")
-password=$(
-  ckms --conf-path "$KMS_CONF" password
-)
-printf '%s' "$password" > "$pending_file"
-unset password
-```
-
-Change the credential in the external system before publishing to KV. This is the only step that depends on what you rotate: whatever the system, give it the new password without placing it on a command line or in logs. Two examples follow.
-
-**PostgreSQL** uses `psql`'s environment-variable and SQL-literal interpolation:
-
-```bash
-export NEW_DB_PASSWORD
-NEW_DB_PASSWORD=$(<"$pending_file")
-PGPASSWORD="$DB_ADMIN_PASSWORD" psql "$DATABASE_URL" \
-  --no-psqlrc -v ON_ERROR_STOP=1 <<'SQL'
-\getenv new_password NEW_DB_PASSWORD
-ALTER ROLE app_user PASSWORD :'new_password';
-SQL
-unset NEW_DB_PASSWORD
-```
-
-**MySQL** reads the statement from standard input; `printf` is a shell builtin, so the new password appears in no process argument list. The administrator credentials go in a temporary option file readable only by the current user, not on the command line and not in the `MYSQL_PWD` environment variable (which MySQL documents as insecure). The generated password is alphanumeric, so single-quoting it in SQL is safe. MariaDB accepts the same statement:
-
-```bash
-admin_cnf=$(mktemp "${TMPDIR:-/tmp}/kms-mysql-admin.XXXXXX")   # created with mode 0600
-printf '[client]\nuser=%s\npassword=%s\n' "$DB_ADMIN_USER" "$DB_ADMIN_PASSWORD" > "$admin_cnf"
-printf "ALTER USER 'app_user'@'%%' IDENTIFIED BY '%s';" "$(<"$pending_file")" \
-  | mysql --defaults-extra-file="$admin_cnf" --host "$DB_HOST" --ssl-mode=VERIFY_IDENTITY
-rm -f "$admin_cnf"
-```
-
-Publish the same password to the KV v2 path. The path and the token in `KV_CONF` must be authorized by the KMS KV configuration:
-
-```bash
-pending_secret_file=$(mktemp "${TMPDIR:-/tmp}/kms-rotation-secret.XXXXXX")
-jq -n --rawfile password "$pending_file" '{password:$password}' > "$pending_secret_file"
-ckms --conf-path "$KV_CONF" kv put --from-file "$pending_secret_file" database/app
-rm -f "$pending_secret_file"
-```
-
-After the KV write succeeds, remove the pending file:
-
-```bash
-rm -f "$pending_file"
-```
-
-Failure handling, in order of what has already happened:
-
-![Failure handling when rotating a secret](diagrams/ssh_certificates_and_secret_rotation_failure-handling.svg)
-
-If the external system accepted the new password but the KV write failed, do not generate another password or change the external system again. Keep the pending file protected and retry only the KV publication step with that same file. Alert the operator and remove the file only after the secret is available to consumers. If the pending copy is lost, use the system's approved recovery procedure to set and publish a new password before resuming consumers.
-
-If the change in the external system itself fails, do not publish the pending value; confirm the system's state, then remove the pending file once the value is no longer needed.
-
-This pattern demonstrates recovery from a failed KV publication; it is not an atomic transaction across the external system and the KMS. Adapt the update step and the retry/alerting logic to the deployment, and ensure the process can securely retain the pending value across the expected recovery window.
+See [Rotate an external credential and publish it to KV](external_secret_rotation.md#rotate-an-external-credential-and-publish-it-to-kv).
 
 ## What the operator configures
 
 - The CA key, in the KMS or on an HSM, and the CA configuration and roles, done by a Crypto Officer who owns the key. HSM CA keys must be created sensitive (`--sensitive`); extractable HSM keys are refused. Configuring the CA grants `Sign` on the key to the KMS's internal SSH signing identity; role users need no right on the key.
 - On each SSH host: `TrustedUserCAKeys` pointing to the public key from `GET /v1/ssh/public_key`, and the principals allowed for each account.
-- For rotation: the update of the external system, the KV token and the secure retention of the pending value; the KMS only generates the password.
-- Log hygiene: the KMS does not log generated passwords or private keys; keep it that way in the scripts that call the API.
+- Log hygiene: the KMS does not log private keys; keep it that way in the scripts that call the API.
 
 ## Automated checks
 
-- `mise run test:interop:ssh-secrets` runs the scenarios below: `test_ssh_certificates.sh`, then `test_secret_rotation.sh` once per database engine (PostgreSQL and MySQL; `--db postgres|mysql` selects one when running the script directly).
+- `mise run test:interop:ssh-secrets` includes `test_ssh_certificates.sh`.
 - The SSH scenario starts a real `sshd` (inetd mode, through `ProxyCommand`) trusting the KMS CA (ECDSA P-256 and RSA-3072) over mTLS with three identities: a Crypto Officer configures the CA, a role user obtains certificates but cannot call raw KMIP `Sign`, and an unlisted user is refused. It also checks acceptance before expiry and refusal after, unauthorized principals, an excessive TTL and weak subject keys.
-- The rotation scenario is identical for each engine: it rotates a database password, checks that the new one works and the old one fails, that a KV consumer with its own identity is refused until the rotator grants it `get` on the path's metadata object, cannot overwrite or delete afterwards, reads the new value, and that a failed KV write can be retried. Only the few database helper functions at the top of the script differ between engines, which shows that the KMS side does not depend on the database.
 - `tests::hsm::ssh_ca` (run by `mise run test:hsm:softhsm2`) checks certificates signed by a non-extractable HSM CA key (ECDSA P-256 and RSA-3072), including acceptance before expiry and refusal after expiry by a real `sshd` (`ssh`, `ssh-keygen` and `sshd` must be installed).
 
 ## Limits
@@ -246,5 +165,3 @@ This pattern demonstrates recovery from a failed KV publication; it is not an at
 - The SSH endpoints are always registered; there is no switch to disable them. Without a configured CA they return an error.
 - A role's `max_ttl` has no server-side upper bound. Choose short values: a certificate cannot be revoked by the KMS before it expires.
 - The CA must be active and use a supported algorithm. RSA CA keys must be at least 3072 bits, like subject keys; ECDSA CA keys must use NIST P-256, P-384, or P-521. Ed25519 is non-FIPS only.
-- Generated passwords are not stored or automatically rotated into an external service; no connector for a specific system is provided.
-- The KV API implements a supported Vault KV v2-compatible subset; see its reference for operations that are not implemented.

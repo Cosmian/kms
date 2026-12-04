@@ -171,9 +171,10 @@ Possible values:  `"true", "false"` [default: `"false"`]
 chain so a rotated file that does not start at the genesis can be verified.
 Applies to a single `--path` file only.
 
-`--checkpoint-key <CHECKPOINT_KEY>` PEM public key of the checkpoint signing key (`--audit-signing-key` on the server).
-Verifies every `audit:checkpoint` event: its signature, the head it anchors, and its
-RFC 3161 token. File sources only.
+`--checkpoint-key <CHECKPOINT_KEY>` PEM public key(s) of the checkpoint signing key (`--audit-signing-key` on the server).
+Repeat the flag to accept every key used across signing-key rotations: a checkpoint is
+valid if any key verifies it. Verifies every `audit:checkpoint` event: its signature,
+the head it anchors, and its RFC 3161 token.
 
 `--tsa-ca <TSA_CA>` PEM file with the trusted time-stamping authority CA certificate(s). Without it a
 checkpoint's RFC 3161 token is only checked against the signature it covers, not
@@ -4313,6 +4314,8 @@ Server-related commands
 
 **`query`** [[26.3]](#263-ckms-server-query)  Query server capabilities and metadata (KMIP Query)
 
+**`support-bundle`** [[26.4]](#264-ckms-server-support-bundle)  Download a redacted diagnostic archive for Eviden support
+
 ---
 
 ## 26.1 ckms server version
@@ -4341,6 +4344,19 @@ Query server capabilities and metadata (KMIP Query)
 
 ### Usage
 `ckms server query`
+
+
+---
+
+## 26.4 ckms server support-bundle
+
+Download a redacted diagnostic archive for Eviden support
+
+### Usage
+`ckms server support-bundle [options]`
+### Arguments
+`--output [-o] <OUTPUT>` Path of the `.tar.gz` archive to write
+
 
 
 
@@ -4873,6 +4889,8 @@ Create (register) an `OpaqueObject` by importing raw bytes.
 `--data [-d] <DATA>` Inline opaque data as a UTF-8 string. If provided, it's used instead of --file bytes
 
 `--type <OPAQUE_TYPE>` Opaque data type (defaults to Vendor)
+
+Possible values:  `"unknown", "vendor"` [default: `"vendor"`]
 
 `--id <ID>` Optional object unique identifier to assign; otherwise server generates one
 
@@ -5545,6 +5563,8 @@ Split an existing symmetric key into multiple shares using XOR-based split knowl
 
 `--method [-m] <METHOD>` The splitting method. Accepted value: `xor` (XOR n-of-n, all shares required)
 
+Possible values:  `"xor"` [default: `"xor"`]
+
 `--ceremony <CEREMONY>` Stamp the `x-cosmian-crypto-officer-ceremony` vendor attribute on the key before splitting. When ceremony mode is enabled for an eligible Crypto Officer candidate (or by the server's global `require_ceremony` setting), the server distributes shares to different Crypto Officer candidates; otherwise it creates an ordinary caller-owned split
 
 Possible values:  `"true", "false"` [default: `"false"`]
@@ -5564,6 +5584,8 @@ Reconstruct a key from split-key shares using XOR-based split knowledge.
 ` <SHARE_IDS>` The unique identifiers of the split key shares to join. At least `threshold` shares must be specified
 
 `--object-type [-o] <OBJECT_TYPE>` The type of object to reconstruct
+
+Possible values:  `"symmetric-key", "secret-data"` [default: `"symmetric-key"`]
 
 
 

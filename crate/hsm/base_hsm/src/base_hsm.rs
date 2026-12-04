@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     marker::PhantomData,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use cosmian_kms_interfaces::CryptoAlgorithm;
@@ -16,7 +16,6 @@ use zeroize::Zeroizing;
 
 use crate::{
     HError, HResult, SlotManager,
-    error::HResultHelper,
     hsm_capabilities::{HsmCapabilities, HsmProvider},
     hsm_lib::HsmLib,
 };
@@ -185,14 +184,18 @@ impl<P: HsmProvider> BaseHsm<P> {
         })
     }
 
+    /// Lock the slot table.
+    fn lock_slots(&self) -> HResult<MutexGuard<'_, HashMap<usize, SlotState>>> {
+        self.slots
+            .lock()
+            .map_err(|e| HError::Default(format!("Failed to acquire lock on slots: {e}")))
+    }
+
     /// Get a slot
     /// If a slot has already been opened, returns the opened slot.
     /// To close a slot before re-opening it with another password, call `close_slot()` first
     pub fn get_slot(&self, slot_id: usize) -> HResult<Arc<SlotManager>> {
-        let mut slots = self
-            .slots
-            .lock()
-            .context("Failed to acquire lock on slots")?;
+        let mut slots = self.lock_slots()?;
         if let Some(slot_state) = slots.get_mut(&slot_id) {
             if let Some(slot) = &slot_state.slot {
                 debug!("Reusing slot {slot_id}");
@@ -213,10 +216,7 @@ impl<P: HsmProvider> BaseHsm<P> {
     }
 
     pub fn close_slot(&self, slot_id: usize) -> HResult<()> {
-        let mut slots = self
-            .slots
-            .lock()
-            .context("Failed to acquire lock on slots")?;
+        let mut slots = self.lock_slots()?;
         slots.remove(&slot_id);
         Ok(())
     }
@@ -239,10 +239,7 @@ impl<P: HsmProvider> BaseHsm<P> {
     ///
     /// This function does not return any passwords.
     pub fn get_available_slot_list(&self) -> HResult<Vec<usize>> {
-        let slots = self
-            .slots
-            .lock()
-            .context("Failed to acquire lock on slots")?;
+        let slots = self.lock_slots()?;
         let mut slot_list = Vec::with_capacity(slots.len());
         for k in slots.keys() {
             slot_list.push(*k);

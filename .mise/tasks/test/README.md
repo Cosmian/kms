@@ -28,7 +28,7 @@
 
 ## 1. Master Orchestrator
 
-Every runnable test task is a **leaf script** under `.mise/tasks/test/<group>/<name>`. A leaf checks its own prerequisites and, when it cannot run on this machine, calls `skip_test "<reason>"` (`.mise/lib/common.sh`), which prints `SKIP: <reason>` and exits 77. Each group's `_default` task runs an explicit list of its adjacent leaves with `run_test_leaves` and counts exit 77 as a skip; leaves named `<group>:<leaf>` in `TEST_SKIP_LEAVES` are skipped without running. CI runs one leg per group and variant in `.github/workflows/test_all.yml` (`test-suites`, `mise run test:<group>`).
+Every runnable test task is a **leaf script** under `.mise/tasks/test/<group>/<name>`. A leaf checks its own prerequisites and, when it cannot run on this machine, calls `skip_test "<reason>"` (`.mise/lib/common.sh`), which prints `SKIP: <reason>` and exits 77. Each group's `_default` task runs an explicit list of its adjacent leaves with `run_test_leaves` and counts exit 77 as a skip; leaves named `<group>:<leaf>` in `TEST_SKIP_LEAVES` are skipped without running. CI runs one leg per group and variant in `.github/workflows/test-all.yml` (`test-suites`, `mise run test:<group>`).
 
 | Command | Effect |
 |---------|--------|
@@ -63,7 +63,7 @@ Gates are one-liners such as `[ "$VARIANT" = non-fips ] || skip_test "non-fips o
 1. Create `.mise/tasks/test/<group>/<name>` (executable) with the standard header and the prologue above.
 2. Add `<name>` to the `run_test_leaves` line of `.mise/tasks/test/<group>/_default`.
 3. A helper script the leaf calls goes in `.mise/scripts/test/<group>/` (see [`.mise/scripts/test/README.md`](../../scripts/test/README.md)).
-4. It then runs in CI with its group (a unit of `.github/ci-paths.toml`, hence a leg of `test-suites` in `.github/workflows/test_all.yml`); the leaf must declare `-v --variant`. A leaf no group lists runs locally only.
+4. It then runs in CI with its group (a unit of `.github/ci-paths.toml`, hence a leg of `test-suites` in `.github/workflows/test-all.yml`); the leaf must declare `-v --variant`. A leaf no group lists runs locally only.
 
 ### Sequence Diagram
 
@@ -1279,6 +1279,29 @@ sequenceDiagram
 
 ---
 
+### `test:obs:audit-postgres`
+
+**Description:** PostgreSQL audit backend. Starts the `postgres-audit` Compose service, runs the `#[ignore]`-gated `audit` unit tests of `cosmian_kms_server_database`, `cosmian_kms_cli_actions` and `cosmian_kms_server`, then `test_audit_postgres_log.sh`: a real KMS server (fixtures `test_data/configs/server/test/audit_postgres.toml` and `audit_postgres_checkpoint.toml`) writes to PostgreSQL and `ckms audit verify` checks the result: chain, unknown instance, tampered row sealed and rolled to a new generation, and signed checkpoints (`--checkpoint-key` accepts the signing key's public key and rejects another one).
+
+```mermaid
+sequenceDiagram
+    participant Test as test_audit_postgres_log.sh
+    participant KMS as KMS server
+    participant PG as PostgreSQL
+
+    Test->>KMS: start (audit_postgres.toml), KMIP operations
+    KMS->>PG: audit events
+    Test->>PG: ckms audit verify: chain OK
+    Test->>PG: tamper last row, restart KMS
+    KMS->>PG: seal generation 0, reanchor into generation 1
+    Test->>PG: ckms audit verify: generation 0 fails, 1 passes
+    Test->>KMS: create EC signing key, restart (audit_postgres_checkpoint.toml)
+    KMS->>PG: audit events and audit:checkpoint
+    Test->>PG: ckms audit verify --checkpoint-key: signer OK, other key rejected
+```
+
+---
+
 ### `test:obs:audit-opensearch` / `test:obs:audit-splunk`
 
 These take a pre-generated KMS JSONL audit file and verify full-field compatibility with the target SIEM backend.
@@ -1494,15 +1517,18 @@ sequenceDiagram
 
 ## 9. Database TDE Integrations
 
-**Tasks:** `test:interop:ase`, `test:interop:db2`, `test:interop:edb-tde`, `test:pkg:docker-oracle`, `test:interop:iris`
+**Tasks:** `test:interop:ase`, `test:interop:db2`, `test:interop:edb-tde`, `test:interop:percona-pg-tde`, `test:interop:scylladb`, `test:pkg:docker-oracle`, `test:interop:iris`, `test:interop:mongodb`
 
 | Task | Database | Protocol | FIPS? | Requirement |
 |------|----------|----------|-------|-------------|
 | `ase` | SAP ASE | KMIP | no | Docker (builds the `cosmian-ase-kmip` image on the fly) |
 | `db2` | IBM Db2 LUW | KMIP | no | Docker |
 | `edb-tde` | EDB Postgres | KMIP | no | Docker + EDB_SUBSCRIPTION_TOKEN |
+| `scylladb` | ScyllaDB (table + commitlog encryption at rest) | KMIP | yes | Docker, image `scylladb` of `docker-compose.yml` (no licence key); KMS fixture `test_data/configs/server/auth/cert.toml` |
+| `percona-pg-tde` | Percona PostgreSQL 17 (`pg_tde`) | KMIP | yes | Docker, image `percona-pg-tde` of `docker-compose.yml`; KMS fixture `test_data/configs/server/auth/cert.toml` |
 | `docker-oracle` | Oracle | TDE | no | Docker, non-fips amd64 only; `DOCKER_IMAGE_NAME`, `ORACLE_KMS_DEMO_USER_PASS`, `COSMIAN_HSM_PIN` |
 | `iris` | InterSystems IRIS | mTLS | no | Docker |
+| `mongodb` | MongoDB Community (CSFLE explicit encryption, `pymongo[encryption]`) | KMIP / mTLS | no | Docker + Python 3.12; hash-pinned `requirements-mongodb-csfle.txt`; image `mongodb` of `docker-compose.yml` |
 
 ### Architecture Overview
 
@@ -1518,8 +1544,11 @@ graph TB
         ASE["SAP ASE<br/>Docker"]
         DB2["IBM Db2<br/>Docker"]
         EDB["EDB Postgres<br/>Docker"]
+        Scylla["ScyllaDB<br/>Docker"]
+        PgTde["Percona pg_tde<br/>Docker"]
         Oracle["Oracle<br/>Docker"]
         IRIS["InterSystems IRIS<br/>Docker"]
+        Mongo["MongoDB Community<br/>Docker"]
     end
 
     Nix5 --> KMS15
@@ -1527,13 +1556,19 @@ graph TB
     TestScripts2 --> ASE
     TestScripts2 --> DB2
     TestScripts2 --> EDB
+    TestScripts2 --> Scylla
+    TestScripts2 --> PgTde
     TestScripts2 --> Oracle
     TestScripts2 --> IRIS
+    TestScripts2 --> Mongo
     KMS15 <--> |KMIP / mTLS| ASE
     KMS15 <--> |KMIP| DB2
     KMS15 <--> |KMIP| EDB
+    KMS15 <--> |KMIP / mTLS| Scylla
+    KMS15 <--> |KMIP / mTLS| PgTde
     KMS15 <--> |TDE| Oracle
     KMS15 <--> |mTLS| IRIS
+    KMS15 <--> |KMIP / mTLS| Mongo
 ```
 
 ### Sequence Diagram (generic TDE pattern)
@@ -1558,6 +1593,57 @@ sequenceDiagram
     DB-->>Test: success
     Test->>DB: verify data readable with TDE key
     DB-->>Test: plaintext confirmed
+```
+
+### `test:interop:scylladb`
+
+[Task](interop/scylladb): accepts `--variant fips|non-fips` (default `fips`) and `--link static|dynamic`. It builds the KMS with the `insecure` feature (the `test_data/configs/server/auth/cert.toml` fixture sets `google_cse_disable_tokens_validation`), starts it on two free ports (HTTPS and KMIP socket, mTLS), then starts the `scylladb` image of `docker-compose.yml` (`scylladb/scylla`) with `kmserver.acme.com` mapped to the Docker host. It first writes a secret with no encryption configured and asserts the greps see it in the commitlog and the SSTables (control). It then configures the KMS as `kmip_hosts` entry and as `system_info_encryption` key provider, restarts, creates a table `WITH scylla_encryption_options` using the `KmipKeyProviderFactory` plus an unencrypted control table, and asserts: a key was created in the KMS (`Create`), the secret is absent from the commitlog and from the SSTables of the encrypted table but present in those of the control table, the encrypted table is readable after a restart that fetches the key again (`Get`, `GetAttributes`), and the node refuses to start (`Startup failed ... Connection refused`) once the KMS is stopped.
+
+```mermaid
+sequenceDiagram
+    participant Task as scylladb task
+    participant KMS as Cosmian KMS
+    participant DB as ScyllaDB
+
+    Task->>KMS: build with insecure feature and start with mTLS fixture
+    Task->>DB: docker run, write control secret
+    DB-->>Task: secret visible in commitlog and SSTable
+    Task->>DB: add kmip_hosts and system_info_encryption, restart
+    DB->>KMS: KMIP Locate, Create, Activate
+    Task->>DB: create encrypted table, insert secret
+    DB-->>Task: no secret in commitlog or encrypted SSTable
+    Task->>DB: restart and read
+    DB->>KMS: KMIP Locate, Get, GetAttributes
+    DB-->>Task: encrypted table readable
+    Task->>KMS: stop
+    Task->>DB: restart and read
+    DB-->>Task: key unreachable, table not served
+    Task->>DB: remove container
+```
+
+### `test:interop:percona-pg-tde`
+
+[Task](interop/percona-pg-tde): accepts `--variant fips|non-fips` (default `fips`) and `--link static|dynamic`. It builds the KMS with the `insecure` feature (the `test_data/configs/server/auth/cert.toml` fixture sets `google_cse_disable_tokens_validation`), starts it on two free ports (HTTPS and KMIP socket, mTLS), then starts the `percona-pg-tde` image of `docker-compose.yml` (`percona/percona-distribution-postgresql:17`) with `kmserver.acme.com` mapped to the Docker host. Inside the container it runs `initdb`, registers the KMS as a `pg_tde` KMIP key provider, creates a principal key and asserts: the principal key reached the KMS (`Register`), `tde_heap` is encrypted on disk while a control `heap` table is not, the table is readable after a restart that re-fetches the key (`Get` + `GetAttributes`), and the table is unreadable once the KMS is stopped. The exit trap stops the KMS and removes the container. The captured `pg_tde` 2.2 requests are replayed by the Rust test `test_postgres_pg_tde_2_2` (`crate/server/src/tests/ttlv_tests/integrations/postgres.rs`).
+
+```mermaid
+sequenceDiagram
+    participant Task as percona-pg-tde task
+    participant KMS as Cosmian KMS
+    participant PG as PostgreSQL 17 with pg_tde
+
+    Task->>KMS: build with insecure feature and start with mTLS fixture
+    Task->>PG: docker run, initdb, start
+    Task->>PG: add KMIP key provider, create principal key
+    PG->>KMS: KMIP Locate, Register
+    Task->>PG: create tde_heap and control heap tables
+    PG-->>Task: tde file has no plaintext, control file has it
+    Task->>PG: restart
+    PG->>KMS: KMIP Locate, Get, GetAttributes
+    PG-->>Task: encrypted table readable
+    Task->>KMS: stop
+    Task->>PG: restart and read
+    PG-->>Task: key unreachable, table not served
+    Task->>PG: remove container
 ```
 
 ---
@@ -1847,7 +1933,7 @@ sequenceDiagram
 - **Prerequisites:** vendor library and configuration installed by `.github/reusable_scripts/prepare_<model>.sh`, plus `PROTECCIO_PASSWORD`/`PROTECCIO_SLOT` or `CRYPT2PAY_PASSWORD` (and `OVPN_CONF` when Crypt2pay is reachable only over OpenVPN; locally `~/.cosmian/<model>.sh` is sourced when present). Image-loading unit checks run without a cluster or HSM via `python3 .mise/scripts/test/k8s/test_k8s_hsm_images.py`.
 - **Checks:** (1) builds the vendor client image in Minikube, creates config/password Secrets and installs `charts/cosmian-kms` (`ghcr.io/cosmian/kms-fips` with FIPS `/version` assertion or `ghcr.io/cosmian/kms`); (2) creates an `hsm::<slot>::…` AES key via `ckms` in the KMS pod and round-trips AES-GCM (non-FIPS) or AES-CBC plus expected AES-GCM rejection (FIPS); (3) on Crypt2pay, deletes the pod and decrypts again through the PVC-persisted objects directory; (4) destroys the HSM key even on failure.
 - The FIPS test expects GCM rejection because these vendor clients do not supply the required HSM-generated IV; the CBC round trip checks deployment only and is not an application encryption recommendation.
-- **In CI:** runs in the `test-k8s-hsm` job of `.github/workflows/packaging-docker.yml` (`--local-image` from `nix-docker-image`). It shares each HSM's concurrency group with the `hsm:*` legs of `.github/workflows/test_all.yml`.
+- **In CI:** runs in the `test-k8s-hsm` job of `.github/workflows/packaging-docker.yml` (`--local-image` from `nix-docker-image`). It shares each HSM's concurrency group with the `hsm:*` legs of `.github/workflows/test-all.yml`.
 
 #### Architecture Overview
 
@@ -1907,7 +1993,7 @@ sequenceDiagram
 
 **Auth Verifier login:** `test:ui:auth` loads the paired `test_data/configs/auth_verifier/ui_auth.toml` and `test_data/configs/server/auth/ui_auth.toml` fixtures. It uses the Auth Verifier admin API to provision realm `kms` and user `kms-user` (`change_me`, test only), then exercises UI and Rust login flows as that non-admin user. Admin-realm tokens are never used to authenticate to KMS.
 
-**Windows standard E2E:** `test_ui.ps1` disables the embedded UI for the test KMS. Vite serves the UI and exercises the fallback menu when `/ui/config` is absent, regardless of local KMS installations.
+**Windows standard E2E:** `test_ui.ps1` disables the embedded UI for the test KMS. Vite serves the UI and exercises the fallback menu when `/ui/config` is absent, regardless of local KMS installations. It installs the UI dependencies with `--package-import-method=copy`: hardlinked `node_modules` files resolve to the pnpm store path under TypeScript's native realpath on ReFS volumes (TS6231).
 
 **SAML single sign-on:** `test:ui:saml` (also run by `test:ui`; also available standalone; needs Docker with Docker Hub access, Nix, and the `authentication` submodule). It starts Keycloak (SAML IdP) and nginx in Docker on one HTTPS origin (`https://localhost:8443`) with `.mise/scripts/test/ui/saml_sso/stack.sh`, runs the Auth Verifier SAML build (SAML SP) on the host with `cargo run -p auth_verifier --features saml` inside the authentication repo's own `nix-shell` (it provides xmlsec; the first run builds it and takes several minutes), runs the KMS on the host, and drives the whole browser flow with Playwright (`ui/tests/e2e-saml/`). It checks the IdP login, the `_ea_` cookie attributes, KMIP calls authenticated by the cookie (owner = SAML user), the content-type CSRF guard, rejection of another realm's session, and logout revocation. Fixed host ports: 8443, 8444, 9443, 9998.
 
@@ -1980,7 +2066,7 @@ sequenceDiagram
 
 ## 13. Docker, Helm & Packaging
 
-**Tasks:** `test:pkg:docker`, `test:db:upgrade`, `test:k8s:helm`, `test:k8s:kms-image`, `test:k8s:operator-image`, `test:k8s:csi-provider-image`
+**Tasks:** `test:pkg:docker`, `test:pkg:docker-scan`, `test:db:upgrade`, `test:k8s:helm`, `test:k8s:kms-image`, `test:k8s:operator-image`, `test:k8s:csi-provider-image`
 
 The Kubernetes image and live-HSM smoke deployments also explicitly set `kms.insecureAllowUnauthenticated=true`; the image and chart do not opt in by default. The Alpine package smoke script ([`test_alpine_musl.sh`](../../scripts/test/pkg/test_alpine_musl.sh)) passes `KMS_INSECURE_ALLOW_UNAUTHENTICATED=true` to its temporary container, whose published port is loopback-only.
 
@@ -1989,6 +2075,8 @@ The Kubernetes image and live-HSM smoke deployments also explicitly set `kms.ins
 **Description:** Docker image smoke tests. Does **not** build an image: it exports `KMS_TLS_CONFIG_FLAVOR` (`fips` or `non_fips`, derived from `--variant`) and runs `.mise/scripts/test/pkg/test_docker_image.sh`, which starts the already-built and already-loaded image named by `DOCKER_IMAGE_NAME` through `docker compose -f .mise/scripts/docker-compose.yml up -d --wait`, probes TLS with `openssl s_client`, drives the stack with `ckms` (run through `cargo run -p ckms`), and checks the FIPS/non-FIPS variant reported by `/version`. The image itself is produced beforehand (Nix build via `mise run build:docker --load`, or the packaging CI workflow).
 
 The no-config and non-root smoke containers explicitly set `KMS_INSECURE_ALLOW_UNAUTHENTICATED=true`. A configuration file (`-c`/`COSMIAN_KMS_CONF`) ignores environment variables, so the config-based services and scripts carry `insecure_allow_unauthenticated = true` under `[http]` instead: the `bench_helpers.sh` servers in their generated TOML, `test_xks.sh` via the `test_data/aws_xks/aws_xks.toml` fixture, and `kms-with-conf` in a temporary copy of the shipped `pkg/kms.toml` made by `test_docker_image.sh`. Other no-auth compose services use development opt-ins in their `test_data` fixtures; authenticated services retain their authentication.
+
+The Oracle TDE step first pulls the Oracle Database image with `retry` (6 attempts, 30 s steps) because `container-registry.oracle.com` intermittently answers 502; `kms-oracle` uses the already-loaded local image and is never pulled.
 
 #### Architecture Overview
 
@@ -2035,6 +2123,34 @@ sequenceDiagram
     KMS-->>Script: HTTP 200 + version JSON
     Script->>KMS: assert FIPS or non-FIPS build in /version
     Script->>Compose: load balancer shutdown + Oracle TDE HSM tests
+```
+
+### `test:pkg:docker-scan`
+
+**Description:** Vulnerability scan of an already-loaded KMS image. Flags: `--variant fips|non-fips` and `-i/--image` (env `DOCKER_IMAGE_NAME`, an image in the local Docker daemon). [`scan_docker_image.sh`](../../scripts/test/pkg/scan_docker_image.sh) builds `image-scan-tools` (Syft and Grype) with `nix-build`, writes the image SBOM (SPDX and CycloneDX) to `target/image-scan/<variant>/`, then runs Grype on that SBOM and on `Cargo.lock` and `ui/pnpm-lock.yaml` (the Rust crates and the Web UI bundle are compiled into the image, where Syft cannot see them). It fails on any fixable finding of severity `GRYPE_FAIL_ON` or above (default `high`), minus the matches marked `not_affected` or `fixed` in `sbom/openvex.json`.
+
+The Grype vulnerability database comes from `grype.anchore.io`, which intermittently times out. It is fetched once with `grype db update` (5 attempts, 15 s steps) before the scans; the task fails if it never downloads, and the three scans then run with `GRYPE_DB_AUTO_UPDATE=false`.
+
+#### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    participant Task as docker-scan task
+    participant Script as scan script
+    participant Syft as Syft
+    participant Grype as Grype
+
+    Task->>Script: run (DOCKER_IMAGE_NAME, VARIANT)
+    Script->>Script: nix-build image-scan-tools
+    Script->>Grype: db update (up to 5 attempts)
+    Grype-->>Script: vulnerability database downloaded
+    Script->>Syft: scan docker image
+    Syft-->>Script: SPDX and CycloneDX SBOMs
+    Script->>Grype: scan the image SBOM
+    Script->>Grype: scan Cargo.lock
+    Script->>Grype: scan ui/pnpm-lock.yaml
+    Grype-->>Script: findings (fixable, at or above GRYPE_FAIL_ON, minus VEX)
+    Script-->>Task: exit non-zero if any scan found something
 ```
 
 ---
@@ -2245,7 +2361,7 @@ sequenceDiagram
 - Default: every release >= 5.9.0 (Docker images `ghcr.io/cosmian/kms-fips:<ver>` in `fips` mode, `ghcr.io/cosmian/kms:<ver>` in `non-fips` mode) is upgraded to this branch's cargo-built server (`--old-version all`). `--old-version nightly` tests `5.9.0`, the latest release (`N-1`) and 2 deterministic round-robin middle releases.
 - `--new-image` (or `DOCKER_IMAGE_NAME`) replaces the branch build by a candidate Docker image.
 - `--old-kms <path>` replaces the release images by one local binary (>= 5.17.0); with `--new-kms` this is the SQLite upgrade/downgrade proof of `/kms-db-compat`.
-- 4 phases per cell: seed the old server, verify on the candidate (plus mutation), verify after a candidate restart, verify the untouched cold backup with the old server. For old releases >= 5.30.0, a `compatible-rollback` phase runs between the candidate restart and the restore: the old server starts on the candidate-written database and must serve it unchanged (patch rollback inside the compatibility window).
+- 4 phases per cell: seed the old server, verify on the candidate (plus mutation), verify after a candidate restart, verify the untouched cold backup with the old server. For old releases >= `MIN_COMPATIBLE_VERSION` (parsed from `crate/server_database/src/stores/migrate.rs`; currently 5.30.0), a `compatible-rollback` phase runs between the candidate restart and the restore: the old server starts on the candidate-written database and must serve it unchanged (patch rollback inside the compatibility window).
 - With `ckms` (always, in the task), each cell also creates an AES-256 key encryption key (`upgrade-gate-kek`) on the old server, restarts it with that KEK configured (the `key_encryption_key` positional argument) and fills it again (`populate-kek`), so those objects are wrapped at rest. The candidate, its restart and the restore-phase old server all run with the same KEK, and verify those objects; the candidate also creates KEK-wrapped objects (`populate-new`). Exporting a wrapped private key in a requested format is refused by every release, so those Get/Export calls are recorded as SKIP.
 - Release images before 5.17.0 only accept a PKCS#12 server identity; Redis releases before 5.29.0 may leave a Findex tag that the stored record lost, which `populate_db.sh verify --legacy-locate` tolerates.
 - Redis-findex databases written before 5.12.0 are refused by design and skipped.

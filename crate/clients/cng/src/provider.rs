@@ -19,8 +19,10 @@ use std::{path::PathBuf, sync::Arc};
 
 use cosmian_logger::error;
 use windows_sys::Win32::Security::Cryptography::{
-    BCryptBufferDesc, NCRYPT_ALLOW_EXPORT_FLAG, NCRYPT_ALLOW_PLAINTEXT_EXPORT_FLAG,
-    NCRYPT_IMPL_SOFTWARE_FLAG, NCryptAlgorithmName, NCryptKeyName,
+    BCRYPT_OAEP_PADDING_INFO, BCRYPT_PAD_OAEP, BCRYPT_PAD_PKCS1, BCRYPT_PAD_PSS,
+    BCRYPT_PKCS1_PADDING_INFO, BCRYPT_PSS_PADDING_INFO, BCryptBufferDesc, NCRYPT_ALLOW_EXPORT_FLAG,
+    NCRYPT_ALLOW_PLAINTEXT_EXPORT_FLAG, NCRYPT_IMPL_SOFTWARE_FLAG, NCryptAlgorithmName,
+    NCryptKeyName,
 };
 
 /// Convert a Win32 `DWORD` size to `usize` (lossless on every Windows target).
@@ -39,37 +41,6 @@ fn property_u32(input: &[u8]) -> Option<u32> {
 const NCRYPT_SIGN_OPERATION: u32 = 0x0000_0001;
 const NCRYPT_DECRYPT_OPERATION: u32 = 0x0000_0002;
 const NCRYPT_ENCRYPT_OPERATION: u32 = 0x0000_0004;
-
-// CNG padding flag constants
-const BCRYPT_PAD_PKCS1: u32 = 0x0000_0002;
-const BCRYPT_PAD_OAEP: u32 = 0x0000_0004;
-const BCRYPT_PAD_PSS: u32 = 0x0000_0008;
-
-// ─── Padding info structures (not provided by windows-sys) ───────────────────
-
-/// `BCRYPT_PKCS1_PADDING_INFO` — passed for PKCS#1 v1.5 sign/verify.
-/// Layout: { LPCWSTR pszAlgId; }
-#[repr(C)]
-struct BcryptPkcs1PaddingInfo {
-    psz_alg_id: *const u16,
-}
-
-/// `BCRYPT_PSS_PADDING_INFO` — passed for PSS sign/verify.
-/// Layout: { LPCWSTR pszAlgId; ULONG cbSalt; }
-#[repr(C)]
-struct BcryptPssPaddingInfo {
-    psz_alg_id: *const u16,
-    cb_salt: u32,
-}
-
-/// `BCRYPT_OAEP_PADDING_INFO` — passed for OAEP encrypt/decrypt.
-/// Layout: { LPCWSTR pszAlgId; PUCHAR pbLabel; ULONG cbLabel; }
-#[repr(C)]
-struct BcryptOaepPaddingInfo {
-    psz_alg_id: *const u16,
-    _pb_label: *const u8,
-    _cb_label: u32,
-}
 
 use crate::{
     backend,
@@ -707,9 +678,9 @@ unsafe extern "system" fn sign_hash(
             let (alg, salt) = if pv_padding_info.is_null() {
                 (None, Some(i32::try_from(hash.len()).unwrap_or(0)))
             } else {
-                let info = unsafe { &*(pv_padding_info.cast::<BcryptPssPaddingInfo>()) };
-                let alg = unsafe { parse_hash_alg_from_wide(info.psz_alg_id) };
-                (alg, Some(i32::try_from(info.cb_salt).unwrap_or(0)))
+                let info = unsafe { &*(pv_padding_info.cast::<BCRYPT_PSS_PADDING_INFO>()) };
+                let alg = unsafe { parse_hash_alg_from_wide(info.pszAlgId) };
+                (alg, Some(i32::try_from(info.cbSalt).unwrap_or(0)))
             };
             let alg = alg.unwrap_or_else(|| hash_alg_from_digest_len(hash.len()));
             (Some(PaddingMethod::PSS), alg, salt)
@@ -719,8 +690,8 @@ unsafe extern "system" fn sign_hash(
             let alg = if pv_padding_info.is_null() {
                 None
             } else {
-                let info = unsafe { &*(pv_padding_info.cast::<BcryptPkcs1PaddingInfo>()) };
-                unsafe { parse_hash_alg_from_wide(info.psz_alg_id) }
+                let info = unsafe { &*(pv_padding_info.cast::<BCRYPT_PKCS1_PADDING_INFO>()) };
+                unsafe { parse_hash_alg_from_wide(info.pszAlgId) }
             };
             let alg = alg.unwrap_or_else(|| hash_alg_from_digest_len(hash.len()));
             (Some(PaddingMethod::PKCS1v15), alg, None)
@@ -775,9 +746,9 @@ unsafe extern "system" fn verify_signature(
             let (alg, salt) = if pv_padding_info.is_null() {
                 (None, Some(i32::try_from(hash.len()).unwrap_or(0)))
             } else {
-                let info = unsafe { &*(pv_padding_info.cast::<BcryptPssPaddingInfo>()) };
-                let alg = unsafe { parse_hash_alg_from_wide(info.psz_alg_id) };
-                (alg, Some(i32::try_from(info.cb_salt).unwrap_or(0)))
+                let info = unsafe { &*(pv_padding_info.cast::<BCRYPT_PSS_PADDING_INFO>()) };
+                let alg = unsafe { parse_hash_alg_from_wide(info.pszAlgId) };
+                (alg, Some(i32::try_from(info.cbSalt).unwrap_or(0)))
             };
             let alg = alg.unwrap_or_else(|| hash_alg_from_digest_len(hash.len()));
             (Some(PaddingMethod::PSS), alg, salt)
@@ -786,8 +757,8 @@ unsafe extern "system" fn verify_signature(
             let alg = if pv_padding_info.is_null() {
                 None
             } else {
-                let info = unsafe { &*(pv_padding_info.cast::<BcryptPkcs1PaddingInfo>()) };
-                unsafe { parse_hash_alg_from_wide(info.psz_alg_id) }
+                let info = unsafe { &*(pv_padding_info.cast::<BCRYPT_PKCS1_PADDING_INFO>()) };
+                unsafe { parse_hash_alg_from_wide(info.pszAlgId) }
             };
             let alg = alg.unwrap_or_else(|| hash_alg_from_digest_len(hash.len()));
             (Some(PaddingMethod::PKCS1v15), alg, None)
@@ -853,8 +824,8 @@ unsafe extern "system" fn encrypt(
             let alg = if pv_padding_info.is_null() {
                 None
             } else {
-                let info = unsafe { &*(pv_padding_info.cast::<BcryptOaepPaddingInfo>()) };
-                unsafe { parse_hash_alg_from_wide(info.psz_alg_id) }
+                let info = unsafe { &*(pv_padding_info.cast::<BCRYPT_OAEP_PADDING_INFO>()) };
+                unsafe { parse_hash_alg_from_wide(info.pszAlgId) }
             };
             (
                 PaddingMethod::OAEP,
@@ -905,8 +876,8 @@ unsafe extern "system" fn decrypt(
             let alg = if pv_padding_info.is_null() {
                 None
             } else {
-                let info = unsafe { &*(pv_padding_info.cast::<BcryptOaepPaddingInfo>()) };
-                unsafe { parse_hash_alg_from_wide(info.psz_alg_id) }
+                let info = unsafe { &*(pv_padding_info.cast::<BCRYPT_OAEP_PADDING_INFO>()) };
+                unsafe { parse_hash_alg_from_wide(info.pszAlgId) }
             };
             (
                 PaddingMethod::OAEP,

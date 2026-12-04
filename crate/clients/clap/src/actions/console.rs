@@ -1,5 +1,6 @@
-use std::{collections::HashMap, io::Write, str::FromStr};
+use std::{collections::HashMap, io::Write};
 
+use clap::ValueEnum;
 use cosmian_kms_client::{
     kmip_2_1::{kmip_attributes::Attribute, kmip_types::UniqueIdentifier},
     reexport::cosmian_kms_access::access::{
@@ -9,35 +10,24 @@ use cosmian_kms_client::{
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{
-    cli_bail,
-    error::{KmsCliError, result::KmsCliResult},
-};
+use crate::{cli_error, error::result::KmsCliResult};
 
 pub const COSMIAN_KMS_CLI_FORMAT: &str = "COSMIAN_KMS_CLI_FORMAT";
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum OutputFormat {
     Text,
     Json,
     Quiet,
 }
 
-impl FromStr for OutputFormat {
-    type Err = KmsCliError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value.to_lowercase().as_str() {
-            "json" => Ok(Self::Json),
-            "text" => Ok(Self::Text),
-            "quiet" => Ok(Self::Quiet),
-            _ => {
-                cli_bail!(
-                    "Invalid output format: {value}. Supported values are: json, text, quiet"
-                );
-            }
-        }
-    }
+/// The output format selected by `COSMIAN_KMS_CLI_FORMAT` (text when unset).
+fn output_format(variable: Option<&str>) -> KmsCliResult<OutputFormat> {
+    variable.map_or(Ok(OutputFormat::Text), |value| {
+        <OutputFormat as ValueEnum>::from_str(value, true).map_err(|_e| {
+            cli_error!("Invalid output format: {value}. Supported values are: json, text, quiet")
+        })
+    })
 }
 
 #[derive(Serialize, Default)]
@@ -131,10 +121,7 @@ impl Stdout {
     pub fn write(&self) -> KmsCliResult<()> {
         let mut out = std::io::stdout().lock();
         // Check if the output format should be JSON
-        let output_format = match std::env::var(COSMIAN_KMS_CLI_FORMAT) {
-            Ok(output_format_var_env) => output_format_var_env.parse::<OutputFormat>()?,
-            Err(_) => OutputFormat::Text,
-        };
+        let output_format = output_format(std::env::var(COSMIAN_KMS_CLI_FORMAT).ok().as_deref())?;
 
         match output_format {
             OutputFormat::Text => {
@@ -219,5 +206,31 @@ impl Stdout {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::{OutputFormat, output_format};
+
+    #[test]
+    fn output_format_is_case_insensitive() {
+        assert!(matches!(output_format(None), Ok(OutputFormat::Text)));
+        assert!(matches!(
+            output_format(Some("JSON")),
+            Ok(OutputFormat::Json)
+        ));
+        assert!(matches!(
+            output_format(Some("Quiet")),
+            Ok(OutputFormat::Quiet)
+        ));
+    }
+
+    #[test]
+    fn unknown_output_format_is_rejected() {
+        assert_eq!(
+            output_format(Some("xml")).unwrap_err().to_string(),
+            "Invalid output format: xml. Supported values are: json, text, quiet"
+        );
     }
 }

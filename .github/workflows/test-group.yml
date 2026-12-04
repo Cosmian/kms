@@ -85,7 +85,7 @@ jobs:
     name: >-
       ${{ fromJSON(format('{{"no-nix":"No Nix - {0} - sqlite - {1}","cloud":"Test cloud ({1})","xks-remote":"AWS XKS — remote server","pki-macos":"Test
       pki (macOS)","windows-cargo-test":"windows - cargo test","windows-ui":"windows - UI E2E tests","windows-cng-ksp":"windows - CNG KSP integration tests","windows-hsm-idemia":"windows
-      - HSM tests (Idemia SPHERE simulator, {1})","windows-est":"windows - EST interoperability tests","build-documentation":"Build documentation","forward-proxy":"forward
+      - HSM tests (Idemia SPHERE simulator, {1})","windows-est":"windows - EST interoperability tests","windows-ekm-sql-server":"windows - EKM SQL Server integration tests","build-documentation":"Build documentation","forward-proxy":"forward
       proxy","cargo-clippy":"Cargo clippy","cargo-machete":"Cargo machete","cargo-publish-dry-run":"Cargo publish - dry run"}}', inputs.runner, inputs.variant))[inputs.suite]
       || format('Test {0}{1}', inputs.suite, inputs.variant != '' && format(' ({0})', inputs.variant) || '') }}
     runs-on: ${{ inputs.runner }}
@@ -102,29 +102,29 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - uses: ./.github/actions/install-rust
+      - uses: ./.github/actions/setup/install-rust
         if: inputs.setup != 'nix' || inputs.suite == 'xks-remote'
 
-      - uses: ./.github/actions/cache-openssl-buildrs
+      - uses: ./.github/actions/setup/cache-openssl-buildrs
         if: inputs.setup != 'windows' && inputs.suite != 'cargo-machete' && inputs.suite != 'build-documentation'
         with:
           variant: ${{ inputs.variant || 'non-fips' }}
 
-      - uses: ./.github/actions/setup-nix-mise
+      - uses: ./.github/actions/setup/setup-nix-mise
         if: inputs.setup == 'nix'
         with:
           cleanup-runner: 'true'
           dev-shell-cache: 'true'
 
-      - uses: ./.github/actions/install-mise
+      - uses: ./.github/actions/setup/install-mise
         if: inputs.setup == 'plain'
 
-      - uses: ./.github/actions/windows-vs-ninja
+      - uses: ./.github/actions/windows/vs-ninja
         if: inputs.setup == 'windows'
 
       - name: Build static OpenSSL
         if: inputs.setup == 'windows'
-        uses: ./.github/actions/build-static-openssl
+        uses: ./.github/actions/windows/build-static-openssl
 
       - if: startsWith(inputs.suite, 'db:')
         uses: ./.github/actions/legs/db
@@ -159,8 +159,6 @@ jobs:
           PROTECCIO_SLOT: ${{ secrets.PROTECCIO_SLOT }}
           CRYPT2PAY_PASSWORD: ${{ secrets.CRYPT2PAY_PASSWORD }}
           OVPN_CONF: ${{ secrets.OVPN_CONF }}
-          # Lets mise install tools from GitHub releases without the unauthenticated rate limit.
-          GITHUB_TOKEN: ${{ github.token }}
           TEST_SKIP_LEAVES: ${{ inputs.skip }}
           SUITE: ${{ inputs.suite }}
           VARIANT: ${{ inputs.variant }}
@@ -241,3 +239,6 @@ jobs:
 
       - if: inputs.suite == 'windows-est'
         uses: ./.github/actions/legs/windows-est
+
+      - if: inputs.suite == 'windows-ekm-sql-server'
+        uses: ./.github/actions/legs/windows-ekm-sql-server

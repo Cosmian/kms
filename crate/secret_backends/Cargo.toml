@@ -22,6 +22,7 @@ cosmian_kmip = { workspace = true }
 hex = { workspace = true }
 openssl = { workspace = true }
 reqwest = { workspace = true, features = ["json", "native-tls"] }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true, features = ["formatting", "macros"] }

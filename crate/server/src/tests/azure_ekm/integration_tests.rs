@@ -909,7 +909,7 @@ async fn test_metadata_follows_rekey_rsa_key_pair() -> KResult<()> {
         .await?;
 
     let metadata_modulus = |key: String, user: UserId| {
-        let kms = Data::new(kms.clone());
+        let kms = Data::from(kms.clone());
         async move {
             let response = get_key_metadata_handler(key, user, kms).await?;
             assert!(

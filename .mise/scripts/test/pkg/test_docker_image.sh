@@ -286,6 +286,11 @@ docker compose -f "$COMPOSE_FILE" --profile oracle down --remove-orphans || true
 rm -rf .mise/scripts/oracle/cosmian-kms
 mkdir -p .mise/scripts/oracle/cosmian-kms
 
+# container-registry.oracle.com intermittently answers 502 (all four docker jobs of Packaging run
+# 46780117154 failed on it): pull with a long backoff (6 attempts, 30..150 s) so that `up --wait`
+# below does not fail on a transient registry error. `kms-oracle` is the local image, never pulled.
+RETRY_ATTEMPTS=6 RETRY_DELAY=30 retry docker compose -f "$COMPOSE_FILE" --profile oracle pull oracle
+
 docker compose -f "$COMPOSE_FILE" --profile oracle up -d --wait
 
 # Copy the Cosmian PKCS#11 library from the KMS image into Oracle

@@ -9,7 +9,7 @@ jobs:
   windows-package:
     permissions:
       contents: read
-    uses: ./.github/workflows/build_windows.yml
+    uses: ./.github/workflows/packaging-windows.yml
     with:
       archive-name: windows
     secrets:
@@ -20,7 +20,7 @@ jobs:
   windows-package-fips:
     permissions:
       contents: read
-    uses: ./.github/workflows/build_windows.yml
+    uses: ./.github/workflows/packaging-windows.yml
     with:
       archive-name: windows-fips
       variant: fips
@@ -29,7 +29,7 @@ jobs:
       AZURE_CLIENT_ID_POC: ${{ secrets.AZURE_CLIENT_ID_POC }}
       AZURE_CLIENT_SECRET_POC: ${{ secrets.AZURE_CLIENT_SECRET_POC }}
 
-  # Not inside build_windows.yml: a job of a called workflow does not receive the `package-publish` environment secret
+  # Not inside packaging-windows.yml: a job of a called workflow does not receive the `package-publish` environment secret
   # (the caller's explicit `secrets:` map is all it sees), so the upload runs here, in a top-level job.
   publish-windows-release:
     name: ${{ matrix.archive-name }} - publish assets
@@ -63,7 +63,7 @@ jobs:
         run: find "${RUNNER_TEMP}/package-artifacts" -maxdepth 3 -type f -print
 
       - name: Push installers to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -73,12 +73,12 @@ jobs:
             ${{ matrix.variant == 'non-fips' && format('{0}/package-artifacts/**/cosmian-kms-cli*.exe', runner.temp) || '' }}
 
       - name: Publish GitHub Release assets
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        if: startsWith(github.ref, 'refs/tags/') && matrix.variant == 'non-fips'
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           files: |
             ${{ runner.temp }}/package-artifacts/cosmian-kms-server*.exe
-            ${{ matrix.variant == 'non-fips' && format('{0}/package-artifacts/cosmian-kms-cli*.exe', runner.temp) || '' }}
+            ${{ runner.temp }}/package-artifacts/cosmian-kms-cli*.exe
             ./nix/signing-keys/cosmian-kms-public.asc
 
   docker:
@@ -111,7 +111,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/setup-nix-mise
+      - uses: ./.github/actions/setup/setup-nix-mise
         with:
           cleanup-runner: ${{ runner.os == 'Linux' }}
           extra-nix-config: http-connections = 8
@@ -184,16 +184,12 @@ jobs:
           name: ${{ matrix.features }}_${{ matrix.link }}_${{ matrix.runner }}-release
           path: ${{ runner.temp }}/a
 
-      - name: Import GPG key
-        uses: ./.github/actions/import-gpg-key
+      - name: Sign packages
+        uses: ./.github/actions/release/sign-artifacts
         with:
+          directory: ${{ runner.temp }}/a
           gpg-private-key: ${{ secrets.GPG_SIGNING_KEY }}
           passphrase: ${{ secrets.GPG_SIGNING_KEY_PASSPHRASE }}
-
-      - name: Sign packages
-        run: bash .mise/scripts/package/sign_artifacts.sh "${RUNNER_TEMP}/a"
-        env:
-          GPG_SIGNING_KEY_PASSPHRASE: ${{ secrets.GPG_SIGNING_KEY_PASSPHRASE }}
 
       - name: Upload signed packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -210,7 +206,7 @@ jobs:
     secrets: inherit
 
   # Alpine apk pipeline. No `needs:`: it runs in parallel with the glibc
-  # packages (musl vendor hashes are independent of nix-update-hashes.yml).
+  # packages (musl vendor hashes are independent of generated-nix-hashes.yml).
   # Called here so that every packaging.yml run also runs packaging-apk.yml.
   apk:
     permissions:
@@ -299,7 +295,7 @@ jobs:
           } >>"$GITHUB_OUTPUT"
 
       - name: Push to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -307,8 +303,8 @@ jobs:
           files: ${{ steps.upload-set.outputs.files }}
 
       - name: Publish GitHub Release assets
-        if: startsWith(github.ref, 'refs/tags/') && matrix.link == 'static' && matrix.package-type != 'pkcs11-zip'
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        if: startsWith(github.ref, 'refs/tags/') && matrix.link == 'static' && matrix.package-type != 'pkcs11-zip' && matrix.features == 'non-fips'
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           files: |
             ${{ runner.temp }}/package-artifacts/result-${{ matrix.package-type }}-${{ matrix.features }}-${{ matrix.link }}/cosmian-kms-server*
@@ -316,12 +312,26 @@ jobs:
             ./nix/signing-keys/cosmian-kms-public.asc
 
       - name: Publish GitHub Release assets (pkcs11-zip)
-        if: startsWith(github.ref, 'refs/tags/') && matrix.link == 'static' && matrix.package-type == 'pkcs11-zip'
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        if: startsWith(github.ref, 'refs/tags/') && matrix.link == 'static' && matrix.package-type == 'pkcs11-zip' && matrix.features == 'non-fips'
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           files: |
             ${{ runner.temp }}/package-artifacts/result-pkcs11-zip-${{ matrix.features }}-${{ matrix.link }}/cosmian-pkcs11-*
             ./nix/signing-keys/cosmian-kms-public.asc
+
+  # Release baseline: benchmark the just-published server .deb and publish its report under
+  # kms/<tag>/benchmarks/ckms_bench/, which the nightly develop benchmark then compares against.
+  benchmark:
+    permissions:
+      contents: read
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: publish-release
+    uses: ./.github/workflows/perf-benchmark.yml
+    with:
+      server_version: ${{ github.ref_name }}
+      benchmark: software
+      variant: non-fips
+    secrets: inherit
 
   publish-sbom:
     if: |
@@ -360,7 +370,7 @@ jobs:
           path: ${{ runner.temp }}/package-artifacts/sbom
 
       - name: Push SBOM (server) to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -368,7 +378,7 @@ jobs:
           files: ${{ runner.temp }}/package-artifacts/sbom/server/${{ matrix.features }}/${{ matrix.link }}/*
 
       - name: Push SBOM (ckms) to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -377,7 +387,7 @@ jobs:
 
       - name: Push OpenVEX to package.cosmian.com
         if: matrix.features == 'fips' && matrix.link == 'static'
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -436,7 +446,7 @@ jobs:
           path: ${{ runner.temp }}/package-artifacts
 
       - name: Push to package.cosmian.com
-        uses: ./.github/actions/push-package-cosmian
+        uses: ./.github/actions/release/push-package-cosmian
         with:
           known-hosts: ${{ vars.PACKAGE_COSMIAN_SSH_KNOWN_HOSTS }}
           ssh-private-key: ${{ secrets.PACKAGE_COSMIAN_SSH_PRIVATE_KEY }}
@@ -445,7 +455,7 @@ jobs:
 
       - name: Publish GitHub Release asset
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           files: ${{ runner.temp }}/package-artifacts/cosmian-kms-monitoring.zip
 
