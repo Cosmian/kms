@@ -71,7 +71,11 @@ export const DARK_THEME: ThemeConfig = {
         Button: {
             primaryShadow: "none",
             dangerShadow: "none",
-            primaryColor: D.onPrimary,
+            /* Same orange fill as on develop / the light theme logo; ink label keeps >= 4.5:1 */
+            colorPrimary: "#f14611",
+            colorPrimaryHover: "#f97850",
+            colorPrimaryActive: "#f14611",
+            primaryColor: "#1a1a1a",
             dangerColor: D.onPrimary,
         },
         /* Recessed fields: darker than the card so inputs read as interactive, not as static content */
