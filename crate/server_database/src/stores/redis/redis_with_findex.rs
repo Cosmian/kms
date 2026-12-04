@@ -696,7 +696,7 @@ impl RedisWithFindex {
             Some(tags.clone()),
             attributes.clone(),
         );
-        db_object.domain = domain.unwrap_or_default().to_owned();
+        domain.unwrap_or_default().clone_into(&mut db_object.domain);
         // New objects are always live.
         attempt.add_live(1, is_key_type(db_object.object_type));
         match attempt.uids.get_mut(uid) {

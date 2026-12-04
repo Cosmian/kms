@@ -45,9 +45,9 @@ Verification is different: a wrong key yields `Invalid`, never a false `Valid`. 
 
 ## Why the scheduler acts as an HSM admin
 
-A PKCS#11 object has no KMIP owner. The KMS treats the HSM admins as the shared owners of all HSM keys (see [HSM keys and authorization](../../configuration/authorization.md#hsm-keys-and-authorization)), so the scheduler must act as one of them: it takes the first `hsm_admin` entry that is not the wildcard `*`, or `admin`.
+A PKCS#11 object has no KMIP owner. The KMS treats the HSM admins as the shared owners of all HSM keys (see [HSM keys and authorization](../../configuration/authorization/mode1.md#hsm-keys)), so the scheduler must act as one of them: it takes the first `hsm_admin` entry that is not the wildcard `*`, or `admin`.
 
-The scheduler gets no shortcut: it goes through the same `Create` check as a manual re-key, because a rotation creates a key. When `[roles] crypto_officer_users` restricts creation (see [Privileged users](../../configuration/authorization.md#privileged-users)), the scheduler identity must be allowed to create; otherwise every scheduled rotation fails.
+The scheduler gets no shortcut: it goes through the same `Create` check as a manual re-key, because a rotation creates a key. When `[roles] crypto_officer_users` restricts creation (see [Privileged users](../../configuration/authorization/mode1.md#privileged-users)), the scheduler identity must be allowed to create; otherwise every scheduled rotation fails.
 
 ## What a rotation changes on the token
 

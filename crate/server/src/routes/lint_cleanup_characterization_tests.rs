@@ -68,6 +68,7 @@ auth_verifier_accept_invalid_certs = false
 enable = false
 
 [ui_config.ui_oidc_auth]
+ui_oidc_trust_authorization_claims = false
 
 [google_cse_config]
 google_cse_enable = false
@@ -92,6 +93,9 @@ crypto_officer_require_ceremony = false
 
 [aws_xks_config]
 aws_xks_enable = false
+
+[opa]
+opa_mode = "disabled"
 
 [kmip.allowlists]
 

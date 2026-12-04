@@ -41,7 +41,7 @@
             "full.path": "false",
             "jsonType.label": "String",
             "access.token.claim": "true",
-            "id.token.claim": "false",
+            "id.token.claim": "true",
             "userinfo.token.claim": "false"
           }
         },
@@ -56,7 +56,7 @@
             "jsonType.label": "String",
             "multivalued": "false",
             "access.token.claim": "true",
-            "id.token.claim": "false",
+            "id.token.claim": "true",
             "userinfo.token.claim": "false"
           }
         },
@@ -82,6 +82,53 @@
             "jsonType.label": "String",
             "access.token.claim": "true",
             "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "kms-ui",
+      "name": "Cosmian KMS RBAC demo web UI",
+      "description": "Public PKCE client whose ID token supplies administrator-controlled KMS roles and domain.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["https://localhost:9998/ui/callback"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "kms-ui-roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "roles",
+            "full.path": "false",
+            "jsonType.label": "String",
+            "access.token.claim": "false",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "kms-ui-domain",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "domain",
+            "claim.name": "as_rid",
+            "jsonType.label": "String",
+            "multivalued": "false",
+            "access.token.claim": "false",
+            "id.token.claim": "true",
             "userinfo.token.claim": "false"
           }
         }

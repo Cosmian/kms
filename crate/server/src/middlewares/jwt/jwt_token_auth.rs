@@ -318,7 +318,8 @@ mod tests {
     #[test]
     fn blank_email_does_not_override_an_opted_in_spiffe_subject() {
         for email in ["", "   "] {
-            let user_claim = claim(Some(SPIFFE_ID), Some(email));
+            let mut user_claim = svid_claim(SPIFFE_ID);
+            user_claim.email = Some(email.to_owned());
             let user = resolve_authenticated_user(&user_claim, true)
                 .expect("blank email must fall back to the opted-in SPIFFE subject");
             assert_eq!(user.username, UserId::from(SPIFFE_ID));
@@ -348,7 +349,10 @@ mod tests {
             "as_rid": "trusted.example",
         }))
         .expect("valid claims");
-        assert_eq!(auth_server_domain.domain.as_deref(), Some("trusted.example"));
+        assert_eq!(
+            auth_server_domain.domain.as_deref(),
+            Some("trusted.example")
+        );
     }
 
     #[test]

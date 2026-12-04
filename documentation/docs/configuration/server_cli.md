@@ -589,10 +589,10 @@ Options:
           [env: KMS_ANSI_COLORS=]
 
       --crypto-officer-users <CRYPTO_OFFICER_USERS>
-          Users with the Crypto Officer role.
+          Users with the Crypto Officer role (ISO/IEC 19790 "Crypto Officer" / PKCS#11 `CKU_SO`).
 
           May manage key lifecycle (create, import, certify, rekey, activate, revoke, destroy)
-          and access raw key material.
+          and access raw key material (get, export — "key output" per ISO/IEC 19790 §7.4.3).
           When active, gains ownership bypass on all Managed Objects.
           When set, only listed users (plus those explicitly granted the `Create` right) can
           create and import objects.
@@ -602,7 +602,8 @@ Options:
 
           When `true`, users listed in `crypto_officer_users` are candidates only —
           the role is inactive until a KMIP `JoinSplitKey` with all shares tagged
-          `x-cosmian-crypto-officer-ceremony` completes.
+          `x-cosmian-crypto-officer-ceremony` completes
+          (NIST SP 800-57 Part 2 Rev 1 §4.6 split knowledge, XOR n-of-n).
 
       --ceremony-secret <CEREMONY_SECRET>
           Hex-encoded 32-byte secret for ceremony record encryption.
@@ -644,6 +645,28 @@ Options:
           changing the referenced key or the setting.
 
           [env: KMS_CEREMONY_KEY_ID=]
+
+      --ceremony-wrapping-key-id <CEREMONY_WRAPPING_KEY_ID>
+          UID of a KMS symmetric key to use for AES-KW (RFC 5649) wrapping of split-key shares.
+
+          When set, `CreateSplitKey` encrypts each share's raw bytes with this key (AES-128/192/256-KWP)
+          before storing in the database.  `JoinSplitKey` automatically detects the
+          `x-cosmian-share-wrapping-key` vendor attribute on each share and unwraps the bytes before
+          XOR reconstruction.
+
+          The wrapping key must already exist in the KMS object store and must be an AES symmetric key.
+          When the KMS is HSM-backed, this key can be HSM-resident, providing hardware boundary
+          protection equivalent to purpose-built HSM split-key solutions.
+
+          Generate a suitable key before enabling ceremony mode:
+          ```bash
+          ckms sym keys create --id ceremony-wrap-2026 --number-of-bits 256
+          ```
+
+          Rotate by creating a new key, updating this value, and re-running the ceremony
+          (existing wrapped shares require the original key; re-ceremony is mandatory on rotation).
+
+          [env: KMS_CEREMONY_WRAP_KEY_ID=]
 
       --aws-xks-enable
           This setting turns on endpoints handling the AWS XKS feature

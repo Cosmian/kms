@@ -330,6 +330,7 @@ mod tests {
                     client_secret: Some("[client secret]".to_owned()),
                     issuer_url: Some("[issuer url]".to_owned()),
                     logout_url: Some("[logout url]".to_owned()),
+                    trust_authorization_claims: false,
                 },
             },
             google_cse_config: GoogleCseConfig {
@@ -466,6 +467,7 @@ ui_oidc_client_id = "[client id]"
 ui_oidc_client_secret = "[client secret]"
 ui_oidc_issuer_url = "[issuer url]"
 ui_oidc_logout_url = "[logout url]"
+ui_oidc_trust_authorization_claims = false
 
 [google_cse_config]
 google_cse_enable = false

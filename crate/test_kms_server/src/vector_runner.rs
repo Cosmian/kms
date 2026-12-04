@@ -6227,7 +6227,7 @@ ObjectType = "SymmetricKey"
                             // Disable Google CSE: auth/plain.toml enables it, but server
                             // startup tries to create the CSE RSA key as the default user
                             // who has no OPA roles → denied in enforcing/exclusive mode.
-                            cfg.google_cse_config.google_cse_enable = false;
+                            cfg.google_cse_config.enable = false;
                         },
                         crate::TestClientOptions {
                             http: cosmian_kms_client::reexport::cosmian_http_client::HttpClientConfig {
@@ -6278,7 +6278,7 @@ ObjectType = "SymmetricKey"
                             // Disable Google CSE: auth/cert.toml enables it, but the OPA
                             // server startup would try to create the CSE RSA key as the
                             // default user who has no OPA roles → denied in enforcing mode.
-                            cfg.google_cse_config.google_cse_enable = false;
+                            cfg.google_cse_config.enable = false;
                             // The test vector owner uses mTLS cert with CN "owner.client@acme.com".
                             // Cert-auth users carry no JWT roles, so OPA would deny their Create.
                             // Adding the owner as a privileged_user lets the KMS bypass OPA for
@@ -6286,7 +6286,7 @@ ObjectType = "SymmetricKey"
                             cfg.privileged_users = Some(vec!["owner.client@acme.com".to_owned()]);
                             // Disable the socket server to avoid conflicting on the
                             // fixed socket port across concurrent test processes.
-                            cfg.socket_server.socket_server_start = false;
+                            cfg.socket_server.start = false;
                             cfg.db.sqlite_path =
                                 PathBuf::from(format!("/tmp/kms_test_opa_{opa_mode}_denied"));
                             cfg.workspace.root_data_path =
@@ -6733,7 +6733,7 @@ ObjectType = "SymmetricKey"
                             cfg.idp_auth.jwt_auth_provider = None;
                             // Disable Google CSE: startup would create a CSE RSA key as the
                             // default user who has no OPA roles → denied in exclusive/enforcing.
-                            cfg.google_cse_config.google_cse_enable = false;
+                            cfg.google_cse_config.enable = false;
                             // Unique SQLite paths per auth_verifier + mode + jwt combination
                             // so concurrent test suites don't share the same database file.
                             let tag = format!("opa_av_{opa_mode}_{jwt_env}");
@@ -6957,8 +6957,8 @@ ObjectType = "SymmetricKey"
                                 cfg.roles.crypto_officer_users =
                                     Some(vec!["owner.client@acme.com".to_owned()]);
                             }
-                            cfg.google_cse_config.google_cse_enable = false;
-                            cfg.socket_server.socket_server_start = false;
+                            cfg.google_cse_config.enable = false;
+                            cfg.socket_server.start = false;
                             cfg.db.sqlite_path =
                                 PathBuf::from(format!("/tmp/kms_test_opa_{db_tag}"));
                             cfg.workspace.root_data_path =

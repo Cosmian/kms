@@ -1443,7 +1443,7 @@ fn derive_ceremony_keys(
             let mut secret =
                 Zeroizing::new([0_u8; cosmian_kms_server_database::CEREMONY_SECRET_LENGTH]);
             secret.copy_from_slice(&bytes);
-            let keys = CeremonyKeys::derive(&secret);
+            let keys = CeremonyKeys::derive(&secret)?;
             tracing::warn!(
                 "ceremony_secret loaded — ensure the KMS_CEREMONY_SECRET environment \
                  variable is used in production to avoid persisting the secret to disk. \
@@ -1759,9 +1759,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, PaddingMethod, ServerParams,
-        ensure_svid_providers_have_audience, normalized_pg_authority, parse_kek_wrapping_algorithm,
-        resolve_kv_mount, OpaMode, derive_ceremony_keys, resolve_opa_params,
+        AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, OpaMode, PaddingMethod,
+        ServerParams, derive_ceremony_keys, ensure_svid_providers_have_audience,
+        normalized_pg_authority, parse_kek_wrapping_algorithm, resolve_kv_mount,
+        resolve_opa_params,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},

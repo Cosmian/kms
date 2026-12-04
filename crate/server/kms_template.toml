@@ -457,13 +457,14 @@ kv_ttl_check_interval_secs = 30
 #
 # When `true`, users listed in `crypto_officer_users` are candidates only —
 # the role is inactive until a KMIP `JoinSplitKey` with all shares tagged
-# `x-cosmian-crypto-officer-ceremony` completes.
+# `x-cosmian-crypto-officer-ceremony` completes
+# (NIST SP 800-57 Part 2 Rev 1 §4.6 split knowledge, XOR n-of-n).
 crypto_officer_require_ceremony = false
 
-# Users with the Crypto Officer role.
+# Users with the Crypto Officer role (ISO/IEC 19790 "Crypto Officer" / PKCS#11 `CKU_SO`).
 #
 # May manage key lifecycle (create, import, certify, rekey, activate, revoke, destroy)
-# and access raw key material.
+# and access raw key material (get, export — "key output" per ISO/IEC 19790 §7.4.3).
 # When active, gains ownership bypass on all Managed Objects.
 # When set, only listed users (plus those explicitly granted the `Create` right) can
 # create and import objects.
@@ -479,15 +480,10 @@ crypto_officer_require_ceremony = false
 # Generate with: `openssl rand -hex 32`
 # ceremony_secret = ""
 
-# UID of a KMS symmetric key to use as the ceremony record sealing key.
+# UID of a KMS symmetric key to use as the ceremony record sealing key (ADP-26).
 #
-# When set, key material is fetched directly from the KMS object store after database
-# initialization, bypassing KMIP authorization, and used in place of `ceremony_secret`.
-# This enables:
-#   - Key rotation via standard KMIP `ReKey` / `Rotate` operations.
-#   - HSM-backed sealing when the referenced key is HSM-resident.
-#   - Audit trail: each retrieval of the ceremony key is logged.
-#
+# When set, the key material is read once at startup from the KMS object store (a direct
+# database read that bypasses KMIP authorization) and used in place of `ceremony_secret`.
 # The key must exist and be an AES-256 symmetric key (32 bytes of key material): the
 # server refuses to start otherwise. It protects the ceremony records at rest, so keep
 # access to this object restricted to the administrators of the server.

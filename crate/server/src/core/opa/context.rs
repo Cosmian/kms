@@ -37,7 +37,6 @@ pub(crate) fn get_opa_user_context() -> OpaUserContext {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -49,7 +48,11 @@ mod tests {
     #[test]
     fn test_opa_user_context_default_zero_privilege() {
         let ctx = OpaUserContext::default();
-        assert!(ctx.roles.is_empty(), "default roles must be empty");
+        assert_eq!(
+            ctx.roles,
+            Vec::<String>::new(),
+            "default roles must be empty"
+        );
         assert!(ctx.domain.is_none(), "default domain must be None");
     }
 
@@ -62,7 +65,7 @@ mod tests {
     #[tokio::test]
     async fn test_get_opa_user_context_outside_scope_returns_default() {
         let ctx = get_opa_user_context();
-        assert!(ctx.roles.is_empty());
+        assert_eq!(ctx.roles, Vec::<String>::new());
         assert!(ctx.domain.is_none());
     }
 

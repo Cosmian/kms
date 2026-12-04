@@ -629,12 +629,6 @@ pub(super) fn requested_share_attributes(
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::assertions_on_result_states,
-    reason = "unit tests use fallible expectations and result assertions to report failures"
-)]
 mod tests {
     use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_0::kmip_types::SecretDataType,

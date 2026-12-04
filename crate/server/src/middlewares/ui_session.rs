@@ -41,10 +41,10 @@ pub(crate) struct UiSession {
     /// The authenticated user, once logged in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) user_id: Option<UserId>,
-    /// RBAC roles from a validated Auth Verifier or JWT-SVID login.
+    /// RBAC roles from a trusted, validated login.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) roles: Vec<String>,
-    /// Domain from the Auth Verifier or JWT-SVID `as_rid` claim.
+    /// Domain from a trusted, validated login.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) domain: Option<String>,
     /// OIDC PKCE verifier of the login in progress.
@@ -88,10 +88,22 @@ impl UiSessionCookie {
 
     /// `Set-Cookie` value carrying `session`, valid for 24 hours.
     pub(crate) fn set_cookie(&self, session: &UiSession) -> KResult<String> {
-        let exp = time::OffsetDateTime::now_utc().unix_timestamp() + UI_SESSION_TTL_SECS;
+        self.set_cookie_until(session, i64::MAX)
+    }
+
+    /// Issue a session no later than the given Unix expiry and the normal session lifetime.
+    pub(crate) fn set_cookie_until(&self, session: &UiSession, deadline: i64) -> KResult<String> {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let exp = now.saturating_add(UI_SESSION_TTL_SECS).min(deadline);
+        if exp <= now {
+            return Err(KmsError::ServerError(
+                "the UI session has expired".to_owned(),
+            ));
+        }
+        let max_age = exp - now;
         let value = self.seal(session, exp)?;
         Ok(format!(
-            "{UI_SESSION_COOKIE}={value}; Max-Age={UI_SESSION_TTL_SECS}{}",
+            "{UI_SESSION_COOKIE}={value}; Max-Age={max_age}{}",
             self.attributes()
         ))
     }
@@ -252,6 +264,27 @@ mod tests {
     }
 
     #[test]
+    fn legacy_identity_only_payload_remains_readable() {
+        let codec = test_ui_session_cookie();
+        let exp = time::OffsetDateTime::now_utc().unix_timestamp() + 60;
+        let json = serde_json::json!({"exp": exp, "user_id": "alice@example.com"}).to_string();
+        let (iv, ciphertext, tag) = aes_gcm_encrypt_generated_iv(
+            SymCipher::Aes256Gcm,
+            &*codec.key,
+            UI_SESSION_COOKIE.as_bytes(),
+            json.as_bytes(),
+        )
+        .expect("seal legacy session");
+        let mut raw = iv;
+        raw.extend_from_slice(&ciphertext);
+        raw.extend_from_slice(&tag);
+        assert_eq!(
+            read_value(&codec, &URL_SAFE_NO_PAD.encode(raw)),
+            Some(alice())
+        );
+    }
+
+    #[test]
     fn invalid_values_are_rejected() {
         let codec = test_ui_session_cookie();
         let other = UiSessionCookie::new(Zeroizing::new([0x24; 32]), false);
@@ -282,6 +315,32 @@ mod tests {
         let live = codec.seal(&alice(), now + 60).expect("seal");
         assert_eq!(read_value(&codec, &expired), None);
         assert_eq!(read_value(&codec, &live), Some(alice()));
+    }
+
+    #[test]
+    fn token_deadline_caps_cookie_and_expiry() {
+        let codec = test_ui_session_cookie();
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let cookie = codec.set_cookie_until(&alice(), now + 60).expect("cookie");
+        let max_age: i64 = cookie
+            .split("Max-Age=")
+            .nth(1)
+            .expect("max age")
+            .split(';')
+            .next()
+            .expect("value")
+            .parse()
+            .expect("seconds");
+        assert!((1..=60).contains(&max_age));
+        assert_eq!(read_value(&codec, value_of(&cookie)), Some(alice()));
+        let error = codec
+            .set_cookie_until(&alice(), now - 1)
+            .expect_err("expired deadline must not issue a cookie");
+        assert!(error.to_string().contains("the UI session has expired"));
+        let long = codec
+            .set_cookie_until(&alice(), now + UI_SESSION_TTL_SECS * 2)
+            .expect("cookie");
+        assert!(long.contains("Max-Age=86400"));
     }
 
     #[test]

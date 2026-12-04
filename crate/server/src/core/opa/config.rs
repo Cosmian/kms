@@ -47,7 +47,7 @@ impl FromStr for OpaMode {
 }
 
 /// Configuration for the OPA sidecar integration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct OpaParams {
     /// Base URL of the OPA server (e.g. `http://localhost:8181`).
     pub url: String,
@@ -55,8 +55,16 @@ pub(crate) struct OpaParams {
     pub mode: OpaMode,
 }
 
+impl fmt::Debug for OpaParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpaParams")
+            .field("url", &"<redacted>")
+            .field("mode", &self.mode)
+            .finish()
+    }
+}
+
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -118,5 +126,19 @@ mod tests {
             let parsed: OpaMode = s.parse().expect("round-trip parse must succeed");
             assert_eq!(parsed, mode, "round-trip failed for {mode}");
         }
+    }
+
+    #[test]
+    fn test_opa_params_debug_redacts_url_credentials() {
+        let params = OpaParams {
+            url: "http://test-user:test-password@localhost:8181".to_owned(),
+            mode: OpaMode::Enforcing,
+        };
+
+        let debug = format!("{params:?}");
+
+        assert!(debug.contains("<redacted>"));
+        assert!(!debug.contains("test-user"));
+        assert!(!debug.contains("test-password"));
     }
 }

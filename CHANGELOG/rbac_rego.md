@@ -1,5 +1,6 @@
 ## Features
 
+- Allow explicitly trusted OIDC UI ID tokens to supply roles and domain to OPA; UI sessions expire no later than the ID token.
 - Add OPA (Open Policy Agent) RBAC middleware integration with three modes: disabled, exclusive, enforcing
 - Add `--opa-url` and `--opa-mode` CLI flags (env vars `KMS_OPA_URL`, `KMS_OPA_MODE`) to configure the OPA sidecar
 - Add startup validation of the OPA settings: `--opa-mode exclusive` or `--opa-mode enforcing` without `--opa-url`, and `--opa-url` together with `--opa-mode disabled` (OPA would never be consulted), are startup errors; `--opa-url` must be an `http://` or `https://` URL (it is not echoed in errors, as it may embed credentials), and a cleartext `http://` URL to a non-loopback host logs a `SECURITY` warning
@@ -95,3 +96,4 @@
 - JWT validation (`--jwt-auth-provider`): the `iss` claim (unless the issuer opted into SPIFFE), the `aud` claim when the provider declares an audience, and the `sub` claim when the subject is validated are now required; `jsonwebtoken` only compares them when the token carries them, so a token signed by a trusted key that omitted a claim used to skip that check. Tokens from an identity provider that omits these claims are now rejected with HTTP 401, so configure the provider to emit them; Cosmian Authentication Server tokens carry no `iss` or `aud` and are accepted through the TOML `[auth_verifier]` table, not through `--jwt-auth-provider`
 - JWT identity: a blank `email` claim is treated as absent (the `sub` fallback applies) instead of being accepted as an empty username, a token with neither a usable `email` nor a usable `sub` is rejected, and identity claims are written to the logs escaped so that control characters in a claim cannot forge log lines
 - Web UI login: the OIDC callback and the Authentication Verifier login (`POST /ui/login_as`) now start a fresh session (previous state discarded and session ID renewed), as the SPIFFE login already did, so that neither a session ID planted before authentication nor the `roles` and `domain` of an earlier login on the same cookie can be inherited by the new identity
+- Redact the configured OPA URL in debug output so embedded HTTP Basic credentials are not written to server logs

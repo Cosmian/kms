@@ -514,6 +514,7 @@ impl KMS {
 
         Ok(())
     }
+
     /// Extract the per-request OPA user context (roles + domain) from the request.
     /// Call this in route handlers that perform OPA-guarded operations and wrap the
     /// async work in `OPA_USER_CONTEXT.scope(ctx, fut).await`.
@@ -536,6 +537,10 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "the assertion verifies that default users are denied Create"
+    )]
     async fn exclusive_opa_denies_create_for_default_user() -> KResult<()> {
         let mut config = crate::tests::test_utils::https_clap_config();
         config.opa.opa_url = Some("http://127.0.0.1:0".to_owned());

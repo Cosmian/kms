@@ -151,7 +151,6 @@ pub(crate) async fn authenticate_auth_verifier_session_cookie(
 /// Validates the signature against every public key in the JWKS (Cosmian
 /// tokens carry no `kid`), checks that the session is still live, and rejects reserved
 /// service identities before returning the claims.
-///
 pub(crate) async fn verify_auth_verifier_jwt(
     auth_verifier: &AuthVerifierValidator,
     token: &str,
@@ -549,7 +548,7 @@ pub(crate) mod tests {
         assert!(result.is_ok(), "JWT decode must succeed: {result:?}");
         if let Ok(claims) = result {
             assert_eq!(claims.sub, "user@acme.com");
-            assert!(claims.roles.is_empty());
+            assert_eq!(claims.roles, Vec::<String>::new());
             assert!(claims.domain.is_none());
         }
     }

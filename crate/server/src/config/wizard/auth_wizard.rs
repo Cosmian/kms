@@ -155,11 +155,17 @@ pub(crate) fn configure_auth(
                 .allow_empty(true)
                 .interact_text()
                 .prompt_err()?;
+            let trust_authorization_claims = Confirm::with_theme(&theme)
+                .with_prompt("Trust administrator-controlled UI OIDC ID-token roles and realm for authorization?")
+                .default(false)
+                .interact()
+                .prompt_err()?;
 
             ui_oidc = OidcConfig {
                 client_id: Some(client_id),
                 client_secret: Some(client_secret),
                 issuer_url: Some(issuer_url),
+                trust_authorization_claims,
                 logout_url: if logout_url.trim().is_empty() {
                     None
                 } else {

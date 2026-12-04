@@ -317,7 +317,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::panic_in_result_fn)]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "test assertions report deserialization failures directly"
+    )]
     fn test_realm_deserializes_single_string() -> Result<(), Box<dyn std::error::Error>> {
         let toml = r#"
             auth_verifier_url = "https://auth.example.com"
@@ -330,7 +333,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::panic_in_result_fn)]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "test assertions report deserialization failures directly"
+    )]
     fn test_realm_deserializes_list() -> Result<(), Box<dyn std::error::Error>> {
         let toml = r#"
             auth_verifier_url = "https://auth.example.com"

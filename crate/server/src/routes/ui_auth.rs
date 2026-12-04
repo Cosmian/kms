@@ -137,7 +137,10 @@ pub(crate) async fn callback(
     let Some(received_csrf_token) = query.get("state") else {
         return HttpResponse::BadRequest().body("Missing state parameter");
     };
-    if *received_csrf_token != stored_csrf_token {
+    if !openssl::memcmp::eq(
+        &openssl::sha::sha256(received_csrf_token.as_bytes()),
+        &openssl::sha::sha256(stored_csrf_token.as_bytes()),
+    ) {
         return HttpResponse::BadRequest().body("CSRF token mismatch");
     }
 
@@ -284,18 +287,12 @@ pub(crate) async fn callback(
     let mut validation = Validation::new(header.alg);
     validation.algorithms = vec![header.alg];
     validation.set_audience(&[&client_id]);
-
-    #[cfg(all(not(test), not(feature = "insecure")))]
-    {
-        validation.set_issuer(&[&issuer]);
-        validation.validate_exp = true;
-    }
-
-    #[cfg(any(test, feature = "insecure"))]
-    {
-        drop(issuer); // not used in insecure/test builds
-        validation.validate_exp = false;
-    }
+    validation.set_issuer(&[&issuer]);
+    validation.leeway = 0;
+    validation.required_spec_claims = ["exp", "iss", "aud"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
 
     let claims = match decode::<Value>(id_token_str, &decoding_key, &validation) {
         Ok(v) => v.claims,
@@ -307,7 +304,12 @@ pub(crate) async fn callback(
 
     // Validate nonce to prevent authorization code injection.
     let nonce_claim = claims.get("nonce").and_then(|v| v.as_str());
-    if nonce_claim != Some(stored_nonce.as_str()) {
+    if !nonce_claim.is_some_and(|nonce| {
+        openssl::memcmp::eq(
+            &openssl::sha::sha256(nonce.as_bytes()),
+            &openssl::sha::sha256(stored_nonce.as_bytes()),
+        )
+    }) {
         return HttpResponse::BadRequest().json(serde_json::json!({ "error": "Nonce mismatch" }));
     }
 
@@ -332,7 +334,22 @@ pub(crate) async fn callback(
     }
 
     // A brand-new cookie: the one-time PKCE verifier, state and nonce are not carried over.
-    let Some(set_cookie) = login_cookie(&session_cookie, user_id) else {
+    let Some(exp) = claims.get("exp").and_then(Value::as_i64) else {
+        return HttpResponse::Unauthorized()
+            .json(serde_json::json!({ "error": "Invalid token expiry" }));
+    };
+    let (roles, domain) = if oidc_runtime.config.trust_authorization_claims {
+        oidc_authorization_claims(&claims)
+    } else {
+        (Vec::new(), None)
+    };
+    let session = UiSession {
+        user_id: Some(user_id),
+        roles,
+        domain,
+        ..UiSession::default()
+    };
+    let Ok(set_cookie) = session_cookie.set_cookie_until(&session, exp) else {
         return session_store_failure();
     };
 
@@ -825,9 +842,39 @@ fn expired_auth_verifier_session_cookie() -> String {
     )
 }
 
-/// `Set-Cookie` value of a session holding the authenticated `user_id`.
-fn login_cookie(session_cookie: &UiSessionCookie, user_id: UserId) -> Option<String> {
-    login_cookie_with_claims(session_cookie, user_id, Vec::new(), None)
+/// Invalid or ambiguous authorization claims never contribute privileges.
+fn oidc_authorization_claims(claims: &Value) -> (Vec<String>, Option<String>) {
+    let roles = match claims.get("roles") {
+        None => Vec::new(),
+        Some(Value::Array(values)) => {
+            let parsed = values
+                .iter()
+                .map(|value| {
+                    value
+                        .as_str()
+                        .filter(|role| !role.trim().is_empty())
+                        .map(str::to_owned)
+                })
+                .collect::<Option<Vec<_>>>();
+            match parsed {
+                Some(parsed) => parsed,
+                None => return (Vec::new(), None),
+            }
+        }
+        Some(_) => return (Vec::new(), None),
+    };
+
+    let domain = match (claims.get("as_rid"), claims.get("as_domain")) {
+        (None, None) => None,
+        (Some(value), None) | (None, Some(value)) => {
+            match value.as_str().filter(|domain| !domain.trim().is_empty()) {
+                Some(domain) => Some(domain.to_owned()),
+                None => return (Vec::new(), None),
+            }
+        }
+        (Some(_), Some(_)) => return (Vec::new(), None),
+    };
+    (roles, domain)
 }
 
 fn login_cookie_with_claims(
@@ -895,7 +942,7 @@ mod tests {
     use std::{collections::HashMap, sync::Arc};
 
     use actix_web::{
-        App,
+        App, HttpMessage, HttpRequest, HttpResponse,
         dev::ServiceResponse,
         http::{
             StatusCode,
@@ -917,7 +964,8 @@ mod tests {
             OidcRuntimeConfig,
         },
         middlewares::{
-            AUTH_VERIFIER_SESSION_COOKIE, JwksManager, JwtConfig, UiSession, UserId,
+            AUTH_VERIFIER_SESSION_COOKIE, AuthenticatedUser, JwksManager, JwtConfig, SessionAuth,
+            UiSession, UserId,
             auth_verifier_test_helpers::{auth_verifier_token, live_auth_verifier},
             test_ui_session_cookie,
         },
@@ -1250,6 +1298,8 @@ mod tests {
     struct IdpState {
         nonce: std::sync::Mutex<String>,
         token_form: std::sync::Mutex<String>,
+        overrides: std::sync::Mutex<serde_json::Value>,
+        bad_signature: std::sync::atomic::AtomicBool,
     }
 
     /// One HTTP/1.1 request: its request line and its body.
@@ -1301,13 +1351,29 @@ mod tests {
                         let nonce = state.nonce.lock().expect("lock").clone();
                         let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
                         header.kid = Some("idp-key".to_owned());
+                        let mut claims = serde_json::json!({
+                            "iss": "https://idp.example.com/",
+                            "aud": OIDC_CLIENT_ID, "email": OIDC_EMAIL,
+                            "nonce": nonce, "exp": 4_102_444_800_u64,
+                        });
+                        if let Some(overrides) = state.overrides.lock().expect("lock").as_object() {
+                            claims
+                                .as_object_mut()
+                                .expect("claims")
+                                .extend(overrides.clone());
+                        }
+                        let secret: &[u8] = if state
+                            .bad_signature
+                            .load(std::sync::atomic::Ordering::Relaxed)
+                        {
+                            b"wrong-secret"
+                        } else {
+                            IDP_SECRET
+                        };
                         let id_token = jsonwebtoken::encode(
                             &header,
-                            &serde_json::json!({
-                                "aud": OIDC_CLIENT_ID, "email": OIDC_EMAIL,
-                                "nonce": nonce, "exp": 4_102_444_800_u64,
-                            }),
-                            &jsonwebtoken::EncodingKey::from_secret(IDP_SECRET),
+                            &claims,
+                            &jsonwebtoken::EncodingKey::from_secret(secret),
                         )
                         .expect("sign id_token");
                         serde_json::json!({ "id_token": id_token })
@@ -1352,11 +1418,28 @@ mod tests {
         .to_request()
     }
 
+    async fn authenticated_context(req: HttpRequest) -> HttpResponse {
+        let extensions = req.extensions();
+        let user = extensions
+            .get::<AuthenticatedUser>()
+            .expect("authenticated");
+        HttpResponse::Ok().json(serde_json::json!({
+            "user": user.username.as_str(),
+            "roles": user.roles,
+            "domain": user.domain,
+        }))
+    }
+
     /// The whole OIDC browser flow through the real `login_flow`, `callback` and `whoami`
     /// handlers with a mock `IdP`: the PKCE verifier, state and nonce travel in the sealed
     /// cookie, and the cookie issued at login holds nothing but the user.
     #[actix_web::test]
     async fn oidc_login_round_trips_through_the_sealed_session_cookie() {
+        oidc_flow(false).await;
+        oidc_flow(true).await;
+    }
+
+    async fn oidc_flow(trust: bool) {
         let idp = Arc::new(IdpState::default());
         let port = mock_idp(idp.clone()).await;
         let jwks_manager = Arc::new(
@@ -1373,6 +1456,7 @@ mod tests {
                     config: OidcConfig {
                         client_id: Some(OIDC_CLIENT_ID.to_owned()),
                         issuer_url: Some("https://idp.example.com/".to_owned()),
+                        trust_authorization_claims: trust,
                         ..OidcConfig::default()
                     },
                     discovered: Some(OidcDiscoveredEndpoints {
@@ -1436,8 +1520,80 @@ mod tests {
 
         // callback success: user stored, nothing of the login flow carried over.
         *idp.nonce.lock().expect("lock") = nonce;
+        for invalid in [
+            serde_json::json!({"iss": "https://attacker.example/"}),
+            serde_json::json!({"aud": "wrong-client"}),
+            serde_json::json!({"exp": time::OffsetDateTime::now_utc().unix_timestamp() - 1}),
+            serde_json::json!({"iss": null}),
+            serde_json::json!({"aud": null}),
+            serde_json::json!({"exp": null}),
+        ] {
+            *idp.overrides.lock().expect("lock") = invalid;
+            let resp = test::call_service(&app, get(&url, Some(&flow_cookie))).await;
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+            assert_eq!(set_cookies(&resp), Vec::<String>::new());
+        }
+        *idp.overrides.lock().expect("lock") = serde_json::json!({});
+        idp.bad_signature
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let resp = test::call_service(&app, get(&url, Some(&flow_cookie))).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(set_cookies(&resp), Vec::<String>::new());
+        idp.bad_signature
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        for (claims, roles, domain) in [
+            (serde_json::json!({}), Vec::new(), None),
+            (
+                serde_json::json!({"roles": ["CryptoOfficer", 42], "as_rid": 42, "domain": "ignored"}),
+                Vec::new(),
+                None,
+            ),
+            (
+                serde_json::json!({"roles": ["SuperAdmin"], "as_rid": 42}),
+                Vec::new(),
+                None,
+            ),
+            (
+                serde_json::json!({"roles": ["SuperAdmin"], "as_rid": "a", "as_domain": "a"}),
+                Vec::new(),
+                None,
+            ),
+            (
+                serde_json::json!({"roles": ["reader"], "as_domain": "legacy"}),
+                if trust {
+                    vec!["reader".to_owned()]
+                } else {
+                    Vec::new()
+                },
+                trust.then(|| "legacy".to_owned()),
+            ),
+        ] {
+            *idp.overrides.lock().expect("lock") = claims;
+            let resp = test::call_service(&app, get(&url, Some(&flow_cookie))).await;
+            assert_eq!(resp.status(), StatusCode::FOUND);
+            let session = opened(&session_pair(&resp)).expect("session");
+            assert_eq!(session.roles, roles);
+            assert_eq!(session.domain, domain);
+        }
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        *idp.overrides.lock().expect("lock") = serde_json::json!({
+            "roles": ["CryptoOfficer"],
+            "as_rid": "example.org",
+            "exp": now + 120
+        });
         let resp = test::call_service(&app, get(&url, Some(&flow_cookie))).await;
         assert_eq!(resp.status(), StatusCode::FOUND);
+        let cookie_header = set_cookies(&resp).into_iter().next().expect("cookie");
+        let age: i64 = cookie_header
+            .split("Max-Age=")
+            .nth(1)
+            .expect("age")
+            .split(';')
+            .next()
+            .expect("seconds")
+            .parse()
+            .expect("integer");
+        assert!((1..=120).contains(&age));
         assert_eq!(
             resp.headers()
                 .get(header::LOCATION)
@@ -1449,8 +1605,40 @@ mod tests {
             opened(&session_cookie),
             Some(UiSession {
                 user_id: Some(UserId::from(OIDC_EMAIL)),
+                roles: if trust {
+                    vec!["CryptoOfficer".to_owned()]
+                } else {
+                    Vec::new()
+                },
+                domain: trust.then(|| "example.org".to_owned()),
                 ..UiSession::default()
             })
+        );
+        let context_app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(test_ui_session_cookie()))
+                .wrap(SessionAuth)
+                .route("/", web::get().to(authenticated_context)),
+        )
+        .await;
+        let resp = test::call_service(&context_app, get("/", Some(&session_cookie))).await;
+        let context: serde_json::Value = test::read_body_json(resp).await;
+        assert_eq!(context["user"], OIDC_EMAIL);
+        assert_eq!(
+            context["roles"],
+            if trust {
+                serde_json::json!(["CryptoOfficer"])
+            } else {
+                serde_json::json!([])
+            }
+        );
+        assert_eq!(
+            context["domain"],
+            if trust {
+                serde_json::json!("example.org")
+            } else {
+                serde_json::Value::Null
+            }
         );
 
         // The code exchange carried the verifier matching the challenge sent to the IdP.
@@ -1479,6 +1667,39 @@ mod tests {
         assert_eq!(body["user_id"], OIDC_EMAIL);
         let resp = test::call_service(&app, get("/whoami", Some(&flow_cookie))).await;
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[actix_web::test]
+    async fn oidc_claims_reject_malformed_or_ambiguous_values() {
+        use super::oidc_authorization_claims;
+        for claims in [
+            serde_json::json!({}),
+            serde_json::json!({"roles": "CryptoOfficer", "domain": "untrusted"}),
+            serde_json::json!({"roles": ["CryptoOfficer", 42], "as_rid": 42}),
+            serde_json::json!({"roles": [""], "as_rid": "a", "as_domain": "b"}),
+            serde_json::json!({"roles": ["SuperAdmin"], "as_rid": 42}),
+            serde_json::json!({"roles": ["SuperAdmin"], "as_domain": null}),
+            serde_json::json!({"roles": ["SuperAdmin"], "as_rid": " "}),
+            serde_json::json!({"roles": ["SuperAdmin"], "as_rid": "a", "as_domain": "a"}),
+            serde_json::json!({"roles": null, "as_rid": "a"}),
+            serde_json::json!({"roles": ["reader", 42], "as_rid": "a"}),
+        ] {
+            assert_eq!(oidc_authorization_claims(&claims), (Vec::new(), None));
+        }
+        assert_eq!(
+            oidc_authorization_claims(
+                &serde_json::json!({"roles": ["reader"], "as_domain": "legacy"})
+            ),
+            (vec!["reader".to_owned()], Some("legacy".to_owned()))
+        );
+        assert_eq!(
+            oidc_authorization_claims(&serde_json::json!({"roles": ["reader"]})),
+            (vec!["reader".to_owned()], None)
+        );
+        assert_eq!(
+            oidc_authorization_claims(&serde_json::json!({"as_rid": "realm"})),
+            (Vec::new(), Some("realm".to_owned()))
+        );
     }
 
     /// SPIFFE JWT-SVID login through `login_svid`: a fresh cookie holding the validated claims,

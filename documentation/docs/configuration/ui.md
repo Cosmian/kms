@@ -71,6 +71,12 @@ You may also need to register the following URIs in your Identity Provider (IdP)
 !!! note
     The UI login flow always uses PKCE (`code_challenge_method=S256`). The client secret is optional — see the [PKCE Authentication guide](pkce_authentication.md) for per-provider configuration instructions.
 
+#### OIDC roles and domain for OPA
+
+The UI does not trust ID-token authorization claims by default. To use them for OPA, enable `ui_oidc_trust_authorization_claims` under `[ui_config.ui_oidc_auth]` and configure the provider to include the `roles` array and `as_rid` domain in the signed ID token. The legacy `as_domain` claim is also accepted; a bare `domain` claim is not. Missing claims leave roles or domain empty.
+
+Enable this only when the configured identity provider issues these claims from administrator-controlled assignments: users must not be able to edit their own roles or domain. The UI session expires no later than the ID token or 24 hours, whichever is earlier. Role or domain changes do not immediately revoke an existing session; sign in again to obtain updated claims.
+
 !!! note
     API Token authentication is not supported by the UI.
 
