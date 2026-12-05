@@ -120,6 +120,9 @@ read. Without a KEK, objects are stored in clear and are not bound.
   for an object that fits one block; a larger object (long UID, RSA private key) is wrapped with
   `CKM_RSA_AES_KEY_WRAP`, which the previous release cannot read from an HSM KEK: the previous release could not store
   these objects, so a downgrade needs the pre-upgrade backup when such rows exist.
+  `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"` is opt-in because of this: objects wrapped by an HSM
+  RSA KEK while it is set use `CKM_RSA_AES_KEY_WRAP` whatever their size (the HSM then receives only the ephemeral
+  AES key), so the previous release cannot read them.
 
 ## read_access
 

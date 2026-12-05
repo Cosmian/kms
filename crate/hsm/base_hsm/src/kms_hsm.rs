@@ -35,16 +35,16 @@ use std::collections::HashSet;
 
 use async_trait::async_trait;
 use cosmian_kms_interfaces::{
-    CryptoAlgorithm, EcCurve, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
+    CryptoAlgorithm, EcCurve, EcdhRewrap, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
     HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, InterfaceError, InterfaceResult, KeyMetadata,
-    KeyType, MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
+    KeyType, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
 };
 use cosmian_logger::debug;
-use pkcs11_sys::CK_OBJECT_HANDLE;
+use pkcs11_sys::{CK_OBJECT_HANDLE, CKF_WRAP, CKM_RSA_AES_KEY_WRAP, CKM_RSA_PKCS_OAEP};
 use zeroize::Zeroizing;
 
 use crate::{
-    AesKeySize, BaseHsm, RsaKeySize, Session, SessionGuard, SlotManager,
+    AesKeySize, BaseHsm, HError, RsaKeySize, RsaOaepDigest, Session, SessionGuard, SlotManager,
     base_hsm::aes_key_wrap_mechanism, hsm_capabilities::HsmProvider, session::AES_GMAC_IV_LENGTH,
 };
 
@@ -76,6 +76,10 @@ fn generate_hsm_keypair(
         HsmKeypairAlgorithm::EC => {
             let curve = EcCurve::from_key_length_in_bits(key_length_in_bits)?;
             session.generate_ec_key_pair(sk_id, pk_id, curve, sensitive, Some(tags))?;
+        }
+        HsmKeypairAlgorithm::Ecdh => {
+            let curve = EcCurve::from_key_length_in_bits(key_length_in_bits)?;
+            session.generate_ecdh_key_pair(sk_id, pk_id, curve, sensitive, Some(tags))?;
         }
         HsmKeypairAlgorithm::Ed25519 => {
             session.generate_ec_key_pair(sk_id, pk_id, EcCurve::Ed25519, sensitive, Some(tags))?;
@@ -115,6 +119,10 @@ fn generate_hsm_keypair(
         HsmKeypairAlgorithm::EC => {
             let curve = EcCurve::from_key_length_in_bits(key_length_in_bits)?;
             session.generate_ec_key_pair(sk_id, pk_id, curve, sensitive, Some(tags))?;
+        }
+        HsmKeypairAlgorithm::Ecdh => {
+            let curve = EcCurve::from_key_length_in_bits(key_length_in_bits)?;
+            session.generate_ecdh_key_pair(sk_id, pk_id, curve, sensitive, Some(tags))?;
         }
         HsmKeypairAlgorithm::Secp256k1 => {
             session.generate_ec_key_pair(
@@ -421,6 +429,89 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
         self.with_session(slot_id, false, move |_, session| {
             let handle = session.get_object_handle(&key_id)?;
             Ok(session.set_wrap_attributes(handle, enabled)?)
+        })
+        .await
+    }
+
+    async fn wrap_key(
+        &self,
+        slot_id: usize,
+        wrapping_key_id: &[u8],
+        key_id: &[u8],
+        algorithm: KeyWrapAlgorithm,
+    ) -> InterfaceResult<Vec<u8>> {
+        let wrapping_key_id = wrapping_key_id.to_vec();
+        let key_id = key_id.to_vec();
+        self.with_session(slot_id, false, move |slot, session| {
+            // before the mechanism: a non-extractable key is `Sensitive` on any slot
+            let key = session.get_object_handle(&key_id)?;
+            session.ensure_extractable(key)?;
+            let mechanism_type = match algorithm {
+                KeyWrapAlgorithm::AesKeyWrap => {
+                    aes_key_wrap_mechanism(slot, slot_id, &CryptoAlgorithm::AesKeyWrap, false)?
+                        .mechanism
+                }
+                KeyWrapAlgorithm::AesKeyWrapPad => {
+                    aes_key_wrap_mechanism(slot, slot_id, &CryptoAlgorithm::AesKeyWrapPad, false)?
+                        .mechanism
+                }
+                KeyWrapAlgorithm::RsaOaepSha1 | KeyWrapAlgorithm::RsaOaepSha256 => {
+                    CKM_RSA_PKCS_OAEP
+                }
+                KeyWrapAlgorithm::RsaAesKeyWrapSha1 | KeyWrapAlgorithm::RsaAesKeyWrapSha256 => {
+                    CKM_RSA_AES_KEY_WRAP
+                }
+            };
+            // OAEP is left to `C_WrapKey` itself (and `supports_oaep_key_wrap`); an AES mechanism
+            // may be offered single-part only, and `CKM_RSA_AES_KEY_WRAP` is not on every token
+            let needs_wrap_flag = !matches!(
+                algorithm,
+                KeyWrapAlgorithm::RsaOaepSha1 | KeyWrapAlgorithm::RsaOaepSha256
+            );
+            let offers_wrap = !needs_wrap_flag
+                || slot
+                    .get_mechanism_info(mechanism_type)
+                    .is_ok_and(|info| info.flags & CKF_WRAP != 0);
+            if !offers_wrap {
+                return Err(HError::Default(format!(
+                    "{algorithm:?} C_WrapKey is not offered by HSM slot {slot_id}"
+                ))
+                .into());
+            }
+            let wrapping = session.get_object_handle(&wrapping_key_id)?;
+            Ok(session.wrap_key(wrapping, key, mechanism_type, algorithm)?)
+        })
+        .await
+    }
+
+    async fn rewrap_under_ecdh(
+        &self,
+        slot_id: usize,
+        rsa_key_id: &[u8],
+        ec_key_id: &[u8],
+        request: EcdhRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        let rsa_key_id = rsa_key_id.to_vec();
+        let ec_key_id = ec_key_id.to_vec();
+        let wrapped = request.wrapped.to_vec();
+        let peer_point = request.peer_point.to_vec();
+        let shared_info = request.shared_info.to_vec();
+        let digest = if request.oaep_sha256 {
+            RsaOaepDigest::SHA256
+        } else {
+            RsaOaepDigest::SHA1
+        };
+        self.with_session(slot_id, false, move |_, session| {
+            let rsa_key = session.get_object_handle(&rsa_key_id)?;
+            let ec_key = session.get_object_handle(&ec_key_id)?;
+            Ok(session.rewrap_rsa_oaep_under_ecdh(
+                rsa_key,
+                digest,
+                &wrapped,
+                ec_key,
+                &peer_point,
+                &shared_info,
+            )?)
         })
         .await
     }

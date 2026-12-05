@@ -1,4 +1,4 @@
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use cosmian_kms_client::{
     KmsClient,
     kmip_2_1::{
@@ -13,6 +13,29 @@ use crate::{
     actions::shared::RotationPolicyArgs,
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
+
+/// Intended use of the key pair; selects the private key Cryptographic Algorithm.
+#[derive(ValueEnum, Clone, Copy, Debug, Default)]
+pub enum EcUsage {
+    /// Signing only (`ECDSA`, or `Ed25519`/`Ed448`).
+    Sign,
+    /// Key agreement only (`ECDH`). On an HSM UID (`hsm::<slot>::<id>`), this creates a
+    /// derive-only key (`CKA_DERIVE`), e.g. an ECDH transport key.
+    KeyAgreement,
+    /// Both, where the curve supports both (`EC`).
+    #[default]
+    SignAndKeyAgreement,
+}
+
+impl From<EcUsage> for EcKeyUsage {
+    fn from(usage: EcUsage) -> Self {
+        match usage {
+            EcUsage::Sign => Self::Sign,
+            EcUsage::KeyAgreement => Self::KeyAgreement,
+            EcUsage::SignAndKeyAgreement => Self::SignAndKeyAgreement,
+        }
+    }
+}
 
 /// Create an elliptic curve key pair
 ///
@@ -31,6 +54,13 @@ pub struct CreateKeyPairAction {
     /// The elliptic curve
     #[clap(long = "curve", short = 'c', default_value = "nist-p256")]
     pub(crate) curve: Curve,
+
+    /// The intended use of the key pair.
+    /// `key-agreement` on an HSM UID (`hsm::<slot>::<id>`) creates a derive-only
+    /// key (`CKA_DERIVE`), e.g. an ECDH transport key; `sign` and
+    /// `sign-and-key-agreement` create sign-only HSM keys.
+    #[clap(long = "usage", value_enum, default_value_t = EcUsage::SignAndKeyAgreement)]
+    pub(crate) usage: EcUsage,
 
     /// The tag to associate with the master key pair.
     /// To specify multiple tags, use the option multiple times.
@@ -78,7 +108,7 @@ impl CreateKeyPairAction {
             private_key_id,
             &self.tags,
             self.curve.into(),
-            EcKeyUsage::SignAndKeyAgreement,
+            self.usage.into(),
             self.sensitive == Some(true),
             self.wrapping_key_id.as_ref(),
         )?;

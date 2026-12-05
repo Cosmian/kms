@@ -57,6 +57,7 @@ mod fake_hsm_rotation;
 mod hybrid_kem_dek;
 mod issues;
 mod jose_decrypt;
+mod kek_rsa_aes_key_wrap;
 mod kek_wrap_modes;
 mod multi_hsm;
 mod non_extractable_key_bytes;
@@ -225,6 +226,24 @@ async fn test_hsm_keyset_rotation() {
 async fn test_hsm_ssh_ca() {
     log_init(option_env!("RUST_LOG"));
     Box::pin(ssh_ca::test_hsm_ssh_ca()).await.unwrap();
+}
+
+/// `rsa-aes-key-wrap` HSM RSA KEK, standalone (`mise run test:hsm:crypt2pay`).
+#[tokio::test]
+#[ignore = "Requires a working HSM setup"]
+async fn test_hsm_rsa_aes_key_wrap_kek() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+    Box::pin(kek_rsa_aes_key_wrap::test_rsa_aes_key_wrap_kek(false)).await
+}
+
+/// `rsa-aes-key-wrap` HSM RSA KEK with `key_encryption_key_transport_key` (ECDH transport of the
+/// `CKM_RSA_AES_KEY_WRAP` value): needs `CKM_ECDH1_DERIVE` with `CKD_SHA256_KDF`, which
+/// `SoftHSM2` lacks (`mise run test:hsm:crypt2pay`).
+#[tokio::test]
+#[ignore = "Requires a working HSM setup"]
+async fn test_hsm_rsa_aes_key_wrap_kek_transport() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+    Box::pin(kek_rsa_aes_key_wrap::test_rsa_aes_key_wrap_kek(true)).await
 }
 
 fn hsm_clap_config(owner: &str, kek_id: Option<Uuid>) -> KResult<ClapConfig> {

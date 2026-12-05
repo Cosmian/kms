@@ -12,11 +12,12 @@ pub(crate) use unwrap::{
 pub(crate) use wrap::{KEK_ROW_BOUND_PARAM, wait_and_bind};
 pub(crate) use wrap::{
     LocalWrappingKey, bind_stored_objects, ensure_kek_wrapping, wrap_and_cache, wrap_object,
-    wrap_with_local_key,
+    wrap_sensitive_hsm_key, wrap_with_local_key,
 };
 
 use crate::{core::KMS, error::KmsError, result::KResult};
 
+mod kek_transport;
 mod unwrap;
 mod wrap;
 
