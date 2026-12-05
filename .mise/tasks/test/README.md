@@ -1620,7 +1620,7 @@ sequenceDiagram
 
 ## 10. Client & Protocol Integrations
 
-**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:haproxy`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:interop:pykmip`, `test:pkcs11:strongswan`, `test:pkcs11:stunnel`, `test:pkcs11:veracrypt`
+**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:haproxy`, `test:pkcs11:kerberos-pkinit`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:pkcs11:pam-pkcs11`, `test:interop:pykmip`, `test:pkcs11:release-signing`, `test:pkcs11:strongswan`, `test:pkcs11:stunnel`, `test:pkcs11:veracrypt`
 
 | Task | Client / Protocol | FIPS? | Notes |
 |------|-------------------|-------|-------|
@@ -1630,7 +1630,10 @@ sequenceDiagram
 | `luks` | LUKS disk encryption PKCS#11 | no | WITH_LUKS=1, HSM |
 | `nginx` | nginx TLS, key held by the KMS via pkcs11-provider ([`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh)) | no | WITH_NGINX=1 (nginx, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `openssh` | OpenSSH PKCS#11 | no | WITH_OPENSSH=1, HSM |
+| `kerberos-pkinit` | Kerberos TGT with PKINIT (MIT KDC + `kinit`), user certificate and key held by the KMS ([`test_kerberos_pkinit.sh`](../../scripts/test/pkcs11/test_kerberos_pkinit.sh)) | no | Docker (Linux container with `krb5-kdc`, `krb5-pkinit`, `krb5-user`, Rust toolchain; built from [`kerberos_pkinit/Dockerfile`](../../scripts/test/pkcs11/kerberos_pkinit/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
+| `pam-pkcs11` | PAM smart-card login (`pam_pkcs11` + `pamtester`), certificates and keys held by the KMS ([`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh)) | no | Docker (Linux container with `libpam-pkcs11`, `pamtester`, `libfaketime`, Rust toolchain; built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `pykmip` | PyKMIP + Synology DSM | no | WITH_PYTHON=1 |
+| `release-signing` | git commits and tags (GnuPG and SSH), apt repository and RPM signed with keys held by the KMS via `gnupg-pkcs11-scd` and `ssh-agent` ([`test_release_signing.sh`](../../scripts/test/pkcs11/test_release_signing.sh)) | no | Docker (Linux container with `gnupg`, `gnupg-pkcs11-scd`, `git`, `openssh-client`, `apt-utils`, `rpm`, Rust toolchain; built from [`release_signing/Dockerfile`](../../scripts/test/pkcs11/release_signing/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `strongswan` | strongSwan IKEv2 SA between two peers in network namespaces, keys held by the KMS via the `pkcs11` plugin ([`test_strongswan.sh`](../../scripts/test/pkcs11/test_strongswan.sh)) | no | Docker (Linux container with strongSwan, `iproute2`, `socat`, Rust toolchain; built from [`strongswan/Dockerfile`](../../scripts/test/pkcs11/strongswan/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `stunnel` | stunnel TLS, key held by the KMS via pkcs11-provider ([`test_stunnel.sh`](../../scripts/test/pkcs11/test_stunnel.sh)) | no | WITH_STUNNEL=1 (stunnel, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `veracrypt` | VeraCrypt PKCS#11 | no | `veracrypt` binary on PATH |
@@ -1803,6 +1806,83 @@ sequenceDiagram
     Test->>Test: assert Sign logged, ping crosses ESP
     Test->>KMS: stop
     Test->>L: new initiate must fail
+```
+
+### `test:pkcs11:pam-pkcs11`
+
+[`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh) proves that a PAM smart-card login works when the certificate and the private key are held by the KMS. The KMS runs on the host; `pamtester`, `pam_pkcs11` and `libcosmian_pkcs11.so` (built for Linux by the strongSwan [`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the shared `kms-strongswan-cache` volume) run in a Linux container built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile). [`pam_pkcs11_run.sh`](../../scripts/test/pkcs11/pam_pkcs11/pam_pkcs11_run.sh) writes a PAM service whose only module is `pam_pkcs11` (chain verified against a trust directory, `subject` mapper, signature of a random challenge). The test asserts a login that succeeds with a KMIP `Sign` in the KMS log, then refusals for: a login without certificate, an unmapped certificate, an untrusted certificate, an expired certificate (`faketime`), a revoked certificate, a revoked private key and a stopped KMS.
+
+```mermaid
+sequenceDiagram
+    participant Test as test_pam_pkcs11.sh
+    participant KMS as KMS server (host)
+    participant Ctr as Linux container
+    participant PAM as pamtester + pam_pkcs11
+
+    Test->>KMS: build + start from fixtures
+    Test->>KMS: create RSA-2048 key pairs + certificates
+    Test->>Ctr: build libcosmian_pkcs11.so, configure PAM
+    Test->>PAM: authenticate alice
+    PAM->>KMS: list certificates, KMIP Sign (challenge)
+    PAM-->>Test: success, Sign logged
+    Test->>PAM: unmapped, untrusted, expired, revoked logins
+    PAM-->>Test: refused
+    Test->>KMS: stop
+    Test->>PAM: authenticate alice
+    PAM-->>Test: refused
+```
+
+### `test:pkcs11:kerberos-pkinit`
+
+[`test_kerberos_pkinit.sh`](../../scripts/test/pkcs11/test_kerberos_pkinit.sh) proves that a Kerberos user obtains a TGT with a certificate and a private key held by the KMS. The KMS runs on the host; the MIT KDC, `kinit` and `libcosmian_pkcs11.so` (built for Linux by the strongSwan [`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the shared `kms-strongswan-cache` volume) run in a Linux container built from [`kerberos_pkinit/Dockerfile`](../../scripts/test/pkcs11/kerberos_pkinit/Dockerfile). [`kerberos_run.sh`](../../scripts/test/pkcs11/kerberos_pkinit/kerberos_run.sh) creates a realm whose users have a random key nobody knows (PKINIT is the only way to a ticket), the KDC certificate signed by a test CA, the `pkinit_anchors` of the KDC and of the client, and the `pkinit_cert_match` subject rule (`dbmatch` certauth module) of each principal. `kinit -X X509_user_identity=PKCS11:module_name=<libcosmian_pkcs11.so>` must get a `krbtgt` ticket and the KMS log must show a KMIP `Sign`. The test then checks that `kinit` is refused for a principal without certificate in the KMS, a certificate not mapped to the principal, a mapped certificate that the KDC does not trust (KDC log `preauth (pkinit) verify failure`), another user's certificate, a revoked certificate, a revoked private key and a stopped KMS. The KDC's own key and the master key stash are plain files: the KMS does not hold them.
+
+```mermaid
+sequenceDiagram
+    participant Test as test_kerberos_pkinit.sh
+    participant KMS as KMS server (host)
+    participant Ctr as Linux container
+    participant K as kinit + PKINIT plugin
+    participant KDC as krb5kdc
+
+    Test->>KMS: build + start from fixtures
+    Test->>KMS: create RSA-2048 key pairs + certificates
+    Test->>Ctr: build libcosmian_pkcs11.so, create realm, start KDC
+    Test->>K: kinit alice
+    K->>KMS: list certificates, KMIP Sign (AS-REQ)
+    K->>KDC: AS-REQ with PA-PK-AS-REQ
+    KDC-->>K: TGT
+    K-->>Test: success, Sign logged
+    Test->>K: unmapped, untrusted, foreign, revoked logins
+    K-->>Test: refused
+    Test->>KMS: stop
+    Test->>K: kinit alice
+    K-->>Test: refused
+```
+
+### `test:pkcs11:release-signing`
+
+[`test_release_signing.sh`](../../scripts/test/pkcs11/test_release_signing.sh) proves that git commits and tags, an apt repository and an RPM are signed by keys that stay in the KMS and verify with public material only. The KMS runs on the host; `gpg-agent` with `gnupg-pkcs11-scd`, `ssh-agent`, `git`, `apt`, `rpm` and `libcosmian_pkcs11.so` (built for Linux by the strongSwan [`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the shared `kms-strongswan-cache` volume) run in a Linux container built from [`release_signing/Dockerfile`](../../scripts/test/pkcs11/release_signing/Dockerfile). [`release_signing_run.sh`](../../scripts/test/pkcs11/release_signing/release_signing_run.sh) builds one OpenPGP identity over each KMS certificate (checking that the keys on disk are `shadowed-private-key` stubs), loads two KMS SSH keys into `ssh-agent`, signs, and verifies in public-key-only keyrings. The host script checks that every signing step produces a KMIP `Sign` in the KMS log, and that these are refused: a tampered commit, tag, `InRelease` and RPM payload, verification with another key, signing with a private key revoked in the KMS, and signing with the KMS stopped.
+
+```mermaid
+sequenceDiagram
+    participant Test as test_release_signing.sh
+    participant KMS as KMS server (host)
+    participant Ctr as Linux container
+    participant S as gpg-agent / ssh-agent
+
+    Test->>KMS: build + start from fixtures
+    Test->>KMS: create RSA keys + certificates, SSH keys
+    Test->>Ctr: build libcosmian_pkcs11.so, set up identities
+    Test->>S: git commit/tag, apt Release, rpmsign
+    S->>KMS: KMIP Sign
+    S-->>Test: signed artifacts, Sign logged
+    Test->>Ctr: verify with public keys only
+    Ctr-->>Test: accepted
+    Test->>Ctr: tampered artifact, other key
+    Ctr-->>Test: refused
+    Test->>KMS: revoke a key, then stop
+    Test->>S: sign
+    S-->>Test: refused
 ```
 
 ---

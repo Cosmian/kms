@@ -228,7 +228,7 @@ repos:
         description: 'Fails on a "FROM image:tag" without "@sha256:<digest>" (scratch excepted).'
         language: pygrep
         entry: '(?i)^\s*FROM\s+(?:--\S+\s+)*(?!--)(?!scratch\b)(?![^\s@]*@sha256:[0-9a-f]{64})\S+'
-        files: ^\.mise/scripts/(docker|edb_tde|test/pkcs11/strongswan)/.*Dockerfile[^/]*$
+        files: ^\.mise/scripts/(docker|edb_tde|test/pkcs11/(strongswan|pam_pkcs11|kerberos_pkinit|release_signing))/.*Dockerfile[^/]*$
         # TODO(#1265): Dockerfile.edb is still on a tag. Resolving its digest needs an
         # EDB_SUBSCRIPTION_TOKEN (registry returns 401 anonymously). Remove this exclude
         # once `FROM ...edb-postgres-advanced:17@sha256:<digest>` is committed.
