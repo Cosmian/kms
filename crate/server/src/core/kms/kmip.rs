@@ -143,6 +143,26 @@ impl KMS {
             .await
     }
 
+    /// Internal `CreateKeyPair` helper that atomically attaches server-owned system tags to
+    /// both generated keys.
+    pub(crate) async fn create_key_pair_with_system_tags(
+        &self,
+        request: CreateKeyPair,
+        user: &UserId,
+        system_tags: &[&str],
+    ) -> KResult<CreateKeyPairResponse> {
+        let span = tracing::span!(tracing::Level::ERROR, "create_key_pair");
+
+        Box::pin(operations::create_key_pair_with_system_tags(
+            self,
+            request,
+            user,
+            system_tags,
+        ))
+        .instrument(span)
+        .await
+    }
+
     /// This operation requests the server to split an existing Managed Cryptographic Object
     /// into N parts, each stored as a `SplitKey` KMIP object.
     /// KMIP 2.1 §4.28.
