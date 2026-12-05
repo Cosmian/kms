@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="502" viewBox="0 0 820 502" role="img" aria-labelledby="t d" class="d">
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="564" viewBox="0 0 820 564" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">Exporting a sensitive HSM key: the HSM wraps it with C_WrapKey</title>
   <desc id="d">The client exports a sensitive HSM key with a wrapping key. The KMS checks the rights and resolves the wrap mechanism, then asks the HSM to run C_WrapKey. The HSM refuses unless the key may be extracted under that wrapping key and returns the wrapped block, which the KMS gives to the client without ever reading the key.</desc>
@@ -65,16 +65,16 @@
     </symbol>
   </defs>
   <g id="zones">
-    <line class="life" x1="683" y1="68" x2="683" y2="490"/>
-    <line class="life" x1="410" y1="68" x2="410" y2="490"/>
-    <line class="life" x1="137" y1="68" x2="137" y2="490"/>
+    <line class="life" x1="683" y1="68" x2="683" y2="552"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="552"/>
+    <line class="life" x1="137" y1="68" x2="137" y2="552"/>
   </g>
   <g id="edges">
     <path class="edge" d="M137 112H410" marker-end="url(#ah)"/>
     <path class="edge" d="M410 164H446Q454 164 454 172V180Q454 188 446 188H410" marker-end="url(#ah)"/>
-    <path class="edge" d="M410 240H683" marker-end="url(#ah)"/>
-    <path class="edge ret" d="M683 354H410" marker-end="url(#ah-open)"/>
-    <path class="edge ret" d="M410 406H137" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M410 302H683" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M683 416H410" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M410 468H137" marker-end="url(#ah-open)"/>
   </g>
   <g id="nodes">
     <rect x="72" y="16" width="130" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
@@ -86,8 +86,9 @@
     <rect x="618" y="16" width="130" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
     <rect x="618" y="16" width="130" height="4" fill="#37474f" clip-path="url(#c3)"/>
     <use href="#i-hsm" x="658.6" y="34" width="20" height="20"/>
-    <rect x="300" y="264" width="500" height="44" rx="6" class="note" stroke-width="1.2"/>
-    <rect x="40" y="430" width="740" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="40" y="212" width="380" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="300" y="326" width="500" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="40" y="492" width="740" height="44" rx="6" class="note" stroke-width="1.2"/>
   </g>
   <g id="labels">
     <text class="t" x="150" y="47" text-anchor="middle">ckms</text>
@@ -101,20 +102,22 @@
     <text class="lbl" x="466" y="188">choose the mechanism</text>
     <circle cx="388" cy="164" r="10" fill="#f14611"/>
     <text class="num" x="388" y="168" text-anchor="middle">2</text>
-    <text class="lbl" x="546.5" y="216" text-anchor="middle">C_WrapKey: the key, the wrapping</text>
-    <text class="lbl" x="546.5" y="232" text-anchor="middle">key and the mechanism</text>
-    <circle cx="388" cy="240" r="10" fill="#f14611"/>
-    <text class="num" x="388" y="244" text-anchor="middle">3</text>
-    <text class="s" x="550" y="283" text-anchor="middle">The HSM refuses unless CKA_EXTRACTABLE, CKA_WRAP_WITH_TRUSTED and CKA_WRAP</text>
-    <text class="s" x="550" y="299" text-anchor="middle">allow it; a non-extractable key is reported as Sensitive</text>
-    <text class="lbl" x="546.5" y="346" text-anchor="middle">Wrapped block</text>
-    <circle cx="705" cy="354" r="10" fill="#f14611"/>
-    <text class="num" x="705" y="358" text-anchor="middle">4</text>
-    <text class="lbl" x="273.5" y="382" text-anchor="middle">Raw wrapped key</text>
-    <text class="lbl" x="273.5" y="398" text-anchor="middle">(no TTLV encoding)</text>
-    <circle cx="432" cy="406" r="10" fill="#f14611"/>
-    <text class="num" x="432" y="410" text-anchor="middle">5</text>
-    <text class="s" x="410" y="449" text-anchor="middle">Wrapping key: a KMS RSA public key whose copy is a trusted key in the HSM, or an HSM AES key or</text>
-    <text class="s" x="410" y="465" text-anchor="middle">RSA public key of the same slot. Mechanism: RSA-OAEP, CKM_RSA_AES_KEY_WRAP, AES-KW or AES-KWP.</text>
+    <text class="s" x="230" y="231" text-anchor="middle">A non-extractable key is refused (Sensitive)</text>
+    <text class="s" x="230" y="247" text-anchor="middle">before C_WrapKey</text>
+    <text class="lbl" x="546.5" y="278" text-anchor="middle">C_WrapKey: the key, the wrapping</text>
+    <text class="lbl" x="546.5" y="294" text-anchor="middle">key and the mechanism</text>
+    <circle cx="388" cy="302" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="306" text-anchor="middle">3</text>
+    <text class="s" x="550" y="345" text-anchor="middle">The HSM refuses the wrap if CKA_WRAP or CKA_WRAP_WITH_TRUSTED</text>
+    <text class="s" x="550" y="361" text-anchor="middle">forbid it</text>
+    <text class="lbl" x="546.5" y="408" text-anchor="middle">Wrapped block</text>
+    <circle cx="705" cy="416" r="10" fill="#f14611"/>
+    <text class="num" x="705" y="420" text-anchor="middle">4</text>
+    <text class="lbl" x="273.5" y="444" text-anchor="middle">Raw wrapped key</text>
+    <text class="lbl" x="273.5" y="460" text-anchor="middle">(no TTLV encoding)</text>
+    <circle cx="432" cy="468" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="472" text-anchor="middle">5</text>
+    <text class="s" x="410" y="511" text-anchor="middle">Wrapping key: a KMS RSA public key whose copy is a trusted key in the HSM, or an HSM AES key or</text>
+    <text class="s" x="410" y="527" text-anchor="middle">RSA public key of the same slot. Mechanism: RSA-OAEP, CKM_RSA_AES_KEY_WRAP, AES-KW or AES-KWP.</text>
   </g>
 </svg>
