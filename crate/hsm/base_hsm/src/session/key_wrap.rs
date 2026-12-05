@@ -17,7 +17,7 @@ use crate::{
 
 /// A FIPS build refuses the SHA-1 variants, like the other RSA schemes of the server.
 #[cfg(not(feature = "non-fips"))]
-const fn is_key_wrap_algorithm_supported(algorithm: KeyWrapAlgorithm) -> bool {
+pub(crate) const fn is_key_wrap_algorithm_supported(algorithm: KeyWrapAlgorithm) -> bool {
     !matches!(
         algorithm,
         KeyWrapAlgorithm::RsaOaepSha1 | KeyWrapAlgorithm::RsaAesKeyWrapSha1
@@ -25,7 +25,7 @@ const fn is_key_wrap_algorithm_supported(algorithm: KeyWrapAlgorithm) -> bool {
 }
 
 #[cfg(feature = "non-fips")]
-const fn is_key_wrap_algorithm_supported(_: KeyWrapAlgorithm) -> bool {
+pub(crate) const fn is_key_wrap_algorithm_supported(_: KeyWrapAlgorithm) -> bool {
     true
 }
 

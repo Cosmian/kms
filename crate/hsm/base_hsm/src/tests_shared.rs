@@ -51,7 +51,7 @@ use uuid::Uuid;
 use crate::{
     AesKeySize, BaseHsm, DerivedKeySpec, HError, HResult, HkdfParams, HsmEncryptionAlgorithm,
     HsmSigningAlgorithm, RsaKeySize, RsaOaepDigest, Session, SlotManager,
-    base_hsm::aes_key_wrap_mechanism, hsm_call,
+    base_hsm::aes_key_wrap_mechanism, hsm_call, session::key_wrap::is_key_wrap_algorithm_supported,
 };
 
 /// Returns the library path for a given HSM, checking environment variable override first.
@@ -391,20 +391,6 @@ fn assert_key_decrypts_hsm_ciphertext(
     Ok(())
 }
 
-/// A FIPS build refuses the SHA-1 wrap variants.
-#[cfg(not(feature = "non-fips"))]
-const fn wrap_variant_forbidden(algorithm: KeyWrapAlgorithm) -> bool {
-    matches!(
-        algorithm,
-        KeyWrapAlgorithm::RsaOaepSha1 | KeyWrapAlgorithm::RsaAesKeyWrapSha1
-    )
-}
-
-#[cfg(feature = "non-fips")]
-const fn wrap_variant_forbidden(_: KeyWrapAlgorithm) -> bool {
-    false
-}
-
 /// `HSM::wrap_key` (`C_WrapKey`) of an extractable AES-256 key with every [`KeyWrapAlgorithm`]
 /// the slot offers: each wrapped block opens, with the matching private or AES key, to the same
 /// key bytes (read nowhere else: `CKA_EXTRACTABLE` permits wrapping, not necessarily reading).
@@ -482,7 +468,7 @@ where
                     .is_ok_and(|info| is_oaep || info.flags & CKF_WRAP != 0)
             }) && (aes_algorithm.is_some()
                 || slot.capabilities().rsa.supports_oaep_key_wrap)
-                && !wrap_variant_forbidden(algorithm);
+                && is_key_wrap_algorithm_supported(algorithm);
             if !offered {
                 info!("wrap_key: {algorithm:?} skipped, mechanism not offered");
                 continue;

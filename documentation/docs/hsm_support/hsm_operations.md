@@ -809,9 +809,10 @@ v2.40 and v3.0 specifications** (Cryptoki mechanisms table, `PKCS11-Curr-v2.40` 
 
 | Function | Ver. | KMS server: parameters | `cosmian_pkcs11` | Notes |
 |---|---|---|---|---|
-| `C_WrapKey`<br>`C_UnwrapKey` with `CKM_RSA_PKCS_OAEP` | v2.40 | ✅ RSA-OAEP wraps/unwraps an AES KEK (`wrap_aes_key_with_rsa_oaep`/`unwrap_aes_key_with_rsa_oaep`), SHA-1 or SHA-256 | ❌ stubbed | — |
+| `C_WrapKey`<br>`C_UnwrapKey` with `CKM_RSA_PKCS_OAEP` | v2.40 | ✅ RSA-OAEP wraps/unwraps an AES KEK (`wrap_aes_key_with_rsa_oaep`/`unwrap_aes_key_with_rsa_oaep`), SHA-1 or SHA-256; `Session::wrap_key` wraps a sensitive key on export | ❌ stubbed | — |
+| `C_WrapKey` with `CKM_RSA_AES_KEY_WRAP` | v2.40 | ✅ `Session::wrap_key`: export of a sensitive HSM key, AES-256 temporary key, OAEP SHA-1 or SHA-256; the KMS wraps and unwraps the objects at rest itself, see [Choosing the wrapping algorithm](#choosing-the-wrapping-algorithm) | ❌ stubbed | needs RSA-OAEP key wrap on the slot |
 | `C_WrapKey`<br>`C_UnwrapKey` with `CKM_RSA_PKCS`<br>`CKM_RSA_X_509` | v2.40 | ❌ | ❌ stubbed | not implemented |
-| `C_WrapKey`<br>`C_UnwrapKey` with `CKM_AES_KEY_WRAP`<br>`CKM_AES_KEY_WRAP_PAD`<br>`CKM_AES_KEY_WRAP_KWP` | v2.40/v3.0 | ❌ | ❌ stubbed | not implemented |
+| `C_WrapKey`<br>`C_UnwrapKey` with `CKM_AES_KEY_WRAP`<br>`CKM_AES_KEY_WRAP_PAD`<br>`CKM_AES_KEY_WRAP_KWP` | v2.40/v3.0 | ✅ `aes_key_wrap`/`aes_key_unwrap` (single-part or `C_WrapKey`/`C_UnwrapKey` on an ephemeral object) and `Session::wrap_key` (export of a sensitive HSM key) | ❌ stubbed | — |
 | `C_WrapKey`<br>`C_UnwrapKey` with `CKM_DES3_ECB`<br>`CKM_DES3_CBC`/CMS wrap variants | v2.40 | ❌ | ❌ stubbed | not implemented |
 
 #### Message-based dual-function encryption/decryption (§5.20-5.21 v3.0, additive to signatures table above)
