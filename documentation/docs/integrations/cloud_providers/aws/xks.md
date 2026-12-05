@@ -99,19 +99,20 @@ identity as a Crypto Officer (`crypto_officer.users` / `privileged_users`) so th
 operator can, through the normal `ckms` CLI or Web UI (authenticated with the API token,
 which acts as `default_username`, the owner of every XKS key):
 
-- **List/monitor** XKS keys — `Locate` by the `_aws_xks` system tag (or the legacy `aws-xks` alias), `GetAttributes`.
+- **List/monitor** XKS keys — `Locate` by the `aws-xks` tag, `GetAttributes`.
 - **Revoke** or **destroy** XKS keys that are no longer needed.
 
 > A TLS certificate CN, JWT subject or email equal to `default_username` is refused with
 > `401`: external identities must differ from `default_username`.
 
-**Do not rotate external-key-ID-addressed XKS keys in place with `ReKey`.** The KMS `ReKey`
-operation assigns a new internal unique identifier and deactivates the old one, while AWS
-KMS calls the XKS proxy back with the *original* external key id configured when the CMK was
-created (unless tag- or keyset-addressed keys are used with `ciphertextMetadata`). To rotate
-the cryptographic material behind an external key ID, create a **new** external key (new CMK
-with a new external key id) in AWS KMS, migrate consumers to it, and destroy the old one
-through this Crypto Officer identity once it is no longer in use.
+**XKS keys cannot be rotated in place.** The KMS `ReKey` operation always assigns a new
+internal unique identifier, but AWS KMS always calls the XKS proxy back with the *original*
+external key id configured when the CMK was created — it has no mechanism to learn about a
+new one. Attempting `ReKey` (manually or via the auto-rotation scheduler) on an `aws-xks`
+key is therefore rejected with an explicit error. To rotate the cryptographic material
+behind an external key, create a **new** external key (new CMK with a new external key id)
+in AWS KMS, migrate consumers to it, and destroy the old one through this Crypto Officer
+identity once it is no longer in use.
 
 Do this deliberately: an installation with an empty `crypto_officer.users` list has no one
 who can reach these keys this way, and the server logs a startup warning in that case. Never

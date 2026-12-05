@@ -29,19 +29,17 @@ Two consequences follow from the grant-based model:
   client can authenticate as (JWT `email`/subject, TLS certificate CN, AWS principal ARN,
   API-token user), so it cannot be impersonated over the normal interfaces.
 
-Keys created by `CreateKey` receive both the protected `_aws_xks` system tag and the
-unprivileged `aws-xks` discovery alias (kept for compatibility with existing `Locate`
-scripts). On startup, `migrate_aws_xks_key_access` (in `start_kms_server.rs`) backfills
-`_aws_xks` onto AES-256 symmetric keys that already hold a direct `[aws-xks-service]` grant
-without modifying or broadening their grants, and logs any un-granted `aws-xks`-tagged
-objects for explicit operator confirmation rather than modifying ACLs from a mutable user
-tag.
+Keys created by earlier KMS versions carried a grant bound to the creating ARN instead.
+`migrate_aws_xks_key_access` (in `start_kms_server.rs`) grants those `aws-xks`-tagged keys to
+the reserved identity once, on the first startup of a version that includes it (completion is
+recorded in the `aws_xks_key_access_migrated` server parameter). Objects tagged `aws-xks`
+afterwards are not re-granted at restart.
 
 ## Monitoring and lifecycle management
 
 AWS never calls back into the XKS proxy to list, rotate, revoke, or destroy key material —
 the proxy spec only defines `GetKeyMetadata`/`Encrypt`/`Decrypt`/`GetHealthStatus`. This
-means lifecycle management of `_aws_xks`-tagged keys (listing/monitoring, revocation,
+means lifecycle management of `aws-xks`-tagged keys (listing/monitoring, revocation,
 destruction) is entirely an operator responsibility, exercised through the normal
 `ckms` API-token authentication as `default_username` (the owner of every XKS key).
 External identities, including TLS certificate CNs and JWT subjects/emails, must differ
@@ -52,12 +50,12 @@ from `default_username` and cannot be used to impersonate this owner.
 a warning when AWS XKS is enabled and no Crypto Officer is configured
 (`validate_aws_xks_reserved_identity_config` in `start_kms_server.rs`).
 
-**Do not rotate external-key-ID-addressed XKS keys in place with `ReKey`.** `ReKey` (manual
-or via the auto-rotation scheduler) assigns a new internal unique identifier and deactivates
-the old one — but AWS KMS calls the proxy back with the *original* external key id unless
-keyset/tag resolution with `ciphertextMetadata` is used. To rotate the material behind an
-external key ID, create a new external key (new CMK) in AWS KMS and destroy the old one once
-it is no longer in use.
+**XKS keys cannot be rotated in place.** `ReKey` (manual or via the auto-rotation scheduler)
+always assigns a new internal unique identifier and deactivates the old one — but AWS KMS
+always calls the proxy back with the *original* external key id, with no way to learn about
+a new one. `SqlSymmetricRekeyer::validate` therefore rejects `ReKey` on any `aws-xks`-tagged
+key with an explicit error. To rotate the material behind an external key, create a new
+external key (new CMK) in AWS KMS and destroy the old one once it is no longer in use.
 
 **Never** attempt to grant this responsibility to `AWS_XKS_SERVICE_USER` itself, or issue it
 a real credential (TLS cert, OIDC account, etc.) — the `reject_reserved_service_identity`

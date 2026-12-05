@@ -1579,7 +1579,7 @@ async fn test_system_tag_boundary_and_attribute_isolation() -> KResult<()> {
         "duplicate tag vendor attribute smuggling `_` must be rejected on CreateKeyPair"
     );
 
-    // 3. Create a key with server-managed `_` feature tags via internal helpers.
+    // 3. Stamp a server-managed `_` feature tag via `KMS::update_tags`.
     let base_create = Create {
         object_type: ObjectType::SymmetricKey,
         attributes: Attributes {
@@ -1594,24 +1594,10 @@ async fn test_system_tag_boundary_and_attribute_isolation() -> KResult<()> {
         },
         protection_storage_masks: None,
     };
-    let created = kms
-        .create_with_system_tags(base_create, &owner, &["_azure_ekm"])
-        .await?;
+    let created = kms.create(base_create, &owner).await?;
     let uid = created.unique_identifier.to_string();
-
-    let kp_created = kms
-        .create_key_pair_with_system_tags(
-            create_rsa_key_pair_request(VENDOR_ID_COSMIAN, None, EMPTY_TAGS, 2048, false, None)
-                .map_err(|e| KmsError::InvalidRequest(e.to_string()))?,
-            &owner,
-            &["_vault_transit:sample"],
-        )
+    kms.update_tags(&uid, |tags| tags.insert("_azure_ekm".to_owned()))
         .await?;
-    let sk_tags = kms
-        .database
-        .retrieve_tags(&kp_created.private_key_unique_identifier.to_string())
-        .await?;
-    assert!(sk_tags.contains("_vault_transit:sample"));
 
     // 4. KMIP Add/Modify/Set/DeleteAttribute must refuse `(vendor_id, "tag")`.
     let tag_va = VendorAttribute {

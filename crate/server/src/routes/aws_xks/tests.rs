@@ -12,7 +12,6 @@ use std::{collections::HashSet, sync::Arc};
 
 use actix_web::{HttpRequest, test::TestRequest};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use cosmian_kms_access::access::Access;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{
         CryptographicUsageMask, ErrorReason, RevocationReason, RevocationReasonCode,
@@ -218,9 +217,8 @@ async fn create_key_keeps_operator_ownership_and_grants_reserved_identity() -> K
         "the XKS identity must be a least-privilege delegate"
     );
 
-    // Both the protected `_aws_xks` marker and the legacy `aws-xks` discovery alias are set.
+    // The `aws-xks` marker tag is set.
     let tags = kms.database.retrieve_tags(key_id).await?;
-    assert!(tags.contains("_aws_xks"));
     assert!(tags.contains("aws-xks"));
     Ok(())
 }
@@ -534,15 +532,24 @@ async fn xks_cannot_reach_non_xks_admin_key() -> KResult<()> {
 }
 
 #[tokio::test]
-async fn startup_reconcile_backfills_system_tag_without_auto_granting_mutable_tag() -> KResult<()> {
-    // 1. A key carrying only the mutable `aws-xks` user tag and NO direct `[aws-xks-service]`
-    //    grant must NEVER receive automatic ACL grants at startup (operator confirmation is
-    //    required so a user-planted `aws-xks` tag cannot trigger service access).
+async fn legacy_key_owned_by_previous_default_user_is_migrated_to_reserved_identity() -> KResult<()>
+{
+    // Model an already-shipped XKS key after an operator rotates `default_username`: the key
+    // is still owned by the previous default owner, carries the `aws-xks` tag, and has no
+    // grant to the reserved identity. Before migration the reserved identity cannot use it;
+    // after migration it can.
     let kms = test_kms().await?;
+    let key_id = "legacy-xks-key";
+    let default_username = kms.params.default_username.clone();
     let xks_service_user = UserId::from(AWS_XKS_SERVICE_USER);
     let previous_default_user = UserId::from("legacy-admin@acme.com");
+    let previous_default_username = "legacy-admin@acme.com";
+    assert_ne!(
+        previous_default_username, default_username,
+        "test setup requires a legacy owner distinct from the current default username"
+    );
 
-    let unconfirmed_id = "legacy-xks-unconfirmed";
+    let uid = UniqueIdentifier::TextString(key_id.to_owned());
     let mut attributes = Attributes {
         cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
         cryptographic_length: Some(256),
@@ -551,190 +558,79 @@ async fn startup_reconcile_backfills_system_tag_without_auto_granting_mutable_ta
         ),
         key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
         object_type: Some(ObjectType::SymmetricKey),
-        unique_identifier: Some(UniqueIdentifier::TextString(unconfirmed_id.to_owned())),
+        unique_identifier: Some(uid.clone()),
+        // Backdate activation so the key is Active, matching a real (shipped) XKS key.
         activation_date: Some(OffsetDateTime::now_utc() - time::Duration::minutes(1)),
         ..Attributes::default()
     };
     attributes.set_tags(&kms.params.vendor_identification, ["aws-xks"])?;
-    kms.create(
-        Create {
-            object_type: ObjectType::SymmetricKey,
-            attributes,
-            protection_storage_masks: None,
-        },
-        &previous_default_user,
-    )
-    .await?;
-
-    // 2. An already-granted legacy key (direct restricted grant: Encrypt + GetAttributes only,
-    //    no Decrypt, owned by a previous default user, lacking `_aws_xks`) keeps its exact
-    //    restricted grant and receives `_aws_xks` on reconcile without broadening its ACL.
-    let granted_id = "legacy-xks-granted-restricted";
-    let mut granted_attrs = Attributes {
-        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
-        cryptographic_length: Some(256),
-        cryptographic_usage_mask: Some(
-            CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
-        ),
-        key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
-        object_type: Some(ObjectType::SymmetricKey),
-        unique_identifier: Some(UniqueIdentifier::TextString(granted_id.to_owned())),
-        activation_date: Some(OffsetDateTime::now_utc() - time::Duration::minutes(1)),
-        ..Attributes::default()
+    let create = Create {
+        object_type: ObjectType::SymmetricKey,
+        attributes,
+        protection_storage_masks: None,
     };
-    granted_attrs.set_tags(&kms.params.vendor_identification, ["aws-xks"])?;
-    kms.create(
-        Create {
-            object_type: ObjectType::SymmetricKey,
-            attributes: granted_attrs,
-            protection_storage_masks: None,
-        },
-        &previous_default_user,
-    )
-    .await?;
-    kms.grant_access(
-        &Access {
-            unique_identifier: Some(UniqueIdentifier::TextString(granted_id.to_owned())),
-            user_id: AWS_XKS_SERVICE_USER.to_owned(),
-            operation_types: vec![KmipOperation::Encrypt, KmipOperation::GetAttributes],
-        },
-        &previous_default_user,
-    )
-    .await?;
+    kms.create(create, &previous_default_user).await?;
 
-    // Encrypt before reconcile to verify same UID + ciphertext continuity after reconcile.
-    let enc = encrypt_inner(
+    let owner = kms
+        .database
+        .retrieve_object(key_id)
+        .await?
+        .expect("legacy xks key should exist")
+        .owner()
+        .to_owned();
+    assert_eq!(owner, previous_default_username);
+
+    // Before migration: the reserved identity has no access.
+    let before = encrypt_inner(
         http_req(),
         encrypt_request("arn:aws:iam::1:role/Alice", b"data"),
-        granted_id.to_owned(),
-        &kms,
-    )
-    .await?;
-
-    migrate_aws_xks_key_access(&kms).await?;
-
-    // Unconfirmed key still has no grant and no `_aws_xks`.
-    let unconfirmed_ops = kms
-        .database
-        .list_user_operations_on_object(unconfirmed_id, &xks_service_user, false)
-        .await?;
-    assert!(
-        unconfirmed_ops.is_empty(),
-        "mutable `aws-xks` tag must never trigger automatic grants: {unconfirmed_ops:?}"
-    );
-    assert!(
-        !kms.database
-            .retrieve_tags(unconfirmed_id)
-            .await?
-            .contains("_aws_xks")
-    );
-
-    // Granted legacy key received `_aws_xks`, kept `aws-xks`, and did NOT have Decrypt re-granted.
-    let granted_tags = kms.database.retrieve_tags(granted_id).await?;
-    assert!(granted_tags.contains("_aws_xks"));
-    assert!(granted_tags.contains("aws-xks"));
-    let granted_ops = kms
-        .database
-        .list_user_operations_on_object(granted_id, &xks_service_user, true)
-        .await?;
-    assert_eq!(
-        granted_ops,
-        HashSet::from([KmipOperation::Encrypt, KmipOperation::GetAttributes]),
-        "reconcile must preserve operator revocations on restricted XKS keys"
-    );
-    let dec_denied = decrypt_inner(
-        http_req(),
-        decrypt_request("arn:aws:iam::1:role/Bob", &enc),
-        granted_id.to_owned(),
+        key_id.to_owned(),
         &kms,
     )
     .await;
     assert!(
-        dec_denied.is_err(),
-        "revoked Decrypt must remain denied after reconcile"
+        before.is_err(),
+        "legacy key should be inaccessible pre-migration"
     );
 
-    // Once the operator grants Decrypt back, the pre-reconcile ciphertext decrypts cleanly.
-    kms.grant_access(
-        &Access {
-            unique_identifier: Some(UniqueIdentifier::TextString(granted_id.to_owned())),
-            user_id: AWS_XKS_SERVICE_USER.to_owned(),
-            operation_types: vec![KmipOperation::Decrypt],
-        },
-        &previous_default_user,
+    // Run the startup migration.
+    migrate_aws_xks_key_access(&kms).await?;
+
+    // After migration: the reserved identity can encrypt and decrypt.
+    let enc = encrypt_inner(
+        http_req(),
+        encrypt_request("arn:aws:iam::1:role/Alice", b"data"),
+        key_id.to_owned(),
+        &kms,
     )
     .await?;
     let dec = decrypt_inner(
         http_req(),
         decrypt_request("arn:aws:iam::1:role/Bob", &enc),
-        granted_id.to_owned(),
+        key_id.to_owned(),
         &kms,
     )
     .await?;
+    let ops = kms
+        .database
+        .list_user_operations_on_object(key_id, &xks_service_user, false)
+        .await?;
+    assert_eq!(
+        ops,
+        HashSet::from([
+            KmipOperation::Encrypt,
+            KmipOperation::Decrypt,
+            KmipOperation::GetAttributes,
+        ])
+    );
     assert_eq!(
         STANDARD.decode(dec.plaintext).expect("valid base64"),
         b"data"
     );
-    Ok(())
-}
 
-#[tokio::test]
-async fn create_key_retry_preserves_restricted_grants_and_ignores_legacy_only_tag() -> KResult<()> {
-    let kms = test_kms().await?;
-    let owner = UserId::from(kms.params.default_username.as_str());
-    let xks_service_user = UserId::from(AWS_XKS_SERVICE_USER);
-
-    // 1. Provision a genuine XKS key, locate it by both legacy `aws-xks` and `_aws_xks`.
-    let key_id = "xks-retry-restricted";
-    provision_xks_key(&kms, key_id, "arn:aws:iam::1:role/Creator").await?;
-    let legacy_located = kms
-        .database
-        .list_uids_for_tags(&HashSet::from(["aws-xks".to_owned()]))
-        .await?;
-    assert!(legacy_located.contains(key_id));
-    let protected_located = kms
-        .database
-        .list_uids_for_tags(&HashSet::from(["_aws_xks".to_owned()]))
-        .await?;
-    assert!(protected_located.contains(key_id));
-
-    // Revoke Decrypt to create a restricted key and delete the mutable legacy alias.
-    kms.revoke_access(
-        &Access {
-            unique_identifier: Some(UniqueIdentifier::TextString(key_id.to_owned())),
-            user_id: AWS_XKS_SERVICE_USER.to_owned(),
-            operation_types: vec![KmipOperation::Decrypt],
-        },
-        &owner,
-    )
-    .await?;
-    let owm = kms
-        .database
-        .retrieve_object(key_id)
-        .await?
-        .expect("xks key exists");
-    let mut tags = kms.database.retrieve_tags(key_id).await?;
-    tags.remove("aws-xks");
-    kms.database
-        .update_object(key_id, owm.object(), owm.attributes(), Some(&tags))
-        .await?;
-
-    // Idempotent CreateKey retry must succeed via `_aws_xks` and must NOT re-grant Decrypt.
-    provision_xks_key(&kms, key_id, "arn:aws:iam::1:role/Creator").await?;
-    let ops = kms
-        .database
-        .list_user_operations_on_object(key_id, &xks_service_user, true)
-        .await?;
-    assert_eq!(
-        ops,
-        HashSet::from([KmipOperation::Encrypt, KmipOperation::GetAttributes]),
-        "CreateKey retry must not broaden restricted grants"
-    );
-
-    // 2. A non-XKS key with a user-planted `aws-xks` tag and no `[aws-xks-service]` grant
-    //    must be refused on CreateKey collision.
-    let planted_id = "xks-user-planted-tag";
-    let mut planted_attrs = Attributes {
+    // The migration ran once: an object tagged `aws-xks` afterwards is not re-granted.
+    let later_key_id = "tagged-after-migration";
+    let mut later_attributes = Attributes {
         cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
         cryptographic_length: Some(256),
         cryptographic_usage_mask: Some(
@@ -742,34 +638,27 @@ async fn create_key_retry_preserves_restricted_grants_and_ignores_legacy_only_ta
         ),
         key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
         object_type: Some(ObjectType::SymmetricKey),
-        unique_identifier: Some(UniqueIdentifier::TextString(planted_id.to_owned())),
-        activation_date: Some(OffsetDateTime::now_utc() - time::Duration::minutes(1)),
+        unique_identifier: Some(UniqueIdentifier::TextString(later_key_id.to_owned())),
         ..Attributes::default()
     };
-    planted_attrs.set_tags(&kms.params.vendor_identification, ["aws-xks"])?;
+    later_attributes.set_tags(&kms.params.vendor_identification, ["aws-xks"])?;
     kms.create(
         Create {
             object_type: ObjectType::SymmetricKey,
-            attributes: planted_attrs,
+            attributes: later_attributes,
             protection_storage_masks: None,
         },
-        &owner,
+        &previous_default_user,
     )
     .await?;
-    let err = create_key(
-        http_req(),
-        metadata_request("CreateKey", "arn:aws:iam::1:role/Creator"),
-        planted_id.to_owned(),
-        &kms,
-    )
-    .await
-    .expect_err("CreateKey must refuse a non-XKS key carrying only the mutable `aws-xks` tag");
+    migrate_aws_xks_key_access(&kms).await?;
+    let later_ops = kms
+        .database
+        .list_user_operations_on_object(later_key_id, &xks_service_user, false)
+        .await?;
     assert!(
-        err.errorMessage
-            .as_deref()
-            .unwrap_or_default()
-            .contains("not an AWS XKS key"),
-        "unexpected error: {err:?}"
+        later_ops.is_empty(),
+        "the one-shot migration must not grant keys tagged after it ran: {later_ops:?}"
     );
     Ok(())
 }
