@@ -213,6 +213,10 @@ while minimizing HSM calls through expiring caching.
 The AES modes need an AES key encryption key, `rsa-oaep` and `rsa-aes-key-wrap` an RSA one. The startup check below
 applies to HSM AES keys only.
 
+![What the KMS exchanges with the HSM, by scenario](diagrams/hsm_operations_kek-scenarios.svg)
+
+![An HSM key encryption key encrypts and decrypts each key](diagrams/hsm_operations_kek-aes.svg)
+
 For AES-GCM with an HSM key, this KMS's FIPS build requires the HSM to generate the IV so IV generation remains inside the HSM's cryptographic boundary, consistent with FIPS 140-3 Implementation Guidance C.H. If the PKCS#11 v3.0 message API fails, the KMS retries with classic PKCS#11 AES-GCM; decryption does the same when the library refuses message-decrypt init as unsupported. Profiles without `supports_message` (for example Crypt2Pay, Luna, GCP Cloud HSM and SoftHSM2) never try the message API and depend only on the classic path; startup fails if that path needs an HSM-generated IV and the HSM returns none: always in the FIPS build, and in a non-FIPS build for profiles without `supports_caller_iv` (see [the matrix](hsm_aes_gcm_iv.md)). AES-KW and AES-KWP use no IV and are the usual FIPS key-wrap mechanisms:
 
 ```toml
@@ -501,6 +505,8 @@ exporting an HSM private key is refused. The wrapping key is either:
   default, SHA-1 on request (non-FIPS builds only), or `CKM_RSA_AES_KEY_WRAP` when the padding is `None`;
 - an HSM AES key or an HSM RSA public key (`<id>_pk`) of the same slot, for which the user needs the `Encrypt`
   operation. The mechanism is AES-KWP by default (`CKM_AES_KEY_WRAP_KWP`), AES-KW with `NISTKeyWrap`.
+
+![Exporting a sensitive HSM key: the HSM wraps it with C_WrapKey](diagrams/hsm_operations_export-sensitive.svg)
 
 The HSM only wraps keys it allows to be extracted (`CKA_EXTRACTABLE`, `CKA_WRAP_WITH_TRUSTED`); a non-extractable
 key is refused as `Sensitive`. The result is the raw wrapped block, never TTLV encoded, that the KMS unwraps with
