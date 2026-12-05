@@ -20,6 +20,7 @@ set -euo pipefail
 
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/ckms.sh"
 
 kms_init_env "${usage_variant:-fips}" "${usage_link:-static}"
 setup_test_logging
@@ -32,7 +33,6 @@ print_header "Step 1: Build KMS server + ckms CLI (${VARIANT_NAME})"
 kms_build_all
 
 WORKDIR="$(mktemp -d /tmp/kms-ocsp-test-XXXXXX)"
-CKMS_BIN="$(get_ckms_bin)"
 
 cleanup() {
   kms_stop
@@ -69,8 +69,6 @@ start_kms_ocsp() {
   kms_write_ckms_conf >/dev/null
 }
 
-ckms() { "${CKMS_BIN}" --conf-path "${KMS_CKMS_CONF}" "$@"; }
-
 # Issue a self-signed CA certificate. Usage: issue_ca <cert-id>
 issue_ca() {
   ckms certificates certify --certificate-id "$1" --generate-key-pair \
@@ -95,17 +93,6 @@ issue_delegate() {
 
 # Export a certificate to PEM. Usage: export_pem <cert-id> <out-file>
 export_pem() { ckms certificates export "$2" --certificate-id "$1" --format pem >/dev/null; }
-
-# Assert that $1 (haystack) contains $2 (needle, extended-regex); else fail with $3.
-assert_contains() {
-  if ! grep -Eqi "$2" <<<"$1"; then
-    echo "----- unexpected output -----" >&2
-    echo "$1" >&2
-    echo "------------------------------" >&2
-    print_error "FAIL: $3 (expected to match: $2)"
-  fi
-  print_success "PASS: $3"
-}
 
 print_header "Step 2: OCSP disabled by default → 404"
 start_kms_ocsp "ocsp_enabled = false"

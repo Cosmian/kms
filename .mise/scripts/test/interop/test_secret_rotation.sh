@@ -68,12 +68,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# From rule://test-configs section 3: fails when the key is absent from the fixture.
-set_toml_value() { # <file> <key> <already-quoted-value>
-  grep -qE "^$2 *= " "$1" || print_error "key '$2' missing in $1"
-  sed -E "s|^($2 *= *).*|\1$3|" "$1" >"$1.tmp" && mv "$1.tmp" "$1"
-}
-
 fail() {
   echo -e "${RED}[FAIL]${NC} $*"
   FAILURES=$((FAILURES + 1))
@@ -237,13 +231,6 @@ kv_read_password() { # kv_read_password <token>
   local body
   body="$(curl --silent --request GET "${KMS_URL}/v1/kv/data/${KV_PATH}" --header "X-Vault-Token: $1")"
   json_get "${body}" data.data.password
-}
-# kv_status <token> <method> <uri> [json-body]: HTTP status of a KV call.
-kv_status() {
-  local args=(--silent --output /dev/null --write-out '%{http_code}' --request "$2"
-    --header "X-Vault-Token: $1" --header "Content-Type: application/json")
-  if [[ -n "${4:-}" ]]; then args+=(--data "$4"); fi
-  curl "${args[@]}" "${KMS_URL}$3"
 }
 # denied <status>: the KMS refused the call without revealing more than "unavailable".
 denied() { [[ "$1" == 403 || "$1" == 404 ]]; }

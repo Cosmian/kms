@@ -8,9 +8,10 @@
 #   Colors & printing:  RED GREEN YELLOW BLUE NC, print_header/status/warning/error/success/info
 #   Environment:        kms_init_env, get_repo_root, require_cmd, has_cmd, has_env_vars,
 #                       docker_ready, ensure_macos_sdk_env, ensure_macos_frameworks_ldflags,
-#                       setup_test_logging, run_isolated, wait_for_command, wait_for_port,
-#                       compute_sha256
-#   Test helpers:       build_test_deps, run_db_tests, check_and_test_db
+#                       setup_test_logging, run_isolated, run_pnpm, wait_for_command,
+#                       wait_for_port, compute_sha256
+#   Test helpers:       set_toml_value, assert_contains, json_field, free_port,
+#                       build_test_deps, run_db_tests, check_and_test_db
 
 # ── Guard against double-sourcing ─────────────────────────────────────────────
 [ -n "${_MISE_COMMON_SH_LOADED:-}" ] && return 0
@@ -226,6 +227,11 @@ ensure_pnpm() {
   (cd "$(get_repo_root "$(pwd)")/ui" && run_isolated pnpm --version >/dev/null)
 }
 
+# pnpm hashes package paths with MD4, which the Nix FIPS provider blocks.
+run_pnpm() {
+  env -u LD_PRELOAD -u OPENSSL_CONF -u OPENSSL_MODULES pnpm "$@"
+}
+
 # Returns success only if every named environment variable is set and non-empty.
 # Usage: has_env_vars VAR_ONE VAR_TWO ...
 has_env_vars() {
@@ -330,6 +336,48 @@ compute_sha256() {
 }
 
 # ── Test helpers ──────────────────────────────────────────────────────────────
+
+# Replace an existing scalar key in a copied TOML fixture; aborts when the key is absent.
+# Usage: set_toml_value <file> <key> <already-quoted-value>
+set_toml_value() {
+  local file="$1" key="$2" value="$3"
+  grep -qE "^${key} *= " "${file}" || print_error "key '${key}' missing in ${file}"
+  sed -E "s|^(${key} *= *).*|\1${value}|" "${file}" >"${file}.tmp" && mv "${file}.tmp" "${file}"
+}
+
+# Assert that $1 matches extended case-insensitive regex $2; abort with $3 otherwise.
+assert_contains() {
+  if ! grep -Eqi "$2" <<<"$1"; then
+    echo "----- unexpected output -----" >&2
+    echo "$1" >&2
+    echo "------------------------------" >&2
+    print_error "FAIL: $3 (expected to match: $2)"
+  fi
+  print_success "PASS: $3"
+}
+
+# Print a field or expression from JSON input: json_field '<json>' '<python expr on d>'.
+json_field() {
+  printf '%s' "$1" | python3 -c "import sys, json; d = json.load(sys.stdin); print($2)"
+}
+
+# Stop any local TCP listeners bound to <port> (best-effort cleanup before server start).
+free_port() {
+  local port="$1" pids=""
+  if command -v ss >/dev/null 2>&1; then
+    pids=$(ss -ltnp 2>/dev/null | awk -v p=":${port}$" '$4 ~ p && match($NF, /pid=[0-9]+/) {print substr($NF, RSTART + 4, RLENGTH - 4)}' || true)
+  elif command -v lsof >/dev/null 2>&1; then
+    pids=$(lsof -iTCP:"${port}" -sTCP:LISTEN -t 2>/dev/null || true)
+  fi
+  if [ -n "${pids}" ]; then
+    print_warning "Freeing port ${port} (PIDs: ${pids//$'\n'/ })…"
+    local pid
+    while IFS= read -r pid; do
+      if [ -n "${pid}" ]; then kill "${pid}" 2>/dev/null || true; fi
+    done <<<"${pids}"
+    sleep 0.5
+  fi
+}
 
 build_test_deps() {
   if [ "${KMS_SKIP_BUILD:-}" = "1" ]; then
@@ -490,27 +538,32 @@ _warn_system_kms_conf() {
 }
 
 # Wait for a running KMS server to accept HTTP requests.
-# Usage: kms_wait_ready <probe_url> <kms_pid> <log_file> [<timeout_secs>]
+# Usage: kms_wait_ready <probe_url> <kms_pid> <log_file> [<timeout_secs>] [<curl_args...>]
 kms_wait_ready() {
   local probe_url="$1" kms_pid="$2" log_file="$3" timeout="${4:-60}"
+  shift 3
+  if [ $# -gt 0 ]; then shift; fi
   require_cmd curl "curl is required for kms_wait_ready"
-  local _i
+  local _i ready=0
   for _i in $(seq 1 "$timeout"); do
-    if env -u LD_PRELOAD -u LD_LIBRARY_PATH \
-      curl -sS --max-time 2 -o /dev/null -w "%{http_code}" \
-      -X POST -H "Content-Type: application/json" -d '{}' "$probe_url" 2>/dev/null |
-      grep -Eq '^[0-9]{3}$'; then
+    if kill -0 "$kms_pid" 2>/dev/null &&
+      run_isolated curl -sS --max-time 2 -o /dev/null -w "%{http_code}" "$@" \
+        -X POST -H "Content-Type: application/json" -d '{}' "$probe_url" 2>/dev/null |
+      grep -Eq '^[1-5][0-9]{2}$'; then
+      ready=1
+    fi
+    if ! kill -0 "$kms_pid" 2>/dev/null; then
+      echo "ERROR: KMS server process exited early; log:" >&2
+      tail -n 200 "$log_file" >&2 2>/dev/null || true
+      exit 1
+    fi
+    if [ "$ready" -eq 1 ]; then
       return 0
     fi
     sleep 1
-    if ! kill -0 "$kms_pid" 2>/dev/null; then
-      echo "ERROR: KMS server process exited early; log:" >&2
-      cat "$log_file" >&2
-      exit 1
-    fi
   done
   echo "ERROR: KMS server did not start in ${timeout}s; log:" >&2
-  cat "$log_file" >&2
+  tail -n 200 "$log_file" >&2 2>/dev/null || true
   exit 1
 }
 

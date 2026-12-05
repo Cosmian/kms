@@ -37,11 +37,11 @@ PYTHON_BIN="${PYTHON_BIN:-$(command -v python3)}"
 echo "Using Python interpreter: $PYTHON_BIN"
 
 # Verify ssl module is available in chosen Python
-if ! env -u LD_LIBRARY_PATH -u OPENSSL_CONF -u OPENSSL_MODULES "$PYTHON_BIN" - <<'PY'
+if ! env -u LD_LIBRARY_PATH -u OPENSSL_CONF -u OPENSSL_MODULES "$PYTHON_BIN" - <<'PY'; then
 import ssl, sys
 print("SSL OK:", ssl.OPENSSL_VERSION)
 PY
-then
+
   echo "Error: Selected Python has no working ssl module. Please install system Python with OpenSSL (e.g., python3 + libssl)." >&2
   exit 1
 fi
@@ -84,27 +84,6 @@ KMS_PORT=9998
 KMIP_PORT=15696
 
 # Clean up any previous server on the same ports (HTTP and KMIP)
-free_port() {
-  local port="$1"
-  if command -v ss >/dev/null 2>&1; then
-    local pids
-    pids=$(ss -ltnp 2>/dev/null | awk -v p=":$port" '$4 ~ p {gsub(/.*pid=([0-9]+).*/,"\\1",$NF); print $NF}')
-    if [ -n "$pids" ]; then
-      echo "Freeing port $port (PIDs: $pids) …"
-      # shellcheck disable=SC2086
-      kill $pids 2>/dev/null || true
-    fi
-  elif command -v lsof >/dev/null 2>&1; then
-    local pids
-    pids=$(lsof -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null || true)
-    if [ -n "$pids" ]; then
-      echo "Freeing port $port (PIDs: $pids) …"
-      # shellcheck disable=SC2086
-      kill $pids 2>/dev/null || true
-    fi
-  fi
-}
-
 free_port "$KMS_PORT"
 free_port "$KMIP_PORT"
 
