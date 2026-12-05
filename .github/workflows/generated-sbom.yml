@@ -112,7 +112,7 @@ jobs:
 
           while true; do
             # The run endpoint can answer 404 right after dispatch and 5xx at any
-            # time: a failed poll is retried on the next tick, never fatal. One
+            # time: a failed poll is retried on the next tick, up to 10 in a row. One
             # call returns status and conclusion together so they cannot disagree.
             if RESULT=$(GH_PAGER=cat gh run view "$RUN_ID" \
               --repo Cosmian/kms \
