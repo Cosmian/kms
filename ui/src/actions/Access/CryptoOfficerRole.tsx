@@ -195,13 +195,7 @@ const CryptoOfficerRole: React.FC = () => {
         <div className="p-6">
             <div className="flex justify-between items-center mb-6">
                 <h1 className="text-2xl font-bold">{t("cryptoOfficer.title")}</h1>
-                <Button
-                    type="primary"
-                    onClick={fetchStatus}
-                    loading={isLoading}
-                    data-testid="refresh-btn"
-                    className="bg-black-500 hover:bg-blue-700 border-0"
-                >
+                <Button type="primary" onClick={fetchStatus} loading={isLoading} data-testid="refresh-btn">
                     {t("cryptoOfficer.refresh")}
                 </Button>
             </div>
@@ -439,13 +433,7 @@ const CryptoOfficerRole: React.FC = () => {
                                     )}
                                 </Form.List>
                                 <Form.Item>
-                                    <Button
-                                        type="primary"
-                                        htmlType="submit"
-                                        loading={isActivating}
-                                        data-testid="activate-ceremony-btn"
-                                        className="bg-green-600 hover:bg-green-700 border-0"
-                                    >
+                                    <Button type="primary" htmlType="submit" loading={isActivating} data-testid="activate-ceremony-btn">
                                         {t("cryptoOfficer.activateCeremony")}
                                     </Button>
                                 </Form.Item>

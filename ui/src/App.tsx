@@ -1,5 +1,4 @@
-import { ConfigProvider, Result, theme } from "antd";
-import type { ThemeConfig } from "antd";
+import { ConfigProvider, Result } from "antd";
 import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import AccessGrantForm from "./actions/Access/AccessGrant";
@@ -98,6 +97,8 @@ import { useBranding } from "./contexts/useBranding";
 import { useAppLocale } from "./i18n/useAppLocale";
 import LoginPage from "./pages/LoginPage";
 import NotFoundPage from "./pages/NotFoundPage";
+import { DARK_THEME } from "./theme/darkTokens";
+import { LIGHT_THEME } from "./theme/lightTokens";
 import { AuthMethod, fetchAuthMethods, fetchWhoAmI, getNoTTLVRequest, shouldAutoLoginWithCert } from "./utils/utils";
 import init, * as wasmModule from "./wasm/pkg";
 
@@ -561,103 +562,14 @@ function App() {
         return null;
     }
 
-    const lightTheme: ThemeConfig = {
-        algorithm: theme.defaultAlgorithm,
-        token: {
-            colorPrimary: "#c73f1b" /* Cosmian brand orange — eviden.css --cosmian-accent-dark (>= 4.5:1 on white) */,
-            colorText: "#1a1a1a" /* Eviden brand ink — matches eviden.css --cosmian-dark */,
-            fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-        },
-        components: {
-            Layout: {
-                headerBg: "#ffffff",
-                footerPadding: "5px 50px",
-                /* Sider collapse trigger: transparent (matches sidebar bg) + accessible dark icon (≥4.5:1) */
-                triggerBg: "#fafafa",
-                triggerColor: "#595959",
-            },
-            Card: {
-                colorBgContainer: "#ffffff",
-                borderRadiusLG: 8,
-            },
-            Form: {
-                itemMarginBottom: 40,
-            },
-            Switch: {
-                trackHeight: 32,
-                handleSize: 28,
-            },
-            Button: {
-                defaultHoverBorderColor: "#50767a" /* darkened teal (>= 4.5:1 on white) */,
-                defaultHoverColor: "#50767a",
-            },
-        },
-    };
-
-    const darkTheme: ThemeConfig = {
-        algorithm: theme.darkAlgorithm,
-        token: {
-            colorPrimary: "#f14611" /* Cosmian primary orange — eviden.css --cosmian-accent (bright accent on dark) */,
-            colorInfo: "#4fa8d8" /* mdBook dark-theme link blue — ≥ 4.5:1 on #161923 (WCAG AA) */,
-            colorTextBase: "#bcbdd0" /* mdBook navy --fg */,
-            colorTextSecondary: "#9fa0b8" /* explicit — prevents algorithm deriving ~#666979 (only 2.84:1 on card bg) */,
-            colorBgBase: "#161923" /* mdBook navy --bg hsl(226,23%,11%) — black background */,
-            colorBgLayout: "#161923",
-            colorBgContainer: "#1f2432" /* elevated card surface */,
-            colorBgElevated: "#282d3f" /* mdBook navy --sidebar-bg */,
-            colorBorder: "#5a6278",
-            colorSplit: "#3a4155",
-            colorError: "#ff6b6b" /* light red (>= 4.5:1 on #161923) */,
-            fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-        },
-        components: {
-            Layout: {
-                headerBg: "#161923",
-                footerPadding: "5px 50px",
-                /* Sider collapse trigger: matches sidebar surface with readable icon (≥4.5:1 on #282d3f) */
-                triggerBg: "#282d3f",
-                triggerColor: "#c8c9db",
-            },
-            Menu: {
-                darkItemBg: "#282d3f" /* mdBook navy --sidebar-bg */,
-                darkItemColor: "#c8c9db" /* mdBook navy --sidebar-fg */,
-                darkItemHoverBg: "#2d334f",
-                darkItemHoverColor: "#f14611",
-                darkItemSelectedBg: "#3a4155",
-                darkItemSelectedColor: "#f97850" /* lighter orange for contrast on selected bg */,
-                darkSubMenuItemBg: "#1f2432",
-            },
-            Form: {
-                itemMarginBottom: 40,
-            },
-            Button: {
-                primaryShadow: "none",
-                dangerShadow: "none",
-            },
-            Select: {
-                optionSelectedBg: "#f14611",
-                optionSelectedColor: "#161923" /* dark ink on bright orange (>= 4.5:1) */,
-                colorIcon: "#f14611",
-            },
-            Card: {
-                colorBgContainer: "#1f2432",
-                borderRadiusLG: 8,
-            },
-            Switch: {
-                trackHeight: 32,
-                handleSize: 28,
-            },
-        },
-    };
-
     return (
         <BrowserRouter basename="/ui">
             <ConfigProvider
                 locale={antdLocale}
                 theme={{
-                    ...(isDarkMode ? darkTheme : lightTheme),
+                    ...(isDarkMode ? DARK_THEME : LIGHT_THEME),
                     token: {
-                        ...((isDarkMode ? darkTheme : lightTheme).token ?? {}),
+                        ...((isDarkMode ? DARK_THEME : LIGHT_THEME).token ?? {}),
                         ...(isDarkMode ? branding.tokens?.dark : branding.tokens?.light),
                     },
                 }}

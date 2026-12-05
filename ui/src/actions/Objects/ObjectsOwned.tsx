@@ -65,7 +65,7 @@ const ObjectsOwnedList: React.FC = () => {
         <div className="p-6">
             <div className="flex justify-between items-center mb-6">
                 <h1 className="text-2xl font-bold">{t("objectsOwned.title")}</h1>
-                <Button type="primary" onClick={fetchOwnedObjects} loading={isLoading} className="bg-black-500 hover:bg-blue-700 border-0">
+                <Button type="primary" onClick={fetchOwnedObjects} loading={isLoading}>
                     {t("objectsOwned.refresh")}
                 </Button>
             </div>

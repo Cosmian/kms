@@ -174,7 +174,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                         authMethod === "SPIFFE" ? (
                             <div className="flex justify-center items-center h-full overflow-hidden ml-4">
                                 {userId && (
-                                    <Tag className="truncate text-sm leading-tight" color="purple" data-testid="session-user-tag">
+                                    <Tag className="truncate text-sm leading-tight" data-testid="session-user-tag">
                                         {userId}
                                     </Tag>
                                 )}

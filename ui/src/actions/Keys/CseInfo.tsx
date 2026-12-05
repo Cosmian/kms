@@ -66,7 +66,7 @@ const CseInfo: React.FC = () => {
         <div className="p-6">
             <div className="flex justify-between items-center mb-6">
                 <h1 className="text-2xl font-bold">{t("cseInfo.title")}</h1>
-                <Button type="primary" onClick={fetchCseInfo} loading={isLoading} className="bg-blue-500 hover:bg-blue-700 border-0">
+                <Button type="primary" onClick={fetchCseInfo} loading={isLoading}>
                     {t("cseInfo.refresh")}
                 </Button>
             </div>
@@ -113,9 +113,7 @@ const CseInfo: React.FC = () => {
                                 <h4 className="font-semibold mb-3">{t("cseInfo.supportedOperations")}</h4>
                                 <div className="flex flex-wrap gap-2">
                                     {Object.values(cseStatus.operations_supported).map((operation, index) => (
-                                        <Tag key={index} color="purple">
-                                            {operation}
-                                        </Tag>
+                                        <Tag key={index}>{operation}</Tag>
                                     ))}
                                 </div>
                             </div>
