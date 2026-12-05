@@ -559,6 +559,9 @@ pub async fn start_kms_server(
             .await
             .context("start KMS server: failed instantiating the server")?,
     );
+    crate::core::wrapping::ensure_kek_provenance(&kms_server)
+        .await
+        .context("start KMS server: key_encryption_key custody check")?;
     crate::core::wrapping::ensure_kek_wrapping(&kms_server)
         .await
         .context("start KMS server: key_encryption_key wrapping check")?;

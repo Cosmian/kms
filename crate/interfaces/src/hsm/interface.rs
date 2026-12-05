@@ -11,8 +11,9 @@ use cosmian_kmip::kmip_2_1::{
 use zeroize::Zeroizing;
 
 use crate::{
-    CryptoAlgorithm, InterfaceError, InterfaceResult, KeyMetadata, KeyType, MacAlgorithm,
-    MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata, crypto_oracle::EncryptedContent,
+    CryptoAlgorithm, InterfaceError, InterfaceResult, KeyMetadata, KeyProvenance, KeyType,
+    MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
+    crypto_oracle::EncryptedContent,
 };
 
 /// Supported key algorithms
@@ -492,6 +493,21 @@ pub trait HSM: Send + Sync {
         slot_id: usize,
         key_id: &[u8],
     ) -> InterfaceResult<Option<KeyMetadata>>;
+
+    /// Read the attributes showing whether the key was generated in the HSM and can never be
+    /// extracted. Returns `None` when the key does not exist.
+    ///
+    /// # Errors
+    /// Returns an error when the HSM cannot read key provenance.
+    async fn get_key_provenance(
+        &self,
+        _slot_id: usize,
+        _key_id: &[u8],
+    ) -> InterfaceResult<Option<KeyProvenance>> {
+        Err(InterfaceError::Default(
+            "reading key provenance is not supported".to_owned(),
+        ))
+    }
 
     /// Sign data using the given private key in the HSM, resolving the HSM-specific signing
     /// mechanism from the key's own on-HSM metadata within the SAME checked-out PKCS#11

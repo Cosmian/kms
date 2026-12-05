@@ -19,7 +19,7 @@ use azure_cloud_hsm_pkcs11_loader::{AZURE_CLOUD_HSM_PKCS11_LIB, AzureCloudHsm};
 use cosmian_kms_server_database::{
     CEREMONY_SECRET_LENGTH, CacheParams, CeremonyKeys, Database, DbMetricsRecorder,
     reexport::{
-        cosmian_kmip::kmip_2_1::kmip_objects::Object,
+        cosmian_kmip::{SensitiveString, kmip_2_1::kmip_objects::Object},
         cosmian_kms_crypto::crypto::KmsRng,
         cosmian_kms_interfaces::{CryptoOracle, HSM, HsmStore, ObjectsStore},
     },
@@ -269,7 +269,8 @@ impl KMS {
                 &inst.admin,
                 &server_params.vendor_identification,
                 &inst.prefix,
-            );
+            )
+            .with_key_encryption_key(server_params.key_wrapping_key.as_deref());
             object_stores.insert(inst.prefix.clone(), Arc::new(hsm_store.clone()));
             crypto_oracles.insert(inst.prefix.clone(), Box::new(hsm_store));
         }
@@ -606,7 +607,14 @@ impl KMS {
             }
             let mut hsm_arcs: Vec<Arc<dyn HSM + Send + Sync>> = Vec::new();
             for inst in &server_params.hsm_instances {
-                let hsm = Self::instantiate_one_hsm(&inst.model, inst.slot_passwords.clone())?;
+                let slot_passwords = inst
+                    .slot_passwords
+                    .iter()
+                    .map(|(slot, password)| {
+                        (*slot, password.as_ref().map(SensitiveString::to_zeroizing))
+                    })
+                    .collect();
+                let hsm = Self::instantiate_one_hsm(&inst.model, slot_passwords)?;
                 hsm_arcs.push(hsm);
             }
 
@@ -619,7 +627,7 @@ impl KMS {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn instantiate_one_hsm(
         model: &str,
-        slot_passwords: std::collections::HashMap<usize, Option<String>>,
+        slot_passwords: std::collections::HashMap<usize, Option<Zeroizing<String>>>,
     ) -> Result<Arc<dyn HSM + Send + Sync>, KmsError> {
         match model {
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

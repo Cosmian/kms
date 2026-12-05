@@ -62,6 +62,7 @@ impl HsmProvider for SofthsmCapabilityProvider {
             // objects, then `C_GetAttributeValue` fails to decrypt them (CKR_GENERAL_ERROR).
             supports_key_dates: false,
             skip_finalize_on_drop: false,
+            reports_key_local_attribute: true,
             max_concurrent_sessions: 128,
         }
     }

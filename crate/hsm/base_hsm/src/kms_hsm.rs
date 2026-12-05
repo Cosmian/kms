@@ -37,7 +37,7 @@ use async_trait::async_trait;
 use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
     HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, InterfaceError, InterfaceResult, KeyMetadata,
-    KeyType, MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
+    KeyProvenance, KeyType, MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
 };
 use cosmian_logger::debug;
 use pkcs11_sys::CK_OBJECT_HANDLE;
@@ -210,9 +210,9 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
     async fn check_slot(&self, slot_id: usize) -> InterfaceResult<()> {
         let slot = self.get_slot(slot_id)?;
         tokio::task::spawn_blocking(move || {
-            slot.get_supported_mechanisms()
-                .map(|_| ())
-                .map_err(InterfaceError::from)
+            slot.get_supported_mechanisms()?;
+            slot.check_user_pin()?;
+            Ok(())
         })
         .await
         .map_err(|e| InterfaceError::Default(format!("spawn_blocking error: {e}")))?
@@ -560,6 +560,22 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
         self.with_session(slot_id, false, move |_, session| {
             let handle = session.get_object_handle(&key_id)?;
             Ok(session.get_key_metadata(handle)?)
+        })
+        .await
+    }
+
+    async fn get_key_provenance(
+        &self,
+        slot_id: usize,
+        key_id: &[u8],
+    ) -> InterfaceResult<Option<KeyProvenance>> {
+        let key_id = key_id.to_vec();
+        self.with_session(slot_id, false, move |_, session| {
+            if !session.object_exists(&key_id)? {
+                return Ok(None);
+            }
+            let handle = session.get_object_handle(&key_id)?;
+            Ok(Some(session.get_key_provenance(handle)?))
         })
         .await
     }

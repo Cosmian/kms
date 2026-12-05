@@ -575,6 +575,7 @@ EOF
     sym keys create \
     --algorithm aes \
     --number-of-bits 256 \
+    --sensitive=true \
     "${HSM_KEK_UID}"
   echo "KEK created: ${HSM_KEK_UID}"
 }

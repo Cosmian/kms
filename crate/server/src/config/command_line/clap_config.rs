@@ -4,6 +4,7 @@ use clap::{CommandFactory, Parser, ValueEnum};
 use cosmian_kms_secret_backends::SecretBackendConfig;
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN;
 use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, Zeroizing};
 
 use super::{
     AuditConfig, AuthVerifierConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig, HttpConfig,
@@ -18,6 +19,31 @@ use crate::{
     result::KResult,
     routes::aws_xks::AwsXksConfig,
 };
+
+struct ZeroizingTomlValueOnDrop<'a>(&'a mut toml::Value);
+
+impl Drop for ZeroizingTomlValueOnDrop<'_> {
+    fn drop(&mut self) {
+        zeroize_toml_value(&mut *self.0);
+    }
+}
+
+fn zeroize_toml_value(value: &mut toml::Value) {
+    match value {
+        toml::Value::String(value) => value.zeroize(),
+        toml::Value::Array(values) => {
+            for value in values {
+                zeroize_toml_value(value);
+            }
+        }
+        toml::Value::Table(values) => {
+            for (_, value) in values.iter_mut() {
+                zeroize_toml_value(value);
+            }
+        }
+        _ => {}
+    }
+}
 
 #[cfg(not(target_os = "windows"))]
 pub const DEFAULT_COSMIAN_KMS_CONF: &str = "/etc/cosmian/kms.toml";
@@ -637,26 +663,40 @@ impl ClapConfig {
         //     via `#[serde(flatten)]` (e.g. `HsmConfig`), where `deny_unknown_fields`
         //     would conflict with the flatten and cannot be used directly.
         let load_file = |p: &PathBuf| -> KResult<Self> {
-            let conf_content = std::fs::read_to_string(p).map_err(|e| {
+            let conf_content = Zeroizing::new(std::fs::read_to_string(p).map_err(|e| {
                 KmsError::ServerError(format!(
                     "Cannot read KMS server config at: {} - {e:?}",
                     p.display()
                 ))
-            })?;
+            })?);
             let mut config_value: toml::Value = toml::from_str(&conf_content).map_err(|e| {
                 KmsError::ServerError(format!(
                     "Cannot parse kms server config at: {} - {e:?}",
                     p.display()
                 ))
             })?;
-            cosmian_kms_secret_backends::resolve_config(
-                &mut config_value,
+            let config_value = ZeroizingTomlValueOnDrop(&mut config_value);
+            cosmian_kms_secret_backends::resolve_server_config(
+                config_value.0,
                 &preliminary.secret_backends,
             )
             .map_err(|e| KmsError::ServerError(e.to_string()))?;
+            let resolved_config =
+                Zeroizing::new(toml::to_string(&*config_value.0).map_err(|e| {
+                    KmsError::ServerError(format!(
+                        "Cannot serialize resolved KMS server config: {e:?}"
+                    ))
+                })?);
+            drop(config_value);
 
             let mut unknown_fields: Vec<String> = Vec::new();
-            let config: Self = serde_ignored::deserialize(config_value, |path| {
+            let deserializer = toml::de::Deserializer::parse(&resolved_config).map_err(|e| {
+                KmsError::ServerError(format!(
+                    "Cannot parse resolved KMS server config at: {} - {e:?}",
+                    p.display()
+                ))
+            })?;
+            let config: Self = serde_ignored::deserialize(deserializer, |path| {
                 unknown_fields.push(path.to_string());
             })
             .map_err(|e| {
@@ -997,7 +1037,23 @@ mod tests {
 
     use cosmian_logger::debug;
 
-    use super::ClapConfig;
+    #[test]
+    fn config_toml_values_are_zeroized_on_drop() {
+        let mut value: toml::Value = toml::from_str(
+            r#"pin = "literal-pin"
+                            nested = ["resolved-pin"]"#,
+        )
+        .expect("test TOML parses");
+
+        {
+            let _guard = ZeroizingTomlValueOnDrop(&mut value);
+        }
+
+        assert_eq!(value["pin"].as_str(), Some(""));
+        assert_eq!(value["nested"][0].as_str(), Some(""));
+    }
+
+    use super::{ClapConfig, ZeroizingTomlValueOnDrop};
 
     /// The Windows installer ships `pkg/kms.toml` and the service loads it as is: it must
     /// deserialize on every OS, without unknown keys (a Windows-only cfg gate on a config

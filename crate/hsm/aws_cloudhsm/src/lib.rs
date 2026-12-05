@@ -45,6 +45,7 @@ impl HsmProvider for AwsCloudHsmCapabilityProvider {
             // C_GetAttributeValue on CKA_START_DATE/CKA_END_DATE returns CKR_ATTRIBUTE_TYPE_INVALID.
             supports_key_dates: false,
             skip_finalize_on_drop: false,
+            reports_key_local_attribute: false,
             max_concurrent_sessions: 128,
         }
     }

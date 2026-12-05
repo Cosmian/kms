@@ -11,7 +11,7 @@ use std::{
 use cosmian_kms_crypto::crypto::KmsRng;
 use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EcPrivateKeyMaterial, EcPublicKeyMaterial, EncryptedContent,
-    HashingAlgorithm, HsmObject, HsmObjectFilter, KeyMaterial, KeyMetadata, KeyType,
+    HashingAlgorithm, HsmObject, HsmObjectFilter, KeyMaterial, KeyMetadata, KeyProvenance, KeyType,
     KeyType::{AesKey, EcPrivateKey, EcPublicKey, RsaPrivateKey, RsaPublicKey},
     KeyUsageFlags, MacAlgorithm, RsaPrivateKeyMaterial, RsaPublicKeyMaterial, SigningAlgorithm,
     SigningKeyMetadata,
@@ -24,17 +24,17 @@ use pkcs11_sys::{
     CK_RSA_PKCS_OAEP_PARAMS, CK_RSA_PKCS_PSS_PARAMS, CK_RV, CK_SESSION_HANDLE, CK_TRUE, CK_ULONG,
     CKA_CLASS, CKA_COEFFICIENT, CKA_DECRYPT, CKA_DERIVE, CKA_EC_PARAMS, CKA_EC_POINT, CKA_ENCRYPT,
     CKA_END_DATE, CKA_EXPONENT_1, CKA_EXPONENT_2, CKA_EXTRACTABLE, CKA_ID, CKA_KEY_TYPE, CKA_LABEL,
-    CKA_MODULUS, CKA_PRIME_1, CKA_PRIME_2, CKA_PRIVATE_EXPONENT, CKA_PUBLIC_EXPONENT,
-    CKA_SENSITIVE, CKA_SIGN, CKA_START_DATE, CKA_TOKEN, CKA_UNWRAP, CKA_VALUE, CKA_VALUE_LEN,
-    CKA_VERIFY, CKA_WRAP, CKF_HKDF_SALT_DATA, CKF_HKDF_SALT_NULL, CKG_MGF1_SHA1, CKG_MGF1_SHA256,
-    CKG_MGF1_SHA384, CKG_MGF1_SHA512, CKK_AES, CKK_EC, CKK_EC_EDWARDS, CKK_EC_MONTGOMERY,
-    CKK_GENERIC_SECRET, CKK_RSA, CKK_VENDOR_DEFINED, CKM_AES_CBC, CKM_AES_CMAC, CKM_AES_GCM,
-    CKM_AES_GMAC, CKM_ECDSA, CKM_ECDSA_SHA256, CKM_ECDSA_SHA384, CKM_ECDSA_SHA512, CKM_EDDSA,
-    CKM_GENERIC_SECRET_KEY_GEN, CKM_HKDF_DERIVE, CKM_RSA_PKCS, CKM_RSA_PKCS_OAEP, CKM_RSA_PKCS_PSS,
-    CKM_SHA_1, CKM_SHA_1_HMAC, CKM_SHA1_RSA_PKCS, CKM_SHA3_224_HMAC, CKM_SHA3_256_HMAC,
-    CKM_SHA3_384_HMAC, CKM_SHA3_512_HMAC, CKM_SHA224_HMAC, CKM_SHA256, CKM_SHA256_HMAC,
-    CKM_SHA256_RSA_PKCS, CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384, CKM_SHA384_HMAC, CKM_SHA384_RSA_PKCS,
-    CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512, CKM_SHA512_HMAC, CKM_SHA512_RSA_PKCS,
+    CKA_LOCAL, CKA_MODULUS, CKA_NEVER_EXTRACTABLE, CKA_PRIME_1, CKA_PRIME_2, CKA_PRIVATE_EXPONENT,
+    CKA_PUBLIC_EXPONENT, CKA_SENSITIVE, CKA_SIGN, CKA_START_DATE, CKA_TOKEN, CKA_UNWRAP, CKA_VALUE,
+    CKA_VALUE_LEN, CKA_VERIFY, CKA_WRAP, CKF_HKDF_SALT_DATA, CKF_HKDF_SALT_NULL, CKG_MGF1_SHA1,
+    CKG_MGF1_SHA256, CKG_MGF1_SHA384, CKG_MGF1_SHA512, CKK_AES, CKK_EC, CKK_EC_EDWARDS,
+    CKK_EC_MONTGOMERY, CKK_GENERIC_SECRET, CKK_RSA, CKK_VENDOR_DEFINED, CKM_AES_CBC, CKM_AES_CMAC,
+    CKM_AES_GCM, CKM_AES_GMAC, CKM_ECDSA, CKM_ECDSA_SHA256, CKM_ECDSA_SHA384, CKM_ECDSA_SHA512,
+    CKM_EDDSA, CKM_GENERIC_SECRET_KEY_GEN, CKM_HKDF_DERIVE, CKM_RSA_PKCS, CKM_RSA_PKCS_OAEP,
+    CKM_RSA_PKCS_PSS, CKM_SHA_1, CKM_SHA_1_HMAC, CKM_SHA1_RSA_PKCS, CKM_SHA3_224_HMAC,
+    CKM_SHA3_256_HMAC, CKM_SHA3_384_HMAC, CKM_SHA3_512_HMAC, CKM_SHA224_HMAC, CKM_SHA256,
+    CKM_SHA256_HMAC, CKM_SHA256_RSA_PKCS, CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384, CKM_SHA384_HMAC,
+    CKM_SHA384_RSA_PKCS, CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512, CKM_SHA512_HMAC, CKM_SHA512_RSA_PKCS,
     CKM_SHA512_RSA_PKCS_PSS, CKO_PRIVATE_KEY, CKO_PUBLIC_KEY, CKO_SECRET_KEY, CKO_VENDOR_DEFINED,
     CKR_ATTRIBUTE_SENSITIVE, CKR_ATTRIBUTE_TYPE_INVALID, CKR_BUFFER_TOO_SMALL,
     CKR_MECHANISM_INVALID, CKR_MECHANISM_PARAM_INVALID, CKR_OBJECT_HANDLE_INVALID, CKR_OK,
@@ -4191,6 +4191,47 @@ impl Session {
             return Ok(None);
         }
         Ok(Some(extractable == CK_TRUE))
+    }
+
+    /// Whether an object with this `CKA_ID` or `CKA_LABEL` exists. Unlike
+    /// [`Self::get_object_handle`], a lookup failure is an error, not "not found".
+    ///
+    /// # Errors
+    /// Returns an error if the HSM cannot complete the object lookup.
+    pub fn object_exists(&self, object_id: &[u8]) -> HResult<bool> {
+        Ok(self.object_handles_cache.get(object_id)?.is_some()
+            || !self.find_by_id_or_label(object_id)?.is_empty())
+    }
+
+    /// Read a boolean attribute of an object; `None` when the HSM does not return it.
+    fn read_bool_attribute(
+        &self,
+        object_handle: CK_OBJECT_HANDLE,
+        attribute: pkcs11_sys::CK_ATTRIBUTE_TYPE,
+    ) -> HResult<Option<bool>> {
+        let mut value: CK_BBOOL = CK_FALSE;
+        let mut template = [CK_ATTRIBUTE {
+            type_: attribute,
+            pValue: (&raw mut value).cast::<std::ffi::c_void>(),
+            ulValueLen: CK_ULONG::try_from(size_of::<CK_BBOOL>())?,
+        }];
+        let rv = self.raw_get_attributes(object_handle, &mut template)?;
+        Ok((rv == CKR_OK).then_some(value == CK_TRUE))
+    }
+
+    /// Read `CKA_SENSITIVE`, `CKA_EXTRACTABLE`, `CKA_NEVER_EXTRACTABLE` and `CKA_LOCAL` of a key.
+    /// Each attribute is read on its own so that one the HSM refuses does not hide the others.
+    ///
+    /// # Errors
+    /// Returns an error if the HSM call fails or an attribute read cannot be completed.
+    pub fn get_key_provenance(&self, object_handle: CK_OBJECT_HANDLE) -> HResult<KeyProvenance> {
+        Ok(KeyProvenance {
+            sensitive: self.read_bool_attribute(object_handle, CKA_SENSITIVE)?,
+            extractable: self.read_bool_attribute(object_handle, CKA_EXTRACTABLE)?,
+            never_extractable: self.read_bool_attribute(object_handle, CKA_NEVER_EXTRACTABLE)?,
+            local: self.read_bool_attribute(object_handle, CKA_LOCAL)?,
+            local_is_reliable: self.hsm_capabilities.reports_key_local_attribute,
+        })
     }
 }
 

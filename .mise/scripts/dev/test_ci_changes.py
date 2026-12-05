@@ -268,9 +268,7 @@ class RustCoreCrates(unittest.TestCase):
         self.assertEqual(run('crate/crypto/src/openssl/mod.rs'), SERVER_WIDE | EKM)
 
     def test_kmip_runs_only_kmip_interop_clients(self) -> None:
-        self.assertEqual(
-            run('crate/kmip/src/lib.rs'), SERVER_WIDE | KMIP_INTEROP | EKM
-        )
+        self.assertEqual(run('crate/kmip/src/lib.rs'), SERVER_WIDE | KMIP_INTEROP | EKM)
 
     def test_kmip_endpoint(self) -> None:
         self.assertEqual(

@@ -640,7 +640,7 @@ async fn kmip_xml_pkcs11() {
         &hsm_config_path("softhsm2.toml"),
         |config| {
             config.hsm.hsm_slot = vec![slot];
-            config.hsm.hsm_password = vec![password];
+            config.hsm.hsm_password = vec![password.into()];
             config.key_encryption_key = None;
             // PKCS11 is refused unless a Crypto Officer is configured; the client is `admin`.
             config.roles.crypto_officer_users = Some(vec!["admin".to_owned()]);

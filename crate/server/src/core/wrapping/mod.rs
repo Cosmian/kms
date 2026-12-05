@@ -11,8 +11,8 @@ pub(crate) use unwrap::{
 #[cfg(test)]
 pub(crate) use wrap::{KEK_ROW_BOUND_PARAM, wait_and_bind};
 pub(crate) use wrap::{
-    LocalWrappingKey, bind_stored_objects, ensure_kek_wrapping, wrap_and_cache, wrap_object,
-    wrap_with_local_key,
+    LocalWrappingKey, bind_stored_objects, ensure_kek_provenance, ensure_kek_wrapping,
+    require_sensitive_bootstrap_kek, wrap_and_cache, wrap_object, wrap_with_local_key,
 };
 
 use crate::{core::KMS, error::KmsError, result::KResult};

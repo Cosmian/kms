@@ -191,7 +191,7 @@ hsm_kek_bootstrap() {
   kms_start_from_bin "${kms_bin}"
   kms_write_ckms_conf "${KMS_URL}"
   export CKMS_CONF="${KMS_CKMS_CONF}"
-  "${ckms_bin}" sym keys create --algorithm aes --number-of-bits 256 "${KEK_ID}"
+  "${ckms_bin}" sym keys create --algorithm aes --number-of-bits 256 --sensitive=true "${KEK_ID}"
   kms_stop
 
   print_header "Phase B: restarting KMS server with HSM-KEK enabled"

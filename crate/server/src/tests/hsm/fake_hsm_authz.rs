@@ -7,7 +7,7 @@
 //! The fake "cipher" is a bitwise NOT: enough to tell plaintext from ciphertext.
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use async_trait::async_trait;
@@ -15,7 +15,7 @@ use cosmian_kms_access::access::Access;
 use cosmian_kms_interfaces::{
     CryptoAlgorithm, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds, HsmKeypairAlgorithm,
     HsmObject, HsmObjectFilter, HsmStore, InterfaceError, InterfaceResult, KeyMaterial,
-    KeyMetadata, KeyType, SigningAlgorithm, SigningKeyMetadata,
+    KeyMetadata, KeyProvenance, KeyType, SigningAlgorithm, SigningKeyMetadata,
 };
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
@@ -44,7 +44,10 @@ use zeroize::Zeroizing;
 
 use crate::{
     config::ClapConfig,
-    core::{KMS, wrapping::ensure_kek_wrapping},
+    core::{
+        KMS,
+        wrapping::{ensure_kek_provenance, ensure_kek_wrapping, require_sensitive_bootstrap_kek},
+    },
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -90,8 +93,9 @@ fn key_type(key_id: &[u8], key: &FakeKey) -> KeyType {
 
 /// In-memory AES-only HSM with a single slot (0).
 struct FakeHsm {
-    keys: HashMap<Vec<u8>, FakeKey>,
+    keys: Mutex<HashMap<Vec<u8>, FakeKey>>,
     fail_encrypt: bool,
+    provenance: KeyProvenance,
 }
 
 impl FakeHsm {
@@ -128,7 +132,23 @@ impl FakeHsm {
                 rotate_generation: None,
             },
         );
-        Self { keys, fail_encrypt }
+        Self {
+            keys: Mutex::new(keys),
+            fail_encrypt,
+            provenance: KeyProvenance {
+                sensitive: Some(true),
+                extractable: Some(false),
+                never_extractable: Some(true),
+                local: Some(true),
+                local_is_reliable: true,
+            },
+        }
+    }
+
+    fn lock_keys(&self) -> InterfaceResult<MutexGuard<'_, HashMap<Vec<u8>, FakeKey>>> {
+        self.keys.lock().map_err(|error| {
+            InterfaceError::Default(format!("fake HSM key store lock failed: {error}"))
+        })
     }
 }
 
@@ -159,25 +179,55 @@ impl HSM for FakeHsm {
     async fn create_key<'a>(
         &'a self,
         _slot_id: usize,
-        _id: &'a [u8],
+        id: &'a [u8],
         _algorithm: HsmKeyAlgorithm,
-        _key_length_in_bits: usize,
+        key_length_in_bits: usize,
         _sensitive: bool,
         _tags: &'a HashSet<String>,
     ) -> InterfaceResult<()> {
-        not_supported()
+        let mut keys = self.lock_keys()?;
+        if keys.contains_key(id) {
+            return Err(InterfaceError::Default(
+                "fake HSM key already exists".to_owned(),
+            ));
+        }
+        keys.insert(
+            id.to_vec(),
+            FakeKey {
+                bytes: Zeroizing::new(vec![0; key_length_in_bits / 8]),
+                rotate_name: None,
+                rotate_generation: None,
+            },
+        );
+        Ok(())
     }
 
     async fn create_keypair<'a>(
         &'a self,
         _slot_id: usize,
-        _ids: HsmKeyPairIds<'a>,
-        _algorithm: HsmKeypairAlgorithm,
-        _key_length_in_bits: usize,
+        ids: HsmKeyPairIds<'a>,
+        algorithm: HsmKeypairAlgorithm,
+        key_length_in_bits: usize,
         _sensitive: bool,
         _tags: &'a HashSet<String>,
     ) -> InterfaceResult<()> {
-        not_supported()
+        if !matches!(algorithm, HsmKeypairAlgorithm::RSA) {
+            return not_supported();
+        }
+        let mut keys = self.lock_keys()?;
+        if keys.contains_key(ids.private) || keys.contains_key(ids.public) {
+            return Err(InterfaceError::Default(
+                "fake HSM key pair already exists".to_owned(),
+            ));
+        }
+        let key = || FakeKey {
+            bytes: Zeroizing::new(vec![0; key_length_in_bits / 8]),
+            rotate_name: None,
+            rotate_generation: None,
+        };
+        keys.insert(ids.private.to_vec(), key());
+        keys.insert(ids.public.to_vec(), key());
+        Ok(())
     }
 
     async fn export(
@@ -185,7 +235,7 @@ impl HSM for FakeHsm {
         _slot_id: usize,
         object_id: &[u8],
     ) -> InterfaceResult<Option<HsmObject>> {
-        Ok(self.keys.get(object_id).map(|key| {
+        Ok(self.lock_keys()?.get(object_id).map(|key| {
             HsmObject::new(
                 KeyMaterial::AesKey(key.bytes.clone()),
                 String::from_utf8_lossy(object_id).into_owned(),
@@ -203,7 +253,7 @@ impl HSM for FakeHsm {
         _slot_id: usize,
         _object_filter: HsmObjectFilter,
     ) -> InterfaceResult<Vec<Vec<u8>>> {
-        Ok(self.keys.keys().cloned().collect())
+        Ok(self.lock_keys()?.keys().cloned().collect())
     }
 
     async fn encrypt<'a>(
@@ -219,7 +269,7 @@ impl HSM for FakeHsm {
                 "simulated AES-GCM mechanism unavailable".to_owned(),
             ));
         }
-        if self.keys.get(key_id).is_some_and(is_rsa) {
+        if self.lock_keys()?.get(key_id).is_some_and(is_rsa) {
             // RSA-OAEP with SHA-256 holds 256 - 2 * 32 - 2 bytes; the fake block is `len ‖ !data`
             if data.len() > RSA_OAEP_CAPACITY {
                 return Err(InterfaceError::Default(
@@ -248,7 +298,7 @@ impl HSM for FakeHsm {
         _algorithm: CryptoAlgorithm,
         data: &[u8],
     ) -> InterfaceResult<Zeroizing<Vec<u8>>> {
-        if self.keys.get(key_id).is_some_and(is_rsa) {
+        if self.lock_keys()?.get(key_id).is_some_and(is_rsa) {
             let len = usize::from(*data.first().unwrap_or(&0));
             let message = data.get(1..=len).ok_or_else(|| {
                 InterfaceError::Default("simulated RSA-OAEP: invalid block".to_owned())
@@ -263,7 +313,10 @@ impl HSM for FakeHsm {
         _slot_id: usize,
         key_id: &[u8],
     ) -> InterfaceResult<Option<KeyType>> {
-        Ok(self.keys.get(key_id).map(|key| key_type(key_id, key)))
+        Ok(self
+            .lock_keys()?
+            .get(key_id)
+            .map(|key| key_type(key_id, key)))
     }
 
     async fn get_key_metadata(
@@ -271,7 +324,7 @@ impl HSM for FakeHsm {
         _slot_id: usize,
         key_id: &[u8],
     ) -> InterfaceResult<Option<KeyMetadata>> {
-        Ok(self.keys.get(key_id).map(|key| KeyMetadata {
+        Ok(self.lock_keys()?.get(key_id).map(|key| KeyMetadata {
             key_type: key_type(key_id, key),
             key_length_in_bits: key.bytes.len() * 8,
             sensitive: false,
@@ -344,6 +397,20 @@ impl HSM for FakeHsm {
         not_supported()
     }
 
+    async fn get_key_provenance(
+        &self,
+        _slot_id: usize,
+        key_id: &[u8],
+    ) -> InterfaceResult<Option<KeyProvenance>> {
+        if key_id == b"unreachable_kek" {
+            return Err(InterfaceError::Default("HSM lookup failed".to_owned()));
+        }
+        Ok(self
+            .lock_keys()?
+            .contains_key(key_id)
+            .then(|| self.provenance.clone()))
+    }
+
     fn hsm_lib(&self) -> Option<&dyn std::any::Any> {
         None
     }
@@ -369,13 +436,14 @@ async fn kms_with_fake_hsm_conf_and_encrypt_failure(
     conf: ClapConfig,
     fail_encrypt: bool,
 ) -> KResult<Arc<KMS>> {
+    let hsm = FakeHsm::new(fail_encrypt);
+    kms_with_fake_hsm_instance(conf, hsm).await
+}
+
+async fn kms_with_fake_hsm_instance(conf: ClapConfig, hsm: FakeHsm) -> KResult<Arc<KMS>> {
     let kms = Box::pin(test_kms_with_config(conf)).await?;
-    let store = HsmStore::new(
-        Arc::new(FakeHsm::new(fail_encrypt)),
-        &[ADMIN.to_owned()],
-        kms.vendor_id(),
-        "hsm",
-    );
+    let store = HsmStore::new(Arc::new(hsm), &[ADMIN.to_owned()], kms.vendor_id(), "hsm")
+        .with_key_encryption_key(kms.params.key_wrapping_key.as_deref());
     kms.database
         .register_objects_store("hsm", Arc::new(store.clone()))
         .await;
@@ -391,6 +459,255 @@ async fn unsupported_hsm_gcm_probe_blocks_startup() -> KResult<()> {
 
     assert!(ensure_kek_wrapping(&kms).await.is_err());
     Ok(())
+}
+
+async fn kek_provenance_check(
+    kek: &str,
+    provenance: impl FnOnce(&mut KeyProvenance),
+) -> KResult<()> {
+    let mut conf = https_clap_config();
+    conf.key_encryption_key = Some(kek.to_owned());
+    let mut hsm = FakeHsm::new(false);
+    provenance(&mut hsm.provenance);
+    let kms = kms_with_fake_hsm_instance(conf, hsm).await?;
+    ensure_kek_provenance(&kms).await
+}
+
+#[tokio::test]
+async fn kek_provenance_accepts_a_sealed_local_key() -> KResult<()> {
+    kek_provenance_check(HSM_KEK, |_| {}).await
+}
+
+#[tokio::test]
+async fn kek_provenance_accepts_a_kek_that_does_not_exist_yet() -> KResult<()> {
+    kek_provenance_check("hsm::0::future_kek", |p| p.extractable = Some(true)).await
+}
+
+#[tokio::test]
+async fn bootstrap_kek_requires_explicit_sensitivity() -> KResult<()> {
+    let kms = kms_with_fake_hsm(true).await?;
+    let uid = UniqueIdentifier::TextString(HSM_KEK.to_owned());
+    for object_type in [ObjectType::SymmetricKey, ObjectType::PrivateKey] {
+        for sensitive in [None, Some(false)] {
+            let err = require_sensitive_bootstrap_kek(&kms, object_type, Some(&uid), sensitive)
+                .expect_err("a bootstrap KEK without Sensitive=true must be rejected");
+            assert!(err.to_string().contains("Sensitive=true"), "{err}");
+        }
+        require_sensitive_bootstrap_kek(&kms, object_type, Some(&uid), Some(true))?;
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_rejects_bootstrap_kek_without_explicit_sensitivity() -> KResult<()> {
+    let bootstrap_kek = "hsm::0::future_kek";
+    let mut conf = https_clap_config();
+    conf.key_encryption_key = Some(bootstrap_kek.to_owned());
+    let kms = kms_with_fake_hsm_conf(conf).await?;
+    for sensitive in [None, Some(false)] {
+        let mut request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            Some(UniqueIdentifier::TextString(bootstrap_kek.to_owned())),
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        request.attributes.sensitive = sensitive;
+        let err = kms
+            .create(request, &UserId::from(ADMIN))
+            .await
+            .expect_err("a bootstrap KEK without Sensitive=true must be rejected");
+        assert!(err.to_string().contains("Sensitive=true"), "{err}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_key_pair_rejects_bootstrap_rsa_kek_without_explicit_sensitivity() -> KResult<()> {
+    let bootstrap_kek = "hsm::0::future_rsa_kek";
+    let mut conf = https_clap_config();
+    conf.key_encryption_key = Some(bootstrap_kek.to_owned());
+    let kms = kms_with_fake_hsm_conf(conf).await?;
+    for sensitive in [None, Some(false)] {
+        let mut request = create_rsa_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            Some(UniqueIdentifier::TextString(bootstrap_kek.to_owned())),
+            EMPTY_TAGS,
+            2048,
+            false,
+            None,
+        )?;
+        request
+            .private_key_attributes
+            .as_mut()
+            .expect("the RSA request helper sets private-key attributes")
+            .sensitive = sensitive;
+        let err = kms
+            .create_key_pair(request, &UserId::from(ADMIN))
+            .await
+            .expect_err("an RSA bootstrap KEK without Sensitive=true must be rejected");
+        assert!(err.to_string().contains("Sensitive=true"), "{err}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_rejects_non_custodial_bootstrap_kek_but_leaves_it_in_the_hsm() -> KResult<()> {
+    let bootstrap_kek = "hsm::0::future_kek";
+    let mut conf = https_clap_config();
+    conf.key_encryption_key = Some(bootstrap_kek.to_owned());
+    let mut hsm = FakeHsm::new(false);
+    hsm.provenance.extractable = Some(true);
+    let kms = kms_with_fake_hsm_instance(conf, hsm).await?;
+    let request = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        Some(UniqueIdentifier::TextString(bootstrap_kek.to_owned())),
+        256,
+        CryptographicAlgorithm::AES,
+        EMPTY_TAGS,
+        true,
+        None,
+    )?;
+
+    let err = kms
+        .create(request, &UserId::from(ADMIN))
+        .await
+        .expect_err("a bootstrap KEK that is extractable must be rejected");
+    assert!(err.to_string().contains("CKA_EXTRACTABLE"), "{err}");
+    assert_hsm_key_exists(&kms, bootstrap_kek, KeyType::AesKey).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_key_pair_rejects_non_custodial_rsa_kek_but_leaves_it_in_the_hsm() -> KResult<()> {
+    let bootstrap_kek = "hsm::0::future_rsa_kek";
+    let mut conf = https_clap_config();
+    conf.key_encryption_key = Some(bootstrap_kek.to_owned());
+    let mut hsm = FakeHsm::new(false);
+    hsm.provenance.extractable = Some(true);
+    let kms = kms_with_fake_hsm_instance(conf, hsm).await?;
+    let mut request = create_rsa_key_pair_request(
+        VENDOR_ID_COSMIAN,
+        Some(UniqueIdentifier::TextString(bootstrap_kek.to_owned())),
+        EMPTY_TAGS,
+        2048,
+        false,
+        None,
+    )?;
+    request
+        .private_key_attributes
+        .as_mut()
+        .expect("the RSA request helper sets private-key attributes")
+        .sensitive = Some(true);
+
+    let err = kms
+        .create_key_pair(request, &UserId::from(ADMIN))
+        .await
+        .expect_err("a non-custodial RSA bootstrap KEK must be rejected");
+    assert!(err.to_string().contains("CKA_EXTRACTABLE"), "{err}");
+    assert_hsm_key_exists(&kms, bootstrap_kek, KeyType::RsaPrivateKey).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_key_pair_inherits_bootstrap_sensitivity_from_common_attributes() -> KResult<()> {
+    let bootstrap_kek = "hsm::0::future_rsa_kek";
+    let mut conf = https_clap_config();
+    conf.key_encryption_key = Some(bootstrap_kek.to_owned());
+    let mut hsm = FakeHsm::new(false);
+    hsm.provenance.extractable = Some(true);
+    let kms = kms_with_fake_hsm_instance(conf, hsm).await?;
+    let mut request = create_rsa_key_pair_request(
+        VENDOR_ID_COSMIAN,
+        Some(UniqueIdentifier::TextString(bootstrap_kek.to_owned())),
+        EMPTY_TAGS,
+        2048,
+        false,
+        None,
+    )?;
+    request.common_attributes = Some(Attributes {
+        sensitive: Some(true),
+        ..Attributes::default()
+    });
+    request
+        .private_key_attributes
+        .as_mut()
+        .expect("the RSA request helper sets private-key attributes")
+        .sensitive = None;
+
+    let err = kms
+        .create_key_pair(request, &UserId::from(ADMIN))
+        .await
+        .expect_err("the invalid actual HSM provenance must still be rejected");
+    assert!(err.to_string().contains("CKA_EXTRACTABLE"), "{err}");
+    assert_hsm_key_exists(&kms, bootstrap_kek, KeyType::RsaPrivateKey).await?;
+    Ok(())
+}
+
+async fn assert_hsm_key_exists(kms: &KMS, uid: &str, expected_type: KeyType) -> KResult<()> {
+    let oracles = kms.crypto_oracles.read().await;
+    let oracle = oracles.get("hsm").ok_or_else(|| {
+        KmsError::ServerError("fake HSM crypto oracle is not registered".to_owned())
+    })?;
+    assert_eq!(
+        oracle.get_key_type(uid).await?,
+        Some(expected_type),
+        "the rejected HSM key remains available for operator cleanup"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kek_provenance_refuses_when_the_hsm_lookup_fails() -> KResult<()> {
+    let err = kek_provenance_check("hsm::0::unreachable_kek", |_| {})
+        .await
+        .expect_err("a failed HSM lookup must not be read as a missing KEK");
+    assert!(err.to_string().contains("HSM lookup failed"), "{err}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn kek_provenance_refuses_an_extractable_kek() -> KResult<()> {
+    let err = kek_provenance_check(HSM_KEK, |p| {
+        p.extractable = Some(true);
+        p.sensitive = Some(false);
+    })
+    .await
+    .expect_err("an extractable KEK must be refused");
+    let msg = err.to_string();
+    assert!(msg.contains("CKA_EXTRACTABLE"), "{msg}");
+    assert!(msg.contains("CKA_SENSITIVE"), "{msg}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn kek_provenance_refuses_an_unreadable_attribute() -> KResult<()> {
+    let err = kek_provenance_check(HSM_KEK, |p| p.never_extractable = None)
+        .await
+        .expect_err("an unreadable attribute must be refused");
+    assert!(err.to_string().contains("CKA_NEVER_EXTRACTABLE"), "{err}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn kek_provenance_refuses_an_imported_kek_on_a_reliable_hsm() -> KResult<()> {
+    let err = kek_provenance_check(HSM_KEK, |p| p.local = Some(false))
+        .await
+        .expect_err("an imported KEK must be refused");
+    assert!(err.to_string().contains("CKA_LOCAL"), "{err}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn kek_provenance_accepts_an_imported_kek_when_local_is_unreliable() -> KResult<()> {
+    kek_provenance_check(HSM_KEK, |p| {
+        p.local = Some(false);
+        p.local_is_reliable = false;
+    })
+    .await
 }
 
 async fn grant(kms: &KMS, uid: &str, user: &str, op: KmipOperation) -> KResult<()> {
@@ -569,6 +886,31 @@ async fn test_hsm_kek_unwraps_at_rest_but_not_on_import() -> KResult<()> {
         matches!(denied, Err(KmsError::Unauthorized(_))),
         "Import must not turn the server KEK into a decryption oracle: {denied:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn server_hsm_kek_provenance_is_checked_before_wrapping() -> KResult<()> {
+    let mut conf = https_clap_config();
+    conf.key_encryption_key = Some(HSM_KEK.to_owned());
+    let mut hsm = FakeHsm::new(false);
+    hsm.provenance.extractable = Some(true);
+    let kms = kms_with_fake_hsm_instance(conf, hsm).await?;
+
+    let request = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        EMPTY_TAGS,
+        false,
+        None,
+    )?;
+    let err = kms
+        .create(request, &UserId::from(OUTSIDER))
+        .await
+        .expect_err("a non-custodial server KEK must not wrap stored keys");
+    assert!(err.to_string().contains("CKA_EXTRACTABLE"), "{err}");
     Ok(())
 }
 

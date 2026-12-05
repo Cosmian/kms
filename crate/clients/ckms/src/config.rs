@@ -9,7 +9,7 @@ use cosmian_config_utils::{ConfigUtils, location};
 use cosmian_kms_cli_actions::reexport::cosmian_kms_client::{KmsClientConfig, create_private_file};
 use cosmian_kms_secret_backends::{
     AwsSsmBackendConfig, AzureKvBackendConfig, CosmianKmsSecretConfig, SecretBackendConfig,
-    SecretBackendKind, VaultBackendConfig, resolve_config,
+    SecretBackendKind, SystemdCredsBackendConfig, VaultBackendConfig, resolve_config,
 };
 use cosmian_logger::debug;
 use serde::{Deserialize, Serialize};
@@ -118,7 +118,7 @@ impl ClientConfig {
     /// Return a copy of this configuration where every `secret://` string is replaced by the
     /// value fetched from the backend selected with the `CKMS_SECRET_BACKEND` environment
     /// variable (credentials come from the same env vars as the server: `VAULT_ADDR`,
-    /// `VAULT_TOKEN`, `AWS_*`, `AZURE_*`, `COSMIAN_KMS_SECRET_TOKEN`, ...).
+    /// `VAULT_TOKEN`, `AWS_*`, `AZURE_*`, `COSMIAN_KMS_SECRET_TOKEN`, `CREDENTIALS_DIRECTORY`, ...).
     /// Without a selected backend the configuration is returned unchanged.
     ///
     /// # Errors
@@ -132,6 +132,7 @@ impl ClientConfig {
             aws: env.aws,
             azure: env.azure,
             cosmian_kms: env.cosmian_kms,
+            systemd_creds: env.systemd_creds,
         })
     }
 
@@ -169,6 +170,8 @@ struct ClientSecretEnv {
     azure: AzureKvBackendConfig,
     #[command(flatten)]
     cosmian_kms: CosmianKmsSecretConfig,
+    #[command(flatten)]
+    systemd_creds: SystemdCredsBackendConfig,
 }
 
 impl ConfigUtils for ClientConfig {}
