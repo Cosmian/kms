@@ -76,7 +76,13 @@ impl Session {
             algorithm,
             KeyWrapAlgorithm::RsaOaepSha1 | KeyWrapAlgorithm::RsaOaepSha256
         );
-        if is_oaep && !self.hsm_capabilities().rsa.supports_oaep_key_wrap {
+        // `CKM_RSA_AES_KEY_WRAP` carries the same OAEP parameters
+        let uses_oaep = is_oaep
+            || matches!(
+                algorithm,
+                KeyWrapAlgorithm::RsaAesKeyWrapSha1 | KeyWrapAlgorithm::RsaAesKeyWrapSha256
+            );
+        if uses_oaep && !self.hsm_capabilities().rsa.supports_oaep_key_wrap {
             return Err(HError::Default(
                 "RSA-OAEP key wrapping (CKM_RSA_PKCS_OAEP C_WrapKey/C_UnwrapKey) is not \
                  supported by this HSM"

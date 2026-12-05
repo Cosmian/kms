@@ -462,10 +462,16 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
                     CKM_RSA_AES_KEY_WRAP
                 }
             };
-            // single-part support (which `aes_key_wrap_mechanism` accepts) is not `C_WrapKey`
-            let offers_wrap = slot
-                .get_mechanism_info(mechanism_type)
-                .is_ok_and(|info| info.flags & CKF_WRAP != 0);
+            // OAEP is left to `C_WrapKey` itself (and `supports_oaep_key_wrap`); an AES mechanism
+            // may be offered single-part only, and `CKM_RSA_AES_KEY_WRAP` is not on every token
+            let needs_wrap_flag = !matches!(
+                algorithm,
+                KeyWrapAlgorithm::RsaOaepSha1 | KeyWrapAlgorithm::RsaOaepSha256
+            );
+            let offers_wrap = !needs_wrap_flag
+                || slot
+                    .get_mechanism_info(mechanism_type)
+                    .is_ok_and(|info| info.flags & CKF_WRAP != 0);
             if !offers_wrap {
                 return Err(HError::Default(format!(
                     "{algorithm:?} C_WrapKey is not offered by HSM slot {slot_id}"

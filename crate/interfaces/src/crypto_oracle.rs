@@ -1004,6 +1004,70 @@ mod tests {
         }
     }
 
+    #[test]
+    fn key_wrap_algorithm_resolves_the_requested_mechanism() {
+        for (algorithm, key_type) in [
+            (KeyWrapAlgorithm::RsaOaepSha1, KeyType::RsaPublicKey),
+            (KeyWrapAlgorithm::RsaOaepSha256, KeyType::RsaPublicKey),
+            (KeyWrapAlgorithm::RsaAesKeyWrapSha1, KeyType::RsaPublicKey),
+            (KeyWrapAlgorithm::RsaAesKeyWrapSha256, KeyType::RsaPublicKey),
+            (KeyWrapAlgorithm::AesKeyWrap, KeyType::AesKey),
+            (KeyWrapAlgorithm::AesKeyWrapPad, KeyType::AesKey),
+        ] {
+            let params = algorithm.to_kmip();
+            assert_eq!(
+                KeyWrapAlgorithm::resolve(Some(&params), &key_type).expect("resolve"),
+                algorithm
+            );
+        }
+        // defaults
+        assert_eq!(
+            KeyWrapAlgorithm::resolve(None, &KeyType::RsaPublicKey).expect("resolve"),
+            KeyWrapAlgorithm::RsaOaepSha256
+        );
+        assert_eq!(
+            KeyWrapAlgorithm::resolve(None, &KeyType::AesKey).expect("resolve"),
+            KeyWrapAlgorithm::AesKeyWrapPad
+        );
+        // refusals
+        let sha384 = CryptographicParameters {
+            hashing_algorithm: Some(HashingAlgorithm::SHA384),
+            ..CryptographicParameters::default()
+        };
+        let aes_on_rsa = CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..CryptographicParameters::default()
+        };
+        let rsa_on_aes = CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+            ..CryptographicParameters::default()
+        };
+        let gcm = CryptographicParameters {
+            block_cipher_mode: Some(BlockCipherMode::GCM),
+            ..CryptographicParameters::default()
+        };
+        assert!(matches!(
+            KeyWrapAlgorithm::resolve(Some(&sha384), &KeyType::RsaPublicKey),
+            Err(InterfaceError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            KeyWrapAlgorithm::resolve(Some(&aes_on_rsa), &KeyType::RsaPublicKey),
+            Err(InterfaceError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            KeyWrapAlgorithm::resolve(Some(&rsa_on_aes), &KeyType::AesKey),
+            Err(InterfaceError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            KeyWrapAlgorithm::resolve(Some(&gcm), &KeyType::AesKey),
+            Err(InterfaceError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            KeyWrapAlgorithm::resolve(None, &KeyType::RsaPrivateKey),
+            Err(InterfaceError::InvalidRequest(_))
+        ));
+    }
+
     fn params_with(
         digital_signature_algorithm: Option<DigitalSignatureAlgorithm>,
         cryptographic_algorithm: Option<CryptographicAlgorithm>,

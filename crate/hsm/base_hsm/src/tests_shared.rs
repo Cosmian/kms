@@ -472,14 +472,15 @@ where
                 }
                 None => Some(CKM_RSA_AES_KEY_WRAP),
             };
+            // like `BaseHsm::wrap_key`: plain OAEP is left to `C_WrapKey`, the others need CKF_WRAP
+            let is_oaep = matches!(
+                algorithm,
+                KeyWrapAlgorithm::RsaOaepSha1 | KeyWrapAlgorithm::RsaOaepSha256
+            );
             let offered = mechanism.is_some_and(|m| {
                 slot.get_mechanism_info(m)
-                    .is_ok_and(|info| info.flags & CKF_WRAP != 0)
+                    .is_ok_and(|info| is_oaep || info.flags & CKF_WRAP != 0)
             }) && (aes_algorithm.is_some()
-                || !matches!(
-                    algorithm,
-                    KeyWrapAlgorithm::RsaOaepSha1 | KeyWrapAlgorithm::RsaOaepSha256
-                )
                 || slot.capabilities().rsa.supports_oaep_key_wrap)
                 && !wrap_variant_forbidden(algorithm);
             if !offered {
