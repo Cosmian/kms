@@ -49,28 +49,26 @@ export const extractSignatureBytes = (response: unknown): Uint8Array => {
     return new Uint8Array();
 };
 
-/** Try to extract and decode a base64 or hex text signature; keep the original bytes on failure. */
+/** Try to extract and decode a hex or base64 text signature; keep the original bytes on failure. */
 export const decodeUploadedSignature = (sigBuf: Uint8Array | undefined): Uint8Array | undefined => {
     if (!sigBuf || sigBuf.byteLength === 0) return sigBuf;
     try {
         const text = new TextDecoder().decode(sigBuf).trim();
-        const base64Candidates = Array.from(text.matchAll(/[A-Za-z0-9+/=]{16,}/g)).map((m) => m[0]);
-        const candidate = base64Candidates.length > 0 ? base64Candidates.sort((a, b) => b.length - a.length)[0] : text;
+        const compact = text.replace(/\s+/g, "");
         let decoded: Uint8Array | undefined;
-        // Check 0x-prefixed hex before atob(): WHATWG atob() accepts unpadded lengths (4n+2/4n+3) and would mangle 0x... hex.
-        if (/^0x([0-9a-fA-F]{2})+$/i.test(candidate)) {
-            decoded = hexToBytes(candidate.slice(2));
+        // Check hex before atob(): hex chars are a subset of Base64 and would decode to wrong bytes.
+        if (/^(?:0x)?([0-9a-fA-F]{2})+$/i.test(compact)) {
+            decoded = hexToBytes(compact.replace(/^0x/i, ""));
         } else {
-            try {
-                decoded = Uint8Array.from(atob(candidate), (c) => c.charCodeAt(0));
-            } catch {
-                const hex = candidate.replace(/^0x/i, "");
-                if (/^[0-9a-fA-F]+$/.test(hex) && hex.length % 2 === 0) {
-                    decoded = hexToBytes(hex);
-                }
-            }
+            const candidate =
+                compact.length >= 16 && compact.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(compact)
+                    ? compact
+                    : (Array.from(text.matchAll(/[A-Za-z0-9+/=]{16,}/g))
+                          .map((m) => m[0])
+                          .sort((a, b) => b.length - a.length)[0] ?? text);
+            decoded = Uint8Array.from(atob(candidate), (c) => c.charCodeAt(0));
         }
-        if (decoded && decoded.byteLength > 0) return decoded;
+        if (decoded.byteLength > 0) return decoded;
     } catch {
         // Ignore decode issues; keep original bytes
     }

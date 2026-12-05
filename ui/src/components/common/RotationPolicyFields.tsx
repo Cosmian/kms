@@ -32,6 +32,7 @@ export const RotationPolicyFields: React.FC<RotationPolicyFieldsProps> = ({ i18n
                                 <InputNumber
                                     className="w-[200px]"
                                     min={intervalMin}
+                                    precision={0}
                                     placeholder={t(`${i18nPrefix}.rotateIntervalPlaceholder`)}
                                     data-testid={`${testIdPrefix}-rotation-interval`}
                                 />
@@ -45,6 +46,7 @@ export const RotationPolicyFields: React.FC<RotationPolicyFieldsProps> = ({ i18n
                                 <InputNumber
                                     className="w-[200px]"
                                     min={0}
+                                    precision={0}
                                     placeholder={t(`${i18nPrefix}.rotateOffsetPlaceholder`)}
                                     data-testid={`${testIdPrefix}-rotation-offset`}
                                 />
