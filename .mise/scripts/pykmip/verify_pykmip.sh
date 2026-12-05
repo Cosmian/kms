@@ -5,41 +5,14 @@
 
 set -e
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
-
-print_header() {
-  echo -e "${BLUE}================================${NC}"
-  echo -e "${BLUE}  PyKMIP Integration Verification  ${NC}"
-  echo -e "${BLUE}================================${NC}"
-  echo
-}
-
-print_status() {
-  echo -e "${GREEN}[✓]${NC} $1"
-}
-
-print_warning() {
-  echo -e "${YELLOW}[!]${NC} $1"
-}
-
-print_error() {
-  echo -e "${RED}[✗]${NC} $1"
-}
-
-print_info() {
-  echo -e "${BLUE}[i]${NC} $1"
-}
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=.mise/lib/common.sh
+source "${SCRIPT_DIR}/../../lib/common.sh"
 
 # Check if we're in the right directory
 check_directory() {
   if [[ ! -f "Cargo.toml" ]] || [[ ! -d "crate/server" ]]; then
     print_error "Please run this script from the root of the KMS project"
-    exit 1
   fi
   print_status "Working directory is correct"
 }
@@ -49,15 +22,13 @@ verify_venv() {
   print_info "Checking virtual environment..."
 
   if [[ ! -d ".venv" ]]; then
-    print_error "Virtual environment not found at .venv/"
     print_warning "Run: ./scripts/setup_pykmip.sh"
-    exit 1
+    print_error "Virtual environment not found at .venv/"
   fi
   print_status "Virtual environment exists at .venv/"
 
   if [[ ! -f ".venv/bin/python" ]]; then
     print_error "Python executable not found in virtual environment"
-    exit 1
   fi
   print_status "Python executable found in virtual environment"
 
@@ -66,7 +37,6 @@ verify_venv() {
 
   if ! python -c "import sys; print(f'Python {sys.version}')" &>/dev/null; then
     print_error "Cannot execute Python in virtual environment"
-    exit 1
   fi
 
   python_version=$(python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')")
@@ -80,9 +50,8 @@ verify_pykmip() {
   source .venv/bin/activate
 
   if ! python -c "import kmip" &>/dev/null; then
-    print_error "PyKMIP is not installed in virtual environment"
     print_warning "Run: ./scripts/setup_pykmip.sh"
-    exit 1
+    print_error "PyKMIP is not installed in virtual environment"
   fi
   print_status "PyKMIP is installed"
 
@@ -96,19 +65,16 @@ verify_scripts() {
 
   if [[ ! -f ".mise/scripts/pykmip/pykmip_client.py" ]]; then
     print_error "PyKMIP client script not found"
-    exit 1
   fi
   print_status "PyKMIP client script exists"
 
   if [[ ! -x ".mise/scripts/pykmip/test_pykmip.sh" ]]; then
     print_error "PyKMIP test script not found or not executable"
-    exit 1
   fi
   print_status "PyKMIP test script is executable"
 
   if [[ ! -x ".mise/scripts/pykmip/setup_pykmip.sh" ]]; then
     print_error "PyKMIP setup script not found or not executable"
-    exit 1
   fi
   print_status "PyKMIP setup script is executable"
 
@@ -118,7 +84,6 @@ verify_scripts() {
     print_status "PyKMIP client script help works"
   else
     print_error "PyKMIP client script has issues"
-    exit 1
   fi
 }
 
@@ -136,7 +101,6 @@ verify_certificates() {
   for cert_file in "${cert_files[@]}"; do
     if [[ ! -f "$cert_file" ]]; then
       print_error "Certificate file not found: $cert_file"
-      exit 1
     fi
   done
   print_status "All required certificate files exist"
@@ -153,7 +117,6 @@ test_client_operations() {
     print_status "Client help output is correct"
   else
     print_error "Client help output is incorrect"
-    exit 1
   fi
 
   # Test available operations
@@ -190,7 +153,7 @@ show_summary() {
 
 # Main verification function
 main() {
-  print_header
+  print_header "PyKMIP Integration Verification"
 
   check_directory
   verify_venv
