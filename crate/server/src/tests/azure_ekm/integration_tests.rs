@@ -998,7 +998,7 @@ async fn test_azure_ekm_system_marker_integrity_aes_and_rsa_across_replace_and_a
     // 2. AES key carrying `_azure_ekm` keeps the marker across KMIP SetAttribute,
     //    DeleteAttribute refusal on `(vendor_id, "tag")`, and replace-mode Import.
     let aes_uid = kms
-        .create_with_system_tags(
+        .create(
             Create {
                 object_type: ObjectType::SymmetricKey,
                 attributes: Attributes {
@@ -1014,11 +1014,12 @@ async fn test_azure_ekm_system_marker_integrity_aes_and_rsa_across_replace_and_a
                 protection_storage_masks: None,
             },
             &owner,
-            &["_azure_ekm"],
         )
         .await?
         .unique_identifier
         .to_string();
+    kms.update_tags(&aes_uid, |tags| tags.insert("_azure_ekm".to_owned()))
+        .await?;
 
     kms.set_attribute(
         SetAttribute {
@@ -1100,7 +1101,7 @@ async fn test_azure_ekm_system_marker_integrity_aes_and_rsa_across_replace_and_a
     // 3. RSA private key carrying `_azure_ekm` preserves the marker across SetAttribute
     //    and replace-mode Import.
     let rsa_pair = kms
-        .create_key_pair_with_system_tags(
+        .create_key_pair(
             create_rsa_key_pair_request(
                 VENDOR_ID_COSMIAN,
                 None,
@@ -1110,10 +1111,11 @@ async fn test_azure_ekm_system_marker_integrity_aes_and_rsa_across_replace_and_a
                 None,
             )?,
             &owner,
-            &["_azure_ekm"],
         )
         .await?;
     let rsa_sk_uid = rsa_pair.private_key_unique_identifier.to_string();
+    kms.update_tags(&rsa_sk_uid, |tags| tags.insert("_azure_ekm".to_owned()))
+        .await?;
     let rsa_owm = kms
         .database
         .retrieve_object(&rsa_sk_uid)
