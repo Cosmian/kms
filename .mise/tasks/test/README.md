@@ -1519,7 +1519,7 @@ sequenceDiagram
 
 ## 9. Database TDE Integrations
 
-**Tasks:** `test:interop:ase`, `test:interop:db2`, `test:interop:edb-tde`, `test:interop:percona-pg-tde`, `test:interop:scylladb`, `test:pkg:docker-oracle`, `test:interop:iris`, `test:interop:mongodb`
+**Tasks:** `test:interop:ase`, `test:interop:db2`, `test:interop:edb-tde`, `test:interop:percona-pg-tde`, `test:interop:scylladb`, `test:pkg:docker-oracle`, `test:interop:iris`, `test:interop:mongodb`, `test:interop:nfs-ganesha`
 
 | Task | Database | Protocol | FIPS? | Requirement |
 |------|----------|----------|-------|-------------|
@@ -1531,6 +1531,7 @@ sequenceDiagram
 | `docker-oracle` | Oracle | TDE | no | Docker, non-fips amd64 only; `DOCKER_IMAGE_NAME`, `ORACLE_KMS_DEMO_USER_PASS`, `COSMIAN_HSM_PIN` |
 | `iris` | InterSystems IRIS | mTLS | no | Docker |
 | `mongodb` | MongoDB Community (CSFLE explicit encryption, `pymongo[encryption]`) | KMIP / mTLS | no | Docker + Python 3.12; hash-pinned `requirements-mongodb-csfle.txt`; image `mongodb` of `docker-compose.yml` |
+| `nfs-ganesha` | NFS-Ganesha `kmip_fscrypt` on CephFS (key Get, fscrypt policy enforcement) | KMIP / mTLS | no | Docker (builds the `cosmian-kms-nfs-ganesha-test` image on the fly: Ganesha V15.13 + Ceph 21) |
 
 ### Architecture Overview
 
@@ -1551,6 +1552,7 @@ graph TB
         Oracle["Oracle<br/>Docker"]
         IRIS["InterSystems IRIS<br/>Docker"]
         Mongo["MongoDB Community<br/>Docker"]
+        Ganesha["NFS-Ganesha + Ceph<br/>Docker"]
     end
 
     Nix5 --> KMS15
@@ -1563,6 +1565,7 @@ graph TB
     TestScripts2 --> Oracle
     TestScripts2 --> IRIS
     TestScripts2 --> Mongo
+    TestScripts2 --> Ganesha
     KMS15 <--> |KMIP / mTLS| ASE
     KMS15 <--> |KMIP| DB2
     KMS15 <--> |KMIP| EDB
@@ -1571,6 +1574,7 @@ graph TB
     KMS15 <--> |TDE| Oracle
     KMS15 <--> |mTLS| IRIS
     KMS15 <--> |KMIP / mTLS| Mongo
+    KMS15 <--> |KMIP / mTLS| Ganesha
 ```
 
 ### Sequence Diagram (generic TDE pattern)

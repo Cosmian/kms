@@ -74,6 +74,7 @@ KMIP_INTEROP = {
     'interop:kmip-go',
     'interop:kmipkit',
     'interop:mongodb',
+    'interop:nfs-ganesha',
     'interop:openbao-kmip',
     'interop:percona-pg-tde',
     'interop:pykmip',
@@ -161,6 +162,7 @@ FULL_SUITES = [
     *leg('interop:kmip-go', *BOTH),
     *leg('interop:kmipkit', 'non-fips'),
     *leg('interop:mongodb', 'non-fips'),
+    *leg('interop:nfs-ganesha', 'non-fips'),
     *leg('interop:openbao', *BOTH),
     *leg('interop:openbao-auth-verifier', *BOTH),
     *leg('interop:openbao-kmip', *BOTH),
@@ -268,9 +270,7 @@ class RustCoreCrates(unittest.TestCase):
         self.assertEqual(run('crate/crypto/src/openssl/mod.rs'), SERVER_WIDE | EKM)
 
     def test_kmip_runs_only_kmip_interop_clients(self) -> None:
-        self.assertEqual(
-            run('crate/kmip/src/lib.rs'), SERVER_WIDE | KMIP_INTEROP | EKM
-        )
+        self.assertEqual(run('crate/kmip/src/lib.rs'), SERVER_WIDE | KMIP_INTEROP | EKM)
 
     def test_kmip_endpoint(self) -> None:
         self.assertEqual(
@@ -479,6 +479,12 @@ class TestScripts(unittest.TestCase):
             run('.mise/scripts/test/interop/test_iris.sh'), {'interop:iris'}
         )
 
+    def test_nfs_ganesha_files_run_only_its_suite(self) -> None:
+        self.assertEqual(
+            run('.mise/scripts/docker/nfs_ganesha/Dockerfile'),
+            {'interop:nfs-ganesha'},
+        )
+
     def test_hsm_task_script(self) -> None:
         self.assertIn('hsm', run('.mise/tasks/test/hsm/softhsm'))
 
@@ -656,7 +662,7 @@ class Matrices(unittest.TestCase):
     def test_everything_runs_every_leg_in_toml_order(self) -> None:
         for legs in (self.legs([]), self.everything('pull_request')):
             self.assertEqual(legs, FULL_SUITES)
-            self.assertEqual(len(legs), 70)
+            self.assertEqual(len(legs), 71)
 
     def test_no_nix_legs_come_runner_major(self) -> None:
         legs = [g for g in FULL_SUITES if g['suite'] == 'no-nix']
@@ -732,7 +738,7 @@ class Matrices(unittest.TestCase):
     def test_nightly_runs_every_unit(self) -> None:
         legs = self.everything('schedule')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 75)
+        self.assertEqual(len(legs), 76)
         self.assertEqual(suites, set(EVERYTHING))
         self.assertEqual(
             [g['lock'] for g in legs if g['suite'].startswith('hsm:')],
@@ -742,26 +748,26 @@ class Matrices(unittest.TestCase):
     def test_tag_runs_the_real_publish_instead_of_the_dry_run(self) -> None:
         legs = self.everything('tag')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 74)
+        self.assertEqual(len(legs), 75)
         self.assertEqual(suites, set(EVERYTHING) - {'cargo-publish-dry-run'})
         self.assertIn('xks-remote', suites)
 
     def test_dispatch_runs_every_leg(self) -> None:
         legs = self.everything('workflow_dispatch')
-        self.assertEqual(len(legs), 75)
+        self.assertEqual(len(legs), 76)
         self.assertEqual({g['suite'] for g in legs}, set(EVERYTHING))
 
     def test_nightly_of_a_fork_repository(self) -> None:
         legs = self.everything('schedule', secrets=False)
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 70)
+        self.assertEqual(len(legs), 71)
         self.assertFalse(suites & {'cloud', 'hsm:crypt2pay', 'hsm:proteccio'})
         self.assertTrue(suites >= {'cargo-publish-dry-run', 'windows-est'})
 
     def test_fork_pull_request(self) -> None:
         legs = self.legs([], secrets=False, fork_pr=True)
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 60)
+        self.assertEqual(len(legs), 61)
         self.assertFalse(suites & {'cloud', 'xks-remote', 'cargo-publish-dry-run'})
         self.assertFalse({u for u in suites if u.startswith('windows-')})
 
@@ -964,6 +970,7 @@ UNIT_SAMPLES = {
     'interop:kmip-go': '.mise/tasks/test/interop/kmip-go',
     'interop:kmipkit': '.mise/tasks/test/interop/kmipkit',
     'interop:mongodb': '.mise/tasks/test/interop/mongodb',
+    'interop:nfs-ganesha': '.mise/tasks/test/interop/nfs-ganesha',
     'interop:openbao': '.mise/tasks/test/interop/openbao',
     'interop:openbao-auth-verifier': '.mise/tasks/test/interop/openbao-auth-verifier',
     'interop:openbao-kmip': '.mise/tasks/test/interop/openbao-kmip',
@@ -1390,7 +1397,7 @@ class Main(unittest.TestCase):
     def test_nightly_never_reads_the_diff_and_runs_xks(self) -> None:
         text, legs = self.run_all('--event', 'schedule')
         self.assertIn('not a pull request: run everything', text)
-        self.assertEqual(len(legs), 75)
+        self.assertEqual(len(legs), 76)
         self.assertIn('xks-remote', {g['suite'] for g in legs})
         self.assertIn('RUN  hsm:proteccio', text)
         self.assertIn('RUN  xks-remote', text)
@@ -1398,14 +1405,14 @@ class Main(unittest.TestCase):
     def test_nightly_without_secrets_keeps_windows_but_not_upstream_units(self) -> None:
         _, legs = self.run_all('--event', 'schedule', '--no-secrets')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 70)
+        self.assertEqual(len(legs), 71)
         self.assertIn('windows-cargo-test', suites)
         self.assertFalse(suites & {'cloud', 'hsm:crypt2pay', 'hsm:proteccio'})
 
     def test_tag_and_dispatch_runs(self) -> None:
         _, tag = self.run_all('--event', 'tag')
         _, dispatch = self.run_all('--event', 'workflow_dispatch')
-        self.assertEqual((len(tag), len(dispatch)), (74, 75))
+        self.assertEqual((len(tag), len(dispatch)), (75, 76))
 
     def test_fork_pr_without_secrets_drops_cloud_and_windows(self) -> None:
         self.run_main(

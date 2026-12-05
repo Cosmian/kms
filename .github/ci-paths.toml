@@ -437,6 +437,15 @@ files = '''
 '''
 variants = ["non-fips"]
 
+[units."interop:nfs-ganesha"]
+sets = ["kmip_wire", "interop_shared"]
+files = '''
+  ^\.mise/tasks/test/interop/nfs-ganesha$
+| ^\.mise/scripts/test/interop/test_nfs_ganesha\.sh$
+| ^\.mise/scripts/docker/nfs_ganesha/
+'''
+variants = ["non-fips"]
+
 [units."interop:openbao"]
 sets = ["interop_shared"]
 files = '^\.mise/tasks/test/interop/openbao$ | ^\.mise/scripts/test/interop/openbao/ | ^crate/server/src/routes/kv/'

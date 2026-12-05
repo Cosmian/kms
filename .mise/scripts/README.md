@@ -166,6 +166,7 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 | `test:k8s:helm` | fips | Helm chart lint, template validation, and optional E2E deployment |
 | `test:pkg:load-balancer` | fips | nginx load-balancer graceful shutdown |
 | `test:interop:iris` | non-fips | IRIS mTLS integration |
+| `test:interop:nfs-ganesha` | non-fips | NFS-Ganesha `kmip_fscrypt` plugin + Ceph in Docker, keys fetched from the KMS over KMIP |
 | `test:spire` | non-fips | SPIRE + Mistral client full integration |
 | `test:spire:pki` | non-fips | KMS PKI capability validation |
 | `test:interop:openbao` | fips | OpenBao `bao kv` CLI against the KMS KV v2-compatible store |
