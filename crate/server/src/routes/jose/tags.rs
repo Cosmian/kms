@@ -170,11 +170,7 @@ async fn authorize_tag_change(
 
 /// Apply `edit` to the tags of `uid` with a version-checked write (see [`KMS::update_tags`]):
 /// a `_` system marker stamped concurrently by the server is never erased by this edit.
-async fn update_tags<F>(
-    kms: &KMS,
-    uid: &str,
-    edit: F,
-) -> Result<HashSet<String>, CryptoApiError>
+async fn update_tags<F>(kms: &KMS, uid: &str, edit: F) -> Result<HashSet<String>, CryptoApiError>
 where
     F: FnMut(&mut HashSet<String>) -> bool,
 {

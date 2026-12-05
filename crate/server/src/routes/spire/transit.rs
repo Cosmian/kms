@@ -1413,7 +1413,7 @@ mod tests {
 
         let app = actix_test::init_service(
             App::new()
-                .app_data(Data::new(kms.clone()))
+                .app_data(Data::from(kms.clone()))
                 .app_data(JsonConfig::default().content_type_required(false))
                 .wrap_fn({
                     let u = user.clone();
