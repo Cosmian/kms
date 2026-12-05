@@ -71,7 +71,11 @@ pub(crate) async fn set_attribute(
     // Read-only guard — must be checked before the DB round-trip.
     check_read_only(request.new_attribute.tag(), KmipOperation::SetAttribute)?;
     check_rotation_attribute(&request.new_attribute, "SetAttribute")?;
-    check_vendor_attribute(&request.new_attribute, KmipOperation::SetAttribute)?;
+    check_vendor_attribute(
+        kms.vendor_id(),
+        &request.new_attribute,
+        KmipOperation::SetAttribute,
+    )?;
     // KMIP 2.1 §4.59: clients set Total and Unit only; the server owns the Count.
     if let Attribute::UsageLimits(limits) = &mut request.new_attribute {
         limits.reset_count();
@@ -235,7 +239,6 @@ pub(crate) async fn set_attribute(
     }
 
     attributes.last_change_date = Some(time_normalize()?);
-    let tags = kms.database.retrieve_tags(&id).await?;
 
     // For SQL keys: initialise keyset metadata when rotate_name is first set.
     // rotate_generation and rotate_latest are server-managed (read-only guard above),
@@ -347,7 +350,7 @@ pub(crate) async fn set_attribute(
 
     debug!("Set object attribute");
     kms.database
-        .update_object(&id, &object, &attributes, Some(&tags))
+        .update_object(&id, &object, &attributes, None)
         .await?;
 
     Ok(SetAttributeResponse {
