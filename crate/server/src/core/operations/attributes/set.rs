@@ -135,7 +135,7 @@ pub(crate) async fn set_attribute(
                         .to_owned(),
                 ));
             }
-            Attribute::RotateName(n) => (Some(n.clone()), None::<i64>),
+            Attribute::RotateName(n) => (Some(n.rotate_name_value.clone()), None::<i64>),
             Attribute::RotateInterval(n)
                 if *n > 0 && owm.object().object_type() == ObjectType::PublicKey =>
             {

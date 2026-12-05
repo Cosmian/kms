@@ -35,7 +35,7 @@ use cosmian_kms_client::{
         extra::VENDOR_ID_COSMIAN,
         kmip_attributes::Attribute,
         kmip_operations::{Destroy, Get, GetAttributes, ReKey, Revoke, SetAttribute},
-        kmip_types::{CryptographicAlgorithm, UniqueIdentifier},
+        kmip_types::{CryptographicAlgorithm, RotateName, UniqueIdentifier},
         requests::{decrypt_request, encrypt_request, symmetric_key_create_request},
     },
 };
@@ -135,7 +135,7 @@ async fn test_db_softhsm2_impl() -> Result<(), KmsClientError> {
     let keyset_name = uid_v1.clone();
 
     for attr in [
-        Attribute::RotateName(keyset_name.clone()),
+        Attribute::RotateName(keyset_name.clone().into()),
         Attribute::RotateInterval(3600),
         Attribute::RotateAutomatic(true),
     ] {
@@ -153,7 +153,7 @@ async fn test_db_softhsm2_impl() -> Result<(), KmsClientError> {
         .await?
         .attributes;
     assert_eq!(
-        attrs.rotate_name.as_deref(),
+        attrs.rotate_name.as_ref().map(RotateName::as_str),
         Some(keyset_name.as_str()),
         "v1: rotate_name not persisted"
     );
@@ -233,7 +233,7 @@ async fn test_db_softhsm2_impl() -> Result<(), KmsClientError> {
         "v2: should be Active after ReKey"
     );
     assert_eq!(
-        attrs_v2.rotate_name.as_deref(),
+        attrs_v2.rotate_name.as_ref().map(RotateName::as_str),
         Some(keyset_name.as_str()),
         "v2: must inherit keyset name"
     );

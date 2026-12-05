@@ -6,7 +6,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         attribute_policy::AttributeEditPolicy,
         extra::tagging::VENDOR_ID_COSMIAN,
         kmip_attributes::{Attribute, Attributes},
-        kmip_types::Tag,
+        kmip_types::{RotateNameType, Tag},
     },
 };
 
@@ -120,13 +120,47 @@ pub(crate) fn check_read_only(tag: Option<Tag>, operation: KmipOperation) -> KRe
     Ok(())
 }
 
-/// Validates client-written rotation attributes: `rotate_name` must not contain `@`
-/// (reserved for keyset versioning); Rotate Interval / Rotate Offset are KMIP Interval
-/// values (unsigned 32-bit seconds, `ttlv::Interval(u32)`): larger or negative values
-/// overflow the auto-rotation date arithmetic.
+/// Rejects unsupported `RotateNameType` values (such as `URI`, tracked in #1650) in an
+/// `Attributes` set supplied when creating, importing, or registering an object.
+pub(crate) fn check_attributes_rotate_name_type(
+    operation: &str,
+    attributes: &Attributes,
+) -> KResult<()> {
+    if let Some(rn) = &attributes.rotate_name
+        && rn.rotate_name_type != RotateNameType::UninterpretedTextString
+    {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Feature_Not_Supported,
+            format!(
+                "{operation}: RotateNameType '{}' is not supported; only UninterpretedTextString \
+                 is supported",
+                rn.rotate_name_type
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Validates client-written rotation attributes: `rotate_name` must use
+/// `RotateNameType::UninterpretedTextString` and must not contain `@` (reserved for keyset
+/// versioning); Rotate Interval / Rotate Offset are KMIP Interval values (unsigned 32-bit
+/// seconds, `ttlv::Interval(u32)`): larger or negative values overflow the auto-rotation
+/// date arithmetic.
 pub(crate) fn check_rotation_attribute(attribute: &Attribute, operation: &str) -> KResult<()> {
     match attribute {
-        Attribute::RotateName(name) if name.contains('@') => {
+        Attribute::RotateName(name)
+            if name.rotate_name_type != RotateNameType::UninterpretedTextString =>
+        {
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Feature_Not_Supported,
+                format!(
+                    "{operation}: RotateNameType '{}' is not supported; only \
+                     UninterpretedTextString is supported",
+                    name.rotate_name_type
+                ),
+            ))
+        }
+        Attribute::RotateName(name) if name.as_str().contains('@') => {
             Err(KmsError::InvalidRequest(format!(
                 "{operation}: rotate_name must not contain '@' (reserved for keyset versioning)"
             )))
@@ -157,7 +191,9 @@ pub(crate) fn check_sql_rotate_name(
     noun: &str,
 ) -> KResult<()> {
     match attribute {
-        Attribute::RotateName(name) if !ObjectHandle::from(uid).is_hsm() && name != uid => {
+        Attribute::RotateName(name)
+            if !ObjectHandle::from(uid).is_hsm() && name.as_str() != uid =>
+        {
             Err(KmsError::InvalidRequest(format!(
                 "{operation}: rotate_name ('{name}') must equal the {noun}'s UID ('{uid}') — \
                  create the {noun} with the keyset name as its ID"
@@ -271,5 +307,29 @@ mod tests {
                 "{attribute:?}"
             );
         }
+    }
+
+    #[test]
+    fn rotate_name_uri_type_is_rejected_with_feature_not_supported() {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName;
+
+        let uri_attr =
+            Attribute::RotateName(RotateName::new("urn:example:keyset", RotateNameType::URI));
+        assert!(matches!(
+            check_rotation_attribute(&uri_attr, "SetAttribute"),
+            Err(KmsError::Kmip21Error(ErrorReason::Feature_Not_Supported, _))
+        ));
+
+        let uri_attrs = Attributes {
+            rotate_name: Some(RotateName::new("urn:example:keyset", RotateNameType::URI)),
+            ..Attributes::default()
+        };
+        assert!(matches!(
+            check_attributes_rotate_name_type("Create", &uri_attrs),
+            Err(KmsError::Kmip21Error(ErrorReason::Feature_Not_Supported, _))
+        ));
+
+        let text_attr = Attribute::RotateName(RotateName::text("valid-keyset"));
+        check_rotation_attribute(&text_attr, "SetAttribute").unwrap();
     }
 }

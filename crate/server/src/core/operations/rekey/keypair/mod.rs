@@ -56,6 +56,19 @@ pub(crate) async fn rekey_keypair(
     user: &UserId,
 ) -> KResult<ReKeyKeyPairResponse> {
     trace!("ReKeyKeyPair request");
+    for attrs in [
+        &request.common_attributes,
+        &request.private_key_attributes,
+        &request.public_key_attributes,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        crate::core::operations::attributes::policy::check_attributes_rotate_name_type(
+            "ReKeyKeyPair",
+            attrs,
+        )?;
+    }
 
     if let Some(uid) = request
         .private_key_unique_identifier

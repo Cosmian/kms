@@ -7,7 +7,7 @@ use cosmian_kms_server_database::reexport::{
         kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
             kmip_operations::{Locate, LocateResponse},
-            kmip_types::{StorageStatusMask, UniqueIdentifier},
+            kmip_types::{RotateNameType, StorageStatusMask, UniqueIdentifier},
         },
     },
     cosmian_kms_interfaces::{DestroyedFilter, FindOptions},
@@ -97,6 +97,18 @@ pub(crate) async fn locate(
     let query_limit = offset.checked_add(effective_max).ok_or_else(|| {
         KmsError::InvalidRequest("OffsetItems and MaximumItems are too large".to_owned())
     })?;
+    // Stored objects only ever carry `RotateNameType::UninterpretedTextString` (URI persistence is
+    // tracked in #1650), so any Locate filter requesting another RotateNameType matches zero rows.
+    if attributes
+        .rotate_name
+        .as_ref()
+        .is_some_and(|rn| rn.rotate_name_type != RotateNameType::UninterpretedTextString)
+    {
+        return Ok(LocateResponse {
+            located_items: (offset == 0).then_some(0),
+            unique_identifier: None,
+        });
+    }
     // HSMs record no per-user permissions: a user who is not an HSM admin only sees the HSM
     // keys granted to them. Resolving those grants first lets the HSM store look up just these
     // keys, so every store returns only visible rows and `query_limit` never under-fills a page.
@@ -755,6 +767,171 @@ mod tests {
                 "Locate did not include destroyed storage when requested".to_owned(),
             ));
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn locate_filters_by_rotate_name_and_handles_uri_type() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::{
+            RotateName, RotateNameType,
+        };
+
+        let kms = test_kms().await?;
+        let user = UserId::from("locate-rotate-name@example.com");
+
+        // 1. Empty database: Locate with RotateName returns an empty response payload.
+        let empty = locate(
+            &kms,
+            Locate {
+                attributes: Attributes {
+                    rotate_name: Some(RotateName::text("fixture-rotate")),
+                    ..Attributes::default()
+                },
+                ..Locate::default()
+            },
+            None,
+            &user,
+        )
+        .await?;
+        if empty.located_items != Some(0) || empty.unique_identifier.is_some() {
+            return Err(KmsError::Default(format!(
+                "expected empty LocateResponse, got: {empty:?}"
+            )));
+        }
+
+        // 2. Create a keyset key ("fixture-rotate") and an unrelated standalone key.
+        let keyset_uid = UniqueIdentifier::TextString("fixture-rotate".to_owned());
+        kms.create(
+            Create {
+                object_type: ObjectType::SymmetricKey,
+                attributes: Attributes {
+                    unique_identifier: Some(keyset_uid.clone()),
+                    rotate_name: Some(RotateName::text("fixture-rotate")),
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(256),
+                    ..Attributes::default()
+                },
+                protection_storage_masks: None,
+            },
+            &user,
+        )
+        .await?;
+        kms.create(
+            Create {
+                object_type: ObjectType::SymmetricKey,
+                attributes: Attributes {
+                    unique_identifier: Some(UniqueIdentifier::TextString("other-key".to_owned())),
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(256),
+                    ..Attributes::default()
+                },
+                protection_storage_masks: None,
+            },
+            &user,
+        )
+        .await?;
+
+        // 3. Locate by RotateName returns only the matching keyset object, not "other-key".
+        let matched = locate(
+            &kms,
+            Locate {
+                attributes: Attributes {
+                    rotate_name: Some(RotateName::text("fixture-rotate")),
+                    ..Attributes::default()
+                },
+                ..Locate::default()
+            },
+            None,
+            &user,
+        )
+        .await?;
+        if matched.located_items != Some(1) || matched.unique_identifier != Some(vec![keyset_uid]) {
+            return Err(KmsError::Default(format!(
+                "Locate returned wrong RotateName matches: {matched:?}"
+            )));
+        }
+
+        // 4. Locate with RotateNameType::URI matches zero stored objects.
+        let uri_search = locate(
+            &kms,
+            Locate {
+                attributes: Attributes {
+                    rotate_name: Some(RotateName::new("fixture-rotate", RotateNameType::URI)),
+                    ..Attributes::default()
+                },
+                ..Locate::default()
+            },
+            None,
+            &user,
+        )
+        .await?;
+        if uri_search.located_items != Some(0) || uri_search.unique_identifier.is_some() {
+            return Err(KmsError::Default(format!(
+                "Locate with RotateNameType::URI should return 0 items, got: {uri_search:?}"
+            )));
+        }
+
+        // 5. Write paths (including CreateKeyPair with mismatched UID, DeriveKey, CreateSplitKey)
+        // reject RotateNameType::URI with Feature_Not_Supported before UID or crypto checks.
+        let kp_err = kms
+            .create_key_pair(
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::CreateKeyPair {
+                    private_key_attributes: Some(Attributes {
+                        unique_identifier: Some(UniqueIdentifier::TextString("kp-1".to_owned())),
+                        rotate_name: Some(RotateName::new("urn:example:kp", RotateNameType::URI)),
+                        cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                        cryptographic_length: Some(2048),
+                        ..Attributes::default()
+                    }),
+                    ..Default::default()
+                },
+                &user,
+            )
+            .await;
+        if !matches!(
+            kp_err,
+            Err(KmsError::Kmip21Error(
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::ErrorReason::Feature_Not_Supported,
+                _
+            ))
+        ) {
+            return Err(KmsError::Default(format!(
+                "CreateKeyPair with RotateNameType::URI expected Feature_Not_Supported, got: {kp_err:?}"
+            )));
+        }
+
+        let split_err = crate::core::operations::create_split_key::create_split_key(
+            &kms,
+            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::CreateSplitKey {
+                object_type: ObjectType::SplitKey,
+                unique_identifier: None,
+                split_key_parts: 2,
+                split_key_threshold: 2,
+                split_key_method: cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::SplitKeyMethod::XOR,
+                prime_field_size: None,
+                protection_storage_masks: None,
+                attributes: Some(Attributes {
+                    rotate_name: Some(RotateName::new("urn:example:split", RotateNameType::URI)),
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(128),
+                    ..Attributes::default()
+                }),
+            },
+            &user,
+        )
+        .await;
+        if !matches!(
+            split_err,
+            Err(KmsError::Kmip21Error(
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::ErrorReason::Feature_Not_Supported,
+                _
+            ))
+        ) {
+            return Err(KmsError::Default(format!(
+                "CreateSplitKey with RotateNameType::URI expected Feature_Not_Supported, got: {split_err:?}"
+            )));
+        }
+
         Ok(())
     }
 }

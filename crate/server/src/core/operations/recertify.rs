@@ -80,6 +80,9 @@ pub(crate) async fn recertify(
     owner: &UserId,
 ) -> KResult<ReCertifyResponse> {
     trace!("ReCertify request");
+    if let Some(attrs) = &request.attributes {
+        super::attributes::policy::check_attributes_rotate_name_type("ReCertify", attrs)?;
+    }
     let (issuer_cert_id, issuer_private_key_id) =
         request.attributes.as_ref().map_or((None, None), |attrs| {
             let cert = attrs
@@ -181,7 +184,10 @@ impl RekeyOperation for CertificateRekey {
         // otherwise generate a fresh UUID.
         let old_attrs = candidate.owm.attributes();
         let new_uid = UniqueIdentifier::rotation_successor(
-            old_attrs.rotate_name.as_deref(),
+            old_attrs
+                .rotate_name
+                .as_ref()
+                .map(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::as_str),
             old_attrs.rotate_generation,
         );
 

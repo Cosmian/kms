@@ -292,6 +292,9 @@ pub(crate) async fn join_split_key(
     user: &UserId,
 ) -> KResult<JoinSplitKeyResponse> {
     KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
+    if let Some(attrs) = &request.attributes {
+        super::attributes::policy::check_attributes_rotate_name_type("JoinSplitKey", attrs)?;
+    }
 
     // Resolve share UIDs from the request
     let mut share_uids: Vec<String> = Vec::with_capacity(request.unique_identifier.len());

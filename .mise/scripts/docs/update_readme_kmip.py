@@ -1836,6 +1836,11 @@ The following table shows transparent key structure support across all KMIP vers
 - `AlwaysSensitive`, `NeverExtractable`, `Extractable`, and `Sensitive` were introduced in **KMIP 1.4**
   and must not appear in responses to KMIP 1.0–1.3 clients (the server enforces this automatically).
 - `Rotate*` attributes were introduced in **KMIP 2.1**.
+- `Rotate Name` uses the KMIP 2.1 §4.53 structure (`Rotate Name Value` and `Rotate Name Type`)
+  with `Uninterpreted Text String` (`Rotate Name Type` = `URI` is refused with
+  `Feature Not Supported`). On SQL backends the rotate name of a generation-0 object must equal
+  its `Unique Identifier`; on HSM backends it must equal the key's base UID (`hsm::<slot>::<id>`),
+  and `@` is reserved for generation addressing.
 - A key registered without its Key Value gets `Key Value Present` = false and keeps its
   `Key Value Location` (one instance); Get returns it as registered, and a Get or Export asking
   for a Key Format Type or key wrapping fails with `Key Value Not Present`.

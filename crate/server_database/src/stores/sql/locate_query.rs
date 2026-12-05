@@ -463,6 +463,18 @@ fn apply_attribute_conditions<P: PlaceholderTrait>(
         }
     }
 
+    // RotateName
+    if let Some(rotate_name) = &attributes.rotate_name {
+        let keyword = if where_added { "AND" } else { "WHERE" };
+        where_added = true;
+        let rn_bind = qb.bind_text(rotate_name.as_str());
+        let _ = write!(
+            query,
+            " {keyword} {} = {rn_bind}",
+            P::extract_attribute_path(&["RotateName"]),
+        );
+    }
+
     where_added
 }
 
@@ -931,6 +943,80 @@ mod tests {
         assert_eq!(
             filter_due_for_rotation(rows, now),
             Vec::<(String, String)>::new()
+        );
+    }
+
+    #[test]
+    fn locate_query_filters_by_rotate_name_across_sql_dialects() {
+        use cosmian_kmip::kmip_2_1::kmip_types::RotateName;
+
+        use super::query_all_from_attributes;
+
+        let attrs = Attributes {
+            rotate_name: Some(RotateName::text("fixture-rotate")),
+            ..Attributes::default()
+        };
+        let opts = FindOptions {
+            limit: Some(10),
+            destroyed: DestroyedFilter::Exclude,
+            ..FindOptions::default()
+        };
+
+        let sqlite = query_from_attributes::<SqlitePlaceholder>(
+            Some(&attrs),
+            None,
+            "alice",
+            false,
+            VENDOR_ID_COSMIAN,
+            &opts,
+        );
+        assert!(
+            sqlite
+                .sql
+                .contains("json_extract(objects.attributes, '$.RotateName') ="),
+            "sqlite sql: {}",
+            sqlite.sql
+        );
+        assert!(
+            sqlite
+                .params
+                .contains(&LocateParam::Text("fixture-rotate".to_owned()))
+        );
+
+        let pg = query_all_from_attributes::<PgSqlPlaceholder>(
+            Some(&attrs),
+            None,
+            VENDOR_ID_COSMIAN,
+            &opts,
+        );
+        assert!(
+            pg.sql
+                .contains("(objects.attributes)::jsonb ->> 'RotateName' ="),
+            "postgres sql: {}",
+            pg.sql
+        );
+        assert!(
+            pg.params
+                .contains(&LocateParam::Text("fixture-rotate".to_owned()))
+        );
+
+        let mysql = query_all_from_attributes::<MySqlPlaceholder>(
+            Some(&attrs),
+            None,
+            VENDOR_ID_COSMIAN,
+            &opts,
+        );
+        assert!(
+            mysql
+                .sql
+                .contains("JSON_UNQUOTE(JSON_EXTRACT(objects.attributes, '$.RotateName')) = ?"),
+            "mysql sql: {}",
+            mysql.sql
+        );
+        assert!(
+            mysql
+                .params
+                .contains(&LocateParam::Text("fixture-rotate".to_owned()))
         );
     }
 }

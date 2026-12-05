@@ -1473,6 +1473,15 @@ impl ObjectsStore for RedisWithFindex {
                             }
                         }
                     }
+
+                    // Filter by rotate_name if specified.
+                    if let Some(required_rotate_name) = &attrs.rotate_name {
+                        let obj_rotate_name =
+                            obj.attributes.as_ref().and_then(|a| a.rotate_name.as_ref());
+                        if obj_rotate_name != Some(required_rotate_name) {
+                            return false;
+                        }
+                    }
                 }
                 true
             })

@@ -7,7 +7,7 @@ use std::{
 
 use cosmian_kmip::{
     kmip_0::kmip_types::{ErrorReason, State},
-    kmip_2_1::{kmip_attributes::Attributes, kmip_objects::Object},
+    kmip_2_1::{kmip_attributes::Attributes, kmip_objects::Object, kmip_types::RotateName},
 };
 use cosmian_kms_interfaces::{
     AtomicOperation, FindOptions, GCM_MAX_INVOCATIONS, ObjectHandle, ObjectWithMetadata,
@@ -224,7 +224,7 @@ impl Database {
                 Ok(db.create(uid, owner, object, attributes, tags).await?)
             })
             .await?;
-        if let Some(name) = attributes.rotate_name.as_deref() {
+        if let Some(name) = attributes.rotate_name.as_ref().map(RotateName::as_str) {
             self.rotate_name_cache.invalidate_name(name);
         }
         Ok(uid)
@@ -414,7 +414,7 @@ impl Database {
         // Invalidate the object cache since attributes or key material may have changed.
         self.object_cache.invalidate(uid).await;
         self.rotate_name_cache
-            .invalidate_member(uid, attributes.rotate_name.as_deref());
+            .invalidate_member(uid, attributes.rotate_name.as_ref().map(RotateName::as_str));
         // Validate the unwrapped cache: if the object fingerprint changed (e.g. a
         // re-wrap), evict the stale unwrapped entry so the next get_unwrapped call
         // performs a fresh unwrap instead of returning stale key material.
@@ -982,7 +982,7 @@ impl Database {
             let evicted = match op {
                 AtomicOperation::Create((uid, _owner, object, attributes, ..)) => {
                     self.object_cache.invalidate(uid).await;
-                    if let Some(name) = attributes.rotate_name.as_deref() {
+                    if let Some(name) = attributes.rotate_name.as_ref().map(RotateName::as_str) {
                         self.rotate_name_cache.invalidate_name(name);
                     }
                     self.unwrapped_cache.validate_cache(uid, object).await
@@ -991,8 +991,10 @@ impl Database {
                 | AtomicOperation::UpdateObjectIfVersion((uid, object, attributes, ..))
                 | AtomicOperation::Upsert((uid, object, attributes, ..)) => {
                     self.object_cache.invalidate(uid).await;
-                    self.rotate_name_cache
-                        .invalidate_member(uid, attributes.rotate_name.as_deref());
+                    self.rotate_name_cache.invalidate_member(
+                        uid,
+                        attributes.rotate_name.as_ref().map(RotateName::as_str),
+                    );
                     self.unwrapped_cache.validate_cache(uid, object).await
                 }
                 AtomicOperation::CompareAndSwapObject {
@@ -1002,8 +1004,10 @@ impl Database {
                     ..
                 } => {
                     self.object_cache.invalidate(uid).await;
-                    self.rotate_name_cache
-                        .invalidate_member(uid, attributes.rotate_name.as_deref());
+                    self.rotate_name_cache.invalidate_member(
+                        uid,
+                        attributes.rotate_name.as_ref().map(RotateName::as_str),
+                    );
                     self.unwrapped_cache
                         .validate_cache(uid, object.as_ref())
                         .await

@@ -36,7 +36,10 @@ use openssl::x509::X509;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{attributes::policy::reject_server_vendor_attributes, pgp_ops};
+use super::{
+    attributes::policy::{check_attributes_rotate_name_type, reject_server_vendor_attributes},
+    pgp_ops,
+};
 use crate::{
     core::{
         KMS,
@@ -137,6 +140,10 @@ pub(crate) async fn import(kms: &KMS, request: Import, user: &UserId) -> KResult
     // The `Create` right implicitly grants permission for Create, Import, and Register operations.
     kms.enforce_create_permission(user).await?;
     reject_server_vendor_attributes(&request.attributes)?;
+    check_attributes_rotate_name_type("Import", &request.attributes)?;
+    if let Ok(obj_attrs) = request.object.attributes() {
+        check_attributes_rotate_name_type("Import", obj_attrs)?;
+    }
 
     // When replace_existing is requested with an explicit UID, verify the caller owns the
     // target object. Without this check, any user with Create rights could overwrite another
