@@ -1,0 +1,45 @@
+{
+  "analysis_date": "2026-12-05",
+  "scope": "UI OIDC login, role/domain sessions, and OPA context",
+  "commit": "089e9132c8a411801b0d665e1fda0aa52770d17d",
+  "findings": [
+    {
+      "id": "F-001",
+      "title": "Session cookies retain privileges beyond logout and expiry",
+      "stride": "S/E/I/A",
+      "severity": "HIGH",
+      "severity_status": "provisional",
+      "cvss_score": null,
+      "cvss_vector": null,
+      "cwe": "CWE-613",
+      "owasp": "A07:2025",
+      "component": "Cookie session and OIDC authorization context",
+      "file": "crate/server/src/start_kms_server.rs",
+      "line": 1393,
+      "status": "confirmed by source; live replay not run",
+      "evidence": "CookieSessionStore ignores TTL and delete; SessionAuth restores saved roles without expiry or revocation checks"
+    },
+    {
+      "id": "F-002",
+      "title": "Unverified email can become a KMS identity under permissive issuers",
+      "stride": "S/E/I",
+      "severity": "INFO",
+      "cvss_score": null,
+      "cvss_vector": null,
+      "cwe": "CWE-287",
+      "owasp": "A07:2025",
+      "component": "OIDC callback",
+      "file": "crate/server/src/routes/ui_auth.rs",
+      "line": 395,
+      "status": "conditional; issuer behavior not verified",
+      "evidence": "Callback selects email as user identity without checking email_verified"
+    }
+  ],
+  "summary": {
+    "critical": 0,
+    "high": 1,
+    "medium": 0,
+    "low": 0,
+    "info": 1
+  }
+}
