@@ -10,7 +10,7 @@ Create a new key in the HSM. The key unique must be provided on the request and 
 `hsm::<slot_number>::<key_identifier>` format described in [HSM keys](hsm_operations.md#hsm-keys).
 Only HSM admin users can create keys directly in the HSM (see [HSM admin](hsm_operations.md#hsm-admin)).
 
-RSA and AES keys are supported.
+AES and RSA keys are supported; `CreateKeyPair` also creates EC key pairs on NIST curves.
 
 When creating an RSA key, the `key_identifier` will be that of the private key. The corresponding public key will be
 automatically created and stored in the HSM with the same `key_identifier` but with the `_pk` suffix, for example,

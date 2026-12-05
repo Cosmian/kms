@@ -73,7 +73,7 @@
     <text class="s" x="190" y="96">HSM admin only</text>
     <text class="s" x="406" y="88">C_GenerateKey</text>
     <text class="s" x="406" y="104">C_GenerateKeyPair</text>
-    <text class="s" x="610" y="96">AES and RSA keys</text>
+    <text class="s" x="610" y="96">AES, RSA and EC keys</text>
     <text class="t" x="34" y="169.0">Destroy</text>
     <text class="s" x="190" y="160">HSM admin only</text>
     <text class="s" x="190" y="176">cannot be delegated</text>
