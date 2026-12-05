@@ -108,16 +108,28 @@ jobs:
           MAX_WAIT=21600
           INTERVAL=60
           elapsed=0
+          failures=0
 
           while true; do
-            STATUS=$(GH_PAGER=cat gh run view "$RUN_ID" \
+            # The run endpoint can answer 404 right after dispatch and 5xx at any
+            # time: a failed poll is retried on the next tick, never fatal. One
+            # call returns status and conclusion together so they cannot disagree.
+            if RESULT=$(GH_PAGER=cat gh run view "$RUN_ID" \
               --repo Cosmian/kms \
               --json status,conclusion \
-              --jq '.status')
-            CONCLUSION=$(GH_PAGER=cat gh run view "$RUN_ID" \
-              --repo Cosmian/kms \
-              --json status,conclusion \
-              --jq '.conclusion // empty')
+              --jq '[.status, (.conclusion // "")] | @tsv'); then
+              STATUS=${RESULT%%$'\t'*}
+              CONCLUSION=${RESULT#*$'\t'}
+              failures=0
+            else
+              STATUS=unknown
+              CONCLUSION=
+              failures=$((failures + 1))
+              if [ "$failures" -ge 10 ]; then
+                echo "ERROR: 10 consecutive failures polling run $RUN_ID." >&2
+                exit 1
+              fi
+            fi
 
             echo "  $(date -u +"%H:%M:%SZ") — Run $RUN_ID: status=$STATUS conclusion=${CONCLUSION:-pending}"
 
