@@ -208,7 +208,7 @@ cleanup() {
   return "$status"
 }
 
-create_aes_key() {
+kmip_create_aes_key() {
   # Create an AES-256 key by sending a KMIP JSON-TTLV Operation.
   # This must match the documented request shape in `documentation/docs/kmip/_create.md`.
   kmip_post '{
@@ -563,7 +563,7 @@ EOF
   echo "Creating + activating symmetric keys via KMIP JSON endpoint..."
 
   for i in {1..10}; do
-    resp=$(create_aes_key)
+    resp=$(kmip_create_aes_key)
     if echo "${resp}" | grep -q '"tag"[[:space:]]*:[[:space:]]*"ResponseMessage"'; then
       echo "Create failed with KMIP error response (iteration ${i}):" >&2
       echo "${resp}" >&2
@@ -660,7 +660,7 @@ EOF
   # "wrapping_key_id": the server encrypts its material at rest with the KEK,
   # so every subsequent Encrypt call triggers get_unwrapped() → cache metrics.
   echo "Building wrapped-key scenario for kms.cache.operations.total..."
-  cache_kek_uid=$(create_aes_key | kmip_extract_uid)
+  cache_kek_uid=$(kmip_create_aes_key | kmip_extract_uid)
   if [ -z "${cache_kek_uid}" ]; then
     echo "ERROR: failed to create KEK for cache scenario" >&2
     exit 1
