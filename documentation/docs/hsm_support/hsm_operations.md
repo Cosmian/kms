@@ -85,6 +85,10 @@ HSM keys follow a stricter permission model than regular KMS keys. The key princ
 - **Wrapping** with an HSM key (creating, importing or exporting a key wrapped by it) is an encryption: it requires HSM admin rights or an explicit `encrypt` grant on that HSM key (`get` is not enough). To later use a key wrapped by an HSM key, also hold `decrypt` on the HSM key.
 - An HSM key addressed by **keyset** (bare base UID, `@latest`, `@first`, `@N`) resolves to the generation given by [HSM keyset addressing](../kmip_support/key_rotation/hsm_keysets_reference.md#addressing); the caller must hold the operation's grant on the selected generation. An unauthorized caller gets "not found".
 
+![The three kinds of user of an HSM key](diagrams/hsm_operations_authz-roles.svg)
+
+![How the KMS authorizes an operation on an HSM key](diagrams/hsm_operations_authz-decision.svg)
+
 ### Operations by role
 
 | Operation                                                       | HSM Admin         | Non-admin (granted)       | Non-admin (no grant) |
@@ -102,6 +106,8 @@ HSM keys follow a stricter permission model than regular KMS keys. The key princ
 | GetAttributes                                                   | ✅                 | ✅                         | ❌                    |
 | SetAttribute / ModifyAttribute / AddAttribute / DeleteAttribute | ✅                 | ✅                         | ❌                    |
 | Revoke (lifecycle state)                                        | ❌ (not supported) | ❌                         | ❌                    |
+
+![An HSM admin grants an operation, the user then uses the key](diagrams/hsm_operations_authz-grant.svg)
 
 ### Grantable operations on HSM keys
 
@@ -129,6 +135,8 @@ Setting the rotation attributes of an HSM key (`RotateName`, `RotateInterval`) d
 !!! warning Get is not a wildcard for HSM keys
     Unlike regular KMS keys, granting `Get` on an HSM key does **not** implicitly grant all other operations.
     Each operation (`Encrypt`, `Decrypt`, `Sign`, etc.) must be granted individually.
+
+![Rights needed to wrap and unwrap with an HSM key](diagrams/hsm_operations_authz-wrapping.svg)
 
 ## Creating a KMS key wrapped by an HSM key
 
@@ -516,6 +524,10 @@ the private key or the HSM key when imported:
 ckms sym keys export --key-id hsm::4::my_aes_key --wrap-key-id my_trusted_pk my_aes_key.json
 ckms sym keys import --key-usage encrypt --key-usage decrypt my_aes_key.json my-aes-key
 ```
+
+Provisioning the trusted key once, then rotating the AES key, goes like this:
+
+![Rotating an HSM-resident AES key under a trusted key](diagrams/hsm_operations_trusted-rotation.svg)
 
 To export the public key `hsm::4::my_rsa_key_pk` in PKCS#8 PEM format, the following command can be used:
 

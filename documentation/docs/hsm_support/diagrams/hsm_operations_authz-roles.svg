@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="378" viewBox="0 0 820 378" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">The three kinds of user of an HSM key</title>
+  <desc id="d">HSM admins own every HSM key and are the only ones to create, destroy and grant. A granted user holds explicit per-operation grants stored in the KMS database. Any other user is refused.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+    <clipPath id="ca">
+      <rect x="19" y="64" width="250" height="150" rx="10"/>
+    </clipPath>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M144 214V250Q144 258 152 258H402Q410 258 410 250V216" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="19" y="64" width="250" height="150" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-user" x="33" y="76" width="20" height="20"/>
+    <rect x="19" y="64" width="250" height="4" fill="#37474f" clip-path="url(#ca)"/>
+    <rect x="285" y="64" width="250" height="150" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-user" x="299" y="76" width="20" height="20"/>
+    <rect x="551" y="64" width="250" height="150" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-user" x="565" y="76" width="20" height="20"/>
+    <rect x="159" y="248" width="236" height="20" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="19" y="294" width="782" height="64" rx="6" class="note" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5" filter="url(#sh)"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="59" y="91">HSM admin</text>
+    <text class="s" x="33" y="114">Listed in hsm_admin (or *)</text>
+    <text class="s" x="33" y="130">Owns every HSM key</text>
+    <text class="s" x="33" y="146">Create and Destroy</text>
+    <text class="s" x="33" y="162">Grant and Revoke</text>
+    <text class="s" x="33" y="178">Every operation, Locate all</text>
+    <text class="t" x="325" y="91">Granted user</text>
+    <text class="s" x="299" y="114">One explicit grant per operation</text>
+    <text class="s" x="299" y="130">No Get wildcard</text>
+    <text class="s" x="299" y="146">Get and Export imply each other</text>
+    <text class="s" x="299" y="162">Any grant allows GetAttributes</text>
+    <text class="s" x="299" y="178">Locate shows granted keys only</text>
+    <text class="t" x="591" y="91">Other user</text>
+    <text class="s" x="565" y="114">No grant on the key</text>
+    <text class="s" x="565" y="130">Locate shows nothing</text>
+    <text class="s" x="565" y="146">Every operation is refused</text>
+    <text class="s" x="565" y="162">Keyset address: not found</text>
+    <text class="lbl" x="277" y="124" text-anchor="middle"></text>
+    <text class="lbl" x="277" y="262" text-anchor="middle">Grants and revokes access rights</text>
+    <text class="t" x="33" y="321"></text>
+    <text class="s" x="410" y="320" text-anchor="middle">Crypto officers and the Get wildcard of regular KMS keys never apply to HSM keys.</text>
+    <text class="s" x="410" y="340" text-anchor="middle">The HSM records no per-user permissions: the KMS keeps the grants in its database.</text>
+    <text class="zl" x="19" y="36" fill="#57606a">WHO MAY DO WHAT ON AN HSM KEY</text>
+  </g>
+</svg>
