@@ -1,12 +1,14 @@
-import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Space } from "antd";
+import { Button, Card, Checkbox, Form, Input, InputNumber, Select, Space } from "antd";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sendKmipRequest } from "../../utils/utils";
+import { applyRotationPolicy, type RotationPolicyFormValues } from "../../utils/rotationPolicy";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
+import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
 
-interface SymKeyCreateFormData {
+interface SymKeyCreateFormData extends RotationPolicyFormValues {
     keyId?: string;
     algorithm: string; // options provided by WASM get_symmetric_algorithms()
     numberOfBits?: number;
@@ -14,9 +16,6 @@ interface SymKeyCreateFormData {
     tags: string[];
     sensitive: boolean;
     wrappingKeyId?: string;
-    enrollKeyset: boolean;
-    rotateInterval?: number;
-    rotateOffset?: number;
 }
 
 type CreateResponse = {
@@ -54,24 +53,7 @@ const SymKeyCreateForm: React.FC = () => {
             if (result_str) {
                 const result: CreateResponse = await wasm.parse_create_ttlv_response(result_str);
                 const keyId = result.UniqueIdentifier;
-
-                // Apply rotation policy if any fields were provided
-                if (values.enrollKeyset || values.rotateInterval !== undefined || values.rotateOffset !== undefined) {
-                    if (values.rotateInterval !== undefined) {
-                        const req = wasm.set_rotate_interval_ttlv_request(keyId, BigInt(values.rotateInterval));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.rotateOffset !== undefined) {
-                        const req = wasm.set_rotate_offset_ttlv_request(keyId, BigInt(values.rotateOffset));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.enrollKeyset) {
-                        // rotation name must equal the key ID for SQL-backed keys
-                        const req = wasm.set_rotate_name_ttlv_request(keyId, keyId);
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                }
-
+                await applyRotationPolicy(keyId, values, serverUrl);
                 return t("symKeysCreate.success", { keyId });
             }
         });
@@ -140,47 +122,7 @@ const SymKeyCreateForm: React.FC = () => {
                             <Checkbox>{t("symKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
 
-                        <Divider orientation="left" plain>
-                            {t("symKeysCreate.rotationPolicy")}
-                        </Divider>
-
-                        <Form.Item name="enrollKeyset" valuePropName="checked" help={t("symKeysCreate.enrollKeysetHelp")}>
-                            <Checkbox data-testid="sym-enroll-keyset">{t("symKeysCreate.enrollKeyset")}</Checkbox>
-                        </Form.Item>
-
-                        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.enrollKeyset !== curr.enrollKeyset}>
-                            {({ getFieldValue }) =>
-                                getFieldValue("enrollKeyset") ? (
-                                    <>
-                                        <Form.Item
-                                            name="rotateInterval"
-                                            label={t("symKeysCreate.rotateInterval")}
-                                            help={t("symKeysCreate.rotateIntervalHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("symKeysCreate.rotateIntervalPlaceholder")}
-                                                data-testid="sym-rotation-interval"
-                                            />
-                                        </Form.Item>
-
-                                        <Form.Item
-                                            name="rotateOffset"
-                                            label={t("symKeysCreate.rotateOffset")}
-                                            help={t("symKeysCreate.rotateOffsetHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("symKeysCreate.rotateOffsetPlaceholder")}
-                                                data-testid="sym-rotation-offset"
-                                            />
-                                        </Form.Item>
-                                    </>
-                                ) : null
-                            }
-                        </Form.Item>
+                        <RotationPolicyFields i18nPrefix="symKeysCreate" testIdPrefix="sym" />
                     </Card>
 
                     <Form.Item>

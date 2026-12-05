@@ -1,22 +1,20 @@
-import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Space } from "antd";
+import { Button, Card, Checkbox, Form, Input, InputNumber, Select, Space } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { sendKmipRequest } from "../../utils/utils";
+import { applyRotationPolicy, type RotationPolicyFormValues } from "../../utils/rotationPolicy";
 import { create_rsa_key_pair_ttlv_request, parse_create_keypair_ttlv_response } from "../../wasm/pkg";
-import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import KeyIdInput from "../../components/common/KeyIdInput";
+import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
 
-interface RsaKeyCreateFormData {
+interface RsaKeyCreateFormData extends RotationPolicyFormValues {
     privateKeyId?: string;
     sizeInBits: number;
     tags: string[];
     sensitive: boolean;
     wrappingKeyId?: string;
-    enrollKeyset: boolean;
-    rotateInterval?: number;
-    rotateOffset?: number;
 }
 
 type CreateKeyPairResponse = {
@@ -42,24 +40,7 @@ const RsaKeyCreateForm: React.FC = () => {
             if (result_str) {
                 const result: CreateKeyPairResponse = await parse_create_keypair_ttlv_response(result_str);
                 const skId = result.PrivateKeyUniqueIdentifier;
-
-                // Apply rotation policy on the private key (keyset anchor)
-                if (values.enrollKeyset || values.rotateInterval !== undefined || values.rotateOffset !== undefined) {
-                    if (values.rotateInterval !== undefined) {
-                        const req = wasm.set_rotate_interval_ttlv_request(skId, BigInt(values.rotateInterval));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.rotateOffset !== undefined) {
-                        const req = wasm.set_rotate_offset_ttlv_request(skId, BigInt(values.rotateOffset));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.enrollKeyset) {
-                        // rotation name must equal the private key ID
-                        const req = wasm.set_rotate_name_ttlv_request(skId, skId);
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                }
-
+                await applyRotationPolicy(skId, values, serverUrl);
                 return t("rsaKeysCreate.success", {
                     privateKeyId: skId,
                     publicKeyId: result.PublicKeyUniqueIdentifier,
@@ -124,47 +105,7 @@ const RsaKeyCreateForm: React.FC = () => {
                             <Checkbox>{t("rsaKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
 
-                        <Divider orientation="left" plain>
-                            {t("rsaKeysCreate.rotationPolicy")}
-                        </Divider>
-
-                        <Form.Item name="enrollKeyset" valuePropName="checked" help={t("rsaKeysCreate.enrollKeysetHelp")}>
-                            <Checkbox data-testid="rsa-enroll-keyset">{t("rsaKeysCreate.enrollKeyset")}</Checkbox>
-                        </Form.Item>
-
-                        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.enrollKeyset !== curr.enrollKeyset}>
-                            {({ getFieldValue }) =>
-                                getFieldValue("enrollKeyset") ? (
-                                    <>
-                                        <Form.Item
-                                            name="rotateInterval"
-                                            label={t("rsaKeysCreate.rotateInterval")}
-                                            help={t("rsaKeysCreate.rotateIntervalHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("rsaKeysCreate.rotateIntervalPlaceholder")}
-                                                data-testid="rsa-rotation-interval"
-                                            />
-                                        </Form.Item>
-
-                                        <Form.Item
-                                            name="rotateOffset"
-                                            label={t("rsaKeysCreate.rotateOffset")}
-                                            help={t("rsaKeysCreate.rotateOffsetHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("rsaKeysCreate.rotateOffsetPlaceholder")}
-                                                data-testid="rsa-rotation-offset"
-                                            />
-                                        </Form.Item>
-                                    </>
-                                ) : null
-                            }
-                        </Form.Item>
+                        <RotationPolicyFields i18nPrefix="rsaKeysCreate" testIdPrefix="rsa" />
                     </Card>
                     <Form.Item>
                         <Button
