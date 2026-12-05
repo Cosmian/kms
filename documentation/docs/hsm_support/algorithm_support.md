@@ -156,8 +156,9 @@ mechanism the slot offers and opens the result.
     The Crypt2Pay simulator returns 40 bytes for an AES-256 key wrapped with `CKM_AES_KEY_WRAP_KWP`, the length RFC 5649
     gives, but this repository does not open the block (see above). Test notes from a real Crypt2Pay report 32 bytes for
     a 32-byte key with both `CKM_AES_KEY_WRAP_PAD` and `CKM_AES_KEY_WRAP_KWP`, not the RFC 5649 format. Until a run on
-    the hardware settles it, export a sensitive key under a Crypt2Pay AES key with
-    `--wrapping-algorithm nist-key-wrap` (`CKM_AES_KEY_WRAP`, 40 bytes, opened by the KMS in software), or under an RSA key.
+    the hardware settles it, prefer an RSA wrapping key to export a sensitive key (RSA-OAEP or `CKM_RSA_AES_KEY_WRAP`,
+    both opened in the Crypt2Pay simulator run). AES-KW and AES-KWP output under a Crypt2Pay AES key is size-checked only,
+    and importing it back unwraps it through the HSM, a path not verified on this token.
     The `CKM_AES_KEY_WRAP_PAD` column of the quirks table reflects `aes.key_wrap_pad_is_rfc5649`.
 
 ## Vendor-specific quirks
