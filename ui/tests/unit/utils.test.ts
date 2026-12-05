@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 
-import { sendKmipRequest } from "../../src/utils/utils";
+import { decodeUploadedSignature, extractSignatureBytes, sendKmipRequest } from "../../src/utils/utils";
 
 afterEach(() => {
     vi.useRealTimers();
@@ -52,4 +52,25 @@ test("leaves KMIP requests unbounded without a timeout", async () => {
     if (!resolveResponse) throw new Error("Fetch did not start");
     resolveResponse(new Response(JSON.stringify({}), { status: 200 }));
     await expect(request).resolves.toBe("{}");
+});
+
+test("extractSignatureBytes handles Uint8Array, number[], base64, and alternate casings", () => {
+    expect(extractSignatureBytes({ SignatureData: new Uint8Array([1, 2, 3]) })).toEqual(new Uint8Array([1, 2, 3]));
+    expect(extractSignatureBytes({ signature_data: [4, 5, 6] })).toEqual(new Uint8Array([4, 5, 6]));
+    expect(extractSignatureBytes({ signatureData: " AQID " })).toEqual(new Uint8Array([1, 2, 3]));
+    expect(extractSignatureBytes({})).toEqual(new Uint8Array());
+    expect(extractSignatureBytes(null)).toEqual(new Uint8Array());
+});
+
+test("decodeUploadedSignature decodes base64 and hex text, preserving raw bytes otherwise", () => {
+    const raw = new Uint8Array([0xff, 0x00, 0xfe, 0x01]);
+    expect(decodeUploadedSignature(raw)).toEqual(raw);
+    expect(decodeUploadedSignature(undefined)).toBeUndefined();
+    expect(decodeUploadedSignature(new Uint8Array())).toEqual(new Uint8Array());
+
+    const b64 = new TextEncoder().encode("sig: AQIDBAUGBwgJCgsMDQ4PEA==");
+    expect(decodeUploadedSignature(b64)).toEqual(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]));
+
+    const hex = new TextEncoder().encode("0xdeadbeef");
+    expect(decodeUploadedSignature(hex)).toEqual(new Uint8Array([0xde, 0xad, 0xbe, 0xef]));
 });
