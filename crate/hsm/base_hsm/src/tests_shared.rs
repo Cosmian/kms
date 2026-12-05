@@ -449,8 +449,7 @@ where
             None,
         )?;
         let aes_id = test_object_id();
-        let aes = session.generate_aes_key(aes_id.as_bytes(), AesKeySize::Aes256, false, None)?;
-        session.set_wrap_attributes(aes, true)?;
+        session.generate_aes_key(aes_id.as_bytes(), AesKeySize::Aes256, false, None)?;
 
         let mut recovered: Vec<(KeyWrapAlgorithm, Vec<u8>)> = vec![];
         let mut first_offered = None;

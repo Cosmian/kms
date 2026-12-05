@@ -43,11 +43,22 @@ const fn oaep_hash(algorithm: KeyWrapAlgorithm) -> (CK_MECHANISM_TYPE, CK_ULONG)
 }
 
 impl Session {
+    /// Refuse a non-extractable key with [`HError::Sensitive`], whatever return code the HSM
+    /// would give for a wrap of it.
+    pub fn ensure_extractable(&self, key: CK_OBJECT_HANDLE) -> HResult<()> {
+        if self.is_extractable(key)? == Some(false) {
+            return Err(HError::Sensitive(
+                "the key is not extractable (CKA_EXTRACTABLE=false)".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     /// `C_WrapKey` of `key` under `wrapping_key` with `mechanism_type`, which the caller has
     /// resolved from `algorithm` for the slot.
     ///
-    /// A non-extractable key is refused up front with [`HError::Sensitive`], whatever return
-    /// code the HSM would give.
+    /// A non-extractable key is refused with [`HError::Sensitive`] (see
+    /// [`Self::ensure_extractable`]).
     pub fn wrap_key(
         &self,
         wrapping_key: CK_OBJECT_HANDLE,
@@ -60,11 +71,7 @@ impl Session {
                 "{algorithm:?} is unavailable in FIPS mode"
             )));
         }
-        if self.is_extractable(key)? == Some(false) {
-            return Err(HError::Sensitive(
-                "the key is not extractable (CKA_EXTRACTABLE=false)".to_owned(),
-            ));
-        }
+        self.ensure_extractable(key)?;
         let is_oaep = matches!(
             algorithm,
             KeyWrapAlgorithm::RsaOaepSha1 | KeyWrapAlgorithm::RsaOaepSha256

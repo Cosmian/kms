@@ -443,6 +443,9 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
         let wrapping_key_id = wrapping_key_id.to_vec();
         let key_id = key_id.to_vec();
         self.with_session(slot_id, false, move |slot, session| {
+            // before the mechanism: a non-extractable key is `Sensitive` on any slot
+            let key = session.get_object_handle(&key_id)?;
+            session.ensure_extractable(key)?;
             let mechanism_type = match algorithm {
                 KeyWrapAlgorithm::AesKeyWrap => {
                     aes_key_wrap_mechanism(slot, slot_id, &CryptoAlgorithm::AesKeyWrap, false)?
@@ -470,7 +473,6 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
                 .into());
             }
             let wrapping = session.get_object_handle(&wrapping_key_id)?;
-            let key = session.get_object_handle(&key_id)?;
             Ok(session.wrap_key(wrapping, key, mechanism_type, algorithm)?)
         })
         .await
