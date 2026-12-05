@@ -26,6 +26,11 @@
 # Environment:
 #   PKCS11_TLS_PROVIDER_MODULE — absolute path of the provider module (exported by shell.nix when
 #                            WITH_NGINX=1); otherwise the usual distribution paths are searched.
+#   PKCS11_TLS_KMS_HOST      — address the KMS listens on (default 127.0.0.1); a KMS that containers
+#                            must reach needs 0.0.0.0 (read by pkcs11_tls_start_kms).
+#   PKCS11_TLS_CERT_CN / _SAN / _EKU — subject common name (default localhost), subjectAltName
+#                            (default DNS:localhost,IP:127.0.0.1) and extendedKeyUsage (default
+#                            serverAuth) of the certificate made by pkcs11_tls_provision_key_cert.
 
 # ── Guard against double-sourcing ─────────────────────────────────────────────
 [ -n "${_MISE_PKCS11_TLS_SH_LOADED:-}" ] && return 0
@@ -72,7 +77,7 @@ pkcs11_tls_start_kms() {
   mkdir -p "${work_dir}/kms-data"
   cp "${repo_root}/test_data/configs/server/auth/none.toml" "${KMS_CONFIG_FILE}"
   _pkcs11_tls_set_toml_value "${KMS_CONFIG_FILE}" port "${KMS_PORT}"
-  _pkcs11_tls_set_toml_value "${KMS_CONFIG_FILE}" hostname '"127.0.0.1"'
+  _pkcs11_tls_set_toml_value "${KMS_CONFIG_FILE}" hostname "\"${PKCS11_TLS_KMS_HOST:-127.0.0.1}\""
   _pkcs11_tls_set_toml_value "${KMS_CONFIG_FILE}" sqlite_path "\"${work_dir}/kms-data\""
   KMS_CKMS_CONF="${work_dir}/ckms.toml"
   cp "${repo_root}/test_data/configs/client/default.toml" "${KMS_CKMS_CONF}"
@@ -101,7 +106,7 @@ _pkcs11_tls_write_key_uri_pem() {
 }
 
 # Create an RSA-2048 key pair and a self-signed TLS server certificate (CN=localhost, SAN
-# DNS:localhost + IP:127.0.0.1, 30 days) in the running KMS, both tagged <label>, then write to <outdir>:
+# DNS:localhost + IP:127.0.0.1, 30 days; see PKCS11_TLS_CERT_* above) in the running KMS, both tagged <label>, then write to <outdir>:
 #   <label>.crt      — the certificate, PEM (public data; servers read their certificate from a file)
 #   <label>.key.pem  — the pkcs11 URI of the private key, PEM-wrapped; it contains NO key material
 # Requires: CKMS_CONF pointing at the KMS (pkcs11_tls_start_kms), ckms from get_ckms_bin.
@@ -119,10 +124,11 @@ pkcs11_tls_provision_key_cert() {
   # No issuer: the server self-signs with the private key linked to the public key. The extension
   # paragraph is named v3_ca because that is the section name `ckms certificates certify` reads.
   extensions="${outdir}/${label}.ext"
-  printf '[ v3_ca ]\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n' >"${extensions}"
+  printf '[ v3_ca ]\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=%s\nsubjectAltName=%s\n' \
+    "${PKCS11_TLS_CERT_EKU:-serverAuth}" "${PKCS11_TLS_CERT_SAN:-DNS:localhost,IP:127.0.0.1}" >"${extensions}"
   cert_json="$(COSMIAN_KMS_CLI_FORMAT=json "${ckms_bin}" certificates certify \
     --public-key-id-to-certify "${public_key_id}" \
-    --subject-name "CN=localhost,O=Cosmian" \
+    --subject-name "CN=${PKCS11_TLS_CERT_CN:-localhost},O=Cosmian" \
     --days 30 \
     --certificate-extensions "${extensions}" \
     --tag "${label}")"
