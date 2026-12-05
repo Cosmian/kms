@@ -30,8 +30,8 @@ use crate::{
     AtomicOperation, CryptoAlgorithm, CryptoOracle, DestroyedFilter, EcCurve, EcdhRewrap,
     FindOptions, HSM, HsmKeyAlgorithm, HsmKeyPairIds, HsmKeypairAlgorithm, HsmObject,
     HsmObjectFilter, InterfaceError, InterfaceResult, KeyInventoryBucket, KeyMaterial, KeyType,
-    MacAlgorithm, MacKeyMetadata, ObjectWithMetadata, ObjectsStore, SigningAlgorithm,
-    SigningKeyMetadata, UserId,
+    KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, ObjectWithMetadata, ObjectsStore,
+    SigningAlgorithm, SigningKeyMetadata, UserId,
     crypto_oracle::{EncryptedContent, KeyMetadata, KeyUsageFlags},
 };
 
@@ -1099,10 +1099,34 @@ impl CryptoOracle for HsmStore {
             .await
     }
 
-    async fn wrap_key(&self, uid: &str, wrapping_key_id: &str) -> InterfaceResult<Vec<u8>> {
+    async fn wrap_key(
+        &self,
+        uid: &str,
+        wrapping_key_id: &str,
+        algorithm: KeyWrapAlgorithm,
+    ) -> InterfaceResult<Vec<u8>> {
         let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
+        let wrapping_key_id = if wrapping_key_id.starts_with(&format!("{}::", self.prefix)) {
+            let (wrapping_slot_id, wrapping_id) =
+                parse_uid_with_prefix(wrapping_key_id, &self.prefix)?;
+            if wrapping_slot_id != slot_id {
+                return Err(InterfaceError::InvalidRequest(format!(
+                    "the wrapping key {wrapping_key_id} and the key {uid} must be on the same \
+                     HSM slot"
+                )));
+            }
+            wrapping_id
+        } else {
+            // a KMS UID held by the HSM as a trusted copy
+            wrapping_key_id.to_owned()
+        };
         self.hsm
-            .wrap_key(slot_id, wrapping_key_id.as_bytes(), key_id.as_bytes())
+            .wrap_key(
+                slot_id,
+                wrapping_key_id.as_bytes(),
+                key_id.as_bytes(),
+                algorithm,
+            )
             .await
     }
 

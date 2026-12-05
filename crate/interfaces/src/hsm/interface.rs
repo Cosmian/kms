@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     CryptoAlgorithm, EcdhRewrap, InterfaceError, InterfaceResult, KeyMetadata, KeyType,
-    MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
+    KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
     crypto_oracle::EncryptedContent,
 };
 
@@ -474,14 +474,16 @@ pub trait HSM: Send + Sync {
         ))
     }
 
-    /// Wrap the secret key `key_id` with the public key `wrapping_key_id`, both on `slot_id`, by
-    /// `C_WrapKey` with RSA-OAEP (SHA-256, MGF1-SHA-256). The HSM enforces that the key may be
-    /// wrapped (`CKA_EXTRACTABLE`, `CKA_WRAP_WITH_TRUSTED`) and that the wrapping key may wrap.
+    /// Wrap the secret key `key_id` under the key `wrapping_key_id`, both on `slot_id`, by
+    /// `C_WrapKey` with the mechanism `algorithm`. The HSM enforces `CKA_EXTRACTABLE`,
+    /// `CKA_WRAP_WITH_TRUSTED` and `CKA_WRAP`; a non-extractable key gives
+    /// [`InterfaceError::Sensitive`].
     async fn wrap_key(
         &self,
         _slot_id: usize,
         _wrapping_key_id: &[u8],
         _key_id: &[u8],
+        _algorithm: KeyWrapAlgorithm,
     ) -> InterfaceResult<Vec<u8>> {
         Err(InterfaceError::Default(
             "wrapping a key with C_WrapKey is not supported".to_owned(),

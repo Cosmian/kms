@@ -204,6 +204,111 @@ impl CryptoAlgorithm {
         ))
     }
 }
+/// PKCS#11 mechanism of an HSM-side `C_WrapKey` (see [`crate::HSM::wrap_key`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyWrapAlgorithm {
+    /// `CKM_RSA_PKCS_OAEP`, SHA-1, MGF1-SHA-1
+    RsaOaepSha1,
+    /// `CKM_RSA_PKCS_OAEP`, SHA-256, MGF1-SHA-256
+    RsaOaepSha256,
+    /// `CKM_RSA_AES_KEY_WRAP`: AES-256 temporary key (KWP), OAEP SHA-1
+    RsaAesKeyWrapSha1,
+    /// `CKM_RSA_AES_KEY_WRAP`: AES-256 temporary key (KWP), OAEP SHA-256
+    RsaAesKeyWrapSha256,
+    /// `CKM_AES_KEY_WRAP` (RFC 3394)
+    AesKeyWrap,
+    /// `CKM_AES_KEY_WRAP_KWP` (RFC 5649)
+    AesKeyWrapPad,
+}
+
+impl KeyWrapAlgorithm {
+    /// Select the mechanism from the requested KMIP parameters and the type of the wrapping key.
+    /// Unset fields take the defaults of the KMS: RSA-OAEP SHA-256 for an RSA public key,
+    /// AES-KWP for an AES key; `PaddingMethod::None` selects `CKM_RSA_AES_KEY_WRAP`.
+    pub fn resolve(
+        params: Option<&CryptographicParameters>,
+        wrapping_key_type: &KeyType,
+    ) -> InterfaceResult<Self> {
+        let params = params.cloned().unwrap_or_default();
+        match wrapping_key_type {
+            KeyType::RsaPublicKey => {
+                if !matches!(
+                    params.cryptographic_algorithm,
+                    None | Some(CryptographicAlgorithm::RSA)
+                ) {
+                    return Err(InterfaceError::InvalidRequest(
+                        "C_WrapKey with an RSA key needs an RSA algorithm".to_owned(),
+                    ));
+                }
+                let sha1 = match params.hashing_algorithm {
+                    Some(HashingAlgorithm::SHA1) => true,
+                    None | Some(HashingAlgorithm::SHA256) => false,
+                    Some(_) => {
+                        return Err(InterfaceError::InvalidRequest(
+                            "C_WrapKey with an RSA key supports SHA-1 or SHA-256".to_owned(),
+                        ));
+                    }
+                };
+                match (params.padding_method, sha1) {
+                    (None | Some(PaddingMethod::OAEP), true) => Ok(Self::RsaOaepSha1),
+                    (None | Some(PaddingMethod::OAEP), false) => Ok(Self::RsaOaepSha256),
+                    (Some(PaddingMethod::None), true) => Ok(Self::RsaAesKeyWrapSha1),
+                    (Some(PaddingMethod::None), false) => Ok(Self::RsaAesKeyWrapSha256),
+                    _ => Err(InterfaceError::InvalidRequest(
+                        "C_WrapKey with an RSA key supports RSA-OAEP or CKM_RSA_AES_KEY_WRAP \
+                         (padding None)"
+                            .to_owned(),
+                    )),
+                }
+            }
+            KeyType::AesKey => {
+                if !matches!(
+                    params.cryptographic_algorithm,
+                    None | Some(CryptographicAlgorithm::AES)
+                ) {
+                    return Err(InterfaceError::InvalidRequest(
+                        "C_WrapKey with an AES key needs an AES algorithm".to_owned(),
+                    ));
+                }
+                match params.block_cipher_mode {
+                    Some(BlockCipherMode::NISTKeyWrap) => Ok(Self::AesKeyWrap),
+                    None | Some(BlockCipherMode::AESKeyWrapPadding) => Ok(Self::AesKeyWrapPad),
+                    Some(_) => Err(InterfaceError::InvalidRequest(
+                        "C_WrapKey with an AES key supports NISTKeyWrap or AESKeyWrapPadding"
+                            .to_owned(),
+                    )),
+                }
+            }
+            _ => Err(InterfaceError::InvalidRequest(
+                "the wrapping key must be an AES key or an RSA public key".to_owned(),
+            )),
+        }
+    }
+
+    /// KMIP cryptographic parameters identifying this algorithm (inverse of [`Self::resolve`]).
+    #[must_use]
+    pub fn to_kmip(&self) -> CryptographicParameters {
+        let rsa = |padding, hashing| CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+            padding_method: Some(padding),
+            hashing_algorithm: Some(hashing),
+            ..Default::default()
+        };
+        let aes = |mode| CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            block_cipher_mode: Some(mode),
+            ..Default::default()
+        };
+        match self {
+            Self::RsaOaepSha1 => rsa(PaddingMethod::OAEP, HashingAlgorithm::SHA1),
+            Self::RsaOaepSha256 => rsa(PaddingMethod::OAEP, HashingAlgorithm::SHA256),
+            Self::RsaAesKeyWrapSha1 => rsa(PaddingMethod::None, HashingAlgorithm::SHA1),
+            Self::RsaAesKeyWrapSha256 => rsa(PaddingMethod::None, HashingAlgorithm::SHA256),
+            Self::AesKeyWrap => aes(BlockCipherMode::NISTKeyWrap),
+            Self::AesKeyWrapPad => aes(BlockCipherMode::AESKeyWrapPadding),
+        }
+    }
+}
 
 /// Signing algorithms supported by the crypto oracle / HSM.
 ///
@@ -715,7 +820,7 @@ pub struct EcdhRewrap<'a> {
     pub oaep_sha256: bool,
     /// Uncompressed SEC1 point of the requester's ephemeral P-256 key.
     pub peer_point: &'a [u8],
-    /// `SharedInfo` of the ANSI X9.63 SHA-256 KDF (Crypt2pay accepts at most 64 bytes).
+    /// `SharedInfo` of the ANSI X9.63 SHA-256 KDF (a fixed 32-byte hash: HSMs may cap the `SharedInfo` length).
     pub shared_info: &'a [u8],
 }
 
@@ -763,9 +868,16 @@ pub trait CryptoOracle: Send + Sync {
         ))
     }
 
-    /// `C_WrapKey` of the key `uid` under the key `wrapping_key_id` of the same HSM slot
-    /// (RSA-OAEP SHA-256): the wrapped key never leaves the HSM in clear.
-    async fn wrap_key(&self, _uid: &str, _wrapping_key_id: &str) -> InterfaceResult<Vec<u8>> {
+    /// `C_WrapKey` of the key `uid` under the key `wrapping_key_id` with the mechanism `algorithm`:
+    /// the wrapped key never leaves the HSM in clear. `wrapping_key_id` is either an HSM UID of
+    /// this oracle on the same slot as `uid`, or a KMS UID that the HSM holds as a trusted copy
+    /// (`CKA_ID` or `CKA_LABEL`).
+    async fn wrap_key(
+        &self,
+        _uid: &str,
+        _wrapping_key_id: &str,
+        _algorithm: KeyWrapAlgorithm,
+    ) -> InterfaceResult<Vec<u8>> {
         Err(InterfaceError::Default(
             "wrapping a key with C_WrapKey is not supported".to_owned(),
         ))

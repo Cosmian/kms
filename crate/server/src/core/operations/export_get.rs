@@ -48,7 +48,7 @@ use crate::{
         },
         retrieve_object_utils::retrieve_object_for_operation,
         uid_utils::{ObjectHandle, from_request},
-        wrapping::{wrap_hsm_key_under_trusted_copy, wrap_object},
+        wrapping::{wrap_object, wrap_sensitive_hsm_key},
     },
     error::KmsError,
     kms_bail,
@@ -56,9 +56,12 @@ use crate::{
     result::{KResult, KResultHelper},
 };
 
-/// A sensitive HSM symmetric key requested with a wrapping specification leaves the HSM through
-/// `C_WrapKey` (see `wrap_hsm_key_under_trusted_copy`), not through a read of its value.
-fn is_hsm_trusted_wrap(
+/// A sensitive HSM symmetric key requested with a wrapping specification leaves the HSM only
+/// through `C_WrapKey` (see `wrap_sensitive_hsm_key`), not through a read of its value: under a
+/// KMS RSA public key held in the HSM as a trusted copy, or under an HSM key of the same slot.
+/// Only secret keys: PKCS#11 OAEP and AES-KW/KWP wrap secret keys, and exporting HSM private keys
+/// is not offered.
+fn is_hsm_side_wrap(
     owm: &ObjectWithMetadata,
     key_wrapping_specification: &Option<KeyWrappingSpecification>,
 ) -> bool {
@@ -109,10 +112,10 @@ pub(crate) fn check_extractable_and_sensitive(
     };
 
     // A sensitive HSM key is never readable by the KMS (the HSM refuses CKA_VALUE and the object
-    // is an empty stub): it leaves the HSM only through `wrap_hsm_key_under_trusted_copy`
+    // is an empty stub): it leaves the HSM only through `wrap_sensitive_hsm_key`
     // (C_WrapKey), handled in `export_get` after the state checks.
     let is_hsm = ObjectHandle::from(owm.id()).is_hsm();
-    let trusted_wrap = !is_pkcs12 && is_hsm_trusted_wrap(owm, key_wrapping_specification);
+    let trusted_wrap = !is_pkcs12 && is_hsm_side_wrap(owm, key_wrapping_specification);
     if owm.attributes().sensitive == Some(true) && !trusted_wrap && (!is_wrapped || is_hsm) {
         return Err(KmsError::Kmip21Error(
             ErrorReason::Sensitive,
@@ -212,18 +215,18 @@ pub(crate) async fn export_get(
         _ => attributes,
     };
 
-    // A sensitive HSM key leaves the HSM only through C_WrapKey under the HSM copy of a KMS
-    // public key; the state checks above apply as for any other key
+    // A sensitive HSM key leaves the HSM only through C_WrapKey (under the HSM copy of a KMS
+    // public key or an HSM key of the same slot); the state checks above apply as for any other key
     if let ObjectHandle::Hsm { prefix, .. } = ObjectHandle::from(owm.id())
-        && is_hsm_trusted_wrap(&owm, &request.key_wrapping_specification)
+        && is_hsm_side_wrap(&owm, &request.key_wrapping_specification)
         && let Some(kws) = &request.key_wrapping_specification
     {
-        let object = Box::pin(wrap_hsm_key_under_trusted_copy(
+        let object = Box::pin(wrap_sensitive_hsm_key(
             kms,
             user,
             owm.id(),
             prefix,
-            owm.attributes().cryptographic_length,
+            owm.attributes(),
             kws,
         ))
         .await?;

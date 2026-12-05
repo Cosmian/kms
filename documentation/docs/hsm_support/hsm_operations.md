@@ -492,18 +492,24 @@ Only HSM admin users, or a user granted the `Get` operation by an HSM admin, can
 Private or symmetric keys marked as `sensitive` cannot be retrieved from the HSM.
 The public key of a key pair can always be retrieved.
 
-A `sensitive` symmetric key can still leave the HSM wrapped, by `C_WrapKey` (RSA-OAEP, SHA-256) under the
-HSM copy of a KMS RSA public key: pass that public key with `--wrap-key-id`. The HSM must hold the public key
-as a trusted key whose `CKA_ID` or `CKA_LABEL` is the KMS identifier of the public key, on the same slot, and the
-HSM only wraps keys it allows to be extracted under a trusted key (`CKA_EXTRACTABLE`, `CKA_WRAP_WITH_TRUSTED`).
-The result is a raw RSA-OAEP block, never TTLV encoded, that the KMS unwraps with the private key when imported:
+A `sensitive` symmetric key can still leave the HSM wrapped, by `C_WrapKey`, with the mechanism requested in the
+Key Wrapping Specification. Only secret keys are offered: PKCS#11 OAEP and AES-KW/KWP wrap secret keys, and
+exporting an HSM private key is refused. The wrapping key is either:
+
+- a KMS RSA public key, passed with `--wrap-key-id`: the HSM must hold it as a trusted key whose `CKA_ID` or
+  `CKA_LABEL` is the KMS identifier of the public key, on the same slot. The mechanism is RSA-OAEP SHA-256 by
+  default, SHA-1 on request (non-FIPS builds only), or `CKM_RSA_AES_KEY_WRAP` when the padding is `None`;
+- an HSM AES key or an HSM RSA public key (`<id>_pk`) of the same slot, for which the user needs the `Encrypt`
+  operation. The mechanism is AES-KWP by default (`CKM_AES_KEY_WRAP_KWP`), AES-KW with `NISTKeyWrap`.
+
+The HSM only wraps keys it allows to be extracted (`CKA_EXTRACTABLE`, `CKA_WRAP_WITH_TRUSTED`); a non-extractable
+key is refused as `Sensitive`. The result is the raw wrapped block, never TTLV encoded, that the KMS unwraps with
+the private key or the HSM key when imported:
 
 ```shell
-ckms sym keys export --key-id hsm::4::my_aes_key --wrap-key-id my_ktop_pk my_aes_key.json
+ckms sym keys export --key-id hsm::4::my_aes_key --wrap-key-id my_trusted_pk my_aes_key.json
 ckms sym keys import --key-usage encrypt --key-usage decrypt my_aes_key.json my-aes-key
 ```
-
-Wrapping by an HSM key, or with another algorithm than RSA-OAEP SHA-256, is refused.
 
 To export the public key `hsm::4::my_rsa_key_pk` in PKCS#8 PEM format, the following command can be used:
 

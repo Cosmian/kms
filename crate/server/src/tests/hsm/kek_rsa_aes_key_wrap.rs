@@ -140,7 +140,7 @@ pub(super) async fn test_rsa_aes_key_wrap_kek(transport: bool) -> KResult<()> {
         DATA
     );
 
-    // rotation by the KMS, without the CGDC
+    // rotation by the KMS
     let new_uid = kms
         .rekey(
             ReKey {

@@ -37,14 +37,14 @@ use async_trait::async_trait;
 use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EcdhRewrap, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
     HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, InterfaceError, InterfaceResult, KeyMetadata,
-    KeyType, MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
+    KeyType, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
 };
 use cosmian_logger::debug;
-use pkcs11_sys::CK_OBJECT_HANDLE;
+use pkcs11_sys::{CK_OBJECT_HANDLE, CKF_WRAP, CKM_RSA_AES_KEY_WRAP, CKM_RSA_PKCS_OAEP};
 use zeroize::Zeroizing;
 
 use crate::{
-    AesKeySize, BaseHsm, RsaKeySize, RsaOaepDigest, Session, SessionGuard, SlotManager,
+    AesKeySize, BaseHsm, HError, RsaKeySize, RsaOaepDigest, Session, SessionGuard, SlotManager,
     base_hsm::aes_key_wrap_mechanism, hsm_capabilities::HsmProvider, session::AES_GMAC_IV_LENGTH,
 };
 
@@ -438,13 +438,40 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
         slot_id: usize,
         wrapping_key_id: &[u8],
         key_id: &[u8],
+        algorithm: KeyWrapAlgorithm,
     ) -> InterfaceResult<Vec<u8>> {
         let wrapping_key_id = wrapping_key_id.to_vec();
         let key_id = key_id.to_vec();
-        self.with_session(slot_id, false, move |_, session| {
+        self.with_session(slot_id, false, move |slot, session| {
+            let mechanism_type = match algorithm {
+                KeyWrapAlgorithm::AesKeyWrap => {
+                    aes_key_wrap_mechanism(slot, slot_id, &CryptoAlgorithm::AesKeyWrap, false)?
+                        .mechanism
+                }
+                KeyWrapAlgorithm::AesKeyWrapPad => {
+                    aes_key_wrap_mechanism(slot, slot_id, &CryptoAlgorithm::AesKeyWrapPad, false)?
+                        .mechanism
+                }
+                KeyWrapAlgorithm::RsaOaepSha1 | KeyWrapAlgorithm::RsaOaepSha256 => {
+                    CKM_RSA_PKCS_OAEP
+                }
+                KeyWrapAlgorithm::RsaAesKeyWrapSha1 | KeyWrapAlgorithm::RsaAesKeyWrapSha256 => {
+                    CKM_RSA_AES_KEY_WRAP
+                }
+            };
+            // single-part support (which `aes_key_wrap_mechanism` accepts) is not `C_WrapKey`
+            let offers_wrap = slot
+                .get_mechanism_info(mechanism_type)
+                .is_ok_and(|info| info.flags & CKF_WRAP != 0);
+            if !offers_wrap {
+                return Err(HError::Default(format!(
+                    "{algorithm:?} C_WrapKey is not offered by HSM slot {slot_id}"
+                ))
+                .into());
+            }
             let wrapping = session.get_object_handle(&wrapping_key_id)?;
             let key = session.get_object_handle(&key_id)?;
-            Ok(session.wrap_aes_key_with_rsa_oaep(wrapping, key, RsaOaepDigest::SHA256)?)
+            Ok(session.wrap_key(wrapping, key, mechanism_type, algorithm)?)
         })
         .await
     }

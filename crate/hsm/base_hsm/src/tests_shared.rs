@@ -16,10 +16,13 @@ use std::{
     thread,
 };
 
-use cosmian_kms_crypto::crypto::KmsRng;
+use cosmian_kms_crypto::crypto::{
+    KmsRng,
+    symmetric::{rfc3394::rfc3394_unwrap, rfc5649::rfc5649_unwrap},
+};
 use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EncryptedContent, HSM, HashingAlgorithm, HsmObjectFilter,
-    KeyMaterial, KeyType, KeyUsageFlags, MacAlgorithm,
+    InterfaceError, KeyMaterial, KeyType, KeyUsageFlags, KeyWrapAlgorithm, MacAlgorithm,
 };
 use cosmian_logger::{debug, info, log_init, trace, warn};
 use libloading::Library;
@@ -37,16 +40,18 @@ use pkcs11_sys::{
     CK_MECHANISM_PTR, CK_OBJECT_HANDLE, CK_RV, CK_TRUE, CK_ULONG, CK_VOID_PTR, CKA_DECRYPT,
     CKA_ECDSA_PARAMS, CKA_ENCRYPT, CKA_EXTRACTABLE, CKA_KEY_TYPE, CKA_LABEL, CKA_PRIVATE,
     CKA_SENSITIVE, CKA_SIGN, CKA_TOKEN, CKA_UNWRAP, CKA_VERIFY, CKA_WRAP, CKF_OS_LOCKING_OK,
-    CKK_EC, CKM_AES_CBC, CKM_AES_CMAC, CKM_AES_GMAC, CKM_EC_KEY_PAIR_GEN, CKM_ECDSA,
-    CKM_ECDSA_SHA256, CKM_ECDSA_SHA384, CKM_ECDSA_SHA512, CKM_RSA_PKCS_OAEP, CKM_SHA1_RSA_PKCS,
-    CKM_SHA256, CKM_SHA256_RSA_PKCS, CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384_RSA_PKCS,
-    CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512_RSA_PKCS, CKM_SHA512_RSA_PKCS_PSS, CKR_OK,
+    CKF_WRAP, CKK_EC, CKM_AES_CBC, CKM_AES_CMAC, CKM_AES_GMAC, CKM_EC_KEY_PAIR_GEN, CKM_ECDSA,
+    CKM_ECDSA_SHA256, CKM_ECDSA_SHA384, CKM_ECDSA_SHA512, CKM_RSA_AES_KEY_WRAP, CKM_RSA_PKCS_OAEP,
+    CKM_SHA1_RSA_PKCS, CKM_SHA256, CKM_SHA256_RSA_PKCS, CKM_SHA256_RSA_PKCS_PSS,
+    CKM_SHA384_RSA_PKCS, CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512_RSA_PKCS, CKM_SHA512_RSA_PKCS_PSS,
+    CKR_OK,
 };
 use uuid::Uuid;
 
 use crate::{
     AesKeySize, BaseHsm, DerivedKeySpec, HError, HResult, HkdfParams, HsmEncryptionAlgorithm,
-    HsmSigningAlgorithm, RsaKeySize, RsaOaepDigest, Session, SlotManager, hsm_call,
+    HsmSigningAlgorithm, RsaKeySize, RsaOaepDigest, Session, SlotManager,
+    base_hsm::aes_key_wrap_mechanism, hsm_call,
 };
 
 /// Returns the library path for a given HSM, checking environment variable override first.
@@ -386,57 +391,216 @@ fn assert_key_decrypts_hsm_ciphertext(
     Ok(())
 }
 
-/// `HSM::wrap_key` (`C_WrapKey`, RSA-OAEP SHA-256) of an extractable AES-256 key under an RSA
-/// public key of the same slot: the wrapped block opens with the RSA private key to the key
-/// bytes, and a missing key is refused. The AES-GCM cross-check is returned last, so a FIPS
-/// build whose HSM generates no IV still runs the wrap assertions.
+/// A FIPS build refuses the SHA-1 wrap variants.
+#[cfg(not(feature = "non-fips"))]
+const fn wrap_variant_forbidden(algorithm: KeyWrapAlgorithm) -> bool {
+    matches!(
+        algorithm,
+        KeyWrapAlgorithm::RsaOaepSha1 | KeyWrapAlgorithm::RsaAesKeyWrapSha1
+    )
+}
+
+#[cfg(feature = "non-fips")]
+const fn wrap_variant_forbidden(_: KeyWrapAlgorithm) -> bool {
+    false
+}
+
+/// `HSM::wrap_key` (`C_WrapKey`) of an extractable AES-256 key with every [`KeyWrapAlgorithm`]
+/// the slot offers: each wrapped block opens, with the matching private or AES key, to the same
+/// key bytes (read nowhere else: `CKA_EXTRACTABLE` permits wrapping, not necessarily reading).
+/// A non-extractable key and a missing key are refused.
 pub fn wrap_key_through_hsm_trait<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
 where
     P: crate::hsm_capabilities::HsmProvider,
     BaseHsm<P>: Sized,
 {
+    const ALGORITHMS: [KeyWrapAlgorithm; 6] = [
+        KeyWrapAlgorithm::RsaOaepSha1,
+        KeyWrapAlgorithm::RsaOaepSha256,
+        KeyWrapAlgorithm::RsaAesKeyWrapSha1,
+        KeyWrapAlgorithm::RsaAesKeyWrapSha256,
+        KeyWrapAlgorithm::AesKeyWrap,
+        KeyWrapAlgorithm::AesKeyWrapPad,
+    ];
+    // RSA-2048: some HSMs cap `CKM_RSA_AES_KEY_WRAP` at that modulus size
+    const RSA_BYTES: usize = 2048 / 8;
+    const KNOWN_KEK: [u8; 32] = [0x42; 32];
     let runtime = tokio::runtime::Builder::new_current_thread()
         // the HSM session-permit wait uses `tokio::time::timeout`
         .enable_time()
         .build()
         .map_err(|e| HError::Default(e.to_string()))?;
     let slot = get_slot(hsm, cfg)?;
+    let slot_id = cfg.slot_id_for_tests;
     let before = object_handles(&slot)?;
     let session = slot.open_session(true)?;
-    let data = b"wrap the real HSM key under a public key";
     let result = (|| -> HResult<_> {
         let key_id = test_object_id();
-        let handle =
-            session.generate_aes_key(key_id.as_bytes(), AesKeySize::Aes256, false, None)?;
+        let key = session.generate_aes_key(key_id.as_bytes(), AesKeySize::Aes256, false, None)?;
+        let sensitive_id = test_object_id();
+        session.generate_aes_key(sensitive_id.as_bytes(), AesKeySize::Aes256, true, None)?;
         let sk_id = test_object_id();
         let pk_id = sk_id.clone() + "_pk";
         let (sk, _pk) = session.generate_rsa_key_pair(
             sk_id.as_bytes(),
             pk_id.as_bytes(),
-            RsaKeySize::Rsa3072,
+            RsaKeySize::Rsa2048,
             true,
             None,
         )?;
-        let wrapped = runtime
-            .block_on(hsm.wrap_key(cfg.slot_id_for_tests, pk_id.as_bytes(), key_id.as_bytes()))
-            .map_err(|e| HError::Default(e.to_string()))?;
+        let aes_id = test_object_id();
+        let aes = session.generate_aes_key(aes_id.as_bytes(), AesKeySize::Aes256, false, None)?;
+        session.set_wrap_attributes(aes, true)?;
+
+        let mut recovered: Vec<(KeyWrapAlgorithm, Vec<u8>)> = vec![];
+        let mut first_offered = None;
+        for algorithm in ALGORITHMS {
+            let aes_algorithm = match algorithm {
+                KeyWrapAlgorithm::AesKeyWrap => Some(CryptoAlgorithm::AesKeyWrap),
+                KeyWrapAlgorithm::AesKeyWrapPad => Some(CryptoAlgorithm::AesKeyWrapPad),
+                _ => None,
+            };
+            let mechanism = match &aes_algorithm {
+                Some(aes_algorithm) => aes_key_wrap_mechanism(&slot, slot_id, aes_algorithm, false)
+                    .ok()
+                    .map(|m| m.mechanism),
+                None if matches!(
+                    algorithm,
+                    KeyWrapAlgorithm::RsaOaepSha1 | KeyWrapAlgorithm::RsaOaepSha256
+                ) =>
+                {
+                    Some(CKM_RSA_PKCS_OAEP)
+                }
+                None => Some(CKM_RSA_AES_KEY_WRAP),
+            };
+            let offered = mechanism.is_some_and(|m| {
+                slot.get_mechanism_info(m)
+                    .is_ok_and(|info| info.flags & CKF_WRAP != 0)
+            }) && (aes_algorithm.is_some()
+                || !matches!(
+                    algorithm,
+                    KeyWrapAlgorithm::RsaOaepSha1 | KeyWrapAlgorithm::RsaOaepSha256
+                )
+                || slot.capabilities().rsa.supports_oaep_key_wrap)
+                && !wrap_variant_forbidden(algorithm);
+            if !offered {
+                info!("wrap_key: {algorithm:?} skipped, mechanism not offered");
+                continue;
+            }
+            let wrapping_id = if aes_algorithm.is_some() {
+                &aes_id
+            } else {
+                &pk_id
+            };
+            first_offered.get_or_insert_with(|| (algorithm, wrapping_id.clone()));
+            let wrapped = runtime
+                .block_on(hsm.wrap_key(
+                    slot_id,
+                    wrapping_id.as_bytes(),
+                    key_id.as_bytes(),
+                    algorithm,
+                ))
+                .map_err(|e| HError::Default(format!("{algorithm:?}: {e}")))?;
+            let oaep = |digest| match digest {
+                RsaOaepDigest::SHA1 => HsmEncryptionAlgorithm::RsaOaepSha1,
+                RsaOaepDigest::SHA256 => HsmEncryptionAlgorithm::RsaOaepSha256,
+            };
+            let key_bytes = match algorithm {
+                KeyWrapAlgorithm::RsaOaepSha1 | KeyWrapAlgorithm::RsaOaepSha256 => {
+                    let digest = if algorithm == KeyWrapAlgorithm::RsaOaepSha1 {
+                        RsaOaepDigest::SHA1
+                    } else {
+                        RsaOaepDigest::SHA256
+                    };
+                    assert_eq!(wrapped.len(), RSA_BYTES, "{algorithm:?}: one RSA block");
+                    session.decrypt(sk, oaep(digest), &wrapped)?.to_vec()
+                }
+                KeyWrapAlgorithm::RsaAesKeyWrapSha1 | KeyWrapAlgorithm::RsaAesKeyWrapSha256 => {
+                    let digest = if algorithm == KeyWrapAlgorithm::RsaAesKeyWrapSha1 {
+                        RsaOaepDigest::SHA1
+                    } else {
+                        RsaOaepDigest::SHA256
+                    };
+                    let (encapsulated, wrapped_key) = wrapped
+                        .split_at_checked(RSA_BYTES)
+                        .ok_or_else(|| HError::Default(format!("{algorithm:?}: too short")))?;
+                    let temporary_key = session.decrypt(sk, oaep(digest), encapsulated)?;
+                    rfc5649_unwrap(wrapped_key, &temporary_key)
+                        .map_err(|e| HError::Default(format!("{algorithm:?}: {e}")))?
+                        .to_vec()
+                }
+                KeyWrapAlgorithm::AesKeyWrap | KeyWrapAlgorithm::AesKeyWrapPad => {
+                    // 32 key bytes: KW adds one 8-byte block, KWP pads to the same length
+                    assert_eq!(wrapped.len(), 40, "{algorithm:?}: wrapped AES-256 key");
+                    // A key the HSM generated need not unwrap into a readable object: check the
+                    // mechanism in software, under a key of known value.
+                    let Some(mechanism) = mechanism else {
+                        continue;
+                    };
+                    let known_kek = (|| -> HResult<_> {
+                        let kek = session.create_session_aes_key(&KNOWN_KEK)?;
+                        session.set_wrap_attributes(kek, true)?;
+                        Ok(kek)
+                    })();
+                    let Ok(known_kek) = known_kek else {
+                        info!("wrap_key: {algorithm:?} content unchecked, no key of known value");
+                        continue;
+                    };
+                    let wrapped_by_known = session.wrap_key(known_kek, key, mechanism, algorithm);
+                    session.destroy_object(known_kek)?;
+                    let wrapped_by_known = wrapped_by_known?;
+                    let unwrapped = if algorithm == KeyWrapAlgorithm::AesKeyWrap {
+                        rfc3394_unwrap(&wrapped_by_known, &KNOWN_KEK)
+                    } else {
+                        rfc5649_unwrap(&wrapped_by_known, &KNOWN_KEK)
+                    };
+                    unwrapped
+                        .map_err(|e| HError::Default(format!("{algorithm:?}: {e}")))?
+                        .to_vec()
+                }
+            };
+            recovered.push((algorithm, key_bytes));
+        }
+
+        let Some((algorithm, wrapping_id)) = first_offered else {
+            return Err(HError::Default(
+                "no C_WrapKey mechanism offered by the slot".to_owned(),
+            ));
+        };
+        let sensitive = runtime.block_on(hsm.wrap_key(
+            slot_id,
+            wrapping_id.as_bytes(),
+            sensitive_id.as_bytes(),
+            algorithm,
+        ));
         let missing = runtime
             .block_on(hsm.wrap_key(
-                cfg.slot_id_for_tests,
-                pk_id.as_bytes(),
+                slot_id,
+                wrapping_id.as_bytes(),
                 b"kms-test-missing-key",
+                algorithm,
             ))
             .is_err();
-        let key_bytes = session.decrypt(sk, HsmEncryptionAlgorithm::RsaOaepSha256, &wrapped)?;
-        let encrypted = session.encrypt(handle, HsmEncryptionAlgorithm::AesGcm, data, None);
-        Ok((wrapped, key_bytes, missing, encrypted))
+        Ok((recovered, sensitive, missing))
     })();
     destroy_created_since(&slot, &before)?;
-    let (wrapped, key_bytes, missing, encrypted) = result?;
-    assert_eq!(wrapped.len(), 3072 / 8, "one RSA-3072 OAEP block");
-    assert_eq!(key_bytes.len(), 32, "AES-256 wrap must contain 32 bytes");
+    let (recovered, sensitive, missing) = result?;
+    let (_, expected) = recovered
+        .first()
+        .ok_or_else(|| HError::Default("no C_WrapKey variant recovered".to_owned()))?;
+    assert_eq!(expected.len(), 32, "AES-256 wrap must contain 32 bytes");
+    for (algorithm, key_bytes) in &recovered {
+        assert_eq!(
+            key_bytes, expected,
+            "{algorithm:?}: the wrapped key differs"
+        );
+    }
+    assert!(
+        matches!(sensitive, Err(InterfaceError::Sensitive(_))),
+        "wrapping a non-extractable key must be refused as sensitive: {sensitive:?}"
+    );
     assert!(missing, "wrapping a missing key must fail");
-    assert_key_decrypts_hsm_ciphertext(&key_bytes, encrypted?, data)
+    Ok(())
 }
 
 #[expect(

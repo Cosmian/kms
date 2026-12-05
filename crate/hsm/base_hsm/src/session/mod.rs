@@ -230,6 +230,7 @@ mod aes_key_wrap;
 mod ec;
 mod ecdh_rewrap;
 mod eddsa;
+mod key_wrap;
 mod message_aead;
 pub(crate) mod message_context;
 mod message_sign;

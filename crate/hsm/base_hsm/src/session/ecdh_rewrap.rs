@@ -92,7 +92,8 @@ impl Session {
             pParameter: (&raw mut oaep_params).cast::<std::ffi::c_void>(),
             ulParameterLen: CK_ULONG::try_from(size_of::<CK_RSA_PKCS_OAEP_PARAMS>())?,
         };
-        // No CKA_VALUE_LEN: the length comes from the unwrapped value (Crypt2pay refuses it).
+        // No CKA_VALUE_LEN: the length comes from the unwrapped value, and some HSMs refuse it in a
+        // C_UnwrapKey template.
         let mut template = [
             ulong_attribute(CKA_CLASS, &CKO_SECRET_KEY)?,
             ulong_attribute(CKA_KEY_TYPE, &CKK_AES)?,

@@ -92,7 +92,8 @@ pub(super) async fn recover_transport_value(
         PointConversionForm::UNCOMPRESSED,
         &mut ctx,
     )?;
-    // binds the derived key to this KEK and both public keys, in the 64 bytes Crypt2pay accepts
+    // binds the derived key to this KEK and both public keys, hashed to a fixed 32 bytes because
+    // HSMs may cap the KDF SharedInfo length
     let shared_info = hash(
         MessageDigest::sha256(),
         &[kek_uid.as_bytes(), &hsm_point, &peer_point].concat(),
