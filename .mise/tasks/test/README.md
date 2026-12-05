@@ -1652,16 +1652,22 @@ sequenceDiagram
 
 ## 10. Client & Protocol Integrations
 
-**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:interop:pykmip`, `test:pkcs11:veracrypt`
+**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:haproxy`, `test:pkcs11:kerberos-pkinit`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:pkcs11:pam-pkcs11`, `test:interop:pykmip`, `test:pkcs11:release-signing`, `test:pkcs11:strongswan`, `test:pkcs11:stunnel`, `test:pkcs11:veracrypt`
 
 | Task | Client / Protocol | FIPS? | Notes |
 |------|-------------------|-------|-------|
 | `jose` | JOSE REST API + jwcrypto | no | Nix shell, KMS server |
 | `kmip-go` | ovh/kmip-go (KMIP 1.0–1.4) | no | Go toolchain, binary TTLV |
+| `haproxy` | HAProxy TLS, key held by the KMS via pkcs11-provider ([`test_haproxy.sh`](../../scripts/test/pkcs11/test_haproxy.sh)) | no | WITH_HAPROXY=1 (haproxy, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `luks` | LUKS disk encryption PKCS#11 | no | WITH_LUKS=1, HSM |
 | `nginx` | nginx TLS, key held by the KMS via pkcs11-provider ([`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh)) | no | WITH_NGINX=1 (nginx, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `openssh` | OpenSSH PKCS#11 | no | WITH_OPENSSH=1, HSM |
+| `kerberos-pkinit` | Kerberos TGT with PKINIT (MIT KDC + `kinit`), user certificate and key held by the KMS ([`test_kerberos_pkinit.sh`](../../scripts/test/pkcs11/test_kerberos_pkinit.sh)) | no | Docker (Linux container with `krb5-kdc`, `krb5-pkinit`, `krb5-user`, Rust toolchain; built from [`kerberos_pkinit/Dockerfile`](../../scripts/test/pkcs11/kerberos_pkinit/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
+| `pam-pkcs11` | PAM smart-card login (`pam_pkcs11` + `pamtester`), certificates and keys held by the KMS ([`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh)) | no | Docker (Linux container with `libpam-pkcs11`, `pamtester`, `libfaketime`, Rust toolchain; built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `pykmip` | PyKMIP + Synology DSM | no | WITH_PYTHON=1 |
+| `release-signing` | git commits and tags (GnuPG and SSH), apt repository and RPM signed with keys held by the KMS via `gnupg-pkcs11-scd` and `ssh-agent` ([`test_release_signing.sh`](../../scripts/test/pkcs11/test_release_signing.sh)) | no | Docker (Linux container with `gnupg`, `gnupg-pkcs11-scd`, `git`, `openssh-client`, `apt-utils`, `rpm`, Rust toolchain; built from [`release_signing/Dockerfile`](../../scripts/test/pkcs11/release_signing/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
+| `strongswan` | strongSwan IKEv2 SA between two peers in network namespaces, keys held by the KMS via the `pkcs11` plugin ([`test_strongswan.sh`](../../scripts/test/pkcs11/test_strongswan.sh)) | no | Docker (Linux container with strongSwan, `iproute2`, `socat`, Rust toolchain; built from [`strongswan/Dockerfile`](../../scripts/test/pkcs11/strongswan/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
+| `stunnel` | stunnel TLS, key held by the KMS via pkcs11-provider ([`test_stunnel.sh`](../../scripts/test/pkcs11/test_stunnel.sh)) | no | WITH_STUNNEL=1 (stunnel, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `veracrypt` | VeraCrypt PKCS#11 | no | `veracrypt` binary on PATH |
 
 ### Architecture Overview
@@ -1679,6 +1685,8 @@ graph TB
         LUKS2["cryptsetup<br/>LUKS format"]
         OpenSSH["ssh-keygen<br/>ssh-agent"]
         Nginx["nginx<br/>pkcs11-provider"]
+        Stunnel["stunnel<br/>pkcs11-provider"]
+        HAProxy["HAProxy<br/>pkcs11-provider"]
         PyKMIP["PyKMIP client<br/>Synology DSM"]
         VeraCrypt["VeraCrypt<br/>volume mount"]
     end
@@ -1689,6 +1697,8 @@ graph TB
     KMS16 <--> |PKCS#11| LUKS2
     KMS16 <--> |PKCS#11| OpenSSH
     KMS16 <--> |PKCS#11| Nginx
+    KMS16 <--> |PKCS#11| Stunnel
+    KMS16 <--> |PKCS#11| HAProxy
     KMS16 <--> |KMIP JSON| PyKMIP
     KMS16 <--> |PKCS#11| VeraCrypt
 ```
@@ -1740,6 +1750,173 @@ sequenceDiagram
     Test->>Test: assert Sign logged by the KMS
     Test->>KMS: stop
     Test->>Curl: new handshake must fail
+```
+
+### `test:pkcs11:stunnel`
+
+[`test_stunnel.sh`](../../scripts/test/pkcs11/test_stunnel.sh) follows the same steps as `test:pkcs11:nginx` with stunnel in front of a local Python HTTP backend: the `key` of the stunnel service is a PEM file that holds only a `pkcs11:` URI, `curl --cacert` completes a TLS 1.2 handshake and reads the backend's response, the KMS log shows at least one new KMIP `Sign`, and a handshake fails once the KMS is stopped. The script refuses a fork-model stunnel build (`stunnel -version` must report `Threading:PTHREAD`) because `libcosmian_pkcs11` does not survive `fork()`. stunnel 5.73 has no signature-algorithm option, so RSA PKCS#1 v1.5 is forced by a `SignatureAlgorithms` entry in the `system_default` `ssl_conf` section appended to the OpenSSL configuration handed to stunnel only. The helpers in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) are reused unchanged.
+
+```mermaid
+sequenceDiagram
+    participant Test as test_stunnel.sh
+    participant KMS as KMS server
+    participant Stunnel as stunnel (threads)
+    participant Prov as pkcs11-provider<br/>libcosmian_pkcs11
+    participant Curl as curl
+    participant Back as HTTP backend
+
+    Test->>KMS: build + start from fixtures
+    Test->>KMS: create RSA-2048 key pair + certificate
+    Test->>Back: start python http.server
+    Test->>Stunnel: start with certificate file + pkcs11 URI key file
+    Stunnel->>Prov: load key by URI
+    Curl->>Stunnel: TLS 1.2 handshake
+    Stunnel->>Prov: sign ServerKeyExchange
+    Prov->>KMS: KMIP Sign
+    KMS-->>Prov: signature
+    Prov-->>Stunnel: signature
+    Stunnel->>Back: plain HTTP request
+    Back-->>Curl: HTTP 200 via stunnel
+    Test->>Test: assert Sign logged by the KMS
+    Test->>KMS: stop
+    Test->>Curl: new handshake must fail
+```
+
+### `test:pkcs11:haproxy`
+
+[`test_haproxy.sh`](../../scripts/test/pkcs11/test_haproxy.sh) follows the same steps as `test:pkcs11:stunnel` with HAProxy in front of a local Python HTTP backend: the `crt` file of the HAProxy `bind` line is the certificate followed by a PEM block that holds only a `pkcs11:` URI, `curl --cacert` completes a TLS 1.2 handshake and reads the backend's response, the KMS log shows at least one new KMIP `Sign`, and a handshake fails once the KMS is stopped. HAProxy is started in the foreground without `-W` and `-D` and the script checks that it has no child process, because `libcosmian_pkcs11` does not survive `fork()` (#1583). RSA PKCS#1 v1.5 is forced with `ssl-min-ver`/`ssl-max-ver TLSv1.2` and `sigalgs RSA+SHA256` on the `bind` line (#1584).
+
+```mermaid
+sequenceDiagram
+    participant Test as test_haproxy.sh
+    participant KMS as KMS server
+    participant HAProxy as HAProxy (one process, threads)
+    participant Prov as pkcs11-provider<br/>libcosmian_pkcs11
+    participant Curl as curl
+    participant Back as HTTP backend
+
+    Test->>KMS: build + start from fixtures
+    Test->>KMS: create RSA-2048 key pair + certificate
+    Test->>Back: start python http.server
+    Test->>HAProxy: start in foreground (no -W, no -D) with crt file = certificate + pkcs11 URI block
+    HAProxy->>Prov: load key by URI
+    Test->>Test: assert HAProxy has no child process
+    Curl->>HAProxy: TLS 1.2 handshake
+    HAProxy->>Prov: sign ServerKeyExchange
+    Prov->>KMS: KMIP Sign
+    KMS-->>Prov: signature
+    Prov-->>HAProxy: signature
+    HAProxy->>Back: plain HTTP request
+    Back-->>Curl: HTTP 200 via HAProxy
+    Test->>Test: assert Sign logged by the KMS
+    Test->>KMS: stop
+    Test->>Curl: new handshake must fail
+```
+
+### `test:pkcs11:strongswan`
+
+[`test_strongswan.sh`](../../scripts/test/pkcs11/test_strongswan.sh) proves that two strongSwan peers establish an IKEv2 SA authenticated with certificates whose private keys exist only in the KMS. The KMS runs on the host; strongSwan runs in a privileged Linux container (network namespaces are Linux-only) built from [`strongswan/Dockerfile`](../../scripts/test/pkcs11/strongswan/Dockerfile), which also compiles `libcosmian_pkcs11.so` for Linux ([`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the `kms-strongswan-cache` volume). [`strongswan_peers.sh`](../../scripts/test/pkcs11/strongswan/strongswan_peers.sh) builds a bridge, two namespaces (`left` 10.99.0.2, `right` 10.99.0.3), a `socat` relay from the bridge address to the host KMS, and one `charon-systemd` per namespace with the `pkcs11` plugin and a `token` secret. The test asserts that no `PRIVATE KEY` is on disk, that no charon has a child process (#1583), that the left peer reaches ESTABLISHED/INSTALLED with `RSA_EMSA_PKCS1_SHA2_256` (RSA-PSS is not advertised, #1584), that the KMS log shows new `Sign` operations, that pings cross the ESP tunnel, and that no new IKE SA can be established once the KMS is stopped. The leaf is skipped when no Docker daemon is reachable (a failure in CI).
+
+```mermaid
+sequenceDiagram
+    participant Test as test_strongswan.sh
+    participant KMS as KMS server (host)
+    participant Ctr as Linux container
+    participant L as charon left (netns)
+    participant R as charon right (netns)
+
+    Test->>KMS: build + start from fixtures
+    Test->>KMS: create two RSA-2048 key pairs + certificates
+    Test->>Ctr: build libcosmian_pkcs11.so, start container
+    Ctr->>Ctr: bridge, two namespaces, socat relay to the KMS
+    Ctr->>L: start charon-systemd, load token secret
+    Ctr->>R: start charon-systemd, load token secret
+    Test->>L: swanctl --initiate
+    L->>R: IKE_SA_INIT
+    L->>KMS: KMIP Sign (IKE_AUTH)
+    L->>R: IKE_AUTH
+    R->>KMS: KMIP Sign (IKE_AUTH)
+    R-->>L: IKE_AUTH, CHILD_SA installed
+    Test->>Test: assert Sign logged, ping crosses ESP
+    Test->>KMS: stop
+    Test->>L: new initiate must fail
+```
+
+### `test:pkcs11:pam-pkcs11`
+
+[`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh) proves that a PAM smart-card login works when the certificate and the private key are held by the KMS. The KMS runs on the host; `pamtester`, `pam_pkcs11` and `libcosmian_pkcs11.so` (built for Linux by the strongSwan [`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the shared `kms-strongswan-cache` volume) run in a Linux container built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile). [`pam_pkcs11_run.sh`](../../scripts/test/pkcs11/pam_pkcs11/pam_pkcs11_run.sh) writes a PAM service whose only module is `pam_pkcs11` (chain verified against a trust directory, `subject` mapper, signature of a random challenge). The test asserts a login that succeeds with a KMIP `Sign` in the KMS log, then refusals for: a login without certificate, an unmapped certificate, an untrusted certificate, an expired certificate (`faketime`), a revoked certificate, a revoked private key and a stopped KMS.
+
+```mermaid
+sequenceDiagram
+    participant Test as test_pam_pkcs11.sh
+    participant KMS as KMS server (host)
+    participant Ctr as Linux container
+    participant PAM as pamtester + pam_pkcs11
+
+    Test->>KMS: build + start from fixtures
+    Test->>KMS: create RSA-2048 key pairs + certificates
+    Test->>Ctr: build libcosmian_pkcs11.so, configure PAM
+    Test->>PAM: authenticate alice
+    PAM->>KMS: list certificates, KMIP Sign (challenge)
+    PAM-->>Test: success, Sign logged
+    Test->>PAM: unmapped, untrusted, expired, revoked logins
+    PAM-->>Test: refused
+    Test->>KMS: stop
+    Test->>PAM: authenticate alice
+    PAM-->>Test: refused
+```
+
+### `test:pkcs11:kerberos-pkinit`
+
+[`test_kerberos_pkinit.sh`](../../scripts/test/pkcs11/test_kerberos_pkinit.sh) proves that a Kerberos user obtains a TGT with a certificate and a private key held by the KMS. The KMS runs on the host; the MIT KDC, `kinit` and `libcosmian_pkcs11.so` (built for Linux by the strongSwan [`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the shared `kms-strongswan-cache` volume) run in a Linux container built from [`kerberos_pkinit/Dockerfile`](../../scripts/test/pkcs11/kerberos_pkinit/Dockerfile). [`kerberos_run.sh`](../../scripts/test/pkcs11/kerberos_pkinit/kerberos_run.sh) creates a realm whose users have a random key nobody knows (PKINIT is the only way to a ticket), the KDC certificate signed by a test CA, the `pkinit_anchors` of the KDC and of the client, and the `pkinit_cert_match` subject rule (`dbmatch` certauth module) of each principal. `kinit -X X509_user_identity=PKCS11:module_name=<libcosmian_pkcs11.so>` must get a `krbtgt` ticket and the KMS log must show a KMIP `Sign`. The test then checks that `kinit` is refused for a principal without certificate in the KMS, a certificate not mapped to the principal, a mapped certificate that the KDC does not trust (KDC log `preauth (pkinit) verify failure`), another user's certificate, a revoked certificate, a revoked private key and a stopped KMS. The KDC's own key and the master key stash are plain files: the KMS does not hold them.
+
+```mermaid
+sequenceDiagram
+    participant Test as test_kerberos_pkinit.sh
+    participant KMS as KMS server (host)
+    participant Ctr as Linux container
+    participant K as kinit + PKINIT plugin
+    participant KDC as krb5kdc
+
+    Test->>KMS: build + start from fixtures
+    Test->>KMS: create RSA-2048 key pairs + certificates
+    Test->>Ctr: build libcosmian_pkcs11.so, create realm, start KDC
+    Test->>K: kinit alice
+    K->>KMS: list certificates, KMIP Sign (AS-REQ)
+    K->>KDC: AS-REQ with PA-PK-AS-REQ
+    KDC-->>K: TGT
+    K-->>Test: success, Sign logged
+    Test->>K: unmapped, untrusted, foreign, revoked logins
+    K-->>Test: refused
+    Test->>KMS: stop
+    Test->>K: kinit alice
+    K-->>Test: refused
+```
+
+### `test:pkcs11:release-signing`
+
+[`test_release_signing.sh`](../../scripts/test/pkcs11/test_release_signing.sh) proves that git commits and tags, an apt repository and an RPM are signed by keys that stay in the KMS and verify with public material only. The KMS runs on the host; `gpg-agent` with `gnupg-pkcs11-scd`, `ssh-agent`, `git`, `apt`, `rpm` and `libcosmian_pkcs11.so` (built for Linux by the strongSwan [`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the shared `kms-strongswan-cache` volume) run in a Linux container built from [`release_signing/Dockerfile`](../../scripts/test/pkcs11/release_signing/Dockerfile). [`release_signing_run.sh`](../../scripts/test/pkcs11/release_signing/release_signing_run.sh) builds one OpenPGP identity over each KMS certificate (checking that the keys on disk are `shadowed-private-key` stubs), loads two KMS SSH keys into `ssh-agent`, signs, and verifies in public-key-only keyrings. The host script checks that every signing step produces a KMIP `Sign` in the KMS log, and that these are refused: a tampered commit, tag, `InRelease` and RPM payload, verification with another key, signing with a private key revoked in the KMS, and signing with the KMS stopped.
+
+```mermaid
+sequenceDiagram
+    participant Test as test_release_signing.sh
+    participant KMS as KMS server (host)
+    participant Ctr as Linux container
+    participant S as gpg-agent / ssh-agent
+
+    Test->>KMS: build + start from fixtures
+    Test->>KMS: create RSA keys + certificates, SSH keys
+    Test->>Ctr: build libcosmian_pkcs11.so, set up identities
+    Test->>S: git commit/tag, apt Release, rpmsign
+    S->>KMS: KMIP Sign
+    S-->>Test: signed artifacts, Sign logged
+    Test->>Ctr: verify with public keys only
+    Ctr-->>Test: accepted
+    Test->>Ctr: tampered artifact, other key
+    Ctr-->>Test: refused
+    Test->>KMS: revoke a key, then stop
+    Test->>S: sign
+    S-->>Test: refused
 ```
 
 ---
