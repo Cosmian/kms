@@ -176,6 +176,13 @@ pub(crate) async fn export_get(
     // allow_revoked). The client uses Export with allow_revoked=true when retrieval of a revoked
     // object is explicitly requested. Enforce denial only for Get so that Export path continues
     if operation_type == KmipOperation::Get && matches!(owm.state(), State::Deactivated) {
+        // the client only gets the generic DENIED: say why in the server log (a rotation leaves
+        // the previous version Deactivated, partners must target the Active one)
+        info!(
+            "Get of {} refused for {user}: the object is Deactivated; use Export (ckms \
+             --allow-revoked) or target the Active version",
+            owm.id()
+        );
         return Err(KmsError::Kmip21Error(
             ErrorReason::Permission_Denied,
             "DENIED".to_owned(),

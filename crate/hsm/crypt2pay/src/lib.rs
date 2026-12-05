@@ -21,6 +21,9 @@ impl HsmProvider for Crypt2payCapabilityProvider {
             // C_MessageEncryptInit and C_MessageSignInit, on the simulator and the real HSM alike.
             aes: AesCapabilities {
                 supports_sensitive_attribute: true,
+                // `CKM_AES_KEY_WRAP_KWP` returned the RFC 5649 length on the simulator, but a
+                // real HSM reported 32 bytes for a 32-byte key: to confirm on the hardware
+                // before treating it as RFC 5649 for exports.
                 key_wrap_pad_is_rfc5649: false,
                 gcm: AesGcmCapabilities {
                     supports_caller_iv: true,
