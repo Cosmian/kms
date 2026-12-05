@@ -35,6 +35,48 @@ export const formatFileSize = (bytes: number): string => {
 /** Even-length hex string (as enforced by the form rules) to bytes. */
 export const hexToBytes = (hex: string): Uint8Array => Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16));
 
+/** Extract raw signature bytes from a parsed KMIP SignResponse across wasm casing/encodings. */
+export const extractSignatureBytes = (response: unknown): Uint8Array => {
+    if (typeof response !== "object" || response === null) return new Uint8Array();
+    const respObj = response as Record<string, unknown>;
+    const sigCandidate = respObj.SignatureData ?? respObj.signature_data ?? respObj.signatureData;
+    if (sigCandidate instanceof Uint8Array) return sigCandidate;
+    if (Array.isArray(sigCandidate)) return new Uint8Array(sigCandidate as number[]);
+    if (typeof sigCandidate === "string") {
+        const base64 = sigCandidate.trim();
+        return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    }
+    return new Uint8Array();
+};
+
+/** Try to extract and decode a base64 or hex text signature; keep the original bytes on failure. */
+export const decodeUploadedSignature = (sigBuf: Uint8Array | undefined): Uint8Array | undefined => {
+    if (!sigBuf || sigBuf.byteLength === 0) return sigBuf;
+    try {
+        const text = new TextDecoder().decode(sigBuf).trim();
+        const base64Candidates = Array.from(text.matchAll(/[A-Za-z0-9+/=]{16,}/g)).map((m) => m[0]);
+        const candidate = base64Candidates.length > 0 ? base64Candidates.sort((a, b) => b.length - a.length)[0] : text;
+        let decoded: Uint8Array | undefined;
+        // Check 0x-prefixed hex before atob(): WHATWG atob() accepts unpadded lengths (4n+2/4n+3) and would mangle 0x... hex.
+        if (/^0x([0-9a-fA-F]{2})+$/i.test(candidate)) {
+            decoded = hexToBytes(candidate.slice(2));
+        } else {
+            try {
+                decoded = Uint8Array.from(atob(candidate), (c) => c.charCodeAt(0));
+            } catch {
+                const hex = candidate.replace(/^0x/i, "");
+                if (/^[0-9a-fA-F]+$/.test(hex) && hex.length % 2 === 0) {
+                    decoded = hexToBytes(hex);
+                }
+            }
+        }
+        if (decoded && decoded.byteLength > 0) return decoded;
+    } catch {
+        // Ignore decode issues; keep original bytes
+    }
+    return sigBuf;
+};
+
 export const fetchWhoAmI = async (serverUrl: string): Promise<{ user_id: string } | null> => {
     try {
         const kmsUrl = serverUrl + "/ui/whoami";
