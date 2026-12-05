@@ -73,4 +73,12 @@ test("decodeUploadedSignature decodes base64 and hex text, preserving raw bytes 
 
     const hex = new TextEncoder().encode("0xdeadbeef");
     expect(decodeUploadedSignature(hex)).toEqual(new Uint8Array([0xde, 0xad, 0xbe, 0xef]));
+
+    const unprefixedHex = new TextEncoder().encode("ab".repeat(256));
+    expect(decodeUploadedSignature(unprefixedHex)).toEqual(new Uint8Array(256).fill(0xab));
+
+    const sigBytes = Uint8Array.from({ length: 256 }, (_, i) => i);
+    const fullB64 = btoa(String.fromCharCode(...sigBytes));
+    const wrappedB64 = new TextEncoder().encode((fullB64.match(/.{1,64}/g) ?? []).join("\n"));
+    expect(decodeUploadedSignature(wrappedB64)).toEqual(sigBytes);
 });
