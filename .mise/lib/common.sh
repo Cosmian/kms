@@ -544,19 +544,23 @@ kms_wait_ready() {
   shift 3
   if [ $# -gt 0 ]; then shift; fi
   require_cmd curl "curl is required for kms_wait_ready"
-  local _i
+  local _i ready=0
   for _i in $(seq 1 "$timeout"); do
-    if run_isolated curl -sS --max-time 2 -o /dev/null -w "%{http_code}" "$@" \
-      -X POST -H "Content-Type: application/json" -d '{}' "$probe_url" 2>/dev/null |
+    if kill -0 "$kms_pid" 2>/dev/null &&
+      run_isolated curl -sS --max-time 2 -o /dev/null -w "%{http_code}" "$@" \
+        -X POST -H "Content-Type: application/json" -d '{}' "$probe_url" 2>/dev/null |
       grep -Eq '^[1-5][0-9]{2}$'; then
-      return 0
+      ready=1
     fi
-    sleep 1
     if ! kill -0 "$kms_pid" 2>/dev/null; then
       echo "ERROR: KMS server process exited early; log:" >&2
       tail -n 200 "$log_file" >&2 2>/dev/null || true
       exit 1
     fi
+    if [ "$ready" -eq 1 ]; then
+      return 0
+    fi
+    sleep 1
   done
   echo "ERROR: KMS server did not start in ${timeout}s; log:" >&2
   tail -n 200 "$log_file" >&2 2>/dev/null || true
