@@ -15,7 +15,11 @@ identifier of the HSM key.
 
 ![Creating a KMS key wrapped by an HSM key](diagrams/hsm_wrapped_keys_create-wrapped.svg)
 
-The user creating the key must be the HSM admin (see above) or have been granted the `Encrypt` operation on the HSM key.
+The user creating the key must be the [HSM admin](hsm_operations.md#hsm-admin) or have been granted the `Encrypt` operation on the HSM key.
+
+The Rust calls behind a creation with a plain HSM key encryption key, and behind the first use that follows:
+
+![Creating a KMS key wrapped by an HSM key: the Rust calls](diagrams/hsm_wrapped_keys_create-wrapped-calls.svg)
 
 !!! note Server-level `key_encryption_key` is accessible to all users
     When the server is configured with a `key_encryption_key` (see [Automatically using the server configuration](#automatically-using-the-server-configuration)),

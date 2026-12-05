@@ -21,6 +21,10 @@ returned by the HSM at each unwrap. The transport key removes both transits:
   and an ephemeral key of the KMS, and returns `T` wrapped under `K`. Only the KMS, which holds the ephemeral private key,
   derives `K` again.
 
+The Rust calls of a creation and of the first use that follows, with the HSM calls they trigger:
+
+![Creating a KMS key that never transits in clear between HSM and KMS: the Rust calls](diagrams/hsm_kek_transport_key_create-calls.svg)
+
 ## Requirements
 
 | Requirement | Detail |

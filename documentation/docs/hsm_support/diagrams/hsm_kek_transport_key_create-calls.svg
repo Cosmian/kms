@@ -1,0 +1,182 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1146" viewBox="0 0 820 1146" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Creating a KMS key that never transits in clear between HSM and KMS: the Rust calls</title>
+  <desc id="d">With rsa-aes-key-wrap and a transport key, wrap_using_crypto_oracle encrypts a random value with the KEK public key in the KMS and wraps the key with it. At unwrap, recover_transport_value gets the value back from the HSM wrapped under an ECDH key through CryptoOracle::rewrap_under_ecdh.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .phase{stroke:#8c959f;stroke-dasharray:6 4;stroke-width:1.2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="45" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="265" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="477.5" y="16" width="145" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="665" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="730" y1="68" x2="730" y2="1134"/>
+    <line class="life" x1="550" y1="68" x2="550" y2="1134"/>
+    <line class="life" x1="330" y1="68" x2="330" y2="1134"/>
+    <line class="life" x1="110" y1="68" x2="110" y2="1134"/>
+    <line class="phase" x1="16" y1="104" x2="804" y2="104"/>
+    <rect class="pill" x="16" y="93" width="323.4" height="22" rx="11"/>
+    <line class="phase" x1="16" y1="712" x2="804" y2="712"/>
+    <rect class="pill" x="16" y="701" width="192.2" height="22" rx="11"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M110 160H330" marker-end="url(#ah)"/>
+    <path class="edge" d="M330 212H366Q374 212 374 220V228Q374 236 366 236H330" marker-end="url(#ah)"/>
+    <path class="edge" d="M330 280H730" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M730 324H330" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M330 376H366Q374 376 374 384V392Q374 400 366 400H330" marker-end="url(#ah)"/>
+    <path class="edge" d="M330 452H730" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M730 496H330" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M330 548H366Q374 548 374 556V564Q374 572 366 572H330" marker-end="url(#ah)"/>
+    <path class="edge" d="M330 632H550" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M330 676H110" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M330 768H366Q374 768 374 776V784Q374 792 366 792H330" marker-end="url(#ah)"/>
+    <path class="edge" d="M330 844H730" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M730 958H330" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M330 1010H366Q374 1010 374 1018V1026Q374 1034 366 1034H330" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="45" y="16" width="130" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="45" y="16" width="130" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="81.8" y="34" width="20" height="20"/>
+    <rect x="265" y="16" width="130" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="265" y="16" width="130" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="279" y="34" width="20" height="20"/>
+    <rect x="477.5" y="16" width="145" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="477.5" y="16" width="145" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="491.4" y="34" width="20" height="20"/>
+    <rect x="665" y="16" width="130" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="665" y="16" width="130" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-hsm" x="705.6" y="34" width="20" height="20"/>
+    <rect x="300" y="868" width="480" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="40" y="1074" width="740" height="44" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="123" y="47" text-anchor="middle">ckms</text>
+    <text class="t" x="343" y="47" text-anchor="middle">Eviden KMS</text>
+    <text class="t" x="563" y="47" text-anchor="middle">KMS database</text>
+    <text class="t" x="743" y="47" text-anchor="middle">HSM</text>
+    <text class="zl" x="26" y="108">CREATE: THE KEY NEVER REACHES THE HSM</text>
+    <text class="lbl" x="220" y="136" text-anchor="middle">create()</text>
+    <text class="lbl" x="220" y="152" text-anchor="middle">the server KEK applies</text>
+    <circle cx="88" cy="160" r="10" fill="#f14611"/>
+    <text class="num" x="88" y="164" text-anchor="middle">1</text>
+    <text class="lbl" x="386" y="220">wrap_and_cache() &gt; wrap_object()</text>
+    <text class="lbl" x="386" y="236">wrap_using_crypto_oracle()</text>
+    <circle cx="308" cy="212" r="10" fill="#f14611"/>
+    <text class="num" x="308" y="216" text-anchor="middle">2</text>
+    <text class="lbl" x="530" y="272" text-anchor="middle">CryptoOracle::get_key_metadata()</text>
+    <circle cx="308" cy="280" r="10" fill="#f14611"/>
+    <text class="num" x="308" y="284" text-anchor="middle">3</text>
+    <text class="lbl" x="530" y="316" text-anchor="middle">RSA key, size</text>
+    <circle cx="752" cy="324" r="10" fill="#f14611"/>
+    <text class="num" x="752" y="328" text-anchor="middle">4</text>
+    <text class="lbl" x="386" y="384">KmsRng::fill_bytes():</text>
+    <text class="lbl" x="386" y="400">random 32-byte value T</text>
+    <circle cx="308" cy="376" r="10" fill="#f14611"/>
+    <text class="num" x="308" y="380" text-anchor="middle">5</text>
+    <text class="lbl" x="530" y="428" text-anchor="middle">hsm_public_key():</text>
+    <text class="lbl" x="530" y="444" text-anchor="middle">read &lt;kek&gt;_pk</text>
+    <circle cx="308" cy="452" r="10" fill="#f14611"/>
+    <text class="num" x="308" y="456" text-anchor="middle">6</text>
+    <text class="lbl" x="530" y="488" text-anchor="middle">Public key only</text>
+    <circle cx="752" cy="496" r="10" fill="#f14611"/>
+    <text class="num" x="752" y="500" text-anchor="middle">7</text>
+    <text class="lbl" x="386" y="556">encrypt_with_kek_public_key():</text>
+    <text class="lbl" x="386" y="572">RSA-OAEP of T, locally</text>
+    <circle cx="308" cy="548" r="10" fill="#f14611"/>
+    <text class="num" x="308" y="552" text-anchor="middle">8</text>
+    <text class="lbl" x="386" y="588">rfc5649_wrap(): key under T</text>
+    <text class="lbl" x="440" y="624" text-anchor="middle">Store c and wk</text>
+    <circle cx="308" cy="632" r="10" fill="#f14611"/>
+    <text class="num" x="308" y="636" text-anchor="middle">9</text>
+    <text class="lbl" x="220" y="668" text-anchor="middle">Unique identifier</text>
+    <circle cx="352" cy="676" r="10" fill="#f14611"/>
+    <text class="num" x="352" y="680" text-anchor="middle">10</text>
+    <text class="zl" x="26" y="716">FIRST USE: CACHE MISS</text>
+    <text class="lbl" x="386" y="776">unwrap_stored_object() &gt;</text>
+    <text class="lbl" x="386" y="792">unwrap_using_crypto_oracle()</text>
+    <circle cx="308" cy="768" r="10" fill="#f14611"/>
+    <text class="num" x="308" y="772" text-anchor="middle">11</text>
+    <text class="lbl" x="530" y="820" text-anchor="middle">recover_transport_value():</text>
+    <text class="lbl" x="530" y="836" text-anchor="middle">CryptoOracle::rewrap_under_ecdh()</text>
+    <circle cx="308" cy="844" r="10" fill="#f14611"/>
+    <text class="num" x="308" y="848" text-anchor="middle">12</text>
+    <text class="s" x="540" y="887" text-anchor="middle">Session::rewrap_rsa_oaep_under_ecdh(): C_UnwrapKey (RSA-OAEP),</text>
+    <text class="s" x="540" y="903" text-anchor="middle">C_DeriveKey (ECDH), C_WrapKey (CKM_AES_KEY_WRAP)</text>
+    <text class="lbl" x="530" y="950" text-anchor="middle">T wrapped under K</text>
+    <circle cx="752" cy="958" r="10" fill="#f14611"/>
+    <text class="num" x="752" y="962" text-anchor="middle">13</text>
+    <text class="lbl" x="386" y="1018">Derive K, open T,</text>
+    <text class="lbl" x="386" y="1034">rfc5649_unwrap(): the key,</text>
+    <circle cx="308" cy="1010" r="10" fill="#f14611"/>
+    <text class="num" x="308" y="1014" text-anchor="middle">14</text>
+    <text class="lbl" x="386" y="1050">then cache it</text>
+    <text class="s" x="410" y="1093" text-anchor="middle">Neither the key nor T crosses the KMS-HSM channel in clear. Sent to the HSM: c and a public point.</text>
+    <text class="s" x="410" y="1109" text-anchor="middle">Returned by the HSM: T wrapped under a key only the KMS derives.</text>
+  </g>
+</svg>
