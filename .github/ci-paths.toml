@@ -319,7 +319,9 @@ files = '''
 | ^\.mise/lib/(softhsm2|pkcs11_helpers|pkcs11_tls)\.sh$
 | ^\.mise/scripts/test/pkcs11/(test_pkcs11_conformance\.sh|pkcs11_raw_abi_check\.py|test_gnupg\.sh|test_gnupg_smartcard\.sh
                        |gnupg_pkcs11_scd_driver\.py|test_luks\.sh|test_openssh\.sh|test_hsm_kek_pkcs11_comprehensive\.sh
-                       |test_pkcs11_check\.sh|requirements-pkcs11-check\.(in|txt)|test_veracrypt\.sh|test_nginx\.sh|test_stunnel\.sh|test_haproxy\.sh|test_strongswan\.sh|strongswan/[a-z_]+\.sh|strongswan/Dockerfile|test_pam_pkcs11\.sh|pam_pkcs11/[a-z_0-9]+\.sh|pam_pkcs11/Dockerfile)$
+                       |test_pkcs11_check\.sh|requirements-pkcs11-check\.(in|txt)|test_veracrypt\.sh|test_nginx\.sh|test_stunnel\.sh|test_haproxy\.sh|test_strongswan\.sh|strongswan/[a-z_]+\.sh|strongswan/Dockerfile|test_pam_pkcs11\.sh|pam_pkcs11/[a-z_0-9]+\.sh|pam_pkcs11/Dockerfile
+                       |test_kerberos_pkinit\.sh|kerberos_pkinit/[a-z_0-9]+\.sh|kerberos_pkinit/Dockerfile
+                       |test_release_signing\.sh|release_signing/[a-z_0-9]+\.sh|release_signing/Dockerfile)$
 | ^crate/server/src/core/operations/pkcs11\.rs$
 '''
 # Every pkcs11 leaf is non-FIPS only.
