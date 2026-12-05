@@ -22,18 +22,11 @@
 
 set -euo pipefail
 
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m'
-
-print_status() { echo -e "${GREEN}[INFO]${NC} $1"; }
-print_error() { echo -e "${RED}[ERROR]${NC} $1"; }
-print_success() { echo -e "${GREEN}[PASS]${NC} $1"; }
-print_fail() { echo -e "${RED}[FAIL]${NC} $1"; }
-print_warning() { echo -e "${YELLOW}[WARN]${NC} $1"; }
-
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=.mise/lib/common.sh
+source "${SCRIPT_DIR}/../../lib/common.sh"
+
+print_fail() { echo -e "${RED}[FAIL]${NC} $1"; }
 
 # ── Clients ──────────────────────────────────────────────────────────────────
 # Key-creation helper — the official edb_tde_kmip_client.py (shipped inside the
@@ -145,7 +138,7 @@ setup_edb_container() {
       "$PYTHON_CMD" "$CREATE_KEY_SCRIPT" \
       --pykmip-config-file="$PYKMIP_CONF_HOST" 2>/dev/null)
     if [ -z "$uid" ]; then
-      print_error "  Failed to create master key (empty UID returned)"
+      print_fail "  Failed to create master key (empty UID returned)"
       return 1
     fi
     print_status "  Master key UID: $uid"
@@ -154,8 +147,8 @@ setup_edb_container() {
 
   # 2. Verify the container is running.
   if ! docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
-    print_error "  Container '$CONTAINER_NAME' is not running."
-    print_error "  Run via: mise run test:interop:edb-tde --variant non-fips"
+    print_fail "  Container '$CONTAINER_NAME' is not running."
+    print_fail "  Run via: mise run test:interop:edb-tde --variant non-fips"
     return 1
   fi
   print_status "  Container: $CONTAINER_NAME"
@@ -169,7 +162,7 @@ setup_edb_container() {
     /usr/edb/as17/bin/pg_isready -p "$EDB_PORT" -q 2>/dev/null; do
     count=$((count + 1))
     if [ "$count" -ge "$retries" ]; then
-      print_error "  EDB Postgres not ready after $retries attempts"
+      print_fail "  EDB Postgres not ready after $retries attempts"
       docker logs "$CONTAINER_NAME" 2>&1 | tail -40
       return 1
     fi
@@ -198,7 +191,7 @@ test_create_master_key() {
     --pykmip-config-file="$PYKMIP_CONF_HOST" --verbose 2>/dev/null)
 
   if [ -z "$uid" ]; then
-    print_error "Failed to create master key (empty UID)"
+    print_fail "Failed to create master key (empty UID)"
     return 1
   fi
 
@@ -220,19 +213,19 @@ test_pykmip_variant_roundtrip() {
   generate_dek >"$dek_file"
 
   if ! kmip_wrap "$uid" pykmip "$wrapped_out" <"$dek_file"; then
-    print_error "  Encrypt (pykmip variant) failed"
+    print_fail "  Encrypt (pykmip variant) failed"
     return 1
   fi
 
   if ! kmip_unwrap "$uid" pykmip "$wrapped_out" >"$unwrapped_file"; then
-    print_error "  Decrypt (pykmip variant) failed"
+    print_fail "  Decrypt (pykmip variant) failed"
     return 1
   fi
 
   if ! cmp -s "$dek_file" "$unwrapped_file"; then
-    print_error "  Roundtrip FAILED: decrypted data does not match original"
-    print_error "  Original:  $(xxd -p "$dek_file" 2>/dev/null | head -1 || od -A x -t x1z "$dek_file" | head -1)"
-    print_error "  Decrypted: $(xxd -p "$unwrapped_file" 2>/dev/null | head -1 || od -A x -t x1z "$unwrapped_file" | head -1)"
+    print_fail "  Roundtrip FAILED: decrypted data does not match original"
+    print_fail "  Original:  $(xxd -p "$dek_file" 2>/dev/null | head -1 || od -A x -t x1z "$dek_file" | head -1)"
+    print_fail "  Decrypted: $(xxd -p "$unwrapped_file" 2>/dev/null | head -1 || od -A x -t x1z "$unwrapped_file" | head -1)"
     return 1
   fi
 
@@ -264,7 +257,7 @@ test_thales_variant_roundtrip() {
 
   # Step 1: wrap (encrypt) — must succeed.
   if ! kmip_wrap "$uid" thales "$wrapped_out" <"$dek_file"; then
-    print_error "  Encrypt (thales variant) unexpectedly failed"
+    print_fail "  Encrypt (thales variant) unexpectedly failed"
     return 1
   fi
   print_status "  Thales wrap (encrypt): OK"
@@ -273,8 +266,8 @@ test_thales_variant_roundtrip() {
   # The real EDB client sends Data=IV||ciphertext without IVCounterNonce;
   # Cosmian KMS returns Invalid_Message("missing-iv") per KMIP CS-BC-M-11.
   if kmip_unwrap "$uid" thales "$wrapped_out" >/dev/null 2>&1; then
-    print_error "  Decrypt (thales variant) unexpectedly succeeded"
-    print_error "  Expected rejection by Cosmian KMS (missing IVCounterNonce)"
+    print_fail "  Decrypt (thales variant) unexpectedly succeeded"
+    print_fail "  Expected rejection by Cosmian KMS (missing IVCounterNonce)"
     return 1
   fi
   print_status "  Thales decrypt: correctly rejected by Cosmian KMS (KMIP CS-BC-M-11 compliance)"
@@ -297,7 +290,7 @@ test_key_rotation() {
   generate_dek >"$dek_file"
 
   if ! kmip_wrap "$old_uid" pykmip "$wrapped_old" <"$dek_file"; then
-    print_error "  Wrap with old key failed"
+    print_fail "  Wrap with old key failed"
     return 1
   fi
 
@@ -307,7 +300,7 @@ test_key_rotation() {
     "$PYTHON_CMD" "$CREATE_KEY_SCRIPT" \
     --pykmip-config-file="$PYKMIP_CONF_HOST" 2>/dev/null)
   if [ -z "$new_uid" ]; then
-    print_error "  Failed to create rotated master key"
+    print_fail "  Failed to create rotated master key"
     return 1
   fi
   print_status "  New master key UID: $new_uid"
@@ -315,18 +308,18 @@ test_key_rotation() {
   # Re-wrap: unwrap with old key → pipe directly into wrap with new key.
   if ! kmip_unwrap "$old_uid" pykmip "$wrapped_old" |
     kmip_wrap "$new_uid" pykmip "$wrapped_new"; then
-    print_error "  Re-wrap (key rotation) failed"
+    print_fail "  Re-wrap (key rotation) failed"
     return 1
   fi
 
   # Verify: unwrap with new key must yield the original DEK.
   if ! kmip_unwrap "$new_uid" pykmip "$wrapped_new" >"$unwrapped"; then
-    print_error "  Unwrap with new key failed"
+    print_fail "  Unwrap with new key failed"
     return 1
   fi
 
   if ! cmp -s "$dek_file" "$unwrapped"; then
-    print_error "  Key rotation FAILED: re-wrapped DEK does not match original"
+    print_fail "  Key rotation FAILED: re-wrapped DEK does not match original"
     return 1
   fi
 
@@ -352,17 +345,17 @@ test_multiple_dek_sizes() {
     dd if=/dev/urandom bs="$size" count=1 2>/dev/null >"$dek_file"
 
     if ! kmip_wrap "$uid" pykmip "$wrapped_out" <"$dek_file"; then
-      print_error "  Size $size: wrap failed"
+      print_fail "  Size $size: wrap failed"
       return 1
     fi
 
     if ! kmip_unwrap "$uid" pykmip "$wrapped_out" >"$unwrapped_file"; then
-      print_error "  Size $size: unwrap failed"
+      print_fail "  Size $size: unwrap failed"
       return 1
     fi
 
     if ! cmp -s "$dek_file" "$unwrapped_file"; then
-      print_error "  Size $size FAILED"
+      print_fail "  Size $size FAILED"
       return 1
     fi
   done
@@ -389,13 +382,13 @@ test_postgres_tde_verify() {
   tde_int=$(echo "$tde_version" | grep -E '^[0-9]+$' | head -1)
 
   if [ "$psql_exit" != "0" ] || [ -z "$tde_int" ]; then
-    print_error "  psql query failed (exit $psql_exit): $tde_version"
+    print_fail "  psql query failed (exit $psql_exit): $tde_version"
     docker logs "$CONTAINER_NAME" 2>&1 | tail -20
     return 1
   fi
 
   if [ "$tde_int" != "1" ]; then
-    print_error "  TDE not active: data_encryption_version=${tde_int} (expected 1)"
+    print_fail "  TDE not active: data_encryption_version=${tde_int} (expected 1)"
     docker logs "$CONTAINER_NAME" 2>&1 | tail -20
     return 1
   fi
@@ -416,7 +409,7 @@ test_postgres_tde_verify() {
     echo "0")
 
   if [ "${row_count:-0}" != "1" ]; then
-    print_error "  Encrypted row query returned count=${row_count:-0} (expected 1)"
+    print_fail "  Encrypted row query returned count=${row_count:-0} (expected 1)"
     return 1
   fi
   print_status "  Encrypted row verified: 1/1 row found in TDE-encrypted database"
