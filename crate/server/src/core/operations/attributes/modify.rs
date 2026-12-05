@@ -106,7 +106,11 @@ pub(crate) async fn modify_attribute(
     // Read-only guard — must be checked before the DB round-trip.
     check_read_only(request.new_attribute.tag(), KmipOperation::ModifyAttribute)?;
     check_rotation_attribute(&request.new_attribute, "ModifyAttribute")?;
-    check_vendor_attribute(&request.new_attribute, KmipOperation::ModifyAttribute)?;
+    check_vendor_attribute(
+        kms.vendor_id(),
+        &request.new_attribute,
+        KmipOperation::ModifyAttribute,
+    )?;
     // KMIP 2.1 §4.59: clients set Total and Unit only; the server owns the Count.
     if let Attribute::UsageLimits(limits) = &mut request.new_attribute {
         limits.reset_count();
@@ -214,7 +218,6 @@ pub(crate) async fn modify_attribute(
         }
     }
     attributes.last_change_date = Some(time_normalize()?);
-    let tags = kms.database.retrieve_tags(&id).await?;
 
     // Write modified attributes back into the embedded key-block attributes for key objects.
     // For objects whose key value is a raw ByteString (e.g. opaque SecretData), the key
@@ -236,7 +239,7 @@ pub(crate) async fn modify_attribute(
 
     debug!("ModifyAttribute: persisting attributes for {id}");
     kms.database
-        .update_object(&id, &object, &attributes, Some(&tags))
+        .update_object(&id, &object, &attributes, None)
         .await?;
     // Persist the state transition separately (dedicated DB column).
     if activate {

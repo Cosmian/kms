@@ -13,7 +13,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use cosmian_logger::trace;
 
 use super::policy::{
-    check_grant, check_read_only, check_vendor_attribute, is_server_vendor_attribute,
+    check_grant, check_read_only, check_vendor_attribute, is_protected_attribute_edit,
     read_only_error,
 };
 use crate::{
@@ -36,7 +36,7 @@ pub(crate) async fn delete_attribute(
     // Read-only guards — server-managed attributes cannot be deleted by the user.
     if let Some(attribute) = &request.current_attribute {
         check_read_only(attribute.tag(), KmipOperation::DeleteAttribute)?;
-        check_vendor_attribute(attribute, KmipOperation::DeleteAttribute)?;
+        check_vendor_attribute(kms.vendor_id(), attribute, KmipOperation::DeleteAttribute)?;
     }
     for reference in request.attribute_references.iter().flatten() {
         match reference {
@@ -44,7 +44,8 @@ pub(crate) async fn delete_attribute(
                 check_read_only(Some(*tag), KmipOperation::DeleteAttribute)?;
             }
             AttributeReference::Vendor(vendor_ref) => {
-                if is_server_vendor_attribute(
+                if is_protected_attribute_edit(
+                    kms.vendor_id(),
                     &vendor_ref.vendor_identification,
                     &vendor_ref.attribute_name,
                 ) {
@@ -215,10 +216,11 @@ pub(crate) async fn delete_attribute(
                                 attributes.name = None;
                             }
                             Tag::VendorExtension => {
-                                // Server-owned custom attributes survive a wipe of the others
+                                // Server-owned custom attributes and KMS tags survive a wipe of the others
                                 if let Some(vendor_attributes) = attributes.vendor_attributes.as_mut() {
                                     vendor_attributes.retain(|va| {
-                                        is_server_vendor_attribute(
+                                        is_protected_attribute_edit(
+                                            kms.vendor_id(),
                                             &va.vendor_identification,
                                             &va.attribute_name,
                                         )
@@ -271,14 +273,12 @@ pub(crate) async fn delete_attribute(
         removed_attribute.or_else(|| deleted_attribute(attributes_before, &attributes));
     attributes.last_change_date = Some(time_normalize()?);
 
-    let tags = kms.database.retrieve_tags(&id).await?;
-
     if let Ok(object_attributes) = object.attributes_mut() {
         object_attributes.clone_from(&attributes);
     }
 
     kms.database
-        .update_object(&id, &object, &attributes, Some(&tags))
+        .update_object(&id, &object, &attributes, None)
         .await?;
 
     Ok(DeleteAttributeResponse {
