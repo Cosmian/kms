@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="500" viewBox="0 0 820 500" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMIP operations on HSM keys and the PKCS#11 calls behind them</title>
+  <desc id="d">Create and Destroy are reserved to HSM admins. Get, Export, Encrypt, Decrypt and Sign need the matching grant for other users. Each operation maps to the PKCS#11 calls shown, with C_WrapKey for a sensitive key.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+  </g>
+  <g id="nodes">
+    <rect x="20" y="60" width="150" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="178" y="60" width="208" height="64" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="394" y="60" width="196" height="64" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5"/>
+    <rect x="598" y="60" width="202" height="64" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="20" y="132" width="150" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="178" y="132" width="208" height="64" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="394" y="132" width="196" height="64" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5"/>
+    <rect x="598" y="132" width="202" height="64" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="20" y="204" width="150" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="178" y="204" width="208" height="64" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="394" y="204" width="196" height="64" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5"/>
+    <rect x="598" y="204" width="202" height="64" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="20" y="276" width="150" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="178" y="276" width="208" height="64" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="394" y="276" width="196" height="64" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5"/>
+    <rect x="598" y="276" width="202" height="64" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="20" y="348" width="150" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="178" y="348" width="208" height="64" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="394" y="348" width="196" height="64" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5"/>
+    <rect x="598" y="348" width="202" height="64" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="20" y="420" width="150" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="178" y="420" width="208" height="64" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="394" y="420" width="196" height="64" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5"/>
+    <rect x="598" y="420" width="202" height="64" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+  </g>
+  <g id="labels">
+    <text class="zl" x="34" y="38" fill="#57606a">KMIP OPERATION</text>
+    <text class="zl" x="192" y="38" fill="#57606a">WHO</text>
+    <text class="zl" x="408" y="38" fill="#57606a">PKCS#11 CALLS</text>
+    <text class="zl" x="612" y="38" fill="#57606a">NOTE</text>
+    <text class="t" x="34" y="97.0">Create</text>
+    <text class="s" x="190" y="96">HSM admin only</text>
+    <text class="s" x="406" y="88">C_GenerateKey</text>
+    <text class="s" x="406" y="104">C_GenerateKeyPair</text>
+    <text class="s" x="610" y="96">AES and RSA keys</text>
+    <text class="t" x="34" y="169.0">Destroy</text>
+    <text class="s" x="190" y="160">HSM admin only</text>
+    <text class="s" x="190" y="176">cannot be delegated</text>
+    <text class="s" x="406" y="168">C_DestroyObject</text>
+    <text class="s" x="610" y="168">no Revoke needed first</text>
+    <text class="t" x="34" y="241.0">Get, Export</text>
+    <text class="s" x="190" y="232">HSM admin, or a get</text>
+    <text class="s" x="190" y="248">or export grant</text>
+    <text class="s" x="406" y="232">C_GetAttributeValue</text>
+    <text class="s" x="406" y="248">C_WrapKey if sensitive</text>
+    <text class="s" x="610" y="232">a sensitive key only</text>
+    <text class="s" x="610" y="248">leaves wrapped</text>
+    <text class="t" x="34" y="313.0">Encrypt</text>
+    <text class="s" x="190" y="304">HSM admin, or an</text>
+    <text class="s" x="190" y="320">encrypt grant</text>
+    <text class="s" x="406" y="312">C_Encrypt</text>
+    <text class="s" x="610" y="304">AES-GCM, AES-KW/KWP,</text>
+    <text class="s" x="610" y="320">RSA-OAEP, RSA v1.5</text>
+    <text class="t" x="34" y="385.0">Decrypt</text>
+    <text class="s" x="190" y="376">HSM admin, or a</text>
+    <text class="s" x="190" y="392">decrypt grant</text>
+    <text class="s" x="406" y="384">C_Decrypt</text>
+    <text class="s" x="610" y="376">AES-GCM, RSA-OAEP,</text>
+    <text class="s" x="610" y="392">RSA v1.5</text>
+    <text class="t" x="34" y="457.0">Sign</text>
+    <text class="s" x="190" y="448">HSM admin, or a</text>
+    <text class="s" x="190" y="464">sign grant</text>
+    <text class="s" x="406" y="456">C_Sign</text>
+    <text class="s" x="610" y="448">RSA v1.5, RSA-PSS,</text>
+    <text class="s" x="610" y="464">ECDSA, EdDSA</text>
+  </g>
+</svg>

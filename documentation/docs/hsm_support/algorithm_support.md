@@ -124,9 +124,9 @@ Legend:
 ## Key wrapping and key agreement
 
 These mechanisms move a key out of, or protect a key with, the HSM: the export of a sensitive HSM
-key by `C_WrapKey` ([HSM keys & operations](hsm_operations.md#get---export)), a software AES or
+key by `C_WrapKey` ([HSM keys & operations](hsm_kmip_operations.md#get---export)), a software AES or
 RSA key wrapped by an HSM key encryption key, and the ECDH transport key
-(`key_encryption_key_transport_key`, see [Configuration](../configuration/configurations.md#key-wrapping)).
+(`key_encryption_key_transport_key`, see [KEK transport key](hsm_kek_transport_key.md)).
 `wrap_key_through_hsm_trait` (`crate/hsm/base_hsm/src/tests_shared.rs`) wraps an extractable AES-256 key with every
 mechanism the slot offers and opens the result.
 
@@ -196,7 +196,7 @@ HSM-generated IV in FIPS builds. An HSM running in FIPS mode refuses a caller-su
 (`CKR_ACTION_PROHIBITED`), so it requires the FIPS build of the KMS. A library that ignores the IV buffer
 is refused, never used with a zero nonce. Use
 `key_encryption_key_wrapping_algorithm = "aes-key-wrap-padding"` (see
-[HSM operations](hsm_operations.md#choosing-the-wrapping-algorithm)) on an HSM that generates
+[HSM operations](hsm_wrapped_keys.md#choosing-the-wrapping-algorithm)) on an HSM that generates
 no GCM IV.
 
 ## Methodology
@@ -241,7 +241,8 @@ no GCM IV.
 
 ## See also
 
-- [HSM keys & operations](hsm_operations.md) — KMIP-operation-level mechanism documentation
+- [HSM keys & operations](hsm_operations.md) — HSM keys, HSM admins, and the pages on [authorization](hsm_authorization.md),
+  [wrapped keys](hsm_wrapped_keys.md), [KMIP operations](hsm_kmip_operations.md) and [PKCS#11 compatibility](hsm_pkcs11_compatibility.md): KMIP-operation-level mechanism documentation
   (message sizes, CLI examples, delegation details).
 - [Multi-HSM support](multi_hsm.md) — platform support matrix and multi-instance configuration.
 - [SoftHSM2 setup](softhsm2.md) · [Kryoptic setup](kryoptic.md) · [Proteccio setup](proteccio.md) ·

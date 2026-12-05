@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="438" viewBox="0 0 820 438" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Transport key: where each value lives and what crosses the KMS-HSM channel</title>
+  <desc id="d">At wrap, the KMS draws a value T, encrypts it with the KEK public key and stores it in the database. At a cache miss, the KMS sends the encrypted value and an ephemeral public key to the HSM, which returns T wrapped under an ECDH-derived key. T never crosses the channel in clear.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <symbol id="i-cache" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13.5 3L5.5 13.5h6L10.5 21l8-10.5h-6z"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="20" width="300" height="296" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <rect class="zone" x="504" y="20" width="300" height="296" rx="14" fill="#eceff1" stroke="#37474f"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M316 88L504 88" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M316 168L504 168" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M504 248L316 248" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M166 316L166 350" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="32" y="56" width="268" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="32" y="136" width="268" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="32" y="216" width="268" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cache" x="46" y="228" width="20" height="20"/>
+    <rect x="520" y="56" width="268" height="64" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="534" y="68" width="20" height="20"/>
+    <rect x="520" y="136" width="268" height="64" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="534" y="148" width="20" height="20"/>
+    <rect x="520" y="216" width="268" height="64" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="32" y="350" width="268" height="64" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="46" y="362" width="20" height="20"/>
+    <rect x="330" y="60" width="160" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.2"/>
+    <rect x="319.5" y="140" width="181" height="20" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="343.5" y="220" width="133" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.2"/>
+    <rect x="207.5" y="323" width="105" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="zl" x="30" y="42" fill="#f14611">EVIDEN KMS</text>
+    <text class="zl" x="518" y="42" fill="#37474f">HSM (ONE SLOT)</text>
+    <text class="t" x="46" y="83">Random value T</text>
+    <text class="s" x="46" y="106">drawn at wrap, never stored</text>
+    <text class="t" x="46" y="163">Ephemeral P-256 key pair</text>
+    <text class="s" x="46" y="186">one per unwrap, memory only</text>
+    <text class="t" x="72" y="243">Unwrapped cache</text>
+    <text class="s" x="46" y="266">the clear key, memory only</text>
+    <text class="t" x="560" y="83">KEK, RSA key pair</text>
+    <text class="s" x="534" y="106">private key stays in the HSM</text>
+    <text class="t" x="560" y="163">Transport key, EC P-256</text>
+    <text class="s" x="534" y="186">CKA_DERIVE, public key &lt;id&gt;_pk</text>
+    <text class="t" x="534" y="243">Session value T</text>
+    <text class="s" x="534" y="266">from C_UnwrapKey, never read</text>
+    <text class="t" x="72" y="377">KMS database</text>
+    <text class="s" x="46" y="400">c || wk only</text>
+    <text class="lbl" x="410" y="74" text-anchor="middle">wrap: read public key</text>
+    <text class="lbl" x="410" y="154" text-anchor="middle">unwrap: c, ephemeral key</text>
+    <text class="lbl" x="410" y="234" text-anchor="middle">T wrapped under K</text>
+    <text class="lbl" x="260" y="337" text-anchor="middle">store c || wk</text>
+    <text class="lbl" x="330" y="388">T is never in clear on the KMS-HSM channel</text>
+  </g>
+</svg>
