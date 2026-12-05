@@ -58,7 +58,9 @@ let
   withNginx = (builtins.getEnv "WITH_NGINX") == "1";
   # stunnel PKCS#11 TLS test: same provider as nginx, plus stunnel
   withStunnel = (builtins.getEnv "WITH_STUNNEL") == "1";
-  withPkcs11Tls = withNginx || withStunnel;
+  # HAProxy PKCS#11 TLS test: same provider as nginx, plus haproxy
+  withHaproxy = (builtins.getEnv "WITH_HAPROXY") == "1";
+  withPkcs11Tls = withNginx || withStunnel || withHaproxy;
   pkcs11Provider = pkgs.pkcs11-provider.overrideAttrs (_: {
     doCheck = false;
     nativeCheckInputs = [ ];
@@ -205,6 +207,11 @@ pkgs.mkShell {
   ++ pkgs.lib.optionals withNginx [ pkgs.nginx ]
   # stunnel PKCS#11 TLS test: stunnel terminates TLS with a key held by the KMS through pkcs11-provider
   ++ pkgs.lib.optionals withStunnel [ pkgs.stunnel ]
+  # HAProxy PKCS#11 TLS test: HAProxy terminates TLS with a key held by the KMS through pkcs11-provider
+  # (built with nixpkgs' OpenSSL like nginx and stunnel: the default quictls build has the soname libssl.so.81.3, so the
+  # libssl.so.3 that libcosmian_pkcs11.so needs would be loaded from OpenSSL 3.6.5 on top of the provider's libcrypto 3.3.2
+  # and dlopen would fail with "version `OPENSSL_3.4.0' not found")
+  ++ pkgs.lib.optionals withHaproxy [ (pkgs.haproxy.override { sslLibrary = "openssl"; }) ]
   ++ pkgs.lib.optionals withPkcs11Tls [
     pkgs.curl
     pkcs11Provider
@@ -216,8 +223,8 @@ pkgs.mkShell {
     # Unset any OpenSSL variables that might be set by Nix before we configure them
     unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR OPENSSL_CONF OPENSSL_MODULES || true
 
-    # Nginx/stunnel PKCS#11 TLS tests: location of the OpenSSL 3 pkcs11-provider module (read by .mise/lib/pkcs11_tls.sh)
-    if [ "''${WITH_NGINX:-}" = "1" ] || [ "''${WITH_STUNNEL:-}" = "1" ]; then
+    # Nginx/stunnel/HAProxy PKCS#11 TLS tests: location of the OpenSSL 3 pkcs11-provider module (read by .mise/lib/pkcs11_tls.sh)
+    if [ "''${WITH_NGINX:-}" = "1" ] || [ "''${WITH_STUNNEL:-}" = "1" ] || [ "''${WITH_HAPROXY:-}" = "1" ]; then
       export PKCS11_TLS_PROVIDER_MODULE="${pkcs11Provider}/lib/ossl-modules/pkcs11${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}"
     fi
 

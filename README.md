@@ -21,9 +21,10 @@ The **Eviden KMS** presents some unique features, such as:
 - **Storage integrations**: [VMware vCenter Trust Key Provider](./documentation/docs/integrations/storage/vcenter.md), [Synology DSM](./documentation/docs/integrations/storage/synology_dsm.md), [VAST Data](./documentation/docs/integrations/storage/vast_data.md), [Veeam Backup & Replication](./documentation/docs/integrations/storage/veeam.md), [Dell Data Domain](./documentation/docs/integrations/storage/dell_data_domain.md), and [Dell SAN storage](./documentation/docs/integrations/storage/dell_san_storage.md).
 - **Container Orchestration**: [Kubernetes KMS Provider Plugin](./documentation/docs/integrations/kubernetes/index.md) — etcd Secrets encrypted at rest via the KMS v2 API.
 - **Infrastructure as Code**: [Terraform / OpenTofu Provider](./documentation/docs/integrations/terraform.md) — manage keys, certificates, and access rights as code; published on the [Terraform Registry](https://registry.terraform.io/providers/Cosmian/kms).
-- **Network appliances**: [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md), [Nginx](./documentation/docs/integrations/network/nginx.md) and [stunnel](./documentation/docs/integrations/network/stunnel.md) (TLS private key held by the KMS via PKCS#11).
+- **Network appliances**: [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md), [Nginx](./documentation/docs/integrations/network/nginx.md), [stunnel](./documentation/docs/integrations/network/stunnel.md) and [HAProxy](./documentation/docs/integrations/network/haproxy.md) (TLS private key held by the KMS via PKCS#11) and [strongSwan IPsec/IKEv2](./documentation/docs/integrations/network/strongswan.md) (peer authentication key held by the KMS via PKCS#11).
+- **Operating system login**: [PAM smart-card login with pam_pkcs11](./documentation/docs/integrations/os/pam_pkcs11.md) and [Kerberos PKINIT with an MIT KDC](./documentation/docs/integrations/os/kerberos_pkinit.md) (user certificate and private key held by the KMS via PKCS#11).
 - **SSH access**: [OpenSSH](./documentation/docs/integrations/openssh.md) and [SSH certificates](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md).
-- **Content signing and encryption**: [GnuPG / OpenPGP keys](./documentation/docs/integrations/gnupg/openpgp.md) (create, import, export, encrypt, decrypt, sign, verify; non-FIPS builds), [GnuPG smartcard](./documentation/docs/integrations/gnupg/smartcard.md), and [S/MIME email encryption](./documentation/docs/integrations/smime.md).
+- **Content signing and encryption**: [GnuPG / OpenPGP keys](./documentation/docs/integrations/gnupg/openpgp.md) (create, import, export, encrypt, decrypt, sign, verify; non-FIPS builds), [GnuPG smartcard](./documentation/docs/integrations/gnupg/smartcard.md), [release and commit signing](./documentation/docs/integrations/gnupg/release_signing.md) (git, apt and RPM signed with a key held by the KMS), and [S/MIME email encryption](./documentation/docs/integrations/smime.md).
 - **Secrets management**: [OpenBao auto-unseal and KV store](./documentation/docs/integrations/openbao.md), [SOPS](./documentation/docs/integrations/sops.md) with Vault Transit or OpenPGP, [HashiCorp Vault auto-unseal](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md), and [External secret rotation](./documentation/docs/integrations/external_secret_rotation.md).
 - **Zero Trust M2M**: [SPIRE / SPIFFE](./documentation/docs/integrations/spire_spiffe.md).
 - **KMIP clients and conformance**: [PyKMIP](./documentation/docs/integrations/pykmip.md) and [ovh/kmip-go compliance tests](./documentation/docs/integrations/kmip_go.md).
@@ -265,6 +266,15 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | FortiGate / FortiOS | External KMS via KMIP 1.0–1.4 ([docs](./documentation/docs/integrations/fortigate.md)) | 1.0          | ✅      |
 | Nginx               | TLS private key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/network/nginx.md)) | —            | ✅      |
 | stunnel             | TLS private key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/network/stunnel.md)) | —            | ✅      |
+| HAProxy             | TLS private key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/network/haproxy.md)) | —            | ✅      |
+| strongSwan          | IPsec/IKEv2 peer key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/network/strongswan.md)) | —            | ✅      |
+
+### 💻 Operating System Login
+
+| Product             | Integration                                                                    | KMIP Version | Status |
+| ------------------- | ------------------------------------------------------------------------------ | ------------ | ------ |
+| pam_pkcs11          | PAM smart-card login, certificate and key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/os/pam_pkcs11.md)) | —            | ✅      |
+| Kerberos PKINIT     | MIT KDC: `kinit` with a certificate and key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/os/kerberos_pkinit.md)) | —            | ✅      |
 
 ### 🔑 SSH Access
 
@@ -279,6 +289,7 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | ------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
 | GnuPG / OpenPGP     | OpenPGP keys (`PGPKey`): create, import, export, encrypt, decrypt, sign, verify; non-FIPS only ([docs](./documentation/docs/integrations/gnupg/openpgp.md)) | 2.1 | ✅      |
 | GnuPG smartcard     | KMS RSA keys as a GnuPG smartcard via gnupg-pkcs11-scd ([docs](./documentation/docs/integrations/gnupg/smartcard.md)) | —            | ✅      |
+| Release signing     | git commits and tags (GnuPG, SSH), apt repository and RPM signed with a KMS key via PKCS#11 ([docs](./documentation/docs/integrations/gnupg/release_signing.md)) | —            | ✅      |
 | S/MIME              | Email encryption ([docs](./documentation/docs/integrations/smime.md))                                          | —            | ✅      |
 
 ### 🔐 Secrets Management
