@@ -1,25 +1,23 @@
-import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Space } from "antd";
+import { Button, Card, Checkbox, Form, Input, Select, Space } from "antd";
 import React, { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
-import { applyRotationPolicy } from "../../utils/rotationPolicy";
+import { applyRotationPolicy, type RotationPolicyValues } from "../../utils/rotationPolicy";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import KeyIdInput from "../../components/common/KeyIdInput";
 import type { Dayjs } from "dayjs";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
+import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
 
-interface ECKeyCreateFormData {
+interface ECKeyCreateFormData extends RotationPolicyValues {
     privateKeyId?: string;
     curve: string;
     usage: string;
     tags: string[];
     sensitive: boolean;
     wrappingKeyId?: string;
-    enrollKeyset: boolean;
-    rotateInterval?: number;
-    rotateOffset?: number;
     activationDate?: Dayjs;
     deactivationDate?: Dayjs;
 }
@@ -136,47 +134,7 @@ const ECKeyCreateForm: React.FC = () => {
                         </Form.Item>
                         <ValidityDateFields />
 
-                        <Divider orientation="left" plain>
-                            {t("ecKeysCreate.rotationPolicy")}
-                        </Divider>
-
-                        <Form.Item name="enrollKeyset" valuePropName="checked" help={t("ecKeysCreate.enrollKeysetHelp")}>
-                            <Checkbox data-testid="ec-enroll-keyset">{t("ecKeysCreate.enrollKeyset")}</Checkbox>
-                        </Form.Item>
-
-                        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.enrollKeyset !== curr.enrollKeyset}>
-                            {({ getFieldValue }) =>
-                                getFieldValue("enrollKeyset") ? (
-                                    <>
-                                        <Form.Item
-                                            name="rotateInterval"
-                                            label={t("ecKeysCreate.rotateInterval")}
-                                            help={t("ecKeysCreate.rotateIntervalHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("ecKeysCreate.rotateIntervalPlaceholder")}
-                                                data-testid="ec-rotation-interval"
-                                            />
-                                        </Form.Item>
-
-                                        <Form.Item
-                                            name="rotateOffset"
-                                            label={t("ecKeysCreate.rotateOffset")}
-                                            help={t("ecKeysCreate.rotateOffsetHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("ecKeysCreate.rotateOffsetPlaceholder")}
-                                                data-testid="ec-rotation-offset"
-                                            />
-                                        </Form.Item>
-                                    </>
-                                ) : null
-                            }
-                        </Form.Item>
+                        <RotationPolicyFields i18nPrefix="ecKeysCreate" testIdPrefix="ec" />
                     </Card>
 
                     <Form.Item>

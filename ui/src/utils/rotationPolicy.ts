@@ -8,6 +8,23 @@ export interface RotationPolicyValues {
     rotateOffset?: number | null;
 }
 
+const applyRotationSchedule = async (id: string, { rotateInterval, rotateOffset }: RotationPolicyValues, serverUrl: string) => {
+    if (rotateInterval != null) {
+        await sendKmipRequest(wasm.set_rotate_interval_ttlv_request(id, BigInt(rotateInterval)), serverUrl);
+    }
+    if (rotateOffset != null) {
+        await sendKmipRequest(wasm.set_rotate_offset_ttlv_request(id, BigInt(rotateOffset)), serverUrl);
+    }
+};
+
+/** Enroll an issued certificate before setting its schedule, without rolling back issuance on failure. */
+export const applyCertificateRotationPolicy = async (id: string, values: RotationPolicyValues, serverUrl: string): Promise<void> => {
+    if (!values.enrollKeyset) return;
+
+    await sendKmipRequest(wasm.set_rotate_name_ttlv_request(id, id), serverUrl);
+    await applyRotationSchedule(id, values, serverUrl);
+};
+
 /**
  * Apply the rotation policy of a create form to the key that was just created (`anchorId`: the key, or the
  * private key of a pair). When a step fails, destroy `createdIds` so a failed form leaves no key behind,
@@ -19,15 +36,9 @@ export const applyRotationPolicy = async (
     serverUrl: string,
     createdIds: string[] = [anchorId],
 ): Promise<void> => {
-    const { rotateInterval, rotateOffset, enrollKeyset } = values;
     try {
-        if (rotateInterval != null) {
-            await sendKmipRequest(wasm.set_rotate_interval_ttlv_request(anchorId, BigInt(rotateInterval)), serverUrl);
-        }
-        if (rotateOffset != null) {
-            await sendKmipRequest(wasm.set_rotate_offset_ttlv_request(anchorId, BigInt(rotateOffset)), serverUrl);
-        }
-        if (enrollKeyset) {
+        await applyRotationSchedule(anchorId, values, serverUrl);
+        if (values.enrollKeyset) {
             // the keyset name must equal the key id
             await sendKmipRequest(wasm.set_rotate_name_ttlv_request(anchorId, anchorId), serverUrl);
         }
