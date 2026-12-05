@@ -8,6 +8,7 @@
 #   get_cosmian_pkcs11_lib   — resolve + validate path to libcosmian_pkcs11.{so,dylib}
 #   install_veracrypt        — download and install VeraCrypt from GitHub releases
 #   hsm_kek_bootstrap        — SoftHSM2 token + HSM-resident KEK + KMS server restart
+#   create_rsa_keypair       — create a tagged RSA keypair via ckms; print priv then pub UID
 #
 # Globals set by hsm_kek_bootstrap:
 #   HSM_USER_PASSWORD, HSM_SLOT_ID, KEK_ID, SOFTHSM2_PKCS11_LIB, CKMS_CONF (via
@@ -199,4 +200,12 @@ hsm_kek_bootstrap() {
   kms_start_from_bin "${kms_bin}"
   kms_write_ckms_conf "${KMS_URL}"
   export CKMS_CONF="${KMS_CKMS_CONF}"
+}
+
+# Create a tagged RSA keypair via ckms and print private then public key UID on separate lines.
+# Usage: create_rsa_keypair <size_in_bits> <tag>
+create_rsa_keypair() {
+  local size_in_bits="$1" tag="$2" key_json
+  key_json="$(COSMIAN_KMS_CLI_FORMAT=json "${CKMS_BIN:?}" rsa keys create --size_in_bits "${size_in_bits}" --tag "${tag}")" || return 1
+  python3 -c 'import json, sys; d = json.loads(sys.argv[1]); print(d["private_key_unique_identifier"]); print(d["public_key_unique_identifier"])' "${key_json}"
 }

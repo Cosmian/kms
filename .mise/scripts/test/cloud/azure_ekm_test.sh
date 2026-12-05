@@ -92,7 +92,7 @@ fi
 
 # Redefine create_aes_key to include CryptographicUsageMask (12 = Encrypt | Decrypt)
 # This function is ALMOST the same one as `test_otel_export.sh`, consider refactoring if it's needed elsewhere
-create_aes_key() {
+ekm_create_aes_key() {
   local uid="$1"
   kmip_post '{
     "tag": "Create",
@@ -138,7 +138,7 @@ create_aes_key() {
   }'
 }
 
-create_aes_key "${AES_KEY_ID}" >/dev/null
+ekm_create_aes_key "${AES_KEY_ID}" >/dev/null
 activate_key "${AES_KEY_ID}" >/dev/null
 
 # 3. Create an RSA-2048 key pair (the EKM handler uses "<id>_pk" for the public key)
