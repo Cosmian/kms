@@ -87,6 +87,7 @@ from ansible_collections.cosmian.kms.plugins.module_utils.kms_api import (  # no
     kmip_long_integer,
     kmip_node,
     kmip_request,
+    kmip_rotate_name,
     kmip_structure,
     require_minimum,
     rotation_policy_plan,
@@ -136,8 +137,12 @@ def run_module():
         module.exit_json(changed=False, policy=policy)
     if not module.check_mode:
         for name, type_name, value in changed:
-            if type_name == 'LongInteger':
-                value = kmip_long_integer(value)
+            if name == 'RotateName':
+                attr_node = kmip_rotate_name(value)
+            else:
+                if type_name == 'LongInteger':
+                    value = kmip_long_integer(value)
+                attr_node = kmip_node(name, type_name, value)
             kmip_request(
                 module,
                 kmip_structure(
@@ -146,10 +151,7 @@ def run_module():
                         kmip_node(
                             'UniqueIdentifier', 'TextString', params['object_id']
                         ),
-                        kmip_structure(
-                            'NewAttribute',
-                            [kmip_node(name, type_name, value)],
-                        ),
+                        kmip_structure('NewAttribute', [attr_node]),
                     ],
                 ),
             )

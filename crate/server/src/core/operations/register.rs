@@ -34,6 +34,10 @@ pub(crate) async fn register(
     KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
     kms.enforce_create_permission(owner).await?;
     super::attributes::policy::reject_server_vendor_attributes(&request.attributes)?;
+    super::attributes::policy::check_attributes_rotate_name_type("Register", &request.attributes)?;
+    if let Ok(obj_attrs) = request.object.attributes() {
+        super::attributes::policy::check_attributes_rotate_name_type("Register", obj_attrs)?;
+    }
 
     if request.object_type != request.object.object_type() {
         kms_bail!(KmsError::InconsistentOperation(

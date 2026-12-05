@@ -2164,3 +2164,169 @@ fn test_validate_certificates_round_trip_1_4() {
     };
     assert_eq!(fields.iter().filter(|f| f.tag == "Certificate").count(), 3);
 }
+
+#[test]
+fn test_rotate_name_ttlv_wire_and_json_compat() {
+    use crate::{
+        kmip_2_1::{
+            kmip_operations::{GetAttributesResponse, Locate, SetAttribute},
+            kmip_types::{RotateName, RotateNameType},
+        },
+        ttlv::KmipFlavor,
+    };
+
+    // Exact 48-byte RotateName attribute bytes reported in #1645:
+    // 0x42016F (Structure, len 40):
+    //   0x420170 (TextString, len 14) = "fixture-rotate" (+ 2 pad)
+    //   0x420171 (Enumeration, len 4) = 1 (UninterpretedTextString) (+ 4 pad)
+    let issue_hex = "42016f0100000028\
+                     420170070000000e666978747572652d726f746174650000\
+                     42017105000000040000000100000000";
+    let issue_bytes = hex::decode(issue_hex).unwrap();
+    let rotate_name_ttlv = TTLV::from_bytes(&issue_bytes, KmipFlavor::Kmip2).unwrap();
+    assert_eq!(rotate_name_ttlv.tag, "RotateName");
+
+    // Deserializing inside a KMIP 2.1 Locate payload succeeds and preserves both fields.
+    let locate_ttlv = TTLV {
+        tag: "RequestPayload".into(),
+        value: TTLValue::Structure(vec![TTLV {
+            tag: "Attributes".into(),
+            value: TTLValue::Structure(vec![rotate_name_ttlv]),
+        }]),
+    };
+    let locate: Locate = from_ttlv(&locate_ttlv).unwrap();
+    assert_eq!(
+        locate.attributes.rotate_name,
+        Some(RotateName::new(
+            "fixture-rotate",
+            RotateNameType::UninterpretedTextString
+        ))
+    );
+
+    // Re-serializing to binary TTLV emits the exact 48-byte spec Structure.
+    let mut reencoded_locate = to_ttlv(&locate).unwrap();
+    reencoded_locate.tag = "RequestPayload".into();
+    let TTLValue::Structure(payload_children) = &reencoded_locate.value else {
+        panic!("Locate payload must be a Structure");
+    };
+    let attrs_ttlv = payload_children
+        .iter()
+        .find(|c| c.tag == "Attributes")
+        .unwrap();
+    let TTLValue::Structure(attr_children) = &attrs_ttlv.value else {
+        panic!("Attributes must be a Structure");
+    };
+    assert_eq!(attr_children.len(), 1);
+    assert_eq!(
+        attr_children[0].to_bytes(KmipFlavor::Kmip2).unwrap(),
+        issue_bytes
+    );
+
+    // Partial Locate filter omitting RotateNameType defaults to UninterpretedTextString (§6.1.28).
+    let partial_locate_ttlv = TTLV {
+        tag: "RequestPayload".into(),
+        value: TTLValue::Structure(vec![TTLV {
+            tag: "Attributes".into(),
+            value: TTLValue::Structure(vec![TTLV {
+                tag: "RotateName".into(),
+                value: TTLValue::Structure(vec![TTLV {
+                    tag: "RotateNameValue".into(),
+                    value: TTLValue::TextString("partial-keyset".to_owned()),
+                }]),
+            }]),
+        }]),
+    };
+    let partial_locate: Locate = from_ttlv(&partial_locate_ttlv).unwrap();
+    assert_eq!(
+        partial_locate.attributes.rotate_name,
+        Some(RotateName::text("partial-keyset"))
+    );
+
+    // RotateNameType::URI round-trips on the wire without loss.
+    let set_uri = SetAttribute {
+        unique_identifier: Some(UniqueIdentifier::TextString("k1".to_owned())),
+        new_attribute: Attribute::RotateName(RotateName::new(
+            "urn:example:keyset",
+            RotateNameType::URI,
+        )),
+    };
+    let mut set_ttlv = to_ttlv(&set_uri).unwrap();
+    set_ttlv.tag = "RequestPayload".into();
+    let set_bytes = set_ttlv.to_bytes(KmipFlavor::Kmip2).unwrap();
+    let set_decoded: SetAttribute =
+        from_ttlv(&TTLV::from_bytes(&set_bytes, KmipFlavor::Kmip2).unwrap()).unwrap();
+    assert_eq!(set_decoded, set_uri);
+
+    // Legacy flat TextString TTLV (older ckms / test_data vectors) still deserializes cleanly.
+    let legacy_set_ttlv = TTLV {
+        tag: "RequestPayload".into(),
+        value: TTLValue::Structure(vec![
+            TTLV {
+                tag: "UniqueIdentifier".into(),
+                value: TTLValue::TextString("legacy-id".to_owned()),
+            },
+            TTLV {
+                tag: "NewAttribute".into(),
+                value: TTLValue::Structure(vec![TTLV {
+                    tag: "RotateName".into(),
+                    value: TTLValue::TextString("legacy-id".to_owned()),
+                }]),
+            },
+        ]),
+    };
+    let legacy_set: SetAttribute = from_ttlv(&legacy_set_ttlv).unwrap();
+    assert_eq!(
+        legacy_set.new_attribute,
+        Attribute::RotateName(RotateName::text("legacy-id"))
+    );
+
+    // GetAttributesResponse emits the KMIP 2.1 Structure on TTLV wire, while DB serde_json
+    // keeps the flat `"RotateName": "..."` string for N-1 compatibility.
+    let get_resp = GetAttributesResponse {
+        unique_identifier: UniqueIdentifier::TextString("k1".to_owned()),
+        attributes: Attributes {
+            rotate_name: Some(RotateName::text("k1")),
+            ..Attributes::default()
+        },
+    };
+    let db_json = serde_json::to_value(&get_resp.attributes).unwrap();
+    assert_eq!(db_json, serde_json::json!({ "RotateName": "k1" }));
+    let db_roundtrip: Attributes = serde_json::from_value(db_json).unwrap();
+    assert_eq!(db_roundtrip, get_resp.attributes);
+
+    // Future structured DB JSON also deserializes cleanly (forward-compatible for #1650).
+    let structured_db_json = serde_json::json!({
+        "RotateName": {
+            "RotateNameValue": "urn:example:k1",
+            "RotateNameType": "URI"
+        }
+    });
+    let structured_attrs: Attributes = serde_json::from_value(structured_db_json).unwrap();
+    assert_eq!(
+        structured_attrs.rotate_name,
+        Some(RotateName::new("urn:example:k1", RotateNameType::URI))
+    );
+
+    // Structure missing RotateNameValue is rejected.
+    let missing_value_ttlv = TTLV {
+        tag: "RequestPayload".into(),
+        value: TTLValue::Structure(vec![TTLV {
+            tag: "Attributes".into(),
+            value: TTLValue::Structure(vec![TTLV {
+                tag: "RotateName".into(),
+                value: TTLValue::Structure(vec![TTLV {
+                    tag: "RotateNameType".into(),
+                    value: TTLValue::Enumeration(KmipEnumerationVariant {
+                        value: 1,
+                        name: "UninterpretedTextString".into(),
+                    }),
+                }]),
+            }]),
+        }]),
+    };
+    let err = from_ttlv::<Locate>(&missing_value_ttlv).unwrap_err();
+    assert!(
+        err.to_string().contains("RotateNameValue"),
+        "expected missing RotateNameValue error, got: {err}"
+    );
+}

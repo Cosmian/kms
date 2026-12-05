@@ -3250,7 +3250,7 @@ pub fn set_rotate_name_ttlv_request(
 ) -> Result<JsValue, JsValue> {
     let request = SetAttribute {
         unique_identifier: Some(UniqueIdentifier::TextString(unique_identifier)),
-        new_attribute: Attribute::RotateName(name),
+        new_attribute: Attribute::RotateName(name.into()),
     };
     to_wasm_ttlv(&request)
 }
@@ -3280,7 +3280,7 @@ pub fn parse_rotation_policy_response(response: &str) -> Result<JsValue, JsValue
     let policy = RotationPolicyDto {
         interval: attributes.rotate_interval.unwrap_or(0),
         offset: attributes.rotate_offset.unwrap_or(0),
-        name: attributes.rotate_name.clone(),
+        name: attributes.rotate_name.map(|rn| rn.rotate_name_value),
         generation: attributes.rotate_generation.unwrap_or(0),
         date: attributes.rotate_date.map(|d| d.to_string()),
     };

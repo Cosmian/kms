@@ -74,7 +74,11 @@ impl KMS {
         attrs: &Attributes,
         user: &UserId,
     ) -> KResult<bool> {
-        let Some(name) = attrs.rotate_name.as_deref() else {
+        let Some(name) = attrs
+            .rotate_name
+            .as_ref()
+            .map(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::as_str)
+        else {
             return Ok(true);
         };
         let current_gen = attrs.rotate_generation.unwrap_or(0);

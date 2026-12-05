@@ -18,8 +18,8 @@ use crate::{
             CertificateAttributes, CryptographicAlgorithm, CryptographicDomainParameters,
             CryptographicParameters, DigitalSignatureAlgorithm, KeyFormatType, Link, LinkType,
             LinkedObjectIdentifier, Name, NistKeyType, ObjectGroupMember, OpaqueDataType,
-            ProtectionLevel, ProtectionStorageMasks, RandomNumberGenerator, Tag, UniqueIdentifier,
-            VENDOR_ATTR_AAD, VendorAttribute,
+            ProtectionLevel, ProtectionStorageMasks, RandomNumberGenerator, RotateName, Tag,
+            UniqueIdentifier, VENDOR_ATTR_AAD, VendorAttribute,
         },
     },
     time_utils::{creation_time, time_normalize},
@@ -403,11 +403,10 @@ pub struct Attributes {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rotate_latest: Option<bool>,
 
-    /// The Rotate Name attribute specifies the name of the rotation. This attribute
-    /// SHALL be used to specify the algorithm and/or template to be used for the
-    /// rotation.
+    /// The Rotate Name attribute identifies a set of managed objects that have been
+    /// rotated ([KMIP 2.1], Section 4.53, "Rotate Name").
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub rotate_name: Option<String>,
+    pub rotate_name: Option<RotateName>,
 
     /// The Rotate Offset attribute specifies the time offset between the Creation
     /// Date and the Rotation Date of a Managed Cryptographic Object, measured in
@@ -1526,10 +1525,9 @@ pub enum Attribute {
     /// rotated Managed Objects (KMIP 2.1 §4.52). Set by the server; not modifiable by client.
     RotateLatest(bool),
 
-    /// The Rotate Name attribute specifies the name of the rotation. This attribute
-    /// SHALL be used to specify the algorithm and/or template to be used for the
-    /// rotation.
-    RotateName(String),
+    /// The Rotate Name attribute identifies a set of managed objects that have been
+    /// rotated ([KMIP 2.1], Section 4.53, "Rotate Name").
+    RotateName(RotateName),
 
     /// The Rotate Offset attribute specifies the time offset between the Creation
     /// Date and the Rotation Date of a Managed Cryptographic Object, measured in

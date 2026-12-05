@@ -1590,7 +1590,7 @@ mod tests {
             None,
         )?;
         create.attributes.unique_identifier = Some(name.clone().into());
-        create.attributes.rotate_name = Some(name.clone());
+        create.attributes.rotate_name = Some(name.clone().into());
         create.attributes.cryptographic_parameters = Some(cbc.clone());
         kms.create(create, &user).await?;
         let encrypted = kms

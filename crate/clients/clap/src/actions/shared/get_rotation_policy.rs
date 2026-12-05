@@ -40,7 +40,10 @@ impl GetRotationPolicyAction {
         let offset = attrs
             .rotate_offset
             .map_or_else(|| "not set".to_owned(), |v| v.to_string());
-        let name = attrs.rotate_name.as_deref().unwrap_or("not set");
+        let name = attrs.rotate_name.as_ref().map_or(
+            "not set",
+            cosmian_kmip::kmip_2_1::kmip_types::RotateName::as_str,
+        );
         let generation = attrs
             .rotate_generation
             .map_or_else(|| "not set".to_owned(), |v| v.to_string());

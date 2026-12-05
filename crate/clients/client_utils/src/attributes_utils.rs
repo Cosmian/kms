@@ -682,7 +682,7 @@ pub fn build_selected_attribute(
                 .map_err(|e| UtilsError::Default(e.to_string()))?;
             Attribute::RotateInterval(v)
         }
-        "rotate_name" => Attribute::RotateName(attribute_value),
+        "rotate_name" => Attribute::RotateName(attribute_value.into()),
         "rotate_offset" => {
             let v = attribute_value
                 .parse::<i64>()

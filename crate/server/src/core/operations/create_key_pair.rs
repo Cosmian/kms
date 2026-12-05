@@ -40,7 +40,10 @@ use crate::{
     kms_bail,
     result::KResult,
 };
-use super::{attributes::policy::reject_hsm_rotation_attributes, key_ops::ObjectLifecycleExt};
+use super::{
+    attributes::policy::{check_attributes_rotate_name_type, reject_hsm_rotation_attributes},
+    key_ops::ObjectLifecycleExt,
+};
 
 pub(crate) async fn create_key_pair(
     kms: &KMS,
@@ -64,6 +67,7 @@ pub(crate) async fn create_key_pair(
     .flatten()
     {
         super::attributes::policy::reject_server_vendor_attributes(attrs)?;
+        check_attributes_rotate_name_type("CreateKeyPair", attrs)?;
     }
 
     // generate uids and create the key pair and tags

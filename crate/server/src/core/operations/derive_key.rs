@@ -75,6 +75,7 @@ pub(crate) async fn derive_key(
     user: &UserId,
 ) -> KResult<DeriveKeyResponse> {
     kms.enforce_create_permission(user).await?;
+    super::attributes::policy::check_attributes_rotate_name_type("DeriveKey", &request.attributes)?;
     debug!("DeriveKey operation starting");
     match request.derivation_method {
         DerivationMethod::PBKDF2 | DerivationMethod::HKDF => {

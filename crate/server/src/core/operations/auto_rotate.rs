@@ -1426,7 +1426,7 @@ mod tests {
             .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?
             .expect("certificate must exist after Certify");
         let mut attrs = owm.attributes().clone();
-        attrs.rotate_name = Some(cert_id.clone()); // keyset name = cert UID (gen 0 invariant)
+        attrs.rotate_name = Some(cert_id.clone().into()); // keyset name = cert UID (gen 0 invariant)
         attrs.rotate_automatic = Some(true);
         attrs.rotate_interval = Some(3600); // 1 hour
         attrs.initial_date = Some(now - time::Duration::hours(2)); // overdue
@@ -1474,7 +1474,10 @@ mod tests {
             .expect("gen-1 cert must exist");
         let gen1_attrs = gen1_owm.attributes();
         assert_eq!(
-            gen1_attrs.rotate_name.as_deref(),
+            gen1_attrs
+                .rotate_name
+                .as_ref()
+                .map(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::as_str),
             Some(cert_id.as_str()),
             "gen-1 cert must inherit rotate_name"
         );

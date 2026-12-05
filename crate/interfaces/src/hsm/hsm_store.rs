@@ -19,6 +19,7 @@ use cosmian_kmip::{
         kmip_objects::{Object, ObjectType, PrivateKey, PublicKey, SymmetricKey},
         kmip_types::{
             CryptographicAlgorithm, CryptographicDomainParameters, KeyFormatType, RecommendedCurve,
+            RotateName,
         },
     },
 };
@@ -191,6 +192,7 @@ impl HsmStore {
         };
         let key_size_filter = search_attributes.get_cryptographic_length();
         let requested_tags = search_attributes.get_tags(vendor_id);
+        let rotate_name_filter = search_attributes.rotate_name.take();
         let key_id_filter = match search_attributes.unique_identifier {
             Some(unique_identifier) => {
                 let Some(str) = unique_identifier.as_str() else {
@@ -208,6 +210,9 @@ impl HsmStore {
                     || meta.is_some_and(|m| requested_tags.is_subset(&m.tags)))
                 && key_size_filter
                     .is_none_or(|size| meta.is_some_and(|m| m.key_length_in_bits == size))
+                && rotate_name_filter.as_ref().is_none_or(|rn| {
+                    meta.and_then(|m| m.rotate_name.as_deref()) == Some(rn.as_str())
+                })
         };
 
         if let Some(granted) = &options.hsm_granted_uids {
@@ -358,7 +363,7 @@ impl ObjectsStore for HsmStore {
                         }
                     }
                     let attrs = owm.attributes_mut();
-                    attrs.rotate_name = meta.rotate_name;
+                    attrs.rotate_name = meta.rotate_name.map(RotateName::text);
                     attrs.rotate_generation = meta.rotate_generation;
                     // Reconstruct rotate_interval from CKA_START_DATE / CKA_END_DATE.
                     // HsmStore::update_object is a no-op for KMIP attributes so there is
@@ -1379,7 +1384,7 @@ fn build_sensitive_stub_attributes(meta: &KeyMetadata) -> Attributes {
         key_format_type: Some(key_format_type),
         cryptographic_domain_parameters: meta.curve.map(ec_domain_parameters_for_curve),
         sensitive: Some(meta.sensitive),
-        rotate_name: meta.rotate_name.clone(),
+        rotate_name: meta.rotate_name.as_deref().map(RotateName::text),
         rotate_generation: meta.rotate_generation,
         rotate_date: rotation.map(|(date, _)| date),
         rotate_interval: rotation.map(|(_, interval)| interval),
@@ -1534,7 +1539,7 @@ fn build_sensitive_stub_object(meta: &KeyMetadata) -> Object {
 /// Used by `find_by_rotate_name` to return `rotate_name`/`generation`/`latest` to callers.
 fn build_keyset_attributes(meta: &KeyMetadata) -> Attributes {
     let mut attrs = build_find_attributes(&Some(meta.clone()), HsmObjectFilter::Any);
-    attrs.rotate_name.clone_from(&meta.rotate_name);
+    attrs.rotate_name = meta.rotate_name.as_deref().map(RotateName::text);
     attrs.rotate_generation = meta.rotate_generation;
     attrs
 }
@@ -3323,7 +3328,7 @@ mod characterization_tests {
     use cosmian_kmip::kmip_2_1::{
         kmip_attributes::Attributes,
         kmip_objects::ObjectType,
-        kmip_types::{CryptographicAlgorithm, KeyFormatType, RecommendedCurve},
+        kmip_types::{CryptographicAlgorithm, KeyFormatType, RecommendedCurve, RotateName},
     };
 
     use super::{HsmStore, build_find_attributes, build_keyset_attributes, tests::MockHsm};
@@ -3634,7 +3639,10 @@ mod characterization_tests {
         meta.rotate_name = Some("my-keyset".to_owned());
         meta.rotate_generation = Some(7);
         let attrs = build_keyset_attributes(&meta);
-        assert_eq!(attrs.rotate_name.as_deref(), Some("my-keyset"));
+        assert_eq!(
+            attrs.rotate_name.as_ref().map(RotateName::as_str),
+            Some("my-keyset")
+        );
         assert_eq!(attrs.rotate_generation, Some(7));
         assert_eq!(attrs.cryptographic_length, Some(256));
         assert_eq!(
@@ -3807,7 +3815,10 @@ mod characterization_tests {
         assert_eq!(results.len(), 1);
         let (uid, attrs) = results.first().unwrap();
         assert_eq!(uid, "hsm::4::a");
-        assert_eq!(attrs.rotate_name.as_deref(), Some("rot"));
+        assert_eq!(
+            attrs.rotate_name.as_ref().map(RotateName::as_str),
+            Some("rot")
+        );
         assert_eq!(attrs.rotate_generation, Some(2));
         assert_eq!(attrs.cryptographic_length, Some(256));
         assert_eq!(
@@ -3869,7 +3880,10 @@ mod characterization_tests {
         assert_eq!(results.len(), 1);
         let (uid, attrs) = results.first().unwrap();
         assert_eq!(uid, "hsm::5::x");
-        assert_eq!(attrs.rotate_name.as_deref(), Some("hsm::5::keyset"));
+        assert_eq!(
+            attrs.rotate_name.as_ref().map(RotateName::as_str),
+            Some("hsm::5::keyset")
+        );
         assert_eq!(attrs.rotate_generation, Some(1));
         assert_eq!(attrs.cryptographic_length, Some(128));
     }
@@ -3922,5 +3936,34 @@ mod characterization_tests {
         .into_iter()
         .collect();
         assert_eq!(due, expected);
+    }
+
+    #[tokio::test]
+    async fn find_filters_by_rotate_name() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_available_slot_list()
+            .returning(|| Ok(vec![0]));
+        mock.expect_find()
+            .returning(|_, _| Ok(vec![b"k1".to_vec(), b"k2".to_vec(), b"k3".to_vec()]));
+        mock.expect_get_key_metadata().returning(|_, id| {
+            let mut meta = metadata(KeyType::AesKey, 256, None);
+            if id == b"k1" {
+                meta.rotate_name = Some("hsm::0::k1".to_owned());
+            } else if id == b"k2" {
+                meta.rotate_name = Some("hsm::0::k2".to_owned());
+            }
+            Ok(Some(meta))
+        });
+
+        let search = Attributes {
+            rotate_name: Some(RotateName::text("hsm::0::k1")),
+            ..Attributes::default()
+        };
+        let found = store(mock)
+            .find_all(Some(&search), None, "cosmian")
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "hsm::0::k1");
     }
 }

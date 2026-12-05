@@ -56,6 +56,9 @@ pub(crate) async fn create_split_key(
 ) -> KResult<CreateSplitKeyResponse> {
     trace!("CreateSplitKey request");
     KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
+    if let Some(attrs) = &request.attributes {
+        super::attributes::policy::check_attributes_rotate_name_type("CreateSplitKey", attrs)?;
+    }
 
     // Prime Field Size is only meaningful for polynomial prime-field sharing, which is not
     // implemented: reject it whenever present rather than silently ignoring it.
