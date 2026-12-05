@@ -23,6 +23,44 @@ mod tests;
 
 use crate::{error::KmsError, result::KResultHelper};
 
+/// Protected server-managed system tag stamped on AWS XKS keys.
+pub(crate) const AWS_XKS_SYSTEM_TAG: &str = "_aws_xks";
+
+/// Unprivileged legacy discovery alias kept alongside [`AWS_XKS_SYSTEM_TAG`] for
+/// compatibility with existing operator `Locate` scripts. Never trusted for access grants.
+pub(crate) const AWS_XKS_LEGACY_TAG: &str = "aws-xks";
+
+/// Return `true` when `owm` is an AES-256 symmetric key (the only key shape AWS XKS uses).
+pub(crate) fn is_aes_256_symmetric_key(
+    owm: &cosmian_kms_server_database::reexport::cosmian_kms_interfaces::ObjectWithMetadata,
+) -> bool {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_objects::ObjectType, kmip_types::CryptographicAlgorithm,
+    };
+
+    owm.object().object_type() == ObjectType::SymmetricKey
+        && owm.attributes().cryptographic_algorithm == Some(CryptographicAlgorithm::AES)
+        && owm.attributes().cryptographic_length == Some(256)
+}
+
+/// Idempotently add [`AWS_XKS_SYSTEM_TAG`] to `uid` through the version-checked
+/// [`crate::core::KMS::update_tags`], so concurrent writes or existing tags are never clobbered.
+///
+/// Returns `Ok(true)` when the tag was added, `Ok(false)` when it was already present or the
+/// object does not exist.
+pub(crate) async fn stamp_aws_xks_tag(
+    kms: &crate::core::KMS,
+    uid: &str,
+) -> crate::result::KResult<bool> {
+    let mut added = false;
+    kms.update_tags(uid, |tags| {
+        added = tags.insert(AWS_XKS_SYSTEM_TAG.to_owned());
+        added
+    })
+    .await?;
+    Ok(added)
+}
+
 /// Reserved KMS identity under which every AWS XKS operation is executed.
 ///
 /// The AWS XKS proxy authenticates the caller (AWS KMS) through the shared `SigV4` secret in

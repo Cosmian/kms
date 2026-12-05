@@ -48,7 +48,7 @@ pub(crate) use attributes::{
 pub(crate) use auto_rotate::{dispatch_renewal_warnings, run_auto_rotation};
 pub(crate) use certify::certify;
 pub(crate) use check::check;
-pub(crate) use create::create;
+pub(crate) use create::{create, create_with_system_tags};
 pub(crate) use create_key_pair::create_key_pair;
 pub(crate) use create_split_key::create_split_key;
 pub(crate) use decrypt::{DecryptOp, decrypt};
