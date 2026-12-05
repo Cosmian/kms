@@ -3,13 +3,10 @@ use cosmian_crypto_core::{
     Aes256Gcm, Dem, FixedSizeCBytes, Instantiable, Nonce, SymmetricKey,
     bytes_ser_de::{Deserializer, Serializable, Serializer},
 };
-use cosmian_kmip::{
-    LenDisplay,
-    kmip_2_1::{
-        kmip_objects::Object,
-        kmip_operations::{Decrypt, DecryptResponse},
-        kmip_types::{CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier},
-    },
+use cosmian_kmip::kmip_2_1::{
+    kmip_objects::Object,
+    kmip_operations::{Decrypt, DecryptResponse},
+    kmip_types::{CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier},
 };
 use cosmian_logger::{debug, trace};
 use zeroize::Zeroizing;
@@ -57,7 +54,7 @@ impl CovercryptDecryption {
         ad: Option<&[u8]>,
         usk: &UserSecretKey,
     ) -> CryptoResult<Zeroizing<Vec<u8>>> {
-        trace!("decrypt: ad: {}", ad.len_display());
+        trace!("decrypt: ad: {ad:?}");
 
         let mut de = Deserializer::new(encrypted_bytes);
 
@@ -129,6 +126,12 @@ impl CovercryptDecryption {
 
         for _ in 0..nb_chunks {
             let ctx = de.read_vec_as_ref()?;
+            // TODO: the encapsulation is opened each time here while its
+            // bulk-encrypt counterpart associates the same encapsulation to
+            // each DEM ciphertext. This incurs a significant performance
+            // penalty and must be addressed. However, since the Covercrypt bulk
+            // data system must be replaced by the generic one, I propose to
+            // deal with both issues at once in a later time.
             let ptx = self.single_decrypt(ctx, ad, usk)?;
             ser.write_vec(&ptx)?;
         }
@@ -156,26 +159,20 @@ impl DecryptionSystem for CovercryptDecryption {
         {
             self.bulk_decrypt(
                 ctx.as_slice(),
-                request
-                    .authenticated_encryption_additional_data
-                    .as_deref()
-                    .map(Vec::as_slice),
+                request.authenticated_encryption_additional_data.as_deref(),
                 &usk,
             )?
         } else {
             self.single_decrypt(
                 ctx.as_slice(),
-                request
-                    .authenticated_encryption_additional_data
-                    .as_deref()
-                    .map(Vec::as_slice),
+                request.authenticated_encryption_additional_data.as_deref(),
                 &usk,
             )?
         };
 
         Ok(DecryptResponse {
             unique_identifier: UniqueIdentifier::TextString(self.usk_uid.clone()),
-            data: Some(ptx.into()),
+            data: Some(ptx),
             correlation_value: None,
         })
     }

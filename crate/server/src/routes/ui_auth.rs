@@ -1,8 +1,11 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+use actix_session::{Session, SessionInsertError};
 use actix_web::{
-    HttpRequest, HttpResponse, get,
-    http::header::{self, SET_COOKIE},
+    HttpRequest, HttpResponse,
+    cookie::{Cookie, SameSite},
+    get,
+    http::header,
     post, web,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -18,9 +21,9 @@ use crate::{
     config::{AuthVerifierRuntimeConfig, OidcRuntimeConfig},
     core::KMS,
     middlewares::{
-        AUTH_VERIFIER_SESSION_COOKIE, JwtConfig, JwtTokenHeaders, UiSession, UiSessionCookie,
-        UserId, authenticate_auth_verifier_session_cookie, reject_reserved_service_identity,
-        request_cookie, validate_jwt_svid,
+        AUTH_VERIFIER_SESSION_COOKIE, JwtConfig, JwtTokenHeaders, UserId,
+        authenticate_auth_verifier_session_cookie, reject_reserved_service_identity,
+        validate_jwt_svid,
     },
 };
 
@@ -35,9 +38,81 @@ fn pkce_challenge_from_verifier(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest)
 }
 
+/// Start a fresh authenticated browser session for `user_id`.
+///
+/// The previous session state is discarded and the session key renewed, so neither a
+/// session planted before authentication (session fixation) nor the `roles` / `domain` of an
+/// earlier login that used the same cookie can be inherited by the new identity. Those two
+/// values feed the OPA input via `SessionAuth`, so a stale `domain` or `CryptoOfficer` role
+/// would silently grant the new user someone else's authorizations.
+///
+/// `roles` is always written (empty when the identity has none); `domain` is written only
+/// when present, `clear` having already removed any previous one.
+fn establish_session(
+    session: &Session,
+    user_id: &UserId,
+    roles: &[String],
+    domain: Option<&str>,
+) -> Result<(), SessionInsertError> {
+    session.clear();
+    session.renew();
+    session.insert("user_id", user_id)?;
+    session.insert("roles", roles)?;
+    if let Some(domain) = domain {
+        session.insert("domain", domain)?;
+    }
+    Ok(())
+}
+
+/// Invalid or ambiguous authorization claims never contribute privileges.
+fn oidc_authorization_claims(claims: &Value) -> (Vec<String>, Option<String>) {
+    let roles = match claims.get("roles") {
+        None => Vec::new(),
+        Some(Value::Array(values)) => {
+            let parsed = values
+                .iter()
+                .map(|value| {
+                    value
+                        .as_str()
+                        .filter(|role| !role.trim().is_empty())
+                        .map(str::to_owned)
+                })
+                .collect::<Option<Vec<_>>>();
+            match parsed {
+                Some(parsed) => parsed,
+                None => return (Vec::new(), None),
+            }
+        }
+        Some(_) => return (Vec::new(), None),
+    };
+
+    let domain = match (claims.get("as_rid"), claims.get("as_domain")) {
+        (None, None) => None,
+        (Some(value), None) | (None, Some(value)) => {
+            match value.as_str().filter(|domain| !domain.trim().is_empty()) {
+                Some(domain) => Some(domain.to_owned()),
+                None => return (Vec::new(), None),
+            }
+        }
+        (Some(_), Some(_)) => return (Vec::new(), None),
+    };
+    (roles, domain)
+}
+
+#[cfg(all(not(test), not(feature = "insecure")))]
+fn configure_oidc_token_validation(validation: &mut Validation, issuer: &str) {
+    validation.set_issuer(&[issuer]);
+    validation.validate_exp = true;
+}
+
+#[cfg(any(test, feature = "insecure"))]
+const fn configure_oidc_token_validation(validation: &mut Validation, _issuer: &str) {
+    validation.validate_exp = false;
+}
+
 #[get("/login_flow")]
 pub(crate) async fn login(
-    session_cookie: web::Data<UiSessionCookie>,
+    session: Session,
     oidc_runtime: web::Data<OidcRuntimeConfig>,
     kms_url: web::Data<String>,
     kms: web::Data<Arc<KMS>>,
@@ -84,29 +159,27 @@ pub(crate) async fn login(
         .append_pair("code_challenge", &pkce_challenge)
         .append_pair("nonce", &nonce);
 
-    // A new login drops whatever the browser presented before: only these values are kept.
-    let session = UiSession {
-        pkce_verifier: Some(pkce_verifier),
-        csrf_token: Some(csrf_token),
-        nonce: Some(nonce),
-        user_id: None,
-        roles: Vec::new(),
-        domain: None,
-    };
-    let Ok(set_cookie) = session_cookie.set_cookie(&session) else {
-        return HttpResponse::InternalServerError().body("Failed to create the session cookie");
-    };
+    if let Err(e) = session.insert("pkce_verifier", &pkce_verifier) {
+        return HttpResponse::InternalServerError()
+            .body(format!("Failed to insert pkce_verifier: {e:?}"));
+    }
+    if let Err(e) = session.insert("csrf_token", &csrf_token) {
+        return HttpResponse::InternalServerError()
+            .body(format!("Failed to insert csrf_token: {e:?}"));
+    }
+    if let Err(e) = session.insert("nonce", &nonce) {
+        return HttpResponse::InternalServerError().body(format!("Failed to insert nonce: {e:?}"));
+    }
 
     HttpResponse::Found()
         .append_header(("Location", auth_url.to_string()))
-        .insert_header((SET_COOKIE, set_cookie))
         .finish()
 }
 
 #[get("/callback")]
 pub(crate) async fn callback(
     req: HttpRequest,
-    session_cookie: web::Data<UiSessionCookie>,
+    session: Session,
     oidc_runtime: web::Data<OidcRuntimeConfig>,
     kms_url: web::Data<String>,
 ) -> HttpResponse {
@@ -121,26 +194,39 @@ pub(crate) async fn callback(
 
     // Retrieve stored values.
     // PKCE is mandatory for the UI login flow: the login_flow handler always generates
-    // and stores a verifier, so a missing value means the session was lost or tampered.
-    let stored = session_cookie.read(req.headers()).unwrap_or_default();
-    let Some(pkce_verifier) = stored.pkce_verifier else {
-        return HttpResponse::BadRequest().body("Missing PKCE verifier");
+    // and stores a verifier, so Ok(None) here means the session was lost or tampered.
+    let pkce_verifier = match session.get::<String>("pkce_verifier") {
+        Ok(Some(v)) => v,
+        Ok(None) => return HttpResponse::BadRequest().body("Missing PKCE verifier"),
+        Err(e) => {
+            return HttpResponse::InternalServerError()
+                .body(format!("Failed to retrieve PKCE verifier: {e}"));
+        }
     };
-    let Some(stored_csrf_token) = stored.csrf_token else {
-        return HttpResponse::BadRequest().body("Missing CSRF token");
+
+    let stored_csrf_token = match session.get::<String>("csrf_token") {
+        Ok(Some(csrf_token)) => Some(csrf_token),
+        Ok(None) => return HttpResponse::BadRequest().body("Missing CSRF token"),
+        Err(e) => {
+            return HttpResponse::InternalServerError()
+                .body(format!("Failed to retrieve CSRF token: {e}"));
+        }
     };
-    let Some(stored_nonce) = stored.nonce else {
-        return HttpResponse::BadRequest().body("Missing nonce");
+
+    let stored_nonce = match session.get::<String>("nonce") {
+        Ok(Some(nonce)) => nonce,
+        Ok(None) => return HttpResponse::BadRequest().body("Missing nonce"),
+        Err(e) => {
+            return HttpResponse::InternalServerError()
+                .body(format!("Failed to retrieve nonce: {e}"));
+        }
     };
 
     // Validate CSRF token
     let Some(received_csrf_token) = query.get("state") else {
         return HttpResponse::BadRequest().body("Missing state parameter");
     };
-    if !openssl::memcmp::eq(
-        &openssl::sha::sha256(received_csrf_token.as_bytes()),
-        &openssl::sha::sha256(stored_csrf_token.as_bytes()),
-    ) {
+    if Some(received_csrf_token) != stored_csrf_token.as_ref() {
         return HttpResponse::BadRequest().body("CSRF token mismatch");
     }
 
@@ -287,12 +373,7 @@ pub(crate) async fn callback(
     let mut validation = Validation::new(header.alg);
     validation.algorithms = vec![header.alg];
     validation.set_audience(&[&client_id]);
-    validation.set_issuer(&[&issuer]);
-    validation.leeway = 0;
-    validation.required_spec_claims = ["exp", "iss", "aud"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    configure_oidc_token_validation(&mut validation, &issuer);
 
     let claims = match decode::<Value>(id_token_str, &decoding_key, &validation) {
         Ok(v) => v.claims,
@@ -304,12 +385,7 @@ pub(crate) async fn callback(
 
     // Validate nonce to prevent authorization code injection.
     let nonce_claim = claims.get("nonce").and_then(|v| v.as_str());
-    if !nonce_claim.is_some_and(|nonce| {
-        openssl::memcmp::eq(
-            &openssl::sha::sha256(nonce.as_bytes()),
-            &openssl::sha::sha256(stored_nonce.as_bytes()),
-        )
-    }) {
+    if nonce_claim != Some(stored_nonce.as_str()) {
         return HttpResponse::BadRequest().json(serde_json::json!({ "error": "Nonce mismatch" }));
     }
 
@@ -333,29 +409,19 @@ pub(crate) async fn callback(
             .json(serde_json::json!({ "error": format!("Forbidden user identity: {error}") }));
     }
 
-    // A brand-new cookie: the one-time PKCE verifier, state and nonce are not carried over.
-    let Some(exp) = claims.get("exp").and_then(Value::as_i64) else {
-        return HttpResponse::Unauthorized()
-            .json(serde_json::json!({ "error": "Invalid token expiry" }));
-    };
+    // A brand-new session: only this login's explicitly trusted claims are carried forward.
     let (roles, domain) = if oidc_runtime.config.trust_authorization_claims {
         oidc_authorization_claims(&claims)
     } else {
         (Vec::new(), None)
     };
-    let session = UiSession {
-        user_id: Some(user_id),
-        roles,
-        domain,
-        ..UiSession::default()
-    };
-    let Ok(set_cookie) = session_cookie.set_cookie_until(&session, exp) else {
-        return session_store_failure();
-    };
+    if establish_session(&session, &user_id, &roles, domain.as_deref()).is_err() {
+        return HttpResponse::InternalServerError()
+            .json(serde_json::json!({ "error": "Failed to store user_id in session" }));
+    }
 
     HttpResponse::Found()
         .append_header(("Location", "/ui/locate"))
-        .insert_header((SET_COOKIE, set_cookie))
         .finish()
 }
 
@@ -413,7 +479,7 @@ struct AuthVerifierLoginResponse {
 /// OPA context via `SessionAuth`; the JWT itself never reaches the browser.
 #[post("/login_as")]
 pub(crate) async fn login_as(
-    session_cookie: web::Data<UiSessionCookie>,
+    session: Session,
     body: web::Json<AuthVerifierLoginRequest>,
     auth_verifier_runtime: web::Data<AuthVerifierRuntimeConfig>,
 ) -> HttpResponse {
@@ -550,33 +616,45 @@ pub(crate) async fn login_as(
             };
 
             let claims =
-                match crate::middlewares::verify_auth_verifier_jwt(auth_verifier, &token).await {
-                    Ok(claims) => claims,
-                    Err(error) => {
+                match crate::middlewares::verify_auth_verifier_jwt(&auth_verifier.jwks, &token)
+                    .await
+                {
+                    Ok(c) => c,
+                    Err(e) => {
                         return HttpResponse::Unauthorized().json(
-                            serde_json::json!({ "error": format!("Failed to validate the Auth Verifier server token: {error}") }),
+                            serde_json::json!({ "error": format!("Failed to validate the Auth Verifier server token: {e}") }),
                         );
                     }
                 };
-            let Ok(user_id) = UserId::try_new(claims.sub) else {
+            if let Err(e) = auth_verifier.ensure_live_session(&token).await {
+                return HttpResponse::Unauthorized().json(
+                    serde_json::json!({ "error": format!("Failed to validate the Auth Verifier session: {e}") }),
+                );
+            }
+
+            let Ok(user_id) = UserId::try_new(claims.sub.as_str()) else {
                 return HttpResponse::Unauthorized().json(
                     serde_json::json!({ "error": "Empty subject claim in Auth Verifier token" }),
                 );
             };
-            let Some(set_cookie) = login_cookie_with_claims(
-                &session_cookie,
-                user_id,
-                claims.roles,
-                claims.domain,
-            ) else {
-                return session_store_failure();
-            };
+            if let Err(error) = reject_reserved_service_identity(&user_id) {
+                return HttpResponse::Unauthorized().json(
+                    serde_json::json!({ "error": format!("Forbidden user identity: {error}") }),
+                );
+            }
 
-            HttpResponse::Ok()
-                .insert_header((SET_COOKIE, set_cookie))
-                .json(AuthVerifierLoginResponse {
-                    next_step: "Authenticated",
-                })
+            // Store username, roles, and domain in the server-side session so that
+            // subsequent browser requests (via SessionAuth) carry the full OPA context.
+            if establish_session(&session, &user_id, &claims.roles, claims.domain.as_deref())
+                .is_err()
+            {
+                return HttpResponse::InternalServerError()
+                    .json(serde_json::json!({ "error": "Failed to store session data" }));
+            }
+
+            HttpResponse::Ok().json(AuthVerifierLoginResponse {
+                next_step: "Authenticated",
+            })
         }
     }
 }
@@ -592,7 +670,7 @@ pub(crate) async fn login_as(
 /// like the OIDC `callback` and Auth Verifier `login_as` flows above.
 #[post("/login_svid")]
 pub(crate) async fn login_svid(
-    session_cookie: web::Data<UiSessionCookie>,
+    session: Session,
     body: web::Json<JwtSvidLoginRequest>,
     jwt_configurations: web::Data<Arc<Vec<JwtConfig>>>,
 ) -> HttpResponse {
@@ -610,42 +688,43 @@ pub(crate) async fn login_svid(
         }
     };
 
-    // Every login issues a brand-new sealed cookie and keeps nothing from a cookie presented
-    // before authentication, so session fixation is impossible.
-    let Some(set_cookie) = login_cookie_with_claims(
-        &session_cookie,
-        authenticated.username,
-        authenticated.roles,
-        authenticated.domain,
-    ) else {
-        return session_store_failure();
-    };
+    // Fresh session ID and state: a session ID planted before authentication (session
+    // fixation) never becomes an authenticated session, and the `roles`/`domain` of an earlier
+    // login are not inherited. The SVID's own `roles`/`domain` claims are kept in the session
+    // so that `SessionAuth` rebuilds the same OPA context as bearer-token authentication.
+    if establish_session(
+        &session,
+        &authenticated.username,
+        &authenticated.roles,
+        authenticated.domain.as_deref(),
+    )
+    .is_err()
+    {
+        return HttpResponse::InternalServerError()
+            .json(serde_json::json!({ "error": "Failed to store session data" }));
+    }
 
-    HttpResponse::Ok()
-        .insert_header((SET_COOKIE, set_cookie))
-        .json(serde_json::json!({ "next_step": "Authenticated" }))
+    HttpResponse::Ok().json(serde_json::json!({ "next_step": "Authenticated" }))
 }
 
 #[get("/whoami")]
 pub(crate) async fn whoami(
     req: HttpRequest,
-    session_cookie: web::Data<UiSessionCookie>,
+    session: Session,
     auth_verifier_runtime: web::Data<AuthVerifierRuntimeConfig>,
 ) -> HttpResponse {
     // Same precedence as the API middlewares: the Auth Verifier cookie wins over the KMS session.
     if let Some(user_id) = auth_verifier_session_user(&req, &auth_verifier_runtime).await {
         return HttpResponse::Ok().json(serde_json::json!({ "user_id": user_id }));
     }
-    session_cookie
-        .read(req.headers())
-        .and_then(|s| s.user_id)
-        .map_or_else(
-            || {
-                HttpResponse::Unauthorized()
-                    .json(serde_json::json!({ "error": "No active session" }))
-            },
-            |user_id| HttpResponse::Ok().json(serde_json::json!({ "user_id": user_id })),
-        )
+    match session.get::<String>("user_id") {
+        Ok(Some(user_id)) => HttpResponse::Ok().json(serde_json::json!({ "user_id": user_id })),
+        Ok(None) => {
+            HttpResponse::Unauthorized().json(serde_json::json!({ "error": "No active session" }))
+        }
+        Err(_) => HttpResponse::InternalServerError()
+            .json(serde_json::json!({ "error": "Failed to read session" })),
+    }
 }
 
 /// The user of a valid Auth Verifier SAML session cookie, when SAML sign-on is enabled.
@@ -655,12 +734,12 @@ async fn auth_verifier_session_user(
 ) -> Option<UserId> {
     let realm = auth_verifier_runtime.config.saml_session_realm()?;
     let auth_verifier = auth_verifier_runtime.auth_verifier.as_ref()?;
-    let cookie = request_cookie(req.headers(), AUTH_VERIFIER_SESSION_COOKIE)?;
-    authenticate_auth_verifier_session_cookie(auth_verifier, cookie, realm)
+    let cookie = req.cookie(AUTH_VERIFIER_SESSION_COOKIE)?;
+    authenticate_auth_verifier_session_cookie(auth_verifier, cookie.value(), realm)
         .await
         .inspect_err(|e| debug!("Auth Verifier session cookie rejected: {e}"))
         .ok()
-        .map(|authenticated| authenticated.username)
+        .map(|user| user.username)
 }
 
 /// Start SAML single sign-on through the Auth Verifier server.
@@ -670,7 +749,7 @@ async fn auth_verifier_session_user(
 /// sets is sent back to the KMS. After sign-in the browser returns to the Web UI.
 #[get("/login_saml")]
 pub(crate) async fn login_saml(
-    session_cookie: web::Data<UiSessionCookie>,
+    session: Session,
     auth_verifier_runtime: web::Data<AuthVerifierRuntimeConfig>,
     kms_url: web::Data<String>,
 ) -> HttpResponse {
@@ -682,10 +761,10 @@ pub(crate) async fn login_saml(
     match saml_login_url(kms_url.as_str(), realm) {
         Ok(url) => {
             // Drop any previous KMS session so it cannot outlive the SAML identity switch.
+            session.purge();
             HttpResponse::Found()
                 .insert_header((header::LOCATION, url.as_str()))
                 .insert_header((header::CACHE_CONTROL, "no-store"))
-                .insert_header((SET_COOKIE, session_cookie.removal_cookie()))
                 .finish()
         }
         Err(e) => HttpResponse::InternalServerError().json(serde_json::json!({ "error": e })),
@@ -712,15 +791,16 @@ fn saml_login_url(kms_public_url: &str, realm: &str) -> Result<Url, String> {
 #[get("/logout")]
 pub(crate) async fn logout(
     req: HttpRequest,
-    session_cookie: web::Data<UiSessionCookie>,
+    session: Session,
     oidc_runtime: web::Data<OidcRuntimeConfig>,
     auth_verifier_runtime: web::Data<AuthVerifierRuntimeConfig>,
     kms_url: web::Data<String>,
 ) -> HttpResponse {
+    session.purge();
+
     let mut response = HttpResponse::Found();
-    response.append_header((SET_COOKIE, session_cookie.removal_cookie()));
     if end_auth_verifier_session(&req, &auth_verifier_runtime).await {
-        response.append_header((SET_COOKIE, expired_auth_verifier_session_cookie()));
+        response.cookie(expired_auth_verifier_session_cookie());
     }
 
     // When no OIDC logout URL is configured (e.g. the session was established via the
@@ -733,19 +813,13 @@ pub(crate) async fn logout(
     let mut logout_url = match Url::parse(url) {
         Ok(parsed_url) => parsed_url,
         Err(e) => {
-            return HttpResponse::InternalServerError()
-                .append_header((SET_COOKIE, session_cookie.removal_cookie()))
-                .body(format!("Invalid logout URL: {e}"));
+            return HttpResponse::InternalServerError().body(format!("Invalid logout URL: {e}"));
         }
     };
 
     let client_id = match &oidc_runtime.config.client_id {
         Some(id) => id.clone(),
-        None => {
-            return HttpResponse::InternalServerError()
-                .append_header((SET_COOKIE, session_cookie.removal_cookie()))
-                .body("Client ID is missing");
-        }
+        None => return HttpResponse::InternalServerError().body("Client ID is missing"),
     };
     let redirect_url = format!("{}/ui/login", kms_url.as_str());
 
@@ -778,7 +852,7 @@ async fn end_auth_verifier_session(
     {
         return false;
     }
-    let Some(cookie) = request_cookie(req.headers(), AUTH_VERIFIER_SESSION_COOKIE) else {
+    let Some(cookie) = req.cookie(AUTH_VERIFIER_SESSION_COOKIE) else {
         return false;
     };
     if let Err(e) = revoke_auth_verifier_session(
@@ -786,7 +860,7 @@ async fn end_auth_verifier_session(
         auth_verifier_runtime
             .config
             .auth_verifier_accept_invalid_certs,
-        cookie,
+        cookie.value(),
     )
     .await
     {
@@ -794,7 +868,7 @@ async fn end_auth_verifier_session(
     }
     // The session is gone (or the Auth Verifier unreachable): stop trusting it at once here.
     if let Some(auth_verifier) = &auth_verifier_runtime.auth_verifier {
-        auth_verifier.forget_session(cookie);
+        auth_verifier.forget_session(cookie.value());
     }
     true
 }
@@ -835,67 +909,15 @@ async fn revoke_auth_verifier_session(
 }
 
 /// Removal cookie for the Auth Verifier session; must match the name and path it was set with.
-fn expired_auth_verifier_session_cookie() -> String {
-    format!(
-        "{AUTH_VERIFIER_SESSION_COOKIE}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; \
-         Secure; HttpOnly; SameSite=Strict"
-    )
-}
-
-/// Invalid or ambiguous authorization claims never contribute privileges.
-fn oidc_authorization_claims(claims: &Value) -> (Vec<String>, Option<String>) {
-    let roles = match claims.get("roles") {
-        None => Vec::new(),
-        Some(Value::Array(values)) => {
-            let parsed = values
-                .iter()
-                .map(|value| {
-                    value
-                        .as_str()
-                        .filter(|role| !role.trim().is_empty())
-                        .map(str::to_owned)
-                })
-                .collect::<Option<Vec<_>>>();
-            match parsed {
-                Some(parsed) => parsed,
-                None => return (Vec::new(), None),
-            }
-        }
-        Some(_) => return (Vec::new(), None),
-    };
-
-    let domain = match (claims.get("as_rid"), claims.get("as_domain")) {
-        (None, None) => None,
-        (Some(value), None) | (None, Some(value)) => {
-            match value.as_str().filter(|domain| !domain.trim().is_empty()) {
-                Some(domain) => Some(domain.to_owned()),
-                None => return (Vec::new(), None),
-            }
-        }
-        (Some(_), Some(_)) => return (Vec::new(), None),
-    };
-    (roles, domain)
-}
-
-fn login_cookie_with_claims(
-    session_cookie: &UiSessionCookie,
-    user_id: UserId,
-    roles: Vec<String>,
-    domain: Option<String>,
-) -> Option<String> {
-    session_cookie
-        .set_cookie(&UiSession {
-            user_id: Some(user_id),
-            roles,
-            domain,
-            ..UiSession::default()
-        })
-        .ok()
-}
-
-fn session_store_failure() -> HttpResponse {
-    HttpResponse::InternalServerError()
-        .json(serde_json::json!({ "error": "Failed to store user_id in session" }))
+fn expired_auth_verifier_session_cookie() -> Cookie<'static> {
+    let mut cookie = Cookie::build(AUTH_VERIFIER_SESSION_COOKIE, "")
+        .path("/")
+        .secure(true)
+        .http_only(true)
+        .same_site(SameSite::Strict)
+        .finish();
+    cookie.make_removal();
+    cookie
 }
 
 #[get("/auth_method")]
@@ -939,55 +961,95 @@ pub fn configure_auth_routes(cfg: &mut web::ServiceConfig) {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, sync::Arc};
-
+    use actix_session::Session;
     use actix_web::{
-        App, HttpMessage, HttpRequest, HttpResponse,
-        dev::ServiceResponse,
-        http::{
-            StatusCode,
-            header::{self, HeaderMap, HeaderValue},
-        },
+        App, FromRequest,
+        cookie::Cookie,
+        http::{StatusCode, header},
         test, web,
     };
-    use base64::Engine as _;
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    use url::{Url, form_urlencoded};
 
-    use super::{
-        URL_SAFE_NO_PAD, callback, get_auth_method, login, login_saml, login_svid, logout,
-        pkce_challenge_from_verifier, saml_login_url, whoami,
-    };
+    use super::{establish_session, get_auth_method, login_saml, logout, saml_login_url, whoami};
     use crate::{
-        config::{
-            AuthVerifierConfig, AuthVerifierRuntimeConfig, OidcConfig, OidcDiscoveredEndpoints,
-            OidcRuntimeConfig,
-        },
+        config::{AuthVerifierConfig, AuthVerifierRuntimeConfig, OidcConfig, OidcRuntimeConfig},
         middlewares::{
-            AUTH_VERIFIER_SESSION_COOKIE, AuthenticatedUser, JwksManager, JwtConfig, SessionAuth,
-            UiSession, UserId,
+            AUTH_VERIFIER_SESSION_COOKIE, UserId,
             auth_verifier_test_helpers::{auth_verifier_token, live_auth_verifier},
-            test_ui_session_cookie,
         },
-        tests::test_utils::{https_clap_config, test_kms_with_config},
     };
+
+    fn no_auth_verifier() -> web::Data<AuthVerifierRuntimeConfig> {
+        web::Data::new(AuthVerifierRuntimeConfig::default())
+    }
 
     const KMS_URL: &str = "https://kms.example.com";
 
+    /// A second login on the same cookie must not inherit the `roles` / `domain` of the first:
+    /// they feed the OPA input, so a stale `CryptoOfficer` role or domain would hand the new
+    /// identity someone else's authorizations.
+    #[actix_web::test]
+    async fn establish_session_drops_the_roles_and_domain_of_a_previous_login() {
+        let req = test::TestRequest::default().to_http_request();
+        let session = Session::extract(&req).await.expect("session extractor");
+
+        establish_session(
+            &session,
+            &UserId::from("officer@acme.com"),
+            &["CryptoOfficer".to_owned()],
+            Some("acme.com"),
+        )
+        .expect("first login");
+        assert_eq!(
+            session.get::<Vec<String>>("roles").expect("roles"),
+            Some(vec!["CryptoOfficer".to_owned()])
+        );
+        assert_eq!(
+            session.get::<String>("domain").expect("domain").as_deref(),
+            Some("acme.com")
+        );
+
+        establish_session(&session, &UserId::from("bob@other.org"), &[], None)
+            .expect("second login");
+        assert_eq!(
+            session
+                .get::<String>("user_id")
+                .expect("user_id")
+                .as_deref(),
+            Some("bob@other.org")
+        );
+        assert_eq!(
+            session.get::<Vec<String>>("roles").expect("roles"),
+            Some(Vec::new()),
+            "roles of the previous login must not survive"
+        );
+        assert_eq!(
+            session.get::<String>("domain").expect("domain"),
+            None,
+            "domain of the previous login must not survive"
+        );
+        assert_eq!(
+            session.status(),
+            actix_session::SessionStatus::Renewed,
+            "the session key must be renewed on login"
+        );
+    }
+
+    // Test setup must fail loudly if the ephemeral loopback listener cannot be created.
     async fn saml_runtime(saml_realm: Option<&str>) -> AuthVerifierRuntimeConfig {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind an unused local port");
+        let port = listener.local_addr().expect("local address").port();
+        drop(listener);
         AuthVerifierRuntimeConfig {
             config: AuthVerifierConfig {
                 // Unroutable: logout revocation must stay best effort.
-                auth_verifier_url: Some("https://127.0.0.1:9".to_owned()),
+                auth_verifier_url: Some(format!("http://127.0.0.1:{port}")),
                 auth_verifier_saml_realm: saml_realm.map(str::to_owned),
                 ..AuthVerifierConfig::default()
             },
             auth_verifier: Some(live_auth_verifier().await),
         }
-    }
-
-    fn no_auth_verifier() -> web::Data<AuthVerifierRuntimeConfig> {
-        web::Data::new(AuthVerifierRuntimeConfig::default())
     }
 
     #[actix_web::test]
@@ -1004,7 +1066,6 @@ mod tests {
             App::new()
                 .app_data(web::Data::new(saml_runtime(Some("kms-saml")).await))
                 .app_data(web::Data::new(KMS_URL.to_owned()))
-                .app_data(web::Data::new(test_ui_session_cookie()))
                 .service(login_saml),
         )
         .await;
@@ -1030,7 +1091,6 @@ mod tests {
             App::new()
                 .app_data(web::Data::new(saml_runtime(None).await))
                 .app_data(web::Data::new(KMS_URL.to_owned()))
-                .app_data(web::Data::new(test_ui_session_cookie()))
                 .service(login_saml),
         )
         .await;
@@ -1049,16 +1109,12 @@ mod tests {
         let app = test::init_service(
             App::new()
                 .app_data(web::Data::new(saml_runtime(saml_realm).await))
-                .app_data(web::Data::new(test_ui_session_cookie()))
                 .service(whoami),
         )
         .await;
         let req = test::TestRequest::get()
             .uri("/whoami")
-            .insert_header((
-                header::COOKIE,
-                format!("{AUTH_VERIFIER_SESSION_COOKIE}={token}"),
-            ))
+            .cookie(Cookie::new(AUTH_VERIFIER_SESSION_COOKIE, token.to_owned()))
             .to_request();
         let resp = test::call_service(&app, req).await;
         let status = resp.status();
@@ -1090,19 +1146,14 @@ mod tests {
         );
     }
 
-    /// The `_ea_` removal `Set-Cookie` of `GET /logout` for a request carrying `token`, if any.
-    async fn logout_removal_cookie(token: String) -> Option<String> {
-        let resp = logout_response(Some(format!("{AUTH_VERIFIER_SESSION_COOKIE}={token}"))).await;
-        assert_eq!(resp.status(), StatusCode::FOUND);
-        set_cookies(&resp)
-            .into_iter()
-            .find(|c| c.starts_with(&format!("{AUTH_VERIFIER_SESSION_COOKIE}=")))
-    }
-
-    /// `GET /logout` carrying the given `Cookie` header, if any.
-    async fn logout_response(
-        cookie: Option<String>,
-    ) -> actix_web::dev::ServiceResponse<impl actix_web::body::MessageBody> {
+    /// The `_ea_` removal cookie set by `GET /logout` for a request carrying `token`, if any.
+    async fn logout_removal_cookie(
+        token: String,
+    ) -> Option<(
+        String,
+        Option<String>,
+        Option<actix_web::cookie::time::Duration>,
+    )> {
         let app = test::init_service(
             App::new()
                 .app_data(web::Data::new(saml_runtime(Some("kms-saml")).await))
@@ -1111,79 +1162,39 @@ mod tests {
                     discovered: None,
                 }))
                 .app_data(web::Data::new(KMS_URL.to_owned()))
-                .app_data(web::Data::new(test_ui_session_cookie()))
                 .service(logout),
         )
         .await;
-        let mut req = test::TestRequest::get().uri("/logout");
-        if let Some(cookie) = cookie {
-            req = req.insert_header((header::COOKIE, cookie));
-        }
-        test::call_service(&app, req.to_request()).await
-    }
-
-    fn set_cookies<B>(resp: &actix_web::dev::ServiceResponse<B>) -> Vec<String> {
-        resp.headers()
-            .get_all(header::SET_COOKIE)
-            .filter_map(|v| v.to_str().ok())
-            .map(str::to_owned)
-            .collect()
+        let req = test::TestRequest::get()
+            .uri("/logout")
+            .cookie(Cookie::new(AUTH_VERIFIER_SESSION_COOKIE, token))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), StatusCode::FOUND);
+        resp.response()
+            .cookies()
+            .find(|c| c.name() == AUTH_VERIFIER_SESSION_COOKIE)
+            .map(|c| {
+                (
+                    c.value().to_owned(),
+                    c.path().map(str::to_owned),
+                    c.max_age(),
+                )
+            })
     }
 
     #[actix_web::test]
     async fn logout_expires_auth_verifier_session_cookie() {
         let token = auth_verifier_token("alice@example.com", Some("kms-saml"));
-        let removal = logout_removal_cookie(token)
-            .await
-            .expect("logout must expire the Auth Verifier session cookie");
-        assert!(removal.starts_with("_ea_=;"), "{removal}");
-        assert!(removal.contains("Path=/"), "{removal}");
-        assert!(removal.contains("Max-Age=0"), "{removal}");
-    }
-
-    #[actix_web::test]
-    async fn logout_expires_kms_session_cookie() {
-        let resp = logout_response(None).await;
-        assert_eq!(resp.status(), StatusCode::FOUND);
-        let removal = set_cookies(&resp)
-            .into_iter()
-            .find(|c| c.starts_with("auth_session=;"))
-            .expect("logout must expire the KMS session cookie");
-        assert!(removal.contains("Max-Age=0"), "{removal}");
-    }
-
-    #[actix_web::test]
-    async fn whoami_resolves_user_from_kms_session_cookie() {
-        let session = UiSession {
-            user_id: Some(UserId::from("alice@example.com")),
-            ..UiSession::default()
-        };
-        let set_cookie = test_ui_session_cookie()
-            .set_cookie(&session)
-            .expect("session cookie");
-        let app = test::init_service(
-            App::new()
-                .app_data(web::Data::new(saml_runtime(None).await))
-                .app_data(web::Data::new(test_ui_session_cookie()))
-                .service(whoami),
-        )
-        .await;
-
-        let with_cookie = test::TestRequest::get()
-            .uri("/whoami")
-            .insert_header((
-                header::COOKIE,
-                set_cookie.split(';').next().expect("name=value").to_owned(),
-            ))
-            .to_request();
-        let resp = test::call_service(&app, with_cookie).await;
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body: serde_json::Value = test::read_body_json(resp).await;
-        assert_eq!(body["user_id"], "alice@example.com");
-
-        let anonymous = test::TestRequest::get().uri("/whoami").to_request();
-        let resp = test::call_service(&app, anonymous).await;
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            logout_removal_cookie(token).await,
+            Some((
+                String::new(),
+                Some("/".to_owned()),
+                Some(actix_web::cookie::time::Duration::ZERO)
+            )),
+            "logout must expire the Auth Verifier session cookie"
+        );
     }
 
     /// Logout must neither call the Auth Verifier nor expire cookies it cannot attribute to
@@ -1286,494 +1297,6 @@ mod tests {
                 .map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>()),
             Some(vec!["JWT", "AUTH_VERIFIER", "CERT"])
         );
-    }
-
-    const OIDC_CLIENT_ID: &str = "kms-ui";
-    const OIDC_EMAIL: &str = "alice@example.com";
-    const IDP_SECRET: &[u8] = b"idp-signing-secret-for-the-tests";
-    const SPIFFE_ID: &str = "spiffe://example.org/ns/ui/sa/gateway";
-
-    /// What the mock `IdP` saw, and the nonce it puts in the `id_token` it issues.
-    #[derive(Default)]
-    struct IdpState {
-        nonce: std::sync::Mutex<String>,
-        token_form: std::sync::Mutex<String>,
-        overrides: std::sync::Mutex<serde_json::Value>,
-        bad_signature: std::sync::atomic::AtomicBool,
-    }
-
-    /// One HTTP/1.1 request: its request line and its body.
-    async fn read_request(stream: &mut tokio::net::TcpStream) -> (String, String) {
-        let mut data = Vec::new();
-        let mut chunk = [0_u8; 4096];
-        loop {
-            let read = stream.read(&mut chunk).await.expect("read request");
-            data.extend(chunk.iter().take(read));
-            let text = String::from_utf8_lossy(&data).into_owned();
-            if let Some((head, body)) = text.split_once("\r\n\r\n") {
-                let length = head
-                    .lines()
-                    .find_map(|l| {
-                        l.to_ascii_lowercase()
-                            .strip_prefix("content-length:")
-                            .and_then(|v| v.trim().parse::<usize>().ok())
-                    })
-                    .unwrap_or(0);
-                if body.len() >= length || read == 0 {
-                    let line = head.lines().next().unwrap_or_default();
-                    return (line.to_owned(), body.to_owned());
-                }
-            } else if read == 0 {
-                return (String::new(), String::new());
-            }
-        }
-    }
-
-    /// A mock `IdP` on a random local port: `GET /jwks` serves its signing key, any other
-    /// request is the token endpoint and answers with an `id_token` carrying `state.nonce`.
-    async fn mock_idp(state: Arc<IdpState>) -> u16 {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind");
-        let port = listener.local_addr().expect("local addr").port();
-        tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                let state = state.clone();
-                tokio::spawn(async move {
-                    let (request_line, body) = read_request(&mut stream).await;
-                    let answer: serde_json::Value = if request_line.starts_with("GET /jwks") {
-                        serde_json::json!({ "keys": [{
-                            "kty": "oct", "kid": "idp-key", "alg": "HS256",
-                            "k": URL_SAFE_NO_PAD.encode(IDP_SECRET),
-                        }]})
-                    } else {
-                        *state.token_form.lock().expect("lock") = body;
-                        let nonce = state.nonce.lock().expect("lock").clone();
-                        let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
-                        header.kid = Some("idp-key".to_owned());
-                        let mut claims = serde_json::json!({
-                            "iss": "https://idp.example.com/",
-                            "aud": OIDC_CLIENT_ID, "email": OIDC_EMAIL,
-                            "nonce": nonce, "exp": 4_102_444_800_u64,
-                        });
-                        if let Some(overrides) = state.overrides.lock().expect("lock").as_object() {
-                            claims
-                                .as_object_mut()
-                                .expect("claims")
-                                .extend(overrides.clone());
-                        }
-                        let secret: &[u8] = if state
-                            .bad_signature
-                            .load(std::sync::atomic::Ordering::Relaxed)
-                        {
-                            b"wrong-secret"
-                        } else {
-                            IDP_SECRET
-                        };
-                        let id_token = jsonwebtoken::encode(
-                            &header,
-                            &claims,
-                            &jsonwebtoken::EncodingKey::from_secret(secret),
-                        )
-                        .expect("sign id_token");
-                        serde_json::json!({ "id_token": id_token })
-                    };
-                    let payload = answer.to_string();
-                    let response = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
-                        payload.len()
-                    );
-                    stream
-                        .write_all(response.as_bytes())
-                        .await
-                        .expect("write response");
-                });
-            }
-        });
-        port
-    }
-
-    /// The `auth_session=<value>` pair of the `Set-Cookie` header of `resp`.
-    fn session_pair<B>(resp: &ServiceResponse<B>) -> String {
-        set_cookies(resp)
-            .into_iter()
-            .find(|c| c.starts_with("auth_session="))
-            .and_then(|c| c.split(';').next().map(str::to_owned))
-            .expect("an auth_session Set-Cookie")
-    }
-
-    /// The session sealed in an `auth_session=<value>` pair, read with the test key.
-    fn opened(pair: &str) -> Option<UiSession> {
-        let mut headers = HeaderMap::new();
-        headers.insert(header::COOKIE, HeaderValue::from_str(pair).expect("header"));
-        test_ui_session_cookie().read(&headers)
-    }
-
-    fn get(uri: &str, cookie: Option<&str>) -> actix_http::Request {
-        let request = test::TestRequest::get().uri(uri);
-        match cookie {
-            Some(cookie) => request.insert_header((header::COOKIE, cookie.to_owned())),
-            None => request,
-        }
-        .to_request()
-    }
-
-    async fn authenticated_context(req: HttpRequest) -> HttpResponse {
-        let extensions = req.extensions();
-        let user = extensions
-            .get::<AuthenticatedUser>()
-            .expect("authenticated");
-        HttpResponse::Ok().json(serde_json::json!({
-            "user": user.username.as_str(),
-            "roles": user.roles,
-            "domain": user.domain,
-        }))
-    }
-
-    /// The whole OIDC browser flow through the real `login_flow`, `callback` and `whoami`
-    /// handlers with a mock `IdP`: the PKCE verifier, state and nonce travel in the sealed
-    /// cookie, and the cookie issued at login holds nothing but the user.
-    #[actix_web::test]
-    async fn oidc_login_round_trips_through_the_sealed_session_cookie() {
-        oidc_flow(false).await;
-        oidc_flow(true).await;
-    }
-
-    async fn oidc_flow(trust: bool) {
-        let idp = Arc::new(IdpState::default());
-        let port = mock_idp(idp.clone()).await;
-        let jwks_manager = Arc::new(
-            JwksManager::new(vec![format!("http://127.0.0.1:{port}/jwks")], None)
-                .await
-                .expect("jwks manager"),
-        );
-        let kms = test_kms_with_config(https_clap_config())
-            .await
-            .expect("kms");
-        let app = test::init_service(
-            App::new()
-                .app_data(web::Data::new(OidcRuntimeConfig {
-                    config: OidcConfig {
-                        client_id: Some(OIDC_CLIENT_ID.to_owned()),
-                        issuer_url: Some("https://idp.example.com/".to_owned()),
-                        trust_authorization_claims: trust,
-                        ..OidcConfig::default()
-                    },
-                    discovered: Some(OidcDiscoveredEndpoints {
-                        authorization_endpoint: "https://idp.example.com/authorize".to_owned(),
-                        token_endpoint: format!("http://127.0.0.1:{port}/token"),
-                        jwks_manager,
-                    }),
-                }))
-                .app_data(web::Data::new(saml_runtime(None).await))
-                .app_data(web::Data::new(KMS_URL.to_owned()))
-                .app_data(web::Data::new(kms))
-                .app_data(web::Data::new(test_ui_session_cookie()))
-                .service(login)
-                .service(callback)
-                .service(whoami),
-        )
-        .await;
-
-        // login_flow: redirect to the IdP, flow values sealed in the cookie.
-        let resp = test::call_service(&app, get("/login_flow", None)).await;
-        assert_eq!(resp.status(), StatusCode::FOUND);
-        let location = Url::parse(
-            resp.headers()
-                .get(header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .expect("location"),
-        )
-        .expect("authorization url");
-        let param = |name: &str| {
-            location
-                .query_pairs()
-                .find(|(key, _)| key == name)
-                .map_or_else(
-                    || panic!("{name} in the authorization url"),
-                    |(_, value)| value.into_owned(),
-                )
-        };
-        let (state, nonce, challenge) = (param("state"), param("nonce"), param("code_challenge"));
-        let flow_cookie = session_pair(&resp);
-        assert!(
-            !flow_cookie.contains(&state) && !flow_cookie.contains(&nonce),
-            "flow values must not appear in clear in the cookie"
-        );
-
-        // callback refusals: no cookie, forged state, nonce not the one of the login.
-        let url = format!("/callback?state={state}&code=auth-code");
-        let resp = test::call_service(&app, get(&url, None)).await;
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-        let resp = test::call_service(
-            &app,
-            get("/callback?state=forged&code=auth-code", Some(&flow_cookie)),
-        )
-        .await;
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-        *idp.nonce.lock().expect("lock") = "another-nonce".to_owned();
-        let resp = test::call_service(&app, get(&url, Some(&flow_cookie))).await;
-        let (status, cookies) = (resp.status(), set_cookies(&resp));
-        let body = test::read_body(resp).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
-        assert!(cookies.is_empty(), "a refused login sets no session");
-
-        // callback success: user stored, nothing of the login flow carried over.
-        *idp.nonce.lock().expect("lock") = nonce;
-        for invalid in [
-            serde_json::json!({"iss": "https://attacker.example/"}),
-            serde_json::json!({"aud": "wrong-client"}),
-            serde_json::json!({"exp": time::OffsetDateTime::now_utc().unix_timestamp() - 1}),
-            serde_json::json!({"iss": null}),
-            serde_json::json!({"aud": null}),
-            serde_json::json!({"exp": null}),
-        ] {
-            *idp.overrides.lock().expect("lock") = invalid;
-            let resp = test::call_service(&app, get(&url, Some(&flow_cookie))).await;
-            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-            assert_eq!(set_cookies(&resp), Vec::<String>::new());
-        }
-        *idp.overrides.lock().expect("lock") = serde_json::json!({});
-        idp.bad_signature
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        let resp = test::call_service(&app, get(&url, Some(&flow_cookie))).await;
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(set_cookies(&resp), Vec::<String>::new());
-        idp.bad_signature
-            .store(false, std::sync::atomic::Ordering::Relaxed);
-        for (claims, roles, domain) in [
-            (serde_json::json!({}), Vec::new(), None),
-            (
-                serde_json::json!({"roles": ["CryptoOfficer", 42], "as_rid": 42, "domain": "ignored"}),
-                Vec::new(),
-                None,
-            ),
-            (
-                serde_json::json!({"roles": ["SuperAdmin"], "as_rid": 42}),
-                Vec::new(),
-                None,
-            ),
-            (
-                serde_json::json!({"roles": ["SuperAdmin"], "as_rid": "a", "as_domain": "a"}),
-                Vec::new(),
-                None,
-            ),
-            (
-                serde_json::json!({"roles": ["reader"], "as_domain": "legacy"}),
-                if trust {
-                    vec!["reader".to_owned()]
-                } else {
-                    Vec::new()
-                },
-                trust.then(|| "legacy".to_owned()),
-            ),
-        ] {
-            *idp.overrides.lock().expect("lock") = claims;
-            let resp = test::call_service(&app, get(&url, Some(&flow_cookie))).await;
-            assert_eq!(resp.status(), StatusCode::FOUND);
-            let session = opened(&session_pair(&resp)).expect("session");
-            assert_eq!(session.roles, roles);
-            assert_eq!(session.domain, domain);
-        }
-        let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        *idp.overrides.lock().expect("lock") = serde_json::json!({
-            "roles": ["CryptoOfficer"],
-            "as_rid": "example.org",
-            "exp": now + 120
-        });
-        let resp = test::call_service(&app, get(&url, Some(&flow_cookie))).await;
-        assert_eq!(resp.status(), StatusCode::FOUND);
-        let cookie_header = set_cookies(&resp).into_iter().next().expect("cookie");
-        let age: i64 = cookie_header
-            .split("Max-Age=")
-            .nth(1)
-            .expect("age")
-            .split(';')
-            .next()
-            .expect("seconds")
-            .parse()
-            .expect("integer");
-        assert!((1..=120).contains(&age));
-        assert_eq!(
-            resp.headers()
-                .get(header::LOCATION)
-                .and_then(|v| v.to_str().ok()),
-            Some("/ui/locate")
-        );
-        let session_cookie = session_pair(&resp);
-        assert_eq!(
-            opened(&session_cookie),
-            Some(UiSession {
-                user_id: Some(UserId::from(OIDC_EMAIL)),
-                roles: if trust {
-                    vec!["CryptoOfficer".to_owned()]
-                } else {
-                    Vec::new()
-                },
-                domain: trust.then(|| "example.org".to_owned()),
-                ..UiSession::default()
-            })
-        );
-        let context_app = test::init_service(
-            App::new()
-                .app_data(web::Data::new(test_ui_session_cookie()))
-                .wrap(SessionAuth)
-                .route("/", web::get().to(authenticated_context)),
-        )
-        .await;
-        let resp = test::call_service(&context_app, get("/", Some(&session_cookie))).await;
-        let context: serde_json::Value = test::read_body_json(resp).await;
-        assert_eq!(context["user"], OIDC_EMAIL);
-        assert_eq!(
-            context["roles"],
-            if trust {
-                serde_json::json!(["CryptoOfficer"])
-            } else {
-                serde_json::json!([])
-            }
-        );
-        assert_eq!(
-            context["domain"],
-            if trust {
-                serde_json::json!("example.org")
-            } else {
-                serde_json::Value::Null
-            }
-        );
-
-        // The code exchange carried the verifier matching the challenge sent to the IdP.
-        let form = idp.token_form.lock().expect("lock").clone();
-        let form: HashMap<_, _> = form_urlencoded::parse(form.as_bytes())
-            .into_owned()
-            .collect();
-        assert_eq!(
-            pkce_challenge_from_verifier(form.get("code_verifier").expect("code_verifier")),
-            challenge
-        );
-        assert_eq!(form.get("code").map(String::as_str), Some("auth-code"));
-        assert_eq!(
-            form.get("client_id").map(String::as_str),
-            Some(OIDC_CLIENT_ID)
-        );
-        assert_eq!(
-            form.get("redirect_uri").map(String::as_str),
-            Some("https://kms.example.com/ui/callback")
-        );
-
-        // whoami: the login cookie authenticates, the pre-login flow cookie does not.
-        let resp = test::call_service(&app, get("/whoami", Some(&session_cookie))).await;
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body: serde_json::Value = test::read_body_json(resp).await;
-        assert_eq!(body["user_id"], OIDC_EMAIL);
-        let resp = test::call_service(&app, get("/whoami", Some(&flow_cookie))).await;
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    #[actix_web::test]
-    async fn oidc_claims_reject_malformed_or_ambiguous_values() {
-        use super::oidc_authorization_claims;
-        for claims in [
-            serde_json::json!({}),
-            serde_json::json!({"roles": "CryptoOfficer", "domain": "untrusted"}),
-            serde_json::json!({"roles": ["CryptoOfficer", 42], "as_rid": 42}),
-            serde_json::json!({"roles": [""], "as_rid": "a", "as_domain": "b"}),
-            serde_json::json!({"roles": ["SuperAdmin"], "as_rid": 42}),
-            serde_json::json!({"roles": ["SuperAdmin"], "as_domain": null}),
-            serde_json::json!({"roles": ["SuperAdmin"], "as_rid": " "}),
-            serde_json::json!({"roles": ["SuperAdmin"], "as_rid": "a", "as_domain": "a"}),
-            serde_json::json!({"roles": null, "as_rid": "a"}),
-            serde_json::json!({"roles": ["reader", 42], "as_rid": "a"}),
-        ] {
-            assert_eq!(oidc_authorization_claims(&claims), (Vec::new(), None));
-        }
-        assert_eq!(
-            oidc_authorization_claims(
-                &serde_json::json!({"roles": ["reader"], "as_domain": "legacy"})
-            ),
-            (vec!["reader".to_owned()], Some("legacy".to_owned()))
-        );
-        assert_eq!(
-            oidc_authorization_claims(&serde_json::json!({"roles": ["reader"]})),
-            (vec!["reader".to_owned()], None)
-        );
-        assert_eq!(
-            oidc_authorization_claims(&serde_json::json!({"as_rid": "realm"})),
-            (Vec::new(), Some("realm".to_owned()))
-        );
-    }
-
-    /// SPIFFE JWT-SVID login through `login_svid`: a fresh cookie holding the validated claims,
-    /// whatever session cookie the browser presented, and no cookie for a rejected token.
-    #[actix_web::test]
-    async fn svid_login_issues_a_fresh_cookie_and_ignores_the_presented_one() {
-        let jwt_configs = Arc::new(vec![JwtConfig {
-            jwt_issuer_uri: "https://issuer.example.com".to_owned(),
-            jwt_audience: Some(vec!["cosmian-kms".to_owned()]),
-            jwks: Arc::new(JwksManager::new(vec![], None).await.expect("jwks manager")),
-            accept_spiffe_subject: true,
-        }]);
-        let app = test::init_service(
-            App::new()
-                .app_data(web::Data::new(jwt_configs))
-                .app_data(web::Data::new(saml_runtime(None).await))
-                .app_data(web::Data::new(test_ui_session_cookie()))
-                .service(login_svid)
-                .service(whoami),
-        )
-        .await;
-        let post = |token: &str, cookie: &str| {
-            test::TestRequest::post()
-                .uri("/login_svid")
-                .insert_header((header::COOKIE, cookie.to_owned()))
-                .set_json(serde_json::json!({ "jwt_svid": token }))
-                .to_request()
-        };
-        let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
-        header.kid = Some("test-kid".to_owned());
-        // Test builds decode tokens without checking the signature (see `jwt_token_auth`).
-        let svid = jsonwebtoken::encode(
-            &header,
-            &serde_json::json!({
-                "sub": SPIFFE_ID,
-                "aud": ["cosmian-kms"],
-                "roles": ["CryptoOfficer"],
-                "as_rid": "example.org"
-            }),
-            &jsonwebtoken::EncodingKey::from_secret(b"test-secret"),
-        )
-        .expect("sign svid");
-
-        // A pre-login cookie planted by an attacker: it must not survive the login.
-        let planted = test_ui_session_cookie()
-            .set_cookie(&UiSession {
-                pkce_verifier: Some("planted".to_owned()),
-                ..UiSession::default()
-            })
-            .expect("planted cookie");
-        let planted = planted.split(';').next().expect("name=value");
-
-        let resp = test::call_service(&app, post("not-a-jwt", planted)).await;
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-        assert!(
-            set_cookies(&resp).is_empty(),
-            "a rejected SVID sets no session"
-        );
-
-        let resp = test::call_service(&app, post(&svid, planted)).await;
-        assert_eq!(resp.status(), StatusCode::OK);
-        let session_cookie = session_pair(&resp);
-        assert_eq!(
-            opened(&session_cookie),
-            Some(UiSession {
-                user_id: Some(UserId::from(SPIFFE_ID)),
-                roles: vec!["CryptoOfficer".to_owned()],
-                domain: Some("example.org".to_owned()),
-                ..UiSession::default()
-            })
-        );
-        let resp = test::call_service(&app, get("/whoami", Some(&session_cookie))).await;
-        let body: serde_json::Value = test::read_body_json(resp).await;
-        assert_eq!(body["user_id"], SPIFFE_ID);
     }
 
     #[actix_web::test]

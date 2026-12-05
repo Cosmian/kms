@@ -55,7 +55,7 @@ use crate::{
 // ── Extension strings ────────────────────────────────────────────────────────
 
 /// CA certificate extension: has `cRLSign` (required by our new enforcement).
-pub(crate) const CA_EXT: &[u8] = b"[v3_ca]
+const CA_EXT: &[u8] = b"[v3_ca]
 subjectKeyIdentifier=hash
 basicConstraints=critical,CA:TRUE
 keyUsage=critical,keyCertSign,crlSign,digitalSignature
@@ -69,7 +69,7 @@ keyUsage=critical,keyCertSign,digitalSignature
 ";
 
 /// Leaf certificate extension (no crlDistributionPoints — avoids live fetches).
-pub(crate) const LEAF_EXT: &[u8] = b"[v3_ca]
+const LEAF_EXT: &[u8] = b"[v3_ca]
 subjectKeyIdentifier=hash
 authorityKeyIdentifier=keyid:always,issuer
 basicConstraints=critical,CA:FALSE
@@ -87,7 +87,7 @@ async fn make_kms_with_public_url(url: &str) -> KResult<Arc<KMS>> {
 /// Uses RSA-2048 (FIPS-approved) unless `CryptographicAlgorithm::RSA` is unavailable.
 /// When `issuer_cert_id` / `issuer_sk_id` are `None`, a self-signed root is created.
 /// Returns `(cert_id, private_key_id)`.
-pub(crate) async fn certify(
+async fn certify(
     kms: &Arc<KMS>,
     owner: &UserId,
     cn: &str,
@@ -146,7 +146,7 @@ pub(crate) async fn certify(
 }
 
 /// Revoke a certificate with the given reason code.
-pub(crate) async fn revoke_cert(
+async fn revoke_cert(
     kms: &Arc<KMS>,
     owner: &UserId,
     cert_id: &str,
@@ -168,7 +168,7 @@ pub(crate) async fn revoke_cert(
 }
 
 /// Return the serial number bytes from a DER-encoded certificate.
-pub(crate) fn cert_serial(cert_der: &[u8]) -> Vec<u8> {
+fn cert_serial(cert_der: &[u8]) -> Vec<u8> {
     x509_parser::prelude::X509Certificate::from_der(cert_der)
         .expect("parse cert DER")
         .1
@@ -177,7 +177,7 @@ pub(crate) fn cert_serial(cert_der: &[u8]) -> Vec<u8> {
 }
 
 /// Retrieve the DER-encoded certificate from the KMS.
-pub(crate) async fn get_cert_der(kms: &Arc<KMS>, owner: &UserId, cert_id: &str) -> Vec<u8> {
+async fn get_cert_der(kms: &Arc<KMS>, owner: &UserId, cert_id: &str) -> Vec<u8> {
     let resp = kms
         .get(
             Get {
@@ -224,7 +224,7 @@ fn big_uint_to_u64(n: &x509_parser::num_bigint::BigUint) -> u64 {
 }
 
 /// Parse DER CRL with `x509_parser` and return the serial numbers of revoked entries.
-pub(crate) fn revoked_serials(crl_der: &[u8]) -> Vec<Vec<u8>> {
+fn revoked_serials(crl_der: &[u8]) -> Vec<Vec<u8>> {
     let (_, parsed) = CertificateRevocationList::from_der(crl_der).expect("parse CRL DER");
     parsed
         .iter_revoked_certificates()
@@ -298,54 +298,6 @@ async fn test_crl_includes_revoked_cert() -> KResult<()> {
         "revoked leaf serial must appear in CRL"
     );
     assert_eq!(serials.len(), 1, "exactly one entry expected");
-    Ok(())
-}
-
-/// A revocation that did not regenerate the CRL (e.g. served by a follower region and replicated
-/// here) is published by the refresh job even though the stored CRL is far from its nextUpdate.
-#[tokio::test]
-async fn test_refresh_job_publishes_revocation_missing_from_stored_crl() -> KResult<()> {
-    let kms = test_kms().await?;
-    let owner = UserId::new("crl_owner");
-
-    let (ca_id, ca_sk_id) = certify(&kms, &owner, "Refresh CA", None, None, CA_EXT).await?;
-    let (leaf_id, _) = certify(
-        &kms,
-        &owner,
-        "Refresh Leaf",
-        Some(&ca_id),
-        Some(&ca_sk_id),
-        LEAF_EXT,
-    )
-    .await?;
-    let leaf_serial = cert_serial(&get_cert_der(&kms, &owner, &leaf_id).await);
-
-    let crl_before = generate_crl_der(&kms, &owner, &ca_id).await;
-    revoke_cert(&kms, &owner, &leaf_id, RevocationReasonCode::KeyCompromise).await?;
-    let (unchanged, _) = kms
-        .database
-        .get_crl(&ca_id)
-        .await?
-        .expect("CRL must be stored");
-    assert_eq!(
-        unchanged, crl_before,
-        "revoke without kms_public_url must not regenerate the CRL"
-    );
-
-    // overlap 0h: the CRL is not near expiry, so only the revoked-set check can trigger it.
-    crate::cron::refresh_expiring_crls(&kms, 0).await;
-    let (stored, _) = kms
-        .database
-        .get_crl(&ca_id)
-        .await?
-        .expect("CRL must be stored");
-    assert_ne!(stored, crl_before, "refresh must have regenerated the CRL");
-    assert!(revoked_serials(&stored).contains(&leaf_serial));
-
-    // Nothing changed since: no further regeneration.
-    crate::cron::refresh_expiring_crls(&kms, 0).await;
-    let (again, _) = kms.database.get_crl(&ca_id).await?.expect("CRL stored");
-    assert_eq!(again, stored, "an up-to-date CRL must not be regenerated");
     Ok(())
 }
 
@@ -1495,6 +1447,191 @@ async fn test_crl_counting_revoked_certs_with_co() -> KResult<()> {
     Ok(())
 }
 
+// ── CSR-based Certify with TTL ────────────────────────────────────────────────
+//
+// Regression tests for the SPIRE / kmip-go limitation documented at
+// https://github.com/spiffe/spire/pull/7235#discussion_r3829548963
+//
+// The Eviden KMS already honours the `requested_validity_days` vendor attribute
+// on CSR-based Certify requests. These tests lock that behaviour in place so
+// that future refactors cannot accidentally regress it.
+
+/// Build a self-signed PKCS#10 CSR (PEM-encoded) for testing.
+///
+/// Uses RSA-2048 so the test runs in both FIPS and non-FIPS modes.
+/// Returns the PEM bytes of the CSR (not the private key — the KMS signs
+/// the certificate with the issuer's key, not the subject's key).
+fn generate_test_csr(cn: &str) -> Vec<u8> {
+    use openssl::{hash::MessageDigest, pkey::PKey, rsa::Rsa};
+
+    let rsa = Rsa::generate(2048).expect("RSA key");
+    let pkey = PKey::from_rsa(rsa).expect("PKey");
+
+    let mut name = X509NameBuilder::new().expect("X509NameBuilder");
+    name.append_entry_by_text("C", "FR").expect("C");
+    name.append_entry_by_text("O", "KMS Test").expect("O");
+    name.append_entry_by_text("CN", cn).expect("CN");
+    let name = name.build();
+
+    let mut builder = X509ReqBuilder::new().expect("X509ReqBuilder");
+    builder.set_pubkey(&pkey).expect("set pubkey");
+    builder.set_subject_name(&name).expect("set subject name");
+    builder
+        .sign(&pkey, MessageDigest::sha256())
+        .expect("sign CSR");
+
+    builder.build().to_pem().expect("CSR to PEM")
+}
+
+/// CSR-based `Certify` with `requested_validity_days` vendor attribute must
+/// produce a certificate whose `not_after` matches the requested TTL, **not**
+/// the server default (365 days).
+///
+/// This is the positive regression test: the vendor attribute already works;
+/// this test makes it impossible to regress silently.
+#[tokio::test]
+async fn test_certify_from_csr_with_requested_validity_days() -> KResult<()> {
+    const TTL_DAYS: i32 = 30;
+    let kms = test_kms().await?;
+    let owner = UserId::new("csr_ttl_owner");
+
+    // 1. Create a root CA with cRLSign so CRL generation also works.
+    let (ca_id, ca_sk_id) = certify(&kms, &owner, "CSR-TTL Root CA", None, None, CA_EXT).await?;
+
+    // 2. Generate a CSR signed by a fresh local RSA key.
+    let csr_pem = generate_test_csr("CSR-TTL Subject");
+
+    // 3. Certify the CSR with a 30-day TTL via the `requested_validity_days`
+    //    vendor attribute — the path SPIRE/kmip-go uses.
+    let attrs = Attributes {
+        link: Some(vec![
+            Link {
+                link_type: LinkType::PrivateKeyLink,
+                linked_object_identifier: LinkedObjectIdentifier::TextString(ca_sk_id),
+            },
+            Link {
+                link_type: LinkType::CertificateLink,
+                linked_object_identifier: LinkedObjectIdentifier::TextString(ca_id),
+            },
+        ]),
+        vendor_attributes: Some(vec![VendorAttribute {
+            vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+            attribute_name: "requested_validity_days".to_owned(),
+            attribute_value: VendorAttributeValue::Integer(TTL_DAYS),
+        }]),
+        ..Attributes::default()
+    };
+    let cert_id = kms
+        .certify(
+            Certify {
+                certificate_request_type: Some(CertificateRequestType::PEM),
+                certificate_request_value: Some(csr_pem),
+                attributes: Some(attrs),
+                ..Certify::default()
+            },
+            &owner,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+
+    // 4. Retrieve and parse the issued certificate.
+    let cert_der = get_cert_der(&kms, &owner, &cert_id).await;
+    let (_, cert) = X509Certificate::from_der(&cert_der).expect("issued cert must parse as X.509");
+
+    // 5. Assert `not_after ≈ now + TTL_DAYS` (±1 day tolerance for CI timing).
+    let not_after = cert.validity().not_after.timestamp();
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system time")
+        .as_secs();
+    let now = i64::try_from(now_secs).unwrap_or(i64::MAX);
+    let actual_days = (not_after - now) / 86_400;
+    let ttl_i64 = i64::from(TTL_DAYS);
+
+    assert!(
+        (ttl_i64 - 1..=ttl_i64 + 1).contains(&actual_days),
+        "CSR-based Certify with requested_validity_days={TTL_DAYS}: \
+         expected not_after ≈ {TTL_DAYS} days from now, got {actual_days} days"
+    );
+
+    // 6. The subject CN must come from the CSR, not from request attributes.
+    let cn = cert
+        .subject()
+        .iter_common_name()
+        .next()
+        .and_then(|cn| cn.as_str().ok())
+        .unwrap_or("");
+    assert_eq!(
+        cn, "CSR-TTL Subject",
+        "subject CN must be taken from the CSR, not from request attributes"
+    );
+
+    Ok(())
+}
+
+/// CSR-based `Certify` with **no** `requested_validity_days` attribute falls
+/// back to the server default of 365 days.
+///
+/// This test is the counterpart of `test_certify_from_csr_with_requested_validity_days`:
+/// it ensures the default path is not inadvertently affected when the optional
+/// TTL attribute is absent.
+#[tokio::test]
+async fn test_certify_from_csr_default_validity() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::new("csr_default_owner");
+
+    let (ca_id, ca_sk_id) =
+        certify(&kms, &owner, "CSR-Default Root CA", None, None, CA_EXT).await?;
+
+    let csr_pem = generate_test_csr("CSR-Default Subject");
+
+    let attrs = Attributes {
+        link: Some(vec![
+            Link {
+                link_type: LinkType::PrivateKeyLink,
+                linked_object_identifier: LinkedObjectIdentifier::TextString(ca_sk_id),
+            },
+            Link {
+                link_type: LinkType::CertificateLink,
+                linked_object_identifier: LinkedObjectIdentifier::TextString(ca_id),
+            },
+        ]),
+        ..Attributes::default()
+    };
+    let cert_id = kms
+        .certify(
+            Certify {
+                certificate_request_type: Some(CertificateRequestType::PEM),
+                certificate_request_value: Some(csr_pem),
+                attributes: Some(attrs),
+                ..Certify::default()
+            },
+            &owner,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+
+    let cert_der = get_cert_der(&kms, &owner, &cert_id).await;
+    let (_, cert) = X509Certificate::from_der(&cert_der).expect("issued cert must parse as X.509");
+
+    let not_after = cert.validity().not_after.timestamp();
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system time")
+        .as_secs();
+    let now = i64::try_from(now_secs).unwrap_or(i64::MAX);
+    let actual_days = (not_after - now) / 86_400;
+
+    assert!(
+        (364..=366).contains(&actual_days),
+        "CSR-based Certify with no TTL attribute must default to ~365 days, got {actual_days} days"
+    );
+
+    Ok(())
+}
+
 /// Certify must reject targeting the reserved UID `"*"` (GHSA-pvw2-jxwc-95xq Part A).
 #[tokio::test]
 async fn test_certify_rejects_reserved_uid_star() -> KResult<()> {
@@ -1795,190 +1932,6 @@ async fn test_auto_crl_regeneration_when_revoker_lacks_ca_key_access() -> KResul
     assert!(
         revoked_serials(&crl_der).contains(&leaf_serial),
         "the regenerated CRL must list the certificate bob revoked"
-    );
-    Ok(())
-}
-
-// ── CSR-based Certify with TTL ────────────────────────────────────────────────
-//
-// Regression tests for the SPIRE / kmip-go limitation documented at
-// https://github.com/spiffe/spire/pull/7235#discussion_r3829548963
-//
-// The Eviden KMS already honours the `requested_validity_days` vendor attribute
-// on CSR-based Certify requests. These tests lock that behaviour in place so
-// that future refactors cannot accidentally regress it.
-
-/// Build a self-signed PKCS#10 CSR (PEM-encoded) for testing.
-///
-/// Uses RSA-2048 so the test runs in both FIPS and non-FIPS modes.
-/// Returns the PEM bytes of the CSR (not the private key — the KMS signs
-/// the certificate with the issuer's key, not the subject's key).
-fn generate_test_csr(cn: &str) -> Vec<u8> {
-    use openssl::{hash::MessageDigest, pkey::PKey, rsa::Rsa};
-
-    let rsa = Rsa::generate(2048).expect("RSA key");
-    let pkey = PKey::from_rsa(rsa).expect("PKey");
-
-    let mut name = X509NameBuilder::new().expect("X509NameBuilder");
-    name.append_entry_by_text("C", "FR").expect("C");
-    name.append_entry_by_text("O", "KMS Test").expect("O");
-    name.append_entry_by_text("CN", cn).expect("CN");
-    let name = name.build();
-
-    let mut builder = X509ReqBuilder::new().expect("X509ReqBuilder");
-    builder.set_pubkey(&pkey).expect("set pubkey");
-    builder.set_subject_name(&name).expect("set subject name");
-    builder
-        .sign(&pkey, MessageDigest::sha256())
-        .expect("sign CSR");
-
-    builder.build().to_pem().expect("CSR to PEM")
-}
-
-/// CSR-based `Certify` with `requested_validity_days` vendor attribute must
-/// produce a certificate whose `not_after` matches the requested TTL, **not**
-/// the server default (365 days).
-///
-/// This is the positive regression test: the vendor attribute already works;
-/// this test makes it impossible to regress silently.
-#[tokio::test]
-async fn test_certify_from_csr_with_requested_validity_days() -> KResult<()> {
-    const TTL_DAYS: i32 = 30;
-    let kms = test_kms().await?;
-    let owner = UserId::new("csr_ttl_owner");
-
-    // 1. Create a root CA with cRLSign so CRL generation also works.
-    let (ca_id, ca_sk_id) = certify(&kms, &owner, "CSR-TTL Root CA", None, None, CA_EXT).await?;
-
-    // 2. Generate a CSR signed by a fresh local RSA key.
-    let csr_pem = generate_test_csr("CSR-TTL Subject");
-
-    // 3. Certify the CSR with a 30-day TTL via the `requested_validity_days`
-    //    vendor attribute — the path SPIRE/kmip-go uses.
-    let attrs = Attributes {
-        link: Some(vec![
-            Link {
-                link_type: LinkType::PrivateKeyLink,
-                linked_object_identifier: LinkedObjectIdentifier::TextString(ca_sk_id),
-            },
-            Link {
-                link_type: LinkType::CertificateLink,
-                linked_object_identifier: LinkedObjectIdentifier::TextString(ca_id),
-            },
-        ]),
-        vendor_attributes: Some(vec![VendorAttribute {
-            vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
-            attribute_name: "requested_validity_days".to_owned(),
-            attribute_value: VendorAttributeValue::Integer(TTL_DAYS),
-        }]),
-        ..Attributes::default()
-    };
-    let cert_id = kms
-        .certify(
-            Certify {
-                certificate_request_type: Some(CertificateRequestType::PEM),
-                certificate_request_value: Some(csr_pem),
-                attributes: Some(attrs),
-                ..Certify::default()
-            },
-            &owner,
-        )
-        .await?
-        .unique_identifier
-        .to_string();
-
-    // 4. Retrieve and parse the issued certificate.
-    let cert_der = get_cert_der(&kms, &owner, &cert_id).await;
-    let (_, cert) = X509Certificate::from_der(&cert_der).expect("issued cert must parse as X.509");
-
-    // 5. Assert `not_after ≈ now + TTL_DAYS` (±1 day tolerance for CI timing).
-    let not_after = cert.validity().not_after.timestamp();
-    let now_secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("system time")
-        .as_secs();
-    let now = i64::try_from(now_secs).unwrap_or(i64::MAX);
-    let actual_days = (not_after - now) / 86_400;
-    let ttl_i64 = i64::from(TTL_DAYS);
-
-    assert!(
-        (ttl_i64 - 1..=ttl_i64 + 1).contains(&actual_days),
-        "CSR-based Certify with requested_validity_days={TTL_DAYS}: \
-         expected not_after ≈ {TTL_DAYS} days from now, got {actual_days} days"
-    );
-
-    // 6. The subject CN must come from the CSR, not from request attributes.
-    let cn = cert
-        .subject()
-        .iter_common_name()
-        .next()
-        .and_then(|cn| cn.as_str().ok())
-        .unwrap_or("");
-    assert_eq!(
-        cn, "CSR-TTL Subject",
-        "subject CN must be taken from the CSR, not from request attributes"
-    );
-
-    Ok(())
-}
-
-/// CSR-based `Certify` with **no** `requested_validity_days` attribute falls
-/// back to the server default of 365 days.
-///
-/// This test is the counterpart of `test_certify_from_csr_with_requested_validity_days`:
-/// it ensures the default path is not inadvertently affected when the optional
-/// TTL attribute is absent.
-#[tokio::test]
-async fn test_certify_from_csr_default_validity() -> KResult<()> {
-    let kms = test_kms().await?;
-    let owner = UserId::new("csr_default_owner");
-
-    let (ca_id, ca_sk_id) =
-        certify(&kms, &owner, "CSR-Default Root CA", None, None, CA_EXT).await?;
-
-    let csr_pem = generate_test_csr("CSR-Default Subject");
-
-    let attrs = Attributes {
-        link: Some(vec![
-            Link {
-                link_type: LinkType::PrivateKeyLink,
-                linked_object_identifier: LinkedObjectIdentifier::TextString(ca_sk_id),
-            },
-            Link {
-                link_type: LinkType::CertificateLink,
-                linked_object_identifier: LinkedObjectIdentifier::TextString(ca_id),
-            },
-        ]),
-        ..Attributes::default()
-    };
-    let cert_id = kms
-        .certify(
-            Certify {
-                certificate_request_type: Some(CertificateRequestType::PEM),
-                certificate_request_value: Some(csr_pem),
-                attributes: Some(attrs),
-                ..Certify::default()
-            },
-            &owner,
-        )
-        .await?
-        .unique_identifier
-        .to_string();
-
-    let cert_der = get_cert_der(&kms, &owner, &cert_id).await;
-    let (_, cert) = X509Certificate::from_der(&cert_der).expect("issued cert must parse as X.509");
-
-    let not_after = cert.validity().not_after.timestamp();
-    let now_secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("system time")
-        .as_secs();
-    let now = i64::try_from(now_secs).unwrap_or(i64::MAX);
-    let actual_days = (not_after - now) / 86_400;
-
-    assert!(
-        (364..=366).contains(&actual_days),
-        "CSR-based Certify with no TTL attribute must default to ~365 days, got {actual_days} days"
     );
     Ok(())
 }

@@ -24,7 +24,7 @@
     },
     "dependencies": {
         "@ant-design/icons": "^6.3.4",
-        "@tailwindcss/vite": "^4.3.5",
+        "@tailwindcss/vite": "^4.3.4",
         "antd": "^5.29.3",
         "dayjs": "^1.11.23",
         "i18next": "^26.7.2",
@@ -33,11 +33,11 @@
         "react-dom": "^19.3.1",
         "react-i18next": "^17.1.13",
         "react-router-dom": "^7.18.5",
-        "tailwindcss": "^4.3.5"
+        "tailwindcss": "^4.3.4"
     },
     "devDependencies": {
         "@eslint/js": "^9.39.5",
-        "@playwright/test": "^1.65.1",
+        "@playwright/test": "^1.65.0",
         "@testing-library/jest-dom": "^6.9.1",
         "@testing-library/react": "^16.3.3",
         "@types/node": "^25.9.9",
@@ -46,14 +46,14 @@
         "@vitejs/plugin-react-swc": "^3.11.0",
         "eslint": "^9.39.3",
         "eslint-plugin-react-hooks": "^5.2.0",
-        "eslint-plugin-react-refresh": "^0.5.8",
+        "eslint-plugin-react-refresh": "^0.5.7",
         "globals": "^16.5.0",
         "jsdom": "^26.1.0",
-        "knip": "^6.45.1",
-        "prettier": "^3.10.1",
+        "knip": "^6.44.1",
+        "prettier": "^3.9.10",
         "typescript": "~5.9.3",
-        "typescript-eslint": "^8.73.0",
-        "vite": "^7.3.8",
+        "typescript-eslint": "^8.72.1",
+        "vite": "^7.3.7",
         "vitest": "^5.1.0"
     },
     "pnpm": {

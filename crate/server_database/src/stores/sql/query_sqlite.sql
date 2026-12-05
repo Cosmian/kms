@@ -23,9 +23,6 @@ SELECT objects.id, objects.object, objects.attributes, objects.owner, objects.st
         FROM objects
         WHERE objects.id=$1;
 
--- name: add-column-domain
-ALTER TABLE objects ADD COLUMN domain VARCHAR(255) NOT NULL DEFAULT '';
-
 -- name: update-object-with-object
 UPDATE objects SET object=$1, attributes=$2, wrapping_key_id=$3, version=version+1 WHERE id=$4;
 
@@ -79,6 +76,9 @@ PRAGMA table_info(crypto_officer_activations);
 -- name: add-column-wrapping-key-id
 ALTER TABLE objects ADD COLUMN wrapping_key_id VARCHAR(128);
 
+-- name: add-column-domain
+ALTER TABLE objects ADD COLUMN domain VARCHAR(255) NOT NULL DEFAULT '';
+
 -- name: add-column-version
 ALTER TABLE objects ADD COLUMN version INTEGER NOT NULL DEFAULT 0;
 
@@ -87,12 +87,6 @@ ALTER TABLE crypto_officer_activations ADD COLUMN activated_by VARCHAR(255);
 
 -- name: exists-object
 SELECT 1 FROM objects WHERE id=$1 LIMIT 1;
-
--- name: has-table-parameters
-SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'parameters');
-
--- name: has-objects
-SELECT 1 FROM objects LIMIT 1;
 
 -- ── Per-connection tuning ──
 -- WAL mode: readers and the single writer never block each other.
@@ -103,19 +97,8 @@ SELECT 1 FROM objects LIMIT 1;
 -- Note: the loader ends a query at the first line ending in `;`, so each multi-statement
 -- query below is kept on a single line.
 -- name: connection-pragmas
-PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size=-65536; PRAGMA mmap_size=268435456; PRAGMA temp_store=MEMORY;
-
--- name: enable-wal
-PRAGMA journal_mode=WAL;
+PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size=-65536; PRAGMA mmap_size=268435456; PRAGMA temp_store=MEMORY;
 
 -- Refresh planner statistics; analysis_limit bounds ANALYZE to a sample.
 -- name: optimize-planner
 PRAGMA analysis_limit=1000; PRAGMA optimize=0x10002;
-
--- name: create-table-cluster-nodes
-CREATE TABLE IF NOT EXISTS cluster_nodes (
-    node_id         TEXT    NOT NULL PRIMARY KEY,
-    version         TEXT    NOT NULL,
-    last_heartbeat  INTEGER NOT NULL,
-    is_leader       INTEGER NOT NULL DEFAULT 0
-);

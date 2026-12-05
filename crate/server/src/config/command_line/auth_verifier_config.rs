@@ -317,10 +317,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::panic_in_result_fn,
-        reason = "test assertions report deserialization failures directly"
-    )]
     fn test_realm_deserializes_single_string() -> Result<(), Box<dyn std::error::Error>> {
         let toml = r#"
             auth_verifier_url = "https://auth.example.com"
@@ -333,10 +329,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::panic_in_result_fn,
-        reason = "test assertions report deserialization failures directly"
-    )]
     fn test_realm_deserializes_list() -> Result<(), Box<dyn std::error::Error>> {
         let toml = r#"
             auth_verifier_url = "https://auth.example.com"
@@ -365,7 +357,7 @@ mod tests {
         assert_eq!(cfg.saml_session_realm(), None);
     }
 
-    /// Verify that the canonical `[auth_verifier]` section parses correctly and
+    /// Verify that the `auth_verifier.toml` test config parses correctly and
     /// enables both bearer-token validation and the Web UI login form.
     ///
     /// The TOML is inlined here to keep the test self-contained; it mirrors

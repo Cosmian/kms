@@ -9,6 +9,7 @@ use cosmian_kms_client::{
 };
 use tonic::{Request, Response, Status};
 use tracing::{debug, info};
+use zeroize::Zeroizing;
 
 use crate::{
     error::PluginError,
@@ -85,7 +86,7 @@ impl KeyManagementService for KmsPluginService {
 
         let kmip_request = Encrypt {
             unique_identifier: Some(UniqueIdentifier::TextString(self.wrapping_key_uid.clone())),
-            data: Some(req.plaintext.into()),
+            data: Some(Zeroizing::new(req.plaintext)),
             ..Default::default()
         };
 
@@ -101,16 +102,16 @@ impl KeyManagementService for KmsPluginService {
         // the exact Decrypt call later.  Both fields are binary-safe bytes.
         let mut annotations: HashMap<String, Vec<u8>> = HashMap::new();
         if let Some(iv) = kmip_resp.i_v_counter_nonce {
-            annotations.insert(ANNOTATION_IV.to_owned(), iv.to_vec());
+            annotations.insert(ANNOTATION_IV.to_owned(), iv);
         }
         if let Some(tag) = kmip_resp.authenticated_encryption_tag {
-            annotations.insert(ANNOTATION_AEAD_TAG.to_owned(), tag.to_vec());
+            annotations.insert(ANNOTATION_AEAD_TAG.to_owned(), tag);
         }
 
         info!(uid = %req.uid, key_id = %self.wrapping_key_uid, "DEK wrapped successfully");
 
         Ok(Response::new(EncryptResponse {
-            ciphertext: ciphertext.to_vec(),
+            ciphertext,
             key_id: self.wrapping_key_uid.clone(),
             annotations,
         }))
@@ -138,8 +139,8 @@ impl KeyManagementService for KmsPluginService {
         let kmip_request = Decrypt {
             unique_identifier: Some(UniqueIdentifier::TextString(req.key_id.clone())),
             data: Some(req.ciphertext),
-            i_v_counter_nonce: iv.map(Into::into),
-            authenticated_encryption_tag: tag.map(Into::into),
+            i_v_counter_nonce: iv,
+            authenticated_encryption_tag: tag,
             ..Default::default()
         };
 

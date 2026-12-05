@@ -1,13 +1,13 @@
 use std::{collections::HashMap, fmt, io::Write as _, path::PathBuf};
 
-use clap::{CommandFactory, Parser, ValueEnum};
+use clap::{CommandFactory, Parser};
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN;
 use serde::{Deserialize, Serialize};
 
 use super::{
     AuditConfig, AuthVerifierConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig, HttpConfig,
     IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig, OpaConfig,
-    RolesConfig, ScepConfig, WorkspaceConfig, kv_config::KvConfig, logging::LoggingConfig,
+    RolesConfig, ScepConfig, WorkspaceConfig, logging::LoggingConfig,
     secret_backends::SecretBackendConfig, ui_config::UiConfig, vault_config::VaultConfig,
 };
 use crate::{
@@ -58,32 +58,6 @@ pub fn get_default_config_path() -> String {
     DEFAULT_COSMIAN_KMS_CONF.to_owned()
 }
 
-/// The topological role of this KMS node's region in a multi-region active-active
-/// deployment: `PostgreSQL` with logical multi-master replication (Spock/BDR/pgEdge-class) or a
-/// `MySQL` Galera cluster (Percona `XtraDB` Cluster, MariaDB Galera). A follower on `SQLite` or
-/// Redis-with-Findex is rejected at startup. Exactly one region across the whole deployment
-/// should be `leader`; every other region is `follower`. This is a static, operator-set value
-/// — the KMS performs no election or consensus.
-///
-/// The leader is the only region allowed to generate/regenerate X.509 CRLs (RFC 5280
-/// §5.2.3 requires strict per-issuer CRL number monotonicity, incompatible with
-/// uncoordinated multi-writer issuance) and to activate or revoke a Crypto Officer
-/// ceremony (quorum-sensitive; correctness matters more than availability there). Every
-/// other KMIP/REST operation is unaffected and continues to work locally in every region.
-///
-/// Single-region deployments should leave this at the default (`leader`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
-#[serde(rename_all = "lowercase")]
-pub enum RegionRole {
-    /// The single region allowed to generate CRLs and activate/revoke Crypto Officer
-    /// ceremonies. Default; correct for single-region deployments.
-    #[default]
-    Leader,
-    /// A non-leader region. CRL generation and Crypto Officer ceremony
-    /// activation/revocation are rejected with a clear error naming the restriction.
-    Follower,
-}
-
 const DEFAULT_USERNAME: &str = "admin";
 
 impl Default for ClapConfig {
@@ -104,7 +78,6 @@ impl Default for ClapConfig {
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
             default_username: DEFAULT_USERNAME.to_owned(),
             force_default_username: false,
-            region_role: RegionRole::default(),
             ms_dke_service_url: None,
             logging: LoggingConfig::default(),
             info: false,
@@ -127,7 +100,6 @@ impl Default for ClapConfig {
             jwks_endpoint: JwksEndpointConfig::default(),
             secret_backends: SecretBackendConfig::default(),
             vault: VaultConfig::default(),
-            kv: KvConfig::default(),
             audit: AuditConfig::default(),
             crl: CrlConfig::default(),
             ocsp: OcspConfig::default(),
@@ -161,20 +133,6 @@ pub struct ClapConfig {
     /// but always use the default username instead of the one provided by the authentication method
     #[clap(long, env = "KMS_FORCE_DEFAULT_USERNAME", verbatim_doc_comment)]
     pub force_default_username: bool,
-
-    /// Role of this node's region in a multi-region active-active deployment:
-    /// `leader` (default) or `follower`. Exactly one region of the deployment is the leader;
-    /// a single-region deployment keeps `leader`.
-    /// Only the leader generates CRLs and activates or revokes Crypto Officer ceremonies.
-    /// A follower requires `PostgreSQL` with logical multi-master replication
-    /// or a `MySQL` Galera cluster.
-    #[clap(
-        long = "region-role",
-        env = "KMS_REGION_ROLE",
-        default_value = "leader",
-        verbatim_doc_comment
-    )]
-    pub region_role: RegionRole,
 
     /// This setting enables the Microsoft Double Key Encryption service feature of this server.
     ///
@@ -367,11 +325,6 @@ pub struct ClapConfig {
     #[command(flatten)]
     #[serde(default)]
     pub vault: VaultConfig,
-
-    /// Configuration for the Vault KV v2-compatible secret store (`/<kv_mount>/` scope).
-    #[command(flatten)]
-    #[serde(default)]
-    pub kv: KvConfig,
 
     #[clap(flatten)]
     #[serde(rename = "audit")]
@@ -783,7 +736,6 @@ impl fmt::Debug for ClapConfig {
         let x = x.field("vendor identification", &self.vendor_identification);
         let x = x.field("default username", &self.default_username);
         let x = x.field("force default username", &self.force_default_username);
-        let x = x.field("region_role", &self.region_role);
         let x = if self.google_cse_config.enable {
             x.field("google_cse_enable", &self.google_cse_config.enable)
                 .field(
@@ -880,13 +832,13 @@ impl fmt::Debug for ClapConfig {
             &self.metrics_count_interval_secs,
         );
         let x = x.field("keyset_warn_depth", &self.keyset_warn_depth);
+        let x = x.field("opa", &self.opa);
         let x = if self.auth_verifier.is_enabled() {
             x.field("auth_verifier_url", &self.auth_verifier.auth_verifier_url)
         } else {
             x
         };
         let x = x.field("audit", &self.audit);
-        let x = x.field("opa", &self.opa);
 
         x.finish_non_exhaustive()
     }
@@ -919,24 +871,6 @@ mod tests {
     use cosmian_logger::debug;
 
     use super::ClapConfig;
-
-    /// The Windows installer ships `pkg/kms.toml` and the service loads it as is: it must
-    /// deserialize on every OS, without unknown keys (a Windows-only cfg gate on a config
-    /// field makes the service fail at startup).
-    #[test]
-    fn packaged_kms_toml_is_accepted() {
-        let value: toml::Value = toml::from_str(include_str!("../../../../../pkg/kms.toml"))
-            .expect("pkg/kms.toml is valid TOML");
-        let mut unknown_fields: Vec<String> = Vec::new();
-        serde_ignored::deserialize::<_, _, ClapConfig>(value, |path| {
-            unknown_fields.push(path.to_string());
-        })
-        .expect("pkg/kms.toml deserializes into ClapConfig");
-        assert!(
-            unknown_fields.is_empty(),
-            "unknown keys: {unknown_fields:?}"
-        );
-    }
 
     // Global mutex to serialize environment variable access across all tests
     static ENV_MUTEX: Mutex<()> = Mutex::new(());

@@ -1,14 +1,6 @@
 # The default username to use when no authentication method is provided
 default_username = "admin"
 
-# Role of this node's region in a multi-region active-active deployment:
-# `leader` (default) or `follower`. Exactly one region of the deployment is the leader;
-# a single-region deployment keeps `leader`.
-# Only the leader generates CRLs and activates or revokes Crypto Officer ceremonies.
-# A follower requires `PostgreSQL` with logical multi-master replication
-# or a `MySQL` Galera cluster.
-region_role = "leader"
-
 # When an authentication method is provided, perform the authentication
 # but always use the default username instead of the one provided by the authentication method
 force_default_username = false
@@ -32,11 +24,10 @@ info = false
 
 # The HSM model.
 # `Thales Luna SA`, `Trustway Proteccio`, `Trustway Crypt2pay`, `Utimaco General Purpose HSM`,
-# `Smartcard HSM`, `AWS CloudHSM`, `Azure Cloud HSM`, `GCP Cloud HSM`, `SoftHSM2`, `Kryoptic`,
-# and `Idemia SPHERE`
+# `Smartcard HSM`, `AWS CloudHSM`, `Azure Cloud HSM`, `GCP Cloud HSM`, `SoftHSM2`, and `Kryoptic`
 # are natively supported.
 # Other HSMs are supported too; specify `other` and check the documentation
-# hsm_model    = "softhsm2"           # luna | softhsm2 | utimaco | proteccio | crypt2pay | smartcardhsm | aws_cloudhsm | azure_cloud_hsm | gcp_cloud_hsm | kryoptic | idemia_sphere | other
+# hsm_model    = "softhsm2"           # luna | softhsm2 | utimaco | proteccio | crypt2pay | smartcardhsm | aws_cloudhsm | azure_cloud_hsm | gcp_cloud_hsm | kryoptic | other
 # List of KMS usernames that are granted HSM admin privileges.
 # HSM admins can create, destroy, and potentially export objects on the HSM.
 # Use "*" as the only entry to grant all authenticated users admin access.
@@ -70,7 +61,7 @@ info = false
 # "hsm::<model>_1", etc. Object UIDs take the form "<prefix>::<slot>::<key-id>".
 #
 ## [[hsm_instances]]
-## hsm_model    = "softhsm2"           # luna | softhsm2 | utimaco | proteccio | crypt2pay | smartcardhsm | aws_cloudhsm | azure_cloud_hsm | gcp_cloud_hsm | kryoptic | idemia_sphere | other
+## hsm_model    = "softhsm2"           # luna | softhsm2 | utimaco | proteccio | crypt2pay | smartcardhsm | aws_cloudhsm | azure_cloud_hsm | gcp_cloud_hsm | kryoptic | other
 ## hsm_admin    = ["tech@example.com"] # KMS users with admin rights on this HSM
 ## hsm_slot     = [0]                  # PKCS#11 slot indices (use softhsm2-util --show-slots to list them)
 ## hsm_password = ["changeme"]         # Login passwords (same order as hsm_slot)
@@ -302,7 +293,7 @@ rust_log = "info,cosmian_kms=info"
 # Do not log to stdout
 quiet = false
 
-# Log to syslog (ignored on Windows, but accepted so that the shared `kms.toml` template loads)
+# Log to syslog
 log_to_syslog = false
 
 # The directory for daily rolling logs: <rolling_log_name>.YYYY-MM-DD.
@@ -347,6 +338,8 @@ ansi_colors = false
 # ui_oidc_issuer_url = "<issuer-url>"
 # The logout URI of the configured OIDC tenant for UI Auth
 # ui_oidc_logout_url = "<logout-url>"
+# Trust administrator-controlled roles and realm claims in UI OIDC ID tokens
+# ui_oidc_trust_authorization_claims = false
 
 [google_cse_config]
 # This setting turns on endpoints handling Google CSE feature
@@ -439,18 +432,6 @@ vault_pki_ca_key_label = ""
 # for this duration to reduce round-trips on every transit/PKI request.
 # Set to `0` to disable caching. Defaults to `30`.
 vault_token_cache_ttl_secs = 0
-
-[kv]
-# Enable the Vault KV v2-compatible `/<kv_mount>/` scope.
-#
-# Defaults to `false`.
-kv_enabled = false
-# KV mount name used by the `/<kv_mount>/data/*` and `/<kv_mount>/metadata/*` routes.
-#
-# Mirrors `vault_transit_mount`/`vault_pki_mount`. Defaults to `"kv"`.
-kv_mount = ""
-# Interval, in seconds, between KV TTL-expiry sweeps (destroys secret versions whose `options.ttl` has elapsed). `0` disables the sweep. Defaults to `30`
-kv_ttl_check_interval_secs = 30
 
 [roles]
 # Require a split-key ceremony to activate the Crypto Officer role.

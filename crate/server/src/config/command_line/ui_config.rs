@@ -198,55 +198,16 @@ impl fmt::Debug for OidcConfig {
         if let Some(ui_oidc_client_id) = &self.client_id {
             debug_struct.field("ui_oidc_client_id", ui_oidc_client_id);
         }
-
         if self.client_secret.is_some() {
             debug_struct.field("ui_oidc_client_secret", &"****");
         }
-
         if let Some(ui_oidc_issuer_url) = &self.issuer_url {
             debug_struct.field("ui_oidc_issuer_url", ui_oidc_issuer_url);
         }
         if let Some(ui_oidc_logout_url) = &self.logout_url {
             debug_struct.field("ui_oidc_logout_url", ui_oidc_logout_url);
         }
-        debug_struct.field(
-            "ui_oidc_trust_authorization_claims",
-            &self.trust_authorization_claims,
-        );
 
         debug_struct.finish()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use clap::Parser;
-
-    use super::*;
-
-    #[derive(Parser)]
-    struct TestArgs {
-        #[command(flatten)]
-        oidc: OidcConfig,
-    }
-
-    #[test]
-    fn oidc_claim_trust_is_explicitly_opt_in() {
-        let default: OidcConfig = serde_json::from_value(serde_json::json!({})).expect("config");
-        assert!(!default.trust_authorization_claims);
-        let enabled: OidcConfig =
-            serde_json::from_value(serde_json::json!({"ui_oidc_trust_authorization_claims": true}))
-                .expect("config");
-        assert!(enabled.trust_authorization_claims);
-        assert!(
-            !TestArgs::parse_from(["kms"])
-                .oidc
-                .trust_authorization_claims
-        );
-        assert!(
-            TestArgs::parse_from(["kms", "--ui-oidc-trust-authorization-claims"])
-                .oidc
-                .trust_authorization_claims
-        );
     }
 }

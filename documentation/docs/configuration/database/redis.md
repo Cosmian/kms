@@ -6,36 +6,6 @@ Redis-with-Findex combines application-level encryption with encrypted, searchab
 !!! warning "Non-FIPS only"
     Redis-with-Findex is gated behind the `non-fips` feature and is **not available in FIPS mode**.
 
-## Configuration
-
-Redis-with-Findex requires the database URL and a master password:
-
-=== "kms.toml"
-
-    ```toml
-    [db]
-    database_type = "redis-findex"
-    database_url = "redis://localhost:6379"
-    redis_master_password = "password"
-    redis_findex_label = "label"
-    ```
-
-=== "Command line arguments"
-
-    ```sh
-    --database-type=redis-findex \
-    --database-url=redis://localhost:6379 \
-    --redis-master-password=password \
-    --redis-findex-label=label
-    ```
-
-The corresponding environment variables are `KMS_DATABASE_TYPE`, `KMS_DATABASE_URL` (also `KMS_REDIS_URL`), `KMS_REDIS_MASTER_PASSWORD`, and `KMS_REDIS_FINDEX_LABEL`.
-
-For the full database configuration reference, including TLS, clearing, and migration, see [Databases](./configuration.md).
-
-!!! note "Clearing the database"
-    When `clear_database` is set, the KMS issues a `FLUSHDB` to Redis on startup, deleting all keys in the selected Redis database.
-
 ## What it is
 
 With Redis-with-Findex, the KMS server encrypts all data before sending it to Redis:
@@ -118,10 +88,38 @@ Instead it stores:
 | Searchable indexes | Findex encrypted indexes (Redis is used as the Findex memory layer) |
 | Database metadata | Internal keys holding the database state (`ready`/`upgrading`) and version |
 | Ceremony records | Encrypted records under key names obfuscated with the master key |
-| Server parameters | AES-256-GCM encrypted under the database key at `kms::parameter::<name>` (e.g. the KV/SSH identifier key); the first value written wins across replicas |
+
+## Configuration
+
+Redis-with-Findex requires the database URL and a master password:
+
+=== "kms.toml"
+
+    ```toml
+    [db]
+    database_type = "redis-findex"
+    database_url = "redis://localhost:6379"
+    redis_master_password = "password"
+    redis_findex_label = "label"
+    ```
+
+=== "Command line arguments"
+
+    ```sh
+    --database-type=redis-findex \
+    --database-url=redis://localhost:6379 \
+    --redis-master-****** \
+    --redis-findex-label=label
+    ```
+
+The corresponding environment variables are `KMS_DATABASE_TYPE`, `KMS_DATABASE_URL` (also `KMS_REDIS_URL`), `KMS_REDIS_MASTER_PASSWORD`, and `KMS_REDIS_FINDEX_LABEL`.
+
+For the full database configuration reference, including TLS, clearing, and migration, see [Databases](./configuration.md).
+
+!!! note "Clearing the database"
+    When `clear_database` is set, the KMS issues a `FLUSHDB` to Redis on startup, deleting all keys in the selected Redis database.
 
 ## Migration
 
-Redis-with-Findex databases created on KMS `5.12.0` or later upgrade in place at server startup. Databases created before `5.12.0` are refused at startup and must be exported from the old KMS and imported into a fresh Redis database on the new release.
-
-For full upgrade procedures and multi-instance startup behavior, see [Database Migrations](../../installation/upgrading/database_migrations.md).
+Redis-with-Findex databases created by older KMS versions carry their version and state markers in Redis.
+Support for migrating **legacy** Redis/Findex databases has been removed: if a database is detected without a `ready` state and a version marker, the KMS refuses to start and asks you to export the data from the legacy KMS and re-import it into the current version.

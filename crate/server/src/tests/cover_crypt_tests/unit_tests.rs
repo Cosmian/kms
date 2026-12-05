@@ -274,8 +274,7 @@ async fn test_abe_encrypt_decrypt() -> KResult<()> {
             .as_str()
             .context("There should be a unique identifier in the response")?
     );
-    let confidential_mkg_encrypted_data =
-        er.data.context("There should be encrypted data")?.to_vec();
+    let confidential_mkg_encrypted_data = er.data.context("There should be encrypted data")?;
 
     // check if it doesn't work with an invalid tenant
     let er = kms
@@ -316,7 +315,7 @@ async fn test_abe_encrypt_decrypt() -> KResult<()> {
             .as_str()
             .context("There should be a unique identifier in the response")?
     );
-    let secret_fin_encrypted_data = er.data.context("There should be encrypted data")?.to_vec();
+    let secret_fin_encrypted_data = er.data.context("There should be encrypted data")?;
 
     // check if it doesn't work with an invalid tenant
     let er = kms
@@ -559,8 +558,7 @@ async fn test_import_decrypt() -> KResult<()> {
             .as_str()
             .context("There should be a unique identifier in the response")?
     );
-    let confidential_mkg_encrypted_data =
-        er.data.context("There should be encrypted data")?.to_vec();
+    let confidential_mkg_encrypted_data = er.data.context("There should be encrypted data")?;
 
     // Create a user decryption key MKG | FIN + Top Secret
     let secret_mkg_fin_access_policy =

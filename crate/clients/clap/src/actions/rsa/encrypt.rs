@@ -121,8 +121,7 @@ impl EncryptAction {
 
         data = encrypt_response
             .data
-            .context("The encrypted data is empty")?
-            .to_vec();
+            .context("The encrypted data is empty")?;
 
         // Write the encrypted file
         let output_file = self

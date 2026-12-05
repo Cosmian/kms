@@ -166,7 +166,7 @@ For React/TypeScript/WASM conventions, see
   exemption for what is still reported (`cargo vet suggest` lists it) on the PR branch before merging. Routine bumps
   are done by hand (`cargo update -p <crate> --precise <version>`).
 - **Python test dependencies** — edit the human-authored `.in` file next to the requirements (for example
-  `.mise/scripts/test/interop/requirements-jose.in`), then regenerate the hash-pinned lockfile with
+  `.mise/scripts/test/requirements-jose.in`), then regenerate the hash-pinned lockfile with
   `pip-compile --generate-hashes --output-file=<name>.txt <name>.in` and commit both. Never hand-edit the `.txt`;
   install sites use `pip install --require-hashes`. The `jose` and `cef` lockfiles are compiled with Python 3.9 because
   `.mise/scripts/common.sh` puts the macOS Command Line Tools `python3` first in `PATH`; the other lockfiles are
@@ -208,7 +208,7 @@ For React/TypeScript/WASM conventions, see
   (see `.github/actions/install-mise/action.yml`), or use a version pinned by a git submodule.
 
 Pre-commit hooks enforce the policy locally (`.pre-commit-config.yaml`): `cargo-vet`, `github-actions-sha-pin`,
-`docker-base-image-digest-pin`, `no-curl-pipe-shell`, `no-committed-credentials`, `npm-policy` and `pnpm-frozen-lockfile` run on commit;
+`docker-base-image-digest-pin`, `no-curl-pipe-shell`, `npm-policy` and `pnpm-frozen-lockfile` run on commit;
 `pip-audit-lockfiles`, `govulncheck` and `npm-audit` (which need `pip-audit`, `govulncheck` and Node.js installed, and
 network access) run on `pre-push`.
 

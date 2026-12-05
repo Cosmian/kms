@@ -37,6 +37,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     },
 };
 use strum::IntoEnumIterator;
+use zeroize::Zeroizing;
 
 #[cfg(feature = "non-fips")]
 use super::helpers::{
@@ -91,7 +92,7 @@ async fn e2e_default_policy_allows_aes_gcm_encrypt_params() {
             block_cipher_mode: Some(BlockCipherMode::GCM),
             ..Default::default()
         }),
-        data: Some(b"hello".to_vec().into()),
+        data: Some(Zeroizing::new(b"hello".to_vec())),
         ..Default::default()
     }));
 
@@ -288,7 +289,7 @@ async fn e2e_default_policy_denies_disallowed_block_cipher_mode_ecb() {
             block_cipher_mode: Some(BlockCipherMode::ECB),
             ..Default::default()
         }),
-        data: Some(b"hello".to_vec().into()),
+        data: Some(Zeroizing::new(b"hello".to_vec())),
         ..Default::default()
     }));
 
@@ -326,7 +327,7 @@ async fn e2e_message_policy_denies_disallowed_block_cipher_mode_ecb() {
                     block_cipher_mode: Some(BlockCipherMode::ECB),
                     ..Default::default()
                 }),
-                data: Some(b"hello".to_vec().into()),
+                data: Some(Zeroizing::new(b"hello".to_vec())),
                 ..Default::default()
             }))),
         ))],
@@ -427,7 +428,7 @@ fn default_policy_denies_padding_method_none_allowed_list() {
             padding_method: Some(PaddingMethod::OAEP),
             ..Default::default()
         }),
-        data: Some(b"hello".to_vec().into()),
+        data: Some(Zeroizing::new(b"hello".to_vec())),
         i_v_counter_nonce: None,
         correlation_value: None,
         init_indicator: None,
@@ -457,7 +458,7 @@ async fn e2e_default_policy_denies_padding_method_none_allowed_list() {
             padding_method: Some(PaddingMethod::OAEP),
             ..Default::default()
         }),
-        data: Some(b"hello".to_vec().into()),
+        data: Some(Zeroizing::new(b"hello".to_vec())),
         ..Default::default()
     }));
 

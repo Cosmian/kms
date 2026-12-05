@@ -276,9 +276,13 @@ impl KMS {
     pub(crate) async fn enforce_create_permission(&self, user: &UserId) -> KResult<()> {
         let co_users = &self.params.crypto_officer.users;
 
-        // Configured CO candidates are KMS-native and retain the Create right
-        // regardless of the OPA RBAC roles carried in the request's JWT.
-        let is_crypto_officer = co_users.iter().any(|u| u == user.as_str());
+        // The `default_username` (unauthenticated / local access) and users
+        // explicitly listed as KMS-native CryptoOfficers always retain the
+        // `Create` right. CryptoOfficers are a server-level role (e.g. split-key
+        // ceremony participants) that must be able to create keys regardless of
+        // the OPA RBAC roles carried in the request's JWT.
+        let is_privileged =
+            *user == self.params.default_username || co_users.iter().any(|u| u == user.as_str());
 
         // When OPA is active (enforcing or exclusive mode), OPA is the
         // authoritative gatekeeper for Create for every non-privileged user.
@@ -289,10 +293,7 @@ impl KMS {
             .opa_params
             .as_ref()
             .map_or(OpaMode::Disabled, |p| p.mode);
-        if self.opa_client.is_some() && opa_mode != OpaMode::Disabled {
-            if is_crypto_officer {
-                return Ok(());
-            }
+        if self.opa_client.is_some() && opa_mode != OpaMode::Disabled && !is_privileged {
             if user_has_permission(user, None, &KmipOperation::Create, self).await? {
                 return Ok(());
             }
@@ -302,8 +303,7 @@ impl KMS {
         }
 
         if !co_users.is_empty() {
-            if *user == self.params.default_username
-                || is_crypto_officer
+            if is_privileged
                 || user_has_permission(user, None, &KmipOperation::Create, self).await?
             {
                 return Ok(());
@@ -444,7 +444,6 @@ impl KMS {
         caller: &UserId,
         target_user: Option<&UserId>,
     ) -> KResult<()> {
-        crate::core::require_leader_region(self, "Crypto Officer ceremony revocation")?;
         let cfg = &self.params.crypto_officer;
 
         if cfg.users.is_empty() {
@@ -529,27 +528,5 @@ impl KMS {
                 roles: au.roles.clone(),
                 domain: au.domain.clone(),
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    #[expect(
-        clippy::panic_in_result_fn,
-        reason = "the assertion verifies that default users are denied Create"
-    )]
-    async fn exclusive_opa_denies_create_for_default_user() -> KResult<()> {
-        let mut config = crate::tests::test_utils::https_clap_config();
-        config.opa.opa_url = Some("http://127.0.0.1:0".to_owned());
-        config.opa.opa_mode = "exclusive".to_owned();
-
-        let kms = crate::tests::test_utils::test_kms_with_config(config).await?;
-        let default_user = UserId::from(kms.params.default_username.as_str());
-
-        assert!(kms.enforce_create_permission(&default_user).await.is_err());
-        Ok(())
     }
 }

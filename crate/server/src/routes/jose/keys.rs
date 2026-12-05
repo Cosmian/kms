@@ -27,6 +27,7 @@ use openssl::{
     pkey::PKey,
     rsa::Rsa,
 };
+use zeroize::Zeroizing;
 
 use super::{
     CryptoApiError, KeyCreateRequest, KeyCreateResponse,
@@ -295,7 +296,7 @@ async fn generate_ec_key_pair(
         alg: alg.map(ToOwned::to_owned),
         crv: Some(crv.to_owned()),
         key_ops,
-        x: None,
+        x: None, // TODO: retrieve from public key material in a follow-up
         y: None,
         n: None,
         e: None,
@@ -387,7 +388,7 @@ async fn generate_rsa_key_pair(
         key_ops,
         x: None,
         y: None,
-        n: None,
+        n: None, // TODO: retrieve from public key material in a follow-up
         e: None,
     })
 }
@@ -474,7 +475,7 @@ async fn generate_okp_key_pair(
         alg: alg.map(ToOwned::to_owned),
         crv: Some(crv.to_owned()),
         key_ops,
-        x: None,
+        x: None, // TODO: retrieve from public key material
         y: None,
         n: None,
         e: None,
@@ -557,7 +558,7 @@ async fn import_symmetric_key(
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
                 key_material: KeyMaterial::TransparentSymmetricKey {
-                    key: key_bytes.into(),
+                    key: Zeroizing::from(key_bytes),
                 },
                 attributes: Some(Box::new(attributes.clone())),
             }),
@@ -607,7 +608,7 @@ fn spki_public_key_object(spki_der: Vec<u8>, attributes: Attributes) -> Object {
             key_format_type: KeyFormatType::PKCS8,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(spki_der.into()),
+                key_material: KeyMaterial::ByteString(Zeroizing::from(spki_der)),
                 attributes: Some(Box::new(attributes)),
             }),
             cryptographic_algorithm: None,
@@ -805,7 +806,7 @@ async fn import_ec_key(
             key_format_type: KeyFormatType::PKCS8,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(pkcs8_der.into()),
+                key_material: KeyMaterial::ByteString(Zeroizing::from(pkcs8_der)),
                 attributes: Some(Box::new(ec_attributes.clone())),
             }),
             cryptographic_algorithm: None,
@@ -946,7 +947,7 @@ async fn import_rsa_key(
             key_format_type: KeyFormatType::PKCS8,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(pkcs8_der.into()),
+                key_material: KeyMaterial::ByteString(Zeroizing::from(pkcs8_der)),
                 attributes: Some(Box::new(rsa_attributes.clone())),
             }),
             cryptographic_algorithm: None,
@@ -1196,7 +1197,7 @@ async fn import_okp_key(
             key_format_type: KeyFormatType::PKCS8,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(pkcs8_der.into()),
+                key_material: KeyMaterial::ByteString(Zeroizing::from(pkcs8_der)),
                 attributes: Some(Box::new(okp_attributes.clone())),
             }),
             cryptographic_algorithm: None,

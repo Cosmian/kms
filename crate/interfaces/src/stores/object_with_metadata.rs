@@ -4,7 +4,9 @@ use cosmian_kmip::{
     KmipError,
     kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason, State},
     kmip_2_1::{
-        kmip_attributes::Attributes, kmip_objects::Object, kmip_types::CryptographicAlgorithm,
+        kmip_attributes::Attributes,
+        kmip_objects::Object,
+        kmip_types::{CryptographicAlgorithm, UsageLimitsUnit},
     },
     time_normalize,
 };
@@ -23,12 +25,11 @@ pub struct ObjectWithMetadata {
     owner: UserId,
     state: State,
     attributes: Attributes,
-    // optimistic-lock counter as read from the store; `None` if the store does not track it
-    version: Option<u64>,
-
     /// The domain this object belongs to (for OPA domain-scoped RBAC).
     /// Stamped at creation from the creator's `user_domain`; empty string for legacy objects.
     domain: String,
+    // optimistic-lock counter as read from the store; `None` if the store does not track it
+    version: Option<u64>,
 }
 
 impl ObjectWithMetadata {
@@ -47,8 +48,8 @@ impl ObjectWithMetadata {
             owner: owner.into(),
             state,
             attributes,
-            version: None,
             domain,
+            version: None,
         }
     }
 
@@ -113,17 +114,16 @@ impl ObjectWithMetadata {
         &mut self.attributes
     }
 
+    #[must_use]
+    pub fn domain(&self) -> &str {
+        &self.domain
+    }
+
     /// Consume `self`, moving out the id, object and attributes without cloning.
     /// Read `owner`/`state` beforehand if they are still needed.
     #[must_use]
     pub fn into_parts(self) -> (String, Object, Attributes) {
         (self.id, self.object, self.attributes)
-    }
-
-    /// Return the authorization domain assigned to this object at creation.
-    #[must_use]
-    pub fn domain(&self) -> &str {
-        &self.domain
     }
 
     /// Resolve the effective cryptographic algorithm for this managed object.
@@ -246,10 +246,16 @@ impl ObjectWithMetadata {
     /// Returns `true` when no `UsageLimits` are set or the budget is sufficient.
     #[must_use]
     pub fn has_usage_budget(&self, data_len: usize) -> bool {
-        self.attributes
-            .usage_limits
-            .as_ref()
-            .is_none_or(|limits| limits.allows(data_len))
+        let Some(ul) = self.attributes.usage_limits.as_ref() else {
+            return true;
+        };
+        match ul.usage_limits_unit {
+            UsageLimitsUnit::Byte => {
+                let needed = i64::try_from(data_len).unwrap_or(i64::MAX);
+                ul.usage_limits_total >= needed
+            }
+            UsageLimitsUnit::Object => ul.usage_limits_total > 0,
+        }
     }
 
     // ─── Enforcement (error-returning) ───────────────────────────────────────
@@ -300,7 +306,6 @@ impl Display for ObjectWithMetadata {
 )]
 mod tests {
     use cosmian_kmip::{
-        SensitiveBytes,
         kmip_0::kmip_types::State,
         kmip_2_1::{
             kmip_attributes::Attributes,
@@ -311,6 +316,7 @@ mod tests {
         time_normalize,
     };
     use time::Duration;
+    use zeroize::Zeroizing;
 
     use super::ObjectWithMetadata;
 
@@ -320,7 +326,7 @@ mod tests {
             key_block: KeyBlock {
                 key_format_type: KeyFormatType::Raw,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(SensitiveBytes::from(vec![0_u8; 32])),
+                    key_material: KeyMaterial::ByteString(Zeroizing::new(vec![0_u8; 32])),
                     attributes: Some(Box::new(Attributes::default())),
                 }),
                 key_compression_type: None,
@@ -428,7 +434,7 @@ mod tests {
             key_block: KeyBlock {
                 key_format_type: KeyFormatType::Raw,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(SensitiveBytes::from(vec![0_u8; 32])),
+                    key_material: KeyMaterial::ByteString(Zeroizing::new(vec![0_u8; 32])),
                     attributes: Some(Box::new(kb_attrs)),
                 }),
                 key_compression_type: None,

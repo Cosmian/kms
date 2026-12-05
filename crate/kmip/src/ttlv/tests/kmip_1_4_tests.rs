@@ -1,8 +1,9 @@
 use cosmian_logger::{info, log_init};
 use num_bigint_dig::BigInt;
+use zeroize::Zeroizing;
 
 use crate::{
-    SafeBigInt, SensitiveBytes,
+    SafeBigInt,
     kmip_0::{
         kmip_messages::{RequestMessage, RequestMessageBatchItemVersioned},
         kmip_types::{CredentialType, CredentialValue, CryptographicUsageMask},
@@ -72,7 +73,7 @@ fn test_object_raw() {
             key_format_type: KeyFormatType::Raw,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(SensitiveBytes::from(vec![0x01, 0x02, 0x03])),
+                key_material: KeyMaterial::ByteString(Zeroizing::new(vec![0x01, 0x02, 0x03])),
                 attribute: None,
             }),
             cryptographic_algorithm: None,
@@ -113,7 +114,7 @@ fn test_object_structured_sym() {
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
                 key_material: KeyMaterial::TransparentSymmetricKey {
-                    key: SensitiveBytes::from(vec![0x01, 0x02, 0x03]),
+                    key: Zeroizing::new(vec![0x01, 0x02, 0x03]),
                 },
                 attribute: None,
             }),
@@ -445,8 +446,7 @@ fn test_create_split_key_1_4_serialization_and_conversion() {
         unique_identifier: Some("my-secret-key".to_owned()),
         split_key_parts: 3,
         split_key_threshold: 2,
-        split_key_method: SplitKeyMethod::PolynomialSharingPrimeField,
-        prime_field_size: Some(num_bigint_dig::BigInt::from(257_u32)),
+        split_key_method: SplitKeyMethod::XOR,
         template_attribute: None,
     };
 
@@ -460,10 +460,6 @@ fn test_create_split_key_1_4_serialization_and_conversion() {
         roundtrip.unique_identifier,
         Some("my-secret-key".to_owned())
     );
-    assert_eq!(
-        roundtrip.prime_field_size,
-        Some(num_bigint_dig::BigInt::from(257_u32))
-    );
 
     // 1.4 → 2.1 conversion.
     let req_2_1: crate::kmip_2_1::kmip_operations::CreateSplitKey = req.into();
@@ -474,10 +470,6 @@ fn test_create_split_key_1_4_serialization_and_conversion() {
         Some(crate::kmip_2_1::kmip_types::UniqueIdentifier::TextString(
             "my-secret-key".to_owned()
         ))
-    );
-    assert_eq!(
-        req_2_1.prime_field_size,
-        Some(num_bigint_dig::BigInt::from(257_u32))
     );
 }
 
@@ -496,7 +488,6 @@ fn test_create_split_key_1_4_no_uid_conversion() {
         split_key_parts: 5,
         split_key_threshold: 3,
         split_key_method: SplitKeyMethod::PolynomialSharingGf28,
-        prime_field_size: None,
         template_attribute: None,
     };
 
@@ -533,7 +524,7 @@ fn test_derive_key_1_4_single_identifier_round_trip() {
                 hashing_algorithm: Some(HashingAlgorithm::SHA256),
                 ..CryptographicParameters::default()
             }),
-            salt: Some(b"salt".to_vec().into()),
+            salt: Some(b"salt".to_vec()),
             iteration_count: Some(10_000),
             ..DerivationParameters::default()
         }),
@@ -613,9 +604,9 @@ fn test_join_split_key_1_4_serialization_and_conversion() {
     use crate::kmip_1_4::{kmip_operations::JoinSplitKey, kmip_types::ObjectType};
 
     let req = JoinSplitKey {
-        object_type: ObjectType::SecretData,
+        object_type: ObjectType::SymmetricKey,
         unique_identifier: vec!["share-1".to_owned(), "share-2".to_owned()],
-        secret_data_type: Some(crate::kmip_0::kmip_types::SecretDataType::Seed),
+        secret_data_type: None,
         template_attribute: None,
     };
 
@@ -631,16 +622,12 @@ fn test_join_split_key_1_4_serialization_and_conversion() {
     let req_2_1: crate::kmip_2_1::kmip_operations::JoinSplitKey = req.into();
     assert_eq!(
         req_2_1.object_type,
-        crate::kmip_2_1::kmip_objects::ObjectType::SecretData
+        crate::kmip_2_1::kmip_objects::ObjectType::SymmetricKey
     );
     assert_eq!(req_2_1.unique_identifier.len(), 2);
     assert_eq!(
         req_2_1.unique_identifier[0],
         crate::kmip_2_1::kmip_types::UniqueIdentifier::TextString("share-1".to_owned())
-    );
-    assert_eq!(
-        req_2_1.secret_data_type,
-        Some(crate::kmip_0::kmip_types::SecretDataType::Seed)
     );
 }
 

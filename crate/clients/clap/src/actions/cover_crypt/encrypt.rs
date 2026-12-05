@@ -95,8 +95,7 @@ impl EncryptAction {
 
         data = encrypt_response
             .data
-            .context("The encrypted data are empty")?
-            .to_vec();
+            .context("The encrypted data are empty")?;
 
         // Write the encrypted data
         if cryptographic_algorithm == CryptographicAlgorithm::CoverCryptBulk {

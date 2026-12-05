@@ -42,8 +42,8 @@ const WARNING_THRESHOLDS_DAYS: [i64; 3] = [1, 7, 30];
 /// Each key is rotated independently: a failure on one key never blocks the others.
 /// A key whose rotation fails with `Conflict` (modified concurrently) is skipped without a metric;
 /// if it is still due, the next check rotates it.
-/// HSM-resident keys (UID prefix `hsm::`) are rotated on the HSM: AES keys via
-/// `C_GenerateKey`, key pairs via `C_GenerateKeyPair`; the scheduler acts as the HSM admin.
+/// HSM-resident keys (UID prefix `hsm::`) are skipped — the KMS cannot generate
+/// key material inside an HSM.
 ///
 /// # Metrics
 ///
@@ -93,6 +93,12 @@ pub(crate) async fn run_auto_rotation(kms: &KMS) {
 /// Errors are also logged as `warn!` here so the caller loop can continue.
 async fn rotate_one_key(kms: &KMS, handle: ObjectHandle<'_>, owner: &UserId) -> KResult<()> {
     let uid = handle.as_str();
+    // HSM keys: the KMS cannot generate new key material inside an HSM
+    if handle.is_hsm() {
+        debug!("[auto-rotate] Skipping HSM key {uid}");
+        return Ok(());
+    }
+
     // Retrieve the object to determine its type, algorithm, and rotation policy.
     // We capture `old_interval` here so the replacement can be re-armed after rotation.
     let owm = match kms.database.retrieve_object_arc(uid).await {
@@ -114,13 +120,7 @@ async fn rotate_one_key(kms: &KMS, handle: ObjectHandle<'_>, owner: &UserId) -> 
         .map_or_else(|| "unknown".to_owned(), |a| format!("{a:?}"));
 
     // Capture the rotation policy before dispatching so we can re-arm the replacement.
-    // The HSM re-key re-stamps CKA_START_DATE/CKA_END_DATE on the replacement itself;
-    // HsmStore::update_object cannot persist a re-armed policy.
-    let old_interval = if handle.is_hsm() {
-        None
-    } else {
-        owm.attributes().rotate_interval.filter(|&i| i > 0)
-    };
+    let old_interval = owm.attributes().rotate_interval.filter(|&i| i > 0);
 
     // Dispatch to the appropriate KMIP rotation operation and return the new key's UID.
     let new_uid_result: KResult<String> = match object_type {
@@ -273,6 +273,8 @@ async fn rearm_rotation_policy(kms: &KMS, handle: ObjectHandle<'_>, interval: i6
 /// old UID is deactivated and disappears from future query results, so stale
 /// entries never cause problems.  On server restart the map is empty; at most one
 /// extra warning fires per key per restart, which is harmless.
+///
+/// Full notification delivery (SMTP, webhook) is wired in a follow-up PR.
 pub(crate) async fn dispatch_renewal_warnings(kms: &KMS, warned: &mut HashMap<String, i64>) {
     let now = time::OffsetDateTime::now_utc();
     let max_horizon = WARNING_THRESHOLDS_DAYS.iter().copied().max().unwrap_or(30);
@@ -288,6 +290,11 @@ pub(crate) async fn dispatch_renewal_warnings(kms: &KMS, warned: &mut HashMap<St
     };
 
     for (uid, owner) in &approaching {
+        // HSM keys are excluded from auto-rotation, skip warnings too
+        if ObjectHandle::from(uid).is_hsm() {
+            continue;
+        }
+
         let Ok(Some(owm)) = kms.database.retrieve_object_arc(uid).await else {
             continue;
         };
@@ -637,7 +644,7 @@ mod tests {
 
             let owm = kms
                 .database
-                .retrieve_object(&hsm_uid)
+                .retrieve_object_arc(&hsm_uid)
                 .await
                 .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?
                 .expect("HSM key must still exist");
@@ -653,6 +660,7 @@ mod tests {
 
         Ok(())
     }
+
     /// Verify that a key whose owner only set `RotateInterval` (without `RotateAutomatic`)
     /// is still picked up and rotated by the scheduler.
     ///

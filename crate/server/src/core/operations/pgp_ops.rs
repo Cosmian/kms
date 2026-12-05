@@ -112,7 +112,7 @@ mod imp {
                 key_format_type: KeyFormatType::OpenPgpSecretKey,
                 key_compression_type: None,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(armored_secret.into()),
+                    key_material: KeyMaterial::ByteString(armored_secret),
                     attributes: Some(Box::new(attributes)),
                 }),
                 cryptographic_algorithm: alg,
@@ -179,7 +179,7 @@ mod imp {
                 }
                 key_block.key_format_type = KeyFormatType::OpenPgpPublicKey;
                 key_block.key_value = Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(pub_armored.into()),
+                    key_material: KeyMaterial::ByteString(zeroize::Zeroizing::new(pub_armored)),
                     attributes: nested_attrs,
                 });
             }
@@ -247,7 +247,7 @@ mod imp {
         }
 
         key_block.key_value = Some(KeyValue::Structure {
-            key_material: KeyMaterial::ByteString(armored.into()),
+            key_material: KeyMaterial::ByteString(armored),
             attributes: Some(Box::new(attributes.clone())),
         });
 
@@ -281,7 +281,7 @@ mod imp {
 
         Ok(EncryptResponse {
             unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
-            data: Some(ciphertext.into()),
+            data: Some(ciphertext),
             i_v_counter_nonce: None,
             correlation_value: None,
             authenticated_encryption_tag: None,
@@ -316,7 +316,7 @@ mod imp {
 
         Ok(DecryptResponse {
             unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
-            data: Some(plaintext.into()),
+            data: Some(plaintext),
             correlation_value: None,
         })
     }

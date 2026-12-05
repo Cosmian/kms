@@ -19,6 +19,7 @@ use openssl::{
     pkey::{Id, PKey, Private},
     rsa::{Rsa, RsaPrivateKeyBuilder},
 };
+use zeroize::Zeroizing;
 
 use crate::{
     crypto::elliptic_curves::{
@@ -68,13 +69,7 @@ pub fn kmip_private_key_to_openssl(private_key: &Object) -> Result<PKey<Private>
         KeyFormatType::PKCS8 => {
             let key_bytes = key_block.pkcs_der_bytes()?;
             // This key may be an RSA or EC key
-            let pk = PKey::private_key_from_der(&key_bytes)?;
-            // The decoder tries every provider and leaves its failed attempts (e.g. an algorithm
-            // the FIPS provider lacks) on this thread's error queue even when the parse succeeds.
-            // A stale entry makes the next `SSL_read` on the thread fail, which closes the TLS
-            // connection of an in-flight request.
-            drop(openssl::error::ErrorStack::get());
-            pk
+            PKey::private_key_from_der(&key_bytes)?
         }
         KeyFormatType::ECPrivateKey => {
             let key_bytes = key_block.pkcs_der_bytes()?;
@@ -447,7 +442,7 @@ pub fn openssl_private_key_to_kmip(
             KeyBlock {
                 key_format_type: KeyFormatType::PKCS8,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(cosmian_kmip::SensitiveBytes::from(
+                    key_material: KeyMaterial::ByteString(Zeroizing::from(
                         private_key.private_key_to_pkcs8()?,
                     )),
                     attributes: Some(Box::new(Attributes {
@@ -477,7 +472,7 @@ pub fn openssl_private_key_to_kmip(
             KeyBlock {
                 key_format_type,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(cosmian_kmip::SensitiveBytes::from(
+                    key_material: KeyMaterial::ByteString(Zeroizing::from(
                         ec_key.private_key_to_der()?,
                     )),
                     attributes: Some(Box::new(Attributes {
@@ -502,7 +497,7 @@ pub fn openssl_private_key_to_kmip(
             KeyBlock {
                 key_format_type,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(cosmian_kmip::SensitiveBytes::from(
+                    key_material: KeyMaterial::ByteString(Zeroizing::from(
                         rsa_private_key.private_key_to_der()?,
                     )),
                     attributes: Some(Box::new(Attributes {

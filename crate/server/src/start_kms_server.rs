@@ -15,9 +15,12 @@ use std::{
 
 use actix_cors::Cors;
 use actix_files::Files;
+use actix_identity::IdentityMiddleware;
+use actix_session::{SessionMiddleware, config::PersistentSession, storage::CookieSessionStore};
 use actix_web::{
     App, HttpRequest, HttpResponse, HttpServer, Scope,
     body::MessageBody,
+    cookie::{Key, time::Duration},
     dev::{ServerHandle, ServiceFactory, ServiceRequest, ServiceResponse, Transform},
     middleware::{Condition, DefaultHeaders, from_fn},
     web::{self, Data, JsonConfig, PayloadConfig},
@@ -34,10 +37,7 @@ use cosmian_kms_server_database::reexport::{
         requests::{create_rsa_key_pair_request, import_object_request},
     },
     cosmian_kms_crypto::{
-        crypto::{
-            password_derivation::{FIPS_MIN_SALT_SIZE, derive_key_from_password},
-            secret::Secret,
-        },
+        crypto::password_derivation::{FIPS_MIN_SALT_SIZE, derive_key_from_password},
         openssl::kmip_private_key_to_openssl,
     },
 };
@@ -46,9 +46,8 @@ use openssl::{
     hash::{Hasher, MessageDigest},
     ssl::SslAcceptorBuilder,
 };
-use tokio::{runtime::Handle, try_join};
+use tokio::{runtime::Handle, task::JoinHandle, try_join};
 use url::Url;
-use zeroize::Zeroizing;
 
 #[cfg(feature = "non-fips")]
 use crate::routes::tokenize;
@@ -62,21 +61,20 @@ use crate::{
     error::KmsError,
     middlewares::{
         AuditMiddleware, AuthVerifier, AuthVerifierValidator, JwksManager, JwtConfig, SessionAuth,
-        SpireTokenCache, UiSessionCookie, UserId, api_token_middleware, ensure_auth_middleware,
+        SpireTokenCache, UserId, api_token_middleware, ensure_auth_middleware,
         extract_peer_certificate, jwt_auth_middleware, otel_http_metrics_middleware,
-        reject_forgeable_session_mutation, spire_token_middleware, tls_auth_fn,
-        vault_token_optional_middleware,
+        spire_token_middleware, tls_auth_fn, vault_token_optional_middleware,
     },
     result::{KResult, KResultHelper},
     routes::{
         access,
         aws_xks::{self, AWS_XKS_SERVICE_USER},
-        azure_ekm, cli_archive_download, cli_archive_exists, cluster, crl, csr, est,
-        get_hsm_status, get_server_info, get_version,
+        azure_ekm, cli_archive_download, cli_archive_exists, crl, csr, est, get_hsm_status,
+        get_server_info, get_version,
         google_cse::{self, GoogleCseConfig},
         health, jose, jwks,
         kmip::{self, handle_ttlv_bytes},
-        kv, ms_dke, ocsp, root_redirect, scep,
+        ms_dke, ocsp, root_redirect, scep,
         spire::{
             auth_proxy::proxy_auth_request,
             pki::sign_intermediate,
@@ -85,12 +83,8 @@ use crate::{
                 delete_transit_key, get_transit_key, list_transit_keys, sign_with_transit_key,
                 sign_with_transit_key_put,
             },
-            transit_encryption::{
-                decrypt_with_transit_key, decrypt_with_transit_key_put, encrypt_with_transit_key,
-                encrypt_with_transit_key_put, rotate_transit_key, rotate_transit_key_put,
-            },
         },
-        ssh, swagger,
+        swagger,
         ui_auth::configure_auth_routes,
     },
     socket_server::{SocketServer, SocketServerParams},
@@ -532,8 +526,6 @@ pub async fn start_kms_server(
         .await
         .context("start KMS server: key_encryption_key wrapping check")?;
 
-    let cluster_heartbeat_shutdown_tx = cron::spawn_cluster_heartbeat_cron(kms_server.clone());
-
     // Spawn background metrics cron thread and retain shutdown signal
     let metrics_shutdown_tx = if kms_server.metrics.is_some() {
         Some(cron::spawn_metrics_cron(kms_server.clone()))
@@ -559,17 +551,6 @@ pub async fn start_kms_server(
         None
     };
 
-    // Spawn background KV TTL-expiry cron thread and retain shutdown signal.
-    let kv_ttl_shutdown_tx =
-        if kms_server.params.kv.enabled && kms_server.params.kv.ttl_check_interval_secs > 0 {
-            Some(cron::spawn_kv_ttl_cron(
-                kms_server.clone(),
-                kms_server.params.kv.ttl_check_interval_secs,
-            ))
-        } else {
-            None
-        };
-
     // Handle Google RSA Keypair for CSE Kacls migration
     if server_params.google_cse.enable {
         handle_google_cse_rsa_keypair(&kms_server, &server_params)
@@ -578,13 +559,14 @@ pub async fn start_kms_server(
     }
 
     // Handle sockets
-    let ss_command_tx = if server_params.start_socket_server {
+    let (ss_command_tx, _socket_server_handle) = if server_params.start_socket_server {
         let (tx, rx) = mpsc::channel::<KResult<()>>();
         // Start the socket server
-        start_socket_server(&kms_server, rx, pre_bound_socket_listener)?;
-        Some(tx)
+        let socket_server_handle =
+            start_socket_server(kms_server.clone(), rx, pre_bound_socket_listener)?;
+        (Some(tx), Some(socket_server_handle))
     } else {
-        None
+        (None, None)
     };
 
     // Log the server configuration
@@ -595,7 +577,6 @@ pub async fn start_kms_server(
         pre_bound_http_listener,
     )
     .await;
-    let _ = cluster_heartbeat_shutdown_tx.send(());
     // Signal the metrics cron thread to stop
     if let Some(tx) = metrics_shutdown_tx {
         let _ = tx.send(());
@@ -606,10 +587,6 @@ pub async fn start_kms_server(
     }
     // Signal the CRL refresh cron thread to stop
     if let Some(tx) = crl_refresh_shutdown_tx {
-        let _ = tx.send(());
-    }
-    // Signal the KV TTL-expiry cron thread to stop
-    if let Some(tx) = kv_ttl_shutdown_tx {
         let _ = tx.send(());
     }
     if let Some(ss_command_tx) = ss_command_tx {
@@ -635,19 +612,18 @@ pub async fn start_kms_server(
 /// - The server fails to run
 ///
 /// # Returns
-/// * `Ok(())` once the socket server is listening. Its task is kept in `KMS::socket_server_task`
-///   so that `GET /health` can report when it ends.
+/// * a `JoinHandle<()>` that represents the socket server thread.
 fn start_socket_server(
-    kms_server: &Arc<KMS>,
+    kms_server: Arc<KMS>,
     command_receiver: mpsc::Receiver<KResult<()>>,
     pre_bound_socket_listener: Option<std::net::TcpListener>,
-) -> KResult<()> {
+) -> KResult<JoinHandle<()>> {
     // Start the socket server
     let socket_server =
         SocketServer::instantiate(&SocketServerParams::try_from(kms_server.params.as_ref())?)?;
     let tokio_handle = Handle::current();
     let socket_server_handle = socket_server.start_threaded(
-        kms_server.clone(),
+        kms_server,
         move |username, request, kms_server| {
             trace!("request: {username} ({} bytes)", request.len());
             // Handle the TTLV bytes received from the socket server
@@ -660,9 +636,7 @@ fn start_socket_server(
         command_receiver,
         pre_bound_socket_listener,
     )?;
-    // The socket server is started once per KMS: a second handle could only be a duplicate.
-    drop(kms_server.socket_server_task.set(socket_server_handle));
-    Ok(())
+    Ok(socket_server_handle)
 }
 
 /// Start an HTTP(S) KMS server
@@ -739,13 +713,12 @@ fn spa_index_handler(req: &HttpRequest, ui_index_html_folder: &PathBuf) -> HttpR
 ///
 /// # Returns
 ///
-/// Returns the 64-byte derived key; its first 32 bytes are the AES-256-GCM key of the UI
-/// session cookie (`UiSessionCookie`).
+/// Returns a 64-byte `Key` suitable for actix-web session cookie encryption.
 ///
 /// # Errors
 ///
 /// Returns `KmsError` if key derivation fails.
-fn derive_session_key_from_url(public_url: &str, user_salt: &str) -> KResult<Secret<64>> {
+fn derive_session_key_from_url(public_url: &str, user_salt: &str) -> KResult<Key> {
     // Version prefix allows for future algorithm changes
     const VERSION: &str = "v1";
 
@@ -772,8 +745,11 @@ fn derive_session_key_from_url(public_url: &str, user_salt: &str) -> KResult<Sec
         })?;
 
     // Derive a 64-byte key from the public URL
-    derive_key_from_password::<64>(salt, public_url.as_bytes())
-        .map_err(|e| KmsError::ServerError(format!("Failed to derive session key: {e}")))
+    let derived_key = derive_key_from_password::<64>(salt, public_url.as_bytes())
+        .map_err(|e| KmsError::ServerError(format!("Failed to derive session key: {e}")))?;
+
+    // Convert the derived key to an actix-web Key
+    Ok(Key::from(derived_key.as_ref()))
 }
 
 /// Fetch the OIDC discovery document and build an `OidcRuntimeConfig`.
@@ -1131,17 +1107,8 @@ pub async fn prepare_kms_server(
         .and_then(AuthVerifierConfig::saml_session_realm)
         .map(Arc::from);
 
-    // `X-Vault-Token` counts as configured authentication on every scope: a request without
-    // any credential is rejected instead of running as `default_username`.
-    let use_vault_token_auth =
-        kms_server.params.vault.api_enabled && kms_server.params.vault.auth_verifier_url.is_some();
-    let use_any_auth = use_vault_token_auth
-        || use_jwt_auth
-        || use_cert_auth
-        || use_api_token_auth
-        || use_auth_verifier;
     // Insecure defaults remain supported for development; make them visible in production logs.
-    if !use_any_auth {
+    if !(use_jwt_auth || use_cert_auth || use_api_token_auth || use_auth_verifier) {
         cosmian_logger::warn!(
             "SECURITY: no authentication method is configured: every request is served as the \
              default user '{}'. Configure mTLS, JWT/OIDC, an API token or the Auth Verifier for \
@@ -1193,9 +1160,6 @@ pub async fn prepare_kms_server(
 
     // Should we enable the MS DKE Service ?
     let enable_ms_dke = kms_server.params.ms_dke_service_url.is_some();
-
-    // Should we enable the Vault KV v2-compatible secret store?
-    let enable_kv = kms_server.params.kv.enabled;
 
     // Should we enable the AWS XKS Service?
     let enable_aws_xks = kms_server.params.aws_xks_params.is_some();
@@ -1308,13 +1272,8 @@ pub async fn prepare_kms_server(
     // - Otherwise: generate a random ephemeral key (secure but lost on restart).
     //   Operators who need persistent sessions or load-balanced deployments MUST set
     //   `ui_session_salt` (or KMS_UI_SESSION_SALT).
-    let mut session_key = Zeroizing::new([0_u8; 32]);
-    if let Some(salt) = kms_server.params.ui.session_salt.as_deref() {
-        let derived = derive_session_key_from_url(&kms_public_url, salt)?;
-        let (key, _) = derived.split_first_chunk::<32>().ok_or_else(|| {
-            KmsError::ServerError("derived session key is shorter than 32 bytes".to_owned())
-        })?;
-        session_key.copy_from_slice(key);
+    let secret_key: Key = if let Some(salt) = kms_server.params.ui.session_salt.as_deref() {
+        derive_session_key_from_url(&kms_public_url, salt)?
     } else {
         // No secret configured: generate a cryptographically random ephemeral key.
         // This is secure, but sessions will be invalidated on every server restart
@@ -1326,12 +1285,12 @@ pub async fn prepare_kms_server(
              deployments, set `ui_session_salt` (or KMS_UI_SESSION_SALT) to a strong \
              random secret value."
         );
-        kms_server
+        let random_key_bytes = kms_server
             .rng
-            .fill_bytes(&mut *session_key)
+            .random_vec(64)
             .map_err(|e| KmsError::ServerError(format!("KMS RNG failed: {e}")))?;
-    }
-    let ui_session_cookie = Data::new(UiSessionCookie::new(session_key, session_cookie_secure));
+        Key::from(random_key_bytes.as_slice())
+    };
 
     // Clone kms_server for HttpServer closure
     let kms_server_for_http = kms_server.clone();
@@ -1370,6 +1329,8 @@ pub async fn prepare_kms_server(
     //
     // When `vault_api_enabled = false` or `vault_auth_verifier_url` is absent, a dummy
     // context is created but never invoked: `Condition::new(false, …)` is a no-op.
+    let use_vault_token_auth =
+        kms_server.params.vault.api_enabled && kms_server.params.vault.auth_verifier_url.is_some();
     let spire_cache = SpireTokenCache::new(kms_server.params.vault.token_cache_ttl_secs);
     let spire_auth_verifier_url: Url = match &kms_server.params.vault.auth_verifier_url {
         Some(url) => url.clone(),
@@ -1427,7 +1388,19 @@ pub async fn prepare_kms_server(
                     .add(("X-Frame-Options", "DENY"))
                     .add(("Content-Security-Policy", "frame-ancestors 'none'")),
             )
-            .app_data(ui_session_cookie.clone())
+            .wrap(IdentityMiddleware::default())
+            .wrap(
+                SessionMiddleware::builder(CookieSessionStore::default(), secret_key.clone())
+                    .cookie_path("/".to_owned())
+                    .cookie_http_only(true)
+                    .cookie_name("auth_session".to_owned())
+                    .cookie_same_site(actix_web::cookie::SameSite::Lax)
+                    .cookie_secure(session_cookie_secure)
+                    .session_lifecycle(
+                        PersistentSession::default().session_ttl(Duration::hours(24)),
+                    )
+                    .build(),
+            )
             .app_data(Data::new(kms_server_for_http.clone())) // Set the shared reference to the `KMS` instance.
             // 64 MB — realistic maximum for KMIP payloads including wrapped keys and certificates.
             // The previous 10 GB limit allowed unauthenticated clients to exhaust server RAM (DoS).
@@ -1446,57 +1419,6 @@ pub async fn prepare_kms_server(
                         .into()
                     }),
             );
-
-        let native_auth = NativeAuthStack {
-            kms_server: &kms_server_for_http,
-            use_api_token_auth,
-            use_cert_auth,
-            use_vault_token_auth,
-            auth_verifier: &auth_verifier,
-            auth_verifier_session_realm: &auth_verifier_session_realm,
-            jwt_configurations: &jwt_configurations,
-            spire_cache: &spire_cache,
-            spire_auth_verifier_url: &spire_auth_verifier_url,
-            vault_http_client: &vault_http_client,
-            spire_default_username: &spire_default_username,
-        };
-
-        if enable_kv {
-            // The Vault KV v2-compatible secret store. Accepts native KMS auth and, when
-            // `vault_api_enabled = true`, an `X-Vault-Token` header so that Vault/`bao`
-            // clients (OpenBao) authenticate once.
-            //
-            // The same routes are mounted on `/<kv_mount>` (native clients, kept for backward
-            // compatibility) and on `/v1/<kv_mount>` (what `vault`/`bao` always send), plus the
-            // KV v2 detection the CLI performs first on `/v1/sys/internal/ui/mounts`. The mount
-            // name needs no reserved-name list: the mount scopes claim only their own
-            // `data/`/`metadata/` routes (`kv::mount_guard`), so they cannot shadow another scope.
-            // They are registered before every unguarded scope (`/google_cse`, `/ms_dke`, ...),
-            // which would otherwise swallow a mount of the same name.
-            let kv_mount = &kms_server_for_http.params.kv.mount;
-            let native_path = format!("/{kv_mount}");
-            let v1_path = format!("/v1/{kv_mount}");
-            app = app
-                .service(
-                    kv_scope(
-                        &native_path,
-                        kv::configure_routes,
-                        use_any_auth,
-                        &native_auth,
-                    )
-                    .guard(kv::mount_guard(&native_path)),
-                )
-                .service(
-                    kv_scope(&v1_path, kv::configure_routes, use_any_auth, &native_auth)
-                        .guard(kv::mount_guard(&v1_path)),
-                )
-                .service(kv_scope(
-                    "/v1/sys/internal/ui/mounts",
-                    kv::configure_mount_routes,
-                    use_any_auth,
-                    &native_auth,
-                ));
-        }
 
         if kms_server_for_http.params.kms_public_url.is_some()
             && kms_server_for_http.params.google_cse.enable
@@ -1529,7 +1451,7 @@ pub async fn prepare_kms_server(
             let ms_dke_scope = web::scope("/ms_dke")
                 .wrap(ensure_auth_middleware(
                     kms_server_for_http.clone(),
-                    use_any_auth,
+                    use_vault_token_auth || use_jwt_auth || use_cert_auth || use_api_token_auth || use_auth_verifier,
                 ))
                 .wrap(Condition::new(
                     use_api_token_auth,
@@ -1615,15 +1537,38 @@ pub async fn prepare_kms_server(
             app = app.service(azure_ekm_scope);
         }
 
+        let native_auth = NativeAuthStack {
+            kms_server: &kms_server_for_http,
+            use_api_token_auth,
+            use_cert_auth,
+            use_vault_token_auth,
+            auth_verifier: &auth_verifier,
+            auth_verifier_session_realm: &auth_verifier_session_realm,
+            jwt_configurations: &jwt_configurations,
+            spire_cache: &spire_cache,
+            spire_auth_verifier_url: &spire_auth_verifier_url,
+            vault_http_client: &vault_http_client,
+            spire_default_username: &spire_default_username,
+        };
+
         #[cfg(feature = "non-fips")]
         {
             // Middleware registration order: LAST registered = runs FIRST.
             // Cors must run first to handle OPTIONS preflight before auth checks.
             // Auth extractors (TlsAuth, JwtAuth, ApiTokenAuth) must inject
             // AuthenticatedUser before EnsureAuth verifies it.
+            //
+            // vault_token_optional_middleware is intentionally *optional*: it enriches the
+            // request identity when `X-Vault-Token` is present but does NOT mandate that a
+            // vault token be supplied. Only "hard" auth methods (JWT, cert, API token) make
+            // the endpoint actually require authentication.
+            let use_any_auth = use_jwt_auth || use_cert_auth || use_api_token_auth || use_auth_verifier;
             let tokenize_scope = wrap_native_auth(
                 web::scope("/tokenize").app_data(web::JsonConfig::default().limit(65_536)),
-                ensure_auth_middleware(kms_server_for_http.clone(), use_any_auth),
+                Condition::new(
+                    use_any_auth,
+                    ensure_auth_middleware(kms_server_for_http.clone(), use_any_auth),
+                ),
                 &native_auth,
             )
                 .wrap(allowed_origins_cors(&kms_server_for_http.params.cors_allowed_origins))
@@ -1665,13 +1610,7 @@ pub async fn prepare_kms_server(
                     .service(list_transit_keys)
                     .service(delete_transit_key)
                     .service(sign_with_transit_key)
-                    .service(sign_with_transit_key_put)
-                    .service(encrypt_with_transit_key)
-                    .service(encrypt_with_transit_key_put)
-                    .service(decrypt_with_transit_key)
-                    .service(decrypt_with_transit_key_put)
-                    .service(rotate_transit_key)
-                    .service(rotate_transit_key_put);
+                    .service(sign_with_transit_key_put);
                 app = app.service(transit_scope);
 
                 let pki_mount = kms_server_for_http.params.vault.pki_mount.clone();
@@ -1689,7 +1628,7 @@ pub async fn prepare_kms_server(
 
                 // Auth proxy scope: forward /v1/auth/* to the auth-verifier.
                 // SPIRE authenticates via AppRole login at vault_addr/v1/auth/approle/login,
-                // which is forwarded here to the auth-verifier (or OpenBao/Vault) unchanged.
+                // which is forwarded here to the auth-verifier unchanged.
                 // The KMS token-validation middleware still calls auth-verifier directly
                 // (server-to-server) — transit/PKI hot-path requests are never proxied.
                 //
@@ -1815,10 +1754,6 @@ pub async fn prepare_kms_server(
                 "/google-cse{_:.*}",
                 "/tokenize{_:.*}",
                 "/rotation-policy{_:.*}",
-                "/kv-secrets{_:.*}",
-                "/ssh-certificate{_:.*}",
-                "/ssh-ca{_:.*}",
-                "/generate-password{_:.*}",
             ];
             let mut auth_routes = web::scope("/ui")
                 .app_data(Data::new(oidc_runtime_config))
@@ -1915,7 +1850,7 @@ pub async fn prepare_kms_server(
             ),
             ensure_auth_middleware(
                 kms_server_for_http.clone(),
-                use_any_auth,
+                use_jwt_auth || use_cert_auth || use_api_token_auth || use_auth_verifier,
             ),
             &native_auth,
         )
@@ -1944,7 +1879,7 @@ pub async fn prepare_kms_server(
             web::scope(""),
             ensure_auth_middleware(
                 kms_server_for_http.clone(),
-                use_any_auth,
+                use_jwt_auth || use_cert_auth || use_api_token_auth || use_auth_verifier,
             ),
             &native_auth,
         )
@@ -1963,7 +1898,6 @@ pub async fn prepare_kms_server(
             .service(kmip::kmip)
             .service(get_server_info)
             .service(get_hsm_status)
-            .service(cluster::get_cluster_status)
             .service(access::get_current_user)
             .service(access::list_owned_objects)
             .service(access::list_access_rights_obtained)
@@ -1972,10 +1906,6 @@ pub async fn prepare_kms_server(
             .service(access::revoke_access)
             .service(access::get_create_access)
             .service(access::get_privileged_access)
-            .service(ssh::configure_ca)
-            .service(ssh::put_role)
-            .service(ssh::sign)
-            .service(ssh::generate_password)
             .service(crl::get_crl)
             .service(csr::post_csr)
             .service(access::get_crypto_officer_status)
@@ -1987,7 +1917,6 @@ pub async fn prepare_kms_server(
                     .route(web::head().to(cli_archive_exists)),
             );
 
-        app = app.service(ssh::get_public_key);
         app.service(default_scope)
     })
     .keep_alive(actix_web::http::KeepAlive::Timeout(
@@ -2190,40 +2119,6 @@ where
         ))
 }
 
-/// One Vault KV scope (`/<kv_mount>`, `/v1/<kv_mount>` or the mount preflight): the routes and
-/// their Vault error envelopes from `configure`, the session-cookie CSRF guard (innermost, after
-/// every authentication extractor), the native authentication stack, the audit trail and the
-/// allow-list CORS policy of the default scope, so a browser cannot read secrets cross-origin.
-fn kv_scope(
-    path: &str,
-    configure: fn(&mut web::ServiceConfig),
-    use_any_auth: bool,
-    stack: &NativeAuthStack<'_>,
-) -> Scope<
-    impl ServiceFactory<
-        ServiceRequest,
-        Config = (),
-        Response = ServiceResponse<impl MessageBody + use<>>,
-        Error = actix_web::Error,
-        InitError = (),
-    > + use<>,
-> {
-    let kms = stack.kms_server;
-    wrap_native_auth(
-        web::scope(path)
-            .wrap(from_fn(reject_forgeable_session_mutation))
-            .configure(configure),
-        ensure_auth_middleware(kms.clone(), use_any_auth),
-        stack,
-    )
-    .wrap(AuditMiddleware::new(
-        kms.audit_store.clone(),
-        kms.params.audit_trusted_proxy_cidrs.clone(),
-        kms.params.audit_failure_mode.clone(),
-    ))
-    .wrap(allowed_origins_cors(&kms.params.cors_allowed_origins))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2247,8 +2142,8 @@ mod tests {
         let key2 = derive_session_key_from_url(url2, salt).expect("Failed to derive key 2");
 
         // Extract the key bytes for comparison
-        let key1_bytes = &*key1;
-        let key2_bytes = &*key2;
+        let key1_bytes = key1.master();
+        let key2_bytes = key2.master();
 
         assert_eq!(
             key1_bytes, key2_bytes,
@@ -2257,7 +2152,7 @@ mod tests {
 
         // Different URL should generate different key
         let key3 = derive_session_key_from_url(url3, salt).expect("Failed to derive key 3");
-        let key3_bytes = &*key3;
+        let key3_bytes = key3.master();
 
         assert_ne!(
             key1_bytes, key3_bytes,
@@ -2267,7 +2162,7 @@ mod tests {
         // Different salt should generate different key
         let key4 =
             derive_session_key_from_url(url1, "different_salt").expect("Failed to derive key 4");
-        let key4_bytes = &*key4;
+        let key4_bytes = key4.master();
 
         assert_ne!(
             key1_bytes, key4_bytes,
@@ -2295,7 +2190,8 @@ mod tests {
 
         // Should be deterministic
         assert_eq!(
-            &*key1, &*key2,
+            key1.master(),
+            key2.master(),
             "Keys with same URL and salt should be identical"
         );
     }
@@ -2438,284 +2334,6 @@ mod tests {
             .await
             .expect("AWS XKS migration must not panic or fail for empty default_username");
     }
-
-    /// Owned values behind a test [`NativeAuthStack`].
-    struct TestAuthStack {
-        kms: Arc<KMS>,
-        auth_verifier: Option<Arc<AuthVerifierValidator>>,
-        auth_verifier_session_realm: Option<Arc<str>>,
-        jwt_configurations: Arc<Vec<JwtConfig>>,
-        spire_cache: Arc<SpireTokenCache>,
-        spire_auth_verifier_url: Url,
-        vault_http_client: Arc<reqwest::Client>,
-        spire_default_username: Arc<str>,
-    }
-
-    impl TestAuthStack {
-        async fn new(auth_verifier: Option<Arc<AuthVerifierValidator>>) -> Self {
-            Self {
-                kms: crate::tests::test_utils::test_kms()
-                    .await
-                    .expect("test KMS"),
-                auth_verifier,
-                auth_verifier_session_realm: None,
-                jwt_configurations: Arc::new(Vec::new()),
-                spire_cache: SpireTokenCache::new(60),
-                spire_auth_verifier_url: Url::parse("http://localhost").expect("url"),
-                vault_http_client: Arc::new(reqwest::Client::new()),
-                spire_default_username: Arc::from("default"),
-            }
-        }
-
-        const fn stack(&self) -> NativeAuthStack<'_> {
-            NativeAuthStack {
-                kms_server: &self.kms,
-                use_api_token_auth: false,
-                use_cert_auth: false,
-                use_vault_token_auth: false,
-                auth_verifier: &self.auth_verifier,
-                auth_verifier_session_realm: &self.auth_verifier_session_realm,
-                jwt_configurations: &self.jwt_configurations,
-                spire_cache: &self.spire_cache,
-                spire_auth_verifier_url: &self.spire_auth_verifier_url,
-                vault_http_client: &self.vault_http_client,
-                spire_default_username: &self.spire_default_username,
-            }
-        }
-    }
-
-    /// Regression (#863): the KV scopes are built with the shared native authentication stack, so
-    /// an Auth Verifier bearer token authenticates there like on the default scope, a bearer
-    /// caller (like `vault`/`bao`) may omit the Content-Type, and an anonymous request is refused
-    /// once an Auth Verifier is configured.
-    #[actix_web::test]
-    async fn native_auth_stack_serves_kv_routes_to_auth_verifier_identities() {
-        use actix_web::{http::StatusCode, test};
-
-        use crate::middlewares::auth_verifier_test_helpers::{
-            auth_verifier_token, live_auth_verifier,
-        };
-
-        let auth = TestAuthStack::new(Some(live_auth_verifier().await)).await;
-        let app = test::init_service(
-            App::new().app_data(Data::new(auth.kms.clone())).service(
-                kv_scope("/v1/kv", kv::configure_routes, true, &auth.stack())
-                    .guard(kv::mount_guard("/v1/kv")),
-            ),
-        )
-        .await;
-        let bearer = (
-            actix_web::http::header::AUTHORIZATION,
-            format!("Bearer {}", auth_verifier_token("alice@example.com", None)),
-        );
-
-        let put = test::TestRequest::put()
-            .uri("/v1/kv/data/av-app")
-            .insert_header(bearer.clone())
-            .set_payload(r#"{"data":{"k":"v"}}"#)
-            .to_request();
-        let response = test::call_service(&app, put).await;
-        let status = response.status();
-        let body = test::read_body(response).await;
-        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-
-        let list = test::TestRequest::get()
-            .uri("/v1/kv/metadata/?list=true")
-            .insert_header(bearer)
-            .to_request();
-        let body: serde_json::Value = test::call_and_read_body_json(&app, list).await;
-        assert_eq!(
-            body["data"]["keys"],
-            serde_json::json!(["av-app"]),
-            "{body}"
-        );
-
-        let anonymous = test::TestRequest::get()
-            .uri("/v1/kv/metadata/?list=true")
-            .to_request();
-        let response = test::call_service(&app, anonymous).await;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    /// Security regression (S24): the KV JSON extractor accepts any Content-Type for Vault
-    /// clients, so a write carried by the ambient UI session cookie must use a non-safelisted
-    /// Content-Type; a same-site sibling origin cannot forge one without a CORS preflight.
-    /// Bodies are also checked to keep the Vault `errors` envelope on the real scope (S37).
-    #[actix_web::test]
-    async fn kv_scope_refuses_session_cookie_writes_without_json_content_type() {
-        use actix_web::{
-            http::{
-                StatusCode,
-                header::{CONTENT_TYPE, COOKIE, SET_COOKIE},
-            },
-            test,
-        };
-
-        use crate::middlewares::{UiSession, test_ui_session_cookie};
-
-        async fn login(cookie: Data<UiSessionCookie>) -> HttpResponse {
-            let session = UiSession {
-                user_id: Some(UserId::from("alice@example.com")),
-                ..UiSession::default()
-            };
-            HttpResponse::Ok()
-                .insert_header((
-                    SET_COOKIE,
-                    cookie.set_cookie(&session).expect("session cookie"),
-                ))
-                .finish()
-        }
-
-        let auth = TestAuthStack::new(None).await;
-        let app = test::init_service(
-            App::new()
-                .app_data(Data::new(auth.kms.clone()))
-                .app_data(Data::new(test_ui_session_cookie()))
-                .route("/login", web::post().to(login))
-                .service(
-                    kv_scope("/v1/kv", kv::configure_routes, false, &auth.stack())
-                        .guard(kv::mount_guard("/v1/kv")),
-                ),
-        )
-        .await;
-        let login_response =
-            test::call_service(&app, test::TestRequest::post().uri("/login").to_request()).await;
-        let cookie = login_response
-            .headers()
-            .get(SET_COOKIE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(';').next())
-            .expect("session cookie")
-            .to_owned();
-        let body = r#"{"data":{"password":"hunter2"}}"#;
-
-        for content_type in [
-            None,
-            Some("text/plain"),
-            Some("application/x-www-form-urlencoded"),
-            Some("multipart/form-data; boundary=x"),
-        ] {
-            let mut forged = test::TestRequest::post()
-                .uri("/v1/kv/data/csrf")
-                .insert_header((COOKIE, cookie.clone()))
-                .set_payload(body);
-            if let Some(content_type) = content_type {
-                forged = forged.insert_header((CONTENT_TYPE, content_type));
-            }
-            let response = test::call_service(&app, forged.to_request()).await;
-            assert_eq!(
-                response.status(),
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                "{content_type:?}"
-            );
-            let error: serde_json::Value = test::read_body_json(response).await;
-            assert!(error["errors"].is_array(), "{error}");
-        }
-        let forged_delete = test::TestRequest::delete()
-            .uri("/v1/kv/metadata/csrf")
-            .insert_header((COOKIE, cookie.clone()))
-            .insert_header((CONTENT_TYPE, "text/plain"))
-            .to_request();
-        assert_eq!(
-            test::call_service(&app, forged_delete).await.status(),
-            StatusCode::UNSUPPORTED_MEDIA_TYPE
-        );
-        let read = || {
-            test::TestRequest::get()
-                .uri("/v1/kv/data/csrf")
-                .insert_header((COOKIE, cookie.clone()))
-                .to_request()
-        };
-
-        let malformed = test::TestRequest::post()
-            .uri("/v1/kv/data/csrf")
-            .insert_header((COOKIE, cookie.clone()))
-            .insert_header((CONTENT_TYPE, "application/json"))
-            .set_payload("{")
-            .to_request();
-        let response = test::call_service(&app, malformed).await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let error: serde_json::Value = test::read_body_json(response).await;
-        assert!(error["errors"].is_array(), "{error}");
-
-        // `cas = 0` is a create-only write: it succeeds only if none of the refused writes
-        // above created the path.
-        let json_write = test::TestRequest::post()
-            .uri("/v1/kv/data/csrf")
-            .insert_header((COOKIE, cookie.clone()))
-            .insert_header((CONTENT_TYPE, "application/json; charset=utf-8"))
-            .set_payload(r#"{"data":{"password":"hunter2"},"options":{"cas":0}}"#)
-            .to_request();
-        assert_eq!(
-            test::call_service(&app, json_write).await.status(),
-            StatusCode::OK,
-            "a refused write must not have created the secret"
-        );
-        let secret: serde_json::Value = test::call_and_read_body_json(&app, read()).await;
-        assert_eq!(secret["data"]["data"]["password"], "hunter2", "{secret}");
-
-        // Without the cookie the request is not ambient-authenticated: the default user of
-        // this auth-less server may still write without a Content-Type, as `bao` does.
-        let tokenless = test::TestRequest::post()
-            .uri("/v1/kv/data/vault-style")
-            .set_payload(body)
-            .to_request();
-        assert_eq!(
-            test::call_service(&app, tokenless).await.status(),
-            StatusCode::OK
-        );
-    }
-
-    /// Native-auth POST endpoints that exist only in non-FIPS builds.
-    #[cfg(feature = "non-fips")]
-    const TOKENIZE: &[&str] = &["/tokenize/hash"];
-    #[cfg(not(feature = "non-fips"))]
-    const TOKENIZE: &[&str] = &[];
-
-    /// With the Vault token as the only configured method, a request without credentials must
-    /// be rejected on every authenticated scope instead of running as `default_username`.
-    #[actix_web::test]
-    async fn vault_token_only_auth_rejects_requests_without_credentials() {
-        use reqwest::{StatusCode, header::CONTENT_TYPE};
-
-        let mut config = https_clap_config();
-        config.tls = crate::config::TlsConfig::default();
-        config.socket_server.start = false;
-        config.vault.api_enabled = true;
-        config.vault.auth_verifier_url = Some("http://127.0.0.1:9".to_owned());
-        let kms = crate::tests::test_utils::test_kms_with_config(config)
-            .await
-            .unwrap();
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let server = Box::pin(prepare_kms_server(kms, Some(listener)))
-            .await
-            .unwrap();
-        let handle = server.handle();
-        actix_web::rt::spawn(server);
-
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let status = |response: reqwest::Result<reqwest::Response>| response.unwrap().status();
-        assert_eq!(
-            status(client.get(format!("{base}/version")).send().await),
-            StatusCode::OK
-        );
-        assert_eq!(
-            status(client.get(format!("{base}/me")).send().await),
-            StatusCode::UNAUTHORIZED
-        );
-        let posts = ["/kmip/2_1", "/v1/crypto/keys", "/v1/secrets/password"];
-        for path in posts.iter().chain(TOKENIZE) {
-            let response = client
-                .post(format!("{base}{path}"))
-                .header(CONTENT_TYPE, "application/json")
-                .body("{}")
-                .send()
-                .await;
-            assert_eq!(status(response), StatusCode::UNAUTHORIZED, "{path}");
-        }
-        handle.stop(false).await;
-    }
 }
 
 #[cfg(test)]
@@ -2750,7 +2368,9 @@ mod characterization_tests {
     fn characterization_derive_session_key_from_url_golden() {
         let derived: Vec<String> = INPUTS
             .iter()
-            .map(|(url, salt)| hex::encode(&*derive_session_key_from_url(url, salt).unwrap()))
+            .map(|(url, salt)| {
+                hex::encode(derive_session_key_from_url(url, salt).unwrap().master())
+            })
             .collect();
         assert_eq!(derived, GOLDEN.to_vec());
     }
@@ -2760,8 +2380,8 @@ mod characterization_tests {
         let a = derive_session_key_from_url("https://kms.example.com", "salt-seed").unwrap();
         let b = derive_session_key_from_url("https://kms.example.com", "salt-seed").unwrap();
         let c = derive_session_key_from_url("https://kms.example.com", "salt-see").unwrap();
-        assert_eq!(&*a, &*b);
-        assert_ne!(&*a, &*c);
-        assert_eq!(a.len(), 64);
+        assert_eq!(a.master(), b.master());
+        assert_ne!(a.master(), c.master());
+        assert_eq!(a.master().len(), 64);
     }
 }

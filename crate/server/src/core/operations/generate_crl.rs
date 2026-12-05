@@ -24,7 +24,7 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_crypto::openssl::crl::{CrlReasonCode, RevokedEntry, build_crl},
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
-use cosmian_logger::{debug, trace, warn};
+use cosmian_logger::{debug, error, trace, warn};
 use openssl::{
     bn::BigNum,
     x509::{X509, X509Crl},
@@ -69,19 +69,6 @@ type CrlCacheInner = HashMap<String, (Vec<u8>, Instant, String, Instant)>;
 const CRL_MEMORY_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 static GENERATED_CRL_CACHE: LazyLock<tokio::sync::RwLock<CrlCacheInner>> =
     LazyLock::new(|| tokio::sync::RwLock::new(HashMap::new()));
-
-/// Test-only: clear the process-global CRL cache.
-///
-/// `GENERATED_CRL_CACHE` is a single process-wide static keyed only by `issuer_id`. Tests that
-/// instantiate multiple `KMS` instances *in the same test process* (simulating multiple KMS
-/// regions, each with its own Postgres database) share this cache across instances. A test
-/// asserting that a given `KMS` instance served a CRL from its own local DB row (not a
-/// coincidental cache hit populated by a *different* simulated region's `generate_crl` call in
-/// the same process) must call this first.
-#[cfg(test)]
-pub(crate) async fn clear_generated_crl_cache_for_tests() {
-    GENERATED_CRL_CACHE.write().await.clear();
-}
 
 /// Retrieve the most recently cached CRL DER bytes for an issuer.
 ///
@@ -152,14 +139,12 @@ pub(crate) enum CrlRequester<'a> {
     Server,
 }
 
-/// Regenerate the CRL of `issuer_certificate_id` on behalf of the server.
+/// Regenerate a CRL on behalf of the server after a revocation or during refresh.
 ///
-/// Used by automatic regeneration (post-Revoke and the refresh cron). Those run as
-/// identities — the revoking leaf owner, or `default_username` — that usually have no access
-/// to the CA, so regeneration failed silently and the published CRL went stale or expired.
-/// The issuer certificate is public and read directly; the signing key is authorized as the
-/// issuer certificate's owner, never as the caller, so a copy of someone else's CA certificate
-/// cannot be used to make the server sign with that CA's key.
+/// The server reads the public issuer certificate directly and authorizes its signing key as
+/// the certificate owner, never as the revoking caller. This avoids stale CRLs while preventing
+/// an imported certificate from using the server as a signing oracle for another owner's key.
+/// Server-triggered refreshes bypass the Crypto Officer gate; caller-driven generation does not.
 pub(crate) async fn regenerate_crl(kms: &KMS, issuer_certificate_id: &str) -> KResult<X509Crl> {
     Box::pin(generate_crl(
         kms,
@@ -168,51 +153,6 @@ pub(crate) async fn regenerate_crl(kms: &KMS, issuer_certificate_id: &str) -> KR
         CrlRequester::Server,
     ))
     .await
-}
-
-/// `true` when the stored CRL `crl_der` of `issuer_certificate_id` lists a different set of
-/// serials than the certificates revoked in the database now.
-///
-/// A revocation served by a follower region replicates to the leader without regenerating the
-/// CRL (a follower never writes `crls`): the leader's refresh job uses this to republish it
-/// before the stored CRL nears its nextUpdate.
-pub(crate) async fn crl_revocations_changed(
-    kms: &KMS,
-    issuer_certificate_id: &str,
-    crl_der: &[u8],
-) -> KResult<bool> {
-    let issuer_owm =
-        retrieve_issuer_certificate(kms, issuer_certificate_id, CrlRequester::Server).await?;
-    let Object::Certificate(Certificate {
-        certificate_value, ..
-    }) = issuer_owm.object()
-    else {
-        kms_bail!(KmsError::InvalidRequest(format!(
-            "Object '{issuer_certificate_id}' is not a certificate"
-        )));
-    };
-    let issuer_x509 = X509::from_der(certificate_value).map_err(|e| {
-        KmsError::InvalidRequest(format!("Failed to parse issuer certificate DER: {e}"))
-    })?;
-    let current: HashSet<Vec<u8>> =
-        Box::pin(find_revoked_certificates(kms, &issuer_owm, &issuer_x509))
-            .await?
-            .into_iter()
-            .map(|entry| entry.serial_number)
-            .collect();
-    let crl = X509Crl::from_der(crl_der)
-        .map_err(|e| KmsError::ServerError(format!("Failed to parse stored CRL: {e}")))?;
-    let mut listed = HashSet::new();
-    for revoked in crl.get_revoked().into_iter().flatten() {
-        listed.insert(
-            revoked
-                .serial_number()
-                .to_bn()
-                .map_err(|e| KmsError::ServerError(format!("Failed to decode CRL serial: {e}")))?
-                .to_vec(),
-        );
-    }
-    Ok(current != listed)
 }
 
 /// Retrieve the issuer certificate: ACL-checked for a user, read directly (but not destroyed)
@@ -253,20 +193,54 @@ async fn retrieve_issuer_certificate(
 ///
 /// CRL content is **public information** by definition (RFC 5280 §3): any relying
 /// party must be able to verify whether a certificate has been revoked.  There is no
-/// private data in a CRL.  Accordingly, no special role (Crypto Officer or otherwise)
-/// is required to generate one — any authenticated user who can read the CA
-/// certificate may request its CRL.
+/// private data in a CRL.  Accordingly, when no Crypto Officer is configured any
+/// authenticated user who can read the CA certificate may request its CRL. When
+/// `crypto_officer.users` is non-empty the caller must additionally be an active Crypto
+/// Officer: that role is the documented gate for the `find_all` bypass described below.
 ///
 /// `find_all` is used internally to collect revoked certificates across all owners.
 /// This is correct and intentional: a CA's CRL must list *every* revoked certificate
-/// it issued, regardless of who owns the DB record.
+/// it issued, regardless of who owns the DB record. When Crypto Officers are configured,
+/// only an active Crypto Officer may invoke this cross-owner operation.
 pub(crate) async fn generate_crl(
     kms: &KMS,
     issuer_certificate_id: &str,
     validity_days: Option<u32>,
     requester: CrlRequester<'_>,
 ) -> KResult<X509Crl> {
-    crate::core::require_leader_region(kms, "CRL generation")?;
+    if let CrlRequester::User(user) = requester {
+        if !kms.params.crypto_officer.users.is_empty() && !kms.is_crypto_officer(user).await? {
+            return Err(KmsError::Unauthorized(format!(
+                "Generating a CRL requires the Crypto Officer role. \
+                 User '{user}' is not an active Crypto Officer."
+            )));
+        }
+        if !kms.params.crypto_officer.users.is_empty() {
+            error!(
+                target: "audit",
+                user = %user,
+                issuer_id = issuer_certificate_id,
+                "CRYPTO_OFFICER_ACCESS: crypto officer generating CRL (find_all bypass)",
+            );
+        }
+    }
+
+    Box::pin(sign_crl(
+        kms,
+        issuer_certificate_id,
+        validity_days,
+        requester,
+    ))
+    .await
+}
+
+/// Build and sign the CRL of `issuer_certificate_id` after the caller-level CO check.
+async fn sign_crl(
+    kms: &KMS,
+    issuer_certificate_id: &str,
+    validity_days: Option<u32>,
+    requester: CrlRequester<'_>,
+) -> KResult<X509Crl> {
     debug!(
         "Generating CRL for issuer certificate: {}",
         issuer_certificate_id

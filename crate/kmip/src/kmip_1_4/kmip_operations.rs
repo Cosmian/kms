@@ -4,9 +4,9 @@ use std::{
 };
 
 use cosmian_logger::{debug, trace};
-use num_bigint_dig::BigInt;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
+use zeroize::Zeroizing;
 
 use super::{
     kmip_data_structures::{
@@ -23,7 +23,7 @@ use super::{
     },
 };
 use crate::{
-    KmipError, KmipResultHelper, SensitiveBytes,
+    KmipError, KmipResultHelper,
     kmip_0::{
         kmip_data_structures::ValidationInformation,
         kmip_operations::{DiscoverVersions, DiscoverVersionsResponse},
@@ -34,7 +34,6 @@ use crate::{
     },
     kmip_1_4::kmip_attributes::Attribute,
     kmip_2_1::{self, kmip_attributes::Attributes},
-    len_display::LenDisplay,
 };
 
 /// Implements `Debug` by delegating to `Display`.
@@ -1673,12 +1672,12 @@ pub struct Encrypt {
 
     /// The data to be encrypted.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<SensitiveBytes>,
+    pub data: Option<Vec<u8>>,
 
     /// The initialization vector, counter or
     /// nonce to be used (where appropriate).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub i_v_counter_nonce: Option<SensitiveBytes>,
+    pub i_v_counter_nonce: Option<Vec<u8>>,
 
     /// Specifies the existing stream or by-
     /// parts cryptographic operation (as
@@ -1699,7 +1698,7 @@ pub struct Encrypt {
     /// Tag. If supplied in multi-part encryption,
     /// this data MUST be supplied on the initial Encrypt request
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub authenticated_encryption_additional_data: Option<SensitiveBytes>,
+    pub authenticated_encryption_additional_data: Option<Vec<u8>>,
 }
 
 impl From<Encrypt> for kmip_2_1::kmip_operations::Encrypt {
@@ -1709,7 +1708,7 @@ impl From<Encrypt> for kmip_2_1::kmip_operations::Encrypt {
                 .unique_identifier
                 .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
             cryptographic_parameters: value.cryptographic_parameters.map(Into::into),
-            data: value.data,
+            data: value.data.map(Zeroizing::new),
             i_v_counter_nonce: value.i_v_counter_nonce,
             correlation_value: value.correlation_value,
             init_indicator: value.init_indicator,
@@ -1727,12 +1726,12 @@ pub struct EncryptResponse {
     pub unique_identifier: String,
 
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<SensitiveBytes>,
+    pub data: Option<Vec<u8>>,
 
     /// The initialization vector, counter or
     /// nonce to be used (where appropriate).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub i_v_counter_nonce: Option<SensitiveBytes>,
+    pub i_v_counter_nonce: Option<Vec<u8>>,
 
     /// Specifies the existing stream or by-
     /// parts cryptographic operation (as
@@ -1745,7 +1744,7 @@ pub struct EncryptResponse {
     /// Only returned on completion of the encryption of the last of the plaintext
     /// by an authenticated encryption cipher.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub authenticated_encryption_tag: Option<SensitiveBytes>,
+    pub authenticated_encryption_tag: Option<Vec<u8>>,
 }
 
 impl TryFrom<kmip_2_1::kmip_operations::EncryptResponse> for EncryptResponse {
@@ -1790,7 +1789,7 @@ pub struct Decrypt {
     /// The initialization vector, counter or
     /// nonce to be used (where appropriate).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub i_v_counter_nonce: Option<SensitiveBytes>,
+    pub i_v_counter_nonce: Option<Vec<u8>>,
 
     /// Specifies the existing stream or by-
     /// parts cryptographic operation (as
@@ -1811,13 +1810,13 @@ pub struct Decrypt {
     /// Tag. If supplied in multipart encryption,
     /// this data MUST be supplied on the initial Decrypt request
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub authenticated_encryption_additional_data: Option<SensitiveBytes>,
+    pub authenticated_encryption_additional_data: Option<Vec<u8>>,
 
     /// Specifies the tag that will be needed to authenticate the decrypted data.
     /// If supplied in multipart decryption, this data MUST be supplied on the initial
     /// Decrypt request
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub authenticated_encryption_tag: Option<SensitiveBytes>,
+    pub authenticated_encryption_tag: Option<Vec<u8>>,
 }
 
 impl From<Decrypt> for kmip_2_1::kmip_operations::Decrypt {
@@ -1846,7 +1845,7 @@ pub struct DecryptResponse {
     pub unique_identifier: String,
 
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<SensitiveBytes>,
+    pub data: Option<Vec<u8>>,
 
     /// Specifies the existing stream or by-
     /// parts cryptographic operation (as
@@ -1864,7 +1863,7 @@ impl TryFrom<kmip_2_1::kmip_operations::DecryptResponse> for DecryptResponse {
 
         Ok(Self {
             unique_identifier: value.unique_identifier.to_string(),
-            data: value.data,
+            data: value.data.map(|d| d.to_vec()),
             correlation_value: value.correlation_value,
         })
     }
@@ -1896,7 +1895,7 @@ pub struct Sign {
 
     /// The data to be signed
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<SensitiveBytes>,
+    pub data: Option<Zeroizing<Vec<u8>>>,
 
     /// The digest of the data to be signed.
     /// Provided when the data has been pre-hashed.
@@ -1926,7 +1925,7 @@ impl From<Sign> for kmip_2_1::kmip_operations::Sign {
                 .unique_identifier
                 .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
             cryptographic_parameters: value.cryptographic_parameters.map(Into::into),
-            data: value.data,
+            data: value.data.map(|d| Zeroizing::new(d.to_vec())),
             digested_data: value.digested_data,
             correlation_value: value.correlation_value,
             init_indicator: value.init_indicator,
@@ -1964,10 +1963,10 @@ impl Display for SignResponse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "SignResponse {{ unique_identifier: {}, signature_data: {}, correlation_value: \
+            "SignResponse {{ unique_identifier: {}, signature_data_len: {}, correlation_value: \
              {} }}",
             self.unique_identifier,
-            self.signature_data.len_display(),
+            self.signature_data.as_ref().map_or(0, Vec::len),
             self.correlation_value.is_some()
         )
     }
@@ -2098,7 +2097,6 @@ impl From<MAC> for kmip_2_1::kmip_operations::MAC {
                 .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
             cryptographic_parameters: value.cryptographic_parameters.map(Into::into),
             data: value.data,
-            i_v_counter_nonce: None,
             correlation_value: value.correlation_value,
             init_indicator: value.init_indicator,
             final_indicator: value.final_indicator,
@@ -2376,9 +2374,6 @@ pub struct CreateSplitKey {
     pub split_key_threshold: i32,
     /// The method to be used to split the key.
     pub split_key_method: SplitKeyMethod,
-    /// Required when `split_key_method` is Polynomial Sharing Prime Field.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub prime_field_size: Option<BigInt>,
     /// Specifies desired object attributes using templates and/or individual attributes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub template_attribute: Option<TemplateAttribute>,
@@ -2520,7 +2515,7 @@ impl From<CreateSplitKey> for kmip_2_1::kmip_operations::CreateSplitKey {
             split_key_parts: req.split_key_parts,
             split_key_threshold: req.split_key_threshold,
             split_key_method: req.split_key_method.into(),
-            prime_field_size: req.prime_field_size,
+            prime_field_size: None,
             attributes: req.template_attribute.map(Into::into),
             protection_storage_masks: None,
         }
@@ -2555,7 +2550,7 @@ impl From<JoinSplitKey> for kmip_2_1::kmip_operations::JoinSplitKey {
                 .into_iter()
                 .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString)
                 .collect(),
-            secret_data_type: req.secret_data_type,
+            secret_data_type: None,
             attributes: req.template_attribute.map(Into::into),
             protection_storage_masks: None,
         }

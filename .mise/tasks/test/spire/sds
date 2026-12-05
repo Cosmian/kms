@@ -59,10 +59,9 @@ trap cleanup EXIT
 # ── Prerequisite check ─────────────────────────────────────────────────────────
 print_header "Prerequisite: Docker + Envoy image"
 require_cmd docker
-ENVOY_IMAGE="$(compose_image envoy-sds-upstream)"
-if ! docker image inspect "${ENVOY_IMAGE}" >/dev/null 2>&1; then
-  print_status "Pulling ${ENVOY_IMAGE}..."
-  docker pull "${ENVOY_IMAGE}"
+if ! docker image inspect envoyproxy/envoy:v1.32-latest >/dev/null 2>&1; then
+  print_status "Pulling envoyproxy/envoy:v1.32-latest..."
+  docker pull envoyproxy/envoy:v1.32-latest
 fi
 print_success "Docker and Envoy image available."
 
@@ -104,7 +103,7 @@ print_success "KMS ready (PID=${KMS_PID})."
 
 # ── Step 6: PKI CA key + AppRoles ─────────────────────────────────────────────
 print_header "Step 6: PKI CA key + AppRoles"
-CKMS_CONF="$(kms_write_ckms_conf "https://localhost:9998" "${TEST_DATA}/certs/admin.crt" "${TEST_DATA}/certs/admin.key")"
+CKMS_CONF="$(kms_write_ckms_conf "https://localhost:9998")"
 
 _VAULT_EXT_FILE=$(mktemp /tmp/vault_pki_ca_ext.XXXXXX)
 cat >"${_VAULT_EXT_FILE}" <<'EXTEOF'
@@ -136,7 +135,7 @@ print_success "AppRoles provisioned."
 
 # sign-intermediate requires an explicit `certify` grant on the CA private key.
 CKMS_BIN="$(get_ckms_bin)" CKMS_CONF="${CKMS_CONF}" \
-  bash "${REPO_ROOT}/.mise/scripts/test/spire/grant_spire_pki_certify.sh"
+  bash "${REPO_ROOT}/.mise/scripts/test/grant_spire_pki_certify.sh"
 
 # ── Step 7: Start SPIRE Server + Agent (tenant a) ──────────────────────────────
 print_header "Step 7: SPIRE Server + Agent (tenant a)"

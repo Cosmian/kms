@@ -1,7 +1,7 @@
 //! JWT Authentication Middleware
 //!
 //! This module handles JWT-based authentication for the KMS server.
-//! It extracts and validates JWT tokens from the Authorization header,
+//! It extracts and validates JWT tokens from the `Authorization: Bearer` header,
 //! then processes the claims to authenticate users.
 
 use std::sync::Arc;
@@ -102,13 +102,41 @@ fn spiffe_authenticated_user(user_claim: &UserClaim) -> KResult<AuthenticatedUse
     })
 }
 
+/// Build the [`AuthenticatedUser`] of an OIDC-style (non-SPIFFE) JWT whose identity is
+/// `username` (the `email` claim, or the plain `sub` claim as a fallback).
+///
+/// The `roles` and `domain` private claims are propagated so OPA can evaluate
+/// role-based and domain-scoped policies.
+fn oidc_authenticated_user(username: &str, user_claim: &UserClaim) -> KResult<AuthenticatedUser> {
+    // An empty identity would be shared by every token carrying an empty claim.
+    let username = UserId::try_new(username)
+        .map_err(|e| KmsError::Unauthorized(format!("JWT identity claim is unusable: {e}")))?;
+    reject_reserved_service_identity(&username)?;
+    Ok(AuthenticatedUser {
+        username,
+        auth_method: AuthMethod::OidcJwt,
+        roles: user_claim.roles.clone().unwrap_or_default(),
+        domain: user_claim.domain.clone(),
+    })
+}
+
 /// Resolve an [`AuthenticatedUser`] from a successfully validated JWT claim set.
 ///
-/// `email` takes priority when present (standard OIDC/IdP flow, unchanged behaviour). When
-/// `email` is absent, falls back to the `sub` claim **only if** `accept_spiffe_subject` is
-/// `true` (the issuer's config opted in via `--jwt-svid-auth`) **and** `sub` is a SPIFFE ID
-/// (`spiffe://...`), i.e. a SPIFFE JWT-SVID (see [`spiffe_authenticated_user`]). Every other
-/// case is rejected, preserving the pre-existing "no email in JWT" behaviour.
+/// The identity is, in priority order:
+/// 1. the `email` claim (standard OIDC/IdP flow);
+/// 2. when `email` is absent and `sub` is a SPIFFE ID (`spiffe://...`): the `sub` claim,
+///    **only if** `accept_spiffe_subject` is `true` (the issuer's config opted in via
+///    `--jwt-svid-auth`), i.e. a SPIFFE JWT-SVID (see [`spiffe_authenticated_user`]);
+/// 3. otherwise the plain `sub` claim, which is how the Cosmian auth server and other
+///    issuer-agnostic identity providers identify the user. This fallback is reserved to issuers that
+///    did **not** opt into SPIFFE: an issuer declared as a SPIFFE issuer only ever
+///    authenticates `spiffe://` subjects.
+///
+/// A `spiffe://` subject without the opt-in is deliberately rejected instead of falling
+/// back to rule 3, so a SPIFFE workload identity can never be used as a plain username.
+/// A token carrying neither a usable `email` nor a usable `sub` is rejected too. A blank
+/// `email` is not usable: it is treated as absent, so that rule 2 or 3 applies instead of
+/// every such token sharing one empty identity.
 fn resolve_authenticated_user(
     user_claim: &UserClaim,
     accept_spiffe_subject: bool,
@@ -120,26 +148,29 @@ fn resolve_authenticated_user(
     {
         // Claims are attacker-influenced text: log them escaped (`{:?}`), never raw.
         debug!("JWT Access granted to {email:?}!");
-        let username = UserId::try_new(email)
-            .map_err(|e| KmsError::Unauthorized(format!("JWT identity claim is unusable: {e}")))?;
-        reject_reserved_service_identity(&username)?;
-        return Ok(AuthenticatedUser {
-            username,
-            auth_method: AuthMethod::OidcJwt,
-            roles: user_claim.roles.clone().unwrap_or_default(),
-            domain: user_claim.domain.clone(),
-        });
+        return oidc_authenticated_user(email, user_claim);
     }
-    let has_spiffe_subject = user_claim.sub.as_deref().is_some_and(is_spiffe_id);
-    if accept_spiffe_subject && has_spiffe_subject {
+    match user_claim.sub.as_deref() {
         // SPIFFE JWT-SVID: no email claim, but a validated spiffe:// subject and the
         // issuer's config explicitly opted in via `--jwt-svid-auth`.
-        return spiffe_authenticated_user(user_claim);
+        Some(sub) if accept_spiffe_subject && is_spiffe_id(sub) => {
+            spiffe_authenticated_user(user_claim)
+        }
+        Some(sub)
+            if !accept_spiffe_subject
+                && !sub.trim().is_empty()
+                && !sub.starts_with(SPIFFE_ID_PREFIX) =>
+        {
+            debug!("JWT Access granted to {sub:?} (no email claim, using sub)!");
+            oidc_authenticated_user(sub, user_claim)
+        }
+        // JWT is valid but carries no usable identity (or a `spiffe://` subject while
+        // SPIFFE JWT-SVID support is not enabled for this issuer)
+        _ => {
+            warn!("no email in JWT");
+            Err(KmsError::InvalidRequest("No email in JWT".to_owned()))
+        }
     }
-    // JWT is valid but missing the required email claim (and either SPIFFE JWT-SVID
-    // support is not enabled for this issuer, or `sub` is not a spiffe:// URI)
-    warn!("no email in JWT");
-    Err(KmsError::InvalidRequest("No email in JWT".to_owned()))
 }
 
 /// Validate `token` against every SPIFFE-enabled configuration, returning the first
@@ -202,15 +233,16 @@ pub(crate) async fn validate_jwt_svid(
 
 /// Core JWT authentication logic
 ///
-/// Extracts the JWT token from the request, validates it, and checks
-/// for required claims (specifically email).
+/// Extracts the bearer JWT from the `Authorization` header, validates it
+/// against the provided OIDC configurations, and constructs an
+/// [`AuthenticatedUser`] that includes `roles` and `domain` for OPA.
 ///
 /// # Parameters
 /// * `configs` - JWT configurations for validating tokens
 /// * `req` - The incoming HTTP request
 ///
 /// # Returns
-/// * `Ok(AuthenticatedUser)` - Authentication successful with user email
+/// * `Ok(AuthenticatedUser)` - Authentication successful
 /// * `Err(KmsError)` - Authentication failed
 pub(super) async fn handle_jwt(
     configs: Arc<Vec<JwtConfig>>,
@@ -218,12 +250,15 @@ pub(super) async fn handle_jwt(
 ) -> KResult<AuthenticatedUser> {
     trace!("JWT Authentication...");
 
-    // The identity is the bearer token of the Authorization header
+    // Read the raw `Authorization` header value (e.g. `"Bearer eyJ…"`).
+    // `decode_bearer_header` called by `extract_user_claim` will strip the
+    // `"Bearer "` prefix and decode the token payload.
     let identity: &str = req
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|h| h.to_str().ok())
         .unwrap_or_default();
+
     // Try to extract and validate the user claim
     let mut private_claim = extract_user_claim(&configs, identity);
 
@@ -256,6 +291,223 @@ pub(super) async fn handle_jwt(
             );
             Err(KmsError::InvalidRequest("bad JWT".to_owned()))
         }
+    }
+}
+
+#[cfg(test)]
+mod rbac_claims_tests {
+    use std::{collections::HashMap, sync::RwLock};
+
+    use actix_web::dev::ServiceRequest;
+
+    use super::*;
+    use crate::middlewares::jwt::jwks::JwksManager;
+
+    // ── Helpers ────────────────────────────────────────────────────────────────
+
+    /// Build a minimal, unsigned JWT carrying the given OIDC-style claims.
+    ///
+    /// Uses `HS256` in the header because `insecure_decode` (active in test
+    /// builds) requires a recognised algorithm in the header but ignores the
+    /// signature entirely.
+    ///
+    /// Fields match [`UserClaim`]:
+    /// - `email` / `sub` for username resolution (`email` wins if both present)
+    /// - `roles` for OPA RBAC
+    /// - `as_rid` for domain (alias accepted: `as_domain`)
+    fn make_test_jwt(
+        email: Option<&str>,
+        sub: &str,
+        roles: &[&str],
+        domain: Option<&str>,
+    ) -> String {
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+        let email_json = email.map_or_else(|| "null".to_owned(), |e| format!("\"{e}\""));
+        let roles_json = {
+            let parts: Vec<String> = roles.iter().map(|r| format!("\"{r}\"")).collect();
+            format!("[{}]", parts.join(","))
+        };
+        let domain_json = domain.map_or_else(|| "null".to_owned(), |d| format!("\"{d}\""));
+        let payload = URL_SAFE_NO_PAD.encode(format!(
+                r#"{{"email":{email_json},"sub":"{sub}","roles":{roles_json},"as_rid":{domain_json},"exp":9999999999}}"#
+            ));
+        // Signature is ignored by `insecure_decode`; a single underscore is a valid placeholder.
+        format!("{header}.{payload}._")
+    }
+
+    /// Build a [`JwtConfig`] backed by an in-memory no-op JWKS.
+    ///
+    /// In test builds `insecure_decode` is used — the JWKS is never consulted —
+    /// so an empty manager is a valid stand-in.
+    fn test_jwt_config() -> JwtConfig {
+        JwtConfig {
+            jwt_issuer_uri: "https://test.issuer.local".to_owned(),
+            jwt_audience: None,
+            jwks: Arc::new(JwksManager {
+                uris: vec![],
+                jwks: RwLock::new(HashMap::new()),
+                last_update: RwLock::new(None),
+                last_force_refresh: RwLock::new(None),
+                proxy_params: None,
+                accept_invalid_certs: false,
+            }),
+            accept_spiffe_subject: false,
+        }
+    }
+
+    /// Build a [`ServiceRequest`] with an `Authorization: Bearer <token>` header.
+    ///
+    /// `handle_jwt` reads the identity from `actix_identity::Identity` first; in
+    /// tests that fails and it falls back to this header, which is the path we
+    /// want to exercise.
+    fn srv_req_with_bearer(token: &str) -> ServiceRequest {
+        actix_web::test::TestRequest::get()
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .to_srv_request()
+    }
+
+    // ── Tests ──────────────────────────────────────────────────────────────────
+
+    /// `handle_jwt` propagates the `as_rid` domain claim all the way through to
+    /// `AuthenticatedUser.domain`.  This is the critical path for OPA
+    /// `same_domain` checks.
+    #[tokio::test]
+    async fn test_handle_jwt_domain_propagated_to_authenticated_user() {
+        let token = make_test_jwt(
+            Some("officer@acme.com"),
+            "officer@acme.com",
+            &["CryptoOfficer"],
+            Some("acme.com"),
+        );
+        let configs = Arc::new(vec![test_jwt_config()]);
+        let req = srv_req_with_bearer(&token);
+        let result = handle_jwt(configs, &req).await;
+        assert!(result.is_ok(), "handle_jwt must succeed: {result:?}");
+        let user = result.expect("already checked is_ok");
+        assert_eq!(user.domain.as_deref(), Some("acme.com"));
+    }
+
+    /// `handle_jwt` propagates the `roles` claim to `AuthenticatedUser.roles`.
+    #[tokio::test]
+    async fn test_handle_jwt_roles_propagated_to_authenticated_user() {
+        let token = make_test_jwt(
+            Some("officer@acme.com"),
+            "officer@acme.com",
+            &["CryptoOfficer"],
+            Some("acme.com"),
+        );
+        let configs = Arc::new(vec![test_jwt_config()]);
+        let req = srv_req_with_bearer(&token);
+        let result = handle_jwt(configs, &req).await;
+        assert!(result.is_ok(), "handle_jwt must succeed: {result:?}");
+        let user = result.expect("already checked is_ok");
+        assert_eq!(user.roles, vec!["CryptoOfficer"]);
+    }
+
+    /// When the JWT carries no `email` claim, `sub` is used as the username
+    /// (Cosmian auth server compatibility — it only sets `sub`).
+    #[tokio::test]
+    async fn test_handle_jwt_falls_back_to_sub_when_no_email() {
+        let token = make_test_jwt(None, "sub-only@acme.com", &[], None);
+        let configs = Arc::new(vec![test_jwt_config()]);
+        let req = srv_req_with_bearer(&token);
+        let result = handle_jwt(configs, &req).await;
+        assert!(result.is_ok(), "handle_jwt must succeed: {result:?}");
+        let user = result.expect("already checked is_ok");
+        assert_eq!(user.username.as_ref(), "sub-only@acme.com");
+    }
+
+    /// A blank `email` claim is not an identity: the `sub` fallback applies instead of every
+    /// such token sharing one empty username.
+    #[tokio::test]
+    async fn test_handle_jwt_blank_email_falls_back_to_sub() {
+        for blank in ["", "   "] {
+            let token = make_test_jwt(Some(blank), "sub-only@acme.com", &[], None);
+            let configs = Arc::new(vec![test_jwt_config()]);
+            let req = srv_req_with_bearer(&token);
+            let user = handle_jwt(configs, &req)
+                .await
+                .expect("blank email must fall back to sub");
+            assert_eq!(user.username.as_ref(), "sub-only@acme.com", "{blank:?}");
+        }
+    }
+
+    /// A token whose `email` and `sub` are both blank carries no usable identity.
+    #[tokio::test]
+    async fn test_handle_jwt_blank_email_and_sub_is_rejected() {
+        let token = make_test_jwt(Some(""), "", &["SuperAdmin"], None);
+        let configs = Arc::new(vec![test_jwt_config()]);
+        let req = srv_req_with_bearer(&token);
+        handle_jwt(configs, &req)
+            .await
+            .expect_err("a token without any usable identity must be rejected");
+    }
+
+    /// When the JWT carries both `email` and `sub`, `email` wins as the username
+    /// (Google / Auth0 style `IdPs` set `email` as the primary identity).
+    #[tokio::test]
+    async fn test_handle_jwt_prefers_email_over_sub() {
+        let token = make_test_jwt(Some("alice@acme.com"), "alice-sub@acme.com", &[], None);
+        let configs = Arc::new(vec![test_jwt_config()]);
+        let req = srv_req_with_bearer(&token);
+        let result = handle_jwt(configs, &req).await;
+        assert!(result.is_ok(), "handle_jwt must succeed: {result:?}");
+        let user = result.expect("already checked is_ok");
+        assert_eq!(user.username.as_ref(), "alice@acme.com");
+    }
+
+    /// When the JWT carries no `as_rid` / `as_domain` claim, `domain` must be
+    /// `None` — not an empty string or an error.
+    #[tokio::test]
+    async fn test_handle_jwt_no_domain_when_claim_absent() {
+        let token = make_test_jwt(Some("user@acme.com"), "user@acme.com", &["User"], None);
+        let configs = Arc::new(vec![test_jwt_config()]);
+        let req = srv_req_with_bearer(&token);
+        let result = handle_jwt(configs, &req).await;
+        assert!(result.is_ok(), "handle_jwt must succeed: {result:?}");
+        let user = result.expect("already checked is_ok");
+        assert!(
+            user.domain.is_none(),
+            "domain must be None when claim is absent, got {:?}",
+            user.domain
+        );
+    }
+
+    /// Build an unsigned JWT with a verbatim payload (see [`make_test_jwt`]).
+    fn jwt_with_payload(payload: &str) -> String {
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+        format!("{header}.{}._", URL_SAFE_NO_PAD.encode(payload))
+    }
+
+    /// Only `as_rid` (and its legacy alias `as_domain`) carry the RBAC domain. A bare `domain`
+    /// claim is an unrelated, IdP-defined attribute: it must not scope a user to a tenant.
+    #[tokio::test]
+    async fn test_handle_jwt_bare_domain_claim_is_not_the_rbac_domain() {
+        let bare = jwt_with_payload(
+            r#"{"email":"m@evil.example","sub":"m","roles":["DomainAdmin"],"domain":"acme.com","exp":9999999999}"#,
+        );
+        let configs = Arc::new(vec![test_jwt_config()]);
+        let user = handle_jwt(configs, &srv_req_with_bearer(&bare))
+            .await
+            .expect("the token itself is valid");
+        assert!(
+            user.domain.is_none(),
+            "a bare `domain` claim must be ignored, got {:?}",
+            user.domain
+        );
+
+        let legacy = jwt_with_payload(
+            r#"{"email":"a@acme.com","sub":"a","roles":["DomainAdmin"],"as_domain":"acme.com","exp":9999999999}"#,
+        );
+        let configs = Arc::new(vec![test_jwt_config()]);
+        let user = handle_jwt(configs, &srv_req_with_bearer(&legacy))
+            .await
+            .expect("the token itself is valid");
+        assert_eq!(user.domain.as_deref(), Some("acme.com"));
     }
 }
 
@@ -313,67 +565,6 @@ mod tests {
         let user = resolve_authenticated_user(&user_claim, true).expect("must be accepted");
         assert_eq!(user.username, UserId::from("a@b.com"));
         assert_eq!(user.auth_method, AuthMethod::OidcJwt);
-    }
-
-    #[test]
-    fn blank_email_does_not_override_an_opted_in_spiffe_subject() {
-        for email in ["", "   "] {
-            let mut user_claim = svid_claim(SPIFFE_ID);
-            user_claim.email = Some(email.to_owned());
-            let user = resolve_authenticated_user(&user_claim, true)
-                .expect("blank email must fall back to the opted-in SPIFFE subject");
-            assert_eq!(user.username, UserId::from(SPIFFE_ID));
-            assert_eq!(user.auth_method, AuthMethod::JwtSvid);
-        }
-    }
-
-    #[test]
-    fn blank_email_without_an_opted_in_spiffe_subject_is_rejected() {
-        for email in ["", "   "] {
-            let user_claim = claim(Some("user@example.com"), Some(email));
-            let error = resolve_authenticated_user(&user_claim, false)
-                .expect_err("blank email must not become an authenticated identity");
-            assert!(error.to_string().contains("No email in JWT"), "{error}");
-        }
-    }
-
-    #[test]
-    fn only_auth_server_domain_claim_names_populate_rbac_domain() {
-        let bare_domain: UserClaim = serde_json::from_value(serde_json::json!({
-            "domain": "untrusted.example",
-        }))
-        .expect("valid claims");
-        assert!(bare_domain.domain.is_none());
-
-        let auth_server_domain: UserClaim = serde_json::from_value(serde_json::json!({
-            "as_rid": "trusted.example",
-        }))
-        .expect("valid claims");
-        assert_eq!(
-            auth_server_domain.domain.as_deref(),
-            Some("trusted.example")
-        );
-    }
-
-    #[test]
-    fn reserved_service_identity_is_rejected_as_jwt_subject() {
-        let user_claim = claim(Some(crate::routes::aws_xks::AWS_XKS_SERVICE_USER), None);
-        let error = resolve_authenticated_user(&user_claim, true)
-            .expect_err("reserved service identity must not be accepted as a JWT subject");
-        assert!(error.to_string().contains("No email in JWT"));
-    }
-
-    #[test]
-    fn oidc_roles_and_domain_are_preserved_for_opa() {
-        let user_claim = UserClaim {
-            roles: Some(vec!["Admin".to_owned()]),
-            domain: Some("example".to_owned()),
-            ..claim(None, Some("a@b.com"))
-        };
-        let user = resolve_authenticated_user(&user_claim, false).expect("must be accepted");
-
-        assert_eq!(user.roles, ["Admin"]);
-        assert_eq!(user.domain.as_deref(), Some("example"));
     }
 
     /// A SPIFFE JWT-SVID (`sub = spiffe://...`, no `email`) is accepted only when
@@ -589,7 +780,7 @@ mod real_validation {
     }
 
     fn now() -> i64 {
-        time::OffsetDateTime::now_utc().unix_timestamp()
+        chrono::Utc::now().timestamp()
     }
 
     fn valid_claims() -> Value {
@@ -624,33 +815,6 @@ mod real_validation {
     }
 
     #[tokio::test]
-    async fn token_without_issuer_is_rejected_for_non_spiffe_auth() {
-        let key = generate_key();
-        let mut config = config(&key).await;
-        config.accept_spiffe_subject = false;
-        let mut claims = valid_claims();
-        claims.as_object_mut().expect("object").remove("iss");
-        let token = sign(&key, KID, Algorithm::ES256, &claims);
-
-        config
-            .validate_signed_token(&token, true)
-            .expect_err("non-SPIFFE tokens must carry the configured issuer");
-    }
-
-    #[tokio::test]
-    async fn token_without_configured_audience_is_rejected() {
-        let key = generate_key();
-        let config = config(&key).await;
-        let mut claims = valid_claims();
-        claims.as_object_mut().expect("object").remove("aud");
-        let token = sign(&key, KID, Algorithm::ES256, &claims);
-
-        config
-            .validate_signed_token(&token, true)
-            .expect_err("tokens must carry the configured audience");
-    }
-
-    #[tokio::test]
     async fn valid_svid_is_accepted() {
         let key = generate_key();
         let config = config(&key).await;
@@ -681,6 +845,59 @@ mod real_validation {
         claims.as_object_mut().expect("object").remove("aud");
         let token = sign(&key, KID, Algorithm::ES256, &claims);
         accept(&config, &token).expect_err("missing audience must be rejected");
+    }
+
+    /// With an audience configured, the signature validation itself (the path shared by
+    /// every bearer token, SPIFFE or not) must refuse a token that carries no `aud`.
+    #[tokio::test]
+    async fn token_without_audience_is_rejected_when_an_audience_is_configured() {
+        let key = generate_key();
+        let config = config(&key).await;
+        let mut claims = valid_claims();
+        claims.as_object_mut().expect("object").remove("aud");
+        let token = sign(&key, KID, Algorithm::ES256, &claims);
+        config
+            .validate_signed_token(&token, true)
+            .expect_err("a token without `aud` must not skip the audience check");
+    }
+
+    /// Without a configured audience the server does not restrict by audience.
+    #[tokio::test]
+    async fn token_without_audience_is_accepted_when_no_audience_is_configured() {
+        let key = generate_key();
+        let config = JwtConfig {
+            jwt_audience: None,
+            ..config(&key).await
+        };
+        let mut claims = valid_claims();
+        claims.as_object_mut().expect("object").remove("aud");
+        let token = sign(&key, KID, Algorithm::ES256, &claims);
+        config
+            .validate_signed_token(&token, true)
+            .expect("no audience configured: `aud` is not required");
+    }
+
+    /// The configured issuer must not be skippable by omitting `iss`, except for SPIFFE
+    /// JWT-SVIDs, which are not required to carry it.
+    #[tokio::test]
+    async fn token_without_issuer_is_rejected_unless_spiffe_svids_are_accepted() {
+        let key = generate_key();
+        let mut claims = valid_claims();
+        claims.as_object_mut().expect("object").remove("iss");
+        let token = sign(&key, KID, Algorithm::ES256, &claims);
+
+        let strict = JwtConfig {
+            accept_spiffe_subject: false,
+            ..config(&key).await
+        };
+        strict
+            .validate_signed_token(&token, true)
+            .expect_err("a token without `iss` must not skip the issuer check");
+
+        config(&key)
+            .await
+            .validate_signed_token(&token, true)
+            .expect("SPIFFE JWT-SVIDs may omit `iss`");
     }
 
     /// `jsonwebtoken` parses but never enforces `crit` (RFC 7515 §4.1.11): the production

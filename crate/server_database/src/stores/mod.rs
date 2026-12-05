@@ -1,8 +1,7 @@
 mod audit;
-/// Shared startup migration contracts, including the scenario-test target versions.
-pub(crate) mod migrate;
+mod migrate;
 #[cfg(feature = "non-fips")]
-pub(crate) mod redis;
+mod redis;
 mod sql;
 
 use std::sync::OnceLock;

@@ -19,7 +19,7 @@ use super::{KmipPolicyParams, TlsParams};
 use crate::{
     config::{
         AuditConfig, AuditFailureMode, AuthVerifierConfig, AzureEkmConfig, ClapConfig,
-        GoogleCseConfig, IdpConfig, JwksEndpointConfig, OidcConfig, RegionRole, WorkspaceConfig,
+        GoogleCseConfig, IdpConfig, JwksEndpointConfig, OidcConfig, WorkspaceConfig,
         params::{
             OpenTelemetryConfig, kmip_policy_params::KmipAllowlistsParams,
             proxy_params::ProxyParams,
@@ -68,20 +68,6 @@ pub struct UiParams {
 
     /// The OIDC config used to handle login from the UI
     pub oidc_auth: OidcConfig,
-}
-
-/// Vault KV v2-compatible secret store parameters.
-#[derive(Clone, Debug, Default)]
-pub struct KvParams {
-    /// When `true`, the `/<kv_mount>/data/*` and `/<kv_mount>/metadata/*` scopes
-    /// are registered at startup. Defaults to `false`.
-    pub enabled: bool,
-
-    /// KV mount name. Defaults to `"kv"`.
-    pub mount: String,
-
-    /// Interval, in seconds, between KV TTL-expiry sweeps. `0` disables the sweep.
-    pub ttl_check_interval_secs: u64,
 }
 
 /// Vault-compatible API parameters.
@@ -258,8 +244,6 @@ pub struct ServerParams {
     /// When an authentication method is provided, perform the authentication
     /// but always use the default username instead of the one provided by the authentication method
     pub force_default_username: bool,
-    /// The topological role of this KMS node's region in a multi-region active-active deployment
-    pub region_role: RegionRole,
 
     /// The DB parameters may be supplied on the command line
     pub main_db_params: Option<MainDbParams>,
@@ -350,8 +334,7 @@ pub struct ServerParams {
 
     /// Ceremony record encryption keys.
     ///
-    /// Derived from `ceremony_secret` at startup, or resolved from the object
-    /// store when `ceremony_key_id` is set. `None` when no role requires a ceremony.
+    /// Derived from `ceremony_secret` at startup. `None` when no role requires a ceremony.
     /// When `Some`, all ceremony activation records are AES-256-GCM sealed before storage
     /// and verified on read — preventing forgery and protecting participant identities.
     pub ceremony_keys: Option<Arc<CeremonyKeys>>,
@@ -407,9 +390,6 @@ pub struct ServerParams {
 
     /// Vault-compatible API parameters.
     pub vault: VaultParams,
-
-    /// Vault KV v2-compatible secret store parameters.
-    pub kv: KvParams,
 
     /// Configuration for the Auth Verifier server.
     /// When set, the KMS validates bearer tokens issued by the Auth Verifier server.
@@ -717,26 +697,8 @@ impl ServerParams {
                 .init(&conf.workspace.init().context("failed to init workspace")?)
                 .context("failed to init DB")?,
         );
-        if conf.region_role == RegionRole::Follower
-            && let Some(db) = main_db_params
-                .as_ref()
-                .filter(|db| !db.supports_multi_region())
-        {
-            return Err(KmsError::NotSupported(format!(
-                "region_role = follower requires a multi-region database (PostgreSQL with \
-                 logical multi-master replication, or a MySQL Galera cluster); {} cannot \
-                 replicate across regions",
-                db.db_name()
-            )));
-        }
         let audit_backend =
             Self::resolve_audit_backend(&conf.audit, &conf.workspace, main_db_params.as_ref())?;
-        let kv_mount = resolve_kv_mount(
-            conf.kv.enabled,
-            &conf.kv.mount,
-            &conf.vault.transit_mount,
-            &conf.vault.pki_mount,
-        )?;
 
         // EST / SCEP enrollment: resolve and validate the referenced certificate templates.
         let resolve_template =
@@ -900,7 +862,6 @@ impl ServerParams {
             vendor_identification: conf.vendor_identification,
             default_username: conf.default_username,
             force_default_username: conf.force_default_username,
-            region_role: conf.region_role,
             api_token_id: conf.http.api_token_id,
             google_cse: conf.google_cse_config,
             ms_dke_service_url: conf.ms_dke_service_url,
@@ -1046,11 +1007,6 @@ impl ServerParams {
                 pki_mount: conf.vault.pki_mount,
                 pki_ca_key_label: conf.vault.pki_ca_key_label,
                 token_cache_ttl_secs: conf.vault.token_cache_ttl_secs,
-            },
-            kv: KvParams {
-                enabled: conf.kv.enabled,
-                mount: kv_mount,
-                ttl_check_interval_secs: conf.kv.ttl_check_interval_secs,
             },
             auth_verifier_config: Some(conf.auth_verifier).filter(AuthVerifierConfig::is_enabled),
             audit_backend,
@@ -1254,33 +1210,6 @@ fn parse_default_unwrap_types(types: Option<Vec<String>>) -> KResult<Option<Vec<
         .transpose()
 }
 
-/// Resolve the KV mount name. An empty value (what a TOML generated from `Default` contains)
-/// means the documented default `kv`. Collisions are only an error when KV is enabled.
-fn resolve_kv_mount(
-    kv_enabled: bool,
-    kv_mount: &str,
-    transit_mount: &str,
-    pki_mount: &str,
-) -> KResult<String> {
-    let mount = kv_mount.trim().trim_matches('/');
-    let mount = if mount.is_empty() { "kv" } else { mount };
-    if !kv_enabled {
-        return Ok(mount.to_owned());
-    }
-    if mount.contains('/') {
-        return Err(KmsError::ServerError(format!(
-            "`kv_mount` must be a single path segment, got `{mount}`"
-        )));
-    }
-    if mount == transit_mount || mount == pki_mount {
-        return Err(KmsError::ServerError(format!(
-            "`kv_mount = {mount}` collides with `vault_transit_mount` or `vault_pki_mount`: pick \
-             another mount name"
-        )));
-    }
-    Ok(mount.to_owned())
-}
-
 /// Parse `key_encryption_key_wrapping_algorithm` (TOML values bypass clap's `value_parser`).
 fn parse_kek_wrapping_algorithm(
     value: Option<&str>,
@@ -1443,7 +1372,7 @@ fn derive_ceremony_keys(
             let mut secret =
                 Zeroizing::new([0_u8; cosmian_kms_server_database::CEREMONY_SECRET_LENGTH]);
             secret.copy_from_slice(&bytes);
-            let keys = CeremonyKeys::derive(&secret)?;
+            let keys = CeremonyKeys::derive(&secret);
             tracing::warn!(
                 "ceremony_secret loaded — ensure the KMS_CEREMONY_SECRET environment \
                  variable is used in production to avoid persisting the secret to disk. \
@@ -1475,7 +1404,6 @@ impl fmt::Debug for ServerParams {
         debug_struct
             .field("default_username", &self.default_username)
             .field("force_default_username", &self.force_default_username)
-            .field("region_role", &self.region_role)
             .field("vendor_identification", &self.vendor_identification);
 
         if let Some(ref db_params) = self.main_db_params {
@@ -1721,27 +1649,24 @@ impl fmt::Debug for ServerParams {
                 );
         }
 
-        // KV v2-compatible secret store fields
-        debug_struct.field("kv_enabled", &self.kv.enabled);
-        if self.kv.enabled {
-            debug_struct.field("kv_mount", &self.kv.mount);
-            debug_struct.field(
-                "kv_ttl_check_interval_secs",
-                &self.kv.ttl_check_interval_secs,
-            );
-        }
-
         if let Some(ref auth_verifier) = self.auth_verifier_config
             && auth_verifier.is_enabled()
         {
             debug_struct.field("auth_verifier_url", &auth_verifier.auth_verifier_url);
         }
 
+        if let Some(ref opa) = self.opa_params {
+            debug_struct
+                .field("opa_url", &opa.url)
+                .field("opa_mode", &opa.mode);
+        } else {
+            debug_struct.field("opa_mode", &"disabled");
+        }
+
         debug_struct.field(
             "ceremony_keys",
             &self.ceremony_keys.as_ref().map(|_| "<configured>"),
         );
-        debug_struct.field("opa_params", &self.opa_params);
         debug_struct.field("ceremony_key_id", &self.ceremony_key_id);
 
         debug_struct.field("crl_default_validity_days", &self.crl_default_validity_days);
@@ -1761,8 +1686,7 @@ mod tests {
     use super::{
         AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, OpaMode, PaddingMethod,
         ServerParams, derive_ceremony_keys, ensure_svid_providers_have_audience,
-        normalized_pg_authority, parse_kek_wrapping_algorithm, resolve_kv_mount,
-        resolve_opa_params,
+        normalized_pg_authority, parse_kek_wrapping_algorithm, resolve_opa_params,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
@@ -1808,20 +1732,6 @@ mod tests {
             },
             ..ClapConfig::default()
         }
-    }
-
-    /// `SQLite` cannot replicate across regions: a follower on it is refused at startup.
-    #[test]
-    fn follower_region_role_rejected_on_sqlite() {
-        let tmp = TempDir::new().unwrap();
-        let mut conf = minimal_config(&tmp);
-        conf.region_role = crate::config::RegionRole::Follower;
-        let err = ServerParams::try_from(conf).expect_err("a follower on SQLite must be refused");
-        assert!(
-            err.to_string()
-                .contains("region_role = follower requires a multi-region database"),
-            "{err}"
-        );
     }
 
     /// When `kms_public_url` is set and `cors_allowed_origins` is absent, the
@@ -2028,63 +1938,6 @@ mod tests {
         assert_ne!(
             normalized_pg_authority("postgresql://u:p@host:5432/db_audit"),
             normalized_pg_authority("postgresql://u:p@host:5432/db_objects")
-        );
-    }
-
-    /// An empty `kv_mount` (what a TOML generated from `Default` holds) falls back to `kv`.
-    #[test]
-    fn kv_mount_empty_defaults_to_kv() {
-        assert_eq!(
-            resolve_kv_mount(true, "", "transit", "pki").unwrap(),
-            "kv".to_owned()
-        );
-        assert_eq!(
-            resolve_kv_mount(false, " / ", "transit", "pki").unwrap(),
-            "kv".to_owned()
-        );
-    }
-
-    /// Surrounding slashes are tolerated; a custom mount name is kept.
-    #[test]
-    fn kv_mount_is_normalized() {
-        assert_eq!(
-            resolve_kv_mount(true, "/secret/", "transit", "pki").unwrap(),
-            "secret".to_owned()
-        );
-    }
-
-    /// A mount equal to the configured Transit or PKI mount is refused at startup. Other scope
-    /// names are accepted: the KV scopes only claim their own `data/`/`metadata/` routes.
-    #[test]
-    fn kv_mount_rejects_collisions_when_enabled() {
-        for reserved in ["transit", "custom-pki"] {
-            let err = resolve_kv_mount(true, reserved, "transit", "custom-pki")
-                .expect_err("colliding mount must be rejected");
-            assert!(err.to_string().contains("collides"), "{err}");
-        }
-        for other_scope in ["health", "crypto", "access"] {
-            resolve_kv_mount(true, other_scope, "transit", "custom-pki")
-                .expect("another scope's name is a valid mount");
-        }
-        resolve_kv_mount(true, "a/b", "transit", "pki").expect_err("nested mount must be rejected");
-    }
-
-    #[test]
-    fn kv_mount_default_rejects_transit_and_pki_collisions() {
-        for (input, transit, pki) in [("", "kv", "pki"), (" / ", "transit", "kv")] {
-            let error = resolve_kv_mount(true, input, transit, pki)
-                .expect_err("the default KV mount must not shadow another scope");
-            assert!(error.to_string().contains("collides"), "{error}");
-            assert_eq!(resolve_kv_mount(false, input, transit, pki).unwrap(), "kv");
-        }
-    }
-
-    /// A disabled KV store must never prevent startup because of its mount name.
-    #[test]
-    fn kv_mount_collisions_are_ignored_when_disabled() {
-        assert_eq!(
-            resolve_kv_mount(false, "transit", "transit", "pki").unwrap(),
-            "transit".to_owned()
         );
     }
 

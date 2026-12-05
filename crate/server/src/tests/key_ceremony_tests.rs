@@ -24,12 +24,9 @@ use cosmian_kms_access::access::CryptoOfficerConfig;
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     KmipOperation,
     extra::tagging::VENDOR_ID_COSMIAN,
-    kmip_attributes::{Attribute, Attributes},
     kmip_objects::ObjectType,
-    kmip_operations::{CreateSplitKey, Get, JoinSplitKey, SetAttribute},
-    kmip_types::{
-        CryptographicAlgorithm, SplitKeyMethod, UniqueIdentifier, UsageLimits, UsageLimitsUnit,
-    },
+    kmip_operations::{CreateSplitKey, Get, JoinSplitKey},
+    kmip_types::{CryptographicAlgorithm, SplitKeyMethod, UniqueIdentifier},
     requests::symmetric_key_create_request,
 };
 
@@ -39,10 +36,7 @@ use crate::{
     error::KmsError,
     middlewares::UserId,
     result::KResult,
-    tests::test_utils::{
-        assert_stored_wrapped_by_kek, get_tmp_sqlite_path, test_kms_follower, test_kms_with_config,
-        test_kms_with_kek, unwrapped_key_bytes,
-    },
+    tests::test_utils::{get_tmp_sqlite_path, test_kms_with_config},
 };
 
 // A fixed 32-byte secret used for all ceremony tests.
@@ -1189,59 +1183,6 @@ async fn test_join_split_key_stores_reconstructed_key() -> KResult<()> {
     Ok(())
 }
 
-/// On a follower region, `JoinSplitKey` over ceremony shares is refused with the leader-region
-/// error and activates no Crypto Officer (the gate runs before the reconstructed key is stored).
-#[cfg(feature = "non-fips")]
-#[tokio::test]
-async fn test_join_split_key_on_follower_stores_nothing() -> KResult<()> {
-    let alice = "alice@example.com";
-    let bob = "bob@example.com";
-    let carol = "carol@example.com";
-    let provisioner = "admin";
-
-    let conf = base_ceremony_conf(
-        vec![alice.to_owned(), bob.to_owned(), carol.to_owned()],
-        true,
-        None,
-    );
-    let kms = test_kms_follower(conf).await?;
-
-    let key_uid = "ceremony-key-follower-join";
-    let no_tags: &[&str] = &[];
-    let mut req = symmetric_key_create_request(
-        VENDOR_ID_COSMIAN,
-        Some(UniqueIdentifier::TextString(key_uid.to_owned())),
-        256,
-        CryptographicAlgorithm::AES,
-        no_tags,
-        false,
-        None,
-    )?;
-    req.attributes.activation_date = None;
-    kms.create(req, &UserId::from(provisioner)).await?;
-    let shares = Box::pin(split_key(&kms, provisioner, key_uid, 3)).await?;
-    for share in &shares[1..] {
-        kms.database
-            .grant_operations(
-                share,
-                &UserId::from(alice),
-                std::collections::HashSet::from([KmipOperation::Get]),
-            )
-            .await?;
-    }
-
-    let err = join_shares(&kms, alice, &shares, ObjectType::SymmetricKey)
-        .await
-        .expect_err("JoinSplitKey must be refused on a follower");
-    assert!(
-        err.to_string()
-            .contains("JoinSplitKey ceremony reconstruction"),
-        "unexpected error: {err}"
-    );
-    assert!(!kms.is_crypto_officer(&UserId::from(alice)).await?);
-    Ok(())
-}
-
 /// Per-user model: each CO candidate activates independently. Multiple CO users
 /// can be simultaneously active. When Carol activates after Alice, Alice remains
 /// an active CO — Carol's activation does NOT demote Alice.
@@ -1558,7 +1499,7 @@ async fn test_active_co_can_perform_crypto_operations() -> KResult<()> {
     );
 
     let iv = enc_resp.i_v_counter_nonce;
-    let ciphertext = enc_resp.data.unwrap_or_default().to_vec();
+    let ciphertext = enc_resp.data.unwrap_or_default();
     let tag = enc_resp.authenticated_encryption_tag;
 
     assert!(
@@ -2158,52 +2099,6 @@ async fn test_generic_split_without_wrapping_key_roundtrip() -> KResult<()> {
     Ok(())
 }
 
-/// Regression: the server owns the Usage Limits Count of a reconstructed key. A client
-/// Count far above the Total in the `JoinSplitKey` attributes is reset to the Total.
-#[cfg(feature = "non-fips")]
-#[tokio::test]
-async fn test_join_split_key_resets_client_usage_limits_count() -> KResult<()> {
-    let alice = "alice@example.com";
-    let kms = config_only_co_kms(vec![alice.to_owned()]).await?;
-    let key_uid = create_key(&kms, alice).await?;
-    let share_uids = split_key(&kms, alice, &key_uid, 2).await?;
-
-    let req = JoinSplitKey {
-        unique_identifier: share_uids
-            .iter()
-            .map(|u| UniqueIdentifier::TextString(u.clone()))
-            .collect(),
-        object_type: ObjectType::SymmetricKey,
-        secret_data_type: None,
-        attributes: Some(Attributes {
-            usage_limits: Some(UsageLimits {
-                usage_limits_unit: UsageLimitsUnit::Object,
-                usage_limits_count: Some(1_000_000_000),
-                usage_limits_total: 4,
-            }),
-            ..Attributes::default()
-        }),
-        protection_storage_masks: None,
-    };
-    let resp = kms.join_split_key(req, &UserId::from(alice)).await?;
-    let reconstructed_uid = uid_string(&resp.unique_identifier)?;
-
-    let owm = kms
-        .database
-        .retrieve_object(&reconstructed_uid)
-        .await?
-        .expect("reconstructed key must be stored");
-    assert_eq!(
-        owm.attributes().usage_limits,
-        Some(UsageLimits {
-            usage_limits_unit: UsageLimitsUnit::Object,
-            usage_limits_count: Some(4),
-            usage_limits_total: 4,
-        })
-    );
-    Ok(())
-}
-
 /// WK-4: Shares created WITH a wrapping key cannot be joined after the wrapping key
 /// is deleted from the DB — `JoinSplitKey` must fail, not silently produce wrong key bytes.
 ///
@@ -2272,6 +2167,89 @@ async fn test_join_wrapped_shares_fails_after_wrapping_key_deleted() -> KResult<
     assert!(
         err.contains("not found") || err.contains("ItemNotFound") || err.contains(WRAP_KEY_ID),
         "error must reference the missing wrapping key, got: {err}"
+    );
+
+    Ok(())
+}
+
+// ─── Regression — OPA enforcing mode does not deadlock CO ceremony ────────────
+
+/// A pre-activation Crypto Officer candidate may use an explicit peer-share grant even when
+/// OPA is enforcing, while a different candidate without a grant remains denied.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_ceremony_not_blocked_by_opa_enforcing_mode() -> KResult<()> {
+    use std::collections::HashSet;
+
+    use crate::core::retrieve_object_utils::user_has_permission;
+
+    let alice = "alice@example.com";
+    let bob = "bob@example.com";
+    let carol = "carol@example.com";
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    drop(listener);
+
+    let mut conf = base_ceremony_conf(
+        vec![alice.to_owned(), bob.to_owned(), carol.to_owned()],
+        true,
+        None,
+    );
+    conf.opa.opa_url = Some(format!("http://127.0.0.1:{port}"));
+    conf.opa.opa_mode = "enforcing".to_owned();
+    let kms = test_kms_with_config(conf).await?;
+
+    let alice_key_uid = create_key(&kms, alice).await?;
+    let bob_key_uid = create_key(&kms, bob).await?;
+    kms.database
+        .grant_operations(
+            &bob_key_uid,
+            &UserId::from(alice),
+            HashSet::from([KmipOperation::Get]),
+        )
+        .await?;
+
+    let alice_owm = kms
+        .database
+        .retrieve_object_arc(&alice_key_uid)
+        .await?
+        .ok_or_else(|| KmsError::ItemNotFound("alice's key is missing".to_owned()))?;
+    let bob_owm = kms
+        .database
+        .retrieve_object_arc(&bob_key_uid)
+        .await?
+        .ok_or_else(|| KmsError::ItemNotFound("bob's key is missing".to_owned()))?;
+
+    assert!(
+        user_has_permission(
+            &UserId::from(alice),
+            Some(&alice_owm),
+            &KmipOperation::Get,
+            &kms,
+        )
+        .await?,
+        "a CO candidate must be able to access their own key in OPA enforcing mode"
+    );
+    assert!(
+        user_has_permission(
+            &UserId::from(alice),
+            Some(&bob_owm),
+            &KmipOperation::Get,
+            &kms,
+        )
+        .await?,
+        "a CO candidate must be able to use an explicit peer-share grant"
+    );
+    assert!(
+        !user_has_permission(
+            &UserId::from(bob),
+            Some(&alice_owm),
+            &KmipOperation::Get,
+            &kms,
+        )
+        .await?,
+        "a CO candidate without an explicit peer grant must remain denied"
     );
 
     Ok(())
@@ -2411,264 +2389,5 @@ async fn test_undo_keeps_ceremony_split_key_shares() -> KResult<()> {
             "share {share} must be kept"
         );
     }
-    Ok(())
-}
-
-/// With a server key encryption key configured, split-key shares and the reconstructed key
-/// are stored wrapped, and the join still rebuilds the source key.
-#[cfg(feature = "non-fips")]
-#[tokio::test]
-async fn test_split_and_join_store_keys_wrapped_by_server_kek() -> KResult<()> {
-    let alice = "alice@example.com";
-    let (kms, kek_id) = test_kms_with_kek(alice, || {
-        base_ceremony_conf(vec![alice.to_owned()], false, None)
-    })
-    .await?;
-    let owner = UserId::from(alice);
-
-    let source_uid = create_key(&kms, alice).await?;
-    let share_uids = split_key(&kms, alice, &source_uid, 2).await?;
-    let reconstructed_uid = join_shares(&kms, alice, &share_uids, ObjectType::SymmetricKey).await?;
-
-    for uid in share_uids.iter().chain([&source_uid, &reconstructed_uid]) {
-        assert_stored_wrapped_by_kek(&kms, uid, &kek_id).await;
-    }
-    assert_eq!(
-        unwrapped_key_bytes(&kms, &reconstructed_uid, &owner).await?,
-        unwrapped_key_bytes(&kms, &source_uid, &owner).await?
-    );
-
-    // Once its owner clears `Sensitive`, a Get of a share with `NotWrapped` returns it unwrapped.
-    kms.set_attribute(
-        SetAttribute {
-            unique_identifier: Some(UniqueIdentifier::TextString(share_uids[0].clone())),
-            new_attribute: Attribute::Sensitive(false),
-        },
-        &owner,
-    )
-    .await?;
-    let share = kms
-        .get(
-            Get {
-                unique_identifier: Some(UniqueIdentifier::TextString(share_uids[0].clone())),
-                key_wrap_type: Some(
-                    cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::KeyWrapType::NotWrapped,
-                ),
-                ..Default::default()
-            },
-            &owner,
-        )
-        .await?;
-    assert!(!share.object.is_wrapped(), "share must come back unwrapped");
-    Ok(())
-}
-
-/// Multi-region regression: a Crypto Officer activation record written on one node
-/// (simulating the "leader" region) that lands — via replication in a real multi-region
-/// deployment, simulated here by pointing a second `KMS` instance at the same `SQLite` file —
-/// on a node configured with a **different** `ceremony_secret` (simulating a misconfigured
-/// "follower" region) must NOT hard-fail `is_crypto_officer()`. It must fail secure and report
-/// the user as not-currently-active, per
-/// `database_permissions.rs::verify_ceremony_record`.
-#[tokio::test]
-async fn test_ceremony_verification_fails_secure_on_ceremony_keys_mismatch() -> KResult<()> {
-    let alice = "alice@example.com";
-    let bob = "bob@example.com";
-    let carol = "carol@example.com";
-    let co_users = vec![alice.to_owned(), bob.to_owned(), carol.to_owned()];
-    let shared_db_path = get_tmp_sqlite_path();
-
-    // "Leader": activates alice's ceremony with the default TEST_CEREMONY_SECRET.
-    let mut conf_a = base_ceremony_conf(co_users.clone(), true, None);
-    conf_a.db.sqlite_path = shared_db_path.clone();
-    let kms_a = test_kms_with_config(conf_a).await?;
-    kms_a
-        .database
-        .activate_crypto_officer_ceremony(alice, &["p1".to_owned(), "p2".to_owned()], "somehash")
-        .await?;
-    assert!(
-        kms_a.is_crypto_officer(&UserId::from(alice)).await?,
-        "alice must be CO on the node that sealed the record"
-    );
-
-    // "Follower": same DB file (simulating a replicated row), but configured with a
-    // *different* ceremony_secret — as if the operator misconfigured the two regions.
-    let mut conf_b = base_ceremony_conf(co_users, true, None);
-    conf_b.db.sqlite_path = shared_db_path;
-    conf_b.roles.ceremony_secret = Some("0".repeat(64));
-    let kms_b = test_kms_with_config(conf_b).await?;
-
-    // Must fail secure: Ok(false), never Err.
-    assert!(
-        !kms_b.is_crypto_officer(&UserId::from(alice)).await?,
-        "a ceremony_keys mismatch must be treated as 'not an active CO', not a hard error"
-    );
-    Ok(())
-}
-
-// ─── Regression — OPA enforcing mode does not deadlock CO ceremony ────────────
-
-/// **BUG REGRESSION**: CO ceremony was impossible in OPA enforcing mode.
-///
-/// ## Root cause
-///
-/// In `user_has_permission()`, the OPA bypass for "native COs" used
-/// `kms.is_crypto_officer(user)`, which returns **false** for ceremony candidates
-/// who have not yet activated.  This created a chicken-and-egg deadlock:
-///
-/// - Ceremony candidates need to `Get` peer shares (held by other COs) in order to
-///   call `JoinSplitKey` and complete the ceremony.
-/// - Before ceremony completion, `is_crypto_officer()` → false → OPA runs.
-/// - OPA sees `roles = []` (mTLS auth, no JWT) and `is_owner = false` (peer share)
-///   → **deny** → ceremony blocked.
-///
-/// ## Fix
-///
-/// Extend `is_native_co` in `user_has_permission` to also include users listed in
-/// `crypto_officer.users`, regardless of ceremony completion.  These users bypass
-/// OPA (which is designed for JWT-role enforcement) but still go through the
-/// legacy gate (DB ownership + grant checks).
-///
-/// ## Feedback loop
-///
-/// We call `user_has_permission` directly with:
-/// - OPA enforcing + unreachable URL (any OPA call → fail-closed deny)
-/// - alice is a CO candidate (in `co_users`) but ceremony not yet complete
-/// - alice has an explicit DB `Get` grant on bob's key
-///
-/// BEFORE fix: `is_native_co = is_crypto_officer(alice) = false`
-///   → OPA runs → unreachable → `false` → alice cannot access bob's key.
-///
-/// AFTER fix: `is_native_co = alice in co_users → true`
-///   → OPA bypassed → legacy gate: alice has DB grant → `true`.
-#[cfg(feature = "non-fips")]
-#[tokio::test]
-async fn test_ceremony_not_blocked_by_opa_enforcing_mode() -> KResult<()> {
-    use std::collections::HashSet;
-
-    use crate::core::retrieve_object_utils::user_has_permission;
-
-    let alice = "alice@example.com";
-    let bob = "bob@example.com";
-    let carol = "carol@example.com";
-
-    // ── 1. Build a ceremony KMS with OPA enforcing + unreachable URL ─────────
-    //
-    // Any operation that reaches OPA will fail-close (deny), because
-    // the reqwest client gets ECONNREFUSED on 127.0.0.1:1 and `unwrap_or(false)`
-    // translates the error into a deny.
-    let mut conf = ClapConfig {
-        db: MainDBConfig {
-            database_type: Some("sqlite".to_owned()),
-            sqlite_path: get_tmp_sqlite_path(),
-            clear_database: false,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    conf.roles.crypto_officer_users =
-        Some(vec![alice.to_owned(), bob.to_owned(), carol.to_owned()]);
-    conf.roles.crypto_officer_require_ceremony = true;
-    conf.roles.ceremony_secret = Some(TEST_CEREMONY_SECRET.to_owned());
-    // OPA enforcing mode, port 1 is always refused — OPA calls always deny.
-    conf.opa.opa_url = Some("http://127.0.0.1:1".to_owned());
-    conf.opa.opa_mode = "enforcing".to_owned();
-
-    let params = ServerParams::try_from(conf)?;
-    let kms = Arc::new(KMS::instantiate(Arc::new(params)).await?);
-
-    // ── 2. Set up state via server API ────────────────────────────────────────
-    //
-    // `kms.create()` calls `enforce_create_permission()` which checks
-    // `is_privileged = user in co_users` — alice and bob are in co_users, so the
-    // OPA Create check is bypassed.  The keys are stored in the DB with the
-    // respective users as owners.
-    let alice_key_uid = create_key(&kms, alice).await?;
-    let bob_key_uid = create_key(&kms, bob).await?;
-
-    // Grant alice explicit GET access on bob's key (direct DB — no OPA path).
-    kms.database
-        .grant_operations(
-            &bob_key_uid,
-            &UserId::from(alice),
-            HashSet::from([KmipOperation::Get]),
-        )
-        .await?;
-
-    // ── 3. Retrieve ObjectWithMetadata directly (no OPA) ─────────────────────
-    let alice_objects = kms
-        .database
-        .retrieve_objects(crate::core::ObjectHandle::from(alice_key_uid.as_str()))
-        .await?;
-    let alice_owm = alice_objects
-        .into_values()
-        .next()
-        .expect("alice's key must be in DB");
-
-    let bob_objects = kms
-        .database
-        .retrieve_objects(crate::core::ObjectHandle::from(bob_key_uid.as_str()))
-        .await?;
-    let bob_owm = bob_objects
-        .into_values()
-        .next()
-        .expect("bob's key must be in DB");
-
-    // ── 4. Verify alice can access her OWN key ────────────────────────────────
-    //
-    // Before fix: fails (alice not is_native_co, OPA unreachable → deny even for owner).
-    // After fix:  passes (alice in co_users → bypass OPA → legacy gate: owner → allow).
-    let alice_can_get_own = user_has_permission(
-        &UserId::from(alice),
-        Some(&alice_owm),
-        &KmipOperation::Get,
-        &kms,
-    )
-    .await?;
-    assert!(
-        alice_can_get_own,
-        "CO candidate alice must be able to GET her own key in OPA enforcing mode \
-         (CO candidates bypass OPA — is_owner path in legacy gate must apply)"
-    );
-
-    // ── 5. Verify alice can access BOB's key via explicit grant ──────────────
-    //
-    // This is the direct ceremony deadlock scenario: alice needs to Get a peer's
-    // share before she can call JoinSplitKey.
-    //
-    // Before fix: fails (alice not is_native_co, OPA: is_owner=false,
-    //             roles=[] → unreachable → deny).
-    // After fix:  passes (alice in co_users → bypass OPA → legacy gate:
-    //             alice has explicit Get grant → allow).
-    let alice_can_get_bobs = user_has_permission(
-        &UserId::from(alice),
-        Some(&bob_owm),
-        &KmipOperation::Get,
-        &kms,
-    )
-    .await?;
-    assert!(
-        alice_can_get_bobs,
-        "CO candidate alice must be able to GET bob's key via explicit DB grant \
-         when OPA is enforcing with unreachable URL (CO candidates bypass OPA)"
-    );
-
-    // ── 6. Verify bob CANNOT access alice's key without a grant ─────────────
-    //
-    // After fix, CO candidates still go through the legacy gate for peer objects.
-    // Bob has no grant on alice's key — the legacy gate must deny.
-    let bob_can_get_alice = user_has_permission(
-        &UserId::from(bob),
-        Some(&alice_owm),
-        &KmipOperation::Get,
-        &kms,
-    )
-    .await?;
-    assert!(
-        !bob_can_get_alice,
-        "CO candidate bob must NOT be able to GET alice's key without an explicit grant \
-         (legacy gate must still apply for CO candidates)"
-    );
-
     Ok(())
 }

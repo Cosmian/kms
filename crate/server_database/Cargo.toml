@@ -76,4 +76,3 @@ zeroize = { workspace = true, features = ["alloc"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["test-util"] }

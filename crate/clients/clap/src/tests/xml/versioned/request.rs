@@ -24,14 +24,13 @@ macro_rules! update_artifacts_from_payload {
                     let tag: Vec<u8> = enc_resp
                         .authenticated_encryption_tag
                         .clone()
-                        .unwrap_or_default()
-                        .to_vec();
+                        .unwrap_or_default();
                     $state.last_encrypt_artifacts =
-                        Some((data.to_vec(), iv.clone().to_vec(), tag.clone()));
+                        Some((data.clone(), iv.clone(), tag.clone()));
                     if let Some(aad) = $pending_aad.take() {
                         $state
                             .encrypt_artifacts_by_aad
-                            .insert(aad, (data.to_vec(), iv.clone().to_vec(), tag.clone()));
+                            .insert(aad, (data.clone(), iv.clone(), tag.clone()));
                     }
                 }
                 _ => $state.last_encrypt_artifacts = None,

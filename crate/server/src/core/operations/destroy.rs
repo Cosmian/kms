@@ -3,7 +3,6 @@ use std::collections::HashSet;
 use async_recursion::async_recursion;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        SensitiveBytes,
         kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
             KmipOperation,
@@ -15,9 +14,10 @@ use cosmian_kms_server_database::reexport::{
         },
         time_normalize,
     },
-    cosmian_kms_interfaces::{AtomicOperation, CryptoOracle, KeyType},
+    cosmian_kms_interfaces::{CryptoOracle, KeyType},
 };
 use cosmian_logger::{debug, info, trace};
+use zeroize::Zeroizing;
 
 #[cfg(feature = "non-fips")]
 use crate::core::cover_crypt::destroy_user_decryption_keys;
@@ -179,7 +179,6 @@ pub(crate) async fn recursively_destroy_object(
                     owm.object_mut(),
                     state,
                     kms,
-                    user,
                 )
                 .await?;
             }
@@ -238,7 +237,6 @@ pub(crate) async fn recursively_destroy_object(
                     owm.object_mut(),
                     state,
                     kms,
-                    user,
                 )
                 .await?;
             }
@@ -301,7 +299,6 @@ pub(crate) async fn recursively_destroy_object(
                     owm.object_mut(),
                     state,
                     kms,
-                    user,
                 )
                 .await?;
             }
@@ -335,12 +332,11 @@ async fn destroy_core(
     object: &mut Object,
     state: State,
     kms: &KMS,
-    user: &UserId,
 ) -> KResult<()> {
     if remove {
         remove_from_database(handle, state, kms).await?;
     } else {
-        update_as_destroyed(handle, object, state, kms, user).await?;
+        update_as_destroyed(handle, object, state, kms).await?;
     }
     // The key schedules of open multi-part operations must not outlive the key.
     kms.multi_part.purge_key(handle.as_str());
@@ -367,7 +363,6 @@ async fn update_as_destroyed(
     object: &mut Object,
     state: State,
     kms: &KMS,
-    user: &UserId,
 ) -> KResult<()> {
     // Active objects were rejected by the caller (KMIP 2.1 §6.1.15).
     let new_state = match state {
@@ -432,27 +427,19 @@ async fn update_as_destroyed(
             // Empty the Key Material
             key_block.key_format_type = KeyFormatType::Raw;
             key_block.key_value = Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(SensitiveBytes::default()),
+                key_material: KeyMaterial::ByteString(Zeroizing::from(vec![])),
                 attributes: Some(Box::new(attributes.clone())),
             });
             attributes
         }
     };
 
-    // One transaction: the destroyed lifecycle event snapshots the zeroized payload.
     kms.database
-        .atomic(
-            user,
-            &[
-                AtomicOperation::UpdateObject((
-                    handle.as_str().to_owned(),
-                    object.clone(),
-                    attributes,
-                    None,
-                )),
-                AtomicOperation::UpdateState((handle.as_str().to_owned(), new_state)),
-            ],
-        )
+        .update_object(handle.as_str(), object, &attributes, None)
+        .await?;
+
+    kms.database
+        .update_state(handle.as_str(), new_state)
         .await?;
 
     debug!("Object with unique identifier: {handle} destroyed");

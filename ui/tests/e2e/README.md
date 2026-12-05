@@ -4,7 +4,7 @@ End-to-end tests validating the UI → WASM → KMIP → KMS pipeline.
 
 ## FIPS mode
 
-Run `mise run test:ui --variant fips` to execute the suite
+Run `bash .github/scripts/nix.sh --variant fips test ui` to execute the suite
 against a FIPS-mode KMS server. Six spec files are automatically skipped in
 FIPS mode because they exercise algorithms that are not NIST-approved:
 
@@ -42,12 +42,6 @@ graph LR
     A --> C[Non-FIPS URLs redirect to /ui/locate]
     A --> D[MAC menu and pages stay reachable]
 ```
-
-## SSH and password utilities
-
-### ssh-password-flow
-
-Covers Web UI password generation (32-character alphanumeric value) and client-side role name validation. The SSH CA creation, signing-role creation and in-browser key generation followed by certificate signing need a server where the browser identity is a Crypto Officer; the test skips them on any other server, including the one `test_ui.sh` starts.
 
 ## Symmetric Keys
 
@@ -400,12 +394,11 @@ graph LR
     D -->|Wrong MAC| F[invalid]
 ```
 
-Covers HMAC-SHA256 and HMAC-SHA1 (issue #786) and AES-CMAC (issue #1367). Tests include:
+Covers HMAC-SHA256 and HMAC-SHA1 (issue #786). Tests include:
 
 - Navigation smoke tests for the compute and verify pages
 - HMAC-SHA256 compute returning `MAC (hex): <hex>`
 - HMAC-SHA1 compute
-- AES-CMAC compute (MAC type selector `AES-CMAC`) returning a 16-byte hex MAC
 - Error when key ID is missing
 - Compute → verify roundtrip returning `valid` (SHA256 and SHA1)
 - Wrong MAC → `invalid`
@@ -607,18 +600,6 @@ graph LR
     D --> E[Destroy]
 ```
 
-### kv-secrets-flow
-
-Requires `[kv] kv_enabled = true`; `test_ui.sh` and `test_ui.ps1` enable it.
-
-```mermaid
-graph LR
-    A[Put secret] --> B[Get<br/>reveal values]
-    B --> C[List<br/>folders]
-    C --> D[Soft delete]
-    D --> E[Destroy]
-```
-
 ### access-rights-flow
 
 ```mermaid
@@ -795,17 +776,6 @@ Key facts verified by these tests:
 - The Swagger UI JS/CSS are served locally from the KMS server (no external CDN dependency).
 - The CSP enforces `default-src 'none'` with `'self'` allowed and `frame-ancestors 'none'` for clickjacking protection.
 
-## Authentication suites (separate Playwright configs)
-
-These suites need a UI built without `VITE_DEV_MODE` and a dedicated server stack, so they
-live outside `tests/e2e/` and have their own Playwright config and mise task:
-
-| Suite             | Config                      | Task                    | What it covers                                                                                                                        |
-| ----------------- | --------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/e2e-auth/` | `playwright.auth.config.ts` | `mise run test:ui:auth` | `auth-verifier-login`: real Auth Verifier login; `saml-login`: mocked UI contract of the SAML button (`/ui/login_saml`, `/ui/whoami`) |
-| `tests/e2e-saml/` | `playwright.saml.config.ts` | `mise run test:ui:saml` | `saml-sso`: real SAML 2.0 round trip (KMS → Auth Verifier SP → Keycloak IdP → ACS → `_ea_` session cookie → KMS)                      |
-| `tests/e2e-oidc/` | `playwright.oidc.config.ts` | `mise run test:ui:oidc` | `oidc-login`: real OIDC (Auth0) login, no token in the browser, session persistence and logout                                        |
-
 ## Authentication Login Page
 
 ### login-page-auth-method-matrix
@@ -828,3 +798,14 @@ live outside `tests/e2e/` and have their own Playwright config and mise task:
 
 Key behaviour verified: clicking a "one-click" method (CERT or JWT) in a secondary
 control fires the action immediately without first revealing the button as primary.
+
+## Authentication suites (separate Playwright configs)
+
+These suites need a UI built without `VITE_DEV_MODE` and a dedicated server stack, so they
+live outside `tests/e2e/` and have their own Playwright config and mise task:
+
+| Suite             | Config                      | Task                    | What it covers                                                                                                                        |
+| ----------------- | --------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/e2e-auth/` | `playwright.auth.config.ts` | `mise run test:ui:auth` | `auth-verifier-login`: real Auth Verifier login; `saml-login`: mocked UI contract of the SAML button (`/ui/login_saml`, `/ui/whoami`) |
+| `tests/e2e-saml/` | `playwright.saml.config.ts` | `mise run test:ui:saml` | `saml-sso`: real SAML 2.0 round trip (KMS → Auth Verifier SP → Keycloak IdP → ACS → `_ea_` session cookie → KMS)                      |
+| `tests/e2e-oidc/` | `playwright.oidc.config.ts` | `mise run test:ui:oidc` | `oidc-login`: real OIDC (Auth0) login, no token in the browser, session persistence and logout                                        |

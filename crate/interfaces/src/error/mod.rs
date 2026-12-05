@@ -21,9 +21,6 @@ pub enum InterfaceError {
     #[error("Invalid Request: {0}")]
     InvalidRequest(String),
 
-    #[error("Item not found: {0}")]
-    ItemNotFound(String),
-
     #[error("Not Supported: {0}")]
     NotSupported(String),
 

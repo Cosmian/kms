@@ -514,7 +514,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
         V: Visitor<'de>,
     {
         trace!("deserialize_char: state:  {:?}", self.current);
-        Err(TtlvError::from("char is not supported in KMIP"))
+        unimplemented!("deserialize_char");
     }
 
     // Refer to the "Understanding deserializer lifetimes" page for information
@@ -535,8 +535,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
             return visitor.visit_str(&element.tag);
         }
         if let TTLValue::TextString(s) = &element.value {
-            // never log the value: it can be a credential password (see `SECRET_LEAF_TAGS`)
-            trace!("... text string: value of {} chars", s.len());
+            trace!("... text string: value: {}", s);
             visitor.visit_str(s)
         } else if let TTLValue::ByteString(bytes) = &element.value {
             // Some KMIP 2.1 interop vectors encode ShortUniqueIdentifier as a ByteString even though
@@ -655,13 +654,13 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
         visitor.visit_bytes(bytes)
     }
 
-    #[instrument(level = "trace", skip(self, visitor))]
-    fn deserialize_byte_buf<V>(self, visitor: V) -> Result<V::Value>
+    #[instrument(level = "trace", skip(self, _visitor))]
+    fn deserialize_byte_buf<V>(self, _visitor: V) -> Result<V::Value>
     where
         V: Visitor<'de>,
     {
         trace!("deserialize_bytes_buff: state:  {:?}", self.current);
-        self.deserialize_bytes(visitor)
+        unimplemented!("deserialize_byte_buf");
     }
 
     #[instrument(level = "trace", skip(self, visitor))]
@@ -730,15 +729,12 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
         );
         let element = self.fetch_element()?;
         if let TTLValue::BigInteger(bi) = &element.value {
-            trace!("   ... assuming deserialization of BigInteger: {bi:?}");
+            trace!("   ... assuming deserialization of BigInteger: {:?}", bi);
             let seq_access = KmipBigIntDeserializer::instantiate(bi)?;
             return visitor.visit_seq(seq_access);
         }
         if let TTLValue::ByteString(bs) = &element.value {
-            trace!(
-                "   ... assuming deserialization of ByteString: <{} bytes>",
-                bs.len()
-            );
+            trace!("   ... assuming deserialization of ByteString: {:?}", bs);
             let deserializer = ByteStringDeserializer::new(bs);
             return visitor.visit_seq(deserializer);
         }
@@ -845,9 +841,7 @@ impl<'de> de::Deserializer<'de> for &mut TtlvDeserializer<'_> {
             "deserialize_tuple_struct: name: {name}, len: {len},  state:  {:?}",
             self.current
         );
-        Err(TtlvError::from(format!(
-            "tuple struct {name} is not supported in KMIP"
-        )))
+        unimplemented!("deserialize_tuple_struct");
     }
 
     /// There is no such thing as the concept of a Map in KMIP.

@@ -20,7 +20,6 @@ use cosmian_kms_client::{
         requests::{create_rsa_key_pair_request, encrypt_request, symmetric_key_create_request},
     },
 };
-use cosmian_kms_crypto::crypto::is_fips_build;
 use num_traits::ToPrimitive as _;
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
@@ -31,9 +30,10 @@ use zeroize::Zeroizing;
 use super::jose::jose_try_create_okp_kp;
 use super::{
     helpers::{
-        HsmKeyLedger, aes_cbc_params, aes_gcm_params, create_sym_key, hsm_rsa_encrypt_variants,
-        hsm_rsa_pkcs1v15_sign_params, hsm_uid, try_create_ec_kp, try_create_hsm_ec_kp,
-        try_create_hsm_rsa_kp, try_create_hsm_sym_key,
+        HsmKeyLedger, aes_cbc_params, aes_gcm_params, create_sym_key,
+        hsm_rsa_pkcs1v15_encrypt_params, hsm_rsa_pkcs1v15_sign_params, hsm_uid, rsa_oaep_params,
+        rsa_oaep_sha1_params, try_create_ec_kp, try_create_hsm_ec_kp, try_create_hsm_rsa_kp,
+        try_create_hsm_sym_key,
     },
     jose::{
         jose_create_sym_key, jose_rsa_oaep_decrypt_body, jose_try_create_ec_kp,
@@ -366,7 +366,7 @@ fn prepare_load_ops(
         let req = Encrypt {
             unique_identifier: Some(key_id),
             cryptographic_parameters: Some(aes_gcm_params()),
-            data: Some(vec![1_u8; plaintext_size].into()),
+            data: Some(Zeroizing::new(vec![1_u8; plaintext_size])),
             ..Default::default()
         };
         ops.push(preserialized_op(
@@ -396,7 +396,7 @@ fn prepare_load_ops(
                     digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
                     ..Default::default()
                 }),
-                data: Some(vec![0x42_u8; 32].into()),
+                data: Some(Zeroizing::new(vec![0x42_u8; 32])),
                 ..Default::default()
             };
             ops.push(preserialized_op(
@@ -451,7 +451,7 @@ fn prepare_load_ops(
         let req = Encrypt {
             unique_identifier: Some(key_id),
             cryptographic_parameters: Some(aes_gcm_params()),
-            data: Some(vec![1_u8; plaintext_size].into()),
+            data: Some(Zeroizing::new(vec![1_u8; plaintext_size])),
             ..Default::default()
         };
         ops.push(preserialized_wire_op(
@@ -474,7 +474,7 @@ fn prepare_load_ops(
                     digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
                     ..Default::default()
                 }),
-                data: Some(vec![0x42_u8; 32].into()),
+                data: Some(Zeroizing::new(vec![0x42_u8; 32])),
                 ..Default::default()
             };
             ops.push(preserialized_wire_op(
@@ -552,7 +552,7 @@ fn push_non_fips_json_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<P
         // EdDSA based on the key's own cryptographic algorithm (Ed25519).
         let req = Sign {
             unique_identifier: Some(priv_id),
-            data: Some(vec![0x42_u8; 32].into()),
+            data: Some(Zeroizing::new(vec![0x42_u8; 32])),
             ..Default::default()
         };
         push_op(
@@ -579,7 +579,7 @@ fn push_non_fips_json_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<P
                 digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
                 ..Default::default()
             }),
-            data: Some(vec![0x42_u8; 32].into()),
+            data: Some(Zeroizing::new(vec![0x42_u8; 32])),
             ..Default::default()
         };
         push_op(
@@ -615,7 +615,7 @@ fn push_non_fips_wire_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<P
     ) {
         let req = Sign {
             unique_identifier: Some(priv_id),
-            data: Some(vec![0x42_u8; 32].into()),
+            data: Some(Zeroizing::new(vec![0x42_u8; 32])),
             ..Default::default()
         };
         push_op(
@@ -640,7 +640,7 @@ fn push_non_fips_wire_sign_ops(rt: &Runtime, client: &KmsClient, ops: &mut Vec<P
                 digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
                 ..Default::default()
             }),
-            data: Some(vec![0x42_u8; 32].into()),
+            data: Some(Zeroizing::new(vec![0x42_u8; 32])),
             ..Default::default()
         };
         push_op(
@@ -806,26 +806,19 @@ fn prepare_hsm_load_ops(
     }
 
     if needs_encrypt {
-        // A FIPS build refuses AES-GCM on an HSM that does not generate the IV itself
-        // (FIPS 140-3 IG C.H).
-        if let Some(key_id) = (!is_fips_build())
-            .then(|| {
-                try_create_hsm_sym_key(
-                    rt,
-                    client,
-                    hsm_prefix,
-                    "load-encrypt-aes-gcm-256",
-                    256,
-                    CryptographicAlgorithm::AES,
-                    ledger,
-                )
-            })
-            .flatten()
-        {
+        if let Some(key_id) = try_create_hsm_sym_key(
+            rt,
+            client,
+            hsm_prefix,
+            "load-encrypt-aes-gcm-256",
+            256,
+            CryptographicAlgorithm::AES,
+            ledger,
+        ) {
             let req = Encrypt {
                 unique_identifier: Some(key_id),
                 cryptographic_parameters: Some(aes_gcm_params()),
-                data: Some(vec![1_u8; plaintext_size].into()),
+                data: Some(Zeroizing::new(vec![1_u8; plaintext_size])),
                 ..Default::default()
             };
             if run_json {
@@ -847,12 +840,15 @@ fn prepare_hsm_load_ops(
             2048,
             ledger,
         ) {
-            // A FIPS build keeps only RSA-OAEP-SHA256 (see `hsm_rsa_encrypt_variants`).
-            for (label, params) in hsm_rsa_encrypt_variants() {
+            for (label, params) in [
+                ("rsa-oaep", rsa_oaep_params()),
+                ("rsa-oaep-sha1", rsa_oaep_sha1_params()),
+                ("rsa-pkcs1v15", hsm_rsa_pkcs1v15_encrypt_params()),
+            ] {
                 let req = Encrypt {
                     unique_identifier: Some(pub_id.clone()),
                     cryptographic_parameters: Some(params),
-                    data: Some(vec![1_u8; plaintext_size.min(190)].into()),
+                    data: Some(Zeroizing::new(vec![1_u8; plaintext_size.min(190)])),
                     ..Default::default()
                 };
                 if run_json {
@@ -880,8 +876,8 @@ fn prepare_hsm_load_ops(
             let req = Encrypt {
                 unique_identifier: Some(key_id),
                 cryptographic_parameters: Some(aes_cbc_params()),
-                data: Some(vec![1_u8; plaintext_size].into()),
-                i_v_counter_nonce: Some(vec![0_u8; 16].into()),
+                data: Some(Zeroizing::new(vec![1_u8; plaintext_size])),
+                i_v_counter_nonce: Some(vec![0_u8; 16]),
                 ..Default::default()
             };
             if run_json {
@@ -912,7 +908,7 @@ fn prepare_hsm_load_ops(
                     digital_signature_algorithm: Some(DigitalSignatureAlgorithm::RSASSAPSS),
                     ..Default::default()
                 }),
-                data: Some(vec![0x42_u8; 32].into()),
+                data: Some(Zeroizing::new(vec![0x42_u8; 32])),
                 ..Default::default()
             };
             if run_json {
@@ -957,7 +953,7 @@ fn prepare_hsm_load_ops(
                 let req = Sign {
                     unique_identifier: Some(priv_id.clone()),
                     cryptographic_parameters: Some(hsm_rsa_pkcs1v15_sign_params(dsa)),
-                    data: Some(vec![0x42_u8; 32].into()),
+                    data: Some(Zeroizing::new(vec![0x42_u8; 32])),
                     ..Default::default()
                 };
                 if run_json {
@@ -1052,7 +1048,7 @@ fn push_hsm_eddsa_sign_ops(
                     cryptographic_algorithm: Some(algorithm),
                     ..Default::default()
                 }),
-                data: Some(vec![0x42_u8; 32].into()),
+                data: Some(Zeroizing::new(vec![0x42_u8; 32])),
                 ..Default::default()
             };
             if run_json {

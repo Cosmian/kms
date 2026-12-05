@@ -213,6 +213,7 @@ mod tests {
         },
         cosmian_kms_interfaces::{AtomicOperation, ObjectWithMetadata},
     };
+    use zeroize::Zeroizing;
 
     use super::{RekeyOperation, ReplacementObject, RotationCandidate, SqlSymmetricRekeyer};
     use crate::{
@@ -288,7 +289,7 @@ mod tests {
                             unique_identifier: Some(UniqueIdentifier::TextString(
                                 candidate.uid.clone(),
                             )),
-                            data: Some(b"rotation race".to_vec().into()),
+                            data: Some(Zeroizing::new(b"rotation race".to_vec())),
                             ..Encrypt::default()
                         },
                         user,
@@ -469,7 +470,7 @@ mod tests {
             .decrypt(
                 Decrypt {
                     unique_identifier: Some(encrypted.unique_identifier.clone()),
-                    data: encrypted.data.map(|d| d.to_vec()),
+                    data: encrypted.data,
                     i_v_counter_nonce: encrypted.i_v_counter_nonce,
                     authenticated_encryption_tag: encrypted.authenticated_encryption_tag,
                     cryptographic_parameters: Some(CryptographicParameters::default()),
@@ -540,7 +541,7 @@ mod tests {
         kms.encrypt(
             Encrypt {
                 unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
-                data: Some(data.to_vec().into()),
+                data: Some(Zeroizing::new(data.to_vec())),
                 ..Encrypt::default()
             },
             user,
@@ -557,7 +558,7 @@ mod tests {
             .decrypt(
                 Decrypt {
                     unique_identifier: Some(encrypted.unique_identifier),
-                    data: encrypted.data.map(|d| d.to_vec()),
+                    data: encrypted.data,
                     i_v_counter_nonce: encrypted.i_v_counter_nonce,
                     authenticated_encryption_tag: encrypted.authenticated_encryption_tag,
                     cryptographic_parameters: Some(CryptographicParameters::default()),

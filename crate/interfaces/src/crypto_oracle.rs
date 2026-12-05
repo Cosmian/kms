@@ -17,52 +17,6 @@ use zeroize::Zeroizing;
 
 use crate::{InterfaceError, KeyType, error::InterfaceResult};
 
-/// PKCS#11 usage attributes read from an HSM key, as a bit set; attributes not defined on the
-/// key's class are never set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct KeyUsageFlags(u8);
-
-impl KeyUsageFlags {
-    /// `CKA_DECRYPT`
-    pub const DECRYPT: Self = Self(1 << 1);
-    /// `CKA_ENCRYPT`
-    pub const ENCRYPT: Self = Self(1);
-    /// `CKA_SIGN`
-    pub const SIGN: Self = Self(1 << 2);
-    /// `CKA_UNWRAP`
-    pub const UNWRAP: Self = Self(1 << 5);
-    /// `CKA_VERIFY`
-    pub const VERIFY: Self = Self(1 << 3);
-    /// `CKA_WRAP`
-    pub const WRAP: Self = Self(1 << 4);
-
-    /// No attribute set.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self(0)
-    }
-
-    /// `true` when every attribute of `other` is set in `self`.
-    #[must_use]
-    pub const fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
-}
-
-impl std::ops::BitOr for KeyUsageFlags {
-    type Output = Self;
-
-    fn bitor(self, rhs: Self) -> Self {
-        Self(self.0 | rhs.0)
-    }
-}
-
-impl std::ops::BitOrAssign for KeyUsageFlags {
-    fn bitor_assign(&mut self, rhs: Self) {
-        self.0 |= rhs.0;
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct KeyMetadata {
     pub key_type: KeyType,
@@ -82,8 +36,6 @@ pub struct KeyMetadata {
     pub rotate_name: Option<String>,
     /// Keyset generation counter parsed from `CKA_LABEL`.
     pub rotate_generation: Option<i32>,
-    /// Usage attributes; None when not read (EC keys) or the HSM rejects them.
-    pub usage: Option<KeyUsageFlags>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -672,14 +624,7 @@ impl SigningAlgorithm {
 
 /// MAC algorithms supported by the crypto oracle / HSM.
 ///
-/// HMAC variants map to the PKCS#11 HMAC mechanisms (e.g. `CKM_SHA256_HMAC`);
-/// `AesCmac` to `CKM_AES_CMAC` (NIST SP 800-38B) and `AesGmac` to `CKM_AES_GMAC`
-/// (NIST SP 800-38D).
-///
-/// A GMAC `MAC Data` is always `IV (12 bytes) || tag (16 bytes)`: a GMAC nonce must never repeat
-/// under one key, so the implementation generates the IV itself when computing and reads it back
-/// when verifying. Unlike the software path, an HSM key cannot take a caller-chosen IV: the KMIP
-/// `MAC` `IVCounterNonce` extension is refused before the oracle is called.
+/// Each variant maps directly to a PKCS#11 HMAC mechanism (e.g. `CKM_SHA256_HMAC`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MacAlgorithm {
     HmacSha1,
@@ -691,15 +636,10 @@ pub enum MacAlgorithm {
     HmacSha3256,
     HmacSha3384,
     HmacSha3512,
-    AesCmac,
-    AesGmac,
 }
 
 impl MacAlgorithm {
     /// Derive a `MacAlgorithm` from KMIP `CryptographicParameters`.
-    ///
-    /// `BlockCipherMode::CMAC` selects AES-CMAC and `BlockCipherMode::GCM` AES-GMAC; otherwise
-    /// the HMAC hash is taken from `hashing_algorithm`.
     ///
     /// Unlike `SigningAlgorithm::from_kmip`, there is no stored-key fallback: an HSM-resident
     /// symmetric key carries no registered hash size, so the caller must supply
@@ -710,14 +650,9 @@ impl MacAlgorithm {
     /// HMAC-SHA-1 and HMAC-SHA-224 as "Acceptable" for MAC use.
     ///
     /// # Errors
-    /// Returns `InterfaceError::InvalidRequest` if the block cipher mode is not CMAC/GCM and the
-    /// hashing algorithm is missing or is not a supported HMAC hash.
+    /// Returns `InterfaceError::InvalidRequest` if the hashing algorithm is missing or is not
+    /// a supported HMAC hash.
     pub fn from_kmip(params: Option<&CryptographicParameters>) -> Result<Self, InterfaceError> {
-        match params.and_then(|p| p.block_cipher_mode) {
-            Some(BlockCipherMode::CMAC) => return Ok(Self::AesCmac),
-            Some(BlockCipherMode::GCM) => return Ok(Self::AesGmac),
-            _ => {}
-        }
         let hashing_algorithm = params.and_then(|p| p.hashing_algorithm).ok_or_else(|| {
             InterfaceError::InvalidRequest("Hashing algorithm is required".to_owned())
         })?;
@@ -1366,31 +1301,5 @@ mod tests {
         )
         .expect_err("RSA on an EC key must be rejected");
         assert!(matches!(err, InterfaceError::InvalidRequest(_)));
-    }
-
-    #[test]
-    fn mac_algorithm_from_kmip_selects_cmac_gmac_and_hmac() {
-        let with_mode = |block_cipher_mode| CryptographicParameters {
-            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
-            block_cipher_mode: Some(block_cipher_mode),
-            ..Default::default()
-        };
-        assert_eq!(
-            MacAlgorithm::from_kmip(Some(&with_mode(BlockCipherMode::CMAC))).expect("CMAC"),
-            MacAlgorithm::AesCmac
-        );
-        assert_eq!(
-            MacAlgorithm::from_kmip(Some(&with_mode(BlockCipherMode::GCM))).expect("GCM"),
-            MacAlgorithm::AesGmac
-        );
-        let sha256 = params_with(None, None, Some(HashingAlgorithm::SHA256), None, None);
-        assert_eq!(
-            MacAlgorithm::from_kmip(Some(&sha256)).expect("SHA-256"),
-            MacAlgorithm::HmacSha256
-        );
-        assert!(matches!(
-            MacAlgorithm::from_kmip(None),
-            Err(InterfaceError::InvalidRequest(_))
-        ));
     }
 }

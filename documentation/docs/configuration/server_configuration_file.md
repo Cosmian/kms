@@ -13,18 +13,17 @@ cosmian_kms configure
 
 The wizard guides you step-by-step through all configuration sections:
 
-| Step  | Section                | What it covers                                                                                                                                                                    |
-| ----- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1/10  | **Deployment profile** | [High-availability decision tree](../installation/high_availability_mode.md#choosing-a-profile) (profiles 1 to 6); limits the database choice, writes `region_role` for profile 6 |
-| 2/10  | **Database**           | Type (SQLite / PostgreSQL / MySQL / Redis-Findex), URL, paths, cache settings                                                                                                     |
-| 3/10  | **HTTP server**        | Listening port and hostname                                                                                                                                                       |
-| 4/10  | **TLS / Certificates** | Enable TLS; optionally generates a self-signed PKI (CA → server + client certs)                                                                                                   |
-| 5/10  | **KMIP socket server** | Enable the binary KMIP socket listener (port 5696)                                                                                                                                |
-| 6/10  | **Authentication**     | API token, JWT/OIDC providers, mTLS client certificates                                                                                                                           |
-| 7/10  | **HSM**                | Model, admin user, slot numbers and passwords                                                                                                                                     |
-| 8/10  | **Logging**            | Log level, OTLP endpoint, syslog, rolling logs                                                                                                                                    |
-| 9/10  | **Proxy**              | Outbound proxy for JWKS fetch (URL, auth, exclusions)                                                                                                                             |
-| 10/10 | **Advanced**           | Workspace paths, KEK, MS DKE, KMIP policy, Google CSE, Azure EKM, AWS XKS, Web UI                                                                                                 |
+| Step | Section                | What it covers                                                                    |
+| ---- | ---------------------- | --------------------------------------------------------------------------------- |
+| 1/9  | **Database**           | Type (SQLite / PostgreSQL / MySQL / Redis-Findex), URL, paths, cache settings     |
+| 2/9  | **HTTP server**        | Listening port and hostname                                                       |
+| 3/9  | **TLS / Certificates** | Enable TLS; optionally generates a self-signed PKI (CA → server + client certs)   |
+| 4/9  | **KMIP socket server** | Enable the binary KMIP socket listener (port 5696)                                |
+| 5/9  | **Authentication**     | API token, JWT/OIDC providers, mTLS client certificates                           |
+| 6/9  | **HSM**                | Model, admin user, slot numbers and passwords                                     |
+| 7/9  | **Logging**            | Log level, OTLP endpoint, syslog, rolling logs                                    |
+| 8/9  | **Proxy**              | Outbound proxy for JWKS fetch (URL, auth, exclusions)                             |
+| 9/9  | **Advanced**           | Workspace paths, KEK, MS DKE, KMIP policy, Google CSE, Azure EKM, AWS XKS, Web UI |
 
 At the end the wizard writes the resulting TOML file to the default system path
 (`/etc/cosmian/kms.toml` on Linux/macOS, `C:\ProgramData\Cosmian\kms.toml` on Windows)
@@ -88,14 +87,6 @@ The file should be a TOML file with the following structure:
 # The default username to use when no authentication method is provided
 default_username = "admin"
 
-# Role of this node's region in a multi-region active-active deployment:
-# `leader` (default) or `follower`. Exactly one region of the deployment is the leader;
-# a single-region deployment keeps `leader`.
-# Only the leader generates CRLs and activates or revokes Crypto Officer ceremonies.
-# A follower requires `PostgreSQL` with logical multi-master replication
-# or a `MySQL` Galera cluster.
-region_role = "leader"
-
 # When an authentication method is provided, perform the authentication
 # but always use the default username instead of the one provided by the authentication method
 force_default_username = false
@@ -119,11 +110,10 @@ info = false
 
 # The HSM model.
 # `Thales Luna SA`, `Trustway Proteccio`, `Trustway Crypt2pay`, `Utimaco General Purpose HSM`,
-# `Smartcard HSM`, `AWS CloudHSM`, `Azure Cloud HSM`, `GCP Cloud HSM`, `SoftHSM2`, `Kryoptic`,
-# and `Idemia SPHERE`
+# `Smartcard HSM`, `AWS CloudHSM`, `Azure Cloud HSM`, `GCP Cloud HSM`, `SoftHSM2`, and `Kryoptic`
 # are natively supported.
 # Other HSMs are supported too; specify `other` and check the documentation
-# hsm_model    = "softhsm2"           # luna | softhsm2 | utimaco | proteccio | crypt2pay | smartcardhsm | aws_cloudhsm | azure_cloud_hsm | gcp_cloud_hsm | kryoptic | idemia_sphere | other
+# hsm_model    = "softhsm2"           # luna | softhsm2 | utimaco | proteccio | crypt2pay | smartcardhsm | aws_cloudhsm | azure_cloud_hsm | gcp_cloud_hsm | kryoptic | other
 # List of KMS usernames that are granted HSM admin privileges.
 # HSM admins can create, destroy, and potentially export objects on the HSM.
 # Use "*" as the only entry to grant all authenticated users admin access.
@@ -157,7 +147,7 @@ info = false
 # "hsm::<model>_1", etc. Object UIDs take the form "<prefix>::<slot>::<key-id>".
 #
 ## [[hsm_instances]]
-## hsm_model    = "softhsm2"           # luna | softhsm2 | utimaco | proteccio | crypt2pay | smartcardhsm | aws_cloudhsm | azure_cloud_hsm | gcp_cloud_hsm | kryoptic | idemia_sphere | other
+## hsm_model    = "softhsm2"           # luna | softhsm2 | utimaco | proteccio | crypt2pay | smartcardhsm | aws_cloudhsm | azure_cloud_hsm | gcp_cloud_hsm | kryoptic | other
 ## hsm_admin    = ["tech@example.com"] # KMS users with admin rights on this HSM
 ## hsm_slot     = [0]                  # PKCS#11 slot indices (use softhsm2-util --show-slots to list them)
 ## hsm_password = ["changeme"]         # Login passwords (same order as hsm_slot)
@@ -389,7 +379,7 @@ rust_log = "info,cosmian_kms=info"
 # Do not log to stdout
 quiet = false
 
-# Log to syslog (ignored on Windows, but accepted so that the shared `kms.toml` template loads)
+# Log to syslog
 log_to_syslog = false
 
 # The directory for daily rolling logs: <rolling_log_name>.YYYY-MM-DD.
@@ -526,18 +516,6 @@ vault_pki_ca_key_label = ""
 # for this duration to reduce round-trips on every transit/PKI request.
 # Set to `0` to disable caching. Defaults to `30`.
 vault_token_cache_ttl_secs = 0
-
-[kv]
-# Enable the Vault KV v2-compatible `/<kv_mount>/` scope.
-#
-# Defaults to `false`.
-kv_enabled = false
-# KV mount name used by the `/<kv_mount>/data/*` and `/<kv_mount>/metadata/*` routes.
-#
-# Mirrors `vault_transit_mount`/`vault_pki_mount`. Defaults to `"kv"`.
-kv_mount = ""
-# Interval, in seconds, between KV TTL-expiry sweeps (destroys secret versions whose `options.ttl` has elapsed). `0` disables the sweep. Defaults to `30`
-kv_ttl_check_interval_secs = 30
 
 [roles]
 # Require a split-key ceremony to activate the Crypto Officer role.
@@ -850,12 +828,10 @@ This means the origins in the allow-list must contain the **exact URL** the user
 types in the browser's address bar — scheme, hostname, and port all included.
 Configuring `0.0.0.0` (the bind address) or the server's IP address does **not**
 match a hostname-based origin such as `http://kms.example.com:9998`, and vice
-versa.
-
-The binary automatically provides loopback addresses
-(`localhost`, `127.0.0.1`, `0.0.0.0`, `[::1]`, `[::]` on the configured port) so that
-browser access from the same machine works out-of-the-box. Any other hostname,
-IP address, or port must be added explicitly.
+versa.  Note that port 80 (HTTP) and port 443 (HTTPS) are the browser default
+ports and are **omitted** from the `Origin` header, so the value must not
+include them either (e.g. use `https://kms.example.com`, not
+`https://kms.example.com:443`).
 
 CLI clients (`ckms`, scripts, curl) do not send an `Origin` header and are
 not affected by this setting.

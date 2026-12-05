@@ -8,6 +8,7 @@ use cosmian_kms_server::{
 };
 use cosmian_logger::{TelemetryConfig, TracingConfig, info, tracing_init};
 use dotenvy::dotenv;
+use tracing::span;
 
 /// Get the default `RUST_LOG` configuration if not set
 fn get_default_rust_log() -> String {
@@ -196,6 +197,10 @@ async fn run() -> KResult<()> {
         with_ansi_colors: clap_config.logging.ansi_colors,
     });
 
+    // TODO: For an unknown reason, this span never goes to OTLP
+    let span = span!(tracing::Level::TRACE, "kms");
+    let _guard = span.enter();
+
     let (ossl_version, ossl_dir, ossl_number) = safe_openssl_version_info();
     if ossl_number == 0 {
         tracing::error!(
@@ -257,8 +262,8 @@ mod tests {
         config::{
             AuthVerifierConfig, AzureEkmConfig, ClapConfig, GoogleCseConfig, HttpConfig,
             IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, LoggingConfig, MainDBConfig,
-            OidcConfig, ProxyConfig, RolesConfig, SocketServerConfig, TlsConfig, UiConfig,
-            WorkspaceConfig,
+            OidcConfig, OpaConfig, ProxyConfig, RolesConfig, SocketServerConfig, TlsConfig,
+            UiConfig, WorkspaceConfig,
         },
         routes::aws_xks::AwsXksConfig,
     };
@@ -330,7 +335,6 @@ mod tests {
                     client_secret: Some("[client secret]".to_owned()),
                     issuer_url: Some("[issuer url]".to_owned()),
                     logout_url: Some("[logout url]".to_owned()),
-                    trust_authorization_claims: false,
                 },
             },
             google_cse_config: GoogleCseConfig {
@@ -359,7 +363,6 @@ mod tests {
             },
             default_username: "[default username]".to_owned(),
             force_default_username: false,
-            region_role: cosmian_kms_server::config::RegionRole::Leader,
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
             kmip_policy: KmipPolicyConfig::default(),
             ms_dke_service_url: Some("[ms dke service url]".to_owned()),
@@ -367,6 +370,7 @@ mod tests {
                 rust_log: Some("info,cosmian_kms=debug".to_owned()),
                 otlp: Some("http://localhost:4317".to_owned()),
                 quiet: false,
+                #[cfg(not(target_os = "windows"))]
                 log_to_syslog: false,
                 rolling_log_dir: Some(PathBuf::from("[rolling log dir]")),
                 rolling_log_name: Some("kms_log".to_owned()),
@@ -397,6 +401,7 @@ mod tests {
             non_revocable_key_id: None,
             privileged_users: None,
             roles: RolesConfig::default(),
+            opa: OpaConfig::default(),
             print_default_config: false,
             ..ClapConfig::default()
         };
@@ -405,7 +410,6 @@ mod tests {
 vendor_identification = "cosmian"
 default_username = "[default username]"
 force_default_username = false
-region_role = "leader"
 ms_dke_service_url = "[ms dke service url]"
 info = false
 hsm_model = ""
@@ -467,7 +471,6 @@ ui_oidc_client_id = "[client id]"
 ui_oidc_client_secret = "[client secret]"
 ui_oidc_issuer_url = "[issuer url]"
 ui_oidc_logout_url = "[logout url]"
-ui_oidc_trust_authorization_claims = false
 
 [google_cse_config]
 google_cse_enable = false
@@ -520,11 +523,6 @@ vault_transit_mount = ""
 vault_pki_mount = ""
 vault_pki_ca_key_label = ""
 vault_token_cache_ttl_secs = 0
-
-[kv]
-kv_enabled = false
-kv_mount = ""
-kv_ttl_check_interval_secs = 30
 
 [audit]
 enabled = false

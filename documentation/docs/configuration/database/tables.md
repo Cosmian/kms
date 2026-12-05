@@ -7,7 +7,9 @@ The Redis-with-Findex backend does not use relational tables; see [Redis with Fi
 
 ## Overview
 
-The KMS object-store schema has eight tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock` and `kms_cron_locks` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
+The KMS object-store schema is small and consists of six tables. The optional
+[PostgreSQL audit backend](#postgresql-audit-database) adds two more, `kms_audit_events` and
+`kms_audit_control`, in its own, separate database.
 
 | Table | Purpose |
 | ----- | ------- |
@@ -17,13 +19,7 @@ The KMS object-store schema has eight tables shared by all SQL backends, plus `o
 | `tags` | Tags attached to objects, used by `Locate` |
 | `crypto_officer_activations` | Records of the Crypto Officer activation ceremony |
 | `crls` | Most recently signed CRL per issuer CA (RFC 5280 §5), for CDP serving after restart |
-| `gcm_invocations` | Number of AES-GCM invocations with a random IV made with each key (NIST SP 800-38D §8.3) |
-| `cluster_nodes` | Recent node heartbeats, KMS version, and elected leader |
-| `object_state_events`, `object_state_event_tombstones` | Insert-only object lifecycle log from which `objects.state` is derived (PostgreSQL only) |
-| `kms_migration_lock` | Startup migration coordination row (MySQL, MariaDB, and Percona XtraDB Cluster only) |
-| `kms_cron_locks` | Scheduled-job row locks (MySQL, MariaDB, and Percona XtraDB Cluster only, when `GET_LOCK` is refused) |
 
-Every PostgreSQL deployment, single- or multi-region, keeps the lifecycle state of objects in the two insert-only tables `object_state_events` and `object_state_event_tombstones`, created at startup, from which `ENABLE ALWAYS` triggers derive `objects.state`. In a multi-region active-active deployment they make the state converge across regions (see [Multi-region active-active PostgreSQL](./configuration.md#multi-region-active-active-postgresql-spock--pgedge--bdr)).
 The links between tables are **logical** relationships (enforced by the application, not by SQL foreign-key constraints).
 
 ```mermaid
@@ -32,7 +28,6 @@ erDiagram
     OBJECTS ||--o{ TAGS : "tagged (tags.id = objects.id)"
     OBJECTS ||--o{ OBJECTS : "wraps (objects.wrapping_key_id = objects.id)"
     OBJECTS ||--o| CRLS : "signs (crls.issuer_id = objects.id)"
-    OBJECTS ||--o| GCM_INVOCATIONS : "counted (gcm_invocations.object_id = objects.id)"
     PARAMETERS {
         string name PK
         string value
@@ -48,13 +43,13 @@ erDiagram
         bigint version
     }
     READ_ACCESS {
-        string id PK,FK
-        string userid PK
+        string id FK
+        string userid
         string permissions
     }
     TAGS {
-        string id PK,FK
-        string tag PK
+        string id FK
+        string tag
     }
     CRLS {
         string issuer_id PK
@@ -63,22 +58,11 @@ erDiagram
         string generated_at
         string next_update
     }
-    GCM_INVOCATIONS {
-        string object_id PK
-        bigint count
-    }
     CRYPTO_OFFICER_ACTIVATIONS {
-        int id PK
         timestamp activated_at
         text sealed_record
         timestamp revoked_at
         varchar revoked_by
-    }
-    CLUSTER_NODES {
-        string node_id PK
-        string version
-        int last_heartbeat
-        boolean is_leader
     }
 ```
 
@@ -94,10 +78,8 @@ The central table. One row per KMIP object.
 | `state` | `VARCHAR(32)` | The KMIP lifecycle state of the object (for example `Active`, `Destroyed`). |
 | `owner` | `VARCHAR(255)` | The user identifier of the object's owner. |
 | `wrapping_key_id` | `VARCHAR(128)` | The UID of the key that wraps this object. Self-reference to `objects.id`. |
-| `domain` | `VARCHAR(255) NOT NULL DEFAULT ''` | OPA authorization domain stamped from the creator's identity; empty for legacy or domainless objects. |
+| `domain` | `VARCHAR(255)` | The RBAC domain the object belongs to. `NOT NULL DEFAULT ''`: the empty string means that the object has no domain. |
 | `version` | `BIGINT NOT NULL DEFAULT 0` (PG/MySQL) / `INTEGER NOT NULL DEFAULT 0` (SQLite) | Optimistic-lock counter, incremented on every write; key rotation commits only if the version it read is still current. |
-
-**Downgrade (OPA domain).** The additive column is ignored by older KMS versions and existing object data remains intact. However, older versions do not enforce OPA domain policies; disable OPA and verify that standard access rights provide the required authorization before downgrading.
 
 The following secondary indexes are created on `objects`:
 
@@ -112,21 +94,9 @@ The following secondary indexes are created on `objects`:
 
 Indexes are created at server startup. On an existing large database, the first start after an upgrade takes proportionally longer, and PostgreSQL blocks writes to `objects` while each new index builds.
 
-**Downgrade (Usage Limits).** The current release consumes the KMIP `Usage Limits` budget of an object by decrementing `UsageLimitsCount` and never changes `UsageLimitsTotal`, the configured budget; both are stored in the `attributes` column and in the key block attributes. The remaining budget is the smaller of the Count and the Total, or the Total when the Count is absent. Releases before it ignore the Count and decrement and enforce the Total only. After an upgrade, objects written by such a release therefore keep their remaining budget, including those carrying a stale Count above their decremented Total. The downgrade verdict is DEGRADED:
+The `domain` column did not exist in earlier schemas. When the server opens an existing database, it adds the column if it is missing, on SQLite, PostgreSQL and MySQL/MariaDB alike; existing objects get the empty domain.
 
-- An earlier release grants every usage-limited object its full Total again, including objects the current release has exhausted, unless the procedure below runs first.
-- Mixed-version operation (an earlier release and the current release serving the same database, for example during a rolling restart) is not supported for usage-limited objects: the two releases cannot share one representation of the budget, and the earlier release ignores the consumption recorded by the current release.
-
-To downgrade without restoring spent budgets:
-
-1. Quiesce all writers: stop client traffic and every server instance except one current-release instance, reachable only by the administrator.
-2. For each object that carries a `UsageLimits` attribute, read it with `ckms attributes get --id <UID> --attribute UsageLimits` and compute the remaining budget: the smaller of `UsageLimitsCount` and `UsageLimitsTotal`, or `UsageLimitsTotal` when the Count is absent.
-3. As the object owner, or a user granted `ModifyAttribute` on the object, send a KMIP `ModifyAttribute` request whose `NewAttribute` is `UsageLimits` with the same `UsageLimitsUnit` and `UsageLimitsTotal` set to the remaining budget, as JSON TTLV to the `/kmip/2_1` endpoint (see [The JSON TTLV KMIP API](../../kmip_support/json_ttlv_api.md)). The server sets the Count to the new Total. `ckms attributes set` and `ckms attributes modify` cannot set `Usage Limits`.
-4. Verify with `ckms attributes get --id <UID> --attribute UsageLimits` that `UsageLimitsTotal` and `UsageLimitsCount` both equal the remaining budget, back up the database, stop the last current-release instance, then start the earlier release.
-
-After upgrading again, the Total the earlier release decremented caps the remaining budget, so its consumption is kept.
-
-**Downgrade (MySQL).** SAFE. No storage change: an older node writes the state and the payload without the lifecycle join and the Destroyed guard, as before.
+On MySQL/MariaDB the server checks for the column before adding it, so when several instances are started for the first time at the very same moment against the same database, one of them may fail with a duplicate-column error: restart it.
 
 ## read_access
 
@@ -139,11 +109,9 @@ Stores the operations that a given user is allowed to perform on a given object.
 | `permissions` | `json` | The operations granted to the user, serialized as JSON. |
 
 The pair (`id`, `userid`) is unique.
-In PostgreSQL (converted at startup) and MySQL (since 5.14.0), it is the composite `PRIMARY KEY (id, userid)` (providing valid `REPLICA IDENTITY` for logical replication); in SQLite it is declared `UNIQUE (id, userid)`.
+In PostgreSQL and SQLite it is declared `UNIQUE (id, userid)`; in MySQL (since 5.13.0) it is the composite `PRIMARY KEY (id, userid)`.
 
 A secondary index `idx_read_access_userid` is created on `userid`.
-
-**Downgrade.** SAFE. The PostgreSQL primary key covers the columns of the previous unique constraint, and an older KMS always writes both columns. Its `ON CONFLICT (id, userid)` is served by the key.
 
 ## tags
 
@@ -155,11 +123,9 @@ Stores the tags attached to objects. Tags are used to locate objects by tag.
 | `tag` | `VARCHAR(255)` | A single tag. |
 
 The pair (`id`, `tag`) is unique.
-In PostgreSQL (converted at startup) and MySQL (since 5.14.0), it is the composite `PRIMARY KEY (id, tag)` (providing valid `REPLICA IDENTITY` for logical replication); in SQLite it is declared `UNIQUE (id, tag)`.
+In PostgreSQL and SQLite it is declared `UNIQUE (id, tag)`; in MySQL (since 5.13.0) it is the composite `PRIMARY KEY (id, tag)`.
 
 A secondary index `idx_tags_tag_id` on (`tag`, `id`) supports Locate-by-tags lookups.
-
-**Downgrade.** SAFE. The PostgreSQL primary key covers the columns of the previous unique constraint, and an older KMS always writes both columns.
 
 ## parameters
 
@@ -174,30 +140,10 @@ Known parameters:
 
 | `name` | Meaning |
 | ------ | ------- |
-| `db_state` | Database migration state (`"ready"` or `"upgrading"`). |
-| `db_version` | KMS version the database was last migrated to. |
-| `attributes_jsonb_converted` | PostgreSQL-only marker recording that `objects.attributes` was converted to `jsonb`. |
-| `wrapping_key_id_backfilled` | One-time marker recording that the `objects.wrapping_key_id` backfill completed. |
-| `certificate_serial_tag_backfilled` | One-time marker recording that the `_serial=<HEX>` tag backfill for existing certificates completed. |
-| `kv_metadata_uid_key` | Hex-encoded 32-byte key initialized by the leader region at startup; followers only read it after replication. It derives internal identifiers for the [KV secret store](../secret_backends.md#internal-record-identifiers) and SSH CA/role records. On Redis-Findex it is stored AES-256-GCM encrypted under `kms::parameter::kv_metadata_uid_key`. |
-
-## `kms_migration_lock`
-
-Used on MySQL, MariaDB, and Percona XtraDB Cluster to serialize startup migrations across concurrently starting KMS instances.
-
-| Column | Type | Description |
-| ------ | ---- | ----------- |
-| `id` | `TINYINT` | Primary key (contains a single coordination row `id = 1`). |
-
-## `kms_cron_locks`
-
-Used on MySQL, MariaDB, and Percona XtraDB Cluster when the server refuses `GET_LOCK` (Galera): a scheduled job holds its row `FOR UPDATE NOWAIT` in an open transaction. Created at startup (`CREATE TABLE IF NOT EXISTS`).
-
-| Column | Type | Description |
-| ------ | ---- | ----------- |
-| `name` | `VARCHAR(128)` | Primary key: the job lock name. |
-
-**Downgrade.** An older KMS ignores this table; the only effect is that its scheduled jobs run on every node, as before this table existed.
+| `db_state` | The database migration state: `ready` or `upgrading`. |
+| `db_version` | The version of the KMS software that last ran against this database. |
+| `wrapping_key_id_backfilled` | A one-time marker recording that the `objects.wrapping_key_id` backfill has completed. |
+| `certificate_serial_tag_backfilled` | A one-time marker recording that the `_serial=<HEX>` tag backfill for pre-existing certificates has completed. |
 
 ## crypto_officer_activations
 
@@ -212,61 +158,7 @@ One row is added each time the Crypto Officer role is activated via a split-key 
 | `revoked_by` | `VARCHAR(255)` | The user who revoked the activation. |
 
 In MySQL, an additional `id INTEGER PRIMARY KEY AUTO_INCREMENT` column is added.
-In PostgreSQL, an `id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY` column is added to provide valid `REPLICA IDENTITY` for logical replication.
-In SQLite there is no explicit `id` column; the active activation is the latest row where `revoked_at IS NULL`.
-
-**Downgrade.** SAFE. The PostgreSQL identity column `id` is filled automatically; an older KMS inserts with an explicit column list.
-
-## `object_state_events` and `object_state_event_tombstones`
-
-PostgreSQL only. Insert-only lifecycle log from which `objects.state` is derived by `ENABLE ALWAYS` triggers (see [State conflict resolution](./configuration.md#multi-region-active-active-postgresql-spock--pgedge--bdr)). Both tables have a UUID primary key and are never updated.
-
-| Column | Type | Description |
-| ------ | ---- | ----------- |
-| `event_id` | `UUID` | Primary key of the event. |
-| `object_id` | `VARCHAR(128)` | The `objects.id` the event applies to. |
-| `state` | `VARCHAR(32)` | The lifecycle state recorded. |
-| `object` | `VARCHAR` | For `Destroyed` events, the zeroized object JSON snapshot; otherwise `NULL`. |
-| `wrapping_key_id` | `VARCHAR(128)` | For `Destroyed` events, the wrapping key id snapshot; otherwise `NULL`. |
-| `recorded_at` | `TIMESTAMPTZ` | When the event was recorded. |
-
-`object_state_event_tombstones` holds only `event_id UUID PRIMARY KEY`: an event listed there no longer counts (used by backward transitions such as batch UNDO).
-
-Applying a lifecycle event or a tombstone also advances `objects.version`. Conditional writes using a snapshot from before that transition fail with a conflict, including when the event arrived through replication.
-
-**Downgrade.** DEGRADED. Release 5.29.0 predates the migration runner's newer-version check: it starts on this database. A binary with that check refuses startup only when the recorded database version exceeds its own version.
-
-With the lifecycle triggers installed, older nodes' direct state writes are replaced by the event-derived state. Activate, Revoke and Destroy therefore cannot change the state of objects with events. Destroy can still zeroize their payload.
-
-Stop all older nodes before starting this release. Do not use mixed-version rolling restarts. Repeat lifecycle operations served by older nodes after the cutover; startup cannot reconstruct transitions that the trigger suppressed.
-
-Older releases' deletes and `clear_database` leave events and tombstones behind. Startup purges these orphans and adds baseline events for event-less objects.
-
-It also records stored states that add information to the event join, preserving later phases and compromise status.
-
-### Deliberate PostgreSQL downgrade and return
-
-This procedure addresses the lifecycle triggers only; it does not establish compatibility of unrelated release changes.
-
-1. Stop every KMS node in every region, let replication catch up, and back up each database before modifying it.
-2. On each database, remove the lifecycle triggers below. Do not assume that DDL is replicated. Keep the event tables and their contents.
-
-    ```sql
-    BEGIN;
-    DROP TRIGGER IF EXISTS trg_objects_state_derive ON objects;
-    DROP TRIGGER IF EXISTS trg_object_state_events_apply ON object_state_events;
-    DROP TRIGGER IF EXISTS trg_object_state_event_tombstones_apply ON object_state_event_tombstones;
-    COMMIT;
-    ```
-
-3. Start the older release. This procedure does not bypass a newer-version refusal in a binary that implements that check.
-4. Before returning to this release, stop every older node again and let replication catch up. Startup reinstalls the triggers and appends missing state information from `objects`, including a Destroyed payload snapshot.
-
-**Limits.** Reconciliation preserves the join, not an arbitrary replacement: a state lowered by the older release (such as batch UNDO) cannot override surviving events. Do not delete and recreate an object with the same UID during the downgrade.
-
-If a UID is reused, surviving events can override the replacement object's state or payload. The older release's `clear_database` does not remove this risk. Use a tested backup/restore plan for these cases.
-
-The startup scan evaluates the surviving event join for every object. Its cost grows with the object and event counts; events are not compacted.
+In PostgreSQL and SQLite there is no explicit `id` column; the active activation is the latest row where `revoked_at IS NULL`.
 
 ## `crls`
 
@@ -289,68 +181,14 @@ One row per CA certificate. The row is replaced atomically on every CRL regenera
 The Redis-with-Findex backend stores each CRL as a JSON value under the key
 `crl:<issuer_id>`.
 
-## `gcm_invocations`
-
-NIST SP 800-38D §8.3 allows at most 2^32 AES-GCM invocations with a random IV under one key.
-The server reserves each invocation in this table **before** encrypting, so a crash wastes an
-invocation and never lets one be used twice. It counts one per single-part `Encrypt`, one per
-multi-part `Encrypt` stream, one per item of a bulk `Encrypt`, one per AES-GCM `MAC` (GMAC) and
-one per software AES-GCM key wrap. Decryption is not counted.
-
-| Column | Type | Description |
-| ------ | ---- | ----------- |
-| `object_id` | `VARCHAR(128)` | Primary key. The UID of the AES key in the `objects` table. |
-| `count` | `BIGINT` | Invocations made so far, at most 4294967296 (2^32). |
-
-The row is independent of the object: counting does not change the object version, so it never
-conflicts with a `ReKey` or any other write to the key, and it is not visible through KMIP
-attributes. Once the cap is reached, `Encrypt`, `MAC` and wrapping with that key fail with
-`Permission_Denied`: rekey. Destroying or deleting the key deletes the row; a new key starts at 0.
-
-The count is per UID, not per key material: exporting a key and importing it again under another
-UID restarts the count. Keeping a key fresh is the operator's responsibility (SP 800-38D §8.1).
-Keys held in an HSM are not counted here: the HSM module enforces the cap under its Security
-Policy. The Redis-with-Findex backend (non-FIPS builds only) keeps the count in
-`gcm_invocations::<uid>` keys instead of a table.
-
-**Multi-region.** Every region increments the count of a key, so the table is replicated with Spock delta-apply on
-`count` (each region's increment is added, not overwritten): see
-[Scheduled jobs and cluster coordination](./multi_region.md#scheduled-jobs-and-cluster-coordination).
-
-**Downgrade.** An older KMS ignores this table (and the Redis keys). It does not count its own
-AES-GCM invocations, so after upgrading again the count under-reports those invocations: rekey
-AES-GCM keys that were used heavily while downgraded. An older KMS also deletes keys without
-deleting their counters; the upgraded server removes counters whose object no longer exists at
-every startup. To remove the counters manually, run `DROP TABLE gcm_invocations;` (SQL) or
-`redis-cli --scan --pattern 'gcm_invocations::*' | xargs -r redis-cli DEL` (Redis).
-
-## `cluster_nodes`
-
-Stores one heartbeat per running KMS process. Each node refreshes its row every five seconds;
-rows older than fifteen seconds are pruned. One node is marked as leader for display; no work
-depends on it. Node IDs are regenerated on process restart, and stale rows are removed by the
-next heartbeat.
-
-| Column | Type | Description |
-| ------ | ---- | ----------- |
-| `node_id` | `VARCHAR(64)` (PG/MySQL) / `TEXT` (SQLite) | Process-specific UUID and primary key. |
-| `version` | `VARCHAR(64)` (PG/MySQL) / `TEXT` (SQLite) | KMS package version reported by the process. |
-| `last_heartbeat` | `BIGINT` (PG/MySQL) / `INTEGER` (SQLite) | Last heartbeat as Unix seconds. |
-| `is_leader` | `BOOLEAN` (PG/MySQL) / `INTEGER` (SQLite, 0 or 1) | Whether this node is the displayed cluster leader. |
-
-In a multi-region active-active deployment each region keeps its own rows: remove the table from the replication set
-(see [Scheduled jobs and cluster coordination](./multi_region.md#scheduled-jobs-and-cluster-coordination)).
-
 ## Links between tables
 
 - `objects.id` is referenced by `read_access.id` and `tags.id`: one object can have many access rows and many tags.
 - `objects.wrapping_key_id` points to `objects.id`: a wrapping key is itself an object, and many objects can be wrapped by the same key.
 - `crls.issuer_id` logically references `objects.id` (the CA certificate): one CA has at most one current CRL row.
-- `gcm_invocations.object_id` logically references `objects.id` (an AES key): one key has at most one counter row.
 - `objects.owner` and `read_access.userid` hold user identifiers.
   Users are authenticated identities and are **not** stored in a dedicated table.
 - `parameters` and `crypto_officer_activations` are standalone and do not reference `objects`.
-- `cluster_nodes` is a standalone, ephemeral registry; it does not reference `objects`.
 
 These relationships are managed by the application layer (`crate/server_database/`) rather than database foreign-key constraints.
 

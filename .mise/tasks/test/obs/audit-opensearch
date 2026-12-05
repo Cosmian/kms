@@ -31,13 +31,12 @@ print_status "Starting ephemeral OpenSearch container (no volume, --rm)"
 # Pinned to the current stable release (not :latest) so this test stays reproducible;
 # bump deliberately when a new OpenSearch major/minor ships, see release notes:
 # https://github.com/opensearch-project/OpenSearch/releases
-OPENSEARCH_IMAGE="$(compose_image opensearch)"
 docker run -d --rm --name "${CONTAINER_NAME}" \
   -p "127.0.0.1::9200" \
   -e "discovery.type=single-node" \
   -e "DISABLE_SECURITY_PLUGIN=true" \
   -e "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m" \
-  "${OPENSEARCH_IMAGE}" >/dev/null
+  opensearchproject/opensearch:3.8.0 >/dev/null
 
 # Docker picks a free host port: the compose elasticsearch service (filebeat leaf) already binds KMS_SLOT_ES_PORT.
 OPENSEARCH_PORT="$(docker port "${CONTAINER_NAME}" 9200/tcp | head -n1 | sed 's/.*://')"
@@ -59,11 +58,11 @@ fi
 
 PYTHON_BIN=$(audit_compat_python "${REPO_ROOT}")
 
-"${PYTHON_BIN}" "${REPO_ROOT}/.mise/scripts/test/obs/validate_audit_compat.py" \
+"${PYTHON_BIN}" "${REPO_ROOT}/.mise/scripts/test/validate_audit_compat.py" \
   --backend opensearch \
   --file "${AUDIT_FILE}" \
-  --fields-file "${REPO_ROOT}/.mise/scripts/test/obs/fixtures/schemas/kms-audit-fields.json" \
-  --mapping-file "${REPO_ROOT}/.mise/scripts/test/obs/fixtures/schemas/kms-audit-mapping.json" \
+  --fields-file "${REPO_ROOT}/.mise/scripts/test/fixtures/schemas/kms-audit-fields.json" \
+  --mapping-file "${REPO_ROOT}/.mise/scripts/test/fixtures/schemas/kms-audit-mapping.json" \
   --host "${OPENSEARCH_HOST}" \
   --port "${OPENSEARCH_PORT}"
 

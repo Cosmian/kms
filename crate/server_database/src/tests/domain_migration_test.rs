@@ -32,8 +32,7 @@ const OWNER: &str = "domain_migration_owner";
 /// Store a random AES key with the given `domain` and return its uid.
 async fn store_key<DB: ObjectsStore>(db: &DB, domain: &str) -> DbResult<String> {
     let mut key_bytes = vec![0_u8; 32];
-    let mut rng = KmsRng::new().seeded_csrng()?;
-    rng.fill_bytes(&mut key_bytes);
+    KmsRng::new().seeded_csrng()?.fill_bytes(&mut key_bytes);
     let key = create_symmetric_key_kmip_object(
         VENDOR_ID_COSMIAN,
         key_bytes.as_slice(),

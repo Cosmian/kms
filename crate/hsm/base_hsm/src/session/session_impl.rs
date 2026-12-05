@@ -13,31 +13,27 @@ use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EcPrivateKeyMaterial, EcPublicKeyMaterial, EncryptedContent,
     HashingAlgorithm, HsmObject, HsmObjectFilter, KeyMaterial, KeyMetadata, KeyType,
     KeyType::{AesKey, EcPrivateKey, EcPublicKey, RsaPrivateKey, RsaPublicKey},
-    KeyUsageFlags, MacAlgorithm, RsaPrivateKeyMaterial, RsaPublicKeyMaterial, SigningAlgorithm,
-    SigningKeyMetadata,
+    RsaPrivateKeyMaterial, RsaPublicKeyMaterial, SigningAlgorithm, SigningKeyMetadata,
 };
 use cosmian_logger::{debug, trace};
 use pkcs11_sys::{
     CK_AES_GCM_PARAMS, CK_ATTRIBUTE, CK_BBOOL, CK_DATE, CK_FALSE, CK_HKDF_PARAMS, CK_KEY_TYPE,
     CK_MECHANISM, CK_MECHANISM_TYPE, CK_OBJECT_CLASS, CK_OBJECT_HANDLE, CK_RSA_PKCS_MGF_TYPE,
     CK_RSA_PKCS_OAEP_PARAMS, CK_RSA_PKCS_PSS_PARAMS, CK_RV, CK_SESSION_HANDLE, CK_TRUE, CK_ULONG,
-    CKA_CLASS, CKA_COEFFICIENT, CKA_DECRYPT, CKA_DERIVE, CKA_EC_PARAMS, CKA_EC_POINT, CKA_ENCRYPT,
-    CKA_END_DATE, CKA_EXPONENT_1, CKA_EXPONENT_2, CKA_EXTRACTABLE, CKA_ID, CKA_KEY_TYPE, CKA_LABEL,
-    CKA_MODULUS, CKA_PRIME_1, CKA_PRIME_2, CKA_PRIVATE_EXPONENT, CKA_PUBLIC_EXPONENT,
-    CKA_SENSITIVE, CKA_SIGN, CKA_START_DATE, CKA_TOKEN, CKA_UNWRAP, CKA_VALUE, CKA_VALUE_LEN,
-    CKA_VERIFY, CKA_WRAP, CKF_HKDF_SALT_DATA, CKF_HKDF_SALT_NULL, CKG_MGF1_SHA1, CKG_MGF1_SHA256,
-    CKG_MGF1_SHA384, CKG_MGF1_SHA512, CKK_AES, CKK_EC, CKK_EC_EDWARDS, CKK_EC_MONTGOMERY,
-    CKK_GENERIC_SECRET, CKK_RSA, CKK_VENDOR_DEFINED, CKM_AES_CBC, CKM_AES_CMAC, CKM_AES_GCM,
-    CKM_AES_GMAC, CKM_ECDSA, CKM_ECDSA_SHA256, CKM_ECDSA_SHA384, CKM_ECDSA_SHA512, CKM_EDDSA,
-    CKM_GENERIC_SECRET_KEY_GEN, CKM_HKDF_DERIVE, CKM_RSA_PKCS, CKM_RSA_PKCS_OAEP, CKM_RSA_PKCS_PSS,
-    CKM_SHA_1, CKM_SHA_1_HMAC, CKM_SHA1_RSA_PKCS, CKM_SHA3_224_HMAC, CKM_SHA3_256_HMAC,
-    CKM_SHA3_384_HMAC, CKM_SHA3_512_HMAC, CKM_SHA224_HMAC, CKM_SHA256, CKM_SHA256_HMAC,
-    CKM_SHA256_RSA_PKCS, CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384, CKM_SHA384_HMAC, CKM_SHA384_RSA_PKCS,
-    CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512, CKM_SHA512_HMAC, CKM_SHA512_RSA_PKCS,
-    CKM_SHA512_RSA_PKCS_PSS, CKO_PRIVATE_KEY, CKO_PUBLIC_KEY, CKO_SECRET_KEY, CKO_VENDOR_DEFINED,
-    CKR_ATTRIBUTE_SENSITIVE, CKR_ATTRIBUTE_TYPE_INVALID, CKR_BUFFER_TOO_SMALL,
-    CKR_MECHANISM_INVALID, CKR_MECHANISM_PARAM_INVALID, CKR_OBJECT_HANDLE_INVALID, CKR_OK,
-    CKR_SIGNATURE_INVALID, CKR_SIGNATURE_LEN_RANGE, CKZ_DATA_SPECIFIED,
+    CKA_CLASS, CKA_COEFFICIENT, CKA_DERIVE, CKA_EC_PARAMS, CKA_EC_POINT, CKA_END_DATE,
+    CKA_EXPONENT_1, CKA_EXPONENT_2, CKA_EXTRACTABLE, CKA_ID, CKA_KEY_TYPE, CKA_LABEL, CKA_MODULUS,
+    CKA_PRIME_1, CKA_PRIME_2, CKA_PRIVATE_EXPONENT, CKA_PUBLIC_EXPONENT, CKA_SENSITIVE,
+    CKA_START_DATE, CKA_TOKEN, CKA_VALUE, CKA_VALUE_LEN, CKF_HKDF_SALT_DATA, CKF_HKDF_SALT_NULL,
+    CKG_MGF1_SHA1, CKG_MGF1_SHA256, CKG_MGF1_SHA384, CKG_MGF1_SHA512, CKK_AES, CKK_EC,
+    CKK_EC_EDWARDS, CKK_EC_MONTGOMERY, CKK_GENERIC_SECRET, CKK_RSA, CKK_VENDOR_DEFINED,
+    CKM_AES_CBC, CKM_AES_GCM, CKM_ECDSA, CKM_ECDSA_SHA256, CKM_ECDSA_SHA384, CKM_ECDSA_SHA512,
+    CKM_EDDSA, CKM_GENERIC_SECRET_KEY_GEN, CKM_HKDF_DERIVE, CKM_RSA_PKCS, CKM_RSA_PKCS_OAEP,
+    CKM_RSA_PKCS_PSS, CKM_SHA_1, CKM_SHA1_RSA_PKCS, CKM_SHA256, CKM_SHA256_RSA_PKCS,
+    CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384, CKM_SHA384_RSA_PKCS, CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512,
+    CKM_SHA512_RSA_PKCS, CKM_SHA512_RSA_PKCS_PSS, CKO_PRIVATE_KEY, CKO_PUBLIC_KEY, CKO_SECRET_KEY,
+    CKO_VENDOR_DEFINED, CKR_ATTRIBUTE_SENSITIVE, CKR_BUFFER_TOO_SMALL, CKR_MECHANISM_INVALID,
+    CKR_MECHANISM_PARAM_INVALID, CKR_OBJECT_HANDLE_INVALID, CKR_OK, CKR_SIGNATURE_INVALID,
+    CKR_SIGNATURE_LEN_RANGE, CKZ_DATA_SPECIFIED,
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -58,8 +54,6 @@ const AES_BLOCK_SIZE: usize = 16;
 const AES_CBC_IV_LENGTH: usize = 16;
 const AES_GCM_IV_LENGTH: usize = 12;
 const AES_GCM_AUTH_TAG_LENGTH: usize = 16;
-/// Length in bytes of the IV that prefixes an AES-GMAC `MAC Data` (96-bit IV, NIST SP 800-38D).
-pub(crate) const AES_GMAC_IV_LENGTH: usize = AES_GCM_IV_LENGTH;
 
 /// Initial output capacity covers RSA-4096, ECDSA P-521, and Ed448 signatures.
 const MAX_SIGNATURE_BUFFER_LEN: usize = 512;
@@ -90,48 +84,6 @@ pub(super) fn checked_output_length(length: CK_ULONG, capacity: usize) -> HResul
         )));
     }
     Ok(length)
-}
-
-/// `CKM_AES_GMAC` parameter (PKCS#11 v3.0 §2.13.4): a `CK_GCM_PARAMS` with the 12-byte IV, no AAD
-/// (the message is the `pData` of `C_Sign`/`C_Verify`) and a 128-bit tag. It points into `iv`,
-/// which must outlive the returned value.
-fn gmac_params(iv: &mut [u8; AES_GMAC_IV_LENGTH]) -> HResult<CK_AES_GCM_PARAMS> {
-    Ok(CK_AES_GCM_PARAMS {
-        pIv: iv.as_mut_ptr(),
-        ulIvLen: CK_ULONG::try_from(AES_GMAC_IV_LENGTH)?,
-        ulIvBits: CK_ULONG::try_from(AES_GMAC_IV_LENGTH * 8)?,
-        pAAD: ptr::null_mut(),
-        ulAADLen: 0,
-        ulTagBits: CK_ULONG::try_from(AES_GCM_AUTH_TAG_LENGTH * 8)?,
-    })
-}
-
-/// `CKM_AES_GMAC` mechanism over `params`, which must outlive the returned value.
-fn gmac_mechanism(params: &mut CK_AES_GCM_PARAMS) -> HResult<CK_MECHANISM> {
-    Ok(CK_MECHANISM {
-        mechanism: CKM_AES_GMAC,
-        pParameter: ptr::from_mut(params).cast::<std::ffi::c_void>(),
-        ulParameterLen: CK_ULONG::try_from(size_of::<CK_AES_GCM_PARAMS>())?,
-    })
-}
-
-/// PKCS#11 mechanism used to compute or verify a MAC with `algorithm`.
-///
-/// For `CKM_AES_GMAC` the IV is passed in the mechanism parameter, see [`gmac_params`].
-const fn mac_mechanism(algorithm: MacAlgorithm) -> CK_MECHANISM_TYPE {
-    match algorithm {
-        MacAlgorithm::HmacSha1 => CKM_SHA_1_HMAC,
-        MacAlgorithm::HmacSha224 => CKM_SHA224_HMAC,
-        MacAlgorithm::HmacSha256 => CKM_SHA256_HMAC,
-        MacAlgorithm::HmacSha384 => CKM_SHA384_HMAC,
-        MacAlgorithm::HmacSha512 => CKM_SHA512_HMAC,
-        MacAlgorithm::HmacSha3224 => CKM_SHA3_224_HMAC,
-        MacAlgorithm::HmacSha3256 => CKM_SHA3_256_HMAC,
-        MacAlgorithm::HmacSha3384 => CKM_SHA3_384_HMAC,
-        MacAlgorithm::HmacSha3512 => CKM_SHA3_512_HMAC,
-        MacAlgorithm::AesCmac => CKM_AES_CMAC,
-        MacAlgorithm::AesGmac => CKM_AES_GMAC,
-    }
 }
 
 /// Encryption algorithm supported by the HSM
@@ -239,14 +191,9 @@ impl From<SigningAlgorithm> for HsmSigningAlgorithm {
     }
 }
 
-/// A FIPS build refuses the RSA encryption schemes that are not approved (SHA-1 OAEP and
-/// PKCS#1 v1.5), like the server's own RSA code.
 #[cfg(not(feature = "non-fips"))]
 const fn is_encryption_algorithm_supported(algorithm: HsmEncryptionAlgorithm) -> bool {
-    !matches!(
-        algorithm,
-        HsmEncryptionAlgorithm::RsaOaepSha1 | HsmEncryptionAlgorithm::RsaPkcsV15
-    )
+    !matches!(algorithm, HsmEncryptionAlgorithm::RsaOaepSha1)
 }
 
 #[cfg(feature = "non-fips")]
@@ -254,11 +201,10 @@ const fn is_encryption_algorithm_supported(_: HsmEncryptionAlgorithm) -> bool {
     true
 }
 
-/// FIPS 140-3 IG C.H: GCM encryption IVs must be generated inside a validated module, so a FIPS
-/// build never sends a caller-chosen IV.
+/// FIPS 140-3 IG C.H: GCM encryption IVs must be generated inside a validated module.
 #[cfg(not(feature = "non-fips"))]
-const fn caller_gcm_iv_allowed(_: &AesGcmCapabilities) -> bool {
-    false
+const fn caller_gcm_iv_allowed(c: &AesGcmCapabilities) -> bool {
+    c.supports_caller_iv && c.allows_caller_iv_in_fips
 }
 
 #[cfg(feature = "non-fips")]
@@ -1243,9 +1189,9 @@ impl Session {
         iv_counter_nonce: Option<&[u8]>,
     ) -> HResult<EncryptedContent> {
         if !is_encryption_algorithm_supported(algorithm) {
-            return Err(HError::Default(format!(
-                "{algorithm:?} is unavailable in FIPS mode"
-            )));
+            return Err(HError::Default(
+                "RSA-OAEP with SHA-1 is unavailable in FIPS mode".to_owned(),
+            ));
         }
         Ok(match &algorithm {
             HsmEncryptionAlgorithm::AesGcm => {
@@ -1343,9 +1289,9 @@ impl Session {
         ciphertext: &[u8],
     ) -> HResult<Zeroizing<Vec<u8>>> {
         if !is_encryption_algorithm_supported(algorithm) {
-            return Err(HError::Default(format!(
-                "{algorithm:?} is unavailable in FIPS mode"
-            )));
+            return Err(HError::Default(
+                "RSA-OAEP with SHA-1 is unavailable in FIPS mode".to_owned(),
+            ));
         }
         match &algorithm {
             HsmEncryptionAlgorithm::AesGcm => self.decrypt_aes_gcm(key_handle, ciphertext),
@@ -2215,19 +2161,6 @@ impl Session {
         if let Some(signature) = self.try_sign_message(key_handle, mechanism, data)? {
             return Ok(signature);
         }
-        self.sign_with_classic_mechanism(key_handle, mechanism, data)
-    }
-
-    /// Signs with `C_SignInit`/`C_Sign` only, never through a persistent message context.
-    ///
-    /// Required for mechanisms whose parameter must change per operation (AES-GMAC's IV): a
-    /// message context binds its mechanism parameter at init and would replay it.
-    fn sign_with_classic_mechanism(
-        &self,
-        key_handle: CK_OBJECT_HANDLE,
-        mechanism: &mut CK_MECHANISM,
-        data: &[u8],
-    ) -> HResult<Vec<u8>> {
         self.end_message_operations();
         let mut data = data.to_vec();
         #[expect(
@@ -2370,77 +2303,6 @@ impl Session {
                 self.verify_with_simple_mechanism(key_handle, CKM_EDDSA, data, signature)
             }
         }
-    }
-
-    /// Compute a MAC over `data` with the symmetric key `key_handle` (`C_SignInit`/`C_Sign`).
-    ///
-    /// HMAC and AES-CMAC return the raw MAC. AES-GMAC returns `IV (12 bytes) || tag (16 bytes)`:
-    /// the IV is drawn from the KMS random source for every call, because the MAC request
-    /// carries no IV and a GMAC nonce must never repeat under one key.
-    ///
-    /// # Errors
-    /// Returns an error if the IV cannot be generated, the mechanism is not supported by the
-    /// token, or the HSM operation fails.
-    pub fn mac(
-        &self,
-        key_handle: CK_OBJECT_HANDLE,
-        algorithm: MacAlgorithm,
-        data: &[u8],
-    ) -> HResult<Vec<u8>> {
-        if algorithm != MacAlgorithm::AesGmac {
-            return self.sign_with_simple_mechanism(key_handle, mac_mechanism(algorithm), data);
-        }
-        let mut iv = generate_random_nonce::<AES_GMAC_IV_LENGTH>()?;
-        let mut params = gmac_params(&mut iv)?;
-        let mut mechanism = gmac_mechanism(&mut params)?;
-        let tag = self.sign_with_classic_mechanism(key_handle, &mut mechanism, data)?;
-        if tag.len() != AES_GCM_AUTH_TAG_LENGTH {
-            return Err(HError::Default(format!(
-                "AES-GMAC: unexpected tag length: {}",
-                tag.len()
-            )));
-        }
-        let mut mac = Vec::with_capacity(iv.len() + tag.len());
-        mac.extend_from_slice(&iv);
-        mac.extend_from_slice(&tag);
-        Ok(mac)
-    }
-
-    /// Verify a MAC produced by [`Self::mac`] (`C_VerifyInit`/`C_Verify`); the comparison is
-    /// done by the HSM, not in software.
-    ///
-    /// For AES-GMAC `mac` is `IV (12 bytes) || tag (16 bytes)`. Returns `Ok(false)` for a MAC
-    /// that does not match (`CKR_SIGNATURE_INVALID` / `CKR_SIGNATURE_LEN_RANGE`).
-    ///
-    /// # Errors
-    /// Returns an error if an AES-GMAC `mac` is shorter than the IV, the mechanism is not
-    /// supported by the token, or the HSM operation fails.
-    pub fn verify_mac(
-        &self,
-        key_handle: CK_OBJECT_HANDLE,
-        algorithm: MacAlgorithm,
-        data: &[u8],
-        mac: &[u8],
-    ) -> HResult<bool> {
-        if algorithm != MacAlgorithm::AesGmac {
-            return self.verify_with_simple_mechanism(
-                key_handle,
-                mac_mechanism(algorithm),
-                data,
-                mac,
-            );
-        }
-        let (iv, tag) = mac.split_at_checked(AES_GMAC_IV_LENGTH).ok_or_else(|| {
-            HError::Default(format!(
-                "AES-GMAC MAC data must start with a {AES_GMAC_IV_LENGTH}-byte IV, got {} bytes",
-                mac.len()
-            ))
-        })?;
-        let mut iv = <[u8; AES_GMAC_IV_LENGTH]>::try_from(iv)
-            .map_err(|_invalid_length| HError::Default("Invalid AES-GMAC IV".to_owned()))?;
-        let mut params = gmac_params(&mut iv)?;
-        let mut mechanism = gmac_mechanism(&mut params)?;
-        self.verify_with_classic_mechanism(key_handle, &mut mechanism, data, tag)
     }
 
     /// Read `CKA_EC_PARAMS` for `key_handle` and decode it to the corresponding `EcCurve`
@@ -2622,18 +2484,6 @@ impl Session {
         if let Some(valid) = self.try_verify_message(key_handle, mechanism, data, signature)? {
             return Ok(valid);
         }
-        self.verify_with_classic_mechanism(key_handle, mechanism, data, signature)
-    }
-
-    /// Verifies with `C_VerifyInit`/`C_Verify` only, never through a persistent message
-    /// context (see [`Self::sign_with_classic_mechanism`]).
-    fn verify_with_classic_mechanism(
-        &self,
-        key_handle: CK_OBJECT_HANDLE,
-        mechanism: &mut CK_MECHANISM,
-        data: &[u8],
-        signature: &[u8],
-    ) -> HResult<bool> {
         self.end_message_operations();
         let mut data = data.to_vec();
         let mut signature = signature.to_vec();
@@ -3608,65 +3458,6 @@ impl Session {
         Ok((start, end))
     }
 
-    /// Read the PKCS#11 usage attributes (`CKA_ENCRYPT`, `CKA_DECRYPT`, `CKA_SIGN`, `CKA_VERIFY`,
-    /// `CKA_WRAP`, `CKA_UNWRAP`) defined for the key class.
-    /// Returns `None` for key types other than AES/RSA, for a vanished key, or when the HSM does
-    /// not expose these attributes (`CKR_ATTRIBUTE_TYPE_INVALID`).
-    fn get_key_usage(
-        &self,
-        key_handle: CK_OBJECT_HANDLE,
-        key_type: &KeyType,
-    ) -> HResult<Option<KeyUsageFlags>> {
-        // Querying an attribute undefined for the object class fails the whole call.
-        let attributes: &[(CK_ULONG, KeyUsageFlags)] = match key_type {
-            AesKey => &[
-                (CKA_ENCRYPT, KeyUsageFlags::ENCRYPT),
-                (CKA_DECRYPT, KeyUsageFlags::DECRYPT),
-                (CKA_SIGN, KeyUsageFlags::SIGN),
-                (CKA_VERIFY, KeyUsageFlags::VERIFY),
-                (CKA_WRAP, KeyUsageFlags::WRAP),
-                (CKA_UNWRAP, KeyUsageFlags::UNWRAP),
-            ],
-            RsaPrivateKey => &[
-                (CKA_DECRYPT, KeyUsageFlags::DECRYPT),
-                (CKA_SIGN, KeyUsageFlags::SIGN),
-                (CKA_UNWRAP, KeyUsageFlags::UNWRAP),
-            ],
-            RsaPublicKey => &[
-                (CKA_ENCRYPT, KeyUsageFlags::ENCRYPT),
-                (CKA_VERIFY, KeyUsageFlags::VERIFY),
-                (CKA_WRAP, KeyUsageFlags::WRAP),
-            ],
-            EcPrivateKey | EcPublicKey => return Ok(None),
-        };
-        let mut values: Vec<CK_BBOOL> = vec![CK_FALSE; attributes.len()];
-        let mut template = Vec::with_capacity(attributes.len());
-        for ((type_, _), value) in attributes.iter().zip(values.iter_mut()) {
-            template.push(CK_ATTRIBUTE {
-                type_: *type_,
-                pValue: std::ptr::from_mut(value).cast::<std::ffi::c_void>(),
-                ulValueLen: CK_ULONG::try_from(size_of::<CK_BBOOL>())?,
-            });
-        }
-        let rv = self.raw_get_attributes(key_handle, &mut template)?;
-        if rv == CKR_OBJECT_HANDLE_INVALID || rv == CKR_ATTRIBUTE_TYPE_INVALID {
-            return Ok(None);
-        }
-        if rv != CKR_OK {
-            return Err(HError::Default(format!(
-                "Failed to get the HSM key usage attributes for key handle: {key_handle}. Return \
-                 code: {rv}"
-            )));
-        }
-        let mut flags = KeyUsageFlags::empty();
-        for ((_, flag), value) in attributes.iter().zip(values) {
-            if value == CK_TRUE {
-                flags |= *flag;
-            }
-        }
-        Ok(Some(flags))
-    }
-
     /// Format a `time::Date` into a `CK_DATE` (8-byte ASCII "YYYYMMDD").
     fn format_ck_date(date: time::Date) -> CK_DATE {
         let year = date.year();
@@ -3690,14 +3481,7 @@ impl Session {
     }
 
     /// Set `CKA_START_DATE` and/or `CKA_END_DATE` on a key object.
-    ///
-    /// Passing `None` clears the attribute. Tokens disagree on how an unset date is written: the
-    /// Utimaco simulator accepts the empty attribute (zero length, PKCS#11 "default empty") and
-    /// refuses an all-zero `CK_DATE` (`CKR_GENERAL_ERROR`). The empty form is tried first, the
-    /// zeroed `CK_DATE` second. Proteccio refuses both with `CKR_ATTRIBUTE_VALUE_INVALID`: when
-    /// both dates are cleared and every form got that code, the key is left with a zero-length
-    /// validity (`start == end == today`), which is never a rotation schedule. Any other failure
-    /// (lost session, missing handle, ...) is returned as is.
+    /// Passing `None` clears the attribute (sets to empty `CK_DATE`).
     pub fn set_key_dates(
         &self,
         key_handle: CK_OBJECT_HANDLE,
@@ -3711,82 +3495,34 @@ impl Session {
                     .to_owned(),
             ));
         }
-        let start_ck = start_date.map(Self::format_ck_date);
-        let end_ck = end_date.map(Self::format_ck_date);
-        let forms: &[bool] = if start_ck.is_some() && end_ck.is_some() {
-            &[false]
-        } else {
-            &[false, true]
-        };
-        let mut attempts = Vec::with_capacity(forms.len());
-        for &zeroed in forms {
-            let rv = self.set_key_dates_once(key_handle, start_ck, end_ck, zeroed)?;
-            if rv == CKR_OK {
-                return Ok(());
-            }
-            attempts.push((zeroed, rv));
-        }
-        if start_date.is_none()
-            && end_date.is_none()
-            && attempts
-                .iter()
-                .all(|&(_, rv)| rv == pkcs11_sys::CKR_ATTRIBUTE_VALUE_INVALID)
-        {
-            let today = Self::format_ck_date(time::OffsetDateTime::now_utc().date());
-            let rv = self.set_key_dates_once(key_handle, Some(today), Some(today), false)?;
-            if rv == CKR_OK {
-                return Ok(());
-            }
-            attempts.push((false, rv));
-        }
-        let attempts = attempts
-            .iter()
-            .map(|&(zeroed, rv)| {
-                format!(
-                    "{}={rv}",
-                    if zeroed {
-                        "zeroed CK_DATE"
-                    } else {
-                        "empty/set"
-                    }
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        Err(HError::Default(format!(
-            "Failed to set key dates for key handle: {key_handle} (start {start_date:?}, end \
-             {end_date:?}). Return code: {attempts}"
-        )))
-    }
-
-    /// One `C_SetAttributeValue` of both dates; an unset date is written as an all-zero
-    /// `CK_DATE` when `zeroed_unset`, as an empty attribute otherwise. Returns the PKCS#11 code.
-    fn set_key_dates_once(
-        &self,
-        key_handle: CK_OBJECT_HANDLE,
-        start_ck: Option<CK_DATE>,
-        end_ck: Option<CK_DATE>,
-        zeroed_unset: bool,
-    ) -> HResult<CK_RV> {
-        let zero = CK_DATE {
-            year: [0; 4],
-            month: [0; 2],
-            day: [0; 2],
-        };
-        let start_ck = start_ck.or_else(|| zeroed_unset.then_some(zero));
-        let end_ck = end_ck.or_else(|| zeroed_unset.then_some(zero));
-        let date_len = CK_ULONG::try_from(std::mem::size_of::<CK_DATE>())?;
-        let date_attribute = |type_, date: &Option<CK_DATE>| CK_ATTRIBUTE {
-            type_,
-            pValue: date.as_ref().map_or(ptr::null_mut(), |date| {
-                ptr::from_ref(date).cast_mut().cast()
-            }),
-            ulValueLen: if date.is_some() { date_len } else { 0 },
-        };
+        let start_ck = start_date.map_or(
+            CK_DATE {
+                year: [0; 4],
+                month: [0; 2],
+                day: [0; 2],
+            },
+            Self::format_ck_date,
+        );
+        let end_ck = end_date.map_or(
+            CK_DATE {
+                year: [0; 4],
+                month: [0; 2],
+                day: [0; 2],
+            },
+            Self::format_ck_date,
+        );
 
         let mut template = vec![
-            date_attribute(CKA_START_DATE, &start_ck),
-            date_attribute(CKA_END_DATE, &end_ck),
+            CK_ATTRIBUTE {
+                type_: CKA_START_DATE,
+                pValue: ptr::addr_of!(start_ck).cast_mut().cast(),
+                ulValueLen: CK_ULONG::try_from(std::mem::size_of::<CK_DATE>())?,
+            },
+            CK_ATTRIBUTE {
+                type_: CKA_END_DATE,
+                pValue: ptr::addr_of!(end_ck).cast_mut().cast(),
+                ulValueLen: CK_ULONG::try_from(std::mem::size_of::<CK_DATE>())?,
+            },
         ];
 
         #[expect(
@@ -3811,7 +3547,12 @@ impl Session {
                 ));
             }
         };
-        Ok(rv)
+        if rv != CKR_OK {
+            return Err(HError::Default(format!(
+                "Failed to set key dates for key handle: {key_handle}. Return code: {rv}"
+            )));
+        }
+        Ok(())
     }
 
     /// Parse keyset metadata from a `CKA_LABEL` value.
@@ -3955,7 +3696,6 @@ impl Session {
                 };
                 let (start_date, end_date) = self.get_key_dates(key_handle)?;
                 let (rotate_name, rotate_generation) = Self::parse_label_metadata(&label);
-                let usage = self.get_key_usage(key_handle, &key_type)?;
                 Ok(Some(KeyMetadata {
                     key_type,
                     key_length_in_bits: usize::try_from(key_size).map_err(|e| {
@@ -3969,7 +3709,6 @@ impl Session {
                     end_date,
                     rotate_name,
                     rotate_generation,
-                    usage,
                 }))
             }
             KeyType::RsaPrivateKey | KeyType::RsaPublicKey => {
@@ -4033,7 +3772,6 @@ impl Session {
                 let sensitive = sensitive == CK_TRUE;
                 let (start_date, end_date) = self.get_key_dates(key_handle)?;
                 let (rotate_name, rotate_generation) = Self::parse_label_metadata(&label);
-                let usage = self.get_key_usage(key_handle, &key_type)?;
                 Ok(Some(KeyMetadata {
                     key_type,
                     key_length_in_bits,
@@ -4045,7 +3783,6 @@ impl Session {
                     end_date,
                     rotate_name,
                     rotate_generation,
-                    usage,
                 }))
             }
             KeyType::EcPrivateKey | KeyType::EcPublicKey => {
@@ -4121,7 +3858,6 @@ impl Session {
                     end_date,
                     rotate_name,
                     rotate_generation,
-                    usage: None,
                 }))
             }
         }
@@ -4240,25 +3976,20 @@ impl Session {
     /// # Returns
     /// * `Result<Option<Vec<u8>>>` - The key object id if the object exists
     ///
-    /// A public key created by the KMS carries its id (`…_pk`) in `CKA_ID`, while its
-    /// `CKA_LABEL` may hold a keyset label (`name::generation::key_id`) once the key pair
-    /// has been re-keyed: `CKA_ID` is read first for those. Other public keys (externally
-    /// provisioned pairs that share the private key's `CKA_ID`) read `CKA_LABEL` first, so
-    /// paired keys can share `CKA_ID`; private and symmetric keys read `CKA_ID` first and
-    /// fall back to `CKA_LABEL`. For public keys read via `CKA_LABEL`, the `_pk` suffix is
-    /// appended if missing.
+    /// Reads `CKA_LABEL` first for public keys so paired keys can share `CKA_ID`; for
+    /// private and symmetric keys, reads `CKA_ID` first and falls back to `CKA_LABEL`.
+    /// For public keys read via `CKA_LABEL`, the `_pk` suffix is appended if missing.
     pub fn get_object_id(&self, object_handle: CK_OBJECT_HANDLE) -> HResult<Option<Vec<u8>>> {
         let is_public_key = matches!(
             self.get_key_type(object_handle)?,
             Some(KeyType::RsaPublicKey | KeyType::EcPublicKey)
         );
-        // (attribute, accepted only when it ends with `_pk`)
-        let attempts = if is_public_key {
-            vec![(CKA_ID, true), (CKA_LABEL, false), (CKA_ID, false)]
+        let attr_types = if is_public_key {
+            [CKA_LABEL, CKA_ID]
         } else {
-            vec![(CKA_ID, false), (CKA_LABEL, false)]
+            [CKA_ID, CKA_LABEL]
         };
-        for (attr_type, requires_pk_suffix) in attempts {
+        for attr_type in attr_types {
             let mut template = [CK_ATTRIBUTE {
                 type_: attr_type,
                 pValue: ptr::null_mut(),
@@ -4286,7 +4017,7 @@ impl Session {
             {
                 continue;
             }
-            if id.is_empty() || (requires_pk_suffix && !id.ends_with(b"_pk")) {
+            if id.is_empty() {
                 continue;
             }
             let (decoded_id, _) = if attr_type == CKA_LABEL {
@@ -4392,63 +4123,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mac_mechanism_maps_every_algorithm() {
-        for (algorithm, mechanism) in [
-            (MacAlgorithm::HmacSha1, CKM_SHA_1_HMAC),
-            (MacAlgorithm::HmacSha224, CKM_SHA224_HMAC),
-            (MacAlgorithm::HmacSha256, CKM_SHA256_HMAC),
-            (MacAlgorithm::HmacSha384, CKM_SHA384_HMAC),
-            (MacAlgorithm::HmacSha512, CKM_SHA512_HMAC),
-            (MacAlgorithm::HmacSha3224, CKM_SHA3_224_HMAC),
-            (MacAlgorithm::HmacSha3256, CKM_SHA3_256_HMAC),
-            (MacAlgorithm::HmacSha3384, CKM_SHA3_384_HMAC),
-            (MacAlgorithm::HmacSha3512, CKM_SHA3_512_HMAC),
-            (MacAlgorithm::AesCmac, CKM_AES_CMAC),
-            (MacAlgorithm::AesGmac, CKM_AES_GMAC),
-        ] {
-            assert_eq!(mac_mechanism(algorithm), mechanism, "{algorithm:?}");
-        }
-    }
-
-    /// `CKM_AES_GMAC` takes a `CK_GCM_PARAMS` (PKCS#11 v3.0 section 2.13.4), not a raw IV.
-    #[test]
-    fn gmac_mechanism_carries_gcm_params() {
-        let mut iv = [0x11_u8; AES_GMAC_IV_LENGTH];
-        let iv_ptr = iv.as_mut_ptr();
-        let mut params = gmac_params(&mut iv).unwrap();
-        let mechanism = gmac_mechanism(&mut params).unwrap();
-
-        // Copy the fields first: `CK_MECHANISM` and `CK_GCM_PARAMS` are packed on Windows and
-        // `assert_eq!` would take unaligned references to them.
-        let (mechanism_type, parameter_len, parameter_ptr) = (
-            mechanism.mechanism,
-            mechanism.ulParameterLen,
-            mechanism.pParameter,
-        );
-        let (p_iv, iv_len, iv_bits, tag_bits, p_aad, aad_len) = (
-            params.pIv,
-            params.ulIvLen,
-            params.ulIvBits,
-            params.ulTagBits,
-            params.pAAD,
-            params.ulAADLen,
-        );
-
-        assert_eq!(mechanism_type, CKM_AES_GMAC);
-        assert_eq!(
-            usize::try_from(parameter_len).unwrap(),
-            size_of::<CK_AES_GCM_PARAMS>()
-        );
-        assert_eq!(
-            parameter_ptr,
-            ptr::from_mut(&mut params).cast::<std::ffi::c_void>()
-        );
-        assert_eq!(p_iv, iv_ptr);
-        assert_eq!(iv_len, 12);
-        assert_eq!(iv_bits, 96);
-        assert_eq!(tag_bits, 128);
-        assert!(p_aad.is_null());
-        assert_eq!(aad_len, 0);
+    fn caller_gcm_iv_policy_development_token() {
+        let development_token = AesGcmCapabilities {
+            supports_caller_iv: true,
+            allows_caller_iv_in_fips: true,
+            ..Default::default()
+        };
+        assert!(caller_gcm_iv_allowed(&development_token));
     }
 
     #[cfg(feature = "non-fips")]
@@ -4456,6 +4137,7 @@ mod tests {
     fn caller_gcm_iv_policy_production_non_fips() {
         let production = AesGcmCapabilities {
             supports_caller_iv: true,
+            allows_caller_iv_in_fips: false,
             ..Default::default()
         };
         assert!(caller_gcm_iv_allowed(&production));
@@ -4466,6 +4148,7 @@ mod tests {
     fn caller_gcm_iv_policy_production_fips() {
         let production = AesGcmCapabilities {
             supports_caller_iv: true,
+            allows_caller_iv_in_fips: false,
             ..Default::default()
         };
         assert!(!caller_gcm_iv_allowed(&production));
@@ -4526,8 +4209,8 @@ mod tests {
         assert_ne!(content.iv, Some(vec![0_u8; AES_GCM_IV_LENGTH]));
     }
 
-    fn check_classic_gcm_policy(rows: &[(bool, bool)]) -> HResult<()> {
-        for &(supports_caller_iv, expect_caller_iv) in rows {
+    fn check_classic_gcm_policy(rows: &[(bool, bool, bool)]) -> HResult<()> {
+        for &(supports_caller_iv, allows_caller_iv_in_fips, expect_caller_iv) in rows {
             for supports_message in [false, true] {
                 let mut args = Vec::new();
                 if expect_caller_iv {
@@ -4539,6 +4222,7 @@ mod tests {
                 let content = fips_hsm_gcm_encrypt(
                     AesGcmCapabilities {
                         supports_caller_iv,
+                        allows_caller_iv_in_fips,
                         supports_message,
                     },
                     &args,
@@ -4555,27 +4239,40 @@ mod tests {
     #[cfg(not(feature = "non-fips"))]
     #[test]
     fn classic_gcm_policy_fips() -> HResult<()> {
-        check_classic_gcm_policy(&[(false, false), (true, false)])
+        check_classic_gcm_policy(&[
+            (false, false, false),
+            (false, true, false),
+            (true, false, false),
+            (true, true, true),
+        ])
     }
 
     #[cfg(feature = "non-fips")]
     #[test]
     fn classic_gcm_policy_non_fips() -> HResult<()> {
-        check_classic_gcm_policy(&[(false, false), (true, true)])
+        check_classic_gcm_policy(&[
+            (false, false, false),
+            (false, true, false),
+            (true, false, true),
+            (true, true, true),
+        ])
     }
 
     #[test]
     fn message_gcm_precedes_classic_iv_policy() -> HResult<()> {
         for supports_caller_iv in [false, true] {
-            let content = fips_hsm_gcm_encrypt(
-                AesGcmCapabilities {
-                    supports_caller_iv,
-                    supports_message: true,
-                },
-                &["-DMESSAGE_SUCCESS"],
-            )?;
-            assert_fixture_encryption(&content);
-            assert_eq!(content.iv, Some((0xB0_u8..=0xBB).collect()));
+            for allows_caller_iv_in_fips in [false, true] {
+                let content = fips_hsm_gcm_encrypt(
+                    AesGcmCapabilities {
+                        supports_caller_iv,
+                        allows_caller_iv_in_fips,
+                        supports_message: true,
+                    },
+                    &["-DMESSAGE_SUCCESS"],
+                )?;
+                assert_fixture_encryption(&content);
+                assert_eq!(content.iv, Some((0xB0_u8..=0xBB).collect()));
+            }
         }
         Ok(())
     }
@@ -4590,6 +4287,7 @@ mod tests {
             let content = fips_hsm_gcm_encrypt(
                 AesGcmCapabilities {
                     supports_caller_iv: false,
+                    allows_caller_iv_in_fips: false,
                     supports_message,
                 },
                 &args,
@@ -4600,10 +4298,11 @@ mod tests {
         Ok(())
     }
 
-    fn check_caller_iv_policy(rows: &[(bool, bool)]) -> HResult<()> {
-        for &(supports_caller_iv, accepted) in rows {
+    fn check_caller_iv_policy(rows: &[(bool, bool, bool)]) -> HResult<()> {
+        for &(supports_caller_iv, allows_caller_iv_in_fips, accepted) in rows {
             let gcm = AesGcmCapabilities {
                 supports_caller_iv,
+                allows_caller_iv_in_fips,
                 supports_message: true,
             };
             let rejecting = gcm_fixture_session(gcm.clone(), &["-DREJECT_DRIVER_OPERATIONS"])?;
@@ -4643,22 +4342,32 @@ mod tests {
     #[cfg(not(feature = "non-fips"))]
     #[test]
     fn caller_gcm_iv_policy_fips() -> HResult<()> {
-        check_caller_iv_policy(&[(false, false), (true, false)])
+        check_caller_iv_policy(&[
+            (false, false, false),
+            (false, true, false),
+            (true, false, false),
+            (true, true, true),
+        ])
     }
 
     #[cfg(feature = "non-fips")]
     #[test]
     fn caller_gcm_iv_policy_non_fips() -> HResult<()> {
-        check_caller_iv_policy(&[(false, false), (true, true)])
+        check_caller_iv_policy(&[
+            (false, false, false),
+            (false, true, false),
+            (true, false, true),
+            (true, true, true),
+        ])
     }
 
-    #[cfg(feature = "non-fips")]
     #[test]
     fn caller_gcm_iv_driver_refusal_is_reported() -> HResult<()> {
         // Without EXPECT_CALLER_IV the fixture models an HSM that refuses a nonzero IV.
         let session = gcm_fixture_session(
             AesGcmCapabilities {
                 supports_caller_iv: true,
+                allows_caller_iv_in_fips: true,
                 supports_message: false,
             },
             &[],
@@ -4675,6 +4384,7 @@ mod tests {
         let session = gcm_fixture_session(
             AesGcmCapabilities {
                 supports_caller_iv: false,
+                allows_caller_iv_in_fips: false,
                 supports_message: false,
             },
             &["-DIGNORE_IV_BUFFER"],
@@ -4701,6 +4411,7 @@ mod tests {
         gcm_fixture_session(
             AesGcmCapabilities {
                 supports_caller_iv: false,
+                allows_caller_iv_in_fips: false,
                 supports_message,
             },
             args,
@@ -4761,11 +4472,11 @@ mod tests {
     }
 
     /// A driver that replaces the accepted caller IV must not have its output trusted.
-    #[cfg(feature = "non-fips")]
     #[test]
     fn caller_gcm_iv_replaced_by_the_driver_is_rejected() -> HResult<()> {
         let gcm = AesGcmCapabilities {
             supports_caller_iv: true,
+            allows_caller_iv_in_fips: true,
             supports_message: false,
         };
         let session = gcm_fixture_session(gcm, &["-DEXPECT_CALLER_IV", "-DOVERWRITE_CALLER_IV"])?;
@@ -4967,24 +4678,19 @@ mod tests {
 
     #[cfg(not(feature = "non-fips"))]
     #[test]
-    fn unapproved_rsa_encryption_dispatchers_reject_before_driver_operation() -> HResult<()> {
+    fn sha1_oaep_dispatchers_reject_before_driver_operation() -> HResult<()> {
         let session = decrypt_fixture_session(false, &["-DREJECT_DRIVER_OPERATIONS"])?;
-        for algorithm in [
-            HsmEncryptionAlgorithm::RsaOaepSha1,
-            HsmEncryptionAlgorithm::RsaPkcsV15,
-        ] {
-            let encrypt = session
-                .encrypt(1, algorithm, b"hello", None)
-                .expect_err("unapproved RSA encryption is unavailable in FIPS");
-            let decrypt = session
-                .decrypt(1, algorithm, b"hello")
-                .expect_err("unapproved RSA decryption is unavailable in FIPS");
-            for error in [encrypt, decrypt] {
-                assert_eq!(
-                    error.to_string(),
-                    format!("{algorithm:?} is unavailable in FIPS mode")
-                );
-            }
+        let encrypt = session
+            .encrypt(1, HsmEncryptionAlgorithm::RsaOaepSha1, b"hello", None)
+            .expect_err("SHA1 OAEP is unavailable in FIPS");
+        let decrypt = session
+            .decrypt(1, HsmEncryptionAlgorithm::RsaOaepSha1, b"hello")
+            .expect_err("SHA1 OAEP is unavailable in FIPS");
+        for error in [encrypt, decrypt] {
+            assert_eq!(
+                error.to_string(),
+                "RSA-OAEP with SHA-1 is unavailable in FIPS mode"
+            );
         }
         Ok(())
     }

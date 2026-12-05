@@ -3,7 +3,7 @@
 # Tests Cosmian KMS compatibility with EDB Postgres Advanced Server TDE.
 #
 # Expects the EDB container to already be running (lifecycle owned by the nix
-# wrapper .mise/scripts/test/interop/test_edb_tde.sh and test_all.yml in CI).
+# wrapper .mise/scripts/test/test_edb_tde.sh and test_all.yml in CI).
 # Requires CONTAINER_NAME and EDB_MASTER_KEY_UID to be exported by the caller.
 #
 # Flow:
@@ -155,7 +155,7 @@ setup_edb_container() {
   # 2. Verify the container is running.
   if ! docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
     print_error "  Container '$CONTAINER_NAME' is not running."
-    print_error "  Run via: mise run test:interop:edb-tde --variant non-fips"
+    print_error "  Run via: bash .mise/scripts/nix.sh --variant non-fips test edb_tde"
     return 1
   fi
   print_status "  Container: $CONTAINER_NAME"

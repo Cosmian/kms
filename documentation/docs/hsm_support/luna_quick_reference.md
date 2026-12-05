@@ -94,5 +94,5 @@ Avoid repeated logins with an unverified password: the partition locks after
 
 ## References
 
-- [Thales Luna HSM Docs](https://thalesdocs.com/gphsm/luna/7/docs/network/Content/Home_Luna.htm)
+- [Thales Luna HSM Docs](https://thalesdocs.com/luna/7.9/NetworkHSM/Content/Home.htm)
 - [Full Luna Guide](luna.md)

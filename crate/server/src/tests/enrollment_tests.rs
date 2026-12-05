@@ -1854,7 +1854,7 @@ async fn serial_fallback_is_not_blocked_by_a_planted_copy() -> KResult<()> {
             genuine.object(),
             &attributes,
             &tags,
-            "",
+            genuine.domain(),
         )
         .await?;
     let resp =
