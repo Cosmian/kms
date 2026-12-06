@@ -2236,5 +2236,31 @@
         "saveRole": "保存角色",
         "roleSaved": "角色 {{name}} 已保存",
         "roleResponseTitle": "签名角色"
+    },
+    "inventory": {
+        "title": "密码资产清单",
+        "intro": "您可见的密钥和证书清单（CycloneDX CBOM），并对每项资产给出量子脆弱性结论（NIST IR 8547）：易受攻击（RSA、ECC、DH）、有风险（AES-128、混合方案）或安全（ML-KEM、ML-DSA、SLH-DSA、AES-192/256）。绝不导出密钥材料。",
+        "refresh": "刷新",
+        "download": "下载 CBOM",
+        "filterOwner": "所有者",
+        "filterTags": "标签（以逗号分隔）",
+        "filterState": "状态",
+        "errorLoading": "加载清单时出错：{{error}}",
+        "colName": "名称",
+        "colType": "类型",
+        "colAlgorithm": "算法",
+        "colState": "状态",
+        "colQuantum": "量子安全性",
+        "colTags": "标签",
+        "colHsm": "HSM",
+        "yes": "是",
+        "no": "否",
+        "countTotal": "资产数",
+        "safety": {
+            "vulnerable": "易受攻击",
+            "at-risk": "有风险",
+            "safe": "安全",
+            "unknown": "未知"
+        }
     }
 }

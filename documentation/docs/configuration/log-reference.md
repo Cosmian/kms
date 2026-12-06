@@ -832,6 +832,8 @@ Crate path: `crate/server`
 | `info` | `waiting for another server instance to finish binding stored objects` | `src/core/wrapping/wrap.rs` | - | - |
 | `debug` | `Azure EKM: key '{key_name}' resolved to '{}' for user {user}` | `src/routes/azure_ekm/handlers.rs` | `key_name`, `user` | - |
 | `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
+| `warn` | `CBOM: certificate {uid} is not valid DER, classified from its attributes: {e}` | `src/core/inventory/mod.rs` | `uid`, `e` | - |
+| `info` | `GET /v1/inventory/cbom {user}` | `src/routes/inventory.rs` | `user` | - |
 
 ### `cosmian_kms_server_database`
 
