@@ -113,7 +113,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/setup-nix-mise
+      - uses: ./.github/actions/setup/setup-nix-mise
         with:
           cleanup-runner: ${{ runner.os == 'Linux' }}
           extra-nix-config: http-connections = 8
