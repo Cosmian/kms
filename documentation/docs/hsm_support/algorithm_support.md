@@ -126,7 +126,7 @@ Legend:
 These mechanisms move a key out of, or protect a key with, the HSM: the export of a sensitive HSM
 key by `C_WrapKey` ([HSM keys & operations](hsm_kmip_operations.md#get---export)), a software AES or
 RSA key wrapped by an HSM key encryption key, and the `ecdh-aes-key-wrap` key encryption key
-(see [ECDH key encryption key](hsm_ecdh_kek.md)).
+(see [ECDH KEK](hsm_ecdh_kek.md)).
 `wrap_key_through_hsm_trait` (`crate/hsm/base_hsm/src/tests_shared.rs`) wraps an extractable AES-256 key with every
 mechanism the slot offers and opens the result.
 

@@ -65,7 +65,7 @@
   </g>
   <g id="edges">
     <path class="edge" d="M170 160H206Q214 160 214 168V176Q214 184 206 184H170" marker-end="url(#ah)"/>
-    <path class="edge" d="M170 236H420" marker-end="url(#ah)"/>
+    <path class="edge" d="M170 252H420" marker-end="url(#ah)"/>
     <path class="edge" d="M420 280H456Q464 280 464 288V296Q464 304 456 304H420" marker-end="url(#ah)"/>
     <path class="edge" d="M420 380H456Q464 380 464 388V396Q464 404 456 404H420" marker-end="url(#ah)"/>
     <path class="edge" d="M420 534H456Q464 534 464 542V550Q464 558 456 558H420" marker-end="url(#ah)"/>
@@ -93,11 +93,11 @@
     <text xml:space="preserve" class="lbl" x="226" y="184">SharedInfo<tspan dy="4">w</tspan><tspan dy="-4">, SharedInfo</tspan><tspan dy="4">t</tspan></text>
     <circle cx="148" cy="160" r="10" fill="#f14611"/>
     <text class="num" x="148" y="164" text-anchor="middle">1</text>
-    <text class="lbl" x="295" y="196" text-anchor="middle">BaseHsm::rewrap_under_ecdh():</text>
-    <text class="lbl" x="295" y="212" text-anchor="middle">e_pk, eph_pk,</text>
-    <text xml:space="preserve" class="lbl" x="295" y="228" text-anchor="middle">SharedInfo<tspan dy="4">w</tspan><tspan dy="-4">, SharedInfo</tspan><tspan dy="4">t</tspan></text>
-    <circle cx="148" cy="236" r="10" fill="#f14611"/>
-    <text class="num" x="148" y="240" text-anchor="middle">2</text>
+    <text class="lbl" x="295" y="212" text-anchor="middle">BaseHsm::rewrap_under_ecdh():</text>
+    <text class="lbl" x="295" y="228" text-anchor="middle">e_pk, eph_pk,</text>
+    <text xml:space="preserve" class="lbl" x="295" y="244" text-anchor="middle">SharedInfo<tspan dy="4">w</tspan><tspan dy="-4">, SharedInfo</tspan><tspan dy="4">t</tspan></text>
+    <circle cx="148" cy="252" r="10" fill="#f14611"/>
+    <text class="num" x="148" y="256" text-anchor="middle">2</text>
     <text class="lbl" x="476" y="296">get_object_handle(): kek</text>
     <circle cx="398" cy="280" r="10" fill="#f14611"/>
     <text class="num" x="398" y="284" text-anchor="middle">3</text>

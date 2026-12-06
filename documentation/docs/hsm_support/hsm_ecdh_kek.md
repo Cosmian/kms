@@ -1,8 +1,8 @@
-# ECDH key encryption key
+# ECDH KEK
 
 `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` with an HSM EC P-256 key encryption key (KEK) keeps both the key material of each stored key and the value `T` that wraps it off the KMS-HSM channel: neither crosses it in clear. It replaces the C_Encrypt/C_Decrypt protection of [Protecting KMS keys with an HSM key](hsm_wrapping.md#choosing-the-wrapping-algorithm), where the key material, or an RSA-protected random value, travels to the HSM.
 
-![ECDH key encryption key: where each value lives and what crosses the KMS-HSM channel](diagrams/hsm_ecdh_kek_overview.svg)
+![ECDH key encryption key: where each value lives, what crosses the channel](diagrams/hsm_ecdh_kek_overview.svg)
 
 ## Why each object gets its own ECDH
 
@@ -73,7 +73,7 @@ The values at wrap and at a cache miss:
 
 The sequence of one unwrap, when the unwrapped key is not in the memory cache:
 
-![ECDH key encryption key: neither the key nor T crosses the KMS-HSM channel in clear](diagrams/hsm_ecdh_kek_unwrap.svg)
+![ECDH key encryption key: neither the key nor T crosses the channel in clear](diagrams/hsm_ecdh_kek_unwrap.svg)
 
 The KDF is ANSI X9.63 with SHA-256 (`CKD_SHA256_KDF`). Each `SharedInfo` is the SHA-256 of a label, the KEK UID, the point of `kek_pk` and the ephemeral point, a fixed 32 bytes because some HSMs cap the length of `SharedInfo`:
 

@@ -185,8 +185,12 @@ exporting an HSM private key is refused. The wrapping key is either:
 ![Exporting a sensitive HSM key: the HSM wraps it with C_WrapKey](diagrams/hsm_kmip_operations_export-sensitive.svg)
 
 The HSM only wraps keys it allows to be extracted (`CKA_EXTRACTABLE`, `CKA_WRAP_WITH_TRUSTED`); a non-extractable
-key is refused as `Sensitive`. The result is the raw wrapped block, never TTLV encoded, that the KMS unwraps with
-the private key or the HSM key when imported:
+key is refused as `Sensitive`. Keys created through the KMS with `--sensitive` are non-extractable
+(`CKA_EXTRACTABLE=false`) and so cannot be exported this way: create the key outside the KMS (for example with
+`pkcs11-tool`) with `CKA_SENSITIVE=true` and `CKA_EXTRACTABLE=true`, or have the HSM administrator provision it.
+
+The result is the raw wrapped block, never TTLV encoded, that the KMS unwraps with the private key or the HSM key
+when imported:
 
 ```shell
 ckms sym keys export --key-id hsm::4::my_aes_key --wrap-key-id my_trusted_pk my_aes_key.json

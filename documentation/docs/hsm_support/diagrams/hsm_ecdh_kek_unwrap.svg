@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="1034" viewBox="0 0 820 1034" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
-  <title id="t">ECDH key encryption key: neither the key nor T crosses the KMS-HSM channel in clear</title>
+  <title id="t">ECDH key encryption key: neither the key nor T crosses the channel in clear</title>
   <desc id="d">At wrap the KMS reads kek_pk, derives T from an ephemeral key and stores e_pk and wk. At a cache miss it generates a second ephemeral key; the HSM derives T_s from e_pk and a wrapping key K from the new ephemeral point, and returns T_s AES-KW wrapped under K. The KMS derives K, recovers T and unwraps the object.</desc>
   <defs>
     <style>

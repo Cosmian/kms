@@ -495,10 +495,12 @@ async fn rewrap_stored_object(kms: &KMS, uid: &str) -> KResult<BindOutcome> {
         return Ok(BindOutcome::Unchanged);
     }
     Box::pin(unwrap(&mut object, kms, &user, true)).await?;
-    if let Some(bound_uid) = take_row_binding(&mut object)
-        && bound_uid != uid
-    {
-        return Ok(BindOutcome::Moved(bound_uid));
+    match take_row_binding(&mut object) {
+        Some(bound_uid) if bound_uid == uid => {}
+        Some(bound_uid) => return Ok(BindOutcome::Moved(bound_uid)),
+        // an unbound row is refused on read once `kek_row_bound` is set: binding it here would
+        // make it readable without the operator deleting the marker
+        None => return Ok(BindOutcome::Unchanged),
     }
     store_rewrapped(kms, &owm, uid, object, &user).await?;
     Ok(BindOutcome::Bound)

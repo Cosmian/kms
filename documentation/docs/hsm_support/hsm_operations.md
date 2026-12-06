@@ -72,6 +72,6 @@ KMS_HSM_ADMIN=alice@example.com,bob@example.com cosmian_kms ...
 ## In this section
 
 - [HSM key authorization model](hsm_authorization.md): who may create, destroy, grant and use HSM keys.
-- [Protecting KMS keys with an HSM key](hsm_wrapping.md): the ways to wrap KMS keys, the server key encryption key, wrapping algorithms and the unwrapped objects cache; its sub-pages cover [wrapped keys](hsm_wrapped_keys.md) and the [ECDH key encryption key](hsm_ecdh_kek.md).
+- [Protecting KMS keys with an HSM key](hsm_wrapping.md): the ways to wrap KMS keys, the server key encryption key, wrapping algorithms and the unwrapped objects cache; its sub-pages cover [wrapped keys](hsm_wrapped_keys.md), the [RSA KEK](hsm_rsa_kek.md) and the [ECDH KEK](hsm_ecdh_kek.md).
 - [HSM KMIP operations](hsm_kmip_operations.md): Create, Destroy, Get, Export, Encrypt, Decrypt and Sign on HSM keys.
 - [PKCS#11 protocol version compatibility](hsm_pkcs11_compatibility.md): PKCS#11 v2.40 and v3.0 mechanisms, per role.

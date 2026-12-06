@@ -420,7 +420,6 @@ where
     ];
     // RSA-2048: some HSMs cap `CKM_RSA_AES_KEY_WRAP` at that modulus size
     const RSA_BYTES: usize = 2048 / 8;
-    const KNOWN_KEK: [u8; 32] = [0x42; 32];
     let runtime = tokio::runtime::Builder::new_current_thread()
         // the HSM session-permit wait uses `tokio::time::timeout`
         .enable_time()
@@ -432,7 +431,7 @@ where
     let session = slot.open_session(true)?;
     let result = (|| -> HResult<_> {
         let key_id = test_object_id();
-        let key = session.generate_aes_key(key_id.as_bytes(), AesKeySize::Aes256, false, None)?;
+        session.generate_aes_key(key_id.as_bytes(), AesKeySize::Aes256, false, None)?;
         let sensitive_id = test_object_id();
         session.generate_aes_key(sensitive_id.as_bytes(), AesKeySize::Aes256, true, None)?;
         let sk_id = test_object_id();
@@ -528,27 +527,30 @@ where
                 KeyWrapAlgorithm::AesKeyWrap | KeyWrapAlgorithm::AesKeyWrapPad => {
                     // 32 key bytes: KW adds one 8-byte block, KWP pads to the same length
                     assert_eq!(wrapped.len(), 40, "{algorithm:?}: wrapped AES-256 key");
-                    // A key the HSM generated need not unwrap into a readable object: check the
-                    // mechanism in software, under a key of known value.
-                    let Some(mechanism) = mechanism else {
+                    // Open the block `hsm.wrap_key` returned with the wrapping key's bytes. A token
+                    // that refuses to read them leaves only the length checked, and says so.
+                    let kek = match runtime.block_on(hsm.export(slot_id, aes_id.as_bytes())) {
+                        Ok(Some(exported)) => match exported.key_material() {
+                            KeyMaterial::AesKey(kek) => Some(kek.clone()),
+                            other => {
+                                return Err(HError::Default(format!("not an AES key: {other:?}")));
+                            }
+                        },
+                        other => {
+                            warn!(
+                                "wrap_key: {algorithm:?} content NOT checked, the wrapping key \
+                                 cannot be read ({other:?})"
+                            );
+                            None
+                        }
+                    };
+                    let Some(kek) = kek else {
                         continue;
                     };
-                    let known_kek = (|| -> HResult<_> {
-                        let kek = session.create_session_aes_key(&KNOWN_KEK)?;
-                        session.set_wrap_attributes(kek, true)?;
-                        Ok(kek)
-                    })();
-                    let Ok(known_kek) = known_kek else {
-                        info!("wrap_key: {algorithm:?} content unchecked, no key of known value");
-                        continue;
-                    };
-                    let wrapped_by_known = session.wrap_key(known_kek, key, mechanism, algorithm);
-                    session.destroy_object(known_kek)?;
-                    let wrapped_by_known = wrapped_by_known?;
                     let unwrapped = if algorithm == KeyWrapAlgorithm::AesKeyWrap {
-                        rfc3394_unwrap(&wrapped_by_known, &KNOWN_KEK)
+                        rfc3394_unwrap(&wrapped, kek.as_slice())
                     } else {
-                        rfc5649_unwrap(&wrapped_by_known, &KNOWN_KEK)
+                        rfc5649_unwrap(&wrapped, kek.as_slice())
                     };
                     unwrapped
                         .map_err(|e| HError::Default(format!("{algorithm:?}: {e}")))?
@@ -3368,7 +3370,9 @@ where
             Ok(wrapped) => wrapped,
             Err(e) => {
                 let e = HError::from(e);
-                session.destroy_object(handle)?;
+                // best effort: `destroy_created_since` removes what is left, and a destroy error
+                // must not hide the wrap error
+                drop(session.destroy_object(handle));
                 return if ktop_refusal(&e) {
                     Ok(Some(e.to_string()))
                 } else {
@@ -3399,8 +3403,8 @@ where
     destroy_created_since(&slot, &before)?;
     match result? {
         None => info!("BPCE scenario 3B: KTOP export ok"),
-        Some(reason) => info!(
-            "BPCE scenario 3B: KTOP export skipped, the token requires CGDC provisioning: {reason}"
+        Some(reason) => warn!(
+            "BPCE scenario 3B: KTOP export SKIPPED, the token requires CGDC provisioning: {reason}"
         ),
     }
     Ok(())

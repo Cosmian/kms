@@ -81,14 +81,14 @@
     <text class="s" x="292" y="270">the KEK is a shared resource</text>
     <text class="s" x="568" y="252">only when the key block</text>
     <text class="s" x="568" y="268">names the KEK itself</text>
-    <text class="t" x="34" y="326">Caller-supplied use of the KEK</text>
+    <text class="t" x="34" y="326">Caller-supplied KEK use</text>
     <text class="s" x="34" y="346">Import with NotWrapped,</text>
     <text class="s" x="34" y="362">direct operations</text>
     <text class="t" x="292" y="330">HSM admin, or an explicit</text>
     <text class="s" x="292" y="350">grant on the KEK</text>
     <text class="s" x="568" y="332">for example Import with</text>
     <text class="s" x="568" y="348">key_wrap_type NotWrapped</text>
-    <text class="t" x="34" y="406">Store a block wrapped by the KEK</text>
+    <text class="t" x="34" y="406">Store a KEK-wrapped block</text>
     <text class="s" x="34" y="426">import or register as is</text>
     <text class="t" x="292" y="410">Decrypt rights on the KEK</text>
     <text class="s" x="292" y="430">HSM admin or decrypt grant</text>

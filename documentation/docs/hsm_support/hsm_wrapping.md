@@ -8,10 +8,10 @@ An HSM key can protect the keys stored in the KMS database: the KMS wraps each k
 
 | Need | Setting | What reaches the HSM | Page |
 | --- | --- | --- | --- |
-| Wrap selected keys | `--wrapping-key-id hsm::<slot>::<id>` on each key | The key material, to be encrypted (`C_Encrypt`) and decrypted at each cache miss | [Wrapping KMS keys with an HSM key](hsm_wrapped_keys.md) |
+| Wrap selected keys | `--wrapping-key-id hsm::<slot>::<id>` on each key | The key material, to be encrypted (`C_Encrypt`) and decrypted at each cache miss | [Symmetric KEK](hsm_wrapped_keys.md) |
 | Wrap every key of the server | `key_encryption_key` | As above | [The server key encryption key](#the-server-key-encryption-key) |
-| Wrap every key of the server, key material never sent to the HSM | `key_encryption_key` (HSM RSA key) with `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"` | Only a random 32-byte value `T`, in clear inside the PKCS#11 channel | [Choosing the wrapping algorithm](#choosing-the-wrapping-algorithm) |
-| Wrap every key of the server, nothing secret on the KMS-HSM channel | `key_encryption_key` (HSM EC P-256 key) with `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` | Only `e_pk` and `eph_pk`; `T` returns AES-KW wrapped under an ECDH key | [ECDH key encryption key](hsm_ecdh_kek.md) |
+| Wrap every key of the server, key material never sent to the HSM | `key_encryption_key` (HSM RSA key) with `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"` | Only a random 32-byte value `T`, in clear inside the PKCS#11 channel | [RSA KEK](hsm_rsa_kek.md) |
+| Wrap every key of the server, nothing secret on the KMS-HSM channel | `key_encryption_key` (HSM EC P-256 key) with `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` | Only `e_pk` and `eph_pk`; `T` returns AES-KW wrapped under an ECDH key | [ECDH KEK](hsm_ecdh_kek.md) |
 
 Each step down the table sends less to the HSM and needs more of it: the last row needs ECDH key derivation and AES key wrap
 ([Algorithm support by model](algorithm_support.md#key-wrapping-and-key-agreement)).
@@ -109,6 +109,7 @@ in the memory for a longer time.
 
 ## Pages in this section
 
-- [Wrapping KMS keys with an HSM key](hsm_wrapped_keys.md): create, use and unwrap a key wrapped by an HSM key, with the CLI and the Web UI.
-- [ECDH key encryption key](hsm_ecdh_kek.md): keep both the key material and the wrapping value off the KMS-HSM channel with an HSM EC key encryption key.
+- [Symmetric KEK](hsm_wrapped_keys.md): create, use and unwrap a key wrapped by an HSM key, with the CLI and the Web UI.
+- [RSA KEK](hsm_rsa_kek.md): `rsa-oaep` and `rsa-aes-key-wrap` with an HSM RSA key, and the migration between them.
+- [ECDH KEK](hsm_ecdh_kek.md): keep both the key material and the wrapping value off the KMS-HSM channel with an HSM EC key encryption key.
 - [AES-GCM IVs and HSM FIPS mode](hsm_aes_gcm_iv.md): who generates the IV.

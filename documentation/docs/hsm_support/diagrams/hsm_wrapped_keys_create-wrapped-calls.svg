@@ -155,6 +155,6 @@
     <circle cx="752" cy="724" r="10" fill="#f14611"/>
     <text class="num" x="752" y="728" text-anchor="middle">10</text>
     <text class="s" x="410" y="767" text-anchor="middle">With a plain RSA-OAEP or AES-GCM key encryption key, the key material itself is sent to the HSM at wrap</text>
-    <text class="s" x="410" y="783" text-anchor="middle">and comes back in clear at each unwrap. The next diagram removes both transits.</text>
+    <text class="s" x="410" y="783" text-anchor="middle">and comes back in clear at each unwrap. ecdh-aes-key-wrap removes both transits.</text>
   </g>
 </svg>

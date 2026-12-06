@@ -123,6 +123,8 @@ read. Without a KEK, objects are stored in clear and are not bound.
   `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"` is opt-in because of this: objects wrapped by an HSM
   RSA KEK while it is set use `CKM_RSA_AES_KEY_WRAP` whatever their size (the HSM then receives only the ephemeral
   AES key), so the previous release cannot read them. At the first start with it, a startup pass re-wraps every plain RSA-OAEP row of that key encryption key the same way (marker `kek_rsa_aes_rewrapped`), so after that start no row of the key encryption key is readable by the previous release. Objects wrapped with `ecdh-aes-key-wrap` (stored as `e_pk ‖ wk`, algorithm `ECDH`) cannot be read by the previous release either.
+  If the previous release ran again on this database and wrote plain RSA-OAEP rows, delete `kek_rsa_aes_rewrapped`
+  (same statements as `kek_row_bound`) before starting this version again, so the startup pass re-wraps them.
 
 ## read_access
 

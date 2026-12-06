@@ -13,8 +13,9 @@ nav:
               - HSM key authorization: hsm_support/hsm_authorization.md
               - Protecting KMS keys with an HSM key:
                   - Overview: hsm_support/hsm_wrapping.md
-                  - Wrapping KMS keys with an HSM key: hsm_support/hsm_wrapped_keys.md
-                  - ECDH key encryption key: hsm_support/hsm_ecdh_kek.md
+                  - Symmetric KEK: hsm_support/hsm_wrapped_keys.md
+                  - RSA KEK: hsm_support/hsm_rsa_kek.md
+                  - ECDH KEK: hsm_support/hsm_ecdh_kek.md
               - HSM KMIP operations: hsm_support/hsm_kmip_operations.md
               - PKCS#11 compatibility: hsm_support/hsm_pkcs11_compatibility.md
               - AES-GCM IVs and HSM FIPS mode: hsm_support/hsm_aes_gcm_iv.md

@@ -74,7 +74,8 @@ use crate::{
     core::{
         KMS,
         wrapping::{
-            KEK_RSA_AES_REWRAPPED_PARAM, ensure_kek_wrapping, rewrap_with_rsa_aes_key_wrap,
+            KEK_ROW_BOUND_PARAM, KEK_RSA_AES_REWRAPPED_PARAM, ensure_kek_wrapping,
+            rewrap_with_rsa_aes_key_wrap, wrap_object,
         },
     },
     error::KmsError,
@@ -1591,6 +1592,75 @@ async fn test_rsa_aes_key_wrap_rewraps_plain_oaep_rows_once() -> KResult<()> {
     Ok(())
 }
 
+/// The `rsa-aes-key-wrap` re-wrap must not bind a row that carries no row binding: once
+/// `kek_row_bound` is set such a row is refused on read, and binding it at startup would make a
+/// value copied from elsewhere readable without the operator deleting the marker.
+#[tokio::test]
+async fn test_rsa_aes_key_wrap_rewrap_leaves_unbound_rows_refused() -> KResult<()> {
+    let sqlite_path = get_tmp_sqlite_path();
+    let conf = |algorithm: &str| {
+        let mut conf = rsa_aes_key_wrap_conf(true);
+        conf.key_encryption_key_wrapping_algorithm = Some(algorithm.to_owned());
+        conf.db.sqlite_path = sqlite_path.clone();
+        conf
+    };
+    let (kms, _) = kms_with_fake_hsm_handle(conf("rsa-oaep"), false).await?;
+    let uid = create_aes_key(&kms, OUTSIDER).await?;
+
+    // rewrite the row the way a release without row binding stored it: plain RSA-OAEP, unbound
+    let user = UserId::from(OUTSIDER);
+    let owm = kms
+        .database
+        .retrieve_object(&uid)
+        .await?
+        .ok_or_else(|| KmsError::ItemNotFound(uid.clone()))?;
+    let mut object = kms.get_unwrapped(&uid, owm.object(), &user).await?;
+    wrap_object(
+        &mut object,
+        &KeyWrappingSpecification {
+            encryption_key_information: Some(EncryptionKeyInformation {
+                unique_identifier: UniqueIdentifier::TextString(HSM_RSA_KEK.to_owned()),
+                cryptographic_parameters: kms.params.key_wrapping_algorithm.clone(),
+            }),
+            encoding_option: Some(EncodingOption::NoEncoding),
+            ..KeyWrappingSpecification::default()
+        },
+        &kms,
+        &user,
+    )
+    .await?;
+    kms.database
+        .update_object(&uid, &object, owm.attributes(), None)
+        .await?;
+    kms.database
+        .set_parameter(KEK_ROW_BOUND_PARAM, HSM_RSA_KEK)
+        .await?;
+    let refused = export_unwrapped_bytes(&kms, OUTSIDER, &uid)
+        .await
+        .expect_err("an unbound row is refused");
+    assert!(
+        refused.to_string().contains("not bound to this row"),
+        "{refused}"
+    );
+    drop(kms);
+
+    let (kms, _) = kms_with_fake_hsm_handle(conf("rsa-aes-key-wrap"), false).await?;
+    rewrap_with_rsa_aes_key_wrap(&kms).await?;
+    assert_ne!(
+        stored_padding(&kms, &uid).await?,
+        Some(PaddingMethod::None),
+        "the unbound row is left as it was"
+    );
+    let refused = export_unwrapped_bytes(&kms, OUTSIDER, &uid)
+        .await
+        .expect_err("the re-wrap must not bind the row");
+    assert!(
+        refused.to_string().contains("not bound to this row"),
+        "{refused}"
+    );
+    Ok(())
+}
+
 /// Standard KMIP (2.1 §4.48, §4.51): Rotate Automatic and Rotate Interval are set by the client
 /// at `Create`. The server keeps them and the rotation scheduler picks the key up.
 #[tokio::test]
@@ -2143,6 +2213,50 @@ async fn test_ecdh_kek_jose_scenarios() -> KResult<()> {
         hsm.decrypt_calls.load(Ordering::SeqCst),
         0,
         "the CEK must not come out of the HSM through C_Decrypt"
+    );
+    Ok(())
+}
+
+/// BPCE scenario 3B on a KMS configured with `ecdh-aes-key-wrap`: the KTOP (a KMS RSA key pair,
+/// itself KEK-wrapped) is trusted by the HSM, `C_WrapKey` exports the sensitive HSM key under it,
+/// and once imported the KMS opens it with the KEK-unwrapped KTOP private key.
+#[tokio::test]
+async fn test_ktop_export_with_ecdh_kek() -> KResult<()> {
+    let (kms, hsm) =
+        kms_with_given_fake_hsm(ecdh_kek_conf(), FakeHsm::new(false).with_ecdh_kek()?).await?;
+    ensure_kek_wrapping(&kms).await?;
+    let request = create_rsa_key_pair_request(
+        VENDOR_ID_COSMIAN,
+        Some(UniqueIdentifier::TextString("test_ktop_ecdh".to_owned())),
+        EMPTY_TAGS,
+        3072,
+        false,
+        None,
+    )?;
+    let ktop = kms
+        .create_key_pair(request, &UserId::from(ADMIN))
+        .await?
+        .public_key_unique_identifier
+        .to_string();
+    assert_eq!(
+        stored_algorithm(&kms, &ktop).await?,
+        Some(CryptographicAlgorithm::ECDH),
+        "the KTOP is KEK-wrapped in the database"
+    );
+    hsm.trust(
+        ktop.as_bytes(),
+        kmip_public_key_to_openssl(&export_unwrapped(&kms, ADMIN, &ktop).await?)?,
+    )?;
+
+    let wrapped = export_external_aes_under(&kms, ADMIN, &ktop, None).await?;
+    assert_eq!(wrapped_block(wrapped.key_block()?)?.len(), 384);
+    assert_eq!(hsm.wrap_key_calls.load(Ordering::SeqCst), 1);
+
+    import_active_aes(&kms, "test-aes-ktop-ecdh", wrapped).await?;
+    assert!(is_stored_wrapped_by(&kms, "test-aes-ktop-ecdh", &ktop).await?);
+    assert_eq!(
+        export_unwrapped_bytes(&kms, ADMIN, "test-aes-ktop-ecdh").await?,
+        vec![5_u8; 32]
     );
     Ok(())
 }

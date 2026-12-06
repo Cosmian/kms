@@ -6,7 +6,6 @@
 - Export (and Get) of a `sensitive` HSM symmetric key with a Key Wrapping Specification is no longer refused with `Sensitive`: the HSM wraps the key itself (`C_WrapKey`) and the KMS returns the raw wrapped block, so the key never transits in clear between the HSM and the KMS. The mechanism is the requested one: RSA-OAEP (SHA-256, or SHA-1 in non-FIPS builds) or `CKM_RSA_AES_KEY_WRAP` (RSA with padding `None`) under a KMS RSA public key that the HSM holds as a trusted key (`CKA_ID` or `CKA_LABEL` is the public key UID), or AES-KWP / AES-KW under an HSM AES key, or RSA-OAEP / `CKM_RSA_AES_KEY_WRAP` under an HSM RSA public key, of the same slot. Imported back, the key stays wrapped in the database and is unwrapped with the private key or the HSM key, then served from the unwrapped cache. A non-extractable key is refused as `Sensitive`; an HSM private key as wrapping key, or an algorithm that `C_WrapKey` does not offer, is refused. The `HSM` and `CryptoOracle` interfaces gain an optional `wrap_key` method taking a `KeyWrapAlgorithm` (PKCS#11 implementation in the base HSM crate)
 - Add `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` for an HSM EC P-256 key encryption key: each object is AES-KWP wrapped under a key derived by ECDH (ANSI X9.63 SHA-256 KDF) between an ephemeral server key and the KEK; at a cache miss the HSM re-derives it (`C_DeriveKey`) and returns it only AES-KW wrapped under a second ECDH-derived key, so neither the key material nor its wrapping key crosses the KMS-HSM channel in clear. The server checks it at startup with one round trip. The `HSM` and `CryptoOracle` interfaces gain an optional `rewrap_under_ecdh` method.
 - Switching an HSM RSA `key_encryption_key` to `rsa-aes-key-wrap` re-wraps, at the next start, every object it still protects with plain RSA-OAEP (one last `C_Decrypt` each), under the `rewrap-rsa-aes-key-wrap` cluster lock and the `kek_rsa_aes_rewrapped` marker; startup fails if a row cannot be re-wrapped and the next start retries it.
-- JOSE (`/v1/crypto/encrypt`, `/decrypt`, `/unwrap`, and the public JWK members returned by `/v1/crypto/keys`) and `/.well-known/jwks.json` no longer fail or silently skip keys when a server `key_encryption_key` is set: they read the unwrapped key. Until now any KEK made RSA-OAEP encryption to an imported public key fail, software-key decryption fail, and the JWKS publish no key
 - With `ecdh-aes-key-wrap`, `POST /v1/crypto/decrypt` (`RSA-OAEP`, `RSA-OAEP-256`) recovers the JWE CEK with an RSA-OAEP `C_UnwrapKey` in the HSM and receives it only AES-KW wrapped under an ECDH-derived key, so the CEK never crosses the KMS-HSM channel in clear. The HSM RSA private key needs `CKA_UNWRAP` and must be on the slot and HSM instance of `key_encryption_key`; there is no `C_Decrypt` fallback, and a key that does not meet this fails with `422 decryption_failed`. The `HSM` and `CryptoOracle` interfaces gain an optional `rewrap_rsa_oaep_under_ecdh` method
 - The server log now says why a `Get` of a `Deactivated` object (for instance the previous version of a rotated key) is refused with `Permission_Denied`; the client still receives the generic `DENIED`
 
@@ -21,3 +20,14 @@
 ### UI
 
 - Add a Usage selector (sign, key agreement, both) to the EC key pair creation form, matching `ckms ec keys create --usage`
+
+## Bug Fixes
+
+### API
+
+- JOSE (`/v1/crypto/encrypt`, `/decrypt`, `/unwrap`, and the public JWK members returned by `/v1/crypto/keys`) and `/.well-known/jwks.json` no longer fail or silently skip keys when a server `key_encryption_key` is set: they read the unwrapped key. Until now any KEK made RSA-OAEP encryption to an imported public key fail, software-key decryption fail, and the JWKS publish no key
+
+## Documentation
+
+- The HSM documentation page `hsm_operations.md` is split into one page per topic (authorization, wrapping, KMIP operations, PKCS#11 compatibility); links to anchors that moved must follow
+- The page "Wrapping KMS keys with an HSM key" is now "Symmetric KEK", the ECDH page is "ECDH KEK", and the new "RSA KEK" page covers `rsa-oaep` and `rsa-aes-key-wrap`

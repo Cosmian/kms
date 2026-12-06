@@ -83,7 +83,7 @@
     <text class="t" x="34" y="348">HSM EC KEK</text>
     <text class="s" x="34" y="368">ecdh-aes-key-wrap</text>
     <text class="s" x="228" y="342">Wrap: a public-key read</text>
-    <text class="s" x="228" y="358">Unwrap: e_pk and an</text>
+    <text class="s" x="228" y="358">Unwrap: e_pk and</text>
     <text class="s" x="228" y="374">an ephemeral public key</text>
     <text class="s" x="440" y="342">Wrap: the public key</text>
     <text class="s" x="440" y="358">Unwrap: T wrapped</text>

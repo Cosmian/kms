@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="438" viewBox="0 0 820 438" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
-  <title id="t">ECDH key encryption key: where each value lives and what crosses the KMS-HSM channel</title>
+  <title id="t">ECDH key encryption key: where each value lives, what crosses the channel</title>
   <desc id="d">At wrap, the KMS derives T from an ephemeral key and the public key kek_pk of the HSM EC key encryption key, wraps the object under T and stores the ephemeral public point with it. At a cache miss, the KMS sends that point and a second ephemeral public key to the HSM, which returns T wrapped under an ECDH-derived key. Neither the key nor T crosses the channel in clear.</desc>
   <defs>
     <style>
