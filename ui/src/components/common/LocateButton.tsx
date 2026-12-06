@@ -1,4 +1,4 @@
-import { Button, Form, Modal, Select, Space, Table, Tag } from "antd";
+import { Button, Form, Modal, Select, Space, Table, Tag, Typography } from "antd";
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SearchOutlined } from "@ant-design/icons";
@@ -197,14 +197,14 @@ const LocateButton: React.FC<LocateButtonProps> = ({ onSelect, buttonText, objec
                                     dataIndex: "objectType",
                                     key: "objectType",
                                     width: 110,
-                                    render: (v?: string) => v ?? <span style={{ color: "#bbb" }}>—</span>,
+                                    render: (v?: string) => v ?? <Typography.Text type="secondary">—</Typography.Text>,
                                 },
                                 {
                                     title: "Algorithm",
                                     dataIndex: "algorithm",
                                     key: "algorithm",
                                     width: 100,
-                                    render: (v?: string) => v ?? <span style={{ color: "#bbb" }}>—</span>,
+                                    render: (v?: string) => v ?? <Typography.Text type="secondary">—</Typography.Text>,
                                 },
                                 {
                                     title: "Length",
@@ -212,14 +212,14 @@ const LocateButton: React.FC<LocateButtonProps> = ({ onSelect, buttonText, objec
                                     key: "length",
                                     width: 70,
                                     align: "right" as const,
-                                    render: (v?: number) => (v != null ? v : <span style={{ color: "#bbb" }}>—</span>),
+                                    render: (v?: number) => (v != null ? v : <Typography.Text type="secondary">—</Typography.Text>),
                                 },
                                 {
                                     title: "Format",
                                     dataIndex: "format",
                                     key: "format",
                                     width: 130,
-                                    render: (v?: string) => v ?? <span style={{ color: "#bbb" }}>—</span>,
+                                    render: (v?: string) => v ?? <Typography.Text type="secondary">—</Typography.Text>,
                                 },
                                 {
                                     title: "State",
@@ -227,7 +227,7 @@ const LocateButton: React.FC<LocateButtonProps> = ({ onSelect, buttonText, objec
                                     key: "state",
                                     width: 110,
                                     render: (v?: string) =>
-                                        v ? <Tag color={stateColor(v)}>{v}</Tag> : <span style={{ color: "#bbb" }}>—</span>,
+                                        v ? <Tag color={stateColor(v)}>{v}</Tag> : <Typography.Text type="secondary">—</Typography.Text>,
                                 },
                             ]}
                         />
