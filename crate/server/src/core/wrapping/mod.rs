@@ -10,10 +10,13 @@ pub(crate) use unwrap::{
     authorize_stored_unwrap, authorize_unwrap_with, unwrap_object, unwrap_stored_object,
 };
 #[cfg(test)]
-pub(crate) use wrap::{KEK_ROW_BOUND_PARAM, KEK_RSA_AES_REWRAPPED_PARAM, wait_and_bind};
 pub(crate) use wrap::{
-    LocalWrappingKey, bind_stored_objects, ensure_kek_wrapping, rewrap_with_rsa_aes_key_wrap,
-    wrap_and_cache, wrap_object, wrap_sensitive_hsm_key, wrap_with_local_key,
+    KEK_MIGRATED_FROM_PARAM, KEK_ROW_BOUND_PARAM, KEK_RSA_AES_REWRAPPED_PARAM, wait_and_bind,
+};
+pub(crate) use wrap::{
+    LocalWrappingKey, bind_stored_objects, ensure_kek_wrapping, migrate_from_previous_kek,
+    rewrap_with_rsa_aes_key_wrap, wrap_and_cache, wrap_object, wrap_sensitive_hsm_key,
+    wrap_with_local_key,
 };
 
 use crate::{core::KMS, error::KmsError, result::KResult};
@@ -41,6 +44,16 @@ pub(crate) fn is_wrapped_by_server_kek(kms: &KMS, object: &Object) -> bool {
     object
         .wrapping_key_uid()
         .is_some_and(|uid| is_server_kek(kms, &uid))
+}
+
+/// Is `uid`, the wrapping key UID of a stored key block, the server KEK or the previous KEK
+/// being migrated from (or their `_pk`)? Unwrap side only: wrapping always uses the server KEK.
+pub(crate) fn is_stored_object_kek(kms: &KMS, uid: &str) -> bool {
+    is_server_kek(kms, uid)
+        || kms
+            .previous_kek
+            .get()
+            .is_some_and(|p| uid.strip_suffix(SYSTEM_TAG_PUBLIC_KEY).unwrap_or(uid) == p)
 }
 
 /// Record the database row `uid` in the (unwrapped) key value attributes of `object`, before it

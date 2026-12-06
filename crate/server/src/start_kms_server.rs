@@ -562,6 +562,11 @@ pub async fn start_kms_server(
     crate::core::wrapping::ensure_kek_wrapping(&kms_server)
         .await
         .context("start KMS server: key_encryption_key wrapping check")?;
+    crate::core::wrapping::migrate_from_previous_kek(&kms_server)
+        .await
+        .context(
+            "start KMS server: migrating stored objects from the previous key_encryption_key",
+        )?;
     crate::core::wrapping::bind_stored_objects(&kms_server)
         .await
         .context("start KMS server: binding stored objects to their database row")?;

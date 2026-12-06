@@ -192,6 +192,13 @@ info = false
 # neither the key material nor the wrapping key crosses the KMS-HSM channel in clear.
 # key_encryption_key_wrapping_algorithm = "aes-key-wrap-padding"
 
+# UID of the key encryption key that `key_encryption_key` replaces. At startup, every
+# object it still wraps is re-wrapped once under `key_encryption_key`, bound to its row,
+# and stays readable as before until then. Unset: the previous key encryption key is read
+# from the database (`kek_row_bound`) when it names another key. Startup fails while an
+# object cannot be re-wrapped.
+# previous_key_encryption_key = "hsm::0::old_kek"
+
 # Specifies which KMIP object types should be automatically unwrapped when retrieved.
 # Repeat this option to specify multiple object types
 # e.g.

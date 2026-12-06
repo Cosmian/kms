@@ -127,6 +127,15 @@ Options:
           [env: KMS_KEY_ENCRYPTION_KEY_WRAPPING_ALGORITHM=]
           [possible values: aes-gcm, aes-key-wrap, aes-key-wrap-padding, rsa-oaep, rsa-aes-key-wrap, ecdh-aes-key-wrap]
 
+      --previous-key-encryption-key <PREVIOUS_KEY_ENCRYPTION_KEY>
+          UID of the key encryption key that `key_encryption_key` replaces. At startup, every
+          object it still wraps is re-wrapped once under `key_encryption_key`, bound to its row,
+          and stays readable as before until then. Unset: the previous key encryption key is read
+          from the database (`kek_row_bound`) when it names another key. Startup fails while an
+          object cannot be re-wrapped.
+
+          [env: KMS_PREVIOUS_KEY_ENCRYPTION_KEY=]
+
       --default-unwrap-type <DEFAULT_UNWRAP_TYPE>
           Specifies which KMIP object types should be automatically unwrapped when retrieved.
           Repeat this option to specify multiple object types

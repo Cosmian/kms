@@ -491,6 +491,8 @@ key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"
 
 The setup, the wrap and unwrap flows and the failure modes are described on [ECDH key encryption key](../hsm_support/hsm_ecdh_kek.md).
 
+Changing `key_encryption_key` on an existing database re-wraps the objects of the previous key encryption key at startup, once, under the new one; `previous_key_encryption_key` names the previous one when the database does not (see [Migrate from another key encryption key](../hsm_support/hsm_ecdh_kek.md#migrate-from-another-key-encryption-key)).
+
 Objects wrapped with plain RSA-OAEP before `rsa-aes-key-wrap` was enabled are re-wrapped once at the first start with the setting: see [Migrating to `rsa-aes-key-wrap`](../hsm_support/hsm_wrapping.md#migrating-to-rsa-aes-key-wrap).
 
 Each object wrapped by the KEK is also bound to its database row: the wrapped plaintext records the row UID, and the server refuses an object whose ciphertext was copied from another row. At startup, the server binds the objects wrapped by the KEK before this protection existed (see [Database tables](database/tables.md#objects)). Without a KEK, objects are stored in clear and are not bound.

@@ -65,6 +65,35 @@ The setup creates the key pair, then restarts the server with the settings:
 At startup the server checks the settings, then runs one wrap and one HSM unwrap on a random value, and refuses to start if
 the round trip fails. A KEK that does not exist yet is not probed: the check is skipped and the first use fails.
 
+## Migrate from another key encryption key
+
+A server that already runs with a `key_encryption_key` (an HSM AES key with `aes-gcm`, for instance) moves to the ECDH KEK
+without losing access to its keys. At the first start with the new settings, a startup pass re-wraps every object of the
+previous key encryption key under the new one, bound to its row.
+
+1. Run this version with the current configuration, so the database carries the `kek_row_bound` marker.
+2. Create the EC key pair as described in [Set it up](#set-it-up).
+3. Stop **every** replica: rolling upgrades are not supported, because a replica still on the old configuration cannot
+   read rows re-wrapped under the new KEK.
+4. Restart with the new settings. `previous_key_encryption_key` is optional when this version already ran on the
+   database: the server then reads the previous KEK from `kek_row_bound`.
+
+    ```toml
+    key_encryption_key = "hsm::<slot>::kek"
+    key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"
+    previous_key_encryption_key = "hsm::<slot>::old_kek"
+    ```
+
+| Behavior | Detail |
+| --- | --- |
+| Readable meanwhile | Until a row is re-wrapped, any user reads it as before (it stays bound to its row); wrapping always uses the new KEK. Importing a key already wrapped by the previous KEK needs a `Decrypt` grant on it |
+| One pass | The `migrate-key-encryption-key` cluster lock lets one replica run the scan; the `kek_migrated_from` marker records the previous KEK UID, so later starts skip it |
+| Rows without a row binding | Refused on read as before, and left untouched by the pass when the previous KEK had completed its binding pass |
+| A row that cannot be re-wrapped | Startup fails, the row keeps its old wrapping and the next start retries it. Keep the previous KEK available and fix the cause |
+| The previous KEK no longer exists | Its objects cannot be read any more: remove `previous_key_encryption_key` and delete the `kek_row_bound` parameter to skip the migration |
+
+Both KEKs must be usable by the server during the pass: the previous one to unwrap, the new one to wrap.
+
 ## What happens at a cache miss
 
 The values at wrap and at a cache miss:

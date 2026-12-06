@@ -217,6 +217,11 @@ const BIND_STORED_OBJECTS_LOCK: &str = "bind-stored-objects";
 pub(crate) const KEK_RSA_AES_REWRAPPED_PARAM: &str = "kek_rsa_aes_rewrapped";
 const RSA_AES_REWRAP_LOCK: &str = "rewrap-rsa-aes-key-wrap";
 
+/// UID of the previous key encryption key whose stored objects were all re-wrapped under the
+/// server KEK; the scan is skipped while `previous_key_encryption_key` names it.
+pub(crate) const KEK_MIGRATED_FROM_PARAM: &str = "kek_migrated_from";
+const KEK_MIGRATION_LOCK: &str = "migrate-key-encryption-key";
+
 /// A startup pass over the objects wrapped by the server KEK, recorded by its own marker.
 #[derive(Clone, Copy)]
 enum StoredPass {
@@ -224,6 +229,8 @@ enum StoredPass {
     Bind,
     /// Re-wrap plain RSA-OAEP rows of an HSM RSA KEK with `rsa-aes-key-wrap`.
     RsaAesRewrap,
+    /// Re-wrap the rows of the previous KEK under the server KEK.
+    KekMigration { rebind_unbound: bool },
 }
 
 impl StoredPass {
@@ -231,6 +238,7 @@ impl StoredPass {
         match self {
             Self::Bind => KEK_ROW_BOUND_PARAM,
             Self::RsaAesRewrap => KEK_RSA_AES_REWRAPPED_PARAM,
+            Self::KekMigration { .. } => KEK_MIGRATED_FROM_PARAM,
         }
     }
 
@@ -238,6 +246,7 @@ impl StoredPass {
         match self {
             Self::Bind => BIND_STORED_OBJECTS_LOCK,
             Self::RsaAesRewrap => RSA_AES_REWRAP_LOCK,
+            Self::KekMigration { .. } => KEK_MIGRATION_LOCK,
         }
     }
 }
@@ -347,6 +356,74 @@ pub(crate) async fn rewrap_with_rsa_aes_key_wrap(kms: &KMS) -> KResult<()> {
     .await
 }
 
+/// Startup migration to a new `key_encryption_key`: re-wrap once, under the server KEK and
+/// bound to their row, the objects still wrapped by the previous key encryption key, under the
+/// `migrate-key-encryption-key` cluster lock; the `kek_migrated_from` marker skips the scan at
+/// later starts. The previous KEK is `previous_key_encryption_key`, else the KEK named by the
+/// `kek_row_bound` marker when it differs from the server KEK. Must run before
+/// `bind_stored_objects`, which overwrites that marker. Any failed row fails startup (it stays
+/// wrapped by the previous KEK) and is retried at the next start.
+pub(crate) async fn migrate_from_previous_kek(kms: &KMS) -> KResult<()> {
+    let Some(kek) = kms.params.key_wrapping_key.as_deref() else {
+        return Ok(());
+    };
+    let bound_under = kms
+        .database
+        .get_parameter(KEK_ROW_BOUND_PARAM)
+        .await?
+        .filter(|v| !v.is_empty());
+    let (previous, detected) = match kms.params.previous_key_wrapping_key.as_deref() {
+        Some(p) => (p.to_owned(), false),
+        None => match bound_under.as_deref() {
+            Some(b) if b != kek => (b.to_owned(), true),
+            _ => return Ok(()),
+        },
+    };
+    // Rows of a KEK whose binding pass completed are all bound: an unbound one was refused
+    // on read and stays so. Rows never bound (<= 5.29.x) are trusted as found.
+    let pass = StoredPass::KekMigration {
+        rebind_unbound: bound_under.as_deref() != Some(previous.as_str()),
+    };
+    if marker_matches(kms, pass, &previous).await? {
+        info!(
+            "stored objects already migrated from the previous key encryption key {previous}: \
+             skipping the scan"
+        );
+        return Ok(());
+    }
+    info!(
+        "migrating stored objects from the previous key encryption key {previous}{} to {kek}",
+        if detected {
+            " (read from kek_row_bound)"
+        } else {
+            ""
+        }
+    );
+    kms.previous_kek.get_or_init(|| previous.clone());
+    let previous = previous.as_str();
+    wait_and_bind(
+        pass.lock(),
+        BIND_LOCK_TIMEOUT,
+        BIND_LOCK_POLL_INTERVAL,
+        async || marker_matches(kms, pass, previous).await,
+        async || {
+            let mut outcome = None;
+            let slot = &mut outcome;
+            let ran = kms
+                .database
+                .with_cron_lock(pass.lock(), move || async move {
+                    *slot = Some(process_all_wrapped_by(kms, previous, pass).await);
+                })
+                .await?;
+            if !ran {
+                return Ok(None);
+            }
+            Ok(outcome)
+        },
+    )
+    .await
+}
+
 pub(crate) async fn wait_and_bind(
     lock_name: &str,
     max_wait: Duration,
@@ -394,6 +471,9 @@ async fn process_all_wrapped_by(kms: &KMS, kek: &str, pass: StoredPass) -> KResu
     for uid in kms.database.find_all_wrapped_by(kek).await? {
         let outcome = match pass {
             StoredPass::Bind => bind_stored_object(kms, &uid).await,
+            StoredPass::KekMigration { rebind_unbound } => {
+                migrate_stored_object(kms, &uid, kek, rebind_unbound).await
+            }
             StoredPass::RsaAesRewrap => rewrap_stored_object(kms, &uid).await,
         };
         match outcome {
@@ -410,6 +490,9 @@ async fn process_all_wrapped_by(kms: &KMS, kek: &str, pass: StoredPass) -> KResu
                     StoredPass::RsaAesRewrap => {
                         error!("cannot re-wrap stored object {uid} with rsa-aes-key-wrap: {e}");
                     }
+                    StoredPass::KekMigration { .. } => error!(
+                        "cannot re-wrap stored object {uid} from the previous key encryption key {kek}: {e}"
+                    ),
                 }
             }
         }
@@ -419,6 +502,9 @@ async fn process_all_wrapped_by(kms: &KMS, kek: &str, pass: StoredPass) -> KResu
         StoredPass::RsaAesRewrap => {
             info!("re-wrapped {bound} stored objects with rsa-aes-key-wrap ({failed} failed)");
         }
+        StoredPass::KekMigration { .. } => info!(
+            "re-wrapped {bound} stored objects from the previous key encryption key {kek} ({failed} failed)"
+        ),
     }
     if let Some(first) = first_failed {
         return Err(KmsError::ServerError(match pass {
@@ -433,6 +519,17 @@ async fn process_all_wrapped_by(kms: &KMS, kek: &str, pass: StoredPass) -> KResu
                  re-wrapped with rsa-aes-key-wrap (first: {first}; see the error log): fix the \
                  cause and restart"
             ),
+            StoredPass::KekMigration { .. } => {
+                let current = kms.params.key_wrapping_key.as_deref().unwrap_or_default();
+                format!(
+                    "{failed} stored objects wrapped by the previous key encryption key {kek} could \
+                     not be re-wrapped under key_encryption_key {current} (first: {first}; see the \
+                     error log): they stay wrapped by {kek}. Keep {kek} available, fix the cause and \
+                     restart. If {kek} no longer exists, its objects cannot be read any more: remove \
+                     previous_key_encryption_key and delete the kek_row_bound parameter to skip the \
+                     migration"
+                )
+            }
         }));
     }
     kms.database.set_parameter(pass.marker(), kek).await?;
@@ -506,6 +603,37 @@ async fn rewrap_stored_object(kms: &KMS, uid: &str) -> KResult<BindOutcome> {
     Ok(BindOutcome::Bound)
 }
 
+/// Re-wrap one row wrapped by the previous KEK `previous` under the server KEK, bound to its row.
+async fn migrate_stored_object(
+    kms: &KMS,
+    uid: &str,
+    previous: &str,
+    rebind_unbound: bool,
+) -> KResult<BindOutcome> {
+    let Some(owm) = kms.database.retrieve_object(uid).await? else {
+        return Ok(BindOutcome::Unchanged);
+    };
+    let mut object = owm.object().clone();
+    let by_previous = object
+        .wrapping_key_uid()
+        .is_some_and(|w| w.strip_suffix(SYSTEM_TAG_PUBLIC_KEY).unwrap_or(&w) == previous);
+    if !by_previous || matches!(owm.state(), State::Destroyed | State::Destroyed_Compromised) {
+        return Ok(BindOutcome::Unchanged);
+    }
+    let user = UserId::from(kms.params.default_username.as_str());
+    Box::pin(unwrap(&mut object, kms, &user, true)).await?;
+    match take_row_binding(&mut object) {
+        Some(bound_uid) if bound_uid == uid => {}
+        Some(bound_uid) => return Ok(BindOutcome::Moved(bound_uid)),
+        None if rebind_unbound => {}
+        // the previous KEK's rows were bound: an unbound one is refused on read, and binding
+        // it here would make it readable
+        None => return Ok(BindOutcome::Unchanged),
+    }
+    store_rewrapped(kms, &owm, uid, object, &user).await?;
+    Ok(BindOutcome::Bound)
+}
+
 /// Wrap `object` again under the server KEK, bound to its row `uid`, and store it atomically.
 async fn store_rewrapped(
     kms: &KMS,
@@ -521,17 +649,17 @@ async fn store_rewrapped(
         &mut object,
     ))
     .await?;
+    let mut attributes = owm.attributes().clone();
+    object.copy_wrapping_key_link_to(&mut attributes);
     let operation = match owm.version() {
         Some(version) => AtomicOperation::UpdateObjectIfVersion((
             uid.to_owned(),
             object,
-            owm.attributes().clone(),
+            attributes,
             None,
             version,
         )),
-        None => {
-            AtomicOperation::UpdateObject((uid.to_owned(), object, owm.attributes().clone(), None))
-        }
+        None => AtomicOperation::UpdateObject((uid.to_owned(), object, attributes, None)),
     };
     kms.database.atomic(user, &[operation]).await?;
     Ok(())
@@ -667,12 +795,18 @@ pub(crate) async fn ensure_kek_wrapping(kms: &KMS) -> KResult<()> {
 }
 
 /// Refuse an already-wrapped object whose wrapping key is, or resolves to, the server
-/// `key_encryption_key` unless `user` may decrypt with the KEK — the same decision as an
-/// Import with `KeyWrapType::NotWrapped`.
+/// `key_encryption_key` or the previous KEK being migrated from, unless `user` may decrypt with
+/// it — the same decision as an Import with `KeyWrapType::NotWrapped`. Stored objects wrapped by
+/// the previous KEK are readable by any user (see `is_stored_object_kek`): an import must not
+/// be a way to reach that exemption.
 async fn reject_server_kek_wrapped(kms: &KMS, user: &UserId, object: &Object) -> KResult<()> {
-    let Some(kek) = kms.params.key_wrapping_key.as_deref() else {
+    let keks = [
+        kms.params.key_wrapping_key.as_deref(),
+        kms.previous_kek.get().map(String::as_str),
+    ];
+    if keks.iter().all(Option::is_none) {
         return Ok(());
-    };
+    }
     // `to_string`, as `unwrap` does: a numeric UID must not slip through
     let Some(wrapping_key_uid) = object
         .key_block()
@@ -683,7 +817,11 @@ async fn reject_server_kek_wrapped(kms: &KMS, user: &UserId, object: &Object) ->
     else {
         return Ok(());
     };
-    if !resolves_to_server_kek(kms, kek, &wrapping_key_uid).await? {
+    let mut resolves = false;
+    for kek in keks.into_iter().flatten() {
+        resolves |= resolves_to_server_kek(kms, kek, &wrapping_key_uid).await?;
+    }
+    if !resolves {
         return Ok(());
     }
     // refusals become the import error; storage or HSM failures propagate unchanged

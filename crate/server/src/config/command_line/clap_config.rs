@@ -126,6 +126,7 @@ impl Default for ClapConfig {
             hsm_instances: vec![],
             key_encryption_key: None,
             key_encryption_key_wrapping_algorithm: None,
+            previous_key_encryption_key: None,
             default_unwrap_type: None,
             non_revocable_key_id: None,
             roles: RolesConfig::default(),
@@ -260,6 +261,14 @@ pub struct ClapConfig {
         ])
     )]
     pub key_encryption_key_wrapping_algorithm: Option<String>,
+
+    /// UID of the key encryption key that `key_encryption_key` replaces. At startup, every
+    /// object it still wraps is re-wrapped once under `key_encryption_key`, bound to its row,
+    /// and stays readable as before until then. Unset: the previous key encryption key is read
+    /// from the database (`kek_row_bound`) when it names another key. Startup fails while an
+    /// object cannot be re-wrapped.
+    #[clap(long, env = "KMS_PREVIOUS_KEY_ENCRYPTION_KEY", verbatim_doc_comment)]
+    pub previous_key_encryption_key: Option<String>,
 
     /// Specifies which KMIP object types should be automatically unwrapped when retrieved.
     /// Repeat this option to specify multiple object types
@@ -892,6 +901,10 @@ impl fmt::Debug for ClapConfig {
         let x = x.field(
             "key encryption key wrapping algorithm",
             &self.key_encryption_key_wrapping_algorithm,
+        );
+        let x = x.field(
+            "previous key wrapping key",
+            &self.previous_key_encryption_key,
         );
         let x = x.field("default unwrap type", &self.default_unwrap_type);
         let x = x.field("non_revocable_key_id", &self.non_revocable_key_id);

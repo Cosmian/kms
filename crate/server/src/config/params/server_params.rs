@@ -355,6 +355,10 @@ pub struct ServerParams {
     /// Wrapping parameters for `key_wrapping_key`; `None` = per-KEK default
     pub key_wrapping_algorithm: Option<CryptographicParameters>,
 
+    /// The key encryption key replaced by `key_wrapping_key`, whose stored objects are
+    /// re-wrapped at startup (see `migrate_from_previous_kek`); `None` = read from the database
+    pub previous_key_wrapping_key: Option<String>,
+
     /// Specifies which KMIP object types should be automatically unwrapped when retrieved
     ///
     /// Each entry must be a KMIP `ObjectType`, for example:
@@ -969,6 +973,11 @@ impl ServerParams {
             conf.key_encryption_key.as_deref(),
         )?;
 
+        let previous_key_wrapping_key = parse_previous_kek(
+            conf.previous_key_encryption_key,
+            conf.key_encryption_key.as_deref(),
+        )?;
+
         let res = Self {
             identity_provider_configurations,
             jwt_svid_auth_enabled,
@@ -1029,6 +1038,7 @@ impl ServerParams {
             ms_dke_service_url: conf.ms_dke_service_url,
             hsm_instances,
             key_wrapping_algorithm,
+            previous_key_wrapping_key,
 
             key_wrapping_key: conf.key_encryption_key,
             default_unwrap_types: parse_default_unwrap_types(conf.default_unwrap_type)?,
@@ -1451,6 +1461,24 @@ fn resolve_kv_mount(
     Ok(mount.to_owned())
 }
 
+/// Validate `previous_key_encryption_key` against `key_encryption_key`.
+fn parse_previous_kek(previous: Option<String>, kek: Option<&str>) -> KResult<Option<String>> {
+    let Some(p) = previous else {
+        return Ok(None);
+    };
+    if kek.is_none() {
+        return Err(KmsError::ServerError(
+            "previous_key_encryption_key requires key_encryption_key".to_owned(),
+        ));
+    }
+    if kek == Some(p.as_str()) {
+        return Err(KmsError::ServerError(
+            "previous_key_encryption_key must differ from key_encryption_key".to_owned(),
+        ));
+    }
+    Ok(Some(p))
+}
+
 /// Parse `key_encryption_key_wrapping_algorithm` (TOML values bypass clap's `value_parser`).
 fn parse_kek_wrapping_algorithm(
     value: Option<&str>,
@@ -1702,6 +1730,9 @@ impl fmt::Debug for ServerParams {
         if self.key_wrapping_key.is_some() {
             debug_struct.field("key_wrapping_key", &"[configured]");
         }
+        if self.previous_key_wrapping_key.is_some() {
+            debug_struct.field("previous_key_wrapping_key", &"[configured]");
+        }
         if let Some(a) = &self.key_wrapping_algorithm {
             debug_struct.field("key_wrapping_algorithm", a);
         }
@@ -1834,7 +1865,7 @@ mod tests {
     use super::{
         AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, HashingAlgorithm,
         PaddingMethod, ServerParams, ensure_svid_providers_have_audience, normalized_pg_authority,
-        parse_kek_wrapping_algorithm, resolve_kv_mount,
+        parse_kek_wrapping_algorithm, parse_previous_kek, resolve_kv_mount,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
@@ -2287,6 +2318,19 @@ mod tests {
         let err = parse_kek_wrapping_algorithm(Some("ecdh-aes-key-wrap"), Some("kek"))
             .expect_err("ecdh-aes-key-wrap needs an HSM key");
         assert!(err.to_string().contains("requires an HSM EC P-256"));
+    }
+
+    #[test]
+    fn parse_previous_kek_validation() {
+        let err = parse_previous_kek(Some("a".into()), None).expect_err("needs a KEK");
+        assert!(err.to_string().contains("requires key_encryption_key"));
+        let err = parse_previous_kek(Some("a".into()), Some("a")).expect_err("must differ");
+        assert!(err.to_string().contains("must differ"));
+        assert_eq!(
+            parse_previous_kek(Some("a".into()), Some("b")).expect("valid"),
+            Some("a".to_owned())
+        );
+        assert_eq!(parse_previous_kek(None, Some("b")).expect("valid"), None);
     }
 }
 

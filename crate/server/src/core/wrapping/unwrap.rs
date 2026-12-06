@@ -26,7 +26,7 @@ use crate::{
         uid_utils::ObjectHandle,
         wrapping::{
             ecdh_kek::{ecdh_kek_unwrap, is_ecdh_kek},
-            is_server_kek, is_wrapped_by_server_kek, take_row_binding,
+            is_stored_object_kek, take_row_binding,
             wrap::requested_hsm_algorithm,
         },
     },
@@ -67,7 +67,9 @@ pub(crate) async fn unwrap_stored_object(
     kms: &KMS,
     user: &UserId,
 ) -> KResult<()> {
-    let kek_wrapped = is_wrapped_by_server_kek(kms, object);
+    let kek_wrapped = object
+        .wrapping_key_uid()
+        .is_some_and(|uid| is_stored_object_kek(kms, &uid));
     unwrap(object, kms, user, true).await?;
     if kek_wrapped && take_row_binding(object).as_deref() != Some(uid) {
         return Err(KmsError::ServerError(format!(
@@ -198,7 +200,7 @@ fn unwrapping_key_uid(key_block: &KeyBlock) -> KResult<String> {
 /// Literal match only: the key a UID resolves to through a link is never exempt, since the
 /// link of a user-made public key or certificate is caller-controlled.
 fn is_exempt_server_kek(kms: &KMS, allow_server_kek: bool, uid: &str) -> bool {
-    allow_server_kek && is_server_kek(kms, uid)
+    allow_server_kek && is_stored_object_kek(kms, uid)
 }
 
 /// Fetch the database key `unwrapping_key_uid` (the private key for a public key or

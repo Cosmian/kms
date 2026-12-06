@@ -74,7 +74,8 @@ use crate::{
     core::{
         KMS,
         wrapping::{
-            KEK_ROW_BOUND_PARAM, KEK_RSA_AES_REWRAPPED_PARAM, ensure_kek_wrapping,
+            KEK_MIGRATED_FROM_PARAM, KEK_ROW_BOUND_PARAM, KEK_RSA_AES_REWRAPPED_PARAM,
+            bind_stored_objects, ensure_kek_wrapping, migrate_from_previous_kek,
             rewrap_with_rsa_aes_key_wrap, wrap_object,
         },
     },
@@ -1657,6 +1658,177 @@ async fn test_rsa_aes_key_wrap_rewrap_leaves_unbound_rows_refused() -> KResult<(
     assert!(
         refused.to_string().contains("not bound to this row"),
         "{refused}"
+    );
+    Ok(())
+}
+
+/// Server config: the HSM AES `HSM_KEK` wrapping with `aes-gcm`, on the database `sqlite_path`.
+fn aes_gcm_kek_conf(sqlite_path: &std::path::Path) -> ClapConfig {
+    let mut conf = https_clap_config();
+    conf.key_encryption_key = Some(HSM_KEK.to_owned());
+    conf.key_encryption_key_wrapping_algorithm = Some("aes-gcm".to_owned());
+    conf.db.disable_unwrapped_cache = true;
+    conf.db.sqlite_path = sqlite_path.to_path_buf();
+    conf
+}
+
+/// Switching the KEK from the HSM AES `aes-gcm` key to the HSM EC `ecdh-aes-key-wrap` key with
+/// `previous_key_encryption_key`: the rows are re-wrapped once under the new KEK and stay
+/// readable; later starts skip the scan.
+#[tokio::test]
+async fn test_kek_migration_from_aes_gcm_to_ecdh_with_previous_setting() -> KResult<()> {
+    let sqlite_path = get_tmp_sqlite_path();
+    let (kms, _) = kms_with_fake_hsm_handle(aes_gcm_kek_conf(&sqlite_path), false).await?;
+    let uid = create_aes_key(&kms, OUTSIDER).await?;
+    assert_ne!(
+        stored_algorithm(&kms, &uid).await?,
+        Some(CryptographicAlgorithm::ECDH)
+    );
+    let clear = export_unwrapped_bytes(&kms, OUTSIDER, &uid).await?;
+    drop(kms);
+
+    let mut conf = ecdh_kek_conf();
+    conf.db.sqlite_path = sqlite_path.clone();
+    conf.previous_key_encryption_key = Some(HSM_KEK.to_owned());
+    let (kms, hsm) = kms_with_given_fake_hsm(conf, FakeHsm::new(false).with_ecdh_kek()?).await?;
+    ensure_kek_wrapping(&kms).await?;
+    migrate_from_previous_kek(&kms).await?;
+
+    // while the previous KEK is readable by every user, importing a key it wrapped is refused
+    let refused = import_as(
+        &kms,
+        OUTSIDER,
+        key_wrapped_by(HSM_KEK, &[0x0F_u8; 32]),
+        None,
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(KmsError::InvalidRequest(_))),
+        "a key wrapped by the previous KEK must not be imported: {refused:?}"
+    );
+
+    assert_eq!(
+        stored_algorithm(&kms, &uid).await?,
+        Some(CryptographicAlgorithm::ECDH)
+    );
+    assert_eq!(
+        kms.database.find_all_wrapped_by(HSM_KEK).await?,
+        Vec::<String>::new()
+    );
+    let owm = kms
+        .database
+        .retrieve_object_arc(&uid)
+        .await?
+        .ok_or_else(|| KmsError::ItemNotFound(uid.clone()))?;
+    let link = owm
+        .attributes()
+        .get_link(LinkType::WrappingKeyLink)
+        .map(|l| l.to_string());
+    assert!(
+        link.as_deref().is_some_and(|l| l.starts_with(ECDH_KEK)),
+        "{link:?}"
+    );
+    assert_eq!(export_unwrapped_bytes(&kms, OUTSIDER, &uid).await?, clear);
+    assert_eq!(
+        kms.database
+            .get_parameter(KEK_MIGRATED_FROM_PARAM)
+            .await?
+            .as_deref(),
+        Some(HSM_KEK)
+    );
+    let decrypts = hsm.decrypt_calls.load(Ordering::SeqCst);
+    migrate_from_previous_kek(&kms).await?;
+    assert_eq!(
+        hsm.decrypt_calls.load(Ordering::SeqCst),
+        decrypts,
+        "the marker skips the scan"
+    );
+    Ok(())
+}
+
+/// Without `previous_key_encryption_key`, the previous KEK is the one `kek_row_bound` names. Its
+/// rows that carry no row binding stay refused: the migration must not make them readable.
+#[tokio::test]
+async fn test_kek_migration_detected_from_row_binding_marker() -> KResult<()> {
+    let sqlite_path = get_tmp_sqlite_path();
+    let (kms, _) = kms_with_fake_hsm_handle(aes_gcm_kek_conf(&sqlite_path), false).await?;
+    let uid_a = create_aes_key(&kms, OUTSIDER).await?;
+    let uid_b = create_aes_key(&kms, OUTSIDER).await?;
+    let clear_a = export_unwrapped_bytes(&kms, OUTSIDER, &uid_a).await?;
+    bind_stored_objects(&kms).await?;
+    assert_eq!(
+        kms.database
+            .get_parameter(KEK_ROW_BOUND_PARAM)
+            .await?
+            .as_deref(),
+        Some(HSM_KEK)
+    );
+    // rewrite `uid_b` the way a release without row binding stored it: unbound
+    let user = UserId::from(OUTSIDER);
+    let owm = kms
+        .database
+        .retrieve_object(&uid_b)
+        .await?
+        .ok_or_else(|| KmsError::ItemNotFound(uid_b.clone()))?;
+    let mut object = kms.get_unwrapped(&uid_b, owm.object(), &user).await?;
+    wrap_object(
+        &mut object,
+        &KeyWrappingSpecification {
+            encryption_key_information: Some(EncryptionKeyInformation {
+                unique_identifier: UniqueIdentifier::TextString(HSM_KEK.to_owned()),
+                cryptographic_parameters: kms.params.key_wrapping_algorithm.clone(),
+            }),
+            encoding_option: Some(EncodingOption::NoEncoding),
+            ..KeyWrappingSpecification::default()
+        },
+        &kms,
+        &user,
+    )
+    .await?;
+    kms.database
+        .update_object(&uid_b, &object, owm.attributes(), None)
+        .await?;
+    drop(kms);
+
+    let mut conf = ecdh_kek_conf();
+    conf.db.sqlite_path = sqlite_path.clone();
+    let (kms, _) = kms_with_given_fake_hsm(conf, FakeHsm::new(false).with_ecdh_kek()?).await?;
+    ensure_kek_wrapping(&kms).await?;
+    migrate_from_previous_kek(&kms).await?;
+
+    assert_eq!(
+        stored_algorithm(&kms, &uid_a).await?,
+        Some(CryptographicAlgorithm::ECDH)
+    );
+    assert_eq!(
+        export_unwrapped_bytes(&kms, OUTSIDER, &uid_a).await?,
+        clear_a
+    );
+    assert_eq!(
+        kms.database.find_all_wrapped_by(HSM_KEK).await?,
+        vec![uid_b.clone()]
+    );
+    let refused = export_unwrapped_bytes(&kms, OUTSIDER, &uid_b)
+        .await
+        .expect_err("the migration must not bind an unbound row");
+    assert!(
+        refused.to_string().contains("not bound to this row"),
+        "{refused}"
+    );
+    assert_eq!(
+        kms.database
+            .get_parameter(KEK_MIGRATED_FROM_PARAM)
+            .await?
+            .as_deref(),
+        Some(HSM_KEK)
+    );
+    bind_stored_objects(&kms).await?;
+    assert_eq!(
+        kms.database
+            .get_parameter(KEK_ROW_BOUND_PARAM)
+            .await?
+            .as_deref(),
+        Some(ECDH_KEK)
     );
     Ok(())
 }
