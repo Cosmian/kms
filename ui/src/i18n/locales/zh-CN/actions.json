@@ -302,7 +302,7 @@
         "curve": "曲线",
         "curveHelp": "选择要使用的椭圆曲线",
         "usage": "用途",
-        "usageHelp": "在 HSM 密钥 ID 上仅选择密钥协商 (ECDH) 会创建仅用于派生的密钥，例如 ECDH 传输密钥",
+        "usageHelp": "在 HSM 密钥 ID 上仅选择密钥协商 (ECDH) 会创建仅用于派生的密钥，例如 ecdh-aes-key-wrap 密钥加密密钥",
         "usageSign": "签名",
         "usageKeyAgreement": "密钥协商 (ECDH)",
         "usageSignAndKeyAgreement": "签名和密钥协商",

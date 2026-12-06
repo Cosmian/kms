@@ -302,7 +302,7 @@
         "curve": "Curve",
         "curveHelp": "Select the elliptic curve to use",
         "usage": "Usage",
-        "usageHelp": "Key agreement only (ECDH) on an HSM key ID creates a derive-only key, e.g. an ECDH transport key",
+        "usageHelp": "Key agreement only (ECDH) on an HSM key ID creates a derive-only key, e.g. an ecdh-aes-key-wrap key encryption key",
         "usageSign": "Sign",
         "usageKeyAgreement": "Key agreement (ECDH)",
         "usageSignAndKeyAgreement": "Sign and key agreement",
