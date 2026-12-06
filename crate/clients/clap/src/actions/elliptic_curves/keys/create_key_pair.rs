@@ -20,7 +20,7 @@ pub enum EcUsage {
     /// Signing only (`ECDSA`, or `Ed25519`/`Ed448`).
     Sign,
     /// Key agreement only (`ECDH`). On an HSM UID (`hsm::<slot>::<id>`), this creates a
-    /// derive-only key (`CKA_DERIVE`), e.g. an ECDH transport key.
+    /// derive-only key (`CKA_DERIVE`), e.g. an `ecdh-aes-key-wrap` key encryption key.
     KeyAgreement,
     /// Both, where the curve supports both (`EC`).
     #[default]
@@ -57,7 +57,7 @@ pub struct CreateKeyPairAction {
 
     /// The intended use of the key pair.
     /// `key-agreement` on an HSM UID (`hsm::<slot>::<id>`) creates a derive-only
-    /// key (`CKA_DERIVE`), e.g. an ECDH transport key; `sign` and
+    /// key (`CKA_DERIVE`), e.g. an `ecdh-aes-key-wrap` key encryption key; `sign` and
     /// `sign-and-key-agreement` create sign-only HSM keys.
     #[clap(long = "usage", value_enum, default_value_t = EcUsage::SignAndKeyAgreement)]
     pub(crate) usage: EcUsage,

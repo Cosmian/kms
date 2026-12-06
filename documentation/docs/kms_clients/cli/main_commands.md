@@ -3106,7 +3106,7 @@ Create an elliptic curve key pair
 
 Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"` [default: `"nist-p256"`]
 
-`--usage <USAGE>` The intended use of the key pair. `key-agreement` on an HSM UID (`hsm::<slot>::<id>`) creates a derive-only key (`CKA_DERIVE`), e.g. an ECDH transport key; `sign` and `sign-and-key-agreement` create sign-only HSM keys
+`--usage <USAGE>` The intended use of the key pair. `key-agreement` on an HSM UID (`hsm::<slot>::<id>`) creates a derive-only key (`CKA_DERIVE`), e.g. an `ecdh-aes-key-wrap` key encryption key; `sign` and `sign-and-key-agreement` create sign-only HSM keys
 
 Possible values:  `"sign", "key-agreement", "sign-and-key-agreement"` [default: `"sign-and-key-agreement"`]
 

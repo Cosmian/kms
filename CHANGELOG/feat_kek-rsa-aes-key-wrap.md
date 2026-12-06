@@ -16,7 +16,7 @@
 
 ### CLI
 
-- Add `--usage <sign|key-agreement|sign-and-key-agreement>` to `ckms ec keys create` (default `sign-and-key-agreement`, unchanged behaviour); `key-agreement` on an HSM UID creates a derive-only ECDH key, e.g. the `key_encryption_key_transport_key`
+- Add `--usage <sign|key-agreement|sign-and-key-agreement>` to `ckms ec keys create` (default `sign-and-key-agreement`, unchanged behaviour); `key-agreement` on an HSM UID creates a derive-only ECDH key, e.g. an `ecdh-aes-key-wrap` key encryption key
 
 ### UI
 
