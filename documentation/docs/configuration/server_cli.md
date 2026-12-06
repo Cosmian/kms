@@ -129,7 +129,8 @@ Options:
           transport value travels: the server RSA-OAEP encrypts it locally with the KEK public key,
           and at unwrap the HSM returns it only AES-KW wrapped under an ECDH (ANSI X9.63 SHA-256 KDF)
           key shared with an ephemeral server key, so it never crosses the KMS-HSM channel in clear.
-          Requires `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"`.
+          Optional: accepted only with `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"`,
+          which is never the default. Value: an HSM key UID `hsm::<slot>::<id>`.
 
           [env: KMS_KEY_ENCRYPTION_KEY_TRANSPORT_KEY=]
 

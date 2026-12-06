@@ -2,7 +2,9 @@ use std::{collections::HashMap, fmt, io::Write as _, path::PathBuf};
 
 use clap::{CommandFactory, Parser, ValueEnum};
 use cosmian_kms_secret_backends::SecretBackendConfig;
-use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN;
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN, cosmian_kms_interfaces::ObjectHandle,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -151,6 +153,16 @@ impl Default for ClapConfig {
     }
 }
 
+/// Clap value parser of an HSM key UID (`hsm::<slot>::<id>` or `hsm::<model>::<slot>::<id>`):
+/// a malformed value fails at argument parsing instead of at startup. TOML values bypass it and
+/// are checked by `parse_kek_transport_key`.
+pub fn parse_hsm_key_uid(value: &str) -> Result<String, String> {
+    ObjectHandle::from(value)
+        .hsm_parts()
+        .map(|_| value.to_owned())
+        .map_err(|e| format!("{e}: expected an HSM key UID such as hsm::<slot>::transport"))
+}
+
 #[derive(Parser, Serialize, Deserialize)]
 #[clap(version, about, long_about = None)]
 #[serde(default)]
@@ -262,11 +274,14 @@ pub struct ClapConfig {
     /// transport value travels: the server RSA-OAEP encrypts it locally with the KEK public key,
     /// and at unwrap the HSM returns it only AES-KW wrapped under an ECDH (ANSI X9.63 SHA-256 KDF)
     /// key shared with an ephemeral server key, so it never crosses the KMS-HSM channel in clear.
-    /// Requires `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"`.
+    /// Optional: accepted only with `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"`,
+    /// which is never the default. Value: an HSM key UID `hsm::<slot>::<id>`.
     #[clap(
         verbatim_doc_comment,
         long,
-        env = "KMS_KEY_ENCRYPTION_KEY_TRANSPORT_KEY"
+        env = "KMS_KEY_ENCRYPTION_KEY_TRANSPORT_KEY",
+        value_parser = parse_hsm_key_uid,
+        requires = "key_encryption_key_wrapping_algorithm"
     )]
     pub key_encryption_key_transport_key: Option<String>,
 
@@ -1022,6 +1037,7 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
 
+    use clap::Parser as _;
     use cosmian_logger::debug;
 
     use super::ClapConfig;
@@ -1191,6 +1207,47 @@ mod tests {
             let without = ClapConfig::load_from_args(["kms", "-c", path]).expect("load");
             assert!(!without.support_bundle);
             cleanup_temp(&file);
+        });
+    }
+
+    #[test]
+    fn key_encryption_key_transport_key_is_an_hsm_uid_and_needs_an_algorithm() {
+        with_clean_env(|| {
+            let ok = ClapConfig::try_parse_from([
+                "kms",
+                "--key-encryption-key-wrapping-algorithm",
+                "rsa-aes-key-wrap",
+                "--key-encryption-key-transport-key",
+                "hsm::1::transport",
+            ])
+            .expect("an HSM UID with rsa-aes-key-wrap parses");
+            assert_eq!(
+                ok.key_encryption_key_transport_key.as_deref(),
+                Some("hsm::1::transport")
+            );
+
+            let err = ClapConfig::try_parse_from([
+                "kms",
+                "--key-encryption-key-wrapping-algorithm",
+                "rsa-aes-key-wrap",
+                "--key-encryption-key-transport-key",
+                "transport",
+            ])
+            .expect_err("a non-HSM UID is rejected");
+            assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation, "{err}");
+            assert!(err.to_string().contains("not an HSM UID"), "{err}");
+
+            let err = ClapConfig::try_parse_from([
+                "kms",
+                "--key-encryption-key-transport-key",
+                "hsm::1::transport",
+            ])
+            .expect_err("the transport key alone is rejected");
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "{err}"
+            );
         });
     }
 

@@ -21,7 +21,7 @@ use super::PromptResultExt;
 use crate::{
     config::{
         AzureEkmConfig, EstConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId, KvConfig,
-        ScepConfig, TlsConfig, UiConfig, WorkspaceConfig,
+        ScepConfig, TlsConfig, UiConfig, WorkspaceConfig, parse_hsm_key_uid,
     },
     core::operations::certify::template::CertTemplate,
     error::KmsError,
@@ -155,6 +155,13 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
                      leave empty to skip)",
                 )
                 .allow_empty(true)
+                .validate_with(|v: &String| -> Result<(), String> {
+                    if v.trim().is_empty() {
+                        Ok(())
+                    } else {
+                        parse_hsm_key_uid(v.trim()).map(drop)
+                    }
+                })
                 .interact_text()
                 .prompt_err()?;
             (!transport.trim().is_empty()).then_some(transport)
