@@ -10,6 +10,7 @@ import KeyIdInput from "../../components/common/KeyIdInput";
 interface ECKeyCreateFormData {
     privateKeyId?: string;
     curve: string;
+    usage: string;
     tags: string[];
     sensitive: boolean;
     wrappingKeyId?: string;
@@ -42,6 +43,7 @@ const ECKeyCreateForm: React.FC = () => {
                 values.privateKeyId,
                 values.tags,
                 values.curve,
+                values.usage,
                 values.sensitive,
                 values.wrappingKeyId,
             );
@@ -93,6 +95,7 @@ const ECKeyCreateForm: React.FC = () => {
                 layout="vertical"
                 initialValues={{
                     curve: curveOptions[0]?.value,
+                    usage: "sign-and-key-agreement",
                     tags: [],
                     sensitive: false,
                     enrollKeyset: false,
@@ -107,6 +110,17 @@ const ECKeyCreateForm: React.FC = () => {
                             rules={[{ required: true, message: t("ecKeysCreate.pleaseSelectCurve") }]}
                         >
                             <Select options={curveOptions} data-testid="ec-curve-select" />
+                        </Form.Item>
+
+                        <Form.Item name="usage" label={t("ecKeysCreate.usage")} help={t("ecKeysCreate.usageHelp")}>
+                            <Select
+                                data-testid="ec-usage-select"
+                                options={[
+                                    { value: "sign-and-key-agreement", label: t("ecKeysCreate.usageSignAndKeyAgreement") },
+                                    { value: "sign", label: t("ecKeysCreate.usageSign") },
+                                    { value: "key-agreement", label: t("ecKeysCreate.usageKeyAgreement") },
+                                ]}
+                            />
                         </Form.Item>
 
                         <Form.Item name="privateKeyId" label={t("ecKeysCreate.privateKeyId")} help={t("ecKeysCreate.privateKeyIdHelp")}>

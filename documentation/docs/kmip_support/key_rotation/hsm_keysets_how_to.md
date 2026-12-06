@@ -7,7 +7,7 @@ This guide shows how to put an HSM-resident key in a keyset, schedule its rotati
 ## Prerequisites
 
 - A KMS server configured with an HSM; see [HSM keys & operations](../../hsm_support/hsm_operations.md) and the page of your HSM model. The examples use the `utimaco` model on slot 0; replace the `hsm::utimaco::0::` prefix with yours (see [Multi-HSM support](../../hsm_support/multi_hsm.md)).
-- `ckms` configured for a user listed in `hsm_admin`. The examples assume an HSM admin; for other users see [HSM key authorization model](../../hsm_support/hsm_operations.md#hsm-key-authorization-model).
+- `ckms` configured for a user listed in `hsm_admin`. The examples assume an HSM admin; for other users see [HSM key authorization model](../../hsm_support/hsm_authorization.md#hsm-key-authorization-model).
 - For scheduled rotation only: an HSM that stores `CKA_START_DATE` / `CKA_END_DATE` (see [HSM model support](hsm_keysets_reference.md#hsm-model-support)), and the scheduler enabled as described in [Enable the scheduler](auto_rotation_policy.md#enable-the-scheduler).
 
 ## Enroll an HSM key in a keyset

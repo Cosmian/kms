@@ -48,6 +48,11 @@ pub enum InterfaceError {
     /// retrying with a fresh connection or transaction can succeed. Displays like `Db`.
     #[error("Database Error: Sql error: {0}")]
     Transient(String),
+
+    /// The key cannot leave the HSM in the requested form (e.g. `CKA_EXTRACTABLE=false`): the
+    /// server reports it as a KMIP `Sensitive` error.
+    #[error("Sensitive: {0}")]
+    Sensitive(String),
 }
 
 impl InterfaceError {

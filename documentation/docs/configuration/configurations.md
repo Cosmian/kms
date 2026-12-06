@@ -478,6 +478,21 @@ rust_log = "info,cosmian_kms_server=info"
 The server transparently unwraps keys when needed, caching them in memory without storing clear-text keys in the database.
 Commonly used with HSM integration to protect all KMS keys with a master KEK stored in the HSM. The cache expires after a configurable duration (default 15 minutes).
 
+With an HSM RSA KEK, `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"` always wraps with `CKM_RSA_AES_KEY_WRAP`: the HSM only receives a random 32-byte AES key (RSA-OAEP SHA-256), never the wrapped key material, which an object that fits one RSA-OAEP block would otherwise be (plain RSA-OAEP through `C_Encrypt`). It is opt-in: the previous release cannot read this format from an HSM KEK (see [Database tables](database/tables.md#objects)).
+
+![RSA key encryption key with rsa-aes-key-wrap: the HSM only sees an AES key](diagrams/configurations_rsa-aes-key-wrap.svg)
+
+With an HSM EC P-256 KEK, `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` keeps both the key material and its wrapping value off the KMS-HSM channel: each object is wrapped under a value derived by ECDH between an ephemeral server key and the KEK, and the HSM re-derives it at unwrap and returns it only AES-KW wrapped under a second ECDH-derived key. Create the KEK with `ckms ec keys create --curve nist-p256 --usage key-agreement --sensitive true hsm::<slot>::kek` (KMIP algorithm `ECDH`: the HSM private key gets `CKA_DERIVE`). The server checks it at startup with one round trip and refuses to start if the round trip fails:
+
+```toml
+key_encryption_key = "hsm::<slot>::kek"
+key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"
+```
+
+The setup, the wrap and unwrap flows and the failure modes are described on [ECDH key encryption key](../hsm_support/hsm_ecdh_kek.md).
+
+Objects wrapped with plain RSA-OAEP before `rsa-aes-key-wrap` was enabled are re-wrapped once at the first start with the setting: see [Migrating to `rsa-aes-key-wrap`](../hsm_support/hsm_wrapping.md#migrating-to-rsa-aes-key-wrap).
+
 Each object wrapped by the KEK is also bound to its database row: the wrapped plaintext records the row UID, and the server refuses an object whose ciphertext was copied from another row. At startup, the server binds the objects wrapped by the KEK before this protection existed (see [Database tables](database/tables.md#objects)). Without a KEK, objects are stored in clear and are not bound.
 
 ---

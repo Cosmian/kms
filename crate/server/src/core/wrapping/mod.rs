@@ -5,18 +5,20 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     kmip_objects::Object,
     kmip_types::VendorAttributeValue,
 };
+pub(crate) use ecdh_kek::{ecdh_kek_rsa_oaep_unwrap, is_ecdh_kek};
 pub(crate) use unwrap::{
     authorize_stored_unwrap, authorize_unwrap_with, unwrap_object, unwrap_stored_object,
 };
 #[cfg(test)]
-pub(crate) use wrap::{KEK_ROW_BOUND_PARAM, wait_and_bind};
+pub(crate) use wrap::{KEK_ROW_BOUND_PARAM, KEK_RSA_AES_REWRAPPED_PARAM, wait_and_bind};
 pub(crate) use wrap::{
-    LocalWrappingKey, bind_stored_objects, ensure_kek_wrapping, wrap_and_cache, wrap_object,
-    wrap_with_local_key,
+    LocalWrappingKey, bind_stored_objects, ensure_kek_wrapping, rewrap_with_rsa_aes_key_wrap,
+    wrap_and_cache, wrap_object, wrap_sensitive_hsm_key, wrap_with_local_key,
 };
 
 use crate::{core::KMS, error::KmsError, result::KResult};
 
+mod ecdh_kek;
 mod unwrap;
 mod wrap;
 

@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="548" viewBox="0 0 820 548" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Rights needed to wrap and unwrap with an HSM key</title>
+  <desc id="d">Wrapping with an HSM key needs encrypt, unwrapping needs decrypt, and Get is no substitute. The server KEK is exempt at rest but needs a grant for caller-supplied use. Exporting a sensitive HSM key needs get or export on it plus the right to wrap with the chosen key.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+  </g>
+  <g id="nodes">
+    <rect x="20" y="60" width="250" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="278" y="60" width="270" height="72" rx="10" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5"/>
+    <rect x="556" y="60" width="244" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="20" y="140" width="250" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="278" y="140" width="270" height="72" rx="10" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5"/>
+    <rect x="556" y="140" width="244" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="20" y="220" width="250" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="278" y="220" width="270" height="72" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5"/>
+    <rect x="556" y="220" width="244" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="20" y="300" width="250" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="278" y="300" width="270" height="72" rx="10" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5"/>
+    <rect x="556" y="300" width="244" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="20" y="380" width="250" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="278" y="380" width="270" height="72" rx="10" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5"/>
+    <rect x="556" y="380" width="244" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="20" y="460" width="250" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="278" y="460" width="270" height="72" rx="10" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5"/>
+    <rect x="556" y="460" width="244" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+  </g>
+  <g id="labels">
+    <text class="zl" x="34" y="38" fill="#57606a">ACTION</text>
+    <text class="zl" x="292" y="38" fill="#57606a">RIGHT NEEDED</text>
+    <text class="zl" x="570" y="38" fill="#57606a">NOTE</text>
+    <text class="t" x="34" y="86">Wrap with an HSM key</text>
+    <text class="s" x="34" y="106">create, import or export wrapped</text>
+    <text class="t" x="292" y="90">HSM admin or an encrypt grant</text>
+    <text class="s" x="292" y="110">on the HSM key</text>
+    <text class="s" x="568" y="100">get is not enough</text>
+    <text class="t" x="34" y="166">Unwrap with an HSM key</text>
+    <text class="s" x="34" y="186">import with unwrap, or use a key</text>
+    <text class="s" x="34" y="202">wrapped by it (cached or not)</text>
+    <text class="t" x="292" y="170">HSM admin or a decrypt grant</text>
+    <text class="s" x="292" y="190">on the HSM key</text>
+    <text class="s" x="568" y="172">also needed to use a key</text>
+    <text class="s" x="568" y="188">wrapped by an HSM key</text>
+    <text class="t" x="34" y="246">Server KEK at rest</text>
+    <text class="s" x="34" y="266">wraps and unwraps every</text>
+    <text class="s" x="34" y="282">user key</text>
+    <text class="t" x="292" y="250">No grant needed</text>
+    <text class="s" x="292" y="270">the KEK is a shared resource</text>
+    <text class="s" x="568" y="252">only when the key block</text>
+    <text class="s" x="568" y="268">names the KEK itself</text>
+    <text class="t" x="34" y="326">Caller-supplied use of the KEK</text>
+    <text class="s" x="34" y="346">Import with NotWrapped,</text>
+    <text class="s" x="34" y="362">direct operations</text>
+    <text class="t" x="292" y="330">HSM admin, or an explicit</text>
+    <text class="s" x="292" y="350">grant on the KEK</text>
+    <text class="s" x="568" y="332">for example Import with</text>
+    <text class="s" x="568" y="348">key_wrap_type NotWrapped</text>
+    <text class="t" x="34" y="406">Store a block wrapped by the KEK</text>
+    <text class="s" x="34" y="426">import or register as is</text>
+    <text class="t" x="292" y="410">Decrypt rights on the KEK</text>
+    <text class="s" x="292" y="430">HSM admin or decrypt grant</text>
+    <text class="s" x="568" y="420">others get Invalid_Request</text>
+    <text class="t" x="34" y="486">Export a sensitive HSM key</text>
+    <text class="s" x="34" y="506">C_WrapKey by the HSM</text>
+    <text class="t" x="292" y="490">Get or export on the key,</text>
+    <text class="s" x="292" y="510">plus encrypt on the HSM wrapping key</text>
+    <text class="s" x="568" y="492">KMS public key instead: owner</text>
+    <text class="s" x="568" y="508">or grant, WrapKey usage</text>
+  </g>
+</svg>

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::State;
@@ -99,6 +99,24 @@ impl KMS {
         }
 
         Ok(unwrapped_object)
+    }
+
+    /// `object` as stored, or its unwrapped copy (unwrapped cache, else unwrap, then cache) when
+    /// it is wrapped, e.g. by the server `key_encryption_key`: readers that parse key material
+    /// need the clear form.
+    pub(crate) async fn get_readable<'a>(
+        &self,
+        uid: &str,
+        object: &'a Object,
+        user: &UserId,
+    ) -> KResult<Cow<'a, Object>> {
+        if object.is_wrapped() {
+            Ok(Cow::Owned(
+                Box::pin(self.get_unwrapped(uid, object, user)).await?,
+            ))
+        } else {
+            Ok(Cow::Borrowed(object))
+        }
     }
 
     /// Create a new symmetric key and the corresponding system tags

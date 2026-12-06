@@ -154,7 +154,11 @@ pub(crate) async fn unwrap_key(
     };
 
     // Convert to OpenSSL private key
-    let private_key = kmip_private_key_to_openssl(private_key_owm.object()).map_err(|e| {
+    let readable =
+        Box::pin(kms.get_readable(private_key_owm.id(), private_key_owm.object(), &user))
+            .await
+            .map_err(CryptoApiError::from)?;
+    let private_key = kmip_private_key_to_openssl(&readable).map_err(|e| {
         CryptoApiError::CryptoFailure(format!("Key unwrap: failed to load private key: {e}"))
     })?;
 

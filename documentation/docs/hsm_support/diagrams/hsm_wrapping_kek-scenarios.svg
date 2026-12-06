@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="628" viewBox="0 0 820 628" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">What the KMS exchanges with the HSM, by scenario</title>
+  <desc id="d">Six scenarios: an HSM AES key encryption key, an HSM RSA key encryption key with rsa-oaep, with rsa-aes-key-wrap, and an HSM EC key encryption key with ecdh-aes-key-wrap, then the export of a sensitive HSM key and the direct use of an HSM key. For each, what the KMS sends to the HSM, what the HSM returns, and whether a clear key crosses the channel.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="8" y="44" width="804" height="356" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <rect class="zone" x="8" y="416" width="804" height="196" rx="14" fill="#eceff1" stroke="#37474f"/>
+  </g>
+  <g id="edges">
+  </g>
+  <g id="nodes">
+    <rect x="20" y="78" width="188" height="72" rx="10" fill="#fff" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="216" y="78" width="204" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="428" y="78" width="204" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="640" y="78" width="164" height="72" rx="18" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5"/>
+    <rect x="20" y="158" width="188" height="72" rx="10" fill="#fff" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="216" y="158" width="204" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="428" y="158" width="204" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="640" y="158" width="164" height="72" rx="18" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5"/>
+    <rect x="20" y="238" width="188" height="72" rx="10" fill="#fff" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="216" y="238" width="204" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="428" y="238" width="204" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="640" y="238" width="164" height="72" rx="18" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5"/>
+    <rect x="20" y="318" width="188" height="72" rx="10" fill="#fff" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="216" y="318" width="204" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="428" y="318" width="204" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="640" y="318" width="164" height="72" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5"/>
+    <rect x="20" y="450" width="188" height="72" rx="10" fill="#fff" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="216" y="450" width="204" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="428" y="450" width="204" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="640" y="450" width="164" height="72" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5"/>
+    <rect x="20" y="530" width="188" height="72" rx="10" fill="#fff" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="216" y="530" width="204" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="428" y="530" width="204" height="72" rx="10" fill="#fff" stroke="#d0d7de" stroke-width="1.5"/>
+    <rect x="640" y="530" width="164" height="72" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5"/>
+  </g>
+  <g id="labels">
+    <text class="zl" x="20" y="66" fill="#f14611">KEY ENCRYPTION KEY: KEYS AT REST</text>
+    <text class="t" x="34" y="108">HSM AES KEK</text>
+    <text class="s" x="34" y="128">AES-GCM, KW or KWP</text>
+    <text class="s" x="228" y="110">Wrap: the key bytes</text>
+    <text class="s" x="228" y="126">Unwrap: the wrapped key</text>
+    <text class="s" x="440" y="110">Wrap: the wrapped key</text>
+    <text class="s" x="440" y="126">Unwrap: the key bytes</text>
+    <text class="t" x="722.0" y="110.0" text-anchor="middle">Yes: the key being</text>
+    <text class="t" x="722.0" y="130.0" text-anchor="middle">wrapped</text>
+    <text class="t" x="34" y="188">HSM RSA KEK</text>
+    <text class="s" x="34" y="208">rsa-oaep (small objects)</text>
+    <text class="s" x="228" y="190">Wrap: the key bytes</text>
+    <text class="s" x="228" y="206">Unwrap: the wrapped key</text>
+    <text class="s" x="440" y="190">Wrap: the wrapped key</text>
+    <text class="s" x="440" y="206">Unwrap: the key bytes</text>
+    <text class="t" x="722.0" y="190.0" text-anchor="middle">Yes: the key being</text>
+    <text class="t" x="722.0" y="210.0" text-anchor="middle">wrapped</text>
+    <text class="t" x="34" y="268">HSM RSA KEK</text>
+    <text class="s" x="34" y="288">rsa-aes-key-wrap</text>
+    <text class="s" x="228" y="270">Wrap: a random AES key</text>
+    <text class="s" x="228" y="286">Unwrap: its RSA-OAEP block</text>
+    <text class="s" x="440" y="270">Wrap: its RSA-OAEP block</text>
+    <text class="s" x="440" y="286">Unwrap: the random AES key</text>
+    <text class="t" x="722.0" y="270.0" text-anchor="middle">Yes: the random</text>
+    <text class="t" x="722.0" y="290.0" text-anchor="middle">AES key only</text>
+    <text class="t" x="34" y="348">HSM EC KEK</text>
+    <text class="s" x="34" y="368">ecdh-aes-key-wrap</text>
+    <text class="s" x="228" y="342">Wrap: a public-key read</text>
+    <text class="s" x="228" y="358">Unwrap: e_pk and an</text>
+    <text class="s" x="228" y="374">an ephemeral public key</text>
+    <text class="s" x="440" y="342">Wrap: the public key</text>
+    <text class="s" x="440" y="358">Unwrap: T wrapped</text>
+    <text class="s" x="440" y="374">under an ECDH-derived key</text>
+    <text class="t" x="722.0" y="350.0" text-anchor="middle">No: the AES key</text>
+    <text class="t" x="722.0" y="370.0" text-anchor="middle">stays wrapped</text>
+    <text class="zl" x="20" y="438" fill="#37474f">OPERATIONS ON HSM KEYS</text>
+    <text class="t" x="34" y="480">Sensitive HSM key</text>
+    <text class="s" x="34" y="500">exported with C_WrapKey</text>
+    <text class="s" x="228" y="482">The key id, the wrapping</text>
+    <text class="s" x="228" y="498">key id and the mechanism</text>
+    <text class="s" x="440" y="490">The wrapped key</text>
+    <text class="t" x="722.0" y="482.0" text-anchor="middle">No: it leaves the</text>
+    <text class="t" x="722.0" y="502.0" text-anchor="middle">HSM wrapped</text>
+    <text class="t" x="34" y="560">HSM key used directly</text>
+    <text class="s" x="34" y="580">Encrypt, Decrypt, Sign</text>
+    <text class="s" x="228" y="562">The data to process</text>
+    <text class="s" x="228" y="578">(or its digest)</text>
+    <text class="s" x="440" y="562">Ciphertext, plaintext</text>
+    <text class="s" x="440" y="578">or signature</text>
+    <text class="t" x="722.0" y="562.0" text-anchor="middle">No: the key never</text>
+    <text class="t" x="722.0" y="582.0" text-anchor="middle">leaves the HSM</text>
+    <text class="zl" x="34" y="30" fill="#57606a">SCENARIO</text>
+    <text class="zl" x="230" y="30" fill="#57606a">KMS SENDS TO THE HSM</text>
+    <text class="zl" x="442" y="30" fill="#57606a">HSM RETURNS TO THE KMS</text>
+    <text class="zl" x="654" y="30" fill="#57606a">KEY IN CLEAR?</text>
+  </g>
+</svg>

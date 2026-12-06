@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{CryptographicUsageMask, HashingAlgorithm, PaddingMethod, State},
+        kmip_0::kmip_types::{CryptographicUsageMask, PaddingMethod, State},
         kmip_2_1::{
             KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
@@ -15,7 +15,7 @@ use cosmian_kms_server_database::reexport::{
         symmetric::rfc5649::rfc5649_unwrap,
         wrap::{decode_unwrapped_key, unwrap_key_block},
     },
-    cosmian_kms_interfaces::{CryptoAlgorithm, ObjectWithMetadata},
+    cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use cosmian_logger::{debug, warn};
 
@@ -25,6 +25,7 @@ use crate::{
         otel_metrics::outcome_label,
         uid_utils::ObjectHandle,
         wrapping::{
+            ecdh_kek::{ecdh_kek_unwrap, is_ecdh_kek},
             is_server_kek, is_wrapped_by_server_kek, take_row_binding,
             wrap::requested_hsm_algorithm,
         },
@@ -385,12 +386,11 @@ async fn unwrap_using_crypto_oracle(
         p.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA)
             && p.padding_method == Some(PaddingMethod::None)
     });
-    let requested = match hybrid {
-        Some(p) if p.hashing_algorithm == Some(HashingAlgorithm::SHA1) => {
-            Some(CryptoAlgorithm::RsaOaepSha1)
-        }
-        Some(_) => Some(CryptoAlgorithm::RsaOaepSha256),
-        None => requested_hsm_algorithm(params)?,
+    // ECDH wrapping selects no HSM algorithm: `requested_hsm_algorithm` would refuse it
+    let requested = if is_ecdh_kek(params) {
+        None
+    } else {
+        requested_hsm_algorithm(params)?
     };
     let lock = kms.crypto_oracles.read().await;
     let crypto_oracle = lock.get(prefix).ok_or_else(|| {
@@ -410,24 +410,30 @@ async fn unwrap_using_crypto_oracle(
     } else {
         (wrapped_key.as_slice(), [].as_slice())
     };
-    let plaintext: KResult<_> = match crypto_oracle
-        .decrypt(unwrapping_key_uid, wrapped_key, requested.clone(), None)
-        .await
-    {
-        Ok(plaintext) => Ok(plaintext),
-        Err(e) if requested.is_some() => {
-            // GCM tags, the KW/KWP integrity check and OAEP all fail closed on the wrong mode.
-            warn!(
-                "unwrap: declared {requested:?} failed for key wrapped by {unwrapping_key_uid} \
-                 ({e}); retrying with the HSM default for objects wrapped before HSM wrapping \
-                 honoured the requested mode"
-            );
-            crypto_oracle
-                .decrypt(unwrapping_key_uid, wrapped_key, None, None)
-                .await
-                .map_err(|_retry_error| e.into())
+    let plaintext: KResult<_> = if is_ecdh_kek(params) {
+        // `e_pk ‖ wk`: the HSM re-derives the wrapping value, which comes back only wrapped
+        // under an ECDH key
+        ecdh_kek_unwrap(kms, crypto_oracle.as_ref(), unwrapping_key_uid, wrapped_key).await
+    } else {
+        match crypto_oracle
+            .decrypt(unwrapping_key_uid, wrapped_key, requested.clone(), None)
+            .await
+        {
+            Ok(plaintext) => Ok(plaintext),
+            Err(e) if requested.is_some() => {
+                // GCM tags, the KW/KWP integrity check and OAEP all fail closed on the wrong mode.
+                warn!(
+                    "unwrap: declared {requested:?} failed for key wrapped by \
+                     {unwrapping_key_uid} ({e}); retrying with the HSM default for objects \
+                     wrapped before HSM wrapping honoured the requested mode"
+                );
+                crypto_oracle
+                    .decrypt(unwrapping_key_uid, wrapped_key, None, None)
+                    .await
+                    .map_err(|_retry_error| e.into())
+            }
+            Err(e) => Err(e.into()),
         }
-        Err(e) => Err(e.into()),
     };
     if let Some(metrics) = &kms.metrics {
         let model =
