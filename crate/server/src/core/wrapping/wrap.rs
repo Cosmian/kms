@@ -212,6 +212,36 @@ pub(crate) const KEK_ROW_BOUND_PARAM: &str = "kek_row_bound";
 /// Cluster lock serializing the binding pass across server replicas.
 const BIND_STORED_OBJECTS_LOCK: &str = "bind-stored-objects";
 
+/// UID of the HSM RSA KEK whose plain RSA-OAEP rows were all re-wrapped with `rsa-aes-key-wrap`;
+/// cleared (empty) when the KEK no longer uses `rsa-aes-key-wrap`, so a later switch reruns the pass.
+pub(crate) const KEK_RSA_AES_REWRAPPED_PARAM: &str = "kek_rsa_aes_rewrapped";
+const RSA_AES_REWRAP_LOCK: &str = "rewrap-rsa-aes-key-wrap";
+
+/// A startup pass over the objects wrapped by the server KEK, recorded by its own marker.
+#[derive(Clone, Copy)]
+enum StoredPass {
+    /// Bind legacy rows to their row (`kek_row_bound`).
+    Bind,
+    /// Re-wrap plain RSA-OAEP rows of an HSM RSA KEK with `rsa-aes-key-wrap`.
+    RsaAesRewrap,
+}
+
+impl StoredPass {
+    const fn marker(self) -> &'static str {
+        match self {
+            Self::Bind => KEK_ROW_BOUND_PARAM,
+            Self::RsaAesRewrap => KEK_RSA_AES_REWRAPPED_PARAM,
+        }
+    }
+
+    const fn lock(self) -> &'static str {
+        match self {
+            Self::Bind => BIND_STORED_OBJECTS_LOCK,
+            Self::RsaAesRewrap => RSA_AES_REWRAP_LOCK,
+        }
+    }
+}
+
 /// Maximum time a starting replica waits for another replica's row-binding pass.
 const BIND_LOCK_TIMEOUT: Duration = Duration::from_mins(31);
 const BIND_LOCK_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -236,21 +266,76 @@ pub(crate) async fn bind_stored_objects(kms: &KMS) -> KResult<()> {
     let Some(kek) = kms.params.key_wrapping_key.as_deref() else {
         return Ok(());
     };
-    if marker_matches(kms, kek).await? {
+    if marker_matches(kms, StoredPass::Bind, kek).await? {
         info!("stored objects already bound for KEK {kek}: skipping the scan");
         return Ok(());
     }
     wait_and_bind(
+        BIND_STORED_OBJECTS_LOCK,
         BIND_LOCK_TIMEOUT,
         BIND_LOCK_POLL_INTERVAL,
-        async || marker_matches(kms, kek).await,
+        async || marker_matches(kms, StoredPass::Bind, kek).await,
         async || {
             let mut outcome = None;
             let slot = &mut outcome;
             let ran = kms
                 .database
                 .with_cron_lock(BIND_STORED_OBJECTS_LOCK, move || async move {
-                    *slot = Some(bind_all_wrapped_by(kms, kek).await);
+                    *slot = Some(process_all_wrapped_by(kms, kek, StoredPass::Bind).await);
+                })
+                .await?;
+            if !ran {
+                return Ok(None);
+            }
+            Ok(outcome)
+        },
+    )
+    .await
+}
+
+/// Startup migration to `rsa-aes-key-wrap`: when the server KEK is an HSM key configured with
+/// `rsa-aes-key-wrap`, re-wrap once every row it still protects with plain RSA-OAEP, under the
+/// `rewrap-rsa-aes-key-wrap` cluster lock; the marker skips the scan at later starts. Any failed
+/// row fails startup (it stays readable with its old wrapping) and is retried at the next start.
+pub(crate) async fn rewrap_with_rsa_aes_key_wrap(kms: &KMS) -> KResult<()> {
+    let Some(kek) = kms.params.key_wrapping_key.as_deref() else {
+        return Ok(());
+    };
+    let pass = StoredPass::RsaAesRewrap;
+    let enabled = ObjectHandle::from(kek).is_hsm()
+        && kms.params.key_wrapping_algorithm.as_ref().is_some_and(|p| {
+            p.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA)
+                && p.padding_method == Some(PaddingMethod::None)
+        });
+    if !enabled {
+        // Rows written while the KEK is back on plain OAEP need a new pass at the next switch.
+        // The database API has no `delete_parameter`: an empty value never equals a KEK UID.
+        if marker_matches(kms, pass, kek).await? {
+            kms.database.set_parameter(pass.marker(), "").await?;
+            info!(
+                "key_encryption_key {kek} no longer uses rsa-aes-key-wrap: the re-wrap marker is cleared"
+            );
+        }
+        return Ok(());
+    }
+    if marker_matches(kms, pass, kek).await? {
+        info!(
+            "stored objects already re-wrapped with rsa-aes-key-wrap for KEK {kek}: skipping the scan"
+        );
+        return Ok(());
+    }
+    wait_and_bind(
+        pass.lock(),
+        BIND_LOCK_TIMEOUT,
+        BIND_LOCK_POLL_INTERVAL,
+        async || marker_matches(kms, pass, kek).await,
+        async || {
+            let mut outcome = None;
+            let slot = &mut outcome;
+            let ran = kms
+                .database
+                .with_cron_lock(pass.lock(), move || async move {
+                    *slot = Some(process_all_wrapped_by(kms, kek, pass).await);
                 })
                 .await?;
             if !ran {
@@ -263,6 +348,7 @@ pub(crate) async fn bind_stored_objects(kms: &KMS) -> KResult<()> {
 }
 
 pub(crate) async fn wait_and_bind(
+    lock_name: &str,
     max_wait: Duration,
     poll_interval: Duration,
     mut is_bound: impl AsyncFnMut() -> KResult<bool>,
@@ -279,12 +365,12 @@ pub(crate) async fn wait_and_bind(
         }
         if start.elapsed() >= max_wait {
             return Err(KmsError::ServerError(format!(
-                "timed out after {max_wait:?} waiting for lock '{BIND_STORED_OBJECTS_LOCK}' \
-                 while another KMS instance binds stored objects"
+                "timed out after {max_wait:?} waiting for lock '{lock_name}' while another KMS \
+                 instance processes stored objects"
             )));
         }
         if !logged_wait {
-            info!("waiting for another server instance to finish binding stored objects");
+            info!("waiting for another server instance holding '{lock_name}'");
             logged_wait = true;
         }
         // Poll interval while another KMS replica holds the row-binding cluster lock.
@@ -292,26 +378,25 @@ pub(crate) async fn wait_and_bind(
     }
 }
 
-async fn marker_matches(kms: &KMS, kek: &str) -> KResult<bool> {
-    Ok(kms
-        .database
-        .get_parameter(KEK_ROW_BOUND_PARAM)
-        .await?
-        .as_deref()
-        == Some(kek))
+async fn marker_matches(kms: &KMS, pass: StoredPass, kek: &str) -> KResult<bool> {
+    Ok(kms.database.get_parameter(pass.marker()).await?.as_deref() == Some(kek))
 }
 
-/// Bind every object wrapped by `kek`; set the marker only if no row failed.
-async fn bind_all_wrapped_by(kms: &KMS, kek: &str) -> KResult<()> {
+/// Run `pass` on every object wrapped by `kek`; set the marker only if no row failed.
+async fn process_all_wrapped_by(kms: &KMS, kek: &str, pass: StoredPass) -> KResult<()> {
     // A replica that held the lock may have just finished.
-    if marker_matches(kms, kek).await? {
+    if marker_matches(kms, pass, kek).await? {
         return Ok(());
     }
     let mut bound = 0_usize;
     let mut failed = 0_usize;
     let mut first_failed: Option<String> = None;
     for uid in kms.database.find_all_wrapped_by(kek).await? {
-        match bind_stored_object(kms, &uid).await {
+        let outcome = match pass {
+            StoredPass::Bind => bind_stored_object(kms, &uid).await,
+            StoredPass::RsaAesRewrap => rewrap_stored_object(kms, &uid).await,
+        };
+        match outcome {
             Ok(BindOutcome::Bound) => bound += 1,
             Ok(BindOutcome::Unchanged) => {}
             Ok(BindOutcome::Moved(bound_uid)) => {
@@ -320,20 +405,37 @@ async fn bind_all_wrapped_by(kms: &KMS, kek: &str) -> KResult<()> {
             Err(e) => {
                 failed += 1;
                 first_failed.get_or_insert_with(|| uid.clone());
-                error!("cannot bind stored object {uid} to its row: {e}");
+                match pass {
+                    StoredPass::Bind => error!("cannot bind stored object {uid} to its row: {e}"),
+                    StoredPass::RsaAesRewrap => {
+                        error!("cannot re-wrap stored object {uid} with rsa-aes-key-wrap: {e}");
+                    }
+                }
             }
         }
     }
-    info!("bound {bound} stored objects to their row ({failed} failed)");
-    if let Some(first) = first_failed {
-        // Unbound rows are refused on read: do not serve them. The next start retries.
-        return Err(KmsError::ServerError(format!(
-            "{failed} stored objects wrapped by the key encryption key {kek} could not be bound \
-             to their row (first: {first}; see the error log) and would be refused on read: fix \
-             the cause and restart, or restore the pre-upgrade backup"
-        )));
+    match pass {
+        StoredPass::Bind => info!("bound {bound} stored objects to their row ({failed} failed)"),
+        StoredPass::RsaAesRewrap => {
+            info!("re-wrapped {bound} stored objects with rsa-aes-key-wrap ({failed} failed)");
+        }
     }
-    kms.database.set_parameter(KEK_ROW_BOUND_PARAM, kek).await?;
+    if let Some(first) = first_failed {
+        return Err(KmsError::ServerError(match pass {
+            // Unbound rows are refused on read: do not serve them. The next start retries.
+            StoredPass::Bind => format!(
+                "{failed} stored objects wrapped by the key encryption key {kek} could not be bound \
+                 to their row (first: {first}; see the error log) and would be refused on read: fix \
+                 the cause and restart, or restore the pre-upgrade backup"
+            ),
+            StoredPass::RsaAesRewrap => format!(
+                "{failed} stored objects wrapped by the key encryption key {kek} could not be \
+                 re-wrapped with rsa-aes-key-wrap (first: {first}; see the error log): fix the \
+                 cause and restart"
+            ),
+        }));
+    }
+    kms.database.set_parameter(pass.marker(), kek).await?;
     Ok(())
 }
 
@@ -363,6 +465,53 @@ async fn bind_stored_object(kms: &KMS, uid: &str) -> KResult<BindOutcome> {
         Some(bound_uid) => return Ok(BindOutcome::Moved(bound_uid)),
         None => {}
     }
+    store_rewrapped(kms, &owm, uid, object, &user).await?;
+    Ok(BindOutcome::Bound)
+}
+
+/// Re-wrap one row wrapped by the server KEK with plain RSA-OAEP (any stored padding other than
+/// `None`), so it is stored as `CKM_RSA_AES_KEY_WRAP`: one last `C_Decrypt`, then the configured
+/// `rsa-aes-key-wrap`.
+async fn rewrap_stored_object(kms: &KMS, uid: &str) -> KResult<BindOutcome> {
+    let Some(owm) = kms.database.retrieve_object(uid).await? else {
+        return Ok(BindOutcome::Unchanged);
+    };
+    let user = UserId::from(kms.params.default_username.as_str());
+    let mut object = owm.object().clone();
+    if !is_wrapped_by_server_kek(kms, &object)
+        || matches!(owm.state(), State::Destroyed | State::Destroyed_Compromised)
+    {
+        return Ok(BindOutcome::Unchanged);
+    }
+    // Already the hybrid form: no HSM call needed.
+    let stored_padding = object
+        .key_block()?
+        .key_wrapping_data
+        .as_ref()
+        .and_then(|data| data.encryption_key_information.as_ref())
+        .and_then(|info| info.cryptographic_parameters.as_ref())
+        .and_then(|parameters| parameters.padding_method);
+    if stored_padding == Some(PaddingMethod::None) {
+        return Ok(BindOutcome::Unchanged);
+    }
+    Box::pin(unwrap(&mut object, kms, &user, true)).await?;
+    if let Some(bound_uid) = take_row_binding(&mut object)
+        && bound_uid != uid
+    {
+        return Ok(BindOutcome::Moved(bound_uid));
+    }
+    store_rewrapped(kms, &owm, uid, object, &user).await?;
+    Ok(BindOutcome::Bound)
+}
+
+/// Wrap `object` again under the server KEK, bound to its row `uid`, and store it atomically.
+async fn store_rewrapped(
+    kms: &KMS,
+    owm: &ObjectWithMetadata,
+    uid: &str,
+    mut object: Object,
+    user: &UserId,
+) -> KResult<()> {
     Box::pin(wrap_and_cache(
         kms,
         &UserId::from(owm.owner()),
@@ -382,8 +531,8 @@ async fn bind_stored_object(kms: &KMS, uid: &str) -> KResult<BindOutcome> {
             AtomicOperation::UpdateObject((uid.to_owned(), object, owm.attributes().clone(), None))
         }
     };
-    kms.database.atomic(&user, &[operation]).await?;
-    Ok(BindOutcome::Bound)
+    kms.database.atomic(user, &[operation]).await?;
+    Ok(())
 }
 
 /// HSM algorithm requested by KMIP parameters; `None` = HSM default (AES-GCM / RSA-OAEP-SHA256).

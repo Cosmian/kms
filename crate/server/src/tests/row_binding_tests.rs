@@ -431,6 +431,7 @@ async fn test_wait_and_bind_waits_for_peer_and_fails_closed() -> KResult<()> {
     let polls = Cell::new(0_usize);
     let scans = Cell::new(0_usize);
     wait_and_bind(
+        "bind-stored-objects",
         Duration::from_secs(5),
         Duration::from_millis(5),
         async || Ok(polls.get() >= 2),
@@ -451,6 +452,7 @@ async fn test_wait_and_bind_waits_for_peer_and_fails_closed() -> KResult<()> {
     //    waiter acquires the lock on the next poll and propagates the failure.
     let polls = Cell::new(0_usize);
     let error = wait_and_bind(
+        "bind-stored-objects",
         Duration::from_secs(5),
         Duration::from_millis(5),
         async || Ok(false),
@@ -472,6 +474,7 @@ async fn test_wait_and_bind_waits_for_peer_and_fails_closed() -> KResult<()> {
 
     // 3. Lock never released before deadline: fails closed with timeout error.
     let timeout_err = wait_and_bind(
+        "bind-stored-objects",
         Duration::from_millis(20),
         Duration::from_millis(5),
         async || Ok(false),
@@ -487,6 +490,7 @@ async fn test_wait_and_bind_waits_for_peer_and_fails_closed() -> KResult<()> {
 
     // 4. An acquired scan that runs longer than `max_wait` must never be cancelled mid-flight.
     wait_and_bind(
+        "bind-stored-objects",
         Duration::from_millis(10),
         Duration::from_millis(5),
         async || Ok(false),

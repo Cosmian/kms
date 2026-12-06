@@ -565,6 +565,9 @@ pub async fn start_kms_server(
     crate::core::wrapping::bind_stored_objects(&kms_server)
         .await
         .context("start KMS server: binding stored objects to their database row")?;
+    crate::core::wrapping::rewrap_with_rsa_aes_key_wrap(&kms_server)
+        .await
+        .context("start KMS server: re-wrapping stored objects with rsa-aes-key-wrap")?;
 
     let cluster_heartbeat_shutdown_tx = cron::spawn_cluster_heartbeat_cron(kms_server.clone());
 

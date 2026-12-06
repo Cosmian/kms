@@ -103,10 +103,7 @@ the HSM remains the protection against that attacker.
 ## Stored format and removal
 
 The stored format `c || wk` does not change: objects wrapped with `rsa-aes-key-wrap` are unwrapped through the transport key
-once it is set, and the setting can be removed again. Objects wrapped with plain RSA-OAEP before `rsa-aes-key-wrap` was enabled
-are still unwrapped by `C_Decrypt`, which returns their key material in clear over the channel. A `ReKey` does not change them (the
-old version keeps its wrapping): export them unwrapped and import them again to wrap the same key material with
-`CKM_RSA_AES_KEY_WRAP`.
+once it is set, and the setting can be removed again. Objects wrapped with plain RSA-OAEP by the same key encryption key before `rsa-aes-key-wrap` was enabled are re-wrapped once, at the first start with the setting: each costs one last `C_Decrypt`, then is stored as `c || wk`. Startup fails if a row cannot be re-wrapped; the row keeps its old wrapping and the next start retries it.
 
 ## Notes for developers
 

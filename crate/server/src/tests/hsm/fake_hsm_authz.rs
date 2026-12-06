@@ -71,7 +71,12 @@ use zeroize::Zeroizing;
 
 use crate::{
     config::ClapConfig,
-    core::{KMS, wrapping::ensure_kek_wrapping},
+    core::{
+        KMS,
+        wrapping::{
+            KEK_RSA_AES_REWRAPPED_PARAM, ensure_kek_wrapping, rewrap_with_rsa_aes_key_wrap,
+        },
+    },
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -1435,6 +1440,89 @@ async fn stored_wrapped(kms: &KMS, uid: &str) -> KResult<Vec<u8>> {
         .await?
         .ok_or_else(|| KmsError::ItemNotFound(uid.to_owned()))?;
     Ok(wrapped_block(owm.object().key_block()?)?.to_vec())
+}
+
+/// Padding of the stored key wrapping data of `uid`.
+async fn stored_padding(kms: &KMS, uid: &str) -> KResult<Option<PaddingMethod>> {
+    let owm = kms
+        .database
+        .retrieve_object_arc(uid)
+        .await?
+        .ok_or_else(|| KmsError::ItemNotFound(uid.to_owned()))?;
+    Ok(owm
+        .object()
+        .key_block()?
+        .key_wrapping_data
+        .as_ref()
+        .and_then(|data| data.encryption_key_information.as_ref())
+        .and_then(|info| info.cryptographic_parameters.as_ref())
+        .and_then(|parameters| parameters.padding_method))
+}
+
+/// Switching an HSM RSA KEK from `rsa-oaep` to `rsa-aes-key-wrap`: the next start re-wraps the
+/// plain RSA-OAEP rows once (same key bytes, padding `None`), later starts skip the scan, and
+/// switching back clears the marker.
+#[tokio::test]
+async fn test_rsa_aes_key_wrap_rewraps_plain_oaep_rows_once() -> KResult<()> {
+    let sqlite_path = get_tmp_sqlite_path();
+    let conf = |algorithm: &str| {
+        let mut conf = rsa_aes_key_wrap_conf(true);
+        conf.key_encryption_key_wrapping_algorithm = Some(algorithm.to_owned());
+        conf.db.sqlite_path = sqlite_path.clone();
+        conf
+    };
+    let (kms, _) = kms_with_fake_hsm_handle(conf("rsa-oaep"), false).await?;
+    let uid = create_aes_key(&kms, OUTSIDER).await?;
+    assert_ne!(
+        stored_padding(&kms, &uid).await?,
+        Some(PaddingMethod::None),
+        "plain RSA-OAEP before"
+    );
+    let clear_key = export_unwrapped_bytes(&kms, OUTSIDER, &uid).await?;
+    rewrap_with_rsa_aes_key_wrap(&kms).await?;
+    assert_eq!(
+        kms.database
+            .get_parameter(KEK_RSA_AES_REWRAPPED_PARAM)
+            .await?,
+        None
+    );
+    drop(kms);
+
+    let (kms, hsm) = kms_with_fake_hsm_handle(conf("rsa-aes-key-wrap"), false).await?;
+    rewrap_with_rsa_aes_key_wrap(&kms).await?;
+    assert_eq!(stored_padding(&kms, &uid).await?, Some(PaddingMethod::None));
+    assert!(stored_wrapped(&kms, &uid).await?.len() > 256, "c ‖ wk");
+    assert_eq!(
+        export_unwrapped_bytes(&kms, OUTSIDER, &uid).await?,
+        clear_key
+    );
+    assert_eq!(
+        kms.database
+            .get_parameter(KEK_RSA_AES_REWRAPPED_PARAM)
+            .await?
+            .as_deref(),
+        Some(HSM_RSA_KEK)
+    );
+    let decrypts = hsm.decrypt_calls.load(Ordering::SeqCst);
+    rewrap_with_rsa_aes_key_wrap(&kms).await?;
+    assert_eq!(
+        hsm.decrypt_calls.load(Ordering::SeqCst),
+        decrypts,
+        "the marker skips the scan"
+    );
+    drop(kms);
+
+    let (kms, _) = kms_with_fake_hsm_handle(conf("rsa-oaep"), false).await?;
+    rewrap_with_rsa_aes_key_wrap(&kms).await?;
+    assert_eq!(
+        kms.database
+            .get_parameter(KEK_RSA_AES_REWRAPPED_PARAM)
+            .await?
+            .as_deref(),
+        Some(""),
+        "switching back clears the marker"
+    );
+    Ok(())
 }
 
 /// Standard KMIP (2.1 §4.48, §4.51): Rotate Automatic and Rotate Interval are set by the client
