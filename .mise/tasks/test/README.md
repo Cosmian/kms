@@ -245,13 +245,14 @@ Schema invariants are checked against the running databases, not the location of
 
 ## 3. HSM Backends
 
-**Tasks:** `test:hsm:softhsm2`, `test:hsm:utimaco`, `test:hsm:proteccio`, `test:hsm:crypt2pay`, `test:hsm:luna`, `test:hsm:crypt2pay-simulator`, `test:hsm:idemia-sphere-simulator`
+**Tasks:** `test:hsm:softhsm2`, `test:hsm:kryoptic`, `test:hsm:utimaco`, `test:hsm:proteccio`, `test:hsm:crypt2pay`, `test:hsm:luna`, `test:hsm:crypt2pay-simulator`, `test:hsm:idemia-sphere-simulator`
 **Orchestrator:** `test:hsm`
 **Matrix:** `test:hsm:matrix` (cross-product HSM × DB × variant; Linux includes `crypt2pay-simulator`)
 
 | Task | HSM Model | Platform | DB param |
 |------|-----------|----------|----------|
 | `softhsm2` | SoftHSM2 (software); the server `test_hsm_all` includes keyset rotation (re-key, retirement, all-generation processing; SoftHSM2 stores no key dates, so scheduling is asserted refused) and the `rsa-aes-key-wrap` KEK tests, which skip themselves on SoftHSM2 (no RSA-OAEP `C_Encrypt`/`C_Decrypt`) | All | configurable |
+| `kryoptic` | Kryoptic 1.5.2 (PKCS#11 v3.0 software token built out of tree): loader tests, the server `test_hsm_all` (which includes the `rsa-aes-key-wrap` KEK tests: migration from `rsa-oaep`, ECDH transport key) and the `test_kms_server` HSM vector tests | All | configurable |
 | `utimaco` | Utimaco simulator: loader tests, KMS startup with an HSM KEK and the server keyset rotation test, whose scheduler pass relies on the simulator storing `CKA_START_DATE` / `CKA_END_DATE`, then `test_hsm_rsa_aes_key_wrap_kek` and `test_hsm_rsa_aes_key_wrap_kek_transport` (migration from `rsa-oaep` to `rsa-aes-key-wrap`, AES key creation, ReKey, ECDH transport key) | Linux only | passthrough |
 | `proteccio` | Proteccio | Linux only | passthrough |
 | `crypt2pay` | Crypt2Pay: loader tests, the `C_WrapKey` check of every wrap mechanism the slot offers (`wrap_key_through_hsm_trait`), the server `test_hsm_rsa_aes_key_wrap_kek` (`rsa-aes-key-wrap` HSM RSA KEK: migration of a plain RSA-OAEP row, AES key creation, ReKey, unwrapped cache) and `test_hsm_rsa_aes_key_wrap_kek_transport` (the same with `key_encryption_key_transport_key`: ECDH transport key created through KMIP, startup round-trip probe), and KMS startup with an HSM KEK | Linux only | passthrough |
