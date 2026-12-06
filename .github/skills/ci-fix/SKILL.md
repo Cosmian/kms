@@ -21,7 +21,7 @@ Nightly run set (UTC, all on `develop`): `Nightly Packaging` (`nightly.yml`, 00:
 SINCE=$(GH_PAGER=cat gh run list --repo Cosmian/kms --workflow nightly.yml --branch develop --event schedule --limit 1 --json createdAt --jq '.[0].createdAt')
 BRANCH="fix/nightly-ci-${SINCE%%T*}"
 git fetch origin
-git switch "$BRANCH" 2>/dev/null || git switch -c "$BRANCH" origin/develop
+git switch "$BRANCH" 2>/dev/null || git switch -c --no-track "$BRANCH" origin/develop
 ```
 
 **Step 1 (nightly)** — Select the latest nightly set only, never older nights:
@@ -51,6 +51,8 @@ GH_PAGER=cat gh pr view "$BRANCH" --repo Cosmian/kms --json url ||
 
 - `Packaging` failures: dispatch `nightly.yml`, not `packaging.yml`: it recomputes Nix vendor hashes first (a lock file change in the batch needs that) and pushes `[skip ci]` bot commits to `$BRANCH`. Run `git pull --ff-only` before any further commit.
 - Other scheduled workflows: `gh workflow run <file> --repo Cosmian/kms --ref "$BRANCH"` when the file declares `workflow_dispatch`.
+- The nightly bot commits on `$BRANCH` are `[skip ci]`, so the pull request head ends with no checks: after `git pull --ff-only`, push one real commit (or dispatch `main.yml`) so the required checks attach to a head that has the regenerated hashes.
+- Pull request CI audits npm with `--base` (new advisories only): prove an npm audit fix with `gh workflow run main.yml --repo Cosmian/kms --ref "$BRANCH"`, whose audit runs without `--base`.
 - Find the run with `gh run list --repo Cosmian/kms --workflow <file> --branch "$BRANCH" --event workflow_dispatch --limit 1 --json databaseId`.
 
 The final report (Step 8) lists the nightly runs, the pull request URL and the verification runs.
@@ -62,7 +64,7 @@ BRANCH=$(git branch --show-current)
 HEAD_SHA=$(git rev-parse HEAD)
 ```
 
-Confirm the branch is not `main` or `develop`. Stop and ask for confirmation before direct work on either protected branch. Exception: a rerun-only repair (category **Runner lost / infrastructure**, no commit) is allowed on any branch. Nightly mode (below) starts from develop but commits only on its own fix branch.
+Confirm the branch is not `main` or `develop`. Stop and ask for confirmation before direct work on either protected branch. Exception: a rerun-only repair (category **Runner lost / infrastructure**, no commit) is allowed on any branch. Nightly mode (above) starts from develop but commits only on its own fix branch.
 
 ## Step 1 — Select the run scope
 
