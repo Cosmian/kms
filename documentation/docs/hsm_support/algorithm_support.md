@@ -137,7 +137,7 @@ mechanism the slot offers and opens the result.
 | RSA-OAEP SHA-256 `C_WrapKey` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ | ✅ |
 | RSA-OAEP SHA-1 `C_WrapKey` (non-fips) | ❌ | ✅ | — | ✅ | — | — | ❌ | — | ❌ | — |
 | `CKM_RSA_AES_KEY_WRAP` `C_WrapKey` | ❌ | ❌ | — | ✅ (RSA-2048) | — | — | ❌ | — | ❌ | — |
-| ECDH transport (`CKM_ECDH1_DERIVE`, `CKD_SHA256_KDF`, OAEP `C_UnwrapKey`, `CKM_AES_KEY_WRAP`) | ❌ | — | — | ✅ | — | — | ❌ | — | ❌ | — |
+| ECDH transport (`CKM_ECDH1_DERIVE`, `CKD_SHA256_KDF`, OAEP `C_UnwrapKey`, `CKM_AES_KEY_WRAP`) | ❌ | ✅ | — | ✅ | — | — | ❌ | — | ❌ | — |
 
 - AES-KW and AES-KWP are checked in software against a key of known value. On Crypt2Pay the token refuses
   a known-value key, so only the wrapped size (40 bytes for an AES-256 key) is checked.
@@ -147,7 +147,7 @@ mechanism the slot offers and opens the result.
   the same capability.
 - Crypt2Pay advertises a maximum RSA modulus of 2048 bits for `CKM_RSA_AES_KEY_WRAP` in `C_GetMechanismInfo`: the
   test key pair is RSA-2048. The transport and `rsa-aes-key-wrap` tests (`test_hsm_rsa_aes_key_wrap_kek`,
-  `test_hsm_rsa_aes_key_wrap_kek_transport`) pass against the Crypt2Pay simulator, in FIPS and non-FIPS builds.
+  `test_hsm_rsa_aes_key_wrap_kek_transport`) pass against the Crypt2Pay simulator, in FIPS and non-FIPS builds. They also pass against Kryoptic 1.5.2 (non-FIPS build, including the ECDH transport).
 - SHA-1 variants are refused in FIPS builds.
 - Utimaco also runs `wrap_key_through_hsm_trait` and passes in CI, but the CI log does not record which variants the
   simulator offers: its cells stay —.

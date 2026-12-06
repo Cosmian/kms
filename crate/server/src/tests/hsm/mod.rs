@@ -102,6 +102,14 @@ async fn test_hsm_all() {
     Box::pin(kek_wrap_modes::test_hsm_kek_wrap_modes())
         .await
         .expect("HSM kek_wrap_modes suite failed");
+    info!("HSM: rsa_aes_key_wrap_kek (and its migration from rsa-oaep)");
+    Box::pin(kek_rsa_aes_key_wrap::test_rsa_aes_key_wrap_kek(false))
+        .await
+        .expect("HSM rsa-aes-key-wrap KEK failed");
+    info!("HSM: rsa_aes_key_wrap_kek_transport");
+    Box::pin(kek_rsa_aes_key_wrap::test_rsa_aes_key_wrap_kek(true))
+        .await
+        .expect("HSM rsa-aes-key-wrap KEK transport failed");
     info!("HSM: wrapped_secret_data");
     Box::pin(secret_data_dek::test_wrapped_secret_data())
         .await
@@ -228,7 +236,8 @@ async fn test_hsm_ssh_ca() {
     Box::pin(ssh_ca::test_hsm_ssh_ca()).await.unwrap();
 }
 
-/// `rsa-aes-key-wrap` HSM RSA KEK, standalone (`mise run test:hsm:crypt2pay`).
+/// `rsa-aes-key-wrap` HSM RSA KEK, standalone (`Crypt2Pay` and Utimaco tasks; also part of
+/// `test_hsm_all`).
 #[tokio::test]
 #[ignore = "Requires a working HSM setup"]
 async fn test_hsm_rsa_aes_key_wrap_kek() -> KResult<()> {
@@ -237,8 +246,9 @@ async fn test_hsm_rsa_aes_key_wrap_kek() -> KResult<()> {
 }
 
 /// `rsa-aes-key-wrap` HSM RSA KEK with `key_encryption_key_transport_key` (ECDH transport of the
-/// `CKM_RSA_AES_KEY_WRAP` value): needs `CKM_ECDH1_DERIVE` with `CKD_SHA256_KDF`, which
-/// `SoftHSM2` lacks (`mise run test:hsm:crypt2pay`).
+/// `CKM_RSA_AES_KEY_WRAP` value): needs `CKM_ECDH1_DERIVE` with `CKD_SHA256_KDF`; skipped where
+/// `kek_rsa_aes_key_wrap::skip_reason` says so (`Crypt2Pay` and Utimaco tasks; also part of
+/// `test_hsm_all`).
 #[tokio::test]
 #[ignore = "Requires a working HSM setup"]
 async fn test_hsm_rsa_aes_key_wrap_kek_transport() -> KResult<()> {
