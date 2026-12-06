@@ -21,10 +21,6 @@ returned by the HSM at each unwrap. The transport key removes both transits:
   and an ephemeral key of the KMS, and returns `T` wrapped under `K`. Only the KMS, which holds the ephemeral private key,
   derives `K` again.
 
-The Rust calls of a creation and of the first use that follows, with the HSM calls they trigger:
-
-![Creating a KMS key that never transits in clear between HSM and KMS: the Rust calls](diagrams/hsm_kek_transport_key_create-calls.svg)
-
 ## Requirements
 
 | Requirement | Detail |
@@ -111,3 +107,13 @@ once it is set, and the setting can be removed again. Objects wrapped with plain
 are still unwrapped by `C_Decrypt`, which returns their key material in clear over the channel. A `ReKey` does not change them (the
 old version keeps its wrapping): export them unwrapped and import them again to wrap the same key material with
 `CKM_RSA_AES_KEY_WRAP`.
+
+## Notes for developers
+
+The Rust calls of a creation and of the first use that follows, with the HSM calls they trigger:
+
+![Creating a KMS key that never transits in clear between HSM and KMS: the Rust calls](diagrams/hsm_kek_transport_key_create-calls.svg)
+
+The PKCS#11 calls of the HSM re-wrap at a cache miss (`crate/hsm/base_hsm/src/session/ecdh_rewrap.rs`):
+
+![PKCS#11 calls of the transport re-wrap](diagrams/hsm_kek_transport_key_pkcs11-calls.svg)

@@ -17,10 +17,6 @@ identifier of the HSM key.
 
 The user creating the key must be the [HSM admin](hsm_operations.md#hsm-admin) or have been granted the `Encrypt` operation on the HSM key.
 
-The Rust calls behind a creation with a plain HSM key encryption key, and behind the first use that follows:
-
-![Creating a KMS key wrapped by an HSM key: the Rust calls](diagrams/hsm_wrapped_keys_create-wrapped-calls.svg)
-
 !!! note Server-level `key_encryption_key` is accessible to all users
     When the server is configured with a `key_encryption_key` (see [Automatically using the server configuration](#automatically-using-the-server-configuration)),
     that KEK is a shared server resource and can be used as a wrapping key by **any authenticated user**, not just
@@ -199,3 +195,9 @@ using the `unwrapped_cache_max_age` setting. The default is 15 minutes.
 When HSM keys wrap objects, a long expiration time reduces the number of calls made to the HSM to unwrap the object.
 However, increasing the cache time will increase the memory the KMS server uses and expose the key in clear text
 in the memory for a longer time.
+
+## Notes for developers
+
+The Rust calls behind a creation with a plain HSM key encryption key, and behind the first use that follows:
+
+![Creating a KMS key wrapped by an HSM key: the Rust calls](diagrams/hsm_wrapped_keys_create-wrapped-calls.svg)

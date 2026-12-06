@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1146" viewBox="0 0 820 1146" role="img" aria-labelledby="t d" class="d">
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1162" viewBox="0 0 820 1162" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">Creating a KMS key that never transits in clear between HSM and KMS: the Rust calls</title>
   <desc id="d">With rsa-aes-key-wrap and a transport key, wrap_using_crypto_oracle encrypts a random value with the KEK public key in the KMS and wraps the key with it. At unwrap, recover_transport_value gets the value back from the HSM wrapped under an ECDH key through CryptoOracle::rewrap_under_ecdh.</desc>
@@ -74,10 +74,10 @@
     </symbol>
   </defs>
   <g id="zones">
-    <line class="life" x1="730" y1="68" x2="730" y2="1134"/>
-    <line class="life" x1="550" y1="68" x2="550" y2="1134"/>
-    <line class="life" x1="330" y1="68" x2="330" y2="1134"/>
-    <line class="life" x1="110" y1="68" x2="110" y2="1134"/>
+    <line class="life" x1="730" y1="68" x2="730" y2="1150"/>
+    <line class="life" x1="550" y1="68" x2="550" y2="1150"/>
+    <line class="life" x1="330" y1="68" x2="330" y2="1150"/>
+    <line class="life" x1="110" y1="68" x2="110" y2="1150"/>
     <line class="phase" x1="16" y1="104" x2="804" y2="104"/>
     <rect class="pill" x="16" y="93" width="323.4" height="22" rx="11"/>
     <line class="phase" x1="16" y1="712" x2="804" y2="712"/>
@@ -96,8 +96,8 @@
     <path class="edge ret" d="M330 676H110" marker-end="url(#ah-open)"/>
     <path class="edge" d="M330 768H366Q374 768 374 776V784Q374 792 366 792H330" marker-end="url(#ah)"/>
     <path class="edge" d="M330 844H730" marker-end="url(#ah)"/>
-    <path class="edge ret" d="M730 958H330" marker-end="url(#ah-open)"/>
-    <path class="edge" d="M330 1010H366Q374 1010 374 1018V1026Q374 1034 366 1034H330" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M730 974H330" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M330 1026H366Q374 1026 374 1034V1042Q374 1050 366 1050H330" marker-end="url(#ah)"/>
   </g>
   <g id="nodes">
     <rect x="45" y="16" width="130" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
@@ -112,8 +112,8 @@
     <rect x="665" y="16" width="130" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
     <rect x="665" y="16" width="130" height="4" fill="#37474f" clip-path="url(#c4)"/>
     <use href="#i-hsm" x="705.6" y="34" width="20" height="20"/>
-    <rect x="300" y="868" width="480" height="44" rx="6" class="note" stroke-width="1.2"/>
-    <rect x="40" y="1074" width="740" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="300" y="868" width="480" height="60" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="40" y="1090" width="740" height="44" rx="6" class="note" stroke-width="1.2"/>
   </g>
   <g id="labels">
     <text class="t" x="123" y="47" text-anchor="middle">ckms</text>
@@ -168,15 +168,16 @@
     <text class="num" x="308" y="848" text-anchor="middle">12</text>
     <text class="s" x="540" y="887" text-anchor="middle">Session::rewrap_rsa_oaep_under_ecdh(): C_UnwrapKey (RSA-OAEP),</text>
     <text class="s" x="540" y="903" text-anchor="middle">C_DeriveKey (ECDH), C_WrapKey (CKM_AES_KEY_WRAP)</text>
-    <text class="lbl" x="530" y="950" text-anchor="middle">T wrapped under K</text>
-    <circle cx="752" cy="958" r="10" fill="#f14611"/>
-    <text class="num" x="752" y="962" text-anchor="middle">13</text>
-    <text class="lbl" x="386" y="1018">Derive K, open T,</text>
-    <text class="lbl" x="386" y="1034">rfc5649_unwrap(): the key,</text>
-    <circle cx="308" cy="1010" r="10" fill="#f14611"/>
-    <text class="num" x="308" y="1014" text-anchor="middle">14</text>
-    <text class="lbl" x="386" y="1050">then cache it</text>
-    <text class="s" x="410" y="1093" text-anchor="middle">Neither the key nor T crosses the KMS-HSM channel in clear. Sent to the HSM: c and a public point.</text>
-    <text class="s" x="410" y="1109" text-anchor="middle">Returned by the HSM: T wrapped under a key only the KMS derives.</text>
+    <text class="s" x="540" y="919" text-anchor="middle">See the PKCS#11 calls diagram</text>
+    <text class="lbl" x="530" y="966" text-anchor="middle">T wrapped under K</text>
+    <circle cx="752" cy="974" r="10" fill="#f14611"/>
+    <text class="num" x="752" y="978" text-anchor="middle">13</text>
+    <text class="lbl" x="386" y="1034">x963_kdf_sha256(): K,</text>
+    <text class="lbl" x="386" y="1050">rfc3394_unwrap(): T,</text>
+    <circle cx="308" cy="1026" r="10" fill="#f14611"/>
+    <text class="num" x="308" y="1030" text-anchor="middle">14</text>
+    <text class="lbl" x="386" y="1066">rfc5649_unwrap(): the key, cached</text>
+    <text class="s" x="410" y="1109" text-anchor="middle">Neither the key nor T crosses the KMS-HSM channel in clear. Sent to the HSM: c and a public point.</text>
+    <text class="s" x="410" y="1125" text-anchor="middle">Returned by the HSM: T wrapped under a key only the KMS derives.</text>
   </g>
 </svg>
