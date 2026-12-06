@@ -125,8 +125,8 @@ Legend:
 
 These mechanisms move a key out of, or protect a key with, the HSM: the export of a sensitive HSM
 key by `C_WrapKey` ([HSM keys & operations](hsm_kmip_operations.md#get---export)), a software AES or
-RSA key wrapped by an HSM key encryption key, and the ECDH transport key
-(`key_encryption_key_transport_key`, see [KEK transport key](hsm_kek_transport_key.md)).
+RSA key wrapped by an HSM key encryption key, and the `ecdh-aes-key-wrap` key encryption key
+(see [ECDH key encryption key](hsm_ecdh_kek.md)).
 `wrap_key_through_hsm_trait` (`crate/hsm/base_hsm/src/tests_shared.rs`) wraps an extractable AES-256 key with every
 mechanism the slot offers and opens the result.
 
@@ -137,17 +137,18 @@ mechanism the slot offers and opens the result.
 | RSA-OAEP SHA-256 `C_WrapKey` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ | ✅ |
 | RSA-OAEP SHA-1 `C_WrapKey` (non-fips) | ❌ | ✅ | — | ✅ | — | — | ❌ | — | ❌ | — |
 | `CKM_RSA_AES_KEY_WRAP` `C_WrapKey` | ❌ | ❌ | — | ✅ (RSA-2048) | — | — | ❌ | — | ❌ | — |
-| ECDH transport (`CKM_ECDH1_DERIVE`, `CKD_SHA256_KDF`, OAEP `C_UnwrapKey`, `CKM_AES_KEY_WRAP`) | ❌ | ✅ | — | ✅ | — | — | ❌ | — | ❌ | — |
+| ECDH key encryption key (`CKM_ECDH1_DERIVE` + `CKD_SHA256_KDF`, extractable derived key, `CKM_AES_KEY_WRAP`) | ❌ | ✅ | — | ✅ | — | — | — | — | — | — |
 
 - AES-KW and AES-KWP are checked in software against a key of known value. On Crypt2Pay the token refuses
   a known-value key, so only the wrapped size (40 bytes for an AES-256 key) is checked.
 - Kryoptic 1.5.2 does not list `CKM_RSA_AES_KEY_WRAP`; SoftHSM2 lists it but rejects the OAEP parameters it carries
   (`CKR_ARGUMENTS_BAD`), like direct OAEP, so the KMS refuses it up front where `rsa.supports_oaep_key_wrap` is false
-  (SoftHSM2, GCP Cloud HSM, SmartCard HSM). The ECDH transport recovers its value with an OAEP `C_UnwrapKey`, so it needs
-  the same capability.
+  (SoftHSM2, GCP Cloud HSM, SmartCard HSM).
+- The `ecdh-aes-key-wrap` key encryption key (`test_hsm_ecdh_kek`) passes against the real Crypt2Pay HSM (FIPS and non-FIPS builds) and Kryoptic 1.5.2 (non-FIPS build). On SoftHSM2
+  the `C_DeriveKey` of the derived AES key fails with `CKR_MECHANISM_PARAM_INVALID`, so the test skips itself there and on the
+  Idemia simulator, which has a SoftHSM2 backend. The other models are not tested.
 - Crypt2Pay advertises a maximum RSA modulus of 2048 bits for `CKM_RSA_AES_KEY_WRAP` in `C_GetMechanismInfo`: the
-  test key pair is RSA-2048. The transport and `rsa-aes-key-wrap` tests (`test_hsm_rsa_aes_key_wrap_kek`,
-  `test_hsm_rsa_aes_key_wrap_kek_transport`) pass against the Crypt2Pay simulator, in FIPS and non-FIPS builds. They also pass against Kryoptic 1.5.2 (non-FIPS build, including the ECDH transport).
+  test key pair is RSA-2048. The `rsa-aes-key-wrap` test (`test_hsm_rsa_aes_key_wrap_kek`) passes against the Crypt2Pay simulator, in FIPS and non-FIPS builds. It also passes against Kryoptic 1.5.2 (non-FIPS build).
 - SHA-1 variants are refused in FIPS builds.
 - Utimaco also runs `wrap_key_through_hsm_trait` and passes in CI, but the CI log does not record which variants the
   simulator offers: its cells stay —.
@@ -196,7 +197,7 @@ HSM-generated IV in FIPS builds. An HSM running in FIPS mode refuses a caller-su
 (`CKR_ACTION_PROHIBITED`), so it requires the FIPS build of the KMS. A library that ignores the IV buffer
 is refused, never used with a zero nonce. Use
 `key_encryption_key_wrapping_algorithm = "aes-key-wrap-padding"` (see
-[HSM operations](hsm_wrapped_keys.md#choosing-the-wrapping-algorithm)) on an HSM that generates
+[HSM operations](hsm_wrapping.md#choosing-the-wrapping-algorithm)) on an HSM that generates
 no GCM IV.
 
 ## Methodology
@@ -242,7 +243,7 @@ no GCM IV.
 ## See also
 
 - [HSM keys & operations](hsm_operations.md) — HSM keys, HSM admins, and the pages on [authorization](hsm_authorization.md),
-  [wrapped keys](hsm_wrapped_keys.md), [KMIP operations](hsm_kmip_operations.md) and [PKCS#11 compatibility](hsm_pkcs11_compatibility.md): KMIP-operation-level mechanism documentation
+  [wrapped keys](hsm_wrapping.md), [KMIP operations](hsm_kmip_operations.md) and [PKCS#11 compatibility](hsm_pkcs11_compatibility.md): KMIP-operation-level mechanism documentation
   (message sizes, CLI examples, delegation details).
 - [Multi-HSM support](multi_hsm.md) — platform support matrix and multi-instance configuration.
 - [SoftHSM2 setup](softhsm2.md) · [Kryoptic setup](kryoptic.md) · [Proteccio setup](proteccio.md) ·

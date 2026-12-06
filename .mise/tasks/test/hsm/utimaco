@@ -48,12 +48,12 @@ HSM_USER_PASSWORD="12345678" cargo test \
   --lib \
   -- --ignored --exact tests::hsm::test_hsm_keyset_rotation
 
-# rsa-aes-key-wrap HSM RSA KEK, its migration from rsa-oaep, and the ECDH transport key.
+# rsa-aes-key-wrap HSM RSA KEK with its migration from rsa-oaep, and the ecdh-aes-key-wrap HSM EC key encryption key.
 HSM_USER_PASSWORD="12345678" cargo test \
   -p cosmian_kms_server \
   ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
   --lib \
-  -- --ignored --exact --test-threads=1 tests::hsm::test_hsm_rsa_aes_key_wrap_kek tests::hsm::test_hsm_rsa_aes_key_wrap_kek_transport
+  -- --ignored --exact --test-threads=1 tests::hsm::test_hsm_rsa_aes_key_wrap_kek tests::hsm::test_hsm_ecdh_kek
 
 # Verify KMS startup with a Utimaco-backed KEK in both configured variants.
 HSM_USER_PASSWORD="12345678" cargo test \

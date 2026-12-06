@@ -37,15 +37,18 @@ use async_trait::async_trait;
 use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EcdhRewrap, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
     HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, InterfaceError, InterfaceResult, KeyMetadata,
-    KeyType, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
+    KeyType, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RsaOaepRewrap, SigningAlgorithm,
+    SigningKeyMetadata,
 };
 use cosmian_logger::debug;
 use pkcs11_sys::{CK_OBJECT_HANDLE, CKF_WRAP, CKM_RSA_AES_KEY_WRAP, CKM_RSA_PKCS_OAEP};
 use zeroize::Zeroizing;
 
 use crate::{
-    AesKeySize, BaseHsm, HError, RsaKeySize, RsaOaepDigest, Session, SessionGuard, SlotManager,
-    base_hsm::aes_key_wrap_mechanism, hsm_capabilities::HsmProvider, session::AES_GMAC_IV_LENGTH,
+    AesKeySize, BaseHsm, HError, RsaKeySize, Session, SessionGuard, SlotManager,
+    base_hsm::aes_key_wrap_mechanism,
+    hsm_capabilities::HsmProvider,
+    session::{AES_GMAC_IV_LENGTH, RsaOaepDigest},
 };
 
 #[cfg(not(feature = "non-fips"))]
@@ -487,9 +490,33 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
     async fn rewrap_under_ecdh(
         &self,
         slot_id: usize,
-        rsa_key_id: &[u8],
         ec_key_id: &[u8],
         request: EcdhRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        let ec_key_id = ec_key_id.to_vec();
+        let encapsulated_point = request.encapsulated_point.to_vec();
+        let encapsulation_info = request.encapsulation_info.to_vec();
+        let peer_point = request.peer_point.to_vec();
+        let shared_info = request.shared_info.to_vec();
+        self.with_session(slot_id, false, move |_, session| {
+            let ec_key = session.get_object_handle(&ec_key_id)?;
+            Ok(session.rewrap_ecdh_derived_key(
+                ec_key,
+                &encapsulated_point,
+                &encapsulation_info,
+                &peer_point,
+                &shared_info,
+            )?)
+        })
+        .await
+    }
+
+    async fn rewrap_rsa_oaep_under_ecdh(
+        &self,
+        slot_id: usize,
+        rsa_key_id: &[u8],
+        ec_key_id: &[u8],
+        request: RsaOaepRewrap<'_>,
     ) -> InterfaceResult<Vec<u8>> {
         let rsa_key_id = rsa_key_id.to_vec();
         let ec_key_id = ec_key_id.to_vec();

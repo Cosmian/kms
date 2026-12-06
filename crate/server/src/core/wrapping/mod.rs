@@ -5,6 +5,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     kmip_objects::Object,
     kmip_types::VendorAttributeValue,
 };
+pub(crate) use ecdh_kek::{ecdh_kek_rsa_oaep_unwrap, is_ecdh_kek};
 pub(crate) use unwrap::{
     authorize_stored_unwrap, authorize_unwrap_with, unwrap_object, unwrap_stored_object,
 };
@@ -17,7 +18,7 @@ pub(crate) use wrap::{
 
 use crate::{core::KMS, error::KmsError, result::KResult};
 
-mod kek_transport;
+mod ecdh_kek;
 mod unwrap;
 mod wrap;
 

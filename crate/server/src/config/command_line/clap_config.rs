@@ -2,9 +2,7 @@ use std::{collections::HashMap, fmt, io::Write as _, path::PathBuf};
 
 use clap::{CommandFactory, Parser, ValueEnum};
 use cosmian_kms_secret_backends::SecretBackendConfig;
-use cosmian_kms_server_database::reexport::{
-    cosmian_kmip::kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN, cosmian_kms_interfaces::ObjectHandle,
-};
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -128,7 +126,6 @@ impl Default for ClapConfig {
             hsm_instances: vec![],
             key_encryption_key: None,
             key_encryption_key_wrapping_algorithm: None,
-            key_encryption_key_transport_key: None,
             default_unwrap_type: None,
             non_revocable_key_id: None,
             roles: RolesConfig::default(),
@@ -151,16 +148,6 @@ impl Default for ClapConfig {
             templates: HashMap::new(),
         }
     }
-}
-
-/// Clap value parser of an HSM key UID (`hsm::<slot>::<id>` or `hsm::<model>::<slot>::<id>`):
-/// a malformed value fails at argument parsing instead of at startup. TOML values bypass it and
-/// are checked by `parse_kek_transport_key`.
-pub fn parse_hsm_key_uid(value: &str) -> Result<String, String> {
-    ObjectHandle::from(value)
-        .hsm_parts()
-        .map(|_| value.to_owned())
-        .map_err(|e| format!("{e}: expected an HSM key UID such as hsm::<slot>::transport"))
 }
 
 #[derive(Parser, Serialize, Deserialize)]
@@ -251,10 +238,14 @@ pub struct ClapConfig {
     /// (NIST SP 800-38F KWP, RFC 5649) or `rsa-oaep` (SHA-256). The AES modes need an AES key
     /// encryption key, `rsa-oaep` an RSA one. Unset: AES-GCM for an HSM AES key, RSA-OAEP
     /// (SHA-256) for an HSM RSA key, AES-KWP for a software AES key, `CKM_RSA_AES_KEY_WRAP` (as
-    /// `rsa-oaep`) for a software RSA key. Startup probing covers HSM AES keys only.
+    /// `rsa-oaep`) for a software RSA key. Startup probing covers HSM AES keys and `ecdh-aes-key-wrap`.
     /// `rsa-aes-key-wrap` (`CKM_RSA_AES_KEY_WRAP`: RSA-OAEP SHA-256 of an ephemeral AES-256 key,
     /// then AES-KWP) needs an RSA key; with an HSM RSA key, the HSM receives only the ephemeral
     /// key, never the wrapped key material.
+    /// `ecdh-aes-key-wrap` needs an HSM EC P-256 key (`CKA_DERIVE`): each object is AES-KWP wrapped
+    /// under a key derived by ECDH between an ephemeral server key and the KEK; the HSM
+    /// re-derives it at unwrap and returns it only AES-KW wrapped under a second ECDH key, so
+    /// neither the key material nor the wrapping key crosses the KMS-HSM channel in clear.
     #[clap(
         verbatim_doc_comment,
         long,
@@ -264,26 +255,11 @@ pub struct ClapConfig {
             "aes-key-wrap",
             "aes-key-wrap-padding",
             "rsa-oaep",
-            "rsa-aes-key-wrap"
+            "rsa-aes-key-wrap",
+            "ecdh-aes-key-wrap"
         ])
     )]
     pub key_encryption_key_wrapping_algorithm: Option<String>,
-
-    /// HSM EC P-256 private key (same HSM slot as `key_encryption_key`, e.g.
-    /// `hsm::<slot>::transport`, public key `<id>_pk`) through which the `rsa-aes-key-wrap`
-    /// transport value travels: the server RSA-OAEP encrypts it locally with the KEK public key,
-    /// and at unwrap the HSM returns it only AES-KW wrapped under an ECDH (ANSI X9.63 SHA-256 KDF)
-    /// key shared with an ephemeral server key, so it never crosses the KMS-HSM channel in clear.
-    /// Optional: accepted only with `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"`,
-    /// which is never the default. Value: an HSM key UID `hsm::<slot>::<id>`.
-    #[clap(
-        verbatim_doc_comment,
-        long,
-        env = "KMS_KEY_ENCRYPTION_KEY_TRANSPORT_KEY",
-        value_parser = parse_hsm_key_uid,
-        requires = "key_encryption_key_wrapping_algorithm"
-    )]
-    pub key_encryption_key_transport_key: Option<String>,
 
     /// Specifies which KMIP object types should be automatically unwrapped when retrieved.
     /// Repeat this option to specify multiple object types
@@ -917,10 +893,6 @@ impl fmt::Debug for ClapConfig {
             "key encryption key wrapping algorithm",
             &self.key_encryption_key_wrapping_algorithm,
         );
-        let x = x.field(
-            "key encryption key transport key",
-            &self.key_encryption_key_transport_key,
-        );
         let x = x.field("default unwrap type", &self.default_unwrap_type);
         let x = x.field("non_revocable_key_id", &self.non_revocable_key_id);
         let x = x.field("privileged_users (deprecated)", &self.privileged_users);
@@ -1037,7 +1009,6 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
 
-    use clap::Parser as _;
     use cosmian_logger::debug;
 
     use super::ClapConfig;
@@ -1207,47 +1178,6 @@ mod tests {
             let without = ClapConfig::load_from_args(["kms", "-c", path]).expect("load");
             assert!(!without.support_bundle);
             cleanup_temp(&file);
-        });
-    }
-
-    #[test]
-    fn key_encryption_key_transport_key_is_an_hsm_uid_and_needs_an_algorithm() {
-        with_clean_env(|| {
-            let ok = ClapConfig::try_parse_from([
-                "kms",
-                "--key-encryption-key-wrapping-algorithm",
-                "rsa-aes-key-wrap",
-                "--key-encryption-key-transport-key",
-                "hsm::1::transport",
-            ])
-            .expect("an HSM UID with rsa-aes-key-wrap parses");
-            assert_eq!(
-                ok.key_encryption_key_transport_key.as_deref(),
-                Some("hsm::1::transport")
-            );
-
-            let err = ClapConfig::try_parse_from([
-                "kms",
-                "--key-encryption-key-wrapping-algorithm",
-                "rsa-aes-key-wrap",
-                "--key-encryption-key-transport-key",
-                "transport",
-            ])
-            .expect_err("a non-HSM UID is rejected");
-            assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation, "{err}");
-            assert!(err.to_string().contains("not an HSM UID"), "{err}");
-
-            let err = ClapConfig::try_parse_from([
-                "kms",
-                "--key-encryption-key-transport-key",
-                "hsm::1::transport",
-            ])
-            .expect_err("the transport key alone is rejected");
-            assert_eq!(
-                err.kind(),
-                clap::error::ErrorKind::MissingRequiredArgument,
-                "{err}"
-            );
         });
     }
 

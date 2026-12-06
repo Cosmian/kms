@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{CryptographicUsageMask, HashingAlgorithm, PaddingMethod, State},
+        kmip_0::kmip_types::{CryptographicUsageMask, PaddingMethod, State},
         kmip_2_1::{
             KmipOperation,
             extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
@@ -25,8 +25,9 @@ use crate::{
         otel_metrics::outcome_label,
         uid_utils::ObjectHandle,
         wrapping::{
-            is_server_kek, is_wrapped_by_server_kek, kek_transport::recover_transport_value,
-            take_row_binding, wrap::requested_hsm_algorithm,
+            ecdh_kek::{ecdh_kek_unwrap, is_ecdh_kek},
+            is_server_kek, is_wrapped_by_server_kek, take_row_binding,
+            wrap::requested_hsm_algorithm,
         },
     },
     error::KmsError,
@@ -385,7 +386,12 @@ async fn unwrap_using_crypto_oracle(
         p.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA)
             && p.padding_method == Some(PaddingMethod::None)
     });
-    let requested = requested_hsm_algorithm(params)?;
+    // ECDH wrapping selects no HSM algorithm: `requested_hsm_algorithm` would refuse it
+    let requested = if is_ecdh_kek(params) {
+        None
+    } else {
+        requested_hsm_algorithm(params)?
+    };
     let lock = kms.crypto_oracles.read().await;
     let crypto_oracle = lock.get(prefix).ok_or_else(|| {
         KmsError::InvalidRequest(format!("Encrypt: unknown crypto oracle prefix: {prefix}"))
@@ -404,22 +410,10 @@ async fn unwrap_using_crypto_oracle(
     } else {
         (wrapped_key.as_slice(), [].as_slice())
     };
-    let transport_key = kms
-        .params
-        .key_wrapping_transport_key
-        .as_deref()
-        .filter(|_| hybrid.is_some() && is_server_kek(kms, unwrapping_key_uid));
-    let plaintext: KResult<_> = if let Some(transport_uid) = transport_key {
-        // the transport value comes back from the HSM only wrapped under an ECDH key
-        recover_transport_value(
-            kms,
-            crypto_oracle.as_ref(),
-            unwrapping_key_uid,
-            transport_uid,
-            hybrid.is_some_and(|p| p.hashing_algorithm != Some(HashingAlgorithm::SHA1)),
-            wrapped_key,
-        )
-        .await
+    let plaintext: KResult<_> = if is_ecdh_kek(params) {
+        // `e_pk ‖ wk`: the HSM re-derives the wrapping value, which comes back only wrapped
+        // under an ECDH key
+        ecdh_kek_unwrap(kms, crypto_oracle.as_ref(), unwrapping_key_uid, wrapped_key).await
     } else {
         match crypto_oracle
             .decrypt(unwrapping_key_uid, wrapped_key, requested.clone(), None)

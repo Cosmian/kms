@@ -19,7 +19,7 @@ use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EcPublicKeyMaterial, EcdhRewrap, EncryptedContent, HSM,
     HsmKeyAlgorithm, HsmKeyPairIds, HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, HsmStore,
     InterfaceError, InterfaceResult, KeyMaterial, KeyMetadata, KeyType, KeyWrapAlgorithm,
-    RsaPublicKeyMaterial, SigningAlgorithm, SigningKeyMetadata,
+    RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata,
 };
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
@@ -97,14 +97,13 @@ const HSM_KEY: &str = "hsm::0::wrapping_key";
 const HSM_KEK: &str = "hsm::0::kek";
 /// RSA-2048 server KEK of the fake HSM.
 const HSM_RSA_KEK: &str = "hsm::0::rsa_kek";
-/// Real RSA-2048 server KEK of the fake HSM (`FakeHsm::with_transport_keys`).
-const TRANSPORT_KEK: &str = "hsm::0::transport_kek";
-const TRANSPORT_KEK_ID: &[u8] = b"transport_kek";
-const TRANSPORT_KEK_PK_ID: &[u8] = b"transport_kek_pk";
-/// Real EC P-256 transport key of the fake HSM (`FakeHsm::with_transport_keys`).
-const TRANSPORT_KEY: &str = "hsm::0::transport";
-const TRANSPORT_KEY_ID: &[u8] = b"transport";
-const TRANSPORT_KEY_PK_ID: &[u8] = b"transport_pk";
+/// EC P-256 `ecdh-aes-key-wrap` server KEK of the fake HSM (`FakeHsm::with_ecdh_kek`).
+const ECDH_KEK: &str = "hsm::0::ecdh_kek";
+const ECDH_KEK_ID: &[u8] = b"ecdh_kek";
+const ECDH_KEK_PK_ID: &[u8] = b"ecdh_kek_pk";
+/// RSA-2048 private key of the fake HSM that decrypts JWE CEKs (`FakeHsm::with_jwe_rsa`).
+const JWE_RSA: &str = "hsm::0::jwe_rsa";
+const JWE_RSA_ID: &[u8] = b"jwe_rsa";
 /// Bare keyset name (= `rotate_name`) of an HSM keyset, and its single member.
 const HSM_KEYSET: &str = "hsm::0::keyset";
 const HSM_KEYSET_MEMBER: &str = "hsm::0::keyset_g1";
@@ -145,16 +144,14 @@ struct FakeHsm {
     wrap_key_calls: AtomicUsize,
     /// Public keys loaded as trusted wrapping keys, by `CKA_ID`.
     trusted: Mutex<HashMap<Vec<u8>, PKey<Public>>>,
-    /// Real keys behind `TRANSPORT_KEK` (RSA) and `TRANSPORT_KEY` (EC P-256), if enabled.
-    transport: Option<TransportKeys>,
+    /// Real EC P-256 key behind `ECDH_KEK`, if enabled.
+    ecdh_kek: Option<PKey<Private>>,
     /// Number of `rewrap_under_ecdh` calls received.
     rewrap_calls: AtomicUsize,
-}
-
-/// Real RSA and EC keys of the fake HSM, for `key_encryption_key_transport_key`.
-struct TransportKeys {
-    rsa: PKey<Private>,
-    ec: PKey<Private>,
+    /// Real RSA key behind `JWE_RSA`, if enabled.
+    jwe_rsa: Option<PKey<Private>>,
+    /// Number of `rewrap_rsa_oaep_under_ecdh` calls received.
+    rsa_rewrap_calls: AtomicUsize,
 }
 
 impl FakeHsm {
@@ -209,61 +206,58 @@ impl FakeHsm {
             last_decrypt_len: AtomicUsize::new(0),
             wrap_key_calls: AtomicUsize::new(0),
             trusted: Mutex::new(HashMap::new()),
-            transport: None,
+            ecdh_kek: None,
             rewrap_calls: AtomicUsize::new(0),
+            jwe_rsa: None,
+            rsa_rewrap_calls: AtomicUsize::new(0),
         }
     }
 
-    /// Add the real RSA-2048 key `TRANSPORT_KEK` (and its `_pk`) and EC P-256 key
-    /// `TRANSPORT_KEY` (and its `_pk`). The RSA entries of `keys` only carry the metadata: the
-    /// fake `decrypt` of the RSA key is not real OAEP, so a call to it fails the unwrap.
-    fn with_transport_keys(mut self) -> KResult<Self> {
-        let rsa = PKey::from_rsa(Rsa::generate(2048)?)?;
+    /// Add a fresh EC P-256 key `ECDH_KEK` (and its `_pk`): a new HSM holding "the same UID"
+    /// with different key material.
+    fn with_ecdh_kek(mut self) -> KResult<Self> {
         let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?;
-        let ec = PKey::from_ec_key(EcKey::generate(&group)?)?;
-        for id in [TRANSPORT_KEK_ID, TRANSPORT_KEK_PK_ID] {
-            self.keys.insert(
-                id.to_vec(),
-                FakeKey {
-                    bytes: Zeroizing::new(vec![6; 256]),
-                    rotate_name: None,
-                    rotate_generation: None,
-                    sensitive: false,
-                },
-            );
-        }
-        self.transport = Some(TransportKeys { rsa, ec });
+        self.ecdh_kek = Some(PKey::from_ec_key(EcKey::generate(&group)?)?);
         Ok(self)
     }
 
-    /// Real public key material of the transport keys, if `object_id` is one of their `_pk`.
-    fn transport_public_key(&self, object_id: &[u8]) -> InterfaceResult<Option<KeyMaterial>> {
-        let Some(transport) = &self.transport else {
+    /// Add an RSA-2048 private key `JWE_RSA` the way a KMS-created sensitive HSM key behaves:
+    /// its material is not exportable. The fake `decrypt` on it is a bitwise NOT, so a
+    /// `C_Decrypt` of a real OAEP block would not yield the CEK.
+    fn with_jwe_rsa(mut self) -> KResult<Self> {
+        self.jwe_rsa = Some(PKey::from_rsa(Rsa::generate(2048)?)?);
+        self.keys.insert(
+            JWE_RSA_ID.to_vec(),
+            FakeKey {
+                bytes: Zeroizing::new(vec![7; 256]),
+                rotate_name: None,
+                rotate_generation: None,
+                sensitive: true,
+            },
+        );
+        Ok(self)
+    }
+
+    /// Real public key material of `ECDH_KEK`, if `object_id` is its `_pk`.
+    fn ecdh_kek_public_key(&self, object_id: &[u8]) -> InterfaceResult<Option<KeyMaterial>> {
+        let Some(kek) = self
+            .ecdh_kek
+            .as_ref()
+            .filter(|_| object_id == ECDH_KEK_PK_ID)
+        else {
             return Ok(None);
         };
         let err = |e: openssl::error::ErrorStack| InterfaceError::Default(e.to_string());
-        Ok(match object_id {
-            TRANSPORT_KEK_PK_ID => {
-                let rsa = transport.rsa.rsa().map_err(err)?;
-                Some(KeyMaterial::RsaPublicKey(RsaPublicKeyMaterial {
-                    modulus: rsa.n().to_vec(),
-                    public_exponent: rsa.e().to_vec(),
-                }))
-            }
-            TRANSPORT_KEY_PK_ID => {
-                let ec = transport.ec.ec_key().map_err(err)?;
-                let mut ctx = BigNumContext::new().map_err(err)?;
-                let q = ec
-                    .public_key()
-                    .to_bytes(ec.group(), PointConversionForm::UNCOMPRESSED, &mut ctx)
-                    .map_err(err)?;
-                Some(KeyMaterial::EcPublicKey(EcPublicKeyMaterial {
-                    curve: EcCurve::P256,
-                    q,
-                }))
-            }
-            _ => None,
-        })
+        let ec = kek.ec_key().map_err(err)?;
+        let mut ctx = BigNumContext::new().map_err(err)?;
+        let q = ec
+            .public_key()
+            .to_bytes(ec.group(), PointConversionForm::UNCOMPRESSED, &mut ctx)
+            .map_err(err)?;
+        Ok(Some(KeyMaterial::EcPublicKey(EcPublicKeyMaterial {
+            curve: EcCurve::P256,
+            q,
+        })))
     }
 
     /// Load `key` as a trusted wrapping key whose `CKA_ID` is `id`.
@@ -282,6 +276,24 @@ fn not_supported<T>() -> InterfaceResult<T> {
 
 fn bitwise_not(data: &[u8]) -> Vec<u8> {
     data.iter().map(|b| !b).collect()
+}
+
+/// Real `CKM_ECDH1_DERIVE` with `CKD_SHA256_KDF` of `kek` and `peer_point`.
+fn fake_ecdh_derive(
+    kek: &PKey<Private>,
+    peer_point: &[u8],
+    shared_info: &[u8],
+) -> InterfaceResult<Zeroizing<Vec<u8>>> {
+    let err = |e: &dyn std::fmt::Display| InterfaceError::Default(e.to_string());
+    let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).map_err(|e| err(&e))?;
+    let mut ctx = BigNumContext::new().map_err(|e| err(&e))?;
+    let point = EcPoint::from_bytes(&group, peer_point, &mut ctx).map_err(|e| err(&e))?;
+    let peer = PKey::from_ec_key(EcKey::from_public_key(&group, &point).map_err(|e| err(&e))?)
+        .map_err(|e| err(&e))?;
+    let mut deriver = Deriver::new(kek).map_err(|e| err(&e))?;
+    deriver.set_peer(&peer).map_err(|e| err(&e))?;
+    let shared_secret = Zeroizing::new(deriver.derive_to_vec().map_err(|e| err(&e))?);
+    x963_kdf_sha256(&shared_secret, shared_info, 32).map_err(|e| err(&e))
 }
 
 #[async_trait]
@@ -329,7 +341,7 @@ impl HSM for FakeHsm {
         _slot_id: usize,
         object_id: &[u8],
     ) -> InterfaceResult<Option<HsmObject>> {
-        if let Some(material) = self.transport_public_key(object_id)? {
+        if let Some(material) = self.ecdh_kek_public_key(object_id)? {
             return Ok(Some(HsmObject::new(
                 material,
                 String::from_utf8_lossy(object_id).into_owned(),
@@ -420,6 +432,9 @@ impl HSM for FakeHsm {
         _slot_id: usize,
         key_id: &[u8],
     ) -> InterfaceResult<Option<KeyType>> {
+        if self.ecdh_kek.is_some() && key_id == ECDH_KEK_ID {
+            return Ok(Some(KeyType::EcPrivateKey));
+        }
         Ok(self.keys.get(key_id).map(|key| key_type(key_id, key)))
     }
 
@@ -428,18 +443,32 @@ impl HSM for FakeHsm {
         _slot_id: usize,
         key_id: &[u8],
     ) -> InterfaceResult<Option<KeyMetadata>> {
-        Ok(self.keys.get(key_id).map(|key| KeyMetadata {
-            key_type: key_type(key_id, key),
-            key_length_in_bits: key.bytes.len() * 8,
-            sensitive: key.sensitive,
-            id: String::from_utf8_lossy(key_id).into_owned(),
-            tags: HashSet::new(),
-            curve: None,
-            start_date: None,
-            end_date: None,
-            rotate_name: key.rotate_name.clone(),
-            rotate_generation: key.rotate_generation,
-            usage: None,
+        let metadata = |key_type, key_length_in_bits, sensitive, rotate_name, rotate_generation| {
+            Some(KeyMetadata {
+                key_type,
+                key_length_in_bits,
+                sensitive,
+                id: String::from_utf8_lossy(key_id).into_owned(),
+                tags: HashSet::new(),
+                curve: None,
+                start_date: None,
+                end_date: None,
+                rotate_name,
+                rotate_generation,
+                usage: None,
+            })
+        };
+        if self.ecdh_kek.is_some() && key_id == ECDH_KEK_ID {
+            return Ok(metadata(KeyType::EcPrivateKey, 256, true, None, None));
+        }
+        Ok(self.keys.get(key_id).and_then(|key| {
+            metadata(
+                key_type(key_id, key),
+                key.bytes.len() * 8,
+                key.sensitive,
+                key.rotate_name.clone(),
+                key.rotate_generation,
+            )
         }))
     }
 
@@ -551,41 +580,52 @@ impl HSM for FakeHsm {
         }
     }
 
-    /// Real `C_UnwrapKey` (RSA-OAEP SHA-256) of the transport value, `CKM_ECDH1_DERIVE` with
-    /// `CKD_SHA256_KDF`, and `C_WrapKey` (`CKM_AES_KEY_WRAP`) with the transport keys.
+    /// Real `CKM_ECDH1_DERIVE` with `CKD_SHA256_KDF` of `T_s` and of the wrapping key, then
+    /// `C_WrapKey` (`CKM_AES_KEY_WRAP`), with the EC key `ECDH_KEK`.
     async fn rewrap_under_ecdh(
         &self,
         _slot_id: usize,
-        rsa_key_id: &[u8],
         ec_key_id: &[u8],
         request: EcdhRewrap<'_>,
     ) -> InterfaceResult<Vec<u8>> {
         self.rewrap_calls.fetch_add(1, Ordering::SeqCst);
-        let transport = self
-            .transport
+        let kek = self
+            .ecdh_kek
             .as_ref()
-            .filter(|_| rsa_key_id == TRANSPORT_KEK_ID && ec_key_id == TRANSPORT_KEY_ID)
+            .filter(|_| ec_key_id == ECDH_KEK_ID)
             .ok_or_else(|| InterfaceError::Default("fake HSM: no such keys".to_owned()))?;
         let err = |e: &dyn std::fmt::Display| InterfaceError::Default(e.to_string());
-        let value = ckm_rsa_pkcs_oaep_key_unwrap(
-            &transport.rsa,
-            HashingAlgorithm::SHA256,
-            HashingAlgorithm::SHA256,
-            None,
-            request.wrapped,
-        )
-        .map_err(|e| err(&e))?;
-        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).map_err(|e| err(&e))?;
-        let mut ctx = BigNumContext::new().map_err(|e| err(&e))?;
-        let point =
-            EcPoint::from_bytes(&group, request.peer_point, &mut ctx).map_err(|e| err(&e))?;
-        let peer = PKey::from_ec_key(EcKey::from_public_key(&group, &point).map_err(|e| err(&e))?)
+        let t = fake_ecdh_derive(kek, request.encapsulated_point, request.encapsulation_info)?;
+        let k = fake_ecdh_derive(kek, request.peer_point, request.shared_info)?;
+        rfc3394_wrap(&t, &k).map_err(|e| err(&e))
+    }
+
+    /// Real RSA-OAEP `C_UnwrapKey` with `JWE_RSA`, then `C_WrapKey` (`CKM_AES_KEY_WRAP`) of the
+    /// result under a key derived by ECDH with `ECDH_KEK`.
+    async fn rewrap_rsa_oaep_under_ecdh(
+        &self,
+        _slot_id: usize,
+        rsa_key_id: &[u8],
+        ec_key_id: &[u8],
+        request: RsaOaepRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        let (Some(rsa), Some(kek)) = (
+            self.jwe_rsa.as_ref().filter(|_| rsa_key_id == JWE_RSA_ID),
+            self.ecdh_kek.as_ref().filter(|_| ec_key_id == ECDH_KEK_ID),
+        ) else {
+            return Err(InterfaceError::Default("fake HSM: no such keys".to_owned()));
+        };
+        self.rsa_rewrap_calls.fetch_add(1, Ordering::SeqCst);
+        let err = |e: &dyn std::fmt::Display| InterfaceError::Default(e.to_string());
+        let hash = if request.oaep_sha256 {
+            HashingAlgorithm::SHA256
+        } else {
+            HashingAlgorithm::SHA1
+        };
+        let cek = ckm_rsa_pkcs_oaep_key_unwrap(rsa, hash, hash, None, request.wrapped)
             .map_err(|e| err(&e))?;
-        let mut deriver = Deriver::new(&transport.ec).map_err(|e| err(&e))?;
-        deriver.set_peer(&peer).map_err(|e| err(&e))?;
-        let shared_secret = deriver.derive_to_vec().map_err(|e| err(&e))?;
-        let key = x963_kdf_sha256(&shared_secret, request.shared_info, 32).map_err(|e| err(&e))?;
-        rfc3394_wrap(&value, &key).map_err(|e| err(&e))
+        let k = fake_ecdh_derive(kek, request.peer_point, request.shared_info)?;
+        rfc3394_wrap(&cek, &k).map_err(|e| err(&e))
     }
 
     fn hsm_lib(&self) -> Option<&dyn std::any::Any> {
@@ -1305,6 +1345,15 @@ fn rsa_aes_key_wrap_conf(disable_unwrapped_cache: bool) -> ClapConfig {
     conf
 }
 
+/// Server config: HSM EC KEK wrapping with `ecdh-aes-key-wrap`, without the unwrapped cache.
+fn ecdh_kek_conf() -> ClapConfig {
+    let mut conf = https_clap_config();
+    conf.key_encryption_key = Some(ECDH_KEK.to_owned());
+    conf.key_encryption_key_wrapping_algorithm = Some("ecdh-aes-key-wrap".to_owned());
+    conf.db.disable_unwrapped_cache = true;
+    conf
+}
+
 /// `Create` a 256-bit AES key with a generated UID, as `user`.
 async fn create_aes_key(kms: &KMS, user: &str) -> KResult<String> {
     let request = symmetric_key_create_request(
@@ -1457,6 +1506,23 @@ async fn stored_padding(kms: &KMS, uid: &str) -> KResult<Option<PaddingMethod>> 
         .and_then(|data| data.encryption_key_information.as_ref())
         .and_then(|info| info.cryptographic_parameters.as_ref())
         .and_then(|parameters| parameters.padding_method))
+}
+
+/// Algorithm of the stored key wrapping data of `uid`.
+async fn stored_algorithm(kms: &KMS, uid: &str) -> KResult<Option<CryptographicAlgorithm>> {
+    let owm = kms
+        .database
+        .retrieve_object_arc(uid)
+        .await?
+        .ok_or_else(|| KmsError::ItemNotFound(uid.to_owned()))?;
+    Ok(owm
+        .object()
+        .key_block()?
+        .key_wrapping_data
+        .as_ref()
+        .and_then(|data| data.encryption_key_information.as_ref())
+        .and_then(|info| info.cryptographic_parameters.as_ref())
+        .and_then(|parameters| parameters.cryptographic_algorithm))
 }
 
 /// Switching an HSM RSA KEK from `rsa-oaep` to `rsa-aes-key-wrap`: the next start re-wraps the
@@ -1631,23 +1697,15 @@ async fn test_kek_creation_rotation_and_cache_miss() -> KResult<()> {
     Ok(())
 }
 
-/// `key_encryption_key_transport_key`: the server RSA-OAEP encrypts the transport value itself
-/// (the stored block opens with the real KEK private key, which the fake `encrypt` would not
-/// produce), and every unwrap gets it back through `rewrap_under_ecdh`, never through `decrypt`.
+/// `ecdh-aes-key-wrap`: neither the key material nor `T` is sent to the HSM. `FakeHsm::new(true)`
+/// makes every HSM `encrypt` fail, so a `C_Encrypt` of anything would break the test; every unwrap
+/// goes through `rewrap_under_ecdh`, never through `decrypt`.
 #[tokio::test]
-async fn test_kek_transport_key_keeps_the_transport_value_off_the_hsm_channel() -> KResult<()> {
-    let mut conf = rsa_aes_key_wrap_conf(true);
-    conf.key_encryption_key = Some(TRANSPORT_KEK.to_owned());
-    conf.key_encryption_key_transport_key = Some(TRANSPORT_KEY.to_owned());
+async fn test_ecdh_kek_sends_neither_key_material_nor_t_to_the_hsm() -> KResult<()> {
     let (kms, hsm) =
-        kms_with_given_fake_hsm(conf, FakeHsm::new(false).with_transport_keys()?).await?;
-    let transport_rsa = &hsm
-        .transport
-        .as_ref()
-        .ok_or_else(|| KmsError::ServerError("transport keys".to_owned()))?
-        .rsa;
+        kms_with_given_fake_hsm(ecdh_kek_conf(), FakeHsm::new(true).with_ecdh_kek()?).await?;
 
-    // the startup probe makes one transport round trip
+    // the startup probe makes one wrap and one HSM unwrap
     ensure_kek_wrapping(&kms).await?;
     assert_eq!(hsm.rewrap_calls.load(Ordering::SeqCst), 1);
     let uid = create_aes_key(&kms, OUTSIDER).await?;
@@ -1663,18 +1721,18 @@ async fn test_kek_transport_key_keeps_the_transport_value_off_the_hsm_channel() 
         .unique_identifier
         .to_string();
     for uid in [&uid, &rekeyed] {
+        assert_eq!(
+            stored_algorithm(&kms, uid).await?,
+            Some(CryptographicAlgorithm::ECDH),
+            "{uid}"
+        );
         let stored = stored_wrapped(&kms, uid).await?;
-        let c = stored
-            .get(..256)
-            .ok_or_else(|| KmsError::ServerError("stored value too short".to_owned()))?;
-        let transport_value = ckm_rsa_pkcs_oaep_key_unwrap(
-            transport_rsa,
-            HashingAlgorithm::SHA256,
-            HashingAlgorithm::SHA256,
-            None,
-            c,
-        )?;
-        assert_eq!(transport_value.len(), 32, "{uid}");
+        assert_eq!(
+            stored.first(),
+            Some(&0x04),
+            "{uid}: e_pk is an uncompressed point"
+        );
+        assert!(stored.len() > 65 + 40, "{uid}: e_pk ‖ wk");
     }
     // the unwrapped cache is disabled: each use unwraps through the HSM
     assert_eq!(
@@ -1682,34 +1740,56 @@ async fn test_kek_transport_key_keeps_the_transport_value_off_the_hsm_channel() 
         32
     );
     encrypt(&kms, OUTSIDER, &rekeyed).await?;
-    assert!(hsm.rewrap_calls.load(Ordering::SeqCst) >= 2);
+    assert!(hsm.rewrap_calls.load(Ordering::SeqCst) >= 3);
     assert_eq!(hsm.decrypt_calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
-/// A transport key the HSM cannot use (here: absent) fails closed: the startup probe refuses to
-/// start, and an unwrap errors instead of falling back to a plain `decrypt` of the transport value.
+/// The KEK is the HSM EC key, not a KMS secret: a restarted KMS (new process, empty cache, new
+/// ephemeral keys) unwraps an old row through the same HSM key, and a row wrapped under another HSM
+/// key of the same UID fails closed instead of falling back to a plain `decrypt`.
 #[tokio::test]
-async fn test_kek_transport_key_failure_does_not_fall_back_to_decrypt() -> KResult<()> {
-    let mut conf = rsa_aes_key_wrap_conf(true);
-    conf.key_encryption_key = Some(TRANSPORT_KEK.to_owned());
-    conf.key_encryption_key_transport_key = Some("hsm::0::missing_transport".to_owned());
-    let (kms, hsm) =
-        kms_with_given_fake_hsm(conf, FakeHsm::new(false).with_transport_keys()?).await?;
-    let refused = ensure_kek_wrapping(&kms).await;
-    assert!(
-        refused
-            .as_ref()
-            .is_err_and(|e| e.to_string().contains("key_encryption_key_transport_key")),
-        "{refused:?}"
-    );
-    // the wrap side needs only the KEK public key; the unwrap side must fail closed
+async fn test_ecdh_kek_survives_a_restart_and_fails_closed_on_another_hsm_key() -> KResult<()> {
+    let sqlite_path = get_tmp_sqlite_path();
+    let conf = || {
+        let mut conf = ecdh_kek_conf();
+        conf.db.sqlite_path = sqlite_path.clone();
+        conf
+    };
+    let (kms, first) =
+        kms_with_given_fake_hsm(conf(), FakeHsm::new(false).with_ecdh_kek()?).await?;
     let uid = create_aes_key(&kms, OUTSIDER).await?;
-    let unwrap_error = encrypt(&kms, OUTSIDER, &uid).await.unwrap_err();
-    assert!(
-        unwrap_error.to_string().contains("missing_transport"),
-        "the transport path must be the one failing: {unwrap_error}"
+    let clear_key = export_unwrapped_bytes(&kms, OUTSIDER, &uid).await?;
+    drop(kms);
+
+    // restart against the same HSM key: the stored `e_pk` is all the HSM needs to re-derive `T`
+    let same_key = FakeHsm {
+        ecdh_kek: first.ecdh_kek.clone(),
+        ..FakeHsm::new(false)
+    };
+    let (kms, hsm) = kms_with_given_fake_hsm(conf(), same_key).await?;
+    ensure_kek_wrapping(&kms).await?;
+    assert_eq!(
+        export_unwrapped_bytes(&kms, OUTSIDER, &uid).await?,
+        clear_key
     );
+    assert_eq!(
+        hsm.rewrap_calls.load(Ordering::SeqCst),
+        2,
+        "probe, then the old row"
+    );
+    drop(kms);
+
+    // a new HSM holds another EC key under the same UID: the probe uses the new key and passes
+    let (kms, hsm) = kms_with_given_fake_hsm(conf(), FakeHsm::new(false).with_ecdh_kek()?).await?;
+    ensure_kek_wrapping(&kms).await?;
+    let probe_calls = hsm.rewrap_calls.load(Ordering::SeqCst);
+    assert_eq!(probe_calls, 1);
+    // the HSM re-derives a value under the new key: the AES-KWP integrity check refuses it
+    export_unwrapped_bytes(&kms, OUTSIDER, &uid)
+        .await
+        .unwrap_err();
+    assert_eq!(hsm.rewrap_calls.load(Ordering::SeqCst), probe_calls + 1);
     assert_eq!(hsm.decrypt_calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
@@ -1987,5 +2067,82 @@ async fn import_active_aes(kms: &KMS, uid: &str, wrapped: Object) -> KResult<()>
         object: wrapped,
     };
     kms.import(import, &UserId::from(ADMIN)).await?;
+    Ok(())
+}
+
+/// BPCE JOSE scenarios 1 and 2 on a KMS configured with `ecdh-aes-key-wrap`: every stored key,
+/// public ones included, is KEK-wrapped, and the HSM RSA private key only releases a JWE CEK
+/// wrapped under an ECDH-derived key, never through `C_Decrypt`.
+#[tokio::test]
+async fn test_ecdh_kek_jose_scenarios() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::{
+        cosmian_kmip::kmip_2_1::requests::import_object_request,
+        cosmian_kms_crypto::openssl::openssl_public_key_to_kmip,
+    };
+
+    use crate::tests::{hsm::bpce_jose, test_utils};
+
+    // unauthenticated requests run as the default user, which also owns the JWKS keys
+    const USER: &str = "admin";
+    let (kms, hsm) = kms_with_given_fake_hsm(
+        ecdh_kek_conf(),
+        FakeHsm::new(false).with_ecdh_kek()?.with_jwe_rsa()?,
+    )
+    .await?;
+    ensure_kek_wrapping(&kms).await?;
+    let app = test_utils::test_app_with_kms(kms.clone(), None).await;
+
+    // ── Scenario 1: Kpub_Estreem imported, CEK = KMS key Ksym wrapped under it ──
+    let estreem_kid = bpce_jose::scenario_1(&app, &kms, USER).await?;
+    assert_eq!(
+        stored_algorithm(&kms, &estreem_kid).await?,
+        Some(CryptographicAlgorithm::ECDH),
+        "the imported public key is KEK-wrapped"
+    );
+
+    // ── Scenario 2: Kpub_id (DB copy of the HSM public key) published and decrypted by the HSM ──
+    grant(&kms, JWE_RSA, USER, KmipOperation::Decrypt).await?;
+    let hsm_rsa = hsm
+        .jwe_rsa
+        .as_ref()
+        .ok_or_else(|| KmsError::Default("fake HSM without JWE_RSA".to_owned()))?;
+    let public_key = PKey::public_key_from_der(&hsm_rsa.public_key_to_der()?)?;
+    let object = openssl_public_key_to_kmip(
+        &public_key,
+        KeyFormatType::PKCS8,
+        Some(CryptographicUsageMask::Encrypt),
+    )?;
+    let mut attributes = object.attributes().cloned().unwrap_or_default();
+    attributes.set_link(
+        LinkType::PrivateKeyLink,
+        LinkedObjectIdentifier::TextString(JWE_RSA.to_owned()),
+    );
+    let kpub_id = format!("kpub-{}", Uuid::new_v4());
+    kms.import(
+        import_object_request(
+            VENDOR_ID_COSMIAN,
+            Some(kpub_id.clone()),
+            object,
+            Some(attributes),
+            false,
+            false,
+            ["jwks"],
+        )?,
+        &UserId::from(USER),
+    )
+    .await?;
+    assert_eq!(
+        stored_algorithm(&kms, &kpub_id).await?,
+        Some(CryptographicAlgorithm::ECDH)
+    );
+    bpce_jose::scenario_2(&app, &kms, &kpub_id, &public_key).await?;
+    // the unwrapped cache (which also holds CEKs) is disabled: one HSM call per decrypt request,
+    // the valid one and the tampered one
+    assert_eq!(hsm.rsa_rewrap_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        hsm.decrypt_calls.load(Ordering::SeqCst),
+        0,
+        "the CEK must not come out of the HSM through C_Decrypt"
+    );
     Ok(())
 }

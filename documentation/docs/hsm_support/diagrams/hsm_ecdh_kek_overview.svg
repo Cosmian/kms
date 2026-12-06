@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="438" viewBox="0 0 820 438" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
-  <title id="t">Transport key: where each value lives and what crosses the KMS-HSM channel</title>
-  <desc id="d">At wrap, the KMS draws a value T, encrypts it with the KEK public key and stores it in the database. At a cache miss, the KMS sends the encrypted value and an ephemeral public key to the HSM, which returns T wrapped under an ECDH-derived key. T never crosses the channel in clear.</desc>
+  <title id="t">ECDH key encryption key: where each value lives and what crosses the KMS-HSM channel</title>
+  <desc id="d">At wrap, the KMS derives T from an ephemeral key and the public key kek_pk of the HSM EC key encryption key, wraps the object under T and stores the ephemeral public point with it. At a cache miss, the KMS sends that point and a second ephemeral public key to the HSM, which returns T wrapped under an ECDH-derived key. Neither the key nor T crosses the channel in clear.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -69,36 +69,32 @@
     <rect x="520" y="56" width="268" height="64" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
     <use href="#i-key" x="534" y="68" width="20" height="20"/>
     <rect x="520" y="136" width="268" height="64" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
-    <use href="#i-key" x="534" y="148" width="20" height="20"/>
-    <rect x="520" y="216" width="268" height="64" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
     <rect x="32" y="350" width="268" height="64" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
     <use href="#i-db" x="46" y="362" width="20" height="20"/>
-    <rect x="330" y="60" width="160" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.2"/>
-    <rect x="319.5" y="140" width="181" height="20" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
-    <rect x="343.5" y="220" width="133" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.2"/>
-    <rect x="207.5" y="323" width="105" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.2"/>
+    <rect x="343.5" y="60" width="133" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.2"/>
+    <rect x="333" y="140" width="154" height="20" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="357.5" y="216" width="105" height="28" rx="14" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.2"/>
+    <rect x="200.5" y="323" width="119" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.2"/>
   </g>
   <g id="labels">
     <text class="zl" x="30" y="42" fill="#f14611">EVIDEN KMS</text>
     <text class="zl" x="518" y="42" fill="#37474f">HSM (ONE SLOT)</text>
-    <text class="t" x="46" y="83">Random value T</text>
-    <text class="s" x="46" y="106">drawn at wrap, never stored</text>
-    <text class="t" x="46" y="163">Ephemeral P-256 key pair</text>
+    <text class="t" x="46" y="83">Ephemeral e, e_pk</text>
+    <text class="s" x="46" y="106">one per wrapped object</text>
+    <text class="t" x="46" y="163">eph, eph_pk (P-256)</text>
     <text class="s" x="46" y="186">one per unwrap, memory only</text>
     <text class="t" x="72" y="243">Unwrapped cache</text>
     <text class="s" x="46" y="266">the clear key, memory only</text>
-    <text class="t" x="560" y="83">KEK, RSA key pair</text>
-    <text class="s" x="534" y="106">private key stays in the HSM</text>
-    <text class="t" x="560" y="163">Transport key, EC P-256</text>
-    <text class="s" x="534" y="186">CKA_DERIVE, public key &lt;id&gt;_pk</text>
-    <text class="t" x="534" y="243">Session value T</text>
-    <text class="s" x="534" y="266">from C_UnwrapKey, never read</text>
+    <text class="t" x="560" y="83">kek, kek_pk (EC P-256)</text>
+    <text class="s" x="534" y="106">CKA_DERIVE, kek never leaves the HSM</text>
+    <text xml:space="preserve" class="t" x="534" y="163">Session copy T<tspan dy="4">s</tspan></text>
+    <text class="s" x="534" y="186">derived from e_pk, never read</text>
     <text class="t" x="72" y="377">KMS database</text>
-    <text class="s" x="46" y="400">c || wk only</text>
-    <text class="lbl" x="410" y="74" text-anchor="middle">wrap: read public key</text>
-    <text class="lbl" x="410" y="154" text-anchor="middle">unwrap: c, ephemeral key</text>
-    <text class="lbl" x="410" y="234" text-anchor="middle">T wrapped under K</text>
-    <text class="lbl" x="260" y="337" text-anchor="middle">store c || wk</text>
-    <text class="lbl" x="330" y="388">T is never in clear on the KMS-HSM channel</text>
+    <text class="s" x="46" y="400">e_pk ‖ wk only</text>
+    <text class="lbl" x="410" y="74" text-anchor="middle">wrap: read kek_pk</text>
+    <text class="lbl" x="410" y="154" text-anchor="middle">unwrap: e_pk, eph_pk</text>
+    <text xml:space="preserve" class="lbl" x="410" y="234" text-anchor="middle">r = KW<tspan dy="4">K</tspan><tspan dy="-4">(T</tspan><tspan dy="4">s</tspan><tspan dy="-4">)</tspan></text>
+    <text class="lbl" x="260" y="337" text-anchor="middle">store e_pk ‖ wk</text>
+    <text class="lbl" x="330" y="388">Neither the key nor T is in clear on the KMS-HSM channel</text>
   </g>
 </svg>

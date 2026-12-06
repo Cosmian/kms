@@ -108,9 +108,17 @@ async fn build_jwk_set(kms: &KMS) -> KResult<(RawJwkSet, bool)> {
     let max_keys = kms.params.jwks_endpoint.max_keys;
     let (objects, truncated) = Box::pin(discover_eligible_public_keys(kms, max_keys)).await?;
 
+    let user = UserId::from(kms.params.default_username.as_str());
     let mut keys = Vec::with_capacity(objects.len());
     for (uid, owm) in objects {
-        match object_to_jwk(&uid, owm.object(), owm.attributes()) {
+        let object = match Box::pin(kms.get_readable(&uid, owm.object(), &user)).await {
+            Ok(object) => object,
+            Err(e) => {
+                warn!("Skipping key uid={uid} from JWKS (unwrap failed): {e}");
+                continue;
+            }
+        };
+        match object_to_jwk(&uid, &object, owm.attributes()) {
             Ok(Some(jwk)) => keys.push(jwk),
             Ok(None) => {
                 // Unsupported key type — silently skip (e.g., Ed448).

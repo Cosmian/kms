@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="628" viewBox="0 0 820 628" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">What the KMS exchanges with the HSM, by scenario</title>
-  <desc id="d">Six scenarios: an HSM AES key encryption key, an HSM RSA key encryption key with rsa-oaep, with rsa-aes-key-wrap, and with a transport key, then the export of a sensitive HSM key and the direct use of an HSM key. For each, what the KMS sends to the HSM, what the HSM returns, and whether a clear key crosses the channel.</desc>
+  <desc id="d">Six scenarios: an HSM AES key encryption key, an HSM RSA key encryption key with rsa-oaep, with rsa-aes-key-wrap, and an HSM EC key encryption key with ecdh-aes-key-wrap, then the export of a sensitive HSM key and the direct use of an HSM key. For each, what the KMS sends to the HSM, what the HSM returns, and whether a clear key crosses the channel.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -80,13 +80,13 @@
     <text class="s" x="440" y="286">Unwrap: the random AES key</text>
     <text class="t" x="722.0" y="270.0" text-anchor="middle">Yes: the random</text>
     <text class="t" x="722.0" y="290.0" text-anchor="middle">AES key only</text>
-    <text class="t" x="34" y="348">HSM RSA KEK</text>
-    <text class="s" x="34" y="368">with a transport key</text>
+    <text class="t" x="34" y="348">HSM EC KEK</text>
+    <text class="s" x="34" y="368">ecdh-aes-key-wrap</text>
     <text class="s" x="228" y="342">Wrap: a public-key read</text>
-    <text class="s" x="228" y="358">Unwrap: the RSA block and</text>
+    <text class="s" x="228" y="358">Unwrap: e_pk and an</text>
     <text class="s" x="228" y="374">an ephemeral public key</text>
     <text class="s" x="440" y="342">Wrap: the public key</text>
-    <text class="s" x="440" y="358">Unwrap: the AES key wrapped</text>
+    <text class="s" x="440" y="358">Unwrap: T wrapped</text>
     <text class="s" x="440" y="374">under an ECDH-derived key</text>
     <text class="t" x="722.0" y="350.0" text-anchor="middle">No: the AES key</text>
     <text class="t" x="722.0" y="370.0" text-anchor="middle">stays wrapped</text>

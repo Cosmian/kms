@@ -115,24 +115,17 @@ Options:
           (NIST SP 800-38F KWP, RFC 5649) or `rsa-oaep` (SHA-256). The AES modes need an AES key
           encryption key, `rsa-oaep` an RSA one. Unset: AES-GCM for an HSM AES key, RSA-OAEP
           (SHA-256) for an HSM RSA key, AES-KWP for a software AES key, `CKM_RSA_AES_KEY_WRAP` (as
-          `rsa-oaep`) for a software RSA key. Startup probing covers HSM AES keys only.
+          `rsa-oaep`) for a software RSA key. Startup probing covers HSM AES keys and `ecdh-aes-key-wrap`.
           `rsa-aes-key-wrap` (`CKM_RSA_AES_KEY_WRAP`: RSA-OAEP SHA-256 of an ephemeral AES-256 key,
           then AES-KWP) needs an RSA key; with an HSM RSA key, the HSM receives only the ephemeral
           key, never the wrapped key material.
+          `ecdh-aes-key-wrap` needs an HSM EC P-256 key (`CKA_DERIVE`): each object is AES-KWP wrapped
+          under a key derived by ECDH between an ephemeral server key and the KEK; the HSM
+          re-derives it at unwrap and returns it only AES-KW wrapped under a second ECDH key, so
+          neither the key material nor the wrapping key crosses the KMS-HSM channel in clear.
 
           [env: KMS_KEY_ENCRYPTION_KEY_WRAPPING_ALGORITHM=]
-          [possible values: aes-gcm, aes-key-wrap, aes-key-wrap-padding, rsa-oaep, rsa-aes-key-wrap]
-
-      --key-encryption-key-transport-key <KEY_ENCRYPTION_KEY_TRANSPORT_KEY>
-          HSM EC P-256 private key (same HSM slot as `key_encryption_key`, e.g.
-          `hsm::<slot>::transport`, public key `<id>_pk`) through which the `rsa-aes-key-wrap`
-          transport value travels: the server RSA-OAEP encrypts it locally with the KEK public key,
-          and at unwrap the HSM returns it only AES-KW wrapped under an ECDH (ANSI X9.63 SHA-256 KDF)
-          key shared with an ephemeral server key, so it never crosses the KMS-HSM channel in clear.
-          Optional: accepted only with `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"`,
-          which is never the default. Value: an HSM key UID `hsm::<slot>::<id>`.
-
-          [env: KMS_KEY_ENCRYPTION_KEY_TRANSPORT_KEY=]
+          [possible values: aes-gcm, aes-key-wrap, aes-key-wrap-padding, rsa-oaep, rsa-aes-key-wrap, ecdh-aes-key-wrap]
 
       --default-unwrap-type <DEFAULT_UNWRAP_TYPE>
           Specifies which KMIP object types should be automatically unwrapped when retrieved.

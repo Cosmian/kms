@@ -12,8 +12,8 @@ use zeroize::Zeroizing;
 
 use crate::{
     CryptoAlgorithm, EcdhRewrap, InterfaceError, InterfaceResult, KeyMetadata, KeyType,
-    KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
-    crypto_oracle::EncryptedContent,
+    KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RsaOaepRewrap, SigningAlgorithm,
+    SigningKeyMetadata, crypto_oracle::EncryptedContent,
 };
 
 /// Supported key algorithms
@@ -490,19 +490,33 @@ pub trait HSM: Send + Sync {
         ))
     }
 
-    /// `C_UnwrapKey` (RSA-OAEP) of `request.wrapped` under the private key `rsa_key_id` into a
-    /// session key, then `C_WrapKey` (`CKM_AES_KEY_WRAP`, RFC 3394) of it under the AES-256 key
-    /// that `CKM_ECDH1_DERIVE` (`CKD_SHA256_KDF`) derives from the EC private key `ec_key_id` and
-    /// `request.peer_point`, both keys on `slot_id`. See [`crate::CryptoOracle::rewrap_under_ecdh`].
+    /// Derive `T_s` from the EC private key `ec_key_id` and `request.encapsulated_point`, derive a
+    /// second AES-256 key from the same key and `request.peer_point` (`CKM_ECDH1_DERIVE` with
+    /// `CKD_SHA256_KDF`), then `C_WrapKey` (`CKM_AES_KEY_WRAP`, RFC 3394) `T_s` under it, all on
+    /// `slot_id`. See [`crate::CryptoOracle::rewrap_under_ecdh`].
     async fn rewrap_under_ecdh(
         &self,
         _slot_id: usize,
-        _rsa_key_id: &[u8],
         _ec_key_id: &[u8],
         _request: EcdhRewrap<'_>,
     ) -> InterfaceResult<Vec<u8>> {
         Err(InterfaceError::Default(
             "re-wrapping under an ECDH key is not supported".to_owned(),
+        ))
+    }
+
+    /// `C_UnwrapKey` (RSA-OAEP) of `request.wrapped` under `rsa_key_id`, then `C_WrapKey` of the
+    /// result under the key derived by ECDH from `ec_key_id` and `request.peer_point`, all on
+    /// `slot_id`. See [`crate::CryptoOracle::rewrap_rsa_oaep_under_ecdh`].
+    async fn rewrap_rsa_oaep_under_ecdh(
+        &self,
+        _slot_id: usize,
+        _rsa_key_id: &[u8],
+        _ec_key_id: &[u8],
+        _request: RsaOaepRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "re-wrapping an RSA-OAEP block under an ECDH key is not supported".to_owned(),
         ))
     }
 

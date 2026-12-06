@@ -810,17 +810,32 @@ pub struct EncryptedContent {
     pub cryptographic_algorithm: Option<CryptoAlgorithm>,
 }
 
-/// Request to re-wrap the `CKM_RSA_AES_KEY_WRAP` transport value under an ECDH-derived key, so
-/// the value leaves the HSM only wrapped: see [`CryptoOracle::rewrap_under_ecdh`].
+/// Request to re-derive an ECDH-wrapped value inside the HSM and return it wrapped under a second
+/// ECDH-derived key: see [`CryptoOracle::rewrap_under_ecdh`].
 #[derive(Debug, Clone, Copy)]
 pub struct EcdhRewrap<'a> {
-    /// RSA-OAEP block holding the transport value.
+    /// Uncompressed SEC1 point `e_pk` of the wrap-time ephemeral P-256 key, stored with the object.
+    pub encapsulated_point: &'a [u8],
+    /// `SharedInfo` of the X9.63 SHA-256 KDF that derives the wrapping value from `encapsulated_point`.
+    pub encapsulation_info: &'a [u8],
+    /// Uncompressed SEC1 point of the requester's ephemeral P-256 key for this unwrap.
+    pub peer_point: &'a [u8],
+    /// `SharedInfo` of the KDF deriving the key that wraps the value on its way back (a fixed
+    /// 32-byte hash: HSMs may cap the `SharedInfo` length).
+    pub shared_info: &'a [u8],
+}
+
+/// Request to recover a value RSA-OAEP wrapped under an HSM private key and return it wrapped
+/// under an ECDH-derived key: see [`CryptoOracle::rewrap_rsa_oaep_under_ecdh`].
+#[derive(Debug, Clone, Copy)]
+pub struct RsaOaepRewrap<'a> {
+    /// RSA-OAEP block, e.g. a JWE `encrypted_key`.
     pub wrapped: &'a [u8],
     /// `true`: OAEP with SHA-256 and MGF1-SHA-256; `false`: SHA-1 and MGF1-SHA-1.
     pub oaep_sha256: bool,
     /// Uncompressed SEC1 point of the requester's ephemeral P-256 key.
     pub peer_point: &'a [u8],
-    /// `SharedInfo` of the ANSI X9.63 SHA-256 KDF (a fixed 32-byte hash: HSMs may cap the `SharedInfo` length).
+    /// `SharedInfo` of the ANSI X9.63 SHA-256 KDF (a fixed 32-byte hash).
     pub shared_info: &'a [u8],
 }
 
@@ -883,19 +898,34 @@ pub trait CryptoOracle: Send + Sync {
         ))
     }
 
-    /// Recover the transport value RSA-OAEP wrapped under the private key `rsa_uid` as an HSM
-    /// session key and return it AES-KW (RFC 3394) wrapped under the AES-256 key derived inside the
-    /// HSM by ECDH between the EC private key `ec_uid` (same slot) and `request.peer_point`, with
-    /// the ANSI X9.63 SHA-256 KDF over `request.shared_info`. The value never leaves the HSM in
-    /// clear: only the holder of the ephemeral private key re-derives the wrapping key.
+    /// Derive inside the HSM the AES-256 value `T_s` from the EC private key `ec_uid` and
+    /// `request.encapsulated_point` (ECDH, ANSI X9.63 SHA-256 KDF over
+    /// `request.encapsulation_info`), derive a second AES-256 key from `ec_uid` and
+    /// `request.peer_point` (same KDF over `request.shared_info`), and return `T_s` AES-KW
+    /// (RFC 3394) wrapped under it with `C_WrapKey`. `T_s` never leaves the HSM in clear: only the
+    /// holder of the ephemeral private key behind `request.peer_point` re-derives the wrapping key.
     async fn rewrap_under_ecdh(
         &self,
-        _rsa_uid: &str,
         _ec_uid: &str,
         _request: EcdhRewrap<'_>,
     ) -> InterfaceResult<Vec<u8>> {
         Err(InterfaceError::Default(
             "re-wrapping under an ECDH key is not supported".to_owned(),
+        ))
+    }
+
+    /// `C_UnwrapKey` (RSA-OAEP) of `request.wrapped` under the private key `rsa_uid` into an HSM
+    /// session AES key, then `C_WrapKey` (`CKM_AES_KEY_WRAP`, RFC 3394) of it under the AES-256 key
+    /// derived by ECDH between the EC private key `ec_uid` (same slot) and `request.peer_point`
+    /// (X9.63 SHA-256 KDF over `request.shared_info`). The value never leaves the HSM in clear.
+    async fn rewrap_rsa_oaep_under_ecdh(
+        &self,
+        _rsa_uid: &str,
+        _ec_uid: &str,
+        _request: RsaOaepRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "re-wrapping an RSA-OAEP block under an ECDH key is not supported".to_owned(),
         ))
     }
 

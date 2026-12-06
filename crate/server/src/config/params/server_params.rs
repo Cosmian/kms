@@ -355,12 +355,6 @@ pub struct ServerParams {
     /// Wrapping parameters for `key_wrapping_key`; `None` = per-KEK default
     pub key_wrapping_algorithm: Option<CryptographicParameters>,
 
-    /// HSM EC P-256 private key through which the `CKM_RSA_AES_KEY_WRAP` transport value of
-    /// `key_wrapping_key` travels: the value is RSA-OAEP encrypted locally with the KEK public key,
-    /// and returned by the HSM only AES-KW wrapped under an ECDH key shared with an ephemeral
-    /// server key, so it never crosses the KMS↔HSM channel in clear.
-    pub key_wrapping_transport_key: Option<String>,
-
     /// Specifies which KMIP object types should be automatically unwrapped when retrieved
     ///
     /// Each entry must be a KMIP `ObjectType`, for example:
@@ -972,13 +966,9 @@ impl ServerParams {
 
         let key_wrapping_algorithm = parse_kek_wrapping_algorithm(
             conf.key_encryption_key_wrapping_algorithm.as_deref(),
-            conf.key_encryption_key.is_some(),
-        )?;
-        let key_wrapping_transport_key = parse_kek_transport_key(
-            conf.key_encryption_key_transport_key,
             conf.key_encryption_key.as_deref(),
-            key_wrapping_algorithm.as_ref(),
         )?;
+
         let res = Self {
             identity_provider_configurations,
             jwt_svid_auth_enabled,
@@ -1039,7 +1029,7 @@ impl ServerParams {
             ms_dke_service_url: conf.ms_dke_service_url,
             hsm_instances,
             key_wrapping_algorithm,
-            key_wrapping_transport_key,
+
             key_wrapping_key: conf.key_encryption_key,
             default_unwrap_types: parse_default_unwrap_types(conf.default_unwrap_type)?,
             rolling_log: conf.logging.rolling_log_target(),
@@ -1464,12 +1454,12 @@ fn resolve_kv_mount(
 /// Parse `key_encryption_key_wrapping_algorithm` (TOML values bypass clap's `value_parser`).
 fn parse_kek_wrapping_algorithm(
     value: Option<&str>,
-    has_kek: bool,
+    kek: Option<&str>,
 ) -> KResult<Option<CryptographicParameters>> {
     let Some(value) = value else {
         return Ok(None);
     };
-    if !has_kek {
+    if kek.is_none() {
         return Err(KmsError::ServerError(
             "key_encryption_key_wrapping_algorithm requires key_encryption_key".to_owned(),
         ));
@@ -1495,52 +1485,26 @@ fn parse_kek_wrapping_algorithm(
             hashing_algorithm: Some(HashingAlgorithm::SHA256),
             ..Default::default()
         },
+        "ecdh-aes-key-wrap" => {
+            if !kek.is_some_and(|kek| ObjectHandle::from(kek).is_hsm()) {
+                return Err(KmsError::ServerError(
+                    "key_encryption_key_wrapping_algorithm = \"ecdh-aes-key-wrap\" requires an \
+                     HSM EC P-256 key_encryption_key"
+                        .to_owned(),
+                ));
+            }
+            CryptographicParameters {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::ECDH),
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..Default::default()
+            }
+        }
         other => {
             return Err(KmsError::ServerError(format!(
                 "invalid key_encryption_key_wrapping_algorithm: {other}"
             )));
         }
     }))
-}
-
-/// Validate `key_encryption_key_transport_key`: its ECDH transport covers the
-/// `CKM_RSA_AES_KEY_WRAP` value, so every object must be wrapped in that mode
-/// (`rsa-aes-key-wrap`), and one PKCS#11 session uses both keys, so the transport key must be on
-/// the HSM slot of the key encryption key.
-fn parse_kek_transport_key(
-    transport_key: Option<String>,
-    kek: Option<&str>,
-    wrapping: Option<&CryptographicParameters>,
-) -> KResult<Option<String>> {
-    let Some(transport_key) = transport_key else {
-        return Ok(None);
-    };
-    if !wrapping.is_some_and(|p| {
-        p.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA)
-            && p.padding_method == Some(PaddingMethod::None)
-    }) {
-        return Err(KmsError::ServerError(
-            "key_encryption_key_transport_key requires key_encryption_key_wrapping_algorithm = \
-             \"rsa-aes-key-wrap\""
-                .to_owned(),
-        ));
-    }
-    let slot = |uid: &str| {
-        ObjectHandle::from(uid)
-            .hsm_parts()
-            .ok()
-            .map(|parts| (parts.prefix, parts.slot_id))
-    };
-    match (kek.and_then(slot), slot(&transport_key)) {
-        (Some(kek_slot), Some(transport_slot)) if kek_slot == transport_slot => {
-            Ok(Some(transport_key))
-        }
-        _ => Err(KmsError::ServerError(
-            "key_encryption_key_transport_key and key_encryption_key must be keys of the same \
-             HSM slot"
-                .to_owned(),
-        )),
-    }
 }
 
 /// `--jwt-svid-auth` is global: it makes EVERY `--jwt-auth-provider` issuer accept SPIFFE
@@ -1741,9 +1705,6 @@ impl fmt::Debug for ServerParams {
         if let Some(a) = &self.key_wrapping_algorithm {
             debug_struct.field("key_wrapping_algorithm", a);
         }
-        if let Some(t) = &self.key_wrapping_transport_key {
-            debug_struct.field("key_wrapping_transport_key", t);
-        }
 
         if let Some(ref proxy) = self.proxy_params {
             debug_struct.field("proxy_params", proxy);
@@ -1873,7 +1834,7 @@ mod tests {
     use super::{
         AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, HashingAlgorithm,
         PaddingMethod, ServerParams, ensure_svid_providers_have_audience, normalized_pg_authority,
-        parse_kek_transport_key, parse_kek_wrapping_algorithm, resolve_kv_mount,
+        parse_kek_wrapping_algorithm, resolve_kv_mount,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
@@ -2277,82 +2238,55 @@ mod tests {
 
     #[test]
     fn parse_kek_wrapping_algorithm_values() {
+        let kek = Some("hsm::0::kek");
         for (value, mode) in [
             ("aes-gcm", BlockCipherMode::GCM),
             ("aes-key-wrap", BlockCipherMode::NISTKeyWrap),
             ("aes-key-wrap-padding", BlockCipherMode::AESKeyWrapPadding),
         ] {
-            let p = parse_kek_wrapping_algorithm(Some(value), true)
+            let p = parse_kek_wrapping_algorithm(Some(value), kek)
                 .expect("a supported algorithm parses")
                 .expect("a configured algorithm yields parameters");
             assert_eq!(p.cryptographic_algorithm, Some(CryptographicAlgorithm::AES));
             assert_eq!(p.block_cipher_mode, Some(mode), "{value}");
         }
-        let p = parse_kek_wrapping_algorithm(Some("rsa-oaep"), true)
+        let p = parse_kek_wrapping_algorithm(Some("rsa-oaep"), kek)
             .expect("rsa-oaep parses")
             .expect("rsa-oaep yields parameters");
         assert_eq!(p.cryptographic_algorithm, Some(CryptographicAlgorithm::RSA));
         assert_eq!(p.padding_method, Some(PaddingMethod::OAEP));
-        let p = parse_kek_wrapping_algorithm(Some("rsa-aes-key-wrap"), true)
+        let p = parse_kek_wrapping_algorithm(Some("rsa-aes-key-wrap"), kek)
             .expect("rsa-aes-key-wrap parses")
             .expect("rsa-aes-key-wrap yields parameters");
         assert_eq!(p.cryptographic_algorithm, Some(CryptographicAlgorithm::RSA));
         assert_eq!(p.padding_method, Some(PaddingMethod::None));
         assert_eq!(p.hashing_algorithm, Some(HashingAlgorithm::SHA256));
+        let p = parse_kek_wrapping_algorithm(Some("ecdh-aes-key-wrap"), kek)
+            .expect("ecdh-aes-key-wrap parses")
+            .expect("ecdh-aes-key-wrap yields parameters");
+        assert_eq!(
+            p.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::ECDH)
+        );
+        assert_eq!(p.hashing_algorithm, Some(HashingAlgorithm::SHA256));
         assert!(
-            parse_kek_wrapping_algorithm(None, false)
+            parse_kek_wrapping_algorithm(None, None)
                 .expect("an unset algorithm is valid")
                 .is_none()
         );
 
-        let err = parse_kek_wrapping_algorithm(Some("aes-ctr"), true)
+        let err = parse_kek_wrapping_algorithm(Some("aes-ctr"), kek)
             .expect_err("an unknown algorithm is rejected");
         assert!(
             err.to_string()
                 .contains("invalid key_encryption_key_wrapping_algorithm: aes-ctr")
         );
-        let err = parse_kek_wrapping_algorithm(Some("aes-gcm"), false)
+        let err = parse_kek_wrapping_algorithm(Some("aes-gcm"), None)
             .expect_err("an algorithm without a KEK is rejected");
         assert!(err.to_string().contains("requires key_encryption_key"));
-    }
-
-    #[test]
-    fn parse_kek_transport_key_requires_rsa_aes_key_wrap_and_the_kek_slot() {
-        let rsa_aes_key_wrap = parse_kek_wrapping_algorithm(Some("rsa-aes-key-wrap"), true)
-            .expect("rsa-aes-key-wrap parses");
-        let rsa_oaep =
-            parse_kek_wrapping_algorithm(Some("rsa-oaep"), true).expect("rsa-oaep parses");
-        let kek = Some("hsm::1::test_kek");
-        assert_eq!(
-            parse_kek_transport_key(
-                Some("hsm::1::test_transport".to_owned()),
-                kek,
-                rsa_aes_key_wrap.as_ref()
-            )
-            .expect("same slot, rsa-aes-key-wrap"),
-            Some("hsm::1::test_transport".to_owned())
-        );
-        assert!(
-            parse_kek_transport_key(None, None, None)
-                .expect("an unset transport key is valid")
-                .is_none()
-        );
-        for (transport, kek, wrapping, expected) in [
-            ("hsm::1::t", kek, rsa_oaep.as_ref(), "rsa-aes-key-wrap"),
-            ("hsm::1::t", kek, None, "rsa-aes-key-wrap"),
-            ("hsm::2::t", kek, rsa_aes_key_wrap.as_ref(), "same HSM slot"),
-            ("t", kek, rsa_aes_key_wrap.as_ref(), "same HSM slot"),
-            (
-                "hsm::1::t",
-                Some("kek"),
-                rsa_aes_key_wrap.as_ref(),
-                "same HSM slot",
-            ),
-        ] {
-            let err = parse_kek_transport_key(Some(transport.to_owned()), kek, wrapping)
-                .expect_err("an invalid transport key configuration is rejected");
-            assert!(err.to_string().contains(expected), "{transport}: {err}");
-        }
+        let err = parse_kek_wrapping_algorithm(Some("ecdh-aes-key-wrap"), Some("kek"))
+            .expect_err("ecdh-aes-key-wrap needs an HSM key");
+        assert!(err.to_string().contains("requires an HSM EC P-256"));
     }
 }
 

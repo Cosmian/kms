@@ -1,5 +1,6 @@
-//! Re-wrap of an RSA-OAEP wrapped AES key under an ECDH-derived key, so the AES key leaves the
-//! HSM only wrapped, under a key that the peer holding the ephemeral EC private key re-derives.
+//! Re-wrap of a value recovered inside the HSM (ECDH-derived, or RSA-OAEP unwrapped) under a
+//! second ECDH-derived key, so it leaves the HSM only wrapped, under a key that the peer holding
+//! the ephemeral EC private key re-derives.
 
 use std::ptr;
 
@@ -19,8 +20,17 @@ use crate::{
 /// Length of the AES-256 key derived by ECDH.
 const DERIVED_KEY_LENGTH: CK_ULONG = 32;
 
-/// Largest RSA-OAEP plaintext (RSA-4096) plus the RFC 3394 integrity block.
-const MAX_WRAPPED_LENGTH: usize = 4096 / 8 + 8;
+/// An AES-256 key wrapped with RFC 3394: 32 bytes plus the integrity block.
+const MAX_WRAPPED_LENGTH: usize = 32 + 8;
+
+/// Role of an AES key derived by ECDH inside [`Session::rewrap_ecdh_derived_key`].
+#[derive(Clone, Copy)]
+enum DerivedKey {
+    /// The value being re-wrapped: sensitive but extractable, so `C_WrapKey` can export it.
+    Transported,
+    /// The key that wraps the transported one: usable for `C_WrapKey`, never extractable.
+    Wrapping,
+}
 
 fn ulong_attribute(type_: CK_ULONG, value: &CK_ULONG) -> HResult<CK_ATTRIBUTE> {
     Ok(CK_ATTRIBUTE {
@@ -39,11 +49,35 @@ fn bool_attribute(type_: CK_ULONG, value: &CK_BBOOL) -> HResult<CK_ATTRIBUTE> {
 }
 
 impl Session {
+    /// Derive the session AES key `T_s` from `encapsulated_point` (`C_DeriveKey`,
+    /// `CKM_ECDH1_DERIVE`, `CKD_SHA256_KDF` over `encapsulation_info`), then `C_WrapKey`
+    /// (`CKM_AES_KEY_WRAP`, RFC 3394) it under the AES-256 session key that the same `ec_key`
+    /// derives from `peer_point` over `shared_info`. Points are uncompressed SEC1. `T_s` leaves
+    /// the HSM only in that wrapped form; both session objects are destroyed before returning.
+    pub fn rewrap_ecdh_derived_key(
+        &self,
+        ec_key: CK_OBJECT_HANDLE,
+        encapsulated_point: &[u8],
+        encapsulation_info: &[u8],
+        peer_point: &[u8],
+        shared_info: &[u8],
+    ) -> HResult<Vec<u8>> {
+        let transported = self.derive_aes_key(
+            ec_key,
+            encapsulated_point,
+            encapsulation_info,
+            DerivedKey::Transported,
+        )?;
+        let rewrapped = self.wrap_under_ecdh_key(transported, ec_key, peer_point, shared_info);
+        let destroyed = self.destroy_object(transported);
+        let rewrapped = rewrapped?;
+        destroyed?;
+        Ok(rewrapped)
+    }
+
     /// `C_UnwrapKey` (RSA-OAEP, `digest`) of `wrapped` under `rsa_key` into a sensitive,
-    /// extractable session AES key, then `C_WrapKey` (`CKM_AES_KEY_WRAP`, RFC 3394) of that key
-    /// under the AES-256 session key that `CKM_ECDH1_DERIVE` derives from `ec_key` and
-    /// `peer_point` (uncompressed SEC1 point) with the ANSI X9.63 SHA-256 KDF over `shared_info`.
-    /// The unwrapped key leaves the HSM only in that wrapped form; both session objects are
+    /// extractable session AES key, then `C_WrapKey` (`CKM_AES_KEY_WRAP`) of it under the key
+    /// that `ec_key` derives from `peer_point` over `shared_info`; both session objects are
     /// destroyed before returning.
     pub fn rewrap_rsa_oaep_under_ecdh(
         &self,
@@ -119,13 +153,15 @@ impl Session {
         Ok(handle)
     }
 
-    fn wrap_under_ecdh_key(
+    /// `C_DeriveKey` of an AES-256 session key from `ec_key` and `peer_point`, with the ANSI X9.63
+    /// SHA-256 KDF over `shared_info`.
+    fn derive_aes_key(
         &self,
-        key: CK_OBJECT_HANDLE,
         ec_key: CK_OBJECT_HANDLE,
         peer_point: &[u8],
         shared_info: &[u8],
-    ) -> HResult<Vec<u8>> {
+        role: DerivedKey,
+    ) -> HResult<CK_OBJECT_HANDLE> {
         let mut public_data = peer_point.to_vec();
         let mut shared_data = shared_info.to_vec();
         let mut ecdh_params = CK_ECDH1_DERIVE_PARAMS {
@@ -140,20 +176,26 @@ impl Session {
             pParameter: (&raw mut ecdh_params).cast::<std::ffi::c_void>(),
             ulParameterLen: CK_ULONG::try_from(size_of::<CK_ECDH1_DERIVE_PARAMS>())?,
         };
-        let mut template = [
+        let (extractable, wrap) = match role {
+            DerivedKey::Transported => (CK_TRUE, None),
+            DerivedKey::Wrapping => (CK_FALSE, Some(CK_TRUE)),
+        };
+        let mut template = vec![
             ulong_attribute(CKA_CLASS, &CKO_SECRET_KEY)?,
             ulong_attribute(CKA_KEY_TYPE, &CKK_AES)?,
             ulong_attribute(CKA_VALUE_LEN, &DERIVED_KEY_LENGTH)?,
             bool_attribute(CKA_TOKEN, &CK_FALSE)?,
             bool_attribute(CKA_PRIVATE, &CK_TRUE)?,
             bool_attribute(CKA_SENSITIVE, &CK_TRUE)?,
-            bool_attribute(CKA_EXTRACTABLE, &CK_FALSE)?,
-            bool_attribute(CKA_WRAP, &CK_TRUE)?,
+            bool_attribute(CKA_EXTRACTABLE, &extractable)?,
         ];
+        if let Some(wrap) = wrap.as_ref() {
+            template.push(bool_attribute(CKA_WRAP, wrap)?);
+        }
         let mut derived: CK_OBJECT_HANDLE = 0;
         hsm_call!(
             self.hsm(),
-            "Failed to derive the ECDH wrapping key",
+            "Failed to derive the ECDH AES key",
             C_DeriveKey,
             self.session_handle(),
             &raw mut derive_mechanism,
@@ -162,6 +204,17 @@ impl Session {
             CK_ULONG::try_from(template.len())?,
             &raw mut derived
         );
+        Ok(derived)
+    }
+
+    fn wrap_under_ecdh_key(
+        &self,
+        key: CK_OBJECT_HANDLE,
+        ec_key: CK_OBJECT_HANDLE,
+        peer_point: &[u8],
+        shared_info: &[u8],
+    ) -> HResult<Vec<u8>> {
+        let derived = self.derive_aes_key(ec_key, peer_point, shared_info, DerivedKey::Wrapping)?;
         let wrapped = (|| -> HResult<Vec<u8>> {
             let mut wrap_mechanism = CK_MECHANISM {
                 mechanism: CKM_AES_KEY_WRAP,

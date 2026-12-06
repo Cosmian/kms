@@ -31,7 +31,7 @@ use crate::{
     FindOptions, HSM, HsmKeyAlgorithm, HsmKeyPairIds, HsmKeypairAlgorithm, HsmObject,
     HsmObjectFilter, InterfaceError, InterfaceResult, KeyInventoryBucket, KeyMaterial, KeyType,
     KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, ObjectWithMetadata, ObjectsStore,
-    SigningAlgorithm, SigningKeyMetadata, UserId,
+    RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, UserId,
     crypto_oracle::{EncryptedContent, KeyMetadata, KeyUsageFlags},
 };
 
@@ -1132,9 +1132,20 @@ impl CryptoOracle for HsmStore {
 
     async fn rewrap_under_ecdh(
         &self,
-        rsa_uid: &str,
         ec_uid: &str,
         request: EcdhRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        let (slot_id, ec_key_id) = parse_uid_with_prefix(ec_uid, &self.prefix)?;
+        self.hsm
+            .rewrap_under_ecdh(slot_id, ec_key_id.as_bytes(), request)
+            .await
+    }
+
+    async fn rewrap_rsa_oaep_under_ecdh(
+        &self,
+        rsa_uid: &str,
+        ec_uid: &str,
+        request: RsaOaepRewrap<'_>,
     ) -> InterfaceResult<Vec<u8>> {
         let (slot_id, rsa_key_id) = parse_uid_with_prefix(rsa_uid, &self.prefix)?;
         let (ec_slot_id, ec_key_id) = parse_uid_with_prefix(ec_uid, &self.prefix)?;
@@ -1144,7 +1155,7 @@ impl CryptoOracle for HsmStore {
             )));
         }
         self.hsm
-            .rewrap_under_ecdh(
+            .rewrap_rsa_oaep_under_ecdh(
                 slot_id,
                 rsa_key_id.as_bytes(),
                 ec_key_id.as_bytes(),
@@ -1825,7 +1836,7 @@ const fn hsm_keypair_algorithm(attributes: &Attributes) -> Option<HsmKeypairAlgo
         Some(CryptographicAlgorithm::EC | CryptographicAlgorithm::ECDSA) => {
             Some(HsmKeypairAlgorithm::EC)
         }
-        // key agreement only (`EcKeyUsage::KeyAgreement`): `CKA_DERIVE`, e.g. an ECDH transport key
+        // key agreement only (`EcKeyUsage::KeyAgreement`): `CKA_DERIVE`, e.g. an `ecdh-aes-key-wrap` key encryption key
         Some(CryptographicAlgorithm::ECDH) => Some(HsmKeypairAlgorithm::Ecdh),
         Some(CryptographicAlgorithm::Ed25519) => Some(HsmKeypairAlgorithm::Ed25519),
         Some(CryptographicAlgorithm::Ed448) => Some(HsmKeypairAlgorithm::Ed448),
@@ -1879,7 +1890,7 @@ fn hsm_keypair_algorithm(attributes: &Attributes) -> Option<HsmKeypairAlgorithm>
         Some(CryptographicAlgorithm::EC | CryptographicAlgorithm::ECDSA) => {
             Some(HsmKeypairAlgorithm::EC)
         }
-        // key agreement only (`EcKeyUsage::KeyAgreement`): `CKA_DERIVE`, e.g. an ECDH transport key
+        // key agreement only (`EcKeyUsage::KeyAgreement`): `CKA_DERIVE`, e.g. an `ecdh-aes-key-wrap` key encryption key
         Some(CryptographicAlgorithm::ECDH) => Some(HsmKeypairAlgorithm::Ecdh),
         Some(CryptographicAlgorithm::Ed25519) => Some(HsmKeypairAlgorithm::Ed25519),
         Some(CryptographicAlgorithm::Ed448) => Some(HsmKeypairAlgorithm::Ed448),

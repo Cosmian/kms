@@ -36,9 +36,9 @@ use crate::{
         otel_metrics::outcome_label,
         uid_utils::ObjectHandle,
         wrapping::{
-            authorize_unwrap_with, bind_to_row, is_wrapped_by_server_kek,
-            kek_transport::{encrypt_with_kek_public_key, probe_kek_transport},
-            take_row_binding,
+            authorize_unwrap_with, bind_to_row,
+            ecdh_kek::{ecdh_kek_wrap, is_ecdh_kek, probe_ecdh_kek},
+            is_wrapped_by_server_kek, take_row_binding,
             unwrap::unwrap,
             unwrap_stored_object,
         },
@@ -591,11 +591,10 @@ pub(crate) async fn ensure_kek_wrapping(kms: &KMS) -> KResult<()> {
     let oracle = oracles.get(prefix).ok_or_else(|| {
         KmsError::InvalidRequest(format!("unknown crypto oracle prefix: {prefix}"))
     })?;
-    if let Some(transport) = kms.params.key_wrapping_transport_key.as_deref() {
-        // the transport key requires an RSA KEK (`rsa-aes-key-wrap`): no AES probe applies. A KEK
-        // that does not exist yet (bootstrap flow) keeps failing on first use.
+    if is_ecdh_kek(kms.params.key_wrapping_algorithm.as_ref()) {
+        // a KEK that does not exist yet (bootstrap flow) keeps failing on first use
         if matches!(oracle.get_key_type(kek).await, Ok(Some(_))) {
-            probe_kek_transport(kms, oracle.as_ref(), kek, transport).await?;
+            probe_ecdh_kek(kms, oracle.as_ref(), kek).await?;
         }
         return Ok(());
     }
@@ -1211,6 +1210,27 @@ async fn wrap_using_crypto_oracle(
         .encryption_key_information
         .as_ref()
         .and_then(|e| e.cryptographic_parameters.as_ref());
+    if is_ecdh_kek(params) {
+        if !is_server_kek {
+            return Err(KmsError::NotSupported(
+                "ecdh-aes-key-wrap is only available for the server key_encryption_key".to_owned(),
+            ));
+        }
+        let wrapped = ecdh_kek_wrap(kms, wrapping_key_uid, &data_to_wrap).await?;
+        let mut key_wrapping_data = key_wrapping_specification.get_key_wrapping_data();
+        key_wrapping_data.encryption_key_information = Some(EncryptionKeyInformation {
+            unique_identifier: UniqueIdentifier::TextString(wrapping_key_uid.to_owned()),
+            cryptographic_parameters: Some(CryptographicParameters {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::ECDH),
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..CryptographicParameters::default()
+            }),
+        });
+        let object_key_block = object.key_block_mut()?;
+        object_key_block.key_value = Some(KeyValue::ByteString(wrapped.into()));
+        object_key_block.key_wrapping_data = Some(key_wrapping_data);
+        return Ok(());
+    }
     let requested = requested_hsm_algorithm(params)?;
     // explicit CKM_RSA_AES_KEY_WRAP: wrap with an ephemeral AES key whatever the size, so the
     // HSM never receives the key material
@@ -1248,55 +1268,27 @@ async fn wrap_using_crypto_oracle(
     } else {
         None
     };
-    let transport_configured = kms.params.key_wrapping_transport_key.is_some() && is_server_kek;
-    if transport_configured && hybrid.is_none() {
-        // never fall back to sending the key material to the HSM
-        kms_bail!(
-            "key_encryption_key_transport_key requires the key encryption key \
-             {wrapping_key_uid} to be an HSM RSA key wrapping with CKM_RSA_AES_KEY_WRAP"
-        );
+    let encrypted_content = crypto_oracle
+        .encrypt(
+            wrapping_key_uid,
+            hybrid
+                .as_ref()
+                .map_or(data_to_wrap.as_slice(), |(_, ephemeral, _)| {
+                    ephemeral.as_slice()
+                }),
+            hybrid
+                .as_ref()
+                .map_or(requested, |(algorithm, _, _)| Some(algorithm.clone())),
+            None,
+            None,
+        )
+        .await;
+    if let Some(metrics) = &kms.metrics {
+        let model =
+            crate::core::uid_utils::hsm_model_from_prefix(&kms.params.hsm_instances, prefix);
+        metrics.record_hsm_operation("Wrap", model, outcome_label(&encrypted_content));
     }
-    let local_transport = hybrid.as_ref().filter(|_| transport_configured);
-    let encrypted_content = if let Some((algorithm, ephemeral, key_type)) = local_transport {
-        // the transport value never reaches the HSM: encrypt it with the KEK public key
-        let public_uid = if *key_type == KeyType::RsaPrivateKey {
-            format!("{wrapping_key_uid}{SYSTEM_TAG_PUBLIC_KEY}")
-        } else {
-            wrapping_key_uid.to_owned()
-        };
-        EncryptedContent {
-            ciphertext: encrypt_with_kek_public_key(
-                kms,
-                &public_uid,
-                *algorithm == CryptoAlgorithm::RsaOaepSha256,
-                ephemeral,
-            )
-            .await?,
-            ..EncryptedContent::default()
-        }
-    } else {
-        let encrypted_content = crypto_oracle
-            .encrypt(
-                wrapping_key_uid,
-                hybrid
-                    .as_ref()
-                    .map_or(data_to_wrap.as_slice(), |(_, ephemeral, _)| {
-                        ephemeral.as_slice()
-                    }),
-                hybrid
-                    .as_ref()
-                    .map_or(requested, |(algorithm, _, _)| Some(algorithm.clone())),
-                None,
-                None,
-            )
-            .await;
-        if let Some(metrics) = &kms.metrics {
-            let model =
-                crate::core::uid_utils::hsm_model_from_prefix(&kms.params.hsm_instances, prefix);
-            metrics.record_hsm_operation("Wrap", model, outcome_label(&encrypted_content));
-        }
-        encrypted_content?
-    };
+    let encrypted_content = encrypted_content?;
 
     let mut wrapped_key = pack_wrapped(&encrypted_content);
 

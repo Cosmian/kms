@@ -147,7 +147,7 @@ DLL is not found (check `PATH` and `libcrypto-3-x64.dll`), 193 that the DLL is n
 ### HSM-held key encryption key
 
 An HSM key can wrap every key the KMS stores, with `key_encryption_key`. See
-[Automatically using the server configuration](hsm_wrapped_keys.md#automatically-using-the-server-configuration).
+[Automatically using the server configuration](hsm_wrapping.md#the-server-key-encryption-key).
 
 ## PKCS#11 capabilities of the simulator DLL
 

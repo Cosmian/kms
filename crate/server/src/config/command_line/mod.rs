@@ -32,8 +32,7 @@ pub use azure_ekm_config::AzureEkmConfig;
 #[cfg(not(target_os = "windows"))]
 pub use clap_config::DEFAULT_COSMIAN_KMS_CONF;
 pub use clap_config::{
-    ClapConfig, RegionRole, get_default_config_path, parse_hsm_key_uid,
-    secret_flags_on_command_line,
+    ClapConfig, RegionRole, get_default_config_path, secret_flags_on_command_line,
 };
 pub use crl_config::CrlConfig;
 pub use db::{DEFAULT_SQLITE_PATH, DatabaseType, MainDBConfig};
