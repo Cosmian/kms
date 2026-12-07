@@ -314,7 +314,7 @@ test.describe("Certificate renewal (ReCertify)", () => {
     });
 
     test("re-certify self-signed EC P-256 certificate returns a new distinct UID", async ({ page }) => {
-        const originalId = await createCertificate(page, "NIST P-256");
+        const originalId = await createCertificate(page, "NIST P-256 (legacy)");
 
         await gotoAndWait(page, "/ui/certificates/certs/certify");
         await page.getByText("3. Certificate ID to Re-certify").click();
