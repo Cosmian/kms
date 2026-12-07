@@ -5,7 +5,7 @@
     "derivation": "kms-cli-fips-static-openssl",
     "output_path": "/nix/store/f2q523gdyc0nqqhrs6n0aylm62xnkhj0-cosmian-kms-cli-5.30.0",
     "sbomnix_target": "/nix/store/f2q523gdyc0nqqhrs6n0aylm62xnkhj0-cosmian-kms-cli-5.30.0",
-    "timestamp": "2026-12-06T08:11:10Z",
+    "timestamp": "2026-12-07T01:26:26Z",
     "generator": {
       "tool": "sbomnix",
       "version": "v1.8.0"
