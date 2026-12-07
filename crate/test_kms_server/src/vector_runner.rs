@@ -5673,6 +5673,17 @@ ObjectType = "SymmetricKey"
             .await
     }
 
+    // ─── Keyset Locate by structured Rotate Name (binary TTLV, #1645) ────
+
+    #[tokio::test]
+    async fn test_vec_keyset_locate_structured_rotate_name() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/keyset_locate_structured_rotate_name",
+        )
+        .await
+    }
+
     // ─── ReCertify gaps ──────────────────────────────────────────────────
 
     // The CreateKeyPair step uses ECDH + mask in CommonAttributes, consistent

@@ -72,7 +72,7 @@ impl SetRotationPolicyAction {
             kms_rest_client
                 .set_attribute(SetAttribute {
                     unique_identifier: Some(uid.clone()),
-                    new_attribute: Attribute::RotateName(name.clone()),
+                    new_attribute: Attribute::RotateName(name.clone().into()),
                 })
                 .await
                 .with_context(|| "failed setting RotateName attribute")?;

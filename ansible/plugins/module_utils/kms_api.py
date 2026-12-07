@@ -162,6 +162,26 @@ def kmip_object_name(name):
     )
 
 
+def kmip_rotate_name(name):
+    return kmip_structure(
+        'RotateName',
+        [
+            kmip_node('RotateNameValue', 'TextString', name),
+            kmip_node('RotateNameType', 'Enumeration', 'UninterpretedTextString'),
+        ],
+    )
+
+
+def parse_kmip_rotate_name(value):
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict) and item.get('tag') == 'RotateNameValue':
+                return item.get('value')
+    return None
+
+
 def access_changes(state, current, requested):
     current = {operation.lower() for operation in current}
     requested = {operation.lower() for operation in requested}
@@ -181,7 +201,7 @@ def rotation_policy_plan(current, state, interval_seconds, rotate_name, offset_s
             'RotateOffset': ('LongInteger', offset_seconds),
         }
         if rotate_name is not None:
-            desired['RotateName'] = ('TextString', rotate_name)
+            desired['RotateName'] = ('Structure', rotate_name)
     else:
         desired = {
             'RotateAutomatic': ('Boolean', False),
@@ -193,6 +213,8 @@ def rotation_policy_plan(current, state, interval_seconds, rotate_name, offset_s
         existing_value = current.get(name)
         if type_name == 'LongInteger':
             existing_value = parse_kmip_long_integer(existing_value)
+        elif name == 'RotateName':
+            existing_value = parse_kmip_rotate_name(existing_value)
         if existing_value != desired_value:
             changes.append((name, type_name, desired_value))
     return desired, changes

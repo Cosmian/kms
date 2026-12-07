@@ -308,6 +308,25 @@ pub fn get_ec_algorithms() -> Result<JsValue, JsValue> {
     serde_wasm_bindgen::to_value(&list_ec_algorithms()).map_err(|e| JsValue::from(e.to_string()))
 }
 
+/// Covercrypt algorithms are offered by non-FIPS builds only.
+#[cfg(feature = "non-fips")]
+fn push_covercrypt_algorithms(variants: &mut Vec<CryptographicAlgorithm>) {
+    variants.push(CryptographicAlgorithm::CoverCrypt);
+    variants.push(CryptographicAlgorithm::CoverCryptBulk);
+}
+
+#[cfg(not(feature = "non-fips"))]
+const fn push_covercrypt_algorithms(_variants: &mut Vec<CryptographicAlgorithm>) {}
+
+/// `X448MLKEM1024` is served by non-FIPS builds only.
+#[cfg(feature = "non-fips")]
+fn push_non_fips_pqc_algorithms(variants: &mut Vec<CryptographicAlgorithm>) {
+    variants.push(CryptographicAlgorithm::X448MLKEM1024);
+}
+
+#[cfg(not(feature = "non-fips"))]
+const fn push_non_fips_pqc_algorithms(_variants: &mut Vec<CryptographicAlgorithm>) {}
+
 /// Returns the list of cryptographic algorithms available in this build.
 /// Now reuses EC and Symmetric lists for feature-driven consistency.
 #[wasm_bindgen]
@@ -326,11 +345,7 @@ pub fn get_crypto_algorithms() -> Result<JsValue, JsValue> {
         CryptographicAlgorithm::SHA3384,
         CryptographicAlgorithm::SHA3512,
     ];
-    #[cfg(feature = "non-fips")]
-    {
-        variants.push(CryptographicAlgorithm::CoverCrypt);
-        variants.push(CryptographicAlgorithm::CoverCryptBulk);
-    }
+    push_covercrypt_algorithms(&mut variants);
 
     if ec_list.iter().any(|o| o.value == "ed25519") {
         variants.push(CryptographicAlgorithm::Ed25519);
@@ -366,8 +381,7 @@ pub fn get_crypto_algorithms() -> Result<JsValue, JsValue> {
         variants.push(CryptographicAlgorithm::SLHDSA_SHAKE_256s);
         variants.push(CryptographicAlgorithm::SLHDSA_SHAKE_256f);
     }
-    #[cfg(feature = "non-fips")]
-    variants.push(CryptographicAlgorithm::X448MLKEM1024);
+    push_non_fips_pqc_algorithms(&mut variants);
 
     let algorithms: Vec<AlgoOption> = variants
         .into_iter()
@@ -3257,7 +3271,7 @@ pub fn set_rotate_name_ttlv_request(
 ) -> Result<JsValue, JsValue> {
     let request = SetAttribute {
         unique_identifier: Some(UniqueIdentifier::TextString(unique_identifier)),
-        new_attribute: Attribute::RotateName(name),
+        new_attribute: Attribute::RotateName(name.into()),
     };
     to_wasm_ttlv(&request)
 }
@@ -3287,7 +3301,7 @@ pub fn parse_rotation_policy_response(response: &str) -> Result<JsValue, JsValue
     let policy = RotationPolicyDto {
         interval: attributes.rotate_interval.unwrap_or(0),
         offset: attributes.rotate_offset.unwrap_or(0),
-        name: attributes.rotate_name.clone(),
+        name: attributes.rotate_name.and_then(|rn| rn.rotate_name_value),
         generation: attributes.rotate_generation.unwrap_or(0),
         date: attributes.rotate_date.map(|d| d.to_string()),
     };

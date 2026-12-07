@@ -1002,6 +1002,282 @@ mod tests {
 
         assert_eq!(super::request_batch_item_ids(Some(&request)).len(), 0);
     }
+
+    /// Regression test for #1645: raw KMIP 2.1 binary TTLV `Locate` carrying the exact §4.53
+    /// `Rotate Name` structure (`0x42016F` -> `0x420170` + `0x420171`) succeeds with an empty
+    /// payload when no objects match, returns only matching objects once created, and emits the
+    /// structured `Rotate Name` in `GetAttributes` binary TTLV responses.
+    #[tokio::test]
+    async fn binary_ttlv_locate_and_get_attributes_with_structured_rotate_name()
+    -> crate::result::KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::{
+            kmip_0::{
+                kmip_messages::{
+                    RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
+                },
+                kmip_types::{CryptographicUsageMask, ProtocolVersion, ResultStatusEnumeration},
+            },
+            kmip_2_1::{
+                kmip_attributes::Attributes,
+                kmip_messages::{RequestMessageBatchItem, ResponseMessageBatchItem},
+                kmip_objects::ObjectType,
+                kmip_operations::{Create, GetAttributes, Operation},
+                kmip_types::{
+                    CryptographicAlgorithm, OperationEnumeration, RotateName, RotateNameType, Tag,
+                    UniqueIdentifier,
+                },
+            },
+            ttlv::{KmipFlavor, TTLV, TTLValue, from_ttlv, to_ttlv},
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = crate::middlewares::UserId::from("issue-1645@example.com");
+
+        // Build a raw KMIP 2.1 Locate RequestMessage embedding the exact 48-byte RotateName
+        // attribute TTLV reported in #1645.
+        let rotate_name_bytes = hex::decode(
+            "42016f0100000028\
+             420170070000000e666978747572652d726f746174650000\
+             42017105000000040000000100000000",
+        )
+        .unwrap();
+        let rotate_name_ttlv = TTLV::from_bytes(&rotate_name_bytes, KmipFlavor::Kmip2)?;
+        let locate_req_ttlv = TTLV {
+            tag: "RequestMessage".into(),
+            value: TTLValue::Structure(vec![
+                TTLV {
+                    tag: "RequestHeader".into(),
+                    value: TTLValue::Structure(vec![
+                        TTLV {
+                            tag: "ProtocolVersion".into(),
+                            value: TTLValue::Structure(vec![
+                                TTLV {
+                                    tag: "ProtocolVersionMajor".into(),
+                                    value: TTLValue::Integer(2),
+                                },
+                                TTLV {
+                                    tag: "ProtocolVersionMinor".into(),
+                                    value: TTLValue::Integer(1),
+                                },
+                            ]),
+                        },
+                        TTLV {
+                            tag: "BatchCount".into(),
+                            value: TTLValue::Integer(1),
+                        },
+                    ]),
+                },
+                TTLV {
+                    tag: "BatchItem".into(),
+                    value: TTLValue::Structure(vec![
+                        TTLV {
+                            tag: "Operation".into(),
+                            value: TTLValue::Enumeration(
+                                cosmian_kmip::ttlv::KmipEnumerationVariant {
+                                    value: u32::from(OperationEnumeration::Locate),
+                                    name: "Locate".into(),
+                                },
+                            ),
+                        },
+                        TTLV {
+                            tag: "RequestPayload".into(),
+                            value: TTLValue::Structure(vec![TTLV {
+                                tag: "Attributes".into(),
+                                value: TTLValue::Structure(vec![rotate_name_ttlv]),
+                            }]),
+                        },
+                    ]),
+                },
+            ]),
+        };
+        let locate_wire_bytes = locate_req_ttlv.to_bytes(KmipFlavor::Kmip2)?;
+
+        // 1. Empty store: Locate succeeds and returns no UIDs (not Invalid Message).
+        let (empty_resp_bytes, _) =
+            super::handle_ttlv_bytes_inner(&user, &locate_wire_bytes, None, 2, 1, &kms).await?;
+        let empty_resp: ResponseMessage =
+            from_ttlv(&TTLV::from_bytes(&empty_resp_bytes, KmipFlavor::Kmip2)?)?;
+        let Some(ResponseMessageBatchItemVersioned::V21(batch_item)) =
+            empty_resp.batch_item.first()
+        else {
+            return Err(super::KmsError::Default(format!(
+                "expected V21 batch item, got: {empty_resp:?}"
+            )));
+        };
+        let ResponseMessageBatchItem {
+            result_status: ResultStatusEnumeration::Success,
+            response_payload: Some(Operation::LocateResponse(empty_locate)),
+            ..
+        } = batch_item.as_ref()
+        else {
+            return Err(super::KmsError::Default(format!(
+                "expected Success LocateResponse, got: {empty_resp:?}"
+            )));
+        };
+        if empty_locate.unique_identifier.is_some() {
+            return Err(super::KmsError::Default(format!(
+                "expected empty LocateResponse, got: {empty_locate:?}"
+            )));
+        }
+
+        // 2. Create "fixture-rotate" and an unrelated key via binary TTLV, then re-run Locate.
+        for (uid, rn) in [
+            ("fixture-rotate", Some(RotateName::text("fixture-rotate"))),
+            ("unrelated-key", None),
+        ] {
+            let create_msg = RequestMessage {
+                request_header: RequestMessageHeader {
+                    protocol_version: ProtocolVersion {
+                        protocol_version_major: 2,
+                        protocol_version_minor: 1,
+                    },
+                    maximum_response_size: None,
+                    client_correlation_value: None,
+                    server_correlation_value: None,
+                    asynchronous_indicator: None,
+                    attestation_capable_indicator: None,
+                    attestation_type: None,
+                    authentication: None,
+                    batch_error_continuation_option: None,
+                    batch_order_option: None,
+                    time_stamp: None,
+                    batch_count: 1,
+                },
+                batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
+                    RequestMessageBatchItem::new(Operation::Create(Box::new(Create {
+                        object_type: ObjectType::SymmetricKey,
+                        attributes: Attributes {
+                            unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+                            rotate_name: rn,
+                            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                            cryptographic_length: Some(256),
+                            cryptographic_usage_mask: Some(
+                                CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+                            ),
+                            ..Attributes::default()
+                        },
+                        protection_storage_masks: None,
+                    }))),
+                ))],
+            };
+            let create_ttlv = to_ttlv(&create_msg)?;
+            let create_bytes = create_ttlv.to_bytes(KmipFlavor::Kmip2)?;
+            let (resp_bytes, _) =
+                super::handle_ttlv_bytes_inner(&user, &create_bytes, None, 2, 1, &kms).await?;
+            let resp: ResponseMessage =
+                from_ttlv(&TTLV::from_bytes(&resp_bytes, KmipFlavor::Kmip2)?)?;
+            if !matches!(
+                resp.batch_item.first(),
+                Some(ResponseMessageBatchItemVersioned::V21(b))
+                    if b.result_status == ResultStatusEnumeration::Success
+            ) {
+                return Err(super::KmsError::Default(format!(
+                    "Create via binary TTLV failed: {resp:?}"
+                )));
+            }
+        }
+
+        let (found_resp_bytes, _) =
+            super::handle_ttlv_bytes_inner(&user, &locate_wire_bytes, None, 2, 1, &kms).await?;
+        let found_resp: ResponseMessage =
+            from_ttlv(&TTLV::from_bytes(&found_resp_bytes, KmipFlavor::Kmip2)?)?;
+        let Some(ResponseMessageBatchItemVersioned::V21(batch_item)) =
+            found_resp.batch_item.first()
+        else {
+            return Err(super::KmsError::Default(format!(
+                "expected V21 batch item, got: {found_resp:?}"
+            )));
+        };
+        let ResponseMessageBatchItem {
+            result_status: ResultStatusEnumeration::Success,
+            response_payload: Some(Operation::LocateResponse(found_locate)),
+            ..
+        } = batch_item.as_ref()
+        else {
+            return Err(super::KmsError::Default(format!(
+                "expected matching LocateResponse, got: {found_resp:?}"
+            )));
+        };
+        if found_locate.unique_identifier
+            != Some(vec![UniqueIdentifier::TextString(
+                "fixture-rotate".to_owned(),
+            )])
+        {
+            return Err(super::KmsError::Default(format!(
+                "unexpected Locate UIDs: {:?}",
+                found_locate.unique_identifier
+            )));
+        }
+
+        // 3. GetAttributes binary TTLV response carries RotateName as a Structure.
+        let getattr_msg = RequestMessage {
+            request_header: RequestMessageHeader {
+                protocol_version: ProtocolVersion {
+                    protocol_version_major: 2,
+                    protocol_version_minor: 1,
+                },
+                maximum_response_size: None,
+                client_correlation_value: None,
+                server_correlation_value: None,
+                asynchronous_indicator: None,
+                attestation_capable_indicator: None,
+                attestation_type: None,
+                authentication: None,
+                batch_error_continuation_option: None,
+                batch_order_option: None,
+                time_stamp: None,
+                batch_count: 1,
+            },
+            batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
+                RequestMessageBatchItem::new(Operation::GetAttributes(GetAttributes {
+                    unique_identifier: Some(UniqueIdentifier::TextString(
+                        "fixture-rotate".to_owned(),
+                    )),
+                    attribute_reference: Some(vec![
+                        cosmian_kmip::kmip_2_1::kmip_types::AttributeReference::Standard(
+                            Tag::RotateName,
+                        ),
+                    ]),
+                })),
+            ))],
+        };
+        let getattr_ttlv = to_ttlv(&getattr_msg)?;
+        let getattr_bytes = getattr_ttlv.to_bytes(KmipFlavor::Kmip2)?;
+        let (getattr_resp_bytes, _) =
+            super::handle_ttlv_bytes_inner(&user, &getattr_bytes, None, 2, 1, &kms).await?;
+        let getattr_resp_ttlv = TTLV::from_bytes(&getattr_resp_bytes, KmipFlavor::Kmip2)?;
+        let getattr_resp: ResponseMessage = from_ttlv(&getattr_resp_ttlv)?;
+        let Some(ResponseMessageBatchItemVersioned::V21(batch_item)) =
+            getattr_resp.batch_item.first()
+        else {
+            return Err(super::KmsError::Default(format!(
+                "expected V21 batch item, got: {getattr_resp:?}"
+            )));
+        };
+        let ResponseMessageBatchItem {
+            result_status: ResultStatusEnumeration::Success,
+            response_payload: Some(Operation::GetAttributesResponse(getattr)),
+            ..
+        } = batch_item.as_ref()
+        else {
+            return Err(super::KmsError::Default(format!(
+                "expected GetAttributesResponse, got: {getattr_resp:?}"
+            )));
+        };
+        if getattr.attributes.rotate_name
+            != Some(RotateName::new(
+                "fixture-rotate",
+                RotateNameType::UninterpretedTextString,
+            ))
+        {
+            return Err(super::KmsError::Default(format!(
+                "unexpected GetAttributes RotateName: {:?}",
+                getattr.attributes.rotate_name
+            )));
+        }
+
+        Ok(())
+    }
 }
 
 #[cfg(test)]

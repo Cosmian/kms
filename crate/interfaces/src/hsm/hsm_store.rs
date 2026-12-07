@@ -19,6 +19,7 @@ use cosmian_kmip::{
         kmip_objects::{Object, ObjectType, PrivateKey, PublicKey, SymmetricKey},
         kmip_types::{
             CryptographicAlgorithm, CryptographicDomainParameters, KeyFormatType, RecommendedCurve,
+            RotateName, RotateNameType,
         },
     },
 };
@@ -34,6 +35,14 @@ use crate::{
     RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, UserId,
     crypto_oracle::{EncryptedContent, KeyMetadata, KeyUsageFlags},
 };
+
+/// Key pair kinds an HSM can create, for the error of an unrecognized algorithm.
+#[cfg(not(feature = "non-fips"))]
+const SUPPORTED_HSM_KEYPAIRS: &str =
+    "RSA and elliptic-curve (EC/ECDSA/ECDH, Ed25519, Ed448) key pairs";
+#[cfg(feature = "non-fips")]
+const SUPPORTED_HSM_KEYPAIRS: &str = "RSA and elliptic-curve (EC/ECDSA/ECDH, secp256k1, secp192k1, \
+                                      Ed25519, Ed448, X25519) key pairs";
 
 /// Map an `EcCurve` (HSM interface curve enum) to the corresponding KMIP `RecommendedCurve`.
 /// FIPS-approved NIST prime curves and the Edwards curves (`EdDSA`) are always covered; the
@@ -192,6 +201,7 @@ impl HsmStore {
         };
         let key_size_filter = search_attributes.get_cryptographic_length();
         let requested_tags = search_attributes.get_tags(vendor_id);
+        let rotate_name_filter = search_attributes.rotate_name.take();
         let key_id_filter = match search_attributes.unique_identifier {
             Some(unique_identifier) => {
                 let Some(str) = unique_identifier.as_str() else {
@@ -209,6 +219,15 @@ impl HsmStore {
                     || meta.is_some_and(|m| requested_tags.is_subset(&m.tags)))
                 && key_size_filter
                     .is_none_or(|size| meta.is_some_and(|m| m.key_length_in_bits == size))
+                && rotate_name_filter.as_ref().is_none_or(|rn| {
+                    // HSM keys only ever carry an `UninterpretedTextString` rotate name; a
+                    // type-only filter matches every named key (KMIP 2.1 §6.1.28).
+                    let stored = meta.and_then(|m| m.rotate_name.as_deref());
+                    rn.rotate_name_type == RotateNameType::UninterpretedTextString
+                        && rn
+                            .value()
+                            .map_or_else(|| stored.is_some(), |value| stored == Some(value))
+                })
         };
 
         if let Some(granted) = &options.hsm_granted_uids {
@@ -359,7 +378,7 @@ impl ObjectsStore for HsmStore {
                         }
                     }
                     let attrs = owm.attributes_mut();
-                    attrs.rotate_name = meta.rotate_name;
+                    attrs.rotate_name = meta.rotate_name.map(RotateName::text);
                     attrs.rotate_generation = meta.rotate_generation;
                     // Reconstruct rotate_interval from CKA_START_DATE / CKA_END_DATE.
                     // HsmStore::update_object is a no-op for KMIP attributes so there is
@@ -535,15 +554,9 @@ impl ObjectsStore for HsmStore {
             }
             _ => None,
         }) {
-            #[cfg(not(feature = "non-fips"))]
-            const SUPPORTED: &str =
-                "RSA and elliptic-curve (EC/ECDSA/ECDH, Ed25519, Ed448) key pairs";
-            #[cfg(feature = "non-fips")]
-            const SUPPORTED: &str = "RSA and elliptic-curve (EC/ECDSA/ECDH, secp256k1, secp192k1, \
-                                     Ed25519, Ed448, X25519) key pairs";
             return Err(InterfaceError::InvalidRequest(format!(
                 "HSM key pair creation does not support the cryptographic algorithm {:?} (key \
-                 {uid}); an HSM can only create {SUPPORTED}",
+                 {uid}); an HSM can only create {SUPPORTED_HSM_KEYPAIRS}",
                 attributes.cryptographic_algorithm
             )));
         }
@@ -1445,7 +1458,7 @@ fn build_sensitive_stub_attributes(meta: &KeyMetadata) -> Attributes {
         key_format_type: Some(key_format_type),
         cryptographic_domain_parameters: meta.curve.map(ec_domain_parameters_for_curve),
         sensitive: Some(meta.sensitive),
-        rotate_name: meta.rotate_name.clone(),
+        rotate_name: meta.rotate_name.as_deref().map(RotateName::text),
         rotate_generation: meta.rotate_generation,
         rotate_date: rotation.map(|(date, _)| date),
         rotate_interval: rotation.map(|(_, interval)| interval),
@@ -1600,7 +1613,7 @@ fn build_sensitive_stub_object(meta: &KeyMetadata) -> Object {
 /// Used by `find_by_rotate_name` to return `rotate_name`/`generation`/`latest` to callers.
 fn build_keyset_attributes(meta: &KeyMetadata) -> Attributes {
     let mut attrs = build_find_attributes(&Some(meta.clone()), HsmObjectFilter::Any);
-    attrs.rotate_name.clone_from(&meta.rotate_name);
+    attrs.rotate_name = meta.rotate_name.as_deref().map(RotateName::text);
     attrs.rotate_generation = meta.rotate_generation;
     attrs
 }
@@ -3389,7 +3402,9 @@ mod characterization_tests {
     use cosmian_kmip::kmip_2_1::{
         kmip_attributes::Attributes,
         kmip_objects::ObjectType,
-        kmip_types::{CryptographicAlgorithm, KeyFormatType, RecommendedCurve},
+        kmip_types::{
+            CryptographicAlgorithm, KeyFormatType, RecommendedCurve, RotateName, RotateNameType,
+        },
     };
 
     use super::{HsmStore, build_find_attributes, build_keyset_attributes, tests::MockHsm};
@@ -3700,7 +3715,10 @@ mod characterization_tests {
         meta.rotate_name = Some("my-keyset".to_owned());
         meta.rotate_generation = Some(7);
         let attrs = build_keyset_attributes(&meta);
-        assert_eq!(attrs.rotate_name.as_deref(), Some("my-keyset"));
+        assert_eq!(
+            attrs.rotate_name.as_ref().and_then(RotateName::value),
+            Some("my-keyset")
+        );
         assert_eq!(attrs.rotate_generation, Some(7));
         assert_eq!(attrs.cryptographic_length, Some(256));
         assert_eq!(
@@ -3873,7 +3891,10 @@ mod characterization_tests {
         assert_eq!(results.len(), 1);
         let (uid, attrs) = results.first().unwrap();
         assert_eq!(uid, "hsm::4::a");
-        assert_eq!(attrs.rotate_name.as_deref(), Some("rot"));
+        assert_eq!(
+            attrs.rotate_name.as_ref().and_then(RotateName::value),
+            Some("rot")
+        );
         assert_eq!(attrs.rotate_generation, Some(2));
         assert_eq!(attrs.cryptographic_length, Some(256));
         assert_eq!(
@@ -3935,7 +3956,10 @@ mod characterization_tests {
         assert_eq!(results.len(), 1);
         let (uid, attrs) = results.first().unwrap();
         assert_eq!(uid, "hsm::5::x");
-        assert_eq!(attrs.rotate_name.as_deref(), Some("hsm::5::keyset"));
+        assert_eq!(
+            attrs.rotate_name.as_ref().and_then(RotateName::value),
+            Some("hsm::5::keyset")
+        );
         assert_eq!(attrs.rotate_generation, Some(1));
         assert_eq!(attrs.cryptographic_length, Some(128));
     }
@@ -3988,5 +4012,50 @@ mod characterization_tests {
         .into_iter()
         .collect();
         assert_eq!(due, expected);
+    }
+
+    #[tokio::test]
+    async fn find_filters_by_rotate_name() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_available_slot_list()
+            .returning(|| Ok(vec![0]));
+        mock.expect_find()
+            .returning(|_, _| Ok(vec![b"k1".to_vec(), b"k2".to_vec(), b"k3".to_vec()]));
+        mock.expect_get_key_metadata().returning(|_, id| {
+            let mut meta = metadata(KeyType::AesKey, 256, None);
+            if id == b"k1" {
+                meta.rotate_name = Some("hsm::0::k1".to_owned());
+            } else if id == b"k2" {
+                meta.rotate_name = Some("hsm::0::k2".to_owned());
+            }
+            Ok(Some(meta))
+        });
+
+        let search = Attributes {
+            rotate_name: Some(RotateName::text("hsm::0::k1")),
+            ..Attributes::default()
+        };
+        let hsm_store = store(mock);
+        let found = hsm_store
+            .find_all(Some(&search), None, "cosmian")
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "hsm::0::k1");
+
+        // A type-only filter (KMIP 2.1 §6.1.28) matches every key that has a rotate name.
+        let type_only = Attributes {
+            rotate_name: Some(RotateName::type_only(
+                RotateNameType::UninterpretedTextString,
+            )),
+            ..Attributes::default()
+        };
+        let found = hsm_store
+            .find_all(Some(&type_only), None, "cosmian")
+            .await
+            .unwrap();
+        let mut uids: Vec<_> = found.iter().map(|(uid, ..)| uid.as_str()).collect();
+        uids.sort_unstable();
+        assert_eq!(uids, ["hsm::0::k1", "hsm::0::k2"]);
     }
 }

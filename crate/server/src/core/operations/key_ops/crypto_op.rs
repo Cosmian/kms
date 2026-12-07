@@ -1013,8 +1013,8 @@ impl KMS {
         let name = owm
             .attributes()
             .rotate_name
-            .as_deref()
-            .unwrap_or(&fallback_name);
+            .as_ref()
+            .and_then(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::value).unwrap_or(fallback_name.as_str());
         let members = self
             .database
             .find_by_rotate_name_uncached(name, None, user)
