@@ -292,7 +292,11 @@ Notes:
 - `Rotate*` attributes were introduced in **KMIP 2.1**.
 - `Rotate Name` uses the KMIP 2.1 §4.53 structure (`Rotate Name Value` and `Rotate Name Type`)
   with `Uninterpreted Text String` (`Rotate Name Type` = `URI` is refused with
-  `Feature Not Supported`). On SQL backends the rotate name of a generation-0 object must equal
+  `Feature Not Supported` when written, and a `Locate` filter with `URI` matches no object). A
+  `Locate` filter may omit `Rotate Name Value` (§6.1.28) and then matches every object that has a
+  rotate name; on Redis-with-Findex such a type-only filter has no index entry and must be
+  combined with another attribute filter. A `Rotate Name` without value is refused when written
+  (`Invalid Attribute Value`). On SQL backends the rotate name of a generation-0 object must equal
   its `Unique Identifier`; on HSM backends it must equal the key's base UID (`hsm::<slot>::<id>`),
   and `@` is reserved for generation addressing.
 - A key registered without its Key Value gets `Key Value Present` = false and keeps its

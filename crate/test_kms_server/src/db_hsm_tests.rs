@@ -153,7 +153,7 @@ async fn test_db_softhsm2_impl() -> Result<(), KmsClientError> {
         .await?
         .attributes;
     assert_eq!(
-        attrs.rotate_name.as_ref().map(RotateName::as_str),
+        attrs.rotate_name.as_ref().and_then(RotateName::value),
         Some(keyset_name.as_str()),
         "v1: rotate_name not persisted"
     );
@@ -233,7 +233,7 @@ async fn test_db_softhsm2_impl() -> Result<(), KmsClientError> {
         "v2: should be Active after ReKey"
     );
     assert_eq!(
-        attrs_v2.rotate_name.as_ref().map(RotateName::as_str),
+        attrs_v2.rotate_name.as_ref().and_then(RotateName::value),
         Some(keyset_name.as_str()),
         "v2: must inherit keyset name"
     );

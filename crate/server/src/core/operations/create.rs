@@ -137,7 +137,7 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
     if ObjectHandle::from(uid_str).is_hsm() {
         reject_hsm_rotation_attributes("Create", &request.attributes)?;
     } else if let Some(rotate_name) = &request.attributes.rotate_name {
-        if rotate_name.as_str() != uid_str {
+        if rotate_name.value() != Some(uid_str) {
             return Err(KmsError::InvalidRequest(format!(
                 "Create: rotate_name ('{rotate_name}') must equal the key's unique_identifier \
                  ('{uid_str}') — set the key ID to the keyset name at creation time"

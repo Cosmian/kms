@@ -749,8 +749,7 @@ impl Attributes {
         })?;
 
         // In non-FIPS mode, Unrestricted can be allowed.
-        #[cfg(feature = "non-fips")]
-        let flag = flag | CryptographicUsageMask::Unrestricted;
+        let flag = allow_unrestricted(flag);
 
         Ok((usage_mask & flag).bits() != 0)
     }
@@ -2198,6 +2197,18 @@ impl Attributes {
 
         Ok(new_attrs)
     }
+}
+
+/// In non-FIPS mode a usage flag is also satisfied by the `Unrestricted` bit.
+#[cfg(feature = "non-fips")]
+fn allow_unrestricted(flag: CryptographicUsageMask) -> CryptographicUsageMask {
+    flag | CryptographicUsageMask::Unrestricted
+}
+
+/// FIPS mode has no `Unrestricted` usage.
+#[cfg(not(feature = "non-fips"))]
+const fn allow_unrestricted(flag: CryptographicUsageMask) -> CryptographicUsageMask {
+    flag
 }
 
 /// Deserializes the multi-instance `Digest` attribute.

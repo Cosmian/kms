@@ -182,7 +182,7 @@ impl SqlSymmetricRekeyer {
                 .attributes()
                 .rotate_name
                 .as_ref()
-                .map(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::as_str),
+                .and_then(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::value),
             candidate.owm.attributes().rotate_generation,
         );
 

@@ -140,38 +140,16 @@ impl CryptoOpSpec for DecryptOp {
     }
 
     fn is_key_eligible(owm: &ObjectWithMetadata, vendor_id: &str) -> bool {
-        #[cfg(not(feature = "non-fips"))]
-        let _ = vendor_id;
-        if let Object::SymmetricKey { .. } = owm.object() {
-            return owm.has_usage_mask(CryptographicUsageMask::Decrypt, false);
-        }
-        if let Object::PGPKey { .. } = owm.object() {
-            return owm.has_usage_mask(CryptographicUsageMask::Decrypt, false);
-        }
-        if let Object::PrivateKey { .. } = owm.object() {
-            if !owm.has_usage_mask(CryptographicUsageMask::Decrypt, false) {
-                return false;
+        match owm.object() {
+            Object::SymmetricKey { .. } | Object::PGPKey { .. } => {
+                owm.has_usage_mask(CryptographicUsageMask::Decrypt, false)
             }
-            #[cfg(feature = "non-fips")]
-            if owm
-                .object()
-                .attributes()
-                .unwrap_or_else(|_| owm.attributes())
-                .key_format_type
-                == Some(KeyFormatType::CoverCryptSecretKey)
-            {
-                use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::access_policy_from_attributes;
-                let attributes = owm
-                    .object()
-                    .attributes()
-                    .unwrap_or_else(|_| owm.attributes());
-                if access_policy_from_attributes(vendor_id, attributes).is_err() {
-                    return false;
-                }
+            Object::PrivateKey { .. } => {
+                owm.has_usage_mask(CryptographicUsageMask::Decrypt, false)
+                    && private_key_policy_allows_decrypt(owm, vendor_id)
             }
-            return true;
+            _ => false,
         }
-        false
     }
 
     fn map_selection_error(
@@ -242,6 +220,24 @@ impl CryptoOpSpec for DecryptOp {
         };
         decrypt_with_oracle(kms, request, owm.id(), prefix, Some(default)).await
     }
+}
+
+/// A Covercrypt secret key is eligible only when its access policy resolves.
+#[cfg(feature = "non-fips")]
+fn private_key_policy_allows_decrypt(owm: &ObjectWithMetadata, vendor_id: &str) -> bool {
+    use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::access_policy_from_attributes;
+    let attributes = owm
+        .object()
+        .attributes()
+        .unwrap_or_else(|_| owm.attributes());
+    attributes.key_format_type != Some(KeyFormatType::CoverCryptSecretKey)
+        || access_policy_from_attributes(vendor_id, attributes).is_ok()
+}
+
+/// FIPS builds have no Covercrypt keys, so no access policy applies.
+#[cfg(not(feature = "non-fips"))]
+const fn private_key_policy_allows_decrypt(_owm: &ObjectWithMetadata, _vendor_id: &str) -> bool {
+    true
 }
 
 /// Decrypt on the token; a keyset walk supplies an authenticated default algorithm.
@@ -559,6 +555,43 @@ fn decrypt_with_covercrypt(
         .map_err(Into::into)
 }
 
+/// Decrypt with the FPE-FF1 algorithm.
+#[cfg(feature = "non-fips")]
+fn decrypt_fpe_ff1(
+    owm: &ObjectWithMetadata,
+    request: &Decrypt,
+) -> Result<Result<DecryptResponse, KmsError>, KmsError> {
+    let ciphertext = request.data.as_ref().ok_or_else(|| {
+        KmsError::InvalidRequest("Decrypt: data to decrypt must be provided".to_owned())
+    })?;
+    let plaintext = decrypt_fpe(
+        owm.object().key_block()?.key_bytes_ref()?,
+        ciphertext,
+        request
+            .authenticated_encryption_additional_data
+            .as_deref()
+            .map(Vec::as_slice),
+        request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
+    )
+    .map_err(|e| KmsError::CryptographicError(format!("FPE decrypt failed: {e}")))?;
+    Ok(Ok(DecryptResponse {
+        unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
+        data: Some(plaintext.into()),
+        correlation_value: request.correlation_value.clone(),
+    }))
+}
+
+/// FPE-FF1 is not an approved algorithm: refused in FIPS mode.
+#[cfg(not(feature = "non-fips"))]
+fn decrypt_fpe_ff1(
+    _owm: &ObjectWithMetadata,
+    _request: &Decrypt,
+) -> Result<Result<DecryptResponse, KmsError>, KmsError> {
+    Ok(Err(KmsError::NotSupported(
+        "FPE_FF1 decryption is not supported in FIPS mode".to_owned(),
+    )))
+}
+
 fn decrypt_single_with_symmetric_key(
     owm: &ObjectWithMetadata,
     request: &Decrypt,
@@ -572,33 +605,8 @@ fn decrypt_single_with_symmetric_key(
         .or_else(|| key_block.cryptographic_algorithm().copied())
         .unwrap_or(CryptographicAlgorithm::AES);
 
-    #[cfg(not(feature = "non-fips"))]
     if cryptographic_algorithm == CryptographicAlgorithm::FPE_FF1 {
-        return Ok(Err(KmsError::NotSupported(
-            "FPE_FF1 decryption is not supported in FIPS mode".to_owned(),
-        )));
-    }
-
-    #[cfg(feature = "non-fips")]
-    if cryptographic_algorithm == CryptographicAlgorithm::FPE_FF1 {
-        let ciphertext = request.data.as_ref().ok_or_else(|| {
-            KmsError::InvalidRequest("Decrypt: data to decrypt must be provided".to_owned())
-        })?;
-        let plaintext = decrypt_fpe(
-            key_block.key_bytes_ref()?,
-            ciphertext,
-            request
-                .authenticated_encryption_additional_data
-                .as_deref()
-                .map(Vec::as_slice),
-            request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
-        )
-        .map_err(|e| KmsError::CryptographicError(format!("FPE decrypt failed: {e}")))?;
-        return Ok(Ok(DecryptResponse {
-            unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
-            data: Some(plaintext.into()),
-            correlation_value: request.correlation_value.clone(),
-        }));
+        return decrypt_fpe_ff1(owm, request);
     }
 
     let ciphertext = request.data.as_ref().ok_or_else(|| {

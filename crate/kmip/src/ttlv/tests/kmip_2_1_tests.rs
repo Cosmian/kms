@@ -2307,26 +2307,67 @@ fn test_rotate_name_ttlv_wire_and_json_compat() {
         Some(RotateName::new("urn:example:k1", RotateNameType::URI))
     );
 
-    // Structure missing RotateNameValue is rejected.
-    let missing_value_ttlv = TTLV {
+    // KMIP 2.1 §6.1.28: the fields of a structure filter are not all REQUIRED. A Structure with
+    // only RotateNameType is a type-only filter (no value); an empty Structure defaults the type.
+    let type_only_ttlv = |children: Vec<TTLV>| TTLV {
         tag: "RequestPayload".into(),
         value: TTLValue::Structure(vec![TTLV {
             tag: "Attributes".into(),
             value: TTLValue::Structure(vec![TTLV {
                 tag: "RotateName".into(),
-                value: TTLValue::Structure(vec![TTLV {
-                    tag: "RotateNameType".into(),
-                    value: TTLValue::Enumeration(KmipEnumerationVariant {
-                        value: 1,
-                        name: "UninterpretedTextString".into(),
-                    }),
-                }]),
+                value: TTLValue::Structure(children),
             }]),
         }]),
     };
-    let err = from_ttlv::<Locate>(&missing_value_ttlv).unwrap_err();
-    assert!(
-        err.to_string().contains("RotateNameValue"),
-        "expected missing RotateNameValue error, got: {err}"
+    let type_child = TTLV {
+        tag: "RotateNameType".into(),
+        value: TTLValue::Enumeration(KmipEnumerationVariant {
+            value: 1,
+            name: "UninterpretedTextString".into(),
+        }),
+    };
+    let type_only: Locate = from_ttlv(&type_only_ttlv(vec![type_child])).unwrap();
+    assert_eq!(
+        type_only.attributes.rotate_name,
+        Some(RotateName::type_only(
+            RotateNameType::UninterpretedTextString
+        ))
     );
+    let empty: Locate = from_ttlv(&type_only_ttlv(vec![])).unwrap();
+    assert_eq!(
+        empty.attributes.rotate_name,
+        Some(RotateName::type_only(
+            RotateNameType::UninterpretedTextString
+        ))
+    );
+
+    // A type-only filter re-serializes without a RotateNameValue, never as an empty value.
+    let reencoded = to_ttlv(&type_only).unwrap();
+    let TTLValue::Structure(children) = &reencoded.value else {
+        panic!("Locate payload must be a Structure");
+    };
+    let TTLValue::Structure(attributes) = &children
+        .iter()
+        .find(|c| c.tag == "Attributes")
+        .unwrap()
+        .value
+    else {
+        panic!("Attributes must be a Structure");
+    };
+    let TTLValue::Structure(rotate_name) = &attributes[0].value else {
+        panic!("RotateName must be a Structure");
+    };
+    assert_eq!(
+        rotate_name.iter().map(|c| &*c.tag).collect::<Vec<_>>(),
+        ["RotateNameType"]
+    );
+
+    // JSON keeps the flat string for a named value and a structure for a type-only filter.
+    let filter_json = serde_json::to_value(&type_only.attributes).unwrap();
+    assert_eq!(
+        filter_json,
+        serde_json::json!({ "RotateName": { "RotateNameType": "UninterpretedTextString" } })
+    );
+    let filter_roundtrip: Attributes = serde_json::from_value(filter_json).unwrap();
+    assert_eq!(filter_roundtrip, type_only.attributes);
 }

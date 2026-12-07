@@ -238,7 +238,7 @@ impl SqlKeypairRekeyer {
                 .attributes()
                 .rotate_name
                 .as_ref()
-                .map(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::as_str),
+                .and_then(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::value),
             sk_candidate.owm.attributes().rotate_generation,
         );
         // The public key UID always mirrors the private key UID with the "_pk" suffix.

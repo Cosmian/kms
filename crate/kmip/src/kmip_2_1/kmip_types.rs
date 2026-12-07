@@ -2035,16 +2035,22 @@ pub enum RotateNameType {
 /// Rotate Name structure used to identify a set of managed objects that have been rotated
 /// ([KMIP 2.1], Section 4.53, "Rotate Name").
 ///
+/// As an attribute of a managed object both fields are required (§4.53, Table 135). As a
+/// `Locate` filter "all of the structure fields are not REQUIRED to be specified" (§6.1.28):
+/// a missing `rotate_name_value` (a type-only filter) matches every object whose rotate name has
+/// that type, and a missing `RotateNameType` is read as `UninterpretedTextString`. Write
+/// operations must reject a `RotateName` without a value.
+///
 /// On the KMIP TTLV wire (`!is_human_readable()`), `RotateName` serializes as the standard
-/// two-field `Structure` (`RotateNameValue` and `RotateNameType`) and deserializes both that
-/// `Structure` (with `RotateNameType` optional for partial `Locate` filters per §6.1.28) and
-/// legacy `TextString` encodings. In `serde_json` (`is_human_readable()`), it serializes as a
-/// flat string so persisted `objects.attributes` JSON rows and `$.RotateName` SQL indexes stay
-/// compatible with N-1 releases until the structured DB migration tracked in #1650.
+/// `Structure` (`RotateNameValue` and `RotateNameType`) and deserializes both that `Structure`
+/// and legacy `TextString` encodings. In `serde_json` (`is_human_readable()`), a named value
+/// serializes as a flat string so persisted `objects.attributes` JSON rows and `$.RotateName`
+/// SQL indexes stay compatible with N-1 releases until the structured DB migration tracked in
+/// #1650; a type-only filter is never persisted and serializes as a structure.
 #[derive(Clone, Eq, PartialEq, Debug, Hash)]
 pub struct RotateName {
-    /// Human-readable rotate name value (`0x420170`).
-    pub rotate_name_value: String,
+    /// Human-readable rotate name value (`0x420170`); `None` only in a `Locate` filter.
+    pub rotate_name_value: Option<String>,
     /// Rotate name type (`0x420171`).
     pub rotate_name_type: RotateNameType,
 }
@@ -2054,7 +2060,7 @@ impl RotateName {
     #[must_use]
     pub fn new(rotate_name_value: impl Into<String>, rotate_name_type: RotateNameType) -> Self {
         Self {
-            rotate_name_value: rotate_name_value.into(),
+            rotate_name_value: Some(rotate_name_value.into()),
             rotate_name_type,
         }
     }
@@ -2065,16 +2071,20 @@ impl RotateName {
         Self::new(value, RotateNameType::UninterpretedTextString)
     }
 
-    /// Borrow the underlying rotate name value.
+    /// Construct a `Locate` filter matching every object whose rotate name has this type,
+    /// whatever its value.
     #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.rotate_name_value
+    pub const fn type_only(rotate_name_type: RotateNameType) -> Self {
+        Self {
+            rotate_name_value: None,
+            rotate_name_type,
+        }
     }
-}
 
-impl AsRef<str> for RotateName {
-    fn as_ref(&self) -> &str {
-        &self.rotate_name_value
+    /// Borrow the rotate name value, `None` for a type-only `Locate` filter.
+    #[must_use]
+    pub fn value(&self) -> Option<&str> {
+        self.rotate_name_value.as_deref()
     }
 }
 
@@ -2092,7 +2102,7 @@ impl From<&str> for RotateName {
 
 impl Display for RotateName {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.rotate_name_value)
+        f.write_str(self.value().unwrap_or_default())
     }
 }
 
@@ -2103,14 +2113,20 @@ impl Serialize for RotateName {
     {
         use serde::ser::SerializeStruct as _;
 
-        if serializer.is_human_readable() {
-            serializer.serialize_str(&self.rotate_name_value)
-        } else {
-            let mut state = serializer.serialize_struct("RotateName", 2)?;
-            state.serialize_field("RotateNameValue", &self.rotate_name_value)?;
-            state.serialize_field("RotateNameType", &self.rotate_name_type)?;
-            state.end()
+        if serializer.is_human_readable()
+            && let Some(value) = self.value()
+        {
+            return serializer.serialize_str(value);
         }
+        let mut state = serializer.serialize_struct(
+            "RotateName",
+            1 + usize::from(self.rotate_name_value.is_some()),
+        )?;
+        if let Some(value) = &self.rotate_name_value {
+            state.serialize_field("RotateNameValue", value)?;
+        }
+        state.serialize_field("RotateNameType", &self.rotate_name_type)?;
+        state.end()
     }
 }
 
@@ -2178,8 +2194,6 @@ impl<'de> Deserialize<'de> for RotateName {
                     }
                 }
 
-                let rotate_name_value = rotate_name_value
-                    .ok_or_else(|| serde::de::Error::missing_field("RotateNameValue"))?;
                 Ok(RotateName {
                     rotate_name_value,
                     rotate_name_type: rotate_name_type.unwrap_or_default(),

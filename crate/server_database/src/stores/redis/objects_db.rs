@@ -9,6 +9,7 @@ use cosmian_kmip::{
     kmip_2_1::{
         kmip_attributes::Attributes,
         kmip_objects::{Object, ObjectType},
+        kmip_types::RotateName,
     },
 };
 use cosmian_kms_crypto::{
@@ -85,11 +86,10 @@ pub(crate) fn keywords_from_attributes(attributes: &Attributes) -> HashSet<Keywo
             }
         }
     }
-    // Index rotate_name so find_by_rotate_name can search by keyword
-    if let Some(rotate_name) = &attributes.rotate_name {
-        keywords.insert(Keyword::from(
-            format!("rotate_name::{rotate_name}").as_bytes(),
-        ));
+    // Index rotate_name so find_by_rotate_name can search by keyword. A type-only Locate filter
+    // has no value to index.
+    if let Some(value) = attributes.rotate_name.as_ref().and_then(RotateName::value) {
+        keywords.insert(Keyword::from(format!("rotate_name::{value}").as_bytes()));
     }
     keywords
 }

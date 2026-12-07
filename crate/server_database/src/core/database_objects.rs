@@ -224,7 +224,7 @@ impl Database {
                 Ok(db.create(uid, owner, object, attributes, tags).await?)
             })
             .await?;
-        if let Some(name) = attributes.rotate_name.as_ref().map(RotateName::as_str) {
+        if let Some(name) = attributes.rotate_name.as_ref().and_then(RotateName::value) {
             self.rotate_name_cache.invalidate_name(name);
         }
         Ok(uid)
@@ -413,8 +413,10 @@ impl Database {
         .await?;
         // Invalidate the object cache since attributes or key material may have changed.
         self.object_cache.invalidate(uid).await;
-        self.rotate_name_cache
-            .invalidate_member(uid, attributes.rotate_name.as_ref().map(RotateName::as_str));
+        self.rotate_name_cache.invalidate_member(
+            uid,
+            attributes.rotate_name.as_ref().and_then(RotateName::value),
+        );
         // Validate the unwrapped cache: if the object fingerprint changed (e.g. a
         // re-wrap), evict the stale unwrapped entry so the next get_unwrapped call
         // performs a fresh unwrap instead of returning stale key material.
@@ -982,7 +984,8 @@ impl Database {
             let evicted = match op {
                 AtomicOperation::Create((uid, _owner, object, attributes, ..)) => {
                     self.object_cache.invalidate(uid).await;
-                    if let Some(name) = attributes.rotate_name.as_ref().map(RotateName::as_str) {
+                    if let Some(name) = attributes.rotate_name.as_ref().and_then(RotateName::value)
+                    {
                         self.rotate_name_cache.invalidate_name(name);
                     }
                     self.unwrapped_cache.validate_cache(uid, object).await
@@ -993,7 +996,7 @@ impl Database {
                     self.object_cache.invalidate(uid).await;
                     self.rotate_name_cache.invalidate_member(
                         uid,
-                        attributes.rotate_name.as_ref().map(RotateName::as_str),
+                        attributes.rotate_name.as_ref().and_then(RotateName::value),
                     );
                     self.unwrapped_cache.validate_cache(uid, object).await
                 }
@@ -1006,7 +1009,7 @@ impl Database {
                     self.object_cache.invalidate(uid).await;
                     self.rotate_name_cache.invalidate_member(
                         uid,
-                        attributes.rotate_name.as_ref().map(RotateName::as_str),
+                        attributes.rotate_name.as_ref().and_then(RotateName::value),
                     );
                     self.unwrapped_cache
                         .validate_cache(uid, object.as_ref())

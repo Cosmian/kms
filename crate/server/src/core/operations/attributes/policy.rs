@@ -6,7 +6,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         attribute_policy::AttributeEditPolicy,
         extra::tagging::VENDOR_ID_COSMIAN,
         kmip_attributes::{Attribute, Attributes},
-        kmip_types::{RotateNameType, Tag},
+        kmip_types::{RotateName, RotateNameType, Tag},
     },
 };
 
@@ -120,15 +120,29 @@ pub(crate) fn check_read_only(tag: Option<Tag>, operation: KmipOperation) -> KRe
     Ok(())
 }
 
-/// Rejects unsupported `RotateNameType` values (such as `URI`, tracked in #1650) in an
-/// `Attributes` set supplied when creating, importing, or registering an object.
+/// Rejects, in an `Attributes` set supplied when creating, importing, or registering an object,
+/// a `RotateName` without a value (only valid as a `Locate` filter, KMIP 2.1 §6.1.28) and
+/// unsupported `RotateNameType` values (such as `URI`, tracked in #1650).
 pub(crate) fn check_attributes_rotate_name_type(
     operation: &str,
     attributes: &Attributes,
 ) -> KResult<()> {
-    if let Some(rn) = &attributes.rotate_name
-        && rn.rotate_name_type != RotateNameType::UninterpretedTextString
-    {
+    if let Some(rn) = &attributes.rotate_name {
+        check_rotate_name(rn, operation)?;
+    }
+    Ok(())
+}
+
+/// Validates a client-written `RotateName`: the value is required (§4.53, Table 135) and the type
+/// must be `UninterpretedTextString`.
+fn check_rotate_name(rn: &RotateName, operation: &str) -> KResult<()> {
+    if rn.value().is_none() {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Attribute_Value,
+            format!("{operation}: RotateNameValue is required"),
+        ));
+    }
+    if rn.rotate_name_type != RotateNameType::UninterpretedTextString {
         return Err(KmsError::Kmip21Error(
             ErrorReason::Feature_Not_Supported,
             format!(
@@ -148,22 +162,15 @@ pub(crate) fn check_attributes_rotate_name_type(
 /// date arithmetic.
 pub(crate) fn check_rotation_attribute(attribute: &Attribute, operation: &str) -> KResult<()> {
     match attribute {
-        Attribute::RotateName(name)
-            if name.rotate_name_type != RotateNameType::UninterpretedTextString =>
-        {
-            Err(KmsError::Kmip21Error(
-                ErrorReason::Feature_Not_Supported,
-                format!(
-                    "{operation}: RotateNameType '{}' is not supported; only \
-                     UninterpretedTextString is supported",
-                    name.rotate_name_type
-                ),
-            ))
-        }
-        Attribute::RotateName(name) if name.as_str().contains('@') => {
-            Err(KmsError::InvalidRequest(format!(
-                "{operation}: rotate_name must not contain '@' (reserved for keyset versioning)"
-            )))
+        Attribute::RotateName(name) => {
+            check_rotate_name(name, operation)?;
+            if name.value().is_some_and(|value| value.contains('@')) {
+                Err(KmsError::InvalidRequest(format!(
+                    "{operation}: rotate_name must not contain '@' (reserved for keyset versioning)"
+                )))
+            } else {
+                Ok(())
+            }
         }
         Attribute::RotateInterval(secs) | Attribute::RotateOffset(secs)
             if u32::try_from(*secs).is_err() =>
@@ -192,7 +199,7 @@ pub(crate) fn check_sql_rotate_name(
 ) -> KResult<()> {
     match attribute {
         Attribute::RotateName(name)
-            if !ObjectHandle::from(uid).is_hsm() && name.as_str() != uid =>
+            if !ObjectHandle::from(uid).is_hsm() && name.value() != Some(uid) =>
         {
             Err(KmsError::InvalidRequest(format!(
                 "{operation}: rotate_name ('{name}') must equal the {noun}'s UID ('{uid}') — \
@@ -331,5 +338,28 @@ mod tests {
 
         let text_attr = Attribute::RotateName(RotateName::text("valid-keyset"));
         check_rotation_attribute(&text_attr, "SetAttribute").unwrap();
+    }
+
+    #[test]
+    fn rotate_name_without_value_is_only_a_locate_filter() {
+        let type_only = RotateName::type_only(RotateNameType::UninterpretedTextString);
+        assert!(matches!(
+            check_rotation_attribute(&Attribute::RotateName(type_only.clone()), "SetAttribute"),
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Invalid_Attribute_Value,
+                _
+            ))
+        ));
+        let attrs = Attributes {
+            rotate_name: Some(type_only),
+            ..Attributes::default()
+        };
+        assert!(matches!(
+            check_attributes_rotate_name_type("Create", &attrs),
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Invalid_Attribute_Value,
+                _
+            ))
+        ));
     }
 }

@@ -6,6 +6,7 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
+            kmip_attributes::Attributes,
             kmip_operations::{Locate, LocateResponse},
             kmip_types::{RotateNameType, StorageStatusMask, UniqueIdentifier},
         },
@@ -182,10 +183,7 @@ pub(crate) async fn locate(
 
     // Every store returned fewer rows than requested, so the result is complete.
     let store_complete = uids_attrs.len() < query_limit;
-    #[cfg(feature = "non-fips")]
-    let access_policy_err = access_policy_from_attributes(kms.vendor_id(), &attributes).is_err();
-    #[cfg(not(feature = "non-fips"))]
-    let access_policy_err = true;
+    let access_policy_err = access_policy_is_invalid(kms.vendor_id(), &attributes);
     let mut uids = Vec::with_capacity(uids_attrs.len().min(effective_max));
     let mut skipped = 0_usize;
     if access_policy_err {
@@ -248,6 +246,19 @@ pub(crate) async fn locate(
     };
 
     Ok(response)
+}
+
+/// `true` when the `Locate` attributes carry no resolvable Covercrypt access policy, so the
+/// result list is the plain attribute match.
+#[cfg(feature = "non-fips")]
+fn access_policy_is_invalid(vendor_id: &str, attributes: &Attributes) -> bool {
+    access_policy_from_attributes(vendor_id, attributes).is_err()
+}
+
+/// FIPS builds have no Covercrypt access policy.
+#[cfg(not(feature = "non-fips"))]
+const fn access_policy_is_invalid(_vendor_id: &str, _attributes: &Attributes) -> bool {
+    true
 }
 
 #[cfg(test)]
@@ -869,6 +880,37 @@ mod tests {
             return Err(KmsError::Default(format!(
                 "Locate with RotateNameType::URI should return 0 items, got: {uri_search:?}"
             )));
+        }
+
+        // 4b. KMIP 2.1 §6.1.28: a type-only filter (no Rotate Name Value) matches every object
+        // with a rotate name of that type: the keyset key, not "other-key"; URI matches none.
+        for (filter, expected) in [
+            (
+                RotateName::type_only(RotateNameType::UninterpretedTextString),
+                Some(vec![UniqueIdentifier::TextString(
+                    "fixture-rotate".to_owned(),
+                )]),
+            ),
+            (RotateName::type_only(RotateNameType::URI), None),
+        ] {
+            let type_only = locate(
+                &kms,
+                Locate {
+                    attributes: Attributes {
+                        rotate_name: Some(filter.clone()),
+                        ..Attributes::default()
+                    },
+                    ..Locate::default()
+                },
+                None,
+                &user,
+            )
+            .await?;
+            if type_only.unique_identifier != expected {
+                return Err(KmsError::Default(format!(
+                    "type-only Locate {filter:?} returned {type_only:?}, expected {expected:?}"
+                )));
+            }
         }
 
         // 5. Write paths (including CreateKeyPair with mismatched UID, DeriveKey, CreateSplitKey)

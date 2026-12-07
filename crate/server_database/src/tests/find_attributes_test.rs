@@ -8,6 +8,7 @@ use cosmian_kmip::{
         kmip_objects::ObjectType,
         kmip_types::{
             CryptographicAlgorithm, Link, LinkType, LinkedObjectIdentifier, Name, NameType,
+            RotateName, RotateNameType,
         },
         requests::create_symmetric_key_kmip_object,
     },
@@ -39,6 +40,9 @@ pub(super) async fn find_attributes<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
         name_value: "bar".to_owned(),
     };
 
+    // Unique per run: the SQL and Redis backends are shared between tests.
+    let rotate_name = format!("keyset-{}", Uuid::new_v4());
+
     let symmetric_key = create_symmetric_key_kmip_object(
         VENDOR_ID_COSMIAN,
         &symmetric_key_bytes,
@@ -47,6 +51,7 @@ pub(super) async fn find_attributes<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
             object_type: Some(ObjectType::SymmetricKey),
             name: Some(vec![name.clone()]),
             link: Some(vec![link.clone()]),
+            rotate_name: Some(RotateName::text(rotate_name.as_str())),
             ..Attributes::default()
         },
     )?;
@@ -133,6 +138,146 @@ pub(super) async fn find_attributes<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
         .await?;
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].0, uid);
+
+    // Search for the object using its rotate name; another name must not match
+    for (searched, expected) in [(rotate_name.as_str(), 1), ("keyset-not-stored", 0)] {
+        let researched_attributes = Some(Attributes {
+            object_type: Some(ObjectType::SymmetricKey),
+            rotate_name: Some(RotateName::text(searched)),
+            ..Attributes::default()
+        });
+        let found = db
+            .find(
+                researched_attributes.as_ref(),
+                Some(State::PreActive),
+                &owner,
+                true,
+                VENDOR_ID_COSMIAN,
+            )
+            .await?;
+        assert_eq!(found.len(), expected, "rotate name {searched}");
+        if expected == 1 {
+            assert_eq!(found[0].0, uid);
+        }
+
+        // `find_all` (administrator Locate) has its own filter in the Redis store. It ignores the
+        // owner and the shared databases keep other tests' rows, so check membership and that
+        // every returned row carries the searched rotate name.
+        let all = db
+            .find_all(
+                researched_attributes.as_ref(),
+                Some(State::PreActive),
+                VENDOR_ID_COSMIAN,
+            )
+            .await?;
+        assert_eq!(
+            all.iter().any(|(found_uid, ..)| found_uid == &uid),
+            expected == 1,
+            "find_all rotate name {searched}"
+        );
+        assert!(
+            all.iter().all(|(_, _, attrs)| {
+                attrs.rotate_name.as_ref().and_then(RotateName::value) == Some(searched)
+            }),
+            "find_all returned a row without rotate name {searched}"
+        );
+    }
+
+    // KMIP 2.1 §6.1.28: a type-only filter matches every object that has a rotate name. Redis
+    // `find` has no index keyword for it and needs another attribute (here the object type).
+    // Same owner, no rotate name: must never be returned. The databases are shared, so check
+    // membership rather than counts.
+    let unnamed = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        &symmetric_key_bytes,
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            object_type: Some(ObjectType::SymmetricKey),
+            ..Attributes::default()
+        },
+    )?;
+    let unnamed_uid = Uuid::new_v4().to_string();
+    db.create(
+        Some(unnamed_uid.clone()),
+        &owner,
+        &unnamed,
+        unnamed.attributes()?,
+        &HashSet::new(),
+    )
+    .await?;
+    for (rotate_name_type, named_expected) in [
+        (RotateNameType::UninterpretedTextString, true),
+        // Only text names are stored: a URI type-only filter matches nothing.
+        (RotateNameType::URI, false),
+    ] {
+        let type_only = Some(Attributes {
+            object_type: Some(ObjectType::SymmetricKey),
+            rotate_name: Some(RotateName::type_only(rotate_name_type)),
+            ..Attributes::default()
+        });
+        let found = db
+            .find(
+                type_only.as_ref(),
+                Some(State::PreActive),
+                &owner,
+                true,
+                VENDOR_ID_COSMIAN,
+            )
+            .await?;
+        let all = db
+            .find_all(
+                type_only.as_ref(),
+                Some(State::PreActive),
+                VENDOR_ID_COSMIAN,
+            )
+            .await?;
+        for (name, rows) in [("find", &found), ("find_all", &all)] {
+            assert_eq!(
+                rows.iter().any(|(found_uid, ..)| found_uid == &uid),
+                named_expected,
+                "{name} type-only {rotate_name_type:?}: named object"
+            );
+            assert!(
+                rows.iter().all(|(found_uid, ..)| found_uid != &unnamed_uid),
+                "{name} type-only {rotate_name_type:?} returned an object without rotate name"
+            );
+            assert!(
+                rows.iter().all(|(_, _, attrs)| attrs.rotate_name.is_some()),
+                "{name} type-only {rotate_name_type:?} returned a row without rotate name"
+            );
+        }
+    }
+
+    // A valued URI filter must not match the stored text name either (all stores agree).
+    let uri_named = Some(Attributes {
+        object_type: Some(ObjectType::SymmetricKey),
+        rotate_name: Some(RotateName::new(rotate_name.as_str(), RotateNameType::URI)),
+        ..Attributes::default()
+    });
+    assert!(
+        db.find(
+            uri_named.as_ref(),
+            Some(State::PreActive),
+            &owner,
+            true,
+            VENDOR_ID_COSMIAN,
+        )
+        .await?
+        .iter()
+        .all(|(found_uid, ..)| found_uid != &uid),
+        "find with a valued URI rotate name matched a text name"
+    );
+    assert!(
+        db.find_all(
+            uri_named.as_ref(),
+            Some(State::PreActive),
+            VENDOR_ID_COSMIAN
+        )
+        .await?
+        .iter()
+        .all(|(found_uid, ..)| found_uid != &uid),
+        "find_all with a valued URI rotate name matched a text name"
+    );
 
     // Define a link vector not present in any database objects
     let link = vec![Link {

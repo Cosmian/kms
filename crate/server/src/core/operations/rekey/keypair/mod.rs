@@ -32,6 +32,27 @@ use crate::{
     result::KResult,
 };
 
+/// Covercrypt early-return: uses a completely different code path (in-place attribute rekey)
+/// that doesn't fit the rotation trait pattern. `None` when the request is not a Covercrypt one.
+#[cfg(feature = "non-fips")]
+async fn try_covercrypt_rekey(
+    kms: &KMS,
+    request: &ReKeyKeyPair,
+    user: &UserId,
+) -> KResult<Option<ReKeyKeyPairResponse>> {
+    covercrypt::try_covercrypt_rekey(kms, request, user).await
+}
+
+/// FIPS builds have no Covercrypt keys.
+#[cfg(not(feature = "non-fips"))]
+async fn try_covercrypt_rekey(
+    _kms: &KMS,
+    _request: &ReKeyKeyPair,
+    _user: &UserId,
+) -> KResult<Option<ReKeyKeyPairResponse>> {
+    Ok(None)
+}
+
 /// KMIP `ReKeyKeyPair` operation for asymmetric key pairs.
 ///
 /// Per KMIP 1.4 §4.5:
@@ -81,10 +102,7 @@ pub(crate) async fn rekey_keypair(
             .map_err(|error| conceal_hsm_rekey_error(error, uid));
     }
 
-    // Covercrypt early-return: uses a completely different code path (in-place attribute rekey)
-    // that doesn't fit the rotation trait pattern.
-    #[cfg(feature = "non-fips")]
-    if let Some(response) = covercrypt::try_covercrypt_rekey(kms, &request, user).await? {
+    if let Some(response) = try_covercrypt_rekey(kms, &request, user).await? {
         return Ok(response);
     }
 

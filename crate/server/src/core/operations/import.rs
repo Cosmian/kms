@@ -60,6 +60,18 @@ use crate::{
 /// Maximum number of linked certificates followed when collecting the issuer chain.
 const MAX_ISSUER_CHAIN_DEPTH: usize = 8;
 
+/// In non-FIPS mode a missing `CryptographicUsageMask` defaults to `Unrestricted`.
+#[cfg(feature = "non-fips")]
+const fn default_usage_mask_unrestricted(attributes: &mut Attributes) {
+    if attributes.cryptographic_usage_mask.is_none() {
+        attributes.cryptographic_usage_mask = Some(CryptographicUsageMask::Unrestricted);
+    }
+}
+
+/// FIPS mode keeps the usage mask as supplied.
+#[cfg(not(feature = "non-fips"))]
+const fn default_usage_mask_unrestricted(_attributes: &mut Attributes) {}
+
 /// Collect the issuers of an imported certificate by following the `CertificateLink` of the
 /// import attributes, then that of each stored certificate, up to the root. The result is
 /// ordered root first. Any lookup or parse failure ends the walk: the CRL check then runs on
@@ -342,12 +354,7 @@ pub(super) async fn process_symmetric_key(
     }
 
     // force the usage mask to unrestricted if not in FIPS mode
-    #[cfg(feature = "non-fips")]
-    // In non-FIPS mode, if no CryptographicUsageMask has been specified,
-    // default to Unrestricted.
-    if attributes.cryptographic_usage_mask.is_none() {
-        attributes.set_cryptographic_usage_mask(Some(CryptographicUsageMask::Unrestricted));
-    }
+    default_usage_mask_unrestricted(&mut attributes);
 
     // Replace updated attributes in the object structure.
     if let Ok(key_block) = object.key_block_mut()
@@ -448,10 +455,7 @@ pub(super) fn process_certificate(
     }
 
     // if not in FIPS mode, set the CryptographicUsageMask to Unrestricted
-    #[cfg(feature = "non-fips")]
-    if attributes.cryptographic_usage_mask.is_none() {
-        attributes.cryptographic_usage_mask = Some(CryptographicUsageMask::Unrestricted);
-    }
+    default_usage_mask_unrestricted(&mut attributes);
 
     Ok((
         uid.clone(),
@@ -544,12 +548,7 @@ pub(super) async fn process_public_key(
         }
     }
 
-    #[cfg(feature = "non-fips")]
-    // In non-FIPS mode, if no CryptographicUsageMask has been specified,
-    // default to Unrestricted.
-    if attributes.cryptographic_usage_mask.is_none() {
-        attributes.cryptographic_usage_mask = Some(CryptographicUsageMask::Unrestricted);
-    }
+    default_usage_mask_unrestricted(&mut attributes);
     // set the tags in the attributes
     attributes.set_tags(kms.vendor_id(), &tags)?;
     // set the unique identifier
@@ -688,12 +687,7 @@ pub(super) async fn process_private_key(
         attributes.fresh = requested_fresh;
     }
 
-    #[cfg(feature = "non-fips")]
-    // In non-FIPS mode, if no CryptographicUsageMask has been specified,
-    // default to Unrestricted.
-    if attributes.cryptographic_usage_mask.is_none() {
-        attributes.cryptographic_usage_mask = Some(CryptographicUsageMask::Unrestricted);
-    }
+    default_usage_mask_unrestricted(&mut attributes);
     // set the tags in the attributes
     attributes.set_tags(kms.vendor_id(), &tags)?;
     // set the unique identifier
@@ -1167,12 +1161,7 @@ pub(super) async fn process_secret_data(
     attributes.initialize_never_extractable();
 
     // force the usage mask to unrestricted if not in FIPS mode
-    #[cfg(feature = "non-fips")]
-    // In non-FIPS mode, if no CryptographicUsageMask has been specified,
-    // default to Unrestricted.
-    if attributes.cryptographic_usage_mask.is_none() {
-        attributes.set_cryptographic_usage_mask(Some(CryptographicUsageMask::Unrestricted));
-    }
+    default_usage_mask_unrestricted(&mut attributes);
 
     // Replace updated attributes in the object structure.
     if let Ok(key_block) = object.key_block_mut()

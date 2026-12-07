@@ -91,7 +91,7 @@ pub(crate) async fn create_key_pair(
         .and_then(|attrs| attrs.rotate_name.clone());
     if let Some(ref rotate_name) = sk_rotate_name
         && !ObjectHandle::from(&sk_uid).is_hsm()
-        && rotate_name.as_str() != sk_uid
+        && rotate_name.value() != Some(sk_uid.as_str())
     {
         return Err(KmsError::InvalidRequest(format!(
             "CreateKeyPair: rotate_name ('{rotate_name}') must equal the private key's UID \

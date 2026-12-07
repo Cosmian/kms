@@ -244,10 +244,7 @@ impl KMS {
             let keyset_id = old_attrs
                 .rotate_name
                 .as_ref()
-                .map_or(
-                    full_base_uid.as_str(),
-                    cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::as_str,
-                );
+                .and_then(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::value).unwrap_or(full_base_uid.as_str());
             if let Some(latest_uid) = self.latest_hsm_keyset_uid(keyset_id, user).await
                 && latest_uid != uid
             {
@@ -266,7 +263,8 @@ impl KMS {
         let rotate_name = old_attrs
             .rotate_name
             .as_ref()
-            .map_or_else(|| full_base_uid.clone(), |rn| rn.rotate_name_value.clone());
+            .and_then(|rn| rn.rotate_name_value.clone())
+            .unwrap_or_else(|| full_base_uid.clone());
         let old_rotate_gen = old_attrs.rotate_generation.unwrap_or(old_gen);
 
         // Read rotation interval in days from the old key's attributes.

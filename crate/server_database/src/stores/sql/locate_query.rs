@@ -4,7 +4,9 @@ use cosmian_kmip::{
     kmip_0::kmip_types::State,
     kmip_2_1::{
         kmip_attributes::Attributes,
-        kmip_types::{LinkedObjectIdentifier::TextString, NameType, UniqueIdentifier},
+        kmip_types::{
+            LinkedObjectIdentifier::TextString, NameType, RotateNameType, UniqueIdentifier,
+        },
     },
 };
 use cosmian_kms_interfaces::{DestroyedFilter, FindOptions};
@@ -463,16 +465,21 @@ fn apply_attribute_conditions<P: PlaceholderTrait>(
         }
     }
 
-    // RotateName
+    // RotateName: an exact match on the value, or, for a type-only filter (KMIP 2.1 §6.1.28),
+    // any object that has a rotate name. Only `UninterpretedTextString` names are stored (URI
+    // persistence is tracked in #1650), so any other type matches nothing.
     if let Some(rotate_name) = &attributes.rotate_name {
         let keyword = if where_added { "AND" } else { "WHERE" };
         where_added = true;
-        let rn_bind = qb.bind_text(rotate_name.as_str());
-        let _ = write!(
-            query,
-            " {keyword} {} = {rn_bind}",
-            P::extract_attribute_path(&["RotateName"]),
-        );
+        let path = P::extract_attribute_path(&["RotateName"]);
+        if rotate_name.rotate_name_type != RotateNameType::UninterpretedTextString {
+            let _ = write!(query, " {keyword} 1 = 0");
+        } else if let Some(value) = rotate_name.value() {
+            let rn_bind = qb.bind_text(value);
+            let _ = write!(query, " {keyword} {path} = {rn_bind}");
+        } else {
+            let _ = write!(query, " {keyword} {path} IS NOT NULL");
+        }
     }
 
     where_added
@@ -948,7 +955,7 @@ mod tests {
 
     #[test]
     fn locate_query_filters_by_rotate_name_across_sql_dialects() {
-        use cosmian_kmip::kmip_2_1::kmip_types::RotateName;
+        use cosmian_kmip::kmip_2_1::kmip_types::{RotateName, RotateNameType};
 
         use super::query_all_from_attributes;
 
@@ -1018,5 +1025,36 @@ mod tests {
                 .params
                 .contains(&LocateParam::Text("fixture-rotate".to_owned()))
         );
+
+        // Type-only filter: presence of the attribute. URI: nothing is stored with that type.
+        for (rotate_name, expected) in [
+            (
+                RotateName::type_only(RotateNameType::UninterpretedTextString),
+                "json_extract(objects.attributes, '$.RotateName') IS NOT NULL",
+            ),
+            (RotateName::type_only(RotateNameType::URI), "1 = 0"),
+            (
+                RotateName::new("fixture-rotate", RotateNameType::URI),
+                "1 = 0",
+            ),
+        ] {
+            let attrs = Attributes {
+                rotate_name: Some(rotate_name.clone()),
+                ..Attributes::default()
+            };
+            let sqlite = query_from_attributes::<SqlitePlaceholder>(
+                Some(&attrs),
+                None,
+                "alice",
+                false,
+                VENDOR_ID_COSMIAN,
+                &opts,
+            );
+            assert!(
+                sqlite.sql.contains(expected),
+                "{rotate_name:?}: sqlite sql: {}",
+                sqlite.sql
+            );
+        }
     }
 }
