@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Build the Atos PSIRT SBOM delivery (KMS_sbom.cdx.json + KMS_info.csv) of a released version, and optionally push it to main of PL-BYD-PSIRT/CYP-NonRestricted"
+#MISE description="Build the Atos PSIRT SBOM delivery (Eviden KMS.cdx.json + Eviden KMS.csv) of a released version, and optionally push it to main of PL-BYD-PSIRT/CYP-NonRestricted"
 #USAGE arg "<version>" help="Released KMS version, an existing git tag (e.g. 5.30.0)"
 #USAGE flag "--push" help="Clone the PSIRT repo, commit the delivery on its main branch and push it (the PSIRT repo has no per-product branches)"
 #USAGE flag "--ssh-key <ssh_key>" env="PSIRT_SSH_KEY" help="SSH private key with access to the PSIRT repo" default="~/.ssh/id_rsa_psirt"
@@ -35,11 +35,11 @@ rm -rf -- "${OUT_DIR:?}"
 mkdir -p "${OUT_DIR}"
 
 # Committed SBOM at the tag: independent of the current checkout.
-git -C "${REPO_ROOT}" show "${version}:${SOURCE_SBOM}" >"${OUT_DIR}/KMS_sbom.cdx.json"
-found="$(jq -r '.bomFormat + " " + .metadata.component.version' "${OUT_DIR}/KMS_sbom.cdx.json")"
+git -C "${REPO_ROOT}" show "${version}:${SOURCE_SBOM}" >"${OUT_DIR}/${PRODUCT_NAME}.cdx.json"
+found="$(jq -r '.bomFormat + " " + .metadata.component.version' "${OUT_DIR}/${PRODUCT_NAME}.cdx.json")"
 [ "${found}" = "CycloneDX ${version}" ] || print_error "SBOM at tag ${version} reports version ${found}"
 # Tag SBOMs may predate the PSIRT fields: add them with the current enrichment step.
-"$(pick_python312)" "${REPO_ROOT}/.mise/scripts/sbom/enrich_psirt.py" --sbom "${OUT_DIR}/KMS_sbom.cdx.json"
+"$(pick_python312)" "${REPO_ROOT}/.mise/scripts/sbom/enrich_psirt.py" --sbom "${OUT_DIR}/${PRODUCT_NAME}.cdx.json"
 
 printf '"%s","%s",\n' \
   "Product Name" "${PRODUCT_NAME}" \
@@ -47,7 +47,7 @@ printf '"%s","%s",\n' \
   "Product Owner" "${PRODUCT_OWNER}" \
   "Product Security Officer / CTO" "${PRODUCT_SECURITY_OFFICER}" \
   "Developer(s)" "${DEVELOPERS}" \
-  "Notification Recipients" "${NOTIFICATION_RECIPIENTS}" >"${OUT_DIR}/KMS_info.csv"
+  "Notification Recipients" "${NOTIFICATION_RECIPIENTS}" >"${OUT_DIR}/${PRODUCT_NAME}.csv"
 
 if [ "${usage_push:-false}" != "true" ]; then
   print_success "PSIRT delivery built in ${OUT_DIR}"
@@ -64,7 +64,7 @@ git clone --depth 1 "${PSIRT_REPO}" "${WORK_DIR}/psirt" ||
 cd "${WORK_DIR}/psirt"
 git checkout main
 mkdir -p "${PRODUCT_DIR}"
-cp "${OUT_DIR}/KMS_sbom.cdx.json" "${OUT_DIR}/KMS_info.csv" "${PRODUCT_DIR}/"
+cp "${OUT_DIR}/${PRODUCT_NAME}.cdx.json" "${OUT_DIR}/${PRODUCT_NAME}.csv" "${PRODUCT_DIR}/"
 if [ -z "$(git status --porcelain -- "${PRODUCT_DIR}")" ]; then
   print_success "Delivery for ${version} already up to date"
   exit 0
