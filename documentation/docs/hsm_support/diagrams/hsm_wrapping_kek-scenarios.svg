@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="628" viewBox="0 0 820 628" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">What the KMS exchanges with the HSM, by scenario</title>
-  <desc id="d">Six scenarios: an HSM AES key encryption key, an HSM RSA key encryption key with rsa-oaep, with rsa-aes-key-wrap, and an HSM EC key encryption key with ecdh-aes-key-wrap, then the export of a sensitive HSM key and the direct use of an HSM key. For each, what the KMS sends to the HSM, what the HSM returns, and whether a clear key crosses the channel.</desc>
+  <desc id="d">Six scenarios: an HSM AES key encryption key, an HSM RSA key encryption key with rsa-oaep, with rsa-aes-key-wrap, and an HSM EC key encryption key with ecdh-aes-key-wrap, then the export of a sensitive HSM key and the direct use of an HSM key. For each, what the KMS sends to the HSM, what the HSM returns, and whether the key reaches the HSM unwrapped inside the TLS channel that protects every KMS-HSM exchange.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -109,6 +109,7 @@
     <text class="zl" x="34" y="30" fill="#57606a">SCENARIO</text>
     <text class="zl" x="230" y="30" fill="#57606a">KMS SENDS TO THE HSM</text>
     <text class="zl" x="442" y="30" fill="#57606a">HSM RETURNS TO THE KMS</text>
-    <text class="zl" x="654" y="30" fill="#57606a">KEY IN CLEAR?</text>
+    <text class="zl" x="654" y="20" fill="#57606a">KEY UNWRAPPED</text>
+    <text class="zl" x="654" y="36" fill="#57606a">INSIDE TLS?</text>
   </g>
 </svg>

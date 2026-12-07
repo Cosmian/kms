@@ -6,15 +6,17 @@ An HSM key can protect the keys stored in the KMS database: the KMS wraps each k
 
 ## Choosing how to wrap
 
-| Need | Setting | What reaches the HSM | Page |
+| Need | Setting | What reaches the HSM (inside TLS) | Page |
 | --- | --- | --- | --- |
 | Wrap selected keys | `--wrapping-key-id hsm::<slot>::<id>` on each key | The key material, to be encrypted (`C_Encrypt`) and decrypted at each cache miss | [Symmetric KEK](hsm_wrapped_keys.md) |
 | Wrap every key of the server | `key_encryption_key` | As above | [The server key encryption key](#the-server-key-encryption-key) |
-| Wrap every key of the server, key material never sent to the HSM | `key_encryption_key` (HSM RSA key) with `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"` | Only a random 32-byte value `T`, in clear inside the PKCS#11 channel | [RSA KEK](hsm_rsa_kek.md) |
-| Wrap every key of the server, nothing secret on the KMS-HSM channel | `key_encryption_key` (HSM EC P-256 key) with `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` | Only `e_pk` and `eph_pk`; `T` returns AES-KW wrapped under an ECDH key | [ECDH KEK](hsm_ecdh_kek.md) |
+| Wrap every key of the server, key material never sent to the HSM | `key_encryption_key` (HSM RSA key) with `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"` | Only a random 32-byte value `T`, unwrapped inside the TLS channel | [RSA KEK](hsm_rsa_kek.md) |
+| Wrap every key of the server, nothing secret in the PKCS#11 session, even inside TLS | `key_encryption_key` (HSM EC P-256 key) with `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` | Only `e_pk` and `eph_pk`; `T` returns AES-KW wrapped under an ECDH key | [ECDH KEK](hsm_ecdh_kek.md) |
 
 Each step down the table sends less to the HSM and needs more of it: the last row needs ECDH key derivation and AES key wrap
 ([Algorithm support by model](algorithm_support.md#key-wrapping-and-key-agreement)).
+
+In every scenario the exchange with the HSM already runs inside the TLS channel that the vendor PKCS#11 library opens to the HSM (for example `ssl="on"` for [Trustway Crypt2pay](crypt2pay.md), `SSL=1` for [Trustway Proteccio](proteccio.md), NTLS for [Thales Luna](luna.md)): a key sent to the HSM is never exposed on the network. Enable TLS in that library configuration; a local token (SoftHSMv2, Kryoptic) has no network link. The rows above differ in what the PKCS#11 library and the HSM see once the TLS channel is opened, which is what the third column shows: the `rsa-aes-key-wrap` and `ecdh-aes-key-wrap` schemes keep the key material out of the HSM client library and the HSM session too.
 
 ## The server key encryption key
 
@@ -111,5 +113,5 @@ in the memory for a longer time.
 
 - [Symmetric KEK](hsm_wrapped_keys.md): create, use and unwrap a key wrapped by an HSM key, with the CLI and the Web UI.
 - [RSA KEK](hsm_rsa_kek.md): `rsa-oaep` and `rsa-aes-key-wrap` with an HSM RSA key, and the migration between them.
-- [ECDH KEK](hsm_ecdh_kek.md): keep both the key material and the wrapping value off the KMS-HSM channel with an HSM EC key encryption key.
+- [ECDH KEK](hsm_ecdh_kek.md): keep both the key material and its wrapping value out of the PKCS#11 session, on top of the TLS channel, with an HSM EC key encryption key.
 - [AES-GCM IVs and HSM FIPS mode](hsm_aes_gcm_iv.md): who generates the IV.

@@ -94,6 +94,17 @@ previous key encryption key under the new one, bound to its row.
 
 Both KEKs must be usable by the server during the pass: the previous one to unwrap, the new one to wrap.
 
+## Renew the key encryption key
+
+Renewing the EC key is a migration to a new EC key. The new key must have a **new UID**: the KEK UID and public point are bound into every wrapped row, so a new key under the same UID makes every stored object unreadable.
+
+1. Create the new pair as described in [Set it up](#set-it-up): `ckms ec keys create --curve nist-p256 --usage key-agreement --sensitive true hsm::<slot>::kek_2`.
+2. Stop **every** replica.
+3. Restart with `key_encryption_key = "hsm::<slot>::kek_2"`, keeping `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"`. `previous_key_encryption_key = "hsm::<slot>::kek"` is optional once this version has run on the database.
+4. After a start that logs `re-wrapped N stored objects from the previous key encryption key hsm::<slot>::kek (0 failed)`, the old pair (`kek`, `kek_pk`) is no longer used. Remove `previous_key_encryption_key` and destroy the old HSM keys.
+
+Both pairs must stay in the HSM, with `CKA_DERIVE`, until that start succeeds. A failed row keeps the old wrapping and the next start retries it, as in the table above.
+
 ## What happens at a cache miss
 
 The values at wrap and at a cache miss:

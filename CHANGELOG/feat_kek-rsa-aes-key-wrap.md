@@ -32,3 +32,6 @@
 
 - The HSM documentation page `hsm_operations.md` is split into one page per topic (authorization, wrapping, KMIP operations, PKCS#11 compatibility); links to anchors that moved must follow
 - The page "Wrapping KMS keys with an HSM key" is now "Symmetric KEK", the ECDH page is "ECDH KEK", and the new "RSA KEK" page covers `rsa-oaep` and `rsa-aes-key-wrap`
+- The "ECDH KEK" page gains a "Renew the key encryption key" procedure: create a new HSM EC P-256 key under a new UID, restart every replica with it as `key_encryption_key`, then destroy the old pair once the start logs `re-wrapped N stored objects from the previous key encryption key … (0 failed)`. A new key under the same UID makes every stored object unreadable
+- The "HSM Key Rotation" pages (overview, how-to, reference, explanation) are now listed under "HSM Support" in the documentation menu instead of KMIP Support → Operations → Key rotation; the page URLs are unchanged
+- The "Protecting KMS keys with an HSM key" page states that the TLS channel opened by the vendor PKCS#11 library (`ssl="on"` for Crypt2pay, `SSL=1` for Proteccio, NTLS for Luna) already protects every KMS-HSM exchange, provided TLS is enabled in that library configuration. Its table and diagram no longer ask "KEY IN CLEAR?" but show what reaches the HSM inside TLS
