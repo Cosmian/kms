@@ -20,6 +20,8 @@ init_build_env "$@"
 setup_test_logging
 
 HELPER="${SCRIPT_DIR}/jose_interop_helper.py"
+REPO_ROOT=$(get_repo_root "${SCRIPT_DIR}")
+KMIP_JSON="${REPO_ROOT}/.mise/scripts/lib/kmip_json.py"
 
 # ── Configuration ────────────────────────────────────────────────────────────
 KMS_PORT=9990
@@ -61,28 +63,15 @@ json_bool() {
   printf '%s' "$1" | grep -oE "\"$2\":(true|false)" | head -1 | sed 's/.*://'
 }
 
-# Extract a TextString value by KMIP tag name from a JSON-TTLV response.
-kmip_tag() {
-  printf '%s' "$1" |
-    grep -o "\"tag\":\"$2\",\"type\":\"TextString\",\"value\":\"[^\"]*\"" |
-    grep -o '"value":"[^"]*"' |
-    sed 's/"value":"//;s/"$//'
-}
-
 # Extract a ByteString value (hex-encoded key material) from a JSON-TTLV response.
 kmip_bytestring() {
-  printf '%s' "$1" |
-    grep -o "\"tag\":\"$2\",\"type\":\"ByteString\",\"value\":\"[^\"]*\"" |
-    grep -o '"value":"[^"]*"' |
-    sed 's/"value":"//;s/"$//'
+  printf '%s' "$1" | python3 "${KMIP_JSON}" find "$2"
 }
 
 # POST JSON to the KMIP 2.1 endpoint and return the full response body.
 # NOTE: Only used for key EXPORT (Get), never for key creation.
 kmip_post() {
-  curl -sS -X POST "${KMS_URL}/kmip/2_1" \
-    -H "Content-Type: application/json" \
-    -d "$1"
+  python3 "${KMIP_JSON}" post --url "${KMS_URL}" "$1"
 }
 
 # POST JSON to /v1/crypto/<endpoint> and return the full response body.
@@ -159,16 +148,16 @@ JSON
 SQLITE_PATH="$(mktemp -d -t kms-jose-test-XXXXXX)"
 KMS_CONF_PATH="$(mktemp -t kms-jose-test-conf-XXXXXX.toml)"
 
-cat >"${KMS_CONF_PATH}" <<EOF
-[http]
-hostname = "${KMS_HTTP_HOST}"
-port = ${KMS_HTTP_PORT}
-
-[db]
-database_type = "sqlite"
-sqlite_path = "${SQLITE_PATH}"
-clear_database = true
-EOF
+# Complete fixture (rule 4.20); only scalar values of existing keys vary.
+set_toml_value() { # <file> <key> <already-quoted-value>
+  grep -qE "^$2 *= " "$1" || { echo "ERROR: key '$2' missing in $1" >&2; return 1; }
+  sed -E "s|^($2 *= *).*|\1$3|" "$1" >"$1.tmp" && mv "$1.tmp" "$1"
+}
+cp "${REPO_ROOT}/test_data/configs/server/auth/none.toml" "${KMS_CONF_PATH}"
+set_toml_value "${KMS_CONF_PATH}" hostname "\"${KMS_HTTP_HOST}\""
+set_toml_value "${KMS_CONF_PATH}" port "${KMS_HTTP_PORT}"
+set_toml_value "${KMS_CONF_PATH}" sqlite_path "\"${SQLITE_PATH}\""
+set_toml_value "${KMS_CONF_PATH}" clear_database true
 
 # shellcheck disable=SC2068
 cargo build ${FEATURES_FLAG[@]+${FEATURES_FLAG[@]}} --bin cosmian_kms

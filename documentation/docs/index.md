@@ -63,6 +63,7 @@ The **Eviden KMS** is a high-performance, [**source available**](https://github.
     - [Synology DSM](./integrations/storage/synology_dsm.md)
     - [Dell Data Domain](./integrations/storage/dell_data_domain.md)
     - [Dell SAN storage](./integrations/storage/dell_san_storage.md)
+    - [NFS-Ganesha (CephFS fscrypt)](./integrations/storage/nfs_ganesha.md)
 - **Big Data**:
     - [Snowflake](./integrations/big_data/snowflake_native_app/index.md)
     - [Databricks, Spark,.. UDFs](./integrations/big_data/user_defined_function_for_pyspark_databricks_in_python/index.md)

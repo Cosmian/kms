@@ -230,7 +230,7 @@ variants = ["non-fips"]
 
 [units."db:upgrade"]
 # Every release >= 5.9.0 upgraded to the branch build (~1 h); nightly, tags and dispatch only.
-files = '^\.mise/tasks/test/db/upgrade$ | ^\.mise/scripts/test/db/(run_db_upgrade_gate\.sh|populate_db\.sh|verify_db_upgrade\.py|kmip_json_client\.py)$'
+files = '^\.mise/tasks/test/db/upgrade$ | ^\.mise/scripts/test/db/(run_db_upgrade_gate\.sh|populate_db\.sh|verify_db_upgrade\.py)$ | ^\.mise/scripts/lib/(kmip_json|test_kmip_json)\.py$'
 variants = ["fips", "non-fips"]
 events = ["schedule", "tag", "workflow_dispatch"]
 timeout = 300
@@ -271,6 +271,7 @@ files = '''
 | ^\.mise/tasks/test/cloud/
 | ^\.mise/scripts/test/cloud/(azure_ekm_test|azure_ekm_mtls_test|test_secret_aws|test_secret_azure|test_secret_vault
                        |test_secret_cosmian_kms|test_xks)\.sh$
+| ^\.mise/scripts/lib/kmip_json\.py$
 '''
 variants = ["fips", "non-fips"]
 upstream = true
@@ -316,10 +317,12 @@ files = '''
   ^crate/clients/pkcs11/
 | ^crate/clients/clap/src/actions/pkcs11/
 | ^\.mise/tasks/test/pkcs11/
-| ^\.mise/lib/(softhsm2|pkcs11_helpers)\.sh$
+| ^\.mise/lib/(softhsm2|pkcs11_helpers|pkcs11_tls)\.sh$
 | ^\.mise/scripts/test/pkcs11/(test_pkcs11_conformance\.sh|pkcs11_raw_abi_check\.py|test_gnupg\.sh|test_gnupg_smartcard\.sh
                        |gnupg_pkcs11_scd_driver\.py|test_luks\.sh|test_openssh\.sh|test_hsm_kek_pkcs11_comprehensive\.sh
-                       |test_pkcs11_check\.sh|requirements-pkcs11-check\.(in|txt)|test_veracrypt\.sh)$
+                       |test_pkcs11_check\.sh|requirements-pkcs11-check\.(in|txt)|test_veracrypt\.sh|test_nginx\.sh|test_stunnel\.sh|test_haproxy\.sh|test_strongswan\.sh|strongswan/[a-z_]+\.sh|strongswan/Dockerfile|test_pam_pkcs11\.sh|pam_pkcs11/[a-z_0-9]+\.sh|pam_pkcs11/Dockerfile
+                       |test_kerberos_pkinit\.sh|kerberos_pkinit/[a-z_0-9]+\.sh|kerberos_pkinit/Dockerfile
+                       |test_release_signing\.sh|release_signing/[a-z_0-9]+\.sh|release_signing/Dockerfile)$
 | ^crate/server/src/core/operations/pkcs11\.rs$
 '''
 # Every pkcs11 leaf is non-FIPS only.
@@ -405,6 +408,7 @@ files = '''
 | ^\.mise/tasks/test/(interop|hsm)/jose$
 | ^\.mise/lib/kryoptic\.sh$
 | ^\.mise/scripts/test/interop/(test_jose\.sh|jose_interop_helper\.py|requirements-jose\.(in|txt))$
+| ^\.mise/scripts/lib/kmip_json\.py$
 '''
 variants = ["non-fips"]
 
@@ -430,6 +434,15 @@ files = '''
   ^\.mise/tasks/test/interop/mongodb$
 | ^\.mise/scripts/test/interop/(test_mongodb_csfle\.sh|mongodb_csfle_helper\.py|requirements-mongodb-csfle\.(in|txt))$
 | ^crate/server/src/(socket_server|tls_config)\.rs$
+'''
+variants = ["non-fips"]
+
+[units."interop:nfs-ganesha"]
+sets = ["kmip_wire", "interop_shared"]
+files = '''
+  ^\.mise/tasks/test/interop/nfs-ganesha$
+| ^\.mise/scripts/test/interop/test_nfs_ganesha\.sh$
+| ^\.mise/scripts/docker/nfs_ganesha/
 '''
 variants = ["non-fips"]
 

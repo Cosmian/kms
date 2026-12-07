@@ -91,6 +91,8 @@ jobs:
     uses: ./.github/workflows/packaging-docker.yml
     secrets: inherit
 
+  # The ubuntu-24.04 legs only: they also build the SBOMs, so `publish-sbom` waits for these four legs and not
+  # for the slower arm64 and macOS legs of `packages-other` (SBOMs reach package.cosmian.com as soon as possible).
   packages:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || github.event_name ==
       'schedule'
@@ -104,7 +106,65 @@ jobs:
       matrix:
         features: [fips, non-fips]
         link: [static, dynamic]
-        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        runner: [ubuntu-24.04]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+
+      - uses: ./.github/actions/setup/setup-nix-mise
+        with:
+          cleanup-runner: ${{ runner.os == 'Linux' }}
+          extra-nix-config: http-connections = 8
+
+      - name: Package
+        run: |
+          mise run package:deb --variant ${{ matrix.features }} --link ${{ matrix.link }}
+          mise run package:rpm --variant ${{ matrix.features }} --link ${{ matrix.link }}
+          mise run package:pkcs11-zip --variant ${{ matrix.features }} --link ${{ matrix.link }}
+
+      - name: Generate SBOM (server + ckms)
+        run: |
+          mise run sbom:generate --variant ${{ matrix.features }} --link ${{ matrix.link }} --target openssl_fips
+          mise run sbom:generate --variant ${{ matrix.features }} --link ${{ matrix.link }} --target openssl_main
+          mise run sbom:generate --variant ${{ matrix.features }} --link ${{ matrix.link }} --target server
+          mise run sbom:generate --variant ${{ matrix.features }} --link ${{ matrix.link }} --target ckms
+
+      - name: Validate SBOM and CBOM (cyclonedx-cli)
+        run: mise run sbom:validate --variant ${{ matrix.features }} --link ${{ matrix.link }}
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sbom_${{ matrix.features }}_${{ matrix.link }}
+          path: sbom/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.features }}_${{ matrix.link }}_${{ matrix.runner }}-release
+          path: result-*-${{ matrix.features }}-${{ matrix.link }}/*
+          retention-days: 1
+          if-no-files-found: error
+
+  # arm64 Linux and macOS legs of the packages (same names and artifacts as before the split; no SBOM).
+  packages-other:
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || github.event_name ==
+      'schedule'
+    name: ${{ matrix.runner }}-${{ matrix.features }}-${{ matrix.link }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        features: [fips, non-fips]
+        link: [static, dynamic]
+        runner: [ubuntu-24.04-arm, macos-15]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -126,27 +186,6 @@ jobs:
             mise run package:pkcs11-zip --variant ${{ matrix.features }} --link ${{ matrix.link }}
           fi
 
-      - name: Generate SBOM (server + ckms)
-        if: matrix.runner == 'ubuntu-24.04'
-        run: |
-          mise run sbom:generate --variant ${{ matrix.features }} --link ${{ matrix.link }} --target openssl_fips
-          mise run sbom:generate --variant ${{ matrix.features }} --link ${{ matrix.link }} --target openssl_main
-          mise run sbom:generate --variant ${{ matrix.features }} --link ${{ matrix.link }} --target server
-          mise run sbom:generate --variant ${{ matrix.features }} --link ${{ matrix.link }} --target ckms
-
-      - name: Validate SBOM and CBOM (cyclonedx-cli)
-        if: matrix.runner == 'ubuntu-24.04'
-        run: mise run sbom:validate --variant ${{ matrix.features }} --link ${{ matrix.link }}
-
-      - name: Upload SBOM artifact
-        if: matrix.runner == 'ubuntu-24.04'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: sbom_${{ matrix.features }}_${{ matrix.link }}
-          path: sbom/
-          retention-days: 1
-          if-no-files-found: error
-
       - name: Upload package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -161,7 +200,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || github.event_name ==
       'schedule'
     name: Sign ${{ matrix.runner }}-${{ matrix.features }}-${{ matrix.link }}
-    needs: packages
+    needs: [packages, packages-other]
     runs-on: ubuntu-24.04
     environment: package-publish
     permissions:
@@ -458,6 +497,29 @@ jobs:
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           files: ${{ runner.temp }}/package-artifacts/cosmian-kms-monitoring.zip
+
+  # The CHANGELOG.md entry of the tag becomes the description of the GitHub Release. No `needs:`: the release
+  # is created here, seconds after the tag push and before any job attaches assets to it (the asset upload
+  # steps keep an existing description).
+  release-notes:
+    name: Publish release notes
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create or edit the GitHub Release
+    steps:
+      - name: Checkout repository (for CHANGELOG.md and the release script)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Create or update the GitHub Release with the CHANGELOG entry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KMS_GITHUB_REPO: ${{ github.repository }}
+        run: bash .mise/scripts/release/publish_github_release.sh "${GITHUB_REF_NAME}"
 
   tests:
     permissions:

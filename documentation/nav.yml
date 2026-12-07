@@ -135,6 +135,7 @@ nav:
               - Veeam Backup & Replication: integrations/storage/veeam.md
               - Dell Data Domain (DD Encryption): integrations/storage/dell_data_domain.md
               - Dell SAN storage (PowerStore, PowerMax, Unity XT): integrations/storage/dell_san_storage.md
+              - NFS-Ganesha (CephFS fscrypt, kmip_fscrypt plugin): integrations/storage/nfs_ganesha.md
           - Big Data:
               - Snowflake Native App: integrations/big_data/snowflake_native_app/index.md
               - User Defined Function for PySpark, Databricks,... in Python: integrations/big_data/user_defined_function_for_pyspark_databricks_in_python/index.md
@@ -148,6 +149,13 @@ nav:
               - Terraform / OpenTofu Provider: integrations/terraform.md
           - Network appliances:
               - FortiGate / FortiOS: integrations/fortigate.md
+              - Nginx (TLS key in the KMS via PKCS#11): integrations/network/nginx.md
+              - stunnel (TLS key in the KMS via PKCS#11): integrations/network/stunnel.md
+              - HAProxy (TLS key in the KMS via PKCS#11): integrations/network/haproxy.md
+              - strongSwan IPsec/IKEv2 (peer key in the KMS via PKCS#11): integrations/network/strongswan.md
+          - Operating system:
+              - PAM smart-card login (pam_pkcs11, certificate and key in the KMS via PKCS#11): integrations/os/pam_pkcs11.md
+              - Kerberos PKINIT (MIT KDC, user key in the KMS via PKCS#11): integrations/os/kerberos_pkinit.md
           - SSH access:
               - OpenSSH: integrations/openssh.md
               - SSH certificates: integrations/ssh_certificates_and_secret_rotation.md
@@ -155,6 +163,7 @@ nav:
               - GnuPG:
                   - OpenPGP keys: integrations/gnupg/openpgp.md
                   - Smartcard (gnupg-pkcs11-scd): integrations/gnupg/smartcard.md
+                  - Release and commit signing (git, apt, RPM; key in the KMS via PKCS#11): integrations/gnupg/release_signing.md
               - S/MIME Email encryption: integrations/smime.md
           - Secrets management:
               - OpenBao (auto-unseal and KV store): integrations/openbao.md
