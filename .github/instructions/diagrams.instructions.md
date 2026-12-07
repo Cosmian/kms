@@ -25,6 +25,7 @@ Mermaid is not used in this book (see `mermaid.instructions.md` for Markdown out
 - Node title 14 px weight 600, ink `#1a1a1a`; node secondary line 12.5 px weight 400, muted `#57606a`; edge/message label 13 px weight 500; zone label 12 px weight 700 uppercase, `letter-spacing: .06em`; notes 12.5 px. Nothing below 12 px.
 - Text never auto-wraps: break lines by hand with `<tspan x="…" dy="16">` (line pitch 16 px at 12.5–14 px). Width budget: 7.6 px per character at 14 px/600, 6.9 px at 13 px, 6.6 px at 12.5 px; a box is at least `chars × budget + 28` px wide (+ 26 px when it carries an icon). Max 5 lines per box; detail that does not fit stays in the page prose.
 - `text-anchor="middle"` for centered labels; `dominant-baseline` is not used (inconsistent in rsvg): place baselines with explicit `y`.
+- Cryptographic notation: write an output as the operation that produces it (`c = E_kek_pk(T)`, `K = KDF(ECDH(eph, transport_pk))`, `E^-1`, `KW`, `KWP` and their unwraps), with the key as a subscript and an inverse as an exponent; key names follow `hsm_support/tagging.md` (`kek` private, `kek_pk` public). Draw them with an offset `<tspan dy="4">` (subscript) or `<tspan dy="-5">` (exponent) followed by a tspan with the opposite `dy` to return to the baseline; never `baseline-shift`, which Chromium and rsvg render differently; same font size as the line (nothing below 12 px), never inside `<title>` or `<desc>` (plain text there). A subscript drops about 4 px below the baseline and an exponent rises about 5 px, so budget it: at least 10 px between the baseline of a line carrying a subscript and the bottom edge of its box, pill or note (6 px otherwise); make the box, pill (about 30 px) or note taller rather than moving text into the title; `check_svg_diagrams.py` fails a subscript line with less than 10 px below its baseline; line pitch 20 px, not 16, after a line that carries a subscript or exponent; a subscript must never touch the next line or a border. The same rule applies to generated diagrams: their generator scripts must apply it.
 
 ## Palette (roles; tint = fill, stroke = 1.5 px border and accent)
 
@@ -99,7 +100,7 @@ python3 .mise/scripts/docs/check_svg_diagrams.py documentation/docs/<page>.md
 rsvg-convert -w 1640 documentation/docs/<dir>/diagrams/<file>.svg -o /tmp/<file>.png
 ```
 
-Open the PNG (read it as an image) and fix: text overflowing or touching its box, labels overlapping edges or other labels, edges crossing nodes, arrows not ending on a box border, inconsistent spacing (grid of 8 px), more than one orphan line in a box. Re-render until clean.
+Open the PNG (read it as an image) and fix: text overflowing or touching its box, labels overlapping edges or other labels, edges crossing nodes, arrows not ending on a box border, inconsistent spacing (grid of 8 px), more than one orphan line in a box. Re-render until clean. Render at `-w 3200` and inspect every line that carries a subscript or exponent: nothing may touch a border, a pill edge or the next line.
 
 ## Reference diagrams
 

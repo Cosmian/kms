@@ -89,7 +89,14 @@ fn test_create_rsa_key_pair_ttlv_request() {
 
 #[wasm_bindgen_test]
 fn test_create_ec_key_pair_ttlv_request() {
-    let r = w::create_ec_key_pair_ttlv_request(None, vec![], "secp256r1", false, None);
+    let r = w::create_ec_key_pair_ttlv_request(
+        None,
+        vec![],
+        "secp256r1",
+        "sign-and-key-agreement",
+        false,
+        None,
+    );
     assert!(r.is_ok() || r.is_err());
 }
 

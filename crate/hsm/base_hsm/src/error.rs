@@ -19,6 +19,11 @@ pub enum HError {
     #[error("{0}")]
     MessageUnsupported(String),
 
+    /// The key cannot leave the HSM (e.g. `CKA_EXTRACTABLE=false`); reaches the server as a KMIP
+    /// `Sensitive` error.
+    #[error("{0}")]
+    Sensitive(String),
+
     #[error("Error loading the library: {0}")]
     LibLoading(#[from] libloading::Error),
 
@@ -40,6 +45,9 @@ impl From<InterfaceError> for HError {
 
 impl From<HError> for InterfaceError {
     fn from(e: HError) -> Self {
-        Self::Default(e.to_string())
+        match e {
+            HError::Sensitive(message) => Self::Sensitive(message),
+            other => Self::Default(other.to_string()),
+        }
     }
 }

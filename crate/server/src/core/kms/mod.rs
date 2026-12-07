@@ -127,6 +127,10 @@ pub struct KMS {
     /// `GET /health` reports the node `DEGRADED` when this task has ended.
     pub(crate) socket_server_task: OnceLock<JoinHandle<()>>,
 
+    /// Key encryption key being migrated from, set once by `migrate_from_previous_kek` before its
+    /// scan: objects it wraps are read like those of the server KEK (any user, bound to their row).
+    pub(crate) previous_kek: OnceLock<String>,
+
     /// The server parameters are built from the configuration file or command line arguments.
     pub(crate) params: Arc<ServerParams>,
 
@@ -417,6 +421,7 @@ impl KMS {
             node_id: uuid::Uuid::new_v4().to_string(),
             hsm_probes: HsmProbes::default(),
             socket_server_task: OnceLock::new(),
+            previous_kek: OnceLock::new(),
             params: server_params.clone(),
             database,
             crypto_oracles: RwLock::new(crypto_oracles),

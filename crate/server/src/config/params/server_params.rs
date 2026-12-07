@@ -3,12 +3,15 @@ use std::{collections::HashMap, fmt, path::PathBuf, str::FromStr, sync::Arc, tim
 use cosmian_kms_access::access::CryptoOfficerConfig;
 use cosmian_kms_server_database::{
     CeremonyKeys, MainDbParams,
-    reexport::cosmian_kmip::{
-        kmip_0::kmip_types::{BlockCipherMode, HashingAlgorithm, PaddingMethod},
-        kmip_2_1::{
-            kmip_objects::ObjectType,
-            kmip_types::{CryptographicAlgorithm, CryptographicParameters},
+    reexport::{
+        cosmian_kmip::{
+            kmip_0::kmip_types::{BlockCipherMode, HashingAlgorithm, PaddingMethod},
+            kmip_2_1::{
+                kmip_objects::ObjectType,
+                kmip_types::{CryptographicAlgorithm, CryptographicParameters},
+            },
         },
+        cosmian_kms_interfaces::ObjectHandle,
     },
 };
 use cosmian_logger::{debug, warn};
@@ -351,6 +354,10 @@ pub struct ServerParams {
 
     /// Wrapping parameters for `key_wrapping_key`; `None` = per-KEK default
     pub key_wrapping_algorithm: Option<CryptographicParameters>,
+
+    /// The key encryption key replaced by `key_wrapping_key`, whose stored objects are
+    /// re-wrapped at startup (see `migrate_from_previous_kek`); `None` = read from the database
+    pub previous_key_wrapping_key: Option<String>,
 
     /// Specifies which KMIP object types should be automatically unwrapped when retrieved
     ///
@@ -961,6 +968,16 @@ impl ServerParams {
             }
         }
 
+        let key_wrapping_algorithm = parse_kek_wrapping_algorithm(
+            conf.key_encryption_key_wrapping_algorithm.as_deref(),
+            conf.key_encryption_key.as_deref(),
+        )?;
+
+        let previous_key_wrapping_key = parse_previous_kek(
+            conf.previous_key_encryption_key,
+            conf.key_encryption_key.as_deref(),
+        )?;
+
         let res = Self {
             identity_provider_configurations,
             jwt_svid_auth_enabled,
@@ -1020,10 +1037,9 @@ impl ServerParams {
             google_cse: conf.google_cse_config,
             ms_dke_service_url: conf.ms_dke_service_url,
             hsm_instances,
-            key_wrapping_algorithm: parse_kek_wrapping_algorithm(
-                conf.key_encryption_key_wrapping_algorithm.as_deref(),
-                conf.key_encryption_key.is_some(),
-            )?,
+            key_wrapping_algorithm,
+            previous_key_wrapping_key,
+
             key_wrapping_key: conf.key_encryption_key,
             default_unwrap_types: parse_default_unwrap_types(conf.default_unwrap_type)?,
             rolling_log: conf.logging.rolling_log_target(),
@@ -1445,15 +1461,33 @@ fn resolve_kv_mount(
     Ok(mount.to_owned())
 }
 
+/// Validate `previous_key_encryption_key` against `key_encryption_key`.
+fn parse_previous_kek(previous: Option<String>, kek: Option<&str>) -> KResult<Option<String>> {
+    let Some(p) = previous else {
+        return Ok(None);
+    };
+    if kek.is_none() {
+        return Err(KmsError::ServerError(
+            "previous_key_encryption_key requires key_encryption_key".to_owned(),
+        ));
+    }
+    if kek == Some(p.as_str()) {
+        return Err(KmsError::ServerError(
+            "previous_key_encryption_key must differ from key_encryption_key".to_owned(),
+        ));
+    }
+    Ok(Some(p))
+}
+
 /// Parse `key_encryption_key_wrapping_algorithm` (TOML values bypass clap's `value_parser`).
 fn parse_kek_wrapping_algorithm(
     value: Option<&str>,
-    has_kek: bool,
+    kek: Option<&str>,
 ) -> KResult<Option<CryptographicParameters>> {
     let Some(value) = value else {
         return Ok(None);
     };
-    if !has_kek {
+    if kek.is_none() {
         return Err(KmsError::ServerError(
             "key_encryption_key_wrapping_algorithm requires key_encryption_key".to_owned(),
         ));
@@ -1473,6 +1507,26 @@ fn parse_kek_wrapping_algorithm(
             hashing_algorithm: Some(HashingAlgorithm::SHA256),
             ..Default::default()
         },
+        "rsa-aes-key-wrap" => CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+            padding_method: Some(PaddingMethod::None),
+            hashing_algorithm: Some(HashingAlgorithm::SHA256),
+            ..Default::default()
+        },
+        "ecdh-aes-key-wrap" => {
+            if !kek.is_some_and(|kek| ObjectHandle::from(kek).is_hsm()) {
+                return Err(KmsError::ServerError(
+                    "key_encryption_key_wrapping_algorithm = \"ecdh-aes-key-wrap\" requires an \
+                     HSM EC P-256 key_encryption_key"
+                        .to_owned(),
+                ));
+            }
+            CryptographicParameters {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::ECDH),
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..Default::default()
+            }
+        }
         other => {
             return Err(KmsError::ServerError(format!(
                 "invalid key_encryption_key_wrapping_algorithm: {other}"
@@ -1676,6 +1730,9 @@ impl fmt::Debug for ServerParams {
         if self.key_wrapping_key.is_some() {
             debug_struct.field("key_wrapping_key", &"[configured]");
         }
+        if self.previous_key_wrapping_key.is_some() {
+            debug_struct.field("previous_key_wrapping_key", &"[configured]");
+        }
         if let Some(a) = &self.key_wrapping_algorithm {
             debug_struct.field("key_wrapping_algorithm", a);
         }
@@ -1806,9 +1863,9 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, PaddingMethod, ServerParams,
-        ensure_svid_providers_have_audience, normalized_pg_authority, parse_kek_wrapping_algorithm,
-        resolve_kv_mount,
+        AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, HashingAlgorithm,
+        PaddingMethod, ServerParams, ensure_svid_providers_have_audience, normalized_pg_authority,
+        parse_kek_wrapping_algorithm, parse_previous_kek, resolve_kv_mount,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
@@ -2212,37 +2269,68 @@ mod tests {
 
     #[test]
     fn parse_kek_wrapping_algorithm_values() {
+        let kek = Some("hsm::0::kek");
         for (value, mode) in [
             ("aes-gcm", BlockCipherMode::GCM),
             ("aes-key-wrap", BlockCipherMode::NISTKeyWrap),
             ("aes-key-wrap-padding", BlockCipherMode::AESKeyWrapPadding),
         ] {
-            let p = parse_kek_wrapping_algorithm(Some(value), true)
+            let p = parse_kek_wrapping_algorithm(Some(value), kek)
                 .expect("a supported algorithm parses")
                 .expect("a configured algorithm yields parameters");
             assert_eq!(p.cryptographic_algorithm, Some(CryptographicAlgorithm::AES));
             assert_eq!(p.block_cipher_mode, Some(mode), "{value}");
         }
-        let p = parse_kek_wrapping_algorithm(Some("rsa-oaep"), true)
+        let p = parse_kek_wrapping_algorithm(Some("rsa-oaep"), kek)
             .expect("rsa-oaep parses")
             .expect("rsa-oaep yields parameters");
         assert_eq!(p.cryptographic_algorithm, Some(CryptographicAlgorithm::RSA));
         assert_eq!(p.padding_method, Some(PaddingMethod::OAEP));
+        let p = parse_kek_wrapping_algorithm(Some("rsa-aes-key-wrap"), kek)
+            .expect("rsa-aes-key-wrap parses")
+            .expect("rsa-aes-key-wrap yields parameters");
+        assert_eq!(p.cryptographic_algorithm, Some(CryptographicAlgorithm::RSA));
+        assert_eq!(p.padding_method, Some(PaddingMethod::None));
+        assert_eq!(p.hashing_algorithm, Some(HashingAlgorithm::SHA256));
+        let p = parse_kek_wrapping_algorithm(Some("ecdh-aes-key-wrap"), kek)
+            .expect("ecdh-aes-key-wrap parses")
+            .expect("ecdh-aes-key-wrap yields parameters");
+        assert_eq!(
+            p.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::ECDH)
+        );
+        assert_eq!(p.hashing_algorithm, Some(HashingAlgorithm::SHA256));
         assert!(
-            parse_kek_wrapping_algorithm(None, false)
+            parse_kek_wrapping_algorithm(None, None)
                 .expect("an unset algorithm is valid")
                 .is_none()
         );
 
-        let err = parse_kek_wrapping_algorithm(Some("aes-ctr"), true)
+        let err = parse_kek_wrapping_algorithm(Some("aes-ctr"), kek)
             .expect_err("an unknown algorithm is rejected");
         assert!(
             err.to_string()
                 .contains("invalid key_encryption_key_wrapping_algorithm: aes-ctr")
         );
-        let err = parse_kek_wrapping_algorithm(Some("aes-gcm"), false)
+        let err = parse_kek_wrapping_algorithm(Some("aes-gcm"), None)
             .expect_err("an algorithm without a KEK is rejected");
         assert!(err.to_string().contains("requires key_encryption_key"));
+        let err = parse_kek_wrapping_algorithm(Some("ecdh-aes-key-wrap"), Some("kek"))
+            .expect_err("ecdh-aes-key-wrap needs an HSM key");
+        assert!(err.to_string().contains("requires an HSM EC P-256"));
+    }
+
+    #[test]
+    fn parse_previous_kek_validation() {
+        let err = parse_previous_kek(Some("a".into()), None).expect_err("needs a KEK");
+        assert!(err.to_string().contains("requires key_encryption_key"));
+        let err = parse_previous_kek(Some("a".into()), Some("a")).expect_err("must differ");
+        assert!(err.to_string().contains("must differ"));
+        assert_eq!(
+            parse_previous_kek(Some("a".into()), Some("b")).expect("valid"),
+            Some("a".to_owned())
+        );
+        assert_eq!(parse_previous_kek(None, Some("b")).expect("valid"), None);
     }
 }
 

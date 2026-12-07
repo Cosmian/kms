@@ -120,6 +120,11 @@ read. Without a KEK, objects are stored in clear and are not bound.
   for an object that fits one block; a larger object (long UID, RSA private key) is wrapped with
   `CKM_RSA_AES_KEY_WRAP`, which the previous release cannot read from an HSM KEK: the previous release could not store
   these objects, so a downgrade needs the pre-upgrade backup when such rows exist.
+  `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"` is opt-in because of this: objects wrapped by an HSM
+  RSA KEK while it is set use `CKM_RSA_AES_KEY_WRAP` whatever their size (the HSM then receives only the ephemeral
+  AES key), so the previous release cannot read them. At the first start with it, a startup pass re-wraps every plain RSA-OAEP row of that key encryption key the same way (marker `kek_rsa_aes_rewrapped`), so after that start no row of the key encryption key is readable by the previous release. Objects wrapped with `ecdh-aes-key-wrap` (stored as `e_pk ‖ wk`, algorithm `ECDH`) cannot be read by the previous release either.
+  If the previous release ran again on this database and wrote plain RSA-OAEP rows, delete `kek_rsa_aes_rewrapped`
+  (same statements as `kek_row_bound`) before starting this version again, so the startup pass re-wraps them.
 
 ## read_access
 
@@ -174,6 +179,8 @@ Known parameters:
 | `min_compatible_version` | Oldest KMS release able to serve this database; startup is refused only when it is newer than the binary (`db_version` is the fallback when it is absent). Never lowered. |
 | `wrapping_key_id_backfilled` | One-time marker recording that the `objects.wrapping_key_id` backfill completed. |
 | `kek_row_bound` | UID of the `key_encryption_key` under which every stored object is bound to its database row. Written only by a startup pass that hit no error (rows bound to another row are logged, not retried), so the scan is skipped while the UID is unchanged and rerun after a KEK change. On Redis-Findex it is stored AES-256-GCM encrypted under `kms::parameter::kek_row_bound`. Delete it (`DELETE FROM parameters WHERE name = 'kek_row_bound';` on SQL, `DEL kms::parameter::kek_row_bound` on Redis-Findex) to force a new scan after an older server ran on the database. |
+| `kek_rsa_aes_rewrapped` | UID of the HSM RSA `key_encryption_key` whose plain RSA-OAEP rows were all re-wrapped with `rsa-aes-key-wrap`. Written only by a startup pass that hit no error; set to the empty string when the key encryption key no longer uses `rsa-aes-key-wrap`, so a later switch reruns the pass. The `rewrap-rsa-aes-key-wrap` lock serializes the pass between replicas. |
+| `kek_migrated_from` | UID of the previous `key_encryption_key` whose stored objects were all re-wrapped under the current one (`previous_key_encryption_key`, or the UID read from `kek_row_bound`). Written only by a startup pass that hit no error, so the scan is skipped while it names the previous KEK. The `migrate-key-encryption-key` lock serializes the pass between replicas. |
 | `certificate_serial_tag_backfilled` | One-time marker recording that the `_serial=<HEX>` tag backfill for existing certificates completed. |
 | `stored_state_synced` | One-time marker recording that the `StoredStateSync` startup step (lifecycle `State` written into the stored attributes and key-block attributes) completed. |
 | `kv_metadata_uid_key` | Hex-encoded 32-byte key initialized by the leader region at startup; followers only read it after replication. It derives internal identifiers for the [KV secret store](../secret_backends.md#internal-record-identifiers) and SSH CA/role records. On Redis-Findex it is stored AES-256-GCM encrypted under `kms::parameter::kv_metadata_uid_key`. |
