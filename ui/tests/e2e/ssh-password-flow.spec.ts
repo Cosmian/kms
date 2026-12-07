@@ -39,7 +39,10 @@ test.describe("SSH CA and role forms", () => {
         await gotoAndWait(page, "/ui/ssh-ca");
         await expect(page.getByTestId("submit-ssh-ca")).toBeVisible({ timeout: UI_READY_TIMEOUT });
         await page.getByTestId("ssh-ca-curve").click();
-        await expect(page.getByTitle("NIST P-384")).toBeVisible();
+        // P-384 is preselected, so scope to the dropdown options to avoid matching the selected item too.
+        const options = page.locator(".ant-select-item-option");
+        await expect(options.filter({ hasText: "NIST P-384" })).toBeVisible();
+        await expect(options.filter({ hasText: "NIST P-256 (legacy)" })).toBeVisible();
         // secp256k1 contains "p256" but the server refuses it for a CA.
         await expect(page.getByTitle("SECP256k1")).toHaveCount(0);
     });

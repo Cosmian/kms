@@ -94,7 +94,7 @@ const ECKeyCreateForm: React.FC = () => {
                 onFinish={onFinish}
                 layout="vertical"
                 initialValues={{
-                    curve: curveOptions[0]?.value,
+                    curve: (curveOptions.find((o) => o.value === "nist-p384") ?? curveOptions[0])?.value,
                     usage: "sign-and-key-agreement",
                     tags: [],
                     sensitive: false,

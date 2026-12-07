@@ -249,7 +249,7 @@ fn list_ec_algorithms() -> Vec<AlgoOption> {
 /// FIPS-approved EC curves (always available).
 fn fips_ec_alg_options() -> impl Iterator<Item = AlgoOption> {
     [
-        ("nist-p256", "NIST P-256"),
+        ("nist-p256", "NIST P-256 (legacy)"),
         ("nist-p384", "NIST P-384"),
         ("nist-p521", "NIST P-521"),
         ("ed25519", "Ed25519"),
@@ -398,7 +398,7 @@ pub fn get_certificate_algorithms() -> Result<JsValue, JsValue> {
         },
         AlgoOption {
             value: "nist-p256".into(),
-            label: "NIST P-256".into(),
+            label: "NIST P-256 (legacy)".into(),
         },
         AlgoOption {
             value: "nist-p384".into(),

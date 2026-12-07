@@ -121,14 +121,14 @@ async fn fetch_ca_public_key(kms_rest_client: &KmsClient) -> KmsCliResult<String
 
 /// Create a new CA key pair in the KMS and make it the SSH CA.
 ///
-/// The key pair is an elliptic-curve key pair (NIST P-256 by default). Replacing the CA
+/// The key pair is an elliptic-curve key pair (NIST P-384 by default). Replacing the CA
 /// invalidates trust in certificates signed by the previous one on hosts that trust only the
 /// new public key.
 #[derive(Args, Debug)]
 pub struct CaCreateAction {
-    /// The elliptic curve of the CA key: an SSH CA accepts NIST P-256, P-384, P-521 and
-    /// Ed25519.
-    #[clap(long = "curve", short = 'c', default_value = "nist-p256")]
+    /// The elliptic curve of the CA key: an SSH CA accepts NIST P-256 (legacy), P-384 (default),
+    /// P-521 and Ed25519.
+    #[clap(long = "curve", short = 'c', default_value = "nist-p384")]
     pub curve: Curve,
 
     /// Tag to associate with the CA key pair; repeat the option for several tags.

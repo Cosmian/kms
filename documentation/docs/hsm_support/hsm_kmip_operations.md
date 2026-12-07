@@ -36,7 +36,7 @@ The symmetric key was successfully generated.
 !!! info HSM-delegated EC key generation
     Elliptic curve key pairs can also be created directly on the HSM, using the same `ec keys
     create` CLI command as for software keys. The FIPS-approved NIST curves supported by the HSM
-    integration are P-256 (default), P-384, and P-521 — the same curves accepted by
+    integration are P-256 (legacy), P-384 (default), and P-521 — the same curves accepted by
     `--curve nist-p256/nist-p384/nist-p521`. With the `non-fips` build feature,
     Ed25519 and Ed448 (for `EdDSA` signing) and X25519 (for ECDH key agreement) are also
     supported — see [HSM-delegated `EdDSA` signing](#sign) below. X448 and the non-FIPS NIST

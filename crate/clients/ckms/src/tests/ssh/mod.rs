@@ -51,7 +51,7 @@ async fn test_ssh_ca_role_and_sign_flow() -> CosmianResult<()> {
 
     // The Crypto Officer creates the CA: its public key is printed in OpenSSH format.
     let created = run_ckms(&owner, &["ssh", "ca", "create"])?;
-    assert!(created.contains("ecdsa-sha2-nistp256 "), "{created}");
+    assert!(created.contains("ecdsa-sha2-nistp384 "), "{created}");
     let ca_public = run_ckms(&owner, &["ssh", "ca", "public-key"])?;
     assert!(
         created.contains(ca_public.trim()),
@@ -238,7 +238,7 @@ async fn test_ssh_management_is_reserved_to_crypto_officers() -> CosmianResult<(
         .expect("the EC key pair creation prints the private key id");
     run_ckms_expect_error(&user, &["ssh", "ca", "set", key_id])?;
     let set = run_ckms(&owner, &["ssh", "ca", "set", key_id])?;
-    assert!(set.contains("ecdsa-sha2-nistp256 "), "{set}");
+    assert!(set.contains("ecdsa-sha2-nistp384 "), "{set}");
     run_ckms_expect_error(&owner, &["ssh", "ca", "set", "does-not-exist"])?;
 
     // A role name is validated before reaching the server.

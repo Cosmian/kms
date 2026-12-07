@@ -83,6 +83,39 @@ pub(crate) async fn test_create_key_pair() -> CosmianResult<()> {
     Ok(())
 }
 
+/// Without `--curve`, the key pair is created on NIST P-384 (P-256 is legacy).
+#[tokio::test]
+pub(crate) async fn test_create_key_pair_default_curve_is_p384() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+
+    let mut cmd = ckms_bin();
+    cmd.env(CKMS_CONF_ENV, &conf)
+        .arg(SUB_COMMAND)
+        .args(["keys", "create"]);
+    let output = recover_cmd_logs(&mut cmd);
+    assert!(output.status.success());
+    let private_key_id = extract_private_key(std::str::from_utf8(&output.stdout)?)
+        .ok_or_else(|| CosmianError::Default("failed extracting the private key".to_owned()))?
+        .to_owned();
+
+    let attributes_file = tempfile::NamedTempFile::new()?;
+    let mut cmd = ckms_bin();
+    cmd.env(CKMS_CONF_ENV, &conf)
+        .args(["attributes", "get", "--id"]);
+    cmd.arg(&private_key_id)
+        .arg("--output-file")
+        .arg(attributes_file.path());
+    assert!(recover_cmd_logs(&mut cmd).status.success());
+
+    let attributes = std::fs::read_to_string(attributes_file.path())?;
+    assert!(
+        attributes.contains("P384"),
+        "unexpected curve: {attributes}"
+    );
+    Ok(())
+}
+
 /// Return the `CryptographicAlgorithm` attribute of an object, as reported by `ckms attributes get`.
 fn get_cryptographic_algorithm(cli_conf_path: &str, key_id: &str) -> CosmianResult<String> {
     let output_file = NamedTempFile::new()?;

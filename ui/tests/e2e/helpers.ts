@@ -398,9 +398,9 @@ export async function createRsaKeyPair(page: Page): Promise<{ privKeyId: string;
  * Create a fresh EC key pair and return both key IDs.
  *
  * @param page The Playwright page.
- * @param curve Visible label in the curve dropdown, e.g. "NIST P-256" (default) or "X25519".
+ * @param curve Visible label in the curve dropdown, e.g. "NIST P-256 (legacy)" (default) or "X25519".
  */
-export async function createEcKeyPair(page: Page, curve = "NIST P-256"): Promise<{ privKeyId: string; pubKeyId: string }> {
+export async function createEcKeyPair(page: Page, curve = "NIST P-256 (legacy)"): Promise<{ privKeyId: string; pubKeyId: string }> {
     const setup = async (p: Page) => selectOption(p, "ec-curve-select", curve);
     await gotoUntilVisible(page, "/ui/ec/keys/create", page.locator('[data-testid="ec-curve-select"]'));
     await setup(page);
@@ -436,7 +436,7 @@ export async function createPqcKeyPair(page: Page, algorithm: string): Promise<{
  * Certificate Certify form (method 4: "Generate New Keypair").
  *
  * @param algorithm Visible algorithm label matching an entry in the Key Algorithm dropdown,
- *                  e.g. "RSA 4096", "NIST P-256", "ML-DSA-44 (PQC)".
+ *                  e.g. "RSA 4096", "NIST P-256 (legacy)", "ML-DSA-44 (PQC)".
  * @param subjectName X.509 subject name, e.g. "CN=E2E Test,O=Cosmian".
  * @returns The certificate ID from the success message.
  */
