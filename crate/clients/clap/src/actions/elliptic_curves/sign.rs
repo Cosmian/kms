@@ -49,7 +49,12 @@ pub struct SignAction {
 
 impl SignAction {
     pub async fn run(&self, kms_rest_client: KmsClient) -> KmsCliResult<()> {
-        let cryptographic_parameters = self.curve.map(signing_parameters).transpose()?;
+        if self.curve.is_some_and(cannot_sign) {
+            return Err(crate::error::KmsCliError::Default(
+                "X25519/X448 cannot be used for signing".to_owned(),
+            ));
+        }
+        let cryptographic_parameters = self.curve.map(signing_parameters);
         if self.digested && self.curve.is_some_and(is_eddsa) {
             return Err(crate::error::KmsCliError::Default(
                 "Ed25519/Ed448 signing expects the raw message; --digested is not supported"
@@ -69,9 +74,9 @@ impl SignAction {
     }
 }
 
-/// ECDSA / `EdDSA` parameters for signing with a key on `curve`.
-fn signing_parameters(curve: Curve) -> KmsCliResult<CryptographicParameters> {
-    Ok(match curve {
+/// Digest parameters matching signing with a key on `curve`.
+fn signing_parameters(curve: Curve) -> CryptographicParameters {
+    match curve {
         Curve::NistP256 => CryptographicParameters {
             digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
             hashing_algorithm: Some(HashingAlgorithm::SHA256),
@@ -95,12 +100,9 @@ fn signing_parameters(curve: Curve) -> KmsCliResult<CryptographicParameters> {
             cryptographic_algorithm: Some(CryptographicAlgorithm::Ed448),
             ..CryptographicParameters::default()
         },
+        // Rejected by `cannot_sign` before parameters are built.
         #[cfg(feature = "non-fips")]
-        Curve::X25519 | Curve::X448 => {
-            return Err(crate::error::KmsCliError::Default(
-                "X25519/X448 cannot be used for signing".to_owned(),
-            ));
-        }
+        Curve::X25519 | Curve::X448 => CryptographicParameters::default(),
         #[cfg(feature = "non-fips")]
         Curve::Secp256k1 => CryptographicParameters {
             digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
@@ -119,7 +121,19 @@ fn signing_parameters(curve: Curve) -> KmsCliResult<CryptographicParameters> {
             hashing_algorithm: Some(HashingAlgorithm::SHA256),
             ..CryptographicParameters::default()
         },
-    })
+    }
+}
+
+/// Key-agreement curves, which cannot sign.
+#[cfg(feature = "non-fips")]
+const fn cannot_sign(curve: Curve) -> bool {
+    matches!(curve, Curve::X25519 | Curve::X448)
+}
+
+/// FIPS builds have no key-agreement-only curve.
+#[cfg(not(feature = "non-fips"))]
+const fn cannot_sign(_curve: Curve) -> bool {
+    false
 }
 
 /// Whether `curve` is an `EdDSA` curve, which signs the raw message (no pre-hash).
