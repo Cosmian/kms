@@ -560,7 +560,7 @@ fn decrypt_with_covercrypt(
 fn decrypt_fpe_ff1(
     owm: &ObjectWithMetadata,
     request: &Decrypt,
-) -> Result<Result<DecryptResponse, KmsError>, KmsError> {
+) -> Result<DecryptResponse, KmsError> {
     let ciphertext = request.data.as_ref().ok_or_else(|| {
         KmsError::InvalidRequest("Decrypt: data to decrypt must be provided".to_owned())
     })?;
@@ -574,11 +574,11 @@ fn decrypt_fpe_ff1(
         request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
     )
     .map_err(|e| KmsError::CryptographicError(format!("FPE decrypt failed: {e}")))?;
-    Ok(Ok(DecryptResponse {
+    Ok(DecryptResponse {
         unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
         data: Some(plaintext.into()),
         correlation_value: request.correlation_value.clone(),
-    }))
+    })
 }
 
 /// FPE-FF1 is not an approved algorithm: refused in FIPS mode.
@@ -586,10 +586,10 @@ fn decrypt_fpe_ff1(
 fn decrypt_fpe_ff1(
     _owm: &ObjectWithMetadata,
     _request: &Decrypt,
-) -> Result<Result<DecryptResponse, KmsError>, KmsError> {
-    Ok(Err(KmsError::NotSupported(
+) -> Result<DecryptResponse, KmsError> {
+    Err(KmsError::NotSupported(
         "FPE_FF1 decryption is not supported in FIPS mode".to_owned(),
-    )))
+    ))
 }
 
 fn decrypt_single_with_symmetric_key(
@@ -606,7 +606,7 @@ fn decrypt_single_with_symmetric_key(
         .unwrap_or(CryptographicAlgorithm::AES);
 
     if cryptographic_algorithm == CryptographicAlgorithm::FPE_FF1 {
-        return decrypt_fpe_ff1(owm, request);
+        return Ok(decrypt_fpe_ff1(owm, request));
     }
 
     let ciphertext = request.data.as_ref().ok_or_else(|| {

@@ -45,12 +45,12 @@ async fn try_covercrypt_rekey(
 
 /// FIPS builds have no Covercrypt keys.
 #[cfg(not(feature = "non-fips"))]
-async fn try_covercrypt_rekey(
+fn try_covercrypt_rekey(
     _kms: &KMS,
     _request: &ReKeyKeyPair,
     _user: &UserId,
-) -> KResult<Option<ReKeyKeyPairResponse>> {
-    Ok(None)
+) -> impl core::future::Future<Output = KResult<Option<ReKeyKeyPairResponse>>> {
+    core::future::ready(Ok(None))
 }
 
 /// KMIP `ReKeyKeyPair` operation for asymmetric key pairs.
