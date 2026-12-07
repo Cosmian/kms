@@ -46,6 +46,11 @@ on:
         required: false
         type: string
         default: ''
+      reset-legacy-kek:
+        description: Explicitly reset the CI-only remote XKS HSM KEK before deployment
+        required: false
+        type: boolean
+        default: false
     secrets:
       DOCKERHUB_USERNAME: {required: false}
       DOCKERHUB_TOKEN: {required: false}
@@ -220,6 +225,7 @@ jobs:
           aws-access-key-id: ${{ secrets.AWS_XKS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_XKS_SECRET_ACCESS_KEY }}
           aws-key-arn: ${{ secrets.AWS_XKS_KEY_ARN }}
+          reset-legacy-kek: ${{ inputs.reset-legacy-kek }}
 
       - if: inputs.suite == 'pki-macos'
         uses: ./.github/actions/legs/pki-macos

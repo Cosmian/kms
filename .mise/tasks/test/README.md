@@ -321,9 +321,11 @@ sequenceDiagram
 | `google-cse-remote` | Google CSE (cse.cosmian.com, cse.test.cosmian.com) | no | Local only, skipped in CI: `~/.cosmian/cse.cosmian.com.toml` or `CKMS_CSE_CONF` (KMS OAuth `refresh_token` + `gmail_api_conf`) |
 | `gcp-cmek` | GCP CMEK wrapping | yes | Nix shell; `cargo test tests::gcp_cmek --ignored` against a local KMS |
 | `xks` | AWS XKS (local) | no | KMS build + SigV4 test script |
-| `xks-remote` | AWS XKS (remote) | no | Nix shell (`WITH_XKS=1`), `KMS_XKS_SIGV4_ACCESS_KEY_ID` / `KMS_XKS_SIGV4_SECRET_ACCESS_KEY`, no build |
+| `xks-remote` | AWS XKS (remote) | no | Local MISE task does not build; CI builds KMS. Nix shell (`WITH_XKS=1`), SigV4 credentials; optional one-time CI reset gated by repository variable `KMS_XKS_RESET_LEGACY_KEK=true` |
 
 The shared XKS host runs without KMIP authentication on `0.0.0.0`, so the new binary refuses to start unless `insecure_allow_unauthenticated` is on. `deploy_xks_remote.sh` mimics the server's configuration lookup (`-c`/`--config` in `ExecStart`, else `COSMIAN_KMS_CONF` if that file exists, else `/etc/cosmian/kms.toml` if it exists; override with `KMS_XKS_REMOTE_CONF`). With a configuration file (which ignores environment variables) it adds a tagged `insecure_allow_unauthenticated = true` key; with none, a systemd drop-in sets `KMS_INSECURE_ALLOW_UNAUTHENTICATED`. Either is undone once the server is healthy or on rollback, because binaries without the setting reject the unknown TOML key.
+
+The optional reset is restricted to the persistent CI XKS host and defaults off. It removes the three XKS test keys, verifies HSM key creation and deletion, and replaces the configured KEK with a sensitive AES key before deploying the new server. The server startup check verifies the HSM-reported extractability and provenance. Enable the repository variable only for the approved reset run, then remove it.
 
 ### Architecture Overview
 
@@ -372,6 +374,28 @@ sequenceDiagram
     Test->>KMS: POST /xks/v1/keys/{id}/decrypt
     KMS-->>Test: plaintext
     Test-->>Script: assertions OK
+```
+
+### Sequence Diagram (`test:cloud:xks-remote` in CI)
+
+```mermaid
+sequenceDiagram
+    participant CI as GitHub Actions
+    participant CKMS as CKMS reset client
+    participant KMS as Remote KMS
+    participant HSM as Remote HSM
+    participant Client as XKS test client
+
+    opt Reset explicitly enabled
+        CI->>CKMS: Remove disposable XKS test keys
+        CKMS->>KMS: Replace configured KEK
+        KMS->>HSM: Create sensitive AES key
+    end
+    CI->>KMS: Deploy new server binary
+    KMS->>HSM: Verify KEK provenance at startup
+    CI->>Client: Run remote XKS tests
+    Client->>KMS: Send SigV4 key operations
+    KMS-->>Client: Return test responses
 ```
 
 ---
