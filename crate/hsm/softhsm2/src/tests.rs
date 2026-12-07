@@ -51,6 +51,7 @@ fn test_hsm_softhsm2_all() -> HResult<()> {
     shared::destroy_all(&slot)?;
     shared::generate_aes_key(&slot)?;
     shared::generate_rsa_keypair(&slot)?;
+    shared::wrap_key_through_hsm_trait(&hsm, &cfg)?;
     shared::generate_ec_keypair(&slot)?;
     shared::rsa_key_wrap(&slot, shared::TEST_RSA_OAEP_DIGEST)?;
     shared::rsa_pkcs_encrypt(&slot)?;

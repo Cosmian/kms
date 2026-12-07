@@ -65,6 +65,7 @@ const SshCa: React.FC = () => {
                     undefined,
                     ["ssh-ca"],
                     values.curve ?? "",
+                    "sign-and-key-agreement",
                     values.sensitive ?? false,
                     undefined,
                 );

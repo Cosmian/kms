@@ -48,13 +48,28 @@ use crate::{
         },
         retrieve_object_utils::retrieve_object_for_operation,
         uid_utils::{ObjectHandle, from_request},
-        wrapping::wrap_object,
+        wrapping::{wrap_object, wrap_sensitive_hsm_key},
     },
     error::KmsError,
     kms_bail,
     middlewares::UserId,
     result::{KResult, KResultHelper},
 };
+
+/// A sensitive HSM symmetric key requested with a wrapping specification leaves the HSM only
+/// through `C_WrapKey` (see `wrap_sensitive_hsm_key`), not through a read of its value: under a
+/// KMS RSA public key held in the HSM as a trusted copy, or under an HSM key of the same slot.
+/// Only secret keys: PKCS#11 OAEP and AES-KW/KWP wrap secret keys, and exporting HSM private keys
+/// is not offered.
+fn is_hsm_side_wrap(
+    owm: &ObjectWithMetadata,
+    key_wrapping_specification: &Option<KeyWrappingSpecification>,
+) -> bool {
+    ObjectHandle::from(owm.id()).is_hsm()
+        && owm.attributes().sensitive == Some(true)
+        && owm.object().object_type() == ObjectType::SymmetricKey
+        && key_wrapping_specification.is_some()
+}
 
 /// Validate that the object may be exported/retrieved given its Sensitive,
 /// Extractable, and `NeverExtractable` attributes.
@@ -97,9 +112,11 @@ pub(crate) fn check_extractable_and_sensitive(
     };
 
     // A sensitive HSM key is never readable by the KMS (the HSM refuses CKA_VALUE and the object
-    // is an empty stub) and the KMS never calls C_WrapKey, so wrapping cannot get it out either.
+    // is an empty stub): it leaves the HSM only through `wrap_sensitive_hsm_key`
+    // (C_WrapKey), handled in `export_get` after the state checks.
     let is_hsm = ObjectHandle::from(owm.id()).is_hsm();
-    if owm.attributes().sensitive == Some(true) && (!is_wrapped || is_hsm) {
+    let trusted_wrap = !is_pkcs12 && is_hsm_side_wrap(owm, key_wrapping_specification);
+    if owm.attributes().sensitive == Some(true) && !trusted_wrap && (!is_wrapped || is_hsm) {
         return Err(KmsError::Kmip21Error(
             ErrorReason::Sensitive,
             "DENIED".to_owned(),
@@ -153,13 +170,19 @@ pub(crate) async fn export_get(
     // Log basic object metadata before any processing
     trace!(target: "kmip", "retrieved object uid={} type={:?} state={:?} key_fmt={:?}",
         owm.id(), owm.object().object_type(), owm.state(), owm.object().key_block().ok().map(|kb| kb.key_format_type));
-
     check_extractable_and_sensitive(&owm, &request.key_wrapping_specification, false)?;
 
     // Revoked (Deactivated / Compromised) objects must NOT be accessible via Get (without
     // allow_revoked). The client uses Export with allow_revoked=true when retrieval of a revoked
     // object is explicitly requested. Enforce denial only for Get so that Export path continues
     if operation_type == KmipOperation::Get && matches!(owm.state(), State::Deactivated) {
+        // the client only gets the generic DENIED: say why in the server log (a rotation leaves
+        // the previous version Deactivated, partners must target the Active one)
+        info!(
+            "Get of {} refused for {user}: the object is Deactivated; use Export (ckms \
+             --allow-revoked) or target the Active version",
+            owm.id()
+        );
         return Err(KmsError::Kmip21Error(
             ErrorReason::Permission_Denied,
             "DENIED".to_owned(),
@@ -198,6 +221,30 @@ pub(crate) async fn export_get(
         Some((id, collected)) if id == uid => collected,
         _ => attributes,
     };
+
+    // A sensitive HSM key leaves the HSM only through C_WrapKey (under the HSM copy of a KMS
+    // public key or an HSM key of the same slot); the state checks above apply as for any other key
+    if let ObjectHandle::Hsm { prefix, .. } = ObjectHandle::from(owm.id())
+        && is_hsm_side_wrap(&owm, &request.key_wrapping_specification)
+        && let Some(kws) = &request.key_wrapping_specification
+    {
+        let object = Box::pin(wrap_sensitive_hsm_key(
+            kms,
+            user,
+            owm.id(),
+            prefix,
+            owm.attributes(),
+            kws,
+        ))
+        .await?;
+        let (uid, _, attributes) = owm.into_parts();
+        return Ok(ExportResponse {
+            object_type: ObjectType::SymmetricKey,
+            attributes: response_attributes(&uid, attributes),
+            unique_identifier: UniqueIdentifier::TextString(uid),
+            object,
+        });
+    }
 
     // KMIP 2.1 §4.27-§4.28: an object registered without its Key Value (Key Value Present
     // false) is returned as registered; there is no key material to convert or wrap.

@@ -101,7 +101,7 @@ The follow-up anticipated above has since landed:
   production HSM backend — no wizard/model-enum entry), built out-of-tree to avoid a
   `rusqlite` version conflict with `crate/server_database`. See
   `crate/hsm/base_hsm/tests/kryoptic_conformance.rs` and the "PKCS#11 v3.0 mechanisms"
-  section of [`hsm_operations.md`](../hsm_support/hsm_operations.md).
+  section of [`hsm_pkcs11_compatibility.md`](../docs/hsm_support/hsm_pkcs11_compatibility.md).
 - Validating against Kryoptic surfaced and fixed two genuine spec-conformance bugs in
   the first implementation: the EdDSA branch sent an explicit, empty `CK_EDDSA_PARAMS`
   (selecting RFC 8032 `Ed25519ctx` instead of plain `Ed25519`), and

@@ -115,10 +115,26 @@ Options:
           (NIST SP 800-38F KWP, RFC 5649) or `rsa-oaep` (SHA-256). The AES modes need an AES key
           encryption key, `rsa-oaep` an RSA one. Unset: AES-GCM for an HSM AES key, RSA-OAEP
           (SHA-256) for an HSM RSA key, AES-KWP for a software AES key, `CKM_RSA_AES_KEY_WRAP` (as
-          `rsa-oaep`) for a software RSA key. Startup probing covers HSM AES keys only.
+          `rsa-oaep`) for a software RSA key. Startup probing covers HSM AES keys and `ecdh-aes-key-wrap`.
+          `rsa-aes-key-wrap` (`CKM_RSA_AES_KEY_WRAP`: RSA-OAEP SHA-256 of an ephemeral AES-256 key,
+          then AES-KWP) needs an RSA key; with an HSM RSA key, the HSM receives only the ephemeral
+          key, never the wrapped key material.
+          `ecdh-aes-key-wrap` needs an HSM EC P-256 key (`CKA_DERIVE`): each object is AES-KWP wrapped
+          under a key derived by ECDH between an ephemeral server key and the KEK; the HSM
+          re-derives it at unwrap and returns it only AES-KW wrapped under a second ECDH key, so
+          neither the key material nor the wrapping key crosses the KMS-HSM channel in clear.
 
           [env: KMS_KEY_ENCRYPTION_KEY_WRAPPING_ALGORITHM=]
-          [possible values: aes-gcm, aes-key-wrap, aes-key-wrap-padding, rsa-oaep]
+          [possible values: aes-gcm, aes-key-wrap, aes-key-wrap-padding, rsa-oaep, rsa-aes-key-wrap, ecdh-aes-key-wrap]
+
+      --previous-key-encryption-key <PREVIOUS_KEY_ENCRYPTION_KEY>
+          UID of the key encryption key that `key_encryption_key` replaces. At startup, every
+          object it still wraps is re-wrapped once under `key_encryption_key`, bound to its row,
+          and stays readable as before until then. Unset: the previous key encryption key is read
+          from the database (`kek_row_bound`) when it names another key. Startup fails while an
+          object cannot be re-wrapped.
+
+          [env: KMS_PREVIOUS_KEY_ENCRYPTION_KEY=]
 
       --default-unwrap-type <DEFAULT_UNWRAP_TYPE>
           Specifies which KMIP object types should be automatically unwrapped when retrieved.
