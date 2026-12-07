@@ -16,9 +16,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_attributes::Attributes,
         kmip_objects::ObjectType,
         kmip_operations::{Create, GetAttributes},
-        kmip_types::{
-            AttributeReference, CryptographicAlgorithm, KeyFormatType, Tag, UniqueIdentifier,
-        },
+        kmip_types::{CryptographicAlgorithm, KeyFormatType, UniqueIdentifier},
     },
 };
 use cosmian_logger::warn;
@@ -30,8 +28,9 @@ use crate::{
     core::KMS,
     middlewares::UserId,
     routes::aws_xks::{
-        AWS_XKS_SERVICE_USER,
+        AWS_XKS_LEGACY_TAG, AWS_XKS_SERVICE_USER, AWS_XKS_SYSTEM_TAG,
         error::{XksErrorName, XksErrorReply},
+        is_aes_256_symmetric_key, stamp_aws_xks_tag,
     },
 };
 
@@ -306,7 +305,7 @@ pub(crate) async fn create_key(
     // `AWS_XKS_SERVICE_USER` identity via an explicit, least-privilege grant below — never to
     // the transient caller ARN. The caller ARN is audit-only and logged by the handler.
     let owner = UserId::from(kms.params.default_username.clone());
-    let uid = UniqueIdentifier::TextString(key_id);
+    let uid = UniqueIdentifier::TextString(key_id.clone());
     // Set the activation date  in the past to have the key immediately active
     let activation_date = time_normalize().map_err(|e| XksErrorReply {
         errorName: XksErrorName::Internal,
@@ -329,7 +328,7 @@ pub(crate) async fn create_key(
         ..Attributes::default()
     };
     attributes
-        .set_tags(&kms.params.vendor_identification, ["aws-xks"])
+        .set_tags(&kms.params.vendor_identification, [AWS_XKS_LEGACY_TAG])
         .map_err(|e| XksErrorReply {
             errorName: XksErrorName::Internal,
             errorMessage: Some(format!("Failed to set tags: {e}")),
@@ -340,71 +339,110 @@ pub(crate) async fn create_key(
         protection_storage_masks: None,
     };
 
-    if let Err(e) = kms.create(create, &owner).await {
-        // If the key already exists, ignore the creation error (idempotent CreateKey).
-        let get_att_response = kms
-            .get_attributes(
-                GetAttributes {
-                    unique_identifier: Some(uid.clone()),
-                    attribute_reference: Some(vec![
-                        AttributeReference::Standard(Tag::ObjectType),
-                        AttributeReference::Standard(Tag::Tag),
-                    ]),
-                },
-                &owner,
-            )
-            .await
-            .map_err(|e| XksErrorReply {
+    let mut should_grant_default_ops = true;
+    if let Err(e) = kms
+        .create_with_system_tags(create, &owner, &[AWS_XKS_SYSTEM_TAG])
+        .await
+    {
+        // Distinguish an idempotent CreateKey retry on an already-existing UID from genuine
+        // creation failures (missing permission, constraint violation, database error).
+        let existing =
+            kms.database
+                .retrieve_object(&key_id)
+                .await
+                .map_err(|err| XksErrorReply {
+                    errorName: XksErrorName::Internal,
+                    errorMessage: Some(format!(
+                        "Failed to check prior existence of key {uid}: {err}"
+                    )),
+                })?;
+        let Some(existing) = existing else {
+            return Err(XksErrorReply {
                 errorName: XksErrorName::Internal,
-                errorMessage: Some(format!("Failed to check prior existence of key {uid}: {e}")),
-            })?;
-        let is_xks_key = get_att_response
-            .attributes
-            .get_tags(&kms.params.vendor_identification)
-            .contains("aws-xks");
-        if get_att_response.attributes.object_type == Some(ObjectType::SymmetricKey) && is_xks_key {
-            warn!("AWS XKS create: key {uid} already exists (ignoring creation).");
-        } else if get_att_response.attributes.object_type == Some(ObjectType::SymmetricKey) {
+                errorMessage: Some(format!("Failed to create XKS key {uid}: {e}")),
+            });
+        };
+
+        if existing.owner() != owner.as_str() || !is_aes_256_symmetric_key(&existing) {
             return Err(XksErrorReply {
                 errorName: XksErrorName::Internal,
                 errorMessage: Some(format!(
                     "Key {uid} already exists and is not an AWS XKS key; refusing to grant XKS access"
                 )),
             });
+        }
+
+        let db_tags = kms
+            .database
+            .retrieve_tags(&key_id)
+            .await
+            .map_err(|err| XksErrorReply {
+                errorName: XksErrorName::Internal,
+                errorMessage: Some(format!("Failed to read tags for existing key {uid}: {err}")),
+            })?;
+        let xks_service_user = UserId::from(AWS_XKS_SERVICE_USER);
+        let direct_ops = kms
+            .database
+            .list_user_operations_on_object(&key_id, &xks_service_user, true)
+            .await
+            .map_err(|err| XksErrorReply {
+                errorName: XksErrorName::Internal,
+                errorMessage: Some(format!(
+                    "Failed to inspect grants for existing key {uid}: {err}"
+                )),
+            })?;
+
+        if db_tags.contains(AWS_XKS_SYSTEM_TAG) {
+            warn!("AWS XKS create: key {uid} already exists (ignoring creation).");
+            // Preserve partial grants when an operator revoked an operation (for example
+            // restricted encrypt-only or decrypt-only keys); only populate the default grant
+            // if a prior CreateKey failed before granting any access.
+            should_grant_default_ops = direct_ops.is_empty();
+        } else if !direct_ops.is_empty() {
+            // Existing pre-upgrade key that already holds a direct service grant: lazily
+            // backfill the protected `_aws_xks` marker without broadening its current grant.
+            warn!(
+                "AWS XKS create: key {uid} already exists with a direct `{AWS_XKS_SERVICE_USER}` \
+                 grant; stamping `{AWS_XKS_SYSTEM_TAG}` and preserving existing grants."
+            );
+            if let Err(err) = stamp_aws_xks_tag(kms, &key_id).await {
+                warn!("AWS XKS create: could not stamp `{AWS_XKS_SYSTEM_TAG}` on {uid}: {err}");
+            }
+            should_grant_default_ops = false;
         } else {
             return Err(XksErrorReply {
                 errorName: XksErrorName::Internal,
-                errorMessage: Some(format!("Failed to create XKS key {uid}: {e}")),
+                errorMessage: Some(format!(
+                    "Key {uid} already exists and is not an AWS XKS key; refusing to grant XKS access"
+                )),
             });
         }
     }
 
-    // Delegate usage to the reserved XKS service identity. Granting exactly these three
-    // operations keeps the XKS endpoints least-privileged: they can never revoke, destroy,
-    // or export the key, and they can only reach keys that carry this grant.
-    //
-    // This runs unconditionally — including on the "key already exists" path — because
-    // `grant_operations` is additive and idempotent. It therefore also repairs keys created
-    // by an earlier version (or by an interrupted CreateKey) that lack the grant.
-    kms.grant_access(
-        &Access {
-            unique_identifier: Some(uid.clone()),
-            user_id: AWS_XKS_SERVICE_USER.to_owned(),
-            operation_types: vec![
-                KmipOperation::Encrypt,
-                KmipOperation::Decrypt,
-                KmipOperation::GetAttributes,
-            ],
-        },
-        &owner,
-    )
-    .await
-    .map_err(|e| XksErrorReply {
-        errorName: XksErrorName::Internal,
-        errorMessage: Some(format!(
-            "Failed to grant XKS usage on key {uid} to `{AWS_XKS_SERVICE_USER}`: {e}"
-        )),
-    })?;
+    // Delegate usage to the reserved XKS service identity for newly created keys (or when an
+    // interrupted CreateKey left a `_aws_xks` key with no direct grant at all). Never broaden
+    // an existing non-empty grant, because operators can intentionally revoke individual ops.
+    if should_grant_default_ops {
+        kms.grant_access(
+            &Access {
+                unique_identifier: Some(uid.clone()),
+                user_id: AWS_XKS_SERVICE_USER.to_owned(),
+                operation_types: vec![
+                    KmipOperation::Encrypt,
+                    KmipOperation::Decrypt,
+                    KmipOperation::GetAttributes,
+                ],
+            },
+            &owner,
+        )
+        .await
+        .map_err(|e| XksErrorReply {
+            errorName: XksErrorName::Internal,
+            errorMessage: Some(format!(
+                "Failed to grant XKS usage on key {uid} to `{AWS_XKS_SERVICE_USER}`: {e}"
+            )),
+        })?;
+    }
 
     // Return the key metadata
     let key_spec = "AES_256".to_owned();
