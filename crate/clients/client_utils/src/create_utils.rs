@@ -8,8 +8,9 @@ use crate::error::UtilsError;
 #[derive(Default, Debug, Clone, Copy, EnumString, ValueEnum)]
 #[strum(serialize_all = "kebab-case")]
 pub enum Curve {
-    #[default]
+    /// Legacy: prefer nist-p384
     NistP256,
+    #[default]
     NistP384,
     NistP521,
     #[cfg(feature = "non-fips")]

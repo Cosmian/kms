@@ -22,14 +22,14 @@ use crate::{
 ///    and must be kept secret.
 ///
 /// Run this subcommand with --help to see the list of supported curves.
-/// Default to NIST P256
+/// Default to NIST P-384 (NIST P-256 is legacy)
 ///
 /// Tags can later be used to retrieve the keys. Tags are optional.
 #[derive(Parser, Default)]
 #[clap(verbatim_doc_comment)]
 pub struct CreateKeyPairAction {
     /// The elliptic curve
-    #[clap(long = "curve", short = 'c', default_value = "nist-p256")]
+    #[clap(long = "curve", short = 'c', default_value = "nist-p384")]
     pub(crate) curve: Curve,
 
     /// The tag to associate with the master key pair.
