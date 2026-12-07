@@ -30,13 +30,19 @@ use cosmian_logger::info;
 use uuid::Uuid;
 
 use crate::{
-    core::{KMS, wrapping::ensure_kek_wrapping},
+    core::{
+        KMS,
+        wrapping::{
+            KEK_MIGRATED_FROM_PARAM, KEK_ROW_BOUND_PARAM, bind_stored_objects, ensure_kek_wrapping,
+            migrate_from_previous_kek,
+        },
+    },
     error::KmsError,
     middlewares::UserId,
     result::KResult,
     tests::{
         hsm::{
-            EMPTY_TAGS, bpce_jose, delete_all_keys, hsm_clap_config, send_message,
+            EMPTY_TAGS, bpce_jose, delete_all_keys, delete_key, hsm_clap_config, send_message,
             symmetric_dek::{symmetric_decrypt, symmetric_encrypt},
             test_helpers::get_hsm_model,
         },
@@ -66,11 +72,11 @@ fn skip_reason() -> Option<&'static str> {
         .then_some("the HSM refuses the ECDH key encryption key scheme")
 }
 
-/// Stored wrapping UID, wrapping algorithm and wrapped-key length of `uid`.
+/// Stored wrapping UID, wrapping algorithm and wrapped-key bytes of `uid`.
 async fn stored_wrapping(
     kms: &Arc<KMS>,
     uid: &str,
-) -> KResult<(Option<String>, Option<CryptographicAlgorithm>, usize)> {
+) -> KResult<(Option<String>, Option<CryptographicAlgorithm>, Vec<u8>)> {
     let owm = kms
         .database
         .retrieve_object_arc(uid)
@@ -86,7 +92,7 @@ async fn stored_wrapping(
         info.and_then(|i| i.cryptographic_parameters.as_ref())
             .and_then(|p| p.cryptographic_algorithm),
         match &key_block.key_value {
-            Some(KeyValue::ByteString(bytes)) => bytes.len(),
+            Some(KeyValue::ByteString(bytes)) => bytes.to_vec(),
             _ => {
                 return Err(KmsError::Default(
                     "the stored key is not a wrapped byte string".to_owned(),
@@ -113,6 +119,21 @@ async fn create_aes_key(kms: &Arc<KMS>, owner: &str) -> KResult<String> {
         .to_string())
 }
 
+/// The KEK: an EC P-256 key with `CKA_DERIVE`, created through KMIP under `kek_uid`.
+async fn create_ecdh_kek(kms: &Arc<KMS>, kek_uid: &str, owner: &str) -> KResult<()> {
+    let request = create_ec_key_pair_request(
+        VENDOR_ID_COSMIAN,
+        Some(UniqueIdentifier::TextString(kek_uid.to_owned())),
+        EMPTY_TAGS,
+        RecommendedCurve::P256,
+        EcKeyUsage::KeyAgreement,
+        true,
+        None,
+    )?;
+    kms.create_key_pair(request, &UserId::from(owner)).await?;
+    Ok(())
+}
+
 pub(super) async fn test_ecdh_kek() -> KResult<()> {
     if let Some(reason) = skip_reason() {
         info!("ecdh-aes-key-wrap KEK test skipped: {reason}");
@@ -137,23 +158,13 @@ pub(super) async fn test_ecdh_kek() -> KResult<()> {
         .ok_or_else(|| KmsError::Default("Missing KEK".to_owned()))?;
     let kms = test_kms_with_config(conf).await?;
 
-    // the KEK: an EC P-256 key with `CKA_DERIVE`, created through KMIP
-    let request = create_ec_key_pair_request(
-        VENDOR_ID_COSMIAN,
-        Some(UniqueIdentifier::TextString(kek_uid.clone())),
-        EMPTY_TAGS,
-        RecommendedCurve::P256,
-        EcKeyUsage::KeyAgreement,
-        true,
-        None,
-    )?;
-    kms.create_key_pair(request, &UserId::from(owner.as_str()))
-        .await?;
+    create_ecdh_kek(&kms, &kek_uid, &owner).await?;
     // the startup probe: one wrap and one HSM unwrap
     ensure_kek_wrapping(&kms).await?;
 
     let uid = create_aes_key(&kms, &owner).await?;
-    let (wrapping_uid, algorithm, len) = stored_wrapping(&kms, &uid).await?;
+    let (wrapping_uid, algorithm, bytes) = stored_wrapping(&kms, &uid).await?;
+    let len = bytes.len();
     assert_eq!(wrapping_uid.as_deref(), Some(kek_uid.as_str()));
     assert_eq!(algorithm, Some(CryptographicAlgorithm::ECDH));
     assert!(len > E_PK_LENGTH, "stored wrapped key is {len} bytes");
@@ -175,7 +186,8 @@ pub(super) async fn test_ecdh_kek() -> KResult<()> {
         .await?
         .unique_identifier
         .to_string();
-    let (_, algorithm, len) = stored_wrapping(&kms, &new_uid).await?;
+    let (_, algorithm, bytes) = stored_wrapping(&kms, &new_uid).await?;
+    let len = bytes.len();
     assert_eq!(algorithm, Some(CryptographicAlgorithm::ECDH));
     assert!(len > E_PK_LENGTH, "stored wrapped key is {len} bytes");
     let new_ciphertext = symmetric_encrypt(&new_uid, &owner, &kms, DATA).await?;
@@ -198,6 +210,93 @@ pub(super) async fn test_ecdh_kek() -> KResult<()> {
 
     delete_all_keys(&owner, &kms).await?;
     Box::pin(jose_scenarios()).await?;
+    Box::pin(ecdh_kek_renewal()).await?;
+    Ok(())
+}
+
+/// Renewing the ECDH KEK: a new HSM EC key under a new UID becomes `key_encryption_key`; the
+/// startup pass re-wraps the rows of the old key (read from `kek_row_bound`), after which the old
+/// HSM key is destroyed and every row still reads.
+async fn ecdh_kek_renewal() -> KResult<()> {
+    let owner = Uuid::new_v4().to_string();
+    let sqlite_path = get_tmp_sqlite_path();
+    let config = |kek: Uuid| -> KResult<_> {
+        let mut conf = hsm_clap_config(&owner, Some(kek))?;
+        conf.db.sqlite_path = sqlite_path.clone();
+        conf.key_encryption_key_wrapping_algorithm = Some("ecdh-aes-key-wrap".to_owned());
+        // every read reaches the HSM
+        conf.db.disable_unwrapped_cache = true;
+        Ok(conf)
+    };
+    let kek_of = |conf: &crate::config::ClapConfig| -> KResult<String> {
+        conf.key_encryption_key
+            .clone()
+            .ok_or_else(|| KmsError::Default("Missing KEK".to_owned()))
+    };
+
+    // phase 1: rows wrapped by the old key, bound to their row
+    let old_uuid = Uuid::new_v4();
+    let conf = config(old_uuid)?;
+    let old_kek = kek_of(&conf)?;
+    let kms = test_kms_with_config(conf).await?;
+    create_ecdh_kek(&kms, &old_kek, &owner).await?;
+    ensure_kek_wrapping(&kms).await?;
+    let uid = create_aes_key(&kms, &owner).await?;
+    let ciphertext = symmetric_encrypt(&uid, &owner, &kms, DATA).await?;
+    let (_, _, old_stored) = stored_wrapping(&kms, &uid).await?;
+    bind_stored_objects(&kms).await?;
+    assert_eq!(
+        kms.database
+            .get_parameter(KEK_ROW_BOUND_PARAM)
+            .await?
+            .as_deref(),
+        Some(old_kek.as_str())
+    );
+    drop(kms);
+
+    // phase 2: the new key becomes the KEK, the previous one is read from `kek_row_bound`
+    let new_uuid = Uuid::new_v4();
+    let conf = config(new_uuid)?;
+    let new_kek = kek_of(&conf)?;
+    let kms = test_kms_with_config(conf).await?;
+    create_ecdh_kek(&kms, &new_kek, &owner).await?;
+    ensure_kek_wrapping(&kms).await?;
+    migrate_from_previous_kek(&kms).await?;
+    let (wrapping_uid, algorithm, new_stored) = stored_wrapping(&kms, &uid).await?;
+    assert_eq!(wrapping_uid.as_deref(), Some(new_kek.as_str()));
+    assert_eq!(algorithm, Some(CryptographicAlgorithm::ECDH));
+    assert_ne!(new_stored[..E_PK_LENGTH], old_stored[..E_PK_LENGTH]);
+    assert_eq!(
+        kms.database.find_all_wrapped_by(&old_kek).await?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        kms.database
+            .get_parameter(KEK_MIGRATED_FROM_PARAM)
+            .await?
+            .as_deref(),
+        Some(old_kek.as_str())
+    );
+    bind_stored_objects(&kms).await?;
+    assert_eq!(
+        kms.database
+            .get_parameter(KEK_ROW_BOUND_PARAM)
+            .await?
+            .as_deref(),
+        Some(new_kek.as_str())
+    );
+    // the old HSM key is no longer referenced
+    delete_key(&old_kek, &owner, &kms).await?;
+    drop(kms);
+
+    // phase 3: the old key is gone, the migrated row still reads
+    let kms = test_kms_with_config(config(new_uuid)?).await?;
+    migrate_from_previous_kek(&kms).await?;
+    assert_eq!(
+        symmetric_decrypt(&uid, &owner, &kms, &ciphertext).await?,
+        DATA
+    );
+    delete_all_keys(&owner, &kms).await?;
     Ok(())
 }
 

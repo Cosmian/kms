@@ -414,11 +414,24 @@ impl HSM for FakeHsm {
         &self,
         _slot_id: usize,
         key_id: &[u8],
-        _algorithm: CryptoAlgorithm,
+        algorithm: CryptoAlgorithm,
         data: &[u8],
     ) -> InterfaceResult<Zeroizing<Vec<u8>>> {
         self.decrypt_calls.fetch_add(1, Ordering::SeqCst);
         self.last_decrypt_len.store(data.len(), Ordering::SeqCst);
+        if key_id == JWE_RSA_ID
+            && let Some(rsa) = &self.jwe_rsa
+        {
+            // real RSA-OAEP `C_Decrypt`: the classic AES KEK setup releases the JWE CEK in clear
+            let hash = if matches!(algorithm, CryptoAlgorithm::RsaOaepSha1) {
+                HashingAlgorithm::SHA1
+            } else {
+                HashingAlgorithm::SHA256
+            };
+            let cek = ckm_rsa_pkcs_oaep_key_unwrap(rsa, hash, hash, None, data)
+                .map_err(|e| InterfaceError::Default(e.to_string()))?;
+            return Ok(Zeroizing::new(cek.to_vec()));
+        }
         if self.keys.get(key_id).is_some_and(is_rsa) {
             let len = usize::from(*data.first().unwrap_or(&0));
             let message = data.get(1..=len).ok_or_else(|| {
@@ -2317,11 +2330,6 @@ async fn import_active_aes(kms: &KMS, uid: &str, wrapped: Object) -> KResult<()>
 /// wrapped under an ECDH-derived key, never through `C_Decrypt`.
 #[tokio::test]
 async fn test_ecdh_kek_jose_scenarios() -> KResult<()> {
-    use cosmian_kms_server_database::reexport::{
-        cosmian_kmip::kmip_2_1::requests::import_object_request,
-        cosmian_kms_crypto::openssl::openssl_public_key_to_kmip,
-    };
-
     use crate::tests::{hsm::bpce_jose, test_utils};
 
     // unauthenticated requests run as the default user, which also owns the JWKS keys
@@ -2344,6 +2352,35 @@ async fn test_ecdh_kek_jose_scenarios() -> KResult<()> {
 
     // ── Scenario 2: Kpub_id (DB copy of the HSM public key) published and decrypted by the HSM ──
     grant(&kms, JWE_RSA, USER, KmipOperation::Decrypt).await?;
+    let (kpub_id, public_key) = import_jwe_kpub(&kms, &hsm, USER).await?;
+    assert_eq!(
+        stored_algorithm(&kms, &kpub_id).await?,
+        Some(CryptographicAlgorithm::ECDH)
+    );
+    bpce_jose::scenario_2(&app, &kms, &kpub_id, &public_key).await?;
+    // the unwrapped cache (which also holds CEKs) is disabled: one HSM call per decrypt request,
+    // the valid one and the tampered one
+    assert_eq!(hsm.rsa_rewrap_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        hsm.decrypt_calls.load(Ordering::SeqCst),
+        0,
+        "the CEK must not come out of the HSM through C_Decrypt"
+    );
+    Ok(())
+}
+
+/// Import the public half of `JWE_RSA` as the `jwks`-tagged key `Kpub_id` linked to the HSM
+/// private key, owned by `user`; returns its UID and the public key.
+async fn import_jwe_kpub(
+    kms: &KMS,
+    hsm: &FakeHsm,
+    user: &str,
+) -> KResult<(String, PKey<openssl::pkey::Public>)> {
+    use cosmian_kms_server_database::reexport::{
+        cosmian_kmip::kmip_2_1::requests::import_object_request,
+        cosmian_kms_crypto::openssl::openssl_public_key_to_kmip,
+    };
+
     let hsm_rsa = hsm
         .jwe_rsa
         .as_ref()
@@ -2370,22 +2407,42 @@ async fn test_ecdh_kek_jose_scenarios() -> KResult<()> {
             false,
             ["jwks"],
         )?,
-        &UserId::from(USER),
+        &UserId::from(user),
     )
     .await?;
+    Ok((kpub_id, public_key))
+}
+
+/// BPCE JOSE scenarios 1 and 2 on the classic setup: an HSM AES `key_encryption_key` with the
+/// default `aes-gcm` algorithm. Every stored key is wrapped by the HSM, and the HSM RSA private
+/// key releases the JWE CEK through `C_Decrypt` (no ECDH rewrap).
+#[tokio::test]
+async fn test_aes_kek_jose_scenarios() -> KResult<()> {
+    use crate::tests::{hsm::bpce_jose, test_utils};
+
+    const USER: &str = "admin";
+    let mut conf = https_clap_config();
+    conf.key_encryption_key = Some(HSM_KEK.to_owned());
+    conf.db.disable_unwrapped_cache = true;
+    let (kms, hsm) = kms_with_given_fake_hsm(conf, FakeHsm::new(false).with_jwe_rsa()?).await?;
+    ensure_kek_wrapping(&kms).await?;
+    let app = test_utils::test_app_with_kms(kms.clone(), None).await;
+
+    let estreem_kid = bpce_jose::scenario_1(&app, &kms, USER).await?;
+    assert_eq!(
+        stored_algorithm(&kms, &estreem_kid).await?,
+        Some(CryptographicAlgorithm::AES),
+        "the imported public key is wrapped by the HSM AES KEK"
+    );
+
+    grant(&kms, JWE_RSA, USER, KmipOperation::Decrypt).await?;
+    let (kpub_id, public_key) = import_jwe_kpub(&kms, &hsm, USER).await?;
     assert_eq!(
         stored_algorithm(&kms, &kpub_id).await?,
-        Some(CryptographicAlgorithm::ECDH)
+        Some(CryptographicAlgorithm::AES)
     );
     bpce_jose::scenario_2(&app, &kms, &kpub_id, &public_key).await?;
-    // the unwrapped cache (which also holds CEKs) is disabled: one HSM call per decrypt request,
-    // the valid one and the tampered one
-    assert_eq!(hsm.rsa_rewrap_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(
-        hsm.decrypt_calls.load(Ordering::SeqCst),
-        0,
-        "the CEK must not come out of the HSM through C_Decrypt"
-    );
+    assert_eq!(hsm.rsa_rewrap_calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
