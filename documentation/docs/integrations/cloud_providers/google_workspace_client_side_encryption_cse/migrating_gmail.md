@@ -29,7 +29,7 @@ service account (see below).
 ## Create a service account credential with domain-wide access
 
 Head to the GCP console and follow the Google Documentation on creating a
-[Service Account](https://developers.google.com/workspace/guides/create-credentials#create_a_service_account)
+[Service Account](https://developers.google.com/workspace/guides/create-credentials#create-service-account)
 
 ### Create a service account
 
