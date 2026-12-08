@@ -43,16 +43,30 @@ server directly: key files, signatures and messages move between `gpg` and the c
 |--------|--------|---------|-----------|
 | Transferable public / secret key | ASCII armor (`-----BEGIN PGP PUBLIC KEY BLOCK-----` / `PRIVATE KEY BLOCK`) | v4 | Import, export (`pgp-public`, `pgp-secret`) |
 | Transferable public / secret key | Binary packets | v4 | Import, export (`pgp-public-binary`, `pgp-secret-binary`) |
-| Encrypted message | Binary: PKESK v3 + SEIPD v1 (AES-256) | RFC 4880 / RFC 9580 §5.13.1 | `Encrypt` output |
-| Encrypted message | Binary or ASCII armor | PKESK + SEIPD v1 (compressed payloads are decompressed, up to 64 MiB of plaintext) | `Decrypt` input |
-| Detached signature | Binary (SHA-256, made with the primary key) | v4 signature | `Sign` output |
-| Detached signature | Binary or ASCII armor | v4 signature, primary key or a bound signing subkey | `SignatureVerify` input |
+| Encrypted message | Binary: PKESK v3 + SEIPD v1 (AES-256 CFB with MDC) for a v4 key; PKESK v6 + SEIPD v2 (AES-256 OCB) for a v6 key | RFC 4880 / RFC 9580 §5.13 | `Encrypt` output |
+| Encrypted message | Binary or ASCII armor | PKESK v3 / v6 + SEIPD v1 (AES-128/192/256 CFB with MDC) or SEIPD v2 (AES-128/192/256 with OCB or GCM); ZIP and ZLIB compressed payloads are decompressed, up to 64 MiB of plaintext | `Decrypt` input |
+| Detached signature | Binary (SHA-256, made with the primary key) | v4 signature for a v4 key, v6 signature for a v6 key | `Sign` output |
+| Detached signature | Binary or ASCII armor | v4 or v6 signature (SHA-224/256/384/512, SHA3), primary key or a bound signing subkey | `SignatureVerify` input |
 | Inline, cleartext signatures | not supported | n/a | rejected |
-| SEIPD v2 / AEAD (packet tag 20), passphrase-protected secret keys | not supported | n/a | rejected |
+| Unauthenticated encryption (SED), legacy AEAD packet (tag 20), BZip2 compression, passphrase-protected secret keys | not supported | n/a | rejected |
 
-Imported keys of another packet version are parsed by the underlying
-[`pgp`](https://crates.io/crates/pgp) crate (0.21), which reports the version in the `pgp_key_version`
-attribute; only v4 is generated and exercised by the test suites, so v3, v5 and v6 keys are not supported.
+Imported keys are parsed by the KMS's own OpenPGP packet layer (`cosmian_kms_client_utils::openpgp_format`),
+which reports the version in the `pgp_key_version` attribute. Only v4 keys are generated. v4 and v6 keys can be
+imported, used for `Encrypt`, `Decrypt`, `Sign` and `SignatureVerify`; v3 keys can be read for their metadata only,
+and v5 keys are not supported.
+
+Limits of the packet layer, to check before importing an older or unusual `GnuPG` key:
+
+- Signatures hashed with MD5, SHA-1 or RIPEMD-160 are refused, including key self-signatures and subkey
+  bindings: `Encrypt` refuses a key whose subkey bindings use one of these digests (it has no encryption-capable
+  key). Re-certify the key with a SHA-2 digest (`gpg --cert-digest-algo SHA256`) before importing.
+- Messages are decrypted with AES only: a message encrypted with any other symmetric cipher (3DES, CAST5, Twofish,
+  Camellia, ...), for example with `gpg --cipher-algo`, or by a sender whose recipient key lists no cipher
+  preference, cannot be decrypted.
+- ECDH recipients on NIST curves and all X448 / Ed448 keys cannot be used for `Encrypt`, `Decrypt`,
+  `Sign` or `SignatureVerify`. ECDSA (P-256, P-384, P-521), RSA, Ed25519, ECDH Curve25519 and X25519 are supported;
+  keys of other algorithms (DSA, ElGamal, Brainpool and secp256k1 curves) can be imported but not used.
+- Signature packets of version 3 inside a transferable key are ignored; they never verify.
 
 ## Key profiles
 
@@ -66,8 +80,8 @@ command. Two algorithm profiles are supported:
 
 RSA private-key operations on OpenPGP keys (key generation and self-signatures, `Decrypt` of the
 session key, `Sign`) run in OpenSSL, which blinds them and applies implicit rejection to
-PKCS#1 v1.5 decryption. The `pgp` crate is used for packet handling and RSA public-key operations
-only.
+PKCS#1 v1.5 decryption. The packet layer contains no cryptography: hashing, signatures, key agreement, key
+wrapping and AEAD are all done by OpenSSL, and no pure-Rust RSA implementation is part of the OpenPGP code path.
 
 Keys are generated **unprotected** inside the KMS protection boundary.
 

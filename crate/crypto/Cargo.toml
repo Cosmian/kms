@@ -34,7 +34,7 @@ non-fips = [
   "dep:strum",
   "dep:k256",
   "dep:num-traits",
-  "dep:pgp",
+  "dep:flate2",
   "dep:cosmian_kms_client_utils",
   "cosmian_kms_client_utils/openpgp-export",
 ]
@@ -46,6 +46,7 @@ cosmian_crypto_core = { workspace = true, features = ["aes", "sha3"] }
 cosmian_kmip = { workspace = true }
 cosmian_kms_client_utils = { workspace = true, optional = true }
 cosmian_logger = { workspace = true }
+flate2 = { workspace = true, features = ["rust_backend"], optional = true }
 foreign-types = { workspace = true }
 hex = { workspace = true }
 k256 = { workspace = true, features = ["ecdsa"], optional = true }
@@ -58,7 +59,6 @@ num-bigint-dig = { workspace = true, features = [
 num-traits = { workspace = true, optional = true }
 openssl = { workspace = true }
 openssl-sys = { workspace = true }
-pgp = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
 rand_chacha = { workspace = true, optional = true }
 rand_distr = { workspace = true, optional = true }
