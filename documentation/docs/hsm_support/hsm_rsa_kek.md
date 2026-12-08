@@ -33,6 +33,12 @@ The same setting is available as `--key-encryption-key-wrapping-algorithm rsa-ae
 
 `rsa-oaep` and `rsa-aes-key-wrap` need an RSA KEK. A software (KMS database) RSA KEK always wraps with `CKM_RSA_AES_KEY_WRAP`, which the previous release reads.
 
+An HSM admin creates the RSA key pair on the slot (the public key is `hsm::4::master_rsa_kek_pk`) before setting `key_encryption_key`:
+
+```shell
+ckms rsa keys create --size_in_bits 4096 --sensitive true hsm::4::master_rsa_kek
+```
+
 ## Migrating to `rsa-aes-key-wrap`
 
 Objects wrapped with plain RSA-OAEP by the same KEK before `rsa-aes-key-wrap` was enabled are re-wrapped once, at the first start with the setting:

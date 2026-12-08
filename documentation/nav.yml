@@ -11,14 +11,15 @@ nav:
           - HSM keys & operations:
               - Overview: hsm_support/hsm_operations.md
               - HSM key authorization: hsm_support/hsm_authorization.md
-              - Protecting KMS keys with an HSM key:
-                  - Overview: hsm_support/hsm_wrapping.md
-                  - Symmetric KEK: hsm_support/hsm_wrapped_keys.md
-                  - RSA KEK: hsm_support/hsm_rsa_kek.md
-                  - ECDH KEK: hsm_support/hsm_ecdh_kek.md
               - HSM KMIP operations: hsm_support/hsm_kmip_operations.md
               - PKCS#11 compatibility: hsm_support/hsm_pkcs11_compatibility.md
               - AES-GCM IVs and HSM FIPS mode: hsm_support/hsm_aes_gcm_iv.md
+          - Protecting KMS keys with an HSM key:
+              - Overview: hsm_support/hsm_wrapping.md
+              - Symmetric KEK: hsm_support/hsm_wrapped_keys.md
+              - RSA KEK: hsm_support/hsm_rsa_kek.md
+              - ECDH KEK: hsm_support/hsm_ecdh_kek.md
+          - The unwrapped objects cache: hsm_support/hsm_unwrapped_cache.md
           - HSM Key Rotation:
               - Overview: kmip_support/key_rotation/hsm.md
               - How to rotate HSM keys: kmip_support/key_rotation/hsm_keysets_how_to.md

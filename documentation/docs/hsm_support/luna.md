@@ -402,6 +402,19 @@ KMS_HSM_PASSWORD='<partition-password>' ./cosmian_kms \
   wrong passwords. Check the password before starting the KMS repeatedly.
 - **Verified on**: Luna Network HSM 7, firmware 7.8.5 and 7.9.1, Luna Client 10.9.3.
 
+## Verify with ckms
+
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in slot 0, encrypt and decrypt a small file with it, then destroy it. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM operations](hsm_operations.md#hsm-admin)).
+
+```shell
+echo 'ckms HSM check' > verify.txt
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::0::verify
+ckms sym encrypt --key-id hsm::0::verify -o verify.enc verify.txt
+ckms sym decrypt --key-id hsm::0::verify -o verify.out verify.enc
+diff verify.txt verify.out
+ckms sym keys destroy --key-id hsm::0::verify
+```
+
 ## Kubernetes (Helm chart)
 
 Recommended setup: the **official KMS image, unmodified**, with the Thales Luna Client runtime

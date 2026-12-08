@@ -46,7 +46,7 @@ default_unwrap_type = ["SymmetricKey", "SecretData"]
 ```
 
 When an object matching the configured types is retrieved, it is automatically unwrapped and cached
-in the server's memory cache (see [The unwrapped objects cache](#the-unwrapped-objects-cache)).
+in the server's memory cache (see [The unwrapped objects cache](hsm_unwrapped_cache.md)).
 This enables transparent encryption/decryption operations without storing clear-text keys in the database
 while minimizing HSM calls through expiring caching.
 
@@ -96,22 +96,11 @@ Objects wrapped with plain RSA-OAEP by the same key encryption key before `rsa-a
 
 ## The Unwrapped Objects Cache
 
-The unwrapped cache is a memory cache, and it is not persistent. The unwrapped cache is used to store unwrapped objects
-that are fetched from the database.
-
-When a wrapped object is fetched from the database, it is unwrapped and stored in the unwrapped cache.
-Further calls to the same object will use the unwrapped object from the cache until the cache expires.
-
-The time in minutes after an unused object is evicted from the cache is configurable
-using the `unwrapped_cache_max_age` setting. The default is 15 minutes.
-
-When HSM keys wrap objects, a long expiration time reduces the number of calls made to the HSM to unwrap the object.
-However, increasing the cache time will increase the memory the KMS server uses and expose the key in clear text
-in the memory for a longer time.
+Unwrapped objects, and the sensitive HSM AES keys fetched through `hsm_transport_key`, are kept in a memory cache: see [The unwrapped objects cache](hsm_unwrapped_cache.md) for its settings and its security trade-off.
 
 ## Using HSM AES keys in the KMS: `hsm_transport_key`
 
-By default, Encrypt and Decrypt with an HSM AES key run in the HSM. With `hsm_transport_key` (`--hsm-transport-key`, `KMS_HSM_TRANSPORT_KEY`), the KMS fetches a sensitive HSM AES key once, runs the operation itself, and keeps the key in the [unwrapped objects cache](#the-unwrapped-objects-cache), in memory only. Nothing is added to the database.
+By default, Encrypt and Decrypt with an HSM AES key run in the HSM. With `hsm_transport_key` (`--hsm-transport-key`, `KMS_HSM_TRANSPORT_KEY`), the KMS fetches a sensitive HSM AES key once, runs the operation itself, and keeps the key in the [unwrapped objects cache](hsm_unwrapped_cache.md), in memory only. Nothing is added to the database.
 
 `C_WrapKey` is never called by a client: the KMS triggers it itself. It happens when an Encrypt or Decrypt (and only those two operations) targets a sensitive AES key of the HSM (`hsm::<slot>::<id>`), `hsm_transport_key` is set, the caller is authorized on the HSM key, and the unwrapped objects cache holds no copy of that key. The KMS reads its transport key, asks the HSM to wrap the AES key under the HSM copy, unwraps the result, caches it and runs the operation. The next requests on that key hit the cache and do not call the HSM again until the entry expires. Sign, MAC, Verify, the server `key_encryption_key` and keys that are not sensitive AES keys never trigger it.
 
@@ -150,11 +139,34 @@ The copy is loaded in the HSM (by the HSM provisioning tooling) under that ident
 
 The copy of the newest generation, or of the previous one, must be on the slot of every sensitive HSM AES key used this way: a key whose slot holds neither fails with `the HSM slot holds no copy of …` instead of running in the HSM. With `disable_unwrapped_cache`, nothing is kept and every Encrypt or Decrypt costs one `C_WrapKey`. The transport key is subject to the server algorithm policy (`kmip_policy`) like any key the server uses.
 
+At startup the server refuses to start when a slot of a configured HSM instance holds no copy of the newest generation of `hsm_transport_key`: the error reads `hsm_transport_key <uid>: the HSM has no key hsm::<slot>::<copy>, …`. Every slot of every HSM instance is checked, so after a rotation load the copy of the new generation before restarting. A newest generation that is still `PreActive` is checked through the previous one.
+
 The HSM key must be sensitive and extractable (`CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=true`), which only the HSM provisioning tooling can create: an AES key created through KMIP with `--sensitive true` is not extractable, so it stays in the HSM.
 
 Once the KMS runs the operation, the HSM's limits no longer apply: Encrypt accepts additional authenticated data, multi-part and bulk requests, and every AES mode the KMS offers under `kmip_policy`, whereas the HSM path refuses additional authenticated data and offers only its own mechanisms. Data protected that way (AES-GCM with additional authenticated data, or a mode the HSM lacks) cannot be decrypted in the HSM: it stays readable only while `hsm_transport_key` is set and the HSM copy of the transport key exists. Turning the setting off is not reversible for such data.
 
 An AES transport key has to leave the KMS to reach the HSM provisioning: create it non-sensitive and export it (`ckms sym keys export --key-id tk_aes --key-format raw --unwrap true tk_aes.bin`, or wrapped under a key of the HSM with `--wrap-key-id`). The public-key variants only move public material. Replacing a key under the same HSM identifier keeps the old copy in the cache until `unwrapped_cache_max_age` expires: rotate the KMS key and load the copy of the new generation under its new identifier (see [Rotation](#rotation)). The AES-GCM invocation count of a transported key is not tracked by the KMS, and a key the HSM refuses to wrap is remembered as non-extractable for 15 minutes.
+
+Create the transport key in the KMS, then provision its HSM copy. For an AES key, `UnwrapKey` is the only usage the table requires; `re-key` rotates it:
+
+```shell
+ckms sym keys create --algorithm aes --number-of-bits 256 tk_aes
+ckms attributes set --id tk_aes --key-usage unwrap-key
+ckms sym keys re-key --key-id tk_aes
+```
+
+For an RSA pair, export the public key (`tk_pk`) for the HSM provisioning:
+
+```shell
+ckms rsa keys create tk
+ckms rsa keys export --key-id tk_pk --key-format pkcs8-pem tk_pk.pem
+```
+
+For a NIST EC pair, create it with a key-agreement usage:
+
+```shell
+ckms ec keys create --curve nist-p384 --usage key-agreement tk
+```
 
 ## Pages in this section
 

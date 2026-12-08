@@ -149,6 +149,17 @@ DLL is not found (check `PATH` and `libcrypto-3-x64.dll`), 193 that the DLL is n
 An HSM key can wrap every key the KMS stores, with `key_encryption_key`. See
 [Automatically using the server configuration](hsm_wrapping.md#the-server-key-encryption-key).
 
+## Verify with ckms
+
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in your slot, encrypt and decrypt a small file `verify.txt` with it, then destroy it. Replace `<SLOT_ID>` with the slot id used in `hsm_slot`. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM operations](hsm_operations.md#hsm-admin)). With a FIPS build of the KMS, the simulator refuses AES-GCM (see [FIPS mode](#fips-mode)): add `--data-encryption-algorithm aes-cbc` to the encrypt and decrypt commands.
+
+```shell
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::<SLOT_ID>::verify
+ckms sym encrypt --key-id hsm::<SLOT_ID>::verify -o verify.enc verify.txt
+ckms sym decrypt --key-id hsm::<SLOT_ID>::verify -o verify.out verify.enc
+ckms sym keys destroy --key-id hsm::<SLOT_ID>::verify
+```
+
 ## PKCS#11 capabilities of the simulator DLL
 
 Observed on `librooky-simulator.dll` (V0.0.0.1, x86\_64) by loading it, calling `C_GetFunctionList`, `C_GetInfo`,

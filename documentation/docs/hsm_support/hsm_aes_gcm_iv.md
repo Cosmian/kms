@@ -41,6 +41,12 @@ through `C_WrapKey` on an ephemeral imported key, which some HSMs refuse with `C
 (observed on Crypt2Pay: only HSM-generated keys can be wrapped). On such an HSM use an RSA key encryption
 key with `rsa-oaep`.
 
+To supply the 12-byte IV yourself (case D below), pass it as 24 hex characters:
+
+```shell
+ckms sym encrypt --key-id hsm::0::k --nonce 000102030405060708090a0b -o secret.enc secret.txt
+```
+
 ![Who generates the AES-GCM IV: three paths from the KMS to the HSM](diagrams/hsm_aes_gcm_iv_overview.svg)
 
 ## Sequence diagrams

@@ -156,11 +156,25 @@ ckms --url "http://127.0.0.1:9998" sym keys create \
     hsm::0::my-tagged-key
 ```
 
+Create an RSA and an EC key pair with a tag; the private keys also get `_sk` and the public keys `_pk`:
+
+```bash
+ckms rsa keys create --size_in_bits 4096 --tag bench hsm::0::my-rsa
+ckms ec keys create --curve nist-p384 --tag bench hsm::0::my-ec
+```
+
 ### Locating keys by tag
 
 ```bash
 # Locate all keys tagged with 'bench'
 ckms --url "http://127.0.0.1:9998" locate --tag bench
+```
+
+Locate only the private halves, or only the public halves, of the tagged pairs:
+
+```bash
+ckms locate --tag bench --tag _sk
+ckms locate --tag bench --tag _pk
 ```
 
 ## Security considerations

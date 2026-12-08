@@ -59,6 +59,14 @@ a key created without `--sensitive` is extractable (`CKA_EXTRACTABLE=true`). Pas
 `--sensitive` takes an optional value, so do not put it directly before the key identifier argument
 (`ckms ... keys create --sensitive hsm::4::my_key` is rejected): place it before another option.
 
+`--usage` restricts an EC key pair to `sign`, `key-agreement` or `sign-and-key-agreement` (the default):
+
+```shell
+ckms ec keys create --curve nist-p384 --usage sign hsm::4::my_sign_key
+ckms ec keys create --curve nist-p384 --usage key-agreement hsm::4::my_ecdh_key
+ckms ec keys create --curve nist-p384 --usage sign-and-key-agreement hsm::4::my_ec_key2
+```
+
 Note: HSM keys do not support object tagging in this release.
 
 ### Using pkcs11-tool directly
@@ -162,6 +170,13 @@ To destroy the corresponding public key `hsm::4::my_rsa_key_pk`, the following c
 ❯ ckms rsa keys destroy --key-id hsm::4::my_rsa_key_pk
 Successfully destroyed the object.
    Unique identifier: hsm::4::my_rsa_key_pk
+```
+
+The same `destroy` command exists for the other key types:
+
+```shell
+ckms sym keys destroy --key-id hsm::4::my_aes_key
+ckms ec keys destroy --key-id hsm::4::my_ec_key
 ```
 
 ## Get - Export
@@ -305,6 +320,12 @@ command can be used:
 The signature is available at "/tmp/secret.sig"
 ```
 
+To verify the signature with the public key:
+
+```shell
+ckms rsa sign-verify --key-id hsm::4::my_rsa_key_pk /tmp/secret.txt /tmp/secret.sig
+```
+
 !!! info HSM-delegated RSA-PSS signing
     RSA-PSS signing over HSM-resident keys is delegated end-to-end to the PKCS#11 device: the
     private key never leaves the HSM, and the PSS mechanism parameters (hash algorithm, MGF1
@@ -329,6 +350,12 @@ can be used:
 ```shell
 ❯ ckms ec sign --key-id hsm::4::my_ec_key -o /tmp/secret.sig /tmp/secret.txt
 The signature is available at "/tmp/secret.sig"
+```
+
+To verify it with the public key:
+
+```shell
+ckms ec sign-verify --key-id hsm::4::my_ec_key_pk /tmp/secret.txt /tmp/secret.sig
 ```
 
 !!! info HSM-delegated ECDSA signing

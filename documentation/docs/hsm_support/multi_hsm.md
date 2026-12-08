@@ -78,6 +78,13 @@ hsm_password = ["anotherpass"]
 | `hsm_slot` | PKCS#11 slot indices to open |
 | `hsm_password` | Login passwords for the corresponding slots (same order as `hsm_slot`) |
 
+Create a key on a given HSM by putting its routing prefix in the UID (here the `softhsm2` and `utimaco` instances configured above):
+
+```shell
+ckms sym keys create --algorithm aes --number-of-bits 256 hsm::softhsm2::0::key-a
+ckms sym keys create --algorithm aes --number-of-bits 256 hsm::utimaco::0::another-key
+```
+
 ---
 
 ## Checking HSM status at runtime

@@ -79,6 +79,19 @@ The `hsm-admin` parameter is the username of the HSM administrator. The HSM admi
 
 The `hsm-slot` and `hsm-password` parameters are the PKCS#11 slot id and CU login PIN of the HSM slots used by the KMS. These options can be repeated to configure multiple slots. Set `KMS_HSM_PASSWORD` to keep the password out of the `ps` output.
 
+## Verify with ckms
+
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in your partition, encrypt and decrypt a small file with it, then destroy it. Replace `<slot_id>` with the slot id used in `hsm_slot`. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM operations](hsm_operations.md#hsm-admin)). AES-GCM uses an HSM-generated IV on this HSM, so do not pass `--nonce`.
+
+```shell
+echo 'ckms HSM check' > verify.txt
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::<slot_id>::verify
+ckms sym encrypt --key-id hsm::<slot_id>::verify -o verify.enc verify.txt
+ckms sym decrypt --key-id hsm::<slot_id>::verify -o verify.out verify.enc
+diff verify.txt verify.out
+ckms sym keys destroy --key-id hsm::<slot_id>::verify
+```
+
 ## Capabilities and limits
 
 The vendor library is a PKCS#11 v2.40 library, so the KMS adapts as follows (see [Algorithm support by model](algorithm_support.md) for the full matrix):

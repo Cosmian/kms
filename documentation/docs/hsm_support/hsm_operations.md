@@ -69,6 +69,14 @@ KMS_HSM_ADMIN=alice@example.com,bob@example.com cosmian_kms ...
     HSM key without themselves being HSM admins.
     See [HSM keys and authorization](../configuration/authorization.md#hsm-keys-and-authorization) for details.
 
+An HSM admin creates a key that never leaves the HSM, uses it, and destroys it with `ckms`:
+
+```shell
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::0::k
+ckms sym encrypt --key-id hsm::0::k --data-encryption-algorithm aes-gcm -o secret.enc secret.txt
+ckms sym keys destroy --key-id hsm::0::k
+```
+
 ## In this section
 
 - [HSM key authorization model](hsm_authorization.md): who may create, destroy, grant and use HSM keys.

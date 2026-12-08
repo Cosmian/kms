@@ -62,3 +62,16 @@ and delegate other operations to other users.
 The `hsm-slot` and `hsm-password` parameters are the slot number and user password (PIN) of the HSM slots used by the
 KMS.
 These options can be repeated to configure multiple slots.
+
+## Verify with ckms
+
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in slot 0, encrypt and decrypt a small file with it, then destroy it. Replace `0` with your slot number. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM operations](hsm_operations.md#hsm-admin)). Your HSM must support AES-GCM; if it does not, the encrypt step fails and only the create and destroy commands apply.
+
+```shell
+echo 'ckms HSM check' > verify.txt
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::0::verify
+ckms sym encrypt --key-id hsm::0::verify -o verify.enc verify.txt
+ckms sym decrypt --key-id hsm::0::verify -o verify.out verify.enc
+diff verify.txt verify.out
+ckms sym keys destroy --key-id hsm::0::verify
+```

@@ -120,7 +120,7 @@ The KDF is ANSI X9.63 with SHA-256 (`CKD_SHA256_KDF`). Each `SharedInfo` is the 
 - `SharedInfo`<sub>`w`</sub>`= SHA-256("cosmian-kms ecdh-kek wrap v1" || kek uid || kek_pk || e_pk)`
 - `SharedInfo`<sub>`t`</sub>`= SHA-256("cosmian-kms ecdh-kek transport v1" || kek uid || kek_pk || eph_pk)`
 
-Only a cache miss calls the HSM; operations on a cached key are local. Keep the [unwrapped objects cache](hsm_wrapping.md#the-unwrapped-objects-cache) enabled: without it every request costs one HSM call.
+Only a cache miss calls the HSM; operations on a cached key are local. Keep the [unwrapped objects cache](hsm_unwrapped_cache.md) enabled: without it every request costs one HSM call.
 
 ## Failures
 

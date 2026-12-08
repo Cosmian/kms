@@ -71,3 +71,16 @@ These options can be repeated to configure multiple slots.
 > ```shell
 > softhsm2-util --show-slots
 > ```
+
+## Verify with ckms
+
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in your slot, encrypt and decrypt a small file with it, then destroy it. Replace `<slot>` with the slot number reported by `softhsm2-util --show-slots`. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM operations](hsm_operations.md#hsm-admin)).
+
+```shell
+echo 'ckms HSM check' > verify.txt
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::<slot>::verify
+ckms sym encrypt --key-id hsm::<slot>::verify -o verify.enc verify.txt
+ckms sym decrypt --key-id hsm::<slot>::verify -o verify.out verify.enc
+diff verify.txt verify.out
+ckms sym keys destroy --key-id hsm::<slot>::verify
+```
