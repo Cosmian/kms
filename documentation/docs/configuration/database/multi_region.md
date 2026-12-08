@@ -252,7 +252,9 @@ seen by the others.
 
 ## Operating notes
 
-- Set `region_role` once per region (`--region-role` or `KMS_REGION_ROLE`); never configure two leaders.
+- Set `region_role` once per region (`--region-role` or `KMS_REGION_ROLE`); never configure two leaders. On Kubernetes
+  the Helm chart sets it with `kms.regionRole` and ships example values for a leader and a follower region
+  ([Helm chart](../../integrations/kubernetes/helm.md#multi-region-active-active)).
 - Do not enable `clear_database` on a multi-region node: the deletes replicate to every region.
 - Use identical `ceremony_secret` values in every region.
 - The leader initializes the shared KV/SSH identifier key (`kv_metadata_uid_key` in `parameters`) at startup.

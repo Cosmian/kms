@@ -29,6 +29,10 @@ The chart defaults to `kms.insecureAllowUnauthenticated=false` and refuses to st
 HSM: for Thales Luna (Luna Client from an init container, configuration from Secrets), see the
 [Luna HSM documentation](../../documentation/docs/hsm_support/luna.md#kubernetes-helm-chart).
 
+Multi-region active-active: [`examples/multi-region/`](examples/multi-region/) holds the values of a
+leader and of a follower region (`kms.regionRole`); see the
+[Helm documentation](https://docs.cosmian.com/key_management_system/integrations/kubernetes/helm.html).
+
 ## Source files
 
 - [`values.yaml`](values.yaml) — all configurable parameters and defaults
