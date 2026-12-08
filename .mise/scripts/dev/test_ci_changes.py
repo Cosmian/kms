@@ -1512,7 +1512,14 @@ class ForkAndPackagingWiring(unittest.TestCase):
         suites = {g['suite'] for g in json.loads(out['suites-matrix'])}
         self.assertGreaterEqual(
             suites,
-            {'db:sqlite', 'db:psql', 'db:mysql', 'db:mariadb', 'db:percona', 'db:redis'},
+            {
+                'db:sqlite',
+                'db:psql',
+                'db:mysql',
+                'db:mariadb',
+                'db:percona',
+                'db:redis',
+            },
         )
 
     def test_no_database_unit_is_upstream_only_or_barred_from_fork_prs(self) -> None:
@@ -1528,7 +1535,9 @@ class ForkAndPackagingWiring(unittest.TestCase):
         self.assertRegex(packages, r'runner: \[ubuntu-24\.04\]\n')
         self.assertIn('sbom:generate', packages)
         self.assertNotIn('sbom:generate', self.job('packaging.yml', 'packages-other'))
-        self.assertRegex(self.job('packaging.yml', 'publish-sbom'), r'needs: packages\n')
+        self.assertRegex(
+            self.job('packaging.yml', 'publish-sbom'), r'needs: packages\n'
+        )
         self.assertIn(
             'needs: [packages, packages-other]',
             self.job('packaging.yml', 'sign-packages'),
@@ -1543,9 +1552,13 @@ class ForkAndPackagingWiring(unittest.TestCase):
     def test_changelog_extraction_selects_the_entry_and_treats_the_tag_as_data(
         self,
     ) -> None:
-        script = ci_changes.REPO / '.mise' / 'scripts' / 'release' / 'extract_changelog.sh'
+        script = (
+            ci_changes.REPO / '.mise' / 'scripts' / 'release' / 'extract_changelog.sh'
+        )
         with tempfile.TemporaryDirectory() as tmp:
-            log, out, marker = (Path(tmp) / n for n in ('CHANGELOG.md', 'notes.md', 'pwned'))
+            log, out, marker = (
+                Path(tmp) / n for n in ('CHANGELOG.md', 'notes.md', 'pwned')
+            )
             log.write_text('# C\n\n## [2.0.0] - d\n\nnew\n\n## [1.0.0] - d\n\nold\n')
 
             def extract(tag: str) -> str:
@@ -1557,7 +1570,9 @@ class ForkAndPackagingWiring(unittest.TestCase):
                 return out.read_text().strip()
 
             self.assertEqual(extract('2.0.0'), 'new')
-            self.assertIn('releases/tag/', extract('2x0x0'))  # the dots of a version are literal
+            self.assertIn(
+                'releases/tag/', extract('2x0x0')
+            )  # the dots of a version are literal
             self.assertIn('releases/tag/', extract(f'1"); system("touch {marker}");//'))
             self.assertFalse(marker.exists())
 
