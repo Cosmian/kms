@@ -81,7 +81,7 @@ pub async fn list_jwt_configurations(
             jwks: Arc::new(JwksManager::new(vec![format!("{url}/certs")], proxy_params).await?),
             // KACLS-to-KACLS migration tokens always carry `aud: "kacls-migration"`.
             // Setting the expected audience here ensures `validate_authentication_token`
-            // calls `Validation::set_audience`, which makes jsonwebtoken 10.x accept
+            // calls `Validation::set_audience`, which makes jsonwebtoken accept
             // the token instead of rejecting it with InvalidAudience.
             jwt_audience: Some(vec!["kacls-migration".to_owned()]),
             accept_spiffe_subject: false,
@@ -181,7 +181,7 @@ pub(super) fn decode_jwt_authorization_token(
     validation.required_spec_claims.clear();
     validation.set_issuer(&[&jwt_config.jwt_issuer_uri]);
 
-    // jsonwebtoken 10.x defaults to validate_aud = true and rejects tokens that
+    // jsonwebtoken defaults to validate_aud = true and rejects tokens that
     // carry an `aud` claim when no expected audience is configured. Set the
     // expected audience from the JwtConfig so the library accepts the token.
     if let Some(ref jwt_audience) = jwt_config.jwt_audience {
@@ -741,7 +741,7 @@ mod tests {
     }
 
     /// Non-regression test for the Google CSE authorization token audience
-    /// validation bug (jsonwebtoken 10.x). Tokens with `aud: "cse-authorization"`
+    /// validation bug (jsonwebtoken). Tokens with `aud: "cse-authorization"`
     /// must be accepted when the configured audience matches.
     ///
     /// This reproduces the exact token structure from the issue report: a Google

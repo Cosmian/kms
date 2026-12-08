@@ -432,7 +432,7 @@ fn put_string(output: &mut Vec<u8>, value: &[u8]) -> KResult<()> {
 }
 
 fn put_mpint(output: &mut Vec<u8>, value: &[u8]) -> KResult<()> {
-    ssh_key::Mpint::from_positive_bytes(value)
+    ssh_key::Mpint::from_bytes(value)
         .map_err(|e| {
             KmsError::InvalidRequest(format!("invalid SSH multiple-precision integer: {e}"))
         })?
@@ -450,7 +450,7 @@ pub(crate) fn validate_subject_algorithm(public_key: &PublicKey) -> KResult<()> 
             let modulus_bits = public_key
                 .key_data()
                 .rsa()
-                .and_then(|rsa| rsa.n.as_positive_bytes())
+                .map(|rsa| rsa.n().as_bytes())
                 .and_then(|bytes| {
                     let first = bytes.first()?;
                     Some(bytes.len() * 8 - usize::try_from(first.leading_zeros()).ok()?)

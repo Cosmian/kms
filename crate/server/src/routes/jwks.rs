@@ -398,7 +398,7 @@ fn ec_to_jwk(
 /// Serialize an Ed25519 public key to JWK (OKP).
 ///
 /// Uses the raw public key bytes (RFC 8037 §2): 32 bytes for Ed25519.
-/// Ed448 is not supported because `jsonwebtoken` v10 lacks the `Ed448` variant
+/// Ed448 is not supported because `jsonwebtoken` lacks the `Ed448` variant
 /// in its [`EllipticCurve`] enum; those keys are silently skipped.
 fn eddsa_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Option<Jwk>> {
     use jsonwebtoken::jwk::{OctetKeyPairParameters, OctetKeyPairType};
@@ -427,7 +427,7 @@ fn eddsa_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Option<Jwk>> {
 /// Serialize an X25519 static public key to a raw JWK JSON object (OKP,
 /// non-FIPS only, ECDH-ES key agreement).
 ///
-/// Hand-built as raw JSON because `jsonwebtoken` v10's `EllipticCurve` enum
+/// Hand-built as raw JSON because `jsonwebtoken`'s `EllipticCurve` enum
 /// has no `X25519` variant — the typed `Jwk`/`AlgorithmParameters::OctetKeyPair`
 /// structs cannot represent this curve. Format per RFC 8037 §2: raw 32-byte
 /// public point, base64url-encoded, no `alg` (ECDH-ES has no registered

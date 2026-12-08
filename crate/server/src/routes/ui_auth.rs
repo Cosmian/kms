@@ -1588,7 +1588,8 @@ mod tests {
                         let id_token = jsonwebtoken::encode(
                             &header,
                             &claims,
-                            &jsonwebtoken::EncodingKey::from_secret(IDP_SECRET),
+                            &jsonwebtoken::EncodingKey::from_secret(IDP_SECRET)
+                                .expect("non-empty test secret"),
                         )
                         .expect("sign id_token");
                         serde_json::json!({ "id_token": id_token })
@@ -1909,7 +1910,7 @@ mod tests {
         let svid = jsonwebtoken::encode(
             &header,
             &serde_json::json!({ "sub": SPIFFE_ID, "aud": ["cosmian-kms"] }),
-            &jsonwebtoken::EncodingKey::from_secret(b"test-secret"),
+            &jsonwebtoken::EncodingKey::from_secret(b"test-secret").expect("non-empty test secret"),
         )
         .expect("sign svid");
 
