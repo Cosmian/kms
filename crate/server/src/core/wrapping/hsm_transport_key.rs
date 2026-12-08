@@ -379,6 +379,10 @@ pub(crate) async fn ensure_hsm_transport_key(kms: &KMS) -> KResult<()> {
                 .map(|slot| (instance.prefix.as_str(), *slot))
         })
         .collect::<Vec<_>>();
+    // without an HSM the setting has no effect: nothing to check
+    if slots.is_empty() {
+        return Ok(());
+    }
     ensure_hsm_transport_key_on(kms, &slots).await
 }
 
