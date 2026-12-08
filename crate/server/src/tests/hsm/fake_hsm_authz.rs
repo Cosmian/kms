@@ -2896,6 +2896,26 @@ async fn test_hsm_transport_key_pre_active_generation_waits() -> KResult<()> {
     assert_encrypts_locally(&kms, &hsm).await
 }
 
+/// A generation created by `ReKey` with an offset is used once its activation date has passed,
+/// although its stored state is still `PreActive`: `C_WrapKey` is asked about it first.
+#[tokio::test]
+async fn test_hsm_transport_key_uses_a_generation_once_activated() -> KResult<()> {
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk_aes", false), false).await?;
+    transport_key_aes(&kms, &hsm).await?;
+    kms.rekey(
+        ReKey {
+            unique_identifier: Some(UniqueIdentifier::TextString("tk_aes".to_owned())),
+            offset: Some(1),
+            ..ReKey::default()
+        },
+        &UserId::from(ADMIN),
+    )
+    .await?;
+    tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+    // `C_WrapKey` under the activated generation (no copy yet), then under `tk_aes`
+    assert_encrypts_locally_after(&kms, &hsm, 1).await
+}
+
 /// With no copy of the transport key on the slot the request fails instead of running in the HSM,
 /// and the miss is not remembered: the copy is used once it is loaded.
 #[tokio::test]

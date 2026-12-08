@@ -125,7 +125,7 @@ The setting is the UID of one KMS key of which the HSM holds a copy, one of:
 | A certificate, or a private or public key, of a NIST EC pair | The public key of the pair | `CKM_ECDH_AES_KEY_WRAP` (PKCS#11 3.0) | `KeyAgreement` on the private key (the default `--usage sign-and-key-agreement` qualifies, as does `key-agreement`) |
 | An AES key | An AES key with the UID of the KMS key | `CKM_AES_KEY_WRAP` (RFC 3394) | `UnwrapKey`, AES algorithm |
 
-The usage is read from the private (or AES) key, even when the setting names the certificate or the public key. The key must also be `Active`; the HSM copy needs `CKA_WRAP`.
+The usage is read from the private (or AES) key, even when the setting names the certificate or the public key. The newest generation must be `Active` (a `PreActive` one whose activation date has passed counts as `Active`); the previous generation that stands in may also be `Deactivated`. The HSM copy needs `CKA_WRAP`.
 
 Only sensitive (`CKA_SENSITIVE=true`) AES keys stored in the HSM are concerned, and only for Encrypt and Decrypt at a miss of the unwrapped objects cache. The server `key_encryption_key` and non-sensitive HSM keys (which the HSM store already exports in clear) never use the transport key.
 
