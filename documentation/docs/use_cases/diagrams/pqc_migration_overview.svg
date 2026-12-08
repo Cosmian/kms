@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="396" viewBox="0 0 820 396" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Post-quantum migration with the KMS: PQC keys, certificates, hybrid TLS and policy enforcement</title>
+  <desc id="d">The ckms CLI and applications connect to the KMS over TLS with a hybrid key exchange selected by the tls_groups setting. Inside the KMS, the PQC KMIP policy refuses classical keys, then requests reach the PQC keys (ML-KEM and hybrid KEM, ML-DSA-65, SLH-DSA-SHAKE-256f) and the ML-DSA certificate authority that issues certificates.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="328" y="52" width="208" height="128" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="584" y="52" width="208" height="128" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="328" y="236" width="208" height="128" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="584" y="244" width="208" height="112" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+        <path d="M7 8h8M7 11h4"/>
+        <circle cx="17" cy="15.5" r="2.6"/>
+        <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="312" y="16" width="496" height="364" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="328" y="36" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M200 116L328 116" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M200 284L288 284Q296 284 296 276L296 156Q296 148 304 148L328 148" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M432 180L432 236" marker-end="url(#ah)"/>
+    <path class="edge" d="M536 268L552 268Q560 268 560 260L560 124Q560 116 568 116L584 116" marker-end="url(#ah)"/>
+    <path class="edge" d="M536 300L584 300" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="52" width="188" height="128" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="96" y="65" width="20" height="20"/>
+    <text class="t" x="106" y="102" text-anchor="middle">ckms CLI</text>
+    <text class="s" x="106" y="118" text-anchor="middle">pqc keys create</text>
+    <text class="s" x="106" y="134" text-anchor="middle">pqc encrypt / decrypt</text>
+    <text class="s" x="106" y="150" text-anchor="middle">pqc sign / sign-verify</text>
+    <text class="s" x="106" y="166" text-anchor="middle">certificates certify</text>
+    <rect x="12" y="244" width="188" height="80" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="96" y="257" width="20" height="20"/>
+    <text class="t" x="106" y="294" text-anchor="middle">Applications</text>
+    <text class="s" x="106" y="310" text-anchor="middle">KMIP / HTTPS clients</text>
+    <rect x="328" y="52" width="208" height="128" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="328" y="52" width="208" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-lock" x="422" y="65" width="20" height="20"/>
+    <text class="t" x="432" y="102" text-anchor="middle">TLS groups</text>
+    <text class="s" x="432" y="118" text-anchor="middle">[tls] tls_groups =</text>
+    <text class="s" x="432" y="134" text-anchor="middle">"X25519MLKEM768:</text>
+    <text class="s" x="432" y="150" text-anchor="middle">SecP256r1MLKEM768"</text>
+    <text class="s" x="432" y="166" text-anchor="middle">HTTPS and KMIP socket</text>
+    <rect x="584" y="52" width="208" height="128" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="584" y="52" width="208" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-key" x="678" y="65" width="20" height="20"/>
+    <text class="t" x="688" y="102" text-anchor="middle">PQC keys</text>
+    <text class="s" x="688" y="118" text-anchor="middle">ML-KEM, hybrid KEM</text>
+    <text class="s" x="688" y="134" text-anchor="middle">(x25519-ml-kem-768)</text>
+    <text class="s" x="688" y="150" text-anchor="middle">ML-DSA-65</text>
+    <text class="s" x="688" y="166" text-anchor="middle">SLH-DSA-SHAKE-256f</text>
+    <rect x="328" y="236" width="208" height="128" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="328" y="236" width="208" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-shield" x="422" y="249" width="20" height="20"/>
+    <text class="t" x="432" y="286" text-anchor="middle">KMIP policy PQC</text>
+    <text class="s" x="432" y="302" text-anchor="middle">[kmip] policy_id = "PQC"</text>
+    <text class="s" x="432" y="318" text-anchor="middle">refuses RSA/EC keys,</text>
+    <text class="s" x="432" y="334" text-anchor="middle">AES &lt; 256, hashes &lt; SHA-384</text>
+    <text class="s" x="432" y="350" text-anchor="middle">stored keys too, on use</text>
+    <rect x="584" y="244" width="208" height="112" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="584" y="244" width="208" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-cert" x="678" y="257" width="20" height="20"/>
+    <text class="t" x="688" y="294" text-anchor="middle">ML-DSA CA</text>
+    <text class="s" x="688" y="310" text-anchor="middle">certificate authority</text>
+    <text class="s" x="688" y="326" text-anchor="middle">in the KMS</text>
+    <text class="s" x="688" y="342" text-anchor="middle">issues certificates</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="214" y="105" width="84" height="22" rx="9"/>
+    <text class="lbl" x="256" y="121" text-anchor="middle" fill="#1a1a1a">hybrid TLS</text>
+  </g>
+</svg>

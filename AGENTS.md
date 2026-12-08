@@ -482,7 +482,7 @@ Read the [test task README](.mise/tasks/test/README.md) for flags and prerequisi
 
 ### 8.3 OpenSSL handling
 
-**No external OpenSSL needed.** `crate/crypto/build.rs` downloads, SHA-256-verifies, and builds OpenSSL 3.6.5 (main library) plus OpenSSL 3.1.2 (CMVP-validated FIPS module `fips.so` in FIPS builds) from source into `target/` on first build, and emits `OPENSSL_CONF` and `OPENSSL_MODULES` at compile time via `cargo:rustc-env`.
+**No external OpenSSL needed.** `crate/crypto/build.rs` downloads, SHA-256-verifies, and builds OpenSSL 3.6.5 (main library) plus the OpenSSL FIPS provider 3.5.9 (`fips.so` in FIPS builds; version pinned in `crate/crypto/openssl_versions.json`, CMVP status in `documentation/docs/certifications_and_compliance/fips.md`) from source into `target/` on first build, and emits `OPENSSL_CONF` and `OPENSSL_MODULES` at compile time via `cargo:rustc-env`.
 
 At runtime, `init_openssl_providers()` in `crate/server/src/openssl_providers.rs` initialises the correct provider once via `OnceLock`:
 

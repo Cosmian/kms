@@ -73,7 +73,7 @@ cargo test-fips                      # workspace --lib unit tests (FIPS)
 cargo test-non-fips                  # workspace --lib unit tests (non-FIPS)
 ```
 
-No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds OpenSSL 3.6.5 plus the OpenSSL 3.1.2 FIPS module.
+No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds OpenSSL 3.6.5 plus the OpenSSL 3.5.9 FIPS provider.
 
 ---
 
