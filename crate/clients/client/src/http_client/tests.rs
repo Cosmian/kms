@@ -83,6 +83,32 @@ mod pkcs12_tests {
     }
 
     #[test]
+    fn test_http_client_with_tls_groups() {
+        let config = HttpClientConfig {
+            tls_groups: Some("X25519MLKEM768:SecP256r1MLKEM768".to_owned()),
+            ..Default::default()
+        };
+        HttpClient::instantiate(&config).unwrap();
+    }
+
+    #[test]
+    fn test_http_client_with_invalid_tls_groups() {
+        let config = HttpClientConfig {
+            tls_groups: Some("NotAGroup".to_owned()),
+            ..Default::default()
+        };
+        HttpClient::instantiate(&config).unwrap_err();
+    }
+
+    #[test]
+    fn test_http_client_config_deserializes_tls_groups() {
+        let config: HttpClientConfig =
+            toml::from_str("server_url = \"https://kms\"\ntls_groups = \"X25519MLKEM768\"\n")
+                .unwrap();
+        assert_eq!(config.tls_groups.as_deref(), Some("X25519MLKEM768"));
+    }
+
+    #[test]
     fn test_http_client_with_mixed_cipher_suites() {
         // Test with a mix of valid and invalid cipher suites.
         // With native-tls the cipher suite field is ignored with a warning,
