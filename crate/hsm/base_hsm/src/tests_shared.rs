@@ -3785,6 +3785,7 @@ where
         ulong_attribute(CKA_CLASS, &CKO_PUBLIC_KEY)?,
         ulong_attribute(CKA_KEY_TYPE, &CKK_RSA)?,
         bool_attribute(CKA_TOKEN, &CK_TRUE)?,
+        bool_attribute(CKA_WRAP, &CK_TRUE)?,
         bytes_attribute(CKA_ID, id.as_bytes())?,
         bytes_attribute(CKA_LABEL, id.as_bytes())?,
         bytes_attribute(CKA_MODULUS, &n)?,

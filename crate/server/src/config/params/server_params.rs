@@ -1496,7 +1496,12 @@ fn parse_previous_kek(previous: Option<String>, kek: Option<&str>) -> KResult<Op
 fn parse_hsm_key_exchange_key(values: Vec<String>, kek: Option<&str>) -> KResult<Vec<String>> {
     let values: Vec<String> = values.into_iter().map(|v| v.trim().to_owned()).collect();
     for (i, v) in values.iter().enumerate() {
-        if v.is_empty() || ObjectHandle::from(v.as_str()).is_hsm() {
+        if v.is_empty() {
+            return Err(KmsError::ServerError(
+                "hsm_key_exchange_key has an empty entry (trailing or doubled ',')".to_owned(),
+            ));
+        }
+        if ObjectHandle::from(v.as_str()).is_hsm() {
             return Err(KmsError::ServerError(
                 "hsm_key_exchange_key must be the UID of a key or certificate in the KMS \
                  database, not an HSM object"

@@ -174,7 +174,12 @@ impl Session {
 /// differ in length by 2 or 3 bytes; the KWP output is a multiple of 8 bytes, which tells them
 /// apart.
 fn split_ecdh_aes_key_wrap(attribute: &[u8], wrapped: &[u8]) -> HResult<Vec<u8>> {
-    let raw_len = Session::der_octet_string_content(attribute)?.len();
+    // A bare SEC1 point has a fixed length per curve; `der_octet_string_content` would misread
+    // one whose first coordinate byte happens to equal the remaining length.
+    let raw_len = match attribute.len() {
+        len @ (65 | 97 | 133) => len,
+        _ => Session::der_octet_string_content(attribute)?.len(),
+    };
     // tag and length bytes of a DER `OCTET STRING` around the point
     let der_len = raw_len + if raw_len < 128 { 2 } else { 3 };
     for (point_len, is_der) in [(der_len, true), (raw_len, false)] {
@@ -245,6 +250,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A bare point whose first coordinate byte equals the remaining length looks like a DER
+    /// `OCTET STRING`: the length must come from the curve size, not from parsing.
+    #[test]
+    fn split_keeps_a_bare_point_that_looks_like_der() {
+        let (mut raw, _) = point(32);
+        raw[1] = u8::try_from(raw.len() - 2).unwrap_or(0);
+        let kwp = vec![0xAA_u8; 40];
+        let wrapped = [raw.as_slice(), &kwp].concat();
+        assert_eq!(
+            split_ecdh_aes_key_wrap(&raw, &wrapped).ok(),
+            Some(wrapped.clone())
+        );
     }
 
     #[test]
