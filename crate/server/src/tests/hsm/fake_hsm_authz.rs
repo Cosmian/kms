@@ -3061,6 +3061,34 @@ async fn test_hsm_transport_key_startup_check() -> KResult<()> {
     Ok(())
 }
 
+/// A newest generation that is still `PreActive` is checked through the previous one: its copy is
+/// enough, and when it is missing the error names the previous UID.
+#[tokio::test]
+async fn test_hsm_transport_key_startup_check_pre_active_uses_previous() -> KResult<()> {
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk_aes", false), false).await?;
+    transport_key_aes(&kms, &hsm).await?;
+    kms.rekey(
+        ReKey {
+            unique_identifier: Some(UniqueIdentifier::TextString("tk_aes".to_owned())),
+            offset: Some(3600),
+            ..ReKey::default()
+        },
+        &UserId::from(ADMIN),
+    )
+    .await?;
+    ensure_hsm_transport_key_on(&kms, &[("hsm", 0)]).await?;
+
+    unload_trusted_copies(&hsm)?;
+    let error = ensure_hsm_transport_key_on(&kms, &[("hsm", 0)])
+        .await
+        .expect_err("the HSM holds no copy");
+    assert!(
+        error.to_string().contains("has no key hsm::0::tk_aes"),
+        "{error}"
+    );
+    Ok(())
+}
+
 /// Only the newest generation is checked: after `ReKey` the old copy is not enough.
 #[tokio::test]
 async fn test_hsm_transport_key_startup_check_follows_rotation() -> KResult<()> {

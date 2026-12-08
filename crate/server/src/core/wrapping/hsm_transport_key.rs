@@ -368,7 +368,8 @@ fn hsm_copy_uid(key_owm: &ObjectWithMetadata) -> KResult<String> {
 /// must hold the copy of its newest generation. Without it the first operation on a sensitive
 /// key of a slot would fail, long after the server started.
 pub(crate) async fn ensure_hsm_transport_key(kms: &KMS) -> KResult<()> {
-    let slots = kms
+    // sorted, so that the error always names the same missing slot
+    let mut slots = kms
         .params
         .hsm_instances
         .iter()
@@ -379,6 +380,7 @@ pub(crate) async fn ensure_hsm_transport_key(kms: &KMS) -> KResult<()> {
                 .map(|slot| (instance.prefix.as_str(), *slot))
         })
         .collect::<Vec<_>>();
+    slots.sort_unstable();
     // without an HSM the setting has no effect: nothing to check
     if slots.is_empty() {
         return Ok(());
