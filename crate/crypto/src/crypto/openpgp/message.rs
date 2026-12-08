@@ -15,7 +15,6 @@ use cosmian_kms_client_utils::openpgp_format::{
 };
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 use openssl::{
-    aes::{AesKey, unwrap_key, wrap_key},
     md::Md,
     memcmp,
     pkey::Id,
@@ -26,11 +25,15 @@ use openssl::{
 use zeroize::Zeroizing;
 
 use super::keys::{
-    OID_CURVE25519, PASSPHRASE_PROTECTED, digest, fingerprint, key_id, left_pad, rsa_private_key,
-    sha1, x25519_private_key, x25519_shared,
+    OID_CURVE25519, PASSPHRASE_PROTECTED, check_rsa_output_modulus, digest, fingerprint, key_id,
+    left_pad, rsa_private_key, sha1, x25519_private_key, x25519_shared,
 };
 use crate::{
-    crypto::{KmsRng, rsa::ckm_rsa_pkcs::ckm_rsa_pkcs_decrypt},
+    crypto::{
+        KmsRng,
+        rsa::ckm_rsa_pkcs::ckm_rsa_pkcs_decrypt,
+        symmetric::rfc3394::{rfc3394_unwrap, rfc3394_wrap},
+    },
     crypto_bail, crypto_error,
     error::CryptoError,
 };
@@ -71,7 +74,9 @@ fn cfb_cipher(algorithm: u8) -> Option<Cipher> {
 /// Whether `key` is a key this module can encrypt to.
 pub(super) fn supports_recipient(key: &PublicKeyPacket) -> bool {
     match &key.params {
-        PublicParams::Rsa { .. } => key.algorithm != PublicKeyAlgorithm::RsaSignOnly,
+        PublicParams::Rsa { n, .. } => {
+            key.algorithm != PublicKeyAlgorithm::RsaSignOnly && check_rsa_output_modulus(n).is_ok()
+        }
         PublicParams::X25519 { .. } => true,
         PublicParams::Ecdh { oid, .. } => oid == OID_CURVE25519,
         _ => false,
@@ -84,25 +89,15 @@ fn checksum(data: &[u8]) -> [u8; 2] {
         .to_be_bytes()
 }
 
+/// AES Key Wrap (RFC 3394) on the shared `OpenSSL` EVP implementation, whose cipher context
+/// cleanses the key schedule of the (secret) key-encryption key when freed.
 fn aes_wrap(kek: &[u8], input: &[u8]) -> Result<Vec<u8>, CryptoError> {
-    let key = AesKey::new_encrypt(kek).map_err(|_e| crypto_error!("invalid AES key-wrap key"))?;
-    let mut out = vec![0_u8; input.len().saturating_add(8)];
-    let len =
-        wrap_key(&key, None, &mut out, input).map_err(|_e| crypto_error!("AES key wrap failed"))?;
-    out.truncate(len);
-    Ok(out)
+    rfc3394_wrap(input, kek)
 }
 
+/// AES Key Unwrap (RFC 3394); fails unless the integrity register matches.
 fn aes_unwrap(kek: &[u8], wrapped: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-    if wrapped.len() < 16 || !wrapped.len().is_multiple_of(8) {
-        crypto_bail!("invalid wrapped OpenPGP session key");
-    }
-    let key = AesKey::new_decrypt(kek).map_err(|_e| crypto_error!("invalid AES key-wrap key"))?;
-    let mut out = Zeroizing::new(vec![0_u8; wrapped.len().saturating_sub(8)]);
-    let len = unwrap_key(&key, None, &mut out, wrapped)
-        .map_err(|_e| crypto_error!("invalid wrapped OpenPGP session key"))?;
-    out.truncate(len);
-    Ok(out)
+    rfc3394_unwrap(wrapped, kek).map_err(|_e| crypto_error!("invalid wrapped OpenPGP session key"))
 }
 
 /// HKDF-SHA256 (RFC 5869) through `OpenSSL`.
@@ -361,6 +356,9 @@ fn component_session_key(key: &Key, pkesk: &Pkesk<'_>) -> Result<SessionKey, Cry
         .ok_or_else(|| crypto_error!("OpenPGP key has no secret part"))?;
     match (&key.public.params, secret) {
         (PublicParams::Rsa { .. }, SecretKeyMaterial::Rsa { .. }) => {
+            if key.public.algorithm == PublicKeyAlgorithm::RsaSignOnly {
+                crypto_bail!("OpenPGP RSA key is flagged sign-only");
+            }
             let private_key = rsa_private_key(&key.public, secret)?
                 .ok_or_else(|| crypto_error!("invalid OpenPGP RSA secret key"))?;
             let (mpi, _) = split_mpi(pkesk.material)
@@ -630,7 +628,9 @@ fn seipd_v2_decrypt(session_key: &[u8], body: &[u8]) -> Result<Zeroizing<Vec<u8>
 
     let split = rest.len().checked_sub(AEAD_TAG_LEN).ok_or_else(integrity)?;
     let (chunks, final_tag) = rest.split_at_checked(split).ok_or_else(integrity)?;
-    let mut plaintext = Zeroizing::new(Vec::new());
+    // At most the ciphertext length: sized once so the buffer never reallocates (a reallocation
+    // would leave an unwiped copy of the plaintext).
+    let mut plaintext = Zeroizing::new(Vec::with_capacity(chunks.len()));
     let mut index = 0_u64;
     for chunk in chunks.chunks(encrypted_chunk) {
         let (ciphertext, tag) = chunk
@@ -716,6 +716,29 @@ pub(super) fn encrypt_packets(
     Ok(out)
 }
 
+/// Reads `reader` to its end into a `Zeroizing` buffer that is wiped when it grows: a plain
+/// `read_to_end` would free the old, smaller buffer without clearing it.
+fn read_zeroizing(mut reader: impl Read) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    const STEP: usize = 64 * 1024;
+    let mut out = Zeroizing::new(Vec::with_capacity(STEP));
+    let mut chunk = Zeroizing::new(vec![0_u8; STEP]);
+    loop {
+        let read = reader
+            .read(&mut chunk)
+            .map_err(|e| crypto_error!("failed to decompress OpenPGP message: {e}"))?;
+        if read == 0 {
+            return Ok(out);
+        }
+        let needed = out.len().saturating_add(read);
+        if needed > out.capacity() {
+            let mut grown = Zeroizing::new(Vec::with_capacity(needed.max(out.capacity() * 2)));
+            grown.extend_from_slice(&out);
+            out = grown;
+        }
+        out.extend_from_slice(chunk.get(..read).unwrap_or_default());
+    }
+}
+
 /// Inflate a compressed-data packet body, bounded by `limit` octets of output.
 fn inflate(
     body: &[u8],
@@ -729,18 +752,8 @@ fn inflate(
     let bounded = limit.saturating_add(1);
     match algorithm {
         0 => out.extend_from_slice(data),
-        1 => {
-            DeflateDecoder::new(data)
-                .take(bounded)
-                .read_to_end(&mut out)
-                .map_err(|e| crypto_error!("failed to decompress OpenPGP message: {e}"))?;
-        }
-        2 => {
-            ZlibDecoder::new(data)
-                .take(bounded)
-                .read_to_end(&mut out)
-                .map_err(|e| crypto_error!("failed to decompress OpenPGP message: {e}"))?;
-        }
+        1 => out = read_zeroizing(DeflateDecoder::new(data).take(bounded))?,
+        2 => out = read_zeroizing(ZlibDecoder::new(data).take(bounded))?,
         3 => crypto_bail!("BZip2-compressed OpenPGP messages are not supported"),
         other => crypto_bail!("unsupported OpenPGP compression algorithm {other}"),
     }
@@ -793,21 +806,16 @@ fn literal_data(
     crypto_bail!("OpenPGP message contains no literal data")
 }
 
-/// Plaintext of the SEIPD packet `body`, encrypted with `session`.
-fn decrypt_seipd(
-    session: &SessionKey,
-    body: &[u8],
-    max_plaintext_len: u64,
-) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+/// Authenticated packets inside the SEIPD packet `body`, encrypted with `session`.
+fn decrypt_seipd(session: &SessionKey, body: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     let (&version, ciphertext) = body
         .split_first()
         .ok_or_else(|| crypto_error!("invalid OpenPGP encrypted data packet"))?;
-    let packets = match (version, session.sym_alg) {
-        (1, Some(sym_alg)) => seipd_v1_decrypt(sym_alg, &session.key, ciphertext)?,
-        (2, None) => seipd_v2_decrypt(&session.key, body)?,
+    match (version, session.sym_alg) {
+        (1, Some(sym_alg)) => seipd_v1_decrypt(sym_alg, &session.key, ciphertext),
+        (2, None) => seipd_v2_decrypt(&session.key, body),
         _ => crypto_bail!("OpenPGP session key does not match the encrypted data packet version"),
-    };
-    literal_data(&parse_packets(&packets)?, 0, max_plaintext_len)
+    }
 }
 
 /// Most PKESK packets of one message that are tried: real messages address a handful of
@@ -868,7 +876,6 @@ pub(super) fn decrypt_message(
 
     // A message is untrusted: each PKESK may cost an RSA private-key operation and each session
     // key that passes its checksum costs a full decryption of the body, so both are bounded.
-    let mut last_error = None;
     let mut body_attempts = 0_usize;
     for pkesk in pkesks.iter().take(MAX_PKESK_PER_MESSAGE) {
         for key in cert.keys().filter(|key| pkesk.is_addressed_to(&key.public)) {
@@ -879,13 +886,17 @@ pub(super) fn decrypt_message(
                 break;
             }
             body_attempts = body_attempts.saturating_add(1);
-            match decrypt_seipd(&session, &seipd.body, max_plaintext_len) {
-                Ok(plaintext) => return Ok(plaintext),
-                Err(e) => last_error = Some(e),
-            }
+            // Every failure before the body is authenticated looks the same to the caller: a
+            // distinct error for "a session key passed its checksum" would be a (weak)
+            // padding-oracle signal on the RSA private key.
+            let Ok(packets) = decrypt_seipd(&session, &seipd.body) else {
+                continue;
+            };
+            // The message is authenticated from here on, so specific errors are safe.
+            return literal_data(&parse_packets(&packets)?, 0, max_plaintext_len);
         }
     }
-    Err(last_error.unwrap_or_else(|| {
-        crypto_error!("failed to decrypt OpenPGP message: no matching secret key")
-    }))
+    Err(crypto_error!(
+        "failed to decrypt OpenPGP message: no matching secret key or corrupted message"
+    ))
 }

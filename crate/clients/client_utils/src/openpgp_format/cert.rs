@@ -231,7 +231,21 @@ impl Cert {
 
     /// Canonical binary packets. `Zeroizing` since a secret key serializes its secret part.
     pub fn to_binary(&self) -> Result<Zeroizing<Vec<u8>>> {
-        let mut out = Zeroizing::new(Vec::new());
+        // Size the buffer once: a growing `Zeroizing<Vec>` leaves unwiped secret copies behind.
+        let capacity = if self.has_secret() {
+            let mut public = Vec::new();
+            self.to_public().write_to(&mut public)?;
+            self.keys().fold(public.len(), |total, key| {
+                total.saturating_add(
+                    key.secret
+                        .as_ref()
+                        .map_or(0, |s| s.serialized_len_bound().saturating_add(8)),
+                )
+            })
+        } else {
+            0
+        };
+        let mut out = Zeroizing::new(Vec::with_capacity(capacity));
         self.write_to(&mut out)?;
         Ok(out)
     }

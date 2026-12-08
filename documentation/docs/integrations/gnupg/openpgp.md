@@ -67,6 +67,14 @@ Limits of the packet layer, to check before importing an older or unusual `GnuPG
   `Sign` or `SignatureVerify`. ECDSA (P-256, P-384, P-521), RSA, Ed25519, ECDH Curve25519 and X25519 are supported;
   keys of other algorithms (DSA, ElGamal, Brainpool and secp256k1 curves) can be imported but not used.
 - Signature packets of version 3 inside a transferable key are ignored; they never verify.
+- A signature without a creation time, dated more than one hour in the future, or past its Signature Expiration
+  Time does not verify (revocations are always honoured).
+- RSA keys must have at most 16384 bits. `Encrypt` and `Sign` also need at least 2048 bits; older, smaller keys
+  can still verify signatures and decrypt existing messages. `Sign` refuses a revoked or expired certificate.
+- Certificate checks are bounded: per User ID or subkey, at most 8 signatures by the primary key of each kind
+  are examined (at most 16 User IDs and 2 embedded back-signatures per binding).
+- `Decrypt` returns one error for every failure before the message is authenticated (no matching key, wrong
+  key, corrupted data), so a caller cannot tell which step failed.
 
 ## Key profiles
 

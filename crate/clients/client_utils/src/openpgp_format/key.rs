@@ -370,7 +370,7 @@ pub fn key_id_from_fingerprint(version: u8, fingerprint: &[u8]) -> Option<[u8; 8
 /// Integers are stored as minimal big-endian octets (no MPI header), so a `GnuPG` `EdDSA` seed
 /// written as a fixed 256-bit MPI with a leading zero octet is read tolerantly and re-written
 /// in the minimal form. All plain variants live in `Zeroizing` buffers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SecretKeyMaterial {
     /// RSA private exponent `d`, primes `p` and `q` and `u = p^-1 mod q`.
     Rsa {
@@ -389,7 +389,35 @@ pub enum SecretKeyMaterial {
     Encrypted(Vec<u8>),
 }
 
+/// Names the variant only: `{:?}` of a key, certificate or error must never print secrets.
+impl std::fmt::Debug for SecretKeyMaterial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Rsa { .. } => "SecretKeyMaterial::Rsa(<redacted>)",
+            Self::Mpi(_) => "SecretKeyMaterial::Mpi(<redacted>)",
+            Self::Octets(_) => "SecretKeyMaterial::Octets(<redacted>)",
+            Self::Encrypted(_) => "SecretKeyMaterial::Encrypted(<redacted>)",
+        })
+    }
+}
+
 impl SecretKeyMaterial {
+    /// Upper bound of the serialized size, used to size output buffers once so that a
+    /// `Zeroizing` buffer never reallocates (a reallocation would leave an unwiped copy).
+    pub(super) fn serialized_len_bound(&self) -> usize {
+        match self {
+            Self::Rsa { d, p, q, u } => d
+                .len()
+                .saturating_add(p.len())
+                .saturating_add(q.len())
+                .saturating_add(u.len())
+                .saturating_add(8),
+            Self::Mpi(value) => value.len().saturating_add(2),
+            Self::Octets(value) => value.len(),
+            Self::Encrypted(raw) => raw.len(),
+        }
+    }
+
     /// True for [`Self::Encrypted`].
     #[must_use]
     pub const fn is_encrypted(&self) -> bool {
@@ -524,7 +552,14 @@ impl Key {
 
     /// Serialize the packet body, secret part included; `Zeroizing` since it may be plain.
     pub fn body(&self) -> Result<Zeroizing<Vec<u8>>> {
-        let mut out = Zeroizing::new(self.public.body()?);
+        let public = self.public.body()?;
+        let capacity = public.len().saturating_add(
+            self.secret
+                .as_ref()
+                .map_or(0, |secret| secret.serialized_len_bound().saturating_add(3)),
+        );
+        let mut out = Zeroizing::new(Vec::with_capacity(capacity));
+        out.extend_from_slice(&public);
         match &self.secret {
             None => {}
             Some(SecretKeyMaterial::Encrypted(raw)) => out.extend_from_slice(raw),

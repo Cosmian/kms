@@ -139,6 +139,38 @@ pub(super) fn left_pad(bytes: &[u8], len: usize) -> Option<Zeroizing<Vec<u8>>> {
     Some(out)
 }
 
+/// Largest RSA modulus accepted, in bits: above it a single operation is a denial-of-service
+/// lever. Every RSA use (verify, decrypt, encrypt, sign) is bound by it.
+const RSA_MAX_BITS: u16 = 16384;
+
+/// Smallest RSA modulus the KMS produces output with (`Encrypt` to a key, `Sign`). Existing
+/// legacy keys below it can still verify signatures and decrypt messages, but nothing new is
+/// protected or signed with them.
+const RSA_MIN_OUTPUT_BITS: u16 = 2048;
+
+/// Errors if the RSA modulus `n` has more than [`RSA_MAX_BITS`] bits, measured on its octets
+/// (the declared bit count is attacker-controlled).
+pub(super) fn check_rsa_modulus(n: &Mpi) -> Result<(), CryptoError> {
+    let bits = n.significant_bits();
+    if bits > RSA_MAX_BITS {
+        crypto_bail!("OpenPGP RSA modulus of {bits} bits exceeds the {RSA_MAX_BITS}-bit limit");
+    }
+    Ok(())
+}
+
+/// [`check_rsa_modulus`] plus the [`RSA_MIN_OUTPUT_BITS`] floor, for operations that produce
+/// ciphertext or signatures.
+pub(super) fn check_rsa_output_modulus(n: &Mpi) -> Result<(), CryptoError> {
+    check_rsa_modulus(n)?;
+    let bits = n.significant_bits();
+    if bits < RSA_MIN_OUTPUT_BITS {
+        crypto_bail!(
+            "OpenPGP RSA modulus of {bits} bits is below the {RSA_MIN_OUTPUT_BITS}-bit minimum"
+        );
+    }
+    Ok(())
+}
+
 /// `OpenSSL` key for an unlocked `OpenPGP` RSA secret key; `None` for other algorithms.
 pub(super) fn rsa_private_key(
     public: &PublicKeyPacket,
@@ -149,6 +181,7 @@ pub(super) fn rsa_private_key(
     else {
         return Ok(None);
     };
+    check_rsa_modulus(n)?;
     let d = secure_bignum(d)?;
     let p = secure_bignum(p)?;
     let q = secure_bignum(q)?;
@@ -250,6 +283,9 @@ fn verify_digest_inner(
             let [s] = mpis.as_slice() else {
                 return Ok(false);
             };
+            if check_rsa_modulus(n).is_err() {
+                return Ok(false);
+            }
             let rsa = Rsa::from_public_components(
                 BigNum::from_slice(n.value())?,
                 BigNum::from_slice(e.value())?,
@@ -327,13 +363,35 @@ pub(super) fn verify_revocation(
     verify_signature_with_policy(signature, signer, parts, true)
 }
 
+/// Clock skew tolerated between the signer and this server for a signature creation time.
+const FUTURE_SIGNATURE_SKEW_SECS: u64 = 3600;
+
+/// Whether a signature carries a creation time that is not in the future and is not past its
+/// Signature Expiration Time (RFC 9580 Sections 5.2.3.4 and 5.2.3.18; zero means no expiry). A
+/// signature without a creation time is malformed.
+fn signature_is_current(signature: &Signature) -> bool {
+    let Some(created) = signature.creation_time().map(u64::from) else {
+        return false;
+    };
+    let now = now_secs();
+    created <= now.saturating_add(FUTURE_SIGNATURE_SKEW_SECS)
+        && signature
+            .signature_expiration()
+            .is_none_or(|ttl| ttl == 0 || created.saturating_add(u64::from(ttl)) > now)
+}
+
 fn verify_signature_with_policy(
     signature: &Signature,
     signer: &PublicKeyPacket,
     parts: &[&[u8]],
     allow_weak: bool,
 ) -> bool {
-    if signature.has_unknown_critical_subpacket() {
+    // `allow_weak` is the revocation policy: a revocation is honoured whatever its digest,
+    // critical subpackets or age, because ignoring one would keep a revoked key usable while
+    // honouring one can never help a forger.
+    if !allow_weak
+        && (signature.has_unknown_critical_subpacket() || !signature_is_current(signature))
+    {
         return false;
     }
     let trailer = signature.hashed_trailer();
@@ -378,7 +436,8 @@ pub(super) fn sign_digest(
         crypto_bail!("{PASSPHRASE_PROTECTED}");
     }
     match (&key.public.params, secret) {
-        (PublicParams::Rsa { .. }, _) => {
+        (PublicParams::Rsa { n, .. }, _) => {
+            check_rsa_output_modulus(n)?;
             let private = rsa_private_key(&key.public, secret)?
                 .ok_or_else(|| crypto_error!("invalid OpenPGP RSA secret key"))?;
             mpi_wire(&rsa_sign(&private, hash, digest)?)

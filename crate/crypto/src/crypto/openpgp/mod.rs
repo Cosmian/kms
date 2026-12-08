@@ -95,10 +95,11 @@ pub fn openpgp_key_metadata(
         _ => 4,
     };
     let (algorithm, length) = match &primary.params {
-        // The RSA modulus MPI declares its bit length.
-        PublicParams::Rsa { n, .. } => {
-            (Some(CryptographicAlgorithm::RSA), Some(i32::from(n.bits())))
-        }
+        // Measured on the modulus octets: the MPI header is attacker-controlled.
+        PublicParams::Rsa { n, .. } => (
+            Some(CryptographicAlgorithm::RSA),
+            Some(i32::from(n.significant_bits())),
+        ),
         PublicParams::EddsaLegacy { .. } | PublicParams::Ed25519 { .. } => {
             (Some(CryptographicAlgorithm::Ed25519), Some(256))
         }
@@ -795,5 +796,151 @@ mod tests {
         assert_eq!(&openpgp_decrypt(secret, &ciphertext).unwrap()[..], DATA);
         let signature = openpgp_sign_detached(&rng(), secret, DATA).unwrap();
         assert!(openpgp_verify_detached(&public, DATA, &signature).unwrap());
+    }
+
+    /// Detached or revocation signature by the primary key of `cert`, over `preimage`.
+    fn signed_by_primary(
+        cert: &Cert,
+        builder: &cosmian_kms_client_utils::openpgp_format::SignatureBuilder,
+        preimage: &[u8],
+    ) -> cosmian_kms_client_utils::openpgp_format::Signature {
+        use cosmian_kms_client_utils::openpgp_format::HashAlgorithm;
+
+        let digest = keys::digest(
+            HashAlgorithm::Sha256,
+            &[preimage, &builder.hashed_trailer().unwrap()],
+        )
+        .unwrap();
+        let material = keys::sign_digest(&cert.primary, HashAlgorithm::Sha256, &digest).unwrap();
+        builder
+            .build(Vec::new(), [digest[0], digest[1]], material)
+            .unwrap()
+    }
+
+    fn primary_builder(
+        sig_type: cosmian_kms_client_utils::openpgp_format::SignatureType,
+    ) -> cosmian_kms_client_utils::openpgp_format::SignatureBuilder {
+        use cosmian_kms_client_utils::openpgp_format::{HashAlgorithm, SignatureBuilder};
+
+        SignatureBuilder::new(
+            4,
+            sig_type,
+            PublicKeyAlgorithm::EddsaLegacy,
+            HashAlgorithm::Sha256,
+        )
+    }
+
+    /// Armored secret key of `secret` carrying a key revocation signature built with `builder`.
+    fn revoked_secret(
+        secret: &[u8],
+        builder: &cosmian_kms_client_utils::openpgp_format::SignatureBuilder,
+    ) -> Vec<u8> {
+        let mut cert = Cert::from_bytes(secret).unwrap();
+        let preimage = Cert::direct_key_preimage(&cert.primary.public).unwrap();
+        let signature = signed_by_primary(&cert, builder, &preimage);
+        cert.direct_signatures.push(signature);
+        cert.to_armored().unwrap().as_bytes().to_vec()
+    }
+
+    /// A signature is refused once its Signature Expiration Time has passed and when it is dated
+    /// in the future, but not when it is simply old.
+    #[test]
+    fn test_openpgp_verify_enforces_signature_validity_window() {
+        use cosmian_kms_client_utils::openpgp_format::SignatureType;
+
+        let (secret, public) = generate(PgpKeyProfile::Ed25519);
+        let cert = Cert::from_bytes(&secret).unwrap();
+        let now = keys::now_u32();
+        let verifies = |created: u32, ttl: Option<u32>| {
+            let mut builder = primary_builder(SignatureType::Binary).creation_time(created);
+            if let Some(ttl) = ttl {
+                builder = builder.signature_expiration(ttl);
+            }
+            let mut signature = Vec::new();
+            signed_by_primary(&cert, &builder, DATA)
+                .write_to(&mut signature)
+                .unwrap();
+            openpgp_verify_detached(&public, DATA, &signature).unwrap()
+        };
+        assert!(verifies(now - 100, None));
+        assert!(verifies(now - 100, Some(1000)));
+        assert!(!verifies(now - 100, Some(50)), "expired signature");
+        assert!(!verifies(now + 2 * 86_400, None), "future-dated signature");
+    }
+
+    /// A revoked certificate is not used to sign, and a revocation stays in force even when it
+    /// carries a critical subpacket this implementation does not understand.
+    #[test]
+    fn test_openpgp_sign_refuses_revoked_certificate() {
+        use cosmian_kms_client_utils::openpgp_format::{
+            SignatureType,
+            signature::{Subpacket, SubpacketValue},
+        };
+
+        let (secret, _) = generate(PgpKeyProfile::Ed25519);
+        openpgp_sign_detached(&rng(), &secret, DATA).unwrap();
+        let created = Cert::from_bytes(&secret).unwrap().primary.public.created;
+
+        let plain = primary_builder(SignatureType::KeyRevocation).creation_time(created + 1);
+        let critical = primary_builder(SignatureType::KeyRevocation)
+            .creation_time(created + 1)
+            .hashed(Subpacket {
+                critical: true,
+                value: SubpacketValue::Raw {
+                    id: 100,
+                    data: vec![1],
+                },
+            });
+        for builder in [plain, critical] {
+            let revoked = revoked_secret(&secret, &builder);
+            let error = openpgp_sign_detached(&rng(), &revoked, DATA).unwrap_err();
+            assert!(error.to_string().contains("revoked"), "{error}");
+            let public = openpgp_public_from_secret(&revoked).unwrap();
+            let error = openpgp_encrypt(&rng(), &public, PLAINTEXT).unwrap_err();
+            assert!(error.to_string().contains("revoked"), "{error}");
+        }
+    }
+
+    /// A wrong key and a corrupted body fail identically: a distinct error once a session key
+    /// passes its checksum would be a padding-oracle signal.
+    #[test]
+    fn test_openpgp_decrypt_failures_are_indistinguishable() {
+        let (secret, public) = generate(PgpKeyProfile::Ed25519);
+        let (other, _) = generate(PgpKeyProfile::Ed25519);
+        let ciphertext = openpgp_encrypt(&rng(), &public, PLAINTEXT).unwrap();
+        let wrong_key = openpgp_decrypt(&other, &ciphertext)
+            .unwrap_err()
+            .to_string();
+        let mut tampered = ciphertext;
+        *tampered.last_mut().unwrap() ^= 1;
+        let corrupted = openpgp_decrypt(&secret, &tampered).unwrap_err().to_string();
+        assert_eq!(wrong_key, corrupted);
+    }
+
+    /// Legacy RSA keys still verify and decrypt; only new output needs 2048 bits, and no
+    /// operation accepts an oversized modulus.
+    #[test]
+    fn test_openpgp_rsa_modulus_bounds() {
+        let modulus = |octets: usize| Mpi::from_be_bytes(&vec![0xFF; octets]).unwrap();
+        keys::check_rsa_modulus(&modulus(128)).unwrap();
+        keys::check_rsa_output_modulus(&modulus(128)).unwrap_err();
+        keys::check_rsa_output_modulus(&modulus(256)).unwrap();
+        keys::check_rsa_modulus(&modulus(2049)).unwrap_err();
+    }
+
+    #[test]
+    fn test_openpgp_debug_output_hides_secrets() {
+        let (secret, _) = generate(PgpKeyProfile::Ed25519);
+        let cert = Cert::from_bytes(&secret).unwrap();
+        let (SecretKeyMaterial::Mpi(bytes) | SecretKeyMaterial::Octets(bytes)) =
+            cert.primary.secret.as_ref().unwrap()
+        else {
+            panic!("an Ed25519 secret is a single value");
+        };
+        let needle = format!("{:?}", &bytes[..8]);
+        let needle = needle.trim_matches(['[', ']']);
+        let packets = parse_packets(&cert.to_binary().unwrap()).unwrap();
+        let dump = format!("{cert:?} {packets:?}");
+        assert!(!dump.contains(needle), "secret bytes in Debug output");
     }
 }

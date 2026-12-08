@@ -55,6 +55,10 @@ fn box_key(sk: &PKey<Private>, pk: &PKey<Public>) -> Result<Zeroizing<[u8; 32]>,
     let mut deriver = Deriver::new(sk)?;
     deriver.set_peer(pk)?;
     let shared = Zeroizing::new(deriver.derive_to_vec()?);
+    // A low-order peer point yields an all-zero secret: refuse it rather than derive a key from it.
+    if shared.iter().all(|byte| *byte == 0) {
+        crypto_bail!("invalid X25519 public key");
+    }
     let shared: &[u8; 32] = shared.as_slice().try_into().map_err(|e| {
         CryptoError::Default(format!("unexpected X25519 shared secret length: {e}"))
     })?;
@@ -76,6 +80,10 @@ fn ed25519_public_to_x25519(ed: &[u8]) -> Result<[u8; X25519_PUBLIC_KEY_LENGTH],
     p_be[31] = 0xed;
     let p = BigNum::from_slice(&p_be)?;
     let y = BigNum::from_slice(&y_be)?;
+    // RFC 8032 Section 5.1.3: y must be canonical (< p); libsodium refuses the others as well.
+    if y >= p {
+        crypto_bail!("invalid Ed25519 public key: non-canonical encoding");
+    }
     let one = BigNum::from_u32(1)?;
     let mut ctx = BigNumContext::new()?;
     let mut num = BigNum::new()?;
@@ -208,6 +216,15 @@ mod tests {
 
     fn dec(s: &str) -> Vec<u8> {
         hex::decode(s).expect("hex")
+    }
+
+    #[test]
+    fn ed25519_to_x25519_refuses_non_canonical_y() {
+        // y = p = 2^255 - 19 encodes the same point as y = 0 but is not canonical (little endian).
+        let mut y = [0xff_u8; 32];
+        y[0] = 0xed;
+        y[31] = 0x7f;
+        ed25519_public_to_x25519(&y).expect_err("non-canonical y");
     }
 
     #[test]

@@ -74,6 +74,8 @@ pub(super) fn sign_detached(
     if secret.primary.is_encrypted() {
         crypto_bail!("{PASSPHRASE_PROTECTED}");
     }
+    // The verifier refuses a revoked or expired certificate: do not sign with one.
+    check_certificate_valid(secret)?;
     let builder = signature_builder(&secret.primary, SignatureType::Binary)?;
     let signature = create_signature(rng, &secret.primary, &builder, &[data])?;
     let mut out = Vec::new();

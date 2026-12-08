@@ -173,8 +173,8 @@ pub(super) fn generate(
     let created = now_u32();
     let (primary, subkey) = match profile {
         PgpKeyProfile::Rsa { bits } => {
-            if bits < 2048 {
-                crypto_bail!("RSA key size must be at least 2048 bits");
+            if !(2048..=16384).contains(&bits) {
+                crypto_bail!("RSA key size must be between 2048 and 16384 bits");
             }
             (rsa_key(bits, created)?, rsa_key(bits, created)?)
         }

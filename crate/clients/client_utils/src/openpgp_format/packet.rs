@@ -48,10 +48,20 @@ impl Tag {
 /// One framed packet: its tag and its complete body (partial-length chunks already joined).
 ///
 /// The body is `Zeroizing` because secret-key packets carry the plain secret material.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Packet {
     pub tag: Tag,
     pub body: Zeroizing<Vec<u8>>,
+}
+
+/// Prints the length only: the body of a secret-key packet is plain secret material.
+impl std::fmt::Debug for Packet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Packet")
+            .field("tag", &self.tag)
+            .field("body_len", &self.body.len())
+            .finish()
+    }
 }
 
 /// Split `input` (binary, not armored) into packets.
@@ -272,6 +282,13 @@ impl Mpi {
         self.bits
     }
 
+    /// Bit length computed from the octets, ignoring the declared count (which an attacker
+    /// controls and which may be larger than the value needs).
+    #[must_use]
+    pub fn significant_bits(&self) -> u16 {
+        minimal_bit_len(strip_leading_zeros(&self.value)).unwrap_or(0)
+    }
+
     /// Big-endian octets, exactly `ceil(bits / 8)` of them.
     #[must_use]
     pub fn value(&self) -> &[u8] {
@@ -315,6 +332,17 @@ pub(super) fn write_minimal_mpi(out: &mut Vec<u8>, value: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mpi_reports_significant_bits_not_the_declared_count() {
+        // The header declares 2048 bits, the value is the single octet 0x01 left-padded to 256.
+        let mut wire = vec![0x08, 0x00];
+        wire.extend_from_slice(&[0; 255]);
+        wire.push(1);
+        let mpi = Reader::new(&wire).mpi().expect("mpi");
+        assert_eq!(mpi.bits(), 2048);
+        assert_eq!(mpi.significant_bits(), 1);
+    }
 
     #[test]
     fn length_encodings_round_trip_with_minimal_headers() {
