@@ -32,7 +32,7 @@ ensure_nix_shell "${VARIANT}"
 
 C2P_VPN_DIR=""
 C2P_SHIM_DIR=""
-HSM_KX_DIR=""
+HSM_TRANSPORT_KEY_DIR=""
 
 cleanup() {
   if [[ -n "${C2P_VPN_DIR:-}" ]]; then
@@ -44,9 +44,9 @@ cleanup() {
   if [[ -n "${C2P_SHIM_DIR:-}" ]]; then
     rm -rf -- "${C2P_SHIM_DIR:?}"
   fi
-  # holds the unencrypted private key of the scenario 3 exchange key
-  if [[ -n "${HSM_KX_DIR:-}" ]]; then
-    rm -rf -- "${HSM_KX_DIR:?}"
+  # holds the unencrypted private key of the scenario 3 transport key
+  if [[ -n "${HSM_TRANSPORT_KEY_DIR:-}" ]]; then
+    rm -rf -- "${HSM_TRANSPORT_KEY_DIR:?}"
   fi
 }
 
@@ -107,12 +107,12 @@ LD_PRELOAD="${C2P_SHIM_DIR}/c2p_no_inotify.so${LD_PRELOAD:+:${LD_PRELOAD}}" \
   -- --ignored --exact --test-threads=1 tests::hsm::test_hsm_rsa_aes_key_wrap_kek \
   tests::hsm::test_hsm_ecdh_kek
 
-# BPCE scenario 3, `hsm_key_exchange_key` = an RSA certificate. Two processes: the library shows
+# BPCE scenario 3, `hsm_transport_key` = an RSA certificate. Two processes: the library shows
 # a key loaded with C_CreateObject to a later process only.
 # Non-FIPS only: the server test builds a PKCS#12, whose MAC needs PKCS12KDF.
 if [[ ${#FEATURES_FLAG[@]} -gt 0 ]]; then
-  HSM_KX_DIR="$(mktemp -d)"
-  export HSM_KX_DIR
+  HSM_TRANSPORT_KEY_DIR="$(mktemp -d)"
+  export HSM_TRANSPORT_KEY_DIR
   LD_PRELOAD="${C2P_SHIM_DIR}/c2p_no_inotify.so${LD_PRELOAD:+:${LD_PRELOAD}}" \
     CRYPT2PAY_PKCS11_LIB=/lib/libpkcs11c2p.so \
     C2P_CONF=/etc/c2p/c2p.xml \
@@ -121,8 +121,8 @@ if [[ ${#FEATURES_FLAG[@]} -gt 0 ]]; then
     -p crypt2pay_pkcs11_loader \
     --features crypt2pay \
     ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
-    -- --nocapture crypt2pay_provision_exchange_key --ignored --test-threads=1
-  kx_status=0
+    -- --nocapture crypt2pay_provision_transport_key --ignored --test-threads=1
+  tk_status=0
   LD_PRELOAD="${C2P_SHIM_DIR}/c2p_no_inotify.so${LD_PRELOAD:+:${LD_PRELOAD}}" \
     CRYPT2PAY_PKCS11_LIB=/lib/libpkcs11c2p.so \
     C2P_CONF=/etc/c2p/c2p.xml \
@@ -133,7 +133,7 @@ if [[ ${#FEATURES_FLAG[@]} -gt 0 ]]; then
     -p cosmian_kms_server \
     ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
     --lib \
-    -- --ignored --exact --nocapture tests::hsm::test_hsm_key_exchange_certificate || kx_status=$?
+    -- --ignored --exact --nocapture tests::hsm::test_hsm_transport_key_certificate || tk_status=$?
   # the copy has no test prefix: remove it whatever the outcome
   LD_PRELOAD="${C2P_SHIM_DIR}/c2p_no_inotify.so${LD_PRELOAD:+:${LD_PRELOAD}}" \
     CRYPT2PAY_PKCS11_LIB=/lib/libpkcs11c2p.so \
@@ -143,8 +143,8 @@ if [[ ${#FEATURES_FLAG[@]} -gt 0 ]]; then
     -p crypt2pay_pkcs11_loader \
     --features crypt2pay \
     ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
-    -- --nocapture crypt2pay_destroy_exchange_key --ignored --test-threads=1
-  [[ "${kx_status}" -eq 0 ]] || exit "${kx_status}"
+    -- --nocapture crypt2pay_destroy_transport_key --ignored --test-threads=1
+  [[ "${tk_status}" -eq 0 ]] || exit "${tk_status}"
 fi
 
 # Start the KMS server with the configured Crypt2Pay HSM KEK.

@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="632" viewBox="0 0 820 632" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">How the KMS triggers C_WrapKey to use a sensitive HSM AES key</title>
-  <desc id="d">A client asks the KMS to encrypt or decrypt with a sensitive HSM AES key. On a cache miss the KMS reads its exchange key from the database and asks the HSM to wrap the AES key under the HSM copy of that key. The KMS unwraps the result, caches it in memory and runs the operation itself.</desc>
+  <desc id="d">A client asks the KMS to encrypt or decrypt with a sensitive HSM AES key. On a cache miss the KMS reads its transport key from the database, follows ReplacementObjectLink to the newest generation, and asks the HSM to wrap the AES key under the HSM copy of that generation (the previous one while the HSM holds no copy of the newest). The KMS unwraps the result, caches it in memory and runs the operation itself.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -118,10 +118,11 @@
     <text class="lbl" x="356" y="192" text-anchor="start">cache miss</text>
     <circle cx="278" cy="168" r="10" fill="#f14611"/>
     <text class="num" x="278" y="172" text-anchor="middle">2</text>
-    <text class="lbl" x="400" y="228" text-anchor="middle">Read the exchange key</text>
+    <text class="lbl" x="400" y="212" text-anchor="middle">Read the transport key,</text>
+    <text class="lbl" x="400" y="228" text-anchor="middle">follow ReplacementObjectLink</text>
     <circle cx="278" cy="236" r="10" fill="#f14611"/>
     <text class="num" x="278" y="240" text-anchor="middle">3</text>
-    <text class="lbl" x="400" y="284" text-anchor="middle">Exchange key (clear)</text>
+    <text class="lbl" x="400" y="284" text-anchor="middle">Transport key (clear)</text>
     <circle cx="522" cy="292" r="10" fill="#f14611"/>
     <text class="num" x="522" y="296" text-anchor="middle">4</text>
     <text class="lbl" x="600" y="324" text-anchor="middle">C_WrapKey: the AES key</text>

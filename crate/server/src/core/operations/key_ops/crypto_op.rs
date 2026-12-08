@@ -57,7 +57,7 @@ use crate::{
             KeysetVersion, ObjectHandle, as_keyset_ref, parse_keyset_identifier,
             resolve_keyset_to_single_uid, resolve_uids, walk_keyset_chain,
         },
-        wrapping::exchanged_hsm_key,
+        wrapping::transported_hsm_key,
     },
     error::KmsError,
     middlewares::UserId,
@@ -633,7 +633,7 @@ impl KMS {
     }
 
     /// Run the operation on the HSM / crypto oracle owning `prefix` and count it in the
-    /// HSM metrics. With `hsm_key_exchange_key`, Encrypt and Decrypt with a sensitive HSM AES
+    /// HSM metrics. With `hsm_transport_key`, Encrypt and Decrypt with a sensitive HSM AES
     /// key run locally on the copy of the key that the HSM wrapped for the KMS.
     async fn execute_oracle_recorded<Op: CryptoOpSpec>(
         &self,
@@ -644,10 +644,10 @@ impl KMS {
         keyset_member: bool,
         user: &UserId,
     ) -> KResult<Op::Response> {
-        // shortcut: the AES-GCM invocation count and usage limits are not tracked for exchanged HSM
+        // shortcut: the AES-GCM invocation count and usage limits are not tracked for transported HSM
         // keys (the HSM store keeps none); add a database counter if a deployment needs the cap
         if matches!(Op::KMIP_OP, KmipOperation::Encrypt | KmipOperation::Decrypt)
-            && let Some(local) = exchanged_hsm_key(self, uid, owm, prefix).await?
+            && let Some(local) = transported_hsm_key(self, uid, owm, prefix).await?
         {
             return self
                 .execute_local_with_limits::<Op>(&local, request, user)

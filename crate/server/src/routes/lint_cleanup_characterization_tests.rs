@@ -34,7 +34,6 @@ hsm_admin = []
 hsm_slot = []
 hsm_password = []
 hsm_instances = []
-hsm_key_exchange_key = []
 auto_rotation_check_interval_secs = 0
 metrics_count_interval_secs = 30
 keyset_warn_depth = 5

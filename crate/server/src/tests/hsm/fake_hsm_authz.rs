@@ -35,7 +35,7 @@ use cosmian_kms_server_database::reexport::{
                 KeyBlock, KeyMaterial as KmipKeyMaterial, KeyValue, KeyWrappingSpecification,
             },
             kmip_objects::{Certificate, Object, ObjectType, SecretData, SymmetricKey},
-            kmip_operations::{Certify, Encrypt, Export, Import, ReKey, Register},
+            kmip_operations::{Certify, Encrypt, Export, Import, ReKey, ReKeyKeyPair, Register},
             kmip_types::{
                 CertificateAttributes, CryptographicAlgorithm, CryptographicParameters,
                 EncodingOption, EncryptionKeyInformation, KeyFormatType, Link, LinkType,
@@ -2551,22 +2551,22 @@ async fn test_ktop_export_with_ecdh_kek() -> KResult<()> {
     Ok(())
 }
 
-// ─── hsm_key_exchange_key ────────────────────────────────────────────────────
+// ─── hsm_transport_key ────────────────────────────────────────────────────
 
-/// Server config with `hsm_key_exchange_key = xk`, and `HSM_KEK` as server KEK when `kek`.
-fn key_exchange_conf(xk: &str, kek: bool) -> ClapConfig {
+/// Server config with `hsm_transport_key = xk`, and `HSM_KEK` as server KEK when `kek`.
+fn transport_key_conf(xk: &str, kek: bool) -> ClapConfig {
     let mut conf = https_clap_config();
-    conf.hsm_key_exchange_key = vec![xk.to_owned()];
+    conf.hsm_transport_key = Some(xk.to_owned());
     if kek {
         conf.key_encryption_key = Some(HSM_KEK.to_owned());
     }
     conf
 }
 
-/// As `ADMIN`, create the key pair `kx` (RSA-2048 or NIST P-384), self-sign its public key into
-/// `kx_cert`, and load the public key in the HSM under its UID, which is returned.
-async fn key_exchange_key_pair(kms: &KMS, hsm: &FakeHsm, rsa: bool) -> KResult<String> {
-    let private_key_id = Some(UniqueIdentifier::TextString("kx".to_owned()));
+/// As `ADMIN`, create the key pair `tk` (RSA-2048 or NIST P-384), self-sign its public key into
+/// `tk_cert`, and load the public key in the HSM under its UID, which is returned.
+async fn transport_key_pair(kms: &KMS, hsm: &FakeHsm, rsa: bool) -> KResult<String> {
+    let private_key_id = Some(UniqueIdentifier::TextString("tk".to_owned()));
     let admin = UserId::from(ADMIN);
     let pk = if rsa {
         let request = create_rsa_key_pair_request(
@@ -2594,9 +2594,9 @@ async fn key_exchange_key_pair(kms: &KMS, hsm: &FakeHsm, rsa: bool) -> KResult<S
     .to_string();
     let mut attributes = Attributes {
         object_type: Some(ObjectType::Certificate),
-        unique_identifier: Some(UniqueIdentifier::TextString("kx_cert".to_owned())),
+        unique_identifier: Some(UniqueIdentifier::TextString("tk_cert".to_owned())),
         certificate_attributes: Some(CertificateAttributes::parse_subject_line(
-            "CN=kms-key-exchange",
+            "CN=kms-transport-key",
         )?),
         activation_date: Some(
             cosmian_kms_server_database::reexport::cosmian_kmip::time_normalize()?,
@@ -2620,21 +2620,21 @@ async fn key_exchange_key_pair(kms: &KMS, hsm: &FakeHsm, rsa: bool) -> KResult<S
     Ok(pk)
 }
 
-/// As `ADMIN`, create the AES-256 key `kx_aes` and load it in the HSM under that UID.
-async fn key_exchange_aes(kms: &KMS, hsm: &FakeHsm) -> KResult<()> {
-    create_key_exchange_aes(kms).await?;
+/// As `ADMIN`, create the AES-256 key `tk_aes` and load it in the HSM under that UID.
+async fn transport_key_aes(kms: &KMS, hsm: &FakeHsm) -> KResult<()> {
+    create_transport_key_aes(kms).await?;
     hsm.trust_aes(
-        b"kx_aes",
-        &export_unwrapped_bytes(kms, ADMIN, "kx_aes").await?,
+        b"tk_aes",
+        &export_unwrapped_bytes(kms, ADMIN, "tk_aes").await?,
     )?;
     Ok(())
 }
 
-/// As `ADMIN`, create the AES-256 key `kx_aes` in the KMS only.
-async fn create_key_exchange_aes(kms: &KMS) -> KResult<()> {
+/// As `ADMIN`, create the AES-256 key `tk_aes` in the KMS only.
+async fn create_transport_key_aes(kms: &KMS) -> KResult<()> {
     let request = symmetric_key_create_request(
         VENDOR_ID_COSMIAN,
-        Some(UniqueIdentifier::TextString("kx_aes".to_owned())),
+        Some(UniqueIdentifier::TextString("tk_aes".to_owned())),
         256,
         CryptographicAlgorithm::AES,
         EMPTY_TAGS,
@@ -2692,63 +2692,63 @@ async fn encrypt_in_hsm(kms: &KMS, uid: &str) -> KResult<Option<Vec<u8>>> {
         .map(|data| data.to_vec()))
 }
 
-/// The exchange key is a self-signed RSA certificate.
+/// The transport key is a self-signed RSA certificate.
 #[tokio::test]
-async fn test_hsm_key_exchange_certificate_rsa() -> KResult<()> {
-    let (kms, hsm) = kms_with_fake_hsm_handle(key_exchange_conf("kx_cert", false), false).await?;
-    key_exchange_key_pair(&kms, &hsm, true).await?;
+async fn test_hsm_transport_key_certificate_rsa() -> KResult<()> {
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk_cert", false), false).await?;
+    transport_key_pair(&kms, &hsm, true).await?;
     assert_encrypts_locally(&kms, &hsm).await
 }
 
-/// The exchange key is a self-signed NIST P-384 certificate (`CKM_ECDH_AES_KEY_WRAP`).
+/// The transport key is a self-signed NIST P-384 certificate (`CKM_ECDH_AES_KEY_WRAP`).
 #[tokio::test]
-async fn test_hsm_key_exchange_certificate_ec_p384() -> KResult<()> {
-    let (kms, hsm) = kms_with_fake_hsm_handle(key_exchange_conf("kx_cert", false), false).await?;
-    key_exchange_key_pair(&kms, &hsm, false).await?;
+async fn test_hsm_transport_key_certificate_ec_p384() -> KResult<()> {
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk_cert", false), false).await?;
+    transport_key_pair(&kms, &hsm, false).await?;
     assert_encrypts_locally(&kms, &hsm).await
 }
 
-/// The exchange key is named by the UID of the private key, or of the public key.
+/// The transport key is named by the UID of the private key, or of the public key.
 #[tokio::test]
-async fn test_hsm_key_exchange_private_and_public_key_uids() -> KResult<()> {
-    for xk in ["kx", "kx_pk"] {
-        let (kms, hsm) = kms_with_fake_hsm_handle(key_exchange_conf(xk, false), false).await?;
-        let pk = key_exchange_key_pair(&kms, &hsm, true).await?;
-        assert_eq!(pk, "kx_pk");
+async fn test_hsm_transport_key_private_and_public_key_uids() -> KResult<()> {
+    for xk in ["tk", "tk_pk"] {
+        let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf(xk, false), false).await?;
+        let pk = transport_key_pair(&kms, &hsm, true).await?;
+        assert_eq!(pk, "tk_pk");
         assert_encrypts_locally(&kms, &hsm).await?;
     }
     Ok(())
 }
 
-/// The exchange key is an AES key: the HSM wraps with AES key wrap (RFC 3394).
+/// The transport key is an AES key: the HSM wraps with AES key wrap (RFC 3394).
 #[tokio::test]
-async fn test_hsm_key_exchange_aes_key() -> KResult<()> {
-    let (kms, hsm) = kms_with_fake_hsm_handle(key_exchange_conf("kx_aes", false), false).await?;
-    key_exchange_aes(&kms, &hsm).await?;
+async fn test_hsm_transport_key_aes_key() -> KResult<()> {
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk_aes", false), false).await?;
+    transport_key_aes(&kms, &hsm).await?;
     assert_encrypts_locally(&kms, &hsm).await
 }
 
-/// With an HSM AES server KEK, the exchange key is KEK-wrapped in the database, and the KMS
+/// With an HSM AES server KEK, the transport key is KEK-wrapped in the database, and the KMS
 /// still opens what the HSM wraps.
 #[tokio::test]
-async fn test_hsm_key_exchange_with_hsm_aes_kek() -> KResult<()> {
-    let (kms, hsm) = kms_with_fake_hsm_handle(key_exchange_conf("kx_cert", true), false).await?;
-    key_exchange_key_pair(&kms, &hsm, true).await?;
-    assert!(is_stored_wrapped_by(&kms, "kx", HSM_KEK).await?);
+async fn test_hsm_transport_key_with_hsm_aes_kek() -> KResult<()> {
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk_cert", true), false).await?;
+    transport_key_pair(&kms, &hsm, true).await?;
+    assert!(is_stored_wrapped_by(&kms, "tk", HSM_KEK).await?);
     assert_encrypts_locally(&kms, &hsm).await?;
 
-    let (kms, hsm) = kms_with_fake_hsm_handle(key_exchange_conf("kx_aes", true), false).await?;
-    key_exchange_aes(&kms, &hsm).await?;
-    assert!(is_stored_wrapped_by(&kms, "kx_aes", HSM_KEK).await?);
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk_aes", true), false).await?;
+    transport_key_aes(&kms, &hsm).await?;
+    assert!(is_stored_wrapped_by(&kms, "tk_aes", HSM_KEK).await?);
     assert_encrypts_locally(&kms, &hsm).await
 }
 
 /// A key the HSM refuses to wrap is used inside the HSM, and the refusal is remembered: the HSM
 /// is asked once.
 #[tokio::test]
-async fn test_hsm_key_exchange_falls_back_for_non_extractable_keys() -> KResult<()> {
-    let (kms, hsm) = kms_with_fake_hsm_handle(key_exchange_conf("kx_cert", false), false).await?;
-    key_exchange_key_pair(&kms, &hsm, true).await?;
+async fn test_hsm_transport_key_falls_back_for_non_extractable_keys() -> KResult<()> {
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk_cert", false), false).await?;
+    transport_key_pair(&kms, &hsm, true).await?;
     for _ in 0..3 {
         assert_eq!(
             encrypt_in_hsm(&kms, "hsm::0::non_extractable_aes").await?,
@@ -2761,7 +2761,7 @@ async fn test_hsm_key_exchange_falls_back_for_non_extractable_keys() -> KResult<
 
 /// Without the setting, Encrypt runs in the HSM and nothing is wrapped.
 #[tokio::test]
-async fn test_hsm_key_exchange_off_uses_the_hsm() -> KResult<()> {
+async fn test_hsm_transport_key_off_uses_the_hsm() -> KResult<()> {
     let (kms, hsm) = kms_with_fake_hsm_handle(https_clap_config(), false).await?;
     assert_eq!(
         encrypt_in_hsm(&kms, EXTERNAL_AES).await?,
@@ -2774,10 +2774,10 @@ async fn test_hsm_key_exchange_off_uses_the_hsm() -> KResult<()> {
 /// An HSM copy that is not the KMS key makes the KMS fail: no fallback, no ciphertext, nothing
 /// cached; the right copy works again at once.
 #[tokio::test]
-async fn test_hsm_key_exchange_fails_closed_on_a_substituted_copy() -> KResult<()> {
-    const NOT_THE_KMS_KEY: &str = "is not the KMS exchange key";
-    let (kms, hsm) = kms_with_fake_hsm_handle(key_exchange_conf("kx", false), false).await?;
-    let pk = key_exchange_key_pair(&kms, &hsm, true).await?;
+async fn test_hsm_transport_key_fails_closed_on_a_substituted_copy() -> KResult<()> {
+    const NOT_THE_KMS_KEY: &str = "is not the KMS transport key";
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk", false), false).await?;
+    let pk = transport_key_pair(&kms, &hsm, true).await?;
     let right = kmip_public_key_to_openssl(&export_unwrapped(&kms, ADMIN, &pk).await?)?;
     let other = Rsa::generate(2048)?;
     hsm.trust(
@@ -2795,56 +2795,135 @@ async fn test_hsm_key_exchange_fails_closed_on_a_substituted_copy() -> KResult<(
     hsm.trust(pk.as_bytes(), right)?;
     assert_encrypts_locally_after(&kms, &hsm, 2).await?;
 
-    let (kms, hsm) = kms_with_fake_hsm_handle(key_exchange_conf("kx_aes", false), false).await?;
-    key_exchange_aes(&kms, &hsm).await?;
-    let right = export_unwrapped_bytes(&kms, ADMIN, "kx_aes").await?;
-    hsm.trust_aes(b"kx_aes", &[9; 32])?;
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk_aes", false), false).await?;
+    transport_key_aes(&kms, &hsm).await?;
+    let right = export_unwrapped_bytes(&kms, ADMIN, "tk_aes").await?;
+    hsm.trust_aes(b"tk_aes", &[9; 32])?;
     let error = symmetric_encrypt(EXTERNAL_AES, ADMIN, &kms, b"plaintext")
         .await
         .expect_err("the HSM copy is not the KMS key");
     assert!(error.to_string().contains(NOT_THE_KMS_KEY), "{error}");
     assert_eq!(hsm.wrap_key_calls.load(Ordering::SeqCst), 1);
-    hsm.trust_aes(b"kx_aes", &right)?;
+    hsm.trust_aes(b"tk_aes", &right)?;
     assert_encrypts_locally_after(&kms, &hsm, 1).await
 }
 
-/// The exchange keys are tried in order: one whose copy is not in the HSM yet (a new key listed
-/// first during a rotation) is skipped. With no copy at all the request fails instead of running
-/// in the HSM, and the miss is not remembered: the copy is used once it is loaded.
+/// `ReKey` of the AES transport key: the newest generation is used once the HSM holds its copy,
+/// and until then the previous (`Deactivated`) one stands in. Nothing is reconfigured.
 #[tokio::test]
-async fn test_hsm_key_exchange_list_skips_keys_without_hsm_copy() -> KResult<()> {
-    let mut conf = key_exchange_conf("kx_aes", false);
-    conf.hsm_key_exchange_key.push("kx_cert".to_owned());
-    let (kms, hsm) = kms_with_fake_hsm_handle(conf, false).await?;
-    create_key_exchange_aes(&kms).await?;
-    key_exchange_key_pair(&kms, &hsm, true).await?;
-    // `kx_aes` then `kx_cert`: two `C_WrapKey`, the second one under the certificate key
+async fn test_hsm_transport_key_follows_rotation() -> KResult<()> {
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk_aes", false), false).await?;
+    transport_key_aes(&kms, &hsm).await?;
+    let new_uid = kms
+        .rekey(
+            ReKey {
+                unique_identifier: Some(UniqueIdentifier::TextString("tk_aes".to_owned())),
+                ..ReKey::default()
+            },
+            &UserId::from(ADMIN),
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    // the HSM has no copy of `new_uid` yet: `C_WrapKey` under it, then under `tk_aes`
     assert_encrypts_locally_after(&kms, &hsm, 1).await?;
 
-    let (kms, hsm) = kms_with_fake_hsm_handle(key_exchange_conf("kx_aes", false), false).await?;
-    create_key_exchange_aes(&kms).await?;
+    // the copy of the newest generation is loaded; the old copy would now fail the integrity check
+    hsm.trust_aes(
+        new_uid.as_bytes(),
+        &export_unwrapped_bytes(&kms, ADMIN, &new_uid).await?,
+    )?;
+    hsm.trust_aes(b"tk_aes", &[9; 32])?;
+    kms.database
+        .unwrapped_cache()
+        .clear_cache(EXTERNAL_AES)
+        .await;
+    assert_encrypts_locally_after(&kms, &hsm, 2).await
+}
+
+/// `ReKeyKeyPair` of the transport key pair, named by its private key or by its certificate (which
+/// `ReKeyKeyPair` does not link to the new pair): the new public key is the HSM copy.
+#[tokio::test]
+async fn test_hsm_transport_key_follows_key_pair_rotation() -> KResult<()> {
+    for setting in ["tk", "tk_cert"] {
+        let (kms, hsm) =
+            kms_with_fake_hsm_handle(transport_key_conf(setting, false), false).await?;
+        let old_pk = transport_key_pair(&kms, &hsm, true).await?;
+        let new_pk = kms
+            .rekey_keypair(
+                ReKeyKeyPair {
+                    private_key_unique_identifier: Some(UniqueIdentifier::TextString(
+                        "tk".to_owned(),
+                    )),
+                    ..ReKeyKeyPair::default()
+                },
+                &UserId::from(ADMIN),
+            )
+            .await?
+            .public_key_unique_identifier
+            .to_string();
+        hsm.trust(
+            new_pk.as_bytes(),
+            kmip_public_key_to_openssl(&export_unwrapped(&kms, ADMIN, &new_pk).await?)?,
+        )?;
+        // the old key pair cannot open what the HSM wraps under this copy
+        hsm.trust(
+            old_pk.as_bytes(),
+            PKey::from_rsa(Rsa::public_key_from_der(
+                &Rsa::generate(2048)?.public_key_to_der()?,
+            )?)?,
+        )?;
+        assert_encrypts_locally(&kms, &hsm).await?;
+    }
+    Ok(())
+}
+
+/// A newest generation that is still `PreActive` (`ReKey` with an offset) is not used: the previous
+/// one stands in, without asking the HSM about the `PreActive` one.
+#[tokio::test]
+async fn test_hsm_transport_key_pre_active_generation_waits() -> KResult<()> {
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk_aes", false), false).await?;
+    transport_key_aes(&kms, &hsm).await?;
+    kms.rekey(
+        ReKey {
+            unique_identifier: Some(UniqueIdentifier::TextString("tk_aes".to_owned())),
+            offset: Some(3600),
+            ..ReKey::default()
+        },
+        &UserId::from(ADMIN),
+    )
+    .await?;
+    assert_encrypts_locally(&kms, &hsm).await
+}
+
+/// With no copy of the transport key on the slot the request fails instead of running in the HSM,
+/// and the miss is not remembered: the copy is used once it is loaded.
+#[tokio::test]
+async fn test_hsm_transport_key_fails_without_hsm_copy() -> KResult<()> {
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk_aes", false), false).await?;
+    create_transport_key_aes(&kms).await?;
     for attempt in 1..=2 {
         let error = symmetric_encrypt(EXTERNAL_AES, ADMIN, &kms, b"plaintext")
             .await
-            .expect_err("the HSM holds no copy of kx_aes");
+            .expect_err("the HSM holds no copy of tk_aes");
         assert!(
-            error.to_string().contains("holds no copy of kx_aes"),
+            error.to_string().contains("holds no copy of tk_aes"),
             "{error}"
         );
         assert_eq!(hsm.wrap_key_calls.load(Ordering::SeqCst), attempt);
     }
     hsm.trust_aes(
-        b"kx_aes",
-        &export_unwrapped_bytes(&kms, ADMIN, "kx_aes").await?,
+        b"tk_aes",
+        &export_unwrapped_bytes(&kms, ADMIN, "tk_aes").await?,
     )?;
     assert_encrypts_locally_after(&kms, &hsm, 2).await
 }
 
-/// Only a certificate, a key pair or an AES key can be the exchange key.
+/// Only a certificate, a key pair or an AES key can be the transport key.
 #[tokio::test]
-async fn test_hsm_key_exchange_rejects_unsupported_key_types() -> KResult<()> {
+async fn test_hsm_transport_key_rejects_unsupported_key_types() -> KResult<()> {
     let (kms, _hsm) =
-        kms_with_fake_hsm_handle(key_exchange_conf("kx_secret", false), false).await?;
+        kms_with_fake_hsm_handle(transport_key_conf("tk_secret", false), false).await?;
     let object = Object::SecretData(SecretData {
         secret_data_type: SecretDataType::Password,
         key_block: KeyBlock {
@@ -2857,7 +2936,7 @@ async fn test_hsm_key_exchange_rejects_unsupported_key_types() -> KResult<()> {
         },
     });
     let import = Import {
-        unique_identifier: UniqueIdentifier::TextString("kx_secret".to_owned()),
+        unique_identifier: UniqueIdentifier::TextString("tk_secret".to_owned()),
         object_type: ObjectType::SecretData,
         replace_existing: None,
         key_wrap_type: Some(KeyWrapType::NotWrapped),
@@ -2867,7 +2946,7 @@ async fn test_hsm_key_exchange_rejects_unsupported_key_types() -> KResult<()> {
     kms.import(import, &UserId::from(ADMIN)).await?;
     let error = symmetric_encrypt(EXTERNAL_AES, ADMIN, &kms, b"plaintext")
         .await
-        .expect_err("a SecretData cannot be the exchange key");
+        .expect_err("a SecretData cannot be the transport key");
     assert!(
         error
             .to_string()
@@ -2880,9 +2959,9 @@ async fn test_hsm_key_exchange_rejects_unsupported_key_types() -> KResult<()> {
 /// The clear copy kept in the unwrapped cache is not a credential: a user without a grant on the
 /// HSM key is denied whoever warmed the cache, and a grant needs no further `C_WrapKey`.
 #[tokio::test]
-async fn test_hsm_key_exchange_cache_hit_is_authorized_like_a_miss() -> KResult<()> {
-    let (kms, hsm) = kms_with_fake_hsm_handle(key_exchange_conf("kx_cert", false), false).await?;
-    key_exchange_key_pair(&kms, &hsm, true).await?;
+async fn test_hsm_transport_key_cache_hit_is_authorized_like_a_miss() -> KResult<()> {
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk_cert", false), false).await?;
+    transport_key_pair(&kms, &hsm, true).await?;
     // ADMIN warms the cache
     symmetric_encrypt(EXTERNAL_AES, ADMIN, &kms, b"plaintext").await?;
     assert_eq!(hsm.wrap_key_calls.load(Ordering::SeqCst), 1);

@@ -450,7 +450,6 @@ hsm_slot = []
 hsm_password = []
 hsm_instances = []
 key_encryption_key = "key wrapping key"
-hsm_key_exchange_key = []
 kms_public_url = "[kms_public_url]"
 auto_rotation_check_interval_secs = 0
 metrics_count_interval_secs = 30

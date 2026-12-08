@@ -163,27 +163,27 @@ fn test_hsm_crypt2pay_zz_cleanup_test_objects() -> HResult<()> {
     Ok(())
 }
 
-/// First of the two phases of BPCE scenario 3 (`tests::hsm::test_hsm_key_exchange_certificate` of
+/// First of the two phases of BPCE scenario 3 (`tests::hsm::test_hsm_transport_key_certificate` of
 /// `cosmian_kms_server` is the second): load the public key of a new RSA certificate in the HSM
-/// and write its PKCS#12 in `HSM_KX_DIR`. A token that keeps a loaded key in its own key store
+/// and write its PKCS#12 in `HSM_TRANSPORT_KEY_DIR`. A token that keeps a loaded key in its own key store
 /// shows it to a later process only, hence two test processes.
 #[test]
 #[ignore = "Requires Linux, Crypt2pay PKCS#11 library, and HSM environment"]
-fn crypt2pay_provision_exchange_key() -> HResult<()> {
-    let dir = std::env::var("HSM_KX_DIR")
-        .map_err(|e| HError::Default(format!("HSM_KX_DIR must be set: {e}")))?;
+fn crypt2pay_provision_transport_key() -> HResult<()> {
+    let dir = std::env::var("HSM_TRANSPORT_KEY_DIR")
+        .map_err(|e| HError::Default(format!("HSM_TRANSPORT_KEY_DIR must be set: {e}")))?;
     let cfg = cfg()?;
     let hsm = shared::instantiate::<Crypt2payCapabilityProvider>(&cfg)?;
-    shared::provision_rsa_exchange_key(&hsm, &cfg, std::path::Path::new(&dir), "kx_cert")
+    shared::provision_rsa_transport_key(&hsm, &cfg, std::path::Path::new(&dir), "tk_cert")
 }
 
 /// Last phase of BPCE scenario 3: destroy the copy loaded by the provisioning test.
 #[test]
 #[ignore = "Requires Linux, Crypt2pay PKCS#11 library, and HSM environment"]
-fn crypt2pay_destroy_exchange_key() -> HResult<()> {
-    let dir = std::env::var("HSM_KX_DIR")
-        .map_err(|e| HError::Default(format!("HSM_KX_DIR must be set: {e}")))?;
+fn crypt2pay_destroy_transport_key() -> HResult<()> {
+    let dir = std::env::var("HSM_TRANSPORT_KEY_DIR")
+        .map_err(|e| HError::Default(format!("HSM_TRANSPORT_KEY_DIR must be set: {e}")))?;
     let cfg = cfg()?;
     let hsm = shared::instantiate::<Crypt2payCapabilityProvider>(&cfg)?;
-    shared::destroy_rsa_exchange_key(&hsm, &cfg, std::path::Path::new(&dir), "kx_cert")
+    shared::destroy_rsa_transport_key(&hsm, &cfg, std::path::Path::new(&dir), "tk_cert")
 }

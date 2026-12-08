@@ -37,7 +37,7 @@ pub struct AdvancedConfig {
     pub vendor_identification: String,
     pub key_encryption_key: Option<String>,
     pub key_encryption_key_wrapping_algorithm: Option<String>,
-    pub hsm_key_exchange_key: Vec<String>,
+    pub hsm_transport_key: Option<String>,
     pub default_unwrap_type: Option<Vec<String>>,
     pub crypto_officer_users: Option<Vec<String>>,
     pub crypto_officer_require_ceremony: bool,
@@ -148,21 +148,16 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         None
     };
 
-    let hsm_key_exchange_key: String = Input::with_theme(&theme)
+    let hsm_transport_key: String = Input::with_theme(&theme)
         .with_prompt(
-            "HSM key exchange key UIDs, comma-separated and tried in order (certificate, key \
-             pair or AES key in the KMS): HSM symmetric keys are wrapped by the HSM under its \
-             copy and used in the KMS (leave blank to disable)",
+            "HSM transport key UID (certificate, key pair or AES key in the KMS): HSM symmetric \
+             keys are wrapped by the HSM under its copy and used in the KMS (leave blank to \
+             disable)",
         )
         .allow_empty(true)
         .interact_text()
         .prompt_err()?;
-    let hsm_key_exchange_key = hsm_key_exchange_key
-        .split(',')
-        .map(str::trim)
-        .filter(|uid| !uid.is_empty())
-        .map(ToOwned::to_owned)
-        .collect();
+    let hsm_transport_key = Some(hsm_transport_key.trim().to_owned()).filter(|s| !s.is_empty());
 
     let mut unwrap_type_labels: Vec<&str> = vec!["All"];
     unwrap_type_labels.extend(ObjectType::iter().map(|t| -> &'static str { t.into() }));
@@ -315,7 +310,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         vendor_identification,
         key_encryption_key,
         key_encryption_key_wrapping_algorithm,
-        hsm_key_exchange_key,
+        hsm_transport_key,
         default_unwrap_type,
         crypto_officer_users,
         crypto_officer_require_ceremony,

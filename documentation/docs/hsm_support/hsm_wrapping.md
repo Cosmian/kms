@@ -109,40 +109,52 @@ When HSM keys wrap objects, a long expiration time reduces the number of calls m
 However, increasing the cache time will increase the memory the KMS server uses and expose the key in clear text
 in the memory for a longer time.
 
-## Using HSM AES keys in the KMS: `hsm_key_exchange_key`
+## Using HSM AES keys in the KMS: `hsm_transport_key`
 
-By default, Encrypt and Decrypt with an HSM AES key run in the HSM. With `hsm_key_exchange_key` (`--hsm-key-exchange-key`, `KMS_HSM_KEY_EXCHANGE_KEY`), the KMS fetches a sensitive HSM AES key once, runs the operation itself, and keeps the key in the [unwrapped objects cache](#the-unwrapped-objects-cache), in memory only. Nothing is added to the database.
+By default, Encrypt and Decrypt with an HSM AES key run in the HSM. With `hsm_transport_key` (`--hsm-transport-key`, `KMS_HSM_TRANSPORT_KEY`), the KMS fetches a sensitive HSM AES key once, runs the operation itself, and keeps the key in the [unwrapped objects cache](#the-unwrapped-objects-cache), in memory only. Nothing is added to the database.
 
-`C_WrapKey` is never called by a client: the KMS triggers it itself. It happens when an Encrypt or Decrypt (and only those two operations) targets a sensitive AES key of the HSM (`hsm::<slot>::<id>`), `hsm_key_exchange_key` is set, the caller is authorized on the HSM key, and the unwrapped objects cache holds no copy of that key. The KMS reads its exchange key, asks the HSM to wrap the AES key under the HSM copy, unwraps the result, caches it and runs the operation. The next requests on that key hit the cache and do not call the HSM again until the entry expires. Sign, MAC, Verify, the server `key_encryption_key` and keys that are not sensitive AES keys never trigger it.
+`C_WrapKey` is never called by a client: the KMS triggers it itself. It happens when an Encrypt or Decrypt (and only those two operations) targets a sensitive AES key of the HSM (`hsm::<slot>::<id>`), `hsm_transport_key` is set, the caller is authorized on the HSM key, and the unwrapped objects cache holds no copy of that key. The KMS reads its transport key, asks the HSM to wrap the AES key under the HSM copy, unwraps the result, caches it and runs the operation. The next requests on that key hit the cache and do not call the HSM again until the entry expires. Sign, MAC, Verify, the server `key_encryption_key` and keys that are not sensitive AES keys never trigger it.
 
-![How the KMS triggers C_WrapKey to use a sensitive HSM AES key](diagrams/hsm_wrapping_key-exchange.svg)
+![How the KMS triggers C_WrapKey to use a sensitive HSM AES key](diagrams/hsm_wrapping_transport-key.svg)
 
-The setting lists the UIDs of KMS keys of which the HSM holds a copy, each one of:
+The setting is the UID of one KMS key of which the HSM holds a copy, one of:
 
-| `hsm_key_exchange_key` | HSM copy (`CKA_ID` or `CKA_LABEL`) | `C_WrapKey` mechanism | Required usage of the KMS key |
+| `hsm_transport_key` | HSM copy (`CKA_ID` or `CKA_LABEL`) | `C_WrapKey` mechanism | Required usage of the KMS key |
 |---|---|---|---|
-| A certificate, or a private or public key, of an RSA pair | The public key of the pair (its UID in the KMS, e.g. `kx_pk`) | RSA-OAEP SHA-256 | `UnwrapKey` on the private key |
+| A certificate, or a private or public key, of an RSA pair | The public key of the pair (its UID in the KMS, e.g. `tk_pk`) | RSA-OAEP SHA-256 | `UnwrapKey` on the private key |
 | A certificate, or a private or public key, of a NIST EC pair | The public key of the pair | `CKM_ECDH_AES_KEY_WRAP` (PKCS#11 3.0) | `KeyAgreement` on the private key (the default `--usage sign-and-key-agreement` qualifies, as does `key-agreement`) |
 | An AES key | An AES key with the UID of the KMS key | `CKM_AES_KEY_WRAP` (RFC 3394) | `UnwrapKey`, AES algorithm |
 
 The usage is read from the private (or AES) key, even when the setting names the certificate or the public key. The key must also be `Active`; the HSM copy needs `CKA_WRAP`.
 
-The keys are tried in order at each cache miss. A key whose copy is not on the slot of the HSM AES key (no object with that `CKA_ID` or `CKA_LABEL`) is skipped, at the cost of one object lookup in the HSM, and the next key is tried. Any other failure stops the request, a copy that is not the KMS key included. A list serves two cases:
+Only sensitive (`CKA_SENSITIVE=true`) AES keys stored in the HSM are concerned, and only for Encrypt and Decrypt at a miss of the unwrapped objects cache. The server `key_encryption_key` and non-sensitive HSM keys (which the HSM store already exports in clear) never use the transport key.
 
-- Rotation of the exchange key: list the new key first, before the HSM provisioning loads its copy, and remove the old key once every slot holds the new copy.
-- One exchange key per HSM slot.
+```bash
+cosmian_kms --hsm-transport-key tk_cert ...
+# or KMS_HSM_TRANSPORT_KEY=tk_cert, or in the TOML file: hsm_transport_key = "tk_cert"
+```
 
-Repeat `--hsm-key-exchange-key`, set a comma-separated `KMS_HSM_KEY_EXCHANGE_KEY=kx_cert_v2,kx_cert`, or a TOML array `hsm_key_exchange_key = ["kx_cert_v2", "kx_cert"]`. Entries are trimmed of surrounding whitespace. Startup rejects a key listed twice, an HSM UID, and the `key_encryption_key` (or its `_pk`).
+The value is trimmed; a blank value means unset. Startup rejects a list (`,`), an HSM UID, and the `key_encryption_key` (or its `_pk`).
+
+### Rotation
+
+Rotations of the KMS key are followed through `ReplacementObjectLink` (set by ReKey, ReKeyKeyPair, ReCertify and auto-rotation): at each cache miss the KMS walks the chain to the newest generation and wraps under it. Neither a configuration change nor a restart is needed.
+
+1. Rotate the KMS key: ReKey (AES), ReKeyKeyPair (key pair, even when the setting names its certificate), ReCertify, or auto-rotation.
+2. Load the copy of the new generation on every slot under its new UID: the new public-key UID for a key pair, the new AES key UID for an AES key. ReCertify needs nothing: the key pair, hence the HSM copy, does not change.
+3. Until a slot holds the new copy, and while the new key is still PreActive (ReKey with an offset), the previous generation stands in. It may be `Deactivated`; a `Compromised` or `Destroyed` one is refused.
+4. Keep the previous generation in the KMS (do not destroy it) until every slot holds the new copy: otherwise those slots fail with `… the previous generation … cannot stand in`.
+5. The setting keeps the UID it was given. The walk is limited to 64 generations: after many rotations, set it to a recent generation.
 
 The copy is loaded in the HSM (by the HSM provisioning tooling) under that identifier. The KMS then asks the HSM to wrap the AES key under the copy, opens the result with the private key (or the AES key) it holds, and caches it. A copy that is not the KMS key makes the unwrap fail: the request fails, it never falls back to the HSM. A key that the HSM refuses to wrap because it is not extractable is still used inside the HSM. The setting works with or without a `key_encryption_key`.
 
-One of the copies must be on the slot of every sensitive HSM AES key used this way: a key whose slot holds none fails with `the HSM slot holds no copy of …` instead of running in the HSM. With `disable_unwrapped_cache`, nothing is kept and every Encrypt or Decrypt costs one `C_WrapKey`. The exchange key is subject to the server algorithm policy (`kmip_policy`) like any key the server uses.
+The copy of the newest generation, or of the previous one, must be on the slot of every sensitive HSM AES key used this way: a key whose slot holds neither fails with `the HSM slot holds no copy of …` instead of running in the HSM. With `disable_unwrapped_cache`, nothing is kept and every Encrypt or Decrypt costs one `C_WrapKey`. The transport key is subject to the server algorithm policy (`kmip_policy`) like any key the server uses.
 
 The HSM key must be sensitive and extractable (`CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=true`), which only the HSM provisioning tooling can create: an AES key created through KMIP with `--sensitive true` is not extractable, so it stays in the HSM.
 
-Once the KMS runs the operation, the HSM's limits no longer apply: Encrypt accepts additional authenticated data, multi-part and bulk requests, and every AES mode the KMS offers under `kmip_policy`, whereas the HSM path refuses additional authenticated data and offers only its own mechanisms. Data protected that way (AES-GCM with additional authenticated data, or a mode the HSM lacks) cannot be decrypted in the HSM: it stays readable only while `hsm_key_exchange_key` is set and the HSM copy of the exchange key exists. Turning the setting off is not reversible for such data.
+Once the KMS runs the operation, the HSM's limits no longer apply: Encrypt accepts additional authenticated data, multi-part and bulk requests, and every AES mode the KMS offers under `kmip_policy`, whereas the HSM path refuses additional authenticated data and offers only its own mechanisms. Data protected that way (AES-GCM with additional authenticated data, or a mode the HSM lacks) cannot be decrypted in the HSM: it stays readable only while `hsm_transport_key` is set and the HSM copy of the transport key exists. Turning the setting off is not reversible for such data.
 
-An AES exchange key has to leave the KMS to reach the HSM provisioning: create it non-sensitive and export it (`ckms sym keys export --key-id kx_aes --key-format raw --unwrap true kx_aes.bin`, or wrapped under a key of the HSM with `--wrap-key-id`). The public-key variants only move public material. Replacing a key under the same HSM identifier keeps the old copy in the cache until `unwrapped_cache_max_age` expires: rotate with a new identifier per key version, listed before the previous one. The AES-GCM invocation count of an exchanged key is not tracked by the KMS, and a key the HSM refuses to wrap is remembered as non-extractable for 15 minutes.
+An AES transport key has to leave the KMS to reach the HSM provisioning: create it non-sensitive and export it (`ckms sym keys export --key-id tk_aes --key-format raw --unwrap true tk_aes.bin`, or wrapped under a key of the HSM with `--wrap-key-id`). The public-key variants only move public material. Replacing a key under the same HSM identifier keeps the old copy in the cache until `unwrapped_cache_max_age` expires: rotate the KMS key and load the copy of the new generation under its new identifier (see [Rotation](#rotation)). The AES-GCM invocation count of a transported key is not tracked by the KMS, and a key the HSM refuses to wrap is remembered as non-extractable for 15 minutes.
 
 ## Pages in this section
 

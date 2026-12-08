@@ -175,7 +175,7 @@ pub struct KMS {
     pub(crate) enrollment_guard: EnrollmentGuard,
 
     /// HSM keys that the HSM refused to wrap because they are not extractable (see
-    /// `hsm_key_exchange_key`), so that their operations go straight to the HSM. The
+    /// `hsm_transport_key`), so that their operations go straight to the HSM. The
     /// `CKA_EXTRACTABLE` flag can only be cleared, never set: the entries only expire because
     /// a key can be replaced under the same identifier.
     pub(crate) hsm_not_extractable: moka::sync::Cache<String, ()>,

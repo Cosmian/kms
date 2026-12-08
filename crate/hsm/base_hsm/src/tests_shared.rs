@@ -562,7 +562,7 @@ where
                 }
                 KeyWrapAlgorithm::EcdhAesKeyWrapSha256 => {
                     return Err(HError::Default(format!(
-                        "{algorithm:?} is covered by bpce_ec_key_exchange_export"
+                        "{algorithm:?} is covered by bpce_ec_transport_key_export"
                     )));
                 }
             };
@@ -3455,7 +3455,7 @@ fn ktop_refusal(e: &HError) -> bool {
 }
 
 /// The BPCE scenarios at the PKCS#11 level: see [`bpce_ecdh_kek`], [`bpce_jose_hsm_decrypt`],
-/// [`bpce_ktop_export`], [`bpce_ec_key_exchange_export`] and [`bpce_aes_key_exchange_export`].
+/// [`bpce_ktop_export`], [`bpce_ec_transport_key_export`] and [`bpce_aes_transport_key_export`].
 pub fn bpce_scenarios<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
 where
     P: crate::hsm_capabilities::HsmProvider,
@@ -3464,8 +3464,8 @@ where
     bpce_ecdh_kek(hsm, cfg)?;
     bpce_jose_hsm_decrypt(hsm, cfg)?;
     bpce_ktop_export(hsm, cfg)?;
-    bpce_ec_key_exchange_export(hsm, cfg)?;
-    bpce_aes_key_exchange_export(hsm, cfg)
+    bpce_ec_transport_key_export(hsm, cfg)?;
+    bpce_aes_transport_key_export(hsm, cfg)
 }
 
 fn ulong_attribute(type_: CK_ULONG, value: &CK_ULONG) -> HResult<CK_ATTRIBUTE> {
@@ -3492,15 +3492,15 @@ fn bytes_attribute(type_: CK_ULONG, value: &[u8]) -> HResult<CK_ATTRIBUTE> {
     })
 }
 
-/// `C_CreateObject` of `template` in `session`: the copy of a KMS exchange key that is loaded in the HSM.
-fn create_exchange_key_copy(
+/// `C_CreateObject` of `template` in `session`: the copy of a KMS transport key that is loaded in the HSM.
+fn create_transport_key_copy(
     session: &Session,
     template: &mut [CK_ATTRIBUTE],
 ) -> HResult<CK_OBJECT_HANDLE> {
     let mut handle: CK_OBJECT_HANDLE = 0;
     hsm_call!(
         session.hsm(),
-        "Failed to load the key exchange key",
+        "Failed to load the key transport key",
         C_CreateObject,
         session.session_handle(),
         template.as_mut_ptr(),
@@ -3513,7 +3513,7 @@ fn create_exchange_key_copy(
 /// A token may answer `CKR_OK` to `C_CreateObject` without storing a key it did not provision
 /// itself (`Crypt2Pay` does). Returns the reason when the new copy `id` is not found, in the
 /// creating session or in a new one, after destroying it.
-fn missing_exchange_copy(
+fn missing_transport_key_copy(
     slot: &Arc<SlotManager>,
     session: &Session,
     id: &str,
@@ -3554,11 +3554,11 @@ where
     }
 }
 
-/// BPCE scenario 3, EC exchange key: a NIST P-384 public key of the KMS, loaded in the HSM under
+/// BPCE scenario 3, EC transport key: a NIST P-384 public key of the KMS, loaded in the HSM under
 /// the identifier the KMS fixes, receives an HSM AES key through `CKM_ECDH_AES_KEY_WRAP`, which
 /// the KMS opens with the software private key. A token without the mechanism, or that only
 /// accepts a key provisioned outside the KMS, is a logged skip.
-pub fn bpce_ec_key_exchange_export<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+pub fn bpce_ec_transport_key_export<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
 where
     P: crate::hsm_capabilities::HsmProvider,
     BaseHsm<P>: Sized,
@@ -3594,12 +3594,12 @@ where
             bytes_attribute(CKA_EC_PARAMS, curve_der_oid(EcCurve::P384))?,
             bytes_attribute(CKA_EC_POINT, &ec_point)?,
         ];
-        let handle = match create_exchange_key_copy(&session, &mut template) {
+        let handle = match create_transport_key_copy(&session, &mut template) {
             Ok(handle) => handle,
             Err(e) if ktop_refusal(&e) => return Ok(Some(e.to_string())),
             Err(e) => return Err(e),
         };
-        if let Some(reason) = missing_exchange_copy(&slot, &session, &pk_id, handle)? {
+        if let Some(reason) = missing_transport_key_copy(&slot, &session, &pk_id, handle)? {
             return Ok(Some(reason));
         }
         // extractable, as the keys provisioned in the HSM
@@ -3617,7 +3617,7 @@ where
                 return if e.to_string().contains("is not offered by HSM slot") || ktop_refusal(&e) {
                     Ok(Some(e.to_string()))
                 } else {
-                    Err(HError::Default(format!("EC key exchange wrap_key: {e}")))
+                    Err(HError::Default(format!("EC key transport wrap_key: {e}")))
                 };
             }
         };
@@ -3633,17 +3633,17 @@ where
     })();
     destroy_created_since(&slot, &before)?;
     match result? {
-        None => info!("BPCE scenario 3: EC key exchange ok"),
-        Some(reason) => warn!("BPCE scenario 3: EC key exchange SKIPPED: {reason}"),
+        None => info!("BPCE scenario 3: EC key transport ok"),
+        Some(reason) => warn!("BPCE scenario 3: EC key transport SKIPPED: {reason}"),
     }
     Ok(())
 }
 
-/// BPCE scenario 3, AES exchange key: an AES key known to the KMS, loaded in the HSM under the
+/// BPCE scenario 3, AES transport key: an AES key known to the KMS, loaded in the HSM under the
 /// identifier the KMS fixes, receives an HSM AES key through `CKM_AES_KEY_WRAP` (RFC 3394), which
 /// the KMS opens with its copy. A token that refuses a known-value AES key is a logged skip: the
 /// HSM provisioning then loads the copy.
-pub fn bpce_aes_key_exchange_export<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+pub fn bpce_aes_transport_key_export<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
 where
     P: crate::hsm_capabilities::HsmProvider,
     BaseHsm<P>: Sized,
@@ -3657,21 +3657,21 @@ where
     let before = object_handles(&slot)?;
     let session = slot.open_session(true)?;
     let result = (|| -> HResult<Option<String>> {
-        let mut exchange_key = [0_u8; 32];
+        let mut transport_key = [0_u8; 32];
         KmsRng::new()
-            .fill_bytes(&mut exchange_key)
+            .fill_bytes(&mut transport_key)
             .map_err(software_error)?;
-        let exchange_id = test_object_id();
+        let transport_key_id = test_object_id();
         let mut template = [
             ulong_attribute(CKA_CLASS, &CKO_SECRET_KEY)?,
             ulong_attribute(CKA_KEY_TYPE, &CKK_AES)?,
             bool_attribute(CKA_TOKEN, &CK_TRUE)?,
             bool_attribute(CKA_WRAP, &CK_TRUE)?,
-            bytes_attribute(CKA_ID, exchange_id.as_bytes())?,
-            bytes_attribute(CKA_LABEL, exchange_id.as_bytes())?,
-            bytes_attribute(CKA_VALUE, &exchange_key)?,
+            bytes_attribute(CKA_ID, transport_key_id.as_bytes())?,
+            bytes_attribute(CKA_LABEL, transport_key_id.as_bytes())?,
+            bytes_attribute(CKA_VALUE, &transport_key)?,
         ];
-        let handle = match create_exchange_key_copy(&session, &mut template) {
+        let handle = match create_transport_key_copy(&session, &mut template) {
             Ok(handle) => handle,
             Err(e) => {
                 let message = e.to_string();
@@ -3685,7 +3685,9 @@ where
                 };
             }
         };
-        if let Some(reason) = missing_exchange_copy(&slot, &session, &exchange_id, handle)? {
+        if let Some(reason) =
+            missing_transport_key_copy(&slot, &session, &transport_key_id, handle)?
+        {
             return Ok(Some(reason));
         }
         let aes_id = test_object_id();
@@ -3693,21 +3695,21 @@ where
         let wrapped = runtime
             .block_on(hsm.wrap_key(
                 slot_id,
-                exchange_id.as_bytes(),
+                transport_key_id.as_bytes(),
                 aes_id.as_bytes(),
                 KeyWrapAlgorithm::AesKeyWrap,
             ))
-            .map_err(|e| HError::Default(format!("AES key exchange wrap_key: {e}")))?;
-        let unwrapped = rfc3394_unwrap(&wrapped, &exchange_key).map_err(software_error)?;
+            .map_err(|e| HError::Default(format!("AES key transport wrap_key: {e}")))?;
+        let unwrapped = rfc3394_unwrap(&wrapped, &transport_key).map_err(software_error)?;
         let exported = exported_aes_key(&runtime, hsm, slot_id, &aes_id)?;
         assert_eq!(unwrapped.as_slice(), exported.as_slice());
         Ok(None)
     })();
     destroy_created_since(&slot, &before)?;
     match result? {
-        None => info!("BPCE scenario 3: AES key exchange ok"),
+        None => info!("BPCE scenario 3: AES key transport ok"),
         Some(reason) => warn!(
-            "BPCE scenario 3: AES key exchange SKIPPED, the token refuses a known-value AES key: \
+            "BPCE scenario 3: AES key transport SKIPPED, the token refuses a known-value AES key: \
              {reason}"
         ),
     }
@@ -3717,11 +3719,11 @@ where
 /// First phase of BPCE scenario 3 on a real token, whose `C_CreateObject` copy is only visible to
 /// a later process (`Crypt2Pay` keeps it in its key store, which the running library does not
 /// reread). Generates an RSA-2048 key and a self-signed certificate for it, writes them as
-/// `dir/kx.key.der` (PKCS#8) and `dir/kx.crt.der`, from which the KMS builds and imports a PKCS#12
+/// `dir/tk.key.der` (PKCS#8) and `dir/tk.crt.der`, from which the KMS builds and imports a PKCS#12
 /// as `cert_uid`, and loads the public key in the HSM under `{cert_uid}_pk`, the UID the KMS gives
 /// the public key of an imported PKCS#12.
 /// A copy left by an earlier run under that id is destroyed first.
-pub fn provision_rsa_exchange_key<P>(
+pub fn provision_rsa_transport_key<P>(
     hsm: &BaseHsm<P>,
     cfg: &HsmTestConfig,
     dir: &std::path::Path,
@@ -3742,7 +3744,7 @@ where
     let rsa = Rsa::generate(2048).map_err(software_error)?;
     let key = PKey::from_rsa(rsa.clone()).map_err(software_error)?;
     let mut name = X509NameBuilder::new().map_err(software_error)?;
-    name.append_entry_by_text("CN", "kms-key-exchange")
+    name.append_entry_by_text("CN", "kms-transport-key")
         .map_err(software_error)?;
     let name = name.build();
     let not_before = Asn1Time::days_from_now(0).map_err(software_error)?;
@@ -3766,17 +3768,17 @@ where
     let cert = builder.build();
     std::fs::create_dir_all(dir).map_err(software_error)?;
     std::fs::write(
-        dir.join("kx.key.der"),
+        dir.join("tk.key.der"),
         key.private_key_to_pkcs8().map_err(software_error)?,
     )
     .map_err(software_error)?;
     std::fs::write(
-        dir.join("kx.crt.der"),
+        dir.join("tk.crt.der"),
         cert.to_der().map_err(software_error)?,
     )
     .map_err(software_error)?;
 
-    destroy_rsa_exchange_key(hsm, cfg, dir, cert_uid)?;
+    destroy_rsa_transport_key(hsm, cfg, dir, cert_uid)?;
     let slot = get_slot(hsm, cfg)?;
     let session = slot.open_session(true)?;
     let id = format!("{cert_uid}_pk");
@@ -3791,9 +3793,9 @@ where
         bytes_attribute(CKA_MODULUS, &n)?,
         bytes_attribute(CKA_PUBLIC_EXPONENT, &e)?,
     ];
-    create_exchange_key_copy(&session, &mut template)?;
+    create_transport_key_copy(&session, &mut template)?;
 
-    // the AES key the exchange is for: sensitive but extractable, like the keys the CGDC creates in
+    // the AES key the transport key is for: sensitive but extractable, like the keys the CGDC creates in
     // the HSM (the KMS makes every sensitive key non-extractable, which `C_WrapKey` refuses)
     let aes_id = test_object_id();
     let length: CK_ULONG = 32;
@@ -3825,18 +3827,18 @@ where
         CK_ULONG::try_from(aes_template.len())?,
         &raw mut aes_handle
     );
-    std::fs::write(dir.join("kx.aes.id"), &aes_id).map_err(software_error)?;
+    std::fs::write(dir.join("tk.aes.id"), &aes_id).map_err(software_error)?;
     info!(
-        "BPCE scenario 3: exchange key copy {id} loaded, PKCS#12 in {}",
+        "BPCE scenario 3: transport key copy {id} loaded, PKCS#12 in {}",
         dir.display()
     );
     Ok(())
 }
 
-/// Destroy the HSM copy `{cert_uid}_pk` loaded by [`provision_rsa_exchange_key`], and the AES key
+/// Destroy the HSM copy `{cert_uid}_pk` loaded by [`provision_rsa_transport_key`], and the AES key
 /// whose id it wrote in `dir`. The copy has no `kms-test-` prefix, so the generic cleanup leaves it
 /// on the shared token.
-pub fn destroy_rsa_exchange_key<P>(
+pub fn destroy_rsa_transport_key<P>(
     hsm: &BaseHsm<P>,
     cfg: &HsmTestConfig,
     dir: &std::path::Path,
@@ -3856,7 +3858,7 @@ where
     for handle in session.find_object_handles(template.to_vec())? {
         session.destroy_object(handle)?;
     }
-    if let Ok(aes_id) = std::fs::read(dir.join("kx.aes.id")) {
+    if let Ok(aes_id) = std::fs::read(dir.join("tk.aes.id")) {
         let template = [bytes_attribute(CKA_ID, &aes_id)?];
         for handle in session.find_object_handles(template.to_vec())? {
             session.destroy_object(handle)?;

@@ -61,8 +61,6 @@ mod jose_decrypt;
 mod kek_ecdh;
 mod kek_rsa_aes_key_wrap;
 mod kek_wrap_modes;
-#[cfg(feature = "non-fips")]
-mod key_exchange;
 mod multi_hsm;
 mod non_extractable_key_bytes;
 mod permissions;
@@ -75,6 +73,8 @@ mod sshd;
 mod sub_ca;
 mod symmetric_dek;
 pub(crate) mod test_helpers;
+#[cfg(feature = "non-fips")]
+mod transport_key;
 
 /// The HSM simulator does not like tests in parallel,
 /// so we run them sequentially from here
@@ -259,15 +259,15 @@ async fn test_hsm_ecdh_kek() -> KResult<()> {
     Box::pin(kek_ecdh::test_ecdh_kek()).await
 }
 
-/// BPCE scenario 3: `hsm_key_exchange_key` is an RSA certificate whose public key is loaded in the
-/// HSM. Needs `HSM_KX_DIR`, filled by the vendor loader's `provision_exchange_key` test. Non-FIPS
+/// BPCE scenario 3: `hsm_transport_key` is an RSA certificate whose public key is loaded in the
+/// HSM. Needs `HSM_TRANSPORT_KEY_DIR`, filled by the vendor loader's `provision_transport_key` test. Non-FIPS
 /// only: the test builds a PKCS#12, whose MAC needs PKCS12KDF.
 #[cfg(feature = "non-fips")]
 #[tokio::test]
 #[ignore = "Requires a working HSM setup"]
-async fn test_hsm_key_exchange_certificate() -> KResult<()> {
+async fn test_hsm_transport_key_certificate() -> KResult<()> {
     log_init(option_env!("RUST_LOG"));
-    Box::pin(key_exchange::test_key_exchange_certificate()).await
+    Box::pin(transport_key::test_transport_key_certificate()).await
 }
 
 fn hsm_clap_config(owner: &str, kek_id: Option<Uuid>) -> KResult<ClapConfig> {
