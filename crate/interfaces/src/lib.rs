@@ -7,9 +7,9 @@ mod user_id;
 
 pub use cosmian_kmip::kmip_0::kmip_types::HashingAlgorithm;
 pub use crypto_oracle::{
-    CryptoAlgorithm, CryptoOracle, EncryptedContent, EncryptionKeyMetadata, KeyMetadata,
-    KeyProvenance, KeyUsageFlags, MacAlgorithm, MacKeyMetadata, SigningAlgorithm,
-    SigningKeyMetadata,
+    CryptoAlgorithm, CryptoOracle, EcdhRewrap, EncryptedContent, EncryptionKeyMetadata,
+    KeyMetadata, KeyProvenance, KeyUsageFlags, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata,
+    RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata,
 };
 pub use error::{InterfaceError, InterfaceResult};
 pub use hsm::{

@@ -26,7 +26,7 @@ and any HSM that has a standard PKCS#11 interface such as [SoftHSMv2](https://gi
 ## Main use case and benefits
 
 Aside from providing a single interface to manage both KMS and HSM keys, the main use case for HSM support is to host keys in the KMS that
-are [wrapped by keys stored in the HSM](../hsm_operations.md#creating-a-kms-key-wrapped-by-an-hsm-key).
+are [wrapped by keys stored in the HSM](../hsm_wrapping.md).
 
 This combination provides the best of both worlds:
 
@@ -54,7 +54,7 @@ Encryption and decryption requests from applications are processed by the KMS, w
 the keys stored in the KMS database using the keys stored in the HSM. Contrary to the HSM, the KMS is a highly
 scalable and performant system that can handle a large number of requests concurrently.
 The unwrapped key is then cached in the KMS memory, so later requests skip the HSM until the cache entry expires
-(see [The Unwrapped Objects Cache](../hsm_operations.md#the-unwrapped-objects-cache)).
+(see [The Unwrapped Objects Cache](../hsm_wrapping.md#the-unwrapped-objects-cache)).
 
 ![Runtime request: the KMS unwraps its key with the HSM key](diagrams/index_runtime-unwrap.svg)
 

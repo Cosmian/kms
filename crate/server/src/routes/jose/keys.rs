@@ -186,7 +186,10 @@ async fn public_jwk_members(
     ))
     .await
     .map_err(CryptoApiError::from)?;
-    let Some(jwk) = crate::routes::jwks::object_to_jwk(kid_public, owm.object(), owm.attributes())
+    let object = Box::pin(kms.get_readable(kid_public, owm.object(), user))
+        .await
+        .map_err(CryptoApiError::from)?;
+    let Some(jwk) = crate::routes::jwks::object_to_jwk(kid_public, &object, owm.attributes())
         .map_err(CryptoApiError::from)?
     else {
         return Ok([None, None, None, None]);

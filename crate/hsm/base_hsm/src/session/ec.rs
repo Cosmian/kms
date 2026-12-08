@@ -194,19 +194,46 @@ impl Session {
         sensitive: bool,
         tags: Option<&HashSet<String>>,
     ) -> HResult<(CK_OBJECT_HANDLE, CK_OBJECT_HANDLE)> {
+        // Montgomery curves (X25519) are derive-only: CKA_DERIVE replaces CKA_SIGN/CKA_VERIFY.
+        self.generate_ec_key_pair_for(
+            sk_id,
+            pk_id,
+            curve,
+            sensitive,
+            tags,
+            curve_is_montgomery(curve),
+        )
+    }
+
+    /// Generate an EC key pair for key agreement only (ECDH, KMIP `CryptographicAlgorithm`
+    /// `ECDH`): `CKA_DERIVE` replaces `CKA_SIGN`/`CKA_VERIFY`, as for the Montgomery curves.
+    pub fn generate_ecdh_key_pair(
+        &self,
+        sk_id: &[u8],
+        pk_id: &[u8],
+        curve: EcCurve,
+        sensitive: bool,
+        tags: Option<&HashSet<String>>,
+    ) -> HResult<(CK_OBJECT_HANDLE, CK_OBJECT_HANDLE)> {
+        self.generate_ec_key_pair_for(sk_id, pk_id, curve, sensitive, tags, true)
+    }
+
+    fn generate_ec_key_pair_for(
+        &self,
+        sk_id: &[u8],
+        pk_id: &[u8],
+        curve: EcCurve,
+        sensitive: bool,
+        tags: Option<&HashSet<String>>,
+        derive_only: bool,
+    ) -> HResult<(CK_OBJECT_HANDLE, CK_OBJECT_HANDLE)> {
         let ec_params = curve_der_oid(curve);
         let key_type = curve_key_type(curve);
         let true_value = CK_TRUE;
         let is_sensitive = if sensitive { CK_TRUE } else { CK_FALSE };
         let extractable = if sensitive { CK_FALSE } else { CK_TRUE };
-        // Montgomery curves (X25519) are derive-only: CKA_DERIVE replaces CKA_SIGN/CKA_VERIFY.
-        let is_montgomery = curve_is_montgomery(curve);
-        let usage_attribute_type = if is_montgomery {
-            CKA_DERIVE
-        } else {
-            CKA_VERIFY
-        };
-        let priv_usage_attribute_type = if is_montgomery { CKA_DERIVE } else { CKA_SIGN };
+        let usage_attribute_type = if derive_only { CKA_DERIVE } else { CKA_VERIFY };
+        let priv_usage_attribute_type = if derive_only { CKA_DERIVE } else { CKA_SIGN };
         let sk_label = serialize_tagged_label(sk_id, tags, self.hsm_capabilities().max_label_len)?
             .unwrap_or_else(|| utf8_label(sk_id));
         let pk_label = serialize_tagged_label(pk_id, tags, self.hsm_capabilities().max_label_len)?

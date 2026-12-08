@@ -86,8 +86,10 @@ use super::{
 };
 use crate::{
     core::{
-        KMS, ObjectHandle, operations::algorithm_policy::enforce_kmip_algorithm_policy_for_request,
+        KMS, ObjectHandle,
+        operations::algorithm_policy::enforce_kmip_algorithm_policy_for_request,
         retrieve_object_utils::retrieve_object_for_operation,
+        wrapping::{ecdh_kek_rsa_oaep_unwrap, is_ecdh_kek},
     },
     middlewares::UserId,
 };
@@ -368,12 +370,18 @@ async fn decrypt_rsa_oaep(
                 }
             } else {
                 // Convert KMIP private key to OpenSSL PKey<Private>
-                let private_key =
-                    kmip_private_key_to_openssl(private_key_owm.object()).map_err(|e| {
-                        CryptoApiError::CryptoFailure(format!(
-                            "RSA-OAEP decrypt: failed to load private key: {e}"
-                        ))
-                    })?;
+                let readable = Box::pin(kms.get_readable(
+                    private_key_owm.id(),
+                    private_key_owm.object(),
+                    user,
+                ))
+                .await
+                .map_err(CryptoApiError::from)?;
+                let private_key = kmip_private_key_to_openssl(&readable).map_err(|e| {
+                    CryptoApiError::CryptoFailure(format!(
+                        "RSA-OAEP decrypt: failed to load private key: {e}"
+                    ))
+                })?;
 
                 // Validate RSA key type and minimum size
                 if private_key.id() != openssl::pkey::Id::RSA {
@@ -405,20 +413,41 @@ async fn decrypt_rsa_oaep(
                 )
                 .ok(),
                 OaepUnwrapper::Hsm { prefix, uid } => {
-                    let oaep_alg = if alg == JoseAlgorithm::RsaOaep {
-                        CryptoAlgorithm::RsaOaepSha1
-                    } else {
-                        CryptoAlgorithm::RsaOaepSha256
-                    };
                     let lock = kms.crypto_oracles.read().await;
                     let oracle = lock.get(prefix).ok_or_else(|| {
                         CryptoApiError::InternalError(format!(
                             "RSA-OAEP decrypt: unknown crypto oracle prefix: {prefix}"
                         ))
                     })?;
-                    let res = oracle
-                        .decrypt(uid, &encrypted_key_bytes, Some(oaep_alg), None)
-                        .await;
+                    let ecdh_kek = kms
+                        .params
+                        .key_wrapping_key
+                        .as_deref()
+                        .filter(|_| is_ecdh_kek(kms.params.key_wrapping_algorithm.as_ref()));
+                    let res = if let Some(kek) = ecdh_kek {
+                        // the CEK leaves the HSM only AES-KW wrapped under an ECDH key: no
+                        // `C_Decrypt` fallback
+                        ecdh_kek_rsa_oaep_unwrap(
+                            kms,
+                            oracle.as_ref(),
+                            uid,
+                            kek,
+                            alg != JoseAlgorithm::RsaOaep,
+                            &encrypted_key_bytes,
+                        )
+                        .await
+                        .map_err(|e| e.to_string())
+                    } else {
+                        let oaep_alg = if alg == JoseAlgorithm::RsaOaep {
+                            CryptoAlgorithm::RsaOaepSha1
+                        } else {
+                            CryptoAlgorithm::RsaOaepSha256
+                        };
+                        oracle
+                            .decrypt(uid, &encrypted_key_bytes, Some(oaep_alg), None)
+                            .await
+                            .map_err(|e| e.to_string())
+                    };
                     drop(lock);
                     res.inspect_err(|e| debug!("RSA-OAEP HSM unwrap failed: {e}"))
                         .ok()
@@ -575,7 +604,10 @@ async fn decrypt_ecdh_es(
         )));
     }
 
-    let private_key = kmip_private_key_to_openssl(private_key_owm.object()).map_err(|e| {
+    let readable = Box::pin(kms.get_readable(private_key_owm.id(), private_key_owm.object(), user))
+        .await
+        .map_err(CryptoApiError::from)?;
+    let private_key = kmip_private_key_to_openssl(&readable).map_err(|e| {
         CryptoApiError::CryptoFailure(format!("ECDH-ES decrypt: failed to load private key: {e}"))
     })?;
 

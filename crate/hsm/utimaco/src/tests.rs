@@ -42,6 +42,7 @@ fn test_hsm_utimaco_all() -> HResult<()> {
     shared::destroy_all(&slot)?;
     shared::generate_aes_key(&slot)?;
     shared::generate_rsa_keypair(&slot)?;
+    shared::wrap_key_through_hsm_trait(&hsm, &cfg)?;
     // generate_ec_keypair, aes_cbc_encrypt, aes_cbc_multi_round, rsa_pss_sign_all_algorithms,
     // and ecdsa_sign_all_curves_and_hashes are deliberately NOT called here (unlike every
     // other backend's composite): added together, they make `test_hsm_utimaco_all` abort

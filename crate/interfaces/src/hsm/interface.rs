@@ -11,9 +11,9 @@ use cosmian_kmip::kmip_2_1::{
 use zeroize::Zeroizing;
 
 use crate::{
-    CryptoAlgorithm, InterfaceError, InterfaceResult, KeyMetadata, KeyProvenance, KeyType,
-    MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
-    crypto_oracle::EncryptedContent,
+    CryptoAlgorithm, EcdhRewrap, InterfaceError, InterfaceResult, KeyMetadata, KeyProvenance,
+    KeyType, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RsaOaepRewrap, SigningAlgorithm,
+    SigningKeyMetadata, crypto_oracle::EncryptedContent,
 };
 
 /// Supported key algorithms
@@ -27,6 +27,9 @@ pub enum HsmKeypairAlgorithm {
     RSA,
     /// FIPS-approved NIST elliptic curve selected by `key_length_in_bits`.
     EC,
+    /// FIPS-approved NIST elliptic curve selected by `key_length_in_bits`, for ECDH key agreement
+    /// only (KMIP `ECDH`): the private key gets `CKA_DERIVE` instead of `CKA_SIGN`.
+    Ecdh,
     /// secp256k1 (`CKM_EC_KEY_PAIR_GEN`) for non-FIPS ECDSA signing.
     #[cfg(feature = "non-fips")]
     Secp256k1,
@@ -485,6 +488,52 @@ pub trait HSM: Send + Sync {
     ) -> InterfaceResult<()> {
         Err(InterfaceError::Default(
             "setting key wrap attributes is not supported".to_owned(),
+        ))
+    }
+
+    /// Wrap the secret key `key_id` under the key `wrapping_key_id`, both on `slot_id`, by
+    /// `C_WrapKey` with the mechanism `algorithm`. The HSM enforces `CKA_EXTRACTABLE`,
+    /// `CKA_WRAP_WITH_TRUSTED` and `CKA_WRAP`; a non-extractable key gives
+    /// [`InterfaceError::Sensitive`].
+    async fn wrap_key(
+        &self,
+        _slot_id: usize,
+        _wrapping_key_id: &[u8],
+        _key_id: &[u8],
+        _algorithm: KeyWrapAlgorithm,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "wrapping a key with C_WrapKey is not supported".to_owned(),
+        ))
+    }
+
+    /// Derive `T_s` from the EC private key `ec_key_id` and `request.encapsulated_point`, derive a
+    /// second AES-256 key from the same key and `request.peer_point` (`CKM_ECDH1_DERIVE` with
+    /// `CKD_SHA256_KDF`), then `C_WrapKey` (`CKM_AES_KEY_WRAP`, RFC 3394) `T_s` under it, all on
+    /// `slot_id`. See [`crate::CryptoOracle::rewrap_under_ecdh`].
+    async fn rewrap_under_ecdh(
+        &self,
+        _slot_id: usize,
+        _ec_key_id: &[u8],
+        _request: EcdhRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "re-wrapping under an ECDH key is not supported".to_owned(),
+        ))
+    }
+
+    /// `C_UnwrapKey` (RSA-OAEP) of `request.wrapped` under `rsa_key_id`, then `C_WrapKey` of the
+    /// result under the key derived by ECDH from `ec_key_id` and `request.peer_point`, all on
+    /// `slot_id`. See [`crate::CryptoOracle::rewrap_rsa_oaep_under_ecdh`].
+    async fn rewrap_rsa_oaep_under_ecdh(
+        &self,
+        _slot_id: usize,
+        _rsa_key_id: &[u8],
+        _ec_key_id: &[u8],
+        _request: RsaOaepRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "re-wrapping an RSA-OAEP block under an ECDH key is not supported".to_owned(),
         ))
     }
 

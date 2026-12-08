@@ -11,7 +11,9 @@ use cosmian_logger::{info, trace};
 use uuid::Uuid;
 
 use super::{
-    attributes::policy::reject_hsm_rotation_attributes, key_ops::ObjectLifecycleExt, pgp_ops,
+    attributes::policy::{check_attributes_rotate_name_type, reject_hsm_rotation_attributes},
+    key_ops::ObjectLifecycleExt,
+    pgp_ops,
 };
 use crate::{
     core::{
@@ -53,6 +55,7 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
     KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
     kms.enforce_create_permission(owner).await?;
     super::attributes::policy::reject_server_vendor_attributes(&request.attributes)?;
+    check_attributes_rotate_name_type("Create", &request.attributes)?;
     reject_inapplicable_attributes("Create", request.object_type, &request.attributes)?;
     require_sensitive_bootstrap_kek(
         kms,
@@ -144,7 +147,7 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
     if ObjectHandle::from(uid_str).is_hsm() {
         reject_hsm_rotation_attributes("Create", &request.attributes)?;
     } else if let Some(rotate_name) = &request.attributes.rotate_name {
-        if rotate_name.as_str() != uid_str {
+        if rotate_name.value() != Some(uid_str) {
             return Err(KmsError::InvalidRequest(format!(
                 "Create: rotate_name ('{rotate_name}') must equal the key's unique_identifier \
                  ('{uid_str}') — set the key ID to the keyset name at creation time"

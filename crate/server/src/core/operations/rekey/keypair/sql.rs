@@ -233,7 +233,12 @@ impl SqlKeypairRekeyer {
             .attributes()
             .clean_for_generation(kms.vendor_id());
         let new_sk_uid = UniqueIdentifier::rotation_successor(
-            sk_candidate.owm.attributes().rotate_name.as_deref(),
+            sk_candidate
+                .owm
+                .attributes()
+                .rotate_name
+                .as_ref()
+                .and_then(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::value),
             sk_candidate.owm.attributes().rotate_generation,
         );
         // The public key UID always mirrors the private key UID with the "_pk" suffix.

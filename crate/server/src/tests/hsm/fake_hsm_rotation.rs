@@ -874,7 +874,7 @@ async fn hsm_create_with_rotation_attributes_is_rejected() -> KResult<()> {
                 }),
                 private_key_attributes: Some(Attributes {
                     unique_identifier: Some(uid("hsm::0::newkp")),
-                    rotate_name: Some("hsm::0::newkp".to_owned()),
+                    rotate_name: Some("hsm::0::newkp".into()),
                     ..Attributes::default()
                 }),
                 ..CreateKeyPair::default()
@@ -1557,13 +1557,9 @@ async fn set_rotation_attributes_on_hsm_key() -> KResult<()> {
     hsm.insert("solo", KeyType::AesKey, 256, "solo", None, None);
 
     // keyset membership: the name must be the base UID
-    let error = set_hsm_attribute(
-        &kms,
-        "hsm::0::solo",
-        Attribute::RotateName("other".to_owned()),
-    )
-    .await
-    .unwrap_err();
+    let error = set_hsm_attribute(&kms, "hsm::0::solo", Attribute::RotateName("other".into()))
+        .await
+        .unwrap_err();
     assert!(
         matches!(&error, KmsError::InvalidRequest(_))
             && error.to_string().contains("must be the key's base UID"),
@@ -1572,7 +1568,7 @@ async fn set_rotation_attributes_on_hsm_key() -> KResult<()> {
     set_hsm_attribute(
         &kms,
         "hsm::0::solo",
-        Attribute::RotateName("hsm::0::solo".to_owned()),
+        Attribute::RotateName("hsm::0::solo".into()),
     )
     .await?;
     assert_eq!(

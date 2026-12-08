@@ -177,7 +177,12 @@ impl SqlSymmetricRekeyer {
         let (_, new_object, new_tags) = kms.create_symmetric_key_and_tags(&create_request)?;
 
         let new_uid = UniqueIdentifier::rotation_successor(
-            candidate.owm.attributes().rotate_name.as_deref(),
+            candidate
+                .owm
+                .attributes()
+                .rotate_name
+                .as_ref()
+                .and_then(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::value),
             candidate.owm.attributes().rotate_generation,
         );
 
@@ -431,7 +436,7 @@ mod tests {
             .to_string();
         assert_eq!(uid, keyset);
         let mut original = kms.database.retrieve_object(&uid).await?.expect("source");
-        original.attributes_mut().rotate_name = Some(uid.clone());
+        original.attributes_mut().rotate_name = Some(uid.clone().into());
         original.attributes_mut().rotate_generation = Some(0);
         kms.database
             .update_object(&uid, original.object(), original.attributes(), None)

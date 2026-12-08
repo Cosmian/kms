@@ -4,7 +4,9 @@ use cosmian_kmip::{
     kmip_0::kmip_types::State,
     kmip_2_1::{
         kmip_attributes::Attributes,
-        kmip_types::{LinkedObjectIdentifier::TextString, NameType, UniqueIdentifier},
+        kmip_types::{
+            LinkedObjectIdentifier::TextString, NameType, RotateNameType, UniqueIdentifier,
+        },
     },
 };
 use cosmian_kms_interfaces::{DestroyedFilter, FindOptions};
@@ -460,6 +462,23 @@ fn apply_attribute_conditions<P: PlaceholderTrait>(
             let name_val_bind = qb.bind_text(name.name_value.as_str());
             let name_val_eval = P::name_evaluation(P::JSON_TEXT_NAME_VALUE, &name_val_bind);
             let _ = write!(query, " AND {name_val_eval}");
+        }
+    }
+
+    // RotateName: an exact match on the value, or, for a type-only filter (KMIP 2.1 §6.1.28),
+    // any object that has a rotate name. Only `UninterpretedTextString` names are stored (URI
+    // persistence is tracked in #1650), so any other type matches nothing.
+    if let Some(rotate_name) = &attributes.rotate_name {
+        let keyword = if where_added { "AND" } else { "WHERE" };
+        where_added = true;
+        let path = P::extract_attribute_path(&["RotateName"]);
+        if rotate_name.rotate_name_type != RotateNameType::UninterpretedTextString {
+            let _ = write!(query, " {keyword} 1 = 0");
+        } else if let Some(value) = rotate_name.value() {
+            let rn_bind = qb.bind_text(value);
+            let _ = write!(query, " {keyword} {path} = {rn_bind}");
+        } else {
+            let _ = write!(query, " {keyword} {path} IS NOT NULL");
         }
     }
 
@@ -932,5 +951,110 @@ mod tests {
             filter_due_for_rotation(rows, now),
             Vec::<(String, String)>::new()
         );
+    }
+
+    #[test]
+    fn locate_query_filters_by_rotate_name_across_sql_dialects() {
+        use cosmian_kmip::kmip_2_1::kmip_types::{RotateName, RotateNameType};
+
+        use super::query_all_from_attributes;
+
+        let attrs = Attributes {
+            rotate_name: Some(RotateName::text("fixture-rotate")),
+            ..Attributes::default()
+        };
+        let opts = FindOptions {
+            limit: Some(10),
+            destroyed: DestroyedFilter::Exclude,
+            ..FindOptions::default()
+        };
+
+        let sqlite = query_from_attributes::<SqlitePlaceholder>(
+            Some(&attrs),
+            None,
+            "alice",
+            false,
+            VENDOR_ID_COSMIAN,
+            &opts,
+        );
+        assert!(
+            sqlite
+                .sql
+                .contains("json_extract(objects.attributes, '$.RotateName') ="),
+            "sqlite sql: {}",
+            sqlite.sql
+        );
+        assert!(
+            sqlite
+                .params
+                .contains(&LocateParam::Text("fixture-rotate".to_owned()))
+        );
+
+        let pg = query_all_from_attributes::<PgSqlPlaceholder>(
+            Some(&attrs),
+            None,
+            VENDOR_ID_COSMIAN,
+            &opts,
+        );
+        assert!(
+            pg.sql
+                .contains("(objects.attributes)::jsonb ->> 'RotateName' ="),
+            "postgres sql: {}",
+            pg.sql
+        );
+        assert!(
+            pg.params
+                .contains(&LocateParam::Text("fixture-rotate".to_owned()))
+        );
+
+        let mysql = query_all_from_attributes::<MySqlPlaceholder>(
+            Some(&attrs),
+            None,
+            VENDOR_ID_COSMIAN,
+            &opts,
+        );
+        assert!(
+            mysql
+                .sql
+                .contains("JSON_UNQUOTE(JSON_EXTRACT(objects.attributes, '$.RotateName')) = ?"),
+            "mysql sql: {}",
+            mysql.sql
+        );
+        assert!(
+            mysql
+                .params
+                .contains(&LocateParam::Text("fixture-rotate".to_owned()))
+        );
+
+        // Type-only filter: presence of the attribute. URI: nothing is stored with that type.
+        for (rotate_name, expected) in [
+            (
+                RotateName::type_only(RotateNameType::UninterpretedTextString),
+                "json_extract(objects.attributes, '$.RotateName') IS NOT NULL",
+            ),
+            (RotateName::type_only(RotateNameType::URI), "1 = 0"),
+            (
+                RotateName::new("fixture-rotate", RotateNameType::URI),
+                "1 = 0",
+            ),
+        ] {
+            let attrs = Attributes {
+                rotate_name: Some(rotate_name.clone()),
+                ..Attributes::default()
+            };
+            let sqlite = query_from_attributes::<SqlitePlaceholder>(
+                Some(&attrs),
+                None,
+                "alice",
+                false,
+                VENDOR_ID_COSMIAN,
+                &opts,
+            );
+            assert!(
+                sqlite.sql.contains(expected),
+                "{rotate_name:?}: sqlite sql: {}",
+                sqlite.sql
+            );
+        }
     }
 }

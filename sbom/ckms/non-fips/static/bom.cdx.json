@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:ffd50b88-931b-4720-9731-b923b5c14dac",
+  "serialNumber": "urn:uuid:22a3b1b2-d72a-4ad3-9451-ae9c9f711e5b",
   "metadata": {
-    "timestamp": "2026-12-07T01:30:35.856300+00:00",
+    "timestamp": "2026-12-08T01:24:10.749093+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,7 +24,7 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/y1p0lw66qnpkli0qnkz59q2ya5whzx6a-cosmian-kms-cli-5.30.0.drv",
+      "bom-ref": "/nix/store/l4gr6mypbay6rkd3k4wxmlz109hhjnsw-cosmian-kms-cli-5.30.0.drv",
       "name": "cosmian-kms-cli",
       "version": "5.30.0",
       "purl": "pkg:nix/cosmian-kms-cli@5.30.0",
@@ -32,11 +32,11 @@
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/7k76xhpk1vb0k3286b737pc0rv7mxjdv-cosmian-kms-cli-5.30.0"
+          "value": "/nix/store/a9cngsy53329mp4jw1pk1vqwzbn4366c-cosmian-kms-cli-5.30.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/y1p0lw66qnpkli0qnkz59q2ya5whzx6a-cosmian-kms-cli-5.30.0.drv"
+          "value": "/nix/store/l4gr6mypbay6rkd3k4wxmlz109hhjnsw-cosmian-kms-cli-5.30.0.drv"
         }
       ]
     },
@@ -15824,10 +15824,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/serde_json@1.0.154",
+      "bom-ref": "pkg:cargo/serde_json@1.0.157",
       "name": "serde_json",
-      "version": "1.0.154",
-      "purl": "pkg:cargo/serde_json@1.0.154",
+      "version": "1.0.157",
+      "purl": "pkg:cargo/serde_json@1.0.157",
       "description": "A JSON serialization file format",
       "licenses": [
         {
@@ -15846,7 +15846,7 @@
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:serde_json:serde_json:1.0.154:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:serde_json:serde_json:1.0.157:*:*:*:*:*:*:*",
       "group": "serde_json",
       "supplier": {
         "name": "serde_json"
@@ -27236,7 +27236,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/y1p0lw66qnpkli0qnkz59q2ya5whzx6a-cosmian-kms-cli-5.30.0.drv"
+      "ref": "/nix/store/l4gr6mypbay6rkd3k4wxmlz109hhjnsw-cosmian-kms-cli-5.30.0.drv"
     }
   ],
   "vulnerabilities": []

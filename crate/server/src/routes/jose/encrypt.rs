@@ -197,7 +197,10 @@ async fn encrypt_rsa_oaep(
                     ))
                     .await
                     .map_err(CryptoApiError::from)?;
-                    let pkey = kmip_public_key_to_openssl(pub_owm.object()).map_err(|e| {
+                    let object = Box::pin(kms.get_readable(pub_owm.id(), pub_owm.object(), user))
+                        .await
+                        .map_err(CryptoApiError::from)?;
+                    let pkey = kmip_public_key_to_openssl(&object).map_err(|e| {
                         CryptoApiError::CryptoFailure(format!(
                             "RSA-OAEP encrypt: failed to load public key: {e}"
                         ))
@@ -205,7 +208,10 @@ async fn encrypt_rsa_oaep(
                     (pkey, can_wrap(pub_owm.attributes()))
                 } else {
                     // No linked public key (e.g. imported private key) — extract from private key
-                    let priv_pkey = kmip_private_key_to_openssl(owm.object()).map_err(|e| {
+                    let object = Box::pin(kms.get_readable(owm.id(), owm.object(), user))
+                        .await
+                        .map_err(CryptoApiError::from)?;
+                    let priv_pkey = kmip_private_key_to_openssl(&object).map_err(|e| {
                         CryptoApiError::CryptoFailure(format!(
                             "RSA-OAEP encrypt: failed to load private key: {e}"
                         ))
@@ -230,7 +236,10 @@ async fn encrypt_rsa_oaep(
                 .attributes()
                 .get_link(LinkType::PrivateKeyLink)
                 .map(|l| l.to_string());
-            let pkey = kmip_public_key_to_openssl(owm.object()).map_err(|e| {
+            let object = Box::pin(kms.get_readable(owm.id(), owm.object(), user))
+                .await
+                .map_err(CryptoApiError::from)?;
+            let pkey = kmip_public_key_to_openssl(&object).map_err(|e| {
                 CryptoApiError::CryptoFailure(format!(
                     "RSA-OAEP encrypt: failed to load public key: {e}"
                 ))
@@ -379,13 +388,9 @@ pub(crate) async fn cek_from_kms_key(
             "CEK key '{cek_kid}' is not extractable."
         )));
     }
-    let object = if owm.object().is_wrapped() {
-        Box::pin(kms.get_unwrapped(owm.id(), owm.object(), user))
-            .await
-            .map_err(CryptoApiError::from)?
-    } else {
-        owm.object().clone()
-    };
+    let object = Box::pin(kms.get_readable(owm.id(), owm.object(), user))
+        .await
+        .map_err(CryptoApiError::from)?;
 
     let expected_len = super::cek_size_bytes(enc);
     let bad_key = || {
