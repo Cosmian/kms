@@ -71,8 +71,9 @@ Limits of the packet layer, to check before importing an older or unusual `GnuPG
   Time does not verify (revocations are always honoured).
 - RSA keys must have at most 16384 bits. `Encrypt` and `Sign` also need at least 2048 bits; older, smaller keys
   can still verify signatures and decrypt existing messages. `Sign` refuses a revoked or expired certificate.
-- Certificate checks are bounded: per User ID or subkey, at most 8 signatures by the primary key of each kind
-  are examined (at most 16 User IDs and 2 embedded back-signatures per binding).
+- Certificate checks are bounded: per User ID or subkey, only the 8 newest signatures (by creation time) by the
+  primary key of each kind are examined, so a key whose expiry was extended many times keeps its latest
+  self-signature or binding (at most 16 User IDs and 2 embedded back-signatures per binding).
 - `Decrypt` returns one error for every failure before the message is authenticated (no matching key, wrong
   key, corrupted data), so a caller cannot tell which step failed.
 
