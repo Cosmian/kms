@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:613f6ffd-bf4c-41bf-9e7d-1e419a37787b",
+  "serialNumber": "urn:uuid:da54a5cf-7112-47cd-8645-1e9dc3663ab0",
   "metadata": {
-    "timestamp": "2026-12-07T01:25:13.978745+00:00",
+    "timestamp": "2026-12-08T01:19:31.856357+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,7 +24,7 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/cpaw5p94vi6ln4hhpj4n27b2i6a8bx2a-cosmian-kms-server-5.30.0.drv",
+      "bom-ref": "/nix/store/q1hkaviw6d02zyl9rkz6by2pxcyfjc5n-cosmian-kms-server-5.30.0.drv",
       "name": "cosmian-kms-server",
       "version": "5.30.0",
       "purl": "pkg:nix/cosmian-kms-server@5.30.0",
@@ -32,11 +32,11 @@
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/k5d53cxbsffvniwjlc82hhj106jv5ss3-cosmian-kms-server-5.30.0"
+          "value": "/nix/store/fcmh73dqd1lpsr1ir92xf76ix00b8fv5-cosmian-kms-server-5.30.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/cpaw5p94vi6ln4hhpj4n27b2i6a8bx2a-cosmian-kms-server-5.30.0.drv"
+          "value": "/nix/store/q1hkaviw6d02zyl9rkz6by2pxcyfjc5n-cosmian-kms-server-5.30.0.drv"
         }
       ]
     },
@@ -15972,10 +15972,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/serde_json@1.0.154",
+      "bom-ref": "pkg:cargo/serde_json@1.0.157",
       "name": "serde_json",
-      "version": "1.0.154",
-      "purl": "pkg:cargo/serde_json@1.0.154",
+      "version": "1.0.157",
+      "purl": "pkg:cargo/serde_json@1.0.157",
       "description": "A JSON serialization file format",
       "licenses": [
         {
@@ -15994,7 +15994,7 @@
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:serde_json:serde_json:1.0.154:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:serde_json:serde_json:1.0.157:*:*:*:*:*:*:*",
       "group": "serde_json",
       "supplier": {
         "name": "serde_json"
@@ -27384,7 +27384,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/cpaw5p94vi6ln4hhpj4n27b2i6a8bx2a-cosmian-kms-server-5.30.0.drv",
+      "ref": "/nix/store/q1hkaviw6d02zyl9rkz6by2pxcyfjc5n-cosmian-kms-server-5.30.0.drv",
       "dependsOn": [
         "/nix/store/xrg3rjy1s95lpqz413vkihxvcyccam0q-openssl-3.6.5.drv"
       ]
