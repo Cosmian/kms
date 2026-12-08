@@ -8,26 +8,6 @@ nav:
           - Anonymization: use_cases/anonymization.md
       - HSM Support:
           - Introduction: hsm_support/introduction/index.md
-          - HSM keys & operations:
-              - Overview: hsm_support/hsm_operations.md
-              - HSM key authorization: hsm_support/hsm_authorization.md
-              - HSM KMIP operations: hsm_support/hsm_kmip_operations.md
-              - PKCS#11 compatibility: hsm_support/hsm_pkcs11_compatibility.md
-              - AES-GCM IVs and HSM FIPS mode: hsm_support/hsm_aes_gcm_iv.md
-          - Protecting KMS keys with an HSM key:
-              - Overview: hsm_support/hsm_wrapping.md
-              - Symmetric KEK: hsm_support/hsm_wrapped_keys.md
-              - RSA KEK: hsm_support/hsm_rsa_kek.md
-              - ECDH KEK: hsm_support/hsm_ecdh_kek.md
-          - The unwrapped objects cache: hsm_support/hsm_unwrapped_cache.md
-          - HSM Key Rotation:
-              - Overview: kmip_support/key_rotation/hsm.md
-              - How to rotate HSM keys: kmip_support/key_rotation/hsm_keysets_how_to.md
-              - HSM keysets reference: kmip_support/key_rotation/hsm_keysets_reference.md
-              - HSM keysets explained: kmip_support/key_rotation/hsm_keysets_explanation.md
-          - HSM key labeling & tagging: hsm_support/tagging.md
-          - Multi-HSM support: hsm_support/multi_hsm.md
-          - Algorithm support by model: hsm_support/algorithm_support.md
           - Supported models:
               - Thales Luna:
                   - Overview: hsm_support/luna.md
@@ -43,6 +23,26 @@ nav:
               - SoftHSMv2: hsm_support/softhsm2.md
               - Kryoptic: hsm_support/kryoptic.md
               - Other HSMs: hsm_support/other_hsms.md
+          - Algorithm support by model: hsm_support/algorithm_support.md
+          - Multi-HSM support: hsm_support/multi_hsm.md
+          - HSM keys & operations:
+              - Overview: hsm_support/hsm_operations.md
+              - HSM key authorization: hsm_support/hsm_authorization.md
+              - HSM KMIP operations: hsm_support/hsm_kmip_operations.md
+              - PKCS#11 compatibility: hsm_support/hsm_pkcs11_compatibility.md
+              - AES-GCM IVs and HSM FIPS mode: hsm_support/hsm_aes_gcm_iv.md
+          - HSM key labeling & tagging: hsm_support/tagging.md
+          - Protecting KMS keys with an HSM key:
+              - Overview: hsm_support/hsm_wrapping.md
+              - Symmetric KEK: hsm_support/hsm_wrapped_keys.md
+              - RSA KEK: hsm_support/hsm_rsa_kek.md
+              - ECDH KEK: hsm_support/hsm_ecdh_kek.md
+          - The unwrapped objects cache: hsm_support/hsm_unwrapped_cache.md
+          - HSM Key Rotation:
+              - Overview: kmip_support/key_rotation/hsm.md
+              - How to rotate HSM keys: kmip_support/key_rotation/hsm_keysets_how_to.md
+              - HSM keysets reference: kmip_support/key_rotation/hsm_keysets_reference.md
+              - HSM keysets explained: kmip_support/key_rotation/hsm_keysets_explanation.md
       - KMIP Support:
           - Introduction: kmip_support/introduction/index.md
           - KMIP support summary: kmip_support/support.md
