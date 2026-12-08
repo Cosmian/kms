@@ -1,4 +1,4 @@
-# HSM KMIP operations
+# KMIP operations on HSM keys
 
 Some KMIP operations can be performed directly via the KMS server API on the HSM keys.
 

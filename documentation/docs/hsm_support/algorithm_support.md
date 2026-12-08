@@ -1,4 +1,4 @@
-# HSM algorithm support by model
+# Algorithms supported by each HSM model
 
 This page compares PKCS#11 algorithm and capability coverage across the HSM models natively
 integrated by Eviden KMS: **SoftHSM2**, **Kryoptic**, **Proteccio**, **Crypt2Pay**, **Utimaco**,
@@ -124,9 +124,9 @@ Legend:
 ## Key wrapping and key agreement
 
 These mechanisms move a key out of, or protect a key with, the HSM: the export of a sensitive HSM
-key by `C_WrapKey` ([HSM keys & operations](hsm_kmip_operations.md#get---export)), a software AES or
+key by `C_WrapKey` ([KMIP operations on HSM keys](hsm_kmip_operations.md#get---export)), a software AES or
 RSA key wrapped by an HSM key encryption key, and the `ecdh-aes-key-wrap` key encryption key
-(see [ECDH KEK](hsm_ecdh_kek.md)).
+(see [EC key encryption key (ECDH)](hsm_ecdh_kek.md)).
 `wrap_key_through_hsm_trait` (`crate/hsm/base_hsm/src/tests_shared.rs`) wraps an extractable AES-256 key with every
 mechanism the slot offers and opens the result.
 
@@ -197,7 +197,7 @@ HSM-generated IV in FIPS builds. An HSM running in FIPS mode refuses a caller-su
 (`CKR_ACTION_PROHIBITED`), so it requires the FIPS build of the KMS. A library that ignores the IV buffer
 is refused, never used with a zero nonce. Use
 `key_encryption_key_wrapping_algorithm = "aes-key-wrap-padding"` (see
-[HSM operations](hsm_wrapping.md#choosing-the-wrapping-algorithm)) on an HSM that generates
+[Choosing the wrapping algorithm](hsm_wrapping.md#choosing-the-wrapping-algorithm)) on an HSM that generates
 no GCM IV.
 
 ## Methodology
@@ -242,10 +242,10 @@ no GCM IV.
 
 ## See also
 
-- [HSM keys & operations](hsm_operations.md) — HSM keys, HSM admins, and the pages on [authorization](hsm_authorization.md),
-  [wrapped keys](hsm_wrapping.md), [KMIP operations](hsm_kmip_operations.md) and [PKCS#11 compatibility](hsm_pkcs11_compatibility.md): KMIP-operation-level mechanism documentation
+- [Keys stored in the HSM](hsm_operations.md) — HSM keys, HSM admins, and the pages on [authorization](hsm_authorization.md),
+  [wrapped keys](hsm_wrapping.md), [KMIP operations on HSM keys](hsm_kmip_operations.md) and [PKCS#11 v2.40 and v3.0 compatibility](hsm_pkcs11_compatibility.md): KMIP-operation-level mechanism documentation
   (message sizes, CLI examples, delegation details).
-- [Multi-HSM support](multi_hsm.md) — platform support matrix and multi-instance configuration.
+- [Connecting several HSMs](multi_hsm.md) — platform support matrix and multi-instance configuration.
 - [SoftHSM2 setup](softhsm2.md) · [Kryoptic setup](kryoptic.md) · [Proteccio setup](proteccio.md) ·
   [Crypt2Pay setup](crypt2pay.md) · [Utimaco setup](utimaco.md) ·
   [AWS CloudHSM setup](aws_cloudhsm.md) · [GCP Cloud HSM setup](gcp_cloud_hsm.md) ·

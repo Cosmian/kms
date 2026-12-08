@@ -1,4 +1,6 @@
-# AES-GCM IVs, PKCS#11 versions and HSM FIPS mode
+# AES-GCM IVs with HSM keys
+
+This page covers who generates the IV of an AES-GCM encryption with an HSM AES key, depending on the KMS build (FIPS or not), the HSM capability profile and the HSM FIPS mode.
 
 This page explains how the KMS obtains AES-GCM IVs from an HSM key. It applies when
 `key_encryption_key_wrapping_algorithm = "aes-gcm"` (see

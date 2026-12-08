@@ -81,7 +81,7 @@ The `hsm-slot` and `hsm-password` parameters are the PKCS#11 slot id and CU logi
 
 ## Verify with ckms
 
-Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in your partition, encrypt and decrypt a small file with it, then destroy it. Replace `<slot_id>` with the slot id used in `hsm_slot`. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM operations](hsm_operations.md#hsm-admin)). AES-GCM uses an HSM-generated IV on this HSM, so do not pass `--nonce`.
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in your partition, encrypt and decrypt a small file with it, then destroy it. Replace `<slot_id>` with the slot id used in `hsm_slot`. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM admin](hsm_operations.md#hsm-admin)). AES-GCM uses an HSM-generated IV on this HSM, so do not pass `--nonce`.
 
 ```shell
 echo 'ckms HSM check' > verify.txt
@@ -94,7 +94,7 @@ ckms sym keys destroy --key-id hsm::<slot_id>::verify
 
 ## Capabilities and limits
 
-The vendor library is a PKCS#11 v2.40 library, so the KMS adapts as follows (see [Algorithm support by model](algorithm_support.md) for the full matrix):
+The vendor library is a PKCS#11 v2.40 library, so the KMS adapts as follows (see [Algorithms supported by each HSM model](algorithm_support.md) for the full matrix):
 
 - AES-GCM uses classic `C_EncryptInit` with an HSM-generated IV; caller-supplied IVs and the PKCS#11 v3.0 message-based functions are not available.
 - The firmware does not store `CKA_START_DATE` / `CKA_END_DATE`, so [HSM key auto-rotation](../kmip_support/key_rotation/hsm_keysets_reference.md#hsm-model-support) is unavailable: the `x-rotate-interval` attribute is rejected.

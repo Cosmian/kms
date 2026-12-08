@@ -1,4 +1,4 @@
-# HSM key labeling & tag-based location
+# HSM key labels and tags
 
 Eviden KMS supports storing, discovering, and managing keys directly on Hardware Security Modules (HSMs) via PKCS#11.
 To enable key organization, lifecycle management, and discovery across hardware tokens without relying on external databases,

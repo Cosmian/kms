@@ -15,7 +15,7 @@ Two of these attributes are freely writable and fit the need:
 
 Keeping the state on the token means the HSM is the single source of truth. A KMS node that starts against the HSM, or a second node sharing it, finds every keyset by scanning the slot; nothing can drift between a database and the token, and losing the KMS database does not lose the keyset structure. The cost is a slot scan to resolve a keyset, which the server caches for two seconds (see [RotateNameCache](../../configuration/object-cache.md#rotatenamecache)).
 
-The same `CKA_LABEL` also carries the key's tags; the keyset label is stored inside the tag envelope, so both survive a rotation (see [HSM key labeling & tagging](../../hsm_support/tagging.md)).
+The same `CKA_LABEL` also carries the key's tags; the keyset label is stored inside the tag envelope, so both survive a rotation (see [HSM key labels and tags](../../hsm_support/tagging.md)).
 
 ## Why the keyset name is the full base UID
 

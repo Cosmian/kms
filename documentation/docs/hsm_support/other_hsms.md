@@ -1,4 +1,4 @@
-# Other HSMs
+# Other PKCS#11 HSMs
 
 Integration of other HSMs is supported on **Linux (x86_64)**.
 
@@ -65,7 +65,7 @@ These options can be repeated to configure multiple slots.
 
 ## Verify with ckms
 
-Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in slot 0, encrypt and decrypt a small file with it, then destroy it. Replace `0` with your slot number. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM operations](hsm_operations.md#hsm-admin)). Your HSM must support AES-GCM; if it does not, the encrypt step fails and only the create and destroy commands apply.
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in slot 0, encrypt and decrypt a small file with it, then destroy it. Replace `0` with your slot number. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM admin](hsm_operations.md#hsm-admin)). Your HSM must support AES-GCM; if it does not, the encrypt step fails and only the create and destroy commands apply.
 
 ```shell
 echo 'ckms HSM check' > verify.txt

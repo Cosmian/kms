@@ -1,4 +1,4 @@
-# HSM key authorization model
+# Who can manage and use HSM keys
 
 HSM keys follow a stricter permission model than regular KMS keys. The key principles are:
 

@@ -6,18 +6,24 @@ This provides the best of both worlds: the security of an HSM at rest and the sc
 
 The Eviden KMS natively integrates with
 the [Thales Luna Network HSM](../luna.md),
-the [Proteccio](https://eviden.com/solutions/digital-security/data-encryption/trustway-proteccio-nethsm/),
+the [Proteccio](../proteccio.md),
 the [Crypt2pay](../crypt2pay.md),
-the [Utimaco general purpose](https://utimaco.com/),
-the [Smartcard HSM](https://www.smartcard-hsm.com/features.html),
-the [Kryoptic PKCS#11 v3.0 software token](https://github.com/latchset/kryoptic),
+the [Utimaco general purpose](../utimaco.md),
+the [Smartcard HSM](../sc_hsm.md),
+the [Kryoptic PKCS#11 v3.0 software token](../kryoptic.md),
 the [Idemia SPHERE](../idemia_sphere.md),
-the [AWS CloudHSM](https://aws.amazon.com/cloudhsm/),
+the [AWS CloudHSM](../aws_cloudhsm.md),
 the [GCP Cloud HSM](../gcp_cloud_hsm.md),
 the [Azure Cloud HSM](../azure_cloud_hsm.md),
-and any HSM that has a standard PKCS#11 interface such as [SoftHSMv2](https://github.com/softhsm/SoftHSMv2).
+and [any HSM that has a standard PKCS#11 interface](../other_hsms.md) such as [SoftHSMv2](../softhsm2.md).
 
 ![Applications use the scalable KMS; keys at rest stay wrapped by the HSM](diagrams/index_overview.svg)
+
+## What the KMS does with an HSM
+
+- **Connecting an HSM**: the setup page of your model (list above), the [algorithms supported by each HSM model](../algorithm_support.md), [PKCS#11 v2.40 and v3.0 compatibility](../hsm_pkcs11_compatibility.md) and [connecting several HSMs](../multi_hsm.md).
+- **Keys stored in the HSM**: create, authorize, use, tag and rotate keys that never leave the HSM; see [Keys stored in the HSM](../hsm_operations.md).
+- **Protecting KMS keys with an HSM key**: keep the keys of the KMS database wrapped by an HSM key; see [Protecting KMS keys with an HSM key](../hsm_wrapping.md).
 
 ## Integration Workflow
 
@@ -48,7 +54,7 @@ KMS keys are stored in the KMS database in a wrapped form, and the wrapping key 
 provides an additional layer of security for the keys stored in the KMS, since the keys stored in the HSM are protected
 by the HSM's hardware security mechanisms, and benefit from the HSM certifications.
 
-#### At Runtime
+### At Runtime
 
 Encryption and decryption requests from applications are processed by the KMS, which first unwraps
 the keys stored in the KMS database using the keys stored in the HSM. Contrary to the HSM, the KMS is a highly

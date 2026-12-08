@@ -1,4 +1,4 @@
-# HSM Key Rotation
+# Rotating HSM keys
 
 Eviden KMS rotates keys that reside on a PKCS#11 HSM (Utimaco, Proteccio, Thales Luna, SoftHSM2, …) the same way it rotates database keys: manually with `Re-Key` (AES keys) and `Re-Key Key Pair` (RSA and EC key pairs), and on a schedule with the auto-rotation scheduler. The generations of a key form an **HSM keyset** addressed by the key's base UID `hsm::<model>::<slot>::<key_id>`; generation N is `hsm::<model>::<slot>::<key_id>@N`.
 

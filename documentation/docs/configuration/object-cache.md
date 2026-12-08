@@ -344,8 +344,8 @@ or CLI flags:
 | `object_cache_max_size` | `--cache-max-size` | 1000 | Max entries in ObjectCache before LRU eviction |
 | `object_cache_max_age` | `--cache-max-age` | 15 s | Time-to-idle: entry evicted after this idle period (seconds) |
 | `unwrapped_cache_max_size` | `--unwrapped-cache-max-size` | 1000 | Max entries in UnwrappedCache |
-| `unwrapped_cache_max_age` | `--unwrapped-cache-max-age` | 15 s | Time-to-idle for UnwrappedCache entries (seconds) |
-| `unwrapped_cache_max_ttl` | `--unwrapped-cache-max-ttl` | *(none)* | **Absolute** time-to-live ceiling (seconds). When set, every entry is evicted at `min(TTI, TTL)` regardless of access frequency. See [Security considerations](#security-considerations). |
+| `unwrapped_cache_max_age` | `--unwrapped-cache-max-age` | 15 min | Time-to-idle for UnwrappedCache entries (minutes) |
+| `unwrapped_cache_max_ttl` | `--unwrapped-cache-max-ttl` | *(none)* | **Absolute** time-to-live ceiling (minutes). When set, every entry is evicted at `min(TTI, TTL)` regardless of access frequency. See [Security considerations](#security-considerations). |
 | `disable_unwrapped_cache` | `--disable-unwrapped-cache` | `false` | Completely bypass the UnwrappedCache. Every operation performs a full KEK unwrap. See [Disabling the UnwrappedCache](#disabling-the-unwrappedcache). |
 
 > **TTL vs TTI**: `max_age` (time-to-idle) resets on every cache hit. A frequently

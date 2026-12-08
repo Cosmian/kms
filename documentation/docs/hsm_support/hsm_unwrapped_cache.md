@@ -7,7 +7,7 @@ The KMS keeps the clear form of the objects it had to unwrap in a memory cache, 
 ## What the cache holds
 
 - **Objects stored wrapped in the database.** When a wrapped object is fetched from the database (an object wrapped with `--wrapping-key-id`, or with the server [`key_encryption_key`](hsm_wrapping.md#the-server-key-encryption-key)), it is unwrapped and stored in the cache. Further requests on the same object use the clear object from the cache until its entry expires. With an HSM key as wrapping key, a hit avoids one HSM call (`C_Decrypt` or the unwrap of the [RSA](hsm_rsa_kek.md) and [ECDH](hsm_ecdh_kek.md) key encryption keys).
-- **Sensitive HSM AES keys fetched through `hsm_transport_key`.** When [`hsm_transport_key`](hsm_wrapping.md#using-hsm-aes-keys-in-the-kms-hsm_transport_key) is set, the KMS asks the HSM for a wrapped copy of a sensitive AES key once, unwraps it and keeps the clear key here, in memory only. The next Encrypt and Decrypt on that key run in the KMS without calling the HSM. Nothing is added to the database.
+- **Sensitive HSM AES keys fetched through `hsm_transport_key`.** When [`hsm_transport_key`](hsm_transport_key.md) is set, the KMS asks the HSM for a wrapped copy of a sensitive AES key once, unwraps it and keeps the clear key here, in memory only. The next Encrypt and Decrypt on that key run in the KMS without calling the HSM. Nothing is added to the database.
 
 Each entry is tied to a fingerprint of the wrapped object it comes from: when the wrapped object changes in the database, the entry is no longer served. When an entry is evicted, its key material is zeroized.
 

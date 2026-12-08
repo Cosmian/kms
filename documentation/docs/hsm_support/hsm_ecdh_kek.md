@@ -1,4 +1,4 @@
-# ECDH KEK
+# EC key encryption key (ECDH)
 
 `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` with an HSM EC P-384 key encryption key (KEK) keeps both the key material of each stored key and the value `T` that wraps it off the KMS-HSM channel: neither crosses it in clear. It replaces the C_Encrypt/C_Decrypt protection of [Protecting KMS keys with an HSM key](hsm_wrapping.md#choosing-the-wrapping-algorithm), where the key material, or an RSA-protected random value, travels to the HSM.
 
@@ -39,7 +39,7 @@ The key names follow the [tagging convention](tagging.md): `kek` is the private 
 | Wrapping algorithm | `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"`; the server refuses to start with a key encryption key that is not an HSM key |
 | HSM mechanisms | `CKM_ECDH1_DERIVE` with `CKD_SHA256_KDF`, a derived AES key that may be extractable (`CKA_EXTRACTABLE` true), and `CKM_AES_KEY_WRAP` |
 
-The mechanisms are the ones in [Algorithm support by model](algorithm_support.md#key-wrapping-and-key-agreement): the scheme passes the tests on the real Crypt2Pay HSM (FIPS and non-FIPS builds) and on Kryoptic, and fails on SoftHSM2, whose `C_DeriveKey` returns `CKR_MECHANISM_PARAM_INVALID`. Other models are untested. The Crypt2Pay result was obtained with a P-256 key encryption key, before the move to P-384.
+The mechanisms are the ones in [Algorithms supported by each HSM model](algorithm_support.md#key-wrapping-and-key-agreement): the scheme passes the tests on the real Crypt2Pay HSM (FIPS and non-FIPS builds) and on Kryoptic, and fails on SoftHSM2, whose `C_DeriveKey` returns `CKR_MECHANISM_PARAM_INVALID`. Other models are untested. The Crypt2Pay result was obtained with a P-256 key encryption key, before the move to P-384.
 
 ## Set it up
 
