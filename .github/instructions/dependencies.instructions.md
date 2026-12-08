@@ -15,7 +15,7 @@ crate, package, module, base image, action and installer as untrusted code.
 
 ## 1. All ecosystems
 
-- [ ] Reuse first: the standard library, an existing `[workspace.dependencies]` entry of the root `Cargo.toml`, a package already in `ui/package.json`, or a helper of `.mise/lib/common.sh`. Add a dependency only when none of them does the job.
+- [ ] Reuse first, before writing new code: search the workspace (the standard library, an existing `[workspace.dependencies]` entry of the root `Cargo.toml`, a package already in `ui/package.json`, a helper of `.mise/lib/common.sh`), then existing locked dependencies, then maintained open-source packages. Add a dependency only when none of them does the job; a newly found package is adopted only after the vetting below.
 - [ ] Depend on a released version from the official registry (crates.io, npm, PyPI, the Go module proxy, the image's registry, a GitHub release asset). Never a git branch or URL dependency, a fork, `latest` or `*`.
 - [ ] Bump only what the task needs (`cargo update -p <crate> --precise <version>`, `pnpm update <pkg>`). A whole-tree update (`cargo update`, `pnpm update`, `go get -u ./...`) is its own reviewed PR.
 - [ ] Never pipe a download into an interpreter (`curl … | sh`, `wget … | bash`).

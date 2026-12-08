@@ -219,6 +219,10 @@ pub enum KeyWrapAlgorithm {
     AesKeyWrap,
     /// `CKM_AES_KEY_WRAP_KWP` (RFC 5649)
     AesKeyWrapPad,
+    /// `CKM_ECDH_AES_KEY_WRAP` (PKCS#11 3.0) under an EC public key: an ephemeral key on its curve,
+    /// ECDH, ANSI X9.63 SHA-256 KDF without `SharedInfo`, then AES-256 KWP (RFC 5649). The HSM
+    /// returns the uncompressed SEC1 point of the ephemeral key followed by the KWP output.
+    EcdhAesKeyWrapSha256,
 }
 
 impl KeyWrapAlgorithm {
@@ -306,6 +310,11 @@ impl KeyWrapAlgorithm {
             Self::RsaAesKeyWrapSha256 => rsa(PaddingMethod::None, HashingAlgorithm::SHA256),
             Self::AesKeyWrap => aes(BlockCipherMode::NISTKeyWrap),
             Self::AesKeyWrapPad => aes(BlockCipherMode::AESKeyWrapPadding),
+            Self::EcdhAesKeyWrapSha256 => CryptographicParameters {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::ECDH),
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..Default::default()
+            },
         }
     }
 }
@@ -814,11 +823,11 @@ pub struct EncryptedContent {
 /// ECDH-derived key: see [`CryptoOracle::rewrap_under_ecdh`].
 #[derive(Debug, Clone, Copy)]
 pub struct EcdhRewrap<'a> {
-    /// Uncompressed SEC1 point `e_pk` of the wrap-time ephemeral P-256 key, stored with the object.
+    /// Uncompressed SEC1 point `e_pk` of the wrap-time ephemeral P-384 key, stored with the object.
     pub encapsulated_point: &'a [u8],
     /// `SharedInfo` of the X9.63 SHA-256 KDF that derives the wrapping value from `encapsulated_point`.
     pub encapsulation_info: &'a [u8],
-    /// Uncompressed SEC1 point of the requester's ephemeral P-256 key for this unwrap.
+    /// Uncompressed SEC1 point of the requester's ephemeral P-384 key for this unwrap.
     pub peer_point: &'a [u8],
     /// `SharedInfo` of the KDF deriving the key that wraps the value on its way back (a fixed
     /// 32-byte hash: HSMs may cap the `SharedInfo` length).
@@ -833,7 +842,7 @@ pub struct RsaOaepRewrap<'a> {
     pub wrapped: &'a [u8],
     /// `true`: OAEP with SHA-256 and MGF1-SHA-256; `false`: SHA-1 and MGF1-SHA-1.
     pub oaep_sha256: bool,
-    /// Uncompressed SEC1 point of the requester's ephemeral P-256 key.
+    /// Uncompressed SEC1 point of the requester's ephemeral P-384 key.
     pub peer_point: &'a [u8],
     /// `SharedInfo` of the ANSI X9.63 SHA-256 KDF (a fixed 32-byte hash).
     pub shared_info: &'a [u8],
@@ -886,7 +895,8 @@ pub trait CryptoOracle: Send + Sync {
     /// `C_WrapKey` of the key `uid` under the key `wrapping_key_id` with the mechanism `algorithm`:
     /// the wrapped key never leaves the HSM in clear. `wrapping_key_id` is either an HSM UID of
     /// this oracle on the same slot as `uid`, or a KMS UID that the HSM holds as a trusted copy
-    /// (`CKA_ID` or `CKA_LABEL`).
+    /// (`CKA_ID` or `CKA_LABEL`). A wrapping key absent from the slot of `uid` gives
+    /// [`InterfaceError::ItemNotFound`].
     async fn wrap_key(
         &self,
         _uid: &str,

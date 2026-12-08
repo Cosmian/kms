@@ -1,6 +1,6 @@
 # ECDH KEK
 
-`key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` with an HSM EC P-256 key encryption key (KEK) keeps both the key material of each stored key and the value `T` that wraps it off the KMS-HSM channel: neither crosses it in clear. It replaces the C_Encrypt/C_Decrypt protection of [Protecting KMS keys with an HSM key](hsm_wrapping.md#choosing-the-wrapping-algorithm), where the key material, or an RSA-protected random value, travels to the HSM.
+`key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` with an HSM EC P-384 key encryption key (KEK) keeps both the key material of each stored key and the value `T` that wraps it off the KMS-HSM channel: neither crosses it in clear. It replaces the C_Encrypt/C_Decrypt protection of [Protecting KMS keys with an HSM key](hsm_wrapping.md#choosing-the-wrapping-algorithm), where the key material, or an RSA-protected random value, travels to the HSM.
 
 ![ECDH key encryption key: where each value lives, what crosses the channel](diagrams/hsm_ecdh_kek_overview.svg)
 
@@ -35,11 +35,11 @@ The key names follow the [tagging convention](tagging.md): `kek` is the private 
 
 | Requirement | Detail |
 | --- | --- |
-| Key encryption key | An HSM EC P-256 private key with `CKA_DERIVE` (`key_encryption_key = "hsm::<slot>::<id>"`), and its public key `<id>_pk` |
+| Key encryption key | An HSM EC P-384 private key with `CKA_DERIVE` (`key_encryption_key = "hsm::<slot>::<id>"`), and its public key `<id>_pk` |
 | Wrapping algorithm | `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"`; the server refuses to start with a key encryption key that is not an HSM key |
 | HSM mechanisms | `CKM_ECDH1_DERIVE` with `CKD_SHA256_KDF`, a derived AES key that may be extractable (`CKA_EXTRACTABLE` true), and `CKM_AES_KEY_WRAP` |
 
-The mechanisms are the ones in [Algorithm support by model](algorithm_support.md#key-wrapping-and-key-agreement): the scheme passes the tests on the real Crypt2Pay HSM (FIPS and non-FIPS builds) and on Kryoptic, and fails on SoftHSM2, whose `C_DeriveKey` returns `CKR_MECHANISM_PARAM_INVALID`. Other models are untested.
+The mechanisms are the ones in [Algorithm support by model](algorithm_support.md#key-wrapping-and-key-agreement): the scheme passes the tests on the real Crypt2Pay HSM (FIPS and non-FIPS builds) and on Kryoptic, and fails on SoftHSM2, whose `C_DeriveKey` returns `CKR_MECHANISM_PARAM_INVALID`. Other models are untested. The Crypt2Pay result was obtained with a P-256 key encryption key, before the move to P-384.
 
 ## Set it up
 
@@ -52,7 +52,7 @@ The setup creates the key pair, then restarts the server with the settings:
    `C_DeriveKey` requires.
 
     ```shell
-    ckms ec keys create --curve nist-p256 --usage key-agreement --sensitive true hsm::<slot>::kek
+    ckms ec keys create --curve nist-p384 --usage key-agreement --sensitive true hsm::<slot>::kek
     ```
 
 2. Restart the KMS with the settings. The pair created above is `kek` / `kek_pk`:
@@ -98,7 +98,7 @@ Both KEKs must be usable by the server during the pass: the previous one to unwr
 
 Renewing the EC key is a migration to a new EC key. The new key must have a **new UID**: the KEK UID and public point are bound into every wrapped row, so a new key under the same UID makes every stored object unreadable.
 
-1. Create the new pair as described in [Set it up](#set-it-up): `ckms ec keys create --curve nist-p256 --usage key-agreement --sensitive true hsm::<slot>::kek_2`.
+1. Create the new pair as described in [Set it up](#set-it-up): `ckms ec keys create --curve nist-p384 --usage key-agreement --sensitive true hsm::<slot>::kek_2`.
 2. Stop **every** replica.
 3. Restart with `key_encryption_key = "hsm::<slot>::kek_2"`, keeping `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"`. `previous_key_encryption_key = "hsm::<slot>::kek"` is optional once this version has run on the database.
 4. After a start that logs `re-wrapped N stored objects from the previous key encryption key hsm::<slot>::kek (0 failed)`, the old pair (`kek`, `kek_pk`) is no longer used. Remove `previous_key_encryption_key` and destroy the old HSM keys.
@@ -126,8 +126,8 @@ Only a cache miss calls the HSM; operations on a cached key are local. Keep the 
 
 | Situation | Behavior |
 | --- | --- |
-| `ecdh-aes-key-wrap` with a key encryption key that is not an HSM key | The server refuses to start: `requires an HSM EC P-256 key_encryption_key` |
-| The key is not P-256, has no `CKA_DERIVE`, or the HSM lacks a mechanism | The startup round trip fails and the server refuses to start; the message lists what the key and the HSM must provide |
+| `ecdh-aes-key-wrap` with a key encryption key that is not an HSM key | The server refuses to start: `requires an HSM EC P-384 key_encryption_key` |
+| The key is not P-384, has no `CKA_DERIVE`, or the HSM lacks a mechanism | The startup round trip fails and the server refuses to start; the message lists what the key and the HSM must provide |
 | A row wrapped by another KEK | The unwrap fails; the KMS never falls back to sending the key material to the HSM |
 | JOSE decrypt (`RSA-OAEP`, `RSA-OAEP-256`) with an HSM RSA private key | The HSM recovers the JWE CEK with an RSA-OAEP `C_UnwrapKey` and returns it only AES-KW wrapped under an ECDH-derived key. The private key needs `CKA_UNWRAP` and must be on the slot and HSM instance of `key_encryption_key`; otherwise the request fails with `422 decryption_failed`, without a `C_Decrypt` fallback |
 
@@ -145,7 +145,7 @@ the HSM remains the protection against that attacker.
 
 ## Stored format
 
-The stored key value is `e_pk || wk`: the 65-byte uncompressed point, then the object wrapped with AES-KWP. The wrapping parameters of the stored row are the KEK UID with KMIP algorithm `ECDH` and hash `SHA256`. The previous release cannot read these rows. Rows wrapped by a previous key encryption key keep that KEK and are unwrapped with it.
+The stored key value is `e_pk || wk`: the 97-byte uncompressed point, then the object wrapped with AES-KWP. The wrapping parameters of the stored row are the KEK UID with KMIP algorithm `ECDH` and hash `SHA256`. The previous release cannot read these rows. Rows wrapped by a previous key encryption key keep that KEK and are unwrapped with it.
 
 ## Notes for developers
 

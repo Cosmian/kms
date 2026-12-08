@@ -11,7 +11,7 @@ An HSM key can protect the keys stored in the KMS database: the KMS wraps each k
 | Wrap selected keys | `--wrapping-key-id hsm::<slot>::<id>` on each key | The key material, to be encrypted (`C_Encrypt`) and decrypted at each cache miss | [Symmetric KEK](hsm_wrapped_keys.md) |
 | Wrap every key of the server | `key_encryption_key` | As above | [The server key encryption key](#the-server-key-encryption-key) |
 | Wrap every key of the server, key material never sent to the HSM | `key_encryption_key` (HSM RSA key) with `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"` | Only a random 32-byte value `T`, unwrapped inside the TLS channel | [RSA KEK](hsm_rsa_kek.md) |
-| Wrap every key of the server, nothing secret in the PKCS#11 session, even inside TLS | `key_encryption_key` (HSM EC P-256 key) with `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` | Only `e_pk` and `eph_pk`; `T` returns AES-KW wrapped under an ECDH key | [ECDH KEK](hsm_ecdh_kek.md) |
+| Wrap every key of the server, nothing secret in the PKCS#11 session, even inside TLS | `key_encryption_key` (HSM EC P-384 key) with `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` | Only `e_pk` and `eph_pk`; `T` returns AES-KW wrapped under an ECDH key | [ECDH KEK](hsm_ecdh_kek.md) |
 
 Each step down the table sends less to the HSM and needs more of it: the last row needs ECDH key derivation and AES key wrap
 ([Algorithm support by model](algorithm_support.md#key-wrapping-and-key-agreement)).
@@ -62,9 +62,9 @@ while minimizing HSM calls through expiring caching.
 | `aes-key-wrap-padding` | AES-KWP (NIST SP 800-38F, RFC 5649) — default for a software AES key encryption key |
 | `rsa-oaep` | RSA-OAEP with SHA-256 — default for an HSM RSA key encryption key; required for a software one |
 | `rsa-aes-key-wrap` | `CKM_RSA_AES_KEY_WRAP` (RSA-OAEP SHA-256 of an ephemeral AES-256 key, then AES-KWP) for any object size; opt-in |
-| `ecdh-aes-key-wrap` | ECDH (P-256) + X9.63 SHA-256 KDF per object, then AES-KWP; HSM EC key only; opt-in |
+| `ecdh-aes-key-wrap` | ECDH (P-384) + X9.63 SHA-256 KDF per object, then AES-KWP; HSM EC key only; opt-in |
 
-The AES modes need an AES key encryption key, `rsa-oaep` and `rsa-aes-key-wrap` an RSA one, and `ecdh-aes-key-wrap` an HSM EC P-256 one. The startup check below
+The AES modes need an AES key encryption key, `rsa-oaep` and `rsa-aes-key-wrap` an RSA one, and `ecdh-aes-key-wrap` an HSM EC P-384 one. The startup check below
 applies to HSM AES keys only; `ecdh-aes-key-wrap` has its own [startup round trip](hsm_ecdh_kek.md#set-it-up).
 
 ![An HSM key encryption key encrypts and decrypts each key](diagrams/hsm_wrapping_kek-aes.svg)
@@ -108,6 +108,41 @@ using the `unwrapped_cache_max_age` setting. The default is 15 minutes.
 When HSM keys wrap objects, a long expiration time reduces the number of calls made to the HSM to unwrap the object.
 However, increasing the cache time will increase the memory the KMS server uses and expose the key in clear text
 in the memory for a longer time.
+
+## Using HSM AES keys in the KMS: `hsm_key_exchange_key`
+
+By default, Encrypt and Decrypt with an HSM AES key run in the HSM. With `hsm_key_exchange_key` (`--hsm-key-exchange-key`, `KMS_HSM_KEY_EXCHANGE_KEY`), the KMS fetches a sensitive HSM AES key once, runs the operation itself, and keeps the key in the [unwrapped objects cache](#the-unwrapped-objects-cache), in memory only. Nothing is added to the database.
+
+`C_WrapKey` is never called by a client: the KMS triggers it itself. It happens when an Encrypt or Decrypt (and only those two operations) targets a sensitive AES key of the HSM (`hsm::<slot>::<id>`), `hsm_key_exchange_key` is set, the caller is authorized on the HSM key, and the unwrapped objects cache holds no copy of that key. The KMS reads its exchange key, asks the HSM to wrap the AES key under the HSM copy, unwraps the result, caches it and runs the operation. The next requests on that key hit the cache and do not call the HSM again until the entry expires. Sign, MAC, Verify, the server `key_encryption_key` and keys that are not sensitive AES keys never trigger it.
+
+![How the KMS triggers C_WrapKey to use a sensitive HSM AES key](diagrams/hsm_wrapping_key-exchange.svg)
+
+The setting lists the UIDs of KMS keys of which the HSM holds a copy, each one of:
+
+| `hsm_key_exchange_key` | HSM copy (`CKA_ID` or `CKA_LABEL`) | `C_WrapKey` mechanism | Required usage of the KMS key |
+|---|---|---|---|
+| A certificate, or a private or public key, of an RSA pair | The public key of the pair (its UID in the KMS, e.g. `kx_pk`) | RSA-OAEP SHA-256 | `UnwrapKey` on the private key |
+| A certificate, or a private or public key, of a NIST EC pair | The public key of the pair | `CKM_ECDH_AES_KEY_WRAP` (PKCS#11 3.0) | `KeyAgreement` on the private key (the default `--usage sign-and-key-agreement` qualifies, as does `key-agreement`) |
+| An AES key | An AES key with the UID of the KMS key | `CKM_AES_KEY_WRAP` (RFC 3394) | `UnwrapKey`, AES algorithm |
+
+The usage is read from the private (or AES) key, even when the setting names the certificate or the public key. The key must also be `Active`; the HSM copy needs `CKA_WRAP`.
+
+The keys are tried in order at each cache miss. A key whose copy is not on the slot of the HSM AES key (no object with that `CKA_ID` or `CKA_LABEL`) is skipped, at the cost of one object lookup in the HSM, and the next key is tried. Any other failure stops the request, a copy that is not the KMS key included. A list serves two cases:
+
+- Rotation of the exchange key: list the new key first, before the HSM provisioning loads its copy, and remove the old key once every slot holds the new copy.
+- One exchange key per HSM slot.
+
+Repeat `--hsm-key-exchange-key`, set a comma-separated `KMS_HSM_KEY_EXCHANGE_KEY=kx_cert_v2,kx_cert`, or a TOML array `hsm_key_exchange_key = ["kx_cert_v2", "kx_cert"]`. Entries are trimmed of surrounding whitespace. Startup rejects a key listed twice, an HSM UID, and the `key_encryption_key` (or its `_pk`).
+
+The copy is loaded in the HSM (by the HSM provisioning tooling) under that identifier. The KMS then asks the HSM to wrap the AES key under the copy, opens the result with the private key (or the AES key) it holds, and caches it. A copy that is not the KMS key makes the unwrap fail: the request fails, it never falls back to the HSM. A key that the HSM refuses to wrap because it is not extractable is still used inside the HSM. The setting works with or without a `key_encryption_key`.
+
+One of the copies must be on the slot of every sensitive HSM AES key used this way: a key whose slot holds none fails with `the HSM slot holds no copy of …` instead of running in the HSM. With `disable_unwrapped_cache`, nothing is kept and every Encrypt or Decrypt costs one `C_WrapKey`. The exchange key is subject to the server algorithm policy (`kmip_policy`) like any key the server uses.
+
+The HSM key must be sensitive and extractable (`CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=true`), which only the HSM provisioning tooling can create: an AES key created through KMIP with `--sensitive true` is not extractable, so it stays in the HSM.
+
+Once the KMS runs the operation, the HSM's limits no longer apply: Encrypt accepts additional authenticated data, multi-part and bulk requests, and every AES mode the KMS offers under `kmip_policy`, whereas the HSM path refuses additional authenticated data and offers only its own mechanisms. Data protected that way (AES-GCM with additional authenticated data, or a mode the HSM lacks) cannot be decrypted in the HSM: it stays readable only while `hsm_key_exchange_key` is set and the HSM copy of the exchange key exists. Turning the setting off is not reversible for such data.
+
+An AES exchange key has to leave the KMS to reach the HSM provisioning: create it non-sensitive and export it (`ckms sym keys export --key-id kx_aes --key-format raw --unwrap true kx_aes.bin`, or wrapped under a key of the HSM with `--wrap-key-id`). The public-key variants only move public material. Replacing a key under the same HSM identifier keeps the old copy in the cache until `unwrapped_cache_max_age` expires: rotate with a new identifier per key version, listed before the previous one. The AES-GCM invocation count of an exchanged key is not tracked by the KMS, and a key the HSM refuses to wrap is remembered as non-extractable for 15 minutes.
 
 ## Pages in this section
 

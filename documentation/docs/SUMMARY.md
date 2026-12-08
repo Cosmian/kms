@@ -260,8 +260,6 @@
   - [Audit]()
     - [SBOM](certifications_and_compliance/audit/sbom.md)
     - [CBOM](certifications_and_compliance/audit/cbom.md)
-    - [Security Audit (OWASP)](certifications_and_compliance/audit/owasp_security_audit.md)
-    - [Multi-Framework Security Audit](certifications_and_compliance/audit/multi_framework_security_audit.md)
 - [Benchmarks]()
   - [Software (no HSM)]()
     - [Software Baseline](benchmarks/ckms_bench/report.md)

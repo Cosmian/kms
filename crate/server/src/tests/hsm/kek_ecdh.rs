@@ -1,4 +1,4 @@
-//! An HSM EC P-256 key encryption key with `ecdh-aes-key-wrap` keeps both the AES key material and
+//! An HSM EC P-384 key encryption key with `ecdh-aes-key-wrap` keeps both the AES key material and
 //! its wrapping value `T` out of the KMS to HSM channel: the KMS wraps with an ephemeral ECDH, and
 //! at a cache miss the HSM re-derives `T` (`C_DeriveKey`) and returns it AES-KW wrapped
 //! (`C_WrapKey`). Needs `CKM_ECDH1_DERIVE` with `CKD_SHA256_KDF`, an extractable derived key and
@@ -52,8 +52,8 @@ use crate::{
 
 const DATA: &[u8] = b"kek wrap test";
 
-/// Length of the uncompressed P-256 point `e_pk` that opens a stored value.
-const E_PK_LENGTH: usize = 65;
+/// Length of the uncompressed P-384 point `e_pk` that opens a stored value.
+const E_PK_LENGTH: usize = 97;
 
 /// Models whose token refuses the ECDH KEK scheme: an extractable derived AES key or
 /// `CKD_SHA256_KDF` on `C_DeriveKey`, or `CKM_AES_KEY_WRAP`. Filled from failing runs, with the
@@ -119,13 +119,13 @@ async fn create_aes_key(kms: &Arc<KMS>, owner: &str) -> KResult<String> {
         .to_string())
 }
 
-/// The KEK: an EC P-256 key with `CKA_DERIVE`, created through KMIP under `kek_uid`.
+/// The KEK: an EC P-384 key with `CKA_DERIVE`, created through KMIP under `kek_uid`.
 async fn create_ecdh_kek(kms: &Arc<KMS>, kek_uid: &str, owner: &str) -> KResult<()> {
     let request = create_ec_key_pair_request(
         VENDOR_ID_COSMIAN,
         Some(UniqueIdentifier::TextString(kek_uid.to_owned())),
         EMPTY_TAGS,
-        RecommendedCurve::P256,
+        RecommendedCurve::P384,
         EcKeyUsage::KeyAgreement,
         true,
         None,
@@ -332,7 +332,7 @@ async fn jose_scenarios() -> KResult<()> {
         VENDOR_ID_COSMIAN,
         Some(UniqueIdentifier::TextString(kek_uid)),
         EMPTY_TAGS,
-        RecommendedCurve::P256,
+        RecommendedCurve::P384,
         EcKeyUsage::KeyAgreement,
         true,
         None,

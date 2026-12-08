@@ -119,7 +119,7 @@ Options:
           `rsa-aes-key-wrap` (`CKM_RSA_AES_KEY_WRAP`: RSA-OAEP SHA-256 of an ephemeral AES-256 key,
           then AES-KWP) needs an RSA key; with an HSM RSA key, the HSM receives only the ephemeral
           key, never the wrapped key material.
-          `ecdh-aes-key-wrap` needs an HSM EC P-256 key (`CKA_DERIVE`): each object is AES-KWP wrapped
+          `ecdh-aes-key-wrap` needs an HSM EC P-384 key (`CKA_DERIVE`): each object is AES-KWP wrapped
           under a key derived by ECDH between an ephemeral server key and the KEK; the HSM
           re-derives it at unwrap and returns it only AES-KW wrapped under a second ECDH key, so
           neither the key material nor the wrapping key crosses the KMS-HSM channel in clear.
@@ -135,6 +135,26 @@ Options:
           object cannot be re-wrapped.
 
           [env: KMS_PREVIOUS_KEY_ENCRYPTION_KEY=]
+
+      --hsm-key-exchange-key <HSM_KEY_EXCHANGE_KEY>
+          UIDs of KMS keys, of which the HSM holds a copy, that receive the HSM symmetric keys
+          before they are used in the KMS: a certificate, an RSA or NIST EC private or public key
+          (the HSM copy is the public key, its `CKA_ID` or `CKA_LABEL` being the UID of the public
+          key in the KMS), or an AES key (the HSM copy is an AES key whose `CKA_ID` or `CKA_LABEL`
+          is this UID). When set, Encrypt and Decrypt with a sensitive HSM AES key run in the KMS:
+          at a miss of the unwrapped objects cache the HSM wraps the key under that copy
+          (`C_WrapKey`: RSA-OAEP SHA-256, `CKM_ECDH_AES_KEY_WRAP`, or AES key wrap RFC 3394), the
+          KMS unwraps it and caches it in memory only. A key the HSM refuses to wrap because it is
+          not extractable is still used inside the HSM.
+          The keys are tried in order; one whose copy is not on the slot of the HSM key is skipped,
+          so a new exchange key can be listed first before the HSM holds its copy, and each slot
+          can hold the copy of a different key.
+          Repeat the option or use a comma-separated list:
+            `--hsm-key-exchange-key kx_cert_v2 --hsm-key-exchange-key kx_cert`
+            or set `KMS_HSM_KEY_EXCHANGE_KEY=kx_cert_v2,kx_cert`
+          Entries are trimmed of surrounding whitespace.
+
+          [env: KMS_HSM_KEY_EXCHANGE_KEY=]
 
       --default-unwrap-type <DEFAULT_UNWRAP_TYPE>
           Specifies which KMIP object types should be automatically unwrapped when retrieved.

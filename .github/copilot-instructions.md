@@ -87,6 +87,7 @@ No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds Open
 - All public items require `///` doc comments.
 - Minimal, focused commits — never refactor unrelated code alongside a bug fix.
 - Randomness: every random byte comes from `KmsRng`; the root `clippy.toml` bans all other entropy sources and the ban is never suppressed — see `.github/instructions/rust.instructions.md` § Randomness.
+- Reuse before writing: before generating code, check the workspace, then locked dependencies, then maintained open-source libraries; reuse what exists and justify new code in the PR/commit. New dependencies need sync rule 4.19 vetting; never reimplement crypto primitives, parsers or protocols a vetted library provides (see `AGENTS.md` §4).
 - Regression test: every bug fix ships a test that fails before the fix (or the commit message says why not).
 - CLI tests: no clap action (subcommand, flag, accepted value or default) is added or changed without Rust integration tests that run the `ckms` binary in `crate/clients/ckms/src/tests/`, committed with the action — see `.github/instructions/rust-cli.instructions.md` § Mandatory and `/ckms-subcommand-test`.
 - SQL: follow the [SQL placement rules and exceptions](instructions/rust-database.instructions.md#sql-statements-live-in-sql-files).
@@ -116,7 +117,7 @@ branch again; never rewrite shared history. Applies to every branch.
 | Command | When to use |
 |---------|-------------|
 | `/issue-workflow` | Entry point for resolving a GitHub issue — scope, plan, **user plan approval**, then automated implement, test, document, §5 workflow, PR, one-shot CI status, review feedback |
-| `/kms-sync-rules` | After every code change — auto-detects changed files |
+| `/kms-sync-rules` | After every code change — maps the diff via .github/sync-map.toml; CI fails on missing companions (exempt: Sync-Exempt: <id> <reason> trailer) |
 | `/kms-test-config` | When a test/script needs a KMS or Auth Verifier config — reuse/create complete fixtures in `test_data` |
 | `/kms-db-compat` | When a change touches crate/server_database/, *.sql or persisted KMIP types — upgrade/downgrade (N-1) verdict per change |
 | `/kms-docs-verify` | After writing/editing documentation — verify ckms commands, flags, env vars, config keys, versions, links against the code |

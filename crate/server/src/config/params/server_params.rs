@@ -7,6 +7,7 @@ use cosmian_kms_server_database::{
         cosmian_kmip::{
             kmip_0::kmip_types::{BlockCipherMode, HashingAlgorithm, PaddingMethod},
             kmip_2_1::{
+                extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
                 kmip_objects::ObjectType,
                 kmip_types::{CryptographicAlgorithm, CryptographicParameters},
             },
@@ -358,6 +359,10 @@ pub struct ServerParams {
     /// The key encryption key replaced by `key_wrapping_key`, whose stored objects are
     /// re-wrapped at startup (see `migrate_from_previous_kek`); `None` = read from the database
     pub previous_key_wrapping_key: Option<String>,
+
+    /// KMS keys whose HSM copy receives HSM keys wrapped by `C_WrapKey`, tried in order (see
+    /// `ClapConfig::hsm_key_exchange_key`); empty = Encrypt and Decrypt run in the HSM
+    pub hsm_key_exchange_key: Vec<String>,
 
     /// Specifies which KMIP object types should be automatically unwrapped when retrieved
     ///
@@ -978,6 +983,11 @@ impl ServerParams {
             conf.key_encryption_key.as_deref(),
         )?;
 
+        let hsm_key_exchange_key = parse_hsm_key_exchange_key(
+            conf.hsm_key_exchange_key,
+            conf.key_encryption_key.as_deref(),
+        )?;
+
         let res = Self {
             identity_provider_configurations,
             jwt_svid_auth_enabled,
@@ -1039,6 +1049,7 @@ impl ServerParams {
             hsm_instances,
             key_wrapping_algorithm,
             previous_key_wrapping_key,
+            hsm_key_exchange_key,
 
             key_wrapping_key: conf.key_encryption_key,
             default_unwrap_types: parse_default_unwrap_types(conf.default_unwrap_type)?,
@@ -1479,6 +1490,33 @@ fn parse_previous_kek(previous: Option<String>, kek: Option<&str>) -> KResult<Op
     Ok(Some(p))
 }
 
+/// Validate `hsm_key_exchange_key`: distinct keys or certificates of the KMS database, none of
+/// them the server key encryption key (the KEK never leaves the HSM, it cannot also be an
+/// exchange key). Entries are trimmed: clap does not trim around the `,` delimiter.
+fn parse_hsm_key_exchange_key(values: Vec<String>, kek: Option<&str>) -> KResult<Vec<String>> {
+    let values: Vec<String> = values.into_iter().map(|v| v.trim().to_owned()).collect();
+    for (i, v) in values.iter().enumerate() {
+        if v.is_empty() || ObjectHandle::from(v.as_str()).is_hsm() {
+            return Err(KmsError::ServerError(
+                "hsm_key_exchange_key must be the UID of a key or certificate in the KMS \
+                 database, not an HSM object"
+                    .to_owned(),
+            ));
+        }
+        if kek.is_some_and(|kek| kek == v || v.strip_suffix(SYSTEM_TAG_PUBLIC_KEY) == Some(kek)) {
+            return Err(KmsError::ServerError(
+                "hsm_key_exchange_key must differ from key_encryption_key".to_owned(),
+            ));
+        }
+        if values.get(..i).is_some_and(|previous| previous.contains(v)) {
+            return Err(KmsError::ServerError(format!(
+                "hsm_key_exchange_key lists {v} twice"
+            )));
+        }
+    }
+    Ok(values)
+}
+
 /// Parse `key_encryption_key_wrapping_algorithm` (TOML values bypass clap's `value_parser`).
 fn parse_kek_wrapping_algorithm(
     value: Option<&str>,
@@ -1517,7 +1555,7 @@ fn parse_kek_wrapping_algorithm(
             if !kek.is_some_and(|kek| ObjectHandle::from(kek).is_hsm()) {
                 return Err(KmsError::ServerError(
                     "key_encryption_key_wrapping_algorithm = \"ecdh-aes-key-wrap\" requires an \
-                     HSM EC P-256 key_encryption_key"
+                     HSM EC P-384 key_encryption_key"
                         .to_owned(),
                 ));
             }
@@ -1733,6 +1771,9 @@ impl fmt::Debug for ServerParams {
         if self.previous_key_wrapping_key.is_some() {
             debug_struct.field("previous_key_wrapping_key", &"[configured]");
         }
+        if !self.hsm_key_exchange_key.is_empty() {
+            debug_struct.field("hsm_key_exchange_key", &"[configured]");
+        }
         if let Some(a) = &self.key_wrapping_algorithm {
             debug_struct.field("key_wrapping_algorithm", a);
         }
@@ -1865,7 +1906,8 @@ mod tests {
     use super::{
         AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, HashingAlgorithm,
         PaddingMethod, ServerParams, ensure_svid_providers_have_audience, normalized_pg_authority,
-        parse_kek_wrapping_algorithm, parse_previous_kek, resolve_kv_mount,
+        parse_hsm_key_exchange_key, parse_kek_wrapping_algorithm, parse_previous_kek,
+        resolve_kv_mount,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
@@ -2317,7 +2359,7 @@ mod tests {
         assert!(err.to_string().contains("requires key_encryption_key"));
         let err = parse_kek_wrapping_algorithm(Some("ecdh-aes-key-wrap"), Some("kek"))
             .expect_err("ecdh-aes-key-wrap needs an HSM key");
-        assert!(err.to_string().contains("requires an HSM EC P-256"));
+        assert!(err.to_string().contains("requires an HSM EC P-384"));
     }
 
     #[test]
@@ -2331,6 +2373,33 @@ mod tests {
             Some("a".to_owned())
         );
         assert_eq!(parse_previous_kek(None, Some("b")).expect("valid"), None);
+    }
+
+    #[test]
+    fn parse_hsm_key_exchange_key_validation() {
+        let list = |values: &[&str]| values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+        for (values, kek) in [
+            (&["hsm::0::c"][..], None),
+            (&["  "][..], None),
+            (&["kx", "kek"][..], Some("kek")),
+            (&["kek_pk"][..], Some("kek")),
+            (&["kx", "kx_v2", "kx"][..], None),
+            (&["kx", " kx "][..], None),
+        ] {
+            parse_hsm_key_exchange_key(list(values), kek).expect_err(&values.join(","));
+        }
+        assert_eq!(
+            parse_hsm_key_exchange_key(list(&["kx_v2", "kx_cert"]), Some("kek")).expect("valid"),
+            list(&["kx_v2", "kx_cert"])
+        );
+        assert_eq!(
+            parse_hsm_key_exchange_key(list(&[" kx_v2", "kx_cert "]), Some("kek")).expect("valid"),
+            list(&["kx_v2", "kx_cert"])
+        );
+        assert_eq!(
+            parse_hsm_key_exchange_key(vec![], Some("kek")).expect("valid"),
+            Vec::<String>::new()
+        );
     }
 }
 

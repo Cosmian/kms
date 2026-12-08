@@ -57,6 +57,7 @@ use crate::{
             KeysetVersion, ObjectHandle, as_keyset_ref, parse_keyset_identifier,
             resolve_keyset_to_single_uid, resolve_uids, walk_keyset_chain,
         },
+        wrapping::exchanged_hsm_key,
     },
     error::KmsError,
     middlewares::UserId,
@@ -342,7 +343,11 @@ fn ineligibility_reason(operation: KmipOperation, owm: &ObjectWithMetadata) -> O
 /// Result of key resolution for a cryptographic operation.
 enum ResolvedKey {
     /// Key lives on an external crypto oracle (HSM / external key store).
-    Oracle { uid: String, prefix: String },
+    Oracle {
+        uid: String,
+        prefix: String,
+        owm: Arc<ObjectWithMetadata>,
+    },
     /// Key is in the local database: selected, Active, lifecycle-validated.
     /// NOT yet unwrapped — `perform_crypto_operation` handles unwrapping.
     Local(Arc<ObjectWithMetadata>),
@@ -546,8 +551,8 @@ impl KMS {
             .resolve_key_for_operation::<Op>(unique_identifier, user)
             .await?
         {
-            ResolvedKey::Oracle { uid, prefix } => {
-                self.execute_oracle_recorded::<Op>(&request, &uid, &prefix, None)
+            ResolvedKey::Oracle { uid, prefix, owm } => {
+                self.execute_oracle_recorded::<Op>(&request, &uid, &owm, &prefix, false, user)
                     .await
             }
             ResolvedKey::Local(owm) => {
@@ -628,17 +633,30 @@ impl KMS {
     }
 
     /// Run the operation on the HSM / crypto oracle owning `prefix` and count it in the
-    /// HSM metrics.
+    /// HSM metrics. With `hsm_key_exchange_key`, Encrypt and Decrypt with a sensitive HSM AES
+    /// key run locally on the copy of the key that the HSM wrapped for the KMS.
     async fn execute_oracle_recorded<Op: CryptoOpSpec>(
         &self,
         request: &Op::Request,
         uid: &str,
+        owm: &ObjectWithMetadata,
         prefix: &str,
-        keyset_member: Option<&ObjectWithMetadata>,
+        keyset_member: bool,
+        user: &UserId,
     ) -> KResult<Op::Response> {
-        let result = match keyset_member {
-            None => Op::execute_oracle(self, request, uid, prefix).await,
-            Some(owm) => Op::execute_oracle_for_keyset(self, request, owm, prefix).await,
+        // shortcut: the AES-GCM invocation count and usage limits are not tracked for exchanged HSM
+        // keys (the HSM store keeps none); add a database counter if a deployment needs the cap
+        if matches!(Op::KMIP_OP, KmipOperation::Encrypt | KmipOperation::Decrypt)
+            && let Some(local) = exchanged_hsm_key(self, uid, owm, prefix).await?
+        {
+            return self
+                .execute_local_with_limits::<Op>(&local, request, user)
+                .await;
+        }
+        let result = if keyset_member {
+            Op::execute_oracle_for_keyset(self, request, owm, prefix).await
+        } else {
+            Op::execute_oracle(self, request, uid, prefix).await
         };
         if let Some(metrics) = &self.metrics {
             let model =
@@ -707,7 +725,7 @@ impl KMS {
                         owm.id(),
                         &owm,
                     )?;
-                    self.execute_oracle_recorded::<Op>(request, uid, prefix, Some(&owm))
+                    self.execute_oracle_recorded::<Op>(request, uid, &owm, prefix, true, user)
                         .await
                 }
                 .await
@@ -1101,6 +1119,7 @@ impl KMS {
                 return Ok(ResolvedKey::Oracle {
                     uid: uid.clone(),
                     prefix: prefix.to_owned(),
+                    owm,
                 });
             }
             return Ok(ResolvedKey::Local(owm));
@@ -1126,7 +1145,7 @@ impl KMS {
                 owm.id(),
                 &owm,
             )?;
-            return Ok(ResolvedKey::Oracle { uid, prefix });
+            return Ok(ResolvedKey::Oracle { uid, prefix, owm });
         }
 
         // Phase 2 — Standard database path: fetch candidates, filter, enforce uniqueness.

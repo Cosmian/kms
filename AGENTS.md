@@ -222,6 +222,7 @@ Use `--features non-fips` to enable all non-approved algorithms.
 - **Broad feature rollout**: for any feature that spans server + CLI/UI, deliver it in one branch/PR but as independent, separately buildable commits (server, then CLI, then Web UI) — see "Feature rollout order & commit layering" below.
 - **Force-push is strictly forbidden**: agents must never force-push, under any circumstance — see "Force-push prohibition" below.
 - **Randomness**: every random byte comes from KmsRng; the root clippy.toml bans all other entropy sources and the ban is never suppressed — see .github/instructions/rust.instructions.md § Randomness.
+- **Reuse before writing**: before generating code, verify that the implementation does not already exist — first in this workspace (crates, helpers, MISE libs, UI components), then in dependencies already in `Cargo.lock` / `ui/pnpm-lock.yaml`, then in maintained open-source libraries (crates.io, npm, PyPI, Go). Reuse it; write new code only when none fits, and state in the PR/commit why. Adding a new dependency requires the vetting in `.github/instructions/dependencies.instructions.md` (sync rule 4.19). Never reimplement cryptographic primitives, parsers, or protocols that a vetted library provides.
 - **Regression test**: every bug fix ships a test that fails before the fix (or the commit message says why that is impossible) — see `rust.instructions.md` § Testing.
 - **CLI tests**: no clap action (subcommand, flag, accepted value or default) is added or changed without Rust integration tests that run the `ckms` binary in `crate/clients/ckms/src/tests/`, committed with the action — see `.github/instructions/rust-cli.instructions.md` § Mandatory and `/ckms-subcommand-test`.
 - **SQL**: follow the [SQL placement rules and exceptions](.github/instructions/rust-database.instructions.md#sql-statements-live-in-sql-files).
@@ -307,7 +308,7 @@ Fix every warning. Never suppress with `#[allow]` / `#[expect]` on new code (see
 
 ### 4. Apply synchronization rules
 
-Run **`/kms-sync-rules`** — it auto-detects changed files via `git diff` and emits the exact applicable checklist from the table below.
+Run **`/kms-sync-rules`** (or `mise run dev:sync-rules`): it maps the diff through `.github/sync-map.toml` and lists the triggered sub-rules and any missing companion file. The `sync-rules` pre-commit hook prints the same report; the `sync-rules` CI job fails a PR on a missing companion unless a commit carries `Sync-Exempt: <id> <reason>`. The table below is a task-type summary.
 
 | Task type | Sub-rules |
 |---|---|
@@ -329,7 +330,7 @@ Run **`/kms-sync-rules`** — it auto-detects changed files via `git diff` and e
 | Test/script needs a KMS, Auth Verifier or ckms config | 4.20 |
 | Test task or `.mise/scripts/test/` script added, renamed, removed or changed | 4.21 |
 
-> **Full sub-rule checklists** (4.1–4.21) are in `.github/skills/kms-sync-rules/SKILL.md`. The `/kms-sync-rules` skill reads your diff and emits only the applicable ones.
+> Normative checklists live in the `.github/instructions/*.instructions.md` file each rule names (4.8 lives in `.github/skills/kms-sync-rules/SKILL.md`); the path → rule map is `.github/sync-map.toml`.
 
 ### 5. Update SECURITY.md on security-related changes (when applicable)
 

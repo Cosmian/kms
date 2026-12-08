@@ -47,6 +47,7 @@ ignore = '''
 | ^\.mise/lib/(k8s|package_build|package_smoke|bench_helpers)\.sh$
 | ^\.mise/scripts/(audit|bench|demo|dev|git|package|pre-commit|release|sbom)/
 | ^\.github/ci-paths\.toml$  # validated by the `--self-test` run of the `changes` job
+| ^\.github/sync-map\.toml$  # read by the main.yml sync-rules job only
 | ^\.mise/scripts/windows/cargo_test\.ps1$  # script of the Rust-only windows-cargo-test job
 '''
 

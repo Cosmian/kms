@@ -1,0 +1,230 @@
+# Source → companion map behind /kms-sync-rules, the `sync-rules` pre-commit hook (warn) and the main.yml `sync-rules` job (fail).
+# Read by .mise/scripts/dev/sync_rules.py (stdlib only). One [[rule]] per trigger; an id may repeat.
+# - id: sync sub-rule number ("4.2") or "changelog". title: one line.
+# - instructions: file name in .github/instructions/ holding the normative checklist (optional).
+# - skill: directory name in .github/skills/ to run (optional).
+# - paths, exclude, requires: Python regexes compiled with re.VERBOSE (whitespace ignored), re.search on each repo-relative changed path.
+# - status: letters among A (added), D (deleted), M (modified); a rename is D of the old path plus A of the new one. Default: any.
+# - changed: Python regex, NOT verbose (spaces and # are literal), re.search on each added or removed diff line of a matching file;
+#   the rule triggers only if one line matches.
+# - requires: the companion. When the rule triggers, at least one changed path must match it, else the change is MISSING.
+#   CI fails on MISSING; a commit trailer `Sync-Exempt: <id> <reason>` in the PR exempts every entry with that id.
+
+[[rule]]
+id = "4.1"
+title = "Server SPA routes ⇔ React Router ⇔ menu items"
+instructions = "ui-routes.instructions.md"
+paths = '''^ui/src/(App\.tsx|menuItems\.tsx|actions/.*\.tsx|pages/.*\.tsx)$ | ^crate/server/src/start_kms_server\.rs$'''
+
+[[rule]]
+id = "4.2"
+title = "REST endpoints ⇔ OpenAPI ⇔ route registration"
+instructions = "routes.instructions.md"
+skill = "openapi-endpoint"
+paths = '''^crate/server/src/routes/.*\.rs$ | ^crate/server/documentation/openapi\.yaml$ | ^crate/server/src/start_kms_server\.rs$'''
+
+[[rule]]
+id = "4.2"
+title = "Route registration changed: update the OpenAPI spec"
+instructions = "routes.instructions.md"
+skill = "openapi-endpoint"
+paths = '''^crate/server/src/routes/.*\.rs$ | ^crate/server/src/start_kms_server\.rs$'''
+exclude = '''/tests?/ | _tests?\.rs$'''
+changed = '#\[(get|post|put|patch|delete|route)\(|web::(resource|scope)\(|\.route\('
+requires = '''^crate/server/documentation/openapi\.yaml$'''
+
+[[rule]]
+id = "4.3"
+title = "KMIP operations: types → dispatch → implementation"
+instructions = "kmip-operations.instructions.md"
+skill = "kmip-compliance"
+paths = '''^crate/kmip/src/ | ^crate/server/src/core/operations/'''
+
+[[rule]]
+id = "4.4"
+title = "CLI ⇔ Web UI feature parity"
+instructions = "cli-ui-sync.instructions.md"
+paths = '''^crate/clients/(clap|ckms)/src/ | ^ui/src/actions/'''
+
+[[rule]]
+id = "4.4"
+title = "Clap action changed: ckms binary tests are mandatory"
+instructions = "rust-cli.instructions.md"
+skill = "ckms-subcommand-test"
+paths = '''^crate/clients/clap/src/actions/.*\.rs$'''
+exclude = '''/tests?/'''
+changed = '#\[(arg|command)\(|derive\([^)]*\b(Parser|Args|Subcommand)\b'
+requires = '''^crate/clients/ckms/src/tests/'''
+
+[[rule]]
+id = "4.4"
+title = "New CLI command: mirror it in the Web UI"
+instructions = "cli-ui-sync.instructions.md"
+paths = '''^crate/clients/clap/src/actions/.*\.rs$'''
+exclude = '''/tests?/ | ^crate/clients/clap/src/actions/(bench/|pkcs11/|cng\.rs$|cng_verify\.rs$|rng\.rs$|console\.rs$|login\.rs$|version\.rs$)'''
+changed = '#\[command\(|derive\([^)]*\b(Parser|Subcommand)\b'
+requires = '''^ui/src/'''
+
+[[rule]]
+id = "4.5"
+title = "WASM bindings ⇔ Web UI"
+instructions = "wasm.instructions.md"
+paths = '''^crate/clients/wasm/src/'''
+
+[[rule]]
+id = "4.6"
+title = "Server configuration ⇔ wizard ⇔ TOML templates"
+instructions = "server-config.instructions.md"
+paths = '''^crate/server/src/config/'''
+
+[[rule]]
+id = "4.7"
+title = "Server wizard ⇔ client wizard"
+instructions = "server-config.instructions.md"
+paths = '''^crate/server/src/config/'''
+
+[[rule]]
+id = "4.8"
+title = "Non-FIPS gating across the stack (checklist in the kms-sync-rules skill)"
+skill = "kms-sync-rules"
+paths = '''\.rs$'''
+changed = 'feature\s*=\s*"non-fips"'
+
+[[rule]]
+id = "4.8"
+title = "Non-FIPS gating across the stack (checklist in the kms-sync-rules skill)"
+skill = "kms-sync-rules"
+paths = '''^crate/server/src/start_kms_server\.rs$'''
+
+[[rule]]
+id = "4.9"
+title = "Auth middleware consistency"
+instructions = "middlewares.instructions.md"
+paths = '''^crate/server/src/middlewares/ | ^crate/server/src/config/wizard/auth_wizard\.rs$ | ^crate/server/src/start_kms_server\.rs$'''
+
+[[rule]]
+id = "4.10"
+title = "Test vectors: directory → runner → README"
+instructions = "test-vectors.instructions.md"
+skill = "kms-test-vector"
+paths = '''^test_data$ | ^crate/test_kms_server/ | ^crate/server/src/routes/ | ^crate/kmip/src/ | ^crate/server/src/core/operations/'''
+
+[[rule]]
+id = "4.10"
+title = "New KMIP operation: add a test vector"
+instructions = "test-vectors.instructions.md"
+skill = "kms-test-vector"
+paths = '''^crate/server/src/core/operations/([^/]+\.rs|[^/]+/mod\.rs)$'''
+status = "A"
+exclude = '''^crate/server/src/core/operations/(mod|dispatch)\.rs$ | _tests?\.rs$'''
+requires = '''^crate/test_kms_server/src/vector_runner\.rs$ | ^test_data$'''
+
+[[rule]]
+id = "4.11"
+title = "Nix vendor hashes: not renewed in PRs (nightly does it)"
+instructions = "lockfile-hashes.instructions.md"
+paths = '''^Cargo\.lock$ | ^ui/pnpm-lock\.yaml$'''
+
+[[rule]]
+id = "4.12"
+title = "Cloud provider integrations"
+instructions = "cloud-providers.instructions.md"
+paths = '''^crate/server/src/routes/(aws_xks|azure_ekm|google_cse|ms_dke)/'''
+
+[[rule]]
+id = "4.13"
+title = "HSM backend support"
+instructions = "hsm.instructions.md"
+paths = '''^crate/hsm/'''
+
+[[rule]]
+id = "4.14"
+title = "Documentation ⇔ mdBook ⇔ README"
+instructions = "docs.instructions.md"
+skill = "kms-docs-verify"
+paths = '''^documentation/ | ^README\.md$'''
+
+[[rule]]
+id = "4.15"
+title = "CLI documentation auto-generation"
+instructions = "cli-ui-sync.instructions.md"
+paths = '''^crate/clients/(clap|ckms)/src/'''
+
+[[rule]]
+id = "4.16"
+title = "E2E test documentation"
+instructions = "playwright.instructions.md"
+paths = '''^ui/tests/e2e/'''
+
+[[rule]]
+id = "4.16"
+title = "E2E spec added, removed or renamed: update the E2E README"
+instructions = "playwright.instructions.md"
+paths = '''^ui/tests/e2e/.*\.spec\.ts$'''
+status = "AD"
+requires = '''^ui/tests/e2e/README\.md$'''
+
+[[rule]]
+id = "4.17"
+title = "OpenSSL version updates"
+instructions = "openssl-build.instructions.md"
+paths = '''^crate/crypto/build\.rs$'''
+
+[[rule]]
+id = "4.18"
+title = "Database schema/backend ⇔ docs ⇔ version compatibility ⇔ replication"
+instructions = "rust-database.instructions.md"
+skill = "kms-db-compat"
+paths = '''^crate/server_database/ | ^crate/interfaces/src/stores/ | \.sql$ | ^crate/kmip/src/kmip_0/kmip_types\.rs$ | ^crate/kmip/src/kmip_2_1/kmip_(attributes|objects|types)\.rs$'''
+
+[[rule]]
+id = "4.18"
+title = "SQL schema changed: update the tables reference"
+instructions = "database-tables.instructions.md"
+paths = '''^crate/server_database/.*\.sql$'''
+changed = '(?i)\b(create|alter|drop)\s+(table|index)\b'
+requires = '''^documentation/docs/configuration/database/tables\.md$'''
+
+[[rule]]
+id = "4.19"
+title = "Third-party dependencies ⇔ supply-chain gates"
+instructions = "dependencies.instructions.md"
+paths = '''(^|/)Cargo\.toml$ | ^Cargo\.lock$ | ^supply-chain/ | ^deny\.toml$ | ^\.cargo/audit\.toml$ | ^ui/package\.json$ | ^ui/pnpm-lock\.yaml$ | ^crate/clients/wasm/package\.json$ | (^|/)requirements[^/]*\.(in|txt)$ | (^|/)go\.(mod|sum)$ | (^|/)Dockerfile[^/]*$ | ^\.github/dependabot\.yml$ | ^(authentication|documentation/theme|kmip|test_data|\.github/reusable_scripts)$'''
+
+[[rule]]
+id = "4.19"
+title = "Third-party dependencies ⇔ supply-chain gates (action, installer or download)"
+instructions = "dependencies.instructions.md"
+paths = '''^\.github/(workflows|actions)/ | ^\.mise/'''
+changed = 'uses:|cargo install|go install|pip install|npm install -g|\bcurl\b|\bwget\b'
+
+[[rule]]
+id = "4.20"
+title = "Test KMS / Auth Verifier configs: complete fixtures in test_data"
+instructions = "test-configs.instructions.md"
+skill = "kms-test-config"
+paths = '''^test_data$ | ^crate/test_kms_server/'''
+
+[[rule]]
+id = "4.20"
+title = "Test KMS / Auth Verifier configs: complete fixtures in test_data"
+instructions = "test-configs.instructions.md"
+skill = "kms-test-config"
+paths = '''^\.mise/ | ^crate/.*/tests/.*\.rs$ | \.sh$'''
+changed = 'COSMIAN_KMS_CONF|KMS_CONFIG_FILE|CKMS_CONF|kms\.toml|ckms\.toml'
+
+[[rule]]
+id = "4.21"
+title = "Test task README: entries and Mermaid diagrams"
+instructions = "test-task-readme.instructions.md"
+paths = '''^\.mise/tasks/test/ | ^\.mise/scripts/test/'''
+exclude = '''README\.md$'''
+requires = '''^\.mise/tasks/test/README\.md$'''
+
+[[rule]]
+id = "changelog"
+title = "Branch CHANGELOG entry"
+skill = "kms-changelog"
+paths = '''^crate/.*\.rs$ | ^ui/src/'''
+exclude = '''/tests?/ | _tests?\.rs$ | ^crate/test_kms_server/ | /benches/ | \.test\.tsx?$'''
+requires = '''^CHANGELOG/[^/]+\.md$'''

@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="752" viewBox="0 0 820 752" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">Setting up and checking the ECDH key encryption key</title>
-  <desc id="d">An operator creates the EC P-256 key encryption key in the HSM through a KMS started without a key encryption key. The KMS is restarted with the settings; at startup it checks them, then runs one wrap and one HSM unwrap on a random value and refuses to start if it fails.</desc>
+  <desc id="d">An operator creates the EC P-384 key encryption key in the HSM through a KMS started without a key encryption key. The KMS is restarted with the settings; at startup it checks them, then runs one wrap and one HSM unwrap on a random value and refuses to start if it fails.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -105,7 +105,7 @@
     <text class="lbl" x="273.5" y="152" text-anchor="middle">(--usage key-agreement)</text>
     <circle cx="115" cy="160" r="10" fill="#f14611"/>
     <text class="num" x="115" y="164" text-anchor="middle">1</text>
-    <text class="lbl" x="546.5" y="188" text-anchor="middle">C_GenerateKeyPair, EC P-256</text>
+    <text class="lbl" x="546.5" y="188" text-anchor="middle">C_GenerateKeyPair, EC P-384</text>
     <text class="lbl" x="546.5" y="204" text-anchor="middle">(CKA_DERIVE)</text>
     <circle cx="388" cy="212" r="10" fill="#f14611"/>
     <text class="num" x="388" y="216" text-anchor="middle">2</text>
@@ -134,7 +134,7 @@
     <text xml:space="preserve" class="lbl" x="466" y="656">KW<tspan dy="-5">−1</tspan><tspan dy="9">K</tspan><tspan dy="-4">(r) = T ?</tspan></text>
     <circle cx="388" cy="632" r="10" fill="#f14611"/>
     <text class="num" x="388" y="636" text-anchor="middle">9</text>
-    <text class="s" x="410" y="699" text-anchor="middle">Any failure, a KEK that is not P-256, has no CKA_DERIVE or a missing mechanism,</text>
+    <text class="s" x="410" y="699" text-anchor="middle">Any failure, a KEK that is not P-384, has no CKA_DERIVE or a missing mechanism,</text>
     <text class="s" x="410" y="715" text-anchor="middle">stops the server at startup instead of at the first unwrap of a new key.</text>
   </g>
 </svg>

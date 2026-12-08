@@ -146,7 +146,7 @@ mechanism the slot offers and opens the result.
   (SoftHSM2, GCP Cloud HSM, SmartCard HSM).
 - The `ecdh-aes-key-wrap` key encryption key (`test_hsm_ecdh_kek`) passes against the real Crypt2Pay HSM (FIPS and non-FIPS builds) and Kryoptic 1.5.2 (non-FIPS build). On SoftHSM2
   the `C_DeriveKey` of the derived AES key fails with `CKR_MECHANISM_PARAM_INVALID`, so the test skips itself there and on the
-  Idemia simulator, which has a SoftHSM2 backend. The other models are not tested.
+  Idemia simulator, which has a SoftHSM2 backend. The other models are not tested. The Crypt2Pay result was obtained with a P-256 key encryption key, before the move to P-384.
 - Crypt2Pay advertises a maximum RSA modulus of 2048 bits for `CKM_RSA_AES_KEY_WRAP` in `C_GetMechanismInfo`: the
   test key pair is RSA-2048. The `rsa-aes-key-wrap` test (`test_hsm_rsa_aes_key_wrap_kek`) passes against the Crypt2Pay simulator, in FIPS and non-FIPS builds. It also passes against Kryoptic 1.5.2 (non-FIPS build).
 - SHA-1 variants are refused in FIPS builds.
