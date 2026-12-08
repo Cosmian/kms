@@ -35,6 +35,7 @@ fn load_test_config() -> SocketServerParams<'static> {
         client_ca_cert_pem: &TEST_CLIENT_CA_CERT_PEM,
         clients_crl_dir: None,
         cipher_suites: None,
+        groups: None,
         server_cert_pem: &[],
         server_key_pem: &[],
         server_chain_pem: None,

@@ -13,7 +13,7 @@ pub struct KmipPolicyParams {
     /// KMIP algorithm policy selector.
     ///
     /// Normalized to uppercase and validated at startup.
-    /// Accepted values: `DEFAULT`, `CUSTOM`.
+    /// Accepted values: `DEFAULT`, `CUSTOM`, `PQC`.
     pub policy_id: Option<String>,
 
     /// Parameter-specific allowlists.

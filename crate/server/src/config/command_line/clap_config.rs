@@ -361,7 +361,7 @@ pub struct ClapConfig {
     ///
     /// This policy is configured via parameter-specific allowlists under `[kmip.allowlists]`.
     ///
-    /// Policy selection is controlled by `kmip.policy_id` (accepted values: `DEFAULT`, `CUSTOM`).
+    /// Policy selection is controlled by `kmip.policy_id` (accepted values: `DEFAULT`, `CUSTOM`, `PQC`).
     ///
     /// If `kmip.policy_id` is unset, the KMIP policy layer is disabled.
     ///

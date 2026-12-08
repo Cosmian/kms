@@ -332,6 +332,17 @@ Options:
 
           [env: KMS_TLS_CIPHER_SUITES=]
 
+      --tls-groups <TLS_GROUPS>
+          Colon-separated list of TLS key-exchange groups, in preference order (OpenSSL
+          `SSL_CTX_set1_groups_list` syntax). Applies to the HTTPS and the KMIP socket listeners.
+          Example: `X25519MLKEM768:SecP256r1MLKEM768`, hybrid post-quantum groups only for TLS 1.3.
+          The list does not restrict the DHE key exchange of TLS 1.2: to refuse every classical key
+          exchange also set `--tls-cipher-suites` to TLS 1.3 suites only, which makes TLS 1.3 the minimum.
+          If not specified, the OpenSSL default list is used (X25519MLKEM768 first with OpenSSL 3.6).
+          An unknown group name makes the server fail at startup.
+
+          [env: KMS_TLS_GROUPS=]
+
       --port <PORT>
           The KMS HTTP server port
 
@@ -740,6 +751,7 @@ Options:
           Accepted values (case-insensitive):
           - `DEFAULT`: enforce the built-in conservative allowlists (aligned with ANSSI/NIST/FIPS).
           - `CUSTOM`: enforce the allowlists provided under `[kmip.allowlists]`.
+          - `PQC`: enforce the built-in post-quantum allowlists (no classical asymmetric keys, AES-256, SHA-384+).
 
           [env: KMS_POLICY_ID=]
 

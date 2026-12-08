@@ -29,6 +29,8 @@ const TLS13_CIPHER_SUITES: &[&str] = &[
 /// Common TLS configuration for both HTTP and socket servers
 pub struct TlsConfig<'a> {
     pub cipher_suites: Option<&'a str>,
+    /// Configured TLS key-exchange groups (OpenSSL groups list format)
+    pub groups: Option<&'a str>,
     #[cfg(feature = "non-fips")]
     pub p12: Option<&'a ParsedPkcs12_2>,
     pub server_cert_pem: &'a [u8],
@@ -43,6 +45,7 @@ pub struct TlsConfig<'a> {
 /// - Basic SSL acceptor setup with `mozilla_intermediate`
 /// - TLS version configuration (1.2 and 1.3 support)
 /// - Cipher suite configuration
+/// - TLS key-exchange groups (when configured)
 /// - Server certificate and private key setup from PKCS#12
 /// - CA certificate chain setup
 ///
@@ -62,6 +65,21 @@ pub(crate) fn create_base_openssl_acceptor(
 
     // Configure cipher suites
     let mut builder = configure_cipher_suites(config.cipher_suites)?;
+
+    if let Some(groups) = config.groups {
+        // set_groups_list unwraps CString::new: reject NUL to avoid a startup panic.
+        if groups.contains('\0') {
+            return Err(KmsError::ServerError(format!(
+                "{server_type}: TLS groups list contains a NUL byte"
+            )));
+        }
+        trace!("create_base_openssl_acceptor: setting TLS groups for {server_type}: {groups}");
+        builder.set_groups_list(groups).map_err(|e| {
+            KmsError::ServerError(format!(
+                "{server_type}: invalid TLS groups list '{groups}': {e}"
+            ))
+        })?;
+    }
 
     // Configure the server certificate and private key
     #[cfg(feature = "non-fips")]
@@ -413,5 +431,72 @@ pub(crate) mod tests {
         assert!(is_accepted(addr, OWNER).unwrap());
         let addr = spawn_server(expired.path(), 1).unwrap();
         assert!(!is_accepted(addr, OWNER).unwrap());
+    }
+
+    /// Acceptor built from the test server cert/key and the given groups list.
+    fn acceptor_with_groups(groups: &str) -> TestResult<SslAcceptor> {
+        let cert = fs::read(format!("{CERTS}/server/kmserver.acme.com.crt"))?;
+        let key = PKey::private_key_from_pem(&fs::read(format!(
+            "{CERTS}/server/kmserver.acme.com.key"
+        ))?)?
+        .private_key_to_pem_pkcs8()?;
+        let cfg = TlsConfig {
+            cipher_suites: None,
+            groups: Some(groups),
+            #[cfg(feature = "non-fips")]
+            p12: None,
+            server_cert_pem: &cert,
+            server_key_pem: &key,
+            server_chain_pem: None,
+            client_ca_cert_pem: None,
+        };
+        Ok(create_base_openssl_acceptor(&cfg, "test")?.build())
+    }
+
+    /// Whether a client offering only `client_groups` completes a handshake and reads `ok`.
+    fn handshake_succeeds(addr: SocketAddr, client_groups: &str) -> TestResult<bool> {
+        let mut connector = SslConnector::builder(SslMethod::tls())?;
+        connector.set_verify(SslVerifyMode::NONE);
+        // TLS 1.2 DHE is not restricted by the groups list: pin TLS 1.3 to test the groups.
+        connector.set_min_proto_version(Some(SslVersion::TLS1_3))?;
+        connector.set_groups_list(client_groups)?;
+        let stream = TcpStream::connect(addr)?;
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        let Ok(mut tls) = connector.build().connect("kmserver.acme.com", stream) else {
+            return Ok(false);
+        };
+        let mut reply = [0_u8; 2];
+        Ok(tls.read_exact(&mut reply).is_ok() && &reply == b"ok")
+    }
+
+    /// Handshake outcomes `(offering the configured group, offering another group)` against a
+    /// server restricted to `SecP256r1MLKEM768`.
+    fn restricted_handshakes() -> TestResult<(bool, bool)> {
+        let acceptor = acceptor_with_groups("SecP256r1MLKEM768")?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        thread::spawn(move || {
+            for stream in listener.incoming().take(2).flatten() {
+                if let Ok(mut tls) = acceptor.accept(stream) {
+                    drop(tls.write_all(b"ok"));
+                    drop(tls.shutdown());
+                }
+            }
+        });
+        Ok((
+            handshake_succeeds(addr, "SecP256r1MLKEM768")?,
+            handshake_succeeds(addr, "X25519MLKEM768")?,
+        ))
+    }
+
+    /// The configured groups are the only ones the server accepts for the key exchange.
+    #[test]
+    fn tls_groups_restrict_the_key_exchange() {
+        assert_eq!(restricted_handshakes().unwrap(), (true, false));
+    }
+
+    #[test]
+    fn unknown_tls_group_is_rejected_when_building_the_acceptor() {
+        assert!(acceptor_with_groups("NotAGroup").is_err());
     }
 }

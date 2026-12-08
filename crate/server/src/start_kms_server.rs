@@ -2203,6 +2203,7 @@ pub(crate) fn create_openssl_acceptor(server_config: &TlsParams) -> KResult<SslA
         #[cfg(feature = "non-fips")]
         p12: server_config.p12.as_ref(),
         cipher_suites: server_config.cipher_suites.as_deref(),
+        groups: server_config.groups.as_deref(),
         server_cert_pem: &server_config.server_cert_pem,
         server_key_pem: &server_config.server_key_pem,
         server_chain_pem: server_config.server_chain_pem.as_deref(),

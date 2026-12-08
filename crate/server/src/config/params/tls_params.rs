@@ -32,6 +32,8 @@ pub struct TlsParams {
     pub clients_crl_dir: Option<PathBuf>,
     /// Configured cipher suites to use for TLS connections (OpenSSL cipher string format)
     pub cipher_suites: Option<String>,
+    /// Configured TLS key-exchange groups (OpenSSL groups list format)
+    pub groups: Option<String>,
 }
 
 /// Represents the HTTP parameters for the server configuration.
@@ -61,6 +63,7 @@ impl TlsParams {
                 None
             };
         let cipher_suites = config.tls_cipher_suites.clone();
+        let groups = config.tls_groups.clone();
         let clients_crl_dir = config
             .clients_crl_dir
             .as_ref()
@@ -88,6 +91,7 @@ impl TlsParams {
                 clients_ca_cert_pem,
                 clients_crl_dir,
                 cipher_suites,
+                groups,
                 ..Default::default()
             }));
         }
@@ -117,6 +121,7 @@ impl TlsParams {
             clients_ca_cert_pem,
             clients_crl_dir,
             cipher_suites,
+            groups,
             #[cfg(feature = "non-fips")]
             p12: None,
         }))
@@ -187,6 +192,7 @@ impl fmt::Debug for TlsParams {
             .field("authority_cert_file: ", &ca_cert)
             .field("clients_crl_dir: ", &self.clients_crl_dir)
             .field("cipher_suites: ", &cipher_suites)
+            .field("groups: ", &self.groups)
             .finish()
     }
 }
