@@ -22,9 +22,9 @@ doctest = false
 # Enable FIPS module feature build. KMS builds in FIPS mode when this is enabled.
 non-fips = [
   "cosmian_kmip/non-fips",
-  "cosmian_crypto_core/ecies",
-  "cosmian_crypto_core/blake",
-  "cosmian_crypto_core/chacha",
+  "dep:blake2",
+  "dep:crypto_secretbox",
+  "dep:salsa20",
   "cosmian_cover_crypt",
   "dep:regex",
   "dep:rand",
@@ -41,11 +41,13 @@ non-fips = [
 
 [dependencies]
 base64 = { workspace = true }
+blake2 = { workspace = true, optional = true }
 cosmian_cover_crypt = { workspace = true, features = ["generic-kem"], optional = true }
 cosmian_crypto_core = { workspace = true, features = ["aes", "sha3"] }
 cosmian_kmip = { workspace = true }
 cosmian_kms_client_utils = { workspace = true, optional = true }
 cosmian_logger = { workspace = true }
+crypto_secretbox = { workspace = true, optional = true }
 flate2 = { workspace = true, features = ["rust_backend"], optional = true }
 foreign-types = { workspace = true }
 hex = { workspace = true }
@@ -64,6 +66,7 @@ rand_chacha = { workspace = true, optional = true }
 rand_distr = { workspace = true, optional = true }
 regex = { workspace = true, optional = true, features = ["unicode-perl"] }
 rust-ini = { workspace = true }
+salsa20 = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true, optional = true }

@@ -77,7 +77,7 @@ crates construct `KmsRng::new()` locally at no cost.
 |--------|--------------|------|---------|-------|
 | `fill_bytes`, `random_vec` | `RAND_priv_bytes_ex(…, 256)` | Private | Values that stay secret: keys, seeds, KEKs, split-key shares, tokens | `random_vec` returns a `Zeroizing<Vec<u8>>` |
 | `fill_public_bytes` | `RAND_bytes_ex(…, 256)` | Public | Values that leave the server in clear: nonces, IVs, certificate serials, KMIP `RNGRetrieve`, PKCS#11 `C_GenerateRandom` | Private-DRBG output is never observable. OpenSSL keeps the two instances apart so that a compromise of the public one does not affect the secrecy of private values (`RAND_bytes(3)`); defence in depth, since CTR-DRBG output does not reveal its state |
-| `seeded_csrng` | `RAND_priv_bytes_ex(…, 256)` for a 32-byte seed | Private (seed only) | Third-party APIs that need an infallible `rand_core` RNG: OpenPGP (`pgp` crate), ECIES `SalsaSealBox`, test fixtures | ChaCha12 stream bounded by the 256-bit seed. Its state equals the seed, so it is overwritten when dropped |
+| `seeded_csrng` | `RAND_priv_bytes_ex(…, 256)` for a 32-byte seed | Private (seed only) | Third-party APIs that need an infallible `rand_core` RNG, and test fixtures; no production code path uses it at present | ChaCha12 stream bounded by the 256-bit seed. Its state equals the seed, so it is overwritten when dropped |
 | `reseed` | `RAND_add(seed, len, 0.0)` | Primary | KMIP `RNGSeed` | Additional input of an immediate reseed from the operating system (`crypto/rand/rand_meth.c`); per SP 800-90A r1 §8.7.2 it cannot lower the DRBG's security strength and is credited with zero bits of entropy. `RAND_add` returns `void`: a failed reseed is not reported to the caller, but a DRBG whose entropy source fails refuses later generate calls. Cost about 0.6 µs, plus about 3 µs on the next generate call (FIPS build, Apple M-series), so `RNGSeed` has no rate limit of its own |
 
 Every generate call requests 256 bits of security strength (SP 800-133r2 §4; SP 800-90A r1 §9.3.1 makes
@@ -97,10 +97,10 @@ was not re-verified at run time here.
 ### Random generators outside `KmsRng`
 
 `KmsRng` is the sole production path for key material, nonces/IVs and secret tokens, except for the
-documented exceptions below. Third-party APIs that
-demand an infallible `rand_core` generator (OpenPGP through the `pgp` crate, ECIES `SalsaSealBox` through
-`cosmian_crypto_core`) are fed by a ChaCha12 stream **seeded with 256 bits drawn from `KmsRng`**
-(`KmsRng::seeded_csrng`); the workspace `clippy.toml` bans every other entropy source that workspace code can
+documented exceptions below. ECIES `SalsaSealBox` fills its ephemeral key from `KmsRng`, and a third-party
+API that demands an infallible `rand_core` generator would be fed by a ChaCha12 stream **seeded with 256 bits
+drawn from `KmsRng`** (`KmsRng::seeded_csrng`, used by test fixtures only today); the workspace `clippy.toml`
+bans every other entropy source that workspace code can
 call directly (OpenSSL `rand_bytes`, `BigNum` random generation, `rand::rng`, `thread_rng`, `OsRng`, `getrandom`,
 `from_entropy`, ...) without any inline exception, test fixtures included. Clippy cannot see the draws a
 dependency makes internally; those are the exceptions below.

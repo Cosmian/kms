@@ -43,6 +43,7 @@ members = [
   # Test crates
   "crate/test_kms_server",
 ]
+exclude = ["crate/third_party/cosmian_rust_curve25519_provider"]
 # Do that if you don't want to enable `dev` feature by default due to the `dev-dependencies` of the cli.
 # For more details, read: https://doc.rust-lang.org/cargo/reference/resolver.html#feature-resolver-version-2
 # note: resolver defaults to 2 in 2021 edition crate, but defaults to 1 in virtual workspace
@@ -270,6 +271,7 @@ axum = "0.8"
 axum-server = "0.8"
 base64 = "0.22"
 bitflags = "2.9"
+blake2 = "0.10"
 bytes = "1"
 cc = "1.4"
 clap = { version = "4.5", default-features = false }
@@ -279,6 +281,7 @@ criterion = { version = "0.6", default-features = false, features = [
   "html_reports",
   "async_tokio",
 ] }
+crypto_secretbox = "0.1"
 ctor = "0.2"
 dashmap = "6"
 deadpool-postgres = "0.14"
@@ -336,6 +339,7 @@ reqwest = { version = "0.12", default-features = false }
 rusqlite = "0.41"
 rust-ini = "0.21"
 rustls = { version = "0.23", default-features = false }
+salsa20 = "0.10"
 schemars = "1"
 serde = "1.0"
 serde-wasm-bindgen = "0.6.5"
@@ -373,3 +377,8 @@ winresource = "0.1"
 x509-cert = { version = "0.2", default-features = false }
 x509-parser = "0.17"
 zeroize = { version = "1.8", default-features = false }
+
+# Published cosmian_rust_curve25519_provider 1.0.0 pulls curve25519-dalek 4.1.3 (RUSTSEC-2026-0620, no 4.x fix).
+# The vendored 1.1.0 uses dalek 5.1; see crate/third_party/cosmian_rust_curve25519_provider/README.md for removal.
+[patch.crates-io]
+cosmian_rust_curve25519_provider = { path = "crate/third_party/cosmian_rust_curve25519_provider" }
