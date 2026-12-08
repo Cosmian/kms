@@ -22,7 +22,7 @@
         }
       ],
       "status": "fixed",
-      "status_notes": "rsa 0.9.x is no longer in the dependency graph: jsonwebtoken 12 uses rsa 0.10.0, ssh-key 0.7 uses rsa 0.10, and the pgp crate was replaced by an OpenSSL-based OpenPGP implementation."
+      "status_notes": "rsa 0.9.x is no longer in the dependency graph: jsonwebtoken 12 uses rsa 0.10.0, and the pgp crate was replaced by an OpenSSL-based OpenPGP implementation."
     },
     {
       "vulnerability": {
@@ -34,7 +34,7 @@
         }
       ],
       "status": "fixed",
-      "status_notes": "crypto-bigint 0.5.x is no longer in the dependency graph (elliptic-curve 0.14 via jsonwebtoken 12 and ssh-key 0.7, no pgp)."
+      "status_notes": "crypto-bigint 0.5.x is no longer in the dependency graph (elliptic-curve 0.14 via jsonwebtoken 12, no pgp)."
     },
     {
       "vulnerability": {

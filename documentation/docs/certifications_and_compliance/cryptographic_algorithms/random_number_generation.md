@@ -132,7 +132,7 @@ Documented exceptions:
 | Key wrapping (AES-GCM nonce, `CKM_RSA_AES_KEY_WRAP` KEK, ECIES) | `crypto/wrap/wrap_key.rs`, `crypto/rsa/ckm_rsa_aes_key_wrap.rs`, `crypto/elliptic_curves/ecies/` |
 | Certificate serial numbers | `core/operations/certify/build_certificate.rs` |
 | Split keys | `core/operations/create_split_key.rs`, `crypto/split_key/mod.rs` |
-| OpenPGP key generation, encryption, signing (seed of the `pgp` PRG) | `crypto/openpgp/mod.rs` |
+| OpenPGP Ed25519/Curve25519 key generation, session keys, v6 signature salts | `crypto/openpgp/keygen.rs`, `message.rs`, `sign.rs` |
 | JOSE CEK/IV; AWS XKS IV | `routes/jose/`, `routes/aws_xks/encrypt_decrypt/encrypt_.rs` |
 | UI login PKCE verifier, CSRF token, nonce; ephemeral session cookie key | `routes/ui_auth.rs`, `start_kms_server.rs` |
 | UI session cookie AES-256-GCM IV (generated inside the OpenSSL provider by `aes_gcm_encrypt_generated_iv`, not by `KmsRng`) | `middlewares/ui_session.rs` |

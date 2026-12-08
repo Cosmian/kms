@@ -15,13 +15,6 @@ user-id = 56903
 user-login = "robjtede"
 user-name = "Rob Ede"
 
-[[publisher.actix-identity]]
-version = "0.6.0"
-when = "2023-09-16"
-user-id = 56903
-user-login = "robjtede"
-user-name = "Rob Ede"
-
 [[publisher.actix-macros]]
 version = "0.2.4"
 when = "2023-07-19"
@@ -39,13 +32,6 @@ user-name = "Yuki Okushi"
 [[publisher.actix-service]]
 version = "2.0.3"
 when = "2025-03-09"
-user-id = 56903
-user-login = "robjtede"
-user-name = "Rob Ede"
-
-[[publisher.actix-session]]
-version = "0.8.0"
-when = "2023-09-16"
 user-id = 56903
 user-login = "robjtede"
 user-name = "Rob Ede"
@@ -74,13 +60,6 @@ user-name = "Tony Arcieri"
 [[publisher.aes-gcm]]
 version = "0.10.3"
 when = "2023-09-21"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
-[[publisher.aes-kw]]
-version = "0.2.1"
-when = "2022-04-20"
 user-id = 267
 user-login = "tarcieri"
 user-name = "Tony Arcieri"
@@ -134,13 +113,6 @@ user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
-[[publisher.argon2]]
-version = "0.5.3"
-when = "2024-01-20"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
 [[publisher.assert_cmd]]
 version = "2.2.2"
 when = "2026-05-11"
@@ -175,13 +147,6 @@ when = "2026-04-14"
 user-id = 6741
 user-login = "Darksonn"
 user-name = "Alice Ryhl"
-
-[[publisher.base16ct]]
-version = "0.2.0"
-when = "2023-02-26"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
 
 [[publisher.base16ct]]
 version = "1.0.0"
@@ -235,20 +200,6 @@ version = "1.0.4"
 when = "2025-10-15"
 user-id = 55123
 user-login = "rust-lang-owner"
-
-[[publisher.chacha20]]
-version = "0.9.1"
-when = "2023-04-01"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
-[[publisher.chacha20poly1305]]
-version = "0.10.1"
-when = "2022-08-10"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
 
 [[publisher.clap]]
 version = "4.6.7"
@@ -367,12 +318,6 @@ when = "2026-02-13"
 user-id = 138394
 user-login = "Manuthor"
 
-[[publisher.cosmian_rust_curve25519_provider]]
-version = "1.0.0"
-when = "2026-02-13"
-user-id = 138394
-user-login = "Manuthor"
-
 [[publisher.cosmian_sse_memories]]
 version = "8.0.2"
 when = "2026-02-13"
@@ -397,23 +342,9 @@ when = "2026-02-05"
 trusted-publisher = "github:RustCrypto/utils"
 
 [[publisher.crypto-bigint]]
-version = "0.5.5"
-when = "2023-11-18"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
-[[publisher.crypto-bigint]]
-version = "0.7.10"
-when = "2026-10-26"
+version = "0.7.11"
+when = "2026-11-08"
 trusted-publisher = "github:RustCrypto/crypto-bigint"
-
-[[publisher.crypto_box]]
-version = "0.9.1"
-when = "2023-08-17"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
 
 [[publisher.crypto_secretbox]]
 version = "0.1.1"
@@ -462,13 +393,6 @@ user-id = 1139
 user-login = "Manishearth"
 user-name = "Manish Goregaokar"
 
-[[publisher.dsa]]
-version = "0.6.3"
-when = "2024-01-28"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
 [[publisher.dyn-clone]]
 version = "1.0.20"
 when = "2025-07-27"
@@ -476,40 +400,12 @@ user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
-[[publisher.eax]]
-version = "0.5.0"
-when = "2022-07-30"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
-[[publisher.ecdsa]]
-version = "0.16.9"
-when = "2023-11-16"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
-[[publisher.ed25519]]
-version = "2.2.3"
-when = "2023-10-15"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
 [[publisher.either]]
 version = "1.17.0"
 when = "2026-07-24"
 user-id = 539
 user-login = "cuviper"
 user-name = "Josh Stone"
-
-[[publisher.elliptic-curve]]
-version = "0.13.8"
-when = "2023-11-19"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
 
 [[publisher.encoding_rs]]
 version = "0.8.35"
@@ -532,13 +428,6 @@ user-id = 6825
 user-login = "sunfishcode"
 user-name = "Dan Gohman"
 
-[[publisher.ff]]
-version = "0.13.1"
-when = "2025-03-09"
-user-id = 6289
-user-login = "str4d"
-user-name = "Jack Grigg"
-
 [[publisher.flate2]]
 version = "1.1.9"
 when = "2026-02-03"
@@ -552,13 +441,6 @@ when = "2024-03-03"
 user-id = 267
 user-login = "tarcieri"
 user-name = "Tony Arcieri"
-
-[[publisher.group]]
-version = "0.12.0"
-when = "2022-05-04"
-user-id = 1244
-user-login = "ebfull"
-user-name = "Sean Bowe"
 
 [[publisher.group]]
 version = "0.14.0"
@@ -776,13 +658,6 @@ when = "2026-07-06"
 user-id = 55123
 user-login = "rust-lang-owner"
 
-[[publisher.k256]]
-version = "0.13.4"
-when = "2024-09-20"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
 [[publisher.kem]]
 version = "0.3.0-pre.0"
 when = "2024-04-17"
@@ -898,13 +773,6 @@ user-id = 539
 user-login = "cuviper"
 user-name = "Josh Stone"
 
-[[publisher.ocb3]]
-version = "0.1.0"
-when = "2024-03-27"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
 [[publisher.once_cell_polyfill]]
 version = "1.70.2"
 when = "2025-10-21"
@@ -926,27 +794,6 @@ user-id = 2017
 user-login = "mbrubeck"
 user-name = "Matt Brubeck"
 
-[[publisher.p256]]
-version = "0.13.2"
-when = "2023-04-15"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
-[[publisher.p384]]
-version = "0.13.1"
-when = "2025-02-07"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
-[[publisher.p521]]
-version = "0.13.3"
-when = "2023-11-11"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
 [[publisher.parking_lot]]
 version = "0.12.5"
 when = "2025-10-03"
@@ -961,13 +808,6 @@ user-id = 2915
 user-login = "Amanieu"
 user-name = "Amanieu d'Antras"
 
-[[publisher.password-hash]]
-version = "0.5.0"
-when = "2023-03-04"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
 [[publisher.phf]]
 version = "0.13.1"
 when = "2025-08-23"
@@ -981,13 +821,6 @@ when = "2025-08-23"
 user-id = 51017
 user-login = "JohnTitor"
 user-name = "Yuki Okushi"
-
-[[publisher.pkcs1]]
-version = "0.7.5"
-when = "2023-04-24"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
 
 [[publisher.pkcs8]]
 version = "0.10.2"
@@ -1017,13 +850,6 @@ user-id = 1139
 user-login = "Manishearth"
 user-name = "Manish Goregaokar"
 
-[[publisher.primeorder]]
-version = "0.13.6"
-when = "2023-11-16"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
 [[publisher.proc-macro2]]
 version = "1.0.107"
 when = "2026-07-19"
@@ -1039,15 +865,15 @@ user-login = "djc"
 user-name = "Dirkjan Ochtman"
 
 [[publisher.quinn-proto]]
-version = "0.11.16"
-when = "2026-07-04"
+version = "0.11.19"
+when = "2026-09-30"
 user-id = 4556
 user-login = "djc"
 user-name = "Dirkjan Ochtman"
 
 [[publisher.quinn-udp]]
-version = "0.5.15"
-when = "2026-07-04"
+version = "0.5.16"
+when = "2026-09-30"
 user-id = 4556
 user-login = "djc"
 user-name = "Dirkjan Ochtman"
@@ -1115,13 +941,6 @@ user-id = 359
 user-login = "seanmonstar"
 user-name = "Sean McArthur"
 
-[[publisher.rfc6979]]
-version = "0.4.0"
-when = "2023-02-28"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
 [[publisher.ring]]
 version = "0.17.11"
 when = "2025-02-22"
@@ -1130,8 +949,8 @@ user-login = "ctz"
 user-name = "Joe Birr-Pixton"
 
 [[publisher.rustix]]
-version = "1.1.4"
-when = "2026-02-22"
+version = "1.1.6"
+when = "2026-10-27"
 user-id = 6825
 user-login = "sunfishcode"
 user-name = "Dan Gohman"
@@ -1191,13 +1010,6 @@ when = "2023-07-17"
 user-id = 2915
 user-login = "Amanieu"
 user-name = "Amanieu d'Antras"
-
-[[publisher.sec1]]
-version = "0.7.3"
-when = "2023-07-16"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
 
 [[publisher.serde]]
 version = "1.0.229"
@@ -1261,20 +1073,6 @@ when = "2026-10-08"
 user-id = 6743
 user-login = "epage"
 user-name = "Ed Page"
-
-[[publisher.serdect]]
-version = "0.2.0"
-when = "2023-02-26"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
-
-[[publisher.serdect]]
-version = "0.3.0"
-when = "2025-01-06"
-user-id = 267
-user-login = "tarcieri"
-user-name = "Tony Arcieri"
 
 [[publisher.slab]]
 version = "0.4.12"
@@ -1543,8 +1341,8 @@ user-login = "Manishearth"
 user-name = "Manish Goregaokar"
 
 [[publisher.url]]
-version = "2.5.8"
-when = "2026-01-05"
+version = "2.5.9"
+when = "2026-11-20"
 user-id = 1139
 user-login = "Manishearth"
 user-name = "Manish Goregaokar"
@@ -1804,13 +1602,6 @@ start = "2021-01-01"
 end = "2025-12-31"
 notes = "Maintained by Actix team."
 
-[[audits.actix.wildcard-audits.actix-identity]]
-criteria = "safe-to-deploy"
-user-id = 56903 # Rob Ede (robjtede)
-start = "2021-01-01"
-end = "2025-12-31"
-notes = "Maintained by Actix team."
-
 [[audits.actix.wildcard-audits.actix-macros]]
 criteria = "safe-to-deploy"
 user-id = 56903 # Rob Ede (robjtede)
@@ -1819,13 +1610,6 @@ end = "2025-12-31"
 notes = "Maintained by Actix team."
 
 [[audits.actix.wildcard-audits.actix-service]]
-criteria = "safe-to-deploy"
-user-id = 56903 # Rob Ede (robjtede)
-start = "2021-01-01"
-end = "2025-12-31"
-notes = "Maintained by Actix team."
-
-[[audits.actix.wildcard-audits.actix-session]]
 criteria = "safe-to-deploy"
 user-id = 56903 # Rob Ede (robjtede)
 start = "2021-01-01"
@@ -2189,6 +1973,12 @@ a few `unsafe` blocks related to utf-8 validation which are locally verifiable
 as correct and otherwise this crate is good to go.
 """
 
+[[audits.bytecode-alliance.audits.portable-atomic-util]]
+who = "Alex Crichton <alex@alexcrichton.com>"
+criteria = "safe-to-deploy"
+version = "0.2.8"
+notes = "Lots of unsafe code, as to be expected, but mostly a copy of the standard library's `arc.rs` and otherwise nothing awry here."
+
 [[audits.bytecode-alliance.audits.rand]]
 who = "Alex Crichton <alex@alexcrichton.com>"
 criteria = "safe-to-deploy"
@@ -2331,12 +2121,6 @@ who = "Johan Andersson <opensource@embark-studios.com>"
 criteria = "safe-to-deploy"
 version = "0.2.0"
 notes = "Tiny crate with no dependencies, no unsafe, and no ambient capabilities"
-
-[[audits.embark-studios.audits.tap]]
-who = "Johan Andersson <opensource@embark-studios.com>"
-criteria = "safe-to-deploy"
-version = "1.0.1"
-notes = "No unsafe usage or ambient capabilities"
 
 [[audits.embark-studios.audits.valuable]]
 who = "Johan Andersson <opensource@embark-studios.com>"
@@ -2713,21 +2497,6 @@ who = "David Cook <dcook@divviup.org>"
 criteria = "safe-to-deploy"
 version = "0.10.0"
 
-[[audits.isrg.audits.cmac]]
-who = "David Cook <dcook@divviup.org>"
-criteria = "safe-to-deploy"
-version = "0.7.1"
-
-[[audits.isrg.audits.cmac]]
-who = "Brandon Pitman <bran@bran.land>"
-criteria = "safe-to-deploy"
-delta = "0.7.1 -> 0.7.2"
-
-[[audits.isrg.audits.dbl]]
-who = "David Cook <dcook@divviup.org>"
-criteria = "safe-to-deploy"
-version = "0.3.2"
-
 [[audits.isrg.audits.fiat-crypto]]
 who = "David Cook <dcook@divviup.org>"
 criteria = "safe-to-deploy"
@@ -2808,6 +2577,12 @@ criteria = "safe-to-deploy"
 delta = "0.2.8 -> 0.2.9"
 notes = "No changes to Rust code between 0.2.8 and 0.2.9"
 
+[[audits.isrg.audits.fiat-crypto]]
+who = "Tim Geoghegan <timg@divviup.org>"
+criteria = "safe-to-deploy"
+delta = "0.2.9 -> 0.3.0"
+notes = "The diff is huge, but that's because it introduces a wrapper around indexing into arrays which is used in many many places. There is no new unsafe code and no change to build scripts I can detect."
+
 [[audits.isrg.audits.getrandom]]
 who = "David Cook <dcook@divviup.org>"
 criteria = "safe-to-deploy"
@@ -2817,11 +2592,6 @@ delta = "0.3.4 -> 0.4.0"
 who = "David Cook <dcook@divviup.org>"
 criteria = "safe-to-deploy"
 delta = "0.4.0 -> 0.4.1"
-
-[[audits.isrg.audits.hmac]]
-who = "David Cook <dcook@divviup.org>"
-criteria = "safe-to-deploy"
-version = "0.12.1"
 
 [[audits.isrg.audits.keccak]]
 who = "David Cook <dcook@divviup.org>"
@@ -3185,24 +2955,6 @@ aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/mai
 who = "Erich Gubler <erichdongubler@gmail.com>"
 criteria = "safe-to-deploy"
 delta = "0.1.5 -> 0.2.0"
-aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
-
-[[audits.mozilla.audits.form_urlencoded]]
-who = "Valentin Gosu <valentin.gosu@gmail.com>"
-criteria = "safe-to-deploy"
-version = "1.2.0"
-aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
-
-[[audits.mozilla.audits.form_urlencoded]]
-who = "Valentin Gosu <valentin.gosu@gmail.com>"
-criteria = "safe-to-deploy"
-delta = "1.2.0 -> 1.2.1"
-aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
-
-[[audits.mozilla.audits.form_urlencoded]]
-who = "edgul <ed.guloien@gmail.com>"
-criteria = "safe-to-deploy"
-delta = "1.2.1 -> 1.2.2"
 aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
 
 [[audits.mozilla.audits.futures-core]]
@@ -3772,18 +3524,6 @@ Path and string handling looks plausibly correct.
 """
 aggregated-from = "https://raw.githubusercontent.com/zcash/librustzcash/main/supply-chain/audits.toml"
 
-[[audits.zcash.audits.group]]
-who = "Kris Nuttycombe <kris@nutty.land>"
-criteria = "safe-to-deploy"
-delta = "0.12.0 -> 0.12.1"
-aggregated-from = "https://raw.githubusercontent.com/zcash/zcash/master/qa/supply-chain/audits.toml"
-
-[[audits.zcash.audits.group]]
-who = "Sean Bowe <ewillbefull@gmail.com>"
-criteria = "safe-to-deploy"
-delta = "0.12.1 -> 0.13.0"
-aggregated-from = "https://raw.githubusercontent.com/zcash/zcash/master/qa/supply-chain/audits.toml"
-
 [[audits.zcash.audits.inout]]
 who = "Jack Grigg <jack@electriccoin.co>"
 criteria = "safe-to-deploy"
@@ -3801,22 +3541,6 @@ aggregated-from = "https://raw.githubusercontent.com/zcash/librustzcash/main/sup
 who = "Daira-Emma Hopwood <daira@jacaranda.org>"
 criteria = "safe-to-deploy"
 delta = "0.3.0 -> 0.3.1"
-aggregated-from = "https://raw.githubusercontent.com/zcash/zcash/master/qa/supply-chain/audits.toml"
-
-[[audits.zcash.audits.signature]]
-who = "Daira Emma Hopwood <daira@jacaranda.org>"
-criteria = "safe-to-deploy"
-version = "2.1.0"
-notes = """
-This crate uses `#![forbid(unsafe_code)]`, has no build script, and only provides traits with some trivial default implementations.
-I did not review whether implementing these APIs would present any undocumented cryptographic hazards.
-"""
-aggregated-from = "https://raw.githubusercontent.com/zcash/zcash/master/qa/supply-chain/audits.toml"
-
-[[audits.zcash.audits.signature]]
-who = "Jack Grigg <jack@electriccoin.co>"
-criteria = "safe-to-deploy"
-delta = "2.1.0 -> 2.2.0"
 aggregated-from = "https://raw.githubusercontent.com/zcash/zcash/master/qa/supply-chain/audits.toml"
 
 [[audits.zcash.audits.strum]]
