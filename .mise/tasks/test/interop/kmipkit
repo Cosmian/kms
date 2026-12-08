@@ -28,8 +28,8 @@ if [ "${CI:-}" != true ]; then
   docker_ready || skip_test "Docker is not running"
 fi
 
-KMIPKIT_URL="https://github.com/NeverWe1come/KMIPKit.git"
-# head of PR #56 (feature/KMIPKIT-0015-cosmian-kms-integration)
+KMIPKIT_URL="https://github.com/vgarcia-gradiant/KMIPKit.git"
+# head of PR #56 (feature/KMIPKIT-0015-cosmian-kms-integration) of the deleted NeverWe1come/KMIPKit, mirrored by the fork above
 KMIPKIT_SHA="21fa97fc712aa5922d2bba12fa596f9dfd5be2e0"
 # same image as KMIPKit compose test-pki
 PKI_IMAGE="$(compose_image alpine-pki)"
