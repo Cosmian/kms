@@ -8,7 +8,7 @@ use std::{collections::HashMap, sync::RwLock};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use cosmian_logger::trace;
-use jsonwebtoken::jwk::{Jwk, JwkSet};
+use jsonwebtoken::jwk::{AlgorithmParameters, Jwk, JwkSet};
 use reqwest::{Client, header::HeaderValue};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -331,6 +331,12 @@ async fn parse_jwks(
             .clone()
             .into_iter()
             .filter(|v| match serde_json::from_value::<Jwk>(v.clone()) {
+                // jsonwebtoken 12 keeps entries of an unknown `kty` as `Other` instead of
+                // rejecting them: they cannot verify anything, so skip them as before.
+                Ok(jwk) if matches!(jwk.algorithm, AlgorithmParameters::Other(_)) => {
+                    trace!("Ignoring JWK of unsupported type in JWKS at `{jwks_uri}`: {v:#?}");
+                    false
+                }
                 Ok(_jwk) => {
                     // Too invasive trace
                     // trace!("Found valid JWK in JWKS at `{jwks_uri}`: {jwk:#?}");
@@ -523,6 +529,30 @@ mod tests {
             jwks.keys.first().and_then(|k| k.common.key_id.as_deref()),
             Some("valid-key")
         );
+    }
+
+    /// `jsonwebtoken` 12 deserializes a JWK of an unknown `kty` as `AlgorithmParameters::Other`
+    /// instead of failing: such an entry can verify nothing and must be dropped like an invalid one,
+    /// so it neither survives in the set nor makes an all-unusable JWKS look valid.
+    #[actix_web::test]
+    async fn test_parse_jwks_drops_keys_of_unknown_type() {
+        // EC key of RFC 7517 Appendix A.1, next to an entry of a type this server cannot use.
+        const UNKNOWN_KTY_AND_EC: &str = r#"{"keys":[{"kty":"x-unknown","kid":"unknown-kty"},{"kty":"EC","crv":"P-256","kid":"valid-ec","x":"MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4","y":"4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM"}]}"#;
+        const UNKNOWN_KTY_ONLY: &str = r#"{"keys":[{"kty":"x-unknown","kid":"unknown-kty"}]}"#;
+
+        let port = one_shot_http_server(UNKNOWN_KTY_AND_EC).await;
+        let url = format!("http://127.0.0.1:{port}/jwks.json");
+        let (_, jwks) = parse_jwks(&url, &None, false).await.unwrap();
+        assert_eq!(jwks.keys.len(), 1);
+        assert_eq!(
+            jwks.keys.first().and_then(|k| k.common.key_id.as_deref()),
+            Some("valid-ec")
+        );
+
+        let port = one_shot_http_server(UNKNOWN_KTY_ONLY).await;
+        let url = format!("http://127.0.0.1:{port}/jwks.json");
+        let error = parse_jwks(&url, &None, false).await.unwrap_err();
+        assert!(error.to_string().contains("No valid JWK"), "{error}");
     }
 
     const ROTATED_KID: &str = "rotated-key";

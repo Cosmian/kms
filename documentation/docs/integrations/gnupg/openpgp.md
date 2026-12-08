@@ -8,7 +8,7 @@ RSA keys as a GnuPG smartcard instead, see [GnuPG smartcard](smartcard.md). For 
 
 ![GnuPG and clients reach the OpenPGP engine of the KMS through KMIP](diagrams/openpgp_architecture.svg)
 
-The OpenPGP engine creates keys and runs `Encrypt` (SEIPD v1, AES-256), `Decrypt` (binary or armor),
+The OpenPGP engine creates keys and runs `Encrypt` (SEIPD v1 or v2, AES-256), `Decrypt` (binary or armor),
 `Sign` (detached, SHA-256) and `SignatureVerify` (primary key and subkeys). GnuPG never talks to the
 server directly: key files, signatures and messages move between `gpg` and the clients.
 
@@ -33,7 +33,7 @@ server directly: key files, signatures and messages move between `gpg` and the c
 | Standard | Role in Eviden KMS |
 |----------|--------------------|
 | [RFC 4880](https://www.rfc-editor.org/rfc/rfc4880) (OpenPGP Message Format) | Packet formats read and written: v4 transferable keys, v3 PKESK, v1 SEIPD. |
-| [RFC 9580](https://www.rfc-editor.org/rfc/rfc9580) (OpenPGP, obsoletes RFC 4880) | Same v4 structures (§10.1, §10.2), ASCII armor (§6), detached signatures. v6 keys and v2 SEIPD (AEAD) are **not** produced or decrypted. |
+| [RFC 9580](https://www.rfc-editor.org/rfc/rfc9580) (OpenPGP, obsoletes RFC 4880) | v4 and v6 transferable keys (§10.1, §10.2), v2 SEIPD (AEAD, OCB or GCM), ASCII armor (§6), detached signatures. |
 | [RFC 3156](https://www.rfc-editor.org/rfc/rfc3156) (PGP/MIME) | Encrypted and signed MIME bodies produced by GnuPG are decrypted/verified by the KMS (covered by the interoperability suite). The KMS does not build MIME messages. |
 | RFC 2440 | Historic, not targeted. |
 
@@ -41,18 +41,41 @@ server directly: key files, signatures and messages move between `gpg` and the c
 
 | Object | Format | Version | Direction |
 |--------|--------|---------|-----------|
-| Transferable public / secret key | ASCII armor (`-----BEGIN PGP PUBLIC KEY BLOCK-----` / `PRIVATE KEY BLOCK`) | v4 | Import, export (`pgp-public`, `pgp-secret`) |
-| Transferable public / secret key | Binary packets | v4 | Import, export (`pgp-public-binary`, `pgp-secret-binary`) |
-| Encrypted message | Binary: PKESK v3 + SEIPD v1 (AES-256) | RFC 4880 / RFC 9580 §5.13.1 | `Encrypt` output |
-| Encrypted message | Binary or ASCII armor | PKESK + SEIPD v1 (compressed payloads are decompressed, up to 64 MiB of plaintext) | `Decrypt` input |
-| Detached signature | Binary (SHA-256, made with the primary key) | v4 signature | `Sign` output |
-| Detached signature | Binary or ASCII armor | v4 signature, primary key or a bound signing subkey | `SignatureVerify` input |
+| Transferable public / secret key | ASCII armor (`-----BEGIN PGP PUBLIC KEY BLOCK-----` / `PRIVATE KEY BLOCK`) | v4, v6 | Import, export (`pgp-public`, `pgp-secret`) |
+| Transferable public / secret key | Binary packets | v4, v6 | Import, export (`pgp-public-binary`, `pgp-secret-binary`) |
+| Encrypted message | Binary: PKESK v3 + SEIPD v1 (AES-256 CFB with MDC) for a v4 key; PKESK v6 + SEIPD v2 (AES-256 OCB) for a v6 key | RFC 4880 / RFC 9580 §5.13 | `Encrypt` output |
+| Encrypted message | Binary or ASCII armor | PKESK v3 / v6 + SEIPD v1 (AES-128/192/256 CFB with MDC) or SEIPD v2 (AES-128/192/256 with OCB or GCM); ZIP and ZLIB compressed payloads are decompressed, up to 64 MiB of plaintext | `Decrypt` input |
+| Detached signature | Binary (SHA-256, made with the primary key) | v4 signature for a v4 key, v6 signature for a v6 key | `Sign` output |
+| Detached signature | Binary or ASCII armor | v4 or v6 signature (SHA-224/256/384/512, SHA3), primary key or a bound signing subkey | `SignatureVerify` input |
 | Inline, cleartext signatures | not supported | n/a | rejected |
-| SEIPD v2 / AEAD (packet tag 20), passphrase-protected secret keys | not supported | n/a | rejected |
+| Unauthenticated encryption (SED), legacy AEAD packet (tag 20), BZip2 compression, passphrase-protected secret keys | not supported | n/a | rejected |
 
-Imported keys of another packet version are parsed by the underlying
-[`pgp`](https://crates.io/crates/pgp) crate (0.21), which reports the version in the `pgp_key_version`
-attribute; only v4 is generated and exercised by the test suites, so v3, v5 and v6 keys are not supported.
+Imported keys are parsed by the KMS's own OpenPGP packet layer (`cosmian_kms_client_utils::openpgp_format`),
+which reports the version in the `pgp_key_version` attribute. Only v4 keys are generated. v4 and v6 keys can be
+imported, used for `Encrypt`, `Decrypt`, `Sign` and `SignatureVerify`; v3 keys can be read for their metadata only,
+and v5 keys are not supported.
+
+Limits of the packet layer, to check before importing an older or unusual `GnuPG` key:
+
+- Signatures hashed with MD5, SHA-1 or RIPEMD-160 are refused (revocation signatures excepted), including key self-signatures and subkey
+  bindings: `Encrypt` refuses a key whose subkey bindings use one of these digests (it has no encryption-capable
+  key). Re-certify the key with a SHA-2 digest (`gpg --cert-digest-algo SHA256`) before importing.
+- Messages are decrypted with AES only: a message encrypted with any other symmetric cipher (3DES, CAST5, Twofish,
+  Camellia, ...), for example with `gpg --cipher-algo`, or by a sender whose recipient key lists no cipher
+  preference, cannot be decrypted.
+- ECDH recipients on NIST curves and all X448 / Ed448 keys cannot be used for `Encrypt`, `Decrypt`,
+  `Sign` or `SignatureVerify`. ECDSA (P-256, P-384, P-521), RSA, Ed25519, ECDH Curve25519 and X25519 are supported;
+  keys of other algorithms (DSA, ElGamal, Brainpool and secp256k1 curves) can be imported but not used.
+- Signature packets of version 3 inside a transferable key are ignored; they never verify.
+- A signature without a creation time, dated more than one hour in the future, or past its Signature Expiration
+  Time does not verify (revocations are always honoured).
+- RSA keys must have at most 16384 bits. `Encrypt` and `Sign` also need at least 2048 bits; older, smaller keys
+  can still verify signatures and decrypt existing messages. `Sign` refuses a revoked or expired certificate.
+- Certificate checks are bounded: per User ID or subkey, only the 8 newest signatures (by creation time) by the
+  primary key of each kind are examined, so a key whose expiry was extended many times keeps its latest
+  self-signature or binding (at most 16 User IDs and 2 embedded back-signatures per binding).
+- `Decrypt` returns one error for every failure before the message is authenticated (no matching key, wrong
+  key, corrupted data), so a caller cannot tell which step failed.
 
 ## Key profiles
 
@@ -66,8 +89,8 @@ command. Two algorithm profiles are supported:
 
 RSA private-key operations on OpenPGP keys (key generation and self-signatures, `Decrypt` of the
 session key, `Sign`) run in OpenSSL, which blinds them and applies implicit rejection to
-PKCS#1 v1.5 decryption. The `pgp` crate is used for packet handling and RSA public-key operations
-only.
+PKCS#1 v1.5 decryption. The packet layer contains no cryptography: hashing, signatures, key agreement, key
+wrapping and AEAD are all done by OpenSSL, and no pure-Rust RSA implementation is part of the OpenPGP code path.
 
 Keys are generated **unprotected** inside the KMS protection boundary.
 
@@ -172,7 +195,7 @@ ckms pgp sign-verify -k gpg-imported data.txt gpg.asc
 
 !!! note Generating GnuPG keys for the KMS
     `gpg --quick-generate-key` does **not** create an encryption subkey by default, and batch-generated
-    keys default to SEIPDv2/AEAD packets the KMS cannot decrypt. Use the explicit `--generate-key`
+    keys default to SEIPDv2/AEAD preferences. Use the explicit `--generate-key`
     parameter file above, which adds an `ecdh`/`cv25519` encryption subkey and pins non-AEAD
     preferences. GnuPG keys imported into the KMS must be unprotected (`%no-protection` / empty
     passphrase), because the KMS cannot use passphrase-protected secret keys.
@@ -194,13 +217,13 @@ OpenPGP has evolved through the IETF standards track:
 
 ### Format adoption in Eviden KMS
 
-Eviden KMS strictly adopts the **IETF OpenPGP Transferable Key format** (RFC 4880 and RFC 9580 §10.1 & §10.2, v4 packets)
-and v1 SEIPD (AES-256) encryption:
+Eviden KMS strictly adopts the **IETF OpenPGP Transferable Key format** (RFC 4880 and RFC 9580 §10.1 & §10.2, v4 and v6 packets)
+and SEIPD (v1 or v2, AES-256) encryption:
 
-- **Key encapsulation**: managed objects are stored and transferred using standard v4 Key packets.
+- **Key encapsulation**: managed objects are stored and transferred using standard v4 or v6 Key packets.
   In KMIP, these are represented by vendor extensions `KeyFormatType::OpenPgpSecretKey` (`0x88800007`)
   and `KeyFormatType::OpenPgpPublicKey` (`0x88800008`).
-- **Message encryption**: produces standard v3 PKESK packets followed by a v1 SEIPD container (RFC 9580 §5.1.1, §5.13.1, §10.3.2.1).
+- **Message encryption**: produces v3 PKESK + v1 SEIPD for a v4 key, and v6 PKESK + v2 SEIPD (OCB) for a v6 key (RFC 9580 §5.1.1, §5.13.1, §10.3.2.1).
 - **Interoperability**: because Eviden KMS generates and expects standard RFC 4880 / RFC 9580 v4 structures,
   it interoperates out-of-the-box with any standard OpenPGP implementation, including GnuPG and commercial
   OpenPGP-compliant tooling. Non-standard extensions, such as experimental AEAD packet types (packet tag 20),
@@ -219,7 +242,7 @@ The server pins the following constraints for OpenPGP keys. Each is asserted by 
     unprotected secret keys only.
 
 !!! warning Binary output, detached signatures only
-    - `Encrypt` and `Sign` always emit **binary** OpenPGP packets (PKESK + SEIPDv1/AES-256; detached
+    - `Encrypt` and `Sign` always emit **binary** OpenPGP packets (PKESK + SEIPD, AES-256; detached
       binary signatures). Callers needing ASCII armor must armor the output themselves.
     - `SignatureVerify` accepts only **detached** signatures (`gpg --detach-sign`). Inline
       (`gpg --sign`) and cleartext (`gpg --clearsign`) signatures are rejected.
@@ -267,7 +290,7 @@ The server pins the following constraints for OpenPGP keys. Each is asserted by 
 
 | Term | Definition |
 |------|------------|
-| AEAD | Authenticated Encryption with Associated Data. In OpenPGP, the mode used by SEIPD v2 (packet tag 20), which the KMS rejects. |
+| AEAD | Authenticated Encryption with Associated Data. In OpenPGP, the mode used by SEIPD v2 (packet tag 20), which the KMS reads and writes (OCB, GCM on decrypt). |
 | AES | Advanced Encryption Standard. The KMS encrypts OpenPGP messages with AES-256 (256-bit key). |
 | API | Application Programming Interface. |
 | ASCII armor | Text encoding of binary OpenPGP packets between `-----BEGIN PGP …-----` and `-----END PGP …-----` lines (RFC 9580 §6). |
@@ -290,7 +313,7 @@ The server pins the following constraints for OpenPGP keys. Each is asserted by 
 | REST | Representational State Transfer; the HTTP interface of the KMS. |
 | RFC | Request for Comments, an IETF specification document. |
 | RSA | Rivest-Shamir-Adleman public-key algorithm. Supported sizes: 2048, 3072, 4096 bits. |
-| SEIPD | Symmetrically Encrypted and Integrity Protected Data packet: the encrypted payload of a message. The KMS emits and reads v1 only. |
+| SEIPD | Symmetrically Encrypted and Integrity Protected Data packet: the encrypted payload of a message. The KMS reads v1 and v2, and emits v1 for v4 keys and v2 for v6 keys. |
 | SHA-256 | Secure Hash Algorithm with a 256-bit digest, used for detached signatures. |
 | Subkey | Key bound to a primary key and used for one purpose, for example encryption. |
 | TPK | Transferable Public Key (or Transferable Secret Key): a key with its User ID, subkeys and binding signatures, in the RFC 4880 §11 / RFC 9580 §10 format. |

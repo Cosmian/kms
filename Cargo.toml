@@ -43,6 +43,7 @@ members = [
   # Test crates
   "crate/test_kms_server",
 ]
+exclude = ["crate/third_party/cosmian_rust_curve25519_provider"]
 # Do that if you don't want to enable `dev` feature by default due to the `dev-dependencies` of the cli.
 # For more details, read: https://doc.rust-lang.org/cargo/reference/resolver.html#feature-resolver-version-2
 # note: resolver defaults to 2 in 2021 edition crate, but defaults to 1 in virtual workspace
@@ -270,6 +271,7 @@ axum = "0.8"
 axum-server = "0.8"
 base64 = "0.22"
 bitflags = "2.9"
+blake2 = "0.10"
 bytes = "1"
 cc = "1.4"
 clap = { version = "4.5", default-features = false }
@@ -279,6 +281,7 @@ criterion = { version = "0.6", default-features = false, features = [
   "html_reports",
   "async_tokio",
 ] }
+crypto_secretbox = "0.1"
 ctor = "0.2"
 dashmap = "6"
 deadpool-postgres = "0.14"
@@ -298,7 +301,7 @@ hyper-openssl = "0.10"
 hyper-util = "0.1"
 ipnet = "2"
 js-sys = "0.3"
-jsonwebtoken = { version = "10.3", features = ["rust_crypto"] }
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 k256 = "0.14"
 k8s-openapi = "0.28"
 kube = "4.2.1"
@@ -318,7 +321,6 @@ opentelemetry-otlp = { version = "0.32", features = ["metrics", "grpc-tonic"] }
 opentelemetry_sdk = { version = "0.32", features = ["metrics"] }
 pem = "3.0"
 percent-encoding = "2.3"
-pgp = { version = "0.21", default-features = false }
 pkcs11-sys = "0.2"
 postgres-openssl = "0.5"
 predicates = "3.1"
@@ -337,6 +339,7 @@ reqwest = { version = "0.12", default-features = false }
 rusqlite = "0.41"
 rust-ini = "0.21"
 rustls = { version = "0.23", default-features = false }
+salsa20 = "0.10"
 schemars = "1"
 serde = "1.0"
 serde-wasm-bindgen = "0.6.5"
@@ -347,8 +350,8 @@ serde-saphyr = "1.3"
 serial_test = "3.2.0"
 sha2 = { version = "0.10", default-features = false }
 spiffe = "0.16"
-ssh-encoding = { version = "0.2", default-features = false, features = ["alloc"] }
-ssh-key = { version = "0.6", default-features = false, features = ["std", "ecdsa"] }
+ssh-encoding = { version = "0.4", default-features = false, features = ["alloc"] }
+ssh-key = { version = "0.7", default-features = false, features = ["std", "ecdsa"] }
 strum = { version = "0.27", default-features = false }
 syn = "2.0"
 tempfile = "3.19"
@@ -374,3 +377,8 @@ winresource = "0.1"
 x509-cert = { version = "0.2", default-features = false }
 x509-parser = "0.17"
 zeroize = { version = "1.8", default-features = false }
+
+# Published cosmian_rust_curve25519_provider 1.0.0 pulls curve25519-dalek 4.1.3 (RUSTSEC-2026-0620, no 4.x fix).
+# The vendored 1.1.0 uses dalek 5.1; see crate/third_party/cosmian_rust_curve25519_provider/README.md for removal.
+[patch.crates-io]
+cosmian_rust_curve25519_provider = { path = "crate/third_party/cosmian_rust_curve25519_provider" }

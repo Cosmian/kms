@@ -366,7 +366,7 @@ pub(crate) mod tests {
         encode(
             &Header::new(Algorithm::HS256),
             &claims,
-            &EncodingKey::from_secret(b"test-secret"),
+            &EncodingKey::from_secret(b"test-secret").expect("non-empty test secret"),
         )
         .expect("sign test JWT")
     }

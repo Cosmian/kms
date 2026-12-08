@@ -377,14 +377,14 @@ pub(crate) async fn test_kms_all_authentications() -> CosmianResult<()> {
 
 /// Regression test: ensure JWT authentication succeeds end-to-end.
 ///
-/// This test guards against the panic introduced in `jsonwebtoken` 10.x when
+/// This test guards against the panic introduced in `jsonwebtoken` when
 /// neither the `rust_crypto` nor the `aws_lc_rs` feature is enabled for that
 /// crate. Previously the server worker would panic on the first JWT-authenticated
 /// request with:
 ///
 /// > "Could not automatically determine the process-level CryptoProvider …"
 ///
-/// The test also catches the `jsonwebtoken` 10.x audience-validation regression:
+/// The test also catches the `jsonwebtoken` audience-validation regression:
 /// tokens carrying an `aud` claim were rejected with `InvalidAudience` when the
 /// server had no expected audience configured (`validate_aud` defaulted to `true`
 /// but the expected audience set was empty).

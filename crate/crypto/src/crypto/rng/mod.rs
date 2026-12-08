@@ -47,8 +47,7 @@ unsafe extern "C" {
 /// - Certificate serial numbers
 /// - KMIP RNG operations (`RNGRetrieve`, `RNGSeed`)
 /// - PQC key generation seed injection for ML-KEM and ML-DSA
-/// - Seeding the pseudo-random generators that third-party APIs require (`OpenPGP`, ECIES
-///   `SalsaSealBox`)
+/// - ECIES `SalsaSealBox` ephemeral keys
 /// - Session/OIDC tokens and AES-GCM/JOSE content keys and IVs
 ///
 /// SLH-DSA, hybrid KEM, RSA/EC/EdDSA key generation, the SCEP CMS envelope content key and IV
@@ -159,7 +158,8 @@ impl KmsRng {
     /// A `ChaCha12` generator seeded with 256 bits from the private DRBG.
     ///
     /// For third-party APIs that require an infallible `rand_core` 0.6 `CryptoRngCore` and offer no
-    /// way to inject entropy (ECIES `SalsaSealBox`, `OpenPGP`), and for test fixtures. Everything the
+    /// way to inject entropy, and for test fixtures; no production code uses it at present (ECIES
+    /// `SalsaSealBox` fills its ephemeral key from [`fill_bytes`](Self::fill_bytes)). Everything the
     /// returned generator produces is bounded by this single 256-bit draw from `KmsRng`.
     ///
     /// # Errors
@@ -209,8 +209,8 @@ impl KmsRng {
 
 /// [`KmsRng::seeded_csrng`] output: a `CsRng` overwritten when dropped.
 ///
-/// Its `ChaCha12` key is the seed, so whoever reads the state can recompute every byte it produced
-/// (ECIES ephemeral keys, `OpenPGP` keys). `CsRng` does not zeroize itself.
+/// Its `ChaCha12` key is the seed, so whoever reads the state can recompute every byte it produced.
+/// `CsRng` does not zeroize itself.
 pub struct SeededCsRng(CsRng);
 
 impl Drop for SeededCsRng {
