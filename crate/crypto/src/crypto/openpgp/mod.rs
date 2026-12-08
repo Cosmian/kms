@@ -943,4 +943,66 @@ mod tests {
         let dump = format!("{cert:?} {packets:?}");
         assert!(!dump.contains(needle), "secret bytes in Debug output");
     }
+
+    /// Replaces the binding signatures of the first subkey of `secret` with `bindings`, each given
+    /// as `(creation time, key flags, signed over the right data)`, and returns the public cert.
+    fn with_bindings(secret: &[u8], bindings: &[(u32, u8, bool)]) -> Vec<u8> {
+        use cosmian_kms_client_utils::openpgp_format::{KeyFlags, SignatureType};
+
+        let mut cert = Cert::from_bytes(secret).unwrap();
+        let primary = cert.primary.public.clone();
+        let issuer = keys::fingerprint(&primary).unwrap();
+        let sub = cert.subkeys[0].key.public.clone();
+        let genuine = Cert::subkey_binding_preimage(&primary, &sub).unwrap();
+        cert.subkeys[0].signatures = bindings
+            .iter()
+            .map(|&(created, flags, valid)| {
+                let builder = primary_builder(SignatureType::SubkeyBinding)
+                    .creation_time(created)
+                    .key_flags(KeyFlags(flags))
+                    .issuer_fingerprint(primary.version, issuer.clone());
+                let preimage: &[u8] = if valid { &genuine } else { b"junk" };
+                signed_by_primary(&cert, &builder, preimage)
+            })
+            .collect();
+        cert.to_public().to_armored().unwrap().as_bytes().to_vec()
+    }
+
+    /// A key whose expiry was extended more than the per-component cap keeps its newest binding:
+    /// the encryption flag lives only on the last of ten appended bindings.
+    #[test]
+    fn test_openpgp_newest_binding_wins_after_many_extensions() {
+        const ENCRYPT: u8 = 0x04;
+        const CERTIFY: u8 = 0x01;
+        let (secret, _) = generate(PgpKeyProfile::Ed25519);
+        let base = Cert::from_bytes(&secret).unwrap().subkeys[0]
+            .key
+            .public
+            .created;
+        let mut bindings: Vec<(u32, u8, bool)> =
+            (0..9).map(|i| (base + i, CERTIFY, true)).collect();
+        bindings.push((base + 9, ENCRYPT, true));
+        let public = with_bindings(&secret, &bindings);
+        openpgp_encrypt(&rng(), &public, PLAINTEXT).unwrap();
+    }
+
+    /// Verification work is bounded: bindings that name the primary key but do not verify use up
+    /// the cap when they are newer than the genuine one, and only then.
+    #[test]
+    fn test_openpgp_junk_bindings_are_bounded_by_the_cap() {
+        const ENCRYPT: u8 = 0x04;
+        let (secret, _) = generate(PgpKeyProfile::Ed25519);
+        let base = Cert::from_bytes(&secret).unwrap().subkeys[0]
+            .key
+            .public
+            .created;
+        let with_junk = |junk: u32| {
+            let mut bindings = vec![(base, ENCRYPT, true)];
+            bindings.extend((1..=junk).map(|i| (base + i, ENCRYPT, false)));
+            with_bindings(&secret, &bindings)
+        };
+        // Cap is 8: seven newer junk bindings leave room for the genuine one, eight do not.
+        openpgp_encrypt(&rng(), &with_junk(7), PLAINTEXT).unwrap();
+        openpgp_encrypt(&rng(), &with_junk(8), PLAINTEXT).unwrap_err();
+    }
 }

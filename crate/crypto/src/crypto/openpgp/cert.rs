@@ -65,16 +65,23 @@ impl Issuer {
     }
 }
 
-/// At most `limit` signatures of `sigs` that satisfy `keep` and may be by `issuer`.
-fn candidates<'i, 's: 'i>(
-    issuer: Option<&'i Issuer>,
-    sigs: impl IntoIterator<Item = &'s Signature> + 's,
+/// The `limit` newest signatures of `sigs` that satisfy `keep` and may be by `issuer`.
+///
+/// Newest first, not packet order: `GnuPG` appends a new self-signature or binding each time an
+/// expiry is extended, so the one that counts is the last, not the first.
+fn candidates<'s>(
+    issuer: Option<&Issuer>,
+    sigs: impl IntoIterator<Item = &'s Signature>,
     limit: usize,
-    keep: impl Fn(&Signature) -> bool + 's,
-) -> impl Iterator<Item = &'s Signature> + 'i {
-    sigs.into_iter()
-        .filter(move |sig| keep(sig) && issuer.is_none_or(|issuer| issuer.may_have_signed(sig)))
-        .take(limit)
+    keep: impl Fn(&Signature) -> bool,
+) -> std::vec::IntoIter<&'s Signature> {
+    let mut selected: Vec<&Signature> = sigs
+        .into_iter()
+        .filter(|sig| keep(sig) && issuer.is_none_or(|issuer| issuer.may_have_signed(sig)))
+        .collect();
+    selected.sort_by_key(|sig| std::cmp::Reverse(sig.creation_time()));
+    selected.truncate(limit);
+    selected.into_iter()
 }
 
 /// Subkeys of `cert` that are usable now, paired with the Key Flags of their newest Subkey
@@ -84,7 +91,7 @@ fn candidates<'i, 's: 'i>(
 /// when the primary key revoked it (type 0x28, RFC 9580 Section 5.2.1.12) or when that newest
 /// binding's Key Expiration Time is past (RFC 9580 Section 5.2.3.13).
 ///
-/// Only the first [`MAX_SIGNATURES_PER_COMPONENT`] signatures of each kind that may be by the
+/// Only the [`MAX_SIGNATURES_PER_COMPONENT`] newest signatures of each kind that may be by the
 /// primary key are inspected per subkey.
 pub(super) fn bound_subkeys(cert: &Cert) -> Vec<(&Subkey, KeyFlags)> {
     let primary = &cert.primary.public;
