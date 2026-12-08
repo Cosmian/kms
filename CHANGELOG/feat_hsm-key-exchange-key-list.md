@@ -2,7 +2,7 @@
 
 ### HSM
 
-- Check `hsm_transport_key` at startup: the server refuses to start when a slot of a configured HSM instance holds no copy of the newest generation of the transport key. Until now the first Encrypt or Decrypt on a sensitive HSM key of that slot failed instead. **Upgrade action:** load the copy of the transport key (AES key, or public key of the RSA/EC pair) on every configured slot before restarting.
+- Check `hsm_transport_key` at startup: the server refuses to start when a slot of a configured HSM instance holds no copy of the generation in use of the transport key (the newest one, or the previous one while the newest is still `PreActive`). Until now the first Encrypt or Decrypt on a sensitive HSM key of that slot failed instead. **Upgrade action:** load the copy of the transport key (AES key, or public key of the RSA/EC pair) on every configured slot before restarting, and create the transport key on a KMS started without `hsm_transport_key`.
 
 ## Documentation
 

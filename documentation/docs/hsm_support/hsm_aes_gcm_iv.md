@@ -47,6 +47,8 @@ To supply the 12-byte IV yourself (case D below), pass it as 24 hex characters:
 ckms sym encrypt --key-id hsm::0::k --nonce 000102030405060708090a0b -o secret.enc secret.txt
 ```
 
+The KMS accepts a caller-supplied IV only where it may send a chosen IV to the HSM (case D below). In a FIPS build on a production HSM, or with a profile without `supports_caller_iv`, the request is rejected: omit `--nonce` and let the HSM generate the IV.
+
 ![Who generates the AES-GCM IV: three paths from the KMS to the HSM](diagrams/hsm_aes_gcm_iv_overview.svg)
 
 ## Sequence diagrams

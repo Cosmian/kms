@@ -13,6 +13,8 @@ Each entry is tied to a fingerprint of the wrapped object it comes from: when th
 
 ## Settings
 
+In the TOML configuration file, these keys belong to the `[db]` section.
+
 | TOML key | Command line / environment | Default | Effect |
 | --- | --- | --- | --- |
 | `unwrapped_cache_max_age` | `--unwrapped-cache-max-age`, `KMS_UNWRAPPED_CACHE_MAX_AGE` | 15 (minutes) | An entry is evicted when it has not been used for this time. About two thirds of the entries are evicted after this time; the others after at most 150% of it. Must be greater than 0. |

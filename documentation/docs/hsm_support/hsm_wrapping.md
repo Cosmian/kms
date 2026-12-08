@@ -139,7 +139,7 @@ The copy is loaded in the HSM (by the HSM provisioning tooling) under that ident
 
 The copy of the newest generation, or of the previous one, must be on the slot of every sensitive HSM AES key used this way: a key whose slot holds neither fails with `the HSM slot holds no copy of …` instead of running in the HSM. With `disable_unwrapped_cache`, nothing is kept and every Encrypt or Decrypt costs one `C_WrapKey`. The transport key is subject to the server algorithm policy (`kmip_policy`) like any key the server uses.
 
-At startup the server refuses to start when a slot of a configured HSM instance holds no copy of the newest generation of `hsm_transport_key`: the error reads `hsm_transport_key <uid>: the HSM has no key hsm::<slot>::<copy>, …`. Every slot of every HSM instance is checked, so after a rotation load the copy of the new generation before restarting. A newest generation that is still `PreActive` is checked through the previous one.
+At startup the server refuses to start when a slot of a configured HSM instance holds no copy of the generation of `hsm_transport_key` in use: the newest generation, or the previous one while the newest is still `PreActive`. The error reads `hsm_transport_key <uid>: the HSM has no key hsm::<slot>::<copy>, …`. Every slot of every HSM instance is checked, so after a rotation load the copy of the new generation before restarting.
 
 The HSM key must be sensitive and extractable (`CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=true`), which only the HSM provisioning tooling can create: an AES key created through KMIP with `--sensitive true` is not extractable, so it stays in the HSM.
 
@@ -147,7 +147,7 @@ Once the KMS runs the operation, the HSM's limits no longer apply: Encrypt accep
 
 An AES transport key has to leave the KMS to reach the HSM provisioning: create it non-sensitive and export it (`ckms sym keys export --key-id tk_aes --key-format raw --unwrap true tk_aes.bin`, or wrapped under a key of the HSM with `--wrap-key-id`). The public-key variants only move public material. Replacing a key under the same HSM identifier keeps the old copy in the cache until `unwrapped_cache_max_age` expires: rotate the KMS key and load the copy of the new generation under its new identifier (see [Rotation](#rotation)). The AES-GCM invocation count of a transported key is not tracked by the KMS, and a key the HSM refuses to wrap is remembered as non-extractable for 15 minutes.
 
-Create the transport key in the KMS, then provision its HSM copy. For an AES key, `UnwrapKey` is the only usage the table requires; `re-key` rotates it:
+Bootstrap order: the server refuses to start with `hsm_transport_key` set until every slot holds the copy, so create the key on a KMS started without the setting, load its copy on every slot, then restart with the setting. For an AES key, `UnwrapKey` is the only usage the table requires; `re-key` rotates it:
 
 ```shell
 ckms sym keys create --algorithm aes --number-of-bits 256 tk_aes
