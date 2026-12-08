@@ -31,13 +31,14 @@
 //! - Support for sensitive key material handling
 //! - Secure session management
 //! - Zero-copy cleanup for sensitive data using `Zeroizing`
-use std::collections::HashSet;
+use std::{collections::HashSet, future::Future, sync::Arc};
 
 use async_trait::async_trait;
 use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
-    HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, InterfaceError, InterfaceResult, KeyMetadata,
-    KeyProvenance, KeyType, MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
+    HsmKeypairAlgorithm, HsmLoginLock, HsmLoginLockGuard, HsmObject, HsmObjectFilter,
+    InterfaceError, InterfaceResult, KeyMetadata, KeyProvenance, KeyType, MacAlgorithm,
+    MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
 };
 use cosmian_logger::debug;
 use pkcs11_sys::CK_OBJECT_HANDLE;
@@ -150,6 +151,31 @@ fn generate_hsm_keypair(
     Ok(())
 }
 
+#[derive(Default)]
+pub(crate) struct LocalHsmLoginLock {
+    lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+struct LocalHsmLoginLockGuard {
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+}
+
+#[async_trait]
+impl HsmLoginLock for LocalHsmLoginLock {
+    async fn acquire(&self, _slot_id: usize) -> InterfaceResult<Box<dyn HsmLoginLockGuard>> {
+        Ok(Box::new(LocalHsmLoginLockGuard {
+            _guard: Arc::clone(&self.lock).lock_owned().await,
+        }))
+    }
+}
+
+#[async_trait]
+impl HsmLoginLockGuard for LocalHsmLoginLockGuard {
+    async fn release(self: Box<Self>) -> InterfaceResult<()> {
+        Ok(())
+    }
+}
+
 impl<P: HsmProvider> BaseHsm<P> {
     /// Run `f` on a pooled session of `slot_id` inside `spawn_blocking`.
     ///
@@ -166,6 +192,10 @@ impl<P: HsmProvider> BaseHsm<P> {
         F: FnOnce(&SlotManager, &Session) -> InterfaceResult<T> + Send + 'static,
     {
         let slot = self.get_slot(slot_id)?;
+        prepare_login_if_pending(slot.login_pending(), || {
+            self.prepare_login(slot_id, Arc::clone(&slot))
+        })
+        .await?;
         let permit = slot.acquire_session_permit().await?;
         tokio::task::spawn_blocking(move || {
             let checked_out = if for_signature {
@@ -180,6 +210,59 @@ impl<P: HsmProvider> BaseHsm<P> {
         })
         .await
         .map_err(|e| InterfaceError::Default(format!("spawn_blocking error: {e}")))?
+    }
+
+    async fn prepare_login(&self, slot_id: usize, slot: Arc<SlotManager>) -> InterfaceResult<()> {
+        let login_lock = self.login_lock.read().await.clone();
+        let guard = login_lock.acquire(slot_id).await?;
+        let worker = tokio::spawn(async move {
+            let slot_for_login = Arc::clone(&slot);
+            let login_task =
+                tokio::task::spawn_blocking(move || slot_for_login.ensure_login_session());
+            let login_result = map_login_result(login_task.await);
+            let release_result = guard.release().await;
+            combine_login_and_release_results(login_result, release_result)
+        });
+        worker
+            .await
+            .map_err(|e| InterfaceError::Default(format!("HSM login task failed: {e}")))?
+    }
+}
+
+fn combine_login_and_release_results(
+    login_result: InterfaceResult<()>,
+    release_result: InterfaceResult<()>,
+) -> InterfaceResult<()> {
+    match (login_result, release_result) {
+        (Err(login_error), Err(release_error)) => Err(InterfaceError::Default(format!(
+            "HSM login failed: {login_error}; shared login lock release failed: {release_error}"
+        ))),
+        (Err(login_error), Ok(())) => Err(login_error),
+        (Ok(()), Err(release_error)) => Err(release_error),
+        (Ok(()), Ok(())) => Ok(()),
+    }
+}
+
+fn map_login_result(
+    result: Result<crate::HResult<()>, tokio::task::JoinError>,
+) -> InterfaceResult<()> {
+    result
+        .map_err(|e| InterfaceError::Default(format!("spawn_blocking error: {e}")))?
+        .map_err(InterfaceError::from)
+}
+
+async fn prepare_login_if_pending<F, Fut>(
+    login_pending: bool,
+    prepare_login: F,
+) -> InterfaceResult<()>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = InterfaceResult<()>>,
+{
+    if login_pending {
+        prepare_login().await
+    } else {
+        Ok(())
     }
 }
 
@@ -203,6 +286,11 @@ fn cached_signing_metadata(
 
 #[async_trait]
 impl<P: HsmProvider> HSM for BaseHsm<P> {
+    async fn configure_login_lock(&self, login_lock: Arc<dyn HsmLoginLock>) -> InterfaceResult<()> {
+        *self.login_lock.write().await = login_lock;
+        Ok(())
+    }
+
     async fn get_available_slot_list(&self) -> InterfaceResult<Vec<usize>> {
         Ok(self.get_available_slot_list()?)
     }
@@ -223,6 +311,10 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
         slot_id: usize,
     ) -> InterfaceResult<Vec<CryptoAlgorithm>> {
         let slot = self.get_slot(slot_id)?;
+        prepare_login_if_pending(slot.login_pending(), || {
+            self.prepare_login(slot_id, Arc::clone(&slot))
+        })
+        .await?;
         tokio::task::spawn_blocking(move || {
             crate::base_hsm::algorithms_for_slot(&slot).map_err(InterfaceError::from)
         })
@@ -261,6 +353,7 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
                     let _ = session.generate_aes_key(&id, key_size, sensitive, Some(&tags))?;
                 }
             }
+
             Ok(())
         })
         .await
@@ -629,5 +722,61 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
 
     fn hsm_lib(&self) -> Option<&dyn std::any::Any> {
         Some(self.hsm_lib())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::{InterfaceError, combine_login_and_release_results, prepare_login_if_pending};
+
+    #[test]
+    fn login_and_release_failures_are_both_preserved() {
+        let result = combine_login_and_release_results(
+            Err(InterfaceError::Default("invalid HSM PIN".to_owned())),
+            Err(InterfaceError::Default(
+                "database lock unavailable".to_owned(),
+            )),
+        );
+
+        let error = result.expect_err("both failures must be returned");
+        let message = error.to_string();
+        assert!(message.contains("invalid HSM PIN"), "{message}");
+        assert!(message.contains("database lock unavailable"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn pending_login_runs_preparation_and_propagates_errors() {
+        let prepared = AtomicBool::new(false);
+        let result = prepare_login_if_pending(true, || async {
+            prepared.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+
+        result.expect("login preparation should succeed");
+        assert!(prepared.load(Ordering::SeqCst));
+
+        let result = prepare_login_if_pending(true, || async {
+            Err(InterfaceError::Default(
+                "login preparation failed".to_owned(),
+            ))
+        })
+        .await;
+        assert!(matches!(result, Err(InterfaceError::Default(_))));
+    }
+
+    #[tokio::test]
+    async fn completed_login_skips_preparation() {
+        let prepared = AtomicBool::new(false);
+        let result = prepare_login_if_pending(false, || async {
+            prepared.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+
+        result.expect("completed login should succeed");
+        assert!(!prepared.load(Ordering::SeqCst));
     }
 }

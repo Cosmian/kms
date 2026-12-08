@@ -12,7 +12,8 @@ mod cosmian_kms;
 mod systemd_creds;
 mod vault;
 
-use clap::{Args, ValueEnum};
+use clap::{Args, ValueEnum, builder::TypedValueParser};
+use cosmian_kmip::SensitiveString;
 
 /// Error raised while resolving a `secret://` URI.
 #[derive(Debug, thiserror::Error)]
@@ -59,19 +60,38 @@ pub enum SecretBackendKind {
 pub struct VaultBackendConfig {
     #[clap(long, env = "VAULT_ADDR", default_value = "http://127.0.0.1:8200")]
     pub vault_addr: String,
-    #[clap(long, env = "VAULT_TOKEN", default_value = "")]
-    pub vault_token: String,
+    #[clap(
+        long,
+        env = "VAULT_TOKEN",
+        default_value = "",
+        value_parser = clap::builder::StringValueParser::new().map(SensitiveString::from)
+    )]
+    pub vault_token: SensitiveString,
 }
 
 /// Credentials for the AWS Systems Manager Parameter Store backend.
 #[derive(Args, Clone, Default)]
 pub struct AwsSsmBackendConfig {
-    #[clap(long, env = "AWS_ACCESS_KEY_ID", default_value = "")]
-    pub aws_access_key_id: String,
-    #[clap(long, env = "AWS_SECRET_ACCESS_KEY", default_value = "")]
-    pub aws_secret_access_key: String,
-    #[clap(long, env = "AWS_SESSION_TOKEN")]
-    pub aws_session_token: Option<String>,
+    #[clap(
+        long,
+        env = "AWS_ACCESS_KEY_ID",
+        default_value = "",
+        value_parser = clap::builder::StringValueParser::new().map(SensitiveString::from)
+    )]
+    pub aws_access_key_id: SensitiveString,
+    #[clap(
+        long,
+        env = "AWS_SECRET_ACCESS_KEY",
+        default_value = "",
+        value_parser = clap::builder::StringValueParser::new().map(SensitiveString::from)
+    )]
+    pub aws_secret_access_key: SensitiveString,
+    #[clap(
+        long,
+        env = "AWS_SESSION_TOKEN",
+        value_parser = clap::builder::StringValueParser::new().map(SensitiveString::from)
+    )]
+    pub aws_session_token: Option<SensitiveString>,
 }
 
 /// Credentials for the Azure Key Vault backend.
@@ -81,15 +101,24 @@ pub struct AzureKvBackendConfig {
     pub azure_tenant_id: String,
     #[clap(long, env = "AZURE_CLIENT_ID", default_value = "")]
     pub azure_client_id: String,
-    #[clap(long, env = "AZURE_CLIENT_SECRET", default_value = "")]
-    pub azure_client_secret: String,
+    #[clap(
+        long,
+        env = "AZURE_CLIENT_SECRET",
+        default_value = "",
+        value_parser = clap::builder::StringValueParser::new().map(SensitiveString::from)
+    )]
+    pub azure_client_secret: SensitiveString,
 }
 
 /// Credentials for the Cosmian KMS secret backend.
 #[derive(Args, Clone, Default)]
 pub struct CosmianKmsSecretConfig {
-    #[clap(long, env = "COSMIAN_KMS_SECRET_TOKEN")]
-    pub cosmian_kms_secret_token: Option<String>,
+    #[clap(
+        long,
+        env = "COSMIAN_KMS_SECRET_TOKEN",
+        value_parser = clap::builder::StringValueParser::new().map(SensitiveString::from)
+    )]
+    pub cosmian_kms_secret_token: Option<SensitiveString>,
     #[clap(long, env = "COSMIAN_KMS_INSECURE_CERTS")]
     pub cosmian_kms_insecure_certs: bool,
 }
@@ -273,7 +302,7 @@ mod tests {
             backend: Some(SecretBackendKind::Vault),
             vault: VaultBackendConfig {
                 vault_addr,
-                vault_token,
+                vault_token: SensitiveString::new(vault_token),
             },
             ..Default::default()
         };
@@ -303,9 +332,9 @@ mod tests {
         let config = SecretBackendConfig {
             backend: Some(SecretBackendKind::AwsSsm),
             aws: AwsSsmBackendConfig {
-                aws_access_key_id: access_key_id,
-                aws_secret_access_key: secret_access_key,
-                aws_session_token: session_token,
+                aws_access_key_id: SensitiveString::new(access_key_id),
+                aws_secret_access_key: SensitiveString::new(secret_access_key),
+                aws_session_token: session_token.map(SensitiveString::new),
             },
             ..Default::default()
         };
@@ -336,7 +365,7 @@ mod tests {
             azure: AzureKvBackendConfig {
                 azure_tenant_id: tenant_id,
                 azure_client_id: client_id,
-                azure_client_secret: client_secret,
+                azure_client_secret: SensitiveString::new(client_secret),
             },
             ..Default::default()
         };
@@ -365,7 +394,7 @@ mod tests {
         let config = SecretBackendConfig {
             backend: Some(SecretBackendKind::CosmianKms),
             cosmian_kms: CosmianKmsSecretConfig {
-                cosmian_kms_secret_token: token,
+                cosmian_kms_secret_token: token.map(SensitiveString::new),
                 cosmian_kms_insecure_certs: insecure,
             },
             ..Default::default()

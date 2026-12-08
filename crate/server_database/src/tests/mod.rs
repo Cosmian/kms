@@ -1147,6 +1147,20 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         }
     }
 
+    // S10: advisory locks coordinate KMS nodes in one PostgreSQL database, but are local to
+    // each Spock region and therefore do not coordinate active-active PIN logins across regions.
+    let lock_name = format!("hsm-pin-login:{}", Uuid::new_v4());
+    let lock_pg1 = pg1
+        .try_acquire_hsm_login_lock(&lock_name)
+        .await?
+        .ok_or_else(|| DbError::ServerError("S10: pg1 must get its local lock".to_owned()))?;
+    let lock_pg2 = pg2
+        .try_acquire_hsm_login_lock(&lock_name)
+        .await?
+        .ok_or_else(|| DbError::ServerError("S10: pg2 lock must remain region-local".to_owned()))?;
+    lock_pg1.release().await?;
+    lock_pg2.release().await?;
+
     // Grants: whole-row last-update-wins is the accepted contract; the nodes must agree and
     // the row is either gone or holds both operations.
     let uid = new_object(false).await?;
@@ -1460,6 +1474,27 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
         .await?
         .ok_or_else(|| {
             DbError::ServerError("G9: node 2 must take over an expired lease".to_owned())
+        })?
+        .release()
+        .await?;
+
+    // G10: persistent HSM login locks exclude logins across Galera nodes even when GET_LOCK is
+    // available only locally.
+    let lock_name = format!("hsm-pin-login:{}", Uuid::new_v4());
+    let lock = my1
+        .try_acquire_hsm_login_lock(&lock_name)
+        .await?
+        .ok_or_else(|| DbError::ServerError("G10: node 1 must get the PIN lock".to_owned()))?;
+    if my2.try_acquire_hsm_login_lock(&lock_name).await?.is_some() {
+        return Err(DbError::ServerError(
+            "G10: node 2 acquired a PIN lock held by node 1".to_owned(),
+        ));
+    }
+    lock.release().await?;
+    my2.try_acquire_hsm_login_lock(&lock_name)
+        .await?
+        .ok_or_else(|| {
+            DbError::ServerError("G10: node 2 must acquire the released PIN lock".to_owned())
         })?
         .release()
         .await?;

@@ -6,7 +6,10 @@ use std::{
 
 use clap::Parser;
 use cosmian_config_utils::{ConfigUtils, location};
-use cosmian_kms_cli_actions::reexport::cosmian_kms_client::{KmsClientConfig, create_private_file};
+use cosmian_kms_cli_actions::reexport::{
+    cosmian_kmip::SensitiveString,
+    cosmian_kms_client::{KmsClientConfig, create_private_file},
+};
 use cosmian_kms_secret_backends::{
     AwsSsmBackendConfig, AzureKvBackendConfig, CosmianKmsSecretConfig, SecretBackendConfig,
     SecretBackendKind, SystemdCredsBackendConfig, VaultBackendConfig, resolve_config,
@@ -15,6 +18,37 @@ use cosmian_logger::debug;
 use serde::{Deserialize, Serialize};
 
 use crate::error::CosmianError;
+
+struct ZeroizingTomlValue(toml::Value);
+
+impl ZeroizingTomlValue {
+    fn zeroize(&mut self) {
+        zeroize_toml_value(&mut self.0);
+    }
+}
+
+impl Drop for ZeroizingTomlValue {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+fn zeroize_toml_value(value: &mut toml::Value) {
+    match value {
+        toml::Value::String(value) => drop(SensitiveString::new(std::mem::take(value))),
+        toml::Value::Array(values) => {
+            for value in values {
+                zeroize_toml_value(value);
+            }
+        }
+        toml::Value::Table(values) => {
+            for (_, value) in values.iter_mut() {
+                zeroize_toml_value(value);
+            }
+        }
+        _ => {}
+    }
+}
 
 /// Selects the backend that resolves `secret://` values of `ckms.toml`.
 pub const CKMS_SECRET_BACKEND_ENV: &str = "CKMS_SECRET_BACKEND";
@@ -147,11 +181,18 @@ impl ClientConfig {
         if backends.backend.is_none() {
             return Ok(self.clone());
         }
-        let mut value = toml::Value::try_from(self)
-            .map_err(|e| CosmianError::Configuration(format!("Cannot serialize config: {e}")))?;
-        resolve_config(&mut value, backends)
+        let mut value =
+            ZeroizingTomlValue(toml::Value::try_from(self).map_err(|e| {
+                CosmianError::Configuration(format!("Cannot serialize config: {e}"))
+            })?);
+        resolve_config(&mut value.0, backends)
             .map_err(|e| CosmianError::Configuration(e.to_string()))?;
-        value.try_into().map_err(|e| {
+        let serialized = toml::to_string(&value.0).map_err(|e| {
+            CosmianError::Configuration(format!("Cannot serialize resolved config: {e}"))
+        })?;
+        let serialized = SensitiveString::new(serialized);
+        value.zeroize();
+        toml::from_str(serialized.as_str()).map_err(|e| {
             CosmianError::Configuration(format!("Invalid config after secret resolution: {e}"))
         })
     }
@@ -183,7 +224,7 @@ mod tests {
     use cosmian_config_utils::{ConfigUtils, get_default_conf_path};
     use cosmian_logger::log_init;
 
-    use super::ClientConfig;
+    use super::{ClientConfig, SensitiveString, ZeroizingTomlValue};
     use crate::config::{CKMS_CONF_ENV, CKMS_CONF_PATH};
 
     #[test]
@@ -402,7 +443,7 @@ mod tests {
             backend: Some(SecretBackendKind::Vault),
             vault: VaultBackendConfig {
                 vault_addr,
-                vault_token: "t".to_owned(),
+                vault_token: SensitiveString::from("t"),
             },
             ..SecretBackendConfig::default()
         };
@@ -426,6 +467,22 @@ mod tests {
             request.to_ascii_lowercase().contains("x-vault-token: t"),
             "{request}"
         );
+    }
+
+    #[test]
+    fn zeroizing_toml_value_clears_nested_strings() {
+        let mut value = ZeroizingTomlValue(
+            toml::from_str(
+                r#"token = "secret-token"
+nested = [{ password = "secret-password" }]"#,
+            )
+            .expect("valid TOML"),
+        );
+
+        value.zeroize();
+
+        assert_eq!(value.0["token"].as_str(), Some(""));
+        assert_eq!(value.0["nested"][0]["password"].as_str(), Some(""));
     }
 
     #[cfg(unix)]

@@ -268,6 +268,7 @@ seen by the others.
 - Lifecycle events are never compacted; compaction would need cross-region coordination.
 - SQLite and Redis-with-Findex are not multi-region targets: a `region_role = "follower"` on them is rejected
   at startup.
+- HSM PIN login coordination on PostgreSQL uses session advisory locks, which are local to each database and are not replicated by Spock. Each region can therefore check the PIN state and call `C_Login` concurrently against a shared HSM token; there is no cross-region exclusion or replication-lag bound to rely on.
 - Objects stored in an HSM do not replicate, including HSM-backed sub-CA keys: a region that signs CRLs or OCSP
   responses with such a key needs the same HSM keys.
 - Auto-rotation of HSM-resident keys runs on the leader region only, like every auto-rotation: the new key is created
@@ -314,6 +315,7 @@ Operating notes:
   committed lease on a row of `kms_cron_leases` (300 seconds, renewed every 100 seconds while the job runs, on the clock of the database
   node: keep the nodes NTP-synchronised), which Galera replicates: a job runs once across the cluster. A rolling upgrade from a release before 6.0 is
   degraded until every node runs 6.0. Key auto-rotation is leader-region only anyway.
+- HSM PIN logins use a committed lock row from `kms_cron_leases` on MySQL regardless of `GET_LOCK` support. Galera replicates it across nodes; it remains held until `C_Login` returns. If a process exits while login is in progress, an operator must verify that no login is still active before removing the stale row.
 - `region_role = "follower"` is accepted on PostgreSQL and MySQL only.
 - A node still running the previous release keeps plain state writes until every region is upgraded.
 

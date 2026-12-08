@@ -1311,6 +1311,16 @@ criteria = "safe-to-deploy"
 version = "0.6.5"
 criteria = "safe-to-deploy"
 
+[[exemptions.serde_json]]
+version = "1.0.157"
+criteria = "safe-to-deploy"
+notes = "security advisory remediation for RUSTSEC-2026-0649 and RUSTSEC-2026-0650; runtime JSON parsing dependency - unaudited, pending review"
+
+[[exemptions.serde_json]]
+version = "1.0.157"
+criteria = "safe-to-deploy"
+notes = "security advisory remediation for RUSTSEC-2026-0649 and RUSTSEC-2026-0650; runtime JSON parsing dependency — unaudited, pending review"
+
 [[exemptions.serde_urlencoded]]
 version = "0.7.1"
 criteria = "safe-to-deploy"

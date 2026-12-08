@@ -1,6 +1,7 @@
 //! Azure Key Vault backend.
 
 use serde::Deserialize;
+use zeroize::Zeroizing;
 
 use super::{
     AzureKvBackendConfig, SecretBackend, SecretBackendError, SecretResult,
@@ -22,7 +23,7 @@ struct SecretResponse {
 pub(super) struct AzureKvBackend {
     tenant_id: String,
     client_id: String,
-    client_secret: String,
+    client_secret: Zeroizing<String>,
 }
 
 impl AzureKvBackend {
@@ -30,7 +31,7 @@ impl AzureKvBackend {
         Self {
             tenant_id: cfg.azure_tenant_id.clone(),
             client_id: cfg.azure_client_id.clone(),
-            client_secret: cfg.azure_client_secret.clone(),
+            client_secret: cfg.azure_client_secret.to_zeroizing(),
         }
     }
 
@@ -62,7 +63,11 @@ impl SecretBackend for AzureKvBackend {
     fn resolve(&self, uri: &str) -> SecretResult<String> {
         require_non_empty(&self.tenant_id, "AZURE_TENANT_ID", "azure-kv")?;
         require_non_empty(&self.client_id, "AZURE_CLIENT_ID", "azure-kv")?;
-        require_non_empty(&self.client_secret, "AZURE_CLIENT_SECRET", "azure-kv")?;
+        require_non_empty(
+            self.client_secret.as_str(),
+            "AZURE_CLIENT_SECRET",
+            "azure-kv",
+        )?;
 
         let (vault_name, secret_path) =
             parse_uri(uri, "azure-kv", "secret://<vault>/secrets/<name>")?;

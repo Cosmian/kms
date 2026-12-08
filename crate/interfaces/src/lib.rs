@@ -14,8 +14,8 @@ pub use crypto_oracle::{
 pub use error::{InterfaceError, InterfaceResult};
 pub use hsm::{
     EcCurve, EcPrivateKeyMaterial, EcPublicKeyMaterial, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
-    HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, HsmStore, KeyMaterial, RsaPrivateKeyMaterial,
-    RsaPublicKeyMaterial,
+    HsmKeypairAlgorithm, HsmLoginLock, HsmLoginLockGuard, HsmObject, HsmObjectFilter, HsmStore,
+    KeyMaterial, RsaPrivateKeyMaterial, RsaPublicKeyMaterial,
 };
 pub use object_handle::{HsmUidParts, ObjectHandle};
 pub use stores::{

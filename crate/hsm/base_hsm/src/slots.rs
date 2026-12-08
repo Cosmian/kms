@@ -1,7 +1,10 @@
 use std::{
     num::NonZeroUsize,
     ptr,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -268,6 +271,7 @@ pub struct SlotManager {
     supported_oaep_hash_cache: Arc<Mutex<Option<Vec<CK_MECHANISM_TYPE>>>>,
     message_mechanism_support: Arc<Mutex<MessageMechanismSupport>>,
     login_state: Mutex<LoginSessionState>,
+    login_pending: AtomicBool,
     session_pool: Arc<Mutex<Vec<Session>>>,
     hsm_capabilities: HsmCapabilities,
     /// Bounds the number of PKCS#11 sessions concurrently checked out for this slot.
@@ -306,6 +310,7 @@ impl SlotManager {
         let message_mechanism_support = Arc::new(Mutex::new(MessageMechanismSupport::default()));
         let session_pool = Arc::new(Mutex::new(Vec::new()));
         let session_semaphore = Arc::new(Semaphore::new(hsm_capabilities.max_concurrent_sessions));
+        let login_pending = login_password.is_some();
         Ok(Self {
             hsm_lib,
             slot_id,
@@ -316,6 +321,7 @@ impl SlotManager {
                 password: login_password,
                 session: None,
             }),
+            login_pending: AtomicBool::new(login_pending),
             session_pool,
             hsm_capabilities,
             session_semaphore,
@@ -457,7 +463,7 @@ impl SlotManager {
             .map_or(Ok(()), Err)
     }
 
-    fn ensure_login_session(&self) -> HResult<()> {
+    pub(crate) fn ensure_login_session(&self) -> HResult<()> {
         let mut login_state = self
             .login_state
             .lock()
@@ -466,7 +472,10 @@ impl SlotManager {
             && let Some(password) = login_state.password.take()
         {
             match self.open_session_(false, Some(password.as_str())) {
-                Ok(session) => login_state.session = Some(session),
+                Ok(session) => {
+                    login_state.session = Some(session);
+                    self.login_pending.store(false, Ordering::SeqCst);
+                }
                 Err(error) => {
                     login_state.password = Some(password);
                     return Err(error);
@@ -474,6 +483,10 @@ impl SlotManager {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn login_pending(&self) -> bool {
+        self.login_pending.load(Ordering::SeqCst)
     }
 
     /// Open a new session with the HSM slot.

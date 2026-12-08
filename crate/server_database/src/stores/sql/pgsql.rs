@@ -639,6 +639,13 @@ impl PgPool {
         }
     }
 
+    pub(crate) async fn try_acquire_hsm_login_lock(
+        &self,
+        lock_name: &str,
+    ) -> DbResult<Option<Box<dyn ClusterLockGuard>>> {
+        self.try_acquire_cron_lock(lock_name).await
+    }
+
     pub(crate) async fn record_cluster_heartbeat(
         &self,
         node_id: &str,

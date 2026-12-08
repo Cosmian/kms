@@ -77,11 +77,23 @@ A wrong PIN consumes one of the token's login attempts each time the KMS opens a
 locked token needs the security officer to unlock it. Before logging in, the KMS reads the token
 flags (`C_GetTokenInfo`):
 
+![Two KMS instances serialize the HSM PIN check and login through a shared lock](diagrams/index_pin-login.svg)
+
 | Token flag | KMS behavior |
 |---|---|
 | `CKF_USER_PIN_COUNT_LOW` | Logs a warning and still logs in. |
 | `CKF_USER_PIN_FINAL_TRY` | Refuses to log in and logs an error: the next failure would lock the token. |
 | `CKF_USER_PIN_LOCKED` | Refuses to log in and logs an error. |
+
+!!! warning
+    This guard is best-effort: it depends on the token and PKCS#11 library reporting PIN warning
+    flags accurately. If `C_GetTokenInfo` succeeds but suppresses those flags, KMS cannot detect
+    the remaining attempts and a later login can still lock the token. Verify this behavior with
+    the HSM vendor and do not rely on the guard as the only PIN-lock protection.
+
+When KMS instances share a database and an HSM token, they serialize the token-flag check and `C_Login` per slot. An instance waiting for the lock retries for up to 305 seconds, then fails without attempting login. The lock is released before cryptographic operations. SQLite uses an operating-system file lock beside the database; its cross-host behavior depends on the filesystem. PostgreSQL uses a session advisory lock; MySQL uses a committed lock row; Redis-with-Findex uses a persistent owner-token key. MySQL and Redis locks do not expire while `C_Login` is running, so a process failure can leave a stale lock that requires manual recovery after confirming no login is still in flight. Redis failover can lose a key. PostgreSQL advisory locks are local to one database and are not replicated by Spock, so they do not coordinate PIN logins across active-active regions.
+
+Older KMS instances do not take these locks; upgrade every instance before relying on the coordination.
 
 In the last two cases the `/health` endpoint reports the HSM as down. Log in once with the correct
 PIN using the HSM tooling to reset the counter (or have the security officer unlock the PIN),

@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use cosmian_kms_interfaces::CryptoAlgorithm;
+use cosmian_kms_interfaces::{CryptoAlgorithm, HsmLoginLock};
 use cosmian_logger::debug;
 use pkcs11_sys::{
     CK_MECHANISM_TYPE, CKF_DECRYPT, CKF_ENCRYPT, CKF_UNWRAP, CKF_WRAP, CKM_AES_CBC, CKM_AES_GCM,
@@ -12,6 +12,7 @@ use pkcs11_sys::{
 };
 #[cfg(feature = "non-fips")]
 use pkcs11_sys::{CKM_RSA_PKCS, CKM_SHA_1};
+use tokio::sync::RwLock as AsyncRwLock;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -148,6 +149,7 @@ struct SlotState {
 pub struct BaseHsm<P: HsmProvider = DefaultCapabilityProvider> {
     hsm_lib: Arc<HsmLib>,
     slots: Mutex<HashMap<usize, SlotState>>,
+    pub(crate) login_lock: AsyncRwLock<Arc<dyn HsmLoginLock>>,
     _provider: PhantomData<P>,
 }
 
@@ -180,6 +182,7 @@ impl<P: HsmProvider> BaseHsm<P> {
         Ok(Self {
             hsm_lib,
             slots: Mutex::new(slots),
+            login_lock: AsyncRwLock::new(Arc::new(crate::kms_hsm::LocalHsmLoginLock::default())),
             _provider: PhantomData,
         })
     }

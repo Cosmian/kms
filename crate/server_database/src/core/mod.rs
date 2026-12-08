@@ -9,7 +9,10 @@ use std::{collections::HashMap, future::Future, num::NonZeroUsize, sync::Arc, ti
 use async_trait::async_trait;
 #[cfg(feature = "non-fips")]
 use cosmian_kms_crypto::reexport::cosmian_crypto_core::Secret;
-use cosmian_kms_interfaces::{KeyInventoryBucket, ObjectsStore, PermissionsStore};
+use cosmian_kms_interfaces::{
+    HsmLoginLock, HsmLoginLockGuard, InterfaceError, InterfaceResult, KeyInventoryBucket,
+    ObjectsStore, PermissionsStore,
+};
 use cosmian_logger::error;
 pub use db_metrics::DbMetricsRecorder;
 #[cfg(feature = "non-fips")]
@@ -138,6 +141,11 @@ trait DatabaseHealth {
         lock_name: &str,
     ) -> DbResult<Option<Box<dyn ClusterLockGuard>>>;
 
+    async fn try_acquire_hsm_login_lock(
+        &self,
+        lock_name: &str,
+    ) -> DbResult<Option<Box<dyn ClusterLockGuard>>>;
+
     async fn record_cluster_heartbeat(
         &self,
         node_id: &str,
@@ -159,6 +167,9 @@ pub(crate) const CRON_LOCK_CONNECTIONS: usize = 8;
 /// The running job renews it every third of the TTL.
 pub(crate) const CRON_LEASE_TTL_SECS: i64 = 300;
 
+const HSM_LOGIN_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+const HSM_LOGIN_LOCK_WAIT_TIMEOUT: Duration = Duration::from_secs(305);
+
 #[async_trait]
 pub(crate) trait ClusterLockGuard: Send {
     async fn release(self: Box<Self>) -> DbResult<()>;
@@ -176,6 +187,53 @@ pub(crate) struct NoopClusterLockGuard;
 impl ClusterLockGuard for NoopClusterLockGuard {
     async fn release(self: Box<Self>) -> DbResult<()> {
         Ok(())
+    }
+}
+
+struct DatabaseHsmLoginLock {
+    health: Arc<dyn DatabaseHealth + Sync + Send>,
+}
+
+struct DatabaseHsmLoginLockGuard {
+    guard: Box<dyn ClusterLockGuard>,
+}
+
+#[async_trait]
+impl HsmLoginLock for DatabaseHsmLoginLock {
+    async fn acquire(&self, slot_id: usize) -> InterfaceResult<Box<dyn HsmLoginLockGuard>> {
+        let lock_name = format!("hsm-pin-login:{slot_id}");
+        let deadline = tokio::time::Instant::now() + HSM_LOGIN_LOCK_WAIT_TIMEOUT;
+        loop {
+            if let Some(guard) = self
+                .health
+                .try_acquire_hsm_login_lock(&lock_name)
+                .await
+                .map_err(|error| {
+                    InterfaceError::Default(format!(
+                        "failed to acquire shared HSM PIN login lock: {error}"
+                    ))
+                })?
+            {
+                return Ok(Box::new(DatabaseHsmLoginLockGuard { guard }));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(InterfaceError::Default(format!(
+                    "timed out acquiring shared HSM PIN login lock for slot {slot_id}"
+                )));
+            }
+            tokio::time::sleep(HSM_LOGIN_LOCK_RETRY_INTERVAL).await;
+        }
+    }
+}
+
+#[async_trait]
+impl HsmLoginLockGuard for DatabaseHsmLoginLockGuard {
+    async fn release(self: Box<Self>) -> InterfaceResult<()> {
+        self.guard.release().await.map_err(|error| {
+            InterfaceError::Default(format!(
+                "failed to release shared HSM PIN login lock: {error}"
+            ))
+        })
     }
 }
 
@@ -367,6 +425,13 @@ impl Database {
         self.health.check().await
     }
 
+    /// Return the database-backed coordinator used to serialize HSM PIN logins across KMS nodes.
+    pub fn hsm_login_lock(&self) -> Arc<dyn HsmLoginLock> {
+        Arc::new(DatabaseHsmLoginLock {
+            health: Arc::clone(&self.health),
+        })
+    }
+
     /// Run one scheduled job only when this server acquires its database lock.
     ///
     /// `SQLite` uses a no-op lock because it is single-node only.
@@ -493,6 +558,20 @@ impl DatabaseHealth for SqliteHealthProbe {
         Ok(Some(Box::new(NoopClusterLockGuard)))
     }
 
+    async fn try_acquire_hsm_login_lock(
+        &self,
+        _lock_name: &str,
+    ) -> DbResult<Option<Box<dyn ClusterLockGuard>>> {
+        let store = Arc::clone(&self.store);
+        tokio::task::spawn_blocking(move || store.try_acquire_hsm_login_lock())
+            .await
+            .map_err(|error| {
+                crate::error::DbError::DatabaseError(format!(
+                    "SQLite HSM login lock task failed: {error}"
+                ))
+            })?
+    }
+
     async fn record_cluster_heartbeat(
         &self,
         node_id: &str,
@@ -534,6 +613,13 @@ impl DatabaseHealth for PgHealthProbe {
         self.store.try_acquire_cron_lock(lock_name).await
     }
 
+    async fn try_acquire_hsm_login_lock(
+        &self,
+        lock_name: &str,
+    ) -> DbResult<Option<Box<dyn ClusterLockGuard>>> {
+        self.store.try_acquire_hsm_login_lock(lock_name).await
+    }
+
     async fn record_cluster_heartbeat(
         &self,
         node_id: &str,
@@ -573,6 +659,13 @@ impl DatabaseHealth for MySqlHealthProbe {
         lock_name: &str,
     ) -> DbResult<Option<Box<dyn ClusterLockGuard>>> {
         self.store.try_acquire_cron_lock(lock_name).await
+    }
+
+    async fn try_acquire_hsm_login_lock(
+        &self,
+        lock_name: &str,
+    ) -> DbResult<Option<Box<dyn ClusterLockGuard>>> {
+        self.store.try_acquire_hsm_login_lock(lock_name).await
     }
 
     async fn record_cluster_heartbeat(
@@ -626,6 +719,30 @@ impl DatabaseHealth for RedisFindexHealthProbe {
         Ok(Some(Box::new(NoopClusterLockGuard)))
     }
 
+    async fn try_acquire_hsm_login_lock(
+        &self,
+        lock_name: &str,
+    ) -> DbResult<Option<Box<dyn ClusterLockGuard>>> {
+        let mut manager = self.store.mgr.clone();
+        let holder = uuid::Uuid::new_v4().to_string();
+        let lock_key = format!("cosmian:kms:{lock_name}");
+        let acquired: Option<String> = redis::cmd("SET")
+            .arg(&lock_key)
+            .arg(&holder)
+            .arg("NX")
+            .query_async(&mut manager)
+            .await?;
+        if acquired.as_deref() == Some("OK") {
+            Ok(Some(Box::new(RedisHsmLoginLockGuard {
+                manager,
+                lock_key,
+                holder,
+            })))
+        } else {
+            Ok(None)
+        }
+    }
+
     async fn record_cluster_heartbeat(
         &self,
         _node_id: &str,
@@ -639,6 +756,35 @@ impl DatabaseHealth for RedisFindexHealthProbe {
 
     async fn list_cluster_nodes(&self, _minimum_heartbeat: i64) -> DbResult<Vec<ClusterNode>> {
         Ok(Vec::new())
+    }
+}
+
+#[cfg(feature = "non-fips")]
+struct RedisHsmLoginLockGuard {
+    manager: redis::aio::ConnectionManager,
+    lock_key: String,
+    holder: String,
+}
+
+#[cfg(feature = "non-fips")]
+#[async_trait]
+impl ClusterLockGuard for RedisHsmLoginLockGuard {
+    async fn release(self: Box<Self>) -> DbResult<()> {
+        let mut manager = self.manager.clone();
+        let released: i64 = redis::Script::new(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+        )
+        .key(&self.lock_key)
+        .arg(&self.holder)
+        .invoke_async(&mut manager)
+        .await?;
+        if released == 1 {
+            Ok(())
+        } else {
+            Err(crate::error::DbError::DatabaseError(
+                "Redis HSM PIN login lock was not held during release".to_owned(),
+            ))
+        }
     }
 }
 
@@ -666,6 +812,37 @@ pub(crate) mod tests {
         )
         .await
         .expect("instantiate database")
+    }
+
+    async fn assert_hsm_login_lock_exclusion(params: &MainDbParams) {
+        let first = instantiate(params, false).await;
+        let second = instantiate(params, false).await;
+        let lock_name = format!("hsm-pin-login-test-{}", uuid::Uuid::new_v4());
+        let first_lock = first
+            .health
+            .try_acquire_hsm_login_lock(&lock_name)
+            .await
+            .expect("acquire first HSM lock")
+            .expect("first HSM lock is available");
+        assert!(
+            second
+                .health
+                .try_acquire_hsm_login_lock(&lock_name)
+                .await
+                .expect("probe second HSM lock")
+                .is_none(),
+            "a second database instance must not acquire the held PIN lock"
+        );
+        first_lock.release().await.expect("release first HSM lock");
+        second
+            .health
+            .try_acquire_hsm_login_lock(&lock_name)
+            .await
+            .expect("reacquire released HSM lock")
+            .expect("released HSM lock is available")
+            .release()
+            .await
+            .expect("release second HSM lock");
     }
 
     async fn assert_heartbeats(database: &Database) {
@@ -743,6 +920,7 @@ pub(crate) mod tests {
             a.expect("leader heartbeat must not fail");
             b.expect("follower heartbeat must not fail");
         }
+
         database
             .record_cluster_heartbeat(&leader, "1.0", 0, false, 1)
             .await
@@ -832,6 +1010,85 @@ pub(crate) mod tests {
         assert_heartbeats(&database).await;
     }
 
+    #[tokio::test]
+    async fn sqlite_hsm_login_lock_excludes_other_database_instances() {
+        let directory = tempfile::tempdir().expect("create temporary database directory");
+        let params = MainDbParams::Sqlite(directory.path().to_path_buf(), Some(1));
+        let first = instantiate(&params, false).await;
+        let second = instantiate(&params, false).await;
+        let lock_name = "hsm-pin-login:42";
+
+        let first_lock = first
+            .health
+            .try_acquire_hsm_login_lock(lock_name)
+            .await
+            .expect("acquire first HSM lock")
+            .expect("first HSM lock is available");
+        assert!(
+            second
+                .health
+                .try_acquire_hsm_login_lock(lock_name)
+                .await
+                .expect("probe second HSM lock")
+                .is_none(),
+            "a second database instance must not acquire the held PIN lock"
+        );
+
+        first_lock.release().await.expect("release first HSM lock");
+        let second_lock = second
+            .health
+            .try_acquire_hsm_login_lock(lock_name)
+            .await
+            .expect("acquire second HSM lock after release")
+            .expect("released HSM lock is available");
+        second_lock
+            .release()
+            .await
+            .expect("release second HSM lock");
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[ignore = "Requires a running Redis instance"]
+    #[tokio::test]
+    async fn redis_hsm_login_lock_does_not_expire() {
+        let redis_url = option_env!("KMS_REDIS_URL").unwrap_or("redis://127.0.0.1:6379");
+        let params = MainDbParams::RedisFindex(
+            url::Url::parse(redis_url).expect("valid Redis URL"),
+            zeroize::Zeroizing::new("kms".to_owned()),
+        );
+        let database = instantiate(&params, false).await;
+        let second = instantiate(&params, false).await;
+        let lock_name = format!("hsm-pin-login-test-{}", uuid::Uuid::new_v4());
+        let guard = database
+            .health
+            .try_acquire_hsm_login_lock(&lock_name)
+            .await
+            .expect("acquire HSM login lock")
+            .expect("HSM login lock is available");
+
+        let client = redis::Client::open(redis_url).expect("valid Redis client");
+        let mut manager = client
+            .get_connection_manager()
+            .await
+            .expect("connect to Redis");
+        let ttl: i64 = redis::cmd("TTL")
+            .arg(format!("cosmian:kms:{lock_name}"))
+            .query_async(&mut manager)
+            .await
+            .expect("read HSM login lock TTL");
+        assert_eq!(ttl, -1, "an HSM login lock must have no expiry");
+        assert!(
+            second
+                .health
+                .try_acquire_hsm_login_lock(&lock_name)
+                .await
+                .expect("probe second HSM login lock")
+                .is_none(),
+            "a second database instance must not acquire the persistent PIN lock"
+        );
+        guard.release().await.expect("release HSM login lock");
+    }
+
     // docker run --name postgres -e POSTGRES_USER=kms -e POSTGRES_PASSWORD=kms -e POSTGRES_DB=kms -p 5432:5432 -d postgres
     #[ignore = "Requires a running PostgreSQL instance"]
     #[tokio::test]
@@ -841,6 +1098,7 @@ pub(crate) mod tests {
             .to_owned();
         let params = MainDbParams::Postgres(url, None);
         assert_cron_lock_exclusion(&params, &params, true).await;
+        assert_hsm_login_lock_exclusion(&params).await;
         let database = instantiate(&params, false).await;
         assert_heartbeats(&database).await;
         assert_concurrent_heartbeats_do_not_deadlock(&database).await;
@@ -852,6 +1110,7 @@ pub(crate) mod tests {
     async fn test_db_mysql_cluster_heartbeat_and_cron_lock() {
         let url = option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms");
         let params = MainDbParams::Mysql(url.parse().expect("valid MySQL URL"), None);
+        assert_hsm_login_lock_exclusion(&params).await;
         let database = instantiate(&params, false).await;
         // The GET_LOCK refusal is only learnt on the first job; leases survive cancellation.
         database

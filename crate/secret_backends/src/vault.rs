@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use serde::Deserialize;
+use zeroize::Zeroizing;
 
 use super::{
     SecretBackend, SecretBackendError, SecretResult, VaultBackendConfig,
@@ -23,21 +24,21 @@ struct KvV2Data {
 
 pub(super) struct VaultBackend {
     addr: String,
-    token: String,
+    token: Zeroizing<String>,
 }
 
 impl VaultBackend {
     pub(super) fn new(cfg: &VaultBackendConfig) -> Self {
         Self {
             addr: cfg.vault_addr.clone(),
-            token: cfg.vault_token.clone(),
+            token: cfg.vault_token.to_zeroizing(),
         }
     }
 }
 
 impl SecretBackend for VaultBackend {
     fn resolve(&self, uri: &str) -> SecretResult<String> {
-        require_non_empty(&self.token, "VAULT_TOKEN", "vault")?;
+        require_non_empty(self.token.as_str(), "VAULT_TOKEN", "vault")?;
 
         let (first, remainder) = parse_uri(uri, "vault", "secret://<mount>/<path>[#<field>]")?;
         let (path_part, field) = format!("{first}/{remainder}").split_once('#').map_or_else(
@@ -58,7 +59,7 @@ impl SecretBackend for VaultBackend {
             let response: KvV2Response = http_json(
                 reqwest::Client::new()
                     .get(&url)
-                    .header("X-Vault-Token", &token),
+                    .header("X-Vault-Token", token.as_str()),
                 &uri_owned,
                 "Vault",
             )

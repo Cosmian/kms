@@ -307,6 +307,17 @@ impl KMS {
         )
         .await?;
 
+        let hsm_login_lock = database.hsm_login_lock();
+        for hsm in &hsm_instances {
+            hsm.configure_login_lock(Arc::clone(&hsm_login_lock))
+                .await
+                .map_err(|error| {
+                    KmsError::ServerError(format!(
+                        "failed to configure shared HSM PIN login coordination: {error}"
+                    ))
+                })?;
+        }
+
         // Resolve ceremony_key_id: fetch the AES-256 key from the object store and derive
         // CeremonyKeys from its raw bytes. This takes precedence over ceremony_secret when set.
         if let Some(ref key_id) = server_params.ceremony_key_id {

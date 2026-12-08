@@ -4,6 +4,6 @@ mod interface;
 pub use hsm_store::HsmStore;
 pub use interface::{
     EcCurve, EcPrivateKeyMaterial, EcPublicKeyMaterial, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
-    HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, KeyMaterial, RsaPrivateKeyMaterial,
-    RsaPublicKeyMaterial,
+    HsmKeypairAlgorithm, HsmLoginLock, HsmLoginLockGuard, HsmObject, HsmObjectFilter, KeyMaterial,
+    RsaPrivateKeyMaterial, RsaPublicKeyMaterial,
 };

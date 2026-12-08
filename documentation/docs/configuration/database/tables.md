@@ -25,7 +25,7 @@ The KMS object-store schema has nine tables shared by all SQL backends, plus `ob
 | `object_state_events`, `object_state_event_tombstones` | Insert-only object lifecycle log from which `objects.state` is derived (PostgreSQL only) |
 | `kms_migration_lock` | Startup migration coordination row (MySQL, MariaDB, and Percona XtraDB Cluster only) |
 | `kms_cron_locks` | Row locks of the previous release's scheduled jobs when `GET_LOCK` is refused; no longer used (MySQL, MariaDB, and Percona XtraDB Cluster only) |
-| `kms_cron_leases` | Scheduled-job TTL leases (MySQL, MariaDB, and Percona XtraDB Cluster only, when `GET_LOCK` is refused) |
+| `kms_cron_leases` | Scheduled-job TTL leases and non-expiring HSM PIN-login locks (MySQL, MariaDB, and Percona XtraDB Cluster only) |
 
 Every PostgreSQL deployment, single- or multi-region, keeps the lifecycle state of objects in the two insert-only tables `object_state_events` and `object_state_event_tombstones`, created at startup, from which `ENABLE ALWAYS` triggers derive `objects.state`. In a multi-region active-active deployment they make the state converge across regions (see [Multi-region active-active PostgreSQL](./postgresql_multi_region.md)).
 The links between tables are **logical** relationships (enforced by the application, not by SQL foreign-key constraints).
@@ -208,7 +208,7 @@ Used by KMS versions before 6.0 on MySQL, MariaDB, and Percona XtraDB Cluster wh
 
 ## `kms_cron_leases`
 
-Used on MySQL, MariaDB, and Percona XtraDB Cluster when the server refuses `GET_LOCK` (Galera). A scheduled job takes a committed, replicated lease on its row, so the job runs on one KMS node of the whole cluster, whichever database node it is connected to. The running job renews the lease every 100 seconds; a holder that dies loses it after 300 seconds. Times come from the clock (`CURRENT_TIMESTAMP(6)`) of the database node running each statement: keep the Galera nodes NTP-synchronised. Created at startup (`CREATE TABLE IF NOT EXISTS`).
+Used on MySQL, MariaDB, and Percona XtraDB Cluster when the server refuses `GET_LOCK` (Galera). A scheduled job takes a committed, replicated lease on its row, so the job runs on one KMS node of the whole cluster, whichever database node it is connected to. HSM PIN logins also use a committed row from this table regardless of `GET_LOCK` support, but its expiry is set to `9999-12-31` and it is released only after `C_Login` returns. This avoids lease expiry while the PKCS#11 call is blocked; unlike scheduled-job leases, a process failure can leave an HSM lock that needs manual recovery. Scheduled-job lease times come from the clock (`CURRENT_TIMESTAMP(6)`) of the database node running each statement: keep the Galera nodes NTP-synchronised. Created at startup (`CREATE TABLE IF NOT EXISTS`).
 
 | Column | Type | Description |
 | ------ | ---- | ----------- |
@@ -216,7 +216,11 @@ Used on MySQL, MariaDB, and Percona XtraDB Cluster when the server refuses `GET_
 | `holder` | `VARCHAR(64)` | Random identifier of the lease holder (a new one per acquisition). |
 | `expires_at` | `DATETIME(6)` | Instant after which another node may take the lease over. |
 
-**Downgrade.** SAFE. An older KMS ignores this table; its scheduled jobs then use `kms_cron_locks` again (one node per database node, as before). During a rolling upgrade, nodes of different versions do not exclude each other: the coordination is degraded until every node runs 6.0.
+**Downgrade.** SAFE. An older KMS ignores this table; its scheduled jobs then use `kms_cron_locks` again (one node per database node, as before), and its HSM PIN logins do not take a shared lock. Upgrade every KMS instance before relying on PIN-login coordination.
+
+**Recovery.** If a KMS process exits while `C_Login` is still in progress, first verify that no instance is still performing that login. Then remove only the stale HSM lock row, for example `DELETE FROM kms_cron_leases WHERE name = 'hsm-pin-login:<slot-id>';`. Do not clear the row while a login may still be in flight.
+
+**Replication.** On a shared MySQL database, all KMS instances contend for the same lock row; Galera replicates the InnoDB row by its primary key, and commits are synchronous. PostgreSQL uses session advisory locks instead, which Spock does not replicate; separate regions can therefore check the PIN state and call `C_Login` concurrently against a shared HSM token, with no cross-region exclusion or replication-lag bound. SQLite uses a sidecar file lock; Redis-with-Findex uses a persistent owner-token key, which can be lost during Redis failover.
 
 ## crypto_officer_activations
 
