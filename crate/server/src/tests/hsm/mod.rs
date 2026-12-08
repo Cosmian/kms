@@ -355,17 +355,30 @@ async fn create_sym_key_with_sensitivity(
 }
 
 async fn create_key_pair(key_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<()> {
+    create_key_pair_with_sensitivity(key_uid, owner, kms, false).await
+}
+
+async fn create_sensitive_key_pair(key_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<()> {
+    create_key_pair_with_sensitivity(key_uid, owner, kms, true).await
+}
+
+async fn create_key_pair_with_sensitivity(
+    key_uid: &str,
+    owner: &str,
+    kms: &Arc<KMS>,
+    sensitive: bool,
+) -> KResult<()> {
     // create the key encryption key
     let mut create_request = create_rsa_key_pair_request(
         VENDOR_ID_COSMIAN,
         Some(UniqueIdentifier::TextString(key_uid.to_owned())),
         EMPTY_TAGS,
         2048,
-        false,
+        sensitive,
         None,
     )?;
     if let Some(private_key_attributes) = create_request.private_key_attributes.as_mut() {
-        private_key_attributes.sensitive = Some(false);
+        private_key_attributes.sensitive = Some(sensitive);
     }
     let response = send_message(
         kms.clone(),
