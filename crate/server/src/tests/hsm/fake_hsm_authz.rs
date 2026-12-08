@@ -65,7 +65,7 @@ use openssl::{
     derive::Deriver,
     ec::{EcGroup, EcKey, EcPoint, PointConversionForm},
     nid::Nid,
-    pkey::{PKey, Private, Public},
+    pkey::{Id, PKey, Private, Public},
     rsa::Rsa,
     symm::{Cipher, decrypt_aead},
     x509::X509,
@@ -79,8 +79,8 @@ use crate::{
         KMS,
         wrapping::{
             KEK_MIGRATED_FROM_PARAM, KEK_ROW_BOUND_PARAM, KEK_RSA_AES_REWRAPPED_PARAM,
-            bind_stored_objects, ensure_kek_wrapping, migrate_from_previous_kek,
-            rewrap_with_rsa_aes_key_wrap, wrap_object,
+            bind_stored_objects, ensure_hsm_transport_key_on, ensure_kek_wrapping,
+            migrate_from_previous_kek, rewrap_with_rsa_aes_key_wrap, wrap_object,
         },
     },
     error::KmsError,
@@ -473,6 +473,26 @@ impl HSM for FakeHsm {
     ) -> InterfaceResult<Option<KeyType>> {
         if self.ecdh_kek.is_some() && key_id == ECDH_KEK_ID {
             return Ok(Some(KeyType::EcPrivateKey));
+        }
+        let trusted_key = self
+            .trusted
+            .lock()
+            .map_err(|e| InterfaceError::Default(e.to_string()))?
+            .get(key_id)
+            .map(|public_key| match public_key.id() {
+                Id::EC => KeyType::EcPublicKey,
+                _ => KeyType::RsaPublicKey,
+            });
+        if trusted_key.is_some() {
+            return Ok(trusted_key);
+        }
+        if self
+            .trusted_aes
+            .lock()
+            .map_err(|e| InterfaceError::Default(e.to_string()))?
+            .contains_key(key_id)
+        {
+            return Ok(Some(KeyType::AesKey));
         }
         Ok(self.keys.get(key_id).map(|key| key_type(key_id, key)))
     }
@@ -3001,4 +3021,80 @@ async fn test_hsm_transport_key_cache_hit_is_authorized_like_a_miss() -> KResult
         .expect_err("the Encrypt grant does not give Decrypt");
     assert_eq!(hsm.wrap_key_calls.load(Ordering::SeqCst), 1);
     Ok(())
+}
+
+/// Remove every trusted copy from the fake HSM.
+fn unload_trusted_copies(hsm: &FakeHsm) -> InterfaceResult<()> {
+    let error = |e: &dyn std::fmt::Display| InterfaceError::Default(e.to_string());
+    hsm.trusted.lock().map_err(|e| error(&e))?.clear();
+    hsm.trusted_aes.lock().map_err(|e| error(&e))?.clear();
+    Ok(())
+}
+
+/// Startup check: every slot must hold the copy of the transport key, whatever its type (AES key,
+/// RSA or EC certificate).
+#[tokio::test]
+async fn test_hsm_transport_key_startup_check() -> KResult<()> {
+    for kind in ["aes", "rsa", "ec"] {
+        let setting = if kind == "aes" { "tk_aes" } else { "tk_cert" };
+        let (kms, hsm) =
+            kms_with_fake_hsm_handle(transport_key_conf(setting, false), false).await?;
+        let copy = if kind == "aes" {
+            transport_key_aes(&kms, &hsm).await?;
+            "tk_aes".to_owned()
+        } else {
+            transport_key_pair(&kms, &hsm, kind == "rsa").await?
+        };
+        ensure_hsm_transport_key_on(&kms, &[("hsm", 0)]).await?;
+
+        unload_trusted_copies(&hsm)?;
+        let error = ensure_hsm_transport_key_on(&kms, &[("hsm", 0)])
+            .await
+            .expect_err("the HSM holds no copy");
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("has no key hsm::0::{copy}")),
+            "{kind}: {error}"
+        );
+    }
+    Ok(())
+}
+
+/// Only the newest generation is checked: after `ReKey` the old copy is not enough.
+#[tokio::test]
+async fn test_hsm_transport_key_startup_check_follows_rotation() -> KResult<()> {
+    let (kms, hsm) = kms_with_fake_hsm_handle(transport_key_conf("tk_aes", false), false).await?;
+    transport_key_aes(&kms, &hsm).await?;
+    let new_uid = kms
+        .rekey(
+            ReKey {
+                unique_identifier: Some(UniqueIdentifier::TextString("tk_aes".to_owned())),
+                ..ReKey::default()
+            },
+            &UserId::from(ADMIN),
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    let error = ensure_hsm_transport_key_on(&kms, &[("hsm", 0)])
+        .await
+        .expect_err("only the old copy is loaded");
+    assert!(error.to_string().contains(&new_uid), "{error}");
+    hsm.trust_aes(
+        new_uid.as_bytes(),
+        &export_unwrapped_bytes(&kms, ADMIN, &new_uid).await?,
+    )?;
+    ensure_hsm_transport_key_on(&kms, &[("hsm", 0)]).await
+}
+
+/// A `hsm_transport_key` unknown to the KMS fails; an unset one is not checked.
+#[tokio::test]
+async fn test_hsm_transport_key_startup_check_unknown_and_unset() -> KResult<()> {
+    let (kms, _hsm) = kms_with_fake_hsm_handle(transport_key_conf("nope", false), false).await?;
+    ensure_hsm_transport_key_on(&kms, &[("hsm", 0)])
+        .await
+        .expect_err("unknown key");
+    let (kms, _hsm) = kms_with_fake_hsm_handle(https_clap_config(), false).await?;
+    ensure_hsm_transport_key_on(&kms, &[("hsm", 0)]).await
 }

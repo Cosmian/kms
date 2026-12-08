@@ -343,6 +343,80 @@ async fn generations(
     )))
 }
 
+/// The UID under which the HSM holds its copy of `key_owm`, a private key (the copy is its
+/// public key) or an AES key (the copy is the key itself).
+fn hsm_copy_uid(key_owm: &ObjectWithMetadata) -> KResult<String> {
+    let key_uid = key_owm.id();
+    match key_owm.object().object_type() {
+        ObjectType::PrivateKey => key_owm
+            .attributes()
+            .get_link(LinkType::PublicKeyLink)
+            .map(|linked| linked.to_string())
+            .ok_or_else(|| {
+                KmsError::InvalidRequest(format!(
+                    "hsm_transport_key {key_uid} has no PublicKeyLink"
+                ))
+            }),
+        ObjectType::SymmetricKey => Ok(key_uid.to_owned()),
+        _ => Err(KmsError::InvalidRequest(format!(
+            "hsm_transport_key {key_uid}: the transport key must be a private or a symmetric key"
+        ))),
+    }
+}
+
+/// Startup check: when `hsm_transport_key` is set, every slot of every configured HSM instance
+/// must hold the copy of its newest generation. Without it the first operation on a sensitive
+/// key of a slot would fail, long after the server started.
+pub(crate) async fn ensure_hsm_transport_key(kms: &KMS) -> KResult<()> {
+    let slots = kms
+        .params
+        .hsm_instances
+        .iter()
+        .flat_map(|instance| {
+            instance
+                .slot_passwords
+                .keys()
+                .map(|slot| (instance.prefix.as_str(), *slot))
+        })
+        .collect::<Vec<_>>();
+    ensure_hsm_transport_key_on(kms, &slots).await
+}
+
+/// [`ensure_hsm_transport_key`] on the given `(oracle prefix, slot)` pairs.
+pub(crate) async fn ensure_hsm_transport_key_on(kms: &KMS, slots: &[(&str, usize)]) -> KResult<()> {
+    let Some(configured) = kms.params.hsm_transport_key.as_deref() else {
+        return Ok(());
+    };
+    let (newest, previous) = generations(kms, &opening_key_uid(kms, configured).await?).await?;
+    // as at runtime, a `PreActive` newest generation is not used yet: the previous one stands in
+    let used = match previous {
+        Some(previous) if newest.effective_state() == State::PreActive => previous,
+        _ => newest,
+    };
+    let copy = hsm_copy_uid(&used)?;
+    let lock = kms.crypto_oracles.read().await;
+    for (prefix, slot) in slots {
+        let oracle = lock.get(*prefix).ok_or_else(|| {
+            KmsError::InvalidRequest(format!(
+                "hsm_transport_key: unknown crypto oracle prefix: {prefix}"
+            ))
+        })?;
+        let hsm_uid = format!("{prefix}::{slot}::{copy}");
+        match oracle.get_key_type(&hsm_uid).await {
+            Ok(Some(_)) => {}
+            outcome => {
+                let reason = outcome.err().map_or_else(String::new, |e| format!(": {e}"));
+                return Err(KmsError::ServerError(format!(
+                    "hsm_transport_key {configured}: the HSM has no key {hsm_uid}, the copy of \
+                     the generation in use {}{reason}",
+                    used.id()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The UID of the HSM copy and the key that opens what the HSM wraps, from `key_owm`, a private
 /// key or an AES key of one generation that must be in one of the `accepted` states. The key is
 /// used on behalf of the server, like the KEK: the caller's right on the HSM key was checked
@@ -353,25 +427,7 @@ async fn transport_key(
     accepted: &[State],
 ) -> KResult<TransportKey> {
     let key_uid = key_owm.id();
-    // the UID of the HSM copy
-    let hsm_copy = match key_owm.object().object_type() {
-        ObjectType::PrivateKey => key_owm
-            .attributes()
-            .get_link(LinkType::PublicKeyLink)
-            .map(|linked| linked.to_string())
-            .ok_or_else(|| {
-                KmsError::InvalidRequest(format!(
-                    "hsm_transport_key {key_uid} has no PublicKeyLink"
-                ))
-            })?,
-        ObjectType::SymmetricKey => key_uid.to_owned(),
-        _ => {
-            return Err(KmsError::InvalidRequest(format!(
-                "hsm_transport_key {key_uid}: the transport key must be a private or a symmetric \
-                 key"
-            )));
-        }
-    };
+    let hsm_copy = hsm_copy_uid(key_owm)?;
     if !accepted.contains(&key_owm.effective_state()) {
         return Err(KmsError::NotSupported(format!(
             "The key {key_uid} is {:?}",

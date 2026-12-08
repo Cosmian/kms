@@ -6,7 +6,9 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     kmip_types::VendorAttributeValue,
 };
 pub(crate) use ecdh_kek::{ecdh_kek_rsa_oaep_unwrap, is_ecdh_kek};
-pub(crate) use hsm_transport_key::transported_hsm_key;
+#[cfg(test)]
+pub(crate) use hsm_transport_key::ensure_hsm_transport_key_on;
+pub(crate) use hsm_transport_key::{ensure_hsm_transport_key, transported_hsm_key};
 pub(crate) use unwrap::{
     authorize_stored_unwrap, authorize_unwrap_with, unwrap_object, unwrap_stored_object,
 };
