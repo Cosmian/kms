@@ -267,7 +267,7 @@ After a KMIP `Re-Key` (or `Re-Key Key Pair`), keep using the `--external-key-id`
 
 For a key bound to Azure, the KMS also:
 
-- gives the replacement key a UUID as its UID, which is valid as an external key identifier, and copies the Managed HSM access rights of the old key to it, so that a new Azure key version can reference it directly (`az keyvault key create --hsm-name <hsm-name> --name <azure-key-name> --external-key-id <new-kms-key-uid>`);
+- gives the replacement key a UUID as its UID, which is valid as an external key identifier (`^[A-Za-z0-9-]{1,64}$`), whereas a `name@N` identifier is not;
 - keeps the old key Active for 25 hours after the `Re-Key`, then deactivates it. Microsoft documents no fixed switch-over time: services pick up a new key version ["from one hour to 24 hours or more"](https://learn.microsoft.com/en-us/azure/key-vault/keys/how-to-configure-key-rotation), so 25 hours is a margin over the 24 hours Azure Storage documents. Set the `DeactivationDate` attribute of the old key to end the period earlier or later;
 - refuses to destroy a bound key that was not explicitly revoked (`ckms sym keys revoke -k <old-kms-key-uid> "rotated"`), because destroying it makes every Azure request for it fail with `KeyNotFound`.
 

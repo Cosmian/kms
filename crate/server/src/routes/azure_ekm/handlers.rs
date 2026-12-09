@@ -84,87 +84,84 @@ pub(crate) async fn get_key_metadata_handler(
         return Ok(reply.into());
     }
     match head.object() {
-                Object::SymmetricKey(_) | Object::PublicKey(_) | Object::PrivateKey(_) => {
-                    let key_block = head.object().key_block()?;
+        Object::SymmetricKey(_) | Object::PublicKey(_) | Object::PrivateKey(_) => {
+            let key_block = head.object().key_block()?;
 
-                    let algorithm = key_block.cryptographic_algorithm().ok_or_else(|| {
-                        KmsError::ServerError("Cryptographic algorithm not set.".to_owned())
-                    })?;
-                    let key_length = key_block
-                        .cryptographic_length
-                        .ok_or_else(|| KmsError::ServerError("Key length not set.".to_owned()))?;
-                    // Check algorithm and build response
-                    match algorithm {
-                        CryptographicAlgorithm::AES => {
-                            if key_length == AZURE_EKM_REQUIRED_AES_KEY_LENGTH {
-                                kms.stamp_azure_ekm_tag_best_effort(&key_name).await;
-                                Ok(HttpResponse::Ok().json(KeyMetadataResponse::aes()))
-                            } else {
-                                // It's indeed uncommon to see an error wrapped in an Ok() - this was done in purpose to reduce useless conversions
-                                // Returning an Err() will be interpreted as an internal server error by the caller, which is not what we want here
-                                // since the key exists but its length is unsupported. The specs is not very clear on this particular case.
-                                Ok(AzureEkmErrorReply::operation_not_allowed(
+            let algorithm = key_block.cryptographic_algorithm().ok_or_else(|| {
+                KmsError::ServerError("Cryptographic algorithm not set.".to_owned())
+            })?;
+            let key_length = key_block
+                .cryptographic_length
+                .ok_or_else(|| KmsError::ServerError("Key length not set.".to_owned()))?;
+            // Check algorithm and build response
+            match algorithm {
+                CryptographicAlgorithm::AES => {
+                    if key_length == AZURE_EKM_REQUIRED_AES_KEY_LENGTH {
+                        kms.stamp_azure_ekm_tag_best_effort(&key_name).await;
+                        Ok(HttpResponse::Ok().json(KeyMetadataResponse::aes()))
+                    } else {
+                        // It's indeed uncommon to see an error wrapped in an Ok() - this was done in purpose to reduce useless conversions
+                        // Returning an Err() will be interpreted as an internal server error by the caller, which is not what we want here
+                        // since the key exists but its length is unsupported. The specs is not very clear on this particular case.
+                        Ok(AzureEkmErrorReply::operation_not_allowed(
                                     &format!(
                                         "AES key has length {key_length}, only {AZURE_EKM_REQUIRED_AES_KEY_LENGTH} is supported for now."
                                     ),
                                     &key_name,
                                 )
                                 .into())
-                            }
-                        }
-                        CryptographicAlgorithm::RSA => {
-                            if !SUPPORTED_RSA_LENGTHS.contains(&key_length) {
-                                return Ok(AzureEkmErrorReply::operation_not_allowed(
+                    }
+                }
+                CryptographicAlgorithm::RSA => {
+                    if !SUPPORTED_RSA_LENGTHS.contains(&key_length) {
+                        return Ok(AzureEkmErrorReply::operation_not_allowed(
                                     &format!(
                                         "RSA key has length {key_length}. Only {SUPPORTED_RSA_LENGTHS:?} are supported for now.",
                                     ),
                                     &key_name,
                                 )
                                 .into());
-                            }
-                            // A server-wrapped private key must be unwrapped to read its modulus.
-                            let unwrapped;
-                            let object = if head.object().is_wrapped() {
-                                unwrapped = kms
-                                    .get_unwrapped(head.id(), head.object(), &owner)
-                                    .await?;
-                                &unwrapped
-                            } else {
-                                head.object()
-                            };
-
-                            let (mod_bytes, exp_bytes) =
-                                if let Ok(KeyMaterial::TransparentRSAPrivateKey {
-                                    modulus: m,
-                                    public_exponent: Some(pe),
-                                    ..
-                                }) = object.key_block()?.key_material()
-                                {
-                                    (m.to_bytes_be().1, pe.to_bytes_be().1)
-                                } else {
-                                    let (m, e) = get_rsa_key_metadata_from_public_key(
-                                        &kms, &head_uid, &owner,
-                                    )
-                                    .await?;
-                                    (m.to_bytes_be().1, e.to_bytes_be().1)
-                                };
-
-                            let n_base64url = URL_SAFE_NO_PAD.encode(&mod_bytes);
-                            let e_base64url = URL_SAFE_NO_PAD.encode(&exp_bytes);
-
-                            kms.stamp_azure_ekm_tag_best_effort(&key_name).await;
-                            Ok(HttpResponse::Ok().json(KeyMetadataResponse::rsa(
-                                key_length,
-                                n_base64url,
-                                e_base64url,
-                            )))
-                        }
-                        _ => Err(KmsError::ServerError(format!(
-                            "Unsupported key algorithm: {algorithm:?}. Only AES and RSA are supported"
-                        ))),
                     }
+                    // A server-wrapped private key must be unwrapped to read its modulus.
+                    let unwrapped;
+                    let object = if head.object().is_wrapped() {
+                        unwrapped = kms.get_unwrapped(head.id(), head.object(), &owner).await?;
+                        &unwrapped
+                    } else {
+                        head.object()
+                    };
+
+                    let (mod_bytes, exp_bytes) =
+                        if let Ok(KeyMaterial::TransparentRSAPrivateKey {
+                            modulus: m,
+                            public_exponent: Some(pe),
+                            ..
+                        }) = object.key_block()?.key_material()
+                        {
+                            (m.to_bytes_be().1, pe.to_bytes_be().1)
+                        } else {
+                            let (m, e) =
+                                get_rsa_key_metadata_from_public_key(&kms, &head_uid, &owner)
+                                    .await?;
+                            (m.to_bytes_be().1, e.to_bytes_be().1)
+                        };
+
+                    let n_base64url = URL_SAFE_NO_PAD.encode(&mod_bytes);
+                    let e_base64url = URL_SAFE_NO_PAD.encode(&exp_bytes);
+
+                    kms.stamp_azure_ekm_tag_best_effort(&key_name).await;
+                    Ok(HttpResponse::Ok().json(KeyMetadataResponse::rsa(
+                        key_length,
+                        n_base64url,
+                        e_base64url,
+                    )))
                 }
-                _ => Ok(AzureEkmErrorReply::operation_not_allowed("metadata", &key_name).into()),
+                _ => Err(KmsError::ServerError(format!(
+                    "Unsupported key algorithm: {algorithm:?}. Only AES and RSA are supported"
+                ))),
+            }
+        }
+        _ => Ok(AzureEkmErrorReply::operation_not_allowed("metadata", &key_name).into()),
     }
 }
 

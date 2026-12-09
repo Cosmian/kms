@@ -17,8 +17,8 @@ use serde::Deserialize;
 
 use crate::{
     core::KMS,
-    middlewares::{AuditMiddleware, UserId, ensure_auth_middleware, tls_auth_fn},
     error::KmsError,
+    middlewares::{AuditMiddleware, UserId, ensure_auth_middleware, tls_auth_fn},
     result::KResult,
     routes::azure_ekm::{
         error::AzureEkmErrorReply,

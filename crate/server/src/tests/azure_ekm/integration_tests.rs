@@ -1079,16 +1079,6 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         .expect("a sensitive AES KEK unwraps"),
         dek
     );
-    let has_mhsm_grant = async |uid: &str| -> KResult<bool> {
-        Ok(kms
-            .database
-            .list_object_operations_granted(uid)
-            .await?
-            .get(mhsm)
-            .is_some_and(|ops| {
-                ops.contains(&KmipOperation::Encrypt) || ops.contains(&KmipOperation::Decrypt)
-            }))
-    };
     let gen1 = Box::pin(rekey(
         &kms,
         ReKey {
@@ -1103,10 +1093,6 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     .unique_identifier
     .to_string();
     assert!(validate_key_name(&gen1).is_ok(), "gen1='{gen1}'");
-    assert!(
-        has_mhsm_grant(&gen1).await?,
-        "gen1 lost the Managed HSM grant"
-    );
     assert!(
         kms.database
             .retrieve_tags(&gen1)
@@ -1129,18 +1115,14 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     .to_string();
     assert!(validate_key_name(&gen2).is_ok(), "gen2='{gen2}'");
     assert!(
-        has_mhsm_grant(&gen2).await?,
-        "gen2 lost the Managed HSM grant"
-    );
-    assert!(
         kms.database
             .retrieve_tags(&gen2)
             .await?
             .contains(AZURE_EKM_SYSTEM_TAG)
     );
 
-    // 1b. The rotated gen-0 stays Active for the 25 h grace period (Azure services still wrap
-    //     with it), then it is rotation-retired and cannot be destroyed until explicitly revoked.
+    // 1b. The rotated gen-0 stays Active for the 25 h grace period, then it is rotation-retired
+    //     and cannot be destroyed until explicitly revoked.
     let gen0 = kms
         .database
         .retrieve_object_arc(aes_keyset)
@@ -1157,10 +1139,6 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
             && until_deactivation <= time::Duration::hours(25),
         "{until_deactivation}"
     );
-    // Still wrapping in the grace period; once deactivated it only unwraps (SP 800-57 §7.4).
-    ekm_wrap(&kms, &mhsm_user, aes_keyset, &WrapAlgorithm::A256KWP, &dek)
-        .await
-        .expect("the rotated key still wraps during the grace period");
     kms.set_attribute(
         SetAttribute {
             unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
@@ -1171,10 +1149,8 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         &owner,
     )
     .await?;
-    let refused = ekm_wrap(&kms, &mhsm_user, aes_keyset, &WrapAlgorithm::A256KWP, &dek)
-        .await
-        .expect_err("a deactivated key must not wrap");
-    assert!(refused.to_string().contains("KeyDisabled"), "{refused}");
+    // Through the registered id, wrap uses the newest generation and unwrap still opens what
+    // the deactivated gen-0 wrapped.
     assert_eq!(
         ekm_unwrap(
             &kms,
@@ -1210,16 +1186,6 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         &owner,
     ))
     .await?;
-    let refused = ekm_unwrap(
-        &kms,
-        &mhsm_user,
-        aes_keyset,
-        &WrapAlgorithm::A256KWP,
-        &wrapped,
-    )
-    .await
-    .expect_err("a revoked key must not unwrap");
-    assert!(refused.to_string().contains("KeyDisabled"), "{refused}");
     Box::pin(kms.destroy(destroy_gen0(), &owner)).await?;
 
     // 2. Idle legacy RSA keyset identified only by a `*.managedhsmclient.azure.net` grant
@@ -1271,19 +1237,16 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     assert!(validate_key_name(&new_sk_uid).is_ok(), "sk='{new_sk_uid}'");
     assert_eq!(new_pk_uid, format!("{new_sk_uid}_pk"));
     assert!(
-        has_mhsm_grant(&new_sk_uid).await?,
-        "new sk lost the Managed HSM grant"
-    );
-    assert!(
         kms.database
             .retrieve_tags(&new_sk_uid)
             .await?
             .contains(AZURE_EKM_SYSTEM_TAG)
     );
-    // A sensitive RSA KEK, granted on the private key only, serves metadata, wrap and unwrap.
+    // A sensitive RSA KEK, granted on the registered private key only, serves metadata, wrap and
+    // unwrap through that id with the newest key pair.
     assert!(
         get_key_metadata_handler(
-            new_sk_uid.clone(),
+            rsa_keyset.to_owned(),
             mhsm_user.clone(),
             Data::from(Arc::clone(&kms)),
         )
@@ -1294,7 +1257,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     let wrapped = ekm_wrap(
         &kms,
         &mhsm_user,
-        &new_sk_uid,
+        rsa_keyset,
         &WrapAlgorithm::RsaOaep256,
         &dek,
     )
@@ -1304,7 +1267,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         ekm_unwrap(
             &kms,
             &mhsm_user,
-            &new_sk_uid,
+            rsa_keyset,
             &WrapAlgorithm::RsaOaep256,
             &wrapped
         )

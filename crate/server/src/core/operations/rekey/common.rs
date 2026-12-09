@@ -559,21 +559,13 @@ pub(crate) async fn execute_rekey<T: RekeyOperation>(
         .collect();
     let mut replacements = op.generate_replacement(kms, user, &candidates).await?;
     op.prepare_attributes(kms, &candidates, &mut replacements)?;
-    let mut ekm_slots = Vec::new();
-    for (i, (candidate, replacement)) in candidates
-        .as_ref()
-        .iter()
-        .zip(replacements.as_mut())
-        .enumerate()
-    {
-        if kms.is_azure_ekm_key(&candidate.uid).await? {
-            ekm_slots.push(i);
-            if matches!(
-                replacement.object.object_type(),
-                ObjectType::SymmetricKey | ObjectType::PrivateKey
-            ) {
-                replacement.tags.insert(AZURE_EKM_SYSTEM_TAG.to_owned());
-            }
+    for (candidate, replacement) in candidates.as_ref().iter().zip(replacements.as_mut()) {
+        if matches!(
+            replacement.object.object_type(),
+            ObjectType::SymmetricKey | ObjectType::PrivateKey
+        ) && kms.is_azure_ekm_key(&candidate.uid).await?
+        {
+            replacement.tags.insert(AZURE_EKM_SYSTEM_TAG.to_owned());
         }
     }
     op.rewrap_new_objects(kms, user, &mut replacements, &wrap_specs)
@@ -593,26 +585,6 @@ pub(crate) async fn execute_rekey<T: RekeyOperation>(
     kms.constraints.check_new_objects(&persist_ops)?;
     // Keyset-cache invalidation happens only after the full rotation commits.
     kms.database.atomic(user, &persist_ops).await?;
-    // Managed HSM authenticates by mTLS identity: the replacement must keep its grants.
-    for i in ekm_slots {
-        if let (Some(candidate), Some(replacement)) =
-            (candidates.as_ref().get(i), replacements.as_ref().get(i))
-        {
-            for (grantee, operations) in kms
-                .database
-                .list_object_operations_granted(&candidate.uid)
-                .await?
-            {
-                kms.database
-                    .grant_operations(
-                        &replacement.new_uid,
-                        &UserId::from(grantee.as_str()),
-                        operations,
-                    )
-                    .await?;
-            }
-        }
-    }
     for (candidate, replacement) in candidates.as_ref().iter().zip(replacements.as_ref()) {
         info!(
             "Rekey finalized: old={} → new={}, user={user}",
