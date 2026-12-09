@@ -8,7 +8,7 @@ use cosmian_kms_client::{
 };
 
 use crate::{
-    actions::console,
+    actions::{console, shared::ValidityDateArgs},
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
@@ -26,6 +26,10 @@ pub struct CreateKeyAction {
     /// Sensitive: if set, the key will not be exportable.
     #[clap(long = "sensitive", default_value = "false")]
     pub sensitive: bool,
+
+    /// Optional activation and deactivation dates of the new key.
+    #[clap(flatten)]
+    pub validity_dates: ValidityDateArgs,
 }
 
 impl CreateKeyAction {
@@ -40,7 +44,7 @@ impl CreateKeyAction {
             .key_id
             .as_ref()
             .map(|id| UniqueIdentifier::TextString(id.clone()));
-        let create_key_request = symmetric_key_create_request(
+        let mut create_key_request = symmetric_key_create_request(
             vendor_id,
             key_id,
             256,
@@ -49,6 +53,8 @@ impl CreateKeyAction {
             self.sensitive,
             None,
         )?;
+        self.validity_dates
+            .apply(&mut create_key_request.attributes)?;
         let unique_identifier = kms_rest_client
             .create(create_key_request)
             .await

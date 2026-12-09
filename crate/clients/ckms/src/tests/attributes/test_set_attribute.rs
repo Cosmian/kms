@@ -32,7 +32,7 @@ use crate::{
 };
 
 /// Get attributes of a KMS object and return the parsed JSON output.
-fn get_attributes(cli_conf_path: &str, key_id: &str) -> CosmianResult<Value> {
+pub(crate) fn get_attributes(cli_conf_path: &str, key_id: &str) -> CosmianResult<Value> {
     let output_file = NamedTempFile::new()?;
     let output_path = output_file.path().to_string_lossy().to_string();
 

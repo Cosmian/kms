@@ -875,6 +875,10 @@ If the wrapping key is:
 - a RSA key, RSA-OAEP will be used
 - a EC key, ECIES will be used (salsa20poly1305 for X25519)
 
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
 
 
 ---
@@ -905,6 +909,10 @@ If the wrapping key is:
 - a symmetric key, AES-GCM will be used
 - a RSA key, RSA-OAEP will be used
 - a EC key, ECIES will be used (salsa20poly1305 for X25519)
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 
 
@@ -1366,7 +1374,8 @@ Create, destroy, import, and export FPE keys
 
 ### Subcommands
 
-**`create`** [[8.1.1]](#811-ckms-fpe-keys-create)
+**`create`** [[8.1.1]](#811-ckms-fpe-keys-create)  Optional validity dates that can be added to object creation commands
+
 **`export`** [[8.1.2]](#812-ckms-fpe-keys-export)  Export a key or secret data from the KMS
 
 **`import`** [[8.1.3]](#813-ckms-fpe-keys-import)  Import a secret data or a key in the KMS.
@@ -1382,6 +1391,9 @@ Create, destroy, import, and export FPE keys
 ---
 
 ## 8.1.1 ckms fpe keys create
+
+Optional validity dates that can be added to object creation commands
+
 ### Usage
 `ckms fpe keys create [options] [KEY_ID]
 `
@@ -1393,6 +1405,10 @@ Create, destroy, import, and export FPE keys
 `--sensitive <SENSITIVE>` Sensitive: if set, the key will not be exportable
 
 Possible values:  `"true", "false"` [default: `"false"`]
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 
 
@@ -1750,6 +1766,10 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
 `--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 
 
@@ -2143,6 +2163,10 @@ Possible values:  `"ed25519", "rsa"` [default: `"ed25519"`]
 Possible values:  `"true", "false"` [default: `"false"`]
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this new key with. Note: a wrapped `OpenPGP` key cannot be unwrapped on export
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 
 
@@ -3140,6 +3164,10 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
 `--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 
 
@@ -4484,6 +4512,10 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
 
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
 
 
 ---
@@ -4906,6 +4938,10 @@ Possible values:  `"unknown", "vendor"` [default: `"vendor"`]
 
 `--tag [-t] <TAG>` Tags to associate with the object. Repeat to add multiple tags
 
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
 
 
 ---
@@ -5242,6 +5278,10 @@ If the wrapping key is:
 - a RSA key, RSA-OAEP will be used
 - a EC key, ECIES will be used (salsa20poly1305 for X25519)
 
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
 
 
 ---
@@ -5555,6 +5595,10 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
 `--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 
 

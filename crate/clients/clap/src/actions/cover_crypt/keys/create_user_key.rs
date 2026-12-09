@@ -6,7 +6,7 @@ use cosmian_kms_client::{
 use cosmian_kms_crypto::reexport::cosmian_cover_crypt::AccessPolicy;
 
 use crate::{
-    actions::console,
+    actions::{console, shared::ValidityDateArgs},
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
@@ -48,6 +48,10 @@ pub struct CreateUserKeyAction {
         verbatim_doc_comment
     )]
     pub(crate) wrapping_key_id: Option<String>,
+
+    /// Optional activation and deactivation dates of the new key.
+    #[clap(flatten)]
+    pub(crate) validity_dates: ValidityDateArgs,
 }
 
 impl CreateUserKeyAction {
@@ -55,7 +59,7 @@ impl CreateUserKeyAction {
         // Validate the access policy: side-effect only.
         AccessPolicy::parse(&self.access_policy).with_context(|| "bad access policy syntax")?;
 
-        let request = build_create_covercrypt_usk_request(
+        let mut request = build_create_covercrypt_usk_request(
             kms_rest_client.config.vendor_id.as_str(),
             &self.access_policy,
             &self.master_secret_key_id,
@@ -63,6 +67,7 @@ impl CreateUserKeyAction {
             self.sensitive,
             self.wrapping_key_id.as_ref(),
         )?;
+        self.validity_dates.apply(&mut request.attributes)?;
 
         let response = kms_rest_client
             .create(request)

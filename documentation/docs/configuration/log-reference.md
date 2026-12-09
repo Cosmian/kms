@@ -632,9 +632,7 @@ Crate path: `crate/server`
 | `debug` | `Object with unique identifier: {id} revoked` | `src/core/operations/revoke.rs` | `id` | - |
 | `debug` | `SetAttribute: implicitly enabling rotate_automatic for key '{id}' (RotateInterval > 0 with no explicit RotateAutomatic)` | `src/core/operations/attributes/set.rs` | `id` | - |
 | `trace` | `Locate: filtering out HSM key {uid} — user {user} has no grants` | `src/core/operations/locate.rs` | `uid`, `user` | - |
-| `trace` | `SetAttribute: clearing CKA_START_DATE / CKA_END_DATE on HSM key '{id}' (rotation disabled)` | `src/core/operations/attributes/set.rs` | `id` | - |
 | `trace` | `SetAttribute: writing CKA_LABEL '{label}' on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `label`, `id` | - |
-| `trace` | `SetAttribute: writing CKA_START_DATE={today} CKA_END_DATE={end_date} on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `today`, `end_date`, `id` | - |
 | `warn` | `SECURITY: no authentication method is configured: every request is served as the default user '{}'. Configure mTLS, JWT/OIDC, an API token or the Auth Verifier for production deployments.` | `src/start_kms_server.rs` | - | - |
 | `warn` | `SECURITY: rate_limit_per_second is not set: request rate limiting is disabled.` | `src/start_kms_server.rs` | - | - |
 | `warn` | `Socket server: {MAX_SOCKET_CONNECTIONS} connections already active, dropping new connection` | `src/socket_server.rs` | `MAX_SOCKET_CONNECTIONS` | - |
@@ -845,7 +843,11 @@ Crate path: `crate/server`
 | `info` | `waiting for another server instance holding '{lock_name}'` | `src/core/wrapping/wrap.rs` | `lock_name` | - |
 | `debug` | `{uid}: not extractable, the operation runs in the HSM` | `src/core/wrapping/hsm_transport_key.rs` | `uid` | - |
 | `debug` | `{uid}: {e}, the previous transport key generation may stand in` | `src/core/wrapping/hsm_transport_key.rs` | `uid`, `e` | - |
+| `warn` | `HSM ReKey: failed to set the Activation Date of '{new}': {e}` | `src/core/operations/rekey/hsm.rs` | `new`, `e` | - |
+| `warn` | `HSM ReKey: failed to set the Deactivation Date of '{old}': {e}` | `src/core/operations/rekey/hsm.rs` | `old`, `e` | - |
 | `trace` | `create_base_openssl_acceptor: setting TLS groups for {server_type}: {groups}` | `src/tls_config.rs` | `server_type`, `groups` | - |
+| `trace` | `SetAttribute: disabling rotation schedule on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `id` | - |
+| `trace` | `SetAttribute: writing a {days}-day rotation schedule on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `days`, `id` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1169,6 +1171,7 @@ Crate path: `crate/interfaces`
 | `warn` | `key_deactivation_dates not implemented for this ObjectsStore backend — kms.keys.expiring_soon.count will not include its keys` | `src/stores/objects_store.rs` | - | - |
 | `warn` | `key_inventory not implemented for this ObjectsStore backend — kms.keys.active.count will not include its keys` | `src/stores/objects_store.rs` | - | - |
 | `debug` | `HSM key_inventory: slot {slot_id} query failed: {e}` | `src/hsm/hsm_store.rs` | `slot_id`, `e` | - |
+| `warn` | `Failed deleting HSM key {key_id} after its validity dates could not be written: {delete_error}` | `src/hsm/hsm_store.rs` | `key_id`, `delete_error` | - |
 
 ### `cosmian_kms_access`
 
