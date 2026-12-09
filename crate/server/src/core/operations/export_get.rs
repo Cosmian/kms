@@ -14,8 +14,8 @@ use cosmian_kms_server_database::reexport::{
             kmip_objects::{Certificate, Object, ObjectType, PrivateKey},
             kmip_operations::{Export, ExportResponse},
             kmip_types::{
-                CryptographicAlgorithm, KeyCompressionType, KeyFormatType, LinkType,
-                UniqueIdentifier,
+                CryptographicAlgorithm, EncodingOption, KeyCompressionType, KeyFormatType,
+                LinkType, UniqueIdentifier,
             },
         },
     },
@@ -1019,11 +1019,22 @@ async fn process_public_key(
         .context("export: unable to parse the private key to openssl")?;
 
     if let Some(key_wrapping_specification) = key_wrapping_specification {
-        // The Key Format Type designates the format of the key before it is wrapped
+        let no_encoding = key_wrapping_specification.get_encoding() == EncodingOption::NoEncoding;
+        if no_encoding && *key_format_type == Some(KeyFormatType::TransparentDSAPublicKey) {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Key_Format_Type_Not_Supported,
+                "export: TransparentDSAPublicKey cannot be wrapped with NoEncoding".to_owned(),
+            ));
+        }
+        // The Key Format Type designates the format of the key before it is wrapped.
         // An RSA key wrapped without a requested format is wrapped as PKCS#8 / SPKI, which is
-        // what deployed clients (e.g. the AWS and Azure BYOK imports) expect.
+        // what deployed clients (e.g. the AWS and Azure BYOK imports) expect. For NoEncoding,
+        // a DSA public key also defaults to PKCS#8 / SPKI because transparent structures cannot
+        // be unwrapped without TTLV encoding.
         let wrapped_format = key_format_type.or_else(|| {
-            (openssl_key.id() == openssl::pkey::Id::RSA).then_some(KeyFormatType::PKCS8)
+            (openssl_key.id() == openssl::pkey::Id::RSA
+                || (openssl_key.id() == openssl::pkey::Id::DSA && no_encoding))
+                .then_some(KeyFormatType::PKCS8)
         });
         let mut object = public_key_object(
             &openssl_key,
@@ -1131,13 +1142,25 @@ fn public_key_object(
     let Some(key_format_type) = key_format_type else {
         return openssl_public_key_to_kmip_default_format(openssl_key, cryptographic_usage_mask);
     };
-    if !matches!(
-        key_format_type,
-        KeyFormatType::PKCS1
-            | KeyFormatType::PKCS8
-            | KeyFormatType::TransparentECPublicKey
-            | KeyFormatType::TransparentRSAPublicKey
-    ) {
+    let supported = match openssl_key.id() {
+        Id::RSA => matches!(
+            key_format_type,
+            KeyFormatType::PKCS1
+                | KeyFormatType::PKCS8
+                | KeyFormatType::X509
+                | KeyFormatType::TransparentRSAPublicKey
+        ),
+        Id::EC | Id::ED25519 | Id::X25519 | Id::ED448 | Id::X448 => matches!(
+            key_format_type,
+            KeyFormatType::PKCS8 | KeyFormatType::X509 | KeyFormatType::TransparentECPublicKey
+        ),
+        Id::DSA => matches!(
+            key_format_type,
+            KeyFormatType::PKCS8 | KeyFormatType::X509 | KeyFormatType::TransparentDSAPublicKey
+        ),
+        _ => matches!(key_format_type, KeyFormatType::PKCS8 | KeyFormatType::X509),
+    };
+    if !supported {
         return Err(KmsError::Kmip21Error(
             ErrorReason::Key_Format_Type_Not_Supported,
             format!("export: unsupported Key Format Type: {key_format_type:?}"),
@@ -1284,14 +1307,24 @@ pub(super) fn openssl_public_key_to_kmip_default_format(
             openssl_public_key_to_kmip(key, KeyFormatType::PKCS1, cryptographic_usage_mask)?
         }
         Id::EC | Id::ED25519 | Id::X448 | Id::X25519 => {
-            // The default for EC is `TransparentECPrivateKey`
+            // The default for EC is `TransparentECPublicKey`
             openssl_public_key_to_kmip(
                 key,
                 KeyFormatType::TransparentECPublicKey,
                 cryptographic_usage_mask,
             )?
         }
-        x => kms_bail!("Private Keys of type: {x:?}, are not supported"),
+        Id::DSA => openssl_public_key_to_kmip(
+            key,
+            KeyFormatType::TransparentDSAPublicKey,
+            cryptographic_usage_mask,
+        )?,
+        x => {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Key_Format_Type_Not_Supported,
+                format!("Public Keys of type: {x:?}, are not supported"),
+            ));
+        }
     };
     Ok(object)
 }
