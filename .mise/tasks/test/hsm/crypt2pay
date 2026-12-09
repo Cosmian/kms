@@ -44,7 +44,7 @@ cleanup() {
   if [[ -n "${C2P_SHIM_DIR:-}" ]]; then
     rm -rf -- "${C2P_SHIM_DIR:?}"
   fi
-  # holds the unencrypted private key of the scenario 3 transport key
+  # holds the unencrypted private key of the RSA certificate transport key
   if [[ -n "${HSM_TRANSPORT_KEY_DIR:-}" ]]; then
     rm -rf -- "${HSM_TRANSPORT_KEY_DIR:?}"
   fi
@@ -107,7 +107,7 @@ LD_PRELOAD="${C2P_SHIM_DIR}/c2p_no_inotify.so${LD_PRELOAD:+:${LD_PRELOAD}}" \
   -- --ignored --exact --test-threads=1 tests::hsm::test_hsm_rsa_aes_key_wrap_kek \
   tests::hsm::test_hsm_ecdh_kek
 
-# BPCE scenario 3, `hsm_transport_key` = an RSA certificate. Two processes: the library shows
+# `hsm_transport_key` = an RSA certificate. Two processes: the library shows
 # a key loaded with C_CreateObject to a later process only.
 # Non-FIPS only: the server test builds a PKCS#12, whose MAC needs PKCS12KDF.
 if [[ ${#FEATURES_FLAG[@]} -gt 0 ]]; then

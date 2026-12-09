@@ -562,7 +562,7 @@ where
                 }
                 KeyWrapAlgorithm::EcdhAesKeyWrapSha256 => {
                     return Err(HError::Default(format!(
-                        "{algorithm:?} is covered by bpce_ec_transport_key_export"
+                        "{algorithm:?} is covered by ec_transport_key_export"
                     )));
                 }
             };
@@ -2823,7 +2823,7 @@ fn generate_incompatible_key_pair(
     Ok((priv_key_handle, pub_key_handle))
 }
 
-// ── BPCE scenarios 1, 2 and 3 at the PKCS#11 level ──────────────────────────────────────────────
+// ── KEK and transport key scenarios at the PKCS#11 level ──────────────────────────────────────────────
 //
 // The KMS layer (KMIP, JOSE routes, JWKS, caches) lives in `cosmian_kms_server`, which depends on
 // this crate: it is covered by the server tests. These functions replay each scenario's HSM calls
@@ -3026,13 +3026,12 @@ fn aead_open(cek: &[u8], aad: &[u8], iv: &[u8], ciphertext: &[u8], tag: &[u8]) -
     decrypt_aead(Cipher::aes_256_gcm(), cek, Some(iv), aad, ciphertext, tag).map_err(software_error)
 }
 
-const BPCE_PLAINTEXT: &[u8] = b"BPCE scenario plaintext";
+const SCENARIO_PLAINTEXT: &[u8] = b"scenario plaintext";
 
-/// BPCE scenario 1 (the HSM role is the KEK unwrap of `Ksym` and `Kpub_Estreem`) and scenario 3
-/// option A (`ecdh-aes-key-wrap`): an HSM EC P-384 KEK wraps through the KMS alone and unwraps with
+/// ECDH KEK (`ecdh-aes-key-wrap`; the HSM role is the KEK unwrap of `Ksym` and `Kpub_Estreem`): an HSM EC P-384 KEK wraps through the KMS alone and unwraps with
 /// one `rewrap_under_ecdh` call. The recovered `Ksym` RSA-OAEP wraps to `Kpub_Estreem` in software,
 /// and a second HSM EC key cannot open the value of the first.
-pub fn bpce_ecdh_kek<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+pub fn ecdh_kek_scenario<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
 where
     P: crate::hsm_capabilities::HsmProvider,
     BaseHsm<P>: Sized,
@@ -3115,7 +3114,7 @@ where
             );
         }
 
-        // scenario 1 tail, in software: Ksym RSA-OAEP wrapped to Kpub_Estreem, then the JWE
+        // tail, in software: Ksym RSA-OAEP wrapped to Kpub_Estreem, then the JWE
         let [ksym_stored, kpub_stored] = <[Vec<u8>; 2]>::try_from(recovered).map_err(|stored| {
             software_error(format!("two stored values expected, got {}", stored.len()))
         })?;
@@ -3160,24 +3159,24 @@ where
             "the recipient recovers Ksym"
         );
         let aad = br#"{"alg":"RSA-OAEP-256","enc":"A256GCM"}"#;
-        let (iv, ciphertext, tag) = aead_seal(&ksym_loaded, aad, BPCE_PLAINTEXT)?;
+        let (iv, ciphertext, tag) = aead_seal(&ksym_loaded, aad, SCENARIO_PLAINTEXT)?;
         assert_eq!(
             aead_open(&cek, aad, &iv, &ciphertext, &tag)?,
-            BPCE_PLAINTEXT
+            SCENARIO_PLAINTEXT
         );
         Ok(())
     })();
     destroy_created_since(&slot, &before)?;
     result?;
-    info!("BPCE scenarios 1/3A: ECDH KEK ok");
+    info!("ECDH KEK ok");
     Ok(())
 }
 
-/// BPCE scenario 2: the JWE `encrypted_key` of a client-built JWE is opened by the HSM RSA
+/// JOSE HSM decrypt: the JWE `encrypted_key` of a client-built JWE is opened by the HSM RSA
 /// private key `Kpriv`. Without a KEK (KMS 5.30.0) through `C_Decrypt`; with `ecdh-aes-key-wrap`
 /// through `rewrap_rsa_oaep_under_ecdh`, so the CEK leaves the HSM only AES-KW wrapped under an
 /// ECDH-derived key. A damaged block fails closed.
-pub fn bpce_jose_hsm_decrypt<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+pub fn jose_hsm_decrypt_scenario<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
 where
     P: crate::hsm_capabilities::HsmProvider,
     BaseHsm<P>: Sized,
@@ -3226,7 +3225,7 @@ where
         )
         .map_err(software_error)?;
         let aad = br#"{"alg":"RSA-OAEP-256","enc":"A256GCM","kid":"kpub"}"#;
-        let (iv, ciphertext, tag) = aead_seal(&cek, aad, BPCE_PLAINTEXT)?;
+        let (iv, ciphertext, tag) = aead_seal(&cek, aad, SCENARIO_PLAINTEXT)?;
 
         // without a KEK (KMS 5.30.0): C_Decrypt
         let decrypted = runtime.block_on(hsm.decrypt(
@@ -3267,7 +3266,7 @@ where
         assert_eq!(recovered.as_slice(), cek.as_slice());
         assert_eq!(
             aead_open(&recovered, aad, &iv, &ciphertext, &tag)?,
-            BPCE_PLAINTEXT
+            SCENARIO_PLAINTEXT
         );
         let mut bad_tag = tag;
         if let Some(byte) = bad_tag.first_mut() {
@@ -3287,17 +3286,17 @@ where
     })();
     destroy_created_since(&slot, &before)?;
     if result? {
-        info!("BPCE scenario 2: JOSE HSM decrypt ok");
+        info!("JOSE HSM decrypt ok");
     } else {
-        info!("BPCE scenario 2: ECDH re-wrap skipped, the token has no RSA-OAEP C_UnwrapKey");
+        info!("JOSE HSM decrypt: ECDH re-wrap skipped, the token has no RSA-OAEP C_UnwrapKey");
     }
     Ok(())
 }
 
-/// BPCE scenario 3 option B: a KMS RSA public key (the KTOP) is loaded in the HSM, and `C_WrapKey`
+/// RSA transport key: a KMS RSA public key is loaded in the HSM, and `C_WrapKey`
 /// under it exports an HSM AES key that the KMS opens with its software private key. A token that
-/// only accepts a KTOP provisioned by the CGDC refuses the load or the wrap: that is a logged skip.
-pub fn bpce_ktop_export<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+/// only accepts a key provisioned outside the KMS refuses the load or the wrap: that is a logged skip.
+pub fn rsa_transport_key_export<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
 where
     P: crate::hsm_capabilities::HsmProvider,
     BaseHsm<P>: Sized,
@@ -3311,10 +3310,10 @@ where
     let before = object_handles(&slot)?;
     let session = slot.open_session(true)?;
     let result = (|| -> HResult<Option<String>> {
-        let ktop = Rsa::generate(3072).map_err(software_error)?;
-        let ktop_id = test_object_id();
-        let modulus = ktop.n().to_vec();
-        let exponent = ktop.e().to_vec();
+        let transport_key = Rsa::generate(3072).map_err(software_error)?;
+        let transport_id = test_object_id();
+        let modulus = transport_key.n().to_vec();
+        let exponent = transport_key.e().to_vec();
         let ulong = |type_: CK_ULONG, value: &CK_ULONG| -> HResult<CK_ATTRIBUTE> {
             Ok(CK_ATTRIBUTE {
                 type_,
@@ -3342,8 +3341,8 @@ where
             boolean(CKA_TOKEN, &CK_TRUE)?,
             boolean(CKA_WRAP, &CK_TRUE)?,
             boolean(CKA_ENCRYPT, &CK_TRUE)?,
-            bytes(CKA_ID, ktop_id.as_bytes())?,
-            bytes(CKA_LABEL, ktop_id.as_bytes())?,
+            bytes(CKA_ID, transport_id.as_bytes())?,
+            bytes(CKA_LABEL, transport_id.as_bytes())?,
             bytes(CKA_MODULUS, &modulus)?,
             bytes(CKA_PUBLIC_EXPONENT, &exponent)?,
         ];
@@ -3351,7 +3350,7 @@ where
         let loaded = (|| -> HResult<()> {
             hsm_call!(
                 session.hsm(),
-                "Failed to load the KTOP public key",
+                "Failed to load the RSA transport public key",
                 C_CreateObject,
                 session.session_handle(),
                 template.as_mut_ptr(),
@@ -3361,21 +3360,21 @@ where
             Ok(())
         })();
         if let Err(e) = loaded {
-            return if ktop_refusal(&e) {
+            return if transport_refusal(&e) {
                 Ok(Some(e.to_string()))
             } else {
                 Err(e)
             };
         }
-        // Diagnose before wrapping: is the loaded KTOP found by id, in the creating session and in
+        // Diagnose before wrapping: is the loaded transport key found by id, in the creating session and in
         // a new one (the HSM trait opens its own sessions)?
-        let in_creating_session = session.get_object_handle(ktop_id.as_bytes()).is_ok();
+        let in_creating_session = session.get_object_handle(transport_id.as_bytes()).is_ok();
         let in_new_session = slot
             .open_session(true)?
-            .get_object_handle(ktop_id.as_bytes())
+            .get_object_handle(transport_id.as_bytes())
             .is_ok();
         info!(
-            "KTOP {ktop_id} found by id: creating session {in_creating_session}, new session \
+            "transport key {transport_id} found by id: creating session {in_creating_session}, new session \
              {in_new_session}"
         );
         if !(in_creating_session && in_new_session) {
@@ -3383,18 +3382,18 @@ where
             // object was not stored, so nothing is left on the token
             let destroyed = session.destroy_object(handle);
             return Ok(Some(format!(
-                "C_CreateObject returned CKR_OK but the loaded KTOP is not found by \
+                "C_CreateObject returned CKR_OK but the loaded key is not found by \
                  CKA_ID/CKA_LABEL (creating session: {in_creating_session}, new session: \
                  {in_new_session}); destroy by its handle: {destroyed:?}"
             )));
         }
 
-        // extractable, the way the CGDC creates `bpce_aes_vN`
+        // extractable, as the keys provisioned in the HSM
         let aes_id = test_object_id();
         session.generate_aes_key(aes_id.as_bytes(), AesKeySize::Aes256, false, None)?;
         let wrapped = match runtime.block_on(hsm.wrap_key(
             slot_id,
-            ktop_id.as_bytes(),
+            transport_id.as_bytes(),
             aes_id.as_bytes(),
             KeyWrapAlgorithm::RsaOaepSha256,
         )) {
@@ -3404,16 +3403,16 @@ where
                 // best effort: `destroy_created_since` removes what is left, and a destroy error
                 // must not hide the wrap error
                 drop(session.destroy_object(handle));
-                return if ktop_refusal(&e) {
+                return if transport_refusal(&e) {
                     Ok(Some(e.to_string()))
                 } else {
-                    Err(HError::Default(format!("KTOP wrap_key: {e}")))
+                    Err(HError::Default(format!("transport key wrap_key: {e}")))
                 };
             }
         };
-        let ktop_private = PKey::from_rsa(ktop).map_err(software_error)?;
+        let transport_private = PKey::from_rsa(transport_key).map_err(software_error)?;
         let unwrapped = ckm_rsa_pkcs_oaep_key_unwrap(
-            &ktop_private,
+            &transport_private,
             HashingAlgorithm::SHA256,
             HashingAlgorithm::SHA256,
             None,
@@ -3433,16 +3432,16 @@ where
     })();
     destroy_created_since(&slot, &before)?;
     match result? {
-        None => info!("BPCE scenario 3B: KTOP export ok"),
+        None => info!("RSA transport key export ok"),
         Some(reason) => warn!(
-            "BPCE scenario 3B: KTOP export SKIPPED, the token requires CGDC provisioning: {reason}"
+            "RSA transport key export SKIPPED, the token requires provisioning outside the KMS: {reason}"
         ),
     }
     Ok(())
 }
 
-/// Is `e` the refusal of a token that only accepts a CGDC-provisioned KTOP?
-fn ktop_refusal(e: &HError) -> bool {
+/// Is `e` the refusal of a token that only accepts a key provisioned outside the KMS?
+fn transport_refusal(e: &HError) -> bool {
     let message = e.to_string();
     [
         "CKR_WRAPPING_KEY_HANDLE_INVALID",
@@ -3454,18 +3453,18 @@ fn ktop_refusal(e: &HError) -> bool {
     .any(|code| message.contains(code))
 }
 
-/// The BPCE scenarios at the PKCS#11 level: see [`bpce_ecdh_kek`], [`bpce_jose_hsm_decrypt`],
-/// [`bpce_ktop_export`], [`bpce_ec_transport_key_export`] and [`bpce_aes_transport_key_export`].
-pub fn bpce_scenarios<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+/// The KEK and transport key scenarios at the PKCS#11 level: see [`ecdh_kek_scenario`], [`jose_hsm_decrypt_scenario`],
+/// [`rsa_transport_key_export`], [`ec_transport_key_export`] and [`aes_transport_key_export`].
+pub fn kek_and_transport_scenarios<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
 where
     P: crate::hsm_capabilities::HsmProvider,
     BaseHsm<P>: Sized,
 {
-    bpce_ecdh_kek(hsm, cfg)?;
-    bpce_jose_hsm_decrypt(hsm, cfg)?;
-    bpce_ktop_export(hsm, cfg)?;
-    bpce_ec_transport_key_export(hsm, cfg)?;
-    bpce_aes_transport_key_export(hsm, cfg)
+    ecdh_kek_scenario(hsm, cfg)?;
+    jose_hsm_decrypt_scenario(hsm, cfg)?;
+    rsa_transport_key_export(hsm, cfg)?;
+    ec_transport_key_export(hsm, cfg)?;
+    aes_transport_key_export(hsm, cfg)
 }
 
 fn ulong_attribute(type_: CK_ULONG, value: &CK_ULONG) -> HResult<CK_ATTRIBUTE> {
@@ -3554,11 +3553,11 @@ where
     }
 }
 
-/// BPCE scenario 3, EC transport key: a NIST P-384 public key of the KMS, loaded in the HSM under
+/// EC transport key: a NIST P-384 public key of the KMS, loaded in the HSM under
 /// the identifier the KMS fixes, receives an HSM AES key through `CKM_ECDH_AES_KEY_WRAP`, which
 /// the KMS opens with the software private key. A token without the mechanism, or that only
 /// accepts a key provisioned outside the KMS, is a logged skip.
-pub fn bpce_ec_transport_key_export<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+pub fn ec_transport_key_export<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
 where
     P: crate::hsm_capabilities::HsmProvider,
     BaseHsm<P>: Sized,
@@ -3596,7 +3595,7 @@ where
         ];
         let handle = match create_transport_key_copy(&session, &mut template) {
             Ok(handle) => handle,
-            Err(e) if ktop_refusal(&e) => return Ok(Some(e.to_string())),
+            Err(e) if transport_refusal(&e) => return Ok(Some(e.to_string())),
             Err(e) => return Err(e),
         };
         if let Some(reason) = missing_transport_key_copy(&slot, &session, &pk_id, handle)? {
@@ -3614,7 +3613,9 @@ where
             Ok(wrapped) => wrapped,
             Err(e) => {
                 let e = HError::from(e);
-                return if e.to_string().contains("is not offered by HSM slot") || ktop_refusal(&e) {
+                return if e.to_string().contains("is not offered by HSM slot")
+                    || transport_refusal(&e)
+                {
                     Ok(Some(e.to_string()))
                 } else {
                     Err(HError::Default(format!("EC key transport wrap_key: {e}")))
@@ -3633,17 +3634,17 @@ where
     })();
     destroy_created_since(&slot, &before)?;
     match result? {
-        None => info!("BPCE scenario 3: EC key transport ok"),
-        Some(reason) => warn!("BPCE scenario 3: EC key transport SKIPPED: {reason}"),
+        None => info!("EC key transport ok"),
+        Some(reason) => warn!("EC key transport SKIPPED: {reason}"),
     }
     Ok(())
 }
 
-/// BPCE scenario 3, AES transport key: an AES key known to the KMS, loaded in the HSM under the
+/// AES transport key: an AES key known to the KMS, loaded in the HSM under the
 /// identifier the KMS fixes, receives an HSM AES key through `CKM_AES_KEY_WRAP` (RFC 3394), which
 /// the KMS opens with its copy. A token that refuses a known-value AES key is a logged skip: the
 /// HSM provisioning then loads the copy.
-pub fn bpce_aes_transport_key_export<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+pub fn aes_transport_key_export<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
 where
     P: crate::hsm_capabilities::HsmProvider,
     BaseHsm<P>: Sized,
@@ -3675,7 +3676,7 @@ where
             Ok(handle) => handle,
             Err(e) => {
                 let message = e.to_string();
-                return if ktop_refusal(&e)
+                return if transport_refusal(&e)
                     || message.contains("CKR_ATTRIBUTE_READ_ONLY")
                     || message.contains("CKR_TEMPLATE_INCOMPLETE")
                 {
@@ -3707,16 +3708,16 @@ where
     })();
     destroy_created_since(&slot, &before)?;
     match result? {
-        None => info!("BPCE scenario 3: AES key transport ok"),
+        None => info!("AES key transport ok"),
         Some(reason) => warn!(
-            "BPCE scenario 3: AES key transport SKIPPED, the token refuses a known-value AES key: \
+            "AES key transport SKIPPED, the token refuses a known-value AES key: \
              {reason}"
         ),
     }
     Ok(())
 }
 
-/// First phase of BPCE scenario 3 on a real token, whose `C_CreateObject` copy is only visible to
+/// First phase of the RSA certificate transport key test on a real token, whose `C_CreateObject` copy is only visible to
 /// a later process (`Crypt2Pay` keeps it in its key store, which the running library does not
 /// reread). Generates an RSA-2048 key and a self-signed certificate for it, writes them as
 /// `dir/tk.key.der` (PKCS#8) and `dir/tk.crt.der`, from which the KMS builds and imports a PKCS#12
@@ -3795,7 +3796,7 @@ where
     ];
     create_transport_key_copy(&session, &mut template)?;
 
-    // the AES key the transport key is for: sensitive but extractable, like the keys the CGDC creates in
+    // the AES key the transport key is for: sensitive but extractable, like the keys provisioned in
     // the HSM (the KMS makes every sensitive key non-extractable, which `C_WrapKey` refuses)
     let aes_id = test_object_id();
     let length: CK_ULONG = 32;
@@ -3829,7 +3830,7 @@ where
     );
     std::fs::write(dir.join("tk.aes.id"), &aes_id).map_err(software_error)?;
     info!(
-        "BPCE scenario 3: transport key copy {id} loaded, PKCS#12 in {}",
+        "transport key copy {id} loaded, PKCS#12 in {}",
         dir.display()
     );
     Ok(())

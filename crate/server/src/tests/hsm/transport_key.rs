@@ -1,4 +1,4 @@
-//! BPCE scenario 3 on a real HSM: `hsm_transport_key` names an RSA certificate imported from a
+//! The RSA certificate transport key on a real HSM: `hsm_transport_key` names an RSA certificate imported from a
 //! PKCS#12, of which the HSM holds the public key. Second of two phases: the first one
 //! (`provision_rsa_transport_key`, run by the vendor loader crate in its own process) loads the
 //! public key in the HSM and writes the PKCS#12 in `HSM_TRANSPORT_KEY_DIR`.
@@ -69,7 +69,7 @@ pub(super) async fn test_transport_key_certificate() -> KResult<()> {
     // sensitive but extractable, created by the first phase: the HSM wraps it under its copy of the
     // certificate key
     let uid = as_hsm_uid!(slot, String::from_utf8_lossy(&read("tk.aes.id")?));
-    let data = b"scenario 3";
+    let data = b"transport key";
     let local = async {
         let ciphertext = symmetric_encrypt(&uid, &owner, &kms, data).await?;
         // the KMS opened the HSM answer and kept the clear key in its cache: the operation did not

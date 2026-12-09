@@ -2406,12 +2406,12 @@ async fn import_active_aes(kms: &KMS, uid: &str, wrapped: Object) -> KResult<()>
     Ok(())
 }
 
-/// BPCE JOSE scenarios 1 and 2 on a KMS configured with `ecdh-aes-key-wrap`: every stored key,
+/// JOSE scenarios 1 and 2 on a KMS configured with `ecdh-aes-key-wrap`: every stored key,
 /// public ones included, is KEK-wrapped, and the HSM RSA private key only releases a JWE CEK
 /// wrapped under an ECDH-derived key, never through `C_Decrypt`.
 #[tokio::test]
 async fn test_ecdh_kek_jose_scenarios() -> KResult<()> {
-    use crate::tests::{hsm::bpce_jose, test_utils};
+    use crate::tests::{hsm::jose_scenarios, test_utils};
 
     // unauthenticated requests run as the default user, which also owns the JWKS keys
     const USER: &str = "admin";
@@ -2424,7 +2424,7 @@ async fn test_ecdh_kek_jose_scenarios() -> KResult<()> {
     let app = test_utils::test_app_with_kms(kms.clone(), None).await;
 
     // ── Scenario 1: Kpub_Estreem imported, CEK = KMS key Ksym wrapped under it ──
-    let estreem_kid = bpce_jose::scenario_1(&app, &kms, USER).await?;
+    let estreem_kid = jose_scenarios::scenario_1(&app, &kms, USER).await?;
     assert_eq!(
         stored_algorithm(&kms, &estreem_kid).await?,
         Some(CryptographicAlgorithm::ECDH),
@@ -2438,7 +2438,7 @@ async fn test_ecdh_kek_jose_scenarios() -> KResult<()> {
         stored_algorithm(&kms, &kpub_id).await?,
         Some(CryptographicAlgorithm::ECDH)
     );
-    bpce_jose::scenario_2(&app, &kms, &kpub_id, &public_key).await?;
+    jose_scenarios::scenario_2(&app, &kms, &kpub_id, &public_key).await?;
     // the unwrapped cache (which also holds CEKs) is disabled: one HSM call per decrypt request,
     // the valid one and the tampered one
     assert_eq!(hsm.rsa_rewrap_calls.load(Ordering::SeqCst), 2);
@@ -2494,12 +2494,12 @@ async fn import_jwe_kpub(
     Ok((kpub_id, public_key))
 }
 
-/// BPCE JOSE scenarios 1 and 2 on the classic setup: an HSM AES `key_encryption_key` with the
+/// JOSE scenarios 1 and 2 on the classic setup: an HSM AES `key_encryption_key` with the
 /// default `aes-gcm` algorithm. Every stored key is wrapped by the HSM, and the HSM RSA private
 /// key releases the JWE CEK through `C_Decrypt` (no ECDH rewrap).
 #[tokio::test]
 async fn test_aes_kek_jose_scenarios() -> KResult<()> {
-    use crate::tests::{hsm::bpce_jose, test_utils};
+    use crate::tests::{hsm::jose_scenarios, test_utils};
 
     const USER: &str = "admin";
     let mut conf = https_clap_config();
@@ -2509,7 +2509,7 @@ async fn test_aes_kek_jose_scenarios() -> KResult<()> {
     ensure_kek_wrapping(&kms).await?;
     let app = test_utils::test_app_with_kms(kms.clone(), None).await;
 
-    let estreem_kid = bpce_jose::scenario_1(&app, &kms, USER).await?;
+    let estreem_kid = jose_scenarios::scenario_1(&app, &kms, USER).await?;
     assert_eq!(
         stored_algorithm(&kms, &estreem_kid).await?,
         Some(CryptographicAlgorithm::AES),
@@ -2522,50 +2522,52 @@ async fn test_aes_kek_jose_scenarios() -> KResult<()> {
         stored_algorithm(&kms, &kpub_id).await?,
         Some(CryptographicAlgorithm::AES)
     );
-    bpce_jose::scenario_2(&app, &kms, &kpub_id, &public_key).await?;
+    jose_scenarios::scenario_2(&app, &kms, &kpub_id, &public_key).await?;
     assert_eq!(hsm.rsa_rewrap_calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
-/// BPCE scenario 3B on a KMS configured with `ecdh-aes-key-wrap`: the KTOP (a KMS RSA key pair,
+/// RSA transport key on a KMS configured with `ecdh-aes-key-wrap`: the transport key (a KMS RSA key pair,
 /// itself KEK-wrapped) is trusted by the HSM, `C_WrapKey` exports the sensitive HSM key under it,
-/// and once imported the KMS opens it with the KEK-unwrapped KTOP private key.
+/// and once imported the KMS opens it with the KEK-unwrapped transport private key.
 #[tokio::test]
-async fn test_ktop_export_with_ecdh_kek() -> KResult<()> {
+async fn test_rsa_transport_key_export_with_ecdh_kek() -> KResult<()> {
     let (kms, hsm) =
         kms_with_given_fake_hsm(ecdh_kek_conf(), FakeHsm::new(false).with_ecdh_kek()?).await?;
     ensure_kek_wrapping(&kms).await?;
     let request = create_rsa_key_pair_request(
         VENDOR_ID_COSMIAN,
-        Some(UniqueIdentifier::TextString("test_ktop_ecdh".to_owned())),
+        Some(UniqueIdentifier::TextString(
+            "test_rsa_transport_key_ecdh".to_owned(),
+        )),
         EMPTY_TAGS,
         3072,
         false,
         None,
     )?;
-    let ktop = kms
+    let transport_key = kms
         .create_key_pair(request, &UserId::from(ADMIN))
         .await?
         .public_key_unique_identifier
         .to_string();
     assert_eq!(
-        stored_algorithm(&kms, &ktop).await?,
+        stored_algorithm(&kms, &transport_key).await?,
         Some(CryptographicAlgorithm::ECDH),
-        "the KTOP is KEK-wrapped in the database"
+        "the transport key is KEK-wrapped in the database"
     );
     hsm.trust(
-        ktop.as_bytes(),
-        kmip_public_key_to_openssl(&export_unwrapped(&kms, ADMIN, &ktop).await?)?,
+        transport_key.as_bytes(),
+        kmip_public_key_to_openssl(&export_unwrapped(&kms, ADMIN, &transport_key).await?)?,
     )?;
 
-    let wrapped = export_external_aes_under(&kms, ADMIN, &ktop, None).await?;
+    let wrapped = export_external_aes_under(&kms, ADMIN, &transport_key, None).await?;
     assert_eq!(wrapped_block(wrapped.key_block()?)?.len(), 384);
     assert_eq!(hsm.wrap_key_calls.load(Ordering::SeqCst), 1);
 
-    import_active_aes(&kms, "test-aes-ktop-ecdh", wrapped).await?;
-    assert!(is_stored_wrapped_by(&kms, "test-aes-ktop-ecdh", &ktop).await?);
+    import_active_aes(&kms, "test-aes-transport-ecdh", wrapped).await?;
+    assert!(is_stored_wrapped_by(&kms, "test-aes-transport-ecdh", &transport_key).await?);
     assert_eq!(
-        export_unwrapped_bytes(&kms, ADMIN, "test-aes-ktop-ecdh").await?,
+        export_unwrapped_bytes(&kms, ADMIN, "test-aes-transport-ecdh").await?,
         vec![5_u8; 32]
     );
     Ok(())

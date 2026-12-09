@@ -65,7 +65,7 @@ fn crypt2pay_all(aes_gcm_check: fn(&Arc<SlotManager>) -> HResult<()>) -> HResult
     shared::generate_aes_key(&slot)?;
     shared::generate_rsa_keypair(&slot)?;
     shared::wrap_key_through_hsm_trait(&hsm, &cfg)?;
-    shared::bpce_scenarios(&hsm, &cfg)?;
+    shared::kek_and_transport_scenarios(&hsm, &cfg)?;
     shared::generate_ec_keypair(&slot)?;
     shared::rsa_key_wrap(&slot, RsaOaepDigest::SHA256)?;
     shared::rsa_pkcs_encrypt(&slot)?;
@@ -163,7 +163,7 @@ fn test_hsm_crypt2pay_zz_cleanup_test_objects() -> HResult<()> {
     Ok(())
 }
 
-/// First of the two phases of BPCE scenario 3 (`tests::hsm::test_hsm_transport_key_certificate` of
+/// First of the two phases of the RSA certificate transport key test (`tests::hsm::test_hsm_transport_key_certificate` of
 /// `cosmian_kms_server` is the second): load the public key of a new RSA certificate in the HSM
 /// and write its PKCS#12 in `HSM_TRANSPORT_KEY_DIR`. A token that keeps a loaded key in its own key store
 /// shows it to a later process only, hence two test processes.
@@ -177,7 +177,7 @@ fn crypt2pay_provision_transport_key() -> HResult<()> {
     shared::provision_rsa_transport_key(&hsm, &cfg, std::path::Path::new(&dir), "tk_cert")
 }
 
-/// Last phase of BPCE scenario 3: destroy the copy loaded by the provisioning test.
+/// Last phase of the RSA certificate transport key test: destroy the copy loaded by the provisioning test.
 #[test]
 #[ignore = "Requires Linux, Crypt2pay PKCS#11 library, and HSM environment"]
 fn crypt2pay_destroy_transport_key() -> HResult<()> {

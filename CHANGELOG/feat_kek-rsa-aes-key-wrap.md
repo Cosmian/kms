@@ -27,6 +27,8 @@
 
 ### API
 
+- Importing a PKCS#12 now links its private key to the public key (`PublicKeyLink`), which `hsm_transport_key` needs to find the HSM copy of a certificate key.
+
 - JOSE (`/v1/crypto/encrypt`, `/decrypt`, `/unwrap`, and the public JWK members returned by `/v1/crypto/keys`) and `/.well-known/jwks.json` no longer fail or silently skip keys when a server `key_encryption_key` is set: they read the unwrapped key. Until now any KEK made RSA-OAEP encryption to an imported public key fail, software-key decryption fail, and the JWKS publish no key
 
 ## Documentation
@@ -37,5 +39,5 @@
 - The "HSM Key Rotation" pages (overview, how-to, reference, explanation) are now listed under "HSM Support" in the documentation menu instead of KMIP Support → Operations → Key rotation; the page URLs are unchanged
 - The "Protecting KMS keys with an HSM key" page states that the TLS channel opened by the vendor PKCS#11 library (`ssl="on"` for Crypt2pay, `SSL=1` for Proteccio, NTLS for Luna) already protects every KMS-HSM exchange, provided TLS is enabled in that library configuration. Its table and diagram no longer ask "KEY IN CLEAR?" but show what reaches the HSM inside TLS
 - The "Protecting KMS keys with an HSM key" page gains a section on `hsm_transport_key`: the supported transport keys, how the HSM copy is loaded, rotation and the AES-GCM invocation count
-- The Crypt2Pay task gains a two-process BPCE scenario 3 test for `hsm_transport_key` with an RSA certificate (non-FIPS; `crypt2pay_provision_transport_key`, then the server `test_hsm_transport_key_certificate`, then `crypt2pay_destroy_transport_key`): a key loaded with `C_CreateObject` is only visible to a later process on Crypt2Pay
+- The Kryoptic and Crypt2Pay tasks gain a two-process test for `hsm_transport_key` with an RSA certificate (non-FIPS; `crypt2pay_provision_transport_key`, then the server `test_hsm_transport_key_certificate`, then `crypt2pay_destroy_transport_key`): a key loaded with `C_CreateObject` is only visible to a later process on Crypt2Pay
 - The "Security Audit (OWASP)" and "Multi-Framework Security Audit" pages are removed, with the `mise run audit`, `audit:owasp` and `audit:multi` tasks and their scripts; `audit:cargo-fix` and `audit:npm` remain

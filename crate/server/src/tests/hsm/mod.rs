@@ -48,7 +48,6 @@ use crate::{
     },
 };
 
-mod bpce_jose;
 #[cfg(feature = "non-fips")]
 mod ec_dek;
 mod eddsa_sign;
@@ -58,6 +57,7 @@ mod fake_hsm_rotation;
 mod hybrid_kem_dek;
 mod issues;
 mod jose_decrypt;
+mod jose_scenarios;
 mod kek_ecdh;
 mod kek_rsa_aes_key_wrap;
 mod kek_wrap_modes;
@@ -259,7 +259,7 @@ async fn test_hsm_ecdh_kek() -> KResult<()> {
     Box::pin(kek_ecdh::test_ecdh_kek()).await
 }
 
-/// BPCE scenario 3: `hsm_transport_key` is an RSA certificate whose public key is loaded in the
+/// `hsm_transport_key` is an RSA certificate whose public key is loaded in the
 /// HSM. Needs `HSM_TRANSPORT_KEY_DIR`, filled by the vendor loader's `provision_transport_key` test. Non-FIPS
 /// only: the test builds a PKCS#12, whose MAC needs PKCS12KDF.
 #[cfg(feature = "non-fips")]
