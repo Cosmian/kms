@@ -5,6 +5,11 @@
 
 ## Bug Fixes
 
+### HSM
+- `SetAttribute`, `AddAttribute` and `ModifyAttribute` of an Activation or Deactivation Date on an HSM key (`hsm::…`) used to return success while nothing was stored or enforced, so the key never deactivated. The dates are now stored in `CKA_START_DATE` / `CKA_END_DATE` at day granularity (UTC; a future Activation Date rounds up, a Deactivation Date is truncated, and both read back at midnight UTC) and enforced: a deactivated HSM key no longer protects data but still decrypts. `Create` / `CreateKeyPair` forward the dates the same way (a key pair needs the same dates on both halves). `Feature_Not_Supported` is returned only when the HSM cannot store dates.
+- The KMS auto-rotation schedule of an HSM key is now stored in its `CKA_LABEL` instead of the date attributes, freeing them for validity dates; keys armed by an earlier version keep rotating. `ReKey` deactivates the previous generation.
+- HSM keys are not counted by the `kms.keys.expiring_soon.count` metric.
+
 ### CLI
 - `ckms attributes get` (and the Web UI attribute view, which shares the same parser through WASM) now returns the `DeactivationDate` attribute; it was silently dropped. It is returned in milliseconds, like `ActivationDate`.
 - The help text of `--activation-date` said "milliseconds" while the value has always been parsed as Unix **seconds**; the help now says seconds.

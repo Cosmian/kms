@@ -14,7 +14,8 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use cosmian_logger::{debug, trace};
 
 use super::policy::{
-    check_grant, check_read_only, check_rotation_attribute, check_vendor_attribute, read_only_error,
+    apply_hsm_validity_date, check_grant, check_read_only, check_rotation_attribute,
+    check_vendor_attribute, read_only_error, validity_date_attribute,
 };
 use crate::{
     core::{KMS, retrieve_object_utils::retrieve_object_for_operation, uid_utils::from_request},
@@ -147,6 +148,7 @@ pub(crate) async fn modify_attribute(
     )
     .await?;
 
+    let validity_attribute = validity_date_attribute(&request.new_attribute);
     let (id, mut object, mut attributes) = Arc::unwrap_or_clone(owm).into_parts();
     check_modify_target(
         &attributes,
@@ -234,6 +236,9 @@ pub(crate) async fn modify_attribute(
         _ => {}
     }
 
+    if let Some(attribute) = &validity_attribute {
+        apply_hsm_validity_date(kms, &id, attribute, "ModifyAttribute").await?;
+    }
     debug!("ModifyAttribute: persisting attributes for {id}");
     kms.database
         .update_object(&id, &object, &attributes, Some(&tags))

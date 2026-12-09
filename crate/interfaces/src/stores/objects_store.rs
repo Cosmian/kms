@@ -359,17 +359,36 @@ pub trait ObjectsStore {
         ))
     }
 
-    /// Rewrite the PKCS#11 rotation dates on an HSM key identified by `uid`.
+    /// Persist the KMS auto-rotation schedule of an HSM key identified by `uid` in its label.
     ///
-    /// `start_date` and `end_date` are stored as `CKA_START_DATE` / `CKA_END_DATE`.
+    /// `interval_days == 0` disables automatic rotation; otherwise the interval starts today.
     /// SQL backends ignore this call. Default: no-op.
-    async fn set_key_rotation_dates(
+    async fn set_key_rotation_schedule(
         &self,
         _uid: &str,
-        _start_date: Option<time::Date>,
-        _end_date: Option<time::Date>,
+        _interval_days: u32,
     ) -> InterfaceResult<()> {
         Ok(())
+    }
+
+    /// Store the Activation / Deactivation Date of an HSM key identified by `uid` in
+    /// `CKA_START_DATE` / `CKA_END_DATE`. Only the `Some` dates are written.
+    ///
+    /// The conversion to a whole UTC day never activates early nor deactivates late.
+    /// SQL backends ignore this call. Default: no-op.
+    async fn set_key_validity_dates(
+        &self,
+        _uid: &str,
+        _activation: Option<OffsetDateTime>,
+        _deactivation: Option<OffsetDateTime>,
+    ) -> InterfaceResult<()> {
+        Ok(())
+    }
+
+    /// Whether the backend storing `uid` can persist validity dates on its own
+    /// (an HSM able to store `CKA_START_DATE`/`CKA_END_DATE`). Default: `false`.
+    fn supports_key_validity_dates(&self) -> bool {
+        false
     }
 
     /// Count all objects that are **not** in a terminal (destroyed) state.

@@ -41,7 +41,9 @@ use crate::{
     result::KResult,
 };
 use super::{
-    attributes::policy::{check_attributes_rotate_name_type, reject_hsm_rotation_attributes},
+    attributes::policy::{
+        check_attributes_rotate_name_type, check_hsm_creation_dates, reject_hsm_rotation_attributes,
+    },
     key_ops::ObjectLifecycleExt,
 };
 
@@ -109,6 +111,29 @@ pub(crate) async fn create_key_pair(
         {
             reject_hsm_rotation_attributes("CreateKeyPair", attrs)?;
         }
+        // An HSM key pair shares one validity period: both keys receive the same dates.
+        let effective = |specific: &Option<Attributes>| {
+            let pick = |date: fn(&Attributes) -> Option<time::OffsetDateTime>| {
+                specific
+                    .as_ref()
+                    .and_then(date)
+                    .or_else(|| request.common_attributes.as_ref().and_then(date))
+            };
+            (pick(|a| a.activation_date), pick(|a| a.deactivation_date))
+        };
+        let (sk_dates, pk_dates) = (
+            effective(&request.private_key_attributes),
+            effective(&request.public_key_attributes),
+        );
+        if sk_dates != pk_dates {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Feature_Not_Supported,
+                "CreateKeyPair: an HSM key pair shares one validity period; private and public \
+                 Activation/Deactivation Dates must be equal"
+                    .to_owned(),
+            ));
+        }
+        check_hsm_creation_dates(kms, "CreateKeyPair", &sk_uid, sk_dates.0, sk_dates.1).await?;
     }
     // Capture requested ActivationDate values BEFORE moving the request into key generation
     // Private key: prefer private_key_attributes.activation_date then fallback to common_attributes.activation_date

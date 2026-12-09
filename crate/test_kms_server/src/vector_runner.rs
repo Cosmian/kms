@@ -5188,6 +5188,14 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/hsm/resident_keyset_no_kek_encrypt_gen_select").await
     }
 
+    // ── HSM Negative: validity dates ──────────────────────────────────────
+
+    #[tokio::test]
+    async fn test_vec_hsm_resident_validity_dates_rejected() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/hsm/resident_validity_dates_rejected").await
+    }
+
     // ── HSM Negative: Keyset name constraints ─────────────────────────────
 
     #[tokio::test]

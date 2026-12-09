@@ -119,6 +119,10 @@ current time will automatically transition the object to the **Active** state.
 Both `--activation-date` and `--deactivation-date` take Unix time in **seconds** (UTC). Once the deactivation date has
 passed, the object becomes **Deactivated** and can no longer be used to protect data.
 
+Keys stored in an HSM (`hsm::…`) are always **Active** and the HSM keeps no KMIP validity dates: setting, adding or
+modifying an Activation or Deactivation Date on them is refused with `Feature_Not_Supported` instead of being silently
+ignored.
+
 === "Request"
 
     ```json
