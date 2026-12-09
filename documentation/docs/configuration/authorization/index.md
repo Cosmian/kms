@@ -16,7 +16,7 @@ that can be used alone or together.
 | :--: | ---- | ----------- |
 | **1** | [Native KMS only](mode1.md) | Default. Suitable for single-tenant or air-gapped deployments. |
 | **2** | [Exclusive OPA](mode2.md) | Multi-tenant or regulated environments where all access decisions must go through OPA. |
-| **3** | [OPA + Native KMS](mode3.md) | OPA is authoritative for JWT users. Native Crypto Officers (and the key ceremony) and HSM-backed objects also use the native KMS permission logic. |
+| **3** | [OPA + Native KMS](mode3.md) | OPA decides every dispatchable KMIP operation; HSM-backed objects also pass the native HSM authorization check. |
 
 The OPA modes require the **Eviden Authentication Server** (JWT issuer) and an
 **OPA sidecar** running the reference Rego policy. See the
@@ -37,22 +37,12 @@ unrestricted access:
 
 → **[Role management and key ceremony](key_ceremony.md)**
 
-!!! note "Interaction with OPA modes"
-    The CryptoOfficer activation ceremony operates exclusively inside the native
-    KMS gate. In Mode 2 (exclusive OPA) the ceremony has no effect on the operations
-    that query OPA; in Mode 3
-    native Crypto Officers (including the ceremony candidates listed in
-    `crypto_officer_users`) skip OPA on non-HSM objects and are evaluated by the
-    native KMS gate only. On HSM-backed objects OPA is consulted first.
-
-!!! warning "An activated Crypto Officer is outside the OPA policy"
-    Once activated, a Crypto Officer holds every operation on every non-HSM object,
-    **across domains and whatever the ownership or grants** (each use is logged as
-    `CRYPTO_OFFICER_ACCESS` on the `audit` log target), and `Locate` returns every matching object
-    of the database to it. This applies in every OPA mode to `Locate` and to the operations
-    that are authorized from the native KMS only (see [Mode 2](mode2.md)), and in Mode 3 to every
-    operation on non-HSM objects. The Rego policy cannot restrict an activated Crypto Officer:
-    enrol only a small, trusted group in `crypto_officer.users`.
+!!! warning "Interaction with OPA modes"
+    In either active OPA mode, every dispatchable KMIP operation—including operations used by
+    the key ceremony—is evaluated by Rego. Membership or activation in `crypto_officer_users`
+    does not bypass the policy. Assign JWT roles and domains that authorize the required
+    operations; the default Rego policy may need extending for a complete ceremony flow. In
+    enforcing mode, HSM-backed objects also require the native HSM authorization check.
 
 ---
 
@@ -71,14 +61,16 @@ graph TD
 | Role | Allowed operations | Domain-scoped? |
 | ---- | ------------------ | :------------: |
 | `SuperAdmin` | All KMIP operations | No |
-| `DomainAdmin` | All KMIP operations | **Yes** |
-| `CryptoOfficer` | create, import, get, export, locate, get_attributes, set_attribute, modify_attribute, delete_attribute, add_attribute, activate, revoke, archive, recover, destroy, rekey, rekey_key_pair | **Yes** |
+| `DomainAdmin` | All implemented KMIP operations | **Yes** |
+| `CryptoOfficer` | create, create_key_pair, import, get, get_attribute_list, export, locate, get_attributes, set_attribute, modify_attribute, delete_attribute, add_attribute, activate, certify, revoke, destroy, rekey, rekey_key_pair, re_certify, register, join_split_key | **Yes** |
 | `Auditor` | locate, get_attributes, list_access, query_access, mac_verify | **Yes** |
 | `User` | encrypt, decrypt, sign, signature_verify, mac, mac_verify, derive_key, locate, get_attributes | **Yes** |
 
 The `Auditor` role has no `get`: `get` returns the key material, which an auditor does not need to
-inspect the state of the keys (`get_attributes` does). The table lists the operation names the
-reference policy matches. Not every KMIP operation is sent to OPA: see [Mode 2](mode2.md).
+inspect the state of the keys (`get_attributes` does). In the reference policy, unsupported
+operations are denied by default for role-based access, and each role is limited to its listed
+operations. Every dispatchable operation is evaluated by OPA in the active modes; the server does
+not dispatch unsupported KMIP operations.
 
 ### Object owner override
 
@@ -153,7 +145,7 @@ Domain-based isolation enforces "within own domain" scoping for `DomainAdmin`,
 
 ## OPA input document
 
-On every KMIP operation (in Modes 2 and 3), the KMS sends:
+For every dispatchable KMIP operation (in Modes 2 and 3), the KMS sends:
 
 ```json
 {
@@ -198,7 +190,7 @@ opa_mode = "enforcing"
 ```
 
 !!! warning "Protect the OPA channel"
-    The KMS has no OPA-specific authentication (no bearer token, no client certificate), does not follow redirects, and trusts the decision it gets back: whoever can reach or impersonate the OPA endpoint decides who is authorized. Keep OPA on the loopback interface of the KMS host or on a trusted private network. If it must cross an untrusted network, put it behind a TLS-terminating reverse proxy that authenticates the KMS, and use an `https://` URL. The server logs a warning for a cleartext `http://` URL to a non-loopback host.
+    The KMS has no OPA-specific client authentication (no bearer token or client certificate) and trusts a successful decision from the configured endpoint. Transport errors, timeouts, redirects, non-2xx responses and malformed responses fail closed; however, an attacker who can intercept or alter cleartext traffic to a remote OPA endpoint can impersonate OPA and return a forged successful allow decision. Keep OPA on the KMS host loopback interface, or strongly prefer `https://` with a valid server certificate for any remote OPA endpoint. HTTPS authenticates the OPA server and protects the decision exchange in transit; it does not authenticate the KMS client. If the OPA service also needs client authentication, use a TLS-terminating proxy configured to authenticate the KMS. The server logs a warning for a cleartext `http://` URL to a non-loopback host.
 
 See the [setup guide](opa-authverifier-setup.md) for Authentication Server and OPA
 sidecar configuration.
