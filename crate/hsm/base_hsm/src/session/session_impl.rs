@@ -3745,7 +3745,7 @@ impl Session {
         self.write_label(key_handle, &meta.id, &meta.tags, Some(schedule))
     }
 
-    fn write_label(
+    pub(crate) fn write_label(
         &self,
         key_handle: CK_OBJECT_HANDLE,
         label: &str,

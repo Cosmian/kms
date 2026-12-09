@@ -2375,6 +2375,40 @@ pub fn get_key_metadata(slot: &Arc<SlotManager>) -> HResult<()> {
             .get_key_metadata(key_handle)?
             .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
         assert_eq!(metadata.validity(), (Some(start), Some(end)));
+
+        // A pre-upgrade keyset key (rotation in the dates, no schedule in the label): writing a
+        // real Deactivation Date keeps the interval of the dates held before the write.
+        let legacy_id = format!("{}::0::{}", test_object_id(), test_object_id());
+        let legacy =
+            session.generate_aes_key(legacy_id.as_bytes(), AesKeySize::Aes256, true, None)?;
+        let first_end = start + time::Duration::days(30);
+        session.set_validity_dates(legacy, Some(start), Some(first_end))?;
+        // Strip the schedule the write above already stored, as an older KMS left the key.
+        let metadata = session
+            .get_key_metadata(legacy)?
+            .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
+        session.write_label(legacy, &metadata.id, &metadata.tags, None)?;
+        let metadata = session
+            .get_key_metadata(legacy)?
+            .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
+        assert!(
+            metadata
+                .effective_rotation_schedule()
+                .is_some_and(|schedule| schedule.legacy_end_date)
+        );
+        session.set_validity_dates(legacy, None, Some(end))?;
+        let metadata = session
+            .get_key_metadata(legacy)?
+            .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
+        assert_eq!(
+            metadata.rotation_schedule,
+            Some(cosmian_kms_interfaces::RotationSchedule {
+                interval_days: 30,
+                anchor: Some(start),
+                legacy_end_date: false,
+            })
+        );
+        assert_eq!(metadata.validity(), (Some(start), Some(end)));
     } else {
         assert!(
             session
