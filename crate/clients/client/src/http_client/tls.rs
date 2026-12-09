@@ -10,7 +10,10 @@ use openssl::{
 };
 use tracing::warn;
 
-use super::{HttpClientConfig, error::result::HttpClientResult};
+use super::{
+    HttpClientConfig,
+    error::{HttpClientError, result::HttpClientResult},
+};
 
 /// Map a TLS 1.2 IANA cipher suite name to its OpenSSL equivalent.
 ///
@@ -98,6 +101,18 @@ pub(crate) fn build_ssl_connector(
     // Cipher suites configuration
     if let Some(ref cipher_suites) = http_conf.cipher_suites {
         configure_cipher_suites(&mut builder, cipher_suites);
+    }
+
+    // Key-exchange groups: fails hard (unlike cipher suites) as a groups list is a security policy.
+    if let Some(groups) = &http_conf.tls_groups {
+        if groups.contains('\0') {
+            return Err(HttpClientError::Default(
+                "TLS groups list contains a NUL byte".to_owned(),
+            ));
+        }
+        builder.set_groups_list(groups).map_err(|e| {
+            HttpClientError::Default(format!("invalid TLS groups list '{groups}': {e}"))
+        })?;
     }
 
     Ok(builder)

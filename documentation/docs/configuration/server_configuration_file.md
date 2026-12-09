@@ -31,7 +31,7 @@ The wizard guides you step-by-step through all configuration sections:
 | 10/10 | **Advanced**           | Workspace paths, KEK, MS DKE, KMIP policy, Google CSE, Azure EKM, AWS XKS, Web UI                                                                                                 |
 
 At the end the wizard writes the resulting TOML file to the default system path
-(`/etc/cosmian/kms.toml` on Linux/macOS, `%LOCALAPPDATA%\Cosmian KMS Server\kms.toml` on Windows)
+(`/etc/cosmian/kms.toml` on Linux/macOS, `C:\Program Files\Cosmian KMS Server\kms.toml` on Windows, so run the wizard from an elevated shell)
 and prints the command to start the server:
 
 ```bash
@@ -68,7 +68,7 @@ Configuration file loading precedence:
 
 1. Command line flag `-c/--config <FILE>` (highest precedence). If the file does not exist, the server exits with an error.
 2. Environment variable `COSMIAN_KMS_CONF` (must point to an existing file).
-3. Default system path: `/etc/cosmian/kms.toml` (Linux/macOS). On Windows: `kms.toml` in the directory of `cosmian_kms.exe` if it exists (this is where the installer puts it), else `%LOCALAPPDATA%\Cosmian KMS Server\kms.toml`, and `C:\ProgramData\cosmian\kms.toml` as a last resort when `LOCALAPPDATA` is not set.
+3. Default system path: `/etc/cosmian/kms.toml` (Linux/macOS). On Windows: `kms.toml` in the directory of `cosmian_kms.exe` if it exists (this is where the installer puts it), else `kms.toml` in the install directory `%ProgramFiles%\Cosmian KMS Server` (`C:\Program Files\Cosmian KMS Server`).
 4. If none of the above files is found, the server falls back to parsing the [command line arguments](./server_cli.md) and environment variables.
 
 > **Important:** If a configuration file is found via the default system path (rule 3) **and** extra
@@ -186,7 +186,7 @@ info = false
 # `rsa-aes-key-wrap` (`CKM_RSA_AES_KEY_WRAP`: RSA-OAEP SHA-256 of an ephemeral AES-256 key,
 # then AES-KWP) needs an RSA key; with an HSM RSA key, the HSM receives only the ephemeral
 # key, never the wrapped key material.
-# `ecdh-aes-key-wrap` needs an HSM EC P-256 key (`CKA_DERIVE`): each object is AES-KWP wrapped
+# `ecdh-aes-key-wrap` needs an HSM EC P-384 key (`CKA_DERIVE`): each object is AES-KWP wrapped
 # under a key derived by ECDH between an ephemeral server key and the KEK; the HSM
 # re-derives it at unwrap and returns it only AES-KW wrapped under a second ECDH key, so
 # neither the key material nor the wrapping key crosses the KMS-HSM channel in clear.
@@ -198,6 +198,22 @@ info = false
 # from the database (`kek_row_bound`) when it names another key. Startup fails while an
 # object cannot be re-wrapped.
 # previous_key_encryption_key = "hsm::0::old_kek"
+
+# UID of the KMS key (a certificate, an RSA or NIST EC private or public key, or an AES
+# key) of which the HSM holds a copy, that receives the HSM symmetric keys before they are
+# used in the KMS: for a certificate or a key, the HSM copy is the public key, its `CKA_ID`
+# or `CKA_LABEL` being the UID of the public key in the KMS; for an AES key, the HSM copy is
+# an AES key whose `CKA_ID` or `CKA_LABEL` is this UID. When set, Encrypt and Decrypt with a
+# sensitive HSM AES key run in the KMS: at a miss of the unwrapped objects cache the HSM
+# wraps the key under that copy (`C_WrapKey`: RSA-OAEP SHA-256, `CKM_ECDH_AES_KEY_WRAP`, or
+# AES key wrap RFC 3394), the KMS unwraps it and caches it in memory only. A key the HSM
+# refuses to wrap because it is not extractable is still used inside the HSM.
+# Rotations (`ReKey`, `ReKeyKeyPair`, `ReCertify`, auto-rotation) are followed through
+# `ReplacementObjectLink`: the newest generation is used, and the previous one while a slot
+# has no copy of the newest yet. The setting keeps the UID it was given.
+#   `--hsm-transport-key tk_cert`
+#   or set `KMS_HSM_TRANSPORT_KEY=tk_cert`
+# hsm_transport_key = "tk_cert"
 
 # Specifies which KMIP object types should be automatically unwrapped when retrieved.
 # Repeat this option to specify multiple object types

@@ -9,7 +9,7 @@ All configuration examples can be used by:
 
 > **Note on default path:** If no `-c` flag or `COSMIAN_KMS_CONF` variable is set, the server
 > automatically loads `/etc/cosmian/kms.toml` (Linux/macOS) or, on Windows, the `kms.toml` next to
-> `cosmian_kms.exe` (else `%LOCALAPPDATA%\Cosmian KMS Server\kms.toml`) when it exists. If that file is present and you
+> `cosmian_kms.exe` (else `C:\Program Files\Cosmian KMS Server\kms.toml`) when it exists. If that file is present and you
 > also pass command-line arguments, the server **exits with an error** to prevent your arguments
 > from being silently ignored.
 
@@ -482,7 +482,7 @@ With an HSM RSA KEK, `key_encryption_key_wrapping_algorithm = "rsa-aes-key-wrap"
 
 ![RSA key encryption key with rsa-aes-key-wrap: the HSM only sees an AES key](diagrams/configurations_rsa-aes-key-wrap.svg)
 
-With an HSM EC P-256 KEK, `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` keeps both the key material and its wrapping value off the KMS-HSM channel: each object is wrapped under a value derived by ECDH between an ephemeral server key and the KEK, and the HSM re-derives it at unwrap and returns it only AES-KW wrapped under a second ECDH-derived key. Create the KEK with `ckms ec keys create --curve nist-p256 --usage key-agreement --sensitive true hsm::<slot>::kek` (KMIP algorithm `ECDH`: the HSM private key gets `CKA_DERIVE`). The server checks it at startup with one round trip and refuses to start if the round trip fails:
+With an HSM EC P-384 KEK, `key_encryption_key_wrapping_algorithm = "ecdh-aes-key-wrap"` keeps both the key material and its wrapping value off the KMS-HSM channel: each object is wrapped under a value derived by ECDH between an ephemeral server key and the KEK, and the HSM re-derives it at unwrap and returns it only AES-KW wrapped under a second ECDH-derived key. Create the KEK with `ckms ec keys create --curve nist-p384 --usage key-agreement --sensitive true hsm::<slot>::kek` (KMIP algorithm `ECDH`: the HSM private key gets `CKA_DERIVE`). The server checks it at startup with one round trip and refuses to start if the round trip fails:
 
 ```toml
 key_encryption_key = "hsm::<slot>::kek"

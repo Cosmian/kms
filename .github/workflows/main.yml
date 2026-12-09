@@ -68,6 +68,28 @@ jobs:
       contents: read
     uses: ./.github/workflows/supply-chain.yml
 
+  # Fails when a PR changes a source file without its companion (.github/sync-map.toml); `Sync-Exempt: <id> <reason>` trailers exempt.
+  sync-rules:
+    name: Sync rules (companion files)
+    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # Full history: the Sync-Exempt trailers live in every PR commit, not only the test merge commit.
+          fetch-depth: 0
+
+      - uses: ./.github/actions/setup/install-mise
+
+      - name: Check companion files
+        run: |
+          mise run dev:sync-rules --self-test
+          mise run dev:sync-rules --base HEAD^1 --enforce
+
   test: # Every CI unit as a leg of one matrix (PRs, tags and the nightly schedule / manual dispatch)
     permissions:
       contents: read

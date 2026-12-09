@@ -58,6 +58,9 @@ Fixes #<N>
 ## How
 - **<layer / component>**: <what changed and the approach chosen, with `path` references>
 
+## Diagram
+<one diagram: see rules below>
+
 ## Tests
 - `<exact command>` — <result you observed>
 - Smoke: <what was exercised, outcome>
@@ -71,6 +74,11 @@ Fixes #<N>
 
 Rules:
 
+- **Diagram (required for every non-trivial PR; omit only for a one-file fix with no flow to show).** Put one diagram in the `## Diagram` section, after `## How`, in this order of preference:
+  1. **Reuse an mdBook SVG** when the PR touches a documented flow: pick the intro diagram of the page it changes (`documentation/docs/**/diagrams/<page_stem>_overview.svg`, see the `Diagrams` instructions). Embed it by its pushed commit so it renders on GitHub: `![<alt text>](https://github.com/Cosmian/kms/blob/<HEAD sha>/documentation/docs/<path>.svg?raw=true)`. Check the file exists at that SHA (`git ls-tree <sha> <path>`) and that the branch is pushed.
+  2. **Write a new SVG** only when the PR changes a flow no existing diagram shows and the diagram is also worth adding to the docs: create it under the page's `diagrams/` directory per `documentation/diagram-kit`, commit it with the PR, then embed it as in 1.
+  3. **Otherwise a Mermaid diagram** in a fenced ```` ```mermaid ```` block, following `.github/instructions/mermaid.instructions.md` (`<br/>` line breaks, no list markers in labels, short labels). Draw only components and steps that exist in the diff.
+  The diagram shows the change (the new or modified flow), not the whole system, and must agree with the `## How` section.
 - Describe behaviour and intent, not a file-by-file diff dump; one bullet per component, not per file. A table is fine for 3+ defects with files.
 - **Tests**: list only commands run in this session or shown in CI/the PR. Never write "all tests pass" without a command. If nothing ran, write `Not run: <reason>`.
 - Mention the `CHANGELOG/<branch with / replaced by _>.md` entry if present; if absent and the PR is not trivial, flag it in the report, do not invent one here.
@@ -96,4 +104,4 @@ GH_PAGER=cat gh pr view <N> --repo Cosmian/kms --json body -q .body
 
 ## Report
 
-`PR #<N>: body updated | unchanged — sections written, tests listed (ran / not run), items flagged (missing CHANGELOG, non-conventional title, unverified claims removed)`.
+`PR #<N>: body updated | unchanged — sections written, diagram source (mdBook SVG path / new SVG / Mermaid), tests listed (ran / not run), items flagged (missing CHANGELOG, non-conventional title, unverified claims removed)`.

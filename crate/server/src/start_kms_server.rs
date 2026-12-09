@@ -565,6 +565,9 @@ pub async fn start_kms_server(
     crate::core::wrapping::ensure_kek_wrapping(&kms_server)
         .await
         .context("start KMS server: key_encryption_key wrapping check")?;
+    crate::core::wrapping::ensure_hsm_transport_key(&kms_server)
+        .await
+        .context("start KMS server: hsm_transport_key check")?;
     crate::core::wrapping::migrate_from_previous_kek(&kms_server)
         .await
         .context(
@@ -2206,6 +2209,7 @@ pub(crate) fn create_openssl_acceptor(server_config: &TlsParams) -> KResult<SslA
         #[cfg(feature = "non-fips")]
         p12: server_config.p12.as_ref(),
         cipher_suites: server_config.cipher_suites.as_deref(),
+        groups: server_config.groups.as_deref(),
         server_cert_pem: &server_config.server_cert_pem,
         server_key_pem: &server_config.server_key_pem,
         server_chain_pem: server_config.server_chain_pem.as_deref(),

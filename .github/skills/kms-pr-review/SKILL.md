@@ -38,6 +38,7 @@ Run a domain skill only when the diff touches its area; skip it otherwise (token
 | `crate/kmip/`, `crate/server/src/core/operations/` | `/kmip-compliance <operation>` |
 | `crate/server_database/`, `*.sql`, persisted KMIP types (`crate/kmip/src/kmip_0/kmip_types.rs`, `crate/kmip/src/kmip_2_1/kmip_{attributes,objects,types}.rs`) | `/kms-db-compat` |
 | `crate/clients/clap/src/actions/` (new or changed subcommand, flag, accepted value or default) | `/ckms-subcommand-test` Step 0 coverage check: no change under `crate/clients/ckms/src/tests/` is a **High** structural finding (`S<n>`) |
+| Any new or changed behavior (config setting, policy, operation, parser, flag) | Test-kind check: each has a positive test, a negative test (rejection asserted with the expected error) and edge tests (empty, boundary, malformed, NUL, case). A missing kind is a **High** structural finding (`S<n>`), listing the missing kinds |
 
 In PR mode, also run `/kms-sync-rules` on the PR diff (report-only) and add each unmet rule as an `S<n>` claim. In self-review mode it already ran (`AGENTS.md` §5 step 4). Never run `/meta-security` here (an audit orchestrator, not a diff gate).
 

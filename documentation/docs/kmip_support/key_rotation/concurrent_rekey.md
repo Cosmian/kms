@@ -57,7 +57,7 @@ key, the public key and both replacements.
 !!! note
     Keys stored in an HSM have no version, so the check does not apply to them.
     HSM rotation falls back to an unconditional update. See
-    [HSM Key Rotation](hsm.md).
+    [Rotating HSM keys](hsm.md).
 
 ## What the client sees
 

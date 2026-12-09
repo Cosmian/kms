@@ -163,11 +163,60 @@ fn wrap_policy_error(e: KmsError, operation_tag: &str, what: &str) -> KmsError {
     }
 }
 
-/// ML-DSA parameter sets (FIPS 204), by `OpenSSL` short name (`rust-openssl` has no constants).
-const ML_DSA_ALGORITHMS: [(&str, CryptographicAlgorithm); 3] = [
+/// ML-DSA (FIPS 204) and SLH-DSA (FIPS 205) parameter sets, by `OpenSSL` short name
+/// (`rust-openssl` has no constants).
+const PQC_SIGNATURE_ALGORITHMS: [(&str, CryptographicAlgorithm); 15] = [
     ("id-ml-dsa-44", CryptographicAlgorithm::MLDSA_44),
     ("id-ml-dsa-65", CryptographicAlgorithm::MLDSA_65),
     ("id-ml-dsa-87", CryptographicAlgorithm::MLDSA_87),
+    (
+        "id-slh-dsa-sha2-128s",
+        CryptographicAlgorithm::SLHDSA_SHA2_128s,
+    ),
+    (
+        "id-slh-dsa-sha2-128f",
+        CryptographicAlgorithm::SLHDSA_SHA2_128f,
+    ),
+    (
+        "id-slh-dsa-sha2-192s",
+        CryptographicAlgorithm::SLHDSA_SHA2_192s,
+    ),
+    (
+        "id-slh-dsa-sha2-192f",
+        CryptographicAlgorithm::SLHDSA_SHA2_192f,
+    ),
+    (
+        "id-slh-dsa-sha2-256s",
+        CryptographicAlgorithm::SLHDSA_SHA2_256s,
+    ),
+    (
+        "id-slh-dsa-sha2-256f",
+        CryptographicAlgorithm::SLHDSA_SHA2_256f,
+    ),
+    (
+        "id-slh-dsa-shake-128s",
+        CryptographicAlgorithm::SLHDSA_SHAKE_128s,
+    ),
+    (
+        "id-slh-dsa-shake-128f",
+        CryptographicAlgorithm::SLHDSA_SHAKE_128f,
+    ),
+    (
+        "id-slh-dsa-shake-192s",
+        CryptographicAlgorithm::SLHDSA_SHAKE_192s,
+    ),
+    (
+        "id-slh-dsa-shake-192f",
+        CryptographicAlgorithm::SLHDSA_SHAKE_192f,
+    ),
+    (
+        "id-slh-dsa-shake-256s",
+        CryptographicAlgorithm::SLHDSA_SHAKE_256s,
+    ),
+    (
+        "id-slh-dsa-shake-256f",
+        CryptographicAlgorithm::SLHDSA_SHAKE_256f,
+    ),
 ];
 
 /// RSA PKCS#1 v1.5 with SHA-3 signatures (RFC 9688), by `OpenSSL` short name.
@@ -191,12 +240,12 @@ fn nid_by_name(name: &str) -> Nid {
     Asn1Object::from_str(name).map_or(Nid::UNDEF, |obj| obj.nid())
 }
 
-/// ML-DSA algorithm of a key OpenSSL reports under no known `Id`, from its SPKI algorithm.
+/// ML-DSA or SLH-DSA algorithm of a key OpenSSL reports under no known `Id`, from its SPKI algorithm.
 fn algorithm_from_spki_oid<T: HasPublic>(key: &PKeyRef<T>) -> Option<CryptographicAlgorithm> {
     let der = key.public_key_to_der().ok()?;
     let (_, spki) = SubjectPublicKeyInfo::from_der(&der).ok()?;
     let nid = nid_of(&spki.algorithm.algorithm.to_id_string());
-    ML_DSA_ALGORITHMS
+    PQC_SIGNATURE_ALGORITHMS
         .iter()
         .find(|(name, _)| nid != Nid::UNDEF && nid_by_name(name) == nid)
         .map(|(_, alg)| *alg)
@@ -993,8 +1042,20 @@ fn validate_algorithm(
         | CryptographicAlgorithm::X25519MLKEM768
         | CryptographicAlgorithm::MLDSA_44
         | CryptographicAlgorithm::MLDSA_65
-        | CryptographicAlgorithm::MLDSA_87 => {
-            // ML-KEM, hybrid KEM, ML-DSA and Ed25519 are in-scope.
+        | CryptographicAlgorithm::MLDSA_87
+        | CryptographicAlgorithm::SLHDSA_SHA2_128s
+        | CryptographicAlgorithm::SLHDSA_SHA2_128f
+        | CryptographicAlgorithm::SLHDSA_SHA2_192s
+        | CryptographicAlgorithm::SLHDSA_SHA2_192f
+        | CryptographicAlgorithm::SLHDSA_SHA2_256s
+        | CryptographicAlgorithm::SLHDSA_SHA2_256f
+        | CryptographicAlgorithm::SLHDSA_SHAKE_128s
+        | CryptographicAlgorithm::SLHDSA_SHAKE_128f
+        | CryptographicAlgorithm::SLHDSA_SHAKE_192s
+        | CryptographicAlgorithm::SLHDSA_SHAKE_192f
+        | CryptographicAlgorithm::SLHDSA_SHAKE_256s
+        | CryptographicAlgorithm::SLHDSA_SHAKE_256f => {
+            // ML-KEM, hybrid KEM, ML-DSA, SLH-DSA and Ed25519 are in-scope.
             // If an allowlist is configured, they must still be explicitly allowed.
         }
         #[cfg(feature = "non-fips")]
@@ -1403,6 +1464,34 @@ mod tests {
             block_cipher_modes: Some(vec![BlockCipherMode::GCM]),
             ..KmipAllowlistsConfig::default()
         })?;
+        let result =
+            enforce_kmip_algorithm_policy_for_retrieved_key(&params, "Encrypt", "key", &owm);
+        assert!(is_denied(&result), "{result:?}");
+        Ok(())
+    }
+
+    /// The strict `PQC` preset is enforced on every use: a stored AES-128 key is refused.
+    #[test]
+    fn pqc_preset_refuses_a_stored_aes_128_key() -> KResult<()> {
+        let object = create_symmetric_key_kmip_object(
+            VENDOR_ID_COSMIAN,
+            &[0; 16],
+            &Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(128),
+                ..Attributes::default()
+            },
+        )?;
+        let owm = ObjectWithMetadata::new(
+            "key".to_owned(),
+            object,
+            "owner",
+            State::Active,
+            Attributes::default(),
+        );
+        let mut conf = ClapConfig::default();
+        conf.kmip_policy.policy_id = Some("PQC".to_owned());
+        let params = ServerParams::try_from(conf)?;
         let result =
             enforce_kmip_algorithm_policy_for_retrieved_key(&params, "Encrypt", "key", &owm);
         assert!(is_denied(&result), "{result:?}");

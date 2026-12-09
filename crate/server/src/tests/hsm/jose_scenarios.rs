@@ -1,4 +1,4 @@
-//! BPCE JOSE scenarios 1 and 2 over REST, shared by the fake-HSM and the real-HSM tests of the
+//! JOSE scenarios 1 and 2 over REST, shared by the fake-HSM and the real-HSM tests of the
 //! `ecdh-aes-key-wrap` key encryption key.
 //!
 //! - Scenario 1: an imported external RSA public key `Kpub_Estreem` receives a KMS AES key `Ksym`
@@ -34,7 +34,7 @@ use crate::{
     tests::test_utils::{get_json_with_uri, post_json_raw, post_json_with_uri},
 };
 
-const PLAINTEXT: &[u8] = b"BPCE JOSE scenarios plaintext";
+const PLAINTEXT: &[u8] = b"JOSE scenarios plaintext";
 
 fn field(v: &Value, name: &str) -> KResult<Vec<u8>> {
     let s = v[name]

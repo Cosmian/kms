@@ -512,7 +512,7 @@ impl Session {
     ///
     /// # Safety
     /// This function calls unsafe FFI functions from the HSM library.
-    fn find_object_handles(
+    pub(crate) fn find_object_handles(
         &self,
         mut template: Vec<CK_ATTRIBUTE>,
     ) -> HResult<Vec<CK_OBJECT_HANDLE>> {
@@ -612,10 +612,10 @@ impl Session {
                     .unwrap_or(object_id_trimmed);
                 object_handles = self.find_by_id_or_label(object_id_trimmed)?;
                 if object_handles.is_empty() {
-                    return Err(HError::Default("Object not found".to_owned()));
+                    return Err(HError::ObjectNotFound);
                 }
             } else {
-                return Err(HError::Default("Object not found".to_owned()));
+                return Err(HError::ObjectNotFound);
             }
         }
 
@@ -3234,10 +3234,38 @@ impl Session {
         )))
     }
 
+    /// The raw `CKA_EC_POINT` bytes of an EC public key, as the token stores them (a DER
+    /// `OCTET STRING` per PKCS#11, a bare point on some tokens).
+    pub(crate) fn ec_point_attribute(&self, handle: CK_OBJECT_HANDLE) -> HResult<Vec<u8>> {
+        let mut template = [CK_ATTRIBUTE {
+            type_: CKA_EC_POINT,
+            pValue: ptr::null_mut(),
+            ulValueLen: 0,
+        }];
+        if self.call_get_attributes(handle, &mut template)?.is_none() {
+            return Err(HError::Default(
+                "the wrapping key has no CKA_EC_POINT".to_owned(),
+            ));
+        }
+        let len = template[0].ulValueLen;
+        let mut point = vec![0_u8; usize::try_from(len)?];
+        let mut template = [CK_ATTRIBUTE {
+            type_: CKA_EC_POINT,
+            pValue: point.as_mut_ptr().cast::<std::ffi::c_void>(),
+            ulValueLen: len,
+        }];
+        if self.call_get_attributes(handle, &mut template)?.is_none() {
+            return Err(HError::Default(
+                "the wrapping key has no CKA_EC_POINT".to_owned(),
+            ));
+        }
+        Ok(point)
+    }
+
     /// PKCS#11's `CKA_EC_POINT` is a DER-encoded `OCTET STRING` wrapping the raw EC point
     /// (typically uncompressed `0x04 || X || Y`). Strip the outer `OCTET STRING` tag/length to
     /// recover the raw point bytes expected by KMIP's `TransparentECPublicKey.q_string`.
-    fn der_octet_string_content(der: &[u8]) -> HResult<Vec<u8>> {
+    pub(crate) fn der_octet_string_content(der: &[u8]) -> HResult<Vec<u8>> {
         let [tag, rest @ ..] = der else {
             return Err(HError::Default("CKA_EC_POINT: empty DER value".to_owned()));
         };

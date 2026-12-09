@@ -948,6 +948,11 @@ async fn process_pkcs12(
             LinkType::PKCS12CertificateLink,
             LinkedObjectIdentifier::TextString(leaf_certificate_id.clone()),
         );
+        // `hsm_transport_key` finds the HSM copy of a certificate key through this link
+        attributes.set_link(
+            LinkType::PublicKeyLink,
+            LinkedObjectIdentifier::TextString(public_key_id.clone()),
+        );
     }
     trace!("Private key linked to leaf certificate");
 
@@ -1355,12 +1360,9 @@ mod tests {
     use super::*;
     use crate::tests::test_utils::test_kms;
 
-    /// A PKCS#12 import must not let the caller set system tags (such as the
-    /// `_enrolled_serial:` index trusted by the enrollment renewal check) on the objects it
-    /// creates. Non-FIPS only: the FIPS provider has no PKCS12KDF to compute or check the MAC.
-    #[tokio::test]
-    async fn pkcs12_import_drops_system_tags() -> KResult<()> {
-        let kms = test_kms().await?;
+    /// Import a self-signed RSA certificate and its key as a PKCS#12 with the given user tags;
+    /// returns the UID of the private key.
+    async fn import_test_pkcs12(kms: &KMS, tags: &[&str]) -> KResult<String> {
         let key = PKey::from_rsa(Rsa::generate(2048)?)?;
         let mut name = X509NameBuilder::new()?;
         name.append_entry_by_text("CN", "p12")?;
@@ -1385,7 +1387,7 @@ mod tests {
             LinkType::PKCS12PasswordLink,
             LinkedObjectIdentifier::TextString("secret".to_owned()),
         );
-        attributes.set_tags(kms.vendor_id(), ["_enrolled_serial:ca:01", "mine"])?;
+        attributes.set_tags(kms.vendor_id(), tags.iter().copied())?;
         let sk_uid = kms
             .import(
                 Import {
@@ -1404,6 +1406,16 @@ mod tests {
             .await?
             .unique_identifier
             .to_string();
+        Ok(sk_uid)
+    }
+
+    /// A PKCS#12 import must not let the caller set system tags (such as the
+    /// `_enrolled_serial:` index trusted by the enrollment renewal check) on the objects it
+    /// creates. Non-FIPS only: the FIPS provider has no PKCS12KDF to compute or check the MAC.
+    #[tokio::test]
+    async fn pkcs12_import_drops_system_tags() -> KResult<()> {
+        let kms = test_kms().await?;
+        let sk_uid = import_test_pkcs12(&kms, &["_enrolled_serial:ca:01", "mine"]).await?;
 
         let leaf_uid = sk_uid.strip_suffix(SYSTEM_TAG_PRIVATE_KEY).unwrap();
         for uid in [
@@ -1418,6 +1430,27 @@ mod tests {
                 "{uid}: {tags:?}"
             );
         }
+        Ok(())
+    }
+
+    /// The private key of an imported PKCS#12 points to the public key of its certificate:
+    /// `hsm_transport_key` finds the HSM copy of a certificate key through that link.
+    #[tokio::test]
+    async fn pkcs12_import_links_private_key_to_public_key() -> KResult<()> {
+        let kms = test_kms().await?;
+        let sk_uid = import_test_pkcs12(&kms, &["mine"]).await?;
+        let leaf_uid = sk_uid.strip_suffix(SYSTEM_TAG_PRIVATE_KEY).unwrap();
+        let sk = kms
+            .database
+            .retrieve_object_arc(&sk_uid)
+            .await?
+            .expect("imported private key");
+        assert_eq!(
+            sk.attributes()
+                .get_link(LinkType::PublicKeyLink)
+                .map(|l| l.to_string()),
+            Some(format!("{leaf_uid}{SYSTEM_TAG_PUBLIC_KEY}"))
+        );
         Ok(())
     }
 }

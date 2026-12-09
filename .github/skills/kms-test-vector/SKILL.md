@@ -5,6 +5,8 @@ description: 'Walk through the full KMS test vector creation workflow: directory
 
 # KMS Test Vector Creator
 
+Every vector set includes positive, negative and edge tests: see `.github/instructions/rust.instructions.md` § Positive, negative and edge tests.
+
 Walk through the complete test vector creation workflow for the Eviden KMS.
 
 ## When to Use

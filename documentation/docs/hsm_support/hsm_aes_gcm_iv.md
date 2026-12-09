@@ -1,4 +1,6 @@
-# AES-GCM IVs, PKCS#11 versions and HSM FIPS mode
+# AES-GCM IVs with HSM keys
+
+This page covers who generates the IV of an AES-GCM encryption with an HSM AES key, depending on the KMS build (FIPS or not), the HSM capability profile and the HSM FIPS mode.
 
 This page explains how the KMS obtains AES-GCM IVs from an HSM key. It applies when
 `key_encryption_key_wrapping_algorithm = "aes-gcm"` (see
@@ -40,6 +42,14 @@ key-wrap support is HSM-dependent: validate the chosen algorithm on your HSM. AE
 through `C_WrapKey` on an ephemeral imported key, which some HSMs refuse with `CKR_KEY_HANDLE_INVALID`
 (observed on Crypt2Pay: only HSM-generated keys can be wrapped). On such an HSM use an RSA key encryption
 key with `rsa-oaep`.
+
+To supply the 12-byte IV yourself (case D below), pass it as 24 hex characters:
+
+```shell
+ckms sym encrypt --key-id hsm::0::k --nonce 000102030405060708090a0b -o secret.enc secret.txt
+```
+
+The KMS accepts a caller-supplied IV only where it may send a chosen IV to the HSM (case D below). In a FIPS build on a production HSM, or with a profile without `supports_caller_iv`, the request is rejected: omit `--nonce` and let the HSM generate the IV.
 
 ![Who generates the AES-GCM IV: three paths from the KMS to the HSM](diagrams/hsm_aes_gcm_iv_overview.svg)
 

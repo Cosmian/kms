@@ -494,7 +494,8 @@ pub trait HSM: Send + Sync {
     /// Wrap the secret key `key_id` under the key `wrapping_key_id`, both on `slot_id`, by
     /// `C_WrapKey` with the mechanism `algorithm`. The HSM enforces `CKA_EXTRACTABLE`,
     /// `CKA_WRAP_WITH_TRUSTED` and `CKA_WRAP`; a non-extractable key gives
-    /// [`InterfaceError::Sensitive`].
+    /// [`InterfaceError::Sensitive`], a `wrapping_key_id` absent from the slot
+    /// [`InterfaceError::ItemNotFound`].
     async fn wrap_key(
         &self,
         _slot_id: usize,

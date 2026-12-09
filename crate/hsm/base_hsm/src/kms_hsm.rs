@@ -41,7 +41,9 @@ use cosmian_kms_interfaces::{
     MacAlgorithm, MacKeyMetadata, RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata,
 };
 use cosmian_logger::debug;
-use pkcs11_sys::{CK_OBJECT_HANDLE, CKF_WRAP, CKM_RSA_AES_KEY_WRAP, CKM_RSA_PKCS_OAEP};
+use pkcs11_sys::{
+    CK_OBJECT_HANDLE, CKF_WRAP, CKM_ECDH_AES_KEY_WRAP, CKM_RSA_AES_KEY_WRAP, CKM_RSA_PKCS_OAEP,
+};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -541,6 +543,16 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
             // before the mechanism: a non-extractable key is `Sensitive` on any slot
             let key = session.get_object_handle(&key_id)?;
             session.ensure_extractable(key)?;
+            // `ItemNotFound` tells the caller that this slot has no such wrapping key
+            let wrapping = session
+                .get_object_handle(&wrapping_key_id)
+                .map_err(|e| match e {
+                    HError::ObjectNotFound => InterfaceError::ItemNotFound(format!(
+                        "wrapping key {} on HSM slot {slot_id}",
+                        String::from_utf8_lossy(&wrapping_key_id)
+                    )),
+                    other => other.into(),
+                })?;
             let mechanism_type = match algorithm {
                 KeyWrapAlgorithm::AesKeyWrap => {
                     aes_key_wrap_mechanism(slot, slot_id, &CryptoAlgorithm::AesKeyWrap, false)?
@@ -556,6 +568,7 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
                 KeyWrapAlgorithm::RsaAesKeyWrapSha1 | KeyWrapAlgorithm::RsaAesKeyWrapSha256 => {
                     CKM_RSA_AES_KEY_WRAP
                 }
+                KeyWrapAlgorithm::EcdhAesKeyWrapSha256 => CKM_ECDH_AES_KEY_WRAP,
             };
             // OAEP is left to `C_WrapKey` itself (and `supports_oaep_key_wrap`); an AES mechanism
             // may be offered single-part only, and `CKM_RSA_AES_KEY_WRAP` is not on every token
@@ -573,7 +586,6 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
                 ))
                 .into());
             }
-            let wrapping = session.get_object_handle(&wrapping_key_id)?;
             Ok(session.wrap_key(wrapping, key, mechanism_type, algorithm)?)
         })
         .await

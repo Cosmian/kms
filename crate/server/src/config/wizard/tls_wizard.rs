@@ -57,10 +57,11 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
         #[cfg(not(target_os = "windows"))]
         let default_certs_dir = "/etc/cosmian".to_owned();
         #[cfg(target_os = "windows")]
-        let default_certs_dir = std::env::var("LOCALAPPDATA").map_or_else(
-            |_| String::from("C:\\ProgramData\\cosmian\\certs"),
-            |localappdata| format!("{localappdata}\\Cosmian KMS Server\\certs"),
-        );
+        let default_certs_dir = crate::config::windows_install_dir()
+            .join("data")
+            .join("certs")
+            .display()
+            .to_string();
 
         let certs_dir: String = Input::with_theme(&theme)
             .with_prompt("Directory to write certificate files")
@@ -118,6 +119,7 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
         let paths = generate_self_signed_pki(&opts)?;
 
         let cipher_suites = prompt_cipher_suites(&theme)?;
+        let groups = prompt_tls_groups(&theme)?;
 
         let enable_mtls: bool = Confirm::with_theme(&theme)
             .with_prompt(
@@ -140,6 +142,7 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
                 },
                 clients_crl_dir: None,
                 tls_cipher_suites: cipher_suites,
+                tls_groups: groups,
                 #[cfg(feature = "non-fips")]
                 tls_p12_file: None,
                 #[cfg(feature = "non-fips")]
@@ -187,6 +190,7 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
 
             let clients_crl_dir = prompt_clients_crl_dir(&theme, !ca_cert.trim().is_empty())?;
             let cipher_suites = prompt_cipher_suites(&theme)?;
+            let groups = prompt_tls_groups(&theme)?;
 
             return Ok(TlsWizardResult {
                 tls: TlsConfig {
@@ -202,6 +206,7 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
                     },
                     clients_crl_dir,
                     tls_cipher_suites: cipher_suites,
+                    tls_groups: groups,
                 },
                 generated_ca_cert: None,
                 generated_client_cert: None,
@@ -235,6 +240,7 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
 
     let clients_crl_dir = prompt_clients_crl_dir(&theme, !ca_cert_file.trim().is_empty())?;
     let cipher_suites = prompt_cipher_suites(&theme)?;
+    let groups = prompt_tls_groups(&theme)?;
 
     Ok(TlsWizardResult {
         tls: TlsConfig {
@@ -252,6 +258,7 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
             },
             clients_crl_dir,
             tls_cipher_suites: cipher_suites,
+            tls_groups: groups,
             #[cfg(feature = "non-fips")]
             tls_p12_file: None,
             #[cfg(feature = "non-fips")]
@@ -260,6 +267,21 @@ pub(crate) fn configure_tls() -> KResult<TlsWizardResult> {
         generated_ca_cert: None,
         generated_client_cert: None,
         generated_client_key: None,
+    })
+}
+
+fn prompt_tls_groups(theme: &ColorfulTheme) -> KResult<Option<String>> {
+    let groups: String = Input::with_theme(theme)
+        .with_prompt(
+            "TLS key-exchange groups (colon-separated, e.g. X25519MLKEM768:SecP256r1MLKEM768, leave blank for OpenSSL defaults)",
+        )
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    Ok(if groups.trim().is_empty() {
+        None
+    } else {
+        Some(groups)
     })
 }
 

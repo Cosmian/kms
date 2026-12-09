@@ -119,7 +119,7 @@ Options:
           `rsa-aes-key-wrap` (`CKM_RSA_AES_KEY_WRAP`: RSA-OAEP SHA-256 of an ephemeral AES-256 key,
           then AES-KWP) needs an RSA key; with an HSM RSA key, the HSM receives only the ephemeral
           key, never the wrapped key material.
-          `ecdh-aes-key-wrap` needs an HSM EC P-256 key (`CKA_DERIVE`): each object is AES-KWP wrapped
+          `ecdh-aes-key-wrap` needs an HSM EC P-384 key (`CKA_DERIVE`): each object is AES-KWP wrapped
           under a key derived by ECDH between an ephemeral server key and the KEK; the HSM
           re-derives it at unwrap and returns it only AES-KW wrapped under a second ECDH key, so
           neither the key material nor the wrapping key crosses the KMS-HSM channel in clear.
@@ -135,6 +135,24 @@ Options:
           object cannot be re-wrapped.
 
           [env: KMS_PREVIOUS_KEY_ENCRYPTION_KEY=]
+
+      --hsm-transport-key <HSM_TRANSPORT_KEY>
+          UID of the KMS key (a certificate, an RSA or NIST EC private or public key, or an AES
+          key) of which the HSM holds a copy, that receives the HSM symmetric keys before they are
+          used in the KMS: for a certificate or a key, the HSM copy is the public key, its `CKA_ID`
+          or `CKA_LABEL` being the UID of the public key in the KMS; for an AES key, the HSM copy is
+          an AES key whose `CKA_ID` or `CKA_LABEL` is this UID. When set, Encrypt and Decrypt with a
+          sensitive HSM AES key run in the KMS: at a miss of the unwrapped objects cache the HSM
+          wraps the key under that copy (`C_WrapKey`: RSA-OAEP SHA-256, `CKM_ECDH_AES_KEY_WRAP`, or
+          AES key wrap RFC 3394), the KMS unwraps it and caches it in memory only. A key the HSM
+          refuses to wrap because it is not extractable is still used inside the HSM.
+          Rotations (`ReKey`, `ReKeyKeyPair`, `ReCertify`, auto-rotation) are followed through
+          `ReplacementObjectLink`: the newest generation is used, and the previous one while a slot
+          has no copy of the newest yet. The setting keeps the UID it was given.
+            `--hsm-transport-key tk_cert`
+            or set `KMS_HSM_TRANSPORT_KEY=tk_cert`
+
+          [env: KMS_HSM_TRANSPORT_KEY=]
 
       --default-unwrap-type <DEFAULT_UNWRAP_TYPE>
           Specifies which KMIP object types should be automatically unwrapped when retrieved.
@@ -331,6 +349,17 @@ Options:
           `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_CCM:TLS_ECDHE_ECDSA_WITH_AES_128_CCM:TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256`
 
           [env: KMS_TLS_CIPHER_SUITES=]
+
+      --tls-groups <TLS_GROUPS>
+          Colon-separated list of TLS key-exchange groups, in preference order (OpenSSL
+          `SSL_CTX_set1_groups_list` syntax). Applies to the HTTPS and the KMIP socket listeners.
+          Example: `X25519MLKEM768:SecP256r1MLKEM768`, hybrid post-quantum groups only for TLS 1.3.
+          The list does not restrict the DHE key exchange of TLS 1.2: to refuse every classical key
+          exchange also set `--tls-cipher-suites` to TLS 1.3 suites only, which makes TLS 1.3 the minimum.
+          If not specified, the OpenSSL default list is used (X25519MLKEM768 first with OpenSSL 3.6).
+          An unknown group name makes the server fail at startup.
+
+          [env: KMS_TLS_GROUPS=]
 
       --port <PORT>
           The KMS HTTP server port
@@ -740,6 +769,7 @@ Options:
           Accepted values (case-insensitive):
           - `DEFAULT`: enforce the built-in conservative allowlists (aligned with ANSSI/NIST/FIPS).
           - `CUSTOM`: enforce the allowlists provided under `[kmip.allowlists]`.
+          - `PQC`: enforce the built-in post-quantum allowlists (no classical asymmetric keys, AES-256, SHA-384+).
 
           [env: KMS_POLICY_ID=]
 

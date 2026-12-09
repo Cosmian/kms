@@ -227,6 +227,19 @@ These options can be repeated to configure multiple slots.
 > ./p11tool -list -shared /lib/libpkcs11c2p.so -verbose
 > ```
 
+## Verify with ckms
+
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in slot 0, encrypt and decrypt a small file with it, then destroy it. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM admin](hsm_operations.md#hsm-admin)). In a FIPS build of the KMS, the Crypt2Pay simulator generates no AES-GCM IV and the encryption is rejected (see [Algorithms supported by each HSM model](algorithm_support.md#vendor-specific-quirks)): in that case, run only the create and destroy commands.
+
+```shell
+echo 'ckms HSM check' > verify.txt
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::0::verify
+ckms sym encrypt --key-id hsm::0::verify -o verify.enc verify.txt
+ckms sym decrypt --key-id hsm::0::verify -o verify.out verify.enc
+diff verify.txt verify.out
+ckms sym keys destroy --key-id hsm::0::verify
+```
+
 ## Kubernetes (Helm chart)
 
 Use an official KMS image unmodified (`ghcr.io/cosmian/kms` below, or `ghcr.io/cosmian/kms-fips`).

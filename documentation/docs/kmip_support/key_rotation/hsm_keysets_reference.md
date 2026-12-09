@@ -14,7 +14,7 @@ This page describes the identifiers, addressing rules, rotation schedule, attrib
 | Generation N, N ≥ 1 | `hsm::<model>::<slot_id>::<key_id>@N` |
 | Public key of a key pair | private key UID + `_pk`, e.g. `hsm::<model>::<slot_id>::<key_id>@N_pk` |
 
-`<model>` is the HSM instance prefix described in [Multi-HSM support](../../hsm_support/multi_hsm.md). The older two-segment form `hsm::<slot_id>::<key_id>` is still accepted. The generation number is a signed 32-bit integer; a re-key of generation `2147483647` is rejected with an error instead of overflowing.
+`<model>` is the HSM instance prefix described in [Connecting several HSMs](../../hsm_support/multi_hsm.md). The older two-segment form `hsm::<slot_id>::<key_id>` is still accepted. The generation number is a signed 32-bit integer; a re-key of generation `2147483647` is rejected with an error instead of overflowing.
 
 Examples from the server tests (two-segment form): `hsm::0::kp` is rotated to `hsm::0::kp@1`, and its public key `hsm::0::kp_pk` to `hsm::0::kp@1_pk`.
 
@@ -59,7 +59,7 @@ Labels written by the server tests after one automatic rotation of the AES key `
 | `hsm::0::kp_pk` | `hsm::0::kp_pk::0::kp_pk` |
 | `hsm::0::kp@1_pk` | `hsm::0::kp_pk::1::kp_pk@latest` |
 
-Tags set on the key are kept: the keyset label is stored inside the tag envelope described in [HSM key labeling & tagging](../../hsm_support/tagging.md). The whole label must fit the token's `CKA_LABEL` length limit (see the [vendor quirks table](../../hsm_support/algorithm_support.md#vendor-specific-quirks)).
+Tags set on the key are kept: the keyset label is stored inside the tag envelope described in [HSM key labels and tags](../../hsm_support/tagging.md). The whole label must fit the token's `CKA_LABEL` length limit (see the [vendor quirks table](../../hsm_support/algorithm_support.md#vendor-specific-quirks)).
 
 The **keyset head** is the member with the highest generation. The `@latest` marker is informative; the generation number decides.
 
@@ -80,8 +80,8 @@ Rules that apply to the table:
 - **Re-Key of a retired generation is refused.** A Re-Key or Re-Key Key Pair on `@N`, `@first` or `@0` that is not the head fails with `Invalid_Field`; the message contains `is not the latest in its keyset`. A Re-Key on an explicit `@N` that does not exist fails with `Item_Not_Found`: an explicitly addressed generation is never redirected to the head. The bare base UID and `@latest` always rotate the head, even when generation 0 has been destroyed.
 - **Verification by a bare name walks the whole keyset.** Signature Verify and MAC Verify try every generation until one answers `Valid`; when none does, the response is `Invalid`, not an error. This applies to SQL and HSM keysets.
 - **Decryption by a bare name needs a mode that detects a wrong key.** Without cryptographic parameters it uses AES-GCM or RSA-OAEP with SHA-256, never CBC or PKCS#1 v1.5; an explicit generation (`@N`, `@first`, `@0`) may use CBC or PKCS#1 v1.5. The full rule is in [Bare-name decryption and wrong-key detection](index.md#bare-name-decryption-and-wrong-key-detection).
-- **Cryptographic operations run on the token.** Every operation addressed by keyset runs on the HSM. Keep keys non-extractable when their material must not leave the token: metadata retrieval can export extractable keys. On a FIPS build, AES-GCM Encrypt by keyset address fails on an HSM that cannot generate the GCM IV itself (for example SoftHSM2, Kryoptic); see [AES-GCM IVs and HSM FIPS mode](../../hsm_support/hsm_aes_gcm_iv.md).
-- **Authorization applies to the selected generation.** The caller must hold the operation's grant on the generation the server selects; see [HSM key authorization model](../../hsm_support/hsm_authorization.md#hsm-key-authorization-model).
+- **Cryptographic operations run on the token.** Every operation addressed by keyset runs on the HSM. Keep keys non-extractable when their material must not leave the token: metadata retrieval can export extractable keys. On a FIPS build, AES-GCM Encrypt by keyset address fails on an HSM that cannot generate the GCM IV itself (for example SoftHSM2, Kryoptic); see [AES-GCM IVs with HSM keys](../../hsm_support/hsm_aes_gcm_iv.md).
+- **Authorization applies to the selected generation.** The caller must hold the operation's grant on the generation the server selects; see [Who can manage and use HSM keys](../../hsm_support/hsm_authorization.md#who-can-manage-and-use-hsm-keys).
 - **Resolution is cached.** Keyset lookups are cached for two seconds; a rotation made on another KMS node sharing the HSM becomes visible after that delay. See [RotateNameCache](../../configuration/object-cache.md#rotatenamecache).
 
 ## Rotation schedule

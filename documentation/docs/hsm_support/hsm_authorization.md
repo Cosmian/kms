@@ -1,4 +1,4 @@
-# HSM key authorization model
+# Who can manage and use HSM keys
 
 HSM keys follow a stricter permission model than regular KMS keys. The key principles are:
 
@@ -13,6 +13,8 @@ HSM keys follow a stricter permission model than regular KMS keys. The key princ
 - **Unwrapping** with an HSM key (`Import` with `key_wrap_type = NotWrapped`, or any use of a stored key wrapped by an HSM key, whether or not it is served from the unwrapped cache) is a decryption: it requires HSM admin rights or an explicit `decrypt` grant on that HSM key.
 - **Wrapping** with an HSM key (creating, importing or exporting a key wrapped by it) is an encryption: it requires HSM admin rights or an explicit `encrypt` grant on that HSM key (`get` is not enough). To later use a key wrapped by an HSM key, also hold `decrypt` on the HSM key.
 - An HSM key addressed by **keyset** (bare base UID, `@latest`, `@first`, `@N`) resolves to the generation given by [HSM keyset addressing](../kmip_support/key_rotation/hsm_keysets_reference.md#addressing); the caller must hold the operation's grant on the selected generation. An unauthorized caller gets "not found".
+
+![The KMS checks every operation on an HSM key against the HSM admin list and the grants](diagrams/hsm_authorization_overview.svg)
 
 ![The three kinds of user of an HSM key](diagrams/hsm_authorization_roles.svg)
 
@@ -37,6 +39,14 @@ HSM keys follow a stricter permission model than regular KMS keys. The key princ
 | Revoke (lifecycle state)                                        | ❌ (not supported) | ❌                         | ❌                    |
 
 ![An HSM admin grants an operation, the user then uses the key](diagrams/hsm_authorization_grant.svg)
+
+An HSM admin grants, lists and revokes operations of a user on the HSM key `hsm::0::k` (the system tag `_kk` marks symmetric keys):
+
+```shell
+ckms access-rights grant user@example.com -i hsm::0::k encrypt decrypt
+ckms locate --tag _kk
+ckms access-rights revoke user@example.com -i hsm::0::k encrypt
+```
 
 ## Grantable operations on HSM keys
 

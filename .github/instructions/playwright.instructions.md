@@ -6,6 +6,8 @@ applyTo: 'ui/tests/e2e/**/*.ts'
 
 # Playwright E2E test rules
 
+Every test set includes positive, negative and edge tests: see `.github/instructions/rust.instructions.md` § Positive, negative and edge tests.
+
 ## Selectors
 
 - **Always** use `data-testid` selectors: `page.getByTestId('feature-action')`.

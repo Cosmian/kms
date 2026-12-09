@@ -12,15 +12,23 @@ pub fn get_default_rolling_log_dir() -> PathBuf {
     PathBuf::from("/var/log/cosmian")
 }
 
+/// `%LOCALAPPDATA%\Cosmian KMS Server` of the account running the server. For a service under
+/// `LocalSystem` that is
+/// `C:\Windows\System32\config\systemprofile\AppData\Local\Cosmian KMS Server`, so the installer
+/// sets `rolling_log_dir` to `<install dir>\logs`. `C:\ProgramData\Cosmian KMS Server` only when
+/// `LOCALAPPDATA` is unset.
 #[cfg(target_os = "windows")]
 #[must_use]
 pub fn get_default_rolling_log_dir() -> PathBuf {
-    // Use %LOCALAPPDATA%\Cosmian KMS Server which is guaranteed to exist and is
-    // writable by standard (non-admin) users.  Falls back to ProgramData only
-    // when the environment variable is missing (e.g. LocalSystem service account).
-    std::env::var("LOCALAPPDATA").map_or_else(
-        |_| PathBuf::from(r"C:\ProgramData\Cosmian KMS Server"),
-        |localappdata| PathBuf::from(localappdata).join("Cosmian KMS Server"),
+    windows_rolling_log_dir(std::env::var_os("LOCALAPPDATA"))
+}
+
+/// Pure helper of [`get_default_rolling_log_dir`], so tests need not mutate the environment.
+#[cfg(target_os = "windows")]
+fn windows_rolling_log_dir(localappdata: Option<std::ffi::OsString>) -> PathBuf {
+    localappdata.map_or_else(
+        || PathBuf::from(r"C:\ProgramData\Cosmian KMS Server"),
+        |dir| PathBuf::from(dir).join("Cosmian KMS Server"),
     )
 }
 
@@ -204,5 +212,23 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(from_toml.logging.rolling_log_target(), None);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_default_log_dir_is_under_localappdata() {
+        assert_eq!(
+            windows_rolling_log_dir(Some(r"C:\Users\alice\AppData\Local".into())),
+            PathBuf::from(r"C:\Users\alice\AppData\Local\Cosmian KMS Server")
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_default_log_dir_falls_back_to_programdata() {
+        assert_eq!(
+            windows_rolling_log_dir(None),
+            PathBuf::from(r"C:\ProgramData\Cosmian KMS Server")
+        );
     }
 }
