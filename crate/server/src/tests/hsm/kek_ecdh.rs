@@ -1,4 +1,4 @@
-//! An HSM EC P-256 key encryption key with `ecdh-aes-key-wrap` keeps both the AES key material and
+//! An HSM EC P-384 key encryption key with `ecdh-aes-key-wrap` keeps both the AES key material and
 //! its wrapping value `T` out of the KMS to HSM channel: the KMS wraps with an ephemeral ECDH, and
 //! at a cache miss the HSM re-derives `T` (`C_DeriveKey`) and returns it AES-KW wrapped
 //! (`C_WrapKey`). Needs `CKM_ECDH1_DERIVE` with `CKD_SHA256_KDF`, an extractable derived key and
@@ -42,7 +42,7 @@ use crate::{
     result::KResult,
     tests::{
         hsm::{
-            EMPTY_TAGS, bpce_jose, delete_all_keys, delete_key, hsm_clap_config, send_message,
+            EMPTY_TAGS, delete_all_keys, delete_key, hsm_clap_config, jose_scenarios, send_message,
             symmetric_dek::{symmetric_decrypt, symmetric_encrypt},
             test_helpers::get_hsm_model,
         },
@@ -52,8 +52,8 @@ use crate::{
 
 const DATA: &[u8] = b"kek wrap test";
 
-/// Length of the uncompressed P-256 point `e_pk` that opens a stored value.
-const E_PK_LENGTH: usize = 65;
+/// Length of the uncompressed P-384 point `e_pk` that opens a stored value.
+const E_PK_LENGTH: usize = 97;
 
 /// Models whose token refuses the ECDH KEK scheme: an extractable derived AES key or
 /// `CKD_SHA256_KDF` on `C_DeriveKey`, or `CKM_AES_KEY_WRAP`. Filled from failing runs, with the
@@ -119,13 +119,13 @@ async fn create_aes_key(kms: &Arc<KMS>, owner: &str) -> KResult<String> {
         .to_string())
 }
 
-/// The KEK: an EC P-256 key with `CKA_DERIVE`, created through KMIP under `kek_uid`.
+/// The KEK: an EC P-384 key with `CKA_DERIVE`, created through KMIP under `kek_uid`.
 async fn create_ecdh_kek(kms: &Arc<KMS>, kek_uid: &str, owner: &str) -> KResult<()> {
     let request = create_ec_key_pair_request(
         VENDOR_ID_COSMIAN,
         Some(UniqueIdentifier::TextString(kek_uid.to_owned())),
         EMPTY_TAGS,
-        RecommendedCurve::P256,
+        RecommendedCurve::P384,
         EcKeyUsage::KeyAgreement,
         true,
         None,
@@ -301,10 +301,10 @@ async fn ecdh_kek_renewal() -> KResult<()> {
 }
 
 /// Models whose token has no RSA-OAEP `C_UnwrapKey` (`rsa.supports_oaep_key_wrap` is false), which
-/// the JWE CEK recovery of BPCE scenario 2 needs.
+/// the JWE CEK recovery of the JOSE HSM decrypt needs.
 const NO_RSA_OAEP_UNWRAP: [&str; 1] = ["smartcardhsm"];
 
-/// BPCE JOSE scenarios 1 and 2 with `ecdh-aes-key-wrap`: the public keys are KEK-wrapped in the
+/// JOSE scenarios 1 and 2 with `ecdh-aes-key-wrap`: the public keys are KEK-wrapped in the
 /// database, and the HSM RSA private key releases a JWE CEK only AES-KW wrapped under an
 /// ECDH-derived key.
 async fn jose_scenarios() -> KResult<()> {
@@ -332,7 +332,7 @@ async fn jose_scenarios() -> KResult<()> {
         VENDOR_ID_COSMIAN,
         Some(UniqueIdentifier::TextString(kek_uid)),
         EMPTY_TAGS,
-        RecommendedCurve::P256,
+        RecommendedCurve::P384,
         EcKeyUsage::KeyAgreement,
         true,
         None,
@@ -341,7 +341,7 @@ async fn jose_scenarios() -> KResult<()> {
     ensure_kek_wrapping(&kms).await?;
 
     // ── Scenario 1: Kpub_Estreem imported, CEK = KMS key Ksym wrapped under it ──
-    let estreem_kid = bpce_jose::scenario_1(&app, &kms, owner).await?;
+    let estreem_kid = jose_scenarios::scenario_1(&app, &kms, owner).await?;
     let (_, algorithm, _) = stored_wrapping(&kms, &estreem_kid).await?;
     assert_eq!(algorithm, Some(CryptographicAlgorithm::ECDH));
 
@@ -396,7 +396,7 @@ async fn jose_scenarios() -> KResult<()> {
     .await?;
     let (_, algorithm, _) = stored_wrapping(&kms, &kpub_id).await?;
     assert_eq!(algorithm, Some(CryptographicAlgorithm::ECDH));
-    bpce_jose::scenario_2(&app, &kms, &kpub_id, &public_key).await?;
+    jose_scenarios::scenario_2(&app, &kms, &kpub_id, &public_key).await?;
 
     delete_all_keys(owner, &kms).await?;
     Ok(())

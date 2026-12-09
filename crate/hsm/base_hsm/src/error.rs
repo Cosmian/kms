@@ -24,6 +24,10 @@ pub enum HError {
     #[error("{0}")]
     Sensitive(String),
 
+    /// No object of the slot has this `CKA_ID` or `CKA_LABEL`.
+    #[error("Object not found")]
+    ObjectNotFound,
+
     #[error("Error loading the library: {0}")]
     LibLoading(#[from] libloading::Error),
 

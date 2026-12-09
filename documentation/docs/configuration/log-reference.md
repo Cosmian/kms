@@ -842,6 +842,8 @@ Crate path: `crate/server`
 | `info` | `stored objects already migrated from the previous key encryption key {previous}: skipping the scan` | `src/core/wrapping/wrap.rs` | `previous`: previous key encryption key UID | `kek_migrated_from` marker matches: no scan |
 | `info` | `stored objects already re-wrapped with rsa-aes-key-wrap for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `info` | `waiting for another server instance holding '{lock_name}'` | `src/core/wrapping/wrap.rs` | `lock_name` | - |
+| `debug` | `{uid}: not extractable, the operation runs in the HSM` | `src/core/wrapping/hsm_transport_key.rs` | `uid` | - |
+| `debug` | `{uid}: {e}, the previous transport key generation may stand in` | `src/core/wrapping/hsm_transport_key.rs` | `uid`, `e` | - |
 
 ### `cosmian_kms_server_database`
 

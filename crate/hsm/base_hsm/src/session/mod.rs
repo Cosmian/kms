@@ -227,7 +227,7 @@ mod message_signature_tests;
 
 mod aes;
 mod aes_key_wrap;
-mod ec;
+pub(crate) mod ec;
 mod ecdh_rewrap;
 mod eddsa;
 pub(crate) mod key_wrap;

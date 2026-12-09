@@ -7,6 +7,7 @@ use cosmian_kms_server_database::{
         cosmian_kmip::{
             kmip_0::kmip_types::{BlockCipherMode, HashingAlgorithm, PaddingMethod},
             kmip_2_1::{
+                extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
                 kmip_objects::ObjectType,
                 kmip_types::{CryptographicAlgorithm, CryptographicParameters},
             },
@@ -358,6 +359,10 @@ pub struct ServerParams {
     /// The key encryption key replaced by `key_wrapping_key`, whose stored objects are
     /// re-wrapped at startup (see `migrate_from_previous_kek`); `None` = read from the database
     pub previous_key_wrapping_key: Option<String>,
+
+    /// KMS keys whose HSM copy receives HSM keys wrapped by `C_WrapKey`, tried in order (see
+    /// `ClapConfig::hsm_transport_key`); unset = Encrypt and Decrypt run in the HSM
+    pub hsm_transport_key: Option<String>,
 
     /// Specifies which KMIP object types should be automatically unwrapped when retrieved
     ///
@@ -978,6 +983,9 @@ impl ServerParams {
             conf.key_encryption_key.as_deref(),
         )?;
 
+        let hsm_transport_key =
+            parse_hsm_transport_key(conf.hsm_transport_key, conf.key_encryption_key.as_deref())?;
+
         let res = Self {
             identity_provider_configurations,
             jwt_svid_auth_enabled,
@@ -1039,6 +1047,7 @@ impl ServerParams {
             hsm_instances,
             key_wrapping_algorithm,
             previous_key_wrapping_key,
+            hsm_transport_key,
 
             key_wrapping_key: conf.key_encryption_key,
             default_unwrap_types: parse_default_unwrap_types(conf.default_unwrap_type)?,
@@ -1479,6 +1488,36 @@ fn parse_previous_kek(previous: Option<String>, kek: Option<&str>) -> KResult<Op
     Ok(Some(p))
 }
 
+/// Validate `hsm_transport_key`: the UID of one key or certificate of the KMS database, not the
+/// server key encryption key (the KEK never leaves the HSM, it cannot also be a transport key).
+/// The value is trimmed and a blank one means unset, as the wizard's "leave blank". A `,` is
+/// refused: a list left over from an earlier configuration would otherwise only fail at the
+/// first Encrypt.
+fn parse_hsm_transport_key(value: Option<String>, kek: Option<&str>) -> KResult<Option<String>> {
+    let Some(value) = value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    if value.contains(',') {
+        return Err(KmsError::ServerError(
+            "hsm_transport_key is a single key UID, not a list".to_owned(),
+        ));
+    }
+    if ObjectHandle::from(value.as_str()).is_hsm() {
+        return Err(KmsError::ServerError(
+            "hsm_transport_key must be the UID of a key or certificate in the KMS \
+             database, not an HSM object"
+                .to_owned(),
+        ));
+    }
+    if kek.is_some_and(|kek| kek == value || value.strip_suffix(SYSTEM_TAG_PUBLIC_KEY) == Some(kek))
+    {
+        return Err(KmsError::ServerError(
+            "hsm_transport_key must differ from key_encryption_key".to_owned(),
+        ));
+    }
+    Ok(Some(value))
+}
+
 /// Parse `key_encryption_key_wrapping_algorithm` (TOML values bypass clap's `value_parser`).
 fn parse_kek_wrapping_algorithm(
     value: Option<&str>,
@@ -1517,7 +1556,7 @@ fn parse_kek_wrapping_algorithm(
             if !kek.is_some_and(|kek| ObjectHandle::from(kek).is_hsm()) {
                 return Err(KmsError::ServerError(
                     "key_encryption_key_wrapping_algorithm = \"ecdh-aes-key-wrap\" requires an \
-                     HSM EC P-256 key_encryption_key"
+                     HSM EC P-384 key_encryption_key"
                         .to_owned(),
                 ));
             }
@@ -1733,6 +1772,9 @@ impl fmt::Debug for ServerParams {
         if self.previous_key_wrapping_key.is_some() {
             debug_struct.field("previous_key_wrapping_key", &"[configured]");
         }
+        if self.hsm_transport_key.is_some() {
+            debug_struct.field("hsm_transport_key", &"[configured]");
+        }
         if let Some(a) = &self.key_wrapping_algorithm {
             debug_struct.field("key_wrapping_algorithm", a);
         }
@@ -1865,7 +1907,8 @@ mod tests {
     use super::{
         AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, HashingAlgorithm,
         PaddingMethod, ServerParams, ensure_svid_providers_have_audience, normalized_pg_authority,
-        parse_kek_wrapping_algorithm, parse_previous_kek, resolve_kv_mount,
+        parse_hsm_transport_key, parse_kek_wrapping_algorithm, parse_previous_kek,
+        resolve_kv_mount,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
@@ -2317,7 +2360,7 @@ mod tests {
         assert!(err.to_string().contains("requires key_encryption_key"));
         let err = parse_kek_wrapping_algorithm(Some("ecdh-aes-key-wrap"), Some("kek"))
             .expect_err("ecdh-aes-key-wrap needs an HSM key");
-        assert!(err.to_string().contains("requires an HSM EC P-256"));
+        assert!(err.to_string().contains("requires an HSM EC P-384"));
     }
 
     #[test]
@@ -2331,6 +2374,28 @@ mod tests {
             Some("a".to_owned())
         );
         assert_eq!(parse_previous_kek(None, Some("b")).expect("valid"), None);
+    }
+
+    #[test]
+    fn parse_hsm_transport_key_validation() {
+        let parse = |value: &str, kek| parse_hsm_transport_key(Some(value.to_owned()), kek);
+        for (value, kek) in [
+            ("hsm::0::c", None),
+            ("kek", Some("kek")),
+            ("kek_pk", Some("kek")),
+            ("tk_v2,tk_cert", None),
+        ] {
+            parse(value, kek).expect_err(value);
+        }
+        assert_eq!(
+            parse(" tk_cert ", Some("kek")).expect("valid"),
+            Some("tk_cert".to_owned())
+        );
+        assert_eq!(parse("  ", Some("kek")).expect("valid"), None);
+        assert_eq!(
+            parse_hsm_transport_key(None, Some("kek")).expect("valid"),
+            None
+        );
     }
 }
 

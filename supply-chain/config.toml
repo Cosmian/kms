@@ -1045,6 +1045,11 @@ notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual au
 version = "0.2.17"
 criteria = "safe-to-deploy"
 
+[[exemptions.pin-project-lite]]
+version = "0.2.19"
+criteria = "safe-to-deploy"
+notes = "transitive dependency of the async runtime, bumped from 0.2.17 by the lock file — unaudited, pending review"
+
 [[exemptions.pkcs11-sys]]
 version = "0.2.25"
 criteria = "safe-to-deploy"

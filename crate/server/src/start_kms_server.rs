@@ -562,6 +562,9 @@ pub async fn start_kms_server(
     crate::core::wrapping::ensure_kek_wrapping(&kms_server)
         .await
         .context("start KMS server: key_encryption_key wrapping check")?;
+    crate::core::wrapping::ensure_hsm_transport_key(&kms_server)
+        .await
+        .context("start KMS server: hsm_transport_key check")?;
     crate::core::wrapping::migrate_from_previous_kek(&kms_server)
         .await
         .context(

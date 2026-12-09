@@ -109,4 +109,39 @@ env \
   --lib \
   -- --ignored --exact hsm_startup_tests::test_startup_with_hsm_kek_kryoptic
 print_status "Kryoptic KMS startup with HSM KEK completed"
+# ── 5. Run the RSA certificate transport key test ──────────────────────────────
+# `hsm_transport_key` = an RSA certificate whose public key is loaded in the HSM: provision (loader
+# process), server test, destroy. Non-FIPS only: the server test builds a PKCS#12, whose MAC needs PKCS12KDF.
+if [ "${VARIANT:-}" = "non-fips" ]; then
+  print_header "Running Kryoptic RSA certificate transport key test"
+  # under STATE_DIR: the EXIT trap above removes it
+  HSM_TRANSPORT_KEY_DIR="$(mktemp -d "${STATE_DIR}/transport-key-XXXXXX")"
+  export HSM_TRANSPORT_KEY_DIR
+  hsm_env=(
+    PATH="$PATH"
+    KRYOPTIC_CONF="$KRYOPTIC_CONF"
+    KRYOPTIC_PKCS11_LIB="$KRYOPTIC_PKCS11_LIB"
+    HSM_MODEL="kryoptic"
+    HSM_USER_PASSWORD="$HSM_USER_PASSWORD"
+    HSM_SLOT_ID="$HSM_SLOT_ID"
+    HSM_TRANSPORT_KEY_DIR="$HSM_TRANSPORT_KEY_DIR"
+    KMS_TEST_DB="${KMS_TEST_DB:-sqlite}"
+  )
+  env "${hsm_env[@]}" cargo test -p kryoptic_pkcs11_loader --features kryoptic \
+    ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
+    -- --nocapture tests::kryoptic_provision_transport_key --ignored --exact
+  tk_status=0
+  env "${hsm_env[@]}" cargo test -p cosmian_kms_server \
+    ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} --lib \
+    -- --ignored --exact --nocapture tests::hsm::test_hsm_transport_key_certificate || tk_status=$?
+  # the copy has no test prefix: remove it whatever the outcome
+  env "${hsm_env[@]}" cargo test -p kryoptic_pkcs11_loader --features kryoptic \
+    ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
+    -- --nocapture tests::kryoptic_destroy_transport_key --ignored --exact
+  [ "${tk_status}" -eq 0 ] || exit "${tk_status}"
+  print_status "Kryoptic RSA certificate transport key test completed"
+else
+  print_status "Skipping Kryoptic RSA certificate transport key test (non-fips only)"
+fi
+
 print_success "Kryoptic tests completed"
