@@ -12,6 +12,7 @@ members = [
   "crate/clients/client_utils",
   "crate/clients/client",
   "crate/clients/wasm",
+  "crate/clients/python",
   "crate/clients/clap",
   "crate/clients/ckms",
   "crate/clients/k8s/plugin",
@@ -324,6 +325,8 @@ postgres-openssl = "0.5"
 predicates = "3.1"
 proptest = "1"
 prost = "0.13"
+pyo3 = { version = "0.30", default-features = false, features = ["macros"] }
+pyo3-async-runtimes = { version = "0.30", features = ["tokio-runtime"] }
 quick-xml = "0.42"
 quote = "1.0"
 rand = "0.10"

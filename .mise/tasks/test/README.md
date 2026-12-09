@@ -1657,7 +1657,7 @@ sequenceDiagram
 
 ## 10. Client & Protocol Integrations
 
-**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:haproxy`, `test:pkcs11:kerberos-pkinit`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:pkcs11:pam-pkcs11`, `test:interop:pykmip`, `test:pkcs11:release-signing`, `test:pkcs11:strongswan`, `test:pkcs11:stunnel`, `test:pkcs11:veracrypt`
+**Tasks:** `test:interop:jose`, `test:interop:kmip-go`, `test:pkcs11:haproxy`, `test:pkcs11:kerberos-pkinit`, `test:pkcs11:luks`, `test:pkcs11:nginx`, `test:pkcs11:openssh`, `test:pkcs11:pam-pkcs11`, `test:interop:pykmip`, `test:interop:python-client`, `test:pkcs11:release-signing`, `test:pkcs11:strongswan`, `test:pkcs11:stunnel`, `test:pkcs11:veracrypt`
 
 | Task | Client / Protocol | FIPS? | Notes |
 |------|-------------------|-------|-------|
@@ -1670,6 +1670,7 @@ sequenceDiagram
 | `kerberos-pkinit` | Kerberos TGT with PKINIT (MIT KDC + `kinit`), user certificate and key held by the KMS ([`test_kerberos_pkinit.sh`](../../scripts/test/pkcs11/test_kerberos_pkinit.sh)) | no | Docker (Linux container with `krb5-kdc`, `krb5-pkinit`, `krb5-user`, Rust toolchain; built from [`kerberos_pkinit/Dockerfile`](../../scripts/test/pkcs11/kerberos_pkinit/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `pam-pkcs11` | PAM smart-card login (`pam_pkcs11` + `pamtester`), certificates and keys held by the KMS ([`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh)) | no | Docker (Linux container with `libpam-pkcs11`, `pamtester`, `libfaketime`, Rust toolchain; built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `pykmip` | PyKMIP + Synology DSM | no | WITH_PYTHON=1 |
+| `python-client` | `cosmian-kms` Python wheel (PyO3, maturin) + pytest | no | WITH_PYTHON=1, hash-locked `requirements-python-client.txt` |
 | `release-signing` | git commits and tags (GnuPG and SSH), apt repository and RPM signed with keys held by the KMS via `gnupg-pkcs11-scd` and `ssh-agent` ([`test_release_signing.sh`](../../scripts/test/pkcs11/test_release_signing.sh)) | no | Docker (Linux container with `gnupg`, `gnupg-pkcs11-scd`, `git`, `openssh-client`, `apt-utils`, `rpm`, Rust toolchain; built from [`release_signing/Dockerfile`](../../scripts/test/pkcs11/release_signing/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `strongswan` | strongSwan IKEv2 SA between two peers in network namespaces, keys held by the KMS via the `pkcs11` plugin ([`test_strongswan.sh`](../../scripts/test/pkcs11/test_strongswan.sh)) | no | Docker (Linux container with strongSwan, `iproute2`, `socat`, Rust toolchain; built from [`strongswan/Dockerfile`](../../scripts/test/pkcs11/strongswan/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `stunnel` | stunnel TLS, key held by the KMS via pkcs11-provider ([`test_stunnel.sh`](../../scripts/test/pkcs11/test_stunnel.sh)) | no | WITH_STUNNEL=1 (stunnel, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |

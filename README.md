@@ -28,6 +28,7 @@ The **Eviden KMS** presents some unique features, such as:
 - **Secrets management**: [OpenBao auto-unseal and KV store](./documentation/docs/integrations/openbao.md), [SOPS](./documentation/docs/integrations/sops.md) with Vault Transit or OpenPGP, [HashiCorp Vault auto-unseal](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md), and [External secret rotation](./documentation/docs/integrations/external_secret_rotation.md).
 - **Zero Trust M2M**: [SPIRE / SPIFFE](./documentation/docs/integrations/spire_spiffe.md).
 - **KMIP clients and conformance**: [PyKMIP](./documentation/docs/integrations/pykmip.md) and [ovh/kmip-go compliance tests](./documentation/docs/integrations/kmip_go.md).
+- **Client libraries**: [Python client (`cosmian-kms` on PyPI)](./documentation/docs/integrations/python_client.md) — asynchronous bindings of the Rust client.
 - **Security and standards**: [FIPS 140-3](./documentation/docs/certifications_and_compliance/fips.md), [KMIP 1.0-2.1 binary and JSON TTLV support](./documentation/docs/kmip_support/introduction/index.md), [state-of-the-art authentication mechanisms](./documentation/docs/configuration/authentication.md), and native compatibility with network appliances such as [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md).
 - **HSM support**: [Utimaco, SmartCard-HSM/Nitrokey HSM 2, Proteccio, Crypt2pay, AWS CloudHSM, and others](./documentation/docs/hsm_support/introduction/index.md), with KMS keys wrapped by HSMs.
 - **Operations**: full-featured [CLI and graphical clients](https://docs.cosmian.com/key_management_system/kms_clients/index.html), [high-availability mode](./documentation/docs/installation/high_availability_mode.md) with [cluster coordination](./documentation/docs/installation/cluster_coordination.md), [automatic database migrations](./documentation/docs/installation/upgrading/database_migrations.md), [confidential cloud deployment](./documentation/docs/installation/marketplace_guide.md), [OpenTelemetry integration](./documentation/docs/configuration/logging.md), a redacted [support bundle](./documentation/docs/troubleshooting/support_bundle.md) for Eviden support, [OpenAPI 3.1 spec with Swagger UI](./documentation/docs/integrations/openapi.md) for interactive API exploration, and [scheduled key auto-rotation](./documentation/docs/kmip_support/key_rotation/auto_rotation_policy.md).
@@ -315,6 +316,7 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | ------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
 | PyKMIP              | PyKMIP-compatible interface for testing and Synology DSM ([docs](./documentation/docs/integrations/pykmip.md)) | 1.2          | ✅      |
 | ovh/kmip-go         | Independent KMIP conformance test suite ([docs](./documentation/docs/integrations/kmip_go.md))                 | 1.0–1.4      | ✅      |
+| cosmian-kms (Python) | Asynchronous Python client on PyPI, built from the Rust KMS client ([docs](./documentation/docs/integrations/python_client.md)) | 2.1          | ✅      |
 
 ---
 

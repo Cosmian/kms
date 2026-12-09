@@ -1,0 +1,4 @@
+# Build and test tooling of the Python client (crate/clients/python).
+# maturin builds the wheel; pytest runs crate/clients/python/tests against a live KMS.
+maturin>=1.9,<2
+pytest>=8,<10

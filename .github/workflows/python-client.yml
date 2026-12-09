@@ -1,0 +1,93 @@
+---
+name: Python client
+
+# Builds the `cosmian-kms` wheels (crate/clients/python) and publishes them to PyPI.
+# Runs only for release tags (and on demand, without publication): the pytest suite of the client runs on
+# every pull request as the `interop:python-client` unit of test_all.yml.
+
+on:
+  push:
+    tags:
+      - v*
+  workflow_dispatch:
+
+jobs:
+  build-wheels:
+    name: Wheel - ${{ matrix.target }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            runner: ubuntu-24.04
+          - target: linux-aarch64
+            runner: ubuntu-24.04-arm
+          - target: macos-arm64
+            runner: macos-14
+          - target: windows-x86_64
+            runner: windows-2022
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+
+      - uses: ./.github/actions/setup/install-rust
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install maturin (hash-locked)
+        run: >-
+          python -m pip install --require-hashes
+          -r .mise/scripts/test/interop/requirements-python-client.txt
+
+      - name: Build static OpenSSL
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/windows/build-static-openssl
+
+      - name: Build wheel
+        if: runner.os != 'Windows'
+        run: maturin build --release --manifest-path crate/clients/python/Cargo.toml --out dist
+
+      - name: Build wheel (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\.mise\scripts\windows\cargo_build.ps1
+          Initialize-BuildEnvironment
+          maturin build --release --manifest-path crate/clients/python/Cargo.toml --out dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload wheel
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wheel-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  # Publication is isolated from the jobs that build third-party code: it holds the only OIDC token
+  # (PyPI trusted publishing, no stored credential) and runs for release tags only.
+  publish-pypi:
+    name: Publish to PyPI
+    needs: build-wheels
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist
