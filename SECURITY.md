@@ -5,6 +5,7 @@
   - [Severity Rating](#severity-rating)
   - [Known Vulnerabilities](#known-vulnerabilities)
     - [2026](#2026)
+      - [COSMIAN-2026-086 — Vault token could be exposed over plaintext HTTP or sent to a redirect target](#cosmian-2026-086--vault-token-could-be-exposed-over-plaintext-http-or-sent-to-a-redirect-target)
       - [COSMIAN-2026-085 — Windows server installer ran a LocalSystem service from a user-writable directory](#cosmian-2026-085--windows-server-installer-ran-a-localsystem-service-from-a-user-writable-directory)
       - [COSMIAN-2026-084 — Kubernetes Operator Pod injection bypassed the namespace UID allowlist](#cosmian-2026-084--kubernetes-operator-pod-injection-bypassed-the-namespace-uid-allowlist)
       - [COSMIAN-2026-083 — A CRL fetch error marked an imported certificate Compromised](#cosmian-2026-083--a-crl-fetch-error-marked-an-imported-certificate-compromised)
@@ -145,6 +146,25 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 ## Known Vulnerabilities
 
 ### 2026
+
+#### COSMIAN-2026-086 — Vault token could be exposed over plaintext HTTP or sent to a redirect target
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | High |
+| Published  | Pending |
+| Affected   | from 5.30.0 before next release |
+| Fixed in   | next release |
+| Found by   | Security review |
+| References | [Branch changelog](CHANGELOG/feat_unattended-hsm-custody-1384.md) |
+
+**Summary:** `VAULT_ADDR` accepted remote HTTP URLs, and Vault requests sent `X-Vault-Token` without TLS. The default HTTP client also followed redirects, but did not treat the custom Vault token header as sensitive.
+
+**Impact:** A network attacker able to observe or modify traffic between the KMS and a remote Vault endpoint could steal the Vault token and access secrets within its policy. A Vault endpoint that redirected could also cause the token to be sent to another host.
+
+**Mitigation:** Configure remote Vault endpoints with HTTPS and use the final endpoint URL directly. HTTP is appropriate only for loopback development endpoints. The fix rejects remote HTTP addresses and disables redirects for Vault requests.
+
+---
 
 #### COSMIAN-2026-085 — Windows server installer ran a LocalSystem service from a user-writable directory
 
@@ -2029,6 +2049,7 @@ This is a separate code path from COSMIAN-2026-009 (Google CSE `original_kacls_u
 
 | ID                  | Severity | Affected                                                                | Fixed in | Title                                                                                               |
 | ------------------- | -------- | ----------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
+| COSMIAN-2026-086    | High     | from 5.30.0 before next release                                           | next release | Vault token could be exposed over plaintext HTTP or sent to a redirect target                     |
 | COSMIAN-2026-085    | High | from 5.0.0 before 5.30.0 | 5.30.0 | Windows server installer ran a LocalSystem service from a user-writable directory |
 | COSMIAN-2026-084    | High     | from 5.29.0 before 5.30.0                                                | 5.30.0    | Kubernetes Operator Pod injection bypassed the namespace UID allowlist                              |
 | COSMIAN-2026-083    | Low | before 5.30.0 | 5.30.0 | A CRL fetch error marked an imported certificate Compromised |

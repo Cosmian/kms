@@ -9,7 +9,7 @@ The Redis-with-Findex backend does not use relational tables; see [Redis with Fi
 
 ## Overview
 
-The KMS object-store schema has nine tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
+The KMS object-store schema has nine tables shared by all SQL backends, plus `object_state_events`, `object_state_event_tombstones` and `kms_hsm_login_locks` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
 
 | Table | Purpose |
 | ----- | ------- |
@@ -23,6 +23,7 @@ The KMS object-store schema has nine tables shared by all SQL backends, plus `ob
 | `gcm_invocations` | Number of AES-GCM invocations with a random IV made with each key (NIST SP 800-38D §8.3) |
 | `cluster_nodes` | Recent node heartbeats, KMS version, and elected leader |
 | `object_state_events`, `object_state_event_tombstones` | Insert-only object lifecycle log from which `objects.state` is derived (PostgreSQL only) |
+| `kms_hsm_login_locks` | Non-expiring, per-slot HSM PIN-login locks (PostgreSQL only) |
 | `kms_migration_lock` | Startup migration coordination row (MySQL, MariaDB, and Percona XtraDB Cluster only) |
 | `kms_cron_locks` | Row locks of the previous release's scheduled jobs when `GET_LOCK` is refused; no longer used (MySQL, MariaDB, and Percona XtraDB Cluster only) |
 | `kms_cron_leases` | Scheduled-job TTL leases and non-expiring HSM PIN-login locks (MySQL, MariaDB, and Percona XtraDB Cluster only) |
@@ -227,7 +228,22 @@ Used on MySQL, MariaDB, and Percona XtraDB Cluster when the server refuses `GET_
 
 **Recovery.** If a KMS process exits while `C_Login` is still in progress, first verify that no instance is still performing that login. Then remove only the stale HSM lock row, for example `DELETE FROM kms_cron_leases WHERE name = 'hsm-pin-login:<slot-id>';`. Do not clear the row while a login may still be in flight.
 
-**Replication.** On a shared MySQL database, all KMS instances contend for the same lock row; Galera replicates the InnoDB row by its primary key, and commits are synchronous. PostgreSQL uses session advisory locks instead, which Spock does not replicate; separate regions can therefore check the PIN state and call `C_Login` concurrently against a shared HSM token, with no cross-region exclusion or replication-lag bound. SQLite uses a sidecar file lock; Redis-with-Findex uses a persistent owner-token key, which can be lost during Redis failover.
+**Replication.** On a shared MySQL database, all KMS instances contend for the same lock row; Galera replicates the InnoDB row by its primary key, and commits are synchronous. PostgreSQL uses the separate `kms_hsm_login_locks` table described below; it is excluded from Spock, so different regions can still check the PIN state and call `C_Login` concurrently against a shared HSM token. SQLite uses a sidecar file lock; Redis-with-Findex uses a persistent owner-token key, which can be lost during Redis failover.
+
+## `kms_hsm_login_locks`
+
+PostgreSQL uses a committed row for each in-progress HSM PIN login. The row is inserted before `C_Login` and deleted only after it returns, so losing a PostgreSQL connection cannot release the exclusion while the HSM call continues. A process failure can leave a stale row that requires manual recovery. The table is created idempotently at startup.
+
+| Column | Type | Description |
+| ------ | ---- | ----------- |
+| `name` | `VARCHAR(128)` | Primary key: the HSM login lock name, including the slot identifier. |
+| `holder` | `VARCHAR(64)` | Unique owner token; only its holder can release the row. |
+
+**Downgrade.** An older KMS ignores this table, so mixed-version instances do not share the new login lock. Upgrade every instance before relying on PostgreSQL PIN-login coordination.
+
+**Recovery.** If a KMS process exits while `C_Login` is in progress, first verify that no instance is still performing that login. Then remove only the stale row, for example `DELETE FROM kms_hsm_login_locks WHERE name = 'hsm-pin-login:<slot-id>';`. Do not clear it while a login may still be in flight.
+
+**Replication.** On a shared PostgreSQL database, every KMS node in that cluster contends for the same primary-key row. In Spock multi-region deployments the table is node-local and must be excluded from the replication set; PIN logins in different regions remain uncoordinated. MySQL/Galera uses `kms_cron_leases`; SQLite uses a sidecar file lock; Redis-with-Findex uses its owner-token key. This table is PostgreSQL-only.
 
 ## crypto_officer_activations
 

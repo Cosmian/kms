@@ -62,8 +62,10 @@ postgres_url = "secret://secret/kms/postgres-url#value"
 
 ### 3. Start the KMS
 
+Remote Vault endpoints must use HTTPS. HTTP is accepted only for loopback addresses, such as the local development default.
+
 ```bash
-export VAULT_ADDR=http://vault.internal:8200
+export VAULT_ADDR=https://vault.internal:8200
 export VAULT_TOKEN=s.xxxxxxxx
 cosmian_kms --backend vault -c /etc/cosmian/kms.toml
 ```

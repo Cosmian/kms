@@ -418,6 +418,20 @@ SELECT pg_try_advisory_lock(hashtextextended(current_database() || ':' || $1, 0)
 -- name: release-cron-lock
 SELECT pg_advisory_unlock(hashtextextended(current_database() || ':' || $1, 0));
 
+-- A committed, non-expiring row keeps HSM login exclusion after a DB session is lost.
+-- name: create-table-hsm-login-locks
+CREATE TABLE IF NOT EXISTS kms_hsm_login_locks (
+    name VARCHAR(128) PRIMARY KEY,
+    holder VARCHAR(64) NOT NULL
+);
+
+-- name: acquire-hsm-login-lock
+INSERT INTO kms_hsm_login_locks (name, holder) VALUES ($1, $2)
+ON CONFLICT (name) DO NOTHING;
+
+-- name: release-hsm-login-lock
+DELETE FROM kms_hsm_login_locks WHERE name = $1 AND holder = $2;
+
 -- name: create-table-object_state_events
 CREATE TABLE IF NOT EXISTS object_state_events (
         event_id UUID PRIMARY KEY,

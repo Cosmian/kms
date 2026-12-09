@@ -175,7 +175,7 @@ pub(crate) trait ClusterLockGuard: Send {
     async fn release(self: Box<Self>) -> DbResult<()>;
 
     /// Extend a lease-based lock while its job runs; an error means the lease was lost.
-    /// Session-bound locks (`SQLite`, `PostgreSQL`, `GET_LOCK`) never expire: nothing to do.
+    /// Locks without an expiry do not need renewal.
     async fn renew(&mut self) -> DbResult<()> {
         Ok(())
     }

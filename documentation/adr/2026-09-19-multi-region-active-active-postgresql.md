@@ -46,8 +46,9 @@ Several concrete gaps make this unsafe today:
   `PreActive` as part of KMIP batch UNDO. Any conflict-resolution mechanism must not interfere
   with this existing local behavior.
 - **Cluster coordination** (#1366, merged after this ADR was first written: job locks, `cluster_nodes`
-  heartbeats, `/health`, `/cluster/status`) assumes all nodes share one database. Its locks are
-  PostgreSQL advisory locks, which are local to a database and never replicate; its `cluster_nodes` table is
+  heartbeats, `/health`, `/cluster/status`) assumes all nodes share one database. Scheduled-job locks are
+  PostgreSQL advisory locks, which are local to a database and never replicate; HSM PIN-login locks use the
+  node-local `kms_hsm_login_locks` table and also do not coordinate across regions; its `cluster_nodes` table is
   an ordinary `public` table; and the AES-GCM invocation counter `gcm_invocations` is updated by every
   region. On the two-node pgEdge pair, concurrent increments of 5 and 7 on a count of 10 ended at 17
   on both nodes (last update wins, the other increment was lost); two concurrent first inserts of 3 and 4
