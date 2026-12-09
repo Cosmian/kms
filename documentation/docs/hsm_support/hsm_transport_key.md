@@ -22,24 +22,23 @@ The usage is read from the private (or AES) key, even when the setting names the
 
 ## Which keys and operations it applies to
 
-The KMS calls `C_WrapKey` on an HSM AES key only when **every** condition below holds. If one of conditions 1 to 8 fails, the operation runs in the HSM as usual; if condition 9 or 10 fails, the request fails.
+The caller is authorized first: an unauthorized request is denied before any HSM call. Then the KMS calls `C_WrapKey` on an HSM AES key only when **every** condition below holds. If one of conditions 1 to 7 fails, the operation runs in the HSM as usual; if condition 8 or 9 fails, or the HSM refuses the wrap for another reason, the request fails.
 
 | # | Condition | Where it comes from |
 |---|---|---|
 | 1 | The operation is Encrypt or Decrypt, by UID or by keyset address. Sign, MAC, Verify and every other operation never trigger it. | The request |
-| 2 | The caller is authorized on the HSM key (owner, HSM admin or a grant); the check runs before the transport. | The KMS permissions |
-| 3 | `hsm_transport_key` is set. | The server configuration |
-| 4 | The key is stored in an HSM (`hsm::<slot>::<id>`), is a symmetric key and an AES key. RSA, EC and other key types never trigger it. | The HSM key type |
-| 5 | The key is sensitive: `CKA_SENSITIVE=true`. A non-sensitive key is read in clear by the HSM store and needs no transport. | The HSM key attribute |
-| 6 | The key is not the server `key_encryption_key`, nor the previous key encryption key. | The server configuration |
-| 7 | The key is extractable: `CKA_EXTRACTABLE=true`. The KMS reads the attribute before wrapping: with `CKA_EXTRACTABLE=false` it skips the `C_WrapKey`, the operation runs in the HSM, and the KMS remembers this for 15 minutes so that it does not check again. If the HSM does not expose the attribute, the KMS tries the wrap and the HSM decides. | The HSM key attribute |
-| 8 | The unwrapped objects cache holds no copy of the key (a miss, or `disable_unwrapped_cache`). | The cache |
-| 9 | The slot of the key holds the HSM copy of the transport key (see the table above), with `CKA_WRAP`. Without it the previous generation of the transport key stands in; if the slot holds neither, the request fails. | The HSM slot |
-| 10 | The transport key is usable (see [Choosing the transport key](#choosing-the-transport-key)): its newest generation is `Active`, or the previous one is `Active` or `Deactivated`. | The KMS transport key |
+| 2 | `hsm_transport_key` is set. | The server configuration |
+| 3 | The key is stored in an HSM (`hsm::<slot>::<id>`), is a symmetric key and an AES key. RSA, EC and other key types never trigger it. | The HSM key type |
+| 4 | The key is sensitive: `CKA_SENSITIVE=true`. A non-sensitive key is read in clear by the HSM store and needs no transport. | The HSM key attribute |
+| 5 | The key is not the server `key_encryption_key`, nor the previous key encryption key. | The server configuration |
+| 6 | The key is extractable: `CKA_EXTRACTABLE=true`. The KMS reads the attribute before wrapping: with `CKA_EXTRACTABLE=false` it skips the `C_WrapKey`, the operation runs in the HSM, and the KMS remembers this for 15 minutes so that it does not check again. If the HSM does not expose the attribute, the KMS tries the wrap and the HSM decides. | The HSM key attribute |
+| 7 | The unwrapped objects cache holds no copy of the key (a miss, or `disable_unwrapped_cache`). | The cache |
+| 8 | The slot of the key holds the HSM copy of the transport key (see the table above), with `CKA_WRAP=true`; if the key has `CKA_WRAP_WITH_TRUSTED=true`, the copy must also have `CKA_TRUSTED=true`, which the HSM enforces and which fails the request when it is not met. Without the copy the previous generation of the transport key stands in; if the slot holds neither, the request fails. | The HSM slot |
+| 9 | The transport key is usable (see [Choosing the transport key](#choosing-the-transport-key)): its newest generation is `Active`, or the previous one is `Active` or `Deactivated`. | The KMS transport key |
 
-Conditions 5 and 7 together mean that the key must be **sensitive and extractable** (`CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=true`). Only the HSM provisioning tooling can create such a key: an AES key created through KMIP with `--sensitive true` is not extractable, so it stays in the HSM.
+Conditions 4 and 6 together mean that the key must be **sensitive and extractable** (`CKA_SENSITIVE=true`, `CKA_EXTRACTABLE=true`). Only the HSM provisioning tooling can create such a key: an AES key created through KMIP with `--sensitive true` is not extractable, so it stays in the HSM.
 
-Once conditions 1 to 9 hold, any other failure of the `C_WrapKey` (a wrong HSM copy, a refused mechanism) fails the request: it never falls back to the HSM.
+Once the nine conditions hold, any other failure of the `C_WrapKey` (a wrong HSM copy, a refused mechanism) fails the request: it never falls back to the HSM.
 
 Once the KMS runs the operation, the HSM's limits no longer apply: Encrypt accepts additional authenticated data, multi-part and bulk requests, and every AES mode the KMS offers under `kmip_policy`, whereas the HSM path refuses additional authenticated data and offers only its own mechanisms. Data protected that way (AES-GCM with additional authenticated data, or a mode the HSM lacks) cannot be decrypted in the HSM: it stays readable only while `hsm_transport_key` is set and the HSM copy of the transport key exists. Turning the setting off is not reversible for such data.
 
