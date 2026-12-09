@@ -82,6 +82,16 @@ pub struct TlsConfig {
     /// `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_CCM:TLS_ECDHE_ECDSA_WITH_AES_128_CCM:TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256`
     #[clap(long, env = "KMS_TLS_CIPHER_SUITES", verbatim_doc_comment)]
     pub tls_cipher_suites: Option<String>,
+
+    /// Colon-separated list of TLS key-exchange groups, in preference order (OpenSSL
+    /// `SSL_CTX_set1_groups_list` syntax). Applies to the HTTPS and the KMIP socket listeners.
+    /// Example: `X25519MLKEM768:SecP256r1MLKEM768`, hybrid post-quantum groups only for TLS 1.3.
+    /// The list does not restrict the DHE key exchange of TLS 1.2: to refuse every classical key
+    /// exchange also set `--tls-cipher-suites` to TLS 1.3 suites only, which makes TLS 1.3 the minimum.
+    /// If not specified, the OpenSSL default list is used (X25519MLKEM768 first with OpenSSL 3.6).
+    /// An unknown group name makes the server fail at startup.
+    #[clap(long, env = "KMS_TLS_GROUPS", verbatim_doc_comment)]
+    pub tls_groups: Option<String>,
 }
 
 impl TlsConfig {
@@ -111,10 +121,11 @@ impl Display for TlsConfig {
                 }
                 return write!(
                     f,
-                    "clients' CA cert file: {:?}, clients' CRL dir: {:?}, cipher suites: {:?}",
+                    "clients' CA cert file: {:?}, clients' CRL dir: {:?}, cipher suites: {:?}, TLS groups: {:?}",
                     self.clients_ca_cert_file.as_ref(),
                     self.clients_crl_dir.as_ref(),
-                    self.tls_cipher_suites.as_ref()
+                    self.tls_cipher_suites.as_ref(),
+                    self.tls_groups.as_ref()
                 );
             }
         }
@@ -122,13 +133,14 @@ impl Display for TlsConfig {
             if self.tls_cert_file.is_some() && self.tls_key_file.is_some() {
                 return write!(
                     f,
-                    "PEM cert: {:?}, key: {:?}, chain: {:?}, clients' CA cert file: {:?}, clients' CRL dir: {:?}, cipher suites: {:?}",
+                    "PEM cert: {:?}, key: {:?}, chain: {:?}, clients' CA cert file: {:?}, clients' CRL dir: {:?}, cipher suites: {:?}, TLS groups: {:?}",
                     self.tls_cert_file.as_ref(),
                     self.tls_key_file.as_ref(),
                     self.tls_chain_file.as_ref(),
                     self.clients_ca_cert_file.as_ref(),
                     self.clients_crl_dir.as_ref(),
-                    self.tls_cipher_suites.as_ref()
+                    self.tls_cipher_suites.as_ref(),
+                    self.tls_groups.as_ref()
                 );
             }
         }

@@ -94,6 +94,11 @@ pub struct HttpClientConfig {
     /// Example: "`TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256`"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cipher_suites: Option<String>,
+    /// Colon-separated TLS key-exchange groups offered to the server, in preference order
+    /// (OpenSSL groups list). Example: "`X25519MLKEM768:SecP256r1MLKEM768`".
+    /// Unset: OpenSSL defaults. An unknown group name makes client creation fail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tls_groups: Option<String>,
     /// Custom HTTP headers to add to every request.
     /// Each entry must be in `"Header-Name: value"` format (same as curl's `-H`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -117,6 +122,7 @@ impl Default for HttpClientConfig {
             cosmian_conf: None,
             proxy_params: None,
             cipher_suites: None,
+            tls_groups: None,
             custom_headers: None,
         }
     }
@@ -159,6 +165,8 @@ struct HttpClientConfigDeserHelper {
     proxy_params: Option<ProxyParams>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cipher_suites: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tls_groups: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     custom_headers: Option<Vec<String>>,
 }
@@ -217,6 +225,7 @@ impl<'de> Deserialize<'de> for HttpClientConfig {
             cosmian_conf: raw.cosmian_conf,
             proxy_params: raw.proxy_params,
             cipher_suites: raw.cipher_suites,
+            tls_groups: raw.tls_groups,
             custom_headers: raw.custom_headers,
         })
     }

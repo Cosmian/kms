@@ -391,6 +391,10 @@ fn configure_http(label: &str, http: &mut HttpClientConfig) -> CosmianResult<()>
         http.cipher_suites,
         "TLS cipher suites (colon-separated, e.g. TLS_AES_256_GCM_SHA384, leave empty for default)"
     );
+    prompt_optional!(
+        http.tls_groups,
+        "TLS key-exchange groups (colon-separated, e.g. X25519MLKEM768:SecP256r1MLKEM768, leave empty for default)"
+    );
 
     let add_headers = Confirm::new()
         .with_prompt("Add custom HTTP headers to every request?")

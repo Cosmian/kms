@@ -5,6 +5,8 @@ description: 'Create Playwright E2E tests for the KMS Web UI following project c
 
 # Playwright KMS Test Generator
 
+Every test set includes positive, negative and edge tests: see `.github/instructions/rust.instructions.md` § Positive, negative and edge tests.
+
 Create Playwright E2E tests for the KMS Web UI following the project's established conventions.
 
 ## When to Use

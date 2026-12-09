@@ -73,6 +73,17 @@ grep -rn "\.unwrap()\|\.expect(\|panic!\|todo!\|unimplemented!\|process::exit\|p
 | **Functional** | `crate/server/src/tests/<feature>_tests.rs` | `cargo test -p cosmian_kms_server <feature>_tests` | End-to-end operation through `KMS::` API; covers happy paths, error cases, format variants |
 | **Security/non-regression** | Same file as functional or a dedicated `_security.rs` | Same runner | Replay of every security invariant: enforcement, boundary values, restart monotonicity, invalid inputs |
 
+### Positive, negative and edge tests (mandatory)
+
+Every new or changed behavior (config setting, policy, operation, parser, flag, wire format) ships all three kinds, in the layer that owns it:
+
+- **Positive**: valid input is accepted and the observable result is asserted, not only the absence of an error.
+- **Negative**: invalid, forbidden or unauthorized input is rejected, and the test asserts the error kind or message. An unknown value, a value outside an allowlist and a denied caller each get one.
+- **Edge**: boundaries and malformed input: empty and absent versus empty, minimum, maximum and just past either, NUL bytes, wrong case, surrounding whitespace, duplicates, a list with several entries where any one must match.
+- A security enforcement point also needs the negative test that fails when the check is removed.
+- A test pair is not complete if only one side can fail: make the positive test use a value the negative test would reject, and vice versa.
+- When one kind is genuinely impossible, say why in the test module or the commit message; never omit it silently.
+
 ### Mandatory content per layer
 
 **Unit tests** (file: same file as the code, `#[cfg(test)]` submodule):

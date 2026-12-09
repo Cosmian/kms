@@ -17,6 +17,7 @@ use cosmian_kms_server_database::{
 };
 use cosmian_logger::{debug, warn};
 use ipnet::IpNet;
+use strum::VariantArray as _;
 
 use super::{KmipPolicyParams, TlsParams};
 use crate::{
@@ -1382,30 +1383,35 @@ fn build_hsm_instances(conf: &ClapConfig) -> Vec<HsmInstanceParams> {
 fn parse_kmip_policy(
     conf: &ClapConfig,
 ) -> KResult<(Option<String>, crate::config::KmipAllowlistsConfig)> {
-    let policy_id: Option<String> = conf
-        .kmip_policy
-        .policy_id
-        .as_deref()
-        .map(|raw| {
-            let normalized = raw.trim().to_ascii_uppercase();
-            if normalized == "DEFAULT" || normalized == "CUSTOM" {
-                Ok(normalized)
-            } else {
-                Err(KmsError::ServerError(format!(
-                    "Invalid kmip.policy_id: '{raw}'. Valid values are: DEFAULT, CUSTOM",
-                )))
-            }
-        })
-        .transpose()?;
+    use crate::config::KmipPolicyId;
 
-    // DEFAULT enforces the conservative allowlist; any other value uses the configured one.
-    let allowlists = if policy_id.as_deref() == Some("DEFAULT") {
-        crate::config::KmipAllowlistsConfig::conservative()
-    } else {
-        conf.kmip_policy.allowlists.clone()
+    let Some(raw) = conf.kmip_policy.policy_id.as_deref() else {
+        return Ok((None, conf.kmip_policy.allowlists.clone()));
+    };
+    let normalized = raw.trim().to_ascii_uppercase();
+    let Some(id) = KmipPolicyId::VARIANTS
+        .iter()
+        .copied()
+        .find(|v| v.as_str() == normalized)
+    else {
+        return Err(KmsError::ServerError(format!(
+            "Invalid kmip.policy_id: '{raw}'. Valid values are: {}",
+            KmipPolicyId::VARIANTS
+                .iter()
+                .map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
     };
 
-    Ok((policy_id, allowlists))
+    // DEFAULT and PQC enforce a built-in allowlist; CUSTOM uses the configured one.
+    let allowlists = match id {
+        KmipPolicyId::Default => crate::config::KmipAllowlistsConfig::conservative(),
+        KmipPolicyId::Pqc => crate::config::KmipAllowlistsConfig::pqc(),
+        KmipPolicyId::Custom => conf.kmip_policy.allowlists.clone(),
+    };
+
+    Ok((Some(normalized), allowlists))
 }
 
 /// Parse the `--default-unwrap-type` CLI list into a typed `Vec<ObjectType>`.
@@ -2416,5 +2422,37 @@ mod hsm_debug_tests {
         let debug = format!("{params:?} {params:#?}");
         assert!(!debug.contains("pin-secret"), "{debug}");
         assert!(debug.contains("[****]"), "{debug}");
+    }
+}
+
+#[cfg(test)]
+mod kmip_policy_id_tests {
+    use super::parse_kmip_policy;
+    use crate::config::ClapConfig;
+
+    fn conf(policy_id: &str) -> ClapConfig {
+        let mut conf = ClapConfig::default();
+        conf.kmip_policy.policy_id = Some(policy_id.to_owned());
+        conf
+    }
+
+    /// `PQC` selects the built-in post-quantum allowlists, whatever the case or padding.
+    #[test]
+    fn pqc_policy_id_is_normalized_and_selects_the_pqc_allowlists() {
+        let (id, allowlists) = parse_kmip_policy(&conf(" pqc ")).unwrap();
+        assert_eq!(id.as_deref(), Some("PQC"));
+        assert_eq!(
+            allowlists.aes_key_sizes,
+            Some(vec![crate::config::AesKeySize::Aes256])
+        );
+    }
+
+    /// An unknown policy id fails and names the valid values, including `PQC`.
+    #[test]
+    fn unknown_policy_id_is_rejected() {
+        let err = parse_kmip_policy(&conf("POST-QUANTUM"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("DEFAULT, CUSTOM, PQC"), "{err}");
     }
 }

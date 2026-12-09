@@ -13,6 +13,7 @@ Accepted values (case-insensitive):
 
 - `DEFAULT`: enforce the built-in conservative allowlists.
 - `CUSTOM`: enforce the allowlists you provide under `[kmip.allowlists]` (use with caution).
+- `PQC`: enforce the built-in post-quantum allowlists (no classical asymmetric keys, AES-256, SHA-384 and above). See [What the `PQC` policy enforces](#what-the-pqc-policy-enforces).
 
 ![KMIP algorithm policy: policy_id selects the allowlists applied to each request](diagrams/kmip_policy_overview.svg)
 
@@ -55,7 +56,7 @@ It constrains KMIP requests by validating their declared cryptographic parameter
 
 In particular, it allowlists:
 
-- Cryptographic algorithms (all builds): `AES`, `RSA`, `ECDSA`, `ECDH`, `EC`, `HMACSHA256`, `HMACSHA384`, `HMACSHA512`, `Ed25519`, `MLKEM_512`, `MLKEM_768`, `MLKEM_1024`, `X25519MLKEM768`, `MLDSA_44`, `MLDSA_65`, `MLDSA_87`
+- Cryptographic algorithms (all builds): `AES`, `RSA`, `ECDSA`, `ECDH`, `EC`, `HMACSHA256`, `HMACSHA384`, `HMACSHA512`, `Ed25519`, `MLKEM_512`, `MLKEM_768`, `MLKEM_1024`, `X25519MLKEM768`, `MLDSA_44`, `MLDSA_65`, `MLDSA_87`, and the twelve SLH-DSA parameter sets (`SLHDSA_SHA2_128s` to `SLHDSA_SHAKE_256f`)
 - Cryptographic algorithms (non-FIPS builds only): `ChaCha20Poly1305`, `SHAKE128`, `SHAKE256`, `ConfigurableKEM`, `X448MLKEM1024`
 - Hash functions: `SHA256`, `SHA384`, `SHA512`, `SHA3256`, `SHA3384`, `SHA3512`
 - Signature algorithms: `SHA256WithRSAEncryption`, `SHA384WithRSAEncryption`, `SHA512WithRSAEncryption`, `RSASSAPSS`, `ECDSAWithSHA256`, `ECDSAWithSHA384`, `ECDSAWithSHA512`
@@ -75,6 +76,25 @@ It also enforces key-size constraints:
 Baseline constraints (independent from the allowlists):
 
 - RSA keys smaller than 2048 bits are always rejected when the policy layer is enabled.
+
+## What the `PQC` policy enforces
+
+The `PQC` policy is a strict post-quantum allowlist. It refuses classical asymmetric keys (RSA, EC, ECDSA, ECDH,
+Ed25519), AES keys below 256 bits and hashes below SHA-384. Like `DEFAULT`, it is enforced on every use,
+not only at creation: **stored RSA, EC and AES-128 keys are refused** while it is active, so migrate or
+re-wrap them before enabling it (see [Migrating to post-quantum cryptography](../../use_cases/pqc_migration.md)).
+Any `[kmip.allowlists]` values in the configuration file are ignored.
+
+NIST category 1 parameter sets (ML-KEM-512, ML-DSA-44, SLH-DSA-128) are excluded to match the AES-256 and SHA-384 level.
+
+- Cryptographic algorithms (all builds): `AES`, `HMACSHA384`, `HMACSHA512`, `MLKEM_768`, `MLKEM_1024`, `X25519MLKEM768`, `MLDSA_65`, `MLDSA_87`, `SLHDSA_SHA2_192s`, `SLHDSA_SHA2_192f`, `SLHDSA_SHA2_256s`, `SLHDSA_SHA2_256f`, `SLHDSA_SHAKE_192s`, `SLHDSA_SHAKE_192f`, `SLHDSA_SHAKE_256s`, `SLHDSA_SHAKE_256f`
+- Cryptographic algorithms (non-FIPS builds only): `X448MLKEM1024`. `ConfigurableKEM` keys are refused: a key with only a classical component carries no ML-KEM algorithm to check
+- Hash functions: `SHA384`, `SHA512`, `SHA3384`, `SHA3512`
+- Signature algorithms: none (every KMIP digital signature algorithm is RSA, ECDSA or DSA)
+- Curves: `P256`, `P384`, `P521`, `CURVE25519`, `CURVE448` (needed by the hybrid KEM components; standalone EC keys are refused by the algorithm allowlist)
+- Block cipher modes: `GCM`, `CCM`, `CMAC`, `XTS`, `NISTKeyWrap`, `AESKeyWrapPadding`, `GCMSIV`
+- AES key sizes: `256`
+- Padding methods, RSA key sizes, MGF hashes, mask generators: none
 
 ## Custom allowlists (`CUSTOM`)
 
