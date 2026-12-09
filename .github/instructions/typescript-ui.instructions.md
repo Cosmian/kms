@@ -6,6 +6,8 @@ applyTo: 'ui/src/**/*.{ts,tsx}'
 
 # Web UI conventions
 
+Every UI feature ships positive, negative and edge tests: see `.github/instructions/rust.instructions.md` § Positive, negative and edge tests.
+
 ## Stack
 
 - **React 19** with functional components and hooks only (no class components).

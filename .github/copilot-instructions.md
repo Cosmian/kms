@@ -88,6 +88,7 @@ No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds Open
 - Minimal, focused commits — never refactor unrelated code alongside a bug fix.
 - Randomness: every random byte comes from `KmsRng`; the root `clippy.toml` bans all other entropy sources and the ban is never suppressed — see `.github/instructions/rust.instructions.md` § Randomness.
 - Regression test: every bug fix ships a test that fails before the fix (or the commit message says why not).
+- Positive, negative and edge tests: every new or changed behavior ships a positive test (valid input accepted), a negative test (invalid or forbidden input rejected with the expected error) and edge tests (empty, boundary, malformed, NUL, wrong case, absent versus empty) — see `.github/instructions/rust.instructions.md` § Positive, negative and edge tests.
 - CLI tests: no clap action (subcommand, flag, accepted value or default) is added or changed without Rust integration tests that run the `ckms` binary in `crate/clients/ckms/src/tests/`, committed with the action — see `.github/instructions/rust-cli.instructions.md` § Mandatory and `/ckms-subcommand-test`.
 - SQL: follow the [SQL placement rules and exceptions](instructions/rust-database.instructions.md#sql-statements-live-in-sql-files).
 - Secrets: compare in constant time, keep in `Zeroizing`, never log — see `.github/instructions/rust-security.instructions.md`.
