@@ -2359,3 +2359,35 @@ mod hsm_debug_tests {
         assert!(debug.contains("[****]"), "{debug}");
     }
 }
+
+#[cfg(test)]
+mod kmip_policy_id_tests {
+    use super::parse_kmip_policy;
+    use crate::config::ClapConfig;
+
+    fn conf(policy_id: &str) -> ClapConfig {
+        let mut conf = ClapConfig::default();
+        conf.kmip_policy.policy_id = Some(policy_id.to_owned());
+        conf
+    }
+
+    /// `PQC` selects the built-in post-quantum allowlists, whatever the case or padding.
+    #[test]
+    fn pqc_policy_id_is_normalized_and_selects_the_pqc_allowlists() {
+        let (id, allowlists) = parse_kmip_policy(&conf(" pqc ")).unwrap();
+        assert_eq!(id.as_deref(), Some("PQC"));
+        assert_eq!(
+            allowlists.aes_key_sizes,
+            Some(vec![crate::config::AesKeySize::Aes256])
+        );
+    }
+
+    /// An unknown policy id fails and names the valid values, including `PQC`.
+    #[test]
+    fn unknown_policy_id_is_rejected() {
+        let err = parse_kmip_policy(&conf("POST-QUANTUM"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("DEFAULT, CUSTOM, PQC"), "{err}");
+    }
+}

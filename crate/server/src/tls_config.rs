@@ -499,4 +499,31 @@ pub(crate) mod tests {
     fn unknown_tls_group_is_rejected_when_building_the_acceptor() {
         assert!(acceptor_with_groups("NotAGroup").is_err());
     }
+
+    #[test]
+    fn tls_groups_list_with_a_nul_byte_is_rejected() {
+        assert!(acceptor_with_groups("SecP256r1MLKEM768\0X25519MLKEM768").is_err());
+    }
+
+    /// Whether a client offering one group of a multi-group server list completes a handshake.
+    fn listed_group_handshake() -> TestResult<bool> {
+        let acceptor = acceptor_with_groups("X25519MLKEM768:SecP256r1MLKEM768")?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        thread::spawn(move || {
+            for stream in listener.incoming().take(1).flatten() {
+                if let Ok(mut tls) = acceptor.accept(stream) {
+                    drop(tls.write_all(b"ok"));
+                    drop(tls.shutdown());
+                }
+            }
+        });
+        handshake_succeeds(addr, "SecP256r1MLKEM768")
+    }
+
+    /// A list naming several groups accepts a client offering any one of them.
+    #[test]
+    fn tls_groups_list_accepts_any_listed_group() {
+        assert!(listed_group_handshake().unwrap());
+    }
 }

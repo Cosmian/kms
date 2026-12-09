@@ -202,3 +202,47 @@ fn pqc_policy_denies_a_classical_only_configurable_kem() {
         (Some(RecommendedCurve::P256), None),
     ));
 }
+
+/// Over a real `PQC` server, classical key creation is refused with a policy error while the
+/// AES-256 control request is accepted.
+#[cfg(feature = "non-fips")]
+#[actix_web::test]
+async fn pqc_preset_denies_rsa_and_aes_128_creation_over_the_wire() {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::{
+        CreateKeyPairResponse, CreateResponse,
+    };
+
+    use crate::tests::test_utils::{https_clap_config_opts, post_2_1, test_app_with_clap_config};
+
+    let mut conf = https_clap_config_opts(None);
+    conf.kmip_policy.policy_id = Some("PQC".to_owned());
+    let app = Box::pin(test_app_with_clap_config(conf)).await;
+
+    let rsa = create_rsa_key_pair_request(VENDOR_ID_COSMIAN, None, ["t"], 4096, false, None)
+        .expect("RSA key pair request should build");
+    let err = post_2_1::<_, _, CreateKeyPairResponse, _>(&app, &rsa)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("Constraint_Violation"),
+        "RSA under PQC: {err:?}"
+    );
+
+    let Operation::Create(aes_128) = create_aes(128) else {
+        panic!("create_aes builds a Create");
+    };
+    let err = post_2_1::<_, _, CreateResponse, _>(&app, &*aes_128)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("Constraint_Violation"),
+        "AES-128 under PQC: {err:?}"
+    );
+
+    let Operation::Create(aes_256) = create_aes(256) else {
+        panic!("create_aes builds a Create");
+    };
+    post_2_1::<_, _, CreateResponse, _>(&app, &*aes_256)
+        .await
+        .expect("AES-256 is accepted by PQC");
+}
