@@ -1,35 +1,11 @@
 use std::{io::Write as _, sync::Arc};
 
 use cosmian_kms_server::{
-    config::{
-        ClapConfig, OpenTelemetryConfig, ServerParams, secret_flags_on_command_line,
-        wizard::run_configure_wizard,
-    },
-    core::KMS,
-    openssl_providers::{cpu_features_info, safe_openssl_version_info},
+    config::{ClapConfig, ServerParams, wizard::run_configure_wizard},
     result::{KResult, KResultHelper},
 };
-use cosmian_logger::{TelemetryConfig, TracingConfig, info, tracing_init, warn};
+use cosmian_logger::info;
 use dotenvy::dotenv;
-
-/// Get the default `RUST_LOG` configuration if not set
-fn get_default_rust_log() -> String {
-    "info,cosmian=info,cosmian_kms_server=info,actix_web=info".to_owned()
-}
-
-/// Get the appropriate `rust_log` value, preferring config over environment
-fn get_effective_rust_log(config_rust_log: Option<String>, info_only: bool) -> Option<String> {
-    if info_only {
-        Some("info".to_owned())
-    } else {
-        config_rust_log.or_else(|| {
-            // Only fall back to environment or default if not in config
-            std::env::var("RUST_LOG")
-                .ok()
-                .or_else(|| Some(get_default_rust_log()))
-        })
-    }
-}
 
 /// The main entry point of the program.
 ///
@@ -150,117 +126,11 @@ async fn run() -> KResult<()> {
         return Ok(());
     }
 
-    let info_only = clap_config.info;
-
-    // Reject plaintext OTLP endpoints unless explicitly allowed
-    if let Some(url) = &clap_config.logging.otlp {
-        let otel_config = Some(OpenTelemetryConfig {
-            otlp_url: Some(url.clone()),
-            otlp_allow_insecure: clap_config.logging.otlp_allow_insecure,
-            enable_metering: clap_config.logging.enable_metering,
-            environment: clap_config.logging.environment.clone(),
-        });
-        KMS::validate_otlp_url(url, &otel_config)?;
-    }
-
-    // ── Pre-validate rolling log directory ──────────────────────────────────
-    // tracing-appender panics if the directory is not writable.  Gracefully
-    // disable file logging when the configured path cannot be used.
-    let log_to_file = clap_config
-        .logging
-        .rolling_log_target()
-        .and_then(|(dir, name)| {
-            // Attempt to create the directory hierarchy.
-            if let Err(e) = std::fs::create_dir_all(&dir) {
-                eprintln!(
-                    "WARNING: Cannot create rolling log directory '{}': {e}. \
-                     File logging disabled. Use --rolling-log-dir or KMS_ROLLING_LOG_DIR \
-                     to specify an alternative writable path.",
-                    dir.display()
-                );
-                return None;
-            }
-            // Verify write access by creating and removing a temporary probe file.
-            let probe = dir.join(".cosmian_kms_write_probe");
-            match std::fs::File::create(&probe) {
-                Ok(file) => {
-                    drop(file);
-                    std::fs::remove_file(&probe).ok();
-                }
-                Err(e) => {
-                    eprintln!(
-                        "WARNING: Rolling log directory '{}' is not writable: {e}. \
-                         File logging disabled. Use --rolling-log-dir or KMS_ROLLING_LOG_DIR \
-                         to specify an alternative writable path.",
-                        dir.display()
-                    );
-                    return None;
-                }
-            }
-            Some((dir, name))
-        });
-
-    // Initialize the tracing system
-    let _otel_guard = tracing_init(&TracingConfig {
-        service_name: "cosmian_kms".to_owned(),
-        otlp: clap_config
-            .logging
-            .otlp
-            .as_ref()
-            .map(|url| TelemetryConfig {
-                version: option_env!("CARGO_PKG_VERSION").map(String::from),
-                environment: clap_config.logging.environment.clone(),
-                otlp_url: url.to_owned(),
-                enable_metering: clap_config.logging.enable_metering,
-            }),
-        no_log_to_stdout: clap_config.logging.quiet,
-        #[cfg(not(target_os = "windows"))]
-        log_to_syslog: clap_config.logging.log_to_syslog,
-        // Use safe rust_log configuration without environment variable setting
-        rust_log: get_effective_rust_log(clap_config.logging.rust_log.clone(), info_only),
-        log_to_file,
-        with_ansi_colors: clap_config.logging.ansi_colors,
-    });
-
-    let (ossl_version, ossl_dir, ossl_number) = safe_openssl_version_info();
-    if ossl_number == 0 {
-        tracing::error!(
-            "OpenSSL does not appear to be available (version number is 0). \
-             Please verify that OpenSSL is correctly installed and accessible."
-        );
-        return Err(cosmian_kms_server::error::KmsError::ServerError(
-            "OpenSSL is not available – cannot start the KMS server".to_owned(),
-        ));
-    }
-    info!(
-        "Starting Cosmian KMS server version {}",
-        env!("CARGO_PKG_VERSION")
-    );
-    info!("OpenSSL version: {ossl_version}, in {ossl_dir}, number: {ossl_number:x}");
-    info!("{}", cpu_features_info());
-
-    // Secrets given as flags are visible in the process list: the flag names are logged, never
-    // their values.
-    for flag in secret_flags_on_command_line(std::env::args_os()) {
-        warn!(
-            "secret passed on the command line via {flag}: it is visible in the process list; \
-             use the KMS_* environment variable or the config file"
-        );
-    }
-
-    // For an explanation of OpenSSL providers,
-    //  https://docs.openssl.org/3.1/man7/crypto/#openssl-providers
-
-    // Load the appropriate OpenSSL provider based on FIPS mode and OpenSSL version
-    cosmian_kms_server::openssl_providers::init_openssl_providers()
-        .context("unable to load the required OpenSSL provider")?;
-
-    // Instantiate a config object using the env variables and the args of the binary
-    info!("Command line / file config: {clap_config:#?}");
+    let _logging_guards = cosmian_kms_server::startup::init_logging_and_crypto(&clap_config)?;
 
     // --info is a lightweight probe: log the configuration then exit without
     // initialising the database, workspace directories etc.
-    if info_only {
+    if clap_config.info {
         info!("Server started with --info. Exiting");
         return Ok(());
     }

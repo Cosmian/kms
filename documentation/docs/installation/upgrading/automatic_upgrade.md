@@ -13,6 +13,8 @@
 | SQLite, PostgreSQL and MySQL/MariaDB backups | Redis with Findex (*non-FIPS only*): back up Redis yourself and pass `--skip-db-backup` |
 | One node | Several nodes on one shared database: stop every node first |
 
+On Windows, run the new installer over the existing installation; see [Silent install, upgrade and uninstall](../installation_getting_started.md#silent-install-upgrade-and-uninstall).
+
 Preconditions, all checked before anything is changed:
 
 - You run `/usr/sbin/cosmian_kms upgrade` as root, from the installed binary, and its version equals the installed package version.

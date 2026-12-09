@@ -81,8 +81,8 @@
     <text class="t" x="54" y="327.5">Default path</text>
     <text class="s" x="54" y="343.5">/etc/cosmian/kms.toml</text>
     <text class="s" x="54" y="359.5">(Linux, macOS)</text>
-    <text class="s" x="54" y="375.5">C:\ProgramData\Cosmian\kms.toml</text>
-    <text class="s" x="54" y="391.5">(Windows)</text>
+    <text class="s" x="54" y="375.5">&lt;install dir&gt;\kms.toml</text>
+    <text class="s" x="54" y="391.5">(Windows, in Program Files)</text>
     <rect x="330" y="209" width="170" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
     <rect x="330" y="209" width="170" height="4" fill="#f14611" clip-path="url(#c4)"/>
     <use href="#i-kms" x="342" y="247" width="20" height="20"/>

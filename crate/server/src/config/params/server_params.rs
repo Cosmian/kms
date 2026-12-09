@@ -766,7 +766,7 @@ impl ServerParams {
         let ui_index_html_folder: PathBuf = conf.ui_config.get_ui_index_html_folder().into();
         debug!("{ui_index_html_folder:#?}");
 
-        // On Windows, some configs may still carry the Linux default path. Fallback to LOCALAPPDATA default.
+        // On Windows, some configs may still carry the Linux default path. Fallback to the install directory default.
         #[cfg(target_os = "windows")]
         {
             use crate::config::get_default_ui_dist_path;

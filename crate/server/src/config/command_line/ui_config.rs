@@ -17,10 +17,10 @@ pub fn get_default_ui_dist_path() -> String {
     {
         return path.to_string_lossy().into_owned();
     }
-    std::env::var("LOCALAPPDATA").map_or_else(
-        |_| String::from("C:\\ProgramData\\cosmian\\ui"),
-        |localappdata| format!("{localappdata}\\Cosmian KMS Server\\ui"),
-    )
+    super::clap_config::windows_install_dir()
+        .join("ui")
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[cfg(target_os = "linux")]

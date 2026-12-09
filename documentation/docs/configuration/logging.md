@@ -60,6 +60,9 @@ On Linux, logs can be redirected to syslog instead of stdout by setting:
 - the `--log-to-syslog` command line argument,
 - the `KMS_LOG_TO_SYSLOG` environment variable set to `true`.
 
+On Windows, `log_to_syslog` is ignored and the server logs a warning when it is set: logs go to the
+console and to the rolling log files.
+
 ---
 
 ## Rolling log files
@@ -71,7 +74,7 @@ logs can be read from a file instead of `journalctl` or `docker logs`. Files are
 | Platform | Default directory                                        |
 | -------- | ------------------------------------------------------- |
 | Linux    | `/var/log/cosmian` (the `LogsDirectory` of the systemd service) |
-| Windows  | `%LOCALAPPDATA%\\Cosmian KMS Server`                    |
+| Windows  | `%LOCALAPPDATA%\Cosmian KMS Server`                     |
 | macOS    | `~/Library/Logs/`                                       |
 
 To disable file logging, set `rolling_log_dir` to an empty string (`--rolling-log-dir ""`,
@@ -81,23 +84,25 @@ command line arguments and environment variables are ignored: on a packaged inst
 `rolling_log_dir = ""` in the `[logging]` section.
 
 The server does not rotate away old files: remove or archive them with your usual log
-management (for example `logrotate`).
+management (for example `logrotate` on Linux). On Windows, delete old files with a scheduled
+task, for example
+`Get-ChildItem 'C:\Program Files\Cosmian KMS Server\logs' -Filter 'kms.*' | Where-Object LastWriteTime -lt (Get-Date).AddDays(-30) | Remove-Item`.
 
 > **Warning (Windows):** The server does **not** expand Windows environment variables
 > such as `%LOCALAPPDATA%` in configuration files. If you override `rolling_log_dir`
 > in `kms.toml`, you must use the fully-expanded path, for example:
 >
 > ```toml
-> rolling_log_dir = "C:\\\\Users\\\\<username>\\\\AppData\\\\Local\\\\Cosmian KMS Server"
+> rolling_log_dir = 'C:\Users\<username>\AppData\Local\Cosmian KMS Server'
 > ```
 >
-> When `rolling_log_dir` is not set, the server resolves the `LOCALAPPDATA`
-> environment variable at runtime and defaults to
-> `C:\\Users\\<username>\\AppData\\Local\\Cosmian KMS Server`.
-> When running as a Windows service under LocalSystem, the variable may not be set;
-> the server then falls back to `C:\\ProgramData\\Cosmian KMS Server`.
+> When `rolling_log_dir` is not set, the server writes to `%LOCALAPPDATA%\Cosmian KMS Server` of the
+> account that runs it, for example `C:\Users\<username>\AppData\Local\Cosmian KMS Server`.
+> A service running as LocalSystem therefore writes to
+> `C:\Windows\System32\config\systemprofile\AppData\Local\Cosmian KMS Server`.
+> `C:\ProgramData\Cosmian KMS Server` is used only when `LOCALAPPDATA` is not set.
 > The Windows installer sets `rolling_log_dir` in `kms.toml`, so the installed service writes to
-> `C:\\Program Files\\Cosmian KMS Server\\logs`.
+> `C:\Program Files\Cosmian KMS Server\logs`.
 >
 > **Note (macOS):** The server defaults to `~/Library/Logs/` which is the standard
 > per-user log directory on macOS and is writable without root. If you run the server
