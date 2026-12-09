@@ -341,8 +341,6 @@ or CLI flags:
 
 | Parameter | CLI flag | Default | Description |
 |---|---|---|---|
-| `object_cache_max_size` | `--cache-max-size` | 1000 | Max entries in ObjectCache before LRU eviction |
-| `object_cache_max_age` | `--cache-max-age` | 15 s | Time-to-idle: entry evicted after this idle period (seconds) |
 | `unwrapped_cache_max_size` | `--unwrapped-cache-max-size` | 1000 | Max entries in UnwrappedCache |
 | `unwrapped_cache_max_age` | `--unwrapped-cache-max-age` | 15 min | Time-to-idle for UnwrappedCache entries (minutes) |
 | `unwrapped_cache_max_ttl` | `--unwrapped-cache-max-ttl` | *(none)* | **Absolute** time-to-live ceiling (minutes). When set, every entry is evicted at `min(TTI, TTL)` regardless of access frequency. See [Security considerations](#security-considerations). |
@@ -443,9 +441,7 @@ When disabled:
 > RSA KEK on a modern server, this is typically 0.5–2 ms per call. For
 > symmetric KEKs (AES-256 key-wrap), the overhead is under 0.1 ms.
 
-The `ObjectCache` can be configured to very short TTI or very small capacity to
-reduce wrapped-object retention, but it cannot be disabled via a flag — set
-`--cache-max-age 1 --cache-max-size 1` to minimise its footprint if needed.
+The `ObjectCache` has no setting of its own: it uses the `unwrapped_cache_max_size`, `unwrapped_cache_max_age` and `unwrapped_cache_max_ttl` values, and `disable_unwrapped_cache` does not disable it. Lower those values to shorten the retention of wrapped objects.
 
 ## HSM slot caches
 
