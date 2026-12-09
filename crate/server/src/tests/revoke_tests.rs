@@ -658,3 +658,72 @@ async fn test_revoke_unknown_uid_returns_object_not_found() -> KResult<()> {
     );
     Ok(())
 }
+
+// ── Section F: Destroy by tags ────────────────────────────────────────────────
+
+/// Destroy a key pair referenced by its shared tags: the cascade from the private key already
+/// destroys the public key, which the tags also match. It must not fail with `Object_Destroyed`.
+#[tokio::test]
+async fn test_destroy_key_pair_by_tags_succeeds() -> KResult<()> {
+    let app = test_utils::setup_app(None).await;
+    let tag = format!("destroy-by-tags-{}", uuid::Uuid::new_v4());
+    let req = create_ec_key_pair_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        [tag.as_str()],
+        RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
+        false,
+        None,
+    )?;
+    let pair: CreateKeyPairResponse = test_utils::post_2_1(&app, req).await?;
+    let private_uid = pair.private_key_unique_identifier.to_string();
+    let public_uid = pair.public_key_unique_identifier.to_string();
+    let tags_handle = serde_json::to_string(&[tag])?;
+
+    let _revoked: RevokeResponse = test_utils::post_2_1(
+        &app,
+        Revoke {
+            unique_identifier: Some(UniqueIdentifier::TextString(tags_handle.clone())),
+            revocation_reason: RevocationReason {
+                revocation_reason_code: RevocationReasonCode::CessationOfOperation,
+                revocation_message: None,
+            },
+            compromise_occurrence_date: None,
+            cascade: true,
+        },
+    )
+    .await?;
+    let _destroyed: DestroyResponse = test_utils::post_2_1(
+        &app,
+        Destroy {
+            unique_identifier: Some(UniqueIdentifier::TextString(tags_handle.clone())),
+            remove: false,
+            cascade: true,
+            expected_object_type: None,
+        },
+    )
+    .await?;
+
+    assert_eq!(get_state(&app, &private_uid).await?, Some(State::Destroyed));
+    assert_eq!(get_state(&app, &public_uid).await?, Some(State::Destroyed));
+
+    // Destroying again finds only destroyed objects: still an error.
+    let again: KResult<DestroyResponse> = test_utils::post_2_1(
+        &app,
+        Destroy {
+            unique_identifier: Some(UniqueIdentifier::TextString(tags_handle)),
+            remove: false,
+            cascade: true,
+            expected_object_type: None,
+        },
+    )
+    .await;
+    assert!(
+        again
+            .unwrap_err()
+            .to_string()
+            .contains(&ErrorReason::Object_Destroyed.to_string())
+    );
+    Ok(())
+}
