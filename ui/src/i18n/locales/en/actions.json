@@ -1,4 +1,10 @@
 {
+    "validityDates": {
+        "activationDate": "Activation Date",
+        "activationDateHelp": "Optional. Leave empty to activate the object at creation. A future date creates it in the Pre-Active state until that date.",
+        "deactivationDate": "Deactivation Date",
+        "deactivationDateHelp": "Optional. Once this date has passed, the object is Deactivated and can no longer protect data."
+    },
     "attribute": {
         "activation_date": "Activation Date",
         "deactivation_date": "Deactivation Date",

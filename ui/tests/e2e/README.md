@@ -63,6 +63,8 @@ graph LR
 
 Also covers Activate of a Pre-Active key, from the Activate page and from the Locate results table.
 
+Also creates a key with a future Activation Date picked in the create form (it is stored Pre-Active, so Activate then succeeds).
+
 ### symmetric-encrypt-decrypt
 
 ```mermaid

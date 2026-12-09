@@ -1,4 +1,10 @@
 {
+    "validityDates": {
+        "activationDate": "Date d'activation",
+        "activationDateHelp": "Facultatif. Laissez vide pour activer l'objet dès sa création. Une date future crée l'objet à l'état Pre-Active jusqu'à cette date.",
+        "deactivationDate": "Date de désactivation",
+        "deactivationDateHelp": "Facultatif. Une fois cette date passée, l'objet est Deactivated et ne peut plus protéger de données."
+    },
     "attribute": {
         "activation_date": "Date d'activation",
         "deactivation_date": "Date de désactivation",

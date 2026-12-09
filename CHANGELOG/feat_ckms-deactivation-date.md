@@ -4,6 +4,9 @@
 - Add `ckms attributes set|modify|delete --deactivation-date <unix-seconds>` to set the KMIP Deactivation Date of an object. Once the date has passed the object becomes Deactivated and can no longer protect data (KMIP 2.1 §4.57).
 - Add `--activation-date <unix-seconds>` and `--deactivation-date <unix-seconds>` to the object creation commands: `sym|rsa|ec|pqc|pgp|fpe keys create`, `cc keys create-master-key-pair|create-user-key`, `secret-data create` and `opaque-object create`. A future activation date creates the object Pre-Active; a past deactivation date creates it Deactivated. They also apply when the object is created from supplied bytes (`--bytes-b64`, `--value`, `opaque-object`), where the activation date used to be forced to the creation time.
 
+### Web UI
+- Add optional Activation Date and Deactivation Date pickers to the create forms of symmetric, RSA, EC, PQC, PGP and FPE keys, Covercrypt master and user keys, secret data and opaque objects, matching the new `ckms` creation options.
+
 ## Bug Fixes
 
 ### HSM

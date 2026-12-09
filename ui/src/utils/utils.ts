@@ -1,3 +1,5 @@
+import type { Dayjs } from "dayjs";
+
 export type AuthMethod = "None" | "JWT" | "CERT" | "AUTH_VERIFIER" | "AUTH_VERIFIER_SAML" | "SPIFFE" | undefined;
 
 /** Root of the Cosmian docs site (not the KMS-specific book — see `docsUrl`). */
@@ -360,3 +362,14 @@ export const getObjectLabel = (type: ObjectType): string => {
             return "object";
     }
 };
+
+/**
+ * Builds the `options` object of the WASM `create_*_ttlv_request` exports from a create form:
+ * wrapping key id and optional activation / deactivation dates, as Unix seconds (UTC).
+ * A missing date keeps the server default (activation = creation time, no deactivation).
+ */
+export const toCreateOptions = (values: { wrappingKeyId?: string; activationDate?: Dayjs | null; deactivationDate?: Dayjs | null }) => ({
+    wrap_key_id: values.wrappingKeyId,
+    activation_date: values.activationDate ? values.activationDate.unix() : undefined,
+    deactivation_date: values.deactivationDate ? values.deactivationDate.unix() : undefined,
+});

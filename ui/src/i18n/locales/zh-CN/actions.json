@@ -1,4 +1,10 @@
 {
+    "validityDates": {
+        "activationDate": "激活日期",
+        "activationDateHelp": "可选。留空则在创建时立即激活。将来的日期会使对象保持预激活（Pre-Active）状态，直到该日期。",
+        "deactivationDate": "停用日期",
+        "deactivationDateHelp": "可选。该日期过后，对象将变为已停用（Deactivated）状态，不再能保护数据。"
+    },
     "attribute": {
         "activation_date": "激活日期",
         "deactivation_date": "停用日期",

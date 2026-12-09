@@ -1,11 +1,13 @@
 import { Button, Card, Checkbox, Form, Input, Select, Space } from "antd";
 import React, { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { sendKmipRequest } from "../../utils/utils";
+import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
 import { create_secret_data_ttlv_request, parse_create_ttlv_response, parse_import_ttlv_response } from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import KeyIdInput from "../../components/common/KeyIdInput";
+import type { Dayjs } from "dayjs";
+import ValidityDateFields from "../../components/common/ValidityDateFields";
 
 interface SecretDataCreateFormData {
     secretId?: string;
@@ -14,6 +16,8 @@ interface SecretDataCreateFormData {
     tags: string[];
     sensitive: boolean;
     wrappingKeyId?: string;
+    activationDate?: Dayjs;
+    deactivationDate?: Dayjs;
 }
 
 type CreateResponse = {
@@ -45,7 +49,7 @@ const SecretDataCreateForm: React.FC = () => {
                 values.secretId,
                 values.tags,
                 values.sensitive,
-                values.wrappingKeyId,
+                toCreateOptions(values),
             );
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
@@ -125,6 +129,7 @@ const SecretDataCreateForm: React.FC = () => {
                         <Form.Item name="sensitive" valuePropName="checked" help={t("secretDataCreate.sensitiveHelp")}>
                             <Checkbox>{t("secretDataCreate.sensitive")}</Checkbox>
                         </Form.Item>
+                        <ValidityDateFields />
                     </Card>
 
                     <Form.Item>

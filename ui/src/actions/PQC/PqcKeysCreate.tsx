@@ -2,10 +2,12 @@ import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Spac
 import React, { useMemo } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useBranding } from "../../contexts/useBranding";
-import { sendKmipRequest } from "../../utils/utils";
+import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
+import type { Dayjs } from "dayjs";
+import ValidityDateFields from "../../components/common/ValidityDateFields";
 
 interface PqcKeyCreateFormData {
     algorithm: string;
@@ -14,6 +16,8 @@ interface PqcKeyCreateFormData {
     enrollKeyset: boolean;
     rotateInterval?: number;
     rotateOffset?: number;
+    activationDate?: Dayjs;
+    deactivationDate?: Dayjs;
 }
 
 type CreateKeyPairResponse = {
@@ -39,7 +43,7 @@ const PqcKeysCreateForm: React.FC = () => {
 
     const onFinish = async (values: PqcKeyCreateFormData) => {
         await execute(async () => {
-            const request = wasm.create_pqc_key_pair_ttlv_request(values.tags, values.algorithm, values.sensitive);
+            const request = wasm.create_pqc_key_pair_ttlv_request(values.tags, values.algorithm, values.sensitive, toCreateOptions(values));
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const result: CreateKeyPairResponse = await wasm.parse_create_keypair_ttlv_response(result_str);
@@ -121,6 +125,7 @@ const PqcKeysCreateForm: React.FC = () => {
                         <Form.Item name="sensitive" valuePropName="checked" help={t("pqcKeysCreate.sensitiveHelp")}>
                             <Checkbox>{t("pqcKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
+                        <ValidityDateFields />
 
                         <Divider orientation="left" plain>
                             {t("pqcKeysCreate.rotationPolicy")}

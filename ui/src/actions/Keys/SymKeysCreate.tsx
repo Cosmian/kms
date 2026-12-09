@@ -1,10 +1,12 @@
 import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Space } from "antd";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { sendKmipRequest } from "../../utils/utils";
+import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
+import type { Dayjs } from "dayjs";
+import ValidityDateFields from "../../components/common/ValidityDateFields";
 
 interface SymKeyCreateFormData {
     keyId?: string;
@@ -17,6 +19,8 @@ interface SymKeyCreateFormData {
     enrollKeyset: boolean;
     rotateInterval?: number;
     rotateOffset?: number;
+    activationDate?: Dayjs;
+    deactivationDate?: Dayjs;
 }
 
 type CreateResponse = {
@@ -47,8 +51,8 @@ const SymKeyCreateForm: React.FC = () => {
                 values.numberOfBits,
                 values.algorithm,
                 values.sensitive,
-                values.wrappingKeyId,
                 values.bytesB64,
+                toCreateOptions(values),
             );
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
@@ -139,6 +143,7 @@ const SymKeyCreateForm: React.FC = () => {
                         <Form.Item name="sensitive" valuePropName="checked" help={t("symKeysCreate.sensitiveHelp")}>
                             <Checkbox>{t("symKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
+                        <ValidityDateFields />
 
                         <Divider orientation="left" plain>
                             {t("symKeysCreate.rotationPolicy")}

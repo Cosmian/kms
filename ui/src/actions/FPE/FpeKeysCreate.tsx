@@ -2,13 +2,17 @@ import { Button, Card, Checkbox, Form, Input, Select, Space } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { useActionState } from "../../hooks/useActionState";
-import { sendKmipRequest } from "../../utils/utils";
+import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
+import type { Dayjs } from "dayjs";
+import ValidityDateFields from "../../components/common/ValidityDateFields";
 
 interface FpeKeyCreateFormData {
     keyId?: string;
     tags: string[];
     sensitive: boolean;
+    activationDate?: Dayjs;
+    deactivationDate?: Dayjs;
 }
 
 type CreateResponse = {
@@ -25,12 +29,17 @@ const FpeKeyCreateForm: React.FC = () => {
         execute(async () => {
             try {
                 const w = wasm as unknown as {
-                    create_fpe_key_ttlv_request?: (keyId: string | undefined, tags: string[], sensitive: boolean) => object;
+                    create_fpe_key_ttlv_request?: (
+                        keyId: string | undefined,
+                        tags: string[],
+                        sensitive: boolean,
+                        options?: object,
+                    ) => object;
                 };
                 if (!w.create_fpe_key_ttlv_request) {
                     return `${t("common:errorPrefix")}${t("fpeKeysCreate.wasmUnavailable")}`;
                 }
-                const request = w.create_fpe_key_ttlv_request(values.keyId, values.tags, values.sensitive);
+                const request = w.create_fpe_key_ttlv_request(values.keyId, values.tags, values.sensitive, toCreateOptions(values));
                 const result_str = await sendKmipRequest(request, serverUrl);
                 if (result_str) {
                     const result: CreateResponse = await wasm.parse_create_ttlv_response(result_str);
@@ -77,6 +86,7 @@ const FpeKeyCreateForm: React.FC = () => {
                         <Form.Item name="sensitive" valuePropName="checked" help={t("fpeKeysCreate.sensitiveHelp")}>
                             <Checkbox>{t("fpeKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
+                        <ValidityDateFields />
                     </Card>
 
                     <Form.Item>
