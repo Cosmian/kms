@@ -1059,3 +1059,31 @@ fn test_create_pqc_rejects_wrap_key_id() {
     let r = w::create_pqc_key_pair_ttlv_request(vec![], "ml-kem-512", false, options);
     assert!(r.is_err());
 }
+
+/// A timestamp outside the KMIP date range is an error, not a wrapped or truncated date.
+#[wasm_bindgen_test]
+fn test_create_options_reject_out_of_range_date() {
+    let options = create_options(&[("activation_date", JsValue::from_f64(1e18))]);
+    let r = w::create_sym_key_ttlv_request(None, vec![], Some(256), "Aes", false, None, options);
+    assert!(r.is_err());
+}
+
+/// An empty options object and `null` keep the server defaults; a non-object is refused.
+#[wasm_bindgen_test]
+fn test_create_options_empty_null_and_non_object() {
+    for options in [create_options(&[]), JsValue::NULL, JsValue::UNDEFINED] {
+        let r =
+            w::create_sym_key_ttlv_request(None, vec![], Some(256), "Aes", false, None, options);
+        assert!(r.is_ok());
+    }
+    let r = w::create_sym_key_ttlv_request(
+        None,
+        vec![],
+        Some(256),
+        "Aes",
+        false,
+        None,
+        JsValue::from_str("2100-01-01"),
+    );
+    assert!(r.is_err());
+}
