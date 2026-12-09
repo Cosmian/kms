@@ -245,7 +245,7 @@ Schema invariants are checked against the running databases, not the location of
 
 ## 3. HSM Backends
 
-**Tasks:** `test:hsm:softhsm2`, `test:hsm:kryoptic`, `test:hsm:utimaco`, `test:hsm:proteccio`, `test:hsm:crypt2pay`, `test:hsm:luna`, `test:hsm:crypt2pay-simulator`, `test:hsm:idemia-sphere-simulator`
+**Tasks:** `test:hsm:softhsm2`, `test:hsm:kryoptic`, `test:hsm:utimaco`, `test:hsm:proteccio`, `test:hsm:crypt2pay`, `test:hsm:luna`, `test:hsm:crypt2pay-simulator`, `test:hsm:idemia-sphere`, `test:hsm:idemia-sphere-simulator`
 **Orchestrator:** `test:hsm`
 **Matrix:** `test:hsm:matrix` (cross-product HSM × DB × variant; Linux includes `crypt2pay-simulator`)
 
@@ -257,6 +257,7 @@ Schema invariants are checked against the running databases, not the location of
 | `proteccio` | Proteccio | Linux only | passthrough |
 | `crypt2pay` | Crypt2Pay: loader tests, the `C_WrapKey` check of every wrap mechanism the slot offers (`wrap_key_through_hsm_trait`), the server `test_hsm_rsa_aes_key_wrap_kek` (`rsa-aes-key-wrap` HSM RSA KEK: migration of a plain RSA-OAEP row, AES key creation, ReKey, unwrapped cache) and `test_hsm_ecdh_kek` (the `ecdh-aes-key-wrap` HSM EC KEK created through KMIP, startup round-trip probe), BPCE scenario 3, non-FIPS only (PKCS#12 needs PKCS12KDF), in two processes (`crypt2pay_provision_transport_key` loads the public key of an RSA certificate and creates a sensitive, extractable AES key in the HSM, then the server `test_hsm_transport_key_certificate` imports the certificate as a PKCS#12 `hsm_transport_key` and checks that Encrypt/Decrypt on that AES key run in the KMS; both HSM objects are destroyed afterwards), and KMS startup with an HSM KEK | Linux only | passthrough |
 | `crypt2pay-simulator` | Crypt2Pay simulator (local `bnt`; `CRYPT2PAY_SIM_PASSWORD` = PIN, default empty): loader tests, the server `test_hsm_rsa_aes_key_wrap_kek` and `test_hsm_ecdh_kek` (as for `crypt2pay`), and KMS startup with an HSM KEK | Linux only | passthrough |
+| `idemia-sphere` | IDEMIA SPHERE real HSM (vSphere, OpenVPN; `IDEMIA_SPHERE_HOST`/`PORT`/`SLOT_ID`/`PASSWORD`): loader tests, server `test_hsm_all`, KMS startup with an HSM KEK | Linux only | passthrough |
 | `idemia-sphere-simulator` | Idemia SPHERE simulator (Windows, SoftHSM2 backend; the `rsa-aes-key-wrap` KEK tests of `test_hsm_all` skip themselves); `fips` variant = FIPS-level simulator + OpenSSL FIPS provider + IV shim | Windows only (CI: the `windows-hsm-idemia` leg of `test-group.yml`) | — |
 | `other` | Generic PKCS#11 shim over SoftHSM2 (v2/v3 message API, caller-IV policy per variant) | All (Windows: `.mise/scripts/windows/test_hsm_other.ps1`) | — |
 | `nix-helpers` | nix-shell re-entry secret-handling regression test (no HSM) | All | — |
