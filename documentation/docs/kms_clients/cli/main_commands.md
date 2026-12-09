@@ -410,7 +410,9 @@ Set the KMIP object attributes.
 
 `--tag [-t] <TAG>` Tag to use to retrieve the key when no key id is specified. To specify multiple tags, use the option multiple times
 
-`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Epoch time (or Unix time) in milliseconds
+`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Unix time in seconds (UTC)
+
+`--deactivation-date <DEACTIVATION_DATE>` Set the deactivation date of the key. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 `--key-usage [-u] <KEY_USAGE>` The key usage. Add multiple times to specify multiple key usages
 
@@ -457,7 +459,9 @@ Delete the KMIP object attributes.
 
 `--tag [-t] <TAG>` Tag to use to retrieve the key when no key id is specified. To specify multiple tags, use the option multiple times
 
-`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Epoch time (or Unix time) in milliseconds
+`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Unix time in seconds (UTC)
+
+`--deactivation-date <DEACTIVATION_DATE>` Set the deactivation date of the key. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 `--key-usage [-u] <KEY_USAGE>` The key usage. Add multiple times to specify multiple key usages
 
@@ -507,7 +511,9 @@ Modify existing KMIP object attributes.
 
 `--tag [-t] <TAG>` Tag to use to retrieve the key when no key id is specified. To specify multiple tags, use the option multiple times
 
-`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Epoch time (or Unix time) in milliseconds
+`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Unix time in seconds (UTC)
+
+`--deactivation-date <DEACTIVATION_DATE>` Set the deactivation date of the key. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 `--key-usage [-u] <KEY_USAGE>` The key usage. Add multiple times to specify multiple key usages
 

@@ -116,6 +116,9 @@ current time will automatically transition the object to the **Active** state.
   ckms attributes modify -i my_preactive_key --activation-date 1773571883
 ```
 
+Both `--activation-date` and `--deactivation-date` take Unix time in **seconds** (UTC). Once the deactivation date has
+passed, the object becomes **Deactivated** and can no longer be used to protect data.
+
 === "Request"
 
     ```json

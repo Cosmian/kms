@@ -118,6 +118,14 @@ pub fn parse_selected_attributes(
                     );
                 }
             }
+            Tag::DeactivationDate => {
+                if let Some(v) = attributes.deactivation_date.as_ref() {
+                    results.insert(
+                        tag.to_string(),
+                        serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
+                    );
+                }
+            }
             Tag::CertificateLength => {
                 if let Some(v) = attributes.certificate_length.as_ref() {
                     results.insert(tag.to_string(), serde_json::to_value(v).unwrap_or_default());
