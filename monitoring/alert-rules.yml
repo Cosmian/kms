@@ -1,0 +1,140 @@
+---
+# Alert rules for a multi-region KMS deployment (compose profiles `replication` and `galera`).
+# Prometheus rule format, evaluated by vmalert on VictoriaMetrics. Unit-tested with
+# alert-rules.test.yml (`mise run test:obs:alert-rules`).
+#
+# The KMS-side metrics that are missing here (for example which node is the leader) belong to
+# https://github.com/Cosmian/kms/issues/956.
+groups:
+  - name: kms-cluster
+    rules:
+      - alert: KmsRegionUnhealthy
+        # probe_success of `GET /health?strict=true`: 0 when the region is DEGRADED or DOWN, or does not answer.
+        expr: probe_success{job="kms-health-strict"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: KMS region {{ $labels.kms_cluster }} is not healthy
+          description: >-
+            GET /health?strict=true of {{ $labels.instance }} has not answered HTTP 200 for 1 minute: the
+            region is DEGRADED or DOWN (database, HSM or KMIP socket server), or unreachable.
+
+      - alert: KmsClusterNodeLost
+        # kms.cluster.nodes counts the nodes with a heartbeat in the last 15 s, in the region's own database,
+        # and each node exports it every 30 s. The left side only keeps the nodes that exported in the last
+        # 2 minutes: the last value of a stopped node would otherwise stay visible for about 5 minutes.
+        expr: |
+          max by (kms_cluster) (last_over_time(kms_cluster_nodes[2m]))
+            < max by (kms_cluster) (max_over_time(kms_cluster_nodes[1h]))
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: A KMS node of region {{ $labels.kms_cluster }} stopped sending heartbeats
+          description: >-
+            The region sees {{ $value }} node(s), fewer than its maximum of the last hour. A planned
+            scale-down raises this alert for one hour.
+
+  - name: spock-replication
+    rules:
+      - alert: PostgresNodeDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: PostgreSQL node {{ $labels.pg_node }} is not reachable by its exporter
+          description: >-
+            postgres_exporter of node {{ $labels.pg_node }} cannot query the database. The replication
+            metrics of this node are not available.
+
+      - alert: SpockReplicationLinkDown
+        # A Spock slot has no consumer: the subscriber is disconnected. The provider notices it after
+        # wal_sender_timeout (60 s by default) and the slot is then reported inactive.
+        expr: pg_replication_slots_active{slot_name=~"spk_.*"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Spock replication link {{ $labels.slot_name }} is down
+          description: >-
+            The Spock slot {{ $labels.slot_name }} has no consumer for 1 minute: the other region does not
+            receive the changes of this node, and the WAL it needs accumulates on this node.
+
+      - alert: SpockReplicationLagBytesHigh
+        # Bytes of WAL the subscriber has not confirmed yet (provider side).
+        expr: pg_replication_slots_pg_wal_lsn_diff{slot_name=~"spk_.*"} > 10e6
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Spock replication {{ $labels.slot_name }} is {{ $value | humanize1024 }}B behind
+          description: >-
+            The subscriber of {{ $labels.slot_name }} has not confirmed more than 10 MB of WAL for 5 minutes.
+            Regions diverge for as long as the lag lasts.
+
+      - alert: SpockReplicationLagSecondsHigh
+        # Time between a local WAL flush and the subscriber acknowledging that it applied it.
+        expr: pg_walsender_replay_lag_seconds{application_name=~"spk_.*"} > 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Spock replication {{ $labels.application_name }} is {{ $value | humanizeDuration }} behind
+          description: >-
+            The convergence window between regions has exceeded 30 seconds for 5 minutes.
+
+  - name: galera
+    rules:
+      - alert: GaleraNodeDown
+        # Also raised for the surviving node of a cluster that lost its quorum (a two-node cluster without
+        # arbitrator after the other node stops ungracefully): the node is non-Primary, refuses queries and
+        # the exporter then exposes mysql_up 0 and no wsrep_* metric at all.
+        expr: mysql_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Galera node {{ $labels.galera_node }} is down or does not accept queries
+          description: >-
+            mysqld_exporter of node {{ $labels.galera_node }} cannot query MySQL for 1 minute: the node is
+            down, refuses the monitoring account, or has lost the quorum of the cluster.
+
+      - alert: GaleraNodeNotSynced
+        # wsrep_local_state 4 is Synced; 2 (Donor) and 3 (Joined) are expected during a state transfer.
+        expr: mysql_global_status_wsrep_local_state != 4
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Galera node {{ $labels.galera_node }} is not synced
+          description: >-
+            wsrep_local_state of node {{ $labels.galera_node }} has been {{ $value }} (not 4, Synced) for 5 minutes.
+
+      - alert: GaleraClusterSizeDropped
+        # Same pattern as KmsClusterNodeLost: the left side only keeps the nodes that exported in the last
+        # 2 minutes (the exporter is scraped every 15 s).
+        expr: |
+          max(last_over_time(mysql_global_status_wsrep_cluster_size[2m]))
+            < max(max_over_time(mysql_global_status_wsrep_cluster_size[1h]))
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: The Galera cluster lost a node
+          description: >-
+            wsrep_cluster_size is {{ $value }}, below its maximum of the last hour. A planned scale-down
+            raises this alert for one hour.
+
+      - alert: GaleraFlowControlPaused
+        # wsrep_flow_control_paused_ns is the total time replication was paused by flow control: the rate
+        # divided by 1e9 is the fraction of time paused.
+        expr: rate(mysql_global_status_wsrep_flow_control_paused_ns[5m]) / 1e9 > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Galera node {{ $labels.galera_node }} is paused by flow control {{ $value | humanizePercentage }} of the time
+          description: >-
+            The node's apply queue is too long: flow control pauses replication of the whole cluster.

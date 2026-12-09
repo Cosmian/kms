@@ -1,0 +1,16 @@
+---
+# Blackbox exporter modules (compose profiles `replication` and `galera`).
+modules:
+  # GET /health?strict=true of a KMS region: HTTP 200 only when the region is fully healthy (database,
+  # HSMs and KMIP socket server). A DEGRADED region answers 503 with `strict=true`.
+  kms_health_strict:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      valid_status_codes:
+        - 200
+      tls_config:
+        # Demo: the stack's KMS has a self-signed certificate. Replace by `ca_file` (and `cert_file` /
+        # `key_file` when the KMS requires a client certificate) outside a demo.
+        insecure_skip_verify: true

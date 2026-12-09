@@ -13,6 +13,7 @@ Complete monitoring and observability stack for Cosmian KMS, with automatic coll
 - [Quick Start](#quick-start)
 - [Configuration `.env`](#configuration-env)
 - [Deployment Modes](#deployment-modes)
+- [Multi-region monitoring](#multi-region-monitoring)
 - [Services and Ports](#services-and-ports)
 - [Useful Commands](#useful-commands)
 - [Troubleshooting](#troubleshooting)
@@ -84,6 +85,12 @@ All variables must be defined in the `.env` file. Here is the complete reference
 | `GRAFANA_ADMIN_PASSWORD` | string | none (required) | Grafana admin password; `start-monitoring.sh` refuses to start without it |
 | `KMS_P12_PASSWORD` | string | none (required in local mode) | Password of the demo PKCS#12 file; passed to the KMS container through `KMS_TLS_P12_PASSWORD`, not on its command line |
 | `METRICS_RETENTION_MONTHS` | int | `12` | Metrics retention in months (VictoriaMetrics) |
+| `PG_NODE_1_URI`, `PG_NODE_2_URI` | string | none (required with `replication`) | The two Spock nodes, as `host:port/database?sslmode=...` (see [Multi-region monitoring](#multi-region-monitoring)) |
+| `PG_MONITOR_USER`, `PG_MONITOR_PASSWORD` | string | none (required with `replication`) | PostgreSQL role of the exporters, member of `pg_monitor` |
+| `GALERA_NODE_1_ADDR`, `GALERA_NODE_2_ADDR` | string | none (required with `galera`) | The two Galera nodes, as `host:port` |
+| `MYSQL_MONITOR_USER`, `MYSQL_MONITOR_PASSWORD` | string | none (required with `galera`) | MySQL account of the exporters (`PROCESS`, `REPLICATION CLIENT`, `SELECT`) |
+| `PROMSCRAPE_EXTRA` | path | `./scrape.d/none.yml` | Extra scrape configs; `start-monitoring.sh` sets `./scrape.d/<profile>.yml` for a multi-region profile. A path starts with `./` or `/` |
+| `KMS_HEALTH_TARGETS` | path | `./kms-health-targets.yml` | List of the regions to probe (`/health?strict=true`) |
 
 ### Example `.env`
 
@@ -182,6 +189,129 @@ open http://localhost:3000
 
 ---
 
+## Multi-region monitoring
+
+For a [multi-region deployment](../documentation/docs/configuration/database/multi_region.md), two compose
+profiles add the replication metrics, a health probe of every region and alert rules to the stack. They are
+mutually exclusive and need `KMS_MODE=external`: the KMS regions run elsewhere.
+
+| Profile | Database | Services it adds |
+|---|---|---|
+| `replication` | PostgreSQL with Spock | `postgres-exporter-1`, `postgres-exporter-2`, `blackbox-exporter`, `vmalert` |
+| `galera` | MySQL Galera (Percona XtraDB Cluster) | `mysqld-exporter-1`, `mysqld-exporter-2`, `blackbox-exporter`, `vmalert` |
+
+The default stack is unchanged: without one of these profiles no extra service runs and no extra target is scraped.
+
+### What is monitored
+
+The dashboard *Cosmian KMS* gets a *Multi-region* section: region health, nodes per region, firing alerts, and a
+row per profile (Spock lag in bytes and in seconds and link state, Galera size, state and flow control).
+
+| Signal | Source | Alert in [`alert-rules.yml`](alert-rules.yml) |
+|---|---|---|
+| Strict health of each region | `GET /health?strict=true` through the blackbox exporter (`probe_success`) | `KmsRegionUnhealthy` |
+| Nodes per region | KMS metric `kms.cluster.nodes` (`kms_cluster_nodes`) | `KmsClusterNodeLost` |
+| PostgreSQL node reachable | `pg_up` | `PostgresNodeDown` |
+| Spock link: the slot has a consumer | `pg_replication_slots_active`, on the provider node | `SpockReplicationLinkDown` |
+| Spock lag in bytes | `pg_replication_slots_pg_wal_lsn_diff` | `SpockReplicationLagBytesHigh` |
+| Spock lag in seconds | `pg_walsender_replay_lag_seconds`, from [`postgres-exporter-queries.yaml`](postgres-exporter-queries.yaml) | `SpockReplicationLagSecondsHigh` |
+| Galera node reachable | `mysql_up` | `GaleraNodeDown` |
+| Galera node state | `mysql_global_status_wsrep_local_state` (4 is Synced) | `GaleraNodeNotSynced` |
+| Galera cluster size | `mysql_global_status_wsrep_cluster_size` | `GaleraClusterSizeDropped` |
+| Galera flow control | `mysql_global_status_wsrep_flow_control_paused_ns` | `GaleraFlowControlPaused` |
+
+Each node of a replication link exports what it provides: the slots of Spock live on the provider node, so one
+exporter per node covers both directions of a two-region pair.
+
+### Run it against the pgedge pair
+
+The two Spock nodes of the repository's `docker-compose.yml` (profile `pgedge`) are enough for a demo.
+
+```bash
+# 1. From the repository root: start the two nodes (profile pgedge), then wire Spock between
+#    them as described in the multi-region page above (node, replication set, one subscription
+#    in each direction); `mise run test:db:multi-region-guards` checks the wiring
+docker compose --profile pgedge up -d pgedge-1 pgedge-2
+
+# 2. In monitoring/: configure the profile in .env
+cd monitoring
+cp .env.example .env   # then edit it
+```
+
+```env
+COMPOSE_PROFILES=replication
+KMS_MODE=external
+KMS_CLUSTER=region-a
+GRAFANA_ADMIN_PASSWORD=<choose-a-strong-password>
+PG_NODE_1_URI=pgedge1:5432/kms?sslmode=disable
+PG_NODE_2_URI=pgedge2:5432/kms?sslmode=disable
+PG_MONITOR_USER=<role member of pg_monitor>
+PG_MONITOR_PASSWORD=<password>
+```
+
+On the demo nodes the `kms` superuser works. Elsewhere, create a dedicated role on each node (roles are not
+replicated): `CREATE ROLE exporter LOGIN PASSWORD '<password>' IN ROLE pg_monitor;`.
+
+```bash
+# 3. Start the stack: the script connects the containers named in PG_NODE_n_URI to the
+#    kms-observability network, then waits for the services and for vmalert
+./start-monitoring.sh
+```
+
+Open Grafana (`http://localhost:3000`): the *PostgreSQL replication (Spock)* row of the dashboard shows the lag and the link state.
+
+For a real deployment, point `PG_NODE_n_URI` at the nodes (they only need to be reachable from the monitoring
+host) and use a role that is a member of `pg_monitor`: a plain role does not see the lag columns of
+`pg_stat_replication`. For Galera, create an account with `PROCESS`, `REPLICATION CLIENT` and `SELECT`, and set
+`COMPOSE_PROFILES=galera` with `GALERA_NODE_n_ADDR`, `MYSQL_MONITOR_USER` and `MYSQL_MONITOR_PASSWORD`.
+
+### Regions to probe
+
+[`kms-health-targets.yml`](kms-health-targets.yml) lists the `/health?strict=true` URL of each region (file service
+discovery, reread every minute). The `kms_cluster` label of an entry must match the `KMS_CLUSTER` of that region's
+OTel collector: the dashboard shows the health and the node count of a region side by side. Without the file filled,
+the region health panels and `KmsRegionUnhealthy` have no data.
+
+### Alerts
+
+`vmalert` evaluates [`alert-rules.yml`](alert-rules.yml) every 15 s. No notifier is configured
+(`-notifier.blackhole`): the alerts are listed at <http://localhost:8880/vmalert/> and stored as the `ALERTS` series,
+which the dashboard displays. To send them to an Alertmanager, replace `-notifier.blackhole` by
+`-notifier.url=http://<alertmanager>:9093` in `docker-compose.yml`.
+
+To check an alert on the pgedge pair, disable a subscription on its subscriber node, then enable it again
+(`SELECT sub_name FROM spock.subscription;` gives the names):
+
+```sql
+SELECT spock.sub_disable('<subscription>');
+SELECT spock.sub_enable('<subscription>', true);
+```
+
+`SpockReplicationLinkDown` fires on the provider node about 2 minutes after the first statement (the exporter scrape
+and the 1-minute `for`) and resolves about a minute after the second. Cutting the network between the nodes instead
+takes about 3 minutes, because PostgreSQL notices the dead consumer after `wal_sender_timeout` (60 s by default).
+The rules are unit-tested without the stack by `mise run test:obs:alert-rules`.
+
+### Limits
+
+- **No leader panel.** No KMS metric tells which region or node is the leader; the metrics the KMS should add belong
+  to [#956](https://github.com/Cosmian/kms/issues/956).
+- **`spock.lag_tracker` is not used.** Its `replication_lag` column is the time since the last applied commit: it grows
+  on an idle cluster and stays at 0 bytes while a link is cut. The lag comes from the provider side instead.
+- **Two-node Galera without arbitrator.** After an ungraceful stop of one node the other loses the quorum, refuses
+  queries and its exporter reports `mysql_up 0` and no `wsrep_*` metric: `GaleraNodeDown` fires for the surviving node.
+  Run an arbitrator (`garbd`) in a third site, as the multi-region page recommends.
+- **One scrape config per profile.** `replication` and `galera` do not run together in one stack.
+- **One OTel collector per region.** The region of a metric is the `kms_cluster` label, set by the `KMS_CLUSTER`
+  variable of the collector that received it.
+- **Custom query.** `--extend.query-path` of `postgres_exporter` is deprecated upstream; the image is pinned in
+  `docker-compose.yml`, and the built-in collectors alone still provide the link state and the lag in bytes.
+- **Demo transport.** The pgedge image serves PostgreSQL without TLS (`sslmode=disable` above) and the health probe
+  does not verify the KMS certificate (`blackbox.yml`): set `sslmode`, `ca_file` and, when the KMS requires it, a
+  client certificate outside a demo.
+
+---
+
 ## Services and Ports
 
 | Service | Port | Protocol | Description |
@@ -193,6 +323,7 @@ open http://localhost:3000
 | OTel Collector | `13133` | HTTP | Health check endpoint |
 | VictoriaMetrics | `8428` (published on `127.0.0.1` only) | HTTP | PromQL API + `remote_write` endpoint |
 | Grafana | `3000` | HTTP | Dashboard web interface |
+| vmalert | `8880` (published on `127.0.0.1` only) | HTTP | Alert rules state and UI at `/vmalert/` (multi-region profiles only) |
 
 ---
 

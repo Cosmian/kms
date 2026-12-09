@@ -1,0 +1,234 @@
+---
+# Unit tests of alert-rules.yml, run by `mise run test:obs:alert-rules` (promtool test rules).
+rule_files:
+  - alert-rules.yml
+
+evaluation_interval: 15s
+
+tests:
+  # ── KMS regions ────────────────────────────────────────────────────────────
+  - name: a region that stops answering /health?strict=true is reported after 1 minute
+    interval: 15s
+    input_series:
+      - series: probe_success{job="kms-health-strict", kms_cluster="region-a", instance="https://a/health?strict=true"}
+        values: 1x8 0x20
+      - series: probe_success{job="kms-health-strict", kms_cluster="region-b", instance="https://b/health?strict=true"}
+        values: 1x28
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: KmsRegionUnhealthy
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: KmsRegionUnhealthy
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: kms-health-strict
+              kms_cluster: region-a
+              instance: https://a/health?strict=true
+            exp_annotations:
+              summary: KMS region region-a is not healthy
+              description: 'GET /health?strict=true of https://a/health?strict=true has not answered HTTP 200 for 1 minute: the region is DEGRADED or DOWN
+                (database, HSM or KMIP socket server), or unreachable.'
+
+  - name: a stopped node is reported once it left the 2-minute window, and a stable region is not
+    interval: 30s
+    input_series:
+      # region-a: two nodes, one of them stops after 5 minutes.
+      - series: kms_cluster_nodes{kms_cluster="region-a", kms_node="a1"}
+        values: 2x10 1x40
+      - series: kms_cluster_nodes{kms_cluster="region-a", kms_node="a2"}
+        values: 2x10
+      # region-b: a single stable node.
+      - series: kms_cluster_nodes{kms_cluster="region-b", kms_node="b1"}
+        values: 1x50
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: KmsClusterNodeLost
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: KmsClusterNodeLost
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              kms_cluster: region-a
+            exp_annotations:
+              summary: A KMS node of region region-a stopped sending heartbeats
+              description: The region sees 1 node(s), fewer than its maximum of the last hour. A planned scale-down raises this alert for one hour.
+
+  # ── PostgreSQL with Spock ──────────────────────────────────────────────────
+  - name: an unreachable PostgreSQL node is reported after 1 minute
+    interval: 15s
+    input_series:
+      - series: pg_up{job="postgres-exporter", pg_node="2"}
+        values: 1x8 0x20
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PostgresNodeDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: PostgresNodeDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: postgres-exporter
+              pg_node: '2'
+            exp_annotations:
+              summary: PostgreSQL node 2 is not reachable by its exporter
+              description: postgres_exporter of node 2 cannot query the database. The replication metrics of this node are not available.
+
+  - name: a Spock slot without consumer is a link down, an unrelated inactive slot is not
+    interval: 15s
+    input_series:
+      - series: pg_replication_slots_active{slot_name="spk_kms_n1_sub_n2_n1", pg_node="1"}
+        values: 1x8 0x20
+      - series: pg_replication_slots_active{slot_name="other_slot", pg_node="1"}
+        values: '0x28'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: SpockReplicationLinkDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: SpockReplicationLinkDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              slot_name: spk_kms_n1_sub_n2_n1
+              pg_node: '1'
+            exp_annotations:
+              summary: Spock replication link spk_kms_n1_sub_n2_n1 is down
+              description: 'The Spock slot spk_kms_n1_sub_n2_n1 has no consumer for 1 minute: the other region does not receive the changes of this node,
+                and the WAL it needs accumulates on this node.'
+
+  - name: a Spock slot more than 10 MB behind for 5 minutes is reported, a small lag is not
+    interval: 15s
+    input_series:
+      - series: pg_replication_slots_pg_wal_lsn_diff{slot_name="spk_kms_n1_sub_n2_n1", pg_node="1"}
+        values: 0x8 20000000x60
+      - series: pg_replication_slots_pg_wal_lsn_diff{slot_name="spk_kms_n2_sub_n1_n2", pg_node="2"}
+        values: 5000x68
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SpockReplicationLagBytesHigh
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: SpockReplicationLagBytesHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              slot_name: spk_kms_n1_sub_n2_n1
+              pg_node: '1'
+            exp_annotations:
+              summary: Spock replication spk_kms_n1_sub_n2_n1 is 19.07MiB behind
+              description: The subscriber of spk_kms_n1_sub_n2_n1 has not confirmed more than 10 MB of WAL for 5 minutes. Regions diverge for as long as
+                the lag lasts.
+
+  - name: a replay lag above 30 seconds for 5 minutes is reported, a sub-second lag is not
+    interval: 15s
+    input_series:
+      - series: pg_walsender_replay_lag_seconds{application_name="spk_kms_n1_sub_n2_n1", server="pgedge1:5432"}
+        values: 0.2x8 45x60
+      - series: pg_walsender_replay_lag_seconds{application_name="spk_kms_n2_sub_n1_n2", server="pgedge2:5432"}
+        values: 0.2x68
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SpockReplicationLagSecondsHigh
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: SpockReplicationLagSecondsHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              application_name: spk_kms_n1_sub_n2_n1
+              server: pgedge1:5432
+            exp_annotations:
+              summary: Spock replication spk_kms_n1_sub_n2_n1 is 45s behind
+              description: The convergence window between regions has exceeded 30 seconds for 5 minutes.
+
+  # ── MySQL Galera ───────────────────────────────────────────────────────────
+  - name: a Galera node that does not answer, or refuses queries, is reported after 1 minute
+    interval: 15s
+    input_series:
+      - series: mysql_up{job="mysqld-exporter", galera_node="1"}
+        values: 1x8 0x20
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: GaleraNodeDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: GaleraNodeDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: mysqld-exporter
+              galera_node: '1'
+            exp_annotations:
+              summary: Galera node 1 is down or does not accept queries
+              description: 'mysqld_exporter of node 1 cannot query MySQL for 1 minute: the node is down, refuses the monitoring account, or has lost the
+                quorum of the cluster.'
+
+  - name: a node that is not Synced for 5 minutes is reported, a Synced node is not
+    interval: 15s
+    input_series:
+      - series: mysql_global_status_wsrep_local_state{job="mysqld-exporter", galera_node="1"}
+        values: 4x8 2x60
+      - series: mysql_global_status_wsrep_local_state{job="mysqld-exporter", galera_node="2"}
+        values: 4x68
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: GaleraNodeNotSynced
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: GaleraNodeNotSynced
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: mysqld-exporter
+              galera_node: '1'
+            exp_annotations:
+              summary: Galera node 1 is not synced
+              description: wsrep_local_state of node 1 has been 2 (not 4, Synced) for 5 minutes.
+
+  - name: a cluster that lost a node is reported once the node left the 2-minute window
+    interval: 15s
+    input_series:
+      - series: mysql_global_status_wsrep_cluster_size{job="mysqld-exporter", galera_node="1"}
+        values: 2x20 1x60
+      - series: mysql_global_status_wsrep_cluster_size{job="mysqld-exporter", galera_node="2"}
+        values: 2x20
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: GaleraClusterSizeDropped
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: GaleraClusterSizeDropped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: The Galera cluster lost a node
+              description: wsrep_cluster_size is 1, below its maximum of the last hour. A planned scale-down raises this alert for one hour.
+
+  - name: flow control that pauses replication more than 10% of the time for 5 minutes is reported
+    interval: 15s
+    input_series:
+      # 3e9 ns paused every 15 s: 20% of the time.
+      - series: mysql_global_status_wsrep_flow_control_paused_ns{job="mysqld-exporter", galera_node="1"}
+        values: 0+3000000000x80
+      # 0.15e9 ns every 15 s: 1% of the time.
+      - series: mysql_global_status_wsrep_flow_control_paused_ns{job="mysqld-exporter", galera_node="2"}
+        values: 0+150000000x80
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: GaleraFlowControlPaused
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: GaleraFlowControlPaused
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: mysqld-exporter
+              galera_node: '1'
+            exp_annotations:
+              summary: Galera node 1 is paused by flow control 20% of the time
+              description: "The node's apply queue is too long: flow control pauses replication of the whole cluster."
