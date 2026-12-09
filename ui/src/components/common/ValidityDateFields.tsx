@@ -7,11 +7,11 @@ const ValidityDateFields: React.FC = () => {
     const { t } = useTranslation("actions");
     return (
         <>
-            <Form.Item name="activationDate" label={t("validityDates.activationDate")} help={t("validityDates.activationDateHelp")}>
-                <DatePicker showTime className="w-[260px]" />
+            <Form.Item name="activationDate" label={t("validityDates.activationDate")} extra={t("validityDates.activationDateHelp")}>
+                <DatePicker showTime className="w-[260px]" data-testid="activation-date" />
             </Form.Item>
-            <Form.Item name="deactivationDate" label={t("validityDates.deactivationDate")} help={t("validityDates.deactivationDateHelp")}>
-                <DatePicker showTime className="w-[260px]" />
+            <Form.Item name="deactivationDate" label={t("validityDates.deactivationDate")} extra={t("validityDates.deactivationDateHelp")}>
+                <DatePicker showTime className="w-[260px]" data-testid="deactivation-date" />
             </Form.Item>
         </>
     );

@@ -884,8 +884,10 @@ wasm_response_parser!(parse_locate_ttlv_response, LocateResponse);
 /// exports keep a sane arity; the key names are the `snake_case` names listed here.
 ///
 /// Dates are Unix seconds (UTC); a missing date keeps the server default (activation = creation
-/// time, no deactivation). `wrap_key_id` is ignored by exports that cannot wrap the new object.
+/// time, no deactivation). Unknown keys are rejected so a misspelled option cannot be silently
+/// dropped, and exports that cannot wrap the new object refuse a `wrap_key_id`.
 #[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 struct CreateOptions {
     #[serde(default, deserialize_with = "undefined_as_default")]
     wrap_key_id: Option<String>,
@@ -893,6 +895,15 @@ struct CreateOptions {
     activation_date: Option<i64>,
     #[serde(default, deserialize_with = "lenient_option_number")]
     deactivation_date: Option<i64>,
+}
+
+fn reject_wrap_key_id(wrap_key_id: Option<&str>) -> Result<(), JsValue> {
+    if wrap_key_id.is_some_and(|id| !id.is_empty()) {
+        return Err(JsValue::from_str(
+            "this object type cannot be created wrapped: remove `wrap_key_id`",
+        ));
+    }
+    Ok(())
 }
 
 fn parse_create_options(options: JsValue) -> Result<CreateOptions, JsValue> {
@@ -1009,8 +1020,9 @@ pub fn create_pqc_key_pair_ttlv_request(
     let CreateOptions {
         activation_date,
         deactivation_date,
-        ..
+        wrap_key_id,
     } = parse_create_options(options)?;
+    reject_wrap_key_id(wrap_key_id.as_deref())?;
     let vendor_id = get_vendor_id();
     let crypto_algorithm = match algorithm {
         "ml-kem-512" => CryptographicAlgorithm::MLKEM_512,
@@ -1604,8 +1616,9 @@ pub fn create_fpe_key_ttlv_request(
     let CreateOptions {
         activation_date,
         deactivation_date,
-        ..
+        wrap_key_id,
     } = parse_create_options(options)?;
+    reject_wrap_key_id(wrap_key_id.as_deref())?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let mut all_tags = tags;

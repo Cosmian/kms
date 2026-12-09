@@ -132,7 +132,7 @@ test.describe("Symmetric key", () => {
     test("create a sym key with a future activation date from the form is Pre-Active", async ({ page }) => {
         await gotoAndWait(page, "/ui/sym/keys/create");
         await expect(page.locator(".ant-select-selection-item").first()).not.toHaveText("", { timeout: UI_READY_TIMEOUT });
-        const activation = page.locator("#activationDate");
+        const activation = page.getByTestId("activation-date");
         await activation.fill("2099-01-01 00:00:00");
         await activation.press("Enter");
         const createText = await submitAndWaitForResponse(page);
