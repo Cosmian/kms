@@ -16,7 +16,7 @@ Every release page lists what changes by area and what to do on an existing inst
 
 ## Automatic upgrade
 
-On a Linux server installed from a Cosmian `.deb` or `.rpm` package and managed by systemd, `cosmian_kms upgrade` performs steps 3 to 5 and the rollback of step 7 for you, with signature verification. See [Upgrading with `cosmian_kms upgrade`](./automatic_upgrade.md).
+On a Linux server installed from a Cosmian `.deb` or `.rpm` package and managed by systemd, `cosmian_kms upgrade` performs steps 3 to 5 and the rollback of step 7 for you, with signature verification. See [Upgrading with `cosmian_kms upgrade`](./automatic_upgrade.md). On Windows, run the new installer over the existing installation; see [Silent install, upgrade and uninstall](../installation_getting_started.md#silent-install-upgrade-and-uninstall).
 
 ## Release pages
 

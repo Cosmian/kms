@@ -35,11 +35,21 @@ pub const DEFAULT_COSMIAN_KMS_CONF: &str = "/etc/cosmian/kms.toml";
 #[cfg(test)]
 const TEST_DEFAULT_CONF_PATH_ENV_VAR: &str = "COSMIAN_KMS_TEST_DEFAULT_CONF_PATH";
 
+/// Directory of the Windows server installer: `%ProgramFiles%\Cosmian KMS Server`. The service
+/// runs as `LocalSystem`, whose `%LOCALAPPDATA%` is a system profile directory, so the installer
+/// does not use it.
+#[cfg(target_os = "windows")]
+#[must_use]
+pub fn windows_install_dir() -> PathBuf {
+    std::env::var_os("ProgramFiles")
+        .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from)
+        .join("Cosmian KMS Server")
+}
+
 // On Windows, resolve the default configuration file at runtime. The installer puts
 // `kms.toml` next to `cosmian_kms.exe` and the service is started with `-c` pointing at it;
-// looking there first lets a console run of the installed binary find the same file. (The
-// `%LOCALAPPDATA%` of the `LocalSystem` account that runs the service is
-// `C:\Windows\System32\config\systemprofile\AppData\Local`, so it cannot be the common default.)
+// looking there first lets a console run of the installed binary find the same file, and the
+// install directory is the fallback for a binary run from elsewhere.
 #[cfg(target_os = "windows")]
 #[must_use]
 pub fn get_default_config_path() -> String {
@@ -54,10 +64,10 @@ pub fn get_default_config_path() -> String {
     {
         return path.to_string_lossy().into_owned();
     }
-    std::env::var("LOCALAPPDATA").map_or_else(
-        |_| String::from("C:\\ProgramData\\cosmian\\kms.toml"),
-        |localappdata| format!("{localappdata}\\Cosmian KMS Server\\kms.toml"),
-    )
+    windows_install_dir()
+        .join("kms.toml")
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[cfg(not(target_os = "windows"))]

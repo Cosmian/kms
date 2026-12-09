@@ -502,3 +502,24 @@ fn test_audit_wizard_checkpoint_round_trip() {
     let file_only = build_audit_config(AuditBackend::File(None), None);
     assert!(file_only.audit_enable && file_only.checkpoint.audit_signing_key.is_none());
 }
+
+/// The wizard output must not inherit the access rights of its parent directory.
+/// Account names are localised: assert on the `(I)` / `(F)` markers.
+#[cfg(windows)]
+#[test]
+fn write_owner_only_drops_inherited_access() {
+    let tmp = TempDir::new().expect("failed to create temp dir");
+    let path = tmp.path().join("kms.toml");
+    std::fs::write(&path, "old").unwrap();
+
+    super::write_owner_only(&path, b"secret").unwrap();
+
+    assert_eq!(std::fs::read(&path).unwrap(), b"secret");
+    let output = std::process::Command::new("icacls")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let acl = String::from_utf8_lossy(&output.stdout);
+    assert!(!acl.contains("(I)"), "inherited ACE left:\n{acl}");
+    assert_eq!(acl.matches("(F)").count(), 3, "unexpected ACL:\n{acl}");
+}

@@ -347,7 +347,7 @@ shared libraries here: `/usr/local/cosmian/lib/ossl-modules`.
     & "C:\Program Files\Cosmian KMS Server\uninstall.exe" /S              # uninstall
     ```
 
-    - **Upgrade**: run the new installer over the existing one. Your `kms.toml` is kept, the new default
+    - **Upgrade**: run the new installer over the existing one. `cosmian_kms upgrade` is Linux only; on Windows it exits with an error pointing here. Your `kms.toml` is kept, the new default
       configuration is written to `kms.toml.new`, and a copy of `kms.toml`, `data` and `logs` is made in
       `<previous install dir>.upgrade-backup` while the old version is replaced (removed once restored). Installations
       made by earlier versions in `%LOCALAPPDATA%\Cosmian KMS Server` are moved to the new directory, and a
@@ -355,3 +355,10 @@ shared libraries here: `/usr/local/cosmian/lib/ossl-modules`.
       `C:\Program Files\Cosmian KMS Server\data\sqlite-data` (the original is left untouched).
     - **Uninstall**: removes the service, the binaries and the logs, but **keeps** `data` (the key database).
       Delete `C:\Program Files\Cosmian KMS Server\data` manually to remove all keys.
+
+    #### Logs and support bundle
+
+    The service writes its logs to `<install dir>\logs\kms.YYYY-MM-DD`. To build a support bundle, follow
+    [Build it on the KMS host](../troubleshooting/support_bundle.md#build-it-on-the-kms-host). If the service stops at
+    start-up before it logged anything, `sc query CosmianKMS` shows `SERVICE_EXIT_CODE : 1` and the System event log
+    records the stop. Run the same command line from an elevated console to see the error.

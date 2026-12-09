@@ -39,7 +39,10 @@ const MAX_LOG_FILES: usize = 3;
 const MAX_LOG_BYTES_PER_FILE: u64 = 16 * 1024 * 1024;
 const UNAUTHORIZED: &str = "downloading a support bundle requires an active Crypto Officer (see [roles] crypto_officer_users)";
 const TRUNCATION_MARKER: &str = "[... earlier content truncated by the support bundle ...]\n";
+#[cfg(not(windows))]
 const NO_FILE_LOGGING_NOTE: &str = "File logging is disabled (rolling_log_dir is empty, or its directory was not writable at startup): attach the service logs (journalctl -u cosmian_kms, docker logs <container>) to the support request separately.";
+#[cfg(windows)]
+const NO_FILE_LOGGING_NOTE: &str = "File logging is disabled (rolling_log_dir is empty, or its directory was not writable at startup): run `cosmian_kms.exe -c <kms.toml>` from an elevated console to capture the server output, and attach it with the System event log entries of the CosmianKMS service to the support request separately.";
 /// Classic ustar limit: names are not split in a prefix field.
 const TAR_MAX_NAME_LEN: usize = 100;
 const TAR_BLOCK: usize = 512;
@@ -886,6 +889,13 @@ mod tests {
         for leaked in ["1234", "9876", blob] {
             assert!(!out.contains(leaked), "{leaked} leaked in:\n{out}");
         }
+    }
+
+    #[test]
+    fn scrub_keeps_windows_paths() {
+        let input = "OPENSSLDIR: \"C:/Users/Build01/kms/target/debug/build/openssl-sys-0123abcd/out/openssl-install/ssl\"\nrolling_log_dir: Some(\"C:\\\\Program Files\\\\Cosmian KMS Server\\\\logs\")\n";
+        let out = scrubber(1, &[]).scrub(input);
+        assert_eq!(out, input);
     }
 
     /// Every possible cut position, including the ones inside a multi-byte character.

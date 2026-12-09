@@ -12,7 +12,6 @@
 
 use std::{ffi::OsString, sync::Arc, time::Duration};
 
-use cosmian_logger::{TelemetryConfig, TracingConfig, tracing_init};
 use tracing::{error, info};
 use windows_service::{
     define_windows_service,
@@ -64,6 +63,20 @@ fn run_service() -> crate::result::KResult<()> {
     local.block_on(&rt, run_service_async())
 }
 
+/// Loads the configuration and runs the server until the SCM stops it.
+///
+/// Shares its start-up (OTLP validation, logging, OpenSSL providers) with the console path via
+/// [`crate::startup::init_logging_and_crypto`].
+async fn serve(
+    handle_tx: std::sync::mpsc::Sender<actix_web::dev::ServerHandle>,
+) -> crate::result::KResult<()> {
+    dotenvy::dotenv().ok();
+    let clap_config = ClapConfig::load_configuration()?;
+    let _logging_guards = crate::startup::init_logging_and_crypto(&clap_config)?;
+    let server_params = Arc::new(ServerParams::try_from(clap_config)?);
+    crate::start_kms_server::start_kms_server(server_params, Some(handle_tx), None, None).await
+}
+
 async fn run_service_async() -> crate::result::KResult<()> {
     // Channel for the ServerHandle (std::sync::mpsc matches start_kms_server API).
     let (handle_tx, handle_rx) = std::sync::mpsc::channel::<actix_web::dev::ServerHandle>();
@@ -106,66 +119,6 @@ async fn run_service_async() -> crate::result::KResult<()> {
         .map_err(|e| {
             crate::error::KmsError::ServerError(format!("SCM set StartPending failed: {e}"))
         })?;
-
-    // Load config (same path as normal main)
-    dotenvy::dotenv().ok();
-    let clap_config = ClapConfig::load_configuration()?;
-
-    // Initialize tracing/logging (same as main.rs::run()) so that the Windows
-    // service has proper log output, rolling file logs, and OTLP export.
-    let log_to_file = clap_config
-        .logging
-        .rolling_log_target()
-        .and_then(|(dir, name)| {
-            if let Err(e) = std::fs::create_dir_all(&dir) {
-                eprintln!(
-                    "WARNING: Cannot create rolling log directory '{}': {e}. \
-                 File logging disabled.",
-                    dir.display()
-                );
-                return None;
-            }
-            let probe = dir.join(".cosmian_kms_write_probe");
-            match std::fs::File::create(&probe) {
-                Ok(file) => {
-                    drop(file);
-                    std::fs::remove_file(&probe).ok();
-                }
-                Err(e) => {
-                    eprintln!(
-                        "WARNING: Rolling log directory '{}' is not writable: {e}. \
-                     File logging disabled.",
-                        dir.display()
-                    );
-                    return None;
-                }
-            }
-            Some((dir, name))
-        });
-
-    let _otel_guard = tracing_init(&TracingConfig {
-        service_name: "cosmian_kms".to_owned(),
-        otlp: clap_config
-            .logging
-            .otlp
-            .as_ref()
-            .map(|url| TelemetryConfig {
-                version: option_env!("CARGO_PKG_VERSION").map(String::from),
-                environment: clap_config.logging.environment.clone(),
-                otlp_url: url.to_owned(),
-                enable_metering: clap_config.logging.enable_metering,
-            }),
-        no_log_to_stdout: clap_config.logging.quiet,
-        rust_log: clap_config.logging.rust_log.clone().or_else(|| {
-            std::env::var("RUST_LOG").ok().or_else(|| {
-                Some("info,cosmian=info,cosmian_kms_server=info,actix_web=info".to_owned())
-            })
-        }),
-        log_to_file,
-        with_ansi_colors: clap_config.logging.ansi_colors,
-    });
-
-    let server_params = Arc::new(ServerParams::try_from(clap_config)?);
 
     // Spawn a background OS thread that:
     //  1. Waits for the ServerHandle from start_kms_server.
@@ -226,8 +179,7 @@ async fn run_service_async() -> crate::result::KResult<()> {
 
     // Run the KMS server on the current (local) task.
     // This blocks until the server exits (triggered by handle.stop() above).
-    let result =
-        crate::start_kms_server::start_kms_server(server_params, Some(handle_tx), None, None).await;
+    let result = serve(handle_tx).await;
 
     // Report Stopped. A startup/runtime failure must not look like a clean stop: a non-zero
     // exit code lets the SCM apply the recovery actions configured with `sc failure`.

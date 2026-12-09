@@ -31,6 +31,8 @@ pub use auth_verifier_config::AuthVerifierConfig;
 pub use azure_ekm_config::AzureEkmConfig;
 #[cfg(not(target_os = "windows"))]
 pub use clap_config::DEFAULT_COSMIAN_KMS_CONF;
+#[cfg(target_os = "windows")]
+pub use clap_config::windows_install_dir;
 pub use clap_config::{
     ClapConfig, RegionRole, get_default_config_path, secret_flags_on_command_line,
 };

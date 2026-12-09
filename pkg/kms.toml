@@ -298,6 +298,7 @@ hostname = "0.0.0.0"
 # root_data_path = "./cosmian-kms"
 
 # The folder to store temporary data (non-persistent data readable by no one but the current instance during the current execution)
+# Defaults to `/tmp`; on Windows to `tmp` under `root_data_path`.
 # tmp_path = "/tmp"
 
 # Check the logging documentation pages for more information
