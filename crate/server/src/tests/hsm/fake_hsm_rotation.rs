@@ -480,17 +480,17 @@ impl HSM for RotatingHsm {
         let key = keys
             .get_mut(key_id)
             .ok_or_else(|| InterfaceError::Default("unknown key".to_owned()))?;
+        // As the PKCS#11 session: a Deactivation Date turns a pre-upgrade rotation due date
+        // into a real validity date; the schedule is read from the dates held before the write.
+        let converted = end
+            .and_then(|_| metadata_of(key).effective_rotation_schedule())
+            .filter(|schedule| schedule.legacy_end_date);
         if start.is_some() {
             key.start = start;
         }
         if end.is_some() {
             key.end = end;
-            // As the PKCS#11 session: a Deactivation Date turns a pre-upgrade rotation due
-            // date into a real validity date.
-            if let Some(schedule) = metadata_of(key)
-                .effective_rotation_schedule()
-                .filter(|schedule| schedule.legacy_end_date)
-            {
+            if let Some(schedule) = converted {
                 key.schedule = Some(RotationSchedule {
                     legacy_end_date: false,
                     ..schedule
@@ -2567,6 +2567,41 @@ async fn legacy_date_schedule_keeps_rotating() -> KResult<()> {
     assert_reason(
         &encrypt_with(&kms, "hsm::0::old@0").await,
         ErrorReason::Wrong_Key_Lifecycle_State,
+    );
+    Ok(())
+}
+
+/// Writing a real Deactivation Date on a key armed the old way converts its schedule from the
+/// dates held *before* the write: the new end date must not stretch the rotation interval.
+#[tokio::test]
+async fn deactivation_date_keeps_the_legacy_rotation_interval() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    hsm.insert(
+        "old",
+        KeyType::AesKey,
+        256,
+        "hsm::0::old::0::old@latest",
+        Some(today() - days(30)),
+        Some(today()),
+    );
+    let deactivation = (today() + days(90)).midnight().assume_utc();
+    set_hsm_attribute(
+        &kms,
+        "hsm::0::old",
+        Attribute::DeactivationDate(deactivation),
+    )
+    .await?;
+    assert_eq!(
+        hsm.dates("old"),
+        (Some(today() - days(30)), Some(today() + days(90)))
+    );
+    assert_eq!(
+        hsm.schedule("old"),
+        Some(RotationSchedule {
+            interval_days: 30,
+            anchor: Some(today() - days(30)),
+            legacy_end_date: false,
+        })
     );
     Ok(())
 }

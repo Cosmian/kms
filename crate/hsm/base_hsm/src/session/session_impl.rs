@@ -3604,6 +3604,18 @@ impl Session {
                 "This HSM does not support CKA_START_DATE/CKA_END_DATE on keys".to_owned(),
             ));
         }
+        // Read the pre-upgrade schedule before the write: it is inferred from the dates, and the
+        // new Deactivation Date must not stretch the interval.
+        let legacy = if end.is_some() {
+            self.get_key_metadata(key_handle)?.and_then(|meta| {
+                let schedule = meta
+                    .effective_rotation_schedule()
+                    .filter(|schedule| schedule.legacy_end_date)?;
+                Some((meta, schedule))
+            })
+        } else {
+            None
+        };
         let start_ck = start.map(Self::format_ck_date);
         let end_ck = end.map(Self::format_ck_date);
         let date_len = CK_ULONG::try_from(std::mem::size_of::<CK_DATE>())?;
@@ -3650,12 +3662,7 @@ impl Session {
             )));
         }
 
-        if end.is_some()
-            && let Some(meta) = self.get_key_metadata(key_handle)?
-            && let Some(schedule) = meta
-                .effective_rotation_schedule()
-                .filter(|schedule| schedule.legacy_end_date)
-        {
+        if let Some((meta, schedule)) = legacy {
             self.write_label(
                 key_handle,
                 &meta.id,
