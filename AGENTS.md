@@ -56,6 +56,7 @@ The following files in `.github/instructions/` are automatically applied by agen
 | `database-compatibility.instructions.md` | `crate/server_database/**`, `crate/kmip/src/kmip_0/kmip_types.rs`, `crate/kmip/src/kmip_2_1/kmip_attributes.rs`, `crate/kmip/src/kmip_2_1/kmip_objects.rs`, `crate/kmip/src/kmip_2_1/kmip_types.rs` | Sync rule 4.18 — upgrade, downgrade (N-1), round-trip and mixed-version rules for SQL / Redis-with-Findex / persisted KMIP serde changes |
 | `database-replication.instructions.md` | `crate/server_database/**`, `crate/interfaces/src/stores/**`, `**/*.sql` | Cluster (several KMS instances on one database) and multi-region (PostgreSQL Spock, MySQL Galera) decisions to take whenever a database change adds, alters or relies on stored data |
 | `diagrams.instructions.md` | `documentation/docs/**/diagrams/*.svg`, `documentation/diagram-kit/**`, `.mise/scripts/bench/architecture/*.svg` | Hand-authored SVG diagrams for the mdBook docs: design tokens, layout rules, accessibility, self-contained SVG, render check |
+| `ship-branch.instructions.md` | `.github/skills/ship-branch/**`, `.github/skills/ci-fix/**`, `.github/skills/issue-workflow/**` | Normative git rules for branch, commit, push, pull request and CI follow-up: no commits on protected branches, hooks are never bypassed, no force-push, CI is followed on the pull request head until green |
 
 Eviden KMS is a high-performance, source available **FIPS 140-3** compliant Key
 Management System written in **Rust**. It implements **KMIP 2.1 and 1.4** over HTTP/TLS
@@ -217,6 +218,7 @@ Use `--features non-fips` to enable all non-approved algorithms.
 - **Tests**: unit tests go in a `#[cfg(test)]` submodule in the same file.
 - **Public API**: all public items that are not trivial require `///` doc comments that explain _why_, _constraints_, _non obvious behaviors_, etc. Comments should not be a paraphrase of the code.
 - **Pre-commit hooks**: must pass before every commit — never use `--no-verify`.
+- **Shipping**: never commit on `develop`/`main`; branch, commit (hooks fixed at the cause, `SKIP` forbidden), push, open the pull request (CI runs only on `pull_request`) and follow CI until green with `/ship-branch` — rules in `.github/instructions/ship-branch.instructions.md`.
 - **Commit scope**: minimal, focused changes — don't refactor surrounding code alongside a bug fix.
 - **Live DB tests**: `docker compose up -d <service>` before running tests that need a backend (postgres :5432, mysql :3306, redis :6379, etc.).
 - **Broad feature rollout**: for any feature that spans server + CLI/UI, deliver it in one branch/PR but as independent, separately buildable commits (server, then CLI, then Web UI) — see "Feature rollout order & commit layering" below.
@@ -394,6 +396,7 @@ Prompts matching `.github/copilot-instructions.md` § Automatic skill routing ru
 | `/pre-release` | **Before every release** — orchestrates all AI audits, produces go/no-go report |
 | `/kms-release-notes <version>` | At release time — write the root `## [X.Y.Z]` entry of `CHANGELOG.md` from `git log` since the last tag, then consolidate the branch files |
 | `/ci-fix` | Fix CI failures for a supplied run, HEAD, or the last nightly on develop (`/ci-fix nightly`, fix branch + PR); one batched commit per pass; stops after 3 repeated failures |
+| `/ship-branch` | Local changes → branch → commit (pre-commit hooks never bypassed, fixed at the cause) → push → pull request → follow and fix CI with `/ci-fix` until green |
 | `/kms-sync-rules` | After every code change — auto-detects changed files and emits the applicable checklist |
 | `/meta-security [path]` | **Comprehensive security audit** — orchestrates all 4 security skills |
 | `/security-review [path]` | Before any PR — OWASP, CWE Top 25, 20 vulnerability families, KMIP auth |
