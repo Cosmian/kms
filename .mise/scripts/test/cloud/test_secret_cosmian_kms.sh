@@ -54,16 +54,17 @@ cleanup() {
 trap cleanup EXIT
 
 # ── Write KMS config ─────────────────────────────────────────────────────────
-cat >"${KMS_CONF_PATH}" <<EOF
-[http]
-hostname = "${KMS_HOST}"
-port = ${KMS_PORT}
-
-[db]
-database_type = "sqlite"
-sqlite_path = "${SQLITE_PATH}"
-clear_database = true
-EOF
+# Complete fixture (rule 4.20); only scalar values of existing keys vary.
+REPO_ROOT=$(get_repo_root "${SCRIPT_DIR}")
+set_toml_value() { # <file> <key> <already-quoted-value>
+  grep -qE "^$2 *= " "$1" || { echo "ERROR: key '$2' missing in $1" >&2; return 1; }
+  sed -E "s|^($2 *= *).*|\1$3|" "$1" >"$1.tmp" && mv "$1.tmp" "$1"
+}
+cp "${REPO_ROOT}/test_data/configs/server/auth/none.toml" "${KMS_CONF_PATH}"
+set_toml_value "${KMS_CONF_PATH}" hostname "\"${KMS_HOST}\""
+set_toml_value "${KMS_CONF_PATH}" port "${KMS_PORT}"
+set_toml_value "${KMS_CONF_PATH}" sqlite_path "\"${SQLITE_PATH}\""
+set_toml_value "${KMS_CONF_PATH}" clear_database true
 
 # ── Build & start KMS server ─────────────────────────────────────────────────
 echo "Building KMS server..."
@@ -141,49 +142,13 @@ REGISTER_PAYLOAD=$(
 EOF
 )
 
-export REGISTER_PAYLOAD KMS_URL
-REGISTER_RESPONSE=$(
-  python3 - <<'PYEOF'
-import json, os, urllib.request
-url = os.environ["KMS_URL"] + "/kmip/2_1"
-payload = os.environ["REGISTER_PAYLOAD"].encode()
-req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-with urllib.request.urlopen(req) as resp:
-    print(resp.read().decode())
-PYEOF
-)
+KMIP_JSON="${REPO_ROOT}/.mise/scripts/lib/kmip_json.py"
+REGISTER_RESPONSE=$(printf '%s' "${REGISTER_PAYLOAD}" | python3 "${KMIP_JSON}" post --url "${KMS_URL}" -)
 
 echo "Register response: ${REGISTER_RESPONSE}"
 
-# Extract the UniqueIdentifier from the TTLV JSON response
-OBJECT_ID=$(
-  REGISTER_RESPONSE="${REGISTER_RESPONSE}" python3 - <<'PYEOF'
-import sys, json, os
-
-def find_unique_id(node):
-    """Recursively search for UniqueIdentifier in TTLV JSON."""
-    if isinstance(node, dict):
-        if node.get("tag") == "UniqueIdentifier":
-            return node.get("value")
-        for v in node.values():
-            result = find_unique_id(v)
-            if result:
-                return result
-    elif isinstance(node, list):
-        for item in node:
-            result = find_unique_id(item)
-            if result:
-                return result
-    return None
-
-data = json.loads(os.environ["REGISTER_RESPONSE"])
-uid = find_unique_id(data)
-if uid:
-    print(uid)
-    sys.exit(0)
-sys.exit(1)
-PYEOF
-)
+# Extract the UniqueIdentifier from the TTLV JSON response (the explicit check below reports a miss)
+OBJECT_ID=$(printf '%s' "${REGISTER_RESPONSE}" | python3 "${KMIP_JSON}" find UniqueIdentifier --first) || true
 
 if [ -z "${OBJECT_ID:-}" ]; then
   echo "ERROR: failed to extract UniqueIdentifier from Register response" >&2

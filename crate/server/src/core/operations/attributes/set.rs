@@ -101,7 +101,7 @@ pub(crate) async fn set_attribute(
                 owm.id()
             ))
         })?;
-        if name.as_str() != expected {
+        if name.value() != Some(expected.as_str()) {
             return Err(KmsError::InvalidRequest(format!(
                 "SetAttribute: for HSM keys, rotate_name must be the key's base UID \
                      ('{expected}'), not '{name}'"
@@ -135,7 +135,7 @@ pub(crate) async fn set_attribute(
                         .to_owned(),
                 ));
             }
-            Attribute::RotateName(n) => (Some(n.clone()), None::<i64>),
+            Attribute::RotateName(n) => (n.rotate_name_value.clone(), None::<i64>),
             Attribute::RotateInterval(n)
                 if *n > 0 && owm.object().object_type() == ObjectType::PublicKey =>
             {

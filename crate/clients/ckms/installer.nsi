@@ -521,17 +521,12 @@ Section Install
   ; =========================================================================
   ; Add install directory to user PATH so ckms.exe is available from any shell
   ; =========================================================================
-  ReadRegStr $0 HKCU "Environment" "Path"
-  ${If} $0 == ""
-    ; PATH is empty — set it to just $INSTDIR
-    WriteRegExpandStr HKCU "Environment" "Path" "$INSTDIR"
-  ${Else}
-    ; Check if $INSTDIR is already in PATH (avoid duplicates)
-    ${StrLoc} $1 $0 "$INSTDIR" ">"
-    ${If} $1 == ""
-      ; Not found — append
-      WriteRegExpandStr HKCU "Environment" "Path" "$0;$INSTDIR"
-    ${EndIf}
+  ; add_path_entry.ps1 edits the raw registry value: ReadRegStr is limited to 1024 characters and
+  ; returns an empty string for a longer PATH, which would replace the whole PATH.
+  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\add_path_entry.ps1" -Scope User -Entry "$INSTDIR"'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "Warning: could not add $INSTDIR to the user PATH (exit code $0)"
   ${EndIf}
   ; Notify running applications that environment variables have changed
   SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000

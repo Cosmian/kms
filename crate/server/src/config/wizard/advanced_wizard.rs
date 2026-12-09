@@ -19,7 +19,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     extra::tagging::VENDOR_ID_COSMIAN, kmip_objects::ObjectType,
 };
 use dialoguer::{Confirm, Input, MultiSelect, Select, theme::ColorfulTheme};
-use strum::IntoEnumIterator;
+use strum::{IntoEnumIterator, VariantArray as _};
 
 use super::PromptResultExt;
 use crate::{
@@ -129,6 +129,8 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
             "aes-key-wrap",
             "aes-key-wrap-padding",
             "rsa-oaep",
+            "rsa-aes-key-wrap",
+            "ecdh-aes-key-wrap",
         ];
         let idx = Select::with_theme(&theme)
             .with_prompt("Algorithm used to wrap keys at rest with the KEK")

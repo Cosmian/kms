@@ -1,13 +1,61 @@
 ---
 name: ci-fix
-description: 'Fix failures from a supplied GitHub run or the current commit, batch repairs, and verify the resulting runs. Use when CI is failing and needs repair.'
+description: 'Fix failures from a supplied GitHub run, the current commit, or the last nightly runs on develop (nightly mode), batch repairs, and verify the resulting runs. Use when CI or the nightly build is failing and needs repair.'
 ---
 
 # CI Fix Loop
 
 Repair CI for one commit at a time. Read failed jobs only, batch fixes, verify once, push once, then follow runs for the new commit. Do not scan historical branch runs by default.
 
-> **Safety**: this skill commits and pushes code. It never force-pushes, changes branches other than the current one, merges, or deletes branches. Follow repository coding rules on each batch.
+> **Safety**: this skill commits and pushes code. It never force-pushes, changes branches other than the current one (nightly mode: its own `fix/nightly-ci-<date>` branch), merges, or deletes branches. Follow repository coding rules on each batch.
+
+## Nightly mode (`/ci-fix nightly`)
+
+Use when asked to fix the last nightly CI failures on `develop`. Steps 2–5 and 8 apply unchanged; the rules below replace Steps 0, 1, 6 and 7.
+
+Nightly run set (UTC, all on `develop`): `Nightly Packaging` (`nightly.yml`, 00:00) commits Nix hashes and generated docs with `[skip ci]`, then dispatches `Packaging` (`packaging.yml`, event `workflow_dispatch`). `Ansible collection`, `Benchmark`, `CI` (`main.yml`, 03:00), `Link check` and `RustSec autofix` follow on `schedule`.
+
+**Step 0 (nightly)** — Require a clean working tree; otherwise stop and report. Never commit on `develop`:
+
+```bash
+SINCE=$(GH_PAGER=cat gh run list --repo Cosmian/kms --workflow nightly.yml --branch develop --event schedule --limit 1 --json createdAt --jq '.[0].createdAt')
+BRANCH="fix/nightly-ci-${SINCE%%T*}"
+git fetch origin
+git switch "$BRANCH" 2>/dev/null || git switch -c --no-track "$BRANCH" origin/develop
+```
+
+**Step 1 (nightly)** — Select the latest nightly set only, never older nights:
+
+```bash
+GH_PAGER=cat gh run list --repo Cosmian/kms --branch develop --limit 50 \
+  --json databaseId,workflowName,event,status,conclusion,headSha,createdAt \
+  --jq "[.[] | select(.createdAt >= \"$SINCE\" and (.event == \"schedule\" or (.event == \"workflow_dispatch\" and .workflowName == \"Packaging\")))]"
+```
+
+- Watch runs still in progress with `gh run watch` as in Step 1. Dependabot (`dynamic`) and pull-request runs are out of scope.
+- A `Nightly Packaging` failure in `package-and-commit-sbom / Trigger & await packaging CI` only mirrors the dispatched `Packaging` run: read that run's failed jobs, not the wrapper. Its other jobs (Nix hashes, generated docs) fail on their own causes.
+- Before editing, confirm each defect is still present on `origin/develop`; skip any a later merge already fixed.
+- The scheduled `CI` npm audit fails on any advisory (pull requests fail only on new ones). Reproduce with `mise exec osv-scanner@2.7.0 -- mise run audit:npm`, without `--base`.
+
+**Step 6 (nightly)** — Commit the batch on `$BRANCH`, push, and open one pull request to `develop` if none exists. Never merge it. A batch touching `ui/` dependencies triggers the pre-push `npm-audit` hook, which needs `osv-scanner` on `PATH`:
+
+```bash
+mise exec osv-scanner@2.7.0 -- git push -u origin "$BRANCH"
+GH_PAGER=cat gh pr view "$BRANCH" --repo Cosmian/kms --json url ||
+  GH_PAGER=cat gh pr create --repo Cosmian/kms --base develop --head "$BRANCH" \
+    --title "fix(ci): repair nightly failures of ${SINCE%%T*}" \
+    --body "<one line per failed nightly run: run URL, root cause, fix>"
+```
+
+**Step 7 (nightly)** — Follow the pull request head SHA as in Step 7. Workflows that do not run on `pull_request` are proven by one dispatch on `$BRANCH`, then `gh run watch` on the new run:
+
+- `Packaging` failures: dispatch `nightly.yml`, not `packaging.yml`: it recomputes Nix vendor hashes first (a lock file change in the batch needs that) and pushes `[skip ci]` bot commits to `$BRANCH`. Run `git pull --ff-only` before any further commit.
+- Other scheduled workflows: `gh workflow run <file> --repo Cosmian/kms --ref "$BRANCH"` when the file declares `workflow_dispatch`.
+- The nightly bot commits on `$BRANCH` are `[skip ci]`, so the pull request head ends with no checks: after `git pull --ff-only`, push one real commit (or dispatch `main.yml`) so the required checks attach to a head that has the regenerated hashes.
+- Pull request CI audits npm with `--base` (new advisories only): prove an npm audit fix with `gh workflow run main.yml --repo Cosmian/kms --ref "$BRANCH"`, whose audit runs without `--base`.
+- Find the run with `gh run list --repo Cosmian/kms --workflow <file> --branch "$BRANCH" --event workflow_dispatch --limit 1 --json databaseId`.
+
+The final report (Step 8) lists the nightly runs, the pull request URL and the verification runs.
 
 ## Step 0 — Establish context
 
@@ -16,7 +64,7 @@ BRANCH=$(git branch --show-current)
 HEAD_SHA=$(git rev-parse HEAD)
 ```
 
-Confirm the branch is not `main` or `develop`. Stop and ask for confirmation before direct work on either protected branch. Exception: a rerun-only repair (category **Runner lost / infrastructure**, no commit) is allowed on any branch.
+Confirm the branch is not `main` or `develop`. Stop and ask for confirmation before direct work on either protected branch. Exception: a rerun-only repair (category **Runner lost / infrastructure**, no commit) is allowed on any branch. Nightly mode (above) starts from develop but commits only on its own fix branch.
 
 ## Step 1 — Select the run scope
 

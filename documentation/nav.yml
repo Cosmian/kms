@@ -8,8 +8,22 @@ nav:
           - Anonymization: use_cases/anonymization.md
       - HSM Support:
           - Introduction: hsm_support/introduction/index.md
-          - HSM keys & operations: hsm_support/hsm_operations.md
-          - AES-GCM IVs and HSM FIPS mode: hsm_support/hsm_aes_gcm_iv.md
+          - HSM keys & operations:
+              - Overview: hsm_support/hsm_operations.md
+              - HSM key authorization: hsm_support/hsm_authorization.md
+              - Protecting KMS keys with an HSM key:
+                  - Overview: hsm_support/hsm_wrapping.md
+                  - Symmetric KEK: hsm_support/hsm_wrapped_keys.md
+                  - RSA KEK: hsm_support/hsm_rsa_kek.md
+                  - ECDH KEK: hsm_support/hsm_ecdh_kek.md
+              - HSM KMIP operations: hsm_support/hsm_kmip_operations.md
+              - PKCS#11 compatibility: hsm_support/hsm_pkcs11_compatibility.md
+              - AES-GCM IVs and HSM FIPS mode: hsm_support/hsm_aes_gcm_iv.md
+          - HSM Key Rotation:
+              - Overview: kmip_support/key_rotation/hsm.md
+              - How to rotate HSM keys: kmip_support/key_rotation/hsm_keysets_how_to.md
+              - HSM keysets reference: kmip_support/key_rotation/hsm_keysets_reference.md
+              - HSM keysets explained: kmip_support/key_rotation/hsm_keysets_explanation.md
           - HSM key labeling & tagging: hsm_support/tagging.md
           - Multi-HSM support: hsm_support/multi_hsm.md
           - Algorithm support by model: hsm_support/algorithm_support.md
@@ -63,11 +77,6 @@ nav:
                   - Re-Key: kmip_support/key_rotation/_re-key.md
                   - Re-Key Key Pair: kmip_support/key_rotation/_re-key_key_pair.md
                   - Re-Certify: kmip_support/key_rotation/_re-certify.md
-                  - HSM Key Rotation:
-                      - Overview: kmip_support/key_rotation/hsm.md
-                      - How to rotate HSM keys: kmip_support/key_rotation/hsm_keysets_how_to.md
-                      - HSM keysets reference: kmip_support/key_rotation/hsm_keysets_reference.md
-                      - HSM keysets explained: kmip_support/key_rotation/hsm_keysets_explanation.md
                   - Auto-Rotation Policy: kmip_support/key_rotation/auto_rotation_policy.md
                   - Concurrent Re-Key and Conflicts: kmip_support/key_rotation/concurrent_rekey.md
               - Revoke: kmip_support/_revoke.md
@@ -135,6 +144,7 @@ nav:
               - Veeam Backup & Replication: integrations/storage/veeam.md
               - Dell Data Domain (DD Encryption): integrations/storage/dell_data_domain.md
               - Dell SAN storage (PowerStore, PowerMax, Unity XT): integrations/storage/dell_san_storage.md
+              - NFS-Ganesha (CephFS fscrypt, kmip_fscrypt plugin): integrations/storage/nfs_ganesha.md
           - Big Data:
               - Snowflake Native App: integrations/big_data/snowflake_native_app/index.md
               - User Defined Function for PySpark, Databricks,... in Python: integrations/big_data/user_defined_function_for_pyspark_databricks_in_python/index.md
@@ -148,17 +158,27 @@ nav:
               - Terraform / OpenTofu Provider: integrations/terraform.md
           - Network appliances:
               - FortiGate / FortiOS: integrations/fortigate.md
-          - SSH, OpenPGP and email:
+              - Nginx (TLS key in the KMS via PKCS#11): integrations/network/nginx.md
+              - stunnel (TLS key in the KMS via PKCS#11): integrations/network/stunnel.md
+              - HAProxy (TLS key in the KMS via PKCS#11): integrations/network/haproxy.md
+              - strongSwan IPsec/IKEv2 (peer key in the KMS via PKCS#11): integrations/network/strongswan.md
+          - Operating system:
+              - PAM smart-card login (pam_pkcs11, certificate and key in the KMS via PKCS#11): integrations/os/pam_pkcs11.md
+              - Kerberos PKINIT (MIT KDC, user key in the KMS via PKCS#11): integrations/os/kerberos_pkinit.md
+          - SSH access:
               - OpenSSH: integrations/openssh.md
-              - SSH certificates and external secret rotation: integrations/ssh_certificates_and_secret_rotation.md
+              - SSH certificates: integrations/ssh_certificates_and_secret_rotation.md
+          - Content signing and encryption:
               - GnuPG:
                   - OpenPGP keys: integrations/gnupg/openpgp.md
                   - Smartcard (gnupg-pkcs11-scd): integrations/gnupg/smartcard.md
+                  - Release and commit signing (git, apt, RPM; key in the KMS via PKCS#11): integrations/gnupg/release_signing.md
               - S/MIME Email encryption: integrations/smime.md
           - Secrets management:
               - OpenBao (auto-unseal and KV store): integrations/openbao.md
               - SOPS (Vault Transit and OpenPGP): integrations/sops.md
               - HashiCorp Vault auto-unseal: integrations/hashicorp_vault_auto_unseal.md
+              - External secret rotation: integrations/external_secret_rotation.md
           - Zero Trust M2M (SPIRE / SPIFFE):
               - Vault-compatible integration: integrations/spire_spiffe.md
               - Native KMIP 1.4 KeyManager plugin: integrations/spire_spiffe_kmip_plugin.md

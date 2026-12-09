@@ -249,7 +249,7 @@ fn list_ec_algorithms() -> Vec<AlgoOption> {
 /// FIPS-approved EC curves (always available).
 fn fips_ec_alg_options() -> impl Iterator<Item = AlgoOption> {
     [
-        ("nist-p256", "NIST P-256"),
+        ("nist-p256", "NIST P-256 (legacy)"),
         ("nist-p384", "NIST P-384"),
         ("nist-p521", "NIST P-521"),
         ("ed25519", "Ed25519"),
@@ -308,6 +308,25 @@ pub fn get_ec_algorithms() -> Result<JsValue, JsValue> {
     serde_wasm_bindgen::to_value(&list_ec_algorithms()).map_err(|e| JsValue::from(e.to_string()))
 }
 
+/// Covercrypt algorithms are offered by non-FIPS builds only.
+#[cfg(feature = "non-fips")]
+fn push_covercrypt_algorithms(variants: &mut Vec<CryptographicAlgorithm>) {
+    variants.push(CryptographicAlgorithm::CoverCrypt);
+    variants.push(CryptographicAlgorithm::CoverCryptBulk);
+}
+
+#[cfg(not(feature = "non-fips"))]
+const fn push_covercrypt_algorithms(_variants: &mut Vec<CryptographicAlgorithm>) {}
+
+/// `X448MLKEM1024` is served by non-FIPS builds only.
+#[cfg(feature = "non-fips")]
+fn push_non_fips_pqc_algorithms(variants: &mut Vec<CryptographicAlgorithm>) {
+    variants.push(CryptographicAlgorithm::X448MLKEM1024);
+}
+
+#[cfg(not(feature = "non-fips"))]
+const fn push_non_fips_pqc_algorithms(_variants: &mut Vec<CryptographicAlgorithm>) {}
+
 /// Returns the list of cryptographic algorithms available in this build.
 /// Now reuses EC and Symmetric lists for feature-driven consistency.
 #[wasm_bindgen]
@@ -326,11 +345,7 @@ pub fn get_crypto_algorithms() -> Result<JsValue, JsValue> {
         CryptographicAlgorithm::SHA3384,
         CryptographicAlgorithm::SHA3512,
     ];
-    #[cfg(feature = "non-fips")]
-    {
-        variants.push(CryptographicAlgorithm::CoverCrypt);
-        variants.push(CryptographicAlgorithm::CoverCryptBulk);
-    }
+    push_covercrypt_algorithms(&mut variants);
 
     if ec_list.iter().any(|o| o.value == "ed25519") {
         variants.push(CryptographicAlgorithm::Ed25519);
@@ -366,8 +381,7 @@ pub fn get_crypto_algorithms() -> Result<JsValue, JsValue> {
         variants.push(CryptographicAlgorithm::SLHDSA_SHAKE_256s);
         variants.push(CryptographicAlgorithm::SLHDSA_SHAKE_256f);
     }
-    #[cfg(feature = "non-fips")]
-    variants.push(CryptographicAlgorithm::X448MLKEM1024);
+    push_non_fips_pqc_algorithms(&mut variants);
 
     let algorithms: Vec<AlgoOption> = variants
         .into_iter()
@@ -398,7 +412,7 @@ pub fn get_certificate_algorithms() -> Result<JsValue, JsValue> {
         },
         AlgoOption {
             value: "nist-p256".into(),
-            label: "NIST P-256".into(),
+            label: "NIST P-256 (legacy)".into(),
         },
         AlgoOption {
             value: "nist-p384".into(),
@@ -891,6 +905,7 @@ pub fn create_ec_key_pair_ttlv_request(
     private_key_id: Option<String>,
     tags: Vec<String>,
     recommended_curve: &str,
+    usage: &str,
     sensitive: bool,
     wrapping_key_id: Option<String>,
 ) -> Result<JsValue, JsValue> {
@@ -901,12 +916,18 @@ pub fn create_ec_key_pair_ttlv_request(
     let recommended_curve: RecommendedCurve = Curve::from_str(recommended_curve)
         .map_err(|e| JsValue::from_str(&format!("Invalid recommended curve: {e}")))?
         .into();
+    let usage = match usage {
+        "sign" => EcKeyUsage::Sign,
+        "key-agreement" => EcKeyUsage::KeyAgreement,
+        "sign-and-key-agreement" => EcKeyUsage::SignAndKeyAgreement,
+        other => return Err(JsValue::from_str(&format!("Invalid EC key usage: {other}"))),
+    };
     let request: CreateKeyPair = create_ec_key_pair_request(
         vendor_id,
         private_key_id,
         tags,
         recommended_curve,
-        EcKeyUsage::SignAndKeyAgreement,
+        usage,
         sensitive,
         wrapping_key_id.as_ref(),
     )
@@ -3250,7 +3271,7 @@ pub fn set_rotate_name_ttlv_request(
 ) -> Result<JsValue, JsValue> {
     let request = SetAttribute {
         unique_identifier: Some(UniqueIdentifier::TextString(unique_identifier)),
-        new_attribute: Attribute::RotateName(name),
+        new_attribute: Attribute::RotateName(name.into()),
     };
     to_wasm_ttlv(&request)
 }
@@ -3280,7 +3301,7 @@ pub fn parse_rotation_policy_response(response: &str) -> Result<JsValue, JsValue
     let policy = RotationPolicyDto {
         interval: attributes.rotate_interval.unwrap_or(0),
         offset: attributes.rotate_offset.unwrap_or(0),
-        name: attributes.rotate_name.clone(),
+        name: attributes.rotate_name.and_then(|rn| rn.rotate_name_value),
         generation: attributes.rotate_generation.unwrap_or(0),
         date: attributes.rotate_date.map(|d| d.to_string()),
     };

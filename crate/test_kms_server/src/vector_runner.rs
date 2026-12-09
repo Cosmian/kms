@@ -4149,6 +4149,14 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/negative/certify/invalid_object_type").await
     }
 
+    // The vector creates an ECDH CA key pair without a FIPS-compatible usage mask, like `certify_chain`.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_neg_certify_policy_oid_two_arcs() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/certify/policy_oid_two_arcs").await
+    }
+
     #[tokio::test]
     async fn test_neg_spec_certify_item_not_found() -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -5663,6 +5671,17 @@ ObjectType = "SymmetricKey"
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/keyset_getattributes_resolution")
             .await
+    }
+
+    // ─── Keyset Locate by structured Rotate Name (binary TTLV, #1645) ────
+
+    #[tokio::test]
+    async fn test_vec_keyset_locate_structured_rotate_name() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/keyset_locate_structured_rotate_name",
+        )
+        .await
     }
 
     // ─── ReCertify gaps ──────────────────────────────────────────────────

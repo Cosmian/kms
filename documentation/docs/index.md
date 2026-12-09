@@ -63,6 +63,7 @@ The **Eviden KMS** is a high-performance, [**source available**](https://github.
     - [Synology DSM](./integrations/storage/synology_dsm.md)
     - [Dell Data Domain](./integrations/storage/dell_data_domain.md)
     - [Dell SAN storage](./integrations/storage/dell_san_storage.md)
+    - [NFS-Ganesha (CephFS fscrypt)](./integrations/storage/nfs_ganesha.md)
 - **Big Data**:
     - [Snowflake](./integrations/big_data/snowflake_native_app/index.md)
     - [Databricks, Spark,.. UDFs](./integrations/big_data/user_defined_function_for_pyspark_databricks_in_python/index.md)
@@ -70,14 +71,16 @@ The **Eviden KMS** is a high-performance, [**source available**](https://github.
     - [Terraform / OpenTofu Provider](./integrations/terraform.md) — manage keys, certificates, and access rights as code ([Terraform Registry](https://registry.terraform.io/providers/Cosmian/kms))
 - **Network appliances**:
     - [FortiGate / FortiOS](./integrations/fortigate.md)
-- **SSH, OpenPGP and email**:
+- **SSH access**:
     - [OpenSSH](./integrations/openssh.md)
-    - [SSH certificates and external secret rotation](./integrations/ssh_certificates_and_secret_rotation.md)
+    - [SSH certificates](./integrations/ssh_certificates_and_secret_rotation.md)
+- **Content signing and encryption**:
     - [GnuPG: OpenPGP keys](./integrations/gnupg/openpgp.md) — OpenPGP (RFC 4880 / RFC 9580 v4) key create, import, export, encrypt, decrypt, sign and verify via KMIP `PGPKey` objects (non-FIPS builds) — and [GnuPG smartcard (gnupg-pkcs11-scd)](./integrations/gnupg/smartcard.md)
     - [S/MIME email encryption](./integrations/smime.md)
 - **Secrets management**:
     - [OpenBao auto-unseal and KV store](./integrations/openbao.md)
     - [HashiCorp Vault auto-unseal](./integrations/hashicorp_vault_auto_unseal.md)
+    - [External secret rotation](./integrations/external_secret_rotation.md)
 - **Zero Trust M2M**:
     - [SPIRE / SPIFFE (Zero-Trust M2M)](./integrations/spire_spiffe.md)
 - **KMIP clients and conformance**:

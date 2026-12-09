@@ -27,7 +27,7 @@ The following specifications are **not** currently implemented:
 
 - **Merkle Tree Certificates** (IETF draft) — transparency-based certificate format.
 - **Composite Certificates** (draft-ietf-lamps-pq-composite-sigs / draft-ietf-lamps-pq-composite-kem) — hybrid classical+PQC keys in a single certificate.
-- **Delta CRLs** ([RFC 5280 §5.4](https://www.rfc-editor.org/rfc/rfc5280#section-5.4)) — incremental CRLs containing only certificates revoked since the last full CRL baseline.
+- **Delta CRLs** ([RFC 5280 §5.2.4](https://www.rfc-editor.org/rfc/rfc5280#section-5.2.4)) — incremental CRLs containing only certificates revoked since the last full CRL baseline.
 
 ## Certificate export formats
 

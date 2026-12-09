@@ -16,6 +16,9 @@ readonly REDIS_IMAGE="redis:7.2@sha256:5b816bb37d9707a70f10ef5002ecf8ee431750d39
 # Test-only database password for ephemeral containers on the isolated network.
 readonly DB_PASSWORD="kms-upgrade-gate"
 readonly BASELINE_VERSION="5.9.0"
+MIN_COMPATIBLE_VERSION="$(sed -nE 's/^pub\(crate\) const MIN_COMPATIBLE_VERSION: &str = "([0-9]+\.[0-9]+\.[0-9]+)";$/\1/p' "${REPO_ROOT}/crate/server_database/src/stores/migrate.rs")"
+readonly MIN_COMPATIBLE_VERSION
+[ -n "${MIN_COMPATIBLE_VERSION}" ] || print_error "Cannot parse MIN_COMPATIBLE_VERSION from crate/server_database/src/stores/migrate.rs."
 
 VARIANT="fips"
 BACKEND_ARG="all"
@@ -241,6 +244,11 @@ probe_host_kmip() {
   probe_kmip_port "${KMS_HOST_PORT}"
 }
 
+# Ready, or exited: a server that already died cannot become ready, so stop waiting.
+host_kms_ready_or_exited() {
+  probe_host_kmip || ! kill -0 "${HOST_KMS_PID}" 2>/dev/null
+}
+
 # Start a KMS container with mTLS and the target backend configuration.
 # The optional 5th argument is the old release version (empty for candidate images).
 start_kms_container() {
@@ -283,10 +291,11 @@ start_kms_container() {
 }
 
 # Start the host (cargo-built) candidate server with mTLS on a free port.
+# The port is released before the server binds it, so a client socket (DB pool, probe) can take it first:
+# retry on a fresh port when the server exits with "Address already in use".
 start_host_kms() {
   local bin="$1" backend="$2" target="$3" log="$4"
   local cert_dir="${REPO_ROOT}/test_data/certificates/client_server"
-  KMS_HOST_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
   local args=()
   case "${backend}" in
     sqlite) args=(--database-type sqlite --sqlite-path "${target}") ;;
@@ -295,17 +304,22 @@ start_host_kms() {
     redis) args=(--database-type redis-findex --database-url "redis://127.0.0.1:${DB_HOST_PORT}" --redis-master-password "${DB_PASSWORD}") ;;
   esac
   mkdir -p "${log%.log}-workspace" "${log%.log}-tmp"
-  args+=(--hostname 127.0.0.1 --port "${KMS_HOST_PORT}" --root-data-path "${log%.log}-workspace" --tmp-path "${log%.log}-tmp"
+  args+=(--hostname 127.0.0.1 --root-data-path "${log%.log}-workspace" --tmp-path "${log%.log}-tmp"
     --tls-cert-file "${cert_dir}/server/kmserver.acme.com.crt" --tls-key-file "${cert_dir}/server/kmserver.acme.com.key"
     --clients-ca-cert-file "${cert_dir}/ca/ca.crt" ${KEK_ACTIVE:+"${KEK_ID}"})
-  env -u COSMIAN_KMS_CONF "${bin}" "${args[@]}" >"${log}" 2>&1 &
-  HOST_KMS_PID=$!
-  if ! wait_for_command 120 probe_host_kmip; then
-    tail -n 30 "${log}" >&2 || true
-    kill "${HOST_KMS_PID}" 2>/dev/null || true
-    HOST_KMS_PID=""
-    return 1
-  fi
+  for _ in 1 2 3; do
+    KMS_HOST_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+    env -u COSMIAN_KMS_CONF "${bin}" "${args[@]}" --port "${KMS_HOST_PORT}" >"${log}" 2>&1 &
+    HOST_KMS_PID=$!
+    wait_for_command 120 host_kms_ready_or_exited || true
+    ! probe_host_kmip || return 0
+    ! kill -0 "${HOST_KMS_PID}" 2>/dev/null || break
+    grep -q 'Address already in use' "${log}" || break
+  done
+  tail -n 30 "${log}" >&2 || true
+  kill "${HOST_KMS_PID}" 2>/dev/null || true
+  HOST_KMS_PID=""
+  return 1
 }
 
 # Stop the host candidate server.
@@ -540,7 +554,7 @@ run_upgrade_cell() {
     { [ -z "${KEK_ACTIVE}" ] || run_populate verify "${cell_dir}/populate-kek" "${legacy_state[@]}"; } &&
     run_populate verify "${cell_dir}/populate-new" &&
     stop_candidate "${backend}" "${cell_dir}/new-restart.log" &&
-    { version_lt "${old_version}" 5.30.0 || {
+    { version_lt "${old_version}" "${MIN_COMPATIBLE_VERSION}" || {
       { PHASE=compatible-rollback; } &&
         start_old "${old_image}" "${backend}" "${cand_target}" "${cell_dir}/old-compat.log" "${old_version}" &&
         run_py_verifier verify "${backend}" "${old_version}" "${seed}" \

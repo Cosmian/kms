@@ -753,15 +753,12 @@ Section Install
   ; =========================================================================
   ; Add install directory to system PATH so cosmian_kms is available from any shell
   ; =========================================================================
-  ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path"
-  ${If} $0 == ""
-    WriteRegExpandStr HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path" "$INSTDIR"
-  ${Else}
-    ${StrLoc} $1 $0 "$INSTDIR" ">"
-    ${If} $1 == ""
-      ; Not found — append
-      WriteRegExpandStr HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path" "$0;$INSTDIR"
-    ${EndIf}
+  ; add_path_entry.ps1 edits the raw registry value: ReadRegStr is limited to 1024 characters and
+  ; returns an empty string for a longer PATH, which would replace the whole PATH.
+  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\add_path_entry.ps1" -Scope Machine -Entry "$INSTDIR"'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "Warning: could not add $INSTDIR to the machine PATH (exit code $0)"
   ${EndIf}
   ; Notify running applications that environment variables have changed
   SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000

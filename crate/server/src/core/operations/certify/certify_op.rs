@@ -111,6 +111,11 @@ pub(crate) async fn certify_for_owner(
         request.certificate_request_value.len_display()
     );
     KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
+    if let Some(attrs) = &request.attributes {
+        crate::core::operations::attributes::policy::check_attributes_rotate_name_type(
+            "Certify", attrs,
+        )?;
+    }
 
     // To generate the certificate, we really want to compose the following functions
     // generate_x509(get_issuer(get_subject)))

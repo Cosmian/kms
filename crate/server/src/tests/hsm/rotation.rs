@@ -302,9 +302,9 @@ async fn aes_keyset(kms: &KMS, slot: usize, created: &mut Vec<String>) -> KResul
     created.push(base.clone());
 
     // Enrollment writes the generation-0 label on the token.
-    set_attribute(kms, &base, Attribute::RotateName(base.clone())).await?;
+    set_attribute(kms, &base, Attribute::RotateName(base.clone().into())).await?;
     assert_eq!(members(kms, &base).await?, vec![(base.clone(), 0)]);
-    let wrong_name = set_attribute(kms, &base, Attribute::RotateName("other".to_owned())).await;
+    let wrong_name = set_attribute(kms, &base, Attribute::RotateName("other".into())).await;
     assert_refused_with(&wrong_name, "must be the key's base UID");
 
     let generation_0 = encrypt(kms, &base, Some(cbc())).await?;

@@ -1353,6 +1353,8 @@ impl DbParameters for SqlitePool {
     }
 
     async fn set_parameter(&self, name: &str, value: &str) -> DbResult<()> {
+        let has_parameters: &'static str = sqlite_query("has-table-parameters")?;
+        let create_parameters: &'static str = sqlite_query("create-table-parameters")?;
         let upsert_param: &'static str = sqlite_query("upsert-parameter")?;
         retry_on_transient_lock(|| {
             let name = name.to_owned();
@@ -1362,7 +1364,32 @@ impl DbParameters for SqlitePool {
                     .call(
                         move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
                             let tx = c.transaction()?;
+                            let exists: bool =
+                                tx.query_row(has_parameters, [], |row| row.get(0))?;
+                            if !exists {
+                                tx.execute(create_parameters, [])?;
+                            }
                             tx.execute(upsert_param, rusqlite::params![name, value])?;
+                            tx.commit()?;
+                            Ok(())
+                        },
+                    )
+                    .await
+            }
+        })
+        .await
+    }
+
+    async fn delete_parameter(&self, name: &str) -> DbResult<()> {
+        let delete_param: &'static str = sqlite_query("delete-parameter")?;
+        retry_on_transient_lock(|| {
+            let name = name.to_owned();
+            async move {
+                self.writer
+                    .call(
+                        move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                            let tx = c.transaction()?;
+                            tx.execute(delete_param, rusqlite::params![name])?;
                             tx.commit()?;
                             Ok(())
                         },
@@ -1382,9 +1409,16 @@ impl Migrate for SqlitePool {
     const UNVERSIONED_BASELINE: Option<&'static str> = Some("5.15.0");
 
     async fn has_data(&self) -> DbResult<bool> {
+        let has_table = sqlite_query("has-table-objects")?;
         let has_objects = sqlite_query("has-objects")?;
         self.reader()
-            .call(move |c| c.prepare_cached(has_objects)?.exists([]))
+            .call(move |c| {
+                let exists: bool = c.query_row(has_table, [], |row| row.get(0))?;
+                if !exists {
+                    return Ok(false);
+                }
+                c.prepare_cached(has_objects)?.exists([])
+            })
             .await
     }
 

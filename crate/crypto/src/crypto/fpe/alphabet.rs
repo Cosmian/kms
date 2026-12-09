@@ -25,7 +25,10 @@ pub(crate) const fn min_plaintext_length(alphabet_len: usize) -> usize {
 ///
 /// Each variant corresponds to a predefined character set. To build a custom
 /// alphabet use [`str::parse::<Alphabet>`] or [`Alphabet::from_preset_or_custom`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::IntoStaticStr, strum::EnumString,
+)]
+#[strum(serialize_all = "snake_case")]
 pub enum AlphabetPreset {
     /// Digits 0–9
     Numeric,
@@ -42,8 +45,10 @@ pub enum AlphabetPreset {
     /// CJK Unified Ideographs (U+4E00–U+9FFF)
     Chinese,
     /// Latin-1 and Latin-1 Supplement printable characters (supports French)
+    #[strum(serialize = "latin1sup")]
     Latin1Sup,
     /// Latin-1 Supplement alphanumeric characters only (supports French)
+    #[strum(serialize = "latin1sup_alphanum")]
     Latin1SupAlphanum,
     /// First ~65 000 Unicode code points
     Utf,
@@ -55,51 +60,16 @@ pub enum AlphabetPreset {
 }
 
 impl AlphabetPreset {
-    /// All presets, in definition order.
-    const ALL: [Self; 12] = [
-        Self::Numeric,
-        Self::Hexadecimal,
-        Self::AlphaLower,
-        Self::AlphaUpper,
-        Self::Alpha,
-        Self::AlphaNumeric,
-        Self::Chinese,
-        Self::Latin1Sup,
-        Self::Latin1SupAlphanum,
-        Self::Utf,
-        Self::AsciiPrintable,
-        Self::Base64,
-    ];
-
     /// Canonical name used in the HTTP API and on the command line.
     #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Numeric => "numeric",
-            Self::Hexadecimal => "hexadecimal",
-            Self::AlphaLower => "alpha_lower",
-            Self::AlphaUpper => "alpha_upper",
-            Self::Alpha => "alpha",
-            Self::AlphaNumeric => "alpha_numeric",
-            Self::Chinese => "chinese",
-            Self::Latin1Sup => "latin1sup",
-            Self::Latin1SupAlphanum => "latin1sup_alphanum",
-            Self::Utf => "utf",
-            Self::AsciiPrintable => "ascii_printable",
-            Self::Base64 => "base64",
-        }
+    pub fn name(self) -> &'static str {
+        self.into()
     }
 
     /// Returns the preset matching `s`, or `None` if `s` is not a known preset name.
     #[must_use]
     pub fn from_name(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|preset| preset.name() == s)
-    }
-}
-
-impl Display for AlphabetPreset {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.name())
+        s.parse().ok()
     }
 }
 
@@ -476,5 +446,46 @@ impl Alphabet {
     #[must_use]
     pub fn base64() -> Self {
         Self::from(AlphabetPreset::Base64)
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::{Alphabet, AlphabetPreset};
+
+    #[test]
+    fn preset_names_round_trip() {
+        let table = [
+            (AlphabetPreset::Numeric, "numeric"),
+            (AlphabetPreset::Hexadecimal, "hexadecimal"),
+            (AlphabetPreset::AlphaLower, "alpha_lower"),
+            (AlphabetPreset::AlphaUpper, "alpha_upper"),
+            (AlphabetPreset::Alpha, "alpha"),
+            (AlphabetPreset::AlphaNumeric, "alpha_numeric"),
+            (AlphabetPreset::Chinese, "chinese"),
+            (AlphabetPreset::Latin1Sup, "latin1sup"),
+            (AlphabetPreset::Latin1SupAlphanum, "latin1sup_alphanum"),
+            (AlphabetPreset::Utf, "utf"),
+            (AlphabetPreset::AsciiPrintable, "ascii_printable"),
+            (AlphabetPreset::Base64, "base64"),
+        ];
+        for (preset, name) in table {
+            assert_eq!(preset.name(), name);
+            assert_eq!(preset.to_string(), name);
+            assert_eq!(AlphabetPreset::from_name(name), Some(preset));
+        }
+    }
+
+    #[test]
+    fn preset_lookup_is_case_sensitive() {
+        assert_eq!(AlphabetPreset::from_name("Numeric"), None);
+    }
+
+    #[test]
+    fn preset_name_selects_the_preset_alphabet() {
+        assert_eq!(
+            Alphabet::from_preset_or_custom("numeric").unwrap().chars,
+            Alphabet::numeric().chars
+        );
     }
 }

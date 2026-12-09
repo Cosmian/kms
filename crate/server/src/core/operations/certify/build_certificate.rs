@@ -23,11 +23,17 @@ use cosmian_kms_server_database::reexport::{
     },
 };
 use cosmian_logger::{debug, warn};
+use der::{Encode, asn1::Ia5String};
 use openssl::{
     asn1::{Asn1Integer, Asn1OctetString, Asn1Time},
     hash::MessageDigest,
     nid::Nid,
     x509::{X509, X509Extension, extension::KeyUsage},
+};
+use x509_cert::ext::pkix::{
+    CrlDistributionPoints,
+    crl::dp::DistributionPoint,
+    name::{DistributionPointName, GeneralName},
 };
 
 use super::{
@@ -361,39 +367,9 @@ fn inject_server_crl_dp(
     let Issuer::PrivateKeyAndCertificate(issuer_id, _, _) = issuer else {
         return Ok(false);
     };
-    let crl_url = format!(
-        "{}/public/certificates/{}/crl",
-        base_url.trim_end_matches('/'),
-        issuer_id
-    );
+    let crl_url = server_crl_url(base_url, &issuer_id.to_string())?;
     debug!("Auto-injecting CRL Distribution Point: {crl_url}");
-    // Build crlDistributionPoints with a single full-name URI entry.
-    // The OID 2.5.29.31 is id-ce-cRLDistributionPoints (RFC 5280 §4.2.1.13).
-    // We encode the extension value manually as ASN.1 DER:
-    //   SEQUENCE { SEQUENCE { [0] { [0] { [6] <uri-bytes> } } } }
-    let uri_bytes = crl_url.as_bytes();
-    let uri_len = uri_bytes.len();
-    // Build inner DER: [6] IMPLICIT IA5String of length uri_len
-    // 0x86 = context-specific primitive tag 6
-    let mut ia5 = vec![0x86_u8]; // [6] IMPLICIT
-    encode_der_length(&mut ia5, uri_len)?;
-    ia5.extend_from_slice(uri_bytes);
-    // 0xA0 = [0] CONSTRUCTED (GeneralName CHOICE fullName)
-    let mut general_name = vec![0xA0_u8]; // [0] CONSTRUCTED
-    encode_der_length(&mut general_name, ia5.len())?;
-    general_name.extend_from_slice(&ia5);
-    // 0xA0 = [0] distributionPoint CHOICE
-    let mut dp_name = vec![0xA0_u8]; // [0] CONSTRUCTED
-    encode_der_length(&mut dp_name, general_name.len())?;
-    dp_name.extend_from_slice(&general_name);
-    // 0x30 = SEQUENCE (DistributionPoint)
-    let mut dp_seq = vec![0x30_u8]; // SEQUENCE
-    encode_der_length(&mut dp_seq, dp_name.len())?;
-    dp_seq.extend_from_slice(&dp_name);
-    // 0x30 = SEQUENCE OF DistributionPoint
-    let mut outer = vec![0x30_u8]; // SEQUENCE
-    encode_der_length(&mut outer, dp_seq.len())?;
-    outer.extend_from_slice(&dp_seq);
+    let outer = crl_distribution_points_der(&crl_url)?;
     let oid = asn1_object(Nid::CRL_DISTRIBUTION_POINTS)?;
     let val = Asn1OctetString::new_from_bytes(&outer)?;
     x509_builder.append_extension(X509Extension::new_from_der(
@@ -404,29 +380,42 @@ fn inject_server_crl_dp(
     Ok(true)
 }
 
-/// Encode a DER length field into `buf` (short or long form).
-///
-/// Supports lengths up to 65 535 (two-byte long form). Lengths above this
-/// limit are rejected with an error to prevent silent DER truncation.
-fn encode_der_length(buf: &mut Vec<u8>, len: usize) -> KResult<()> {
-    if let Ok(len_u8) = u8::try_from(len) {
-        if len_u8 >= 0x80 {
-            // one-byte long form (short form: len fits in 7 bits)
-            buf.push(0x81_u8);
-        }
-        buf.push(len_u8);
-    } else if let Ok(len_u16) = u16::try_from(len) {
-        // two-byte long form
-        buf.push(0x82_u8);
-        buf.extend_from_slice(&len_u16.to_be_bytes());
-    } else {
-        return Err(KmsError::InvalidRequest(format!(
-            "CRL Distribution Point URI produces a DER length of {len} bytes, \
-which exceeds the maximum supported value of 65535. \
-Shorten kms_public_url or the issuer identifier."
-        )));
-    }
-    Ok(())
+/// The public CRL URL of `issuer_id` under the server's public URL. The issuer identifier is
+/// percent-encoded and an internationalized host is punycoded, so the URL is always ASCII (an
+/// `IA5String`); the CRL route decodes the path segment.
+fn server_crl_url(base_url: &str, issuer_id: &str) -> KResult<String> {
+    let mut url = url::Url::parse(base_url).map_err(|e| {
+        KmsError::InvalidRequest(format!(
+            "kms_public_url `{base_url}` is not a valid URL: {e}"
+        ))
+    })?;
+    url.path_segments_mut()
+        .map_err(|()| {
+            KmsError::InvalidRequest(format!("kms_public_url `{base_url}` cannot hold a path"))
+        })?
+        .pop_if_empty()
+        .extend(["public", "certificates", issuer_id, "crl"]);
+    Ok(url.into())
+}
+
+/// DER of a `CRLDistributionPoints` value (RFC 5280 §4.2.1.13) with a single full-name URI entry.
+fn crl_distribution_points_der(crl_url: &str) -> KResult<Vec<u8>> {
+    let uri = Ia5String::new(crl_url).map_err(|e| {
+        KmsError::InvalidRequest(format!(
+            "CRL Distribution Point URI `{crl_url}` is not an IA5String: {e}"
+        ))
+    })?;
+    CrlDistributionPoints(vec![DistributionPoint {
+        distribution_point: Some(DistributionPointName::FullName(vec![
+            GeneralName::UniformResourceIdentifier(uri),
+        ])),
+        reasons: None,
+        crl_issuer: None,
+    }])
+    .to_der()
+    .map_err(|e| {
+        KmsError::ServerError(format!("Failed to DER-encode CRL distribution points: {e}"))
+    })
 }
 
 /// RFC 9608 §2–§3 — delegate to [`rfc9608::apply_extensions`].
@@ -465,45 +454,81 @@ pub(crate) fn generate_serial_number(rng: &KmsRng) -> KResult<Asn1Integer> {
 
 #[cfg(test)]
 mod characterization_tests {
-    //! Characterization tests pinning BASE behavior of `encode_der_length`.
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier;
+    use openssl::{
+        ec::{EcGroup, EcKey},
+        nid::Nid,
+        pkey::PKey,
+        x509::{X509, X509NameBuilder},
+    };
 
-    use super::encode_der_length;
-
-    fn encoded(len: usize) -> Vec<u8> {
-        let mut buf = vec![0xAA_u8];
-        encode_der_length(&mut buf, len).unwrap();
-        buf
-    }
-
-    #[test]
-    fn characterization_encode_der_length_short_form() {
-        assert_eq!(encoded(0), vec![0xAA, 0x00]);
-        assert_eq!(encoded(1), vec![0xAA, 0x01]);
-        assert_eq!(encoded(127), vec![0xAA, 0x7F]);
-    }
+    use super::{crl_distribution_points_der, inject_server_crl_dp, server_crl_url};
+    use crate::core::operations::certify::issuer::{Issuer, IssuerKey};
 
     #[test]
-    fn characterization_encode_der_length_one_byte_long_form() {
-        assert_eq!(encoded(128), vec![0xAA, 0x81, 0x80]);
-        assert_eq!(encoded(200), vec![0xAA, 0x81, 0xC8]);
-        assert_eq!(encoded(255), vec![0xAA, 0x81, 0xFF]);
-    }
-
-    #[test]
-    fn characterization_encode_der_length_two_byte_long_form() {
-        assert_eq!(encoded(256), vec![0xAA, 0x82, 0x01, 0x00]);
-        assert_eq!(encoded(0x1234), vec![0xAA, 0x82, 0x12, 0x34]);
-        assert_eq!(encoded(65535), vec![0xAA, 0x82, 0xFF, 0xFF]);
-    }
-
-    #[test]
-    fn characterization_encode_der_length_too_large() {
-        let mut buf = vec![0xAA_u8];
-        let err = encode_der_length(&mut buf, 65536).unwrap_err();
+    fn characterization_crl_distribution_points_der_short_and_long_lengths() {
+        let url = "https://kms.example.com/public/certificates/ca-1/crl";
+        assert_eq!(url.len(), 52);
         assert_eq!(
-            err.to_string(),
-            "Invalid Request: CRL Distribution Point URI produces a DER length of 65536 bytes, which exceeds the maximum supported value of 65535. Shorten kms_public_url or the issuer identifier."
+            crl_distribution_points_der(url).unwrap(),
+            [
+                hex::decode("303c303aa038a0368634").unwrap(),
+                url.as_bytes().to_vec()
+            ]
+            .concat()
         );
-        assert_eq!(buf, vec![0xAA]);
+        let url = format!("https://kms.example.com/{}", "a".repeat(106));
+        assert_eq!(url.len(), 130);
+        assert_eq!(
+            crl_distribution_points_der(&url).unwrap(),
+            [
+                hex::decode("30818e30818ba08188a08185868182").unwrap(),
+                url.into_bytes()
+            ]
+            .concat()
+        );
+    }
+
+    #[test]
+    fn crl_url_is_ascii_and_percent_encodes_the_issuer_id() {
+        assert_eq!(
+            server_crl_url("https://kms.example.com/", "ca-1").unwrap(),
+            "https://kms.example.com/public/certificates/ca-1/crl"
+        );
+        assert_eq!(
+            server_crl_url("http://localhost:9998/kms", "autorité-ca").unwrap(),
+            "http://localhost:9998/kms/public/certificates/autorit%C3%A9-ca/crl"
+        );
+        assert!(
+            server_crl_url("https://société.fr", "ca")
+                .unwrap()
+                .is_ascii()
+        );
+    }
+
+    #[test]
+    fn characterization_crl_distribution_points_der_accepts_65536_bytes() {
+        // The hand-written encoder rejected lengths above 65535.
+        let der = crl_distribution_points_der(&"a".repeat(65_536)).unwrap();
+        assert!(der.starts_with(&[0x30, 0x83]) || der.starts_with(&[0x30, 0x84]));
+    }
+
+    #[test]
+    fn characterization_inject_server_crl_dp_is_skipped_without_url_or_ca() {
+        let mut builder = X509::builder().unwrap();
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let pkey = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+        let mut name = X509NameBuilder::new().unwrap();
+        name.append_entry_by_nid(Nid::COMMONNAME, "test").unwrap();
+        let name = name.build();
+        let issuer = Issuer::PrivateKeyAndSubjectName(
+            UniqueIdentifier::TextString("ca".to_owned()),
+            IssuerKey::Local(pkey),
+            &name,
+        );
+        assert!(!inject_server_crl_dp(&mut builder, &issuer, None).unwrap());
+        assert!(
+            !inject_server_crl_dp(&mut builder, &issuer, Some("https://kms.example.com")).unwrap()
+        );
     }
 }

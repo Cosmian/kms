@@ -54,9 +54,11 @@ pub(crate) enum CrlVerdict {
 /// An entry is reused only while it is younger than [`CRL_CACHE_MAX_AGE`] and the
 /// CRL itself has not passed its nextUpdate; otherwise it is fetched again, so new
 /// revocations are picked up and an expired copy never causes permanent failures.
-type CrlFetchCache = tokio::sync::RwLock<HashMap<String, (Vec<u8>, Instant)>>;
-static CRL_CACHE_MAP: LazyLock<CrlFetchCache> =
-    LazyLock::new(|| tokio::sync::RwLock::new(HashMap::new()));
+/// Bounded by [`CRL_CACHE_MAX_ENTRIES`] and [`CRL_CACHE_MAX_BYTES`]; `moka` evicts with
+/// `TinyLFU` inside that budget, so a freshly fetched CRL may not be admitted (it is still
+/// returned to the caller, only its reuse is affected).
+static CRL_CACHE: LazyLock<moka::future::Cache<String, (Vec<u8>, Instant)>> =
+    LazyLock::new(crl_cache);
 
 /// Maximum age of a cached CRL before it is fetched again.
 const CRL_CACHE_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(300);
@@ -612,10 +614,10 @@ fn verify_chain_signature(certificates: &[X509]) -> KResult<ValidityIndicator> {
 /// Real-world CRLs are typically a few kilobytes to a few megabytes.
 const CRL_MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 
-/// Maximum number of CRLs kept in [`CRL_CACHE_MAP`].
+/// Maximum number of CRLs kept in [`CRL_CACHE`].
 const CRL_CACHE_MAX_ENTRIES: usize = 256;
 
-/// Maximum combined size of the CRLs kept in [`CRL_CACHE_MAP`] (64 MiB).
+/// Maximum combined size of the CRLs kept in [`CRL_CACHE`] (64 MiB).
 const CRL_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// Maximum number of CRL downloads running at the same time.
@@ -625,28 +627,19 @@ const CRL_MAX_CONCURRENT_FETCHES: usize = 8;
 static CRL_FETCH_PERMITS: LazyLock<tokio::sync::Semaphore> =
     LazyLock::new(|| tokio::sync::Semaphore::new(CRL_MAX_CONCURRENT_FETCHES));
 
-/// Insert a CRL in the cache, dropping aged-out entries first and then the oldest entries
-/// until both [`CRL_CACHE_MAX_ENTRIES`] and [`CRL_CACHE_MAX_BYTES`] hold.
+/// Build the CRL cache: TTL [`CRL_CACHE_MAX_AGE`], at most [`CRL_CACHE_MAX_BYTES`] of CRL bytes.
 ///
-/// A single CRL is at most [`CRL_MAX_RESPONSE_BYTES`], below the byte bound, and the entry
-/// just inserted is never the one evicted.
-fn insert_bounded(crls: &mut HashMap<String, (Vec<u8>, Instant)>, uri: &str, crl_bytes: Vec<u8>) {
-    crls.retain(|_, (_, fetched_at)| fetched_at.elapsed() < CRL_CACHE_MAX_AGE);
-    crls.insert(uri.to_owned(), (crl_bytes, Instant::now()));
-    let mut total_bytes: usize = crls.values().map(|(bytes, _)| bytes.len()).sum();
-    while crls.len() > CRL_CACHE_MAX_ENTRIES || total_bytes > CRL_CACHE_MAX_BYTES {
-        let Some(oldest) = crls
-            .iter()
-            .filter(|(cached_uri, _)| cached_uri.as_str() != uri)
-            .min_by_key(|(_, (_, fetched_at))| *fetched_at)
-            .map(|(uri, _)| uri.clone())
-        else {
-            break;
-        };
-        if let Some((bytes, _)) = crls.remove(&oldest) {
-            total_bytes = total_bytes.saturating_sub(bytes.len());
-        }
-    }
+/// Each entry weighs at least `CRL_CACHE_MAX_BYTES / CRL_CACHE_MAX_ENTRIES`, which keeps the
+/// entry count under [`CRL_CACHE_MAX_ENTRIES`] inside the byte budget.
+fn crl_cache() -> moka::future::Cache<String, (Vec<u8>, Instant)> {
+    moka::future::Cache::builder()
+        .max_capacity(u64::try_from(CRL_CACHE_MAX_BYTES).unwrap_or(u64::MAX))
+        .weigher(|_uri: &String, (bytes, _fetched_at): &(Vec<u8>, Instant)| {
+            u32::try_from(bytes.len().max(CRL_CACHE_MAX_BYTES / CRL_CACHE_MAX_ENTRIES))
+                .unwrap_or(u32::MAX)
+        })
+        .time_to_live(CRL_CACHE_MAX_AGE)
+        .build()
 }
 
 /// Download a CRL over HTTP(S): no redirects, 30 s total timeout, body capped at
@@ -785,7 +778,7 @@ async fn fetch_crl_http(
 /// HTTP redirects are never followed. Responses are capped at
 /// [`CRL_MAX_RESPONSE_BYTES`] and the request times out after 30 seconds.
 ///
-/// Successfully fetched CRLs are cached in [`CRL_CACHE_MAP`] to avoid
+/// Successfully fetched CRLs are cached in [`CRL_CACHE`] to avoid
 /// redundant network round-trips within the same server process.
 ///
 /// # Errors
@@ -862,7 +855,7 @@ async fn get_crl_bytes(
 
         // Do not hold the cache lock across the network fetch below: a slow or
         // tarpitting distribution point would otherwise block every CRL check.
-        let cached = CRL_CACHE_MAP.read().await.get(&uri).cloned();
+        let cached = CRL_CACHE.get(&uri).await;
         if let Some((crl_bytes, fetched_at)) = cached {
             if cached_crl_is_usable(&crl_bytes, fetched_at, &uri) {
                 debug!("CRL cache hit: {uri}");
@@ -902,10 +895,9 @@ async fn get_crl_bytes(
                 ))
             })?;
         debug!("CRL fetched: uri={uri} size={}", crl_bytes.len());
-        {
-            let mut crls = CRL_CACHE_MAP.write().await;
-            insert_bounded(&mut crls, &uri, crl_bytes.clone());
-        }
+        CRL_CACHE
+            .insert(uri.clone(), (crl_bytes.clone(), Instant::now()))
+            .await;
         result.insert(uri, crl_bytes);
     }
 
@@ -1704,37 +1696,44 @@ mod tests {
             err.to_string().contains("neither a valid PEM nor DER CRL"),
             "Expected a parse error, got: {err}"
         );
-        assert!(!CRL_CACHE_MAP.read().await.contains_key(&url));
+        assert!(!CRL_CACHE.contains_key(&url));
     }
 
     /// F-025: the CRL cache never exceeds its entry-count and byte bounds.
-    #[test]
-    fn sr_crl_19_cache_is_bounded() {
-        let mut crls = HashMap::new();
+    #[actix_web::test]
+    async fn sr_crl_19_cache_is_bounded() {
+        let cache = crl_cache();
         for i in 0..300 {
-            insert_bounded(
-                &mut crls,
-                &format!("http://crl.example.com/{i}.crl"),
-                vec![0; 1024],
-            );
+            cache
+                .insert(
+                    format!("http://crl.example.com/{i}.crl"),
+                    (vec![0; 1024], Instant::now()),
+                )
+                .await;
         }
+        cache.run_pending_tasks().await;
         assert!(
-            crls.len() <= CRL_CACHE_MAX_ENTRIES,
+            cache.entry_count() <= u64::try_from(CRL_CACHE_MAX_ENTRIES).unwrap(),
             "{} entries",
-            crls.len()
+            cache.entry_count()
         );
 
-        let mut crls = HashMap::new();
+        let cache = crl_cache();
         for i in 0..10 {
-            insert_bounded(
-                &mut crls,
-                &format!("http://crl.example.com/big{i}.crl"),
-                vec![0; CRL_MAX_RESPONSE_BYTES],
-            );
+            cache
+                .insert(
+                    format!("http://crl.example.com/big{i}.crl"),
+                    (vec![0; CRL_MAX_RESPONSE_BYTES], Instant::now()),
+                )
+                .await;
         }
-        let total: usize = crls.values().map(|(bytes, _)| bytes.len()).sum();
-        assert!(total <= CRL_CACHE_MAX_BYTES, "{total} cached bytes");
-        assert!(!crls.is_empty());
+        cache.run_pending_tasks().await;
+        assert!(
+            cache.weighted_size() <= u64::try_from(CRL_CACHE_MAX_BYTES).unwrap(),
+            "{} cached bytes",
+            cache.weighted_size()
+        );
+        assert!(cache.entry_count() > 0);
     }
 }
 

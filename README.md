@@ -18,12 +18,14 @@ The **Eviden KMS** presents some unique features, such as:
 - **Databases**: [Oracle Database TDE](./documentation/docs/integrations/databases/oracle_tde.md), [Microsoft SQL Server External (EKM)](./documentation/docs/integrations/databases/ms_sql_server.md), [MongoDB](./documentation/docs/integrations/databases/mongodb.md), [MySQL Enterprise](./documentation/docs/integrations/databases/mysql.md), [PostgreSQL Percona](./documentation/docs/integrations/databases/percona.md), [ScyllaDB](./documentation/docs/integrations/databases/scylladb.md), and [EDB Postgres Advanced Server TDE](./documentation/docs/integrations/databases/edb_postgres_tde.md).
 - **Disk encryption**: [Veracrypt](./documentation/docs/integrations/disk_encryption/veracrypt.md), [LUKS](./documentation/docs/integrations/disk_encryption/luks.md), and [Cryhod](./documentation/docs/integrations/disk_encryption/cryhod.md), all backed by the [PKCS#11 v3.0 provider module](./documentation/docs/integrations/pkcs11_provider.md).
 - **Big Data**: [Snowflake Native App](./documentation/docs/integrations/big_data/snowflake_native_app/index.md) and [PySpark/Databricks Python UDF](./documentation/docs/integrations/big_data/user_defined_function_for_pyspark_databricks_in_python/index.md) for large-scale data encryption.
-- **Storage integrations**: [VMware vCenter Trust Key Provider](./documentation/docs/integrations/storage/vcenter.md), [Synology DSM](./documentation/docs/integrations/storage/synology_dsm.md), [VAST Data](./documentation/docs/integrations/storage/vast_data.md), [Veeam Backup & Replication](./documentation/docs/integrations/storage/veeam.md), [Dell Data Domain](./documentation/docs/integrations/storage/dell_data_domain.md), and [Dell SAN storage](./documentation/docs/integrations/storage/dell_san_storage.md).
+- **Storage integrations**: [VMware vCenter Trust Key Provider](./documentation/docs/integrations/storage/vcenter.md), [Synology DSM](./documentation/docs/integrations/storage/synology_dsm.md), [VAST Data](./documentation/docs/integrations/storage/vast_data.md), [Veeam Backup & Replication](./documentation/docs/integrations/storage/veeam.md), [Dell Data Domain](./documentation/docs/integrations/storage/dell_data_domain.md), [Dell SAN storage](./documentation/docs/integrations/storage/dell_san_storage.md), and [NFS-Ganesha](./documentation/docs/integrations/storage/nfs_ganesha.md).
 - **Container Orchestration**: [Kubernetes KMS Provider Plugin](./documentation/docs/integrations/kubernetes/index.md) — etcd Secrets encrypted at rest via the KMS v2 API.
 - **Infrastructure as Code**: [Terraform / OpenTofu Provider](./documentation/docs/integrations/terraform.md) — manage keys, certificates, and access rights as code; published on the [Terraform Registry](https://registry.terraform.io/providers/Cosmian/kms).
-- **Network appliances**: [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md).
-- **SSH, OpenPGP and email**: [OpenSSH](./documentation/docs/integrations/openssh.md), [SSH certificates and external secret rotation](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md), [GnuPG / OpenPGP keys](./documentation/docs/integrations/gnupg/openpgp.md) (create, import, export, encrypt, decrypt, sign, verify; non-FIPS builds), [GnuPG smartcard](./documentation/docs/integrations/gnupg/smartcard.md), and [S/MIME email encryption](./documentation/docs/integrations/smime.md).
-- **Secrets management**: [OpenBao auto-unseal and KV store](./documentation/docs/integrations/openbao.md), [SOPS](./documentation/docs/integrations/sops.md) with Vault Transit or OpenPGP, and [HashiCorp Vault auto-unseal](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md).
+- **Network appliances**: [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md), [Nginx](./documentation/docs/integrations/network/nginx.md), [stunnel](./documentation/docs/integrations/network/stunnel.md) and [HAProxy](./documentation/docs/integrations/network/haproxy.md) (TLS private key held by the KMS via PKCS#11) and [strongSwan IPsec/IKEv2](./documentation/docs/integrations/network/strongswan.md) (peer authentication key held by the KMS via PKCS#11).
+- **Operating system login**: [PAM smart-card login with pam_pkcs11](./documentation/docs/integrations/os/pam_pkcs11.md) and [Kerberos PKINIT with an MIT KDC](./documentation/docs/integrations/os/kerberos_pkinit.md) (user certificate and private key held by the KMS via PKCS#11).
+- **SSH access**: [OpenSSH](./documentation/docs/integrations/openssh.md) and [SSH certificates](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md).
+- **Content signing and encryption**: [GnuPG / OpenPGP keys](./documentation/docs/integrations/gnupg/openpgp.md) (create, import, export, encrypt, decrypt, sign, verify; non-FIPS builds), [GnuPG smartcard](./documentation/docs/integrations/gnupg/smartcard.md), [release and commit signing](./documentation/docs/integrations/gnupg/release_signing.md) (git, apt and RPM signed with a key held by the KMS), and [S/MIME email encryption](./documentation/docs/integrations/smime.md).
+- **Secrets management**: [OpenBao auto-unseal and KV store](./documentation/docs/integrations/openbao.md), [SOPS](./documentation/docs/integrations/sops.md) with Vault Transit or OpenPGP, [HashiCorp Vault auto-unseal](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md), and [External secret rotation](./documentation/docs/integrations/external_secret_rotation.md).
 - **Zero Trust M2M**: [SPIRE / SPIFFE](./documentation/docs/integrations/spire_spiffe.md).
 - **KMIP clients and conformance**: [PyKMIP](./documentation/docs/integrations/pykmip.md) and [ovh/kmip-go compliance tests](./documentation/docs/integrations/kmip_go.md).
 - **Security and standards**: [FIPS 140-3](./documentation/docs/certifications_and_compliance/fips.md), [KMIP 1.0-2.1 binary and JSON TTLV support](./documentation/docs/kmip_support/introduction/index.md), [state-of-the-art authentication mechanisms](./documentation/docs/configuration/authentication.md), and native compatibility with network appliances such as [FortiGate / FortiOS](./documentation/docs/integrations/fortigate.md).
@@ -237,6 +239,7 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | Veeam Backup   | Backup encryption key management via KMIP ([docs](./documentation/docs/integrations/storage/veeam.md)) | 1.4          | ✅      |
 | Dell Data Domain | DD Encryption external key manager via KMIP ([docs](./documentation/docs/integrations/storage/dell_data_domain.md)) | 1.2 | ✅ |
 | Dell SAN storage | PowerStore / PowerMax / Unity XT D@RE via KMIP, pending Dell E-Lab qualification ([docs](./documentation/docs/integrations/storage/dell_san_storage.md)) | 1.2 | 🚧 |
+| NFS-Ganesha    | CephFS fscrypt keys via the `kmip_fscrypt` plugin ([docs](./documentation/docs/integrations/storage/nfs_ganesha.md)) | 1.4 | ✅ |
 
 ### 🗃️ Big Data
 
@@ -262,15 +265,32 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | Product             | Integration                                                                    | KMIP Version | Status |
 | ------------------- | ------------------------------------------------------------------------------ | ------------ | ------ |
 | FortiGate / FortiOS | External KMS via KMIP 1.0–1.4 ([docs](./documentation/docs/integrations/fortigate.md)) | 1.0          | ✅      |
+| Nginx               | TLS private key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/network/nginx.md)) | —            | ✅      |
+| stunnel             | TLS private key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/network/stunnel.md)) | —            | ✅      |
+| HAProxy             | TLS private key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/network/haproxy.md)) | —            | ✅      |
+| strongSwan          | IPsec/IKEv2 peer key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/network/strongswan.md)) | —            | ✅      |
 
-### 🔑 SSH, OpenPGP and Email
+### 💻 Operating System Login
+
+| Product             | Integration                                                                    | KMIP Version | Status |
+| ------------------- | ------------------------------------------------------------------------------ | ------------ | ------ |
+| pam_pkcs11          | PAM smart-card login, certificate and key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/os/pam_pkcs11.md)) | —            | ✅      |
+| Kerberos PKINIT     | MIT KDC: `kinit` with a certificate and key held by the KMS via PKCS#11 ([docs](./documentation/docs/integrations/os/kerberos_pkinit.md)) | —            | ✅      |
+
+### 🔑 SSH Access
 
 | Product             | Integration                                                                                                    | KMIP Version | Status |
 | ------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
 | OpenSSH             | Certificate-based authentication ([docs](./documentation/docs/integrations/openssh.md))                        | —            | ✅      |
-| SSH certificates    | KMS-managed SSH CA and external secret rotation ([docs](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md)) | — | ✅ |
+| SSH certificates    | KMS-managed SSH CA and short-lived user certificates ([docs](./documentation/docs/integrations/ssh_certificates_and_secret_rotation.md)) | — | ✅ |
+
+### 🔏 Content Signing and Encryption
+
+| Product             | Integration                                                                                                    | KMIP Version | Status |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
 | GnuPG / OpenPGP     | OpenPGP keys (`PGPKey`): create, import, export, encrypt, decrypt, sign, verify; non-FIPS only ([docs](./documentation/docs/integrations/gnupg/openpgp.md)) | 2.1 | ✅      |
 | GnuPG smartcard     | KMS RSA keys as a GnuPG smartcard via gnupg-pkcs11-scd ([docs](./documentation/docs/integrations/gnupg/smartcard.md)) | —            | ✅      |
+| Release signing     | git commits and tags (GnuPG, SSH), apt repository and RPM signed with a KMS key via PKCS#11 ([docs](./documentation/docs/integrations/gnupg/release_signing.md)) | —            | ✅      |
 | S/MIME              | Email encryption ([docs](./documentation/docs/integrations/smime.md))                                          | —            | ✅      |
 
 ### 🔐 Secrets Management
@@ -280,6 +300,7 @@ OCI Vault **External KMS** (HYOK) is a **single proxy gateway** — implementing
 | OpenBao             | KMIP auto-unseal with the `seal "kmip"` stanza ([docs](./documentation/docs/integrations/openbao.md))          | 1.2–1.4      | ✅      |
 | SOPS                | Encrypted configuration with Vault Transit or OpenPGP key sources ([docs](./documentation/docs/integrations/sops.md)) | — | ✅      |
 | HashiCorp Vault     | Auto-unseal with `seal "transit"` on the KMS Transit engine ([docs](./documentation/docs/integrations/hashicorp_vault_auto_unseal.md)) | —            | ✅      |
+| External secret rotation | Generate a password and publish it to KV v2 after updating the external system ([docs](./documentation/docs/integrations/external_secret_rotation.md)) | — | ✅ |
 
 ### 🪪 Zero Trust M2M (SPIRE / SPIFFE)
 
@@ -593,6 +614,15 @@ Notes:
 - `AlwaysSensitive`, `NeverExtractable`, `Extractable`, and `Sensitive` were introduced in **KMIP 1.4**
   and must not appear in responses to KMIP 1.0–1.3 clients (the server enforces this automatically).
 - `Rotate*` attributes were introduced in **KMIP 2.1**.
+- `Rotate Name` uses the KMIP 2.1 §4.53 structure (`Rotate Name Value` and `Rotate Name Type`)
+  with `Uninterpreted Text String` (`Rotate Name Type` = `URI` is refused with
+  `Feature Not Supported` when written, and a `Locate` filter with `URI` matches no object). A
+  `Locate` filter may omit `Rotate Name Value` (§6.1.28) and then matches every object that has a
+  rotate name; on Redis-with-Findex such a type-only filter has no index entry and must be
+  combined with another attribute filter. A `Rotate Name` without value is refused when written
+  (`Invalid Attribute Value`). On SQL backends the rotate name of a generation-0 object must equal
+  its `Unique Identifier`; on HSM backends it must equal the key's base UID (`hsm::<slot>::<id>`),
+  and `@` is reserved for generation addressing.
 - A key registered without its Key Value gets `Key Value Present` = false and keeps its
   `Key Value Location` (one instance); Get returns it as registered, and a Get or Export asking
   for a Key Format Type or key wrapping fails with `Key Value Not Present`.

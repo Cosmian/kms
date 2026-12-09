@@ -24,7 +24,7 @@ use crate::{
     stores::{
         REDIS_WITH_FINDEX_MASTER_KEY_LENGTH, RedisWithFindex,
         migrate::{
-            MIGRATION_STEPS, Migrate,
+            DbParameters, MIGRATION_STEPS, Migrate,
             MigrationStep::{
                 self, CertificateSerialTagBackfill, StoredStateSync, WrappingKeyIdBackfill,
             },
@@ -666,6 +666,22 @@ async fn concurrent_startup_and_lock_semantics(fixture: &RedisFixture) -> DbResu
         .arg(60_000_u64)
         .query_async::<()>(&mut mgr)
         .await?;
+    let set_err = DbParameters::set_parameter(&first, "upgrading_to", "5.24.0")
+        .await
+        .err()
+        .ok_or_else(|| db_error!("Stale Redis lock holder must not overwrite parameters"))?;
+    db_ensure!(
+        set_err.to_string().contains("expired or was replaced"),
+        "Unexpected fenced set error: {set_err}"
+    );
+    let del_err = DbParameters::delete_parameter(&first, "db_version")
+        .await
+        .err()
+        .ok_or_else(|| db_error!("Stale Redis lock holder must not delete parameters"))?;
+    db_ensure!(
+        del_err.to_string().contains("expired or was replaced"),
+        "Unexpected fenced delete error: {del_err}"
+    );
     first.release_migration_lock(held).await?;
     let remaining: Option<String> = redis::cmd("GET")
         .arg(REDIS_MIGRATION_LOCK_KEY)

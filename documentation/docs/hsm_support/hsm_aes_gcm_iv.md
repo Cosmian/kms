@@ -2,7 +2,7 @@
 
 This page explains how the KMS obtains AES-GCM IVs from an HSM key. It applies when
 `key_encryption_key_wrapping_algorithm = "aes-gcm"` (see
-[Choosing the wrapping algorithm](hsm_operations.md#choosing-the-wrapping-algorithm)).
+[Choosing the wrapping algorithm](hsm_wrapping.md#choosing-the-wrapping-algorithm)).
 
 Who generates the AES-GCM IV is decided by the **KMS build** and the HSM **capability profile**, never by
 the PKCS#11 version the library announces. For an HSM AES key and no caller-supplied IV, the KMS tries, in

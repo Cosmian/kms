@@ -136,7 +136,7 @@ branch again; never rewrite shared history. Applies to every branch.
 | `/kms-pr-description` | Summarize the branch changes (What / Why / How / Tests / Docs) into the PR description via `gh pr edit` |
 | `/kms-changelog` | Writing the branch CHANGELOG entry; `consolidate <version>` merges `CHANGELOG/*.md` into the root `CHANGELOG.md` entry and archives them into `CHANGELOG/<version>/` |
 | `/threat-model` | STRIDE-A threat model |
-| `/ci-fix` | Fix CI failures for a supplied run/job URL or HEAD; reruns lost hosted runners |
+| `/ci-fix` | Fix CI failures for a supplied run/job URL, HEAD, or the last nightly on develop (`/ci-fix nightly`); reruns lost hosted runners |
 | `/docs-diagrams` | Introduction SVG diagram + sequence diagrams for every mdBook page; `check_svg_diagrams.py --coverage` lists the gaps |
 
 ## Automatic skill routing
@@ -147,6 +147,7 @@ When a prompt matches a trigger below, read `.github/skills/<skill>/SKILL.md` an
 |---|---|
 | `/ci-fix` | `github\.com/Cosmian/kms/actions/runs/\d+` |
 | `/ci-fix` | `\b(fix\|repair)\s+(the\s+)?ci\b` |
+| `/ci-fix` | `\bnightly\b.*\b(ci\|builds?\|runs?\|failures?)\b` |
 | `/issue-workflow` | `github\.com/Cosmian/kms/issues/\d+` |
 | `/issue-workflow` | `\b(resolve\|fix\|implement)\s+(github\s+)?issue\s+#?\d+` |
 | `/kms-pr-description` | `\bpr description\b` |

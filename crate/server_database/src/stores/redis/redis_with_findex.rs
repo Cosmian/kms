@@ -12,6 +12,7 @@ use cosmian_kmip::{
         extra::tagging::{SYSTEM_TAG_CERTIFICATE, SYSTEM_TAG_CERTIFICATE_SERIAL_PREFIX},
         kmip_attributes::Attributes,
         kmip_objects::{Object, ObjectType},
+        kmip_types::RotateName,
     },
 };
 use cosmian_kms_crypto::{
@@ -251,6 +252,8 @@ pub(crate) struct RedisWithFindex {
     /// Key inventory and deactivation dates from the last full scan, refreshed
     /// by `reconcile_counts`; `None` until the first scan.
     key_scan: Arc<tokio::sync::RwLock<Option<KeyScan>>>,
+    /// Active startup migration lease token, fencing `DbParameters` writes while held.
+    pub(crate) migration_lock_token: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 /// How a `UidState`'s physical write must be guarded.
@@ -379,6 +382,17 @@ fn has_all_keywords<'a>(
     keywords.into_iter().all(|keyword| stored.contains(keyword))
 }
 
+/// `true` if the stored object satisfies a type-only `Rotate Name` filter (KMIP 2.1 §6.1.28):
+/// it has a rotate name of that type, whatever its value. A type-only filter has no index
+/// keyword, so it is checked on the stored object.
+fn has_rotate_name_of_type(object: &RedisDbObject, filter: &RotateName) -> bool {
+    object
+        .attributes
+        .as_ref()
+        .and_then(|attributes| attributes.rotate_name.as_ref())
+        .is_some_and(|stored| stored.rotate_name_type == filter.rotate_name_type)
+}
+
 impl RedisWithFindex {
     /// Run a full key scan and replace the cached snapshot with it.
     async fn refresh_key_scan(&self) -> DbResult<KeyScan> {
@@ -454,6 +468,7 @@ impl RedisWithFindex {
             ceremony_derivation_key,
             ceremony_active_cos_key,
             key_scan: Arc::new(tokio::sync::RwLock::new(None)),
+            migration_lock_token: Arc::new(std::sync::Mutex::new(None)),
         };
 
         let applied = redis_with_findex.bootstrap(clear_database, target).await?;
@@ -1320,6 +1335,14 @@ impl ObjectsStore for RedisWithFindex {
         user_must_be_owner: bool,
         vendor_id: &str,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        // A type-only rotate-name filter adds no keyword: it narrows the keyword matches below.
+        // Redis-findex cannot enumerate "every object with a rotate name" without scanning the
+        // store, which a non-administrator Locate must not trigger, so such a filter returns
+        // nothing unless combined with another indexed attribute.
+        // The type is checked on the stored object for every rotate-name filter (the keyword
+        // carries the value only), so a `URI` filter never matches a stored text name.
+        let rotate_name_filter =
+            researched_attributes.and_then(|attributes| attributes.rotate_name.as_ref());
         let mut keywords = {
             researched_attributes.map_or_else(HashSet::new, |attributes| {
                 let tags = attributes.get_tags(vendor_id);
@@ -1387,6 +1410,8 @@ impl ObjectsStore for RedisWithFindex {
             .into_iter()
             .filter(|(uid, redis_db_object)| {
                 has_all_keywords(redis_db_object, &keywords)
+                    && rotate_name_filter
+                        .is_none_or(|filter| has_rotate_name_of_type(redis_db_object, filter))
                     && state.is_none_or(|state| redis_db_object.state == state)
                     && (if redis_db_object.owner == *user {
                         true
@@ -1468,6 +1493,19 @@ impl ObjectsStore for RedisWithFindex {
                             if !found {
                                 return false;
                             }
+                        }
+                    }
+
+                    // Filter by rotate_name if specified.
+                    if let Some(required_rotate_name) = &attrs.rotate_name {
+                        let matches = if required_rotate_name.value().is_some() {
+                            obj.attributes.as_ref().and_then(|a| a.rotate_name.as_ref())
+                                == Some(required_rotate_name)
+                        } else {
+                            has_rotate_name_of_type(obj, required_rotate_name)
+                        };
+                        if !matches {
+                            return false;
                         }
                     }
                 }

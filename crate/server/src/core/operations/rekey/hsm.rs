@@ -241,7 +241,10 @@ impl KMS {
             // Stable handle: redirect to the latest generation.
             // rotate_name is the full base UID (unique across slots); fall back to
             // full_base_uid for keys whose rotation policy has not been initialised.
-            let keyset_id = old_attrs.rotate_name.as_deref().unwrap_or(&full_base_uid);
+            let keyset_id = old_attrs
+                .rotate_name
+                .as_ref()
+                .and_then(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::RotateName::value).unwrap_or(full_base_uid.as_str());
             if let Some(latest_uid) = self.latest_hsm_keyset_uid(keyset_id, user).await
                 && latest_uid != uid
             {
@@ -259,7 +262,8 @@ impl KMS {
         // A key that never joined a keyset is enrolled under its full base UID.
         let rotate_name = old_attrs
             .rotate_name
-            .clone()
+            .as_ref()
+            .and_then(|rn| rn.rotate_name_value.clone())
             .unwrap_or_else(|| full_base_uid.clone());
         let old_rotate_gen = old_attrs.rotate_generation.unwrap_or(old_gen);
 
