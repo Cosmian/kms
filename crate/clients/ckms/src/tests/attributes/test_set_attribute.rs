@@ -23,7 +23,10 @@ use crate::{
     tests::{
         certificates::certify::{CertifyOp, certify},
         secret_data::create_secret::create_secret_data,
-        symmetric::{create_key::create_symmetric_key, encrypt_decrypt::encrypt},
+        symmetric::{
+            create_key::create_symmetric_key,
+            encrypt_decrypt::{decrypt, encrypt},
+        },
         utils::{ckms_bin, owner_config, recover_cmd_logs},
     },
 };
@@ -375,7 +378,8 @@ async fn test_set_deactivation_date() -> CosmianResult<()> {
     let key_id = create_symmetric_key(&owner_conf, &[])?;
     let tmp_dir = TempDir::new()?;
     let out = tmp_dir.path().join("out.enc");
-    let encrypt_plain = || {
+    let refused_out = tmp_dir.path().join("refused.enc");
+    let encrypt_plain = |out: &std::path::Path| {
         encrypt(
             &owner_conf,
             "../../../test_data/plain.txt",
@@ -387,7 +391,7 @@ async fn test_set_deactivation_date() -> CosmianResult<()> {
         )
     };
     // Positive control: the same command succeeds while the key is Active.
-    encrypt_plain()?;
+    encrypt_plain(&out)?;
 
     let past = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -408,12 +412,29 @@ async fn test_set_deactivation_date() -> CosmianResult<()> {
         "DeactivationDate should be set: {json}"
     );
 
-    match encrypt_plain() {
+    // A refused attempt writes to its own file so it cannot clobber the control ciphertext.
+    match encrypt_plain(&refused_out) {
         Err(CosmianError::Default(msg)) => assert!(
             msg.contains("DEACTIVATED") || msg.contains("Deactivated"),
             "refusal must name the Deactivated state: {msg}"
         ),
         other => panic!("encrypt must be refused on a Deactivated key, got {other:?}"),
     }
+
+    // KMIP 2.1 §4.57: a Deactivated key can still process (decrypt) data it protected earlier.
+    let recovered = tmp_dir.path().join("recovered.txt");
+    decrypt(
+        &owner_conf,
+        out.to_str().unwrap_or_default(),
+        &key_id,
+        DataEncryptionAlgorithm::AesGcm,
+        None,
+        recovered.to_str(),
+        None,
+    )?;
+    assert_eq!(
+        std::fs::read(&recovered)?,
+        std::fs::read("../../../test_data/plain.txt")?
+    );
     Ok(())
 }
