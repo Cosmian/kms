@@ -426,6 +426,9 @@ The following table shows operation support across all KMIP versions.
   (else `Invalid Ticket`). Delegated Login (rights-restricted tickets) is not supported.
 - A Request Message carrying a Hashed Password credential is refused with `Feature Not Supported`:
   the server holds no client password and cannot return the Server Hashed Password.
+- A KMIP 2.x Request Message carrying `Asynchronous Indicator = Mandatory` is refused with
+  `Feature Not Supported` (without consuming `Login` tickets), since asynchronous operations
+  (`Poll`, `Cancel`) are not implemented; `Optional` and `Prohibited` execute synchronously.
 - **Set Constraints** replaces the server-wide constraint set; a request without Constraints
   clears it. **Get Constraints** returns it as set. When roles are configured, only Crypto
   Officers may set constraints; otherwise any authenticated user may.
