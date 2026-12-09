@@ -884,10 +884,9 @@ wasm_response_parser!(parse_locate_ttlv_response, LocateResponse);
 /// exports keep a sane arity; the key names are the `snake_case` names listed here.
 ///
 /// Dates are Unix seconds (UTC); a missing date keeps the server default (activation = creation
-/// time, no deactivation). Unknown keys are rejected so a misspelled option cannot be silently
-/// dropped, and exports that cannot wrap the new object refuse a `wrap_key_id`.
+/// time, no deactivation). Unknown keys are rejected by [`parse_create_options`] so a misspelled
+/// option cannot be silently dropped, and exports that cannot wrap the new object refuse a `wrap_key_id`.
 #[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields)]
 struct CreateOptions {
     #[serde(default, deserialize_with = "undefined_as_default")]
     wrap_key_id: Option<String>,
@@ -909,6 +908,22 @@ fn reject_wrap_key_id(wrap_key_id: Option<&str>) -> Result<(), JsValue> {
 fn parse_create_options(options: JsValue) -> Result<CreateOptions, JsValue> {
     if options.is_undefined() || options.is_null() {
         return Ok(CreateOptions::default());
+    }
+    // `serde_wasm_bindgen` only reads the declared fields of a struct, so `deny_unknown_fields`
+    // has no effect: check the keys by hand.
+    let object: &js_sys::Object = options
+        .dyn_ref()
+        .ok_or_else(|| JsValue::from_str("Invalid options: expected an object"))?;
+    for key in js_sys::Object::keys(object) {
+        match key.as_string().as_deref() {
+            Some("wrap_key_id" | "activation_date" | "deactivation_date") => {}
+            other => {
+                return Err(JsValue::from_str(&format!(
+                    "Invalid options: unknown key {}",
+                    other.unwrap_or("<non-string>")
+                )));
+            }
+        }
     }
     serde_wasm_bindgen::from_value(options)
         .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))

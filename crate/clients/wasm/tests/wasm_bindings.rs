@@ -1019,3 +1019,43 @@ fn test_certify_and_locate_enrich_requests() {
     let r = w::parse_re_certify_ttlv_response("{\"type\":\"Structure\",\"value\":[]}");
     assert!(r.is_ok() || r.is_err());
 }
+
+fn create_options(entries: &[(&str, JsValue)]) -> JsValue {
+    let options = js_sys::Object::new();
+    for (key, value) in entries {
+        js_sys::Reflect::set(&options, &JsValue::from_str(key), value).unwrap();
+    }
+    options.into()
+}
+
+/// The activation and deactivation dates given in the options object must reach the request.
+#[wasm_bindgen_test]
+fn test_create_sym_key_request_carries_validity_dates() {
+    let options = create_options(&[
+        ("activation_date", JsValue::from_f64(4_102_444_800.0)),
+        ("deactivation_date", JsValue::from_f64(4_133_980_800.0)),
+    ]);
+    let request =
+        w::create_sym_key_ttlv_request(None, vec![], Some(256), "Aes", false, None, options)
+            .unwrap();
+    let json = String::from(js_sys::JSON::stringify(&request).unwrap());
+    // 4_102_444_800 s = 2100-01-01T00:00:00Z; the default activation would be "now".
+    assert!(json.contains("2100-01-01T00:00:00Z"), "{json}");
+    assert!(json.contains("2101-01-01T00:00:00Z"), "{json}");
+}
+
+/// A misspelled option must fail instead of silently creating an unwrapped key.
+#[wasm_bindgen_test]
+fn test_create_options_reject_unknown_key() {
+    let options = create_options(&[("wrappingKeyId", JsValue::from_str("wk"))]);
+    let r = w::create_sym_key_ttlv_request(None, vec![], Some(256), "Aes", false, None, options);
+    assert!(r.is_err(), "{r:?}");
+}
+
+/// PQC objects cannot be wrapped at creation: a wrap key id is refused, not ignored.
+#[wasm_bindgen_test]
+fn test_create_pqc_rejects_wrap_key_id() {
+    let options = create_options(&[("wrap_key_id", JsValue::from_str("wk"))]);
+    let r = w::create_pqc_key_pair_ttlv_request(vec![], "ml-kem-512", false, options);
+    assert!(r.is_err());
+}
