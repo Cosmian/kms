@@ -134,7 +134,7 @@ branch again; never rewrite shared history. Applies to every branch.
 | `/react-ant-patterns` | UI coding conventions |
 | `/ckms-subcommand-test` | **After adding a `ckms` subcommand or flag** (mandatory: no clap action without `ckms` binary tests) — write + run integration tests |
 | `/kms-pr-review` | Mandatory self-review — two-pass diff review that auto-applies confirmed fixes (≤ 2 cycles) |
-| `/kms-pr-description` | Summarize the branch changes (What / Why / How / Tests / Docs) into the PR description via `gh pr edit` |
+| `/kms-pr-description` | Summarize the branch changes (What / Why / How / Diagram / Tests / Docs) into the PR description via `gh pr edit` |
 | `/kms-changelog` | Writing the branch CHANGELOG entry; `consolidate <version>` merges `CHANGELOG/*.md` into the root `CHANGELOG.md` entry and archives them into `CHANGELOG/<version>/` |
 | `/threat-model` | STRIDE-A threat model |
 | `/ci-fix` | Fix CI failures for a supplied run/job URL, HEAD, or the last nightly on develop (`/ci-fix nightly`); reruns lost hosted runners |
