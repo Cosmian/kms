@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+#MISE description="Run IDEMIA SPHERE real HSM tests over OpenVPN (Linux only)"
+#USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="non-fips" {
+#USAGE   choices "fips" "non-fips"
+#USAGE }
+#USAGE flag "-l --link <link>" env="LINK" help="Linkage type" default="static" {
+#USAGE   choices "static" "dynamic"
+#USAGE }
+#USAGE flag "-d --db <db>" env="DB" help="DB backend (accepted for matrix consistency; loader tests do not use a KMS server DB)" default="sqlite" {
+#USAGE   choices "sqlite" "postgresql" "mysql" "percona" "maria" "redis"
+#USAGE }
+# This task sources credentials and passes PINs through environment assignments.
+set +x
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/nix_helpers.sh"
+kms_init_env "${usage_variant:-non-fips}" "${usage_link:-static}"
+setup_test_logging
+[ "$(uname -s)" = Linux ] || skip_test "Linux only"
+# Local dev convenience: CI injects IDEMIA_SPHERE_*/OVPN_CONF as secrets; locally they come from
+# an optional ~/.cosmian/idemia_sphere.sh (same convention as bench_prepare_hsm in .mise/lib/bench_helpers.sh).
+# shellcheck source=/dev/null
+if [ -f "${HOME}/.cosmian/idemia_sphere.sh" ]; then source "${HOME}/.cosmian/idemia_sphere.sh"; fi
+if ! has_env_vars IDEMIA_SPHERE_HOST IDEMIA_SPHERE_PORT IDEMIA_SPHERE_SLOT_ID IDEMIA_SPHERE_PASSWORD; then
+  if [ "${CI:-}" = true ]; then print_error "env IDEMIA_SPHERE_* not set (CI secret missing)"; fi
+  skip_test "env IDEMIA_SPHERE_* not set"
+fi
+# `<` is the placeholder written in ~/.cosmian/idemia_sphere.sh until IDEMIA delivers the HSM details.
+case "${IDEMIA_SPHERE_HOST}" in "<"*) skip_test "IDEMIA_SPHERE_HOST is still a placeholder" ;; esac
+if [ "${CI:-}" != true ]; then
+  has_cmd nix-shell || skip_test "nix-shell not found"
+fi
+if ! has_cmd openvpn; then if [ "${CI:-}" = true ] && [ "$(uname -s)" = Linux ]; then sudo apt-get update -qq && sudo apt-get install -y -qq openvpn; else skip_test "openvpn not installed"; fi; fi
+export WITH_HSM=1
+ensure_nix_shell "${VARIANT}"
+
+SPHERE_VPN_DIR=""
+
+cleanup() {
+  if [[ -n "${SPHERE_VPN_DIR:-}" ]]; then
+    if [[ -f "${SPHERE_VPN_DIR}/openvpn.pid" ]]; then
+      sudo kill -- "$(sudo cat "${SPHERE_VPN_DIR}/openvpn.pid")" 2>/dev/null || true
+    fi
+    rm -rf -- "${SPHERE_VPN_DIR:?}"
+  fi
+}
+
+trap cleanup EXIT
+
+print_header "Running IDEMIA SPHERE real HSM tests (${VARIANT_NAME})"
+
+# Keep root-created VPN state in a private directory owned by this test run.
+SPHERE_VPN_DIR="$(mktemp -d)"
+export IDEMIA_SPHERE_OPENVPN_PID_FILE="${SPHERE_VPN_DIR}/openvpn.pid"
+export IDEMIA_SPHERE_OPENVPN_CONF_FILE="${SPHERE_VPN_DIR}/openvpn.conf"
+
+# Route to the HSM through the VPN, then install the vendor PKCS#11 client under /opt/idemia_sphere.
+bash "${MISE_CONFIG_ROOT}/.github/reusable_scripts/prepare_idemia_sphere.sh"
+
+require_cmd cargo
+
+# IDEMIA_SPHERE_PKCS11_LIB matches the crate constant in idemia_sphere_pkcs11_loader;
+# IDEMIA_PKCS11_ROOT is the client's config root (unverified for the real client: confirm with the vendor package).
+# HSM_USER_PASSWORD is read by the Rust test harness. The tests share one token: --test-threads=1.
+export IDEMIA_SPHERE_PKCS11_LIB=/opt/idemia_sphere/lib/libidemia_sphere_pkcs11.so
+export IDEMIA_PKCS11_ROOT=/opt/idemia_sphere/etc
+export LD_LIBRARY_PATH="/opt/idemia_sphere/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+export HSM_MODEL=idemia_sphere
+export HSM_SLOT_ID="${IDEMIA_SPHERE_SLOT_ID}"
+export HSM_USER_PASSWORD="${IDEMIA_SPHERE_PASSWORD}"
+
+cargo test \
+  -p idemia_sphere_pkcs11_loader \
+  --features idemia_sphere \
+  ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
+  -- --nocapture --ignored --exact --test-threads=1 tests::test_hsm_idemia_sphere_all
+
+# Same server test the Windows IDEMIA script runs.
+cargo test \
+  -p cosmian_kms_server \
+  ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
+  --lib \
+  -- --ignored --exact --test-threads=1 tests::hsm::test_hsm_all
+
+# Start the KMS server with the configured IDEMIA SPHERE HSM KEK.
+cargo test \
+  -p test_kms_server \
+  ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
+  --lib \
+  -- --ignored --exact --test-threads=1 hsm_startup_tests::test_startup_with_hsm_kek_idemia_sphere
+
+print_success "IDEMIA SPHERE real HSM tests completed"
