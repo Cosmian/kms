@@ -14,6 +14,10 @@
 - The KMS auto-rotation schedule of an HSM key is now stored in its `CKA_LABEL` instead of the date attributes, freeing them for validity dates; keys armed by an earlier version keep rotating. `ReKey` deactivates the previous generation.
 - HSM keys are not counted by the `kms.keys.expiring_soon.count` metric.
 
+### Server
+- `Locate` applies the time-based lifecycle transitions (Pre-Active → Active at the Activation Date, → Deactivated at the Deactivation Date, KMIP 2.1 §4.57) to the objects it matches and persists them. Before, an object nobody had used since its date passed was still reported, and filtered by `State`, as Pre-Active or Active.
+- `Activate` on a Pre-Active HSM key no longer fails with "unsupported HSM atomic operation".
+
 ### CLI
 - `ckms attributes get` (and the Web UI attribute view, which shares the same parser through WASM) now returns the `DeactivationDate` attribute; it was silently dropped. It is returned in milliseconds, like `ActivationDate`.
 - The help text of `--activation-date` said "milliseconds" while the value has always been parsed as Unix **seconds**; the help now says seconds.
