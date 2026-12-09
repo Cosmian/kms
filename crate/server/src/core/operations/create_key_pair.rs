@@ -125,7 +125,14 @@ pub(crate) async fn create_key_pair(
             effective(&request.private_key_attributes),
             effective(&request.public_key_attributes),
         );
-        if sk_dates != pk_dates {
+        // The builders stamp each key's Activation Date from its own clock reading, so two
+        // halves created in the same operation may differ by a second.
+        let same_date =
+            |a: Option<time::OffsetDateTime>, b: Option<time::OffsetDateTime>| match (a, b) {
+                (Some(a), Some(b)) => (a - b).abs() <= time::Duration::SECOND,
+                (a, b) => a.is_none() && b.is_none(),
+            };
+        if !same_date(sk_dates.0, pk_dates.0) || !same_date(sk_dates.1, pk_dates.1) {
             return Err(KmsError::Kmip21Error(
                 ErrorReason::Feature_Not_Supported,
                 "CreateKeyPair: an HSM key pair shares one validity period; private and public \

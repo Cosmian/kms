@@ -33,8 +33,8 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_attributes::{Attribute, Attributes},
         kmip_objects::ObjectType,
         kmip_operations::{
-            AddAttribute, Create, CreateKeyPair, Decrypt, Encrypt, GetAttributes, MAC, MACVerify,
-            ModifyAttribute, ReKey, ReKeyKeyPair, SetAttribute, Sign, SignatureVerify,
+            Activate, AddAttribute, Create, CreateKeyPair, Decrypt, Encrypt, GetAttributes, MAC,
+            MACVerify, ModifyAttribute, ReKey, ReKeyKeyPair, SetAttribute, Sign, SignatureVerify,
         },
         kmip_types::{
             CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier, ValidityIndicator,
@@ -997,6 +997,64 @@ async fn hsm_create_forwards_validity_dates() -> KResult<()> {
         .await;
     assert_reason(&mismatched, ErrorReason::Feature_Not_Supported);
     assert!(!hsm.contains("mismatch"));
+
+    // the builders stamp each half with its own clock reading: one second apart is the same date
+    let skewed = |id: &str, public_offset: Duration| CreateKeyPair {
+        common_attributes: Some(Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+            cryptographic_length: Some(2048),
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
+            ..Attributes::default()
+        }),
+        private_key_attributes: Some(Attributes {
+            unique_identifier: Some(uid(id)),
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
+            activation_date: Some(now),
+            ..Attributes::default()
+        }),
+        public_key_attributes: Some(Attributes {
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Verify),
+            activation_date: Some(now + public_offset),
+            ..Attributes::default()
+        }),
+        ..CreateKeyPair::default()
+    };
+    kms.create_key_pair(skewed("hsm::0::skewed", Duration::seconds(1)), &admin())
+        .await?;
+    assert!(hsm.contains("skewed"));
+    let far = kms
+        .create_key_pair(skewed("hsm::0::apart", Duration::seconds(5)), &admin())
+        .await;
+    assert_reason(&far, ErrorReason::Feature_Not_Supported);
+    Ok(())
+}
+
+/// A Pre-Active HSM key (future Activation Date) can be activated: `Activate` moves the
+/// Activation Date to today, the only state change the KMS can drive on a token.
+#[tokio::test]
+async fn activate_pre_active_hsm_key() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    hsm.insert(
+        "later",
+        KeyType::AesKey,
+        256,
+        "later",
+        Some(today() + days(5)),
+        None,
+    );
+    assert_reason(
+        &encrypt_with(&kms, "hsm::0::later").await,
+        ErrorReason::Wrong_Key_Lifecycle_State,
+    );
+    kms.activate(
+        Activate {
+            unique_identifier: uid("hsm::0::later"),
+        },
+        &admin(),
+    )
+    .await?;
+    assert_eq!(hsm.dates("later"), (Some(today()), None));
+    assert_eq!(encrypt_with(&kms, "hsm::0::later").await?, b"later|hi");
     Ok(())
 }
 

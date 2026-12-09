@@ -611,17 +611,26 @@ impl ObjectsStore for HsmStore {
             ]);
         }
 
-        // Handle attribute-only updates (e.g., Fresh flag persisted after export/get).
-        // The HSM does not store KMIP metadata attributes, so delegate to update_object()
-        // which already accepts gracefully without error.
-        if operations
-            .iter()
-            .all(|op| matches!(op, AtomicOperation::UpdateObject(_)))
-        {
+        // Handle attribute-only updates (e.g., Fresh flag persisted after export/get) and the
+        // `Activate` pair (object + state). The HSM does not store KMIP metadata attributes, so
+        // update_object() accepts gracefully without error; update_state() writes the
+        // Activation Date of a Pre-Active key.
+        if operations.iter().all(|op| {
+            matches!(
+                op,
+                AtomicOperation::UpdateObject(_) | AtomicOperation::UpdateState(_)
+            )
+        }) {
             for op in operations {
-                if let AtomicOperation::UpdateObject((uid, object, attrs, tags)) = op {
-                    self.update_object(uid, object, attrs, tags.as_ref())
-                        .await?;
+                match op {
+                    AtomicOperation::UpdateObject((uid, object, attrs, tags)) => {
+                        self.update_object(uid, object, attrs, tags.as_ref())
+                            .await?;
+                    }
+                    AtomicOperation::UpdateState((uid, state)) => {
+                        self.update_state(uid, *state).await?;
+                    }
+                    _ => {}
                 }
             }
             return Ok(vec![]);
