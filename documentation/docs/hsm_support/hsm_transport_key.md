@@ -22,7 +22,7 @@ The usage is read from the private (or AES) key, even when the setting names the
 
 ## Which keys and operations it applies to
 
-The KMS calls `C_WrapKey` on an HSM AES key only when **every** condition below holds. If one fails, the operation runs in the HSM as usual.
+The KMS calls `C_WrapKey` on an HSM AES key only when **every** condition below holds. If one of conditions 1 to 8 fails, the operation runs in the HSM as usual; if condition 9 or 10 fails, the request fails.
 
 | # | Condition | Where it comes from |
 |---|---|---|
@@ -32,7 +32,7 @@ The KMS calls `C_WrapKey` on an HSM AES key only when **every** condition below 
 | 4 | The key is stored in an HSM (`hsm::<slot>::<id>`), is a symmetric key and an AES key. RSA, EC and other key types never trigger it. | The HSM key type |
 | 5 | The key is sensitive: `CKA_SENSITIVE=true`. A non-sensitive key is read in clear by the HSM store and needs no transport. | The HSM key attribute |
 | 6 | The key is not the server `key_encryption_key`, nor the previous key encryption key. | The server configuration |
-| 7 | The key is extractable: `CKA_EXTRACTABLE=true`. With `CKA_EXTRACTABLE=false` the HSM refuses the wrap: the operation runs in the HSM, and the KMS remembers this for 15 minutes so that it does not ask again. If the HSM does not expose the attribute, the KMS tries the wrap and the HSM decides. | The HSM key attribute |
+| 7 | The key is extractable: `CKA_EXTRACTABLE=true`. The KMS reads the attribute before wrapping: with `CKA_EXTRACTABLE=false` it skips the `C_WrapKey`, the operation runs in the HSM, and the KMS remembers this for 15 minutes so that it does not check again. If the HSM does not expose the attribute, the KMS tries the wrap and the HSM decides. | The HSM key attribute |
 | 8 | The unwrapped objects cache holds no copy of the key (a miss, or `disable_unwrapped_cache`). | The cache |
 | 9 | The slot of the key holds the HSM copy of the transport key (see the table above), with `CKA_WRAP`. Without it the previous generation of the transport key stands in; if the slot holds neither, the request fails. | The HSM slot |
 | 10 | The transport key is usable (see [Choosing the transport key](#choosing-the-transport-key)): its newest generation is `Active`, or the previous one is `Active` or `Deactivated`. | The KMS transport key |
