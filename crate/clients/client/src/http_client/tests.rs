@@ -101,6 +101,15 @@ mod pkcs12_tests {
     }
 
     #[test]
+    fn test_http_client_with_nul_in_tls_groups() {
+        let config = HttpClientConfig {
+            tls_groups: Some("X25519MLKEM768\0".to_owned()),
+            ..Default::default()
+        };
+        HttpClient::instantiate(&config).unwrap_err();
+    }
+
+    #[test]
     fn test_http_client_config_deserializes_tls_groups() {
         let config: HttpClientConfig =
             toml::from_str("server_url = \"https://kms\"\ntls_groups = \"X25519MLKEM768\"\n")
@@ -946,5 +955,89 @@ mod approle_login_tests {
                 .contains("authorization: basic dxnlcjpwyxnz"),
             "missing Basic auth header: {request}"
         );
+    }
+}
+
+/// `tls_groups` takes effect on a real handshake: a client offering the server's group connects,
+/// a client offering another group is refused.
+#[cfg(test)]
+mod tls_groups_handshake_tests {
+    use std::{
+        net::{SocketAddr, TcpListener, TcpStream},
+        thread,
+    };
+
+    use openssl::{
+        asn1::Asn1Time,
+        bn::BigNum,
+        ec::{EcGroup, EcKey},
+        hash::MessageDigest,
+        nid::Nid,
+        pkey::PKey,
+        ssl::{SslAcceptor, SslMethod, SslVerifyMode, SslVersion},
+        x509::{X509, X509NameBuilder},
+    };
+
+    use crate::http_client::{HttpClientConfig, tls::build_ssl_connector};
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    /// TLS 1.3 server restricted to `SecP256r1MLKEM768`, accepting one connection.
+    fn spawn_restricted_server() -> TestResult<SocketAddr> {
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?;
+        let key = PKey::from_ec_key(EcKey::generate(&group)?)?;
+        let mut name = X509NameBuilder::new()?;
+        name.append_entry_by_text("CN", "localhost")?;
+        let name = name.build();
+        let mut cert = X509::builder()?;
+        cert.set_version(2)?;
+        let serial = BigNum::from_u32(1)?.to_asn1_integer()?;
+        cert.set_serial_number(&serial)?;
+        cert.set_subject_name(&name)?;
+        cert.set_issuer_name(&name)?;
+        cert.set_pubkey(&key)?;
+        let (not_before, not_after) = (Asn1Time::days_from_now(0)?, Asn1Time::days_from_now(1)?);
+        cert.set_not_before(&not_before)?;
+        cert.set_not_after(&not_after)?;
+        cert.sign(&key, MessageDigest::sha256())?;
+        let cert = cert.build();
+
+        let mut acceptor = SslAcceptor::mozilla_modern_v5(SslMethod::tls())?;
+        acceptor.set_min_proto_version(Some(SslVersion::TLS1_3))?;
+        acceptor.set_groups_list("SecP256r1MLKEM768")?;
+        acceptor.set_private_key(&key)?;
+        acceptor.set_certificate(&cert)?;
+        let acceptor = acceptor.build();
+
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        thread::spawn(move || {
+            for stream in listener.incoming().take(2).flatten() {
+                drop(acceptor.accept(stream));
+            }
+        });
+        Ok(addr)
+    }
+
+    /// Whether a client configured with `tls_groups` completes the handshake.
+    fn connects(addr: SocketAddr, tls_groups: &str) -> TestResult<bool> {
+        let config = HttpClientConfig {
+            tls_groups: Some(tls_groups.to_owned()),
+            ..Default::default()
+        };
+        let mut builder = build_ssl_connector(&config)?;
+        builder.set_verify(SslVerifyMode::NONE);
+        builder.set_min_proto_version(Some(SslVersion::TLS1_3))?;
+        Ok(builder
+            .build()
+            .connect("localhost", TcpStream::connect(addr)?)
+            .is_ok())
+    }
+
+    #[test]
+    fn client_tls_groups_decide_the_handshake() {
+        let addr = spawn_restricted_server().unwrap();
+        assert!(connects(addr, "SecP256r1MLKEM768").unwrap());
+        assert!(!connects(addr, "X25519MLKEM768").unwrap());
     }
 }
