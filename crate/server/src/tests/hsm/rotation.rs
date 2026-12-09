@@ -535,13 +535,15 @@ async fn schedule(kms: &Arc<KMS>, slot: usize, created: &mut Vec<String>) -> KRe
     let foreign = new_uid(slot);
     create_aes(kms, &foreign).await?;
     created.push(foreign.clone());
-    kms.database
-        .set_key_validity_dates(
-            &foreign,
-            Some(OffsetDateTime::now_utc() - Duration::days(30)),
-            Some(OffsetDateTime::now_utc()),
-        )
-        .await?;
+    if kms.database.supports_key_validity_dates(&foreign).await? {
+        kms.database
+            .set_key_validity_dates(
+                &foreign,
+                Some(OffsetDateTime::now_utc() - Duration::days(30)),
+                Some(OffsetDateTime::now_utc()),
+            )
+            .await?;
+    }
     run_auto_rotation(kms).await;
     assert_eq!(members(kms, &foreign).await?, Vec::<(String, i32)>::new());
     let located: HashSet<String> = locate_keys(ADMIN, kms, None)

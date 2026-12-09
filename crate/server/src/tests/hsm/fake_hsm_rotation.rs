@@ -26,7 +26,7 @@ use cosmian_kms_interfaces::{
     SigningKeyMetadata,
 };
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{BlockCipherMode, ErrorReason, PaddingMethod},
+    kmip_0::kmip_types::{BlockCipherMode, CryptographicUsageMask, ErrorReason, PaddingMethod},
     kmip_2_1::{
         KmipOperation,
         extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
@@ -950,11 +950,17 @@ async fn hsm_create_forwards_validity_dates() -> KResult<()> {
         common_attributes: Some(Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
             cryptographic_length: Some(2048),
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
             deactivation_date: Some(deactivation),
             ..Attributes::default()
         }),
         private_key_attributes: Some(Attributes {
             unique_identifier: Some(uid("hsm::0::dated")),
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
+            ..Attributes::default()
+        }),
+        public_key_attributes: Some(Attributes {
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Verify),
             ..Attributes::default()
         }),
         ..CreateKeyPair::default()
@@ -971,11 +977,17 @@ async fn hsm_create_forwards_validity_dates() -> KResult<()> {
                 common_attributes: Some(Attributes {
                     cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                     cryptographic_length: Some(2048),
+                    cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
                     ..Attributes::default()
                 }),
                 private_key_attributes: Some(Attributes {
                     unique_identifier: Some(uid("hsm::0::mismatch")),
+                    cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
                     deactivation_date: Some(deactivation),
+                    ..Attributes::default()
+                }),
+                public_key_attributes: Some(Attributes {
+                    cryptographic_usage_mask: Some(CryptographicUsageMask::Verify),
                     ..Attributes::default()
                 }),
                 ..CreateKeyPair::default()
