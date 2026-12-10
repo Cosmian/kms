@@ -593,7 +593,7 @@ Options:
           [default: ./cosmian-kms]
 
       --tmp-path <TMP_PATH>
-          The folder to store temporary data (non-persistent data readable by no one but the current instance during the current execution)
+          The folder to store temporary data (non-persistent data readable by no one but the current instance during the current execution) Defaults to `/tmp`; on Windows to `tmp` under `root_data_path`
 
           [env: KMS_TMP_PATH=]
           [default: /tmp]
