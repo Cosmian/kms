@@ -175,10 +175,6 @@ pub(crate) async fn export_get_with_protocol_version(
     ))
     .await?;
     let mut owm = Arc::unwrap_or_clone(owm);
-    if strip_kmip2_0_rotate {
-        super::message::clear_kmip2_1_only_attributes(owm.attributes_mut());
-        super::message::clear_object_kv_kmip2_1_only_attributes(owm.object_mut());
-    }
 
     // Log basic object metadata before any processing
     trace!(target: "kmip", "retrieved object uid={} type={:?} state={:?} key_fmt={:?}",
@@ -230,9 +226,21 @@ pub(crate) async fn export_get_with_protocol_version(
     };
     // The collected set describes the requested object; a PKCS#12 export of a certificate
     // returns its private key instead, with that key's attributes.
-    let response_attributes = |uid: &str, attributes: Attributes| match export_attributes {
-        Some((id, collected)) if id == uid => collected,
-        _ => attributes,
+    let build_response = |uid: String, mut object: Object, attributes: Attributes| {
+        let mut attrs = match export_attributes {
+            Some((id, collected)) if id == uid => collected,
+            _ => attributes,
+        };
+        if strip_kmip2_0_rotate {
+            super::message::clear_kmip2_1_only_attributes(&mut attrs);
+            super::message::clear_object_kv_kmip2_1_only_attributes(&mut object);
+        }
+        ExportResponse {
+            object_type: object.object_type(),
+            attributes: attrs,
+            unique_identifier: UniqueIdentifier::TextString(uid),
+            object,
+        }
     };
 
     // A sensitive HSM key leaves the HSM only through C_WrapKey (under the HSM copy of a KMS
@@ -251,12 +259,7 @@ pub(crate) async fn export_get_with_protocol_version(
         ))
         .await?;
         let (uid, _, attributes) = owm.into_parts();
-        return Ok(ExportResponse {
-            object_type: ObjectType::SymmetricKey,
-            attributes: response_attributes(&uid, attributes),
-            unique_identifier: UniqueIdentifier::TextString(uid),
-            object,
-        });
+        return Ok(build_response(uid, object, attributes));
     }
 
     // KMIP 2.1 §4.27-§4.28: an object registered without its Key Value (Key Value Present
@@ -273,12 +276,7 @@ pub(crate) async fn export_get_with_protocol_version(
             ));
         }
         let (uid, object, attributes) = owm.into_parts();
-        return Ok(ExportResponse {
-            object_type: object.object_type(),
-            attributes: response_attributes(&uid, attributes),
-            unique_identifier: UniqueIdentifier::TextString(uid),
-            object,
-        });
+        return Ok(build_response(uid, object, attributes));
     }
 
     // Snapshot the original DB-form object before any response-oriented processing.
@@ -526,12 +524,7 @@ pub(crate) async fn export_get_with_protocol_version(
     );
 
     let (uid, object, attributes) = owm.into_parts();
-    Ok(ExportResponse {
-        object_type: object.object_type(),
-        attributes: response_attributes(&uid, attributes),
-        unique_identifier: UniqueIdentifier::TextString(uid),
-        object,
-    })
+    Ok(build_response(uid, object, attributes))
 }
 /// Post-process a private key
 ///

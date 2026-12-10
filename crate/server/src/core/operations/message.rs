@@ -2689,6 +2689,62 @@ mod batch_tests {
         };
         assert_has_rotate_attributes(&export_21.attributes, "2.1 Export top-level");
 
+        // Regression: the first unwrapped KMIP 2.0 Get on a fresh key persists `Fresh = false`
+        // without erasing stored Rotate* metadata in the database.
+        let fresh_uid = format!("fresh-20-{}", uuid::Uuid::new_v4().simple());
+        kms.create(
+            Create {
+                object_type: ObjectType::SymmetricKey,
+                attributes: Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(256),
+                    cryptographic_usage_mask: Some(
+                        CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+                    ),
+                    activation_date: Some(time_normalize()?),
+                    fresh: Some(true),
+                    unique_identifier: Some(UniqueIdentifier::TextString(fresh_uid.clone())),
+                    rotate_name: Some(RotateName::text(&fresh_uid)),
+                    ..Attributes::default()
+                },
+                protection_storage_masks: None,
+            },
+            &owner,
+        )
+        .await?;
+        let fresh_id = UniqueIdentifier::TextString(fresh_uid.clone());
+        let fresh_get_20 = message(
+            &kms,
+            batch(
+                2,
+                0,
+                vec![versioned(Operation::Get(Get {
+                    unique_identifier: Some(fresh_id.clone()),
+                    key_format_type: None,
+                    key_wrap_type: None,
+                    key_compression_type: None,
+                    key_wrapping_specification: None,
+                }))],
+            )?,
+            &owner,
+        )
+        .await?;
+        let ResponseMessageBatchItemVersioned::V21(fresh_item) = &fresh_get_20.batch_item[0] else {
+            return Err(KmsError::ServerError("unexpected 2.0 fresh Get".to_owned()));
+        };
+        assert_eq!(fresh_item.result_status, ResultStatusEnumeration::Success);
+        let stored_after_20 = kms
+            .get_attributes(GetAttributes::from(fresh_uid.as_str()), &owner)
+            .await?
+            .attributes;
+        assert_eq!(stored_after_20.fresh, Some(false));
+        assert_eq!(
+            stored_after_20.rotate_name,
+            Some(RotateName::text(&fresh_uid))
+        );
+        assert_eq!(stored_after_20.rotate_generation, Some(0));
+        assert_eq!(stored_after_20.rotate_latest, Some(true));
+
         Ok(())
     }
 
