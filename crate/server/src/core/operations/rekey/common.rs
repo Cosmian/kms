@@ -26,20 +26,11 @@ use cosmian_kms_server_database::reexport::{
                 MacSignatureKeyInformation, RotateName, UniqueIdentifier,
             },
         },
-        time_normalize,
     },
     cosmian_kms_interfaces::{AtomicOperation, ObjectWithMetadata},
 };
 use cosmian_logger::{info, warn};
-use time::Duration;
 use uuid::Uuid;
-
-/// How long a rotated Azure EKM key stays Active (usable to wrap) after its replacement exists.
-///
-/// Microsoft documents no fixed cutover: services pick up a new key version "from one hour to
-/// 24 hours or more" (<https://learn.microsoft.com/en-us/azure/key-vault/keys/how-to-configure-key-rotation>).
-/// 25 hours is our margin over the 24 hours Azure Storage documents, not a Microsoft figure.
-const AZURE_EKM_ROTATION_GRACE: Duration = Duration::hours(25);
 
 use crate::{
     core::{
@@ -151,11 +142,10 @@ impl KMS {
         let mut operations: Vec<AtomicOperation> = Vec::new();
 
         for (c, r) in candidates.iter().zip(replacements.iter()) {
-            let azure_ekm = self.is_azure_ekm_key(c.owm.id()).await?;
-            let (old_object, old_attributes) = retire_old_key(&c.owm, &r.new_uid, azure_ekm)?;
+            let (old_object, old_attributes) = retire_old_key(&c.owm, &r.new_uid)?;
             operations.push(versioned_update_op(&c.owm, old_object, old_attributes));
             // see `retire_old_key`: only an Active object is moved to Deactivated
-            if c.owm.effective_state() == State::Active && !azure_ekm {
+            if c.owm.effective_state() == State::Active {
                 operations.push(AtomicOperation::UpdateState((
                     c.owm.id().to_owned(),
                     State::Deactivated,
@@ -740,27 +730,8 @@ pub(in crate::core::operations::rekey) fn reject_hsm_uid(
 /// server may do while the object is Active (KMIP 2.1 §4.18) and which moves it to
 /// Deactivated (§4.57 transition 6). Objects in any other state keep their state and
 /// Deactivation Date: no other state transition is permitted to Re-key.
-///
-/// An Azure EKM key (`azure_ekm`) stays Active until `now + AZURE_EKM_ROTATION_GRACE`
-/// (or its earlier scheduled Deactivation Date): Azure services keep wrapping with the old
-/// key version until they pick up the new one.
-fn retire_old_key(
-    owm: &ObjectWithMetadata,
-    new_uid: &str,
-    azure_ekm: bool,
-) -> KResult<(Object, Attributes)> {
-    let active = owm.effective_state() == State::Active;
-    let deactivate = active && !azure_ekm;
-    let grace_end = if active && azure_ekm {
-        let end = time_normalize()? + AZURE_EKM_ROTATION_GRACE;
-        Some(
-            owm.attributes()
-                .deactivation_date
-                .map_or(end, |d| d.min(end)),
-        )
-    } else {
-        None
-    };
+fn retire_old_key(owm: &ObjectWithMetadata, new_uid: &str) -> KResult<(Object, Attributes)> {
+    let deactivate = owm.effective_state() == State::Active;
     let mut old_object = owm.object().clone();
     let mut old_attributes = owm.attributes().clone();
     old_attributes.retire_for_replacement(new_uid, deactivate)?;
@@ -768,16 +739,10 @@ fn retire_old_key(
     if deactivate {
         old_attributes.state = Some(State::Deactivated);
     }
-    if grace_end.is_some() {
-        old_attributes.deactivation_date = grace_end;
-    }
     if let Ok(obj_attrs) = old_object.attributes_mut() {
         obj_attrs.retire_for_replacement(new_uid, deactivate)?;
         if deactivate {
             obj_attrs.state = Some(State::Deactivated);
-        }
-        if grace_end.is_some() {
-            obj_attrs.deactivation_date = grace_end;
         }
     }
     Ok((old_object, old_attributes))
