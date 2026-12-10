@@ -455,7 +455,7 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
             let wrapping = session
                 .get_object_handle(&wrapping_key_id)
                 .map_err(|e| match e {
-                    HError::ObjectNotFound => InterfaceError::ItemNotFound(format!(
+                    HError::ObjectNotFound(_) => InterfaceError::ItemNotFound(format!(
                         "wrapping key {} on HSM slot {slot_id}",
                         String::from_utf8_lossy(&wrapping_key_id)
                     )),

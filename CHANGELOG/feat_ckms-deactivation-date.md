@@ -20,6 +20,7 @@
 - A Pre-Active key with an Activation Date and a rotation policy is now picked up by the scheduler once its Activation Date has passed. Before, only Active keys were selected, and a Pre-Active key becomes Active lazily, on access, so a key nobody used was never rotated. An HSM keyset head whose Activation Date (`CKA_START_DATE`) is still ahead is not rotated.
 
 ### Server
+- A missing HSM object (for example a `key_encryption_key` that does not exist on the token) now fails with `Item_Not_Found` (HTTP 422) and a message naming the missing `CKA_ID` / `CKA_LABEL`, and the server key encryption key when it is that key, instead of an HTTP 500 "Object not found".
 - `Locate` applies the time-based lifecycle transitions (Pre-Active → Active at the Activation Date, → Deactivated at the Deactivation Date, KMIP 2.1 §4.57) to the objects it matches and persists them. Before, an object nobody had used since its date passed was still reported, and filtered by `State`, as Pre-Active or Active.
 - `Activate` on a Pre-Active HSM key no longer fails with "unsupported HSM atomic operation".
 

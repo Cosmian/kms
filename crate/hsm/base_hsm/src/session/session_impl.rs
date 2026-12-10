@@ -612,10 +612,14 @@ impl Session {
                     .unwrap_or(object_id_trimmed);
                 object_handles = self.find_by_id_or_label(object_id_trimmed)?;
                 if object_handles.is_empty() {
-                    return Err(HError::ObjectNotFound);
+                    return Err(HError::ObjectNotFound(
+                        String::from_utf8_lossy(object_id).into_owned(),
+                    ));
                 }
             } else {
-                return Err(HError::ObjectNotFound);
+                return Err(HError::ObjectNotFound(
+                    String::from_utf8_lossy(object_id).into_owned(),
+                ));
             }
         }
 
