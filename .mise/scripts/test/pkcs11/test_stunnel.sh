@@ -102,6 +102,20 @@ awk '{print} /^providers = provider_sect$/ {print "ssl_conf = ssl_sect"}' "${OPE
 mv "${OPENSSL_CONF_FILE}.tmp" "${OPENSSL_CONF_FILE}"
 printf '\n[ssl_sect]\nsystem_default = system_default_sect\n\n[system_default_sect]\nSignatureAlgorithms = RSA+SHA256\n' >>"${OPENSSL_CONF_FILE}"
 
+# Print a core's stack trace when GDB is available.
+print_stunnel_core_backtrace() {
+  local core_file="$1"
+  echo "--- stunnel core backtrace: ${core_file}" >&2
+  if command -v gdb >/dev/null 2>&1; then
+    gdb --batch --quiet \
+      --ex "set pagination off" \
+      --ex "thread apply all bt 20" \
+      "${STUNNEL_BIN}" "${core_file}" >&2 || echo "gdb could not read the core dump" >&2
+  else
+    echo "gdb is unavailable; core dump: ${core_file}" >&2
+  fi
+}
+
 # Print recent logs when stunnel fails or exits unexpectedly.
 dump_stunnel_diagnostics() {
   cat "${STUNNEL_DIR}/stdout.log" "${STUNNEL_DIR}/stunnel.log" >&2 || true
@@ -114,16 +128,18 @@ dump_stunnel_diagnostics() {
   for core_file in "${STUNNEL_DIR}"/core "${STUNNEL_DIR}"/core.*; do
     [ -f "${core_file}" ] || continue
     found_core=true
-    echo "--- stunnel core backtrace: ${core_file}" >&2
-    if command -v gdb >/dev/null 2>&1; then
-      gdb --batch --quiet \
-        --ex "set pagination off" \
-        --ex "thread apply all bt 20" \
-        "${STUNNEL_BIN}" "${core_file}" >&2 || echo "gdb could not read the core dump" >&2
-    else
-      echo "gdb is unavailable; core dump: ${core_file}" >&2
-    fi
+    print_stunnel_core_backtrace "${core_file}"
   done
+  if [ "${found_core}" = false ] && [ -n "${STUNNEL_PID}" ] && command -v coredumpctl >/dev/null 2>&1; then
+    core_file="${STUNNEL_DIR}/stunnel.core"
+    if coredumpctl dump --output="${core_file}" "${STUNNEL_PID}" >&2 && [ -s "${core_file}" ]; then
+      found_core=true
+      print_stunnel_core_backtrace "${core_file}"
+    else
+      rm -f -- "${core_file}"
+      echo "coredumpctl could not retrieve a core for stunnel PID ${STUNNEL_PID}" >&2
+    fi
+  fi
   if [ "${found_core}" = false ] && [ -r /proc/sys/kernel/core_pattern ]; then
     echo "No core file found in ${STUNNEL_DIR}; kernel core_pattern: $(cat /proc/sys/kernel/core_pattern)" >&2
   fi
