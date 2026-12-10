@@ -276,22 +276,7 @@ pub(crate) fn enforce_kmip_algorithm_policy_for_public_key<T: HasPublic>(
             Id::EC => {
                 let ec_key = public_key.ec_key()?;
                 let nid = ec_key.group().curve_name();
-                let curve = match nid {
-                    #[cfg(feature = "non-fips")]
-                    Some(Nid::X9_62_PRIME192V1) => Some(RecommendedCurve::P192),
-                    Some(Nid::SECP224R1) => Some(RecommendedCurve::P224),
-                    Some(Nid::X9_62_PRIME256V1) => Some(RecommendedCurve::P256),
-                    Some(Nid::SECP384R1) => Some(RecommendedCurve::P384),
-                    Some(Nid::SECP521R1) => Some(RecommendedCurve::P521),
-                    #[cfg(feature = "non-fips")]
-                    Some(Nid::SECP256K1) => Some(RecommendedCurve::SECP256K1),
-                    #[cfg(feature = "non-fips")]
-                    Some(Nid::SECP224K1) => Some(RecommendedCurve::SECP224K1),
-                    #[cfg(feature = "non-fips")]
-                    Some(Nid::SECP192K1) => Some(RecommendedCurve::SECP192K1),
-                    _ => None,
-                };
-                let Some(curve) = curve else {
+                let Some(curve) = nid.and_then(ec_curve_from_nid) else {
                     let name = nid
                         .and_then(|n| n.short_name().ok())
                         .unwrap_or("explicit parameters");
@@ -583,6 +568,38 @@ const fn is_curve_algorithm(alg: CryptographicAlgorithm) -> bool {
             | CryptographicAlgorithm::Ed25519
             | CryptographicAlgorithm::Ed448
     )
+}
+
+/// KMIP curve of a named OpenSSL EC group, `None` when the KMS does not support it.
+pub(crate) const fn ec_curve_from_nid(nid: Nid) -> Option<RecommendedCurve> {
+    match nid {
+        #[cfg(feature = "non-fips")]
+        Nid::X9_62_PRIME192V1 => Some(RecommendedCurve::P192),
+        Nid::SECP224R1 => Some(RecommendedCurve::P224),
+        Nid::X9_62_PRIME256V1 => Some(RecommendedCurve::P256),
+        Nid::SECP384R1 => Some(RecommendedCurve::P384),
+        Nid::SECP521R1 => Some(RecommendedCurve::P521),
+        #[cfg(feature = "non-fips")]
+        Nid::SECP256K1 => Some(RecommendedCurve::SECP256K1),
+        #[cfg(feature = "non-fips")]
+        Nid::SECP224K1 => Some(RecommendedCurve::SECP224K1),
+        #[cfg(feature = "non-fips")]
+        Nid::SECP192K1 => Some(RecommendedCurve::SECP192K1),
+        _ => None,
+    }
+}
+
+/// Enforce the curve policy on an EC curve the server picked for a `CreateKeyPair` request
+/// that did not name one: the request-time check only sees the curves a client sends.
+pub(crate) fn validate_inferred_ec_curve(
+    params: &ServerParams,
+    curve: RecommendedCurve,
+) -> KResult<()> {
+    if params.kmip_policy.policy_id.is_none() {
+        return Ok(());
+    }
+    let wl = KmipWhitelists::from_params(&params.kmip_policy);
+    validate_curve(curve, wl.curves.as_ref())
 }
 
 /// Enforce the policy on the components of a `ConfigurableKEM` key as read from the key
