@@ -31,7 +31,7 @@ pub struct SetRotationPolicyAction {
     #[clap(long = "interval", short = 'i')]
     interval_secs: Option<i64>,
 
-    /// Offset in seconds from the initial date before the first rotation occurs.
+    /// Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset).
     #[clap(long = "offset", short = 'o')]
     offset_secs: Option<i64>,
 

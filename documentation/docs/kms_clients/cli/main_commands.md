@@ -1765,7 +1765,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+`--rotation-offset <ROTATE_OFFSET>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
 
@@ -1995,7 +1995,7 @@ Set the automatic rotation policy on a key or key pair.
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 
@@ -2908,7 +2908,7 @@ Set the automatic rotation policy on a certificate (interval, offset, keyset nam
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 
@@ -3163,7 +3163,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+`--rotation-offset <ROTATE_OFFSET>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
 
@@ -3396,7 +3396,7 @@ Set the automatic rotation policy on a key or key pair.
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 
@@ -4510,7 +4510,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+`--rotation-offset <ROTATE_OFFSET>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
 
@@ -4743,7 +4743,7 @@ Set the automatic rotation policy on a key or key pair.
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 
@@ -5594,7 +5594,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+`--rotation-offset <ROTATE_OFFSET>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
 
@@ -5868,7 +5868,7 @@ Set the automatic rotation policy on a key or key pair.
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 
