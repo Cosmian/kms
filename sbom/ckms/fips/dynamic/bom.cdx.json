@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:51ad5a76-d7ba-42f2-b4f0-265c46e94a69",
+  "serialNumber": "urn:uuid:b02b2e1a-1e18-400a-a5de-c69352d9d87a",
   "metadata": {
-    "timestamp": "2026-12-09T01:13:11.155799+00:00",
+    "timestamp": "2026-12-10T01:10:24.943373+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,7 +24,7 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/w1gbjjl8xlsyhwmjrjcxss8l6fwlk9j4-cosmian-kms-cli-dynamic-5.30.0.drv",
+      "bom-ref": "/nix/store/zp26w2xxsxc8g8jvslx57pj1f7qbsjvw-cosmian-kms-cli-dynamic-5.30.0.drv",
       "name": "cosmian-kms-cli-dynamic",
       "version": "5.30.0",
       "purl": "pkg:nix/cosmian-kms-cli-dynamic@5.30.0",
@@ -32,11 +32,11 @@
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/9jf4agsd845mb33797j7878z58lwjqb4-cosmian-kms-cli-dynamic-5.30.0"
+          "value": "/nix/store/9q7fj2274vsb125vs86137klk5232dah-cosmian-kms-cli-dynamic-5.30.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/w1gbjjl8xlsyhwmjrjcxss8l6fwlk9j4-cosmian-kms-cli-dynamic-5.30.0.drv"
+          "value": "/nix/store/zp26w2xxsxc8g8jvslx57pj1f7qbsjvw-cosmian-kms-cli-dynamic-5.30.0.drv"
         }
       ]
     },
@@ -12497,10 +12497,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/pin-project-lite@0.2.17",
+      "bom-ref": "pkg:cargo/pin-project-lite@0.2.19",
       "name": "pin-project-lite",
-      "version": "0.2.17",
-      "purl": "pkg:cargo/pin-project-lite@0.2.17",
+      "version": "0.2.19",
+      "purl": "pkg:cargo/pin-project-lite@0.2.19",
       "licenses": [
         {
           "expression": "Apache-2.0 OR MIT"
@@ -12518,7 +12518,7 @@
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:pin-project-lite:pin-project-lite:0.2.17:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:pin-project-lite:pin-project-lite:0.2.19:*:*:*:*:*:*:*",
       "group": "pin-project-lite",
       "supplier": {
         "name": "pin-project-lite"
@@ -23239,6 +23239,24 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:npm/globster@1.0.0",
+      "name": "globster",
+      "version": "1.0.0",
+      "purl": "pkg:npm/globster@1.0.0",
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "no-nvd-entry"
+        }
+      ],
+      "cpe": "cpe:2.3:a:globster:globster:1.0.0:*:*:*:*:*:*:*",
+      "group": "globster",
+      "supplier": {
+        "name": "globster"
+      }
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:npm/graceful-fs@4.2.11",
       "name": "graceful-fs",
       "version": "4.2.11",
@@ -23761,17 +23779,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/knip@6.49.0",
+      "bom-ref": "pkg:npm/knip@6.50.0",
       "name": "knip",
-      "version": "6.49.0",
-      "purl": "pkg:npm/knip@6.49.0",
+      "version": "6.50.0",
+      "purl": "pkg:npm/knip@6.50.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:knip:knip:6.49.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:knip:knip:6.50.0:*:*:*:*:*:*:*",
       "group": "knip",
       "supplier": {
         "name": "knip"
@@ -24337,17 +24355,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/package-manager-detector@1.9.0",
+      "bom-ref": "pkg:npm/package-manager-detector@1.10.0",
       "name": "package-manager-detector",
-      "version": "1.9.0",
-      "purl": "pkg:npm/package-manager-detector@1.9.0",
+      "version": "1.10.0",
+      "purl": "pkg:npm/package-manager-detector@1.10.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:package-manager-detector:package-manager-detector:1.9.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:package-manager-detector:package-manager-detector:1.10.0:*:*:*:*:*:*:*",
       "group": "package-manager-detector",
       "supplier": {
         "name": "package-manager-detector"
@@ -24481,17 +24499,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/playwright@1.65.1",
+      "bom-ref": "pkg:npm/playwright@1.65.2",
       "name": "playwright",
-      "version": "1.65.1",
-      "purl": "pkg:npm/playwright@1.65.1",
+      "version": "1.65.2",
+      "purl": "pkg:npm/playwright@1.65.2",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:microsoft:playwright:1.65.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:microsoft:playwright:1.65.2:*:*:*:*:*:*:*",
       "group": "microsoft",
       "supplier": {
         "name": "microsoft"
@@ -24499,17 +24517,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/playwright-core@1.65.1",
+      "bom-ref": "pkg:npm/playwright-core@1.65.2",
       "name": "playwright-core",
-      "version": "1.65.1",
-      "purl": "pkg:npm/playwright-core@1.65.1",
+      "version": "1.65.2",
+      "purl": "pkg:npm/playwright-core@1.65.2",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:playwright-core:playwright-core:1.65.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:playwright-core:playwright-core:1.65.2:*:*:*:*:*:*:*",
       "group": "playwright-core",
       "supplier": {
         "name": "playwright-core"
@@ -27236,7 +27254,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/w1gbjjl8xlsyhwmjrjcxss8l6fwlk9j4-cosmian-kms-cli-dynamic-5.30.0.drv"
+      "ref": "/nix/store/zp26w2xxsxc8g8jvslx57pj1f7qbsjvw-cosmian-kms-cli-dynamic-5.30.0.drv"
     }
   ],
   "vulnerabilities": []
