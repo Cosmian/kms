@@ -294,8 +294,8 @@ The rules are unit-tested without the stack by `mise run test:obs:alert-rules`.
 
 ### Limits
 
-- **No leader panel.** No KMS metric tells which region or node is the leader; the metrics the KMS should add belong
-  to [#956](https://github.com/Cosmian/kms/issues/956).
+- **No leader panel.** No OpenTelemetry metric tells which node is the leader. The authenticated `GET /cluster/status`
+  returns it, but it is not a metric and the stack does not call it.
 - **`spock.lag_tracker` is not used.** Its `replication_lag` column is the time since the last applied commit: it grows
   on an idle cluster and stays at 0 bytes while a link is cut. The lag comes from the provider side instead.
 - **Two-node Galera without arbitrator.** After an ungraceful stop of one node the other loses the quorum, refuses

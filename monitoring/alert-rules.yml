@@ -3,8 +3,8 @@
 # Prometheus rule format, evaluated by vmalert on VictoriaMetrics. Unit-tested with
 # alert-rules.test.yml (`mise run test:obs:alert-rules`).
 #
-# The KMS-side metrics that are missing here (for example which node is the leader) belong to
-# https://github.com/Cosmian/kms/issues/956.
+# The KMS-side metrics that are missing here (for example which node is the leader) would have to be
+# added to crate/server/src/core/otel_metrics.rs; `GET /cluster/status` already returns the leader.
 groups:
   - name: kms-cluster
     rules:
