@@ -1847,9 +1847,15 @@ async fn test_non_fips_create_key_pair_rejects_system_tags() -> KResult<()> {
         common_attributes: Some(kem_common),
         ..Default::default()
     };
+    let kem_err = kms
+        .create_key_pair(kem_req, &owner)
+        .await
+        .expect_err("ConfigurableKEM CreateKeyPair must reject `_`-prefixed tags");
     assert!(
-        kms.create_key_pair(kem_req, &owner).await.is_err(),
-        "ConfigurableKEM CreateKeyPair must reject `_`-prefixed tags"
+        kem_err
+            .to_string()
+            .contains("user tags cannot start with _"),
+        "expected reserved-tag error for ConfigurableKEM, got: {kem_err}"
     );
 
     let mut cc_common = Attributes {
@@ -1861,9 +1867,13 @@ async fn test_non_fips_create_key_pair_rejects_system_tags() -> KResult<()> {
         common_attributes: Some(cc_common),
         ..Default::default()
     };
+    let cc_err = kms
+        .create_key_pair(cc_req, &owner)
+        .await
+        .expect_err("CoverCrypt CreateKeyPair must reject `_`-prefixed tags");
     assert!(
-        kms.create_key_pair(cc_req, &owner).await.is_err(),
-        "CoverCrypt CreateKeyPair must reject `_`-prefixed tags"
+        cc_err.to_string().contains("user tags cannot start with _"),
+        "expected reserved-tag error for CoverCrypt, got: {cc_err}"
     );
     Ok(())
 }
