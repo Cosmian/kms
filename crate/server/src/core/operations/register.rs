@@ -771,6 +771,10 @@ mod tests {
             ttlv_encoding.key_block()?.key_material()?,
             &toy_dsa_material()
         );
+        assert_eq!(
+            ttlv_encoding.key_block()?.attributes()?.key_format_type,
+            Some(transparent)
+        );
         Ok(())
     }
 }

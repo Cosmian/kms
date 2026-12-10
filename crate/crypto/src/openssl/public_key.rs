@@ -1040,10 +1040,17 @@ mod tests {
         );
     }
 
+    #[cfg(not(feature = "non-fips"))]
+    fn load_test_provider() {
+        openssl::provider::Provider::load(None, "fips").unwrap();
+    }
+
+    #[cfg(feature = "non-fips")]
+    fn load_test_provider() {}
+
     #[test]
     fn test_conversion_dsa_public_key() {
-        #[cfg(not(feature = "non-fips"))]
-        openssl::provider::Provider::load(None, "fips").unwrap();
+        load_test_provider();
 
         // Toy group (p=23, q=11, g=4, y=4^3): the conversions never validate DSA parameters.
         let bn = |v: u32| BigNum::from_u32(v).unwrap();
@@ -1103,7 +1110,8 @@ mod tests {
                 panic!("Expected TransparentDSAPublicKey");
             };
             **y = bad;
-            kmip_public_key_to_openssl(&invalid).unwrap_err();
+            let err = kmip_public_key_to_openssl(&invalid).unwrap_err();
+            assert!(err.to_string().contains("positive integers"), "{err}");
         }
     }
 }

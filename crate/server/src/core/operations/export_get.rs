@@ -982,6 +982,12 @@ async fn process_public_key(
                     {
                         *key_material = KeyMaterial::ByteString(raw_bytes.into());
                     }
+                } else if *requested == KeyFormatType::X509 && stored_fmt == KeyFormatType::PKCS8 {
+                    let key_block_mut = object_with_metadata.object_mut().key_block_mut()?;
+                    key_block_mut.key_format_type = KeyFormatType::X509;
+                    if let Ok(attrs) = key_block_mut.attributes_mut() {
+                        attrs.key_format_type = Some(KeyFormatType::X509);
+                    }
                 } else if *requested != stored_fmt {
                     kms_bail!(
                         "export: PQC key stored as {stored_fmt:?} cannot be converted to \
@@ -1041,9 +1047,10 @@ async fn process_public_key(
             wrapped_format,
             attributes.cryptographic_usage_mask,
         )?;
-        // add the attributes back
-        let new_attributes = attributes;
+        // add the attributes back, keeping the converted format on embedded attributes
+        let mut new_attributes = attributes;
         let key_block = object.key_block_mut()?;
+        new_attributes.key_format_type = Some(key_block.key_format_type);
         if let Some(&mut KeyValue::Structure {
             ref mut attributes, ..
         }) = key_block.key_value.as_mut()
