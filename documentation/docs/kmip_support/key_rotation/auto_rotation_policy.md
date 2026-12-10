@@ -57,6 +57,63 @@ keyset resolution logic:
 
 ---
 
+## What each field is for
+
+Four fields shape the life of a rotating key. They answer four different
+questions and do not replace one another.
+
+| Field | Question it answers | Who acts on it |
+| ----- | ------------------- | -------------- |
+| `x-rotate-interval` (`Rotate Interval`) | **When** is the key replaced? | The scheduler |
+| `x-rotate-offset` (`Rotate Offset`) | **When does the replacement start** being usable, counted from the rotation? | The re-key the scheduler performs |
+| `Activation Date` | **From when** may the key be used? | The key lifecycle (Pre-Active → Active) |
+| `Deactivation Date` | **Until when** may the key protect new data? | The key lifecycle (Active → Deactivated) |
+
+- **`x-rotate-interval` — the rotation trigger.** The number of seconds after
+  which a key is replaced, counted from the last rotation (`x-rotate-date`) or,
+  for a key never rotated, from its `Initial Date` (KMIP 2.1 §4.51). Setting it
+  above `0` arms the schedule; `0` disarms it. It is the only field that makes
+  the scheduler rotate a key.
+- **`x-rotate-offset` — the activation delay of the replacement.** The Offset
+  of the re-key that the scheduler performs (KMIP 2.1 §4.54): the replacement's
+  `Activation Date` is *rotation time + offset*, and it stays Pre-Active until
+  then. It does **not** postpone the first rotation. Unset means `0`: the
+  replacement is Active immediately. Every generation keeps the offset. Use a
+  non-zero value only when new keys must wait before being used; see the
+  limitation under [Attribute changes on auto-rotation](#attribute-changes-on-auto-rotation).
+- **`Activation Date` — the start of use.** Before this date the key is
+  Pre-Active and cannot protect or unprotect data; from it, the key is Active
+  (KMIP 2.1 §4.57). On a replacement, the re-key sets it. The scheduler leaves
+  a Pre-Active key alone until its Activation Date has passed, because `Re-Key`
+  does not accept a key that is not yet Active.
+- **`Deactivation Date` — the end of the protection period.** From this date
+  the key is Deactivated: it no longer encrypts or signs, but still decrypts and
+  verifies what it protected earlier. It is a lifecycle end date, not a
+  rotation trigger: a key reaching it is not rotated, and a Deactivated key is
+  no longer picked by the scheduler. When a key is rotated, the old key's
+  Deactivation Date becomes the rotation time.
+
+### How the dates move at each rotation
+
+When the old key has an `Activation Date`, the replacement keeps the same
+protection window: its Activation Date is *now + offset* and its Process Start,
+Protect Stop and Deactivation Dates move by the same amount (KMIP 2.1 Re-Key,
+Tables 298/303/308). This way a later generation never inherits an elapsed
+Deactivation Date.
+
+Example: interval 1 hour, offset `0`, first key with `Activation Date` T and
+`Deactivation Date` T + 150 min (a 150-minute protection window).
+
+| Rotation | Old key | New key `Activation Date` | New key `Deactivation Date` |
+| -------- | ------- | ------------------------- | --------------------------- |
+| T + 1 h | Deactivated at T + 1 h | T + 1 h | T + 1 h + 150 min |
+| T + 2 h | Deactivated at T + 2 h | T + 2 h | T + 2 h + 150 min |
+
+A key with no `Activation Date` has no window to shift: the replacement is
+activated now and keeps the old `Deactivation Date` unchanged.
+
+---
+
 ## Assigning a rotation policy
 
 Use `ckms sym keys set-rotation-policy` (or `SetAttribute` for key pairs) to
