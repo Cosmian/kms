@@ -59,6 +59,10 @@ impl KMS {
     }
 
     async fn stamp_azure_ekm_tag(&self, key_name: &str) -> KResult<()> {
+        // Match `is_azure_ekm_key`: tags live on the private key of an RSA pair.
+        let key_name = key_name
+            .strip_suffix(SYSTEM_TAG_PUBLIC_KEY)
+            .unwrap_or(key_name);
         let mut tags = self.database.retrieve_tags(key_name).await?;
         if !tags.insert(AZURE_EKM_SYSTEM_TAG.to_owned()) {
             return Ok(());
