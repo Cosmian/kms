@@ -307,8 +307,10 @@ fn resolve_ec_curve(
     match (curve, length) {
         (Some(curve), Some(bits))
             if u32::try_from(bits) != Ok(curve_bits(curve))
-                // OpenSSL reports 253 bits for X25519 keys; 255 is the field size some clients send.
-                && !(curve == RecommendedCurve::CURVE25519 && matches!(bits, 253 | 255)) =>
+                // OpenSSL reports 253 bits for X25519 (255 is the field size some clients send)
+                // and 225 bits for SECP224K1 on PKCS#8 import.
+                && !(curve == RecommendedCurve::CURVE25519 && matches!(bits, 253 | 255))
+                && !(curve == RecommendedCurve::SECP224K1 && bits == 225) =>
         {
             Err(KmsError::Kmip21Error(
                 ErrorReason::Invalid_Attribute_Value,
@@ -847,7 +849,7 @@ mod tests {
     /// #1685: the same curve rule in FIPS and non-FIPS builds.
     #[test]
     fn resolve_ec_curve_infers_nist_curves_and_rejects_conflicts() {
-        use RecommendedCurve::{CURVE25519, P224, P256, P384, P521};
+        use RecommendedCurve::{CURVE25519, P224, P256, P384, P521, SECP224K1};
         for (curve, length, expected) in [
             (None, None, Some(P384)),
             (None, Some(224), Some(P224)),
@@ -861,6 +863,8 @@ mod tests {
             (Some(P256), Some(521), None),
             (Some(CURVE25519), Some(253), Some(CURVE25519)),
             (Some(CURVE25519), Some(256), Some(CURVE25519)),
+            (Some(SECP224K1), Some(224), Some(SECP224K1)),
+            (Some(SECP224K1), Some(225), Some(SECP224K1)),
         ] {
             let resolved = resolve_ec_curve(curve, length);
             match expected {
