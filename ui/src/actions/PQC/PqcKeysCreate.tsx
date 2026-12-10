@@ -127,6 +127,7 @@ const PqcKeysCreateForm: React.FC = () => {
                             <InputNumber
                                 className="w-[200px]"
                                 min={0}
+                                precision={0}
                                 placeholder={t("pqcKeysCreate.rotateIntervalPlaceholder")}
                                 data-testid="pqc-rotation-interval"
                             />
@@ -136,6 +137,7 @@ const PqcKeysCreateForm: React.FC = () => {
                             <InputNumber
                                 className="w-[200px]"
                                 min={0}
+                                precision={0}
                                 placeholder={t("pqcKeysCreate.rotateOffsetPlaceholder")}
                                 data-testid="pqc-rotation-offset"
                             />

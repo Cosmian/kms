@@ -56,7 +56,11 @@ export const decodeUploadedSignature = (sigBuf: Uint8Array | undefined): Uint8Ar
     if (!sigBuf || sigBuf.byteLength === 0) return sigBuf;
     try {
         const text = new TextDecoder().decode(sigBuf).trim();
-        const compact = text.replace(/\s+/g, "");
+        const body = text
+            .replace(/^-----.*-----$/gm, "")
+            .replace(/^[A-Za-z0-9_-]+:\s*/, "")
+            .trim();
+        const compact = body.replace(/\s+/g, "");
         let decoded: Uint8Array | undefined;
         // Check hex before atob(): hex chars are a subset of Base64 and would decode to wrong bytes.
         if (/^(?:0x)?([0-9a-fA-F]{2})+$/i.test(compact)) {
@@ -65,9 +69,9 @@ export const decodeUploadedSignature = (sigBuf: Uint8Array | undefined): Uint8Ar
             const candidate =
                 compact.length >= 16 && compact.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(compact)
                     ? compact
-                    : (Array.from(text.matchAll(/[A-Za-z0-9+/=]{16,}/g))
+                    : (Array.from(body.matchAll(/[A-Za-z0-9+/=]{16,}/g))
                           .map((m) => m[0])
-                          .sort((a, b) => b.length - a.length)[0] ?? text);
+                          .sort((a, b) => b.length - a.length)[0] ?? body);
             decoded = Uint8Array.from(atob(candidate), (c) => c.charCodeAt(0));
         }
         if (decoded.byteLength > 0) return decoded;

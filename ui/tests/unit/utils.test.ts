@@ -81,4 +81,12 @@ test("decodeUploadedSignature decodes base64 and hex text, preserving raw bytes 
     const fullB64 = btoa(String.fromCharCode(...sigBytes));
     const wrappedB64 = new TextEncoder().encode((fullB64.match(/.{1,64}/g) ?? []).join("\n"));
     expect(decodeUploadedSignature(wrappedB64)).toEqual(sigBytes);
+
+    const labeledWrapped = new TextEncoder().encode(`sig: ${(fullB64.match(/.{1,64}/g) ?? []).join("\n")}`);
+    expect(decodeUploadedSignature(labeledWrapped)).toEqual(sigBytes);
+
+    const armoredWrapped = new TextEncoder().encode(
+        `-----BEGIN SIGNATURE-----\n${(fullB64.match(/.{1,64}/g) ?? []).join("\n")}\n-----END SIGNATURE-----`,
+    );
+    expect(decodeUploadedSignature(armoredWrapped)).toEqual(sigBytes);
 });
