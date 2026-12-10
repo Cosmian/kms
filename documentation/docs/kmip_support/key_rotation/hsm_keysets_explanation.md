@@ -8,10 +8,7 @@ This page explains why HSM keysets work the way they do. The rules themselves ar
 
 A SQL key stores its rotation state in KMIP attributes (`x-rotate-name`, `x-rotate-generation`, `x-rotate-interval`, …) next to the key in the database. An HSM key has no such place: a PKCS#11 object exposes a fixed set of attributes (`CKA_CLASS`, `CKA_KEY_TYPE`, `CKA_ID`, `CKA_LABEL`, `CKA_START_DATE`, `CKA_END_DATE`, …), and the KMS keeps no database row for it.
 
-Two of these attributes are freely writable and fit the need:
-
-- `CKA_LABEL`, a text field, carries the keyset name, the generation and the head marker;
-- `CKA_START_DATE` and `CKA_END_DATE`, two dates, carry the rotation schedule.
+`CKA_LABEL`, a free text field, fits the need: it carries the keyset name, the generation, the head marker and the rotation schedule (interval and anchor day), next to the key's tags. `CKA_START_DATE` and `CKA_END_DATE` are not used for that: they hold the KMIP Activation and Deactivation Dates of the key.
 
 Keeping the state on the token means the HSM is the single source of truth. A KMS node that starts against the HSM, or a second node sharing it, finds every keyset by scanning the slot; nothing can drift between a database and the token, and losing the KMS database does not lose the keyset structure. The cost is a slot scan to resolve a keyset, which the server caches for two seconds (see [RotateNameCache](../../configuration/object-cache.md#rotatenamecache)).
 
@@ -23,19 +20,21 @@ Two slots, or two HSM instances, can hold keys with the same local identifier. A
 
 This is also why the key identifier appears twice in a label such as `hsm::0::k1::1::k1@latest`: the first occurrence is part of the keyset name, the second is the key identifier field that the label format always carries.
 
-## Why the due rule needs a keyset label and both dates
+## Why the due rule needs a keyset label and a schedule in it
 
-`CKA_START_DATE` and `CKA_END_DATE` are standard PKCS#11 attributes: other applications on the same token may set them for their own purposes, an expiry date alone or a full validity period. If the scheduler rotated every key whose `CKA_END_DATE` had passed, or every key with both dates, it would rotate keys it never scheduled.
+`CKA_START_DATE` and `CKA_END_DATE` are standard PKCS#11 attributes: other applications on the same token may set them for their own purposes, an expiry date alone or a full validity period, and the KMS itself uses them for the KMIP Activation and Deactivation Dates. If the scheduler rotated every key whose `CKA_END_DATE` had passed, it would rotate keys it never scheduled, and a Deactivation Date would trigger a rotation.
 
-The KMS therefore treats a key as scheduled only when it finds the full pattern it writes itself: a keyset label in `CKA_LABEL`, plus both dates set at least one day apart. Dates alone are not enough, because another application can write both; the keyset label is the KMS's own marker. This is why arming auto-rotation through the KMS (`SetAttribute RotateInterval` > 0) also enrolls a key that is not yet in a keyset, and why disarming it clears only the dates. The interval is recovered as the difference between the two dates, which is how a rotation re-arms the new key with the same interval. Because PKCS#11 dates have no time of day, intervals are whole days, and an interval shorter than a day is refused: it would make the key due again on every tick.
+The KMS therefore keeps its schedule where nothing else writes: the tagged `CKA_LABEL`, as an interval in days and the UTC day the interval started. A key is scheduled only when its label carries both a keyset label and a schedule with an interval of at least one day; this is why arming auto-rotation through the KMS (`SetAttribute RotateInterval` > 0) also enrolls a key that is not yet in a keyset, and why disarming it writes interval 0 without touching the dates. A rotation re-arms the new key with the same interval and a new anchor. Because the anchor is a day, intervals are whole days, and an interval shorter than a day is refused: it would make the key due again on every tick. Because the label is writable on every token, rotation works on HSMs that cannot store dates.
 
-Only the keyset head is rotated. A retired generation keeps its past `CKA_END_DATE`; checking for the head is what keeps a second tick on the same day from rotating the keyset again.
+Keys armed by an earlier release, which kept the schedule in the two dates, have no schedule in their label. The KMS infers it from the dates (flagged as legacy) so they keep rotating, and does not read their `CKA_END_DATE` as a Deactivation Date.
+
+Only the keyset head is rotated. A retired generation keeps its anchor; checking for the head is what keeps a second tick on the same day from rotating the keyset again.
 
 ## Why retired generations are Deactivated for protection
 
 After a SQL rotation the old key moves to the `Deactivated` state (see [Old key Deactivated after rotation](index.md#old-key-deactivated-after-rotation)): it can still process data (decrypt, verify) but no longer protect it (encrypt, sign, MAC). Without that rule, a client holding an old identifier would keep producing data under a key that was rotated out, for example because it was suspected of compromise.
 
-A PKCS#11 object has no KMIP state to change, so the KMS derives it: any generation that is not the keyset head is treated as `Deactivated` for cryptographic operations. The result matches SQL keysets without writing anything to the token, and it does not depend on how the generation is addressed: `name@0`, `name@first` and `name@N` all hit the same check.
+A PKCS#11 object has no KMIP state to change, so the KMS derives it: any generation that is not the keyset head is treated as `Deactivated` for cryptographic operations. The result matches SQL keysets, and it does not depend on how the generation is addressed: `name@0`, `name@first` and `name@N` all hit the same check.
 
 For the same reason a re-key must start from the head. Rotating an old generation would create a second generation N+1 next to the existing one and fork the keyset; the server refuses it when the caller names an old generation, and redirects only the unambiguous handles (the bare base UID and `@latest`) to the head.
 

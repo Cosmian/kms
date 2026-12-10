@@ -10,7 +10,7 @@ use cosmian_kms_client::{
 use zeroize::Zeroizing;
 
 use crate::{
-    actions::console,
+    actions::{console, shared::ValidityDateArgs},
     error::result::{KmsCliResult, KmsCliResultHelper},
     reexport::cosmian_kms_client::kmip_2_1::requests::secret_data_create_request,
 };
@@ -58,6 +58,10 @@ pub struct CreateSecretDataAction {
     /// - a EC key, ECIES will be used (salsa20poly1305 for X25519)
     #[clap(long, short = 'w', required = false, verbatim_doc_comment)]
     pub wrapping_key_id: Option<String>,
+
+    /// Optional activation and deactivation dates of the new secret data.
+    #[clap(flatten)]
+    pub validity_dates: ValidityDateArgs,
 }
 
 impl CreateSecretDataAction {
@@ -91,7 +95,7 @@ impl CreateSecretDataAction {
                 let attributes = object.attributes_mut()?;
                 attributes.set_wrapping_key_id(vendor_id, wrapping_key_id);
             }
-            let import_object_request = import_object_request(
+            let mut import_object_request = import_object_request(
                 vendor_id,
                 self.secret_id.clone(),
                 object,
@@ -100,6 +104,9 @@ impl CreateSecretDataAction {
                 false,
                 &self.tags,
             )?;
+            // `import_object_request` stamps activation = now: override it afterwards
+            self.validity_dates
+                .apply(&mut import_object_request.attributes)?;
             kms_rest_client
                 .import(import_object_request)
                 .await
@@ -110,13 +117,15 @@ impl CreateSecretDataAction {
                 .secret_id
                 .as_ref()
                 .map(|id| UniqueIdentifier::TextString(id.clone()));
-            let create_secret_data_request = secret_data_create_request(
+            let mut create_secret_data_request = secret_data_create_request(
                 vendor_id,
                 secret_id,
                 &self.tags,
                 self.sensitive,
                 self.wrapping_key_id.as_ref(),
             )?;
+            self.validity_dates
+                .apply(&mut create_secret_data_request.attributes)?;
             kms_rest_client
                 .create(create_secret_data_request)
                 .await

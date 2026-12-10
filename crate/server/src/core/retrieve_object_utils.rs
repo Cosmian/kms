@@ -215,9 +215,23 @@ fn due_lifecycle_transition(owm: &ObjectWithMetadata, state: State) -> KResult<O
     let date = |get: fn(&Attributes) -> Option<OffsetDateTime>| {
         get(owm.attributes()).or_else(|| owm.object().attributes().ok().and_then(get))
     };
+    lifecycle_transition(
+        state,
+        date(|a| a.activation_date),
+        date(|a| a.deactivation_date),
+    )
+}
+
+/// [`due_lifecycle_transition`] from the dates alone, for callers that only hold attributes
+/// (Locate). `Active` and `PreActive` are the only states with a time-based transition.
+pub(crate) fn lifecycle_transition(
+    state: State,
+    activation_date: Option<OffsetDateTime>,
+    deactivation_date: Option<OffsetDateTime>,
+) -> KResult<Option<State>> {
     let (activation, deactivation) = match state {
-        State::PreActive => (date(|a| a.activation_date), date(|a| a.deactivation_date)),
-        State::Active => (None, date(|a| a.deactivation_date)),
+        State::PreActive => (activation_date, deactivation_date),
+        State::Active => (None, deactivation_date),
         _ => return Ok(None),
     };
     if activation.is_none() && deactivation.is_none() {

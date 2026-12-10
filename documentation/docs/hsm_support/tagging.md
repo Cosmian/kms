@@ -22,27 +22,30 @@ decodes the tagged label, and evaluates tag-based filters.
 
 ## Tagged label format
 
-When an HSM key is created or imported with tags, Eviden KMS formats the `CKA_LABEL` attribute as a serialized JSON envelope:
+When an HSM key is created or imported with tags (or carries a rotation schedule), Eviden KMS stores in `CKA_LABEL` the prefix `CKTAG1:` followed by the hexadecimal encoding of a binary payload. For the identifier `key-id` and the tag `bench`:
 
-```json
-["cosmian-kms-tags-v1", ["tag1", "tag2"], "key_identifier"]
+```text
+CKTAG1:434b54414731066b65792d6964010562656e6368
 ```
 
-The three components of the envelope are:
+The payload holds, in order:
 
-1. **Version marker**: `cosmian-kms-tags-v1` identifies the label as an Eviden KMS tagged structure.
-2. **Tag array**: a set of string tags associated with the object.
-3. **Key identifier**: the byte string representing the key's logical identifier within the slot.
+1. **Marker**: the bytes `CKTAG1`.
+2. **Key identifier**: length-prefixed, the key's logical identifier within the slot.
+3. **Tags**: the number of tags, then each tag length-prefixed.
+4. **Rotation schedule** (optional): one ASCII string `version:interval_days:anchor:flags`, see [HSM keysets reference](../kmip_support/key_rotation/hsm_keysets_reference.md#cka_label-examples-by-scenario).
+
+When the hex form exceeds the token's `CKA_LABEL` limit, the same payload is stored without hex (`CKTAG1` followed by the raw bytes) if it fits. Worked examples: [CKA_LABEL examples by scenario](../kmip_support/key_rotation/hsm_keysets_reference.md#cka_label-examples-by-scenario).
 
 ### Backward compatibility
 
 Eviden KMS maintains strict backward compatibility with existing or externally-provisioned PKCS#11 objects:
 
-- **Tagged labels**: If `CKA_LABEL` deserializes as a JSON tuple matching `cosmian-kms-tags-v1`,
-  the inner identifier is extracted as the key ID, and the tag set is populated from the array.
+- **Tagged labels**: a `CKTAG1:` label is decoded as above. The older JSON form
+  `["cosmian-kms-tags-v1", ["tag1", "tag2"], "key_identifier"]` is still read, never written.
 - **Legacy plain labels**: If `CKA_LABEL` does not match the marker or is not valid JSON,
   the KMS treats the entire raw byte sequence as a plain UTF-8 string identifier with an empty tag set (`HashSet::new()`).
-- **Empty tags optimization**: When a key is created without tags, Eviden KMS stores the raw identifier directly without JSON overhead.
+- **Empty tags optimization**: When a key has neither tags nor a rotation schedule, Eviden KMS stores the raw identifier directly.
 
 ## System tags on HSM objects
 

@@ -810,9 +810,10 @@ impl ObjectsDB {
         })
     }
 
-    /// Scan all `do::*` keys and return `(uid, owner)` pairs for every `Active`
-    /// object that has `rotate_automatic = true` and whose next rotation instant
-    /// is ≤ `now`.
+    /// Scan all `do::*` keys and return `(uid, owner)` pairs for every `Active` object, or
+    /// `PreActive` object carrying an Activation Date, that has `rotate_automatic = true` and
+    /// whose next rotation instant is ≤ `now` (a Pre-Active key joins the schedule once its
+    /// Activation Date has passed, see `is_due_for_rotation`).
     ///
     /// This is an O(N) scan used by the auto-rotation scheduler (cron job),
     /// whose low invocation frequency makes the cost acceptable.  The method
@@ -848,12 +849,15 @@ impl ObjectsDB {
                     let uid = key.strip_prefix("do::").unwrap_or(key.as_str());
                     match self.decrypt_object(uid, &ciphertext) {
                         Ok(obj) => {
-                            if obj.state != State::Active {
-                                continue;
-                            }
-                            let Some(ref attrs) = obj.attributes else {
+                            let Some(attrs) = &obj.attributes else {
                                 continue;
                             };
+                            let rotatable = obj.state == State::Active
+                                || (obj.state == State::PreActive
+                                    && attrs.activation_date.is_some());
+                            if !rotatable {
+                                continue;
+                            }
                             if attrs.rotate_automatic != Some(true) {
                                 continue;
                             }

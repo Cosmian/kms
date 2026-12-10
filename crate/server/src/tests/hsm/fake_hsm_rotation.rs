@@ -22,21 +22,28 @@ use cosmian_kms_access::access::Access;
 use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
     HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, HsmStore, InterfaceError, InterfaceResult,
-    KeyMetadata, KeyType, MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
+    KeyMetadata, KeyType, MacAlgorithm, MacKeyMetadata, RotationSchedule, SigningAlgorithm,
+    SigningKeyMetadata,
 };
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{BlockCipherMode, ErrorReason, PaddingMethod},
+    kmip_0::kmip_types::{BlockCipherMode, CryptographicUsageMask, ErrorReason, PaddingMethod},
     kmip_2_1::{
         KmipOperation,
+        extra::{
+            VENDOR_ATTR_HSM_LABEL,
+            tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+        },
         kmip_attributes::{Attribute, Attributes},
         kmip_objects::ObjectType,
         kmip_operations::{
-            Create, CreateKeyPair, Decrypt, Encrypt, MAC, MACVerify, ReKey, ReKeyKeyPair,
-            SetAttribute, Sign, SignatureVerify,
+            Activate, AddAttribute, Create, CreateKeyPair, Decrypt, Encrypt, GetAttributes, MAC,
+            MACVerify, ModifyAttribute, ReKey, ReKeyKeyPair, SetAttribute, Sign, SignatureVerify,
         },
         kmip_types::{
             CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier, ValidityIndicator,
+            VendorAttributeValue,
         },
+        requests::symmetric_key_create_request,
     },
 };
 use time::{Date, Duration, OffsetDateTime};
@@ -63,6 +70,7 @@ struct FakeKey {
     tags: HashSet<String>,
     start: Option<Date>,
     end: Option<Date>,
+    schedule: Option<RotationSchedule>,
 }
 
 /// In-memory HSM with a single slot (0) that stores keys, labels and dates.
@@ -72,9 +80,6 @@ struct RotatingHsm {
     fail_metadata: AtomicBool,
     return_empty_scan: AtomicBool,
     unauthenticated_only: AtomicBool,
-    /// Mimics the Proteccio loader: a token that cannot unset a date is left with a zero-length
-    /// validity (`start == end == today`) when both dates are cleared.
-    clear_leaves_zero_length_validity: AtomicBool,
 }
 
 impl RotatingHsm {
@@ -100,8 +105,33 @@ impl RotatingHsm {
                 tags: HashSet::new(),
                 start,
                 end,
+                schedule: None,
             },
         );
+    }
+
+    /// A key whose rotation schedule is in its label (no validity dates), as written by the KMS.
+    fn insert_scheduled(
+        &self,
+        id: &str,
+        key_type: KeyType,
+        bits: usize,
+        label: &str,
+        anchor: Date,
+        interval_days: i64,
+    ) {
+        self.insert(id, key_type, bits, label, None, None);
+        if let Some(key) = self.keys().get_mut(id.as_bytes()) {
+            key.schedule = Some(RotationSchedule {
+                interval_days: u32::try_from(interval_days).unwrap_or(0),
+                anchor: Some(anchor),
+                legacy_end_date: false,
+            });
+        }
+    }
+
+    fn schedule(&self, id: &str) -> Option<RotationSchedule> {
+        self.keys().get(id.as_bytes()).and_then(|key| key.schedule)
     }
 
     fn label(&self, id: &str) -> Option<String> {
@@ -112,6 +142,21 @@ impl RotatingHsm {
         self.keys()
             .get(id.as_bytes())
             .map_or((None, None), |key| (key.start, key.end))
+    }
+
+    /// Move the rotation anchor of `id` back by `days`, as if that long had elapsed.
+    fn age_schedule(&self, id: &str, days: i64) {
+        if let Some(key) = self.keys().get_mut(id.as_bytes())
+            && let Some(schedule) = key.schedule.as_mut()
+        {
+            schedule.anchor = schedule.anchor.map(|anchor| anchor - Duration::days(days));
+        }
+    }
+
+    fn set_start(&self, id: &str, start: Option<Date>) {
+        if let Some(key) = self.keys().get_mut(id.as_bytes()) {
+            key.start = start;
+        }
     }
 
     fn contains(&self, id: &str) -> bool {
@@ -130,6 +175,26 @@ impl RotatingHsm {
             return Err(InterfaceError::Default("unknown key".to_owned()));
         }
         Ok([key_id, b"|", data].concat())
+    }
+}
+
+fn metadata_of(key: &FakeKey) -> KeyMetadata {
+    let (rotate_name, rotate_generation) = parse_label(&key.label);
+    KeyMetadata {
+        rotation_schedule: key.schedule,
+        key_type: key.key_type.clone(),
+        key_length_in_bits: key.bits,
+        sensitive: true,
+        id: key.label.clone(),
+        label: key.label.clone(),
+        tags: key.tags.clone(),
+        curve: matches!(key.key_type, KeyType::EcPrivateKey | KeyType::EcPublicKey)
+            .then_some(EcCurve::P256),
+        start_date: key.start,
+        end_date: key.end,
+        rotate_name,
+        rotate_generation,
+        usage: None,
     }
 }
 
@@ -199,6 +264,7 @@ impl HSM for RotatingHsm {
                 tags: tags.clone(),
                 start: None,
                 end: None,
+                schedule: None,
             },
         );
         Ok(())
@@ -234,6 +300,7 @@ impl HSM for RotatingHsm {
                     tags: tags.clone(),
                     start: None,
                     end: None,
+                    schedule: None,
                 },
             );
         }
@@ -346,23 +413,7 @@ impl HSM for RotatingHsm {
                 "injected metadata failure".to_owned(),
             ));
         }
-        Ok(self.keys().get(key_id).map(|key| {
-            let (rotate_name, rotate_generation) = parse_label(&key.label);
-            KeyMetadata {
-                key_type: key.key_type.clone(),
-                key_length_in_bits: key.bits,
-                sensitive: true,
-                id: key.label.clone(),
-                tags: key.tags.clone(),
-                curve: matches!(key.key_type, KeyType::EcPrivateKey | KeyType::EcPublicKey)
-                    .then_some(EcCurve::P256),
-                start_date: key.start,
-                end_date: key.end,
-                rotate_name,
-                rotate_generation,
-                usage: None,
-            }
-        }))
+        Ok(self.keys().get(key_id).map(metadata_of))
     }
 
     // Fake signature / MAC: `key_id|data`. A public key `x_pk` verifies what `x` signed.
@@ -438,30 +489,53 @@ impl HSM for RotatingHsm {
         not_supported()
     }
 
-    async fn set_key_dates(
+    async fn set_key_validity_dates(
         &self,
         _slot_id: usize,
         key_id: &[u8],
-        start_date: Option<Date>,
-        end_date: Option<Date>,
+        start: Option<Date>,
+        end: Option<Date>,
     ) -> InterfaceResult<()> {
-        let (start_date, end_date) = if start_date.is_none()
-            && end_date.is_none()
-            && self
-                .clear_leaves_zero_length_validity
-                .load(Ordering::Relaxed)
-        {
-            (Some(today()), Some(today()))
-        } else {
-            (start_date, end_date)
-        };
         let mut keys = self.keys();
         let key = keys
             .get_mut(key_id)
             .ok_or_else(|| InterfaceError::Default("unknown key".to_owned()))?;
-        key.start = start_date;
-        key.end = end_date;
+        // As the PKCS#11 session: a Deactivation Date turns a pre-upgrade rotation due date
+        // into a real validity date; the schedule is read from the dates held before the write.
+        let converted = end
+            .and_then(|_| metadata_of(key).effective_rotation_schedule())
+            .filter(|schedule| schedule.legacy_end_date);
+        if start.is_some() {
+            key.start = start;
+        }
+        if end.is_some() {
+            key.end = end;
+            if let Some(schedule) = converted {
+                key.schedule = Some(RotationSchedule {
+                    legacy_end_date: false,
+                    ..schedule
+                });
+            }
+        }
         Ok(())
+    }
+
+    async fn set_key_rotation_schedule(
+        &self,
+        _slot_id: usize,
+        key_id: &[u8],
+        schedule: RotationSchedule,
+    ) -> InterfaceResult<()> {
+        let mut keys = self.keys();
+        let key = keys
+            .get_mut(key_id)
+            .ok_or_else(|| InterfaceError::Default("unknown key".to_owned()))?;
+        key.schedule = Some(schedule);
+        Ok(())
+    }
+
+    fn supports_key_dates(&self) -> bool {
+        true
     }
 
     async fn set_key_label(
@@ -474,6 +548,10 @@ impl HSM for RotatingHsm {
         let key = keys
             .get_mut(key_id)
             .ok_or_else(|| InterfaceError::Default("unknown key".to_owned()))?;
+        // As the PKCS#11 session: the schedule is kept, and a keyset label always carries one.
+        key.schedule = metadata_of(key)
+            .effective_rotation_schedule()
+            .or_else(|| parse_label(label).0.map(|_| RotationSchedule::default()));
         label.clone_into(&mut key.label);
         Ok(())
     }
@@ -496,7 +574,6 @@ async fn kms_with_rotating_hsm_config(config: ClapConfig) -> KResult<(Arc<KMS>, 
         fail_metadata: AtomicBool::new(false),
         return_empty_scan: AtomicBool::new(false),
         unauthenticated_only: AtomicBool::new(false),
-        clear_leaves_zero_length_validity: AtomicBool::new(false),
     });
     let store = HsmStore::new(hsm.clone(), &[ADMIN.to_owned()], kms.vendor_id(), "hsm");
     kms.database
@@ -504,6 +581,15 @@ async fn kms_with_rotating_hsm_config(config: ClapConfig) -> KResult<(Arc<KMS>, 
         .await;
     kms.register_crypto_oracle("hsm", Box::new(store)).await;
     Ok((kms, hsm))
+}
+
+/// The schedule the KMS writes in the label of a key armed today.
+fn schedule_from_today(interval_days: u32) -> RotationSchedule {
+    RotationSchedule {
+        interval_days,
+        anchor: Some(today()),
+        legacy_end_date: false,
+    }
 }
 
 fn today() -> Date {
@@ -524,13 +610,13 @@ fn uid(id: &str) -> UniqueIdentifier {
 
 /// An AES key enrolled in the keyset named after itself, as a generation-0 head.
 fn seed_enrolled_aes(hsm: &RotatingHsm, id: &str, start: Date, end: Date) {
-    hsm.insert(
+    hsm.insert_scheduled(
         id,
         KeyType::AesKey,
         256,
         &format!("hsm::0::{id}::0::{id}@latest"),
-        Some(start),
-        Some(end),
+        start,
+        (end - start).whole_days(),
     );
 }
 
@@ -557,12 +643,63 @@ async fn due_hsm_aes_key_is_rotated_and_rearmed() -> KResult<()> {
         hsm.label("k1@1").as_deref(),
         Some("hsm::0::k1::1::k1@latest")
     );
-    assert_eq!(hsm.dates("k1@1"), (Some(today()), Some(today() + days(30))));
+    assert_eq!(hsm.schedule("k1@1"), Some(schedule_from_today(30)));
+    // the new generation is active from today, the retired one deactivated today
+    assert_eq!(hsm.dates("k1@1"), (Some(today()), None));
+    assert_eq!(hsm.dates("k1"), (None, Some(today())));
     assert_eq!(hsm.label("k1").as_deref(), Some("hsm::0::k1::0::k1"));
 
-    // the retired generation keeps its past end date but is never rotated again
+    // the retired generation keeps its past anchor but is never rotated again
     run_auto_rotation(&kms).await;
     assert!(!hsm.contains("k1@2"));
+    Ok(())
+}
+
+/// Every generation of a keyset is re-armed from its own rotation, so the chain keeps
+/// rotating, and an immediate second tick never rotates the new head again.
+#[tokio::test]
+async fn hsm_aes_keyset_renews_over_several_cycles() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    seed_enrolled_aes(&hsm, "k1", today() - days(30), today());
+
+    run_auto_rotation(&kms).await;
+    assert_eq!(
+        hsm.label("k1@1").as_deref(),
+        Some("hsm::0::k1::1::k1@latest")
+    );
+
+    hsm.age_schedule("k1@1", 30);
+    run_auto_rotation(&kms).await;
+    assert_eq!(
+        hsm.label("k1@2").as_deref(),
+        Some("hsm::0::k1::2::k1@latest")
+    );
+    assert!(
+        hsm.label("k1@1")
+            .is_some_and(|label| !label.contains("@latest")),
+        "the retired generation keeps no @latest"
+    );
+    assert_eq!(hsm.schedule("k1@2"), Some(schedule_from_today(30)));
+
+    run_auto_rotation(&kms).await;
+    assert!(!hsm.contains("k1@3"));
+    Ok(())
+}
+
+/// A keyset head whose Activation Date (`CKA_START_DATE`) is still ahead is Pre-Active: it
+/// joins the schedule only once that date has come.
+#[tokio::test]
+async fn pre_active_hsm_key_is_not_rotated_before_its_activation_date() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    seed_enrolled_aes(&hsm, "k1", today() - days(30), today());
+    hsm.set_start("k1", Some(today() + days(1)));
+
+    run_auto_rotation(&kms).await;
+    assert!(!hsm.contains("k1@1"));
+
+    hsm.set_start("k1", Some(today()));
+    run_auto_rotation(&kms).await;
+    assert!(hsm.contains("k1@1"));
     Ok(())
 }
 
@@ -596,14 +733,7 @@ async fn failing_hsm_key_does_not_block_others() -> KResult<()> {
 #[tokio::test]
 async fn unenrolled_hsm_key_is_enrolled_on_manual_rotation() -> KResult<()> {
     let (kms, hsm) = kms_with_rotating_hsm().await?;
-    hsm.insert(
-        "k3",
-        KeyType::AesKey,
-        256,
-        "k3",
-        Some(today() - days(30)),
-        Some(today()),
-    );
+    hsm.insert_scheduled("k3", KeyType::AesKey, 256, "k3", today() - days(30), 30);
 
     assert_eq!(
         rekey_as(&kms, "hsm::0::k3", &admin()).await?,
@@ -620,13 +750,13 @@ async fn unenrolled_hsm_key_is_enrolled_on_manual_rotation() -> KResult<()> {
 #[tokio::test]
 async fn due_hsm_key_pair_is_rotated() -> KResult<()> {
     let (kms, hsm) = kms_with_rotating_hsm().await?;
-    hsm.insert(
+    hsm.insert_scheduled(
         "kp",
         KeyType::RsaPrivateKey,
         2048,
         "hsm::0::kp::0::kp@latest",
-        Some(today() - days(30)),
-        Some(today()),
+        today() - days(30),
+        30,
     );
     hsm.insert("kp_pk", KeyType::RsaPublicKey, 2048, "kp_pk", None, None);
 
@@ -636,13 +766,17 @@ async fn due_hsm_key_pair_is_rotated() -> KResult<()> {
         hsm.label("kp@1").as_deref(),
         Some("hsm::0::kp::1::kp@latest")
     );
-    assert_eq!(hsm.dates("kp@1"), (Some(today()), Some(today() + days(30))));
+    assert_eq!(hsm.schedule("kp@1"), Some(schedule_from_today(30)));
+    assert_eq!(hsm.dates("kp@1"), (Some(today()), None));
+    assert_eq!(hsm.dates("kp"), (None, Some(today())));
     assert_eq!(hsm.key_type("kp@1_pk"), Some(KeyType::RsaPublicKey));
     assert_eq!(
         hsm.label("kp@1_pk").as_deref(),
         Some("hsm::0::kp_pk::1::kp_pk@latest")
     );
-    assert_eq!(hsm.dates("kp@1_pk"), (None, None));
+    // the pair shares one validity period
+    assert_eq!(hsm.dates("kp@1_pk"), (Some(today()), None));
+    assert_eq!(hsm.dates("kp_pk"), (None, Some(today())));
     assert_eq!(hsm.label("kp").as_deref(), Some("hsm::0::kp::0::kp"));
     assert_eq!(
         hsm.label("kp_pk").as_deref(),
@@ -834,6 +968,161 @@ async fn hsm_keyset_members_obey_algorithm_policy() -> KResult<()> {
     };
     denied(encrypt_with(&kms, "hsm::0::k").await.unwrap_err());
     denied(decrypt_with(&kms, "hsm::0::k", b"k|hi").await.unwrap_err());
+    Ok(())
+}
+
+/// Validity dates of a `Create` / `CreateKeyPair` are forwarded to the HSM key as whole UTC days:
+/// a future Activation Date rounds up (never active early) and keeps the key Pre-Active.
+#[tokio::test]
+async fn hsm_create_forwards_validity_dates() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    let create = |id: &str, activation: Option<OffsetDateTime>, deactivation| Create {
+        object_type: ObjectType::SymmetricKey,
+        attributes: Attributes {
+            unique_identifier: Some(uid(id)),
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(256),
+            activation_date: activation,
+            deactivation_date: deactivation,
+            ..Attributes::default()
+        },
+        protection_storage_masks: None,
+    };
+    let now = OffsetDateTime::now_utc();
+
+    // tomorrow at noon: CKA_START_DATE is the day after tomorrow
+    let tomorrow_noon = (today() + days(1))
+        .with_hms(12, 0, 0)
+        .map_err(|e| KmsError::Default(e.to_string()))?
+        .assume_utc();
+    kms.create(
+        create("hsm::0::future", Some(tomorrow_noon), None),
+        &admin(),
+    )
+    .await?;
+    assert_eq!(hsm.dates("future"), (Some(today() + days(2)), None));
+    assert_reason(
+        &encrypt_with(&kms, "hsm::0::future").await,
+        ErrorReason::Wrong_Key_Lifecycle_State,
+    );
+
+    // activation = now (PKCS#11 provider, CNG): Active, no token write needed
+    kms.create(create("hsm::0::current", Some(now), None), &admin())
+        .await?;
+    assert_eq!(hsm.dates("current"), (None, None));
+    assert_eq!(encrypt_with(&kms, "hsm::0::current").await?, b"current|hi");
+
+    // a key pair shares its Deactivation Date between both halves
+    let deactivation = now + Duration::days(10);
+    let pair = CreateKeyPair {
+        common_attributes: Some(Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+            cryptographic_length: Some(2048),
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
+            deactivation_date: Some(deactivation),
+            ..Attributes::default()
+        }),
+        private_key_attributes: Some(Attributes {
+            unique_identifier: Some(uid("hsm::0::dated")),
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
+            ..Attributes::default()
+        }),
+        public_key_attributes: Some(Attributes {
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Verify),
+            ..Attributes::default()
+        }),
+        ..CreateKeyPair::default()
+    };
+    kms.create_key_pair(pair, &admin()).await?;
+    let expected = (None, Some(deactivation.date()));
+    assert_eq!(hsm.dates("dated"), expected);
+    assert_eq!(hsm.dates("dated_pk"), expected);
+
+    // different private and public dates cannot be stored on one HSM key pair
+    let mismatched = kms
+        .create_key_pair(
+            CreateKeyPair {
+                common_attributes: Some(Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                    cryptographic_length: Some(2048),
+                    cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
+                    ..Attributes::default()
+                }),
+                private_key_attributes: Some(Attributes {
+                    unique_identifier: Some(uid("hsm::0::mismatch")),
+                    cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
+                    deactivation_date: Some(deactivation),
+                    ..Attributes::default()
+                }),
+                public_key_attributes: Some(Attributes {
+                    cryptographic_usage_mask: Some(CryptographicUsageMask::Verify),
+                    ..Attributes::default()
+                }),
+                ..CreateKeyPair::default()
+            },
+            &admin(),
+        )
+        .await;
+    assert_reason(&mismatched, ErrorReason::Feature_Not_Supported);
+    assert!(!hsm.contains("mismatch"));
+
+    // the builders stamp each half with its own clock reading: one second apart is the same date
+    let skewed = |id: &str, public_offset: Duration| CreateKeyPair {
+        common_attributes: Some(Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+            cryptographic_length: Some(2048),
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
+            ..Attributes::default()
+        }),
+        private_key_attributes: Some(Attributes {
+            unique_identifier: Some(uid(id)),
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
+            activation_date: Some(now),
+            ..Attributes::default()
+        }),
+        public_key_attributes: Some(Attributes {
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Verify),
+            activation_date: Some(now + public_offset),
+            ..Attributes::default()
+        }),
+        ..CreateKeyPair::default()
+    };
+    kms.create_key_pair(skewed("hsm::0::skewed", Duration::seconds(1)), &admin())
+        .await?;
+    assert!(hsm.contains("skewed"));
+    let far = kms
+        .create_key_pair(skewed("hsm::0::apart", Duration::seconds(5)), &admin())
+        .await;
+    assert_reason(&far, ErrorReason::Feature_Not_Supported);
+    Ok(())
+}
+
+/// A Pre-Active HSM key (future Activation Date) can be activated: `Activate` moves the
+/// Activation Date to today, the only state change the KMS can drive on a token.
+#[tokio::test]
+async fn activate_pre_active_hsm_key() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    hsm.insert(
+        "later",
+        KeyType::AesKey,
+        256,
+        "later",
+        Some(today() + days(5)),
+        None,
+    );
+    assert_reason(
+        &encrypt_with(&kms, "hsm::0::later").await,
+        ErrorReason::Wrong_Key_Lifecycle_State,
+    );
+    kms.activate(
+        Activate {
+            unique_identifier: uid("hsm::0::later"),
+        },
+        &admin(),
+    )
+    .await?;
+    assert_eq!(hsm.dates("later"), (Some(today()), None));
+    assert_eq!(encrypt_with(&kms, "hsm::0::later").await?, b"later|hi");
     Ok(())
 }
 
@@ -1287,7 +1576,8 @@ async fn rotated_keyset_lifecycle_end_to_end() -> KResult<()> {
     }
     assert!(!hsm.contains("k@2"));
     assert_eq!(rekey_as(&kms, "hsm::0::k", &admin()).await?, "hsm::0::k@2");
-    assert_eq!(hsm.dates("k@2"), (Some(today()), Some(today() + days(30))));
+    assert_eq!(hsm.schedule("k@2"), Some(schedule_from_today(30)));
+    assert_eq!(hsm.dates("k@2"), (Some(today()), None));
 
     assert_reason(
         &encrypt_with(&kms, "hsm::0::k@1").await,
@@ -1482,13 +1772,13 @@ async fn hsm_rekey_by_a_non_owner_reveals_nothing() -> KResult<()> {
 #[tokio::test]
 async fn hsm_rekey_at_the_maximum_generation_fails_cleanly() -> KResult<()> {
     let (kms, hsm) = kms_with_rotating_hsm().await?;
-    hsm.insert(
+    hsm.insert_scheduled(
         "big@2147483647",
         KeyType::AesKey,
         256,
         "hsm::0::big::2147483647::big@latest",
-        Some(today() - days(30)),
-        Some(today()),
+        today() - days(30),
+        30,
     );
 
     // the scheduler must neither panic nor rotate
@@ -1505,7 +1795,8 @@ async fn hsm_rekey_at_the_maximum_generation_fails_cleanly() -> KResult<()> {
     Ok(())
 }
 
-/// Validity dates without KMS keyset membership never opt a foreign key into rotation.
+/// Validity dates without KMS keyset membership never opt a foreign key into rotation (such
+/// keys are plain validity periods: a past end date makes them Deactivated).
 #[tokio::test]
 async fn hsm_key_without_a_full_schedule_is_never_due() -> KResult<()> {
     let (kms, hsm) = kms_with_rotating_hsm().await?;
@@ -1578,8 +1869,10 @@ async fn set_rotation_attributes_on_hsm_key() -> KResult<()> {
 
     // schedule: arm, refuse sub-day intervals, disarm
     set_hsm_attribute(&kms, "hsm::0::solo", Attribute::RotateInterval(30 * 86_400)).await?;
-    let armed = (Some(today()), Some(today() + days(30)));
-    assert_eq!(hsm.dates("solo"), armed);
+    let armed = Some(schedule_from_today(30));
+    assert_eq!(hsm.schedule("solo"), armed);
+    // rotation never touches the validity dates
+    assert_eq!(hsm.dates("solo"), (None, None));
     let error = set_hsm_attribute(&kms, "hsm::0::solo", Attribute::RotateInterval(3600))
         .await
         .unwrap_err();
@@ -1588,7 +1881,7 @@ async fn set_rotation_attributes_on_hsm_key() -> KResult<()> {
             && error.to_string().contains("must be at least 86400"),
         "{error:?}"
     );
-    assert_eq!(hsm.dates("solo"), armed);
+    assert_eq!(hsm.schedule("solo"), armed);
 
     // RotateAutomatic cannot be stored on a token: refused, schedule untouched
     for flag in [true, false] {
@@ -1599,36 +1892,14 @@ async fn set_rotation_attributes_on_hsm_key() -> KResult<()> {
             "{flag}: {refused:?}"
         );
     }
-    assert_eq!(hsm.dates("solo"), armed);
+    assert_eq!(hsm.schedule("solo"), armed);
 
     set_hsm_attribute(&kms, "hsm::0::solo", Attribute::RotateInterval(0)).await?;
-    assert_eq!(hsm.dates("solo"), (None, None));
+    assert_eq!(hsm.schedule("solo"), Some(RotationSchedule::default()));
     Ok(())
 }
 
-/// Server contract for a token whose loader disarms with a zero-length validity (Proteccio):
-/// such a key is never a schedule, so the scheduler does not rotate it, and it can be armed
-/// again. The loader fallback itself is covered by the shared loader test on real tokens.
-#[tokio::test]
-async fn zero_length_validity_disarms_and_can_be_rearmed() -> KResult<()> {
-    let (kms, hsm) = kms_with_rotating_hsm().await?;
-    hsm.clear_leaves_zero_length_validity
-        .store(true, Ordering::Relaxed);
-    hsm.insert("solo", KeyType::AesKey, 256, "solo", None, None);
-    set_hsm_attribute(&kms, "hsm::0::solo", Attribute::RotateInterval(7 * 86_400)).await?;
-    assert_eq!(hsm.dates("solo"), (Some(today()), Some(today() + days(7))));
-
-    set_hsm_attribute(&kms, "hsm::0::solo", Attribute::RotateInterval(0)).await?;
-    assert_eq!(hsm.dates("solo"), (Some(today()), Some(today())));
-    run_auto_rotation(&kms).await;
-    assert!(!hsm.contains("solo@1"), "a disarmed key must not rotate");
-
-    set_hsm_attribute(&kms, "hsm::0::solo", Attribute::RotateInterval(7 * 86_400)).await?;
-    assert_eq!(hsm.dates("solo"), (Some(today()), Some(today() + days(7))));
-    Ok(())
-}
-
-/// A key armed through `SetAttribute` is rotated by the scheduler once its end date passes.
+/// A key armed through `SetAttribute` is rotated by the scheduler once its interval has elapsed.
 #[tokio::test]
 async fn key_armed_with_set_attribute_is_auto_rotated_when_due() -> KResult<()> {
     let (kms, hsm) = kms_with_rotating_hsm().await?;
@@ -1642,18 +1913,23 @@ async fn key_armed_with_set_attribute_is_auto_rotated_when_due() -> KResult<()> 
     run_auto_rotation(&kms).await;
     assert!(!hsm.contains("solo@1"), "not due yet");
 
-    // the end date has passed
-    hsm.set_key_dates(0, b"solo", Some(today() - days(7)), Some(today()))
-        .await?;
+    // the interval has elapsed
+    hsm.set_key_rotation_schedule(
+        0,
+        b"solo",
+        RotationSchedule {
+            interval_days: 7,
+            anchor: Some(today() - days(7)),
+            legacy_end_date: false,
+        },
+    )
+    .await?;
     run_auto_rotation(&kms).await;
     assert_eq!(
         hsm.label("solo@1").as_deref(),
         Some("hsm::0::solo::1::solo@latest")
     );
-    assert_eq!(
-        hsm.dates("solo@1"),
-        (Some(today()), Some(today() + days(7)))
-    );
+    assert_eq!(hsm.schedule("solo@1"), Some(schedule_from_today(7)));
     assert_reason(
         &encrypt_with(&kms, "hsm::0::solo@0").await,
         ErrorReason::Wrong_Key_Lifecycle_State,
@@ -1667,13 +1943,13 @@ async fn key_armed_with_set_attribute_is_auto_rotated_when_due() -> KResult<()> 
 #[tokio::test]
 async fn rotated_key_pair_signs_with_head_and_verifies_old_signatures() -> KResult<()> {
     let (kms, hsm) = kms_with_rotating_hsm().await?;
-    hsm.insert(
+    hsm.insert_scheduled(
         "kp",
         KeyType::RsaPrivateKey,
         2048,
         "hsm::0::kp::0::kp@latest",
-        Some(today() - days(30)),
-        Some(today()),
+        today() - days(30),
+        30,
     );
     hsm.insert(
         "kp_pk",
@@ -2265,5 +2541,276 @@ async fn rekey_pair_with_missing_public_half_creates_no_new_generation() -> KRes
     assert!(!hsm.contains("kp@1_pk"));
     assert_eq!(hsm.label("kp").as_deref(), Some("kp"));
     assert_eq!(hsm.keys().len(), 1);
+    Ok(())
+}
+
+/// `GetAttributes` returns the raw `CKA_LABEL` of an HSM key as the vendor attribute `hsm-label`.
+#[tokio::test]
+async fn get_attributes_returns_the_raw_hsm_label() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    hsm.insert("k", KeyType::AesKey, 256, "raw-label", None, None);
+    let attributes = kms
+        .get_attributes(
+            GetAttributes {
+                unique_identifier: Some(uid("hsm::0::k")),
+                attribute_reference: None,
+            },
+            &admin(),
+        )
+        .await?
+        .attributes;
+    assert_eq!(
+        attributes.get_vendor_attribute_value(VENDOR_ID_COSMIAN, VENDOR_ATTR_HSM_LABEL),
+        Some(&VendorAttributeValue::TextString("raw-label".to_owned()))
+    );
+    Ok(())
+}
+
+/// After a `ReKey` the new generation reports its own `CKA_LABEL`, not the old key's `hsm-label`.
+#[tokio::test]
+async fn rekey_new_generation_reports_its_own_hsm_label() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    seed_three_generations(&hsm);
+    let old_label = hsm.label("k@2").unwrap_or_default();
+    assert_eq!(rekey_as(&kms, "hsm::0::k", &admin()).await?, "hsm::0::k@3");
+    let new_label = hsm.label("k@3").unwrap_or_default();
+    assert_ne!(new_label, old_label);
+    let attributes = kms
+        .get_attributes(
+            GetAttributes {
+                unique_identifier: Some(uid("hsm::0::k@3")),
+                attribute_reference: None,
+            },
+            &admin(),
+        )
+        .await?
+        .attributes;
+    assert_eq!(
+        attributes.get_vendor_attribute_value(VENDOR_ID_COSMIAN, VENDOR_ATTR_HSM_LABEL),
+        Some(&VendorAttributeValue::TextString(new_label))
+    );
+    Ok(())
+}
+
+/// An HSM able to store `CKA_START_DATE` / `CKA_END_DATE` honours the Activation and
+/// Deactivation Dates set by Set, Add and Modify: a past Deactivation Date stops Encrypt while
+/// Decrypt still processes data protected earlier (KMIP 2.1 §4.57).
+#[tokio::test]
+async fn validity_dates_on_hsm_key_are_enforced() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    for id in ["k", "added", "modified"] {
+        hsm.insert(id, KeyType::AesKey, 256, id, None, None);
+    }
+    let ciphertext = encrypt_with(&kms, "hsm::0::k").await?;
+    let past = OffsetDateTime::now_utc() - Duration::hours(1);
+
+    set_hsm_attribute(&kms, "hsm::0::k", Attribute::DeactivationDate(past)).await?;
+    assert_eq!(hsm.dates("k"), (None, Some(past.date())));
+    assert_reason(
+        &encrypt_with(&kms, "hsm::0::k").await,
+        ErrorReason::Wrong_Key_Lifecycle_State,
+    );
+    assert_eq!(decrypt_with(&kms, "hsm::0::k", &ciphertext).await?, b"hi");
+    let attributes = kms
+        .get_attributes(
+            GetAttributes {
+                unique_identifier: Some(uid("hsm::0::k")),
+                attribute_reference: None,
+            },
+            &admin(),
+        )
+        .await?
+        .attributes;
+    assert_eq!(
+        attributes.deactivation_date,
+        Some(past.date().midnight().assume_utc())
+    );
+
+    kms.add_attribute(
+        AddAttribute {
+            unique_identifier: uid("hsm::0::added"),
+            new_attribute: Attribute::DeactivationDate(past),
+        },
+        &admin(),
+    )
+    .await?;
+    set_hsm_attribute(
+        &kms,
+        "hsm::0::modified",
+        Attribute::DeactivationDate(OffsetDateTime::now_utc() + Duration::days(10)),
+    )
+    .await?;
+    kms.modify_attribute(
+        ModifyAttribute {
+            unique_identifier: Some(uid("hsm::0::modified")),
+            current_attribute: None,
+            new_attribute: Attribute::DeactivationDate(past),
+        },
+        &admin(),
+    )
+    .await?;
+    for id in ["added", "modified"] {
+        assert_eq!(hsm.dates(id), (None, Some(past.date())), "{id}");
+    }
+    Ok(())
+}
+
+/// A key armed the old way (rotation schedule in `CKA_START_DATE` / `CKA_END_DATE`, no
+/// schedule section in the label) keeps rotating, reads as Active, and its new generation
+/// carries the schedule in the label.
+#[tokio::test]
+async fn legacy_date_schedule_keeps_rotating() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    hsm.insert(
+        "old",
+        KeyType::AesKey,
+        256,
+        "hsm::0::old::0::old@latest",
+        Some(today() - days(30)),
+        Some(today()),
+    );
+    // the legacy end date is not a Deactivation Date
+    assert_eq!(encrypt_with(&kms, "hsm::0::old").await?, b"old|hi");
+
+    run_auto_rotation(&kms).await;
+    assert_eq!(
+        hsm.label("old@1").as_deref(),
+        Some("hsm::0::old::1::old@latest")
+    );
+    assert_eq!(hsm.schedule("old@1"), Some(schedule_from_today(30)));
+    assert_eq!(encrypt_with(&kms, "hsm::0::old").await?, b"old@1|hi");
+    assert_eq!(hsm.dates("old").1, Some(today()));
+    assert_reason(
+        &encrypt_with(&kms, "hsm::0::old@0").await,
+        ErrorReason::Wrong_Key_Lifecycle_State,
+    );
+    Ok(())
+}
+
+/// Writing a real Deactivation Date on a key armed the old way converts its schedule from the
+/// dates held *before* the write: the new end date must not stretch the rotation interval.
+#[tokio::test]
+async fn deactivation_date_keeps_the_legacy_rotation_interval() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    hsm.insert(
+        "old",
+        KeyType::AesKey,
+        256,
+        "hsm::0::old::0::old@latest",
+        Some(today() - days(30)),
+        Some(today()),
+    );
+    let deactivation = (today() + days(90)).midnight().assume_utc();
+    set_hsm_attribute(
+        &kms,
+        "hsm::0::old",
+        Attribute::DeactivationDate(deactivation),
+    )
+    .await?;
+    assert_eq!(
+        hsm.dates("old"),
+        (Some(today() - days(30)), Some(today() + days(90)))
+    );
+    assert_eq!(
+        hsm.schedule("old"),
+        Some(RotationSchedule {
+            interval_days: 30,
+            anchor: Some(today() - days(30)),
+            legacy_end_date: false,
+        })
+    );
+    Ok(())
+}
+
+/// `ReKey` starts the new generation now and deactivates the old one; the old generation still
+/// decrypts.
+#[tokio::test]
+async fn rekey_deactivates_old_generation() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    hsm.insert("g", KeyType::AesKey, 256, "g", None, None);
+    let ciphertext = encrypt_with(&kms, "hsm::0::g").await?;
+    assert_eq!(rekey_as(&kms, "hsm::0::g", &admin()).await?, "hsm::0::g@1");
+
+    assert_eq!(hsm.dates("g@1"), (Some(today()), None));
+    assert_eq!(hsm.dates("g"), (None, Some(today())));
+    assert_eq!(decrypt_with(&kms, "hsm::0::g", &ciphertext).await?, b"hi");
+    assert_eq!(encrypt_with(&kms, "hsm::0::g").await?, b"g@1|hi");
+    Ok(())
+}
+
+/// Same operations on a KMS (database) key: a past Deactivation Date is stored and enforced,
+/// so Encrypt is refused while Decrypt still processes data protected earlier (KMIP 2.1 §4.57).
+#[tokio::test]
+async fn deactivated_kms_key_cannot_encrypt_but_still_decrypts() -> KResult<()> {
+    let (kms, _hsm) = kms_with_rotating_hsm().await?;
+    let key = kms
+        .create(
+            symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                EMPTY_TAGS,
+                false,
+                None,
+            )?,
+            &admin(),
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    let gcm = || {
+        Some(CryptographicParameters {
+            block_cipher_mode: Some(BlockCipherMode::GCM),
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..CryptographicParameters::default()
+        })
+    };
+    let user = admin();
+    let encrypt_gcm = || {
+        kms.encrypt(
+            Encrypt {
+                unique_identifier: Some(uid(&key)),
+                data: Some(b"hi".to_vec().into()),
+                cryptographic_parameters: gcm(),
+                ..Encrypt::default()
+            },
+            &user,
+        )
+    };
+    let protected = encrypt_gcm().await?;
+
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(uid(&key)),
+            new_attribute: Attribute::DeactivationDate(
+                OffsetDateTime::now_utc() - Duration::hours(1),
+            ),
+        },
+        &admin(),
+    )
+    .await?;
+
+    assert!(matches!(
+        encrypt_gcm().await,
+        Err(KmsError::Kmip21Error(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            _
+        ))
+    ));
+    let plaintext = kms
+        .decrypt(
+            Decrypt {
+                unique_identifier: Some(uid(&key)),
+                data: protected.data.map(|d| d.to_vec()),
+                i_v_counter_nonce: protected.i_v_counter_nonce,
+                authenticated_encryption_tag: protected.authenticated_encryption_tag,
+                cryptographic_parameters: gcm(),
+                ..Decrypt::default()
+            },
+            &admin(),
+        )
+        .await?;
+    assert_eq!(plaintext.data.map(|d| d.to_vec()), Some(b"hi".to_vec()));
     Ok(())
 }

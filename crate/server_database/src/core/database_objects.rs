@@ -14,7 +14,7 @@ use cosmian_kms_interfaces::{
     ObjectsStore, UserId,
 };
 use cosmian_logger::warn;
-use time::Date;
+use time::OffsetDateTime;
 
 use crate::{
     Database,
@@ -904,21 +904,40 @@ impl Database {
         Ok(())
     }
 
-    /// Rewrite the PKCS#11 rotation dates on an HSM key identified by `uid`.
+    /// Persist the KMS auto-rotation schedule of an HSM key identified by `uid`.
     ///
     /// Routes to the object store responsible for `uid`. SQL stores silently ignore this.
-    pub async fn set_key_rotation_dates(
+    pub async fn set_key_rotation_schedule(&self, uid: &str, interval_days: u32) -> DbResult<()> {
+        let store = self.get_object_store(uid).await?;
+        store.set_key_rotation_schedule(uid, interval_days).await?;
+        self.object_cache.invalidate(uid).await;
+        Ok(())
+    }
+
+    /// Store the Activation / Deactivation Date of an HSM key identified by `uid`
+    /// (`CKA_START_DATE` / `CKA_END_DATE`). Only the `Some` dates are written.
+    ///
+    /// Routes to the object store responsible for `uid`. SQL stores silently ignore this.
+    pub async fn set_key_validity_dates(
         &self,
         uid: &str,
-        start_date: Option<Date>,
-        end_date: Option<Date>,
+        activation: Option<OffsetDateTime>,
+        deactivation: Option<OffsetDateTime>,
     ) -> DbResult<()> {
         let store = self.get_object_store(uid).await?;
         store
-            .set_key_rotation_dates(uid, start_date, end_date)
+            .set_key_validity_dates(uid, activation, deactivation)
             .await?;
         self.object_cache.invalidate(uid).await;
         Ok(())
+    }
+
+    /// Whether the object store responsible for `uid` can persist validity dates itself.
+    pub async fn supports_key_validity_dates(&self, uid: &str) -> DbResult<bool> {
+        Ok(self
+            .get_object_store(uid)
+            .await?
+            .supports_key_validity_dates())
     }
 
     /// Perform an atomic set of operations on the database.

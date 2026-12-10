@@ -65,7 +65,7 @@ under `test_data/vectors/` containing a `manifest.toml` and one JSON step file
 per KMIP operation. The vector runner uses singleton shared servers and
 replays the steps sequentially.
 
-**738 vectors** across 16 categories (including KAT):
+**740 vectors** across 16 categories (including KAT):
 
 | Category | Vector Directory Name | KMIP Operations | Steps |
 |----------|-----------------------|-----------------|-------|
@@ -283,6 +283,7 @@ replays the steps sequentially.
 | HSM / Resident Encrypt | `hsm/resident_aes256_create_encrypt` | Creates an AES-256 key directly on the HSM (key material lives in the HSM token). | 5 |
 | HSM / Resident Encrypt | `hsm/resident_aes256_encrypt_cbc` | Creates an AES-256 key on the HSM, then encrypts and decrypts with AES-CBC mode. | 5 |
 | HSM / Resident Negative | `hsm/resident_aes256_encrypt_ecb_rejected` | Creates an AES-256 key on the HSM, then attempts to encrypt with ECB mode. | 4 |
+| HSM / Resident Create | `hsm/resident_aes256_get_hsm_label` | Creates an AES-256 key directly on the HSM, then calls GetAttributes without an attribute | 4 |
 | HSM / Resident Create | `hsm/resident_ec_p256_created` | Creates an EC P-256 keypair with an HSM-resident UID. | 5 |
 | HSM / Resident Create | `hsm/resident_ec_p384_created` | Creates an EC P-384 keypair with an HSM-resident UID. | 5 |
 | HSM / Resident Create | `hsm/resident_ed25519_created` | Creates an Ed25519 keypair with an HSM-resident UID. | 5 |
@@ -317,6 +318,7 @@ replays the steps sequentially.
 | HSM / Resident Sign | `hsm/resident_rsa2048_sign_sha384` | Creates an RSA-2048 keypair on the HSM and signs with SHA384WithRSA (CKM_SHA384_RSA_PKCS). | 6 |
 | HSM / Resident Sign | `hsm/resident_rsa2048_sign_sha512` | Creates an RSA-2048 keypair on the HSM and signs with SHA512WithRSA (CKM_SHA512_RSA_PKCS). | 6 |
 | HSM / Resident Sign | `hsm/resident_rsa4096_create_sign` | Creates an RSA-4096 keypair directly on the HSM via CreateKeyPair. | 6 |
+| HSM / Resident Negative | `hsm/resident_validity_dates_rejected` | On an HSM that cannot store CKA_START_DATE / CKA_END_DATE (SoftHSM2 and the other models listed in requires_hsm_models) an HSM key is always Active, so an Activation or Deactivation Date set on it (Deactivation Date: Feature_Not_Supported; Activation Date: Wrong_Key_Lifecycle_State), or a Deactivation Date requested at creation (Feature_Not_Supported), is refused instead of being accepted and never enforced. Tokens that store dates enforce them: that is covered by the fake-HSM tests and the real-HSM rotation tests. | 6 |
 | HSM / Negative | `hsm/wrong_prefix` | Attempts to encrypt using a key ID with an invalid HSM slot prefix (hsm::99::nonexistent). | 1 |
 | **Integrations** | | | |
 | Integrations | `fips/integrations/db2_luw` | Simulates IBM Db2 LUW 11.1+ native encryption KMIP 1.1 protocol: Create named AES-256 Database Encryption Master Key (DEMK) → Activate → Get → Revoke → Destroy. | 5 |

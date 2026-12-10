@@ -23,8 +23,8 @@ use cosmian_kms_server_database::reexport::{
         wrap::{key_data_to_wrap, wrap_object_with_key},
     },
     cosmian_kms_interfaces::{
-        AtomicOperation, CryptoAlgorithm, EncryptedContent, KeyType, KeyWrapAlgorithm,
-        ObjectWithMetadata,
+        AtomicOperation, CryptoAlgorithm, EncryptedContent, InterfaceError, KeyType,
+        KeyWrapAlgorithm, ObjectWithMetadata,
     },
 };
 use cosmian_logger::{debug, error, info, trace, warn};
@@ -1380,6 +1380,13 @@ async fn wrap_using_crypto_oracle(
     });
 
     // encrypt the key using the crypto oracle
+    let explain_missing_kek = |e: InterfaceError| match KmsError::from(e) {
+        KmsError::ItemNotFound(msg) if is_server_kek => KmsError::ItemNotFound(format!(
+            "the server key_encryption_key '{wrapping_key_uid}' cannot be used: {msg}. Create \
+             this key on the HSM or set key_encryption_key to an existing HSM key"
+        )),
+        other => other,
+    };
     let lock = kms.crypto_oracles.read().await;
     let crypto_oracle = lock.get(prefix).ok_or_else(|| {
         KmsError::InvalidRequest(format!("Encrypt: unknown crypto oracle prefix: {prefix}"))
@@ -1393,7 +1400,10 @@ async fn wrap_using_crypto_oracle(
         Some(_) => None,
     };
     let hybrid = if let Some((algorithm, hash_len)) = oaep
-        && let Some(metadata) = crypto_oracle.get_key_metadata(wrapping_key_uid).await?
+        && let Some(metadata) = crypto_oracle
+            .get_key_metadata(wrapping_key_uid)
+            .await
+            .map_err(explain_missing_kek)?
         && matches!(
             metadata.key_type,
             KeyType::RsaPrivateKey | KeyType::RsaPublicKey
@@ -1428,7 +1438,7 @@ async fn wrap_using_crypto_oracle(
             crate::core::uid_utils::hsm_model_from_prefix(&kms.params.hsm_instances, prefix);
         metrics.record_hsm_operation("Wrap", model, outcome_label(&encrypted_content));
     }
-    let encrypted_content = encrypted_content?;
+    let encrypted_content = encrypted_content.map_err(explain_missing_kek)?;
 
     let mut wrapped_key = pack_wrapped(&encrypted_content);
 

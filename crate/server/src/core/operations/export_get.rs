@@ -2121,6 +2121,73 @@ mod tests {
         }
         Ok(())
     }
+
+    /// KMIP 2.1 §4.23 / §4.55: Sensitive and Extractable are independent. A key that is both
+    /// leaves only wrapped; its plaintext export is refused with `Sensitive`.
+    #[tokio::test]
+    async fn sensitive_extractable_key_exports_wrapped_only() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+            kmip_data_structures::KeyWrappingSpecification,
+            kmip_operations::Export,
+            kmip_types::{
+                CryptographicAlgorithm, EncodingOption, EncryptionKeyInformation, WrappingMethod,
+            },
+            requests::symmetric_key_create_request,
+        };
+
+        let kms = test_kms().await?;
+        let user = UserId::from("sensitive-extractable@example.com");
+        let mut request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        let wrapping_key = kms.create(request.clone(), &user).await?.unique_identifier;
+        request.attributes.sensitive = Some(true);
+        request.attributes.extractable = Some(true);
+        let key = kms.create(request, &user).await?.unique_identifier;
+
+        let plain = kms
+            .export(Export::new(key.clone(), false, None, None), &user)
+            .await;
+        if !matches!(plain, Err(KmsError::Kmip21Error(ErrorReason::Sensitive, _))) {
+            return Err(KmsError::Default(format!(
+                "plaintext export of a sensitive key was not refused: {:?}",
+                plain.map(|_| ())
+            )));
+        }
+
+        let wrapped = kms
+            .export(
+                Export::new(
+                    key,
+                    false,
+                    Some(KeyWrappingSpecification {
+                        wrapping_method: WrappingMethod::Encrypt,
+                        encryption_key_information: Some(EncryptionKeyInformation {
+                            unique_identifier: wrapping_key,
+                            cryptographic_parameters: None,
+                        }),
+                        encoding_option: Some(EncodingOption::TTLVEncoding),
+                        ..KeyWrappingSpecification::default()
+                    }),
+                    None,
+                ),
+                &user,
+            )
+            .await?;
+        if !wrapped.object.is_wrapped() {
+            return Err(KmsError::Default(
+                "sensitive + extractable key was exported unwrapped".to_owned(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(all(test, feature = "non-fips"))]

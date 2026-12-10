@@ -59,10 +59,12 @@ impl Session {
         // A sensitive private key must not be extractable: derive CKA_EXTRACTABLE
         // from the `sensitive` flag instead of hard-coding it to CK_TRUE.
         let extractable = if sensitive { CK_FALSE } else { CK_TRUE };
-        let sk_label = serialize_tagged_label(sk_id, tags, self.hsm_capabilities().max_label_len)?
-            .unwrap_or_else(|| utf8_label(sk_id));
-        let pk_label = serialize_tagged_label(pk_id, tags, self.hsm_capabilities().max_label_len)?
-            .unwrap_or_else(|| utf8_label(pk_id));
+        let sk_label =
+            serialize_tagged_label(sk_id, tags, None, self.hsm_capabilities().max_label_len)?
+                .unwrap_or_else(|| utf8_label(sk_id));
+        let pk_label =
+            serialize_tagged_label(pk_id, tags, None, self.hsm_capabilities().max_label_len)?
+                .unwrap_or_else(|| utf8_label(pk_id));
         let mut pub_key_template = vec![
             CK_ATTRIBUTE {
                 type_: CKA_KEY_TYPE,

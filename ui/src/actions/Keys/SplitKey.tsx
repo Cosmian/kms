@@ -38,8 +38,8 @@ const SplitKeyForm: React.FC = () => {
                 /* number_of_bits */ 256,
                 "Aes",
                 /* sensitive */ false,
-                /* wrap_key_id */ undefined,
                 /* wrap_key_b64 */ undefined,
+                /* options */ undefined,
             );
             const symRespStr = await sendKmipRequest(symReq, serverUrl);
             if (!symRespStr) {

@@ -24,8 +24,8 @@ use cosmian_kms_interfaces::{
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{
-            BlockCipherMode, CertificateType, CryptographicUsageMask, HashingAlgorithm,
-            KeyWrapType, PaddingMethod, SecretDataType, State,
+            BlockCipherMode, CertificateType, CryptographicUsageMask, ErrorReason,
+            HashingAlgorithm, KeyWrapType, PaddingMethod, SecretDataType, State,
         },
         kmip_2_1::{
             KmipOperation,
@@ -35,7 +35,9 @@ use cosmian_kms_server_database::reexport::{
                 KeyBlock, KeyMaterial as KmipKeyMaterial, KeyValue, KeyWrappingSpecification,
             },
             kmip_objects::{Certificate, Object, ObjectType, SecretData, SymmetricKey},
-            kmip_operations::{Certify, Encrypt, Export, Import, ReKey, ReKeyKeyPair, Register},
+            kmip_operations::{
+                Certify, Create, Encrypt, Export, Import, ReKey, ReKeyKeyPair, Register,
+            },
             kmip_types::{
                 CertificateAttributes, CryptographicAlgorithm, CryptographicParameters,
                 EncodingOption, EncryptionKeyInformation, KeyFormatType, Link, LinkType,
@@ -504,10 +506,12 @@ impl HSM for FakeHsm {
     ) -> InterfaceResult<Option<KeyMetadata>> {
         let metadata = |key_type, key_length_in_bits, sensitive, rotate_name, rotate_generation| {
             Some(KeyMetadata {
+                rotation_schedule: None,
                 key_type,
                 key_length_in_bits,
                 sensitive,
                 id: String::from_utf8_lossy(key_id).into_owned(),
+                label: String::new(),
                 tags: HashSet::new(),
                 curve: None,
                 start_date: None,
@@ -570,14 +574,27 @@ impl HSM for FakeHsm {
         not_supported()
     }
 
-    async fn set_key_dates(
+    async fn set_key_validity_dates(
         &self,
         _slot_id: usize,
         _key_id: &[u8],
-        _start_date: Option<time::Date>,
-        _end_date: Option<time::Date>,
+        _start: Option<time::Date>,
+        _end: Option<time::Date>,
     ) -> InterfaceResult<()> {
         not_supported()
+    }
+
+    async fn set_key_rotation_schedule(
+        &self,
+        _slot_id: usize,
+        _key_id: &[u8],
+        _schedule: cosmian_kms_interfaces::RotationSchedule,
+    ) -> InterfaceResult<()> {
+        not_supported()
+    }
+
+    fn supports_key_dates(&self) -> bool {
+        false
     }
 
     async fn set_key_label(
@@ -3127,4 +3144,44 @@ async fn test_hsm_transport_key_startup_check_unknown_and_unset() -> KResult<()>
         .expect_err("unknown key");
     let (kms, _hsm) = kms_with_fake_hsm_handle(https_clap_config(), false).await?;
     ensure_hsm_transport_key_on(&kms, &[("hsm", 0)]).await
+}
+
+/// An HSM that cannot store `CKA_START_DATE`/`CKA_END_DATE` can only create Active keys: a
+/// Deactivation Date or a future Activation Date is refused up front, while the
+/// `activation_date = now` sent by the PKCS#11 provider and CNG reaches the HSM.
+#[tokio::test]
+async fn hsm_without_key_dates_refuses_dated_create() -> KResult<()> {
+    let kms = kms_with_fake_hsm(false).await?;
+    let now = time::OffsetDateTime::now_utc();
+    let create = |activation, deactivation| Create {
+        object_type: ObjectType::SymmetricKey,
+        attributes: Attributes {
+            unique_identifier: Some(UniqueIdentifier::TextString("hsm::0::dated".to_owned())),
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(256),
+            activation_date: activation,
+            deactivation_date: deactivation,
+            ..Attributes::default()
+        },
+        protection_storage_masks: None,
+    };
+    let is_refused = |result: &KResult<_>| {
+        matches!(
+            result,
+            Err(KmsError::Kmip21Error(ErrorReason::Feature_Not_Supported, _))
+        )
+    };
+    let admin = UserId::from(ADMIN);
+
+    for request in [
+        create(None, Some(now + time::Duration::days(1))),
+        create(Some(now + time::Duration::days(1)), None),
+    ] {
+        let result = kms.create(request, &admin).await;
+        assert!(is_refused(&result), "{result:?}");
+    }
+    // not refused by the date guard: the failure comes from the HSM itself
+    let result = kms.create(create(Some(now), None), &admin).await;
+    assert!(!is_refused(&result), "{result:?}");
+    Ok(())
 }

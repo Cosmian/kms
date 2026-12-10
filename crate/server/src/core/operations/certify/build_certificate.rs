@@ -192,7 +192,7 @@ pub(crate) async fn build_and_sign_certificate(
     attributes.certificate_attributes = Some(certificate_attributes);
 
     // KMIP §4.48 / §4.51: set initial_date so the auto-rotation scheduler can
-    // compute the first rotation deadline via `initial_date + rotate_offset + interval`
+    // compute the first rotation deadline via `initial_date + interval`
     // without requiring a prior `rotate_date` (which is only set after the first rotation).
     attributes.initial_date = Some(creation_time()?);
 

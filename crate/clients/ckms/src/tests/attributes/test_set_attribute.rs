@@ -1,3 +1,5 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use clap::ValueEnum;
 use cosmian_kms_cli_actions::{
     actions::secret_data::create_secret::CreateSecretDataAction,
@@ -5,12 +7,13 @@ use cosmian_kms_cli_actions::{
         cosmian_kmip::kmip_2_1::kmip_types::Tag,
         reexport::cosmian_kms_client_utils::{
             certificate_utils::Algorithm, create_utils::SecretDataType, import_utils::KeyUsage,
+            symmetric_utils::DataEncryptionAlgorithm,
         },
     },
 };
 use serde_json::Value;
 use strum::IntoEnumIterator;
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempDir};
 use test_kms_server::start_default_test_kms_server;
 
 use super::SUB_COMMAND;
@@ -20,13 +23,16 @@ use crate::{
     tests::{
         certificates::certify::{CertifyOp, certify},
         secret_data::create_secret::create_secret_data,
-        symmetric::create_key::create_symmetric_key,
+        symmetric::{
+            create_key::create_symmetric_key,
+            encrypt_decrypt::{decrypt, encrypt},
+        },
         utils::{ckms_bin, owner_config, recover_cmd_logs},
     },
 };
 
 /// Get attributes of a KMS object and return the parsed JSON output.
-fn get_attributes(cli_conf_path: &str, key_id: &str) -> CosmianResult<Value> {
+pub(crate) fn get_attributes(cli_conf_path: &str, key_id: &str) -> CosmianResult<Value> {
     let output_file = NamedTempFile::new()?;
     let output_path = output_file.path().to_string_lossy().to_string();
 
@@ -358,6 +364,79 @@ async fn test_issue_1558_delete_only_name_then_get_attributes() -> CosmianResult
     assert!(
         json.get(Tag::Name.to_string()).is_none(),
         "Name should be absent after deleting the only name"
+    );
+    Ok(())
+}
+
+/// `--deactivation-date` (Unix seconds) is stored and, once past, the key is
+/// Deactivated so that encryption is refused (KMIP 2.1 §4.57).
+#[tokio::test]
+async fn test_set_deactivation_date() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let owner_conf = owner_config(ctx);
+
+    let key_id = create_symmetric_key(&owner_conf, &[])?;
+    let tmp_dir = TempDir::new()?;
+    let out = tmp_dir.path().join("out.enc");
+    let refused_out = tmp_dir.path().join("refused.enc");
+    let encrypt_plain = |out: &std::path::Path| {
+        encrypt(
+            &owner_conf,
+            "../../../test_data/plain.txt",
+            &key_id,
+            DataEncryptionAlgorithm::AesGcm,
+            None,
+            out.to_str(),
+            None,
+        )
+    };
+    // Positive control: the same command succeeds while the key is Active.
+    encrypt_plain(&out)?;
+
+    let past = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| CosmianError::Default(e.to_string()))?
+        .as_secs()
+        .saturating_sub(3600);
+
+    assert!(set_attribute(&owner_conf, &key_id, &["--deactivation-date", "notanumber"]).is_err());
+    set_attribute(
+        &owner_conf,
+        &key_id,
+        &["--deactivation-date", &past.to_string()],
+    )?;
+
+    let json = get_attributes(&owner_conf, &key_id)?;
+    assert_eq!(
+        json.get(Tag::DeactivationDate.to_string())
+            .and_then(serde_json::Value::as_i64),
+        i64::try_from(past * 1000).ok(),
+        "unexpected DeactivationDate in {json}"
+    );
+
+    // A refused attempt writes to its own file so it cannot clobber the control ciphertext.
+    match encrypt_plain(&refused_out) {
+        Err(CosmianError::Default(msg)) => assert!(
+            msg.contains("DEACTIVATED") || msg.contains("Deactivated"),
+            "refusal must name the Deactivated state: {msg}"
+        ),
+        other => panic!("encrypt must be refused on a Deactivated key, got {other:?}"),
+    }
+
+    // KMIP 2.1 §4.57: a Deactivated key can still process (decrypt) data it protected earlier.
+    let recovered = tmp_dir.path().join("recovered.txt");
+    decrypt(
+        &owner_conf,
+        out.to_str().unwrap_or_default(),
+        &key_id,
+        DataEncryptionAlgorithm::AesGcm,
+        None,
+        recovered.to_str(),
+        None,
+    )?;
+    assert_eq!(
+        std::fs::read(&recovered)?,
+        std::fs::read("../../../test_data/plain.txt")?
     );
     Ok(())
 }

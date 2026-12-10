@@ -25,8 +25,8 @@ pub enum HError {
     Sensitive(String),
 
     /// No object of the slot has this `CKA_ID` or `CKA_LABEL`.
-    #[error("Object not found")]
-    ObjectNotFound,
+    #[error("Object not found: no HSM object with CKA_ID or CKA_LABEL '{0}'")]
+    ObjectNotFound(String),
 
     #[error("Error loading the library: {0}")]
     LibLoading(#[from] libloading::Error),
@@ -51,7 +51,26 @@ impl From<HError> for InterfaceError {
     fn from(e: HError) -> Self {
         match e {
             HError::Sensitive(message) => Self::Sensitive(message),
+            not_found @ HError::ObjectNotFound(_) => Self::ItemNotFound(not_found.to_string()),
             other => Self::Default(other.to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cosmian_kms_interfaces::InterfaceError;
+
+    use super::HError;
+
+    /// A missing HSM object is a client-visible `ItemNotFound` (HTTP 422) naming the id, not an
+    /// opaque server error.
+    #[test]
+    fn object_not_found_names_the_id_and_is_an_item_not_found() {
+        let error = InterfaceError::from(HError::ObjectNotFound("owner".to_owned()));
+        assert!(
+            matches!(&error, InterfaceError::ItemNotFound(msg) if msg.contains("'owner'")),
+            "unexpected error: {error:?}"
+        );
     }
 }
