@@ -128,6 +128,14 @@ pub fn set_validity_dates(
     activation_date: Option<i64>,
     deactivation_date: Option<i64>,
 ) -> Result<(), UtilsError> {
+    if let (Some(activation), Some(deactivation)) = (activation_date, deactivation_date)
+        && deactivation <= activation
+    {
+        return Err(UtilsError::Default(format!(
+            "the deactivation date ({deactivation}) must be after the activation date \
+             ({activation})"
+        )));
+    }
     if let Some(ts) = activation_date {
         attributes.activation_date = Some(unix_seconds_to_datetime(ts)?);
     }
@@ -168,4 +176,69 @@ pub fn set_key_pair_validity_dates(
         set_validity_dates(attributes, activation_date, deactivation_date)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod validity_date_tests {
+    use cosmian_kmip::kmip_2_1::{kmip_attributes::Attributes, kmip_operations::CreateKeyPair};
+
+    use super::{set_key_pair_validity_dates, set_validity_dates};
+    use crate::error::UtilsError;
+
+    fn ok(result: Result<(), UtilsError>) {
+        if let Err(e) = result {
+            panic!("unexpected error: {e}");
+        }
+    }
+
+    #[test]
+    fn no_date_changes_nothing() {
+        let mut attributes = Attributes::default();
+        ok(set_validity_dates(&mut attributes, None, None));
+        assert_eq!(attributes, Attributes::default());
+        let mut request = CreateKeyPair::default();
+        ok(set_key_pair_validity_dates(&mut request, None, None));
+        assert!(request.common_attributes.is_none());
+    }
+
+    #[test]
+    fn deactivation_only_leaves_activation_untouched() {
+        let mut attributes = Attributes::default();
+        ok(set_validity_dates(
+            &mut attributes,
+            None,
+            Some(1_900_000_000),
+        ));
+        assert!(attributes.activation_date.is_none());
+        assert!(attributes.deactivation_date.is_some());
+    }
+
+    #[test]
+    fn invalid_values_are_rejected() {
+        let mut attributes = Attributes::default();
+        assert!(set_validity_dates(&mut attributes, Some(i64::MAX), None).is_err());
+        assert!(set_validity_dates(&mut attributes, None, Some(i64::MIN)).is_err());
+        assert!(set_validity_dates(&mut attributes, Some(2_000), Some(1_000)).is_err());
+        assert!(set_validity_dates(&mut attributes, Some(2_000), Some(2_000)).is_err());
+        ok(set_validity_dates(&mut attributes, Some(-1), Some(1)));
+    }
+
+    #[test]
+    fn key_pair_dates_reach_existing_blocks_only() {
+        let mut request = CreateKeyPair {
+            private_key_attributes: Some(Attributes::default()),
+            ..CreateKeyPair::default()
+        };
+        ok(set_key_pair_validity_dates(&mut request, Some(1), Some(2)));
+        assert!(request.public_key_attributes.is_none());
+        for attributes in [&request.common_attributes, &request.private_key_attributes] {
+            let attributes = attributes.as_ref();
+            assert_eq!(
+                attributes
+                    .and_then(|a| a.deactivation_date)
+                    .map(time::OffsetDateTime::unix_timestamp),
+                Some(2)
+            );
+        }
+    }
 }

@@ -407,9 +407,11 @@ async fn test_set_deactivation_date() -> CosmianResult<()> {
     )?;
 
     let json = get_attributes(&owner_conf, &key_id)?;
-    assert!(
-        json.get(Tag::DeactivationDate.to_string()).is_some(),
-        "DeactivationDate should be set: {json}"
+    assert_eq!(
+        json.get(Tag::DeactivationDate.to_string())
+            .and_then(serde_json::Value::as_i64),
+        i64::try_from(past * 1000).ok(),
+        "unexpected DeactivationDate in {json}"
     );
 
     // A refused attempt writes to its own file so it cannot clobber the control ciphertext.
