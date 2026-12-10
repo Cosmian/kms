@@ -89,9 +89,12 @@ questions and do not replace one another.
 - **`Deactivation Date` — the end of the protection period.** From this date
   the key is Deactivated: it no longer encrypts or signs, but still decrypts and
   verifies what it protected earlier. It is a lifecycle end date, not a
-  rotation trigger: a key reaching it is not rotated, and a Deactivated key is
-  no longer picked by the scheduler. When a key is rotated, the old key's
-  Deactivation Date becomes the rotation time.
+  rotation trigger. The scheduler selects keys by their *stored* state, and the
+  Deactivated state is persisted lazily (on use, `Locate` or `Activate`): a key
+  whose stored state is Deactivated leaves the schedule, but an untouched key
+  whose Deactivation Date has passed is still rotated when its interval elapses.
+  When a key is rotated, the old key's Deactivation Date becomes the rotation
+  time.
 
 ### How the dates move at each rotation
 
