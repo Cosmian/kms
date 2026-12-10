@@ -74,12 +74,12 @@ pub(crate) async fn get_key_metadata_handler(
         .last()
         .ok_or_else(|| KmsError::ServerError("Empty key lineage".to_owned()))?;
     let head_uid = head.id().to_owned();
-    // KMIP `Get` refuses sensitive and non-extractable keys, which EKM never exports: the
-    // metadata is read from the stored key instead.
+    // KMIP `Get` refuses sensitive and non-extractable keys, which EKM never exports, so the
+    // stored key is read instead. It also refused Deactivated and Destroyed keys: keep that.
     if let Err(reply) = ensure_key_enabled(
         &key_name,
         head.effective_state(),
-        EncryptOp::accepted_states(),
+        &[State::PreActive, State::Active, State::Compromised],
     ) {
         return Ok(reply.into());
     }
