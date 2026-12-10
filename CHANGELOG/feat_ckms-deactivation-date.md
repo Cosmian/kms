@@ -21,3 +21,7 @@
 ### CLI
 - `ckms attributes get` (and the Web UI attribute view, which shares the same parser through WASM) now returns the `DeactivationDate` attribute; it was silently dropped. It is returned in milliseconds, like `ActivationDate`.
 - The help text of `--activation-date` said "milliseconds" while the value has always been parsed as Unix **seconds**; the help now says seconds.
+
+### Upgrade notes
+
+- HSM keysets: the auto-rotation schedule now lives in the tagged `CKA_LABEL`. After a downgrade to a release that reads it from `CKA_START_DATE`/`CKA_END_DATE`, schedules armed by this version are not seen and auto-rotation stops until re-armed. Keys armed by an older release keep rotating after the upgrade.

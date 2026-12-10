@@ -3608,9 +3608,21 @@ impl Session {
         // new Deactivation Date must not stretch the interval.
         let legacy = if end.is_some() {
             self.get_key_metadata(key_handle)?.and_then(|meta| {
-                let schedule = meta
-                    .effective_rotation_schedule()
-                    .filter(|schedule| schedule.legacy_end_date)?;
+                // A pre-upgrade keyset key without a schedule section would otherwise read
+                // start + new end as a legacy rotation: pin it as "no rotation" (or keep the
+                // inferred one when both dates were already there).
+                let schedule = if meta.rotation_schedule.is_none() && meta.rotate_name.is_some() {
+                    Some(
+                        meta.effective_rotation_schedule()
+                            .unwrap_or(RotationSchedule {
+                                interval_days: 0,
+                                anchor: None,
+                                legacy_end_date: true,
+                            }),
+                    )
+                } else {
+                    None
+                }?;
                 Some((meta, schedule))
             })
         } else {

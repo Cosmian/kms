@@ -4258,4 +4258,52 @@ mod characterization_tests {
         uids.sort_unstable();
         assert_eq!(uids, ["hsm::0::k1", "hsm::0::k2"]);
     }
+
+    #[test]
+    fn validity_day_rounding_and_state() {
+        use cosmian_kmip::kmip_0::kmip_types::State;
+        use time::macros::{date, datetime};
+
+        use super::{
+            HSM_ACTIVATION_CLOCK_SKEW, activation_day, deactivation_day, state_from_validity,
+        };
+        let now = datetime!(2030-01-01 12:00 UTC);
+        // Within the skew: "now". Exact midnight in the future: kept. Otherwise rounds up.
+        assert_eq!(
+            activation_day(now + HSM_ACTIVATION_CLOCK_SKEW, now),
+            date!(2030 - 01 - 01)
+        );
+        assert_eq!(
+            activation_day(datetime!(2030-01-03 00:00 UTC), now),
+            date!(2030 - 01 - 03)
+        );
+        assert_eq!(
+            activation_day(datetime!(2030-01-03 00:00:01 UTC), now),
+            date!(2030 - 01 - 04)
+        );
+        assert_eq!(
+            activation_day(datetime!(2020-01-01 10:00 UTC), now),
+            date!(2020 - 01 - 01)
+        );
+        // Deactivation truncates.
+        assert_eq!(
+            deactivation_day(datetime!(2030-01-03 23:59 UTC)),
+            date!(2030 - 01 - 03)
+        );
+        let today = date!(2030 - 01 - 01);
+        assert_eq!(state_from_validity(None, None, today), State::Active);
+        assert_eq!(
+            state_from_validity(Some(date!(2030 - 01 - 02)), None, today),
+            State::PreActive
+        );
+        assert_eq!(
+            state_from_validity(None, Some(today), today),
+            State::Deactivated
+        );
+        // Same-day window with a mid-day activation inverts: Deactivated, documented limit.
+        assert_eq!(
+            state_from_validity(Some(date!(2030 - 01 - 02)), Some(today), today),
+            State::Deactivated
+        );
+    }
 }
