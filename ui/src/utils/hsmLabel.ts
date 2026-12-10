@@ -1,4 +1,4 @@
-export const HSM_LABEL_VENDOR_ATTRIBUTE = "hsm-label";
+const HSM_LABEL_VENDOR_ATTRIBUTE = "hsm-label";
 
 // serde_wasm_bindgen yields JS Maps for JSON objects; accept plain objects too.
 const field = (obj: unknown, name: string): unknown => {
