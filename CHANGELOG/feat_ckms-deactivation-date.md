@@ -11,6 +11,7 @@
 - The Locate "Details" dialog of an HSM key shows the raw `CKA_LABEL` as a copyable "HSM label (CKA_LABEL)" line (English, French and Chinese) and lists the key's tags, which `GetAttributes` omits unless requested. The keyset (`RotateName`, `RotateGeneration`), rotation schedule and validity dates decoded from the label stay in the attribute list.
 - Add optional Activation Date and Deactivation Date pickers to the create forms of symmetric, RSA, EC, PQC, PGP and FPE keys, Covercrypt master and user keys, secret data and opaque objects, matching the new `ckms` creation options.
 - Web UI: setting an Activation or Deactivation Date in Attributes Set no longer fails with "a character literal was not valid"; the WASM attribute builder now parses the Unix-seconds value the UI and the CLI send.
+- The "SSH Certificate" and "SSH CA & Roles" menus are now one "SSH" menu with two entries; the pages moved to `/ui/ssh/certificate` and `/ui/ssh/ca`.
 
 ## Bug Fixes
 

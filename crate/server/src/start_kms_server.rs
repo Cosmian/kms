@@ -1940,8 +1940,7 @@ pub async fn prepare_kms_server(
                 "/hsm-status{_:.*}",
                 "/server-health{_:.*}",
                 "/support-bundle{_:.*}",
-                "/ssh-certificate{_:.*}",
-                "/ssh-ca{_:.*}",
+                "/ssh{_:.*}",
                 "/generate-password{_:.*}",
             ];
             let mut auth_routes = web::scope("/ui")
