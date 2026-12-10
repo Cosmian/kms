@@ -1,0 +1,7 @@
+--- a/src/pam_pkcs11/pam_pkcs11.c
++++ b/src/pam_pkcs11/pam_pkcs11.c
+@@ -521 +521,3 @@
+-  cert_list = get_certificate_list(ph, &ncert);
++  /* The count remains unset when certificate lookup returns NULL. */
++  ncert = 0;
++  cert_list = get_certificate_list(ph, &ncert);

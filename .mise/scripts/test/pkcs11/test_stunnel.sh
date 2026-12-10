@@ -152,6 +152,13 @@ if curl --silent --max-time 30 --cacert "${PKI_DIR}/stunnel-tls.crt" "https://lo
   echo "ERROR: stunnel completed a TLS handshake with the KMS stopped" >&2
   exit 1
 fi
+stunnel_state="$(ps -o stat= -p "${STUNNEL_PID}" 2>/dev/null || true)"
+if [ -z "${stunnel_state}" ] || [[ "${stunnel_state}" == *Z* ]]; then
+  echo "ERROR: stunnel terminated while handling the failed handshake with the KMS stopped" >&2
+  cat "${STUNNEL_DIR}/stdout.log" "${STUNNEL_DIR}/stunnel.log" >&2 || true
+  grep -v "decoder.c\|store.c\|ctx_status" "${STUNNEL_DIR}/provider.log" | head -n 40 >&2 || true
+  exit 1
+fi
 echo "OK: with the KMS stopped, the TLS handshake fails."
 
 echo "========================================="

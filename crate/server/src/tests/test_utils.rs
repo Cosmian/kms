@@ -931,6 +931,7 @@ pub(crate) async fn wire_spock_bidirectional(url1: &str, url2: &str) -> KResult<
     c1.batch_execute(
             "SELECT spock.repset_add_all_tables('default', ARRAY['public']); \
 SELECT spock.repset_remove_table('default', 'cluster_nodes'); \
+SELECT spock.repset_remove_table('default', 'kms_hsm_login_locks'); \
 ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_apply_function = spock.delta_apply);",
         )
         .await
@@ -958,6 +959,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
     c2.batch_execute(
             "SELECT spock.repset_add_all_tables('default', ARRAY['public']); \
 SELECT spock.repset_remove_table('default', 'cluster_nodes'); \
+SELECT spock.repset_remove_table('default', 'kms_hsm_login_locks'); \
 ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_apply_function = spock.delta_apply);",
         )
         .await
