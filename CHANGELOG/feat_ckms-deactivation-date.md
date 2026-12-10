@@ -28,6 +28,7 @@
 - `Activate` on a Pre-Active HSM key no longer fails with "unsupported HSM atomic operation".
 
 ### CLI
+- `ckms attributes get` now returns the `RotateAutomatic`, `RotateDate` (milliseconds), `RotateGeneration`, `RotateInterval`, `RotateLatest`, `RotateName` and `RotateOffset` attributes of a key; they were silently dropped, whether selected with `--attribute` or not.
 - `ckms attributes get` (and the Web UI attribute view, which shares the same parser through WASM) now returns the `DeactivationDate` attribute; it was silently dropped. It is returned in milliseconds, like `ActivationDate`.
 - The help text of `--activation-date` said "milliseconds" while the value has always been parsed as Unix **seconds**; the help now says seconds.
 

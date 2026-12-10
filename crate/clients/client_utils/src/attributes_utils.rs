@@ -95,6 +95,18 @@ fn add_if_not_empty(tag: Tag, new_value: &str, results: &mut HashMap<String, Val
     }
 }
 
+/// Insert a serializable value into the results map if it is `Some`.
+macro_rules! insert_if_some {
+    ($results:expr, $key:expr, $opt:expr) => {
+        if let Some(v) = $opt {
+            $results.insert(
+                $key.to_string(),
+                serde_json::to_value(v).unwrap_or_default(),
+            );
+        }
+    };
+}
+
 pub fn parse_selected_attributes(
     vendor_id: &str,
     attributes: &Attributes,
@@ -340,6 +352,32 @@ pub fn parse_selected_attributes(
                     results.insert(tag.to_string(), serde_json::to_value(v).unwrap_or_default());
                 }
             }
+            Tag::RotateDate => {
+                if let Some(v) = attributes.rotate_date.as_ref() {
+                    results.insert(
+                        tag.to_string(),
+                        serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
+                    );
+                }
+            }
+            Tag::RotateAutomatic => {
+                insert_if_some!(results, tag, attributes.rotate_automatic.as_ref());
+            }
+            Tag::RotateGeneration => {
+                insert_if_some!(results, tag, attributes.rotate_generation.as_ref());
+            }
+            Tag::RotateInterval => {
+                insert_if_some!(results, tag, attributes.rotate_interval.as_ref());
+            }
+            Tag::RotateLatest => {
+                insert_if_some!(results, tag, attributes.rotate_latest.as_ref());
+            }
+            Tag::RotateName => {
+                insert_if_some!(results, tag, attributes.rotate_name.as_ref());
+            }
+            Tag::RotateOffset => {
+                insert_if_some!(results, tag, attributes.rotate_offset.as_ref());
+            }
             _x => {}
         }
     }
@@ -397,15 +435,6 @@ pub fn parse_selected_attributes_flatten(
     attributes: &Attributes,
     selected_attributes: Vec<String>,
 ) -> Result<HashMap<String, Value>, UtilsError> {
-    /// Insert a serializable value into the results map if it is `Some`.
-    macro_rules! insert_if_some {
-        ($results:expr, $key:expr, $opt:expr) => {
-            if let Some(v) = $opt {
-                $results.insert($key.to_owned(), serde_json::to_value(v).unwrap_or_default());
-            }
-        };
-    }
-
     let mut results: HashMap<String, Value> = HashMap::new();
     if selected_attributes.is_empty() {
         let values = serde_json::to_value(attributes)?;
