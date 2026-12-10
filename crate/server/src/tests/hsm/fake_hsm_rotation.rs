@@ -140,6 +140,21 @@ impl RotatingHsm {
             .map_or((None, None), |key| (key.start, key.end))
     }
 
+    /// Move the rotation anchor of `id` back by `days`, as if that long had elapsed.
+    fn age_schedule(&self, id: &str, days: i64) {
+        if let Some(key) = self.keys().get_mut(id.as_bytes())
+            && let Some(schedule) = key.schedule.as_mut()
+        {
+            schedule.anchor = schedule.anchor.map(|anchor| anchor - Duration::days(days));
+        }
+    }
+
+    fn set_start(&self, id: &str, start: Option<Date>) {
+        if let Some(key) = self.keys().get_mut(id.as_bytes()) {
+            key.start = start;
+        }
+    }
+
     fn contains(&self, id: &str) -> bool {
         self.keys().contains_key(id.as_bytes())
     }
@@ -632,6 +647,54 @@ async fn due_hsm_aes_key_is_rotated_and_rearmed() -> KResult<()> {
     // the retired generation keeps its past anchor but is never rotated again
     run_auto_rotation(&kms).await;
     assert!(!hsm.contains("k1@2"));
+    Ok(())
+}
+
+/// Every generation of a keyset is re-armed from its own rotation, so the chain keeps
+/// rotating, and an immediate second tick never rotates the new head again.
+#[tokio::test]
+async fn hsm_aes_keyset_renews_over_several_cycles() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    seed_enrolled_aes(&hsm, "k1", today() - days(30), today());
+
+    run_auto_rotation(&kms).await;
+    assert_eq!(
+        hsm.label("k1@1").as_deref(),
+        Some("hsm::0::k1::1::k1@latest")
+    );
+
+    hsm.age_schedule("k1@1", 30);
+    run_auto_rotation(&kms).await;
+    assert_eq!(
+        hsm.label("k1@2").as_deref(),
+        Some("hsm::0::k1::2::k1@latest")
+    );
+    assert!(
+        hsm.label("k1@1")
+            .is_some_and(|label| !label.contains("@latest")),
+        "the retired generation keeps no @latest"
+    );
+    assert_eq!(hsm.schedule("k1@2"), Some(schedule_from_today(30)));
+
+    run_auto_rotation(&kms).await;
+    assert!(!hsm.contains("k1@3"));
+    Ok(())
+}
+
+/// A keyset head whose Activation Date (`CKA_START_DATE`) is still ahead is Pre-Active: it
+/// joins the schedule only once that date has come.
+#[tokio::test]
+async fn pre_active_hsm_key_is_not_rotated_before_its_activation_date() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    seed_enrolled_aes(&hsm, "k1", today() - days(30), today());
+    hsm.set_start("k1", Some(today() + days(1)));
+
+    run_auto_rotation(&kms).await;
+    assert!(!hsm.contains("k1@1"));
+
+    hsm.set_start("k1", Some(today()));
+    run_auto_rotation(&kms).await;
+    assert!(hsm.contains("k1@1"));
     Ok(())
 }
 

@@ -14,6 +14,11 @@
 - The KMS auto-rotation schedule of an HSM key is now stored in its `CKA_LABEL` instead of the date attributes, freeing them for validity dates; keys armed by an earlier version keep rotating. `ReKey` deactivates the previous generation.
 - HSM keys are not counted by the `kms.keys.expiring_soon.count` metric.
 
+### Auto-rotation
+- Each generation created by the auto-rotation scheduler is now dated from its rotation (`Offset` = the key's Rotate Offset, 0 when unset; KMIP 2.1 Re-key / Re-key Key Pair / Re-certify): Activation Date = now + Offset, and, for a key with an Activation Date, Process Start, Protect Stop and Deactivation Dates shifted by as much. Before, every generation inherited the first key's Deactivation Date, so once it had elapsed every new generation was born Deactivated. HSM keys are unchanged (they stamp their own dates).
+- **Behaviour change:** the Rotate Offset (`ckms ... set-rotation-policy --offset`) is the Offset of every automatic re-key (KMIP 2.1 §4.54), kept by each generation, instead of a delay of the first rotation: the schedule is `Initial Date + Rotate Interval` (§4.51). **Upgrade action:** a key armed with an offset > 0 now gets a Pre-Active replacement for that many seconds, and its keyset has no usable key meanwhile (the old key is deactivated and its Name moves to the replacement); unset the offset to keep a keyset in continuous use. An Offset that moves a date out of the supported range now fails the re-key with an error instead of panicking.
+- A Pre-Active key with an Activation Date and a rotation policy is now picked up by the scheduler once its Activation Date has passed. Before, only Active keys were selected, and a Pre-Active key becomes Active lazily, on access, so a key nobody used was never rotated. An HSM keyset head whose Activation Date (`CKA_START_DATE`) is still ahead is not rotated.
+
 ### Server
 - `Locate` applies the time-based lifecycle transitions (Pre-Active → Active at the Activation Date, → Deactivated at the Deactivation Date, KMIP 2.1 §4.57) to the objects it matches and persists them. Before, an object nobody had used since its date passed was still reported, and filtered by `State`, as Pre-Active or Active.
 - `Activate` on a Pre-Active HSM key no longer fails with "unsupported HSM atomic operation".

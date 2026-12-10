@@ -765,6 +765,10 @@ impl ObjectsStore for HsmStore {
         Ok(keys
             .into_iter()
             .filter(|(_, meta)| {
+                // A head whose Start Date (the Activation Date) is still ahead is Pre-Active.
+                if meta.start_date.is_some_and(|start| start > today) {
+                    return false;
+                }
                 // Keyset membership and a label schedule are both required: foreign PKCS#11
                 // validity dates alone never opt a key into KMS automatic rotation.
                 let Some(name) = meta.rotate_name.as_ref() else {

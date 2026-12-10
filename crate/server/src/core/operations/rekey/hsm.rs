@@ -118,17 +118,22 @@ impl KMS {
     ///
     /// 1. Validate that the caller has `Rekey` permission.
     /// 2. Retrieve the old key's metadata from the HSM (algorithm, length, sensitivity,
-    ///    keyset info from `CKA_LABEL`, rotation interval from `CKA_START_DATE`/`CKA_END_DATE`).
+    ///    keyset info and rotation schedule from `CKA_LABEL`; `CKA_START_DATE`/`CKA_END_DATE`
+    ///    only for keys armed before the schedule moved to the label).
     /// 3. Compute the new generation number and new `key_id`/UID
     ///    (`base_key_id@new_gen`, `prefix::slot::base_key_id@new_gen`). A key that never
     ///    joined a keyset is enrolled under its full base UID.
     /// 4. Generate the new key on the same HSM slot via `C_GenerateKey` (`create`) or, for a
     ///    key pair, `C_GenerateKeyPair` (`atomic`; the public key UID is the private key UID
     ///    plus `_pk`).
-    /// 5. Infer the rotation interval from the old key's dates; stamp new `CKA_START_DATE` /
-    ///    `CKA_END_DATE` on the new (private) key if an interval is known.
+    /// 5. Stamp the rotation schedule (interval and anchor) in the new (private) key's
+    ///    `CKA_LABEL` if an interval is known.
     /// 6. Update `CKA_LABEL` on the old key (strip `@latest`) and on the new key
     ///    (append `@latest`); for a key pair, on both public keys as well.
+    /// 7. When the token stores validity dates, set `CKA_START_DATE` of the new key (and new
+    ///    public key) to today and `CKA_END_DATE` of the old key (and old public key) to
+    ///    today. The label commit of step 6 already made the rotation effective, so a failure
+    ///    here is only logged.
     ///
     /// ## Non-latest generation rejection
     ///

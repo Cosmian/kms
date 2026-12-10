@@ -24,7 +24,7 @@ the key object itself:
 | --------------------- | --------------- | :-----: | ------------------------------------------------------------------------------------ |
 | `x-rotate-interval`   | `i64` (seconds) | ✅      | How often to rotate.  `0` disables auto-rotation.                                   |
 | `x-rotate-name`       | `string`        | ✅      | Keyset name this key belongs to (see [Key Rotation — Keysets](index.md#keysets)). |
-| `x-rotate-offset`     | `i64` (seconds) | ✅      | Shift the first rotation trigger by this many seconds after `Initial Date`.          |
+| `x-rotate-offset`     | `i64` (seconds) | ✅      | Offset of every automatic re-key (KMIP 2.1 §4.54): the new key activates this many seconds after the rotation. `0` when unset. |
 | `x-rotate-generation` | `i32`           | ❌      | Incremented on every rotation; `0` for never-rotated keys. **Server-managed.**       |
 | `x-rotate-date`       | `datetime`      | ❌      | Timestamp of the last rotation. **Server-managed.**                                  |
 | `x-rotate-latest`     | `bool`          | ❌      | `true` on the most-recent keyset member; `false` on all older keys. **Server-managed.** |
@@ -51,7 +51,7 @@ keyset resolution logic:
 - **Authoritative rotation timestamp** — `x-rotate-date` is the only reliable
   source for "when was this key last rotated".  The scheduler computes the next
   trigger as `x-rotate-date + x-rotate-interval` (previously rotated) or
-  `initial_date + x-rotate-offset + x-rotate-interval` (never rotated).
+  `initial_date + x-rotate-interval` (never rotated).
   External modifications to `x-rotate-date` would cause missed or premature
   rotations.
 
@@ -63,7 +63,7 @@ Use `ckms sym keys set-rotation-policy` (or `SetAttribute` for key pairs) to
 configure the mutable attributes on an existing key:
 
 ```bash
-# Rotate every hour; first rotation is 60 seconds after Initial Date
+# Rotate every hour; each new key activates 60 seconds after its rotation
 ckms sym keys set-rotation-policy \
     --key-id  my-keyset   \
     --interval 3600       \
@@ -130,10 +130,15 @@ cosmian_kms \
 On each tick, the scheduler:
 
 1. Queries all **Active** symmetric keys and private keys whose
-   `x-rotate-interval > 0`.
+   `x-rotate-interval > 0`, plus **Pre-Active** ones with an Activation Date:
+   a Pre-Active key joins the schedule once its Activation Date has passed,
+   without anyone having to use it first. Holding it back until then is a
+   server policy, not a KMIP rule: `Re-Key` only accepts Active, Deactivated
+   and Compromised keys, and a Pre-Active key becomes Active at its
+   Activation Date (KMIP 2.1 §4.57).
 2. For each candidate, computes the next rotation deadline:
    - **Previously rotated key:** `x-rotate-date + x-rotate-interval`
-   - **Never-rotated key with Initial Date:** `initial_date + x-rotate-offset + x-rotate-interval`
+   - **Never-rotated key with Initial Date:** `initial_date + x-rotate-interval`
 3. Rotates every key whose deadline is in the past.
 4. Emits an OpenTelemetry counter `kms.key.auto_rotation` labelled with `uid`
    and `algorithm` for each successful rotation.
@@ -147,7 +152,7 @@ HSM keys are rotated too, under a different due rule; see [HSM keysets reference
 | Attribute                     | Old key                              | New key                             |
 | ----------------------------- | ------------------------------------ | ----------------------------------- |
 | `Unique Identifier`           | unchanged                            | fresh UUID (or `name@N` for keysets) |
-| `State`                       | **Deactivated** (§4.57) if it was Active, unchanged otherwise | Active                              |
+| `State`                       | **Deactivated** (§4.57) if it was Active, unchanged otherwise | Active, or **Pre-Active** until its Activation Date when `x-rotate-offset > 0` |
 | `Link[ReplacementObjectLink]` | → new key UID                        | —                                   |
 | `Link[ReplacedObjectLink]`    | —                                    | → old key UID                       |
 | `x-rotate-generation`         | unchanged                            | old value + 1                       |
@@ -156,15 +161,23 @@ HSM keys are rotated too, under a different due rule; see [HSM keysets reference
 | `x-rotate-name`               | unchanged                            | inherited from old key              |
 | `x-rotate-offset`             | unchanged                            | inherited from old key              |
 | `x-initial-date`              | cleared                              | set to now (resets next deadline)   |
-| Activation, Process Start, Protect Stop, Deactivation Dates | unchanged | copied from old key (auto-rotation sends no Offset) |
+| Activation, Process Start, Protect Stop, Deactivation Dates | unchanged | re-dated from the rotation: Activation Date = now + `x-rotate-offset`, the others shifted by as much (auto-rotation sends `x-rotate-offset` as the `Offset`, 0 when unset), so for a key with an Activation Date the window between them is kept and a later generation never inherits an elapsed Deactivation Date. A key without Activation Date keeps its other dates as they are (an elapsed Deactivation Date stays elapsed), apart from the Activation Date set to now. HSM keys stamp their own dates |
 | `Usage Limits` count          | unchanged                            | reset to the Usage Limits Total     |
 | `Revocation Reason`           | unchanged                            | not copied                          |
 | `Cryptographic Algorithm`     | unchanged                            | copied from old key                 |
 | `Cryptographic Length`        | unchanged                            | copied from old key                 |
 
-> **Note:** `x-rotate-interval` is inherited on auto-rotation (policy
-> continues on the new key automatically).  On **manual** `Re-Key` it is set
-> to `0` on the new key — the operator must re-arm the policy explicitly.
+> **Note:** `x-rotate-interval` and `x-rotate-offset` are inherited on
+> auto-rotation (policy continues on the new key automatically).  On **manual**
+> `Re-Key` the interval is set to `0` and the offset is cleared on the new key —
+> the operator must re-arm the policy explicitly.
+>
+> **Limitation of `x-rotate-offset > 0`:** the old key is deactivated at the
+> rotation and its Name moves to the new key, which stays Pre-Active for
+> `x-rotate-offset` seconds. During that window the keyset has no usable key
+> (an Encrypt or Sign through its name is refused).
+> KMIP does not require deactivating the old key at that moment; the KMS does.
+> Leave `x-rotate-offset` unset (`0`) for a keyset in continuous use.
 
 ---
 

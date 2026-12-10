@@ -289,7 +289,7 @@ pub trait ObjectsStore {
     ///
     /// The next rotation instant is computed as:
     /// - `rotate_date + rotate_interval`  (if `rotate_date` is set), or
-    /// - `initial_date + rotate_interval + rotate_offset` (if `rotate_date` is None)
+    /// - `initial_date + rotate_interval` (if `rotate_date` is None)
     ///
     /// Each entry is `(uid, owner)` so the auto-rotation scheduler can issue a
     /// Re-Key on behalf of the correct owner without an additional DB round-trip.
