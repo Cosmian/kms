@@ -132,6 +132,22 @@ Dates are written by `Create`, `Create Key Pair`, `SetAttribute`, `AddAttribute`
 
 ### HSM model support
 
+| HSM model | Stores Activation / Deactivation Date (`CKA_START_DATE` / `CKA_END_DATE`) |
+| --- | :---: |
+| Proteccio | ✅ |
+| Utimaco | ✅ |
+| SmartCard HSM | ✅ |
+| Thales Luna | ✅ (default, not exercised in CI) |
+| Kryoptic | ✅ (default) |
+| SoftHSM2 | ❌ (accepts the write, then fails every read of it) |
+| Crypt2Pay | ❌ (`CKR_ATTRIBUTE_TYPE_INVALID`) |
+| Idemia SPHERE | ❌ |
+| AWS CloudHSM | ❌ (`CKR_ATTRIBUTE_TYPE_INVALID`) |
+| Azure Cloud HSM | ❌ |
+| GCP Cloud HSM | ❌ |
+
+On a ❌ model, `Create`, `Create Key Pair`, `SetAttribute`, `AddAttribute` and `ModifyAttribute` refuse a Deactivation Date or an Activation Date in the future with `Feature_Not_Supported`; an Activation Date of now (sent by the PKCS#11 provider and CNG) is accepted. The flag is `supports_key_dates` in each model's `HsmCapabilities` (`crate/hsm/<model>/src/lib.rs`).
+
 Auto-rotation and keyset addressing do not need HSM date support: the schedule is in `CKA_LABEL`. Only the Activation and Deactivation Dates need an HSM that stores `CKA_START_DATE` and `CKA_END_DATE` on keys; see the `CKA_START_DATE`/`CKA_END_DATE` row of the [vendor quirks table](../../hsm_support/algorithm_support.md#vendor-specific-quirks). Idemia SPHERE, which is not in that table, does not store them either. On these HSMs, setting or creating a key with an Activation or Deactivation Date fails with `Feature_Not_Supported`:
 
 ```text
