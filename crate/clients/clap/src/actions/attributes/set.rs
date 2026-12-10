@@ -12,11 +12,13 @@ use cosmian_kms_client::{
             VendorAttributeValue,
         },
     },
-    reexport::cosmian_kms_client_utils::import_utils::{KeyUsage, build_usage_mask_from_key_usage},
+    reexport::cosmian_kms_client_utils::{
+        create_utils::unix_seconds_to_datetime,
+        import_utils::{KeyUsage, build_usage_mask_from_key_usage},
+    },
 };
 use cosmian_logger::{info, trace};
 use serde::Deserialize;
-use time::OffsetDateTime;
 
 use crate::{
     actions::{console, labels::ATTRIBUTE_ID, shared::get_key_uid},
@@ -151,14 +153,6 @@ macro_rules! push_link {
             }));
         }
     };
-}
-
-fn unix_seconds_to_datetime(timestamp: i64) -> KmsCliResult<OffsetDateTime> {
-    OffsetDateTime::from_unix_timestamp(timestamp).map_err(|e| {
-        crate::error::KmsCliError::Conversion(format!(
-            "Could not convert {timestamp:?} to OffsetDateTime: {e:?}"
-        ))
-    })
 }
 
 impl SetOrDeleteAttributes {

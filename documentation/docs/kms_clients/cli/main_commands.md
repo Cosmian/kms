@@ -1374,7 +1374,7 @@ Create, destroy, import, and export FPE keys
 
 ### Subcommands
 
-**`create`** [[8.1.1]](#811-ckms-fpe-keys-create)  Optional validity dates that can be added to object creation commands
+**`create`** [[8.1.1]](#811-ckms-fpe-keys-create)  Create a new 256-bit FPE-FF1 key
 
 **`export`** [[8.1.2]](#812-ckms-fpe-keys-export)  Export a key or secret data from the KMS
 
@@ -1392,7 +1392,7 @@ Create, destroy, import, and export FPE keys
 
 ## 8.1.1 ckms fpe keys create
 
-Optional validity dates that can be added to object creation commands
+Create a new 256-bit FPE-FF1 key
 
 ### Usage
 `ckms fpe keys create [options] [KEY_ID]

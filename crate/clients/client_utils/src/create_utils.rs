@@ -114,7 +114,7 @@ pub fn prepare_sym_key_elements(
 }
 
 /// Convert Unix seconds (UTC) to a KMIP date, rejecting out-of-range values.
-fn unix_seconds_to_datetime(timestamp: i64) -> Result<OffsetDateTime, UtilsError> {
+pub fn unix_seconds_to_datetime(timestamp: i64) -> Result<OffsetDateTime, UtilsError> {
     OffsetDateTime::from_unix_timestamp(timestamp)
         .map_err(|e| UtilsError::Default(format!("invalid Unix timestamp {timestamp}: {e}")))
 }

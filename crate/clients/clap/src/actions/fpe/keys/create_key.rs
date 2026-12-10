@@ -12,6 +12,7 @@ use crate::{
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
+/// Create a new 256-bit FPE-FF1 key
 #[derive(Parser, Debug, Default)]
 pub struct CreateKeyAction {
     /// The tag to associate with the key.
