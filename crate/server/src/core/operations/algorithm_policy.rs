@@ -589,12 +589,9 @@ pub(crate) const fn ec_curve_from_nid(nid: Nid) -> Option<RecommendedCurve> {
     }
 }
 
-/// Enforce the curve policy on an EC curve the server picked for a `CreateKeyPair` request
-/// that did not name one: the request-time check only sees the curves a client sends.
-pub(crate) fn validate_inferred_ec_curve(
-    params: &ServerParams,
-    curve: RecommendedCurve,
-) -> KResult<()> {
+/// Enforce the curve policy on an EC curve resolved during key-pair generation (`CreateKeyPair`
+/// without a named curve, or `ReKeyKeyPair` bypassing request-time policy checks).
+pub(crate) fn validate_ec_curve(params: &ServerParams, curve: RecommendedCurve) -> KResult<()> {
     if params.kmip_policy.policy_id.is_none() {
         return Ok(());
     }
