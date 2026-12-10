@@ -19,7 +19,9 @@ use cosmian_kms_server_database::reexport::{
             },
         },
     },
-    cosmian_kms_crypto::openssl::kmip_private_key_to_openssl,
+    cosmian_kms_crypto::{
+        crypto::elliptic_curves::operation::curve_bits, openssl::kmip_private_key_to_openssl,
+    },
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use openssl::pkey::Id;
@@ -36,6 +38,7 @@ use crate::{
         },
         uid_utils::from_request,
     },
+    error::KmsError,
     middlewares::UserId,
     result::KResult,
 };
@@ -257,7 +260,7 @@ impl SqlKeypairRekeyer {
                 Box::pin(kms.get_unwrapped(&sk_candidate.uid, sk_candidate.owm.object(), user))
                     .await?;
             let key = kmip_private_key_to_openssl(&stored)?;
-            let recommended_curve = match key.id() {
+            let Some(recommended_curve) = (match key.id() {
                 Id::X25519 => Some(RecommendedCurve::CURVE25519),
                 Id::X448 => Some(RecommendedCurve::CURVE448),
                 Id::EC => key
@@ -266,10 +269,15 @@ impl SqlKeypairRekeyer {
                     .curve_name()
                     .and_then(ec_curve_from_nid),
                 _ => None,
+            }) else {
+                return Err(KmsError::NotSupported(
+                    "ReKeyKeyPair: unsupported elliptic curve on stored private key".to_owned(),
+                ));
             };
+            common_attrs.cryptographic_length = Some(i32::try_from(curve_bits(recommended_curve))?);
             common_attrs.cryptographic_domain_parameters = Some(CryptographicDomainParameters {
                 qlength: domain.and_then(|d| d.qlength),
-                recommended_curve,
+                recommended_curve: Some(recommended_curve),
             });
         }
         let new_sk_uid = UniqueIdentifier::rotation_successor(
@@ -554,17 +562,18 @@ mod tests {
         Ok(())
     }
 
-    /// #1685: an imported X25519 key is stored as PKCS#8 without a Recommended Curve; its
-    /// replacement must stay on X25519 rather than take the NIST curve of its length.
-    #[cfg(feature = "non-fips")]
-    #[tokio::test]
-    async fn rekey_imported_x25519_key_pair_keeps_its_curve() -> KResult<()> {
+    async fn import_pkcs8_key_pair(
+        kms: &KMS,
+        prefix: &str,
+        key: &openssl::pkey::PKey<openssl::pkey::Private>,
+        mask: cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::CryptographicUsageMask,
+        owner: &UserId,
+    ) -> KResult<String> {
         use cosmian_kms_server_database::reexport::{
             cosmian_kmip::{
-                kmip_0::kmip_types::CryptographicUsageMask,
                 kmip_2_1::{
                     kmip_objects::{Object, ObjectType},
-                    kmip_operations::{GetAttributes, Import},
+                    kmip_operations::Import,
                     kmip_types::{KeyFormatType, Link, LinkedObjectIdentifier},
                 },
                 time_normalize,
@@ -573,75 +582,174 @@ mod tests {
                 openssl_private_key_to_kmip, openssl_public_key_to_kmip,
             },
         };
-        use openssl::pkey::{Id, PKey};
 
-        let kms = crate::tests::test_utils::test_kms().await?;
-        let owner = UserId::from("x25519_rekey_owner");
-        let mask = Some(CryptographicUsageMask::KeyAgreement);
+        let sk_uid = format!("{prefix}_sk");
+        let pk_uid = format!("{prefix}_pk");
         let now = time_normalize()?;
-        let import = |uid: &str, object_type, object: Object, link_type, linked: &str| Import {
-            unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
+        let import = |uid: String, object_type, object: Object, link_type, linked: String| Import {
+            unique_identifier: UniqueIdentifier::TextString(uid),
             object_type,
             replace_existing: None,
             key_wrap_type: None,
             attributes: Attributes {
                 object_type: Some(object_type),
-                cryptographic_usage_mask: mask,
+                cryptographic_usage_mask: Some(mask),
                 activation_date: Some(now),
                 link: Some(vec![Link {
                     link_type,
-                    linked_object_identifier: LinkedObjectIdentifier::TextString(linked.to_owned()),
+                    linked_object_identifier: LinkedObjectIdentifier::TextString(linked),
                 }]),
                 ..Attributes::default()
             },
             object,
         };
-        let key = PKey::generate_x25519()?;
-        let public = PKey::public_key_from_raw_bytes(&key.raw_public_key()?, Id::X25519)?;
+        let public = openssl::pkey::PKey::public_key_from_der(&key.public_key_to_der()?)?;
         kms.import(
             import(
-                "x25519_pk",
+                pk_uid.clone(),
                 ObjectType::PublicKey,
-                openssl_public_key_to_kmip(&public, KeyFormatType::PKCS8, mask)?,
+                openssl_public_key_to_kmip(&public, KeyFormatType::PKCS8, Some(mask))?,
                 LinkType::PrivateKeyLink,
-                "x25519_sk",
+                sk_uid.clone(),
             ),
-            &owner,
+            owner,
         )
         .await?;
         kms.import(
             import(
-                "x25519_sk",
+                sk_uid.clone(),
                 ObjectType::PrivateKey,
-                openssl_private_key_to_kmip(&key, KeyFormatType::PKCS8, mask)?,
+                openssl_private_key_to_kmip(key, KeyFormatType::PKCS8, Some(mask))?,
                 LinkType::PublicKeyLink,
-                "x25519_pk",
+                pk_uid,
             ),
-            &owner,
+            owner,
         )
         .await?;
+        Ok(sk_uid)
+    }
+
+    async fn rekey_and_read_curve(
+        kms: &KMS,
+        sk_uid: &str,
+        owner: &UserId,
+    ) -> KResult<Option<RecommendedCurve>> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::GetAttributes;
 
         let rekeyed = kms
             .rekey_keypair(
                 ReKeyKeyPair {
                     private_key_unique_identifier: Some(UniqueIdentifier::TextString(
-                        "x25519_sk".to_owned(),
+                        sk_uid.to_owned(),
                     )),
                     ..ReKeyKeyPair::default()
                 },
-                &owner,
+                owner,
             )
             .await?;
-        let curve = kms
+        Ok(kms
             .get_attributes(
                 GetAttributes::from(rekeyed.private_key_unique_identifier.to_string()),
-                &owner,
+                owner,
             )
             .await?
             .attributes
             .cryptographic_domain_parameters
-            .and_then(|d| d.recommended_curve);
-        assert_eq!(curve, Some(RecommendedCurve::CURVE25519));
+            .and_then(|d| d.recommended_curve))
+    }
+
+    /// #1685: imported PKCS#8 keys (X25519, secp224k1 whose OpenSSL `bits()` is 225) keep
+    /// their curve on `ReKeyKeyPair`, while unsupported EC curves fail instead of rotating to P-256.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn rekey_imported_non_fips_ec_curves() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::CryptographicUsageMask;
+        use openssl::{
+            ec::{EcGroup, EcKey},
+            nid::Nid,
+            pkey::PKey,
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let owner = UserId::from("ec_rekey_owner");
+
+        let x25519 = PKey::generate_x25519()?;
+        let x_uid = import_pkcs8_key_pair(
+            &kms,
+            "x25519",
+            &x25519,
+            CryptographicUsageMask::KeyAgreement,
+            &owner,
+        )
+        .await?;
+        assert_eq!(
+            rekey_and_read_curve(&kms, &x_uid, &owner).await?,
+            Some(RecommendedCurve::CURVE25519)
+        );
+
+        let secp224k1_group = EcGroup::from_curve_name(Nid::SECP224K1)?;
+        let secp224k1 = PKey::from_ec_key(EcKey::generate(&secp224k1_group)?)?;
+        let k1_uid = import_pkcs8_key_pair(
+            &kms,
+            "secp224k1",
+            &secp224k1,
+            CryptographicUsageMask::Sign,
+            &owner,
+        )
+        .await?;
+        assert_eq!(
+            rekey_and_read_curve(&kms, &k1_uid, &owner).await?,
+            Some(RecommendedCurve::SECP224K1)
+        );
+
+        let brainpool_group = EcGroup::from_curve_name(Nid::BRAINPOOL_P256R1)?;
+        let brainpool = PKey::from_ec_key(EcKey::generate(&brainpool_group)?)?;
+        let bp_uid = import_pkcs8_key_pair(
+            &kms,
+            "brainpool",
+            &brainpool,
+            CryptographicUsageMask::Sign,
+            &owner,
+        )
+        .await?;
+        assert!(matches!(
+            rekey_and_read_curve(&kms, &bp_uid, &owner).await,
+            Err(KmsError::NotSupported(_))
+        ));
+        Ok(())
+    }
+
+    /// #1685: `ReKeyKeyPair` checks recovered curves against the active KMIP curve policy.
+    #[tokio::test]
+    async fn rekey_keypair_respects_kmip_curve_policy() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::{
+            CryptographicUsageMask, ErrorReason,
+        };
+        use openssl::{
+            ec::{EcGroup, EcKey},
+            nid::Nid,
+            pkey::PKey,
+        };
+
+        let mut conf = crate::tests::test_utils::https_clap_config();
+        conf.kmip_policy.policy_id = Some("DEFAULT".to_owned());
+        let kms = crate::tests::test_utils::test_kms_with_config(conf).await?;
+        let owner = UserId::from("ec_rekey_policy_owner");
+
+        let p224_group = EcGroup::from_curve_name(Nid::SECP224R1)?;
+        let p224 = PKey::from_ec_key(EcKey::generate(&p224_group)?)?;
+        let uid = import_pkcs8_key_pair(
+            &kms,
+            "p224_policy",
+            &p224,
+            CryptographicUsageMask::Sign,
+            &owner,
+        )
+        .await?;
+        assert!(matches!(
+            rekey_and_read_curve(&kms, &uid, &owner).await,
+            Err(KmsError::Kmip21Error(ErrorReason::Constraint_Violation, _))
+        ));
         Ok(())
     }
 }

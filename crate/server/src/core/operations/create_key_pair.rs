@@ -43,7 +43,7 @@ use crate::{
     result::KResult,
 };
 use super::{
-    algorithm_policy::validate_inferred_ec_curve,
+    algorithm_policy::validate_ec_curve,
     attributes::policy::{
         check_attributes_rotate_name_type, check_hsm_creation_dates, reject_hsm_rotation_attributes,
     },
@@ -410,9 +410,7 @@ fn generate_key_pair(
                 .cryptographic_domain_parameters
                 .and_then(|d| d.recommended_curve);
             let curve = resolve_ec_curve(requested_curve, common_attributes.cryptographic_length)?;
-            if requested_curve.is_none() {
-                validate_inferred_ec_curve(params, curve)?;
-            }
+            validate_ec_curve(params, curve)?;
             trace!("curve: {curve}");
             match curve {
                 #[cfg(feature = "non-fips")]
