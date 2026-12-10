@@ -40,9 +40,19 @@ pub(crate) const AZURE_EKM_SYSTEM_TAG: &str = "_azure_ekm";
 const AZURE_MHSM_CLIENT_CN_SUFFIX: &str = ".managedhsmclient.azure.net";
 
 impl KMS {
+    /// Stamp the registered key and the generation that served the request. After a Re-Key
+    /// Azure's data sits in a successor, which holds no Managed HSM grant and, when it was
+    /// rotated before the tag existed, no tag either.
+    pub(crate) async fn stamp_azure_ekm_lineage_best_effort(&self, registered: &str, served: &str) {
+        self.stamp_azure_ekm_tag_best_effort(registered).await;
+        if served != registered {
+            self.stamp_azure_ekm_tag_best_effort(served).await;
+        }
+    }
+
     /// Ensure `key_name` carries [`AZURE_EKM_SYSTEM_TAG`] in the database tags set,
     /// logging a warning rather than failing a live EKM call on transient DB errors.
-    pub(crate) async fn stamp_azure_ekm_tag_best_effort(&self, key_name: &str) {
+    async fn stamp_azure_ekm_tag_best_effort(&self, key_name: &str) {
         if let Err(e) = self.stamp_azure_ekm_tag(key_name).await {
             warn!("Azure EKM: failed to stamp {AZURE_EKM_SYSTEM_TAG} on '{key_name}': {e}");
         }

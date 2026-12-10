@@ -1234,5 +1234,65 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         .expect("a sensitive RSA KEK unwraps"),
         dek
     );
+
+    // 3. A keyset rotated before the tag existed: the head `legacy@1` holds Azure's data
+    //    but has neither the tag nor a grant. Serving a request through the registered id
+    //    must mark it, so that its own rotation is Azure-valid.
+    let legacy = "ekm-legacy-keyset";
+    kms.create(
+        symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            Some(UniqueIdentifier::TextString(legacy.to_owned())),
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?,
+        &owner,
+    )
+    .await?;
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(UniqueIdentifier::TextString(legacy.to_owned())),
+            new_attribute: Attribute::RotateName(RotateName::text(legacy)),
+        },
+        &owner,
+    )
+    .await?;
+    let rekey_latest = || ReKey {
+        unique_identifier: Some(UniqueIdentifier::TextString(format!("{legacy}@latest"))),
+        offset: None,
+        attributes: None,
+        protection_storage_masks: None,
+    };
+    let legacy_head = Box::pin(rekey(&kms, rekey_latest(), &owner))
+        .await?
+        .unique_identifier
+        .to_string();
+    assert_eq!(legacy_head, format!("{legacy}@1"));
+    kms.grant_access(
+        &Access {
+            unique_identifier: Some(UniqueIdentifier::TextString(legacy.to_owned())),
+            user_id: mhsm.to_owned(),
+            operation_types: vec![KmipOperation::Get, KmipOperation::Encrypt],
+        },
+        &owner,
+    )
+    .await?;
+    ekm_wrap(&kms, &mhsm_user, legacy, &WrapAlgorithm::A256KWP, &dek)
+        .await
+        .expect("the registered id wraps with the head");
+    assert!(
+        kms.database
+            .retrieve_tags(&legacy_head)
+            .await?
+            .contains(AZURE_EKM_SYSTEM_TAG)
+    );
+    let next = Box::pin(rekey(&kms, rekey_latest(), &owner))
+        .await?
+        .unique_identifier
+        .to_string();
+    assert!(validate_key_name(&next).is_ok(), "next='{next}'");
     Ok(())
 }
