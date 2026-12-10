@@ -1142,24 +1142,19 @@ fn public_key_object(
     let Some(key_format_type) = key_format_type else {
         return openssl_public_key_to_kmip_default_format(openssl_key, cryptographic_usage_mask);
     };
-    let supported = match openssl_key.id() {
-        Id::RSA => matches!(
-            key_format_type,
-            KeyFormatType::PKCS1
-                | KeyFormatType::PKCS8
-                | KeyFormatType::X509
-                | KeyFormatType::TransparentRSAPublicKey
-        ),
-        Id::EC | Id::ED25519 | Id::X25519 | Id::ED448 | Id::X448 => matches!(
-            key_format_type,
-            KeyFormatType::PKCS8 | KeyFormatType::X509 | KeyFormatType::TransparentECPublicKey
-        ),
-        Id::DSA => matches!(
-            key_format_type,
-            KeyFormatType::PKCS8 | KeyFormatType::X509 | KeyFormatType::TransparentDSAPublicKey
-        ),
-        _ => matches!(key_format_type, KeyFormatType::PKCS8 | KeyFormatType::X509),
-    };
+    // SPKI (`PKCS8` or `X509`) suits every key type; the other formats are type specific.
+    let supported = matches!(key_format_type, KeyFormatType::PKCS8 | KeyFormatType::X509)
+        || match openssl_key.id() {
+            Id::RSA => matches!(
+                key_format_type,
+                KeyFormatType::PKCS1 | KeyFormatType::TransparentRSAPublicKey
+            ),
+            Id::EC | Id::ED25519 | Id::X25519 | Id::ED448 | Id::X448 => {
+                key_format_type == KeyFormatType::TransparentECPublicKey
+            }
+            Id::DSA => key_format_type == KeyFormatType::TransparentDSAPublicKey,
+            _ => false,
+        };
     if !supported {
         return Err(KmsError::Kmip21Error(
             ErrorReason::Key_Format_Type_Not_Supported,

@@ -19,12 +19,12 @@ When requesting the export of an Object without specifying the Key Format Type, 
 | Secret Data         | Raw                         |                                                           |
 | Symmetric Key       | Raw                         | Raw                                                       |
 | Split Key           | Raw                         |                                                           |
-| RSA Private Key     | PKCS#1                      | PKCS#1, PKCS#8, Transparent RSA Private Key                        |
-| RSA Public Key      | PKCS#1                      | PKCS#1, PKCS#8 (SPKI), X.509 (SPKI), Transparent RSA Public Key    |
-| EC Private Key      | Transparent EC Private Key  | Transparent EC Private Key, PKCS#8, EC Private Key (SEC1)          |
-| EC Public Key       | Transparent EC Public Key   | Transparent EC Public Key, PKCS#8 (SPKI), X.509 (SPKI)             |
-| DSA Private Key     | Transparent DSA Private Key | Transparent DSA Private Key                                        |
-| DSA Public Key      | Transparent DSA Public Key  | Transparent DSA Public Key, PKCS#8 (SPKI), X.509 (SPKI)            |
+| RSA Private Key     | PKCS#1                      | PKCS#1, PKCS#8, Transparent RSA Private Key               |
+| RSA Public Key      | PKCS#1                      | PKCS#1, PKCS#8/X.509 (SPKI), Transparent RSA Public Key   |
+| EC Private Key      | Transparent EC Private Key  | Transparent EC Private Key, PKCS#8, EC Private Key (SEC1) |
+| EC Public Key       | Transparent EC Public Key   | Transparent EC Public Key, PKCS#8/X.509 (SPKI)            |
+| DSA Private Key     | Transparent DSA Private Key | Transparent DSA Private Key                               |
+| DSA Public Key      | Transparent DSA Public Key  | Transparent DSA Public Key, PKCS#8/X.509 (SPKI)           |
 
 ![Export of an object: default Key Format Type and stored format](diagrams/formats_export-flow.svg)
 

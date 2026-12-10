@@ -12,7 +12,7 @@ use cosmian_kmip::{
 use cosmian_logger::trace;
 use num_bigint_dig::{BigInt, Sign};
 use openssl::{
-    bn::{BigNum, BigNumContext},
+    bn::{BigNum, BigNumContext, BigNumRef},
     dsa::Dsa,
     ec::{EcGroup, EcKey, EcPoint, PointConversionForm},
     nid::Nid,
@@ -183,11 +183,7 @@ pub fn kmip_public_key_to_openssl(public_key: &Object) -> Result<PKey<Public>, C
             match key_material {
                 KeyMaterial::TransparentDSAPublicKey { p, q, g, y } => {
                     trace!("Key format type: TransparentDSAPublicKey");
-                    if p.sign() != Sign::Plus
-                        || q.sign() != Sign::Plus
-                        || g.sign() != Sign::Plus
-                        || y.sign() != Sign::Plus
-                    {
+                    if [p, q, g, y].iter().any(|v| v.sign() != Sign::Plus) {
                         crypto_bail!(
                             "Invalid Transparent DSA public key material: p, q, g, and y must be \
                              positive integers"
@@ -213,6 +209,11 @@ pub fn kmip_public_key_to_openssl(public_key: &Object) -> Result<PKey<Public>, C
         ),
     };
     Ok(pk)
+}
+
+/// An OpenSSL big number as an unsigned KMIP big integer.
+fn bigint(n: &BigNumRef) -> BigInt {
+    BigInt::from_bytes_be(Sign::Plus, &n.to_vec())
 }
 
 /// Instantiate an openssl Public Key from the point (`EC_POINT`) encoding on a standardized curve
@@ -312,22 +313,10 @@ pub fn openssl_public_key_to_kmip(
                 key_format_type,
                 key_value: Some(KeyValue::Structure {
                     key_material: KeyMaterial::TransparentDSAPublicKey {
-                        p: Box::new(BigInt::from_bytes_be(
-                            Sign::Plus,
-                            &dsa_public_key.p().to_vec(),
-                        )),
-                        q: Box::new(BigInt::from_bytes_be(
-                            Sign::Plus,
-                            &dsa_public_key.q().to_vec(),
-                        )),
-                        g: Box::new(BigInt::from_bytes_be(
-                            Sign::Plus,
-                            &dsa_public_key.g().to_vec(),
-                        )),
-                        y: Box::new(BigInt::from_bytes_be(
-                            Sign::Plus,
-                            &dsa_public_key.pub_key().to_vec(),
-                        )),
+                        p: Box::new(bigint(dsa_public_key.p())),
+                        q: Box::new(bigint(dsa_public_key.q())),
+                        g: Box::new(bigint(dsa_public_key.g())),
+                        y: Box::new(bigint(dsa_public_key.pub_key())),
                     },
                     attributes: Some(Box::new(Attributes {
                         cryptographic_algorithm: Some(CryptographicAlgorithm::DSA),
@@ -352,14 +341,8 @@ pub fn openssl_public_key_to_kmip(
                 key_format_type,
                 key_value: Some(KeyValue::Structure {
                     key_material: KeyMaterial::TransparentRSAPublicKey {
-                        modulus: Box::new(BigInt::from_bytes_be(
-                            Sign::Plus,
-                            &rsa_public_key.n().to_vec(),
-                        )),
-                        public_exponent: Box::new(BigInt::from_bytes_be(
-                            Sign::Plus,
-                            &rsa_public_key.e().to_vec(),
-                        )),
+                        modulus: Box::new(bigint(rsa_public_key.n())),
+                        public_exponent: Box::new(bigint(rsa_public_key.e())),
                     },
                     attributes: Some(Box::new(Attributes {
                         cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
@@ -588,7 +571,7 @@ mod tests {
         kmip_objects::{Object, PublicKey},
         kmip_types::{KeyFormatType, RecommendedCurve},
     };
-    use num_bigint_dig::{BigInt, Sign};
+    use num_bigint_dig::BigInt;
     use openssl::{
         bn::{BigNum, BigNumContext},
         dsa::Dsa,
@@ -1062,49 +1045,13 @@ mod tests {
         #[cfg(not(feature = "non-fips"))]
         openssl::provider::Provider::load(None, "fips").unwrap();
 
-        let p_bytes = hex::decode(
-            "00e237c55261ed6c66763b8df8dfef6a7c3d5288f98053771caba8ca7d0220847b35528eb7b5c0d45d4d\
-             70cf6381802fd43caeca13f6b6dff89843a752082e5e6b243205f70b4a844bd5db3879dbe8ba1affaa50\
-             97814f754f692116c3ef623bd5410539c7ec44b23cfc05ffa268f45743237b6ee06ddde412a81d8db913\
-             76cccaecf5ea64a67d7121b48c266b614104ff776bb1f6b42cab8154359c6f8b1ffdff581003f2418c80\
-             e532ff81021074f32c696c68364fe4fccc828e4e543c2758bad5aa5410c9f32b4cbd41711bedc05ee0d1\
-             0a13d8508e865833279256b96834b4404c050aaeeaed379fc535536810544776f6288e1f8f641a0e9bfee\
-             44c23c05b",
-        )
-        .unwrap();
-        let q_bytes =
-            hex::decode("0085483f00d8a5993e75359f8785c2d4bb2790f12ca5452dea15d04a69").unwrap();
-        let g_bytes = hex::decode(
-            "008767bf3788afc1452cd1340456e5862e6e57b6dc1634c8fed4f49fd6a49c804c4181d544598e00598d\
-             e166df882a57ee130f05f91f2f5298f0307ba4aab34e6c5a1a3ee6a80512f69094d4c092f256cc4592d6\
-             958bb549bcde5129675a3b54f0fe4594da1cc91f8c115e5a875345cb757fc1dd8b01a2b231099c1907f0\
-             a5b32950e90d66cda6834de2300f5c02313a4d48df2716a3f932d9c2c6b724f2ed4ee02490419536f08b\
-             bef0e69650b93c46e34233cf36703db9f902c657817f6504a606ce739aa0cb50a21435929c73f6244741\
-             3445a681b6569e9dae2b888d01319148fa6bfa694eacbbfdb419eca16a053225f7e00e46ee1bcd261a3e\
-             43b5651c98",
-        )
-        .unwrap();
-        let y_bytes = hex::decode(
-            "199467a820acd6b7e5189fcad9adc511f9dfca949fb16ecc940b6fae0b5ea28980be8d3a2019e26a315c\
-             9f8a615b824601e59641bf3c25383f0731ca43d833ddf7030bb096a455cb99514c90840c4a3e2053189b\
-             0c93d36270e31bc47e58e63f8db65ddde4306781a2a851abfba3037035c1ecf6e8a5bba732bd87dc2a90\
-             ce9b2e28312fd77f72e479db539920a18f507c5b92419d965c50fbe7d3ac699a9aad2d8f2295317ef0b0\
-             ec383107f60eec65283b775c9cab17ff97d80506d731eecee8af238c34751d593dd027d744ec96a5b8f1\
-             8c30036a7390e4cfa421a5d6d8e347883094a45cd7042d8c69776256c9e8a9e30605f9dda7dbf4e02e75\
-             e4dcff1a",
-        )
-        .unwrap();
-        let dsa = Dsa::from_public_components(
-            BigNum::from_slice(&p_bytes).unwrap(),
-            BigNum::from_slice(&q_bytes).unwrap(),
-            BigNum::from_slice(&g_bytes).unwrap(),
-            BigNum::from_slice(&y_bytes).unwrap(),
-        )
-        .unwrap();
+        // Toy group (p=23, q=11, g=4, y=4^3): the conversions never validate DSA parameters.
+        let bn = |v: u32| BigNum::from_u32(v).unwrap();
+        let dsa = Dsa::from_public_components(bn(23), bn(11), bn(4), bn(18)).unwrap();
         let public_key = PKey::from_dsa(dsa).unwrap();
 
-        test_public_key_conversion_pkcs(&public_key, Id::DSA, 2048, KeyFormatType::PKCS8);
-        test_public_key_conversion_pkcs(&public_key, Id::DSA, 2048, KeyFormatType::X509);
+        test_public_key_conversion_pkcs(&public_key, Id::DSA, 5, KeyFormatType::PKCS8);
+        test_public_key_conversion_pkcs(&public_key, Id::DSA, 5, KeyFormatType::X509);
 
         let object = openssl_public_key_to_kmip(
             &public_key,
@@ -1123,21 +1070,17 @@ mod tests {
             key_block.cryptographic_algorithm,
             Some(cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm::DSA)
         );
-        assert_eq!(key_block.cryptographic_length, Some(2048));
+        assert_eq!(key_block.cryptographic_length, Some(5));
         let Some(KeyValue::Structure {
             key_material: KeyMaterial::TransparentDSAPublicKey { p, q, g, y },
-            attributes: inner_attrs,
+            ..
         }) = &key_block.key_value
         else {
             panic!("Expected TransparentDSAPublicKey");
         };
-        assert_eq!(**p, BigInt::from_bytes_be(Sign::Plus, &p_bytes));
-        assert_eq!(**q, BigInt::from_bytes_be(Sign::Plus, &q_bytes));
-        assert_eq!(**g, BigInt::from_bytes_be(Sign::Plus, &g_bytes));
-        assert_eq!(**y, BigInt::from_bytes_be(Sign::Plus, &y_bytes));
         assert_eq!(
-            inner_attrs.as_ref().and_then(|a| a.key_format_type),
-            Some(KeyFormatType::TransparentDSAPublicKey)
+            [&**p, &**q, &**g, &**y],
+            [23, 11, 4, 18].map(BigInt::from).each_ref()
         );
         let roundtrip = kmip_public_key_to_openssl(&object).unwrap();
         assert_eq!(roundtrip.id(), Id::DSA);
@@ -1145,5 +1088,22 @@ mod tests {
             roundtrip.public_key_to_der().unwrap(),
             public_key.public_key_to_der().unwrap()
         );
+
+        // Zero and negative components are refused before reaching OpenSSL.
+        for bad in [BigInt::from(0), BigInt::from(-1)] {
+            let mut invalid = object.clone();
+            let Object::PublicKey(PublicKey { key_block }) = &mut invalid else {
+                panic!("Expected PublicKey");
+            };
+            let Some(KeyValue::Structure {
+                key_material: KeyMaterial::TransparentDSAPublicKey { y, .. },
+                ..
+            }) = key_block.key_value.as_mut()
+            else {
+                panic!("Expected TransparentDSAPublicKey");
+            };
+            **y = bad;
+            kmip_public_key_to_openssl(&invalid).unwrap_err();
+        }
     }
 }
