@@ -195,6 +195,7 @@ impl HSM for KeyPairHsm {
                 key_type,
                 key_length_in_bits,
                 id: String::from_utf8_lossy(key_id).into_owned(),
+                label: String::new(),
                 tags: HashSet::new(),
                 curve,
                 start_date: None,

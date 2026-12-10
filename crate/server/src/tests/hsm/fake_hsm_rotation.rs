@@ -29,7 +29,10 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{BlockCipherMode, CryptographicUsageMask, ErrorReason, PaddingMethod},
     kmip_2_1::{
         KmipOperation,
-        extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+        extra::{
+            VENDOR_ATTR_HSM_LABEL,
+            tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+        },
         kmip_attributes::{Attribute, Attributes},
         kmip_objects::ObjectType,
         kmip_operations::{
@@ -38,6 +41,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         },
         kmip_types::{
             CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier, ValidityIndicator,
+            VendorAttributeValue,
         },
         requests::symmetric_key_create_request,
     },
@@ -182,6 +186,7 @@ fn metadata_of(key: &FakeKey) -> KeyMetadata {
         key_length_in_bits: key.bits,
         sensitive: true,
         id: key.label.clone(),
+        label: key.label.clone(),
         tags: key.tags.clone(),
         curve: matches!(key.key_type, KeyType::EcPrivateKey | KeyType::EcPublicKey)
             .then_some(EcCurve::P256),
@@ -2536,6 +2541,54 @@ async fn rekey_pair_with_missing_public_half_creates_no_new_generation() -> KRes
     assert!(!hsm.contains("kp@1_pk"));
     assert_eq!(hsm.label("kp").as_deref(), Some("kp"));
     assert_eq!(hsm.keys().len(), 1);
+    Ok(())
+}
+
+/// `GetAttributes` returns the raw `CKA_LABEL` of an HSM key as the vendor attribute `hsm-label`.
+#[tokio::test]
+async fn get_attributes_returns_the_raw_hsm_label() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    hsm.insert("k", KeyType::AesKey, 256, "raw-label", None, None);
+    let attributes = kms
+        .get_attributes(
+            GetAttributes {
+                unique_identifier: Some(uid("hsm::0::k")),
+                attribute_reference: None,
+            },
+            &admin(),
+        )
+        .await?
+        .attributes;
+    assert_eq!(
+        attributes.get_vendor_attribute_value(VENDOR_ID_COSMIAN, VENDOR_ATTR_HSM_LABEL),
+        Some(&VendorAttributeValue::TextString("raw-label".to_owned()))
+    );
+    Ok(())
+}
+
+/// After a `ReKey` the new generation reports its own `CKA_LABEL`, not the old key's `hsm-label`.
+#[tokio::test]
+async fn rekey_new_generation_reports_its_own_hsm_label() -> KResult<()> {
+    let (kms, hsm) = kms_with_rotating_hsm().await?;
+    seed_three_generations(&hsm);
+    let old_label = hsm.label("k@2").unwrap_or_default();
+    assert_eq!(rekey_as(&kms, "hsm::0::k", &admin()).await?, "hsm::0::k@3");
+    let new_label = hsm.label("k@3").unwrap_or_default();
+    assert_ne!(new_label, old_label);
+    let attributes = kms
+        .get_attributes(
+            GetAttributes {
+                unique_identifier: Some(uid("hsm::0::k@3")),
+                attribute_reference: None,
+            },
+            &admin(),
+        )
+        .await?
+        .attributes;
+    assert_eq!(
+        attributes.get_vendor_attribute_value(VENDOR_ID_COSMIAN, VENDOR_ATTR_HSM_LABEL),
+        Some(&VendorAttributeValue::TextString(new_label))
+    );
     Ok(())
 }
 

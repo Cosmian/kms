@@ -511,6 +511,7 @@ impl HSM for FakeHsm {
                 key_length_in_bits,
                 sensitive,
                 id: String::from_utf8_lossy(key_id).into_owned(),
+                label: String::new(),
                 tags: HashSet::new(),
                 curve: None,
                 start_date: None,

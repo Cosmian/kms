@@ -13,13 +13,16 @@ use cosmian_kmip::{
     SafeBigInt,
     kmip_0::kmip_types::{CryptographicUsageMask, State},
     kmip_2_1::{
-        extra::tagging::{SYSTEM_TAG_PRIVATE_KEY, SYSTEM_TAG_PUBLIC_KEY, SYSTEM_TAG_SYMMETRIC_KEY},
+        extra::{
+            VENDOR_ATTR_HSM_LABEL,
+            tagging::{SYSTEM_TAG_PRIVATE_KEY, SYSTEM_TAG_PUBLIC_KEY, SYSTEM_TAG_SYMMETRIC_KEY},
+        },
         kmip_attributes::Attributes,
         kmip_data_structures::{KeyBlock, KeyMaterial as KmipKeyMaterial, KeyValue},
         kmip_objects::{Object, ObjectType, PrivateKey, PublicKey, SymmetricKey},
         kmip_types::{
             CryptographicAlgorithm, CryptographicDomainParameters, KeyFormatType, RecommendedCurve,
-            RotateName, RotateNameType,
+            RotateName, RotateNameType, VendorAttributeValue,
         },
     },
 };
@@ -445,6 +448,7 @@ impl ObjectsStore for HsmStore {
                     // so that downstream operations (auto-rotation re-key, lifecycle checks)
                     // see them.
                     apply_schedule_and_validity(attrs, &meta);
+                    set_hsm_label(attrs, &self.vendor_id, &meta);
                     let (start, end) = meta.validity();
                     let state = state_from_validity(start, end, today_utc());
                     owm = owm.with_state(state);
@@ -472,7 +476,8 @@ impl ObjectsStore for HsmStore {
                     return Ok(None);
                 };
                 if meta.sensitive {
-                    let attrs = build_sensitive_stub_attributes(&meta);
+                    let mut attrs = build_sensitive_stub_attributes(&meta);
+                    set_hsm_label(&mut attrs, &self.vendor_id, &meta);
                     let object = build_sensitive_stub_object(&meta);
                     let (start, end) = meta.validity();
                     Ok(Some(ObjectWithMetadata::new(
@@ -1533,6 +1538,18 @@ fn state_from_validity(
     }
 }
 
+/// Expose the raw `CKA_LABEL` as the read-only vendor attribute `hsm-label`; no-op for an
+/// unlabelled key.
+fn set_hsm_label(attrs: &mut Attributes, vendor_id: &str, meta: &KeyMetadata) {
+    if !meta.label.is_empty() {
+        attrs.set_vendor_attribute(
+            vendor_id,
+            VENDOR_ATTR_HSM_LABEL,
+            VendorAttributeValue::TextString(meta.label.clone()),
+        );
+    }
+}
+
 /// Fill the rotation schedule and the validity dates of `attrs` from the key metadata.
 fn apply_schedule_and_validity(attrs: &mut Attributes, meta: &KeyMetadata) {
     if let Some(RotationSchedule {
@@ -2443,12 +2460,12 @@ mod tests {
     use cosmian_kmip::{
         kmip_0::kmip_types::CryptographicUsageMask,
         kmip_2_1::{
-            extra::tagging::SYSTEM_TAG_SYMMETRIC_KEY,
+            extra::{VENDOR_ATTR_HSM_LABEL, tagging::SYSTEM_TAG_SYMMETRIC_KEY},
             kmip_attributes::Attributes,
             kmip_objects::ObjectType,
             kmip_types::{
                 CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm,
-                KeyFormatType, Name, NameType, RecommendedCurve,
+                KeyFormatType, Name, NameType, RecommendedCurve, VendorAttributeValue,
             },
         },
     };
@@ -2616,6 +2633,7 @@ mod tests {
             key_length_in_bits: 256,
             sensitive: false,
             id: id.to_owned(),
+            label: String::new(),
             tags,
             curve: None,
             start_date: None,
@@ -3096,6 +3114,7 @@ mod tests {
                 key_length_in_bits: 256,
                 sensitive: false,
                 id: "key".to_owned(),
+                label: String::new(),
                 tags: HashSet::new(),
                 curve: Some(EcCurve::P256),
                 start_date: None,
@@ -3127,6 +3146,7 @@ mod tests {
                 key_length_in_bits: 256,
                 sensitive: true,
                 id: "key".to_owned(),
+                label: "CKTAG1:6b6579".to_owned(),
                 tags: HashSet::new(),
                 curve: Some(EcCurve::P256),
                 start_date: None,
@@ -3150,6 +3170,13 @@ mod tests {
 
         assert_eq!(owm.attributes().sensitive, Some(true));
         assert_eq!(owm.attributes().object_type, Some(ObjectType::PrivateKey));
+        assert_eq!(
+            owm.attributes()
+                .get_vendor_attribute_value("cosmian", VENDOR_ATTR_HSM_LABEL),
+            Some(&VendorAttributeValue::TextString(
+                "CKTAG1:6b6579".to_owned()
+            ))
+        );
     }
 
     #[tokio::test]
@@ -3166,6 +3193,7 @@ mod tests {
             Ok(Some(KeyMetadata {
                 rotation_schedule: None,
                 usage: Some(KeyUsageFlags::ENCRYPT | KeyUsageFlags::VERIFY),
+                label: "CKTAG1:6b6579".to_owned(),
                 ..test_metadata("key", HashSet::new())
             }))
         });
@@ -3180,6 +3208,13 @@ mod tests {
             panic!("key block must carry attributes");
         };
         assert_eq!(key_attrs.cryptographic_usage_mask, expected);
+        assert_eq!(
+            owm.attributes()
+                .get_vendor_attribute_value("cosmian", VENDOR_ATTR_HSM_LABEL),
+            Some(&VendorAttributeValue::TextString(
+                "CKTAG1:6b6579".to_owned()
+            ))
+        );
     }
 
     #[test]
@@ -3258,6 +3293,7 @@ mod tests {
             key_length_in_bits: 256,
             sensitive: true,
             id: "x25519".to_owned(),
+            label: String::new(),
             tags: HashSet::new(),
             curve: Some(EcCurve::X25519),
             start_date: None,
@@ -3582,6 +3618,7 @@ mod tests {
                 key_length_in_bits: 2048,
                 sensitive: true,
                 id: "rsa".to_owned(),
+                label: String::new(),
                 tags: HashSet::new(),
                 curve: None,
                 start_date: None,
@@ -3620,6 +3657,7 @@ mod characterization_tests {
             key_length_in_bits: bits,
             sensitive: false,
             id: "id".to_owned(),
+            label: String::new(),
             tags: HashSet::new(),
             curve,
             start_date: None,

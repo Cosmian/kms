@@ -18,7 +18,7 @@ use cosmian_kms_server_database::reexport::{
         kmip_0::kmip_types::ErrorReason,
         kmip_2_1::{
             KmipOperation,
-            extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
+            extra::{VENDOR_ATTR_HSM_LABEL, tagging::SYSTEM_TAG_PUBLIC_KEY},
             kmip_attributes::Attributes,
             kmip_objects::ObjectType,
             kmip_operations::{ReKeyKeyPairResponse, ReKeyResponse},
@@ -294,6 +294,7 @@ impl KMS {
             let mut attributes = attributes.clone();
             attributes.activation_date = None;
             attributes.deactivation_date = None;
+            attributes.remove_vendor_attribute(self.vendor_id(), VENDOR_ATTR_HSM_LABEL);
             attributes
         };
 

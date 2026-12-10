@@ -54,6 +54,9 @@ pub struct KeyMetadata {
     pub key_length_in_bits: usize,
     pub sensitive: bool,
     pub id: String,
+    /// Raw PKCS#11 `CKA_LABEL` as stored on the token: UTF-8 text, or lowercase hex when the
+    /// bytes are not UTF-8 (compact binary tag envelope). Empty when the key has no label.
+    pub label: String,
     /// Application tags persisted with the key.
     pub tags: HashSet<String>,
     /// Curve metadata for EC-family keys, including Edwards/Montgomery curves when enabled.

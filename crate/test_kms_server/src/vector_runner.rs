@@ -5235,6 +5235,12 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_vec_hsm_resident_aes256_get_hsm_label() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/hsm/resident_aes256_get_hsm_label").await
+    }
+
+    #[tokio::test]
     async fn test_vec_hsm_resident_rsa4096_create_sign() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/hsm/resident_rsa4096_create_sign").await

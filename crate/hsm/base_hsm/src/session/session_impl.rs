@@ -50,7 +50,7 @@ use crate::{
     session::{
         RsaOaepDigest, curve_byte_size, curve_from_der_oid, deserialize_tagged_label,
         message_context::{MessageMechanismSupport, OpenMessageContexts},
-        serialize_tagged_label,
+        serialize_tagged_label, utf8_label,
     },
 };
 
@@ -3847,8 +3847,8 @@ impl Session {
                     .first()
                     .ok_or_else(|| HError::Default("Failed to get label length".to_owned()))?
                     .ulValueLen;
-                let (label, tags, rotation_schedule) = if label_len == 0 {
-                    (String::new(), HashSet::new(), None)
+                let (raw_label, label, tags, rotation_schedule) = if label_len == 0 {
+                    (String::new(), String::new(), HashSet::new(), None)
                 } else {
                     let mut label_bytes: Vec<u8> = vec![0_u8; usize::try_from(label_len)?];
                     let mut template = [CK_ATTRIBUTE {
@@ -3862,7 +3862,9 @@ impl Session {
                     {
                         return Ok(None);
                     }
-                    deserialize_tagged_label(label_bytes)?
+                    let raw_label = String::from_utf8_lossy(&utf8_label(&label_bytes)).into_owned();
+                    let (label, tags, rotation_schedule) = deserialize_tagged_label(label_bytes)?;
+                    (raw_label, label, tags, rotation_schedule)
                 };
                 let (start_date, end_date) = self.get_key_dates(key_handle)?;
                 let (rotate_name, rotate_generation) = Self::parse_label_metadata(&label);
@@ -3874,6 +3876,7 @@ impl Session {
                     })? * 8,
                     sensitive: sensitive == CK_TRUE,
                     id: label,
+                    label: raw_label,
                     tags,
                     curve: None,
                     start_date,
@@ -3934,6 +3937,11 @@ impl Session {
                 }
                 let key_length_in_bits = modulus.len() * 8;
 
+                let raw_label = if label_len == 0 {
+                    String::new()
+                } else {
+                    String::from_utf8_lossy(&utf8_label(&label_bytes)).into_owned()
+                };
                 let (mut label, tags, rotation_schedule) = if label_len == 0 {
                     (String::new(), HashSet::new(), None)
                 } else {
@@ -3951,6 +3959,7 @@ impl Session {
                     key_length_in_bits,
                     sensitive,
                     id: label,
+                    label: raw_label,
                     tags,
                     curve: None,
                     start_date,
@@ -4012,6 +4021,11 @@ impl Session {
                 let curve = curve_from_der_oid(&ec_params)?;
                 let key_length_in_bits = curve.key_length_in_bits();
 
+                let raw_label = if label_len == 0 {
+                    String::new()
+                } else {
+                    String::from_utf8_lossy(&utf8_label(&label_bytes)).into_owned()
+                };
                 let (mut label, tags, rotation_schedule) = if label_len == 0 {
                     (String::new(), HashSet::new(), None)
                 } else {
@@ -4028,6 +4042,7 @@ impl Session {
                     key_length_in_bits,
                     sensitive,
                     id: label,
+                    label: raw_label,
                     tags,
                     curve: Some(curve),
                     start_date,
