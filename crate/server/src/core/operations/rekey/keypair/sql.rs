@@ -20,11 +20,12 @@ use cosmian_kms_server_database::reexport::{
         },
     },
     cosmian_kms_crypto::{
-        crypto::elliptic_curves::operation::curve_bits, openssl::kmip_private_key_to_openssl,
+        crypto::elliptic_curves::operation::curve_bits,
+        openssl::{kmip_private_key_to_openssl, kmip_public_key_to_openssl},
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
-use openssl::pkey::Id;
+use openssl::pkey::{HasPublic, Id, PKeyRef};
 
 use super::super::common::{
     RekeyOperation, ReplacementObject, RotationCandidate, reject_hsm_uid, rekey_state_error,
@@ -231,6 +232,23 @@ impl RekeyOperation for SqlKeypairRekeyer {
     }
 }
 
+/// Extracts the supported KMIP curve from a parsed OpenSSL public or private key.
+fn ec_curve_from_pkey<T: HasPublic>(key: &PKeyRef<T>) -> KResult<RecommendedCurve> {
+    let curve = match key.id() {
+        Id::X25519 => Some(RecommendedCurve::CURVE25519),
+        Id::X448 => Some(RecommendedCurve::CURVE448),
+        Id::EC => key
+            .ec_key()?
+            .group()
+            .curve_name()
+            .and_then(ec_curve_from_nid),
+        _ => None,
+    };
+    curve.ok_or_else(|| {
+        KmsError::NotSupported("ReKeyKeyPair: unsupported elliptic curve on stored key".to_owned())
+    })
+}
+
 impl SqlKeypairRekeyer {
     /// Generates the replacement key pair (on the blocking pool).
     async fn build_replacement(
@@ -246,7 +264,9 @@ impl SqlKeypairRekeyer {
             .clean_for_generation(kms.vendor_id());
         let domain = common_attrs.cryptographic_domain_parameters;
         // Imported EC keys are stored as PKCS#8 without a Recommended Curve: read it from the
-        // key, or the replacement would get the NIST curve of the stored length.
+        // key, or the replacement would get the NIST curve of the stored length. Prefer the
+        // linked public key so rotating a key wrapped under another user's public key does not
+        // require unwrap access to the wrapping private key.
         if matches!(
             common_attrs.cryptographic_algorithm,
             Some(
@@ -256,23 +276,22 @@ impl SqlKeypairRekeyer {
             )
         ) && domain.and_then(|d| d.recommended_curve).is_none()
         {
-            let stored =
-                Box::pin(kms.get_unwrapped(&sk_candidate.uid, sk_candidate.owm.object(), user))
-                    .await?;
-            let key = kmip_private_key_to_openssl(&stored)?;
-            let Some(recommended_curve) = (match key.id() {
-                Id::X25519 => Some(RecommendedCurve::CURVE25519),
-                Id::X448 => Some(RecommendedCurve::CURVE448),
-                Id::EC => key
-                    .ec_key()?
-                    .group()
-                    .curve_name()
-                    .and_then(ec_curve_from_nid),
-                _ => None,
-            }) else {
-                return Err(KmsError::NotSupported(
-                    "ReKeyKeyPair: unsupported elliptic curve on stored private key".to_owned(),
-                ));
+            let recommended_curve = if !pk_candidate.owm.object().is_wrapped() {
+                let key = kmip_public_key_to_openssl(pk_candidate.owm.object())?;
+                ec_curve_from_pkey(&key)?
+            } else if let Some(curve) = pk_candidate
+                .owm
+                .attributes()
+                .cryptographic_domain_parameters
+                .and_then(|d| d.recommended_curve)
+            {
+                curve
+            } else {
+                let stored =
+                    Box::pin(kms.get_unwrapped(&sk_candidate.uid, sk_candidate.owm.object(), user))
+                        .await?;
+                let key = kmip_private_key_to_openssl(&stored)?;
+                ec_curve_from_pkey(&key)?
             };
             common_attrs.cryptographic_length = Some(i32::try_from(curve_bits(recommended_curve))?);
             common_attrs.cryptographic_domain_parameters = Some(CryptographicDomainParameters {
