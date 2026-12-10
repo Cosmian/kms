@@ -472,6 +472,15 @@ sets = ["kmip_wire", "interop_shared", "ci_setup"]
 files = '^\.mise/tasks/test/interop/pykmip$ | ^\.mise/scripts/test/interop/test_pykmip\.sh$ | ^\.mise/scripts/pykmip/'
 variants = ["non-fips"]
 
+[units."interop:python-client"]
+sets = ["interop_shared"]
+files = '''
+  ^crate/clients/(python/|client/)
+| ^\.mise/tasks/test/interop/python-client$
+| ^\.mise/scripts/test/interop/(test_python_client\.sh|requirements-python-client\.(in|txt))$
+'''
+variants = ["non-fips"]
+
 [units."interop:scylladb"]
 sets = ["kmip_wire", "interop_shared"]
 files = '^\.mise/tasks/test/interop/scylladb$'

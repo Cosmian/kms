@@ -168,6 +168,7 @@ FULL_SUITES = [
     *leg('interop:openbao-kmip', *BOTH),
     *leg('interop:percona-pg-tde', 'fips'),
     *leg('interop:pykmip', 'non-fips'),
+    *leg('interop:python-client', 'non-fips'),
     *leg('interop:scylladb', 'fips'),
     *leg('interop:sops', 'non-fips'),
     *leg('interop:ssh-secrets', *BOTH),
@@ -662,7 +663,7 @@ class Matrices(unittest.TestCase):
     def test_everything_runs_every_leg_in_toml_order(self) -> None:
         for legs in (self.legs([]), self.everything('pull_request')):
             self.assertEqual(legs, FULL_SUITES)
-            self.assertEqual(len(legs), 71)
+            self.assertEqual(len(legs), 72)
 
     def test_no_nix_legs_come_runner_major(self) -> None:
         legs = [g for g in FULL_SUITES if g['suite'] == 'no-nix']
@@ -738,7 +739,7 @@ class Matrices(unittest.TestCase):
     def test_nightly_runs_every_unit(self) -> None:
         legs = self.everything('schedule')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 76)
+        self.assertEqual(len(legs), 77)
         self.assertEqual(suites, set(EVERYTHING))
         self.assertEqual(
             [g['lock'] for g in legs if g['suite'].startswith('hsm:')],
@@ -748,26 +749,26 @@ class Matrices(unittest.TestCase):
     def test_tag_runs_the_real_publish_instead_of_the_dry_run(self) -> None:
         legs = self.everything('tag')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 75)
+        self.assertEqual(len(legs), 76)
         self.assertEqual(suites, set(EVERYTHING) - {'cargo-publish-dry-run'})
         self.assertIn('xks-remote', suites)
 
     def test_dispatch_runs_every_leg(self) -> None:
         legs = self.everything('workflow_dispatch')
-        self.assertEqual(len(legs), 76)
+        self.assertEqual(len(legs), 77)
         self.assertEqual({g['suite'] for g in legs}, set(EVERYTHING))
 
     def test_nightly_of_a_fork_repository(self) -> None:
         legs = self.everything('schedule', secrets=False)
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 71)
+        self.assertEqual(len(legs), 72)
         self.assertFalse(suites & {'cloud', 'hsm:crypt2pay', 'hsm:proteccio'})
         self.assertTrue(suites >= {'cargo-publish-dry-run', 'windows-est'})
 
     def test_fork_pull_request(self) -> None:
         legs = self.legs([], secrets=False, fork_pr=True)
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 61)
+        self.assertEqual(len(legs), 62)
         self.assertFalse(suites & {'cloud', 'xks-remote', 'cargo-publish-dry-run'})
         self.assertFalse({u for u in suites if u.startswith('windows-')})
 
@@ -976,6 +977,7 @@ UNIT_SAMPLES = {
     'interop:openbao-kmip': '.mise/tasks/test/interop/openbao-kmip',
     'interop:percona-pg-tde': '.mise/tasks/test/interop/percona-pg-tde',
     'interop:pykmip': '.mise/tasks/test/interop/pykmip',
+    'interop:python-client': '.mise/tasks/test/interop/python-client',
     'interop:scylladb': '.mise/tasks/test/interop/scylladb',
     'interop:sops': '.mise/tasks/test/interop/sops',
     'interop:ssh-secrets': '.mise/tasks/test/interop/ssh-secrets',
@@ -1397,7 +1399,7 @@ class Main(unittest.TestCase):
     def test_nightly_never_reads_the_diff_and_runs_xks(self) -> None:
         text, legs = self.run_all('--event', 'schedule')
         self.assertIn('not a pull request: run everything', text)
-        self.assertEqual(len(legs), 76)
+        self.assertEqual(len(legs), 77)
         self.assertIn('xks-remote', {g['suite'] for g in legs})
         self.assertIn('RUN  hsm:proteccio', text)
         self.assertIn('RUN  xks-remote', text)
@@ -1405,14 +1407,14 @@ class Main(unittest.TestCase):
     def test_nightly_without_secrets_keeps_windows_but_not_upstream_units(self) -> None:
         _, legs = self.run_all('--event', 'schedule', '--no-secrets')
         suites = {g['suite'] for g in legs}
-        self.assertEqual(len(legs), 71)
+        self.assertEqual(len(legs), 72)
         self.assertIn('windows-cargo-test', suites)
         self.assertFalse(suites & {'cloud', 'hsm:crypt2pay', 'hsm:proteccio'})
 
     def test_tag_and_dispatch_runs(self) -> None:
         _, tag = self.run_all('--event', 'tag')
         _, dispatch = self.run_all('--event', 'workflow_dispatch')
-        self.assertEqual((len(tag), len(dispatch)), (75, 76))
+        self.assertEqual((len(tag), len(dispatch)), (76, 77))
 
     def test_fork_pr_without_secrets_drops_cloud_and_windows(self) -> None:
         self.run_main(
@@ -1512,7 +1514,14 @@ class ForkAndPackagingWiring(unittest.TestCase):
         suites = {g['suite'] for g in json.loads(out['suites-matrix'])}
         self.assertGreaterEqual(
             suites,
-            {'db:sqlite', 'db:psql', 'db:mysql', 'db:mariadb', 'db:percona', 'db:redis'},
+            {
+                'db:sqlite',
+                'db:psql',
+                'db:mysql',
+                'db:mariadb',
+                'db:percona',
+                'db:redis',
+            },
         )
 
     def test_no_database_unit_is_upstream_only_or_barred_from_fork_prs(self) -> None:
@@ -1528,7 +1537,9 @@ class ForkAndPackagingWiring(unittest.TestCase):
         self.assertRegex(packages, r'runner: \[ubuntu-24\.04\]\n')
         self.assertIn('sbom:generate', packages)
         self.assertNotIn('sbom:generate', self.job('packaging.yml', 'packages-other'))
-        self.assertRegex(self.job('packaging.yml', 'publish-sbom'), r'needs: packages\n')
+        self.assertRegex(
+            self.job('packaging.yml', 'publish-sbom'), r'needs: packages\n'
+        )
         self.assertIn(
             'needs: [packages, packages-other]',
             self.job('packaging.yml', 'sign-packages'),
@@ -1543,9 +1554,13 @@ class ForkAndPackagingWiring(unittest.TestCase):
     def test_changelog_extraction_selects_the_entry_and_treats_the_tag_as_data(
         self,
     ) -> None:
-        script = ci_changes.REPO / '.mise' / 'scripts' / 'release' / 'extract_changelog.sh'
+        script = (
+            ci_changes.REPO / '.mise' / 'scripts' / 'release' / 'extract_changelog.sh'
+        )
         with tempfile.TemporaryDirectory() as tmp:
-            log, out, marker = (Path(tmp) / n for n in ('CHANGELOG.md', 'notes.md', 'pwned'))
+            log, out, marker = (
+                Path(tmp) / n for n in ('CHANGELOG.md', 'notes.md', 'pwned')
+            )
             log.write_text('# C\n\n## [2.0.0] - d\n\nnew\n\n## [1.0.0] - d\n\nold\n')
 
             def extract(tag: str) -> str:
@@ -1557,7 +1572,9 @@ class ForkAndPackagingWiring(unittest.TestCase):
                 return out.read_text().strip()
 
             self.assertEqual(extract('2.0.0'), 'new')
-            self.assertIn('releases/tag/', extract('2x0x0'))  # the dots of a version are literal
+            self.assertIn(
+                'releases/tag/', extract('2x0x0')
+            )  # the dots of a version are literal
             self.assertIn('releases/tag/', extract(f'1"); system("touch {marker}");//'))
             self.assertFalse(marker.exists())
 

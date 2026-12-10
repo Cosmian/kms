@@ -15,7 +15,7 @@ use cosmian_kms_server_database::reexport::{
         },
         time_normalize,
     },
-    cosmian_kms_interfaces::{AtomicOperation, CryptoOracle, KeyType},
+    cosmian_kms_interfaces::{AtomicOperation, CryptoOracle, KeyType, ObjectWithMetadata},
 };
 use cosmian_logger::{debug, info, trace};
 
@@ -88,12 +88,15 @@ pub(crate) async fn recursively_destroy_object(
         "uid={} remove={} cascade={}",
         unique_identifier, remove, cascade
     );
-    let uids = resolve_uids(ObjectHandle::try_from(unique_identifier)?, kms)
-        .await
-        .context("Destroy")?;
+    let handle = ObjectHandle::try_from(unique_identifier)?;
+    // Tags match every object carrying them, e.g. both keys of a key pair: destroying the
+    // private key cascades to the public key, which the loop then reaches already destroyed.
+    let by_tags = matches!(handle, ObjectHandle::Tags(_));
+    let uids = resolve_uids(handle, kms).await.context("Destroy")?;
     let op_start = std::time::Instant::now();
 
     let mut count = 0;
+    let mut already_destroyed = None;
     for uid in uids {
         // If the object has a prefix (external object store),
         // destroy all the objects with this prefix
@@ -139,10 +142,15 @@ pub(crate) async fn recursively_destroy_object(
             effective_state,
             State::Destroyed | State::Destroyed_Compromised
         ) {
-            return Err(KmsError::Kmip21Error(
+            let error = KmsError::Kmip21Error(
                 ErrorReason::Object_Destroyed,
                 format!("object {} has already been destroyed", owm.id()),
-            ));
+            );
+            if !by_tags {
+                return Err(error);
+            }
+            already_destroyed = Some(error);
+            continue;
         }
         if object_type == ObjectType::CertificateRequest {
             continue;
@@ -188,20 +196,8 @@ pub(crate) async fn recursively_destroy_object(
                 // add this key to the ids to skip
                 ids_to_skip.insert(owm.id().to_owned());
                 // for Covercrypt, if that is a master secret key, destroy the user decryption keys
-                #[cfg(feature = "non-fips")]
-                if cascade
-                    && owm.object().key_block()?.key_format_type
-                        == KeyFormatType::CoverCryptSecretKey
-                {
-                    destroy_user_decryption_keys(
-                        owm.id(),
-                        remove,
-                        true, // always cascade when destroying a `Covercrypt` master private key
-                        kms,
-                        user,
-                        ids_to_skip.clone(),
-                    )
-                    .await?;
+                if cascade {
+                    destroy_user_keys_of_master_key(&owm, remove, kms, user, &ids_to_skip).await?;
                 }
                 // When cascading, destroy any linked public key
                 if cascade
@@ -254,22 +250,14 @@ pub(crate) async fn recursively_destroy_object(
                         .get_link(LinkType::PrivateKeyLink)
                         .map(|l| l.to_string())
                 {
-                    #[cfg(feature = "non-fips")]
-                    if let Ok(Some(private_owm)) =
-                        kms.database.retrieve_object(&private_key_id).await
-                        && let Ok(kb) = private_owm.object().key_block()
-                        && kb.key_format_type == KeyFormatType::CoverCryptSecretKey
-                    {
-                        destroy_user_decryption_keys(
-                            &private_key_id,
-                            remove,
-                            true, // always cascade when destroying a `Covercrypt` master private key
-                            kms,
-                            user,
-                            ids_to_skip.clone(),
-                        )
-                        .await?;
-                    }
+                    destroy_user_keys_of_linked_master_key(
+                        &private_key_id,
+                        remove,
+                        kms,
+                        user,
+                        &ids_to_skip,
+                    )
+                    .await?;
                     // Try to destroy the linked private key, but don't fail if it's not allowed
                     // This allows destroying a PreActive public key even if its linked private key is Active
                     if !ids_to_skip.contains(&private_key_id) {
@@ -325,6 +313,10 @@ pub(crate) async fn recursively_destroy_object(
     }
 
     if count == 0 {
+        // by tags: nothing left to destroy, but something was already destroyed
+        if let Some(error) = already_destroyed {
+            return Err(error);
+        }
         return Err(KmsError::Kmip21Error(
             ErrorReason::Object_Not_Found,
             unique_identifier.to_string(),
@@ -332,6 +324,66 @@ pub(crate) async fn recursively_destroy_object(
     }
 
     Ok(())
+}
+
+/// Destroy the Covercrypt user decryption keys of a master secret key (always cascading).
+#[cfg(feature = "non-fips")]
+async fn destroy_user_keys_of_master_key(
+    owm: &ObjectWithMetadata,
+    remove: bool,
+    kms: &KMS,
+    user: &UserId,
+    ids_to_skip: &HashSet<String>,
+) -> KResult<()> {
+    if owm.object().key_block()?.key_format_type == KeyFormatType::CoverCryptSecretKey {
+        destroy_user_decryption_keys(owm.id(), remove, true, kms, user, ids_to_skip.clone())
+            .await?;
+    }
+    Ok(())
+}
+
+/// Covercrypt is not available in FIPS mode: there are no user decryption keys.
+#[cfg(not(feature = "non-fips"))]
+fn destroy_user_keys_of_master_key(
+    _owm: &ObjectWithMetadata,
+    _remove: bool,
+    _kms: &KMS,
+    _user: &UserId,
+    _ids_to_skip: &HashSet<String>,
+) -> std::future::Ready<KResult<()>> {
+    std::future::ready(Ok(()))
+}
+
+/// Like [`destroy_user_keys_of_master_key`], for the private key linked to a public key:
+/// a private key that cannot be read or is not a Covercrypt master key is skipped.
+#[cfg(feature = "non-fips")]
+async fn destroy_user_keys_of_linked_master_key(
+    private_key_id: &str,
+    remove: bool,
+    kms: &KMS,
+    user: &UserId,
+    ids_to_skip: &HashSet<String>,
+) -> KResult<()> {
+    if let Ok(Some(private_owm)) = kms.database.retrieve_object(private_key_id).await
+        && let Ok(key_block) = private_owm.object().key_block()
+        && key_block.key_format_type == KeyFormatType::CoverCryptSecretKey
+    {
+        destroy_user_decryption_keys(private_key_id, remove, true, kms, user, ids_to_skip.clone())
+            .await?;
+    }
+    Ok(())
+}
+
+/// Covercrypt is not available in FIPS mode: there are no user decryption keys.
+#[cfg(not(feature = "non-fips"))]
+fn destroy_user_keys_of_linked_master_key(
+    _private_key_id: &str,
+    _remove: bool,
+    _kms: &KMS,
+    _user: &UserId,
+    _ids_to_skip: &HashSet<String>,
+) -> std::future::Ready<KResult<()>> {
+    std::future::ready(Ok(()))
 }
 
 /// Destroy an Object, knowing the object and state
