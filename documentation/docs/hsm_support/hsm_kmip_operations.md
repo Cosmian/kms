@@ -151,7 +151,7 @@ key_encryption_key = "hsm::1::master_kek"
 
 ## Activation and Deactivation Dates
 
-An HSM key can carry a KMIP Activation Date and Deactivation Date only on HSMs that store `CKA_START_DATE` and `CKA_END_DATE`: Proteccio, Utimaco, SmartCard HSM, Thales Luna and Kryoptic. SoftHSM2, Crypt2Pay, Idemia SPHERE, AWS CloudHSM, Azure Cloud HSM and GCP Cloud HSM refuse a dated request with `Feature_Not_Supported`. Dates have UTC day granularity: a future Activation Date rounds up to the next day, a Deactivation Date is truncated to its day. The KMS computes the key state (Pre-Active, Active, Deactivated) from them on each use. The per-model table and the exact rules are in [HSM keysets reference](../kmip_support/key_rotation/hsm_keysets_reference.md#activation-and-deactivation-dates); auto-rotation does not depend on this support.
+An HSM key can carry a KMIP Activation Date and Deactivation Date only on HSMs that store `CKA_START_DATE` and `CKA_END_DATE`: Proteccio, Utimaco, SmartCard HSM, Thales Luna and Kryoptic. SoftHSM2, the generic `other` model, Crypt2Pay, Idemia SPHERE, AWS CloudHSM, Azure Cloud HSM and GCP Cloud HSM refuse a dated request with `Feature_Not_Supported`. Dates have UTC day granularity: a future Activation Date rounds up to the next day, a Deactivation Date is truncated to its day. The KMS computes the key state (Pre-Active, Active, Deactivated) from them on each use. The per-model table and the exact rules are in [HSM keysets reference](../kmip_support/key_rotation/hsm_keysets_reference.md#activation-and-deactivation-dates); auto-rotation does not depend on this support.
 
 ## Destroy
 

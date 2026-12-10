@@ -140,6 +140,7 @@ Dates are written by `Create`, `Create Key Pair`, `SetAttribute`, `AddAttribute`
 | Thales Luna | ✅ (default, not exercised in CI) |
 | Kryoptic | ✅ (default) |
 | SoftHSM2 | ❌ (accepts the write, then fails every read of it) |
+| Other (`hsm_model = "other"`) | ❌ (uses the SoftHSM2 profile) |
 | Crypt2Pay | ❌ (`CKR_ATTRIBUTE_TYPE_INVALID`) |
 | Idemia SPHERE | ❌ |
 | AWS CloudHSM | ❌ (`CKR_ATTRIBUTE_TYPE_INVALID`) |
