@@ -268,7 +268,7 @@ After a KMIP `Re-Key` (or `Re-Key Key Pair`), keep using the `--external-key-id`
 For a key bound to Azure, the KMS also:
 
 - gives the replacement key a UUID as its UID, which is valid as an external key identifier (`^[A-Za-z0-9-]{1,64}$`), whereas a `name@N` identifier is not. To reference the replacement key from a new Azure key version (`az keyvault key create --external-key-id <new-kms-key-uid>`), first grant the Managed HSM identity access to it, as in [Grant the Managed HSM identity access rights on the KMS](#grant-the-managed-hsm-identity-access-rights-on-the-kms): grants are not copied to the replacement key, and without them `az keyvault key create` fails with a `KeyNotFound`-type error;
-- refuses to destroy a bound key that was not explicitly revoked (`ckms sym keys revoke -k <old-kms-key-uid> "rotated"`), because destroying it makes every Azure request for it fail with `KeyNotFound`.
+- refuses to destroy a bound key that was not explicitly revoked (`ckms sym keys revoke -k <old-kms-key-uid> "rotated"`), because data that Azure wrapped under it can no longer be unwrapped once it is destroyed.
 
 ## Testing the integration
 

@@ -3,7 +3,7 @@
 ### Azure EKM
 
 - Mark keys bound to Azure EKM with the protected `_azure_ekm` system tag, set on `/metadata`, `/wrapkey` and `/unwrapkey` and carried to rotated keys. Keys that already hold a `*.managedhsmclient.azure.net` grant are recognised without any migration ([#1540](https://github.com/Cosmian/kms/issues/1540))
-- Refuse to destroy an Azure EKM key that was not explicitly revoked, since destroying it makes every Azure request for it fail with `KeyNotFound`. Revoking a key retired by rotation now records its revocation reason, which lifts the refusal
+- Refuse to destroy an Azure EKM key that was not explicitly revoked, since data that Azure wrapped under it can no longer be unwrapped once it is destroyed. Revoking a key retired by rotation now records its revocation reason, which lifts the refusal
 - Document the Azure EKM rotation behaviour (replacement key identifiers, access grants and destruction) in the Azure EKM guide
 
 ## Bug Fixes

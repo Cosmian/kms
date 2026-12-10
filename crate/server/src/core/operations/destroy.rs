@@ -169,8 +169,8 @@ pub(crate) async fn recursively_destroy_object(
             return Err(KmsError::Kmip21Error(
                 ErrorReason::Permission_Denied,
                 format!(
-                    "Destroy: key {} is bound to Azure EKM; revoke it explicitly once its \
-                     Managed HSM key reference is removed",
+                    "Destroy: key {} is bound to Azure EKM; revoke it explicitly once no Azure \
+                     data is wrapped under it",
                     owm.id()
                 ),
             ));
