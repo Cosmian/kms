@@ -10,7 +10,7 @@ use cosmian_kmip::kmip_2_1::{
 };
 use serde_json::Value;
 use strum::{EnumIter, EnumString, IntoEnumIterator};
-use time::{OffsetDateTime, format_description};
+use time::OffsetDateTime;
 
 use crate::{
     error::UtilsError,
@@ -638,20 +638,21 @@ pub fn parse_selected_attributes_flatten(
     Ok(results)
 }
 
+/// Parse a Unix timestamp in seconds, the format the CLI and the Web UI both send.
+fn unix_seconds_to_date(value: &str) -> Result<OffsetDateTime, UtilsError> {
+    let secs = value
+        .trim()
+        .parse::<i64>()
+        .map_err(|e| UtilsError::Default(format!("invalid Unix timestamp '{value}': {e}")))?;
+    OffsetDateTime::from_unix_timestamp(secs).map_err(|e| UtilsError::Default(e.to_string()))
+}
+
 pub fn build_selected_attribute(
     attribute_name: &str,
     attribute_value: String,
 ) -> Result<Attribute, UtilsError> {
     let attribute = match attribute_name {
-        "activation_date" => {
-            let format = format_description::parse_borrowed::<2>(
-                "[year]-[month]-[day]T[hour]:[minute]:[second]Z",
-            )
-            .map_err(|e| UtilsError::Default(e.to_string()))?;
-            let activation_date = OffsetDateTime::parse(&attribute_value, &format)
-                .map_err(|e| UtilsError::Default(e.to_string()))?;
-            Attribute::ActivationDate(activation_date)
-        }
+        "activation_date" => Attribute::ActivationDate(unix_seconds_to_date(&attribute_value)?),
         "cryptographic_algorithm" => {
             let cryptographic_algorithm =
                 CryptographicAlgorithm::from_str(attribute_value.as_str())
@@ -732,15 +733,7 @@ pub fn build_selected_attribute(
                 .map_err(|e| UtilsError::Default(e.to_string()))?;
             Attribute::RotateAutomatic(v)
         }
-        "deactivation_date" => {
-            let format = format_description::parse_borrowed::<2>(
-                "[year]-[month]-[day]T[hour]:[minute]:[second]Z",
-            )
-            .map_err(|e| UtilsError::Default(e.to_string()))?;
-            let deactivation_date = OffsetDateTime::parse(&attribute_value, &format)
-                .map_err(|e| UtilsError::Default(e.to_string()))?;
-            Attribute::DeactivationDate(deactivation_date)
-        }
+        "deactivation_date" => Attribute::DeactivationDate(unix_seconds_to_date(&attribute_value)?),
         "description" => Attribute::Description(attribute_value),
         "comment" => Attribute::Comment(attribute_value),
         "contact_information" => Attribute::ContactInformation(attribute_value),
@@ -870,5 +863,20 @@ mod tests {
             result.contains_key("Tag"),
             "Tag field should still be present"
         );
+    }
+}
+
+#[cfg(test)]
+mod date_tests {
+    use super::*;
+
+    #[test]
+    fn dates_are_unix_seconds() {
+        for name in ["activation_date", "deactivation_date"] {
+            build_selected_attribute(name, "1893456000".to_owned())
+                .expect("Unix seconds must parse");
+            build_selected_attribute(name, "2030-01-01T00:00:00Z".to_owned())
+                .expect_err("ISO strings are not accepted");
+        }
     }
 }
