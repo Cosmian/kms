@@ -2,6 +2,7 @@ import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Spac
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
+import { applyRotationPolicy } from "../../utils/rotationPolicy";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
@@ -59,22 +60,8 @@ const SymKeyCreateForm: React.FC = () => {
                 const result: CreateResponse = await wasm.parse_create_ttlv_response(result_str);
                 const keyId = result.UniqueIdentifier;
 
-                // Apply rotation policy if any fields were provided
-                if (values.enrollKeyset || values.rotateInterval !== undefined || values.rotateOffset !== undefined) {
-                    if (values.rotateInterval !== undefined) {
-                        const req = wasm.set_rotate_interval_ttlv_request(keyId, BigInt(values.rotateInterval));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.rotateOffset !== undefined) {
-                        const req = wasm.set_rotate_offset_ttlv_request(keyId, BigInt(values.rotateOffset));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.enrollKeyset) {
-                        // rotation name must equal the key ID for SQL-backed keys
-                        const req = wasm.set_rotate_name_ttlv_request(keyId, keyId);
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                }
+                // Apply the rotation policy; a failure destroys the new key(s)
+                await applyRotationPolicy(keyId, values, serverUrl);
 
                 return t("symKeysCreate.success", { keyId });
             }

@@ -8,6 +8,7 @@
 - `GetAttributes` on an HSM key (`hsm::…`) now returns the read-only vendor attribute `hsm-label`: the raw PKCS#11 `CKA_LABEL` as stored on the token (UTF-8 text, or lowercase hex when the label is not UTF-8). It is not copied to the next generation by `ReKey`, and `ckms attributes get --id hsm::…` lists it.
 
 ### Web UI
+- The Locate "Details" dialog of an HSM key shows the raw `CKA_LABEL` as a copyable "HSM label (CKA_LABEL)" line (English, French and Chinese) and lists the key's tags, which `GetAttributes` omits unless requested. The keyset (`RotateName`, `RotateGeneration`), rotation schedule and validity dates decoded from the label stay in the attribute list.
 - Add optional Activation Date and Deactivation Date pickers to the create forms of symmetric, RSA, EC, PQC, PGP and FPE keys, Covercrypt master and user keys, secret data and opaque objects, matching the new `ckms` creation options.
 
 ## Bug Fixes
@@ -21,6 +22,9 @@
 - Each generation created by the auto-rotation scheduler is now dated from its rotation (`Offset` = the key's Rotate Offset, 0 when unset; KMIP 2.1 Re-key / Re-key Key Pair / Re-certify): Activation Date = now + Offset, and, for a key with an Activation Date, Process Start, Protect Stop and Deactivation Dates shifted by as much. Before, every generation inherited the first key's Deactivation Date, so once it had elapsed every new generation was born Deactivated. HSM keys are unchanged (they stamp their own dates).
 - **Behaviour change:** the Rotate Offset (`ckms ... set-rotation-policy --offset`) is the Offset of every automatic re-key (KMIP 2.1 §4.54), kept by each generation, instead of a delay of the first rotation: the schedule is `Initial Date + Rotate Interval` (§4.51). **Upgrade action:** a key armed with an offset > 0 now gets a Pre-Active replacement for that many seconds, and its keyset has no usable key meanwhile (the old key is deactivated and its Name moves to the replacement); unset the offset to keep a keyset in continuous use. An Offset that moves a date out of the supported range now fails the re-key with an error instead of panicking.
 - A Pre-Active key with an Activation Date and a rotation policy is now picked up by the scheduler once its Activation Date has passed. Before, only Active keys were selected, and a Pre-Active key becomes Active lazily, on access, so a key nobody used was never rotated. An HSM keyset head whose Activation Date (`CKA_START_DATE`) is still ahead is not rotated.
+
+### Web UI
+- The symmetric, RSA, EC and PQC key creation forms no longer fail with "Cannot convert null to a BigInt" when the rotation interval or offset field was cleared, and destroy the key (pair) they just created when applying its rotation policy fails, instead of leaving it behind.
 
 ### Server
 - A missing HSM object (for example a `key_encryption_key` that does not exist on the token) now fails with `Item_Not_Found` (HTTP 422) and a message naming the missing `CKA_ID` / `CKA_LABEL`, and the server key encryption key when it is that key, instead of an HTTP 500 "Object not found".

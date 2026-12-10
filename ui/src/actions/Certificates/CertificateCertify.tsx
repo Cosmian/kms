@@ -89,11 +89,11 @@ const CertificateCertifyForm: React.FC = () => {
                         const req = wasm.set_rotate_name_ttlv_request(newCertId, newCertId);
                         await sendKmipRequest(req, serverUrl);
                     }
-                    if (values.enrollKeyset && values.rotateInterval !== undefined) {
+                    if (values.enrollKeyset && values.rotateInterval != null) {
                         const req = wasm.set_rotate_interval_ttlv_request(newCertId, BigInt(values.rotateInterval));
                         await sendKmipRequest(req, serverUrl);
                     }
-                    if (values.enrollKeyset && values.rotateOffset !== undefined) {
+                    if (values.enrollKeyset && values.rotateOffset != null) {
                         const req = wasm.set_rotate_offset_ttlv_request(newCertId, BigInt(values.rotateOffset));
                         await sendKmipRequest(req, serverUrl);
                     }
@@ -123,11 +123,11 @@ const CertificateCertifyForm: React.FC = () => {
                     const req = wasm.set_rotate_name_ttlv_request(newCertId, newCertId);
                     await sendKmipRequest(req, serverUrl);
                 }
-                if (values.enrollKeyset && values.rotateInterval !== undefined) {
+                if (values.enrollKeyset && values.rotateInterval != null) {
                     const req = wasm.set_rotate_interval_ttlv_request(newCertId, BigInt(values.rotateInterval));
                     await sendKmipRequest(req, serverUrl);
                 }
-                if (values.enrollKeyset && values.rotateOffset !== undefined) {
+                if (values.enrollKeyset && values.rotateOffset != null) {
                     const req = wasm.set_rotate_offset_ttlv_request(newCertId, BigInt(values.rotateOffset));
                     await sendKmipRequest(req, serverUrl);
                 }

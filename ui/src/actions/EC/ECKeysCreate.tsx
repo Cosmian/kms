@@ -2,6 +2,7 @@ import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Spac
 import React, { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
+import { applyRotationPolicy } from "../../utils/rotationPolicy";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
@@ -56,22 +57,8 @@ const ECKeyCreateForm: React.FC = () => {
                 const result: CreateKeyPairResponse = await wasm.parse_create_keypair_ttlv_response(result_str);
                 const skId = result.PrivateKeyUniqueIdentifier;
 
-                // Apply rotation policy on the private key (keyset anchor)
-                if (values.enrollKeyset || values.rotateInterval !== undefined || values.rotateOffset !== undefined) {
-                    if (values.rotateInterval !== undefined) {
-                        const req = wasm.set_rotate_interval_ttlv_request(skId, BigInt(values.rotateInterval));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.rotateOffset !== undefined) {
-                        const req = wasm.set_rotate_offset_ttlv_request(skId, BigInt(values.rotateOffset));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.enrollKeyset) {
-                        // rotation name must equal the private key ID
-                        const req = wasm.set_rotate_name_ttlv_request(skId, skId);
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                }
+                // Apply the rotation policy; a failure destroys the new key(s)
+                await applyRotationPolicy(skId, values, serverUrl, [skId, result.PublicKeyUniqueIdentifier]);
 
                 return t("ecKeysCreate.success", {
                     privateKeyId: skId,

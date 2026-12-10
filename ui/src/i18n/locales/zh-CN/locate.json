@@ -39,6 +39,7 @@
     "details": "详情",
     "attributesFor": "{{id}} 的属性",
     "attributes": "属性",
+    "hsmLabel": "HSM 标签 (CKA_LABEL)",
     "close": "关闭",
     "noAttributesFound": "未找到属性。",
     "objectsLocated_one": "已定位 {{count}} 个对象。",
