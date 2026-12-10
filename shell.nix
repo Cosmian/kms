@@ -206,7 +206,10 @@ pkgs.mkShell {
   # Nginx PKCS#11 TLS test: nginx terminates TLS with a key held by the KMS through pkcs11-provider
   ++ pkgs.lib.optionals withNginx [ pkgs.nginx ]
   # stunnel PKCS#11 TLS test: stunnel terminates TLS with a key held by the KMS through pkcs11-provider
-  ++ pkgs.lib.optionals withStunnel [ pkgs.stunnel ]
+  # (gdb, Linux only, prints the backtrace of a stunnel crash from test_stunnel.sh)
+  ++ pkgs.lib.optionals withStunnel (
+    [ pkgs.stunnel ] ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.gdb ]
+  )
   # HAProxy PKCS#11 TLS test: HAProxy terminates TLS with a key held by the KMS through pkcs11-provider
   # (built with nixpkgs' OpenSSL like nginx and stunnel: the default quictls build has the soname libssl.so.81.3, so the
   # libssl.so.3 that libcosmian_pkcs11.so needs would be loaded from OpenSSL 3.6.5 on top of the provider's libcrypto 3.3.2
