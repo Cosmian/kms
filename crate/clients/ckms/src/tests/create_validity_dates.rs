@@ -514,6 +514,34 @@ async fn test_out_of_range_validity_date_is_rejected() -> CosmianResult<()> {
     Ok(())
 }
 
+/// A deactivation date that is not after the activation date is refused before any request.
+#[tokio::test]
+async fn test_deactivation_not_after_activation_is_rejected() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let t = (now()? + ONE_DAY).to_string();
+
+    for deactivation in [t.clone(), (now()? + ONE_DAY / 2).to_string()] {
+        let stderr = run_ckms_expect_error(
+            &conf,
+            &[
+                "sym",
+                "keys",
+                "create",
+                "--activation-date",
+                &t,
+                "--deactivation-date",
+                &deactivation,
+            ],
+        )?;
+        assert!(
+            stderr.contains("must be after the activation date"),
+            "{stderr}"
+        );
+    }
+    Ok(())
+}
+
 /// `attributes modify` replaces an existing deactivation date; once past, the key is refused.
 #[tokio::test]
 async fn test_attributes_modify_deactivation_date() -> CosmianResult<()> {
