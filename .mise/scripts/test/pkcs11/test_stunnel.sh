@@ -102,6 +102,15 @@ awk '{print} /^providers = provider_sect$/ {print "ssl_conf = ssl_sect"}' "${OPE
 mv "${OPENSSL_CONF_FILE}.tmp" "${OPENSSL_CONF_FILE}"
 printf '\n[ssl_sect]\nsystem_default = system_default_sect\n\n[system_default_sect]\nSignatureAlgorithms = RSA+SHA256\n' >>"${OPENSSL_CONF_FILE}"
 
+# Print recent logs when stunnel fails or exits unexpectedly.
+dump_stunnel_diagnostics() {
+  cat "${STUNNEL_DIR}/stdout.log" "${STUNNEL_DIR}/stunnel.log" >&2 || true
+  echo "--- pkcs11-provider log (tail)" >&2
+  grep -v "decoder.c\|store.c\|ctx_status" "${STUNNEL_DIR}/provider.log" | tail -n 80 >&2 || true
+  echo "--- libcosmian_pkcs11 log (tail)" >&2
+  tail -n 80 "${STUNNEL_DIR}/cosmian-pkcs11.log" >&2 || true
+}
+
 STUNNEL_PORT="$(kms_pick_free_port)"
 STUNNEL_CONF_FILE="${STUNNEL_DIR}/stunnel.conf"
 cat >"${STUNNEL_CONF_FILE}" <<EOF
@@ -120,13 +129,13 @@ EOF
 
 # stunnel runs against its own OpenSSL 3: drop the shell's OpenSSL library/module paths (they take
 # precedence over its RUNPATH) and give it only the pkcs11-provider configuration.
-PKCS11_PROVIDER_DEBUG="file:${STUNNEL_DIR}/provider.log" COSMIAN_PKCS11_LOGGING_LEVEL=warn \
+PKCS11_PROVIDER_DEBUG="file:${STUNNEL_DIR}/provider.log,level=5" \
+  COSMIAN_PKCS11_LOGGING_FOLDER="${STUNNEL_DIR}" COSMIAN_PKCS11_LOGGING_LEVEL=debug \
   env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH -u LD_PRELOAD -u OPENSSL_MODULES OPENSSL_CONF="${OPENSSL_CONF_FILE}" \
   stunnel "${STUNNEL_CONF_FILE}" >"${STUNNEL_DIR}/stdout.log" 2>&1 &
 STUNNEL_PID=$!
 wait_for_port 127.0.0.1 "${STUNNEL_PORT}" 30 || {
-  cat "${STUNNEL_DIR}/stdout.log" "${STUNNEL_DIR}/stunnel.log" >&2 || true
-  grep -v "decoder.c\|store.c\|ctx_status" "${STUNNEL_DIR}/provider.log" | head -n 40 >&2 || true
+  dump_stunnel_diagnostics
   exit 1
 }
 
@@ -155,8 +164,7 @@ fi
 stunnel_state="$(ps -o stat= -p "${STUNNEL_PID}" 2>/dev/null || true)"
 if [ -z "${stunnel_state}" ] || [[ "${stunnel_state}" == *Z* ]]; then
   echo "ERROR: stunnel terminated while handling the failed handshake with the KMS stopped" >&2
-  cat "${STUNNEL_DIR}/stdout.log" "${STUNNEL_DIR}/stunnel.log" >&2 || true
-  grep -v "decoder.c\|store.c\|ctx_status" "${STUNNEL_DIR}/provider.log" | head -n 40 >&2 || true
+  dump_stunnel_diagnostics
   exit 1
 fi
 echo "OK: with the KMS stopped, the TLS handshake fails."
