@@ -849,6 +849,7 @@ Crate path: `crate/server`
 | `trace` | `SetAttribute: disabling rotation schedule on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `id` | - |
 | `trace` | `SetAttribute: writing a {days}-day rotation schedule on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `days`, `id` | - |
 | `warn` | `Locate: failed to persist transition of object {uid} to {target}: {e}` | `src/core/operations/locate.rs` | `uid`, `target`, `e` | - |
+| `warn` | `Azure EKM: failed to stamp {AZURE_EKM_SYSTEM_TAG} on '{key_name}': {e}` | `src/routes/azure_ekm/mod.rs` | `AZURE_EKM_SYSTEM_TAG`, `key_name`, `e` | - |
 
 ### `cosmian_kms_server_database`
 

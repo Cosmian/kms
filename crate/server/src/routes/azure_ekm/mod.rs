@@ -8,12 +8,20 @@ use actix_web::{
     post,
     web::{self, Data, Json, JsonConfig, Path, Query},
 };
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::kmip_2_1::extra::tagging::{
+        SYSTEM_TAG_AZURE_EKM as AZURE_EKM_SYSTEM_TAG_KMIP, SYSTEM_TAG_PUBLIC_KEY,
+    },
+    cosmian_kms_interfaces::AtomicOperation,
+};
 use cosmian_logger::{info, trace, warn};
 use serde::Deserialize;
 
 use crate::{
     core::KMS,
-    middlewares::{AuditMiddleware, ensure_auth_middleware, tls_auth_fn},
+    error::KmsError,
+    middlewares::{AuditMiddleware, UserId, ensure_auth_middleware, tls_auth_fn},
+    result::KResult,
     routes::azure_ekm::{
         error::AzureEkmErrorReply,
         handlers::{get_key_metadata_handler, unwrap_key_handler, wrap_key_handler},
@@ -27,6 +35,91 @@ use crate::{
 pub(crate) mod error;
 pub(crate) mod handlers;
 pub(crate) mod models;
+
+/// System tag stamped on keys bound to Azure Managed HSM EKM.
+pub(crate) const AZURE_EKM_SYSTEM_TAG: &str = AZURE_EKM_SYSTEM_TAG_KMIP;
+/// Managed HSM mTLS client-certificate Subject CN suffix (public Azure regions).
+const AZURE_MHSM_CLIENT_CN_SUFFIX: &str = ".managedhsmclient.azure.net";
+
+impl KMS {
+    /// Stamp the registered key and the generation that served the request. After a Re-Key
+    /// Azure's data sits in a successor, which holds no Managed HSM grant and, when it was
+    /// rotated before the tag existed, no tag either.
+    pub(crate) async fn stamp_azure_ekm_lineage_best_effort(&self, registered: &str, served: &str) {
+        self.stamp_azure_ekm_tag_best_effort(registered).await;
+        if served != registered {
+            self.stamp_azure_ekm_tag_best_effort(served).await;
+        }
+    }
+
+    /// Ensure `key_name` carries [`AZURE_EKM_SYSTEM_TAG`] in the database tags set,
+    /// logging a warning rather than failing a live EKM call on transient DB errors.
+    async fn stamp_azure_ekm_tag_best_effort(&self, key_name: &str) {
+        if let Err(e) = self.stamp_azure_ekm_tag(key_name).await {
+            warn!("Azure EKM: failed to stamp {AZURE_EKM_SYSTEM_TAG} on '{key_name}': {e}");
+        }
+    }
+
+    async fn stamp_azure_ekm_tag(&self, key_name: &str) -> KResult<()> {
+        // Match `is_azure_ekm_key`: tags live on the private key of an RSA pair.
+        let key_name = key_name
+            .strip_suffix(SYSTEM_TAG_PUBLIC_KEY)
+            .unwrap_or(key_name);
+        let mut tags = self.database.retrieve_tags(key_name).await?;
+        if !tags.insert(AZURE_EKM_SYSTEM_TAG.to_owned()) {
+            return Ok(());
+        }
+        let Some(owm) = self.database.retrieve_object_arc(key_name).await? else {
+            return Ok(());
+        };
+        let owner = UserId::from(owm.owner());
+        let op = match owm.version() {
+            Some(version) => AtomicOperation::UpdateObjectIfVersion((
+                owm.id().to_owned(),
+                owm.object().clone(),
+                owm.attributes().clone(),
+                Some(tags),
+                version,
+            )),
+            None => AtomicOperation::UpdateObject((
+                owm.id().to_owned(),
+                owm.object().clone(),
+                owm.attributes().clone(),
+                Some(tags),
+            )),
+        };
+        match self
+            .database
+            .atomic(&owner, &[op])
+            .await
+            .map_err(KmsError::from)
+        {
+            Ok(_) | Err(KmsError::Conflict(_)) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Return `true` when `uid` is bound to Azure EKM (via [`AZURE_EKM_SYSTEM_TAG`] or a
+    /// pre-existing `*.managedhsmclient.azure.net` mTLS ACL grant).
+    pub(crate) async fn is_azure_ekm_key(&self, uid: &str) -> KResult<bool> {
+        // Tags and Managed HSM grants live on the private key of an RSA pair.
+        let uid = uid.strip_suffix(SYSTEM_TAG_PUBLIC_KEY).unwrap_or(uid);
+        if self
+            .database
+            .retrieve_tags(uid)
+            .await?
+            .contains(AZURE_EKM_SYSTEM_TAG)
+        {
+            return Ok(true);
+        }
+        Ok(self
+            .database
+            .list_object_operations_granted(uid)
+            .await?
+            .keys()
+            .any(|grantee| grantee.ends_with(AZURE_MHSM_CLIENT_CN_SUFFIX)))
+    }
+}
 
 /// List of API versions supported by this implementation
 pub(crate) const SUPPORTED_API_VERSIONS: [&str; 1] = [
@@ -42,7 +135,7 @@ fn validate_api_version(version: &str) -> Result<(), AzureEkmErrorReply> {
     Ok(())
 }
 
-fn validate_key_name(key_name: &str) -> Result<(), AzureEkmErrorReply> {
+pub(crate) fn validate_key_name(key_name: &str) -> Result<(), AzureEkmErrorReply> {
     if key_name.is_empty() || key_name.len() > 64 {
         return Err(AzureEkmErrorReply::invalid_request(
             "Key name length must be between 1 and 64 characters",

@@ -28,6 +28,7 @@ use crate::{
     middlewares::UserId,
     result::KResult,
     routes::azure_ekm::{
+        error::AzureEkmErrorReply,
         handlers::{get_key_metadata_handler, unwrap_key_handler, wrap_key_handler},
         models::{RequestContext, UnwrapKeyRequest, WrapAlgorithm, WrapKeyRequest},
     },
@@ -946,5 +947,352 @@ async fn test_metadata_follows_rekey_rsa_key_pair() -> KResult<()> {
     let new_generation = metadata_modulus(new_private_id, owner).await?;
     assert_ne!(after, before, "the modulus must be the rotated key's");
     assert_eq!(after, new_generation);
+    Ok(())
+}
+
+/// Wrap `value` (base64url) with the KEK `key` as `user`; returns the wrapped base64url value.
+async fn ekm_wrap(
+    kms: &KMS,
+    user: &UserId,
+    key: &str,
+    alg: &WrapAlgorithm,
+    value: &str,
+) -> Result<String, AzureEkmErrorReply> {
+    let request = WrapKeyRequest {
+        request_context: RequestContext {
+            request_id: Some("test-ekm-wrap".to_owned()),
+            correlation_id: "test-ekm-wrap-corr".to_owned(),
+            pool_name: "test-pool".to_owned(),
+        },
+        alg: alg.clone(),
+        value: value.to_owned(),
+    };
+    wrap_key_handler(kms, key, user, request)
+        .await
+        .map(|response| response.value)
+}
+
+/// Unwrap `value` (base64url) with the KEK `key` as `user`; returns the DEK base64url value.
+async fn ekm_unwrap(
+    kms: &KMS,
+    user: &UserId,
+    key: &str,
+    alg: &WrapAlgorithm,
+    value: &str,
+) -> Result<String, AzureEkmErrorReply> {
+    let request = UnwrapKeyRequest {
+        request_context: RequestContext {
+            request_id: Some("test-ekm-unwrap".to_owned()),
+            correlation_id: "test-ekm-unwrap-corr".to_owned(),
+            pool_name: "test-pool".to_owned(),
+        },
+        alg: alg.clone(),
+        value: value.to_owned(),
+    };
+    unwrap_key_handler(kms, key, user, request)
+        .await
+        .map(|response| response.value)
+}
+
+#[tokio::test]
+async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
+    use cosmian_kms_access::access::Access;
+    use cosmian_kms_client_utils::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_attributes::Attribute,
+        kmip_operations::{Destroy, SetAttribute},
+        kmip_types::RotateName,
+    };
+
+    use crate::{
+        core::operations::{rekey, rekey_keypair},
+        routes::azure_ekm::{AZURE_EKM_SYSTEM_TAG, validate_key_name},
+    };
+
+    log_init(option_env!("RUST_LOG"));
+    let kms = test_kms().await?;
+    let owner = UserId::from("ekm_owner");
+
+    // 1. AES named keyset bound via /metadata: gen-1 and gen-2 must be Azure-valid (no '@')
+    //    and keep resolving via `name@latest` while inheriting `_azure_ekm`. Sensitive KEKs
+    //    must work: EKM never exports key material.
+    let aes_keyset = "ekm-aes-keyset";
+    kms.create(
+        symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            true,
+            None,
+        )?,
+        &owner,
+    )
+    .await?;
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
+            new_attribute: Attribute::RotateName(RotateName::text(aes_keyset)),
+        },
+        &owner,
+    )
+    .await?;
+
+    let meta_resp = get_key_metadata_handler(
+        aes_keyset.to_owned(),
+        owner.clone(),
+        Data::from(Arc::clone(&kms)),
+    )
+    .await?;
+    assert!(meta_resp.status().is_success());
+    assert!(
+        kms.database
+            .retrieve_tags(aes_keyset)
+            .await?
+            .contains(AZURE_EKM_SYSTEM_TAG)
+    );
+    let mhsm = "contoso.managedhsmclient.azure.net";
+    kms.grant_access(
+        &Access {
+            unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
+            user_id: mhsm.to_owned(),
+            operation_types: vec![KmipOperation::Get, KmipOperation::Encrypt],
+        },
+        &owner,
+    )
+    .await?;
+    // Managed HSM (granted `get` only through the grant above) wraps and unwraps with it.
+    let mhsm_user = UserId::from(mhsm);
+    let dek = URL_SAFE_NO_PAD.encode(b"0123456789abcdef");
+    let wrapped = ekm_wrap(&kms, &mhsm_user, aes_keyset, &WrapAlgorithm::A256KWP, &dek)
+        .await
+        .expect("a sensitive AES KEK wraps");
+    assert_eq!(
+        ekm_unwrap(
+            &kms,
+            &mhsm_user,
+            aes_keyset,
+            &WrapAlgorithm::A256KWP,
+            &wrapped
+        )
+        .await
+        .expect("a sensitive AES KEK unwraps"),
+        dek
+    );
+    let gen1 = Box::pin(rekey(
+        &kms,
+        ReKey {
+            unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
+            offset: None,
+            attributes: None,
+            protection_storage_masks: None,
+        },
+        &owner,
+    ))
+    .await?
+    .unique_identifier
+    .to_string();
+    assert!(validate_key_name(&gen1).is_ok(), "gen1='{gen1}'");
+    assert!(
+        kms.database
+            .retrieve_tags(&gen1)
+            .await?
+            .contains(AZURE_EKM_SYSTEM_TAG)
+    );
+
+    let gen2 = Box::pin(rekey(
+        &kms,
+        ReKey {
+            unique_identifier: Some(UniqueIdentifier::TextString(format!("{aes_keyset}@latest"))),
+            offset: None,
+            attributes: None,
+            protection_storage_masks: None,
+        },
+        &owner,
+    ))
+    .await?
+    .unique_identifier
+    .to_string();
+    assert!(validate_key_name(&gen2).is_ok(), "gen2='{gen2}'");
+    assert!(
+        kms.database
+            .retrieve_tags(&gen2)
+            .await?
+            .contains(AZURE_EKM_SYSTEM_TAG)
+    );
+
+    // 1b. The rotation-retired gen-0 cannot be destroyed until it is explicitly revoked.
+    let destroy_gen0 = || Destroy {
+        unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
+        remove: false,
+        cascade: false,
+        expected_object_type: None,
+    };
+    let err = Box::pin(kms.destroy(destroy_gen0(), &owner))
+        .await
+        .expect_err("a retired Azure EKM key must not be destroyed unrevoked");
+    assert!(err.to_string().contains("bound to Azure EKM"), "{err}");
+    Box::pin(kms.revoke(
+        Revoke {
+            unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
+            revocation_reason: RevocationReason {
+                revocation_reason_code: RevocationReasonCode::CessationOfOperation,
+                revocation_message: None,
+            },
+            compromise_occurrence_date: None,
+            cascade: false,
+        },
+        &owner,
+    ))
+    .await?;
+    Box::pin(kms.destroy(destroy_gen0(), &owner)).await?;
+
+    // 2. Idle legacy RSA keyset identified only by a `*.managedhsmclient.azure.net` grant
+    //    (before any post-upgrade /metadata call) also mints an Azure-valid private-key UID.
+    let rsa_keyset = "ekm-rsa-keyset";
+    kms.create_key_pair(
+        create_rsa_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            Some(UniqueIdentifier::TextString(rsa_keyset.to_owned())),
+            EMPTY_TAGS,
+            2048,
+            true,
+            None,
+        )?,
+        &owner,
+    )
+    .await?;
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(UniqueIdentifier::TextString(rsa_keyset.to_owned())),
+            new_attribute: Attribute::RotateName(RotateName::text(rsa_keyset)),
+        },
+        &owner,
+    )
+    .await?;
+    kms.grant_access(
+        &Access {
+            unique_identifier: Some(UniqueIdentifier::TextString(rsa_keyset.to_owned())),
+            user_id: mhsm.to_owned(),
+            operation_types: vec![KmipOperation::Get, KmipOperation::Decrypt],
+        },
+        &owner,
+    )
+    .await?;
+
+    let rsa_gen1 = Box::pin(rekey_keypair(
+        &kms,
+        ReKeyKeyPair {
+            private_key_unique_identifier: Some(UniqueIdentifier::TextString(
+                rsa_keyset.to_owned(),
+            )),
+            ..ReKeyKeyPair::default()
+        },
+        &owner,
+    ))
+    .await?;
+    let new_sk_uid = rsa_gen1.private_key_unique_identifier.to_string();
+    let new_pk_uid = rsa_gen1.public_key_unique_identifier.to_string();
+    assert!(validate_key_name(&new_sk_uid).is_ok(), "sk='{new_sk_uid}'");
+    assert_eq!(new_pk_uid, format!("{new_sk_uid}_pk"));
+    assert!(
+        kms.database
+            .retrieve_tags(&new_sk_uid)
+            .await?
+            .contains(AZURE_EKM_SYSTEM_TAG)
+    );
+    // A sensitive RSA KEK, granted on the registered private key only, serves metadata, wrap and
+    // unwrap through that id with the newest key pair.
+    assert!(
+        get_key_metadata_handler(
+            rsa_keyset.to_owned(),
+            mhsm_user.clone(),
+            Data::from(Arc::clone(&kms)),
+        )
+        .await?
+        .status()
+        .is_success()
+    );
+    let wrapped = ekm_wrap(
+        &kms,
+        &mhsm_user,
+        rsa_keyset,
+        &WrapAlgorithm::RsaOaep256,
+        &dek,
+    )
+    .await
+    .expect("a sensitive RSA KEK wraps");
+    assert_eq!(
+        ekm_unwrap(
+            &kms,
+            &mhsm_user,
+            rsa_keyset,
+            &WrapAlgorithm::RsaOaep256,
+            &wrapped
+        )
+        .await
+        .expect("a sensitive RSA KEK unwraps"),
+        dek
+    );
+
+    // 3. A keyset rotated before the tag existed: the head `legacy@1` holds Azure's data
+    //    but has neither the tag nor a grant. Serving a request through the registered id
+    //    must mark it, so that its own rotation is Azure-valid.
+    let legacy = "ekm-legacy-keyset";
+    kms.create(
+        symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            Some(UniqueIdentifier::TextString(legacy.to_owned())),
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?,
+        &owner,
+    )
+    .await?;
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(UniqueIdentifier::TextString(legacy.to_owned())),
+            new_attribute: Attribute::RotateName(RotateName::text(legacy)),
+        },
+        &owner,
+    )
+    .await?;
+    let rekey_latest = || ReKey {
+        unique_identifier: Some(UniqueIdentifier::TextString(format!("{legacy}@latest"))),
+        offset: None,
+        attributes: None,
+        protection_storage_masks: None,
+    };
+    let legacy_head = Box::pin(rekey(&kms, rekey_latest(), &owner))
+        .await?
+        .unique_identifier
+        .to_string();
+    assert_eq!(legacy_head, format!("{legacy}@1"));
+    kms.grant_access(
+        &Access {
+            unique_identifier: Some(UniqueIdentifier::TextString(legacy.to_owned())),
+            user_id: mhsm.to_owned(),
+            operation_types: vec![KmipOperation::Get, KmipOperation::Encrypt],
+        },
+        &owner,
+    )
+    .await?;
+    ekm_wrap(&kms, &mhsm_user, legacy, &WrapAlgorithm::A256KWP, &dek)
+        .await
+        .expect("the registered id wraps with the head");
+    assert!(
+        kms.database
+            .retrieve_tags(&legacy_head)
+            .await?
+            .contains(AZURE_EKM_SYSTEM_TAG)
+    );
+    let next = Box::pin(rekey(&kms, rekey_latest(), &owner))
+        .await?
+        .unique_identifier
+        .to_string();
+    assert!(validate_key_name(&next).is_ok(), "next='{next}'");
     Ok(())
 }
