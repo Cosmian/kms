@@ -29,6 +29,8 @@ pub const SYSTEM_TAG_OPAQUE_OBJECT: &str = "_oo";
 pub const SYSTEM_TAG_PGP_KEY: &str = "_pgp";
 /// System tag automatically added by the KMS server to `CoverCrypt` user decryption keys
 pub const SYSTEM_TAG_COVER_CRYPT_USER_KEY: &str = "_uk";
+/// System tag stamped by the KMS server on keys bound to Azure Managed HSM EKM
+pub const SYSTEM_TAG_AZURE_EKM: &str = "_azure_ekm";
 /// Prefix of the system tag carrying an X.509 certificate serial number, as uppercase hex
 /// (same format as `openssl x509 -noout -serial`), e.g. `_serial=0A1B2C`.
 pub const SYSTEM_TAG_CERTIFICATE_SERIAL_PREFIX: &str = "_serial=";

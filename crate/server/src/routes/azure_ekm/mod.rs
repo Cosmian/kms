@@ -9,7 +9,9 @@ use actix_web::{
     web::{self, Data, Json, JsonConfig, Path, Query},
 };
 use cosmian_kms_server_database::reexport::{
-    cosmian_kmip::kmip_2_1::extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
+    cosmian_kmip::kmip_2_1::extra::tagging::{
+        SYSTEM_TAG_AZURE_EKM as AZURE_EKM_SYSTEM_TAG_KMIP, SYSTEM_TAG_PUBLIC_KEY,
+    },
     cosmian_kms_interfaces::AtomicOperation,
 };
 use cosmian_logger::{info, trace, warn};
@@ -35,7 +37,7 @@ pub(crate) mod handlers;
 pub(crate) mod models;
 
 /// System tag stamped on keys bound to Azure Managed HSM EKM.
-pub(crate) const AZURE_EKM_SYSTEM_TAG: &str = "_azure_ekm";
+pub(crate) const AZURE_EKM_SYSTEM_TAG: &str = AZURE_EKM_SYSTEM_TAG_KMIP;
 /// Managed HSM mTLS client-certificate Subject CN suffix (public Azure regions).
 const AZURE_MHSM_CLIENT_CN_SUFFIX: &str = ".managedhsmclient.azure.net";
 

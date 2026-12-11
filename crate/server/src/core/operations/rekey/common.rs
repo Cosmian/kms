@@ -18,6 +18,7 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
+            extra::tagging::SYSTEM_TAG_AZURE_EKM,
             kmip_attributes::Attributes,
             kmip_data_structures::KeyWrappingSpecification,
             kmip_objects::{Object, ObjectType},
@@ -45,7 +46,6 @@ use crate::{
     error::KmsError,
     middlewares::UserId,
     result::KResult,
-    routes::azure_ekm::AZURE_EKM_SYSTEM_TAG,
 };
 
 impl KMS {
@@ -555,7 +555,7 @@ pub(crate) async fn execute_rekey<T: RekeyOperation>(
             ObjectType::SymmetricKey | ObjectType::PrivateKey
         ) && kms.is_azure_ekm_key(&candidate.uid).await?
         {
-            replacement.tags.insert(AZURE_EKM_SYSTEM_TAG.to_owned());
+            replacement.tags.insert(SYSTEM_TAG_AZURE_EKM.to_owned());
         }
     }
     op.rewrap_new_objects(kms, user, &mut replacements, &wrap_specs)
