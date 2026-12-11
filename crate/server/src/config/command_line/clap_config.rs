@@ -1093,6 +1093,8 @@ mod tests {
 
     use cosmian_logger::debug;
 
+    use super::{ClapConfig, ZeroizingTomlValueOnDrop};
+
     #[test]
     fn config_toml_values_are_zeroized_on_drop() {
         let mut value: toml::Value = toml::from_str(
@@ -1108,8 +1110,6 @@ mod tests {
         assert_eq!(value["pin"].as_str(), Some(""));
         assert_eq!(value["nested"][0].as_str(), Some(""));
     }
-
-    use super::{ClapConfig, ZeroizingTomlValueOnDrop};
 
     /// The Windows installer ships `pkg/kms.toml` and the service loads it as is: it must
     /// deserialize on every OS, without unknown keys (a Windows-only cfg gate on a config
