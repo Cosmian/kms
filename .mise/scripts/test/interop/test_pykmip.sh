@@ -5,6 +5,8 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/../../common.sh"
 REPO_ROOT=$(get_repo_root "$SCRIPT_DIR")
+# shellcheck source=.mise/lib/kms_server.sh
+source "${REPO_ROOT}/.mise/lib/kms_server.sh"
 
 init_build_env "$@"
 setup_test_logging
@@ -80,15 +82,23 @@ fi
 pushd "$REPO_ROOT" >/dev/null
 cargo build --bin cosmian_kms ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"}
 
-KMS_PORT=9998
-KMIP_PORT=15696
+WORK_DIR=$(mktemp -d)
+KMS_PORT=$(kms_pick_free_port)
+KMIP_PORT=$(kms_pick_free_port)
 
-# Clean up any previous server on the same ports (HTTP and KMIP)
-free_port "$KMS_PORT"
-free_port "$KMIP_PORT"
+KMS_CONF_TMP="${WORK_DIR}/kms.toml"
+cp "$COSMIAN_KMS_CONF" "$KMS_CONF_TMP"
+set_toml_value "$KMS_CONF_TMP" port "$KMS_PORT"
+set_toml_value "$KMS_CONF_TMP" socket_server_port "$KMIP_PORT"
+set_toml_value "$KMS_CONF_TMP" kms_public_url "\"https://localhost:${KMS_PORT}\""
+
+PYKMIP_CONF_SRC="${PYKMIP_CONF:-$REPO_ROOT/.mise/scripts/pykmip/pykmip.conf}"
+PYKMIP_CONF="${WORK_DIR}/pykmip.conf"
+sed -E "s|^port=.*|port=${KMIP_PORT}|" "$PYKMIP_CONF_SRC" >"$PYKMIP_CONF"
+export PYKMIP_CONF
 
 # Start server
-RUST_LOG=${RUST_LOG:-warn} COSMIAN_KMS_CONF="$COSMIAN_KMS_CONF" \
+RUST_LOG=${RUST_LOG:-warn} COSMIAN_KMS_CONF="$KMS_CONF_TMP" \
   cargo run --bin cosmian_kms ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} &
 KMS_PID=$!
 
@@ -96,14 +106,15 @@ KMS_PID=$!
 # shellcheck disable=SC2317,SC2329
 cleanup() {
   set +e
-  if ps -p "$KMS_PID" >/dev/null 2>&1; then
-    kill "$KMS_PID" >/dev/null 2>&1 || true
+  if [ -n "${KMS_PID:-}" ] && ps -p "$KMS_PID" >/dev/null 2>&1; then
+    kill "$KMS_PID" 2>/dev/null || true
     # Give it a moment to stop
     sleep 1
     if ps -p "$KMS_PID" >/dev/null 2>&1; then
       kill -9 "$KMS_PID" >/dev/null 2>&1 || true
     fi
   fi
+  rm -rf "${WORK_DIR:-}"
 }
 trap cleanup EXIT INT TERM
 

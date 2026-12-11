@@ -11,7 +11,7 @@ source "${SCRIPT_DIR}/../../lib/common.sh"
 
 # Configuration
 DSM_SCRIPT=".mise/scripts/pykmip/synology_dsm_client.py"
-PYKMIP_CONF=".mise/scripts/pykmip/pykmip.conf"
+PYKMIP_CONF="${PYKMIP_CONF:-.mise/scripts/pykmip/pykmip.conf}"
 PYTHON_CMD="python" # Will use python from venv after activation
 
 check_prerequisites() {

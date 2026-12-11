@@ -15,6 +15,8 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/../../common.sh"
 REPO_ROOT=$(get_repo_root "$SCRIPT_DIR")
+# shellcheck source=.mise/lib/kms_server.sh
+source "${REPO_ROOT}/.mise/lib/kms_server.sh"
 
 init_build_env "$@"
 setup_test_logging
@@ -29,9 +31,15 @@ fi
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
 KMIP_GO_DIR="${REPO_ROOT}/.mise/scripts/kmip-go"
-KMS_CONF="${REPO_ROOT}/.mise/scripts/pykmip/kms.toml" # reuse pykmip config
-KMS_PORT=9998
-KMIP_PORT=15696
+KMS_CONF_SRC="${REPO_ROOT}/.mise/scripts/pykmip/kms.toml" # reuse pykmip config
+WORK_DIR=$(mktemp -d)
+KMS_CONF="${WORK_DIR}/kms.toml"
+KMS_PORT=$(kms_pick_free_port)
+KMIP_PORT=$(kms_pick_free_port)
+cp "${KMS_CONF_SRC}" "${KMS_CONF}"
+set_toml_value "${KMS_CONF}" port "${KMS_PORT}"
+set_toml_value "${KMS_CONF}" socket_server_port "${KMIP_PORT}"
+set_toml_value "${KMS_CONF}" kms_public_url "\"https://localhost:${KMS_PORT}\""
 
 # ── Prerequisites ──────────────────────────────────────────────────────────────
 require_cmd go "Go is required. Install with: mise use go@latest  OR  set WITH_GO=1 for nix-shell."
@@ -55,10 +63,6 @@ pushd "${REPO_ROOT}" >/dev/null
 cargo build --bin cosmian_kms "${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"}"
 popd >/dev/null
 
-# ── Free ports ────────────────────────────────────────────────────────────────
-free_port "${KMS_PORT}"
-free_port "${KMIP_PORT}"
-
 # ── Start KMS server ───────────────────────────────────────────────────────────
 print_status "Starting KMS server (HTTP=:${KMS_PORT} KMIP=:${KMIP_PORT})…"
 RUST_LOG="${RUST_LOG:-warn}" COSMIAN_KMS_CONF="${KMS_CONF}" \
@@ -68,14 +72,15 @@ KMS_PID=$!
 # shellcheck disable=SC2329
 cleanup() {
   set +e
-  if ps -p "${KMS_PID}" >/dev/null 2>&1; then
+  if [ -n "${KMS_PID:-}" ] && ps -p "${KMS_PID}" >/dev/null 2>&1; then
     print_status "Stopping KMS server (PID=${KMS_PID})…"
     kill "${KMS_PID}" 2>/dev/null || true
     sleep 1
-    if ! ps -p "${KMS_PID}" >/dev/null 2>&1; then
+    if ps -p "${KMS_PID}" >/dev/null 2>&1; then
       kill -9 "${KMS_PID}" 2>/dev/null || true
     fi
   fi
+  rm -rf "${WORK_DIR}"
 }
 trap cleanup EXIT INT TERM
 
@@ -89,8 +94,9 @@ fi
 # ── Run Go tests ───────────────────────────────────────────────────────────────
 print_header "Running KMIP Go compliance tests (ovh/kmip-go)"
 
-# Export repo root so helpers_test.go can locate certificates
+# Export repo root and dynamic KMIP port so helpers_test.go locates certs and server
 export KMIP_GO_REPO_ROOT="${REPO_ROOT}"
+export KMIP_SERVER_ADDR="127.0.0.1:${KMIP_PORT}"
 
 cd "${KMIP_GO_DIR}"
 go test -v -count=1 ./... -timeout 120s
