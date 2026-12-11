@@ -150,6 +150,7 @@ STUNNEL_CONF_FILE="${STUNNEL_DIR}/stunnel.conf"
 STUNNEL_BIN="$(command -v stunnel)"
 cat >"${STUNNEL_CONF_FILE}" <<EOF
 foreground = yes
+stack = 1048576
 pid =
 output = ${STUNNEL_DIR}/stunnel.log
 debug = info
