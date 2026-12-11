@@ -1,24 +1,27 @@
 use std::{borrow::Cow, collections::HashSet};
 
-use cosmian_kms_server_database::DbError;
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::State;
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kms_crypto::reexport::cosmian_cover_crypt::api::Covercrypt;
-use cosmian_kms_server_database::reexport::{
-    cosmian_kmip::{
-        kmip_0::kmip_types::{ErrorReason, SecretDataType},
-        kmip_2_1::{
-            extra::tagging::{SYSTEM_TAG_DSA, SYSTEM_TAG_SECRET_DATA},
-            kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
-            kmip_objects::{Object, SecretData},
-            kmip_operations::Create,
-            kmip_types::{CryptographicAlgorithm, KeyFormatType},
-            requests::create_symmetric_key_kmip_object,
+use cosmian_kms_server_database::{
+    DbError,
+    reexport::{
+        cosmian_kmip::{
+            kmip_0::kmip_types::{ErrorReason, SecretDataType},
+            kmip_2_1::{
+                extra::tagging::{SYSTEM_TAG_DSA, SYSTEM_TAG_SECRET_DATA},
+                kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
+                kmip_objects::{Object, SecretData},
+                kmip_operations::Create,
+                kmip_types::{CryptographicAlgorithm, KeyFormatType},
+                requests::create_symmetric_key_kmip_object,
+            },
+            time_normalize,
         },
+        cosmian_kms_crypto::crypto::symmetric::symmetric_ciphers::AES_256_GCM_KEY_LENGTH,
+        cosmian_kms_interfaces::{AtomicOperation, CryptoOracle, ObjectWithMetadata},
     },
-    cosmian_kms_crypto::crypto::symmetric::symmetric_ciphers::AES_256_GCM_KEY_LENGTH,
-    cosmian_kms_interfaces::{AtomicOperation, CryptoOracle},
 };
 use cosmian_logger::{debug, trace};
 use zeroize::Zeroizing;
@@ -36,22 +39,15 @@ use crate::{
 };
 
 impl KMS {
-    /// Apply `edit` to the DB tag set of `uid` with an optimistic, version-checked write, so a
-    /// concurrent writer (a REST tag edit, a feature stamping a `_` marker) is never erased by a
-    /// stale tag snapshot. The JSON tag copy in the attributes is kept in step.
-    ///
-    /// `edit` returns `true` when it changed the set; it may be called again after a conflict.
-    /// Returns the resulting tag set, or `None` when the object does not exist.
-    ///
-    /// # Errors
-    /// `KmsError::Conflict` when the object keeps changing concurrently; database errors.
-    pub(crate) async fn update_tags<F>(
+    /// Fallible variant of [`KMS::update_tags`] that receives each fresh `ObjectWithMetadata`
+    /// snapshot inside the CAS retry loop and can reject stale preconditions or return domain errors.
+    pub(crate) async fn try_update_tags<F>(
         &self,
         uid: &str,
         mut edit: F,
     ) -> KResult<Option<HashSet<String>>>
     where
-        F: FnMut(&mut HashSet<String>) -> bool,
+        F: FnMut(&ObjectWithMetadata, &mut HashSet<String>) -> KResult<bool>,
     {
         const MAX_ATTEMPTS: usize = 5;
         for _attempt in 0..MAX_ATTEMPTS {
@@ -59,14 +55,17 @@ impl KMS {
                 return Ok(None);
             };
             let mut tags = self.database.retrieve_tags(uid).await?;
-            if !edit(&mut tags) {
+            if !edit(&owm, &mut tags)? {
                 return Ok(Some(tags));
             }
+            let now = time_normalize()?;
             let mut attributes = owm.attributes().clone();
             attributes.set_tags(self.vendor_id(), &tags)?;
+            attributes.last_change_date = Some(now);
             let mut object = owm.object().clone();
             if let Ok(object_attributes) = object.attributes_mut() {
                 object_attributes.set_tags(self.vendor_id(), &tags)?;
+                object_attributes.last_change_date = Some(now);
             }
             let operation = match owm.version() {
                 Some(version) => AtomicOperation::UpdateObjectIfVersion((
@@ -92,6 +91,26 @@ impl KMS {
         Err(KmsError::Conflict(format!(
             "tags of object {uid} kept changing concurrently; retry the request"
         )))
+    }
+
+    /// Apply `edit` to the DB tag set of `uid` with an optimistic, version-checked write, so a
+    /// concurrent writer (a REST tag edit, a feature stamping a `_` marker) is never erased by a
+    /// stale tag snapshot. The JSON tag copy in the attributes is kept in step.
+    ///
+    /// `edit` returns `true` when it changed the set; it may be called again after a conflict.
+    /// Returns the resulting tag set, or `None` when the object does not exist.
+    ///
+    /// # Errors
+    /// `KmsError::Conflict` when the object keeps changing concurrently; database errors.
+    pub(crate) async fn update_tags<F>(
+        &self,
+        uid: &str,
+        mut edit: F,
+    ) -> KResult<Option<HashSet<String>>>
+    where
+        F: FnMut(&mut HashSet<String>) -> bool,
+    {
+        self.try_update_tags(uid, |_owm, tags| Ok(edit(tags))).await
     }
 
     fn allowed_dsa_key_sizes_bits() -> Vec<u32> {

@@ -1599,8 +1599,10 @@ async fn test_system_tag_boundary_and_attribute_isolation() -> KResult<()> {
     kms.update_tags(&uid, |tags| tags.insert("_azure_ekm".to_owned()))
         .await?;
 
-    // 4. KMIP Add/Modify/Set/DeleteAttribute must refuse `(vendor_id, "tag")`.
-    let tag_va = VendorAttribute {
+    // 4. KMIP Add/Modify/Set/DeleteAttribute must refuse `_`-prefixed tags and malformed
+    //    values, allow ordinary user tags while keeping the DB index in sync, preserve `_`
+    //    system markers, and reject users holding only a `Get` grant.
+    let forged_va = VendorAttribute {
         vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
         attribute_name: VENDOR_ATTR_TAG.to_owned(),
         attribute_value: VendorAttributeValue::TextString("[\"_forged\"]".to_owned()),
@@ -1609,34 +1611,52 @@ async fn test_system_tag_boundary_and_attribute_isolation() -> KResult<()> {
         .add_attribute(
             AddAttribute {
                 unique_identifier: created.unique_identifier.clone(),
-                new_attribute: Attribute::VendorAttribute(tag_va.clone()),
+                new_attribute: Attribute::VendorAttribute(forged_va.clone()),
             },
             &owner,
         )
         .await
-        .expect_err("AddAttribute must refuse the KMS tag vendor attribute");
+        .expect_err("AddAttribute must refuse `_`-prefixed tags");
     let _set_err = kms
         .set_attribute(
             SetAttribute {
                 unique_identifier: Some(created.unique_identifier.clone()),
-                new_attribute: Attribute::VendorAttribute(tag_va.clone()),
+                new_attribute: Attribute::VendorAttribute(forged_va.clone()),
             },
             &owner,
         )
         .await
-        .expect_err("SetAttribute must refuse the KMS tag vendor attribute");
+        .expect_err("SetAttribute must refuse `_`-prefixed tags");
     let _mod_err = kms
         .modify_attribute(
             ModifyAttribute {
                 unique_identifier: Some(created.unique_identifier.clone()),
                 current_attribute: None,
-                new_attribute: Attribute::VendorAttribute(tag_va),
+                new_attribute: Attribute::VendorAttribute(forged_va),
             },
             &owner,
         )
         .await
-        .expect_err("ModifyAttribute must refuse the KMS tag vendor attribute");
-    let _del_err = kms
+        .expect_err("ModifyAttribute must refuse `_`-prefixed tags");
+    let _del_sys_err = kms
+        .delete_attribute(
+            DeleteAttribute {
+                unique_identifier: Some(created.unique_identifier.clone()),
+                current_attribute: Some(Attribute::VendorAttribute(VendorAttribute {
+                    vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+                    attribute_name: VENDOR_ATTR_TAG.to_owned(),
+                    attribute_value: VendorAttributeValue::TextString(
+                        "[\"_azure_ekm\"]".to_owned(),
+                    ),
+                })),
+                attribute_references: None,
+            },
+            &owner,
+        )
+        .await
+        .expect_err("DeleteAttribute must refuse deleting `_` system tags");
+    // Deleting all user tags when none are set returns Attribute_Not_Found and preserves `_azure_ekm`.
+    let _del_empty_err = kms
         .delete_attribute(
             DeleteAttribute {
                 unique_identifier: Some(created.unique_identifier.clone()),
@@ -1651,7 +1671,121 @@ async fn test_system_tag_boundary_and_attribute_isolation() -> KResult<()> {
             &owner,
         )
         .await
-        .expect_err("DeleteAttribute must refuse the KMS tag vendor attribute");
+        .expect_err("DeleteAttribute with no user tags must fail without removing system tags");
+
+    // Ordinary user tags work across Add/Set/Modify/Delete and update the DB index.
+    let user_tag_va = |json: &str| {
+        Attribute::VendorAttribute(VendorAttribute {
+            vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+            attribute_name: VENDOR_ATTR_TAG.to_owned(),
+            attribute_value: VendorAttributeValue::TextString(json.to_owned()),
+        })
+    };
+    kms.add_attribute(
+        AddAttribute {
+            unique_identifier: created.unique_identifier.clone(),
+            new_attribute: user_tag_va("[\"payments\"]"),
+        },
+        &owner,
+    )
+    .await?;
+    let tags = kms.database.retrieve_tags(&uid).await?;
+    assert!(
+        tags.contains("payments")
+            && tags.contains("_azure_ekm")
+            && tags.contains(SYSTEM_TAG_SYMMETRIC_KEY)
+    );
+
+    // A user with only a `Get` grant must not be allowed to edit tags over KMIP.
+    let reader = UserId::from("tag_reader_only@example.com");
+    kms.grant_access(
+        &cosmian_kms_access::access::Access {
+            unique_identifier: Some(created.unique_identifier.clone()),
+            user_id: reader.to_string(),
+            operation_types: vec![
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::KmipOperation::Get,
+            ],
+        },
+        &owner,
+    )
+    .await?;
+    let _reader_err = kms
+        .set_attribute(
+            SetAttribute {
+                unique_identifier: Some(created.unique_identifier.clone()),
+                new_attribute: user_tag_va("[\"hijacked\"]"),
+            },
+            &reader,
+        )
+        .await
+        .expect_err("Get-only grantee must not edit tags via KMIP SetAttribute");
+
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(created.unique_identifier.clone()),
+            new_attribute: user_tag_va("[\"billing\",\"ops\"]"),
+        },
+        &owner,
+    )
+    .await?;
+    let tags = kms.database.retrieve_tags(&uid).await?;
+    assert!(
+        !tags.contains("payments")
+            && tags.contains("billing")
+            && tags.contains("ops")
+            && tags.contains("_azure_ekm")
+    );
+
+    kms.modify_attribute(
+        ModifyAttribute {
+            unique_identifier: Some(created.unique_identifier.clone()),
+            current_attribute: Some(user_tag_va("[\"billing\",\"ops\"]")),
+            new_attribute: user_tag_va("[\"finance\",\"ops\"]"),
+        },
+        &owner,
+    )
+    .await?;
+    let tags = kms.database.retrieve_tags(&uid).await?;
+    assert!(
+        !tags.contains("billing")
+            && tags.contains("finance")
+            && tags.contains("ops")
+            && tags.contains("_azure_ekm")
+    );
+
+    // Delete a single user tag via Current Attribute, then wipe remaining user tags via Vendor ref.
+    kms.delete_attribute(
+        DeleteAttribute {
+            unique_identifier: Some(created.unique_identifier.clone()),
+            current_attribute: Some(user_tag_va("[\"ops\"]")),
+            attribute_references: None,
+        },
+        &owner,
+    )
+    .await?;
+    let tags = kms.database.retrieve_tags(&uid).await?;
+    assert!(!tags.contains("ops") && tags.contains("finance") && tags.contains("_azure_ekm"));
+
+    kms.delete_attribute(
+        DeleteAttribute {
+            unique_identifier: Some(created.unique_identifier.clone()),
+            current_attribute: None,
+            attribute_references: Some(vec![AttributeReference::Vendor(
+                VendorAttributeReference {
+                    vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+                    attribute_name: VENDOR_ATTR_TAG.to_owned(),
+                },
+            )]),
+        },
+        &owner,
+    )
+    .await?;
+    let tags = kms.database.retrieve_tags(&uid).await?;
+    assert!(
+        !tags.contains("finance")
+            && tags.contains("_azure_ekm")
+            && tags.contains(SYSTEM_TAG_SYMMETRIC_KEY)
+    );
 
     // 5. KMIP SetAttribute on another attribute must not clobber DB-indexed tags.
     let owm = kms

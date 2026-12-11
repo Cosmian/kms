@@ -1055,7 +1055,13 @@ async fn test_azure_ekm_system_marker_integrity_aes_and_rsa_across_replace_and_a
             &owner,
         )
         .await
-        .expect_err("DeleteAttribute must refuse the KMS tag vendor attribute");
+        .expect_err("DeleteAttribute with no user tags must fail without removing _azure_ekm");
+    assert!(
+        kms.database
+            .retrieve_tags(&aes_uid)
+            .await?
+            .contains("_azure_ekm")
+    );
 
     let replacement_aes = Object::SymmetricKey(SymmetricKey {
         key_block: KeyBlock {
