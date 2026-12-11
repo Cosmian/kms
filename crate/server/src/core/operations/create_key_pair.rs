@@ -23,7 +23,7 @@ use cosmian_kms_server_database::reexport::{ cosmian_kms_crypto::crypto::{
 use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::KmsRng;
 use cosmian_kms_server_database::reexport::cosmian_kms_interfaces::{AtomicOperation};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::ErrorReason,
+    kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason},
     kmip_2_1::kmip_attributes::Attributes,
 };
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
@@ -297,12 +297,32 @@ fn resolve_shared_attribute<T: Clone + PartialEq>(
     }
 }
 
+/// In non-FIPS builds, curve-less `ECDH` without a larger NIST length keeps `CURVE25519`
+/// so existing `CreateKeyPair(ECDH)` -> `DeriveKey` flows keep working (`DeriveKey` only
+/// supports X25519).
+#[cfg(feature = "non-fips")]
+const fn default_non_fips_ecdh_curve(length: Option<i32>) -> Option<RecommendedCurve> {
+    match length {
+        None | Some(253 | 255 | 256) => Some(RecommendedCurve::CURVE25519),
+        _ => None,
+    }
+}
+
+/// FIPS builds never default `ECDH` to `CURVE25519`.
+#[cfg(not(feature = "non-fips"))]
+const fn default_non_fips_ecdh_curve(_length: Option<i32>) -> Option<RecommendedCurve> {
+    None
+}
+
 /// Curve of an `EC`, `ECDH` or `ECDSA` key pair (#1685). An explicit Recommended Curve must
-/// agree with the Cryptographic Length; without one, the NIST curve of that length is used,
-/// and P-384 when the length is missing too, in FIPS and non-FIPS builds alike.
+/// agree with the Cryptographic Length; without one, the NIST curve of that length is used
+/// (P-384 when the length is missing too), except non-FIPS `ECDH` without signing usage and
+/// without a larger NIST length, which keeps `CURVE25519` for `DeriveKey` compatibility.
 fn resolve_ec_curve(
+    algorithm: CryptographicAlgorithm,
     curve: Option<RecommendedCurve>,
     length: Option<i32>,
+    for_signing: bool,
 ) -> KResult<RecommendedCurve> {
     match (curve, length) {
         (Some(curve), Some(bits))
@@ -318,6 +338,13 @@ fn resolve_ec_curve(
             ))
         }
         (Some(curve), _) => Ok(curve),
+        (None, length)
+            if algorithm == CryptographicAlgorithm::ECDH
+                && !for_signing
+                && let Some(curve) = default_non_fips_ecdh_curve(length) =>
+        {
+            Ok(curve)
+        }
         (None, None | Some(384)) => Ok(RecommendedCurve::P384),
         (None, Some(224)) => Ok(RecommendedCurve::P224),
         (None, Some(256)) => Ok(RecommendedCurve::P256),
@@ -411,7 +438,22 @@ fn generate_key_pair(
             let requested_curve = common_attributes
                 .cryptographic_domain_parameters
                 .and_then(|d| d.recommended_curve);
-            let curve = resolve_ec_curve(requested_curve, common_attributes.cryptographic_length)?;
+            let for_signing = [
+                common_attributes.cryptographic_usage_mask,
+                private_attributes.and_then(|a| a.cryptographic_usage_mask),
+                public_attributes.and_then(|a| a.cryptographic_usage_mask),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|mask| {
+                mask.intersects(CryptographicUsageMask::Sign | CryptographicUsageMask::Verify)
+            });
+            let curve = resolve_ec_curve(
+                cryptographic_algorithm,
+                requested_curve,
+                common_attributes.cryptographic_length,
+                for_signing,
+            )?;
             validate_ec_curve(params, curve)?;
             trace!("curve: {curve}");
             match curve {
@@ -846,29 +888,66 @@ mod tests {
         Ok(())
     }
 
-    /// #1685: the same curve rule in FIPS and non-FIPS builds.
+    #[cfg(feature = "non-fips")]
+    const fn expected_ecdh_default_curve() -> RecommendedCurve {
+        RecommendedCurve::CURVE25519
+    }
+
+    #[cfg(not(feature = "non-fips"))]
+    const fn expected_ecdh_default_curve() -> RecommendedCurve {
+        RecommendedCurve::P384
+    }
+
+    #[cfg(feature = "non-fips")]
+    const fn expected_ecdh_256_curve() -> RecommendedCurve {
+        RecommendedCurve::CURVE25519
+    }
+
+    #[cfg(not(feature = "non-fips"))]
+    const fn expected_ecdh_256_curve() -> RecommendedCurve {
+        RecommendedCurve::P256
+    }
+
+    /// #1685: curve resolution for EC/ECDSA and ECDH in FIPS and non-FIPS builds.
     #[test]
     fn resolve_ec_curve_infers_nist_curves_and_rejects_conflicts() {
+        use CryptographicAlgorithm::{EC, ECDH};
         use RecommendedCurve::{CURVE25519, P224, P256, P384, P521, SECP224K1};
-        for (curve, length, expected) in [
-            (None, None, Some(P384)),
-            (None, Some(224), Some(P224)),
-            (None, Some(256), Some(P256)),
-            (None, Some(384), Some(P384)),
-            (None, Some(521), Some(P521)),
-            (None, Some(192), None),
-            (None, Some(253), None),
-            (Some(P256), None, Some(P256)),
-            (Some(P256), Some(256), Some(P256)),
-            (Some(P256), Some(521), None),
-            (Some(CURVE25519), Some(253), Some(CURVE25519)),
-            (Some(CURVE25519), Some(256), Some(CURVE25519)),
-            (Some(SECP224K1), Some(224), Some(SECP224K1)),
-            (Some(SECP224K1), Some(225), Some(SECP224K1)),
+        for (alg, curve, length, for_signing, expected) in [
+            (EC, None, None, false, Some(P384)),
+            (EC, None, Some(224), false, Some(P224)),
+            (EC, None, Some(256), true, Some(P256)),
+            (EC, None, Some(384), false, Some(P384)),
+            (EC, None, Some(521), false, Some(P521)),
+            (EC, None, Some(192), false, None),
+            (EC, None, Some(253), false, None),
+            (ECDH, None, None, false, Some(expected_ecdh_default_curve())),
+            (
+                ECDH,
+                None,
+                Some(256),
+                false,
+                Some(expected_ecdh_256_curve()),
+            ),
+            (ECDH, None, Some(256), true, Some(P256)),
+            (ECDH, None, Some(384), false, Some(P384)),
+            (EC, Some(P256), None, false, Some(P256)),
+            (EC, Some(P256), Some(256), false, Some(P256)),
+            (EC, Some(P256), Some(521), false, None),
+            (ECDH, Some(CURVE25519), Some(253), false, Some(CURVE25519)),
+            (ECDH, Some(CURVE25519), Some(256), false, Some(CURVE25519)),
+            (EC, Some(SECP224K1), Some(224), false, Some(SECP224K1)),
+            (EC, Some(SECP224K1), Some(225), false, Some(SECP224K1)),
         ] {
-            let resolved = resolve_ec_curve(curve, length);
+            let resolved = resolve_ec_curve(alg, curve, length, for_signing);
             match expected {
-                Some(expected) => assert_eq!(resolved.ok(), Some(expected), "{curve:?} {length:?}"),
+                Some(expected) => {
+                    assert_eq!(
+                        resolved.ok(),
+                        Some(expected),
+                        "{alg:?} {curve:?} {length:?}"
+                    );
+                }
                 None => assert!(
                     matches!(
                         resolved,
@@ -877,7 +956,7 @@ mod tests {
                             _
                         ))
                     ),
-                    "{curve:?} {length:?}"
+                    "{alg:?} {curve:?} {length:?}"
                 ),
             }
         }
@@ -908,14 +987,19 @@ mod tests {
         Ok(request)
     }
 
-    /// #1685: without a curve, ECDH of length 256 is P-256 (it was X25519 in non-FIPS builds)
-    /// and a signing key pair without length is P-384.
+    /// #1685: without a curve, signing keys infer NIST curves (P-256 for 256 bits, P-384 when
+    /// length is absent), while non-FIPS ECDH keeps X25519 for `DeriveKey` compatibility.
     #[tokio::test]
     async fn create_key_pair_without_curve_uses_nist_curves() -> KResult<()> {
         let kms = test_kms().await?;
         let owner = UserId::from("ec_no_curve_owner");
         for (usage, length, expected) in [
-            (EcKeyUsage::KeyAgreement, Some(256), RecommendedCurve::P256),
+            (
+                EcKeyUsage::KeyAgreement,
+                Some(256),
+                expected_ecdh_256_curve(),
+            ),
+            (EcKeyUsage::Sign, Some(256), RecommendedCurve::P256),
             (EcKeyUsage::Sign, None, RecommendedCurve::P384),
         ] {
             let request = ec_request_without_curve(usage, length)?;
