@@ -50,8 +50,6 @@ test("certificates apply a schedule only after enrolling", async () => {
 
 test("a failing certificate schedule does not destroy the issued certificate", async () => {
     failOn = "interval:";
-    await expect(applyCertificateRotationPolicy("cert", { enrollKeyset: true, rotateInterval: 60 }, "url")).rejects.toThrow(
-        "boom",
-    );
+    await expect(applyCertificateRotationPolicy("cert", { enrollKeyset: true, rotateInterval: 60 }, "url")).rejects.toThrow("boom");
     expect(sent).toEqual(["name:cert:cert", "interval:cert:60"]);
 });
