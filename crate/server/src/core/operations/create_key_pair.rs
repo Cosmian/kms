@@ -324,6 +324,13 @@ fn resolve_ec_curve(
     length: Option<i32>,
     for_signing: bool,
 ) -> KResult<RecommendedCurve> {
+    if curve.is_none()
+        && algorithm == CryptographicAlgorithm::ECDH
+        && !for_signing
+        && let Some(default_curve) = default_non_fips_ecdh_curve(length)
+    {
+        return Ok(default_curve);
+    }
     match (curve, length) {
         (Some(curve), Some(bits))
             if u32::try_from(bits) != Ok(curve_bits(curve))
@@ -338,13 +345,6 @@ fn resolve_ec_curve(
             ))
         }
         (Some(curve), _) => Ok(curve),
-        (None, length)
-            if algorithm == CryptographicAlgorithm::ECDH
-                && !for_signing
-                && let Some(curve) = default_non_fips_ecdh_curve(length) =>
-        {
-            Ok(curve)
-        }
         (None, None | Some(384)) => Ok(RecommendedCurve::P384),
         (None, Some(224)) => Ok(RecommendedCurve::P224),
         (None, Some(256)) => Ok(RecommendedCurve::P256),
