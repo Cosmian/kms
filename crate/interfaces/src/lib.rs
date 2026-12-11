@@ -9,13 +9,13 @@ pub use cosmian_kmip::kmip_0::kmip_types::HashingAlgorithm;
 pub use crypto_oracle::{
     CryptoAlgorithm, CryptoOracle, EcdhRewrap, EncryptedContent, EncryptionKeyMetadata,
     KeyMetadata, KeyProvenance, KeyUsageFlags, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata,
-    RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata,
+    RotationSchedule, RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata,
 };
 pub use error::{InterfaceError, InterfaceResult};
 pub use hsm::{
-    EcCurve, EcPrivateKeyMaterial, EcPublicKeyMaterial, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
-    HsmKeypairAlgorithm, HsmLoginLock, HsmLoginLockGuard, HsmObject, HsmObjectFilter, HsmStore,
-    KeyMaterial, RsaPrivateKeyMaterial, RsaPublicKeyMaterial,
+    EcCurve, EcPrivateKeyMaterial, EcPublicKeyMaterial, HSM, HSM_ACTIVATION_CLOCK_SKEW,
+    HsmKeyAlgorithm, HsmKeyPairIds, HsmKeypairAlgorithm, HsmLoginLock, HsmLoginLockGuard,
+    HsmObject, HsmObjectFilter, HsmStore, KeyMaterial, RsaPrivateKeyMaterial, RsaPublicKeyMaterial,
 };
 pub use object_handle::{HsmUidParts, ObjectHandle};
 pub use stores::{

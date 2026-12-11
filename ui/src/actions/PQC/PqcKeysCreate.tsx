@@ -2,10 +2,13 @@ import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Spac
 import React, { useMemo } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useBranding } from "../../contexts/useBranding";
-import { sendKmipRequest } from "../../utils/utils";
+import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
+import { applyRotationPolicy } from "../../utils/rotationPolicy";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
+import type { Dayjs } from "dayjs";
+import ValidityDateFields from "../../components/common/ValidityDateFields";
 
 interface PqcKeyCreateFormData {
     algorithm: string;
@@ -14,6 +17,8 @@ interface PqcKeyCreateFormData {
     enrollKeyset: boolean;
     rotateInterval?: number;
     rotateOffset?: number;
+    activationDate?: Dayjs;
+    deactivationDate?: Dayjs;
 }
 
 type CreateKeyPairResponse = {
@@ -39,28 +44,14 @@ const PqcKeysCreateForm: React.FC = () => {
 
     const onFinish = async (values: PqcKeyCreateFormData) => {
         await execute(async () => {
-            const request = wasm.create_pqc_key_pair_ttlv_request(values.tags, values.algorithm, values.sensitive);
+            const request = wasm.create_pqc_key_pair_ttlv_request(values.tags, values.algorithm, values.sensitive, toCreateOptions(values));
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const result: CreateKeyPairResponse = await wasm.parse_create_keypair_ttlv_response(result_str);
                 const skId = result.PrivateKeyUniqueIdentifier;
 
-                // Apply rotation policy on the private key (keyset anchor)
-                if (values.enrollKeyset || values.rotateInterval !== undefined || values.rotateOffset !== undefined) {
-                    if (values.rotateInterval !== undefined) {
-                        const req = wasm.set_rotate_interval_ttlv_request(skId, BigInt(values.rotateInterval));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.rotateOffset !== undefined) {
-                        const req = wasm.set_rotate_offset_ttlv_request(skId, BigInt(values.rotateOffset));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.enrollKeyset) {
-                        // rotation name is set to the private key ID (server-generated for PQC)
-                        const req = wasm.set_rotate_name_ttlv_request(skId, skId);
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                }
+                // Apply the rotation policy; a failure destroys the new key(s)
+                await applyRotationPolicy(skId, values, serverUrl, [skId, result.PublicKeyUniqueIdentifier]);
 
                 return t("pqcKeysCreate.success", {
                     privateKeyId: skId,
@@ -121,6 +112,7 @@ const PqcKeysCreateForm: React.FC = () => {
                         <Form.Item name="sensitive" valuePropName="checked" help={t("pqcKeysCreate.sensitiveHelp")}>
                             <Checkbox>{t("pqcKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
+                        <ValidityDateFields />
 
                         <Divider orientation="left" plain>
                             {t("pqcKeysCreate.rotationPolicy")}

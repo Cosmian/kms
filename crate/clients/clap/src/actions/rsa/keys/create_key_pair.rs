@@ -8,7 +8,7 @@ use cosmian_kms_client::{
 };
 
 use crate::{
-    actions::shared::RotationPolicyArgs,
+    actions::shared::{RotationPolicyArgs, ValidityDateArgs},
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
@@ -63,6 +63,10 @@ pub struct CreateKeyPairAction {
     /// Optional rotation policy to apply immediately after key pair creation.
     #[clap(flatten)]
     pub rotation_policy: RotationPolicyArgs,
+
+    /// Optional activation and deactivation dates of the new key pair.
+    #[clap(flatten)]
+    pub validity_dates: ValidityDateArgs,
 }
 
 impl Default for CreateKeyPairAction {
@@ -74,6 +78,7 @@ impl Default for CreateKeyPairAction {
             sensitive: None,
             wrapping_key_id: None,
             rotation_policy: RotationPolicyArgs::default(),
+            validity_dates: ValidityDateArgs::default(),
         }
     }
 }
@@ -99,6 +104,7 @@ impl CreateKeyPairAction {
         {
             private_key_attributes.sensitive = Some(false);
         }
+        self.validity_dates.apply_to_key_pair(&mut request)?;
         Ok(request)
     }
 

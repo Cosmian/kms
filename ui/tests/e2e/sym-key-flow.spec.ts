@@ -5,6 +5,7 @@
  *   • create  (AES-256, default settings)
  *   • export  (json-ttlv download)
  *   • import  (round-trip: export then import the same file)
+ *   • create with a future activation date (form date picker → Pre-Active)
  *   • activate (rejected when already Active; succeeds on a Pre-Active key)
  *   • activate from the Locate table (Pre-Active row)
  *   • revoke  (requires a live key)
@@ -126,6 +127,22 @@ test.describe("Symmetric key", () => {
         await gotoAndWait(page, "/ui/sym/keys/activate");
         await page.fill('input[placeholder="Enter key ID"]', keyId);
         expect(await submitAndWaitForResponse(page)).toMatch(/Wrong_Key_Lifecycle_State|already in Active/i);
+    });
+
+    test("create a sym key with a future activation date from the form is Pre-Active", async ({ page }) => {
+        await gotoAndWait(page, "/ui/sym/keys/create");
+        await expect(page.locator(".ant-select-selection-item").first()).not.toHaveText("", { timeout: UI_READY_TIMEOUT });
+        const activation = page.getByTestId("activation-date");
+        await activation.fill("2099-01-01 00:00:00");
+        await activation.press("Enter");
+        const createText = await submitAndWaitForResponse(page);
+        expect(createText).toMatch(/has been created/i);
+        const keyId = createText.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)![0];
+
+        // Only a Pre-Active key can be activated.
+        await gotoAndWait(page, "/ui/sym/keys/activate");
+        await page.fill('input[placeholder="Enter key ID"]', keyId);
+        expect(await submitAndWaitForResponse(page)).toMatch(/has been activated/i);
     });
 
     test("activate a pre-active sym key from the Locate table", async ({ page }) => {

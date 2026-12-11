@@ -91,7 +91,7 @@
     <rect x="415" y="268" width="10" height="52" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.2"/>
     <rect x="70" y="184" width="680" height="48" rx="6" class="note" stroke-width="1.2"/>
     <text class="s" x="410.0" y="204" text-anchor="middle">Deadline: x-rotate-date + x-rotate-interval (rotated key)</text>
-    <text class="s" x="410.0" y="220" text-anchor="middle">initial_date + x-rotate-offset + x-rotate-interval (never rotated)</text>
+    <text class="s" x="410.0" y="220" text-anchor="middle">initial_date + x-rotate-interval (never rotated)</text>
   </g>
   <g id="labels">
     <text class="lbl" x="265" y="96" text-anchor="middle">Active symmetric and private keys</text>

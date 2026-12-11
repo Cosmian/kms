@@ -76,20 +76,39 @@ impl KeyProvenance {
     }
 }
 
+/// KMS auto-rotation schedule of an HSM key, persisted in the tagged `CKA_LABEL`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RotationSchedule {
+    /// Whole days between rotations; 0 = no automatic rotation.
+    pub interval_days: u32,
+    /// UTC day the current interval started; `None` when `interval_days == 0`.
+    pub anchor: Option<time::Date>,
+    /// `CKA_END_DATE` still holds a pre-upgrade rotation due date, not a Deactivation Date.
+    pub legacy_end_date: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct KeyMetadata {
     pub key_type: KeyType,
     pub key_length_in_bits: usize,
     pub sensitive: bool,
     pub id: String,
+    /// Raw PKCS#11 `CKA_LABEL` as stored on the token: UTF-8 text, or lowercase hex when the
+    /// bytes are not UTF-8 (compact binary tag envelope). Empty when the key has no label.
+    pub label: String,
     /// Application tags persisted with the key.
     pub tags: HashSet<String>,
     /// Curve metadata for EC-family keys, including Edwards/Montgomery curves when enabled.
     pub curve: Option<crate::EcCurve>,
-    /// PKCS#11 `CKA_START_DATE` — when the key became active.
+    /// Raw PKCS#11 `CKA_START_DATE` (KMIP Activation Date). Use [`KeyMetadata::validity`]
+    /// to ignore a pre-upgrade rotation date.
     pub start_date: Option<time::Date>,
-    /// PKCS#11 `CKA_END_DATE` — when the key is due for rotation.
+    /// Raw PKCS#11 `CKA_END_DATE` (KMIP Deactivation Date). Use [`KeyMetadata::validity`]
+    /// to ignore a pre-upgrade rotation date.
     pub end_date: Option<time::Date>,
+    /// Rotation schedule read from the tagged `CKA_LABEL`.
+    /// `None`: the label carries no schedule section.
+    pub rotation_schedule: Option<RotationSchedule>,
     /// Keyset name parsed from `CKA_LABEL` (`rotate_name::generation::key_id[@latest]`).
     /// `None` means the key has no keyset membership.
     pub rotate_name: Option<String>,
@@ -97,6 +116,41 @@ pub struct KeyMetadata {
     pub rotate_generation: Option<i32>,
     /// Usage attributes; None when not read (EC keys) or the HSM rejects them.
     pub usage: Option<KeyUsageFlags>,
+}
+
+impl KeyMetadata {
+    /// Rotation schedule of the key, falling back to the pre-upgrade encoding.
+    ///
+    /// Before the schedule moved into the label, keyset keys stored the interval start in
+    /// `CKA_START_DATE` and the next rotation in `CKA_END_DATE`. Such keys have no schedule
+    /// section, so it is inferred from the two dates and flagged `legacy_end_date`. This also
+    /// covers Proteccio keys whose rotation was disabled (`start == end`).
+    #[must_use]
+    pub fn effective_rotation_schedule(&self) -> Option<RotationSchedule> {
+        if self.rotation_schedule.is_some() {
+            return self.rotation_schedule;
+        }
+        let (start, end) = (self.start_date?, self.end_date?);
+        self.rotate_name.as_ref()?;
+        let interval_days = u32::try_from((end - start).whole_days().max(0)).unwrap_or(0);
+        Some(RotationSchedule {
+            interval_days,
+            anchor: (interval_days > 0).then_some(start),
+            legacy_end_date: true,
+        })
+    }
+
+    /// KMIP validity period `(Activation Date, Deactivation Date)` stored in the HSM.
+    ///
+    /// A pre-upgrade rotation due date in `CKA_END_DATE` is not a Deactivation Date and is
+    /// ignored, so old-format keys read as Active.
+    #[must_use]
+    pub fn validity(&self) -> (Option<time::Date>, Option<time::Date>) {
+        let legacy = self
+            .effective_rotation_schedule()
+            .is_some_and(|schedule| schedule.legacy_end_date);
+        (self.start_date, if legacy { None } else { self.end_date })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

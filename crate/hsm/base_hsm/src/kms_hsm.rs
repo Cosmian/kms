@@ -38,7 +38,8 @@ use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EcdhRewrap, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
     HsmKeypairAlgorithm, HsmLoginLock, HsmLoginLockGuard, HsmObject, HsmObjectFilter,
     InterfaceError, InterfaceResult, KeyMetadata, KeyProvenance, KeyType, KeyWrapAlgorithm,
-    MacAlgorithm, MacKeyMetadata, RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata,
+    MacAlgorithm, MacKeyMetadata, RotationSchedule, RsaOaepRewrap, SigningAlgorithm,
+    SigningKeyMetadata,
 };
 use cosmian_logger::debug;
 use pkcs11_sys::{
@@ -547,7 +548,7 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
             let wrapping = session
                 .get_object_handle(&wrapping_key_id)
                 .map_err(|e| match e {
-                    HError::ObjectNotFound => InterfaceError::ItemNotFound(format!(
+                    HError::ObjectNotFound(_) => InterfaceError::ItemNotFound(format!(
                         "wrapping key {} on HSM slot {slot_id}",
                         String::from_utf8_lossy(&wrapping_key_id)
                     )),
@@ -817,20 +818,39 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
         .await
     }
 
-    /// Sets `CKA_START_DATE` and `CKA_END_DATE` on the key identified by `key_id`. Pass `None` to clear a date.
-    async fn set_key_dates(
+    /// Writes the KMIP validity period into `CKA_START_DATE`/`CKA_END_DATE` of the key.
+    async fn set_key_validity_dates(
         &self,
         slot_id: usize,
         key_id: &[u8],
-        start_date: Option<time::Date>,
-        end_date: Option<time::Date>,
+        start: Option<time::Date>,
+        end: Option<time::Date>,
     ) -> InterfaceResult<()> {
         let key_id = key_id.to_vec();
         self.with_session(slot_id, false, move |_, session| {
             let handle = session.get_object_handle(&key_id)?;
-            Ok(session.set_key_dates(handle, start_date, end_date)?)
+            Ok(session.set_validity_dates(handle, start, end)?)
         })
         .await
+    }
+
+    /// Persists the rotation schedule in the tagged `CKA_LABEL` of the key.
+    async fn set_key_rotation_schedule(
+        &self,
+        slot_id: usize,
+        key_id: &[u8],
+        schedule: RotationSchedule,
+    ) -> InterfaceResult<()> {
+        let key_id = key_id.to_vec();
+        self.with_session(slot_id, false, move |_, session| {
+            let handle = session.get_object_handle(&key_id)?;
+            Ok(session.set_rotation_schedule(handle, &schedule)?)
+        })
+        .await
+    }
+
+    fn supports_key_dates(&self) -> bool {
+        P::capabilities().supports_key_dates
     }
 
     /// Sets `CKA_LABEL` on the key identified by `key_id`.

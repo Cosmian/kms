@@ -1,12 +1,14 @@
 import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Space } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { sendKmipRequest } from "../../utils/utils";
+import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
+import { applyRotationPolicy } from "../../utils/rotationPolicy";
 import { create_rsa_key_pair_ttlv_request, parse_create_keypair_ttlv_response } from "../../wasm/pkg";
-import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import KeyIdInput from "../../components/common/KeyIdInput";
+import type { Dayjs } from "dayjs";
+import ValidityDateFields from "../../components/common/ValidityDateFields";
 
 interface RsaKeyCreateFormData {
     privateKeyId?: string;
@@ -17,6 +19,8 @@ interface RsaKeyCreateFormData {
     enrollKeyset: boolean;
     rotateInterval?: number;
     rotateOffset?: number;
+    activationDate?: Dayjs;
+    deactivationDate?: Dayjs;
 }
 
 type CreateKeyPairResponse = {
@@ -36,29 +40,15 @@ const RsaKeyCreateForm: React.FC = () => {
                 values.tags,
                 values.sizeInBits,
                 values.sensitive,
-                values.wrappingKeyId,
+                toCreateOptions(values),
             );
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const result: CreateKeyPairResponse = await parse_create_keypair_ttlv_response(result_str);
                 const skId = result.PrivateKeyUniqueIdentifier;
 
-                // Apply rotation policy on the private key (keyset anchor)
-                if (values.enrollKeyset || values.rotateInterval !== undefined || values.rotateOffset !== undefined) {
-                    if (values.rotateInterval !== undefined) {
-                        const req = wasm.set_rotate_interval_ttlv_request(skId, BigInt(values.rotateInterval));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.rotateOffset !== undefined) {
-                        const req = wasm.set_rotate_offset_ttlv_request(skId, BigInt(values.rotateOffset));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.enrollKeyset) {
-                        // rotation name must equal the private key ID
-                        const req = wasm.set_rotate_name_ttlv_request(skId, skId);
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                }
+                // Apply the rotation policy; a failure destroys the new key(s)
+                await applyRotationPolicy(skId, values, serverUrl, [skId, result.PublicKeyUniqueIdentifier]);
 
                 return t("rsaKeysCreate.success", {
                     privateKeyId: skId,
@@ -123,6 +113,7 @@ const RsaKeyCreateForm: React.FC = () => {
                         <Form.Item name="sensitive" valuePropName="checked" help={t("rsaKeysCreate.sensitiveHelp")}>
                             <Checkbox>{t("rsaKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
+                        <ValidityDateFields />
 
                         <Divider orientation="left" plain>
                             {t("rsaKeysCreate.rotationPolicy")}

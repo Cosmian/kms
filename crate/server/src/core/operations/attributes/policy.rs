@@ -1,4 +1,4 @@
-use cosmian_kms_interfaces::ObjectWithMetadata;
+use cosmian_kms_interfaces::{HSM_ACTIVATION_CLOCK_SKEW, ObjectWithMetadata};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::ErrorReason,
     kmip_2_1::{
@@ -55,6 +55,85 @@ pub(crate) fn reject_hsm_rotation_attributes(
                 "{operation}: rotation attributes are not supported when creating an HSM key; \
                  set the rotation policy with SetAttribute after creation"
             ),
+        ));
+    }
+    Ok(())
+}
+
+/// The attribute itself when it is an Activation or Deactivation Date, so callers can keep it
+/// past the macro that consumes `new_attribute`.
+pub(crate) fn validity_date_attribute(attribute: &Attribute) -> Option<Attribute> {
+    matches!(
+        attribute,
+        Attribute::ActivationDate(_) | Attribute::DeactivationDate(_)
+    )
+    .then(|| attribute.clone())
+}
+
+fn hsm_dates_unsupported(operation: &str, what: &str) -> KmsError {
+    KmsError::Kmip21Error(
+        ErrorReason::Feature_Not_Supported,
+        format!(
+            "{operation}: this HSM cannot store CKA_START_DATE/CKA_END_DATE, so {what} on HSM keys"
+        ),
+    )
+}
+
+/// Store an Activation / Deactivation Date set on an HSM key in `CKA_START_DATE` /
+/// `CKA_END_DATE`. Other attributes and non-HSM uids are left alone.
+///
+/// Only the attribute being set is written; the other date is left unchanged. Fails with
+/// `Feature_Not_Supported` when the HSM cannot store the dates, so a date is never accepted
+/// and silently ignored.
+pub(crate) async fn apply_hsm_validity_date(
+    kms: &KMS,
+    uid: &str,
+    attribute: &Attribute,
+    operation: &str,
+) -> KResult<()> {
+    if !ObjectHandle::from(uid).is_hsm() {
+        return Ok(());
+    }
+    let (name, activation, deactivation) = match attribute {
+        Attribute::ActivationDate(date) => ("ActivationDate", Some(*date), None),
+        Attribute::DeactivationDate(date) => ("DeactivationDate", None, Some(*date)),
+        _ => return Ok(()),
+    };
+    if !kms.database.supports_key_validity_dates(uid).await? {
+        return Err(hsm_dates_unsupported(
+            operation,
+            &format!("{name} cannot be set"),
+        ));
+    }
+    kms.database
+        .set_key_validity_dates(uid, activation, deactivation)
+        .await?;
+    Ok(())
+}
+
+/// Check that an HSM `Create` / `CreateKeyPair` can honour the requested validity period.
+///
+/// An HSM able to store `CKA_START_DATE`/`CKA_END_DATE` receives the dates after generation.
+/// Any other HSM can only create an Active key: a `DeactivationDate` or an `ActivationDate`
+/// beyond the clock-skew window is refused. The PKCS#11 provider and CNG send
+/// `activation_date = now` on every key creation, which that grace window keeps working.
+pub(crate) async fn check_hsm_creation_dates(
+    kms: &KMS,
+    operation: &str,
+    uid: &str,
+    activation: Option<time::OffsetDateTime>,
+    deactivation: Option<time::OffsetDateTime>,
+) -> KResult<()> {
+    if kms.database.supports_key_validity_dates(uid).await? {
+        return Ok(());
+    }
+    if deactivation.is_some()
+        || activation
+            .is_some_and(|d| d > time::OffsetDateTime::now_utc() + HSM_ACTIVATION_CLOCK_SKEW)
+    {
+        return Err(hsm_dates_unsupported(
+            operation,
+            "a future ActivationDate or a DeactivationDate cannot be set",
         ));
     }
     Ok(())

@@ -11,7 +11,9 @@ use cosmian_logger::{info, trace};
 use uuid::Uuid;
 
 use super::{
-    attributes::policy::{check_attributes_rotate_name_type, reject_hsm_rotation_attributes},
+    attributes::policy::{
+        check_attributes_rotate_name_type, check_hsm_creation_dates, reject_hsm_rotation_attributes,
+    },
     key_ops::ObjectLifecycleExt,
     pgp_ops,
 };
@@ -146,6 +148,14 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
     })?;
     if ObjectHandle::from(uid_str).is_hsm() {
         reject_hsm_rotation_attributes("Create", &request.attributes)?;
+        check_hsm_creation_dates(
+            kms,
+            "Create",
+            uid_str,
+            request.attributes.activation_date,
+            request.attributes.deactivation_date,
+        )
+        .await?;
     } else if let Some(rotate_name) = &request.attributes.rotate_name {
         if rotate_name.value() != Some(uid_str) {
             return Err(KmsError::InvalidRequest(format!(

@@ -15,14 +15,13 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_interfaces::SECS_PER_DAY,
 };
 use cosmian_logger::{debug, trace};
-use time::OffsetDateTime;
 
 /// `SECS_PER_DAY - 1`, used for ceiling integer division of seconds into whole days.
 const SECS_PER_DAY_MINUS_ONE: i64 = SECS_PER_DAY - 1;
 
 use super::policy::{
-    check_grant, check_read_only, check_rotation_attribute, check_sql_rotate_name,
-    check_vendor_attribute, read_only_error,
+    apply_hsm_validity_date, check_grant, check_read_only, check_rotation_attribute,
+    check_sql_rotate_name, check_vendor_attribute, read_only_error, validity_date_attribute,
 };
 use crate::{
     core::{
@@ -126,8 +125,8 @@ pub(crate) async fn set_attribute(
                     "SetAttribute: rotate_offset is not supported for HSM keys".to_owned(),
                 ));
             }
-            // The HSM cannot store the flag: the CKA_START_DATE / CKA_END_DATE written by
-            // RotateInterval are the only scheduling signal.
+            // The HSM cannot store the flag: the schedule written by RotateInterval in the
+            // label is the only scheduling signal.
             Attribute::RotateAutomatic(_) => {
                 return Err(KmsError::NotSupported(
                     "SetAttribute: rotate_automatic is not supported for HSM keys; set \
@@ -172,6 +171,7 @@ pub(crate) async fn set_attribute(
         ));
     }
 
+    let validity_attribute = validity_date_attribute(&request.new_attribute);
     let (id, mut object, mut attributes) = owm.into_parts();
     // Check if the attribute is allowed to be set
     with_common_simple_attributes! {
@@ -261,8 +261,8 @@ pub(crate) async fn set_attribute(
         attributes.rotate_automatic = Some(true);
     }
     // `HsmStore::update_object` is a no-op for attributes (the HSM has no
-    // generic KV attribute storage), so we must explicitly write CKA_LABEL and
-    // CKA_START_DATE / CKA_END_DATE when the caller sets rotation metadata.
+    // generic KV attribute storage), so we must explicitly write the CKA_LABEL (keyset
+    // membership and rotation schedule) when the caller sets rotation metadata.
     if let Some(rotate_name) = hsm_rotate_name {
         // Register key in a keyset by writing CKA_LABEL at generation 0.
         let key_id = extract_hsm_key_id(&id).ok_or_else(|| {
@@ -275,42 +275,35 @@ pub(crate) async fn set_attribute(
         kms.database.set_key_label(&id, &label).await?;
         kms.database.invalidate_rotate_name_cache(&rotate_name);
     } else if let Some(interval_secs) = hsm_rotate_interval_secs {
-        // CKA_START_DATE / CKA_END_DATE are PKCS#11 CK_DATE fields (year/month/day only —
-        // no sub-day precision).  These dates ARE the scheduling signal used by
-        // HsmStore::find_due_for_rotation to determine when to auto-rotate the key;
-        // HsmStore::update_object is a no-op for KMIP attributes, so there is no other
-        // persistent store for rotate_interval on HSM keys.
+        // The schedule lives in the tagged CKA_LABEL (day granularity), which every HSM
+        // supports; it is what HsmStore::find_due_for_rotation reads. CKA_START_DATE /
+        // CKA_END_DATE hold the KMIP validity period instead.
         if interval_secs == 0 {
-            // RotateInterval = 0 disables auto-rotation: clear the PKCS#11 dates so
-            // HsmStore::find_due_for_rotation no longer considers this key overdue.
-            trace!(
-                "SetAttribute: clearing CKA_START_DATE / CKA_END_DATE on HSM key '{id}' (rotation disabled)"
-            );
-            kms.database.set_key_rotation_dates(&id, None, None).await?;
+            // RotateInterval = 0 disables auto-rotation.
+            trace!("SetAttribute: disabling rotation schedule on HSM key '{id}'");
+            kms.database.set_key_rotation_schedule(&id, 0).await?;
         } else if interval_secs < SECS_PER_DAY {
-            // PKCS#11 CK_DATE only stores year/month/day.  A sub-day interval would map
-            // to end_date = today (0 whole days), causing the key to be immediately due
-            // for rotation on every scheduler tick.  Reject it explicitly so callers get
-            // a clear error instead of unexpected behaviour.
+            // The schedule has day granularity only. A sub-day interval would map to 0 whole
+            // days, causing the key to be immediately due for rotation on every scheduler
+            // tick. Reject it explicitly so callers get a clear error instead.
             return Err(KmsError::InvalidRequest(format!(
                 "SetAttribute: RotateInterval for HSM key '{id}' must be at least 86400 seconds \
-                 (1 day) because PKCS#11 CK_DATE has day granularity only. Got {interval_secs} s."
+                 (1 day) because the HSM rotation schedule has day granularity only. Got \
+                 {interval_secs} s."
             )));
         } else {
-            let today = OffsetDateTime::now_utc().date();
             // Ceiling-divide so that an interval that is not an exact multiple of
-            // SECS_PER_DAY (86 400) does not map to end_date = today (which would
-            // trigger immediate rotation).
-            let days = (interval_secs + SECS_PER_DAY_MINUS_ONE) / SECS_PER_DAY;
-            let end_date = today + time::Duration::days(days);
-            trace!(
-                "SetAttribute: writing CKA_START_DATE={today} CKA_END_DATE={end_date} on HSM key '{id}'"
-            );
-            kms.database
-                .set_key_rotation_dates(&id, Some(today), Some(end_date))
-                .await?;
-            // Validity dates alone can belong to another PKCS#11 application. Mark this
-            // explicit scheduling request as KMS-managed, after the dates were written.
+            // SECS_PER_DAY (86 400) does not round down to a shorter schedule.
+            let days = u32::try_from((interval_secs + SECS_PER_DAY_MINUS_ONE) / SECS_PER_DAY)
+                .map_err(|_overflow| {
+                    KmsError::InvalidRequest(format!(
+                        "SetAttribute: RotateInterval for HSM key '{id}' is too large"
+                    ))
+                })?;
+            trace!("SetAttribute: writing a {days}-day rotation schedule on HSM key '{id}'");
+            kms.database.set_key_rotation_schedule(&id, days).await?;
+            // The schedule alone can belong to a key that is not KMS-managed. Mark this
+            // explicit scheduling request as KMS-managed, after the schedule was written.
             if attributes.rotate_name.is_none() {
                 let parsed = ObjectHandle::from(id.as_str()).hsm_parts()?;
                 let name = parsed.full_base_uid();
@@ -345,6 +338,9 @@ pub(crate) async fn set_attribute(
         }
     }
 
+    if let Some(attribute) = &validity_attribute {
+        apply_hsm_validity_date(kms, &id, attribute, "SetAttribute").await?;
+    }
     debug!("Set object attribute");
     kms.database
         .update_object(&id, &object, &attributes, Some(&tags))

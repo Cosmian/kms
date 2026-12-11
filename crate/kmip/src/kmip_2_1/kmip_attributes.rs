@@ -2184,12 +2184,31 @@ impl Attributes {
         new_attrs.initial_date = Some(creation_time()?);
         new_attrs.last_change_date = Some(now);
         if let Some(secs) = offset {
-            let activation_date = now + Duration::seconds(secs);
+            // A stored Rotate Offset or a client Offset can leave the supported date range
+            let out_of_range = || {
+                KmipError::InvalidKmip21Value(
+                    ErrorReason::Invalid_Field,
+                    format!("Offset {secs}s moves a date out of the supported range"),
+                )
+            };
+            let shift_date = |date: OffsetDateTime, shift: Duration| {
+                date.checked_add(shift).ok_or_else(out_of_range)
+            };
+            let activation_date = shift_date(now, Duration::seconds(secs))?;
             if let Some(old_activation) = self.activation_date {
                 let shift = activation_date - old_activation;
-                new_attrs.process_start_date = self.process_start_date.map(|d| d + shift);
-                new_attrs.protect_stop_date = self.protect_stop_date.map(|d| d + shift);
-                new_attrs.deactivation_date = self.deactivation_date.map(|d| d + shift);
+                new_attrs.process_start_date = self
+                    .process_start_date
+                    .map(|d| shift_date(d, shift))
+                    .transpose()?;
+                new_attrs.protect_stop_date = self
+                    .protect_stop_date
+                    .map(|d| shift_date(d, shift))
+                    .transpose()?;
+                new_attrs.deactivation_date = self
+                    .deactivation_date
+                    .map(|d| shift_date(d, shift))
+                    .transpose()?;
             }
             new_attrs.activation_date = Some(activation_date);
         }
@@ -2240,6 +2259,25 @@ where
 mod tests {
     use super::Attribute;
     use crate::kmip_2_1::kmip_types::{ProtectionStorageMasks, Tag};
+
+    /// An Offset that leaves the supported date range is an error, not a panic.
+    #[test]
+    fn for_replacement_rejects_an_out_of_range_offset() {
+        let attributes = super::Attributes::default();
+        for secs in [i64::MAX, i64::MIN] {
+            assert!(
+                matches!(
+                    attributes.for_replacement("old", Some(secs)),
+                    Err(crate::error::KmipError::InvalidKmip21Value(..))
+                ),
+                "{secs}"
+            );
+        }
+        assert!(matches!(
+            attributes.for_replacement("old", Some(3600)),
+            Ok(replacement) if replacement.activation_date.is_some()
+        ));
+    }
 
     #[test]
     fn attribute_variants_use_spec_tag_names() {

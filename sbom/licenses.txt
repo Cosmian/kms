@@ -368,7 +368,7 @@ phf@0.13.1 (1): MIT
 phf_shared@0.13.1 (1): MIT
 pin-project@1.1.13 (2): Apache-2.0, MIT
 pin-project-internal@1.1.13 (2): Apache-2.0, MIT
-pin-project-lite@0.2.17 (2): Apache-2.0, MIT
+pin-project-lite@0.2.19 (2): Apache-2.0, MIT
 pkcs1@0.7.5 (2): Apache-2.0, MIT
 pkcs11-sys@0.2.25 (1): Apache-2.0
 pkcs8@0.10.2 (2): Apache-2.0, MIT

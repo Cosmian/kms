@@ -1,9 +1,11 @@
-import { Button, Card, Col, Form, Input, Modal, Row, Select, Space, Table, TableColumnsType, Tag, Tooltip } from "antd";
+import { Button, Card, Col, Form, Input, Modal, Row, Select, Space, Table, TableColumnsType, Tag, Tooltip, Typography } from "antd";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../../contexts/useAuth";
 import HashMapDisplay from "./HashMapDisplay";
 import { getNoTTLVRequest, sendKmipRequest } from "../../utils/utils";
+import { getTags } from "../../utils/azureByok";
+import { extractHsmLabel, withoutHsmLabel } from "../../utils/hsmLabel";
 import * as wasm from "../../wasm/pkg";
 
 const formatUnixDate = (unixMs: number): string => {
@@ -153,6 +155,7 @@ const LocateForm: React.FC = () => {
     const responseRef = useRef<HTMLDivElement>(null);
     const [detailsVisible, setDetailsVisible] = useState<boolean>(false);
     const [detailsData, setDetailsData] = useState<Map<string, unknown> | undefined>(undefined);
+    const hsmLabel = detailsData ? extractHsmLabel(detailsData) : undefined;
     const [detailsForId, setDetailsForId] = useState<string | undefined>(undefined);
     const [actionLoadingId, setActionLoadingId] = useState<string | undefined>(undefined);
 
@@ -583,15 +586,28 @@ const LocateForm: React.FC = () => {
             const getRespStr = await sendKmipRequest(getReq, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
             if (getRespStr) {
                 const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, []);
-                if (parsed instanceof Map) {
-                    setDetailsData(parsed);
-                } else if (parsed && typeof parsed === "object") {
-                    // Convert record to Map
-                    const m = new Map<string, unknown>(Object.entries(parsed as Record<string, unknown>));
-                    setDetailsData(m);
-                } else {
-                    setDetailsData(new Map());
+                const m: Map<string, unknown> =
+                    parsed instanceof Map
+                        ? parsed
+                        : parsed && typeof parsed === "object"
+                          ? new Map<string, unknown>(Object.entries(parsed as Record<string, unknown>))
+                          : new Map();
+                // GetAttributes without a reference omits the tags; an HSM key keeps them in its CKA_LABEL.
+                if (extractHsmLabel(m) !== undefined) {
+                    try {
+                        const tagsResp = await sendKmipRequest(wasm.get_attributes_ttlv_request_with_options(uid, true), serverUrl, {
+                            timeoutMs: LOCATE_REQUEST_TIMEOUT_MS,
+                        });
+                        if (tagsResp) {
+                            const tagAttrs = await wasm.parse_get_attributes_ttlv_response(tagsResp, ["vendor_attributes"]);
+                            const tags = getTags(tagAttrs);
+                            if (tags.length) m.set("Tag", tags);
+                        }
+                    } catch {
+                        /* the modal still opens with the attributes when the tags cannot be fetched */
+                    }
                 }
+                setDetailsData(m);
                 setDetailsForId(uid);
                 setDetailsVisible(true);
             }
@@ -972,7 +988,19 @@ const LocateForm: React.FC = () => {
                 onCancel={() => setDetailsVisible(false)}
                 footer={<Button onClick={() => setDetailsVisible(false)}>{t("close")}</Button>}
             >
-                {detailsData && detailsData.size ? <HashMapDisplay data={detailsData} /> : <div>{t("noAttributesFound")}</div>}
+                {hsmLabel !== undefined && (
+                    <p data-testid="locate-details-hsm-label">
+                        <strong>{t("hsmLabel")}</strong>:{" "}
+                        <Typography.Text code copyable>
+                            {hsmLabel}
+                        </Typography.Text>
+                    </p>
+                )}
+                {detailsData && detailsData.size ? (
+                    <HashMapDisplay data={hsmLabel === undefined ? detailsData : withoutHsmLabel(detailsData)} />
+                ) : (
+                    <div>{t("noAttributesFound")}</div>
+                )}
             </Modal>
         </div>
     );

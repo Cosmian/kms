@@ -12,8 +12,8 @@ use zeroize::Zeroizing;
 
 use crate::{
     CryptoAlgorithm, EcdhRewrap, InterfaceError, InterfaceResult, KeyMetadata, KeyProvenance,
-    KeyType, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RsaOaepRewrap, SigningAlgorithm,
-    SigningKeyMetadata, crypto_oracle::EncryptedContent,
+    KeyType, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RotationSchedule, RsaOaepRewrap,
+    SigningAlgorithm, SigningKeyMetadata, crypto_oracle::EncryptedContent,
 };
 
 /// Supported key algorithms
@@ -722,26 +722,37 @@ pub trait HSM: Send + Sync {
     /// can return an error; callers may choose to ignore such errors.
     async fn seed_random(&self, slot_id: usize, seed: &[u8]) -> InterfaceResult<()>;
 
-    /// Set `CKA_START_DATE` and `CKA_END_DATE` on a key object.
+    /// Write the KMIP validity period of a key into `CKA_START_DATE` (Activation Date) and
+    /// `CKA_END_DATE` (Deactivation Date).
     ///
-    /// These PKCS#11 attributes are used to track rotation scheduling:
-    /// - `start_date` — when the current rotation interval began.
-    /// - `end_date` — when the key is due for rotation.
-    ///
-    /// Passing `None` for either date clears that attribute (sets to empty `CK_DATE`).
+    /// Only the `Some` dates are written; an attribute is never cleared (KMIP forbids deleting
+    /// either date). Fails when [`HSM::supports_key_dates`] is `false`.
     ///
     /// # Arguments
     /// * `slot_id` - the slot ID of the HSM
     /// * `key_id` - the ID of the key
-    /// * `start_date` - optional start date
-    /// * `end_date` - optional end date
-    async fn set_key_dates(
+    /// * `start` - Activation Date, whole UTC day
+    /// * `end` - Deactivation Date, whole UTC day
+    async fn set_key_validity_dates(
         &self,
         slot_id: usize,
         key_id: &[u8],
-        start_date: Option<time::Date>,
-        end_date: Option<time::Date>,
+        start: Option<time::Date>,
+        end: Option<time::Date>,
     ) -> InterfaceResult<()>;
+
+    /// Persist the KMS auto-rotation schedule of a key in its tagged `CKA_LABEL`.
+    ///
+    /// Works on every HSM, including those that cannot store `CKA_START_DATE`/`CKA_END_DATE`.
+    async fn set_key_rotation_schedule(
+        &self,
+        slot_id: usize,
+        key_id: &[u8],
+        schedule: RotationSchedule,
+    ) -> InterfaceResult<()>;
+
+    /// Whether the HSM can store `CKA_START_DATE`/`CKA_END_DATE` on keys.
+    fn supports_key_dates(&self) -> bool;
 
     /// Set `CKA_LABEL` on a key object.
     ///
@@ -940,14 +951,27 @@ mod tests {
             Err(InterfaceError::NotSupported("stub".to_owned()))
         }
 
-        async fn set_key_dates(
+        async fn set_key_validity_dates(
             &self,
             _slot_id: usize,
             _key_id: &[u8],
-            _start_date: Option<time::Date>,
-            _end_date: Option<time::Date>,
+            _start: Option<time::Date>,
+            _end: Option<time::Date>,
         ) -> InterfaceResult<()> {
-            Err(InterfaceError::NotSupported("stub".to_owned()))
+            Ok(())
+        }
+
+        async fn set_key_rotation_schedule(
+            &self,
+            _slot_id: usize,
+            _key_id: &[u8],
+            _schedule: RotationSchedule,
+        ) -> InterfaceResult<()> {
+            Ok(())
+        }
+
+        fn supports_key_dates(&self) -> bool {
+            false
         }
 
         async fn set_key_label(

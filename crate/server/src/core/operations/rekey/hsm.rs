@@ -18,7 +18,8 @@ use cosmian_kms_server_database::reexport::{
         kmip_0::kmip_types::ErrorReason,
         kmip_2_1::{
             KmipOperation,
-            extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
+            extra::{VENDOR_ATTR_HSM_LABEL, tagging::SYSTEM_TAG_PUBLIC_KEY},
+            kmip_attributes::Attributes,
             kmip_objects::ObjectType,
             kmip_operations::{ReKeyKeyPairResponse, ReKeyResponse},
             kmip_types::UniqueIdentifier,
@@ -26,7 +27,7 @@ use cosmian_kms_server_database::reexport::{
     },
     cosmian_kms_interfaces::AtomicOperation,
 };
-use cosmian_logger::trace;
+use cosmian_logger::{trace, warn};
 use time::OffsetDateTime;
 
 use crate::{
@@ -117,17 +118,22 @@ impl KMS {
     ///
     /// 1. Validate that the caller has `Rekey` permission.
     /// 2. Retrieve the old key's metadata from the HSM (algorithm, length, sensitivity,
-    ///    keyset info from `CKA_LABEL`, rotation interval from `CKA_START_DATE`/`CKA_END_DATE`).
+    ///    keyset info and rotation schedule from `CKA_LABEL`; `CKA_START_DATE`/`CKA_END_DATE`
+    ///    only for keys armed before the schedule moved to the label).
     /// 3. Compute the new generation number and new `key_id`/UID
     ///    (`base_key_id@new_gen`, `prefix::slot::base_key_id@new_gen`). A key that never
     ///    joined a keyset is enrolled under its full base UID.
     /// 4. Generate the new key on the same HSM slot via `C_GenerateKey` (`create`) or, for a
     ///    key pair, `C_GenerateKeyPair` (`atomic`; the public key UID is the private key UID
     ///    plus `_pk`).
-    /// 5. Infer the rotation interval from the old key's dates; stamp new `CKA_START_DATE` /
-    ///    `CKA_END_DATE` on the new (private) key if an interval is known.
+    /// 5. Stamp the rotation schedule (interval and anchor) in the new (private) key's
+    ///    `CKA_LABEL` if an interval is known.
     /// 6. Update `CKA_LABEL` on the old key (strip `@latest`) and on the new key
     ///    (append `@latest`); for a key pair, on both public keys as well.
+    /// 7. When the token stores validity dates, set `CKA_START_DATE` of the new key (and new
+    ///    public key) to today and `CKA_END_DATE` of the old key (and old public key) to
+    ///    today. The label commit of step 6 already made the rotation effective, so a failure
+    ///    here is only logged.
     ///
     /// ## Non-latest generation rejection
     ///
@@ -270,12 +276,27 @@ impl KMS {
         // Read rotation interval in days from the old key's attributes.
         // For HSM keys, rotate_interval is not stored in PKCS#11 as a KMIP attribute
         // (HsmStore::update_object is a no-op); instead it is reconstructed at
-        // retrieve-time from CKA_START_DATE / CKA_END_DATE as (end − start) × (24 * 60 * 60) s.
+        // retrieve-time from the rotation schedule in CKA_LABEL.
         // If unavailable (key was never armed with SetAttribute RotateInterval),
         // interval_days is None and the new key will not be auto-scheduled.
-        let interval_days: Option<i64> = old_attrs.rotate_interval.filter(|&i| i > 0).map(|secs| {
-            secs / cosmian_kms_server_database::reexport::cosmian_kms_interfaces::SECS_PER_DAY
-        });
+        let interval_days: Option<u32> = old_attrs
+            .rotate_interval
+            .filter(|&i| i > 0)
+            .and_then(|secs| {
+                u32::try_from(
+                    secs / cosmian_kms_server_database::reexport::cosmian_kms_interfaces::SECS_PER_DAY,
+                )
+                .ok()
+            });
+        // The new generation starts its own validity period: it must not inherit the dates of
+        // the old one (they are written after the generation switch, see below).
+        let fresh_attributes = |attributes: &Attributes| {
+            let mut attributes = attributes.clone();
+            attributes.activation_date = None;
+            attributes.deactivation_date = None;
+            attributes.remove_vendor_attribute(self.vendor_id(), VENDOR_ATTR_HSM_LABEL);
+            attributes
+        };
 
         // The HSM carries no `PublicKeyLink`: the pair is derived from the `_pk` UID rule
         // of `HsmStore::atomic`. Retrieving it first (it checks `Rekey`) fails before any
@@ -301,14 +322,14 @@ impl KMS {
                             new_uid.clone(),
                             user.to_owned(),
                             old_owm.object().clone(),
-                            old_attrs.clone(),
+                            fresh_attributes(old_attrs),
                             HashSet::new(),
                         )),
                         AtomicOperation::Create((
                             new_pk_uid.clone(),
                             user.to_owned(),
                             old_pk_owm.object().clone(),
-                            old_pk_owm.attributes().clone(),
+                            fresh_attributes(old_pk_owm.attributes()),
                             HashSet::new(),
                         )),
                     ],
@@ -321,7 +342,7 @@ impl KMS {
                     Some(new_uid.clone()),
                     user,
                     &old_owm.object().clone(),
-                    old_attrs,
+                    &fresh_attributes(old_attrs),
                     &HashSet::new(),
                 )
                 .await
@@ -359,16 +380,14 @@ impl KMS {
             )));
         }
 
-        // Stamp rotation dates on the new key (the private key for a key pair).
+        // Stamp the rotation schedule on the new key (the private key for a key pair).
         if let Some(days) = interval_days {
-            let today = OffsetDateTime::now_utc().date();
-            let end = today + time::Duration::days(days);
             self.database
-                .set_key_rotation_dates(&new_uid, Some(today), Some(end))
+                .set_key_rotation_schedule(&new_uid, days)
                 .await
                 .map_err(|e| {
                     KmsError::InvalidRequest(format!(
-                        "Failed to set rotation dates on new HSM key '{new_uid}': {e}"
+                        "Failed to set the rotation schedule on new HSM key '{new_uid}': {e}"
                     ))
                 })?;
         }
@@ -412,6 +431,42 @@ impl KMS {
         // instead of waiting out the cache's TTL (see `RotateNameCache` module docs) —
         // this is the commit point: CKA_LABEL on both keys now reflects the rotation.
         self.database.invalidate_rotate_name_cache(&rotate_name);
+
+        // Switch the validity periods: the new generation starts now, the old one is
+        // deactivated (it can still decrypt and verify, and stops protecting). The label
+        // commit above already made the rotation effective, so a failure here is only logged.
+        if self
+            .database
+            .supports_key_validity_dates(uid)
+            .await
+            .unwrap_or(false)
+        {
+            let now = OffsetDateTime::now_utc();
+            let mut new_uids = vec![new_uid.as_str()];
+            let mut old_uids = vec![uid];
+            if let Some((old_pk_uid, new_pk_uid, _)) = &key_pair {
+                new_uids.push(new_pk_uid);
+                old_uids.push(old_pk_uid);
+            }
+            for new in new_uids {
+                if let Err(e) = self
+                    .database
+                    .set_key_validity_dates(new, Some(now), None)
+                    .await
+                {
+                    warn!("HSM ReKey: failed to set the Activation Date of '{new}': {e}");
+                }
+            }
+            for old in old_uids {
+                if let Err(e) = self
+                    .database
+                    .set_key_validity_dates(old, None, Some(now))
+                    .await
+                {
+                    warn!("HSM ReKey: failed to set the Deactivation Date of '{old}': {e}");
+                }
+            }
+        }
 
         trace!("HSM ReKey: old={uid} → new={new_uid} (slot={slot_id}, gen={new_gen}), user={user}");
 
