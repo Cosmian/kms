@@ -99,6 +99,33 @@ grep -A6 '^ *command:' <<<"$command_out" | tr -d ' ' | tr '\n' ' ' |
   grep -q -- '^command: -env --u -OPENSSL_CONF -cosmian_kms args:' ||
   print_error "'command' is not rendered as [env, -u, OPENSSL_CONF, cosmian_kms] followed by args"
 
+# 8. `kms.regionRole` renders KMS_REGION_ROLE only when set, rejects anything but
+# leader/follower, and rejects a follower on a backend that cannot replicate across regions.
+echo "Running helm template (multi-region role)..."
+EXAMPLES_DIR="${CHART_DIR}/examples/multi-region"
+if grep -q 'KMS_REGION_ROLE' <<<"$default_out"; then
+  print_error "Deployment renders KMS_REGION_ROLE with default values"
+fi
+for role in leader follower; do
+  role_out=$(helm template cosmian-kms "${CHART_DIR}" -f "${EXAMPLES_DIR}/values-${role}.yaml")
+  grep -A1 'name: KMS_REGION_ROLE' <<<"$role_out" | grep -q "value: \"${role}\"" ||
+    print_error "values-${role}.yaml does not render KMS_REGION_ROLE=${role}"
+  grep -q '^kind: PodDisruptionBudget' <<<"$role_out" ||
+    print_error "values-${role}.yaml does not render a PodDisruptionBudget"
+  grep -q 'topologySpreadConstraints:' <<<"$role_out" ||
+    print_error "values-${role}.yaml does not render topologySpreadConstraints"
+  helm lint "${CHART_DIR}" --strict -f "${EXAMPLES_DIR}/values-${role}.yaml" >/dev/null
+done
+if helm template cosmian-kms "${CHART_DIR}" --set kms.regionRole=primary >/dev/null 2>&1; then
+  print_error "kms.regionRole=primary must be rejected"
+fi
+for backend in sqlite redis-findex; do
+  if helm template cosmian-kms "${CHART_DIR}" \
+    --set kms.regionRole=follower --set "kms.database.type=${backend}" >/dev/null 2>&1; then
+    print_error "kms.regionRole=follower must be rejected on ${backend}"
+  fi
+done
+
 print_success "Helm chart static validation completed"
 
 # ── Phase 2: E2E deployment on a live cluster (only when --e2e is passed) ────

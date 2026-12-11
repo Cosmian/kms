@@ -6,6 +6,7 @@ name: Kubernetes Packaging & E2E
 #     Kubernetes-related pull requests, tags, and packaging workflow calls
 #   - K8s plugin deb/rpm packaging on tags and manual dispatch
 #   - Helm chart lint/template/E2E deployment (Minikube)
+#   - Helm chart multi-region deployment: leader and follower regions (kind)
 #   - Helm chart publish to GitHub Pages on tags and manual dispatch
 #
 # GitHub Pages must be enabled for this repository with source set to the
@@ -377,6 +378,27 @@ jobs:
       - name: Test (lint + template + E2E deployment)
         run: |
           mise run test:k8s:helm --e2e
+
+  # ── Helm chart multi-region deployment (two kind clusters + two pgEdge nodes) ─
+  helm-multi-region:
+    name: Helm chart multi-region (kind)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+
+      - uses: ./.github/actions/setup/install-mise
+
+      # helm, kind, kubectl, jq and Docker Compose come with the ubuntu-24.04 runner image.
+      - name: Test (leader and follower regions, cross-region reads, leader-only CRL)
+        run: |
+          mise run test:k8s:multi-region --variant non-fips
 
   # ── Publish Helm chart to GitHub Pages ───────────────────────────────────────
   helm-chart-publish:

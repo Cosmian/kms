@@ -1,0 +1,40 @@
+---
+# Multi-region active-active: values for a FOLLOWER region.
+#
+#   helm install cosmian-kms charts/cosmian-kms \
+#     -f charts/cosmian-kms/examples/multi-region/values-follower.yaml
+#
+# A follower answers CRL generation and Crypto Officer ceremony activation/revocation with
+# HTTP 422: send them to the leader region (see values-leader.yaml). Requirements and limits:
+# documentation/docs/configuration/database/multi_region.md
+#
+# Prerequisites in this region, before the install:
+#   - a PostgreSQL node with Spock wired to the other regions' nodes;
+#   - a Secret holding this region's database URL under the key `database-url`:
+#       kubectl create secret generic kms-db \
+#         --from-literal=database-url='postgresql://kms:<password>@<this-region-db>:5432/kms'
+# Authentication, TLS and an identical ceremony secret (KMS_CEREMONY_SECRET) in every
+# region are set as for a single-region release.
+replicaCount: 2
+
+kms:
+  regionRole: follower
+  database:
+    type: postgresql
+    existingSecret: kms-db
+
+# Keep one pod up during a node drain. It does not cover an upgrade: the default `Recreate`
+# update strategy (see `strategy` in values.yaml) stops every pod at once.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# Spread the replicas over the zones of the region; soft, so a cluster without zone
+# labels still schedules.
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: cosmian-kms

@@ -1928,11 +1928,11 @@ sequenceDiagram
 
 ## 11. Kubernetes E2E Tests
 
-**Tasks:** `test:k8s:plugin`, `test:k8s:plugin-mtls`, `test:k8s:operator`, `test:k8s:csi-provider`, `test:k8s:hsm` (plus `test:k8s:helm` and the `test:k8s:*-image` smoke tasks documented in [Section 13](#13-docker-helm--packaging))
+**Tasks:** `test:k8s:plugin`, `test:k8s:plugin-mtls`, `test:k8s:operator`, `test:k8s:csi-provider`, `test:k8s:multi-region`, `test:k8s:hsm` (plus `test:k8s:helm` and the `test:k8s:*-image` smoke tasks documented in [Section 13](#13-docker-helm--packaging))
 
 ### `test:k8s`
 
-**Description:** Orchestrator (`test:k8s`) that runs the Kubernetes E2E leaves (plugin, plugin over mTLS, operator, CSI provider) and the Helm chart checks. Each leaf is skipped (exit 77, with its reason) when `kubectl`, `helm`, `minikube`, `openssl` or a reachable cluster is missing; a failing leaf is recorded and the remaining ones still run.
+**Description:** Orchestrator (`test:k8s`) that runs the Kubernetes E2E leaves (plugin, plugin over mTLS, operator, CSI provider), the Helm chart checks and the multi-region Helm deployment. Each leaf is skipped (exit 77, with its reason) when `kubectl`, `helm`, `minikube`, `openssl` or a reachable cluster is missing (for `multi-region`: `docker`, `kind`, `jq` or `curl`, or the Docker daemon); a failing leaf is recorded and the remaining ones still run.
 
 #### Architecture Overview
 
@@ -1943,6 +1943,7 @@ graph TB
         PluginMTLS["test:k8s:plugin-mtls"]
         Operator["test:k8s:operator"]
         CSI["test:k8s:csi-provider"]
+        MultiRegion["test:k8s:multi-region"]
     end
 
     subgraph Minikube["Minikube cluster"]
@@ -1952,10 +1953,15 @@ graph TB
         CSI_DS["CSI Provider<br/>DaemonSet"]
     end
 
+    subgraph KindRegions["Two kind clusters and two pgEdge nodes"]
+        Regions["Leader and follower regions<br/>Helm chart"]
+    end
+
     Plugin --> KMS_Pod
     PluginMTLS --> KMS_Pod
     Operator --> KMS_Pod
     CSI --> KMS_Pod
+    MultiRegion --> Regions
 ```
 
 #### Sequence Diagram
@@ -1966,9 +1972,9 @@ sequenceDiagram
     participant Leaf as leaf task
     participant Cluster as Minikube cluster
 
-    loop plugin, plugin-mtls, operator, csi-provider, helm
+    loop plugin, plugin-mtls, operator, csi-provider, helm, multi-region
         Orch->>Leaf: run
-        alt kubectl, helm, minikube, openssl or cluster missing
+        alt kubectl, helm, minikube, openssl, kind, docker daemon or cluster missing
             Leaf-->>Orch: exit 77 (skipped with reason)
         else prerequisites present
             Leaf->>Cluster: deploy KMS and run the E2E scenario
@@ -2138,6 +2144,70 @@ sequenceDiagram
     Driver->>Provider: gRPC Mount
     Provider-->>Pod: secret as file
     Test->>Pod: verify file contents
+```
+
+---
+
+### `test:k8s:multi-region`
+
+**Description:** Deploys the Helm chart as a leader region and a follower region with the shipped example values ([`values-leader.yaml` and `values-follower.yaml`](../../../charts/cosmian-kms/examples/multi-region/)), each on its own kind cluster, against the two pgEdge (Spock) nodes of the root `docker-compose.yml` (`pgedge` profile), and checks the multi-region behaviour: a key created in one region is readable in the other, and `GET /certificates/<id>/crl` is refused with HTTP 422 on the follower.
+
+**Flags:** `--variant` selects the released image, `ghcr.io/cosmian/kms-fips` (default) or `ghcr.io/cosmian/kms`, at the chart `appVersion`; the test does not build the KMS. `--link` is unused. CI runs `--variant non-fips` (job `helm-multi-region` of `packaging-kubernetes.yml`; the `ubuntu-24.04` runner image provides `helm`, `kind`, `kubectl`, `jq` and Docker Compose).
+
+**Prerequisites:** `docker` with a running daemon, `kind`, `kubectl`, `helm`, `jq`, `curl`; the leaf is skipped (exit 77) when one is missing outside CI. It starts and removes the `pgedge1` and `pgedge2` containers of the `test:db:pgedge` task: do not run both at the same time.
+
+Both kind clusters share the Docker network `kind`; the task connects the pgEdge containers to it, so the pods resolve `pgedge1` and `pgedge2` by name. The deployments set `kms.insecureAllowUnauthenticated=true` (test only). The CRL request needs no CA: the server checks the leader role before it looks up the issuer, so the leader answers with another error (issuer not found) and the follower with the leader-only message. On failure the task prints the pods, the KMS logs and the Spock subscriptions; it always removes the port-forwards, the two clusters and the pgEdge containers.
+
+#### Architecture Overview
+
+```mermaid
+graph TB
+    Task["test:k8s:multi-region<br/>kubectl and curl"]
+
+    subgraph RegionA["kind cluster kms-mr-a"]
+        LeaderPods["KMS pods<br/>values-leader.yaml<br/>KMS_REGION_ROLE leader"]
+    end
+
+    subgraph RegionB["kind cluster kms-mr-b"]
+        FollowerPods["KMS pods<br/>values-follower.yaml<br/>KMS_REGION_ROLE follower"]
+    end
+
+    subgraph PgedgeNodes["Docker Compose profile pgedge"]
+        PgEdge1["pgedge1<br/>Spock node n1"]
+        PgEdge2["pgedge2<br/>Spock node n2"]
+    end
+
+    Task -->|"port-forward<br/>KMIP and CRL requests"| LeaderPods
+    Task -->|"port-forward<br/>KMIP and CRL requests"| FollowerPods
+    LeaderPods -->|"PostgreSQL<br/>Docker network kind"| PgEdge1
+    FollowerPods -->|"PostgreSQL<br/>Docker network kind"| PgEdge2
+    PgEdge1 <-->|"Spock subscriptions"| PgEdge2
+```
+
+#### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    participant Task as script
+    participant Pg as pgEdge
+    participant Kind as kind a, b
+    participant Helm as helm
+    participant KMS as KMS a, b
+
+    Task->>Pg: compose up pgedge-1 and pgedge-2 (empty)
+    Task->>Kind: kind create cluster, twice
+    Task->>Kind: connect pgedge1 and pgedge2 to the network kind
+    Task->>Helm: install values-leader in a, values-follower in b, --wait
+    Helm->>KMS: deploy the pods, each creates its schema
+    Task->>Pg: wire Spock (nodes, replication set, subscriptions)
+    Task->>KMS: Create an AES-256 key in a
+    Task->>KMS: poll GetAttributes in b until the key is served
+    Task->>KMS: Create a key in b, poll in a
+    Task->>KMS: GET /certificates/unknown/crl on the follower
+    KMS-->>Task: HTTP 422, only permitted on the leader region
+    Task->>KMS: same request on the leader
+    KMS-->>Task: past the role gate, no leader-only message
+    Task->>Kind: delete the clusters, remove the pgEdge containers
 ```
 
 ---
@@ -2376,7 +2446,7 @@ sequenceDiagram
 
 **Description:** Helm chart lint, template validation, and optional E2E deployment on a live Kubernetes cluster.
 
-The optional live E2E deployment explicitly sets `kms.insecureAllowUnauthenticated=true` for the temporary test instance; static rendering still checks the secure default (`false`). Static rendering checks the default `Recreate` update strategy (with `rollingUpdate: null`) and a `RollingUpdate` override.
+The optional live E2E deployment explicitly sets `kms.insecureAllowUnauthenticated=true` for the temporary test instance; static rendering still checks the secure default (`false`). Static rendering checks the default `Recreate` update strategy (with `rollingUpdate: null`) and a `RollingUpdate` override. It also checks `kms.regionRole`: `KMS_REGION_ROLE` is absent by default and rendered by the two [multi-region example values](../../../charts/cosmian-kms/examples/multi-region/) (with a `PodDisruptionBudget` and `topologySpreadConstraints`), a role other than `leader` or `follower` is refused, and so is `follower` on `sqlite` or `redis-findex`. The live multi-region deployment is [`test:k8s:multi-region`](#testk8smulti-region).
 
 #### Architecture Overview
 
@@ -2412,7 +2482,7 @@ sequenceDiagram
     Test->>Helm: helm lint --strict
     Helm->>Chart: validate structure
     Chart-->>Helm: OK
-    Test->>Helm: helm template (defaults, update strategy, TLS, Ingress, minimal, NetworkPolicy)
+    Test->>Helm: helm template (defaults, update strategy, TLS, Ingress, minimal, NetworkPolicy, multi-region role)
     Helm->>Chart: render manifests
     Chart-->>Helm: valid YAML
     alt --e2e

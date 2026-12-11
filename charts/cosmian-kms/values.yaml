@@ -213,6 +213,13 @@ kms:
   corsAllowedOrigins: ''
   # -- Number of actix-web worker threads. Leave empty to let actix-web decide.
   serverWorkers: ''
+  # -- Role of this release's region in a multi-region active-active deployment:
+  # `leader` or `follower` (rendered as KMS_REGION_ROLE). Leave empty for a single-region
+  # deployment (the server default is `leader`). Exactly one region is the leader; only
+  # it generates CRLs and activates or revokes Crypto Officer ceremonies, a follower
+  # answers HTTP 422. `follower` requires `kms.database.type` postgresql or mysql.
+  # See examples/multi-region/.
+  regionRole: ''
   # -- Maximum requests per second per IP; leave empty to disable rate limiting.
   rateLimitPerSecond: ''
   # -- Enable the /.well-known/jwks.json endpoint.

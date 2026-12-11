@@ -9,4 +9,4 @@
 set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 kms_init_env "${usage_variant:-fips}" "${usage_link:-static}"
-run_test_leaves "$(dirname "$0")" csi-provider helm operator plugin plugin-mtls
+run_test_leaves "$(dirname "$0")" csi-provider helm multi-region operator plugin plugin-mtls
