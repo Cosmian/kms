@@ -848,6 +848,7 @@ Crate path: `crate/server`
 | `trace` | `create_base_openssl_acceptor: setting TLS groups for {server_type}: {groups}` | `src/tls_config.rs` | `server_type`, `groups` | - |
 | `trace` | `SetAttribute: disabling rotation schedule on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `id` | - |
 | `trace` | `SetAttribute: writing a {days}-day rotation schedule on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `days`, `id` | - |
+| `warn` | `Locate: failed to persist transition of object {uid} to {target}: {e}` | `src/core/operations/locate.rs` | `uid`, `target`, `e` | - |
 
 ### `cosmian_kms_server_database`
 
