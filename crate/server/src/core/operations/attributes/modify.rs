@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{ErrorReason, State},
@@ -14,8 +14,9 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use cosmian_logger::{debug, trace};
 
 use super::policy::{
-    apply_hsm_validity_date, check_grant, check_read_only, check_rotation_attribute,
-    check_vendor_attribute, read_only_error, validity_date_attribute,
+    apply_hsm_validity_date, apply_kmip_tag_edit, check_grant, check_read_only,
+    check_rotation_attribute, check_vendor_attribute, parse_kmip_user_tags, read_only_error,
+    validity_date_attribute,
 };
 use crate::{
     core::{KMS, retrieve_object_utils::retrieve_object_for_operation, uid_utils::from_request},
@@ -112,6 +113,29 @@ pub(crate) async fn modify_attribute(
         &request.new_attribute,
         KmipOperation::ModifyAttribute,
     )?;
+    let kmip_user_tags = parse_kmip_user_tags(
+        kms.vendor_id(),
+        &request.new_attribute,
+        KmipOperation::ModifyAttribute,
+    )?;
+    let expected_current_tags = if kmip_user_tags.is_some() {
+        match &request.current_attribute {
+            Some(curr) => Some(
+                parse_kmip_user_tags(kms.vendor_id(), curr, KmipOperation::ModifyAttribute)?
+                    .ok_or_else(|| {
+                        KmsError::Kmip21Error(
+                            ErrorReason::Invalid_Field,
+                            "ModifyAttribute: Current Attribute must match the KMS tag vendor \
+                             attribute"
+                                .to_owned(),
+                        )
+                    })?,
+            ),
+            None => None,
+        }
+    } else {
+        None
+    };
     // KMIP 2.1 §4.59: clients set Total and Unit only; the server owns the Count.
     if let Attribute::UsageLimits(limits) = &mut request.new_attribute {
         limits.reset_count();
@@ -126,6 +150,43 @@ pub(crate) async fn modify_attribute(
     .await?;
     let current_state = owm.state();
     trace!("ModifyAttribute: retrieved target object {}", owm.id());
+
+    if let Some(new_user_tags) = kmip_user_tags {
+        apply_kmip_tag_edit(kms, &owm, user, KmipOperation::ModifyAttribute, |tags| {
+            if let Some(expected) = &expected_current_tags {
+                let current_user_tags: HashSet<&str> = tags
+                    .iter()
+                    .filter(|t| !t.starts_with('_'))
+                    .map(String::as_str)
+                    .collect();
+                let expected_refs: HashSet<&str> = expected.iter().map(String::as_str).collect();
+                if current_user_tags != expected_refs {
+                    return Err(KmsError::Kmip21Error(
+                        ErrorReason::Attribute_Instance_Not_Found,
+                        "ModifyAttribute: Current Attribute does not match current user tags"
+                            .to_owned(),
+                    ));
+                }
+            }
+            let mut next: HashSet<String> = tags
+                .iter()
+                .filter(|t| t.starts_with('_'))
+                .cloned()
+                .collect();
+            next.extend(new_user_tags.iter().cloned());
+            if next == *tags {
+                Ok(false)
+            } else {
+                *tags = next;
+                Ok(true)
+            }
+        })
+        .await?;
+        return Ok(ModifyAttributeResponse {
+            unique_identifier: Some(UniqueIdentifier::TextString(owm.id().to_owned())),
+            echoed_attribute: None,
+        });
+    }
 
     // For ActivationDate, KMIP spec §3.22 requires the object to be in Pre-Active state.
     // The transition Pre-Active → Active is triggered automatically when the new date is
