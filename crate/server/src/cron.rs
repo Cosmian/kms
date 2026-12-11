@@ -139,6 +139,11 @@ pub(crate) async fn update_cluster_heartbeat(kms: &Arc<KMS>) {
         Ok(nodes) => {
             if let Some(metrics) = &kms.metrics {
                 metrics.update_cluster_nodes_count(i64::try_from(nodes.len()).unwrap_or(i64::MAX));
+                metrics.update_cluster_leader(
+                    nodes
+                        .iter()
+                        .any(|node| node.node_id == node_id.as_str() && node.is_leader),
+                );
             }
         }
         Err(e) => warn!("[cluster-heartbeat] Failed to list live nodes: {e}"),

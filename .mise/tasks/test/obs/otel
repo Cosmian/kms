@@ -660,6 +660,11 @@ EOF
   # Single label set; wait_for_metric_eq sums all label sets anyway.
   wait_for_metric_eq "kms_objects_total" 10 60
 
+  # ── kms.cluster.is_leader / kms.region.is_leader ─────────────────────────
+  # A single node elects itself at its first heartbeat; the default region role is leader.
+  wait_for_metric_eq "kms_cluster_is_leader" 1 60
+  wait_for_metric_eq "kms_region_is_leader" 1 60
+
   # ── Step 2: kms.http.requests.total ─────────────────────────────────────
   # Counter split by status label ({status="200"} and {status="422"}).
   # wait_for_metric_eq sums every label set (status=200 and status=422), so

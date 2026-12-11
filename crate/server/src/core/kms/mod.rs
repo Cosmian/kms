@@ -290,6 +290,10 @@ impl KMS {
         })?;
 
         let metrics = Self::create_otel_metrics(&server_params)?;
+        if let Some(m) = &metrics {
+            // The region role is static: a gauge keeps its last value between exports.
+            m.update_region_leader(server_params.region_role == RegionRole::Leader);
+        }
         let db_otel_recorder: Option<Arc<dyn DbMetricsRecorder>> =
             metrics.as_ref().map(|m| -> Arc<dyn DbMetricsRecorder> {
                 m.clone() // Arc clones are cheap

@@ -169,6 +169,12 @@ pub struct OtelMetrics {
     /// Number of nodes with a recent cluster heartbeat.
     pub cluster_nodes_count: Gauge<i64>,
 
+    /// 1 when this node is the leader shown by `/cluster/status`, else 0.
+    pub cluster_is_leader: Gauge<i64>,
+
+    /// 1 when this server runs in the leader region (`region_role = leader`), else 0.
+    pub region_is_leader: Gauge<i64>,
+
     /// Label sets reported by the last `kms.keys.active.count` update, so a
     /// bucket that empties out is reset to 0 instead of keeping its last
     /// value forever (cumulative gauges never forget an attribute set).
@@ -331,6 +337,20 @@ impl OtelMetrics {
             "Number of nodes with a recent cluster heartbeat",
             "{node}"
         );
+        let cluster_is_leader = metric!(
+            meter,
+            i64_gauge,
+            "kms.cluster.is_leader",
+            "1 if this node is the leader shown by the cluster status, 0 otherwise",
+            "{leader}"
+        );
+        let region_is_leader = metric!(
+            meter,
+            i64_gauge,
+            "kms.region.is_leader",
+            "1 if this server runs in the leader region, 0 if it runs in a follower region",
+            "{leader}"
+        );
         let keys_expiring_soon_count = metric!(
             meter,
             i64_gauge,
@@ -400,6 +420,8 @@ impl OtelMetrics {
             kms_objects_total,
             active_keys_count,
             cluster_nodes_count,
+            cluster_is_leader,
+            region_is_leader,
             active_keys_buckets: Mutex::new(HashSet::new()),
             keys_expiring_soon_count,
             cache_operations_total,
@@ -706,6 +728,16 @@ impl OtelMetrics {
     /// Set `kms.cluster.nodes` to the number of nodes with recent heartbeats.
     pub fn update_cluster_nodes_count(&self, count: i64) {
         self.cluster_nodes_count.record(count, &[]);
+    }
+
+    /// Set `kms.cluster.is_leader`: whether this node is the leader shown by `/cluster/status`.
+    pub fn update_cluster_leader(&self, is_leader: bool) {
+        self.cluster_is_leader.record(i64::from(is_leader), &[]);
+    }
+
+    /// Set `kms.region.is_leader`: whether this server runs in the leader region.
+    pub fn update_region_leader(&self, is_leader: bool) {
+        self.region_is_leader.record(i64::from(is_leader), &[]);
     }
 
     /// Record cache operation
@@ -1357,6 +1389,32 @@ mod tests {
         metrics.update_cluster_nodes_count(3);
         provider.force_flush().expect("flush");
         assert_eq!(last_gauge_i64(&exporter, "kms.cluster.nodes"), 3);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_leader_gauges_follow_the_last_update() {
+        let (metrics, provider, exporter) = setup_observing_metrics();
+        metrics.update_cluster_leader(true);
+        metrics.update_region_leader(false);
+        provider.force_flush().expect("flush");
+        let no_attrs = attrs(&[]);
+        let cluster = data_points(&exporter, "kms.cluster.is_leader");
+        let region = data_points(&exporter, "kms.region.is_leader");
+        assert_eq!(cluster.get(&no_attrs), Some(&1));
+        assert_eq!(region.get(&no_attrs), Some(&0));
+
+        // Without a new update, the next export still carries the last value.
+        provider.force_flush().expect("flush");
+        let region = data_points(&exporter, "kms.region.is_leader");
+        assert_eq!(region.get(&no_attrs), Some(&0));
+
+        metrics.update_cluster_leader(false);
+        metrics.update_region_leader(true);
+        provider.force_flush().expect("flush");
+        let cluster = data_points(&exporter, "kms.cluster.is_leader");
+        let region = data_points(&exporter, "kms.region.is_leader");
+        assert_eq!(cluster.get(&no_attrs), Some(&0));
+        assert_eq!(region.get(&no_attrs), Some(&1));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
