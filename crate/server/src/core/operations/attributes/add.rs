@@ -14,9 +14,9 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use cosmian_logger::{debug, trace};
 
 use super::policy::{
-    apply_hsm_validity_date, check_grant, check_read_only, check_rotation_attribute,
-    check_sql_rotate_name, check_vendor_attribute, read_only_error, single_valued,
-    validity_date_attribute,
+    apply_hsm_validity_date, apply_kmip_tag_edit, check_grant, check_read_only,
+    check_rotation_attribute, check_sql_rotate_name, check_vendor_attribute, parse_kmip_user_tags,
+    read_only_error, single_valued, validity_date_attribute,
 };
 use crate::{
     core::{
@@ -42,7 +42,16 @@ pub(crate) async fn add_attribute(
     // Read-only guard — these attributes are server-managed.
     check_read_only(request.new_attribute.tag(), KmipOperation::AddAttribute)?;
     check_rotation_attribute(&request.new_attribute, "AddAttribute")?;
-    check_vendor_attribute(&request.new_attribute, KmipOperation::AddAttribute)?;
+    check_vendor_attribute(
+        kms.vendor_id(),
+        &request.new_attribute,
+        KmipOperation::AddAttribute,
+    )?;
+    let kmip_user_tags = parse_kmip_user_tags(
+        kms.vendor_id(),
+        &request.new_attribute,
+        KmipOperation::AddAttribute,
+    )?;
     // KMIP 2.1 §4.59: clients set Total and Unit only; the server owns the Count.
     if let Attribute::UsageLimits(limits) = &mut request.new_attribute {
         limits.reset_count();
@@ -57,6 +66,19 @@ pub(crate) async fn add_attribute(
     .await?;
     let owm = Arc::unwrap_or_clone(owm);
     trace!("Retrieved object for AddAttribute");
+
+    if let Some(new_user_tags) = kmip_user_tags {
+        apply_kmip_tag_edit(kms, &owm, user, KmipOperation::AddAttribute, |tags| {
+            let before = tags.len();
+            tags.extend(new_user_tags.iter().cloned());
+            Ok(tags.len() != before)
+        })
+        .await?;
+        return Ok(AddAttributeResponse {
+            unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
+            echoed_attribute: Some(request.new_attribute),
+        });
+    }
 
     check_sql_rotate_name(owm.id(), &request.new_attribute, "AddAttribute", "key")?;
 
@@ -175,8 +197,6 @@ pub(crate) async fn add_attribute(
     // update the last change date
     attributes.last_change_date = Some(time_normalize()?);
 
-    let tags = kms.database.retrieve_tags(&id).await?;
-
     match object.object_type() {
         ObjectType::PublicKey
         | ObjectType::PrivateKey
@@ -202,7 +222,7 @@ pub(crate) async fn add_attribute(
     }
     debug!("Added object attribute");
     kms.database
-        .update_object(&id, &object, &attributes, Some(&tags))
+        .update_object(&id, &object, &attributes, None)
         .await?;
 
     Ok(AddAttributeResponse {

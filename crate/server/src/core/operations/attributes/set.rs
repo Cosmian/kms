@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
@@ -20,8 +20,9 @@ use cosmian_logger::{debug, trace};
 const SECS_PER_DAY_MINUS_ONE: i64 = SECS_PER_DAY - 1;
 
 use super::policy::{
-    apply_hsm_validity_date, check_grant, check_read_only, check_rotation_attribute,
-    check_sql_rotate_name, check_vendor_attribute, read_only_error, validity_date_attribute,
+    apply_hsm_validity_date, apply_kmip_tag_edit, check_grant, check_read_only,
+    check_rotation_attribute, check_sql_rotate_name, check_vendor_attribute, parse_kmip_user_tags,
+    read_only_error, validity_date_attribute,
 };
 use crate::{
     core::{
@@ -70,7 +71,16 @@ pub(crate) async fn set_attribute(
     // Read-only guard — must be checked before the DB round-trip.
     check_read_only(request.new_attribute.tag(), KmipOperation::SetAttribute)?;
     check_rotation_attribute(&request.new_attribute, "SetAttribute")?;
-    check_vendor_attribute(&request.new_attribute, KmipOperation::SetAttribute)?;
+    check_vendor_attribute(
+        kms.vendor_id(),
+        &request.new_attribute,
+        KmipOperation::SetAttribute,
+    )?;
+    let kmip_user_tags = parse_kmip_user_tags(
+        kms.vendor_id(),
+        &request.new_attribute,
+        KmipOperation::SetAttribute,
+    )?;
     // KMIP 2.1 §4.59: clients set Total and Unit only; the server owns the Count.
     if let Attribute::UsageLimits(limits) = &mut request.new_attribute {
         limits.reset_count();
@@ -85,6 +95,27 @@ pub(crate) async fn set_attribute(
     .await?;
     let owm = Arc::unwrap_or_clone(owm);
     trace!("Set Attribute: Retrieved target object");
+
+    if let Some(new_user_tags) = kmip_user_tags {
+        apply_kmip_tag_edit(kms, &owm, user, KmipOperation::SetAttribute, |tags| {
+            let mut next: HashSet<String> = tags
+                .iter()
+                .filter(|t| t.starts_with('_'))
+                .cloned()
+                .collect();
+            next.extend(new_user_tags.iter().cloned());
+            if next == *tags {
+                Ok(false)
+            } else {
+                *tags = next;
+                Ok(true)
+            }
+        })
+        .await?;
+        return Ok(SetAttributeResponse {
+            unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
+        });
+    }
 
     check_sql_rotate_name(owm.id(), &request.new_attribute, "SetAttribute", "object")?;
 
@@ -235,7 +266,6 @@ pub(crate) async fn set_attribute(
     }
 
     attributes.last_change_date = Some(time_normalize()?);
-    let tags = kms.database.retrieve_tags(&id).await?;
 
     // For SQL keys: initialise keyset metadata when rotate_name is first set.
     // rotate_generation and rotate_latest are server-managed (read-only guard above),
@@ -343,7 +373,7 @@ pub(crate) async fn set_attribute(
     }
     debug!("Set object attribute");
     kms.database
-        .update_object(&id, &object, &attributes, Some(&tags))
+        .update_object(&id, &object, &attributes, None)
         .await?;
 
     Ok(SetAttributeResponse {
