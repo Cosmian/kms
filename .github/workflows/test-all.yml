@@ -110,6 +110,10 @@ jobs:
       # real HSMs: the hsm:* legs
       skip: ${{ matrix.suite == 'hsm' && 'hsm:crypt2pay hsm:proteccio' || '' }}
       bench: ${{ matrix.bench }}
+      # Temporary repository variable; default false and branch-scoped to keep normal CI non-destructive.
+      reset-legacy-kek: ${{ matrix.suite == 'xks-remote' && vars.KMS_XKS_RESET_LEGACY_KEK == 'true' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name
+        == github.repository && github.head_ref == 'feat/unattended-hsm-custody-1384') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/unattended-hsm-custody-1384'))
+        }}
     secrets:
       DOCKERHUB_USERNAME: ${{ matrix.setup == 'nix' && !contains(fromJSON('["ui","cloud","xks-remote","hsm:crypt2pay","hsm:proteccio"]'), matrix.suite)
         && secrets.DOCKERHUB_USERNAME || '' }}

@@ -2,7 +2,7 @@
 //! This module defines the interface that an HSM must implement to be used as an object store and
 //! a crypto oracle.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use async_trait::async_trait;
 use cosmian_kmip::kmip_2_1::{
@@ -11,8 +11,8 @@ use cosmian_kmip::kmip_2_1::{
 use zeroize::Zeroizing;
 
 use crate::{
-    CryptoAlgorithm, EcdhRewrap, InterfaceError, InterfaceResult, KeyMetadata, KeyType,
-    KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RotationSchedule, RsaOaepRewrap,
+    CryptoAlgorithm, EcdhRewrap, InterfaceError, InterfaceResult, KeyMetadata, KeyProvenance,
+    KeyType, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RotationSchedule, RsaOaepRewrap,
     SigningAlgorithm, SigningKeyMetadata, crypto_oracle::EncryptedContent,
 };
 
@@ -311,6 +311,23 @@ pub struct HsmKeyPairIds<'a> {
 /// The HSM is assumed to be a PKCS#11 compliant device.
 #[async_trait]
 pub trait HSM: Send + Sync {
+    /// Configure shared coordination for PIN-based logins.
+    ///
+    /// HSM backends that perform PIN logins must use this coordinator before attempting login.
+    /// Backends that do not support coordinated login fail configuration rather than silently
+    /// allowing concurrent PIN attempts.
+    ///
+    /// # Errors
+    /// Returns an error when the backend cannot apply the coordinator.
+    async fn configure_login_lock(
+        &self,
+        _login_lock: Arc<dyn HsmLoginLock>,
+    ) -> InterfaceResult<()> {
+        Err(InterfaceError::NotSupported(
+            "HSM backend does not support coordinated PIN login".to_owned(),
+        ))
+    }
+
     /// Get the list of available slot identifiers for the HSM.
     ///
     /// This function retrieves the identifiers of all slots that the HSM
@@ -544,6 +561,21 @@ pub trait HSM: Send + Sync {
         key_id: &[u8],
     ) -> InterfaceResult<Option<KeyMetadata>>;
 
+    /// Read the attributes showing whether the key was generated in the HSM and can never be
+    /// extracted. Returns `None` when the key does not exist.
+    ///
+    /// # Errors
+    /// Returns an error when the HSM cannot read key provenance.
+    async fn get_key_provenance(
+        &self,
+        _slot_id: usize,
+        _key_id: &[u8],
+    ) -> InterfaceResult<Option<KeyProvenance>> {
+        Err(InterfaceError::Default(
+            "reading key provenance is not supported".to_owned(),
+        ))
+    }
+
     /// Sign data using the given private key in the HSM, resolving the HSM-specific signing
     /// mechanism from the key's own on-HSM metadata within the SAME checked-out PKCS#11
     /// session as the sign operation itself — a single session checkout for the whole KMIP
@@ -747,6 +779,31 @@ pub trait HSM: Send + Sync {
     /// # Returns
     /// * `Option<&dyn std::any::Any>` - A trait object that can be downcast to `Arc<HsmLib>`
     fn hsm_lib(&self) -> Option<&dyn std::any::Any>;
+}
+
+/// Coordinates a first PIN login for a slot across KMS processes sharing a database.
+#[async_trait]
+pub trait HsmLoginLock: Send + Sync {
+    /// Acquire exclusive login coordination for a PKCS#11 slot.
+    ///
+    /// The lock is held only while checking the PIN state and performing the login, not for
+    /// subsequent cryptographic operations. Implementations must keep it exclusive until the
+    /// returned guard is explicitly released; a time-based expiry is not sufficient because
+    /// `C_Login` may block for an unbounded duration.
+    ///
+    /// # Errors
+    /// Returns an error when the shared lock backend is unavailable.
+    async fn acquire(&self, slot_id: usize) -> InterfaceResult<Box<dyn HsmLoginLockGuard>>;
+}
+
+/// A held HSM login lock.
+#[async_trait]
+pub trait HsmLoginLockGuard: Send {
+    /// Release the lock.
+    ///
+    /// # Errors
+    /// Returns an error when the backend cannot confirm release.
+    async fn release(self: Box<Self>) -> InterfaceResult<()>;
 }
 
 #[cfg(test)]

@@ -39,6 +39,7 @@ impl HsmProvider for UtimacoCapabilityProvider {
             max_label_len: None,
             supports_key_dates: true,
             skip_finalize_on_drop: false,
+            reports_key_local_attribute: false,
             max_concurrent_sessions: 128,
         }
     }

@@ -14,6 +14,12 @@ Environment="OPENSSL_CONF=/usr/local/cosmian/lib/ssl/openssl.cnf"
 Environment="OPENSSL_MODULES=/usr/local/cosmian/lib/ossl-modules"
 StandardOutput=journal+console
 
+# Unattended HSM start without a clear-text PIN: seal the PIN with the TPM, then uncomment and
+# set hsm_password = ["secret://hsm-pin"] in kms.toml. See "systemd credentials (TPM-sealed)"
+# in the secret backends documentation.
+# LoadCredentialEncrypted=hsm-pin:/etc/cosmian/hsm-pin.cred
+# Environment="KMS_SECRET_BACKEND=systemd-creds"
+
 # Runtime directories (created automatically by systemd)
 StateDirectory=cosmian
 LogsDirectory=cosmian

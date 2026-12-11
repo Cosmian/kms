@@ -21,7 +21,9 @@ static TEST_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 use actix_server::ServerHandle;
 use cosmian_kms_client::{
     GmailApiConf, KmsClient, KmsClientConfig, KmsClientError,
-    cosmian_kmip::{KmipResultHelper, kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN},
+    cosmian_kmip::{
+        KmipResultHelper, SensitiveString, kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN,
+    },
     kmip_0::kmip_types::CryptographicUsageMask,
     kmip_2_1::{
         kmip_attributes::Attributes,
@@ -544,6 +546,7 @@ async fn create_kek_in_db() -> Result<(PathBuf, String), KmsClientError> {
                     | CryptographicUsageMask::WrapKey
                     | CryptographicUsageMask::UnwrapKey,
             ),
+            sensitive: Some(true),
             object_type: Some(ObjectType::SymmetricKey),
             unique_identifier: Some(UniqueIdentifier::TextString(kek_id.to_owned())),
             ..Default::default()
@@ -673,7 +676,7 @@ async fn create_hsm_kek_in_db() -> Result<(PathBuf, String), KmsClientError> {
         move |config| {
             config.hsm.hsm_model = model;
             config.hsm.hsm_slot = vec![slot];
-            config.hsm.hsm_password = vec![password];
+            config.hsm.hsm_password = vec![password.into()];
             config.db.sqlite_path = workspace_clone.join("sqlite-data");
             config.workspace.root_data_path = workspace_clone.join("workspace");
             config.workspace.tmp_path = workspace_clone.join("tmp");
@@ -699,6 +702,7 @@ async fn create_hsm_kek_in_db() -> Result<(PathBuf, String), KmsClientError> {
                     | CryptographicUsageMask::WrapKey
                     | CryptographicUsageMask::UnwrapKey,
             ),
+            sensitive: Some(true),
             object_type: Some(ObjectType::SymmetricKey),
             unique_identifier: Some(UniqueIdentifier::TextString(kek_id.clone())),
             ..Default::default()
@@ -744,7 +748,7 @@ pub async fn start_default_test_kms_server_with_hsm_and_kek() -> &'static TestsC
         let (mut config, http_listener) = load_test_config_from_toml(&config_path)?;
         config.hsm.hsm_model = model;
         config.hsm.hsm_slot = vec![slot];
-        config.hsm.hsm_password = vec![password];
+        config.hsm.hsm_password = vec![password.into()];
         config.db.sqlite_path = workspace_dir.join("sqlite-data");
         config.db.clear_database = false;
         config.workspace.root_data_path = workspace_dir.join("workspace");
@@ -783,7 +787,7 @@ pub(crate) async fn start_default_test_kms_server_plain_with_hsm_and_kek() -> &'
         let (mut config, http_listener) = load_test_config_from_toml(&config_path)?;
         config.hsm.hsm_model = model;
         config.hsm.hsm_slot = vec![slot];
-        config.hsm.hsm_password = vec![password];
+        config.hsm.hsm_password = vec![password.into()];
         config.hsm.hsm_admin = vec![config.default_username.clone()];
         config.db.sqlite_path = workspace_dir.join("sqlite-data");
         // The KEK was created in this database: it must survive the start.
@@ -834,7 +838,7 @@ pub async fn start_default_test_kms_server_with_hsm_and_kek_for_vectors()
     let (mut config, listeners) = load_test_config_from_toml(&config_path)?;
     config.hsm.hsm_model = model;
     config.hsm.hsm_slot = vec![slot];
-    config.hsm.hsm_password = vec![password];
+    config.hsm.hsm_password = vec![password.into()];
     config.db.sqlite_path = workspace_dir.join("sqlite-data");
     config.db.clear_database = false;
     config.workspace.root_data_path = workspace_dir.join("workspace");
@@ -945,7 +949,7 @@ pub async fn start_default_test_kms_server_with_hsm_for_vectors()
     let (mut config, listeners) = load_test_config_from_toml(&config_path)?;
     config.hsm.hsm_model = model;
     config.hsm.hsm_slot = vec![slot];
-    config.hsm.hsm_password = vec![password];
+    config.hsm.hsm_password = vec![password.into()];
     config.db.sqlite_path = stable_db_path;
     config.db.clear_database = false;
     config.workspace.root_data_path = workspace_dir.join("workspace");
@@ -993,7 +997,7 @@ pub async fn start_default_test_kms_server_with_hsm_kek_uncreated_for_vectors()
     let (mut config, listeners) = load_test_config_from_toml(&config_path)?;
     config.hsm.hsm_model = model;
     config.hsm.hsm_slot = vec![slot];
-    config.hsm.hsm_password = vec![password];
+    config.hsm.hsm_password = vec![password.into()];
     config.db.sqlite_path = workspace_dir.join("sqlite-data");
     config.workspace.root_data_path = workspace_dir.join("workspace");
     config.workspace.tmp_path = workspace_dir.join("tmp");
@@ -1039,6 +1043,7 @@ pub async fn start_default_test_kms_server_with_three_softhsm2() -> &'static Tes
             );
 
             let password = env::var("HSM_USER_PASSWORD").unwrap_or_else(|_| "12345678".to_owned());
+            let password = SensitiveString::from(password);
 
             // Patch legacy single-HSM with slot 1
             config.hsm.hsm_slot = vec![slot1];

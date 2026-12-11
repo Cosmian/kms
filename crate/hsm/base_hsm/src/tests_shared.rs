@@ -137,7 +137,17 @@ where
     BaseHsm<P>: Sized,
 {
     info!("instantiating hsm");
-    BaseHsm::<P>::instantiate(&cfg.lib_path, cfg.slot_ids_and_passwords.clone())
+    let passwords = cfg
+        .slot_ids_and_passwords
+        .iter()
+        .map(|(slot, password)| {
+            (
+                *slot,
+                password.as_ref().map(|value| Zeroizing::new(value.clone())),
+            )
+        })
+        .collect();
+    BaseHsm::<P>::instantiate(&cfg.lib_path, passwords)
 }
 
 pub fn get_slot<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<Arc<SlotManager>>

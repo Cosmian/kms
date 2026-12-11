@@ -1,8 +1,11 @@
-use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
-    extra::tagging::VENDOR_ID_COSMIAN,
-    kmip_operations::{Destroy, Operation},
-    kmip_types::{CryptographicAlgorithm, UniqueIdentifier},
-    requests::symmetric_key_create_request,
+use cosmian_kms_server_database::reexport::cosmian_kmip::{
+    SensitiveString,
+    kmip_2_1::{
+        extra::tagging::VENDOR_ID_COSMIAN,
+        kmip_operations::{Destroy, Operation},
+        kmip_types::{CryptographicAlgorithm, UniqueIdentifier},
+        requests::symmetric_key_create_request,
+    },
 };
 use cosmian_logger::{info, log_init};
 use uuid::Uuid;
@@ -48,13 +51,13 @@ async fn test_multi_hsm_routing() -> KResult<()> {
             hsm_model: "softhsm2".to_owned(),
             hsm_admin: vec![owner.clone()],
             hsm_slot: vec![slot_id_1],
-            hsm_password: vec!["12345678".to_owned()],
+            hsm_password: vec![SensitiveString::from("12345678")],
         },
         HsmConfig {
             hsm_model: "softhsm2".to_owned(),
             hsm_admin: vec![owner.clone()],
             hsm_slot: vec![slot_id_2],
-            hsm_password: vec!["12345678".to_owned()],
+            hsm_password: vec![SensitiveString::from("12345678")],
         },
     ];
 

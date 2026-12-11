@@ -33,7 +33,7 @@ use super::{
     merge_granted_operations, parse_deactivation_dates,
 };
 use crate::{
-    core::ClusterNode,
+    core::{ClusterLockGuard, ClusterNode},
     db_error,
     error::{DbError, DbResult},
     migrate_block_cipher_mode_if_needed,
@@ -199,11 +199,23 @@ pub(crate) struct SqlitePool {
     /// Round-robin counter for distributing reads across the pool.
     reader_idx: Arc<AtomicUsize>,
     migration_lock_path: PathBuf,
+    hsm_login_lock_path: PathBuf,
 }
 
 /// Closing the owned handle releases the OS lock without deleting the shared sidecar.
 pub(crate) struct SqliteMigrationLock {
     _file: File,
+}
+
+struct SqliteHsmLoginLock {
+    _file: File,
+}
+
+#[async_trait]
+impl ClusterLockGuard for SqliteHsmLoginLock {
+    async fn release(self: Box<Self>) -> DbResult<()> {
+        Ok(())
+    }
 }
 
 impl SqlitePool {
@@ -280,11 +292,14 @@ impl SqlitePool {
 
         let mut migration_lock_path = path.as_os_str().to_os_string();
         migration_lock_path.push(".migration.lock");
+        let mut hsm_login_lock_path = path.as_os_str().to_os_string();
+        hsm_login_lock_path.push(".hsm-pin-login.lock");
         let pool = Self {
             writer,
             readers,
             reader_idx: Arc::new(AtomicUsize::new(0)),
             migration_lock_path: PathBuf::from(migration_lock_path),
+            hsm_login_lock_path: PathBuf::from(hsm_login_lock_path),
         };
         let applied = pool.bootstrap(clear_database, target).await?;
         Ok((pool, applied))
@@ -603,6 +618,20 @@ impl SqlitePool {
         self.writer
             .call(move |c| c.query_row(sql, [], |_row| Ok(())))
             .await
+    }
+
+    pub(crate) fn try_acquire_hsm_login_lock(&self) -> DbResult<Option<Box<dyn ClusterLockGuard>>> {
+        let lock_name = self.hsm_login_lock_path.display().to_string();
+        let file = open_owner_only(&self.hsm_login_lock_path).map_err(|error| {
+            db_error!("Cannot open SQLite HSM login lock '{lock_name}': {error}")
+        })?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Box::new(SqliteHsmLoginLock { _file: file }))),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(error)) => Err(db_error!(
+                "Cannot acquire SQLite HSM login lock '{lock_name}': {error}"
+            )),
+        }
     }
 
     pub(crate) async fn record_cluster_heartbeat(

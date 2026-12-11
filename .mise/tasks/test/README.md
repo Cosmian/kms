@@ -322,9 +322,11 @@ sequenceDiagram
 | `google-cse-remote` | Google CSE (cse.cosmian.com, cse.test.cosmian.com) | no | Local only, skipped in CI: `~/.cosmian/cse.cosmian.com.toml` or `CKMS_CSE_CONF` (KMS OAuth `refresh_token` + `gmail_api_conf`) |
 | `gcp-cmek` | GCP CMEK wrapping | yes | Nix shell; `cargo test tests::gcp_cmek --ignored` against a local KMS |
 | `xks` | AWS XKS (local) | no | KMS build + SigV4 test script |
-| `xks-remote` | AWS XKS (remote) | no | Nix shell (`WITH_XKS=1`), `KMS_XKS_SIGV4_ACCESS_KEY_ID` / `KMS_XKS_SIGV4_SECRET_ACCESS_KEY`, no build |
+| `xks-remote` | AWS XKS (remote) | no | Local MISE task does not build; CI builds KMS. Nix shell (`WITH_XKS=1`), SigV4 credentials; optional one-time CI reset gated by repository variable `KMS_XKS_RESET_LEGACY_KEK=true` |
 
 The shared XKS host runs without KMIP authentication on `0.0.0.0`, so the new binary refuses to start unless `insecure_allow_unauthenticated` is on. `deploy_xks_remote.sh` mimics the server's configuration lookup (`-c`/`--config` in `ExecStart`, else `COSMIAN_KMS_CONF` if that file exists, else `/etc/cosmian/kms.toml` if it exists; override with `KMS_XKS_REMOTE_CONF`). With a configuration file (which ignores environment variables) it adds a tagged `insecure_allow_unauthenticated = true` key; with none, a systemd drop-in sets `KMS_INSECURE_ALLOW_UNAUTHENTICATED`. Either is undone once the server is healthy or on rollback, because binaries without the setting reject the unknown TOML key.
+
+The optional reset is restricted to the persistent CI XKS host and defaults off. It removes the three XKS test keys, verifies HSM key creation and deletion, and replaces the configured KEK with a sensitive AES key before deploying the new server. The server startup check verifies the HSM-reported extractability and provenance. Enable the repository variable only for the approved reset run, then remove it.
 
 ### Architecture Overview
 
@@ -373,6 +375,28 @@ sequenceDiagram
     Test->>KMS: POST /xks/v1/keys/{id}/decrypt
     KMS-->>Test: plaintext
     Test-->>Script: assertions OK
+```
+
+### Sequence Diagram (`test:cloud:xks-remote` in CI)
+
+```mermaid
+sequenceDiagram
+    participant CI as GitHub Actions
+    participant CKMS as CKMS reset client
+    participant KMS as Remote KMS
+    participant HSM as Remote HSM
+    participant Client as XKS test client
+
+    opt Reset explicitly enabled
+        CI->>CKMS: Remove disposable XKS test keys
+        CKMS->>KMS: Replace configured KEK
+        KMS->>HSM: Create sensitive AES key
+    end
+    CI->>KMS: Deploy new server binary
+    KMS->>HSM: Verify KEK provenance at startup
+    CI->>Client: Run remote XKS tests
+    Client->>KMS: Send SigV4 key operations
+    KMS-->>Client: Return test responses
 ```
 
 ---
@@ -1668,7 +1692,7 @@ sequenceDiagram
 | `nginx` | nginx TLS, key held by the KMS via pkcs11-provider ([`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh)) | no | WITH_NGINX=1 (nginx, curl, pkcs11-provider); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `openssh` | OpenSSH PKCS#11 | no | WITH_OPENSSH=1, HSM |
 | `kerberos-pkinit` | Kerberos TGT with PKINIT (MIT KDC + `kinit`), user certificate and key held by the KMS ([`test_kerberos_pkinit.sh`](../../scripts/test/pkcs11/test_kerberos_pkinit.sh)) | no | Docker (Linux container with `krb5-kdc`, `krb5-pkinit`, `krb5-user`, Rust toolchain; built from [`kerberos_pkinit/Dockerfile`](../../scripts/test/pkcs11/kerberos_pkinit/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
-| `pam-pkcs11` | PAM smart-card login (`pam_pkcs11` + `pamtester`), certificates and keys held by the KMS ([`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh)) | no | Docker (Linux container with `libpam-pkcs11`, `pamtester`, `libfaketime`, Rust toolchain; built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
+| `pam-pkcs11` | PAM smart-card login (`pam_pkcs11` + `pamtester`), certificates and keys held by the KMS ([`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh)) | no | Docker (Linux container with `pam_pkcs11` 0.6.14 built from a checksum-pinned source archive, `pamtester`, `libfaketime`, Rust and Autotools; built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `pykmip` | PyKMIP + Synology DSM | no | WITH_PYTHON=1 |
 | `release-signing` | git commits and tags (GnuPG and SSH), apt repository and RPM signed with keys held by the KMS via `gnupg-pkcs11-scd` and `ssh-agent` ([`test_release_signing.sh`](../../scripts/test/pkcs11/test_release_signing.sh)) | no | Docker (Linux container with `gnupg`, `gnupg-pkcs11-scd`, `git`, `openssh-client`, `apt-utils`, `rpm`, Rust toolchain; built from [`release_signing/Dockerfile`](../../scripts/test/pkcs11/release_signing/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
 | `strongswan` | strongSwan IKEv2 SA between two peers in network namespaces, keys held by the KMS via the `pkcs11` plugin ([`test_strongswan.sh`](../../scripts/test/pkcs11/test_strongswan.sh)) | no | Docker (Linux container with strongSwan, `iproute2`, `socat`, Rust toolchain; built from [`strongswan/Dockerfile`](../../scripts/test/pkcs11/strongswan/Dockerfile)); shared helper `.mise/lib/pkcs11_tls.sh` |
@@ -1759,7 +1783,7 @@ sequenceDiagram
 
 ### `test:pkcs11:stunnel`
 
-[`test_stunnel.sh`](../../scripts/test/pkcs11/test_stunnel.sh) follows the same steps as `test:pkcs11:nginx` with stunnel in front of a local Python HTTP backend: the `key` of the stunnel service is a PEM file that holds only a `pkcs11:` URI, `curl --cacert` completes a TLS 1.2 handshake and reads the backend's response, the KMS log shows at least one new KMIP `Sign`, and a handshake fails once the KMS is stopped. The script refuses a fork-model stunnel build (`stunnel -version` must report `Threading:PTHREAD`) because `libcosmian_pkcs11` does not survive `fork()`. stunnel 5.73 has no signature-algorithm option, so RSA PKCS#1 v1.5 is forced by a `SignatureAlgorithms` entry in the `system_default` `ssl_conf` section appended to the OpenSSL configuration handed to stunnel only. The helpers in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) are reused unchanged.
+[`test_stunnel.sh`](../../scripts/test/pkcs11/test_stunnel.sh) follows the same steps as `test:pkcs11:nginx` with stunnel in front of a local Python HTTP backend: the `key` of the stunnel service is a PEM file that holds only a `pkcs11:` URI, `curl --cacert` completes a TLS 1.2 handshake and reads the backend's response, the KMS log shows at least one new KMIP `Sign`, and a handshake fails once the KMS is stopped while stunnel remains alive. If startup or the failed handshake crashes stunnel, the script prints the tail of stunnel, pkcs11-provider, and `libcosmian_pkcs11` logs; on Linux, it tries to retrieve a core through `coredumpctl` when available and prints a backtrace with the `gdb` that the Linux nix shell provides for this test. It refuses a fork-model stunnel build (`stunnel -version` must report `Threading:PTHREAD`) because `libcosmian_pkcs11` does not survive `fork()`, and sets `stack = 1048576` because stunnel's default 64 KiB thread stack overflows in the debug `libcosmian_pkcs11` (HTTP client call to the KMS). stunnel 5.73 has no signature-algorithm option, so RSA PKCS#1 v1.5 is forced by a `SignatureAlgorithms` entry in the `system_default` `ssl_conf` section appended to the OpenSSL configuration handed to stunnel only. The helpers in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) are reused unchanged.
 
 ```mermaid
 sequenceDiagram
@@ -1785,6 +1809,7 @@ sequenceDiagram
     Test->>Test: assert Sign logged by the KMS
     Test->>KMS: stop
     Test->>Curl: new handshake must fail
+    Test->>Stunnel: assert process remains alive
 ```
 
 ### `test:pkcs11:haproxy`
@@ -1849,7 +1874,7 @@ sequenceDiagram
 
 ### `test:pkcs11:pam-pkcs11`
 
-[`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh) proves that a PAM smart-card login works when the certificate and the private key are held by the KMS. The KMS runs on the host; `pamtester`, `pam_pkcs11` and `libcosmian_pkcs11.so` (built for Linux by the strongSwan [`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the shared `kms-strongswan-cache` volume) run in a Linux container built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile). [`pam_pkcs11_run.sh`](../../scripts/test/pkcs11/pam_pkcs11/pam_pkcs11_run.sh) writes a PAM service whose only module is `pam_pkcs11` (chain verified against a trust directory, `subject` mapper, signature of a random challenge). The test asserts a login that succeeds with a KMIP `Sign` in the KMS log, then refusals for: a login without certificate, an unmapped certificate, an untrusted certificate, an expired certificate (`faketime`), a revoked certificate, a revoked private key and a stopped KMS.
+[`test_pam_pkcs11.sh`](../../scripts/test/pkcs11/test_pam_pkcs11.sh) proves that a PAM smart-card login works when the certificate and the private key are held by the KMS. The KMS runs on the host; `pamtester`, `pam_pkcs11` and `libcosmian_pkcs11.so` (built for Linux by the strongSwan [`build_pkcs11_lib.sh`](../../scripts/test/pkcs11/strongswan/build_pkcs11_lib.sh), cached in the shared `kms-strongswan-cache` volume) run in a Linux container built from [`pam_pkcs11/Dockerfile`](../../scripts/test/pkcs11/pam_pkcs11/Dockerfile). The container builds OpenSC `pam_pkcs11` 0.6.14 from a checksum-pinned source archive with a narrow fix that initializes the certificate count when lookup returns NULL, preventing the offline-KMS check from dereferencing an uninitialized count. [`pam_pkcs11_run.sh`](../../scripts/test/pkcs11/pam_pkcs11/pam_pkcs11_run.sh) writes a PAM service whose only module is this module (chain verified against a trust directory, `subject` mapper, signature of a random challenge). The test asserts a login that succeeds with a KMIP `Sign` in the KMS log, then refusals for: a login without certificate, an unmapped certificate, an untrusted certificate, an expired certificate (`faketime`), a revoked certificate, a revoked private key and a stopped KMS.
 
 ```mermaid
 sequenceDiagram

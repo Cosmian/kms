@@ -36,7 +36,7 @@ use crate::{
     HsmObjectFilter, InterfaceError, InterfaceResult, KeyInventoryBucket, KeyMaterial, KeyType,
     KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, ObjectWithMetadata, ObjectsStore,
     RotationSchedule, RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, UserId,
-    crypto_oracle::{EncryptedContent, KeyMetadata, KeyUsageFlags},
+    crypto_oracle::{EncryptedContent, KeyMetadata, KeyProvenance, KeyUsageFlags},
 };
 
 /// Key pair kinds an HSM can create, for the error of an unrecognized algorithm.
@@ -135,6 +135,7 @@ pub struct HsmStore {
     vendor_id: String,
     /// UID routing prefix, e.g. `"hsm"`, `"hsm1"`, `"hsm2"`.
     prefix: String,
+    key_encryption_key: Option<String>,
 }
 
 impl HsmStore {
@@ -149,7 +150,53 @@ impl HsmStore {
             hsm_admin: hsm_admin.to_owned(),
             vendor_id: vendor_id.to_owned(),
             prefix: prefix.to_owned(),
+            key_encryption_key: None,
         }
+    }
+
+    /// Configure the HSM key whose provenance must be verified immediately after creation.
+    ///
+    /// If verification fails, the key remains in the HSM for operator cleanup.
+    #[must_use]
+    pub fn with_key_encryption_key(mut self, uid: Option<&str>) -> Self {
+        self.key_encryption_key = uid.map(str::to_owned);
+        self
+    }
+
+    async fn ensure_configured_kek_provenance(
+        &self,
+        uid: &str,
+        slot_id: usize,
+        key_id: &[u8],
+    ) -> InterfaceResult<()> {
+        if self.key_encryption_key.as_deref() != Some(uid) {
+            return Ok(());
+        }
+        let provenance = self
+            .hsm
+            .get_key_provenance(slot_id, key_id)
+            .await
+            .map_err(|error| {
+                InterfaceError::Default(format!(
+                    "key_encryption_key {uid}: cannot verify provenance after creation: {error}; \
+                     the key was left in the HSM for operator cleanup"
+                ))
+            })?
+            .ok_or_else(|| {
+                InterfaceError::Default(format!(
+                    "key_encryption_key {uid}: the HSM did not return provenance after creation; \
+                     the key was left in the HSM for operator cleanup"
+                ))
+            })?;
+        let violations = provenance.violations();
+        if !violations.is_empty() {
+            return Err(InterfaceError::Default(format!(
+                "key_encryption_key {uid} does not meet the HSM custody requirements: {}. \
+                 The key was left in the HSM for operator cleanup",
+                violations.join("; ")
+            )));
+        }
+        Ok(())
     }
 
     /// Returns `true` if `user` is an HSM admin.
@@ -416,6 +463,8 @@ impl ObjectsStore for HsmStore {
             .await?;
         self.write_requested_validity(slot_id, &[&key_id], attributes)
             .await?;
+        self.ensure_configured_kek_provenance(uid, slot_id, key_id.as_bytes())
+            .await?;
         debug!("Created HSM AES Key of length {key_length} with id {uid}",);
         Ok(uid.to_owned())
     }
@@ -609,6 +658,8 @@ impl ObjectsStore for HsmStore {
                 )
                 .await?;
             self.write_requested_validity(slot_id, &[&sk_id, &pk_id], &attributes)
+                .await?;
+            self.ensure_configured_kek_provenance(&uid, slot_id, sk_id.as_bytes())
                 .await?;
             return Ok(vec![
                 format!("{}::{slot_id}::{sk_id}", self.prefix),
@@ -1323,6 +1374,13 @@ impl CryptoOracle for HsmStore {
     async fn get_key_metadata(&self, uid: &str) -> InterfaceResult<Option<KeyMetadata>> {
         let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
         self.hsm.get_key_metadata(slot_id, key_id.as_bytes()).await
+    }
+
+    async fn get_key_provenance(&self, uid: &str) -> InterfaceResult<Option<KeyProvenance>> {
+        let (slot_id, key_id) = parse_uid_with_prefix(uid, &self.prefix)?;
+        self.hsm
+            .get_key_provenance(slot_id, key_id.as_bytes())
+            .await
     }
 
     async fn sign(

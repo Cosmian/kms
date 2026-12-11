@@ -98,6 +98,7 @@ Instead it stores:
 | Ceremony records | Encrypted records under key names obfuscated with the master key |
 | Server parameters | AES-256-GCM encrypted under the database key at `kms::parameter::<name>`; initialization keys (such as `kv_metadata_uid_key`) keep the first value written, while mutable markers (such as `kek_row_bound`) are replaced in place |
 | Web UI session revocations | `ui_session_revoked:<sid>` keys with a time-to-live equal to the session's remaining lifetime |
+| HSM PIN login coordination | Persistent owner-token locks at `cosmian:kms:hsm-pin-login:<slot-id>`, released after `C_Login` returns |
 | KDF salt | `kms_kdf_salt`: 16 non-secret random bytes, the salt of the master-key derivation (see above); not removed when the database is cleared |
 
 ## Migration
@@ -105,5 +106,7 @@ Instead it stores:
 Redis-with-Findex databases created on KMS `5.12.0` or later upgrade in place at server startup. Databases created before `5.12.0` are refused at startup and must be exported from the old KMS and imported into a fresh Redis database on the new release.
 
 **Downgrade.** A database that already holds data keeps the legacy fixed salt (recorded in `kms_kdf_salt` on first start), so it can still be opened by an older KMS. A database created empty by this version uses a random salt: an older KMS derives a different master key from the same password and cannot read it. Do not roll a database created by this version back to an older release.
+
+HSM PIN login locks have no TTL, so a process failure can leave a stale key. After confirming no KMS instance is still performing `C_Login`, an operator may clear that specific key with `DEL cosmian:kms:hsm-pin-login:<slot-id>`. Redis failover may lose a lock key, so exclusion is not guaranteed if Redis loses the key. Older KMS versions ignore these locks; upgrade every instance before relying on PIN-login coordination.
 
 For full upgrade procedures and multi-instance startup behavior, see [Database Migrations](../../installation/upgrading/database_migrations.md).

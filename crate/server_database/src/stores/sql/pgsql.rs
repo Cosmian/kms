@@ -639,6 +639,29 @@ impl PgPool {
         }
     }
 
+    pub(crate) async fn try_acquire_hsm_login_lock(
+        &self,
+        lock_name: &str,
+    ) -> DbResult<Option<Box<dyn ClusterLockGuard>>> {
+        let holder = Uuid::new_v4().to_string();
+        let client = self.lock_pool.get().await.map_err(DbError::from)?;
+        let acquired = client
+            .execute(
+                pgsql_query("acquire-hsm-login-lock")?,
+                &[&lock_name, &holder],
+            )
+            .await
+            .map_err(DbError::from)?;
+        if acquired == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Box::new(PgHsmLoginLock {
+            pool: self.lock_pool.clone(),
+            lock_name: lock_name.to_owned(),
+            holder,
+        })))
+    }
+
     pub(crate) async fn record_cluster_heartbeat(
         &self,
         node_id: &str,
@@ -747,12 +770,40 @@ struct PgCronLock {
     lock_name: String,
 }
 
+struct PgHsmLoginLock {
+    pool: Pool,
+    lock_name: String,
+    holder: String,
+}
+
 // A session-level advisory lock outlives a pooled connection. If the job is cancelled or panics
 // before `release`, close the session instead of returning it to the pool still holding the lock.
 impl Drop for PgCronLock {
     fn drop(&mut self) {
         if let Some(client) = self.client.take() {
             drop(deadpool_postgres::Object::take(client));
+        }
+    }
+}
+
+// Dropping deliberately leaves the row in place: C_Login may still be running.
+#[async_trait]
+impl ClusterLockGuard for PgHsmLoginLock {
+    async fn release(self: Box<Self>) -> DbResult<()> {
+        let client = self.pool.get().await.map_err(DbError::from)?;
+        let released = client
+            .execute(
+                pgsql_query("release-hsm-login-lock")?,
+                &[&self.lock_name, &self.holder],
+            )
+            .await
+            .map_err(DbError::from)?;
+        if released == 1 {
+            Ok(())
+        } else {
+            Err(DbError::DatabaseError(
+                "PostgreSQL HSM login lock was not held during release".to_owned(),
+            ))
         }
     }
 }
@@ -1722,6 +1773,7 @@ impl Migrate for PgPool {
             "create-table-ui_session_revocations",
             "create-table-gcm_invocations",
             "create-table-cluster-nodes",
+            "create-table-hsm-login-locks",
             "create-table-object_state_events",
             "create-table-object_state_event_tombstones",
         ] {

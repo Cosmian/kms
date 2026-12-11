@@ -655,7 +655,9 @@ def post(
     `RequestMessage` first. Raises `KmipRequestError` (operation, uid, HTTP status,
     ResultReason, server message) on any transport or KMIP failure."""
     client = KmipClient(url, ssl_context=_ssl_context(cert, key, cacert))
-    return client.kmip(wrap_in_request_message(request_json) if envelope else request_json)
+    return client.kmip(
+        wrap_in_request_message(request_json) if envelope else request_json
+    )
 
 
 def wait_ready(
@@ -718,7 +720,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == 'post':
             request_json = _read_json_arg(args.request)
-            print(json.dumps(post(args.url, request_json, envelope=args.envelope, **tls)))
+            print(
+                json.dumps(post(args.url, request_json, envelope=args.envelope, **tls))
+            )
         elif args.command == 'wait-ready':
             wait_ready(args.url, args.timeout, **tls)
         else:

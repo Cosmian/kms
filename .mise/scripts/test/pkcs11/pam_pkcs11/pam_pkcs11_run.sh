@@ -57,7 +57,7 @@ pam_pkcs11 {
   }
 }
 CONF
-    echo "auth required pam_pkcs11.so config_file=${pam_dir}/pam_pkcs11.conf" >"/etc/pam.d/${service}"
+    echo "auth required /usr/local/lib/security/pam_pkcs11.so config_file=${pam_dir}/pam_pkcs11.conf" >"/etc/pam.d/${service}"
     ;;
   map)
     echo "/CN=$2/O=Cosmian -> $3" >>"${pam_dir}/subject_mapping"

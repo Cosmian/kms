@@ -541,6 +541,13 @@ UPDATE kms_cron_leases
 SET holder = ?, expires_at = CURRENT_TIMESTAMP(6) + INTERVAL ? SECOND
 WHERE name = ? AND expires_at < CURRENT_TIMESTAMP(6);
 
+-- HSM PIN login may block indefinitely in PKCS#11. Keep this lock until explicit release;
+-- after a process failure, an operator must verify no login is in flight before clearing it.
+-- name: acquire-hsm-login-lock
+UPDATE kms_cron_leases
+SET holder = ?, expires_at = '9999-12-31 23:59:59.999999'
+WHERE name = ? AND expires_at < CURRENT_TIMESTAMP(6);
+
 -- name: renew-cron-lease
 UPDATE kms_cron_leases
 SET expires_at = CURRENT_TIMESTAMP(6) + INTERVAL ? SECOND

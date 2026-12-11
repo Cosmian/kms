@@ -3,9 +3,10 @@
 use openssl::{hash::MessageDigest, pkey::PKey, sign::Signer};
 use serde::Deserialize;
 use time::{OffsetDateTime, macros::format_description};
+use zeroize::Zeroizing;
 
 use super::{
-    AwsSsmBackendConfig, SecretBackend, SecretBackendError, SecretResult,
+    AwsSsmBackendConfig, SecretBackend, SecretBackendError, SecretResult, SensitiveString,
     common::{http_json, parse_uri, require_non_empty, resolve_async},
 };
 
@@ -23,17 +24,20 @@ struct SsmParameter {
 }
 
 pub(super) struct AwsSsmBackend {
-    access_key_id: String,
-    secret_access_key: String,
-    session_token: Option<String>,
+    access_key_id: Zeroizing<String>,
+    secret_access_key: Zeroizing<String>,
+    session_token: Option<Zeroizing<String>>,
 }
 
 impl AwsSsmBackend {
     pub(super) fn new(cfg: &AwsSsmBackendConfig) -> Self {
         Self {
-            access_key_id: cfg.aws_access_key_id.clone(),
-            secret_access_key: cfg.aws_secret_access_key.clone(),
-            session_token: cfg.aws_session_token.clone(),
+            access_key_id: cfg.aws_access_key_id.to_zeroizing(),
+            secret_access_key: cfg.aws_secret_access_key.to_zeroizing(),
+            session_token: cfg
+                .aws_session_token
+                .as_ref()
+                .map(SensitiveString::to_zeroizing),
         }
     }
 
@@ -57,19 +61,22 @@ impl AwsSsmBackend {
         let body = serde_json::json!({"Name": param, "WithDecryption": true}).to_string();
         let payload_hash = sha256_hex(body.as_bytes())?;
 
-        let (canon_hdrs, signed_hdrs) =
-            Self::canonical_headers(&host, &dt, self.session_token.as_deref());
+        let (canon_hdrs, signed_hdrs) = Self::canonical_headers(
+            &host,
+            &dt,
+            self.session_token.as_ref().map(|token| token.as_str()),
+        );
         let canon_req = format!("POST\n/\n\n{canon_hdrs}\n{signed_hdrs}\n{payload_hash}");
         let scope = format!("{date}/{region}/ssm/aws4_request");
         let sts = format!(
             "AWS4-HMAC-SHA256\n{dt}\n{scope}\n{}",
             sha256_hex(canon_req.as_bytes())?
         );
-        let key = signing_key(&self.secret_access_key, &date, region, "ssm")?;
+        let key = signing_key(self.secret_access_key.as_str(), &date, region, "ssm")?;
         let sig = hex::encode(&hmac_sha256(&key, sts.as_bytes())?);
         let auth = format!(
             "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_hdrs}, Signature={sig}",
-            self.access_key_id
+            self.access_key_id.as_str()
         );
 
         let mut req = reqwest::Client::new()
@@ -79,7 +86,7 @@ impl AwsSsmBackend {
             .header("X-Amz-Target", "AmazonSSM.GetParameter")
             .header("Authorization", &auth);
         if let Some(t) = &self.session_token {
-            req = req.header("X-Amz-Security-Token", t);
+            req = req.header("X-Amz-Security-Token", t.as_str());
         }
 
         http_json(req.body(body), uri, "AWS SSM").await
@@ -130,8 +137,12 @@ fn signing_key(secret: &str, date: &str, region: &str, service: &str) -> SecretR
 
 impl SecretBackend for AwsSsmBackend {
     fn resolve(&self, uri: &str) -> SecretResult<String> {
-        require_non_empty(&self.access_key_id, "AWS_ACCESS_KEY_ID", "aws-ssm")?;
-        require_non_empty(&self.secret_access_key, "AWS_SECRET_ACCESS_KEY", "aws-ssm")?;
+        require_non_empty(self.access_key_id.as_str(), "AWS_ACCESS_KEY_ID", "aws-ssm")?;
+        require_non_empty(
+            self.secret_access_key.as_str(),
+            "AWS_SECRET_ACCESS_KEY",
+            "aws-ssm",
+        )?;
 
         let (region, param_with_slash) = parse_uri(uri, "aws-ssm", "secret://<region>/<param>")?;
         let param_name = format!("/{param_with_slash}");

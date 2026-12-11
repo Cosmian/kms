@@ -222,7 +222,7 @@ async fn test_generate_csr_for_softhsm2_held_keys_and_certify_them() -> CosmianR
         &hsm_config_path("three_softhsm2.toml"),
         move |config| {
             config.hsm.hsm_slot = vec![slot];
-            config.hsm.hsm_password = vec![password];
+            config.hsm.hsm_password = vec![password.into()];
             config.hsm_instances.clear();
         },
         TestClientOptions::default(),

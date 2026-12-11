@@ -57,7 +57,10 @@ trap cleanup EXIT
 # Complete fixture (rule 4.20); only scalar values of existing keys vary.
 REPO_ROOT=$(get_repo_root "${SCRIPT_DIR}")
 set_toml_value() { # <file> <key> <already-quoted-value>
-  grep -qE "^$2 *= " "$1" || { echo "ERROR: key '$2' missing in $1" >&2; return 1; }
+  grep -qE "^$2 *= " "$1" || {
+    echo "ERROR: key '$2' missing in $1" >&2
+    return 1
+  }
   sed -E "s|^($2 *= *).*|\1$3|" "$1" >"$1.tmp" && mv "$1.tmp" "$1"
 }
 cp "${REPO_ROOT}/test_data/configs/server/auth/none.toml" "${KMS_CONF_PATH}"

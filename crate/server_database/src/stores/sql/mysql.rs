@@ -469,6 +469,13 @@ impl MySqlPool {
         }
     }
 
+    pub(crate) async fn try_acquire_hsm_login_lock(
+        &self,
+        lock_name: &str,
+    ) -> DbResult<Option<Box<dyn ClusterLockGuard>>> {
+        try_acquire_hsm_login_lock(self.lock_pool.clone(), lock_name).await
+    }
+
     pub(crate) async fn record_cluster_heartbeat(
         &self,
         node_id: &str,
@@ -565,8 +572,8 @@ impl ClusterLockGuard for MySqlCronLock {
     }
 }
 
-/// TTL-lease fallback of `GET_LOCK` (Galera): the lease row is committed, hence replicated to
-/// every node. Another node winning the same row concurrently fails certification (error 1213).
+/// TTL lease used when `GET_LOCK` is unavailable and for HSM PIN coordination. The committed row
+/// is replicated by Galera, and competing updates are rejected by certification.
 async fn try_acquire_cron_lease(
     pool: Pool,
     lease_name: &str,
@@ -601,8 +608,36 @@ async fn try_acquire_cron_lease(
     }
 }
 
-/// Scheduled-job lease: dropping it without `release` keeps it held until it expires, which is
-/// the intended takeover path when the holder dies.
+async fn try_acquire_hsm_login_lock(
+    pool: Pool,
+    lock_name: &str,
+) -> DbResult<Option<Box<dyn ClusterLockGuard>>> {
+    let holder = Uuid::new_v4().to_string();
+    let insert_lock = mysql_query("insert-cron-lease")?;
+    let acquire_lock = mysql_query("acquire-hsm-login-lock")?;
+    let mut conn = pool.get_conn().await.map_err(DbError::from)?;
+    let attempt = async {
+        conn.exec_drop(insert_lock, (lock_name,)).await?;
+        conn.exec_drop(acquire_lock, (holder.as_str(), lock_name))
+            .await?;
+        Ok::<_, mysql_async::Error>(conn.affected_rows())
+    }
+    .await;
+    drop(conn);
+    match attempt {
+        Ok(1) => Ok(Some(Box::new(MySqlCronLease {
+            pool,
+            name: lock_name.to_owned(),
+            holder,
+        }))),
+        Ok(_) => Ok(None),
+        Err(mysql_async::Error::Server(e)) if e.code == 1213 => Ok(None),
+        Err(e) => Err(DbError::from(e)),
+    }
+}
+
+/// A committed MySQL lock row. Scheduled-job locks expire; HSM PIN login locks use a far-future
+/// expiry and require manual recovery if the process exits before releasing them.
 struct MySqlCronLease {
     pool: Pool,
     name: String,
@@ -634,7 +669,7 @@ impl ClusterLockGuard for MySqlCronLease {
             Ok(())
         } else {
             Err(DbError::DatabaseError(format!(
-                "MySQL cron lease '{}' was lost",
+                "MySQL shared lease '{}' was lost",
                 self.name
             )))
         }
@@ -2531,6 +2566,37 @@ mod tests {
             .release()
             .await
             .expect("release");
+    }
+
+    /// HSM login locks must not expire while a blocking PKCS#11 login is still running.
+    #[ignore = "Requires a running MySQL or MariaDB instance"]
+    #[tokio::test]
+    async fn test_db_mysql_hsm_login_lock_does_not_expire() {
+        let url = option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms");
+        let pool = MySqlPool::instantiate(url, false, None)
+            .await
+            .expect("instantiate MySQL pool");
+        let name = format!("hsm-pin-login-test-{}", Uuid::new_v4());
+        let guard = pool
+            .try_acquire_hsm_login_lock(&name)
+            .await
+            .expect("acquire HSM login lock")
+            .expect("HSM login lock is available");
+        let mut conn = pool.lock_pool.get_conn().await.expect("lock connection");
+        let expiry_year: Option<i32> = conn
+            .exec_first(
+                "SELECT YEAR(expires_at) FROM kms_cron_leases WHERE name = ?",
+                (&name,),
+            )
+            .await
+            .expect("read HSM login lock expiry");
+        assert_eq!(
+            expiry_year,
+            Some(9999),
+            "an HSM login lock must remain held until explicitly released"
+        );
+        drop(conn);
+        guard.release().await.expect("release HSM login lock");
     }
 
     // ---- Live TLS tests: `mysql-mtls` from docker-compose.yml (`--require-secure-transport`,

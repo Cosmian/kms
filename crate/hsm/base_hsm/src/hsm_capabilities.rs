@@ -42,6 +42,11 @@ pub struct HsmCapabilities {
 
     /// Whether the provider crashes when the PKCS#11 library is finalized during drop.
     pub skip_finalize_on_drop: bool,
+
+    /// Whether `CKA_LOCAL` is reliable on this HSM. When `false`, the KEK provenance check at
+    /// startup ignores it, since some HSMs report it as false for keys they generated.
+    pub reports_key_local_attribute: bool,
+
     /// Maximum number of PKCS#11 sessions this slot may have concurrently checked out
     /// (in-flight async HSM operations). Requests beyond this bound await asynchronously
     /// via a `tokio::sync::Semaphore` instead of opening unbounded additional sessions.
@@ -62,6 +67,7 @@ impl Default for HsmCapabilities {
             max_label_len: None,
             supports_key_dates: true,
             skip_finalize_on_drop: false,
+            reports_key_local_attribute: false,
             max_concurrent_sessions: 128,
         }
     }

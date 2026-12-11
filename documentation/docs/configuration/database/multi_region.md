@@ -34,7 +34,7 @@ See the [Spock documentation](https://docs.pgedge.com/spock-v5/v5-0-12/conflicts
 | ------------- | ------- | ---------------------------- |
 | Node | One PostgreSQL database taking part in the group | One per region |
 | Subscription | A one-way logical replication link from a provider node to a subscriber node | One in each direction makes a two-region group (a full mesh with more regions) |
-| Replication set | The list of tables a node publishes | Every `public` table except `cluster_nodes` (see [Which tables are replicated](#which-tables-are-replicated)) |
+| Replication set | The list of tables a node publishes | Every `public` table except `cluster_nodes` and `kms_hsm_login_locks` (see [Which tables are replicated](#which-tables-are-replicated)) |
 | Conflict resolution (`last_update_wins`) | When two regions change the same row, the version with the latest commit timestamp is kept | Object payload, attributes and tags; lifecycle states need another mechanism (see [Object-state conflict merge](#object-state-conflict-merge)) |
 | Delta-apply | A numeric column is replicated as an increment instead of a new value | `gcm_invocations.count`, so the AES-GCM counts of the regions add up |
 
@@ -71,7 +71,7 @@ database and is not part of this replication.
 | `crypto_officer_activations`, `crls` | Yes | Written by the leader region, read by every region |
 | `gcm_invocations` | Yes, with delta-apply | The AES-GCM counts of the regions add up |
 | `ui_session_revocations` | Yes | A Web UI logout is honored by every region |
-| `cluster_nodes` | **No** | Heartbeats and elected leader are per region |
+| `cluster_nodes`, `kms_hsm_login_locks` | **No** | Heartbeats, elected leader, and HSM login locks are per region |
 
 `kms_migration_lock` and `kms_cron_locks` exist on MySQL only. The full list and the purpose of each table is in
 [Database tables](tables.md).
@@ -95,16 +95,16 @@ one-time snapshot, not a rule that stays active, so:
   table as soon as its KMS is upgraded, whether or not the table is replicated.
 - Updates and deletes are replicated through the row's `REPLICA IDENTITY`, in practice the `PRIMARY KEY`; every
   KMS table has one (checked by `mr_guard_primary_keys`).
-- `cluster_nodes` is removed from the set on purpose (`spock.repset_remove_table`).
+- `cluster_nodes` and `kms_hsm_login_locks` are removed from the set on purpose (`spock.repset_remove_table`).
 
 To list the tables of the `public` schema that a node does **not** publish (an empty result is correct;
-`cluster_nodes` is excluded on purpose):
+`cluster_nodes` and `kms_hsm_login_locks` are excluded on purpose):
 
 ```sql
 SELECT t.tablename
 FROM pg_tables t
 WHERE t.schemaname = 'public'
-  AND t.tablename <> 'cluster_nodes'
+  AND t.tablename NOT IN ('cluster_nodes', 'kms_hsm_login_locks')
   AND NOT EXISTS (SELECT 1 FROM spock.replication_set_table r
                   WHERE r.set_reloid = format('public.%I', t.tablename)::regclass);
 ```
@@ -239,6 +239,7 @@ Configure these two tables on every node, after adding the `public` tables to th
 ```sql
 SELECT spock.repset_add_all_tables('default', ARRAY['public']);
 SELECT spock.repset_remove_table('default', 'cluster_nodes');
+SELECT spock.repset_remove_table('default', 'kms_hsm_login_locks');
 ALTER TABLE gcm_invocations ALTER COLUMN count
   SET (log_old_value = true, delta_apply_function = spock.delta_apply);
 ```
@@ -249,6 +250,8 @@ On an existing deployment upgraded to a release that adds the `ui_session_revoca
 revocation), `repset_add_all_tables` has already run: add the new table on every node with
 `SELECT spock.repset_add_table('default', 'ui_session_revocations');`, otherwise a logout in one region is not
 seen by the others.
+
+On an existing deployment upgraded to a release that adds `kms_hsm_login_locks`, the table is not added automatically because `repset_add_all_tables` is a one-time snapshot. If it was added manually or included by rerunning that command, remove it from the replication set on every node with `SELECT spock.repset_remove_table('default', 'kms_hsm_login_locks');`. This keeps HSM login locks local to each region; it does not add cross-region login coordination.
 
 ## Operating notes
 
@@ -268,6 +271,7 @@ seen by the others.
 - Lifecycle events are never compacted; compaction would need cross-region coordination.
 - SQLite and Redis-with-Findex are not multi-region targets: a `region_role = "follower"` on them is rejected
   at startup.
+- HSM PIN login coordination on PostgreSQL uses committed rows in `kms_hsm_login_locks`. The table is local to each region and excluded from Spock, so each region can still check the PIN state and call `C_Login` concurrently against a shared HSM token; there is no cross-region exclusion or replication-lag bound to rely on.
 - Objects stored in an HSM do not replicate, including HSM-backed sub-CA keys: a region that signs CRLs or OCSP
   responses with such a key needs the same HSM keys.
 - Auto-rotation of HSM-resident keys runs on the leader region only, like every auto-rotation: the new key is created
@@ -314,6 +318,7 @@ Operating notes:
   committed lease on a row of `kms_cron_leases` (300 seconds, renewed every 100 seconds while the job runs, on the clock of the database
   node: keep the nodes NTP-synchronised), which Galera replicates: a job runs once across the cluster. A rolling upgrade from a release before 6.0 is
   degraded until every node runs 6.0. Key auto-rotation is leader-region only anyway.
+- HSM PIN logins use a committed lock row from `kms_cron_leases` on MySQL regardless of `GET_LOCK` support. Galera replicates it across nodes; it remains held until `C_Login` returns. If a process exits while login is in progress, an operator must verify that no login is still active before removing the stale row.
 - `region_role = "follower"` is accepted on PostgreSQL and MySQL only.
 - A node still running the previous release keeps plain state writes until every region is upgraded.
 

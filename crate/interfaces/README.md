@@ -245,6 +245,8 @@ flowchart LR
 2. Implement `ObjectsStore` and `PermissionsStore` (required for SQL/KV stores).
 3. For HSM backends: implement `HsmProvider` in a new `*_pkcs11_loader` crate;
    `BaseHsm<YourProvider>` then automatically satisfies `HSM`, and `HsmStore::new()
-   becomes usable as both`ObjectsStore` and `CryptoOracle` without further code.
+   becomes usable as both `ObjectsStore` and `CryptoOracle` without further code. The KMS
+   configures its server KEK with `with_key_encryption_key()` so the store can verify the HSM
+   attributes immediately after bootstrap creation.
 4. Register the backend in `cosmian_kms_server_database` (SQL) or
    `KMS::instantiate()` (HSM / crypto oracle).

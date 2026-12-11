@@ -43,6 +43,7 @@ impl HsmProvider for Crypt2payCapabilityProvider {
             max_label_len: None,
             supports_key_dates: false,
             skip_finalize_on_drop: true,
+            reports_key_local_attribute: false,
             max_concurrent_sessions: 128,
         }
     }

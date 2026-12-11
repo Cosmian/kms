@@ -280,13 +280,13 @@ fn hsm_clap_config(owner: &str, kek_id: Option<Uuid>) -> KResult<ClapConfig> {
         clap_config.hsm.hsm_model = "utimaco".to_owned();
         clap_config.hsm.hsm_admin = vec![owner.to_owned()];
         clap_config.hsm.hsm_slot = vec![0];
-        clap_config.hsm.hsm_password = vec!["12345678".to_owned()];
+        clap_config.hsm.hsm_password = vec!["12345678".to_owned().into()];
     } else {
         let user_password = get_hsm_password()?;
         let slot = get_hsm_slot_id()?;
         clap_config.hsm.hsm_admin = vec![owner.to_owned()];
         clap_config.hsm.hsm_slot = vec![slot];
-        clap_config.hsm.hsm_password = vec![user_password];
+        clap_config.hsm.hsm_password = vec![user_password.into()];
         if unwrapped_model == "utimaco" {
             clap_config.hsm.hsm_model = "utimaco".to_owned();
         } else if unwrapped_model == "softhsm2" {
@@ -328,25 +328,29 @@ fn hsm_clap_config(owner: &str, kek_id: Option<Uuid>) -> KResult<ClapConfig> {
 }
 
 async fn create_kek(kek_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<()> {
-    create_sym_key(kek_uid, owner, kms).await?;
-    Ok(())
+    create_sym_key_with_sensitivity(kek_uid, owner, kms, true).await
 }
 
 async fn create_sym_key(key_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<()> {
-    // create the key encryption key
-    // Sensitive=false so that export-based tests can retrieve the key material (HSM keys are
-    // sensitive by default); HSM tests that specifically exercise non-extractable keys
-    // create their own sensitive key directly.
+    create_sym_key_with_sensitivity(key_uid, owner, kms, false).await
+}
+
+async fn create_sym_key_with_sensitivity(
+    key_uid: &str,
+    owner: &str,
+    kms: &Arc<KMS>,
+    sensitive: bool,
+) -> KResult<()> {
     let mut create_request = symmetric_key_create_request(
         VENDOR_ID_COSMIAN,
         Some(UniqueIdentifier::TextString(key_uid.to_owned())),
         256,
         CryptographicAlgorithm::AES,
         EMPTY_TAGS,
-        false,
+        sensitive,
         None,
     )?;
-    create_request.attributes.sensitive = Some(false);
+    create_request.attributes.sensitive = Some(sensitive);
     let response = send_message(
         kms.clone(),
         owner,
@@ -364,17 +368,30 @@ async fn create_sym_key(key_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<(
 }
 
 async fn create_key_pair(key_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<()> {
+    create_key_pair_with_sensitivity(key_uid, owner, kms, false).await
+}
+
+async fn create_sensitive_key_pair(key_uid: &str, owner: &str, kms: &Arc<KMS>) -> KResult<()> {
+    create_key_pair_with_sensitivity(key_uid, owner, kms, true).await
+}
+
+async fn create_key_pair_with_sensitivity(
+    key_uid: &str,
+    owner: &str,
+    kms: &Arc<KMS>,
+    sensitive: bool,
+) -> KResult<()> {
     // create the key encryption key
     let mut create_request = create_rsa_key_pair_request(
         VENDOR_ID_COSMIAN,
         Some(UniqueIdentifier::TextString(key_uid.to_owned())),
         EMPTY_TAGS,
         2048,
-        false,
+        sensitive,
         None,
     )?;
     if let Some(private_key_attributes) = create_request.private_key_attributes.as_mut() {
-        private_key_attributes.sensitive = Some(false);
+        private_key_attributes.sensitive = Some(sensitive);
     }
     let response = send_message(
         kms.clone(),

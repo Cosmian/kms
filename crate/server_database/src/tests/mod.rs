@@ -264,6 +264,11 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
     gcm_invocations_test(&get_pgsql().await?).await?;
     ui_session_revocation_test(&get_pgsql().await?).await?;
     lifecycle_state_contract_test(&get_pgsql().await?).await?;
+    let postgres_url =
+        option_env!("KMS_POSTGRES_URL").unwrap_or("postgresql://kms:kms@127.0.0.1:5432/kms");
+    let pg = PgPool::instantiate(postgres_url, false, None).await?;
+    let other_pg = PgPool::instantiate(postgres_url, false, None).await?;
+    hsm_login_lock_survives_abandoned_guard(&pg, &other_pg).await?;
     gcm_invocations_orphan_purge_test(&get_pgsql().await?, || async {
         PgPool::instantiate(
             option_env!("KMS_POSTGRES_URL").unwrap_or("postgresql://kms:kms@127.0.0.1:5432/kms"),
@@ -273,6 +278,35 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
         .await
     })
     .await?;
+    Ok(())
+}
+
+async fn hsm_login_lock_survives_abandoned_guard(pg: &PgPool, other_pg: &PgPool) -> DbResult<()> {
+    use uuid::Uuid;
+
+    let lock_name = format!("hsm-pin-login:{}", Uuid::new_v4());
+    let guard = pg
+        .try_acquire_hsm_login_lock(&lock_name)
+        .await?
+        .ok_or_else(|| DbError::ServerError("PostgreSQL must acquire the HSM login lock".into()))?;
+
+    drop(guard);
+
+    if let Some(guard) = other_pg.try_acquire_hsm_login_lock(&lock_name).await? {
+        guard.release().await?;
+        return Err(DbError::ServerError(
+            "Dropping an HSM login guard must not release its persistent lock".into(),
+        ));
+    }
+
+    let client = pg.raw_pool().get().await.map_err(DbError::from)?;
+    client
+        .execute(
+            "DELETE FROM kms_hsm_login_locks WHERE name = $1",
+            &[&lock_name],
+        )
+        .await
+        .map_err(DbError::from)?;
     Ok(())
 }
 
@@ -818,6 +852,7 @@ pub(crate) async fn test_db_pgedge_active_active() -> DbResult<()> {
         c1.batch_execute(
             "SELECT spock.repset_add_all_tables('default', ARRAY['public']); \
 SELECT spock.repset_remove_table('default', 'cluster_nodes'); \
+SELECT spock.repset_remove_table('default', 'kms_hsm_login_locks'); \
 ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_apply_function = spock.delta_apply);",
         )
             .await
@@ -847,6 +882,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         c2.batch_execute(
             "SELECT spock.repset_add_all_tables('default', ARRAY['public']); \
 SELECT spock.repset_remove_table('default', 'cluster_nodes'); \
+SELECT spock.repset_remove_table('default', 'kms_hsm_login_locks'); \
 ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_apply_function = spock.delta_apply);",
         )
             .await
@@ -1146,6 +1182,20 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
             )));
         }
     }
+
+    // S10: committed HSM login locks coordinate nodes in one PostgreSQL database but stay local
+    // to each Spock region, so active-active PIN logins remain uncoordinated across regions.
+    let lock_name = format!("hsm-pin-login:{}", Uuid::new_v4());
+    let lock_pg1 = pg1
+        .try_acquire_hsm_login_lock(&lock_name)
+        .await?
+        .ok_or_else(|| DbError::ServerError("S10: pg1 must get its local lock".to_owned()))?;
+    let lock_pg2 = pg2
+        .try_acquire_hsm_login_lock(&lock_name)
+        .await?
+        .ok_or_else(|| DbError::ServerError("S10: pg2 lock must remain region-local".to_owned()))?;
+    lock_pg1.release().await?;
+    lock_pg2.release().await?;
 
     // Grants: whole-row last-update-wins is the accepted contract; the nodes must agree and
     // the row is either gone or holds both operations.
@@ -1460,6 +1510,27 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
         .await?
         .ok_or_else(|| {
             DbError::ServerError("G9: node 2 must take over an expired lease".to_owned())
+        })?
+        .release()
+        .await?;
+
+    // G10: persistent HSM login locks exclude logins across Galera nodes even when GET_LOCK is
+    // available only locally.
+    let lock_name = format!("hsm-pin-login:{}", Uuid::new_v4());
+    let lock = my1
+        .try_acquire_hsm_login_lock(&lock_name)
+        .await?
+        .ok_or_else(|| DbError::ServerError("G10: node 1 must get the PIN lock".to_owned()))?;
+    if my2.try_acquire_hsm_login_lock(&lock_name).await?.is_some() {
+        return Err(DbError::ServerError(
+            "G10: node 2 acquired a PIN lock held by node 1".to_owned(),
+        ));
+    }
+    lock.release().await?;
+    my2.try_acquire_hsm_login_lock(&lock_name)
+        .await?
+        .ok_or_else(|| {
+            DbError::ServerError("G10: node 2 must acquire the released PIN lock".to_owned())
         })?
         .release()
         .await?;

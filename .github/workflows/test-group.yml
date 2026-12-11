@@ -46,6 +46,11 @@ on:
         required: false
         type: string
         default: ''
+      reset-legacy-kek:
+        description: Explicitly reset the CI-only remote XKS HSM KEK before deployment
+        required: false
+        type: boolean
+        default: false
     secrets:
       DOCKERHUB_USERNAME: {required: false}
       DOCKERHUB_TOKEN: {required: false}
@@ -85,7 +90,8 @@ jobs:
     name: >-
       ${{ fromJSON(format('{{"no-nix":"No Nix - {0} - sqlite - {1}","cloud":"Test cloud ({1})","xks-remote":"AWS XKS — remote server","pki-macos":"Test
       pki (macOS)","windows-cargo-test":"windows - cargo test","windows-ui":"windows - UI E2E tests","windows-cng-ksp":"windows - CNG KSP integration tests","windows-hsm-idemia":"windows
-      - HSM tests (Idemia SPHERE simulator, {1})","windows-est":"windows - EST interoperability tests","windows-ekm-sql-server":"windows - EKM SQL Server integration tests","build-documentation":"Build documentation","forward-proxy":"forward
+      - HSM tests (Idemia SPHERE simulator, {1})","windows-est":"windows - EST interoperability tests","windows-ekm-sql-server":"windows - EKM SQL Server
+      integration tests","build-documentation":"Build documentation","forward-proxy":"forward
       proxy","cargo-clippy":"Cargo clippy","cargo-machete":"Cargo machete","cargo-publish-dry-run":"Cargo publish - dry run"}}', inputs.runner, inputs.variant))[inputs.suite]
       || format('Test {0}{1}', inputs.suite, inputs.variant != '' && format(' ({0})', inputs.variant) || '') }}
     runs-on: ${{ inputs.runner }}
@@ -219,6 +225,7 @@ jobs:
           aws-access-key-id: ${{ secrets.AWS_XKS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_XKS_SECRET_ACCESS_KEY }}
           aws-key-arn: ${{ secrets.AWS_XKS_KEY_ARN }}
+          reset-legacy-kek: ${{ inputs.reset-legacy-kek }}
 
       - if: inputs.suite == 'pki-macos'
         uses: ./.github/actions/legs/pki-macos
