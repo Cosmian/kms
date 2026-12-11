@@ -9,6 +9,8 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/../../common.sh"
+# shellcheck source=.mise/lib/kms_server.sh
+source "${SCRIPT_DIR}/../../../lib/kms_server.sh"
 
 init_build_env "$@"
 setup_test_logging
@@ -44,15 +46,6 @@ cleanup() {
   [ -n "${KMS_CONF_PATH:-}" ] && { rm -f "${KMS_CONF_PATH}" || true; }
 }
 trap cleanup EXIT
-
-# KMIP helper functions
-kmip_post() {
-  local payload="$1"
-  # Don't use -f: we want the response body even on HTTP 4xx.
-  curl -sS -X POST "http://${KMS_HTTP_HOST}:${KMS_HTTP_PORT}/kmip/2_1" \
-    -H "Content-Type: application/json" \
-    -d "${payload}"
-}
 
 activate_key() {
   local uid="$1"
@@ -100,7 +93,7 @@ fi
 
 # Redefine create_aes_key to include CryptographicUsageMask (12 = Encrypt | Decrypt)
 # This function is ALMOST the same one as `test_otel_export.sh`, consider refactoring if it's needed elsewhere
-create_aes_key() {
+ekm_create_aes_key() {
   local uid="$1"
   kmip_post '{
     "tag": "Create",
@@ -146,7 +139,7 @@ create_aes_key() {
   }'
 }
 
-create_aes_key "${AES_KEY_ID}" >/dev/null
+ekm_create_aes_key "${AES_KEY_ID}" >/dev/null
 activate_key "${AES_KEY_ID}" >/dev/null
 
 # 3. Create an RSA-2048 key pair (the EKM handler uses "<id>_pk" for the public key)

@@ -163,18 +163,6 @@ print(d["public_key_unique_identifier"])
 ' "${json}"
 }
 
-create_rsa_keypair() {
-  local size_in_bits="$1" label="$2"
-  local json
-  json=$("${CKMS_BIN}" rsa keys create --size_in_bits "${size_in_bits}" --tag "${label}")
-  python3 -c '
-import json, sys
-d = json.loads(sys.argv[1])
-print(d["private_key_unique_identifier"])
-print(d["public_key_unique_identifier"])
-' "${json}"
-}
-
 mapfile -t rsa2048_ids < <(create_rsa_keypair 2048 pkcs11-conformance-rsa2048)
 mapfile -t rsa3072_ids < <(create_rsa_keypair 3072 pkcs11-conformance-rsa3072)
 mapfile -t rsa4096_ids < <(create_rsa_keypair 4096 pkcs11-conformance-rsa4096)

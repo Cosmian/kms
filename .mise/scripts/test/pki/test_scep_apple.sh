@@ -24,6 +24,8 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/../../common.sh"
 source "${SCRIPT_DIR}/../../../lib/kms_server.sh"
+# shellcheck source=.mise/lib/ckms.sh
+source "${MISE_CONFIG_ROOT:-$(get_repo_root "${SCRIPT_DIR}")}/.mise/lib/ckms.sh"
 
 init_build_env "$@"
 setup_test_logging
@@ -56,7 +58,6 @@ kms_build_all
 
 WORKDIR="$(mktemp -d /tmp/kms-scep-apple-XXXXXX)"
 CAPTURE_DIR="${WORKDIR}/capture"
-CKMS_BIN="$(get_ckms_bin)"
 PROXY_PID=""
 # shellcheck disable=SC2329
 cleanup() {
@@ -69,8 +70,6 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-
-ckms() { "${CKMS_BIN}" --conf-path "${KMS_CKMS_CONF}" "$@"; }
 
 print_header "Step 2: Start KMS (SCEP) and the recording proxy"
 kms_write_config "$(kms_pick_free_port)" "${WORKDIR}/db" \

@@ -14,6 +14,8 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/../../common.sh"
 source "${SCRIPT_DIR}/../../../lib/kms_server.sh"
+# shellcheck source=.mise/lib/ckms.sh
+source "${MISE_CONFIG_ROOT:-$(get_repo_root "${SCRIPT_DIR}")}/.mise/lib/ckms.sh"
 
 init_build_env "$@"
 setup_test_logging
@@ -32,15 +34,12 @@ print_header "Step 1: Build KMS server + ckms CLI (${VARIANT:-fips})"
 kms_build_all
 
 WORKDIR="$(mktemp -d /tmp/kms-scep-interop-XXXXXX)"
-CKMS_BIN="$(get_ckms_bin)"
 # shellcheck disable=SC2329
 cleanup() {
   kms_stop
   rm -rf "${WORKDIR}"
 }
 trap cleanup EXIT
-
-ckms() { "${CKMS_BIN}" --conf-path "${KMS_CKMS_CONF}" "$@"; }
 
 print_header "Step 2: Build scepclient ${SCEPCLIENT_VERSION} (AES-128-CBC, SHA-256)"
 # The stock scepclient never reads GetCACaps and always encrypts the pkcsPKIEnvelope with
@@ -127,16 +126,6 @@ CA_SK_UID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["Pri
   "${WORKDIR}/ca-links.json")
 ckms access-rights grant "[enrollment-service]" -i "${CA_UID}" certify >/dev/null
 ckms access-rights grant "[enrollment-service]" -i "${CA_SK_UID}" certify >/dev/null
-
-assert_contains() {
-  if ! grep -Eqi "$2" <<<"$1"; then
-    echo "----- unexpected output -----" >&2
-    echo "$1" >&2
-    echo "-----------------------------" >&2
-    print_error "FAIL: $3 (expected to match: $2)"
-  fi
-  print_success "PASS: $3"
-}
 
 print_header "Scenario 1: GetCACaps"
 CAPS=$(curl -fsS "${SCEP_URL}?operation=GetCACaps")

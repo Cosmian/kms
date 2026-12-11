@@ -5,33 +5,24 @@
 
 set -e
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m' # No Color
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=.mise/lib/common.sh
+source "${SCRIPT_DIR}/../../lib/common.sh"
 
 # Configuration
 DSM_SCRIPT=".mise/scripts/pykmip/synology_dsm_client.py"
-PYKMIP_CONF=".mise/scripts/pykmip/pykmip.conf"
+PYKMIP_CONF="${PYKMIP_CONF:-.mise/scripts/pykmip/pykmip.conf}"
 PYTHON_CMD="python" # Will use python from venv after activation
-
-print_status() { echo -e "${GREEN}[INFO]${NC} $1"; }
-print_warning() { echo -e "${YELLOW}[WARN]${NC} $1"; }
-print_error() { echo -e "${RED}[ERROR]${NC} $1"; }
-print_success() { echo -e "${GREEN}[SUCCESS]${NC} $1"; }
 
 check_prerequisites() {
   print_status "Checking prerequisites..."
 
   if [[ ! -f "Cargo.toml" ]] || [[ ! -d "crate/server" ]]; then
     print_error "Please run this script from the root of the KMS project"
-    exit 1
   fi
 
   if [[ ! -d ".venv" ]]; then
     print_error "Virtual environment not found. Run: .mise/scripts/pykmip/setup_pykmip.sh"
-    exit 1
   fi
 
   print_status "Activating virtual environment..."
@@ -42,22 +33,19 @@ check_prerequisites() {
   python_version="${python_major}.${python_minor}"
 
   if [[ "$python_major" -eq 3 && "$python_minor" -ge 12 ]]; then
+    print_warning "Install Python 3.11: brew install python@3.11 (macOS) or via pyenv"
+    print_warning "Recreate venv: rm -rf .venv && python3.11 -m venv .venv && pip install PyKMIP"
     print_error "Python ${python_version} detected. PyKMIP requires Python 3.11 or earlier."
-    print_error "Install Python 3.11: brew install python@3.11 (macOS) or via pyenv"
-    print_error "Recreate venv: rm -rf .venv && python3.11 -m venv .venv && pip install PyKMIP"
-    exit 1
   fi
 
   print_success "Python ${python_version} is compatible with PyKMIP"
 
   if [[ ! -f "$DSM_SCRIPT" ]]; then
     print_error "Synology DSM simulation script not found: $DSM_SCRIPT"
-    exit 1
   fi
 
   if [[ ! -f "$PYKMIP_CONF" ]]; then
     print_error "PyKMIP configuration not found: $PYKMIP_CONF"
-    exit 1
   fi
 
   print_success "All prerequisites met"
@@ -85,7 +73,7 @@ run_synology_dsm_simulation() {
     return 0
   else
     echo ""
-    print_error "Synology DSM simulation FAILED"
+    print_warning "Synology DSM simulation FAILED"
     return 1
   fi
 }
@@ -121,9 +109,8 @@ main() {
       usage
       ;;
     *)
+      usage >&2
       print_error "Unknown command: $cmd"
-      usage
-      exit 1
       ;;
   esac
 }
