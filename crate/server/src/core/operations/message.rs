@@ -6,17 +6,20 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
             ResponseMessage, ResponseMessageBatchItemVersioned, ResponseMessageHeader,
         },
         kmip_types::{
-            BatchErrorContinuationOption, CredentialValue, ErrorReason, MessageExtension,
-            ProtocolVersion, ResultStatusEnumeration,
+            AsynchronousIndicator, BatchErrorContinuationOption, CredentialValue, ErrorReason,
+            MessageExtension, ProtocolVersion, ResultStatusEnumeration,
         },
     },
     kmip_1_4::kmip_types::OperationEnumeration as Kmip14OperationEnumeration,
     kmip_2_1::{
         extra::tagging::VENDOR_ATTR_TAG,
+        kmip_attributes::Attributes,
+        kmip_data_structures::KeyValue,
         kmip_messages::{
             RequestMessageBatchItem as V21RequestMessageBatchItem, ResponseMessageBatchItem,
             UNSUPPORTED_OPERATION,
         },
+        kmip_objects::Object,
         kmip_operations::{Log, LogResponse, Operation, PingResponse},
         kmip_types::{OperationEnumeration, UniqueIdentifier, UniqueIdentifierEnumeration},
     },
@@ -341,13 +344,13 @@ fn response_header(request_header: &RequestMessageHeader) -> KResult<ResponseMes
     })
 }
 
-fn reject_critical_extensions(request: &DecodedRequestMessage) -> KResult<Option<ResponseMessage>> {
-    let Some(vendor_identification) = critical_extension_vendor(request) else {
-        return Ok(None);
-    };
-    let result_message = format!(
-        "critical message extension from vendor '{vendor_identification}' is not supported"
-    );
+/// Build an error `ResponseMessage` failing every batch item with `reason` (regardless of
+/// `BatchErrorContinuationOption`), preserving `protocol_version` and `client_correlation_value`.
+fn refuse_all(
+    request: &DecodedRequestMessage,
+    reason: ErrorReason,
+    message: &str,
+) -> KResult<ResponseMessage> {
     let response_items = request
         .batch_item
         .iter()
@@ -356,17 +359,51 @@ fn reject_critical_extensions(request: &DecodedRequestMessage) -> KResult<Option
                 batch_item.operation(),
                 batch_item.unique_batch_item_id().cloned(),
                 batch_item.flavor(),
-                ErrorReason::Unknown_Message_Extension,
-                result_message.clone(),
+                reason,
+                message.to_owned(),
             )
         })
         .collect::<KResult<Vec<_>>>()?;
     let mut response_header = response_header(&request.request_header)?;
     response_header.batch_count = i32::try_from(response_items.len())?;
-    Ok(Some(ResponseMessage {
+    Ok(ResponseMessage {
         response_header,
         batch_item: response_items,
-    }))
+    })
+}
+
+fn reject_critical_extensions(request: &DecodedRequestMessage) -> KResult<Option<ResponseMessage>> {
+    let Some(vendor_identification) = critical_extension_vendor(request) else {
+        return Ok(None);
+    };
+    let result_message = format!(
+        "critical message extension from vendor '{vendor_identification}' is not supported"
+    );
+    Ok(Some(refuse_all(
+        request,
+        ErrorReason::Unknown_Message_Extension,
+        &result_message,
+    )?))
+}
+
+/// Reject KMIP 2.x messages with `AsynchronousIndicator = Mandatory` (KMIP 2.1 §9.2, §11.3):
+/// the server has no `Poll`/`Cancel` async queue and cannot execute them synchronously.
+/// KMIP 1.x headers are untouched (KMIP 1.4 §6.7 uses a Boolean capability flag).
+fn reject_mandatory_async(request: &DecodedRequestMessage) -> KResult<Option<ResponseMessage>> {
+    if request
+        .request_header
+        .protocol_version
+        .protocol_version_major
+        == 2
+        && request.request_header.asynchronous_indicator == Some(AsynchronousIndicator::Mandatory)
+    {
+        return Ok(Some(refuse_all(
+            request,
+            ErrorReason::Feature_Not_Supported,
+            "Asynchronous processing is not supported by this server",
+        )?));
+    }
+    Ok(None)
 }
 
 /// The server cannot verify a Hashed Password credential: it holds no client password, so it
@@ -493,6 +530,12 @@ pub(crate) async fn process_message(
         ));
     }
     reject_hashed_password(&request.request_header)?;
+    // Refuse Mandatory async before redeeming any Login ticket so rejected requests do not
+    // consume limited RequestCount uses (an invalid ticket with Mandatory therefore yields
+    // Feature_Not_Supported rather than Invalid_Ticket).
+    if let Some(response) = reject_mandatory_async(&request)? {
+        return Ok(response);
+    }
     super::login::redeem_ticket_credentials(kms, &request.request_header, user)?;
     if let Some(response) = reject_critical_extensions(&request)? {
         return Ok(response);
@@ -689,6 +732,10 @@ pub(crate) async fn process_message(
             &mut response_message_batch_item,
             get_attrs_explicit_refs,
             kms.vendor_id(),
+        );
+        shape_kmip2_0_response(
+            request_header.protocol_version,
+            &mut response_message_batch_item,
         );
 
         // An executed operation is reverted on Undo even if its response is then replaced
@@ -934,12 +981,14 @@ async fn process_operation(
                         .await?,
                 )
             }
-            Operation::Export(kmip_request) => {
-                Operation::ExportResponse(Box::new(kms.export(kmip_request, user).await?))
-            }
-            Operation::Get(kmip_request) => {
-                Operation::GetResponse(Box::new(kms.get(kmip_request, user).await?))
-            }
+            Operation::Export(kmip_request) => Operation::ExportResponse(Box::new(
+                kms.export_with_protocol_version(kmip_request, user, protocol_version)
+                    .await?,
+            )),
+            Operation::Get(kmip_request) => Operation::GetResponse(Box::new(
+                kms.get_with_protocol_version(kmip_request, user, protocol_version)
+                    .await?,
+            )),
             Operation::GetAttributes(kmip_request) => Operation::GetAttributesResponse(Box::new(
                 kms.get_attributes(kmip_request, user).await?,
             )),
@@ -1277,6 +1326,56 @@ fn shape_kmip1_get_attributes_response(
     }
 }
 
+/// Clear the seven KMIP 2.1-only rotation attributes (§4.48–§4.54) from a response
+/// `Attributes` struct so KMIP 2.0 clients only receive KMIP 2.0 attributes.
+pub(super) fn clear_kmip2_1_only_attributes(attributes: &mut Attributes) {
+    attributes.rotate_automatic = None;
+    attributes.rotate_date = None;
+    attributes.rotate_generation = None;
+    attributes.rotate_interval = None;
+    attributes.rotate_latest = None;
+    attributes.rotate_name = None;
+    attributes.rotate_offset = None;
+}
+
+pub(super) fn clear_object_kv_kmip2_1_only_attributes(object: &mut Object) {
+    if let Ok(key_block) = object.key_block_mut()
+        && let Some(KeyValue::Structure {
+            attributes: Some(attrs),
+            ..
+        }) = key_block.key_value.as_mut()
+    {
+        clear_kmip2_1_only_attributes(attrs);
+    }
+}
+
+/// Strip KMIP 2.1-only rotation attributes from successful KMIP 2.0 responses (`GetAttributes`,
+/// `Get`, and `Export`; `GetAttributeList` is filtered directly by protocol version).
+fn shape_kmip2_0_response(
+    protocol_version: ProtocolVersion,
+    item: &mut V21ResponseMessageBatchItem,
+) {
+    if protocol_version.protocol_version_major != 2
+        || protocol_version.protocol_version_minor != 0
+        || item.result_status != ResultStatusEnumeration::Success
+    {
+        return;
+    }
+    match item.response_payload.as_mut() {
+        Some(Operation::GetAttributesResponse(gar)) => {
+            clear_kmip2_1_only_attributes(&mut gar.attributes);
+        }
+        Some(Operation::GetResponse(gr)) => {
+            clear_object_kv_kmip2_1_only_attributes(&mut gr.object);
+        }
+        Some(Operation::ExportResponse(er)) => {
+            clear_kmip2_1_only_attributes(&mut er.attributes);
+            clear_object_kv_kmip2_1_only_attributes(&mut er.object);
+        }
+        _ => {}
+    }
+}
+
 fn update_id_placeholder_from_response(
     id_placeholder: &mut Option<v21types::UniqueIdentifier>,
     item: &V21ResponseMessageBatchItem,
@@ -1329,8 +1428,7 @@ fn update_id_placeholder_from_response(
 }
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
-    kmip_attributes::{Attribute, Attributes},
-    kmip_types::LinkedObjectIdentifier,
+    kmip_attributes::Attribute, kmip_types::LinkedObjectIdentifier,
 };
 
 /// Unique Identifiers returned by an item, in response order, each with the Unique Identifier
@@ -1765,23 +1863,26 @@ mod batch_tests {
                 ResponseMessageBatchItemVersioned,
             },
             kmip_types::{
-                BatchErrorContinuationOption, CryptographicUsageMask, ErrorReason, ProtocolVersion,
-                ResultStatusEnumeration,
+                AsynchronousIndicator, Authentication, BatchErrorContinuationOption, Credential,
+                CredentialType, CredentialValue, CryptographicUsageMask, ErrorReason,
+                ProtocolVersion, ResultStatusEnumeration, Ticket, TicketType,
             },
         },
         kmip_1_4,
         kmip_2_1::{
             extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
             kmip_attributes::{Attribute, Attributes},
+            kmip_data_structures::KeyValue,
             kmip_messages::RequestMessageBatchItem,
             kmip_objects::ObjectType,
             kmip_operations::{
-                AddAttribute, Certify, Create, Get, GetAttributes, Operation, Register,
+                AddAttribute, Certify, Create, Export, Get, GetAttributeList, GetAttributes, Login,
+                Operation, Query, ReKey, Register, SetAttribute,
             },
             kmip_types::{
-                CertificateAttributes, CryptographicAlgorithm, Link, LinkType,
-                LinkedObjectIdentifier, RecommendedCurve, UniqueIdentifier,
-                UniqueIdentifierEnumeration,
+                AttributeReference, CertificateAttributes, CryptographicAlgorithm, Link, LinkType,
+                LinkedObjectIdentifier, NistKeyType, OperationEnumeration, RecommendedCurve,
+                RotateName, Tag, UniqueIdentifier, UniqueIdentifierEnumeration,
             },
             requests::{EcKeyUsage, create_ec_key_pair_request},
         },
@@ -2289,6 +2390,623 @@ mod batch_tests {
             assert_eq!(item.result_status, ResultStatusEnumeration::OperationFailed);
             assert_eq!(item.result_reason, Some(ErrorReason::Invalid_Field));
         }
+        Ok(())
+    }
+
+    fn assert_no_rotate_attributes(attributes: &Attributes, context: &str) {
+        assert!(
+            attributes.rotate_automatic.is_none(),
+            "{context}: RotateAutomatic leaked: {:?}",
+            attributes.rotate_automatic
+        );
+        assert!(
+            attributes.rotate_date.is_none(),
+            "{context}: RotateDate leaked: {:?}",
+            attributes.rotate_date
+        );
+        assert!(
+            attributes.rotate_generation.is_none(),
+            "{context}: RotateGeneration leaked: {:?}",
+            attributes.rotate_generation
+        );
+        assert!(
+            attributes.rotate_interval.is_none(),
+            "{context}: RotateInterval leaked: {:?}",
+            attributes.rotate_interval
+        );
+        assert!(
+            attributes.rotate_latest.is_none(),
+            "{context}: RotateLatest leaked: {:?}",
+            attributes.rotate_latest
+        );
+        assert!(
+            attributes.rotate_name.is_none(),
+            "{context}: RotateName leaked: {:?}",
+            attributes.rotate_name
+        );
+        assert!(
+            attributes.rotate_offset.is_none(),
+            "{context}: RotateOffset leaked: {:?}",
+            attributes.rotate_offset
+        );
+    }
+
+    fn assert_has_rotate_attributes(attributes: &Attributes, context: &str) {
+        assert_eq!(attributes.rotate_automatic, Some(true), "{context}");
+        assert_eq!(attributes.rotate_generation, Some(1), "{context}");
+        assert_eq!(attributes.rotate_interval, Some(3600), "{context}");
+        assert_eq!(attributes.rotate_latest, Some(true), "{context}");
+        assert!(attributes.rotate_name.is_some(), "{context}");
+        assert_eq!(attributes.rotate_offset, Some(60), "{context}");
+        assert!(attributes.rotate_date.is_some(), "{context}");
+    }
+
+    async fn create_keyset_aes_key(kms: &KMS, owner: &UserId, keyset_uid: &str) -> KResult<String> {
+        let mut create = Create {
+            object_type: ObjectType::SymmetricKey,
+            attributes: Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(
+                    CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+                ),
+                nist_key_type: Some(NistKeyType::SymmetricDataEncryptionKey),
+                protection_period: Some(86_400),
+                unique_identifier: Some(UniqueIdentifier::TextString(keyset_uid.to_owned())),
+                rotate_name: Some(RotateName::text(keyset_uid)),
+                ..Attributes::default()
+            },
+            protection_storage_masks: None,
+        };
+        create.attributes.activation_date = Some(time_normalize()?);
+        kms.create(create, owner).await?;
+        let rekeyed = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(UniqueIdentifier::TextString(keyset_uid.to_owned())),
+                    offset: None,
+                    attributes: None,
+                    protection_storage_masks: None,
+                },
+                owner,
+            )
+            .await?;
+        let rekeyed_uid = rekeyed.unique_identifier.to_string();
+        for attr in [
+            Attribute::RotateInterval(3600),
+            Attribute::RotateOffset(60),
+            Attribute::RotateAutomatic(true),
+        ] {
+            kms.set_attribute(
+                SetAttribute {
+                    unique_identifier: Some(UniqueIdentifier::TextString(rekeyed_uid.clone())),
+                    new_attribute: attr,
+                },
+                owner,
+            )
+            .await?;
+        }
+        Ok(rekeyed_uid)
+    }
+
+    #[tokio::test]
+    async fn kmip_2_0_strips_rotate_attributes_while_2_1_keeps_them() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("kmip20-rotate-filter@example.com");
+        let keyset_uid = format!("keyset-20-{}", uuid::Uuid::new_v4().simple());
+        let uid = create_keyset_aes_key(&kms, &owner, &keyset_uid).await?;
+        let id = UniqueIdentifier::TextString(uid.clone());
+
+        let reqs = || {
+            vec![
+                versioned(Operation::GetAttributes(GetAttributes {
+                    unique_identifier: Some(id.clone()),
+                    attribute_reference: None,
+                })),
+                versioned(Operation::GetAttributes(GetAttributes {
+                    unique_identifier: Some(id.clone()),
+                    attribute_reference: Some(vec![
+                        AttributeReference::Standard(Tag::RotateName),
+                        AttributeReference::Standard(Tag::RotateGeneration),
+                        AttributeReference::Standard(Tag::NISTKeyType),
+                    ]),
+                })),
+                versioned(Operation::GetAttributeList(GetAttributeList {
+                    unique_identifier: Some(id.clone()),
+                })),
+                versioned(Operation::Get(Get {
+                    unique_identifier: Some(id.clone()),
+                    key_format_type: None,
+                    key_wrap_type: None,
+                    key_compression_type: None,
+                    key_wrapping_specification: None,
+                })),
+                versioned(Operation::Export(Export {
+                    unique_identifier: Some(id.clone()),
+                    key_format_type: None,
+                    key_wrap_type: None,
+                    key_compression_type: None,
+                    key_wrapping_specification: None,
+                })),
+            ]
+        };
+
+        let resp_2_0 = message(&kms, batch(2, 0, reqs())?, &owner).await?;
+        assert_eq!(
+            resp_2_0
+                .response_header
+                .protocol_version
+                .protocol_version_minor,
+            0
+        );
+        let [
+            ResponseMessageBatchItemVersioned::V21(ga_default_20),
+            ResponseMessageBatchItemVersioned::V21(ga_explicit_20),
+            ResponseMessageBatchItemVersioned::V21(gal_20),
+            ResponseMessageBatchItemVersioned::V21(get_20),
+            ResponseMessageBatchItemVersioned::V21(export_20),
+        ] = resp_2_0.batch_item.as_slice()
+        else {
+            return Err(KmsError::ServerError("unexpected 2.0 response".to_owned()));
+        };
+        let Some(Operation::GetAttributesResponse(ga_default_20)) = &ga_default_20.response_payload
+        else {
+            return Err(KmsError::ServerError(
+                "missing GetAttributesResponse".to_owned(),
+            ));
+        };
+        assert_no_rotate_attributes(&ga_default_20.attributes, "2.0 default GetAttributes");
+        assert_eq!(
+            ga_default_20.attributes.nist_key_type,
+            Some(NistKeyType::SymmetricDataEncryptionKey)
+        );
+        assert_eq!(ga_default_20.attributes.protection_period, Some(86_400));
+        assert!(ga_default_20.attributes.short_unique_identifier.is_some());
+
+        let Some(Operation::GetAttributesResponse(ga_explicit_20)) =
+            &ga_explicit_20.response_payload
+        else {
+            return Err(KmsError::ServerError(
+                "missing explicit GetAttributesResponse".to_owned(),
+            ));
+        };
+        assert_no_rotate_attributes(&ga_explicit_20.attributes, "2.0 explicit GetAttributes");
+        assert_eq!(
+            ga_explicit_20.attributes.nist_key_type,
+            Some(NistKeyType::SymmetricDataEncryptionKey)
+        );
+
+        let Some(Operation::GetAttributeListResponse(gal_20)) = &gal_20.response_payload else {
+            return Err(KmsError::ServerError(
+                "missing GetAttributeListResponse".to_owned(),
+            ));
+        };
+        let refs_20 = gal_20
+            .attribute_references
+            .as_deref()
+            .ok_or_else(|| KmsError::ServerError("missing refs".to_owned()))?;
+        for rotate_tag in [
+            Tag::RotateAutomatic,
+            Tag::RotateDate,
+            Tag::RotateGeneration,
+            Tag::RotateInterval,
+            Tag::RotateLatest,
+            Tag::RotateName,
+            Tag::RotateOffset,
+        ] {
+            assert!(
+                !refs_20.contains(&AttributeReference::Standard(rotate_tag)),
+                "2.0 GetAttributeList leaked {rotate_tag:?}"
+            );
+        }
+        assert!(refs_20.contains(&AttributeReference::Standard(Tag::NISTKeyType)));
+        assert!(refs_20.contains(&AttributeReference::Standard(Tag::ShortUniqueIdentifier)));
+
+        let Some(Operation::GetResponse(get_20)) = &get_20.response_payload else {
+            return Err(KmsError::ServerError("missing GetResponse".to_owned()));
+        };
+        if let Some(KeyValue::Structure {
+            attributes: Some(kv_attrs),
+            ..
+        }) = &get_20.object.key_block()?.key_value
+        {
+            assert_no_rotate_attributes(kv_attrs, "2.0 Get KeyValue");
+        }
+
+        let Some(Operation::ExportResponse(export_20)) = &export_20.response_payload else {
+            return Err(KmsError::ServerError("missing ExportResponse".to_owned()));
+        };
+        assert_no_rotate_attributes(&export_20.attributes, "2.0 Export top-level");
+        assert_eq!(
+            export_20.attributes.nist_key_type,
+            Some(NistKeyType::SymmetricDataEncryptionKey)
+        );
+        if let Some(KeyValue::Structure {
+            attributes: Some(kv_attrs),
+            ..
+        }) = &export_20.object.key_block()?.key_value
+        {
+            assert_no_rotate_attributes(kv_attrs, "2.0 Export KeyValue");
+        }
+
+        // Control: KMIP 2.1 keeps all Rotate* attributes across all four operations.
+        let resp_2_1 = message(&kms, batch(2, 1, reqs())?, &owner).await?;
+        let [
+            ResponseMessageBatchItemVersioned::V21(ga_default_21),
+            ResponseMessageBatchItemVersioned::V21(ga_explicit_21),
+            ResponseMessageBatchItemVersioned::V21(gal_21),
+            ResponseMessageBatchItemVersioned::V21(get_21),
+            ResponseMessageBatchItemVersioned::V21(export_21),
+        ] = resp_2_1.batch_item.as_slice()
+        else {
+            return Err(KmsError::ServerError("unexpected 2.1 response".to_owned()));
+        };
+        let Some(Operation::GetAttributesResponse(ga_default_21)) = &ga_default_21.response_payload
+        else {
+            return Err(KmsError::ServerError(
+                "missing 2.1 GetAttributesResponse".to_owned(),
+            ));
+        };
+        assert_has_rotate_attributes(&ga_default_21.attributes, "2.1 default GetAttributes");
+        let Some(Operation::GetAttributesResponse(ga_explicit_21)) =
+            &ga_explicit_21.response_payload
+        else {
+            return Err(KmsError::ServerError(
+                "missing 2.1 explicit GetAttributesResponse".to_owned(),
+            ));
+        };
+        assert_eq!(
+            ga_explicit_21.attributes.rotate_name,
+            Some(RotateName::text(&keyset_uid))
+        );
+        let Some(Operation::GetAttributeListResponse(gal_21)) = &gal_21.response_payload else {
+            return Err(KmsError::ServerError(
+                "missing 2.1 GetAttributeListResponse".to_owned(),
+            ));
+        };
+        let refs_21 = gal_21
+            .attribute_references
+            .as_deref()
+            .ok_or_else(|| KmsError::ServerError("missing 2.1 refs".to_owned()))?;
+        assert!(refs_21.contains(&AttributeReference::Standard(Tag::RotateName)));
+        let Some(Operation::GetResponse(get_21)) = &get_21.response_payload else {
+            return Err(KmsError::ServerError("missing 2.1 GetResponse".to_owned()));
+        };
+        let Some(KeyValue::Structure {
+            attributes: Some(kv_attrs),
+            ..
+        }) = &get_21.object.key_block()?.key_value
+        else {
+            return Err(KmsError::ServerError(
+                "missing 2.1 Get KeyValue attrs".to_owned(),
+            ));
+        };
+        assert!(kv_attrs.rotate_name.is_some());
+        let Some(Operation::ExportResponse(export_21)) = &export_21.response_payload else {
+            return Err(KmsError::ServerError(
+                "missing 2.1 ExportResponse".to_owned(),
+            ));
+        };
+        assert_has_rotate_attributes(&export_21.attributes, "2.1 Export top-level");
+
+        // Regression: the first unwrapped KMIP 2.0 Get on a fresh key persists `Fresh = false`
+        // without erasing stored Rotate* metadata in the database.
+        let fresh_uid = format!("fresh-20-{}", uuid::Uuid::new_v4().simple());
+        kms.create(
+            Create {
+                object_type: ObjectType::SymmetricKey,
+                attributes: Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(256),
+                    cryptographic_usage_mask: Some(
+                        CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+                    ),
+                    activation_date: Some(time_normalize()?),
+                    fresh: Some(true),
+                    unique_identifier: Some(UniqueIdentifier::TextString(fresh_uid.clone())),
+                    rotate_name: Some(RotateName::text(&fresh_uid)),
+                    ..Attributes::default()
+                },
+                protection_storage_masks: None,
+            },
+            &owner,
+        )
+        .await?;
+        let fresh_id = UniqueIdentifier::TextString(fresh_uid.clone());
+        let fresh_get_20 = message(
+            &kms,
+            batch(
+                2,
+                0,
+                vec![versioned(Operation::Get(Get {
+                    unique_identifier: Some(fresh_id.clone()),
+                    key_format_type: None,
+                    key_wrap_type: None,
+                    key_compression_type: None,
+                    key_wrapping_specification: None,
+                }))],
+            )?,
+            &owner,
+        )
+        .await?;
+        let ResponseMessageBatchItemVersioned::V21(fresh_item) = &fresh_get_20.batch_item[0] else {
+            return Err(KmsError::ServerError("unexpected 2.0 fresh Get".to_owned()));
+        };
+        assert_eq!(fresh_item.result_status, ResultStatusEnumeration::Success);
+        let stored_after_20 = kms
+            .get_attributes(GetAttributes::from(fresh_uid.as_str()), &owner)
+            .await?
+            .attributes;
+        assert_eq!(stored_after_20.fresh, Some(false));
+        assert_eq!(
+            stored_after_20.rotate_name,
+            Some(RotateName::text(&fresh_uid))
+        );
+        assert_eq!(stored_after_20.rotate_generation, Some(0));
+        assert_eq!(stored_after_20.rotate_latest, Some(true));
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mandatory_async_is_refused_without_executing_or_burning_tickets() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("async-mandatory@example.com");
+
+        // Issue a 1-use Login ticket so we can verify Mandatory async does not consume it.
+        let login = super::super::login::login(
+            &kms,
+            &Login {
+                lease_time: Some(
+                    cosmian_kms_server_database::reexport::cosmian_kmip::ttlv::Interval(3600),
+                ),
+                request_count: Some(1),
+                ..Default::default()
+            },
+            &owner,
+        )?;
+        let ticket = Ticket {
+            ticket_type: TicketType::Login,
+            ticket_value: login.ticket.ticket_value,
+        };
+
+        for minor in [0, 1] {
+            let uid = format!("should-not-exist-2-{minor}");
+            let mut create = create_aes();
+            if let Operation::Create(ref mut req) = create {
+                req.attributes.unique_identifier = Some(UniqueIdentifier::TextString(uid.clone()));
+            }
+            let mut item1 = RequestMessageBatchItem::new(create);
+            item1.unique_batch_item_id = Some(vec![1]);
+            let mut item2 = RequestMessageBatchItem::new(Operation::Query(Query::default()));
+            item2.unique_batch_item_id = Some(vec![2]);
+
+            let mut req = batch(
+                2,
+                minor,
+                vec![
+                    RequestMessageBatchItemVersioned::V21(Box::new(item1)),
+                    RequestMessageBatchItemVersioned::V21(Box::new(item2)),
+                ],
+            )?;
+            req.request_header.asynchronous_indicator = Some(AsynchronousIndicator::Mandatory);
+            req.request_header.client_correlation_value = Some("corr-async".to_owned());
+            req.request_header.batch_error_continuation_option =
+                Some(BatchErrorContinuationOption::Stop);
+            req.request_header.authentication = Some(Authentication {
+                credential: vec![Credential {
+                    credential_type: CredentialType::Ticket,
+                    credential_value: CredentialValue::Ticket {
+                        ticket: ticket.clone(),
+                    },
+                }],
+            });
+
+            let response = message(&kms, req, &owner).await?;
+            assert_eq!(
+                response.response_header.protocol_version,
+                ProtocolVersion {
+                    protocol_version_major: 2,
+                    protocol_version_minor: minor,
+                }
+            );
+            assert_eq!(response.response_header.batch_count, 2);
+            assert_eq!(
+                response.response_header.client_correlation_value.as_deref(),
+                Some("corr-async")
+            );
+            assert_eq!(response.batch_item.len(), 2);
+            for (idx, expected_op) in [
+                (0, OperationEnumeration::Create),
+                (1, OperationEnumeration::Query),
+            ] {
+                let ResponseMessageBatchItemVersioned::V21(item) = &response.batch_item[idx] else {
+                    return Err(KmsError::ServerError("expected V21 batch item".to_owned()));
+                };
+                assert_eq!(item.operation, Some(expected_op));
+                assert_eq!(
+                    item.unique_batch_item_id.as_deref(),
+                    Some([u8::try_from(idx + 1)?].as_slice())
+                );
+                assert_eq!(item.result_status, ResultStatusEnumeration::OperationFailed);
+                assert_eq!(item.result_reason, Some(ErrorReason::Feature_Not_Supported));
+                assert!(item.asynchronous_correlation_value.is_none());
+                assert!(item.response_payload.is_none());
+            }
+            assert!(kms.database.retrieve_object(&uid).await?.is_none());
+        }
+
+        // Ticket still has its single allowed request: Optional runs synchronously and uses it.
+        let mut ok_req = batch(2, 1, vec![versioned(create_aes())])?;
+        ok_req.request_header.asynchronous_indicator = Some(AsynchronousIndicator::Optional);
+        ok_req.request_header.authentication = Some(Authentication {
+            credential: vec![Credential {
+                credential_type: CredentialType::Ticket,
+                credential_value: CredentialValue::Ticket {
+                    ticket: ticket.clone(),
+                },
+            }],
+        });
+        let ok_resp = message(&kms, ok_req, &owner).await?;
+        let ResponseMessageBatchItemVersioned::V21(first) = &ok_resp.batch_item[0] else {
+            return Err(KmsError::ServerError("expected V21 batch item".to_owned()));
+        };
+        assert_eq!(first.result_status, ResultStatusEnumeration::Success);
+        assert!(first.asynchronous_correlation_value.is_none());
+
+        // Prohibited also runs synchronously (next request without exhausted ticket).
+        let mut prohibited_req = batch(2, 1, vec![versioned(create_aes())])?;
+        prohibited_req.request_header.asynchronous_indicator =
+            Some(AsynchronousIndicator::Prohibited);
+        let prohibited_resp = message(&kms, prohibited_req, &owner).await?;
+        let ResponseMessageBatchItemVersioned::V21(first) = &prohibited_resp.batch_item[0] else {
+            return Err(KmsError::ServerError("expected V21 batch item".to_owned()));
+        };
+        assert_eq!(first.result_status, ResultStatusEnumeration::Success);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn kmip_2_0_wrapped_get_and_export_strip_rotate_attributes() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::{
+            cosmian_kmip::{
+                kmip_0::kmip_types::BlockCipherMode,
+                kmip_2_1::{
+                    kmip_data_structures::KeyWrappingSpecification,
+                    kmip_types::{
+                        CryptographicParameters, EncodingOption, EncryptionKeyInformation,
+                        WrappingMethod,
+                    },
+                },
+            },
+            cosmian_kms_crypto::crypto::wrap::unwrap_key_block,
+        };
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("kmip20-wrapped-rotate@example.com");
+        let keyset_uid = format!("wrapped-keyset-20-{}", uuid::Uuid::new_v4().simple());
+        let target_uid = create_keyset_aes_key(&kms, &owner, &keyset_uid).await?;
+
+        let wrap_uid = format!("wrap-kek-{}", uuid::Uuid::new_v4().simple());
+        let kek_create = Create {
+            object_type: ObjectType::SymmetricKey,
+            attributes: Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(
+                    CryptographicUsageMask::WrapKey | CryptographicUsageMask::UnwrapKey,
+                ),
+                activation_date: Some(time_normalize()?),
+                unique_identifier: Some(UniqueIdentifier::TextString(wrap_uid.clone())),
+                ..Attributes::default()
+            },
+            protection_storage_masks: None,
+        };
+        kms.create(kek_create, &owner).await?;
+        let kek_object = kms.get(Get::from(wrap_uid.as_str()), &owner).await?.object;
+
+        let kws = KeyWrappingSpecification {
+            wrapping_method: WrappingMethod::Encrypt,
+            encryption_key_information: Some(EncryptionKeyInformation {
+                unique_identifier: UniqueIdentifier::TextString(wrap_uid),
+                cryptographic_parameters: Some(CryptographicParameters {
+                    block_cipher_mode: Some(BlockCipherMode::AESKeyWrapPadding),
+                    ..Default::default()
+                }),
+            }),
+            mac_or_signature_key_information: None,
+            attribute_name: None,
+            encoding_option: Some(EncodingOption::TTLVEncoding),
+        };
+
+        let make_reqs = || {
+            vec![
+                versioned(Operation::Get(Get {
+                    unique_identifier: Some(UniqueIdentifier::TextString(target_uid.clone())),
+                    key_format_type: None,
+                    key_wrap_type: None,
+                    key_compression_type: None,
+                    key_wrapping_specification: Some(kws.clone()),
+                })),
+                versioned(Operation::Export(Export {
+                    unique_identifier: Some(UniqueIdentifier::TextString(target_uid.clone())),
+                    key_format_type: None,
+                    key_wrap_type: None,
+                    key_compression_type: None,
+                    key_wrapping_specification: Some(kws.clone()),
+                })),
+            ]
+        };
+
+        let resp_2_0 = message(&kms, batch(2, 0, make_reqs())?, &owner).await?;
+        let [
+            ResponseMessageBatchItemVersioned::V21(get_20),
+            ResponseMessageBatchItemVersioned::V21(export_20),
+        ] = resp_2_0.batch_item.as_slice()
+        else {
+            return Err(KmsError::ServerError(
+                "unexpected 2.0 wrapped response".to_owned(),
+            ));
+        };
+        let Some(Operation::GetResponse(get_20)) = &get_20.response_payload else {
+            return Err(KmsError::ServerError("missing GetResponse".to_owned()));
+        };
+        let mut get_20_obj = get_20.object.clone();
+        unwrap_key_block(get_20_obj.key_block_mut()?, &kek_object)?;
+        if let Some(KeyValue::Structure {
+            attributes: Some(attrs),
+            ..
+        }) = &get_20_obj.key_block()?.key_value
+        {
+            assert_no_rotate_attributes(attrs, "2.0 wrapped Get inner KeyValue");
+        } else {
+            return Err(KmsError::ServerError(
+                "missing unwrapped KeyValue attributes".to_owned(),
+            ));
+        }
+
+        let Some(Operation::ExportResponse(export_20)) = &export_20.response_payload else {
+            return Err(KmsError::ServerError("missing ExportResponse".to_owned()));
+        };
+        assert_no_rotate_attributes(&export_20.attributes, "2.0 wrapped Export top-level");
+        let mut export_20_obj = export_20.object.clone();
+        unwrap_key_block(export_20_obj.key_block_mut()?, &kek_object)?;
+        if let Some(KeyValue::Structure {
+            attributes: Some(attrs),
+            ..
+        }) = &export_20_obj.key_block()?.key_value
+        {
+            assert_no_rotate_attributes(attrs, "2.0 wrapped Export inner KeyValue");
+        } else {
+            return Err(KmsError::ServerError(
+                "missing unwrapped Export KeyValue attributes".to_owned(),
+            ));
+        }
+
+        // Control: KMIP 2.1 wrapped Get still preserves Rotate* attributes inside KeyValue.
+        let resp_2_1 = message(&kms, batch(2, 1, make_reqs())?, &owner).await?;
+        let ResponseMessageBatchItemVersioned::V21(get_21) = &resp_2_1.batch_item[0] else {
+            return Err(KmsError::ServerError(
+                "unexpected 2.1 wrapped response".to_owned(),
+            ));
+        };
+        let Some(Operation::GetResponse(get_21)) = &get_21.response_payload else {
+            return Err(KmsError::ServerError("missing 2.1 GetResponse".to_owned()));
+        };
+        let mut get_21_obj = get_21.object.clone();
+        unwrap_key_block(get_21_obj.key_block_mut()?, &kek_object)?;
+        let Some(KeyValue::Structure {
+            attributes: Some(attrs_21),
+            ..
+        }) = &get_21_obj.key_block()?.key_value
+        else {
+            return Err(KmsError::ServerError(
+                "missing 2.1 unwrapped KeyValue attributes".to_owned(),
+            ));
+        };
+        assert_has_rotate_attributes(attrs_21, "2.1 wrapped Get inner KeyValue");
+
         Ok(())
     }
 }

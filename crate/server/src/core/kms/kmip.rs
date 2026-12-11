@@ -275,9 +275,20 @@ impl KMS {
     /// The server SHALL copy the Unique Identifier returned by this operation
     /// into the ID Placeholder variable.
     pub(crate) async fn export(&self, request: Export, user: &UserId) -> KResult<ExportResponse> {
+        self.export_with_protocol_version(request, user, None).await
+    }
+
+    pub(crate) async fn export_with_protocol_version(
+        &self,
+        request: Export,
+        user: &UserId,
+        protocol_version: Option<
+            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::ProtocolVersion,
+        >,
+    ) -> KResult<ExportResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "export");
 
-        operations::export(self, request, user)
+        operations::export_with_protocol_version(self, request, user, protocol_version)
             .instrument(span)
             .await
     }
@@ -304,9 +315,22 @@ impl KMS {
     /// public key's PKCS#12 Certificate Link to get the base certificate, and
     /// then using each certificate's Certificate Link to get the next.
     pub(crate) async fn get(&self, request: Get, user: &UserId) -> KResult<GetResponse> {
+        self.get_with_protocol_version(request, user, None).await
+    }
+
+    pub(crate) async fn get_with_protocol_version(
+        &self,
+        request: Get,
+        user: &UserId,
+        protocol_version: Option<
+            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::ProtocolVersion,
+        >,
+    ) -> KResult<GetResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "get");
 
-        operations::get(self, request, user).instrument(span).await
+        operations::get_with_protocol_version(self, request, user, protocol_version)
+            .instrument(span)
+            .await
     }
 
     /// This operation requests one or more attributes associated with a Managed
