@@ -82,13 +82,13 @@ collector_metrics_has_any_series() {
   # Prometheus exposition format usually includes at least one HELP/TYPE line or
   # a metric sample. Consider it "non-empty" only if it contains something
   # that looks like metrics content.
-  echo "${body}" | grep -Eq '^(# (HELP|TYPE) |[a-zA-Z_:][a-zA-Z0-9_:]*\{?|[a-zA-Z_:][a-zA-Z0-9_:]*[[:space:]])' || return 1
+  grep -Eq '^(# (HELP|TYPE) |[a-zA-Z_:][a-zA-Z0-9_:]*\{?|[a-zA-Z_:][a-zA-Z0-9_:]*[[:space:]])' <<<"${body}" || return 1
 }
 
 collector_metrics_has_expected_series() {
   local body="$1"
   # Prefer checking for server metrics we know should exist once KMS exports.
-  echo "${body}" | grep -Eq '^(kms_server_uptime_seconds_total|kms_server_start_time_seconds)(\{|[[:space:]])' || return 1
+  grep -Eq '^(kms_server_uptime_seconds_total|kms_server_start_time_seconds)(\{|[[:space:]])' <<<"${body}" || return 1
 }
 
 metric_value_from_body() {
@@ -222,7 +222,7 @@ wait_for_kms_listen() {
     fi
 
     # Probe KMIP endpoint with empty JSON body. Any HTTP response code means the server is up.
-    if curl_clean_env -sS -o /dev/null -w "%{http_code}" -X POST "${url}" -H "Content-Type: application/json" -d '{}' 2>/dev/null | grep -Eq '^[0-9]{3}$'; then
+    if curl_clean_env -sS -o /dev/null -w "%{http_code}" -X POST "${url}" -H "Content-Type: application/json" -d '{}' 2>/dev/null | grep -E '^[0-9]{3}$' >/dev/null; then
       return 0
     fi
 
@@ -601,7 +601,7 @@ EOF
 
   for i in {1..10}; do
     resp=$(create_aes_key)
-    if echo "${resp}" | grep -q '"tag"[[:space:]]*:[[:space:]]*"ResponseMessage"'; then
+    if grep -q '"tag"[[:space:]]*:[[:space:]]*"ResponseMessage"' <<<"${resp}"; then
       echo "Create failed with KMIP error response (iteration ${i}):" >&2
       echo "${resp}" >&2
       echo "KMS log tail:" >&2
@@ -612,7 +612,7 @@ EOF
     fi
 
     # New-style success responses are `CreateResponse` with a top-level `value` array.
-    if echo "${resp}" | grep -q '^Invalid Request:'; then
+    if grep -q '^Invalid Request:' <<<"${resp}"; then
       echo "Create failed (iteration ${i}):" >&2
       echo "${resp}" >&2
       echo "KMS log tail:" >&2
@@ -685,7 +685,7 @@ EOF
   # ── Step 2c: label correctness ──────────────────────────────────────────
   # Spot-check that at least one DB operation was recorded with backend="sqlite".
   body=$(collector_metrics_body)
-  if ! printf '%s' "${body}" | grep -q 'kms_database_operations_total{.*backend="sqlite"'; then
+  if ! grep -q 'kms_database_operations_total{.*backend="sqlite"' <<<"${body}"; then
     echo "ERROR: kms_database_operations_total missing backend=\"sqlite\" label" >&2
     printf '%s\n' "${body}" | grep "kms_database" >&2
     exit 1
@@ -711,13 +711,13 @@ EOF
   activate_key "${cache_data_uid}" >/dev/null
   # First Encrypt: get_unwrapped() → cache miss + insert.
   enc1_resp=$(encrypt_with_key "${cache_data_uid}")
-  if ! printf '%s' "${enc1_resp}" | grep -q '"tag"[[:space:]]*:[[:space:]]*"EncryptResponse"'; then
+  if ! grep -q '"tag"[[:space:]]*:[[:space:]]*"EncryptResponse"' <<<"${enc1_resp}"; then
     echo "ERROR: first Encrypt on wrapped key failed: ${enc1_resp}" >&2
     exit 1
   fi
   # Second Encrypt: get_unwrapped() → cache hit.
   enc2_resp=$(encrypt_with_key "${cache_data_uid}")
-  if ! printf '%s' "${enc2_resp}" | grep -q '"tag"[[:space:]]*:[[:space:]]*"EncryptResponse"'; then
+  if ! grep -q '"tag"[[:space:]]*:[[:space:]]*"EncryptResponse"' <<<"${enc2_resp}"; then
     echo "ERROR: second Encrypt on wrapped key failed: ${enc2_resp}" >&2
     exit 1
   fi
@@ -728,11 +728,11 @@ EOF
   # refreshed by the metrics cron (metrics_count_interval_secs, 30 s default).
   echo "Creating RSA, EC and soon-to-expire AES keys for kms.keys.* labels..."
   rsa_resp=$(create_key_pair '{"tag":"CryptographicAlgorithm","type":"Enumeration","value":"RSA"},{"tag":"CryptographicLength","type":"Integer","value":2048},{"tag":"KeyFormatType","type":"Enumeration","value":"TransparentRSAPrivateKey"}')
-  if ! printf '%s' "${rsa_resp}" | grep -q '"PrivateKeyUniqueIdentifier"'; then
+  if ! grep -q '"PrivateKeyUniqueIdentifier"' <<<"${rsa_resp}"; then
     print_error "RSA CreateKeyPair failed: ${rsa_resp}"
   fi
   ec_resp=$(create_key_pair '{"tag":"CryptographicAlgorithm","type":"Enumeration","value":"ECDSA"},{"tag":"CryptographicDomainParameters","type":"Structure","value":[{"tag":"RecommendedCurve","type":"Enumeration","value":"P256"}]},{"tag":"KeyFormatType","type":"Enumeration","value":"ECPrivateKey"}')
-  if ! printf '%s' "${ec_resp}" | grep -q '"PrivateKeyUniqueIdentifier"'; then
+  if ! grep -q '"PrivateKeyUniqueIdentifier"' <<<"${ec_resp}"; then
     print_error "EC CreateKeyPair failed: ${ec_resp}"
   fi
   # Deactivates in 3 days: inside every window (7, 30 and 90 days).
