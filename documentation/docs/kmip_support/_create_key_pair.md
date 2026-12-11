@@ -29,6 +29,17 @@ Both keys must end up with identical values, otherwise the server returns `Inval
 An invalid RSA length returns `Invalid_Attribute_Value`.
 A request that breaches the server constraints returns `Constraint_Violation`.
 
+For `EC`, `ECDH` and `ECDSA` key pairs, the curve is chosen as follows:
+
+- A Recommended Curve given in the request is used. A Cryptographic Length that does not match it returns
+  `Invalid_Attribute_Value` (X25519 also accepts 253 and 255).
+- Without a Recommended Curve, non-FIPS `ECDH` requests without `Sign`/`Verify` usage and without a larger NIST length
+  (missing length or 253/255/256) default to `CURVE25519` for `DeriveKey` compatibility.
+- Otherwise, without a Recommended Curve, the Cryptographic Length selects `P224`, `P256`, `P384` or `P521` (any other
+  length returns `Invalid_Attribute_Value`), and missing both defaults to `P384`.
+
+A curve chosen by the server is checked against the KMIP algorithm policy.
+
 ## Example - X25519 Key Pair
 
 Creating an X25519 key pair with the tag `MyECKeyPair`.
@@ -44,7 +55,7 @@ Please note:
 Corresponding [KMS CLI](../kms_clients/index.md) command:
 
 ```shell
-ckms ec keys create
+ckms ec keys create --curve x25519
 ```
 
 === "Request"

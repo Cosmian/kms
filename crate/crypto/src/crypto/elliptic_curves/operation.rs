@@ -107,8 +107,9 @@ fn check_ecc_mask_algorithm_compliance(
     Ok(())
 }
 
+/// Cryptographic Length, in bits, recorded on keys generated on `curve`.
 #[must_use]
-pub(crate) const fn curve_bits(curve: RecommendedCurve) -> u32 {
+pub const fn curve_bits(curve: RecommendedCurve) -> u32 {
     match curve {
         RecommendedCurve::P224 | RecommendedCurve::SECP224K1 => 224,
         RecommendedCurve::P192 | RecommendedCurve::SECP192K1 => 192,
