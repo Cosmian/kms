@@ -1803,7 +1803,7 @@ The following table shows transparent key structure support across all KMIP vers
             row += f' {status:^7} |'
         md += row + '\n'
 
-    md += """\nNote: EC/ECDSA/ECDH support is present; DH/DSA/ECMQV are not implemented.
+    md += """\nNote: EC/ECDSA/ECDH and transparent DSA structures are supported; DH and ECMQV are not implemented.
 
 ### Attributes
 
