@@ -1,24 +1,22 @@
-import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Space } from "antd";
+import { Button, Card, Checkbox, Form, Input, InputNumber, Select, Space } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
-import { applyRotationPolicy } from "../../utils/rotationPolicy";
+import { applyRotationPolicy, type RotationPolicyValues } from "../../utils/rotationPolicy";
 import { create_rsa_key_pair_ttlv_request, parse_create_keypair_ttlv_response } from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import KeyIdInput from "../../components/common/KeyIdInput";
 import type { Dayjs } from "dayjs";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
+import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
 
-interface RsaKeyCreateFormData {
+interface RsaKeyCreateFormData extends RotationPolicyValues {
     privateKeyId?: string;
     sizeInBits: number;
     tags: string[];
     sensitive: boolean;
     wrappingKeyId?: string;
-    enrollKeyset: boolean;
-    rotateInterval?: number;
-    rotateOffset?: number;
     activationDate?: Dayjs;
     deactivationDate?: Dayjs;
 }
@@ -115,47 +113,7 @@ const RsaKeyCreateForm: React.FC = () => {
                         </Form.Item>
                         <ValidityDateFields />
 
-                        <Divider orientation="left" plain>
-                            {t("rsaKeysCreate.rotationPolicy")}
-                        </Divider>
-
-                        <Form.Item name="enrollKeyset" valuePropName="checked" help={t("rsaKeysCreate.enrollKeysetHelp")}>
-                            <Checkbox data-testid="rsa-enroll-keyset">{t("rsaKeysCreate.enrollKeyset")}</Checkbox>
-                        </Form.Item>
-
-                        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.enrollKeyset !== curr.enrollKeyset}>
-                            {({ getFieldValue }) =>
-                                getFieldValue("enrollKeyset") ? (
-                                    <>
-                                        <Form.Item
-                                            name="rotateInterval"
-                                            label={t("rsaKeysCreate.rotateInterval")}
-                                            help={t("rsaKeysCreate.rotateIntervalHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("rsaKeysCreate.rotateIntervalPlaceholder")}
-                                                data-testid="rsa-rotation-interval"
-                                            />
-                                        </Form.Item>
-
-                                        <Form.Item
-                                            name="rotateOffset"
-                                            label={t("rsaKeysCreate.rotateOffset")}
-                                            help={t("rsaKeysCreate.rotateOffsetHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("rsaKeysCreate.rotateOffsetPlaceholder")}
-                                                data-testid="rsa-rotation-offset"
-                                            />
-                                        </Form.Item>
-                                    </>
-                                ) : null
-                            }
-                        </Form.Item>
+                        <RotationPolicyFields i18nPrefix="rsaKeysCreate" testIdPrefix="rsa" />
                     </Card>
                     <Form.Item>
                         <Button

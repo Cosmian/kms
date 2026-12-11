@@ -3,7 +3,7 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 import KeyIdInput from "../../components/common/KeyIdInput";
 import { FormUploadDragger } from "../../components/common/FormUpload";
-import { downloadFile, sendKmipRequest } from "../../utils/utils";
+import { downloadFile, extractSignatureBytes, sendKmipRequest } from "../../utils/utils";
 import { parse_sign_ttlv_response, sign_ttlv_request } from "../../wasm/pkg/cosmian_kms_client_wasm";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
@@ -31,21 +31,8 @@ const RsaSignForm: React.FC = () => {
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const response = await parse_sign_ttlv_response(result_str);
-                const respObj = response as Record<string, unknown>;
-                const sigCandidate = respObj.SignatureData ?? respObj.signature_data ?? respObj.signatureData;
-                let signature: Uint8Array;
-                if (sigCandidate instanceof Uint8Array) {
-                    signature = sigCandidate;
-                } else if (Array.isArray(sigCandidate)) {
-                    signature = new Uint8Array(sigCandidate as number[]);
-                } else if (typeof sigCandidate === "string") {
-                    const base64 = sigCandidate.trim();
-                    signature = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-                } else {
-                    signature = new Uint8Array();
-                }
+                const signature = extractSignatureBytes(response);
                 const filename = `${values.fileName}.sig`;
-                console.debug("RsaSign: signature length", signature.byteLength);
                 downloadFile(signature, filename, "application/octet-stream");
                 return t("rsaSign.success", { size: signature.byteLength });
             }

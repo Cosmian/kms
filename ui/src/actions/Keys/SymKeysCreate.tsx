@@ -1,15 +1,16 @@
-import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Space } from "antd";
+import { Button, Card, Checkbox, Form, Input, InputNumber, Select, Space } from "antd";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
-import { applyRotationPolicy } from "../../utils/rotationPolicy";
+import { applyRotationPolicy, type RotationPolicyValues } from "../../utils/rotationPolicy";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import type { Dayjs } from "dayjs";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
+import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
 
-interface SymKeyCreateFormData {
+interface SymKeyCreateFormData extends RotationPolicyValues {
     keyId?: string;
     algorithm: string; // options provided by WASM get_symmetric_algorithms()
     numberOfBits?: number;
@@ -17,9 +18,6 @@ interface SymKeyCreateFormData {
     tags: string[];
     sensitive: boolean;
     wrappingKeyId?: string;
-    enrollKeyset: boolean;
-    rotateInterval?: number;
-    rotateOffset?: number;
     activationDate?: Dayjs;
     deactivationDate?: Dayjs;
 }
@@ -132,47 +130,7 @@ const SymKeyCreateForm: React.FC = () => {
                         </Form.Item>
                         <ValidityDateFields />
 
-                        <Divider orientation="left" plain>
-                            {t("symKeysCreate.rotationPolicy")}
-                        </Divider>
-
-                        <Form.Item name="enrollKeyset" valuePropName="checked" help={t("symKeysCreate.enrollKeysetHelp")}>
-                            <Checkbox data-testid="sym-enroll-keyset">{t("symKeysCreate.enrollKeyset")}</Checkbox>
-                        </Form.Item>
-
-                        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.enrollKeyset !== curr.enrollKeyset}>
-                            {({ getFieldValue }) =>
-                                getFieldValue("enrollKeyset") ? (
-                                    <>
-                                        <Form.Item
-                                            name="rotateInterval"
-                                            label={t("symKeysCreate.rotateInterval")}
-                                            help={t("symKeysCreate.rotateIntervalHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("symKeysCreate.rotateIntervalPlaceholder")}
-                                                data-testid="sym-rotation-interval"
-                                            />
-                                        </Form.Item>
-
-                                        <Form.Item
-                                            name="rotateOffset"
-                                            label={t("symKeysCreate.rotateOffset")}
-                                            help={t("symKeysCreate.rotateOffsetHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("symKeysCreate.rotateOffsetPlaceholder")}
-                                                data-testid="sym-rotation-offset"
-                                            />
-                                        </Form.Item>
-                                    </>
-                                ) : null
-                            }
-                        </Form.Item>
+                        <RotationPolicyFields i18nPrefix="symKeysCreate" testIdPrefix="sym" />
                     </Card>
 
                     <Form.Item>
