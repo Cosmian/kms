@@ -204,13 +204,13 @@ The default stack is unchanged: without one of these profiles no extra service r
 
 ### What is monitored
 
-The dashboard *Cosmian KMS* gets a *Multi-region* section: region health, nodes per region, firing alerts, and a
+The dashboard *Cosmian KMS* gets a *Multi-region* section: region health, KMS nodes seen by each region, firing alerts, and a
 row per profile (Spock lag in bytes and in seconds and link state, Galera size, state and flow control).
 
 | Signal | Source | Alert in [`alert-rules.yml`](alert-rules.yml) |
 |---|---|---|
 | Strict health of each region | `GET /health?strict=true` through the blackbox exporter (`probe_success`) | `KmsRegionUnhealthy` |
-| Nodes per region | KMS metric `kms.cluster.nodes` (`kms_cluster_nodes`) | `KmsClusterNodeLost` |
+| KMS nodes seen by each region | KMS metric `kms.cluster.nodes` (`kms_cluster_nodes`) | `KmsClusterNodeLost` |
 | PostgreSQL node reachable | `pg_up` | `PostgresNodeDown` |
 | Spock link: the slot has a consumer | `pg_replication_slots_active`, on the provider node | `SpockReplicationLinkDown` |
 | Spock lag in bytes | `pg_replication_slots_pg_wal_lsn_diff` | `SpockReplicationLagBytesHigh` |
@@ -304,6 +304,10 @@ The rules are unit-tested without the stack by `mise run test:obs:alert-rules`.
 - **One scrape config per profile.** `replication` and `galera` do not run together in one stack.
 - **One OTel collector per region.** The region of a metric is the `kms_cluster` label, set by the `KMS_CLUSTER`
   variable of the collector that received it.
+- **With Galera, every region counts the nodes of all regions.** `cluster_nodes` is replicated on Galera, so
+  `kms.cluster.nodes` is the same in each region and a node lost anywhere lowers it everywhere. With Spock each region
+  counts its own nodes. Checked on two KMS servers, one on each node of a Galera pair: both see 2 nodes and a single
+  leader.
 - **Custom query.** `--extend.query-path` of `postgres_exporter` is deprecated upstream; the image is pinned in
   `docker-compose.yml`, and the built-in collectors alone still provide the link state and the lag in bytes.
 - **Demo transport.** The pgedge image serves PostgreSQL without TLS (`sslmode=disable` above) and the health probe

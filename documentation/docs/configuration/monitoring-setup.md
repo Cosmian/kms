@@ -366,7 +366,7 @@ PG_MONITOR_PASSWORD=<password>
 List the regions to probe in `kms-health-targets.yml`: the `/health?strict=true` URL of each one, with the
 `kms_cluster` label equal to the `KMS_CLUSTER` of the OTel collector of that region.
 
-The dashboard gets a *Multi-region* section (region health, nodes per region, firing alerts, replication
+The dashboard gets a *Multi-region* section (region health, KMS nodes seen by each region, firing alerts, replication
 lag and link state) and these alerts are evaluated by `vmalert` every 15 seconds:
 
 | Alert | Fires when |

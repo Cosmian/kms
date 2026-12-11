@@ -53,7 +53,7 @@ tests:
               severity: warning
               kms_cluster: region-a
             exp_annotations:
-              summary: A KMS node of region region-a stopped sending heartbeats
+              summary: A KMS node seen by region region-a stopped sending heartbeats
               description: The region sees 1 node(s), fewer than its maximum of the last hour. A planned scale-down raises this alert for one hour.
 
   # ── PostgreSQL with Spock ──────────────────────────────────────────────────

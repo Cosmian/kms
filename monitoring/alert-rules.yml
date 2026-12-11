@@ -21,8 +21,9 @@ groups:
             region is DEGRADED or DOWN (database, HSM or KMIP socket server), or unreachable.
 
       - alert: KmsClusterNodeLost
-        # kms.cluster.nodes counts the nodes with a heartbeat in the last 15 s, in the region's own database,
-        # and each node exports it every 30 s. The left side only keeps the nodes that exported in the last
+        # kms.cluster.nodes counts the nodes with a heartbeat in the last 15 s in the database the node uses: the
+        # region's own with Spock, shared by every region with Galera (cluster_nodes is replicated there). Each node
+        # exports it every 30 s. The left side only keeps the nodes that exported in the last
         # 2 minutes: the last value of a stopped node would otherwise stay visible for about 5 minutes.
         expr: |
           max by (kms_cluster) (last_over_time(kms_cluster_nodes[2m]))
@@ -31,7 +32,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: A KMS node of region {{ $labels.kms_cluster }} stopped sending heartbeats
+          summary: A KMS node seen by region {{ $labels.kms_cluster }} stopped sending heartbeats
           description: >-
             The region sees {{ $value }} node(s), fewer than its maximum of the last hour. A planned
             scale-down raises this alert for one hour.

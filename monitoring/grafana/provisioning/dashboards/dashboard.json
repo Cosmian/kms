@@ -1118,7 +1118,7 @@
           "refId": "A"
         }
       ],
-      "title": "Nodes per region (kms.cluster.nodes)",
+      "title": "KMS nodes seen by each region (kms.cluster.nodes)",
       "type": "stat"
     },
     {
@@ -1228,7 +1228,7 @@
           "refId": "A"
         }
       ],
-      "title": "Nodes per region over time",
+      "title": "KMS nodes seen by each region over time",
       "type": "timeseries"
     },
     {
