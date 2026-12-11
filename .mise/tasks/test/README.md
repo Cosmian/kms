@@ -1485,7 +1485,7 @@ sequenceDiagram
 
 ### `test:obs:otel`
 
-**Description:** OTLP/OpenTelemetry export integration test. Validates KMS metrics export to an OTel collector.
+**Description:** OTLP/OpenTelemetry export integration test. Validates KMS metrics export to an OTel collector: the series asserted include the active key and object counts, the HTTP, database and cache counters, and the leader gauges `kms.cluster.is_leader` and `kms.region.is_leader` (both 1 on the single node of the test).
 
 #### Architecture Overview
 
