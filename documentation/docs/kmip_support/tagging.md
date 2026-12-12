@@ -27,14 +27,6 @@ the tags are in the unique identifier itself as a serialized JSON array e.g. `[ 
 
 ![Tags travel as a VendorAttribute or in the identifier, the KMS adds system tags](diagrams/tagging_overview.svg)
 
-## Azure EKM tag: `_azure_ekm`
-
-The server stamps `_azure_ekm` on a key when the Azure EKM endpoints `/metadata`, `/wrapkey` and `/unwrapkey` use it (on the private key of an RSA pair), and carries it to the keys that replace it on rotation. It is a protected system tag: clients cannot set it.
-
-A key is also treated as bound to Azure EKM when it already holds an access grant for a `*.managedhsmclient.azure.net` client certificate, so keys registered before the tag existed need no migration.
-
-A key bound to Azure EKM that was retired by rotation (deactivated, no revocation reason) cannot be destroyed until it is explicitly revoked, because data Azure wrapped under it can no longer be unwrapped once it is destroyed.
-
 ## Example
 
 Export the Symmetric key (tag `_kk`) with user tag `myTag`:
@@ -86,6 +78,14 @@ A certificate whose DER cannot be parsed is skipped and stays without a `_serial
 is logged when the stored object cannot be deserialized (see the [log reference](../configuration/log-reference.md)).
 
 The backfill runs once, at the first start of an upgraded server. During a rolling upgrade, upgrade every node before the first upgraded node starts; a certificate created by a not-yet-upgraded node after the marker is written stays untagged.
+
+## Azure EKM tag: `_azure_ekm`
+
+The server stamps `_azure_ekm` on a key when the Azure EKM endpoints `/metadata`, `/wrapkey` and `/unwrapkey` use it (on the private key of an RSA pair), and carries it to the keys that replace it on rotation. It is a protected system tag: clients cannot set it.
+
+A key is also treated as bound to Azure EKM when it already holds an access grant for a `*.managedhsmclient.azure.net` client certificate, so keys registered before the tag existed need no migration.
+
+A key bound to Azure EKM that was retired by rotation (deactivated, no revocation reason) cannot be destroyed until it is explicitly revoked, because data Azure wrapped under it can no longer be unwrapped once it is destroyed.
 
 ## KV store tags
 
