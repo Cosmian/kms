@@ -13,6 +13,7 @@ In addition, the KMS server will automatically add a system tag to objects based
 - `_sd`: for a secret data
 - `_oo`: for an opaque object
 - `_pgp`: for an OpenPGP key
+- `_azure_ekm`: for a key bound to [Azure Managed HSM EKM](#azure-ekm-tag-_azure_ekm)
 - `_kv`, `_kv::…`: for objects managed by the [Vault-compatible KV secret store](../configuration/secret_backends.md#vault-compatible-kv-secret-store) (see [KV store tags](#kv-store-tags))
 
 Since there is no provision in the KMIP 2.1 specification for tagging. The Eviden KMS server implements tagging using the following KMIP 2.1 extensions:
@@ -25,6 +26,14 @@ The value is the serialization of the tags as a JSON array of strings.
 the tags are in the unique identifier itself as a serialized JSON array e.g. `[ "tag1", "tag2" ]`.
 
 ![Tags travel as a VendorAttribute or in the identifier, the KMS adds system tags](diagrams/tagging_overview.svg)
+
+## Azure EKM tag: `_azure_ekm`
+
+The server stamps `_azure_ekm` on a key when the Azure EKM endpoints `/metadata`, `/wrapkey` and `/unwrapkey` use it (on the private key of an RSA pair), and carries it to the keys that replace it on rotation. It is a protected system tag: clients cannot set it.
+
+A key is also treated as bound to Azure EKM when it already holds an access grant for a `*.managedhsmclient.azure.net` client certificate, so keys registered before the tag existed need no migration.
+
+A key bound to Azure EKM that was retired by rotation (deactivated, no revocation reason) cannot be destroyed until it is explicitly revoked, because data Azure wrapped under it can no longer be unwrapped once it is destroyed.
 
 ## Example
 
