@@ -4,7 +4,8 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         KmipError, SensitiveBytes,
         kmip_0::kmip_types::{
-            CertificateType, CryptographicUsageMask, ErrorReason, KeyWrapType, State,
+            CertificateType, CryptographicUsageMask, ErrorReason, KeyWrapType, ProtocolVersion,
+            State,
         },
         kmip_2_1::{
             KmipOperation,
@@ -140,12 +141,20 @@ pub(crate) fn check_extractable_and_sensitive(
 /// Export an object
 ///
 /// This function is used by the KMIP Export and Get operations
-pub(crate) async fn export_get(
+pub(crate) async fn export_get_with_protocol_version(
     kms: &KMS,
     request: impl Into<Export>,
     operation_type: KmipOperation,
     user: &UserId,
+    protocol_version: Option<ProtocolVersion>,
 ) -> KResult<ExportResponse> {
+    let strip_kmip2_0_rotate = matches!(
+        protocol_version,
+        Some(ProtocolVersion {
+            protocol_version_major: 2,
+            protocol_version_minor: 0,
+        })
+    );
     let request: Export = request.into();
     if request
         .key_compression_type
@@ -217,9 +226,21 @@ pub(crate) async fn export_get(
     };
     // The collected set describes the requested object; a PKCS#12 export of a certificate
     // returns its private key instead, with that key's attributes.
-    let response_attributes = |uid: &str, attributes: Attributes| match export_attributes {
-        Some((id, collected)) if id == uid => collected,
-        _ => attributes,
+    let build_response = |uid: String, mut object: Object, attributes: Attributes| {
+        let mut attrs = match export_attributes {
+            Some((id, collected)) if id == uid => collected,
+            _ => attributes,
+        };
+        if strip_kmip2_0_rotate {
+            super::message::clear_kmip2_1_only_attributes(&mut attrs);
+            super::message::clear_object_kv_kmip2_1_only_attributes(&mut object);
+        }
+        ExportResponse {
+            object_type: object.object_type(),
+            attributes: attrs,
+            unique_identifier: UniqueIdentifier::TextString(uid),
+            object,
+        }
     };
 
     // A sensitive HSM key leaves the HSM only through C_WrapKey (under the HSM copy of a KMS
@@ -238,12 +259,7 @@ pub(crate) async fn export_get(
         ))
         .await?;
         let (uid, _, attributes) = owm.into_parts();
-        return Ok(ExportResponse {
-            object_type: ObjectType::SymmetricKey,
-            attributes: response_attributes(&uid, attributes),
-            unique_identifier: UniqueIdentifier::TextString(uid),
-            object,
-        });
+        return Ok(build_response(uid, object, attributes));
     }
 
     // KMIP 2.1 §4.27-§4.28: an object registered without its Key Value (Key Value Present
@@ -260,12 +276,7 @@ pub(crate) async fn export_get(
             ));
         }
         let (uid, object, attributes) = owm.into_parts();
-        return Ok(ExportResponse {
-            object_type: object.object_type(),
-            attributes: response_attributes(&uid, attributes),
-            unique_identifier: UniqueIdentifier::TextString(uid),
-            object,
-        });
+        return Ok(build_response(uid, object, attributes));
     }
 
     // Snapshot the original DB-form object before any response-oriented processing.
@@ -292,6 +303,7 @@ pub(crate) async fn export_get(
                 user,
                 &request,
                 &mut owm,
+                strip_kmip2_0_rotate,
             ))
             .await?;
             // KMIP Fresh semantics: once the private key material has been returned unwrapped,
@@ -323,6 +335,7 @@ pub(crate) async fn export_get(
                     &request.key_wrapping_specification,
                     kms,
                     user,
+                    strip_kmip2_0_rotate,
                 ))
                 .await?;
             }
@@ -347,6 +360,7 @@ pub(crate) async fn export_get(
                     &request.key_wrapping_specification,
                     kms,
                     user,
+                    strip_kmip2_0_rotate,
                 ))
                 .await?;
                 trace!(target: "kmip", "post-process symmetric key uid={} final_format={:?}", owm.id(), owm.object().key_block().ok().map(|kb| kb.key_format_type));
@@ -409,6 +423,7 @@ pub(crate) async fn export_get(
                             key_wrapping_specification: request.key_wrapping_specification.clone(),
                         },
                         &mut owm,
+                        strip_kmip2_0_rotate,
                     ))
                     .await?;
                 } else if *key_format_type == KeyFormatType::PKCS7 {
@@ -462,6 +477,7 @@ pub(crate) async fn export_get(
                     &request.key_wrapping_specification,
                     kms,
                     user,
+                    strip_kmip2_0_rotate,
                 ))
                 .await?;
             }
@@ -508,24 +524,34 @@ pub(crate) async fn export_get(
     );
 
     let (uid, object, attributes) = owm.into_parts();
-    Ok(ExportResponse {
-        object_type: object.object_type(),
-        attributes: response_attributes(&uid, attributes),
-        unique_identifier: UniqueIdentifier::TextString(uid),
-        object,
-    })
+    Ok(build_response(uid, object, attributes))
 }
 /// Post-process a private key
 ///
+/// Wrap `object` for a `Get` or `Export` response, clearing KMIP 2.1-only rotation
+/// attributes first when serving KMIP 2.0 so wrapped `TTLVEncoding` blobs never leak them.
+async fn wrap_export_object(
+    object: &mut Object,
+    key_wrapping_specification: &KeyWrappingSpecification,
+    kms: &KMS,
+    user: &UserId,
+    strip_kmip2_0_rotate: bool,
+) -> KResult<()> {
+    if strip_kmip2_0_rotate {
+        super::message::clear_object_kv_kmip2_1_only_attributes(object);
+    }
+    Box::pin(wrap_object(object, key_wrapping_specification, kms, user)).await
+}
+
 /// This function is used to export a private key
 /// It will wrap or unwrap the key if necessary and convert it to the requested format.
 async fn post_process_private_key(
     kms: &KMS,
     operation_type: KmipOperation,
     user: &UserId,
-
     request: &Export,
     owm: &mut ObjectWithMetadata,
+    strip_kmip2_0_rotate: bool,
 ) -> Result<(), KmsError> {
     trace!(
         "export_get_private_key: {} for operation: {}",
@@ -576,6 +602,7 @@ async fn post_process_private_key(
             },
             kms,
             user,
+            strip_kmip2_0_rotate,
         ))
         .await?;
     }
@@ -604,6 +631,7 @@ async fn post_process_active_private_key(
     key_wrapping_specification: &Option<KeyWrappingSpecification>,
     kms: &KMS,
     user: &UserId,
+    strip_kmip2_0_rotate: bool,
 ) -> KResult<()> {
     trace!("key_format_type: {key_format_type:?}",);
     // First perform any necessary unwrapping to the expected type
@@ -652,6 +680,7 @@ async fn post_process_active_private_key(
             key_format_type,
             kms,
             user,
+            strip_kmip2_0_rotate,
         ))
         .await;
     }
@@ -688,7 +717,7 @@ async fn post_process_active_private_key(
         }
         if let Some(kws) = key_wrapping_specification {
             let mut cloned = object_with_metadata.object().clone();
-            Box::pin(wrap_object(&mut cloned, kws, kms, user)).await?;
+            wrap_export_object(&mut cloned, kws, kms, user, strip_kmip2_0_rotate).await?;
             *object_with_metadata.object_mut() = cloned;
         }
         return Ok(());
@@ -746,7 +775,7 @@ async fn post_process_active_private_key(
             ))
             .await?; // ensure unwrapped first
             let mut cloned = object_with_metadata.object().clone();
-            wrap_object(&mut cloned, kws, kms, user).await?;
+            wrap_export_object(&mut cloned, kws, kms, user, strip_kmip2_0_rotate).await?;
             *object_with_metadata.object_mut() = cloned;
         } else {
             // Just ensure unwrapped if requested (normal path); no format conversion applied
@@ -828,12 +857,13 @@ async fn post_process_active_private_key(
         }
 
         // wrap the key
-        Box::pin(wrap_object(
+        wrap_export_object(
             &mut object,
             key_wrapping_specification,
             kms,
             user,
-        ))
+            strip_kmip2_0_rotate,
+        )
         .await?;
         // reassign the wrapped key
         object_with_metadata.set_object(object);
@@ -886,6 +916,7 @@ async fn process_public_key(
     key_wrapping_specification: &Option<KeyWrappingSpecification>,
     kms: &KMS,
     user: &UserId,
+    strip_kmip2_0_rotate: bool,
 ) -> KResult<()> {
     // perform any necessary unwrapping
     Box::pin(unwrap_if_requested(
@@ -923,6 +954,7 @@ async fn process_public_key(
                 key_format_type,
                 kms,
                 user,
+                strip_kmip2_0_rotate,
             ))
             .await;
         }
@@ -959,7 +991,7 @@ async fn process_public_key(
             }
             if let Some(kws) = key_wrapping_specification {
                 let mut cloned = object_with_metadata.object().clone();
-                Box::pin(wrap_object(&mut cloned, kws, kms, user)).await?;
+                wrap_export_object(&mut cloned, kws, kms, user, strip_kmip2_0_rotate).await?;
                 *object_with_metadata.object_mut() = cloned;
             }
             return Ok(());
@@ -1009,12 +1041,13 @@ async fn process_public_key(
         }
 
         // wrap the key
-        Box::pin(wrap_object(
+        wrap_export_object(
             &mut object,
             key_wrapping_specification,
             kms,
             user,
-        ))
+            strip_kmip2_0_rotate,
+        )
         .await?;
         // reassign the wrapped key
         *object_with_metadata.object_mut() = object;
@@ -1163,6 +1196,7 @@ async fn process_covercrypt_key(
     key_format_type: &Option<KeyFormatType>,
     kms: &KMS,
     user: &UserId,
+    strip_kmip2_0_rotate: bool,
 ) -> KResult<()> {
     // Wrapping is only available for KeyFormatType being the default (i.e. None)
     if let Some(key_wrapping_specification) = key_wrapping_specification {
@@ -1173,12 +1207,13 @@ async fn process_covercrypt_key(
             )
         }
         // wrap the key
-        Box::pin(wrap_object(
+        wrap_export_object(
             covercrypt_key,
             key_wrapping_specification,
             kms,
             user,
-        ))
+            strip_kmip2_0_rotate,
+        )
         .await?;
     }
     Ok(())
@@ -1268,6 +1303,7 @@ async fn process_symmetric_key(
     key_wrapping_specification: &Option<KeyWrappingSpecification>,
     kms: &KMS,
     user: &UserId,
+    strip_kmip2_0_rotate: bool,
 ) -> KResult<()> {
     trace!(target: "kmip", "process_symmetric_key enter uid={} requested_format={:?} wrap_type={:?}",
         object_with_metadata.id(), key_format_type, key_wrap_type);
@@ -1384,7 +1420,14 @@ async fn process_symmetric_key(
             inner.key_format_type = Some(KeyFormatType::Raw);
         }
         // wrap the key
-        Box::pin(wrap_object(object, key_wrapping_specification, kms, user)).await?;
+        wrap_export_object(
+            object,
+            key_wrapping_specification,
+            kms,
+            user,
+            strip_kmip2_0_rotate,
+        )
+        .await?;
         return Ok(());
     }
 
@@ -1696,6 +1739,7 @@ async fn process_secret_data(
     key_wrapping_specification: &Option<KeyWrappingSpecification>,
     kms: &KMS,
     user: &UserId,
+    strip_kmip2_0_rotate: bool,
 ) -> KResult<()> {
     // First check is any unwrapping needs to be done
     Box::pin(unwrap_if_requested(
@@ -1758,7 +1802,14 @@ async fn process_secret_data(
             inner.key_format_type = Some(KeyFormatType::Raw);
         }
         // wrap the key
-        Box::pin(wrap_object(object, key_wrapping_specification, kms, user)).await?;
+        wrap_export_object(
+            object,
+            key_wrapping_specification,
+            kms,
+            user,
+            strip_kmip2_0_rotate,
+        )
+        .await?;
         return Ok(());
     }
 

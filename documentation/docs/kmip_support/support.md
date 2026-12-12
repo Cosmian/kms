@@ -102,6 +102,9 @@ The following table shows operation support across all KMIP versions.
   (else `Invalid Ticket`). Delegated Login (rights-restricted tickets) is not supported.
 - A Request Message carrying a Hashed Password credential is refused with `Feature Not Supported`:
   the server holds no client password and cannot return the Server Hashed Password.
+- A KMIP 2.x Request Message carrying `Asynchronous Indicator = Mandatory` is refused with
+  `Feature Not Supported` (without consuming `Login` tickets), since asynchronous operations
+  (`Poll`, `Cancel`) are not implemented; `Optional` and `Prohibited` execute synchronously.
 - **Set Constraints** replaces the server-wide constraint set; a request without Constraints
   clears it. **Get Constraints** returns it as set. When roles are configured, only Crypto
   Officers may set constraints; otherwise any authenticated user may.
@@ -289,7 +292,8 @@ Notes:
 - "Vendor Attributes" are available via the Cosmian vendor namespace and are accessible via GetAttributes.
 - `AlwaysSensitive`, `NeverExtractable`, `Extractable`, and `Sensitive` were introduced in **KMIP 1.4**
   and must not appear in responses to KMIP 1.0–1.3 clients (the server enforces this automatically).
-- `Rotate*` attributes were introduced in **KMIP 2.1**.
+- `Rotate*` attributes were introduced in **KMIP 2.1** and are automatically omitted from
+  responses to KMIP 2.0 clients.
 - `Rotate Name` uses the KMIP 2.1 §4.53 structure (`Rotate Name Value` and `Rotate Name Type`)
   with `Uninterpreted Text String` (`Rotate Name Type` = `URI` is refused with
   `Feature Not Supported` when written, and a `Locate` filter with `URI` matches no object). A
