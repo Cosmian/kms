@@ -2257,6 +2257,13 @@ ObjectType = "SymmetricKey"
 
     #[cfg(feature = "non-fips")]
     #[tokio::test]
+    async fn test_vec_destroy_key_pair_by_tags() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/destroy_key_pair_by_tags").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
     async fn test_vec_locate() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/locate").await
