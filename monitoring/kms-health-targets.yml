@@ -1,0 +1,7 @@
+---
+# Regions probed by the health check. VictoriaMetrics rereads this file every minute.
+# Add one target group per region, for example:
+#   - targets: [https://kms.region-a.example.com:9998/health?strict=true]
+#     labels:
+#       kms_cluster: region-a
+  - targets: []
