@@ -30,6 +30,9 @@
 #   mr_guard_db_state_and_grants           — behavioral proof: state conflict merge + grants LWW
 #   mr_guard_crl_gating                    — behavioral proof: CRL issuance gating
 #   mr_guard_ceremony_gating               — behavioral proof: CO ceremony activation gating
+#   mr_guard_region_partition              — behavioral proof: replication-partition negative scenarios
+#   mr_pgedge_fault_controller             — run docker stop/start/pause/unpause on request files of a test
+#   mr_guard_region_outage                 — behavioral proof: region database outage negative scenarios
 #   mr_prebuild_behavioral_tests           — build the behavioral test binaries without running them
 #   mr_galera_up / mr_galera_down          — start/stop the 2-node Galera compose profile
 #   mr_guard_galera_wiring                 — wsrep on, cluster size >= 2, node synced, ROW binlog
@@ -706,6 +709,69 @@ mr_guard_ceremony_gating() {
   local repo_root="$1" pg1_url="$2" pg2_url="$3"
   KMS_PGEDGE_1_URL="${pg1_url}" KMS_PGEDGE_2_URL="${pg2_url}" \
     _mr_cargo_ignored "${repo_root}" cosmian_kms_server test_pgedge_crypto_officer_multi_region_activation_replication_and_fail_secure
+}
+
+# Replication-partition negative scenarios: both regions serve during a cut replication link and
+# converge after the heal. Usage: mr_guard_region_partition <repo_root> <pg1_url> <pg2_url>
+mr_guard_region_partition() {
+  local repo_root="$1" pg1_url="$2" pg2_url="$3"
+  KMS_PGEDGE_1_URL="${pg1_url}" KMS_PGEDGE_2_URL="${pg2_url}" \
+    _mr_cargo_ignored "${repo_root}" cosmian_kms_server test_pgedge_partition_negative
+}
+
+# Serve the docker requests of a running outage test, so the Rust test never calls docker itself.
+# The test drops `<n>.req` (`<action> <container>`) in <fault_dir> and waits for `<n>.ack`
+# (`ok` or `err <reason>`). Returns when <test_pid> has exited.
+# Usage: mr_pgedge_fault_controller <fault_dir> <test_pid>
+mr_pgedge_fault_controller() {
+  local dir="$1" test_pid="$2" req n action container result
+  while kill -0 "${test_pid}" 2>/dev/null; do
+    for req in "${dir}"/*.req; do
+      [ -e "${req}" ] || continue
+      n="$(basename "${req}" .req)"
+      action="" container=""
+      read -r action container <"${req}" || true
+      rm -f "${req}"
+      case "${action} ${container}" in
+        "stop pgedge1" | "stop pgedge2" | "start pgedge1" | "start pgedge2" | \
+          "pause pgedge1" | "pause pgedge2" | "unpause pgedge1" | "unpause pgedge2")
+          if ! docker "${action}" "${container}" >/dev/null 2>&1; then
+            result="err docker ${action} ${container} failed"
+          elif { [ "${action}" = "start" ] || [ "${action}" = "unpause" ]; } &&
+            ! mr_guard_pg_container_ready "${container}" 60; then
+            result="err ${container} not ready after ${action}"
+          else
+            result="ok"
+          fi
+          ;;
+        *) result="err refused request '${action} ${container}'" ;;
+      esac
+      # Atomic publish: the test never reads a partial ack.
+      echo "${result}" >"${dir}/${n}.ack.tmp"
+      mv "${dir}/${n}.ack.tmp" "${dir}/${n}.ack"
+    done
+    sleep 0.2
+  done
+}
+
+# Region database outage negative scenarios (DB stopped, restarted, hung, unreachable at startup).
+# The containers are always restored, so the guards that follow find both nodes running.
+# Usage: mr_guard_region_outage <repo_root> <pg1_url> <pg2_url>
+mr_guard_region_outage() {
+  local repo_root="$1" pg1_url="$2" pg2_url="$3"
+  local dir pid ret=0
+  dir="$(mktemp -d)"
+  KMS_PGEDGE_1_URL="${pg1_url}" KMS_PGEDGE_2_URL="${pg2_url}" KMS_MR_FAULT_DIR="${dir}" \
+    _mr_cargo_ignored "${repo_root}" cosmian_kms_server test_pgedge_region_outage_negative &
+  pid=$!
+  mr_pgedge_fault_controller "${dir}" "${pid}"
+  wait "${pid}" || ret=$?
+  docker unpause pgedge1 pgedge2 >/dev/null 2>&1 || true
+  docker start pgedge1 pgedge2 >/dev/null 2>&1 || true
+  mr_guard_pg_container_ready pgedge1 60 || ret=1
+  mr_guard_pg_container_ready pgedge2 60 || ret=1
+  rm -rf "${dir}"
+  return "${ret}"
 }
 
 # ── MySQL / Galera (Percona XtraDB Cluster) ────────────────────────────────────

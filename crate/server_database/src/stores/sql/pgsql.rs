@@ -52,6 +52,17 @@ use crate::{
 // and connection failures during failover).
 pub(crate) const PG_MAX_RETRIES: u32 = 6;
 
+/// Bounds on getting a pooled connection: a database that accepts TCP but never answers
+/// (frozen host, paused container) fails the request instead of blocking it forever.
+/// A `Timeout` pool error is not transient, so `pg_retry!` returns it at once.
+/// Known limit: a query already in flight when the database freezes still blocks; these
+/// timeouts cover only connection acquisition and recycling.
+const PG_POOL_TIMEOUTS: deadpool_postgres::Timeouts = deadpool_postgres::Timeouts {
+    wait: Some(std::time::Duration::from_secs(30)),
+    create: Some(std::time::Duration::from_secs(5)),
+    recycle: Some(std::time::Duration::from_secs(1)),
+};
+
 pub(crate) fn pg_retry_backoff_ms(attempt: u32) -> u64 {
     let cap = attempt.min(PG_MAX_RETRIES);
     50_u64 * (1_u64 << cap)
@@ -456,18 +467,24 @@ impl PgPool {
             .unwrap_or(default_conns);
         cfg.pool = Some(deadpool_postgres::PoolConfig {
             max_size: max_conns,
+            timeouts: PG_POOL_TIMEOUTS,
             ..Default::default()
         });
 
         let mut lock_cfg = cfg.clone();
         lock_cfg.pool = Some(deadpool_postgres::PoolConfig {
             max_size: CRON_LOCK_CONNECTIONS,
+            timeouts: PG_POOL_TIMEOUTS,
             ..Default::default()
         });
+        // deadpool refuses timeouts without a runtime.
+        let runtime = Some(deadpool_postgres::Runtime::Tokio1);
         let pool = cfg
-            .create_pool(None, tls.clone())
+            .create_pool(runtime, tls.clone())
             .map_err(|e| db_error!(e))?;
-        let lock_pool = lock_cfg.create_pool(None, tls).map_err(|e| db_error!(e))?;
+        let lock_pool = lock_cfg
+            .create_pool(runtime, tls)
+            .map_err(|e| db_error!(e))?;
 
         let pool = Self { pool, lock_pool };
         let applied = pool.bootstrap(clear_database, target).await?;
@@ -2327,6 +2344,34 @@ pub(crate) fn rebuild_url_without_ssl_params(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server that accepts TCP but never answers must fail `instantiate`, not hang it.
+    #[tokio::test]
+    async fn silent_server_fails_instead_of_hanging() -> Result<(), Box<dyn std::error::Error>> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        // Keep every accepted socket open and unanswered.
+        let acceptor = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let _held = stream;
+                    std::future::pending::<()>().await;
+                });
+            }
+        });
+        let url = format!("postgresql://kms:kms@127.0.0.1:{port}/kms");
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            PgPool::instantiate(&url, false, None),
+        )
+        .await;
+        acceptor.abort();
+        match res {
+            Ok(Err(_)) => Ok(()),
+            Ok(Ok(_)) => Err("connected to a silent server".into()),
+            Err(_) => Err("PgPool::instantiate hung past 15 s".into()),
+        }
+    }
 
     #[test]
     fn test_extract_query_params_single_host() {
