@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:499354ef-b218-4eec-9648-8d8579b0ed51",
+  "serialNumber": "urn:uuid:a113d2de-fe97-4a2c-9730-2999f68e7583",
   "metadata": {
-    "timestamp": "2026-12-11T01:15:35.956530+00:00",
+    "timestamp": "2026-12-12T01:24:37.538583+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,7 +24,7 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/8jjmwiphm5mv4bgwbqdjymnxnjjkbakn-cosmian-kms-server-5.30.0.drv",
+      "bom-ref": "/nix/store/63qpva5zf325cp2hmarzdxzkqbis4nr3-cosmian-kms-server-5.30.0.drv",
       "name": "cosmian-kms-server",
       "version": "5.30.0",
       "purl": "pkg:nix/cosmian-kms-server@5.30.0",
@@ -32,11 +32,11 @@
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/46bb0ncl7nf1k9cq93x8rjcybxc7z9bi-cosmian-kms-server-5.30.0"
+          "value": "/nix/store/3fdxn5iqzpmfw9m2sqlmiv88xc3nd45z-cosmian-kms-server-5.30.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/8jjmwiphm5mv4bgwbqdjymnxnjjkbakn-cosmian-kms-server-5.30.0.drv"
+          "value": "/nix/store/63qpva5zf325cp2hmarzdxzkqbis4nr3-cosmian-kms-server-5.30.0.drv"
         }
       ]
     },
@@ -23927,17 +23927,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/knip@6.50.0",
+      "bom-ref": "pkg:npm/knip@6.51.0",
       "name": "knip",
-      "version": "6.50.0",
-      "purl": "pkg:npm/knip@6.50.0",
+      "version": "6.51.0",
+      "purl": "pkg:npm/knip@6.51.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:knip:knip:6.50.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:knip:knip:6.51.0:*:*:*:*:*:*:*",
       "group": "knip",
       "supplier": {
         "name": "knip"
@@ -24431,17 +24431,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/oxc-parser@0.160.0",
+      "bom-ref": "pkg:npm/oxc-parser@0.161.0",
       "name": "oxc-parser",
-      "version": "0.160.0",
-      "purl": "pkg:npm/oxc-parser@0.160.0",
+      "version": "0.161.0",
+      "purl": "pkg:npm/oxc-parser@0.161.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:oxc-parser:oxc-parser:0.160.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:oxc-parser:oxc-parser:0.161.0:*:*:*:*:*:*:*",
       "group": "oxc-parser",
       "supplier": {
         "name": "oxc-parser"
@@ -24719,17 +24719,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/prettier@3.10.1",
+      "bom-ref": "pkg:npm/prettier@3.10.2",
       "name": "prettier",
-      "version": "3.10.1",
-      "purl": "pkg:npm/prettier@3.10.1",
+      "version": "3.10.2",
+      "purl": "pkg:npm/prettier@3.10.2",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:prettier:prettier:3.10.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:prettier:prettier:3.10.2:*:*:*:*:*:*:*",
       "group": "prettier",
       "supplier": {
         "name": "prettier"
@@ -27402,7 +27402,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/8jjmwiphm5mv4bgwbqdjymnxnjjkbakn-cosmian-kms-server-5.30.0.drv",
+      "ref": "/nix/store/63qpva5zf325cp2hmarzdxzkqbis4nr3-cosmian-kms-server-5.30.0.drv",
       "dependsOn": [
         "/nix/store/xrg3rjy1s95lpqz413vkihxvcyccam0q-openssl-3.6.5.drv"
       ]
