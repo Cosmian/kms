@@ -879,6 +879,21 @@ where
     )
 }
 
+/// Direct admin connection to a pgEdge node; the connection task is spawned and logged on error.
+pub(crate) async fn pgedge_admin_client(url: &str) -> KResult<tokio_postgres::Client> {
+    let (client, connection) = tokio_postgres::connect(url, tokio_postgres::NoTls)
+        .await
+        .map_err(|e| {
+            crate::error::KmsError::ServerError(format!("pgedge admin connect failed: {e}"))
+        })?;
+    tokio::spawn(async move {
+        if let Err(e) = connection.await {
+            cosmian_logger::warn!("pgedge admin connection error: {e}");
+        }
+    });
+    Ok(client)
+}
+
 /// Wire bidirectional Spock logical replication between two pgEdge `PostgreSQL` nodes, for
 /// live 2-node multi-region integration tests. Idempotent (checks `IF NOT EXISTS` before every
 /// create) — safe to call on every test run against long-lived containers. Mirrors the exact SQL
@@ -892,22 +907,8 @@ where
 /// service hostnames (`pgedge1`/`pgedge2`) since that is how the two Postgres containers reach
 /// each other for replication traffic.
 pub(crate) async fn wire_spock_bidirectional(url1: &str, url2: &str) -> KResult<()> {
-    async fn admin_client(url: &str) -> KResult<tokio_postgres::Client> {
-        let (client, connection) = tokio_postgres::connect(url, tokio_postgres::NoTls)
-            .await
-            .map_err(|e| {
-                crate::error::KmsError::ServerError(format!("pgedge admin connect failed: {e}"))
-            })?;
-        tokio::spawn(async move {
-            if let Err(e) = connection.await {
-                cosmian_logger::warn!("pgedge admin connection error: {e}");
-            }
-        });
-        Ok(client)
-    }
-
-    let c1 = admin_client(url1).await?;
-    let c2 = admin_client(url2).await?;
+    let c1 = pgedge_admin_client(url1).await?;
+    let c2 = pgedge_admin_client(url2).await?;
 
     // Node + repset setup on n1 (pgedge1).
     c1.batch_execute("CREATE EXTENSION IF NOT EXISTS spock;")
@@ -1003,4 +1004,94 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?;
 
     Ok(())
+}
+
+/// Enable or disable one Spock subscription (`sub_n1_n2` on node 1 pulls B→A, `sub_n2_n1` on
+/// node 2 pulls A→B): the replication link of a partition. Same call as `set_replication` of
+/// `cosmian_kms_server_database`'s tests.
+pub(crate) async fn set_spock_link(
+    client: &tokio_postgres::Client,
+    sub: &str,
+    enabled: bool,
+) -> KResult<()> {
+    let func = if enabled { "sub_enable" } else { "sub_disable" };
+    client
+        .batch_execute(&format!("SELECT spock.{func}('{sub}', true);"))
+        .await
+        .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))
+}
+
+/// Block until everything committed so far on `provider` has been applied on `subscriber`.
+/// `origin` is the Spock node name of `provider` (`n1` or `n2`).
+pub(crate) async fn sync_spock_one(
+    provider: &tokio_postgres::Client,
+    subscriber: &tokio_postgres::Client,
+    origin: &str,
+) -> KResult<()> {
+    let lsn: String = provider
+        .query_one("SELECT spock.sync_event()::text;", &[])
+        .await
+        .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?
+        .get(0);
+    let applied: bool = subscriber
+        .query_one(
+            "CALL spock.wait_for_sync_event(NULL, $1::name, $2::text::pg_lsn, 60);",
+            &[&origin, &lsn],
+        )
+        .await
+        .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?
+        .get("result");
+    if applied {
+        Ok(())
+    } else {
+        Err(crate::error::KmsError::ServerError(format!(
+            "replication from {origin} did not apply sync event {lsn} within 60s"
+        )))
+    }
+}
+
+/// Block until everything committed so far on each node has been applied on the other.
+pub(crate) async fn sync_spock_both(
+    c1: &tokio_postgres::Client,
+    c2: &tokio_postgres::Client,
+) -> KResult<()> {
+    sync_spock_one(c1, c2, "n1").await?;
+    sync_spock_one(c2, c1, "n2").await
+}
+
+/// Poll until every subscription of the node reports `replicating`, so a heal or restart never
+/// leaves a subscription silently down.
+pub(crate) async fn wait_spock_replicating(client: &tokio_postgres::Client) -> KResult<()> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let not_ready: i64 = client
+            .query_one(
+                "SELECT count(*) FROM spock.sub_show_status() WHERE status <> 'replicating'",
+                &[],
+            )
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?
+            .get(0);
+        if not_ready == 0 {
+            return Ok(());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            let rows = client
+                .query(
+                    "SELECT subscription_name::text, status::text FROM spock.sub_show_status()",
+                    &[],
+                )
+                .await
+                .map_err(|e| crate::error::KmsError::ServerError(e.to_string()))?;
+            let listing: Vec<String> = rows
+                .iter()
+                .map(|r| format!("{}={}", r.get::<_, String>(0), r.get::<_, String>(1)))
+                .collect();
+            return Err(crate::error::KmsError::ServerError(format!(
+                "Spock subscriptions not replicating after 60s: {}",
+                listing.join(", ")
+            )));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
 }

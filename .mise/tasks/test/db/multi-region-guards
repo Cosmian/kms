@@ -104,6 +104,11 @@ else
       else
         print_info "CO ceremony gating proof runs with --variant non-fips (ceremony machinery is non-FIPS-gated)"
       fi
+      mr_run_guard "behavioral: partition negative scenarios" \
+        mr_guard_region_partition "${REPO_ROOT}" "${PG1_URL}" "${PG2_URL}"
+      # Leaves both containers running and replicating for the live guards below.
+      mr_run_guard "behavioral: region outage negative scenarios" \
+        mr_guard_region_outage "${REPO_ROOT}" "${PG1_URL}" "${PG2_URL}"
 
       # Live DB guards validate the replicated schema state left by the proofs.
       mr_run_guard "live: replicated-table PRIMARY KEYs (pgedge1)" mr_guard_primary_keys pgedge1

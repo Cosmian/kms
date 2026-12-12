@@ -99,7 +99,7 @@ All DB tests follow the same pattern: enter Nix shell (FIPS OpenSSL) → run `ca
 | `mariadb` | MariaDB | yes | — |
 | `percona` | Percona XtraDB | yes | — |
 | `redis` | Redis + Findex | **no** | Non-FIPS only. |
-| `pgedge` | Two PostgreSQL nodes with Spock | yes | Lifecycle, grants, GCM counter and local-heartbeat convergence; CRL leader gating; ceremony gating in non-FIPS mode. |
+| `pgedge` | Two PostgreSQL nodes with Spock | yes | Lifecycle, grants, GCM counter and local-heartbeat convergence; CRL leader gating; ceremony gating in non-FIPS mode; negative scenarios (replication partition, region database stopped, restarted and paused). |
 | `galera` | Two Percona XtraDB Cluster nodes (Galera) | yes | Lifecycle-state merge, Destroyed payload guard, exact GCM counter and grants across two multi-primary nodes. |
 | `multi-region-guards` | Two PostgreSQL nodes with Spock, two Galera nodes | yes | Replays the behavioral proofs, then checks primary keys, lifecycle triggers, replication sets and counter delta-apply (PostgreSQL); Galera wiring and InnoDB primary keys (MySQL). CI runs non-FIPS only. |
 
@@ -170,7 +170,7 @@ sequenceDiagram
 
 ### `test:db:pgedge`
 
-[Task](db/pgedge): accepts `--variant fips|non-fips` and `--link static|dynamic`, starts the `pgedge` Compose profile, runs the database and CRL proofs, and adds the ceremony proof in non-FIPS mode. Its exit trap stops both containers.
+[Task](db/pgedge): accepts `--variant fips|non-fips` and `--link static|dynamic`, starts the `pgedge` Compose profile, runs the database and CRL proofs, adds the ceremony proof in non-FIPS mode, then the partition and region-outage negative tests. The outage test never calls docker: it writes `stop|start|pause|unpause` requests to a temporary directory (`KMS_MR_FAULT_DIR`) that the task serves with `docker`, and the task restores both containers afterwards. Its exit trap stops both containers.
 
 ### `test:db:galera`
 
@@ -224,7 +224,7 @@ sequenceDiagram
         Task->>Cargo: prebuild the behavioral test binaries (containers still down)
         opt backend is postgresql or all
             Task->>Docker: up pgedge-1 pgedge-2
-            Task->>Cargo: state merge and grants, CRL gating, ceremony gating (non-FIPS only)
+            Task->>Cargo: state merge and grants, CRL gating, ceremony gating (non-FIPS only), partition and region-outage negative tests
             Cargo->>PG: create the schema, wire Spock full-mesh, write on both nodes
             Task->>PG: primary keys, lifecycle triggers, cluster tables, replication set, Spock wiring
         end
