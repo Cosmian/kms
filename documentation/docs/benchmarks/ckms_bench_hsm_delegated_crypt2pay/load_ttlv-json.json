@@ -1,0 +1,8 @@
+{"protocol":"ttlv-json","operation":"hsm/sign-verify/rsa-pss","concurrency":4,"throughput_rps":338.50,"p50_ms":11.842,"p95_ms":12.231,"p99_ms":12.885}
+{"protocol":"ttlv-json","operation":"hsm/sign-verify/rsa-pkcs1v15-sha1","concurrency":4,"throughput_rps":358.20,"p50_ms":11.250,"p95_ms":11.725,"p99_ms":11.998}
+{"protocol":"ttlv-json","operation":"hsm/sign-verify/rsa-pkcs1v15-sha256","concurrency":4,"throughput_rps":354.00,"p50_ms":11.357,"p95_ms":11.815,"p99_ms":12.114}
+{"protocol":"ttlv-json","operation":"hsm/sign-verify/rsa-pkcs1v15-sha384","concurrency":4,"throughput_rps":356.00,"p50_ms":11.335,"p95_ms":11.836,"p99_ms":12.127}
+{"protocol":"ttlv-json","operation":"hsm/sign-verify/rsa-pkcs1v15-sha512","concurrency":4,"throughput_rps":359.80,"p50_ms":11.169,"p95_ms":11.827,"p99_ms":12.156}
+{"protocol":"ttlv-json","operation":"hsm/sign-verify/ecdsa-p256","concurrency":4,"throughput_rps":327.80,"p50_ms":12.255,"p95_ms":12.626,"p99_ms":12.887}
+{"protocol":"ttlv-json","operation":"hsm/sign-verify/eddsa-ed25519","concurrency":4,"throughput_rps":307.95,"p50_ms":13.018,"p95_ms":13.509,"p99_ms":13.955}
+{"protocol":"ttlv-json","operation":"hsm/sign-verify/eddsa-ed448","concurrency":4,"throughput_rps":157.30,"p50_ms":25.500,"p95_ms":25.851,"p99_ms":26.363}

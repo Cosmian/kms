@@ -75,7 +75,7 @@ Fixes #<N>
 Rules:
 
 - **Diagram (required for every non-trivial PR; omit only for a one-file fix with no flow to show).** Put one diagram in the `## Diagram` section, after `## How`, in this order of preference:
-  1. **Reuse an mdBook SVG** when the PR touches a documented flow: pick the intro diagram of the page it changes (`documentation/docs/**/diagrams/<page_stem>_overview.svg`, see the `Diagrams` instructions). Embed it by its pushed commit so it renders on GitHub: `![<alt text>](https://github.com/Cosmian/kms/blob/<HEAD sha>/documentation/docs/<path>.svg?raw=true)`. Check the file exists at that SHA (`git ls-tree <sha> <path>`) and that the branch is pushed.
+  1. **Reuse an mdBook SVG** when the PR touches a documented flow: pick the intro diagram of the page it changes (`documentation/docs/**/diagrams/<page_stem>_overview.svg`, see the `Diagrams` instructions). Embed it by its pushed commit, rendered on a white background: `![<alt text>](https://images.weserv.nl/?url=raw.githubusercontent.com/Cosmian/kms/<HEAD sha>/documentation/docs/<path>.svg&bg=white&output=png&w=1600)`. Why: GitHub strips inline styles in PR bodies and the doc SVGs are transparent with dark text; weserv flattens them on white so they read in dark mode. Check the file exists at that SHA (`git ls-tree <sha> <path>`) and that the branch is pushed. Verify the render with `curl -sfI '<weserv url>' | grep -i '^content-type: image/png'`; if it fails, fall back to `https://github.com/Cosmian/kms/blob/<HEAD sha>/documentation/docs/<path>.svg?raw=true` and say so in the Report.
   2. **Write a new SVG** only when the PR changes a flow no existing diagram shows and the diagram is also worth adding to the docs: create it under the page's `diagrams/` directory per `documentation/diagram-kit`, commit it with the PR, then embed it as in 1.
   3. **Otherwise a Mermaid diagram** in a fenced ```` ```mermaid ```` block, following `.github/instructions/mermaid.instructions.md` (`<br/>` line breaks, no list markers in labels, short labels). Draw only components and steps that exist in the diff.
   The diagram shows the change (the new or modified flow), not the whole system, and must agree with the `## How` section.
@@ -104,4 +104,4 @@ GH_PAGER=cat gh pr view <N> --repo Cosmian/kms --json body -q .body
 
 ## Report
 
-`PR #<N>: body updated | unchanged — sections written, diagram source (mdBook SVG path / new SVG / Mermaid), tests listed (ran / not run), items flagged (missing CHANGELOG, non-conventional title, unverified claims removed)`.
+`PR #<N>: body updated | unchanged — sections written, diagram source (mdBook SVG path / new SVG / Mermaid), diagram embed (weserv white bg / raw fallback), tests listed (ran / not run), items flagged (missing CHANGELOG, non-conventional title, unverified claims removed)`.

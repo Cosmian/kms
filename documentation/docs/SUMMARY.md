@@ -282,5 +282,7 @@
     - [HSM-Delegated Crypto (Proteccio HR)](benchmarks/ckms_bench_hsm_delegated_proteccio_hr/report.md)
     - [PKCS#11 with HSM-Delegated Crypto](benchmarks/ckms_bench_pkcs11_hsm_delegated_proteccio/report.md)
     - [PKCS#11 with HSM-Delegated Crypto (Proteccio HR)](benchmarks/ckms_bench_pkcs11_hsm_delegated_proteccio_hr/report.md)
+  - [Trustway Crypt2Pay HSM](benchmarks/crypt2pay_hsms.md)
+    - [HSM-Delegated Crypto](benchmarks/ckms_bench_hsm_delegated_crypt2pay/report.md)
   - [CPU Scaling & Flamegraphs](benchmarks/cpu_scaling.md)
   - [p11perftest Commands](benchmarks/p11perftest.md)
