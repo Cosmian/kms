@@ -10,7 +10,7 @@ names are anonymized.
 | Field | Value |
 | --- | --- |
 | Benchmark report | [ckms_bench_hsm_delegated_crypt2pay](ckms_bench_hsm_delegated_crypt2pay/report.md) |
-| HSM address | `<crypt2pay-host>:3001` (TLS) |
+| HSM address | `<crypt2pay-host>:3001` (TLS; 3001 is the `CRYPT2PAY_PORT` default of `prepare_crypt2pay.sh`) |
 | Model and firmware | Not recorded in this run |
 | Benchmarked slot | `CRYPT2PAY_SLOT_ID` (default 1) |
 
@@ -48,10 +48,12 @@ PKCS#1 v1.5 signatures (338 to 360 req/s).
 | Ed25519 / Ed448 (non-FIPS build) | Supported |
 | ECDSA P-384, P-521, secp256k1 | Not benchmarked: the delegated load test (`crate/clients/clap/src/actions/bench/load.rs`) only defines `hsm/sign-verify/ecdsa-p256`. This is a limit of the benchmark, not of the HSM. |
 
-Every key pair was created on the HSM by KMIP `CreateKeyPair` on an `hsm::<slot>::<uuid>`
-identifier, so EC and EdDSA key generation worked on the HSM during this run. Compare the
-Crypt2Pay key-generation warning in
-[Algorithms supported by each HSM model](../hsm_support/algorithm_support.md#signing-mechanisms).
+The load test only keeps an operation when its key pair was created on the HSM by KMIP
+`CreateKeyPair` on an `hsm::<slot>::<uuid>` identifier, so RSA, EC and EdDSA key generation worked
+on the benchmarked HSM during this run. This differs from the
+[Crypt2Pay key-generation warning](../hsm_support/algorithm_support.md#signing-mechanisms), which
+reports `CKR_MECHANISM_INVALID` on another unit; the support matrix has not been updated from this
+run.
 
 ## Reproduce
 
