@@ -7,6 +7,9 @@
 ### CLI
 - `ckms locate` accepts `--vendor-attribute VENDOR:NAME=HEX` and `--date-range NAME=START..END` (Unix seconds), each repeatable, to locate objects by custom attributes and Date attributes.
 
+### Web UI
+- The Locate page filters by custom attributes (`VENDOR:NAME=HEX`) and by Date attribute ranges (`NAME=START..END`), like `ckms locate`.
+
 ### Setup action
 - PostgreSQL multi-region (Spock) deployments wired before this release: run `SELECT spock.repset_add_table('default', 'object_attributes');` on every node after the upgrade, so the new index table replicates. Single-region, MySQL/Galera and Redis deployments need nothing.
 

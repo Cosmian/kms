@@ -205,6 +205,52 @@ test.describe("Locate filters – combined", () => {
     });
 });
 
+/** Type `value` in the tags-mode select `#id` and validate it with Enter. */
+async function addTag(page: Page, id: string, value: string): Promise<void> {
+    await page.locator(id).click();
+    await page.keyboard.type(value);
+    await page.keyboard.press("Enter");
+}
+
+test.describe("Locate filters – attributes and date ranges", () => {
+    // equivalent to: ckms locate --date-range InitialDate=0..4102444800
+    test("locate by a date range containing the creation date finds keys", async ({ page }) => {
+        await createSymKey(page);
+
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#dateRanges", "InitialDate=0..4102444800");
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/objects?\s+located/i);
+        expect(extractCount(text)).toBeGreaterThanOrEqual(1);
+    });
+
+    test("locate by a date range in the past finds nothing", async ({ page }) => {
+        await createSymKey(page);
+
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#dateRanges", "InitialDate=0..1");
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/0 object/i);
+    });
+
+    // equivalent to: ckms locate --vendor-attribute acme:no-such-attribute=00
+    test("locate by a custom attribute nobody carries finds nothing", async ({ page }) => {
+        await createSymKey(page);
+
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#vendorAttributes", "acme:no-such-attribute=00");
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/0 object/i);
+    });
+
+    test("a malformed date range is reported", async ({ page }) => {
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#dateRanges", "Birthday=1..2");
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/unknown Date attribute/i);
+    });
+});
+
 test.describe("Locate – response table rendering", () => {
     test("response count matches displayed table rows", async ({ page }) => {
         await createSymKey(page);

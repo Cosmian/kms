@@ -33,7 +33,10 @@ use cosmian_kms_client_utils::{
         prepare_certificate_attributes, prepare_key_import_elements,
         read_object_from_json_ttlv_bytes, set_unwrapping_key_id,
     },
-    locate_utils::{LocateCriteria, ObjectLinkIds, build_locate_request},
+    locate_utils::{
+        LocateCriteria, ObjectLinkIds, build_locate_request, parse_date_range,
+        parse_vendor_attribute,
+    },
     reexport::cosmian_kmip::{
         kmip_0::{
             self,
@@ -815,6 +818,12 @@ pub struct LocateTtlvRequestOptions {
     /// Certificate id.
     #[serde(default, deserialize_with = "undefined_as_default")]
     pub certificate_id: Option<String>,
+    /// Custom attributes, as `VENDOR:NAME=HEX`.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub vendor_attributes: Vec<String>,
+    /// Date ranges, as `NAME=START..END` with Unix seconds bounds.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub date_ranges: Vec<String>,
 }
 
 #[wasm_bindgen]
@@ -828,8 +837,20 @@ pub fn locate_ttlv_request(options: JsValue) -> Result<JsValue, JsValue> {
         public_key_id,
         private_key_id,
         certificate_id,
+        vendor_attributes,
+        date_ranges,
     } = serde_wasm_bindgen::from_value(options)
         .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))?;
+    let vendor_attributes = vendor_attributes
+        .iter()
+        .map(|value| parse_vendor_attribute(value))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(JsValue::from)?;
+    let date_ranges = date_ranges
+        .iter()
+        .map(|value| parse_date_range(value))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(JsValue::from)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let cryptographic_algorithm = none_if_empty(cryptographic_algorithm);
@@ -865,7 +886,8 @@ pub fn locate_ttlv_request(options: JsValue) -> Result<JsValue, JsValue> {
             cryptographic_length,
             key_format_type,
             object_type,
-            ..LocateCriteria::default()
+            vendor_attributes,
+            date_ranges,
         },
         &ObjectLinkIds {
             certificate_id,

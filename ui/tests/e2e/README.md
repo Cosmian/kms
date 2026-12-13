@@ -298,13 +298,14 @@ graph LR
     G --> H[Verify table rendering]
 ```
 
-Covers six groups of locate filters:
+Covers seven groups of locate filters:
 
 - **Basic**: filter by ObjectType (SymmetricKey), by State (Active), by tag
 - **Algorithm**: locate by AES, RSA, or EC (EC keys are stored as EC by `build_algorithm`)
 - **Cryptographic length**: locate by exact bit-length (256, 2048)
 - **Key format type**: locate by Raw, PKCS8, etc.
 - **Linked object IDs**: locate by private→public key link
+- **Attributes and date ranges**: locate by an `InitialDate` range, by a custom attribute nobody carries, and the error shown for a malformed range
 - **Combined**: ObjectType + algorithm + length simultaneously
 - **Table rendering**: columns (UID, Type, Key Format Type, State, Algorithm, Length) render correctly; UID links navigate to detail pages
 
