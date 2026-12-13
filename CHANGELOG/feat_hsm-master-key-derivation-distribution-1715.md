@@ -14,6 +14,12 @@
 - `ckms sym keys create --key-usage <usage>` (repeatable) sets the usage of the generated key, for example `derive-key` for an HSM master key.
 - `ckms sym keys import --unwrap --unwrapping-key-id <hsm key>` imports a wrapped key into an `hsm::` unique identifier, replacing the wrapping key named in the file by the key on the target HSM.
 
+### Web UI
+- Derive Key has a `NIST SP 800-108 (counter)` method: master key, counter, label, wrapping key and output length; no salt, IV or digest. It runs in the HSM and returns the wrapped key's identifier.
+- Create Symmetric Key has a `Key usage` multi-select, for example `Derive key` only for an HSM master key.
+- Import Key has an `Unwrapping key ID` field, shown when `Unwrap before import` is checked, to import an HSM-wrapped key into an `hsm::` identifier on the target HSM.
+- The labels exist in English, French and Chinese.
+
 ### Guards
 - The KMS never opens an `hsm-bound` key, nor any key wrapped under a distribution KEK: Decrypt, unwrapped Export/Get, unwrapped database Import and software Re-Key are refused.
 

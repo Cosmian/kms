@@ -575,13 +575,19 @@ graph LR
     F --> H[X25519 ECDH with custom output key ID]
 ```
 
-Tests create the base key directly via the KMIP API (with `CryptographicUsageMask:
-DeriveKey = 0x200`) because the standard key-creation UI form does not expose
-that mask. All three symmetric derivation paths (basic PBKDF2, PBKDF2 with
+Most tests create the base key directly via the KMIP API (with `CryptographicUsageMask:
+DeriveKey = 0x200`). All three symmetric derivation paths (basic PBKDF2, PBKDF2 with
 custom output ID, and HKDF) are exercised, plus the asymmetric X25519 ECDH
 key-agreement path (non-FIPS only): two X25519 key pairs are created via the
 EC key create page, then the local private key ID and the peer's public key
 ID are used to derive a shared secret (persisted as a Secret Data object).
+
+The NIST SP 800-108 (counter) tests check that the form shows the counter, label
+and wrapping key fields and no salt, that a database master key is refused by the
+server with "only supported for HSM base keys" (no HSM in the UI CI), and that a
+label over 64 bytes is refused by the form. One more test creates a key from the
+UI with only the Derive Key usage and derives from it, which proves the usage
+selected in the create form reaches the server.
 
 ## Other Flows
 

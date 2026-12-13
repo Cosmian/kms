@@ -487,7 +487,15 @@
         "rotateOffsetPlaceholder": "例如 3600",
         "submit": "创建对称密钥",
         "success": "{{keyId}} 已创建。",
-        "responseTitle": "对称密钥创建响应"
+        "responseTitle": "对称密钥创建响应",
+        "keyUsage": "密钥用途",
+        "keyUsageHelp": "可选：密钥允许执行的操作。留空则使用算法的默认用途。仅选择「派生密钥」可创建 HSM 主密钥。提供密钥字节时不可用。",
+        "selectKeyUsage": "选择密钥用途",
+        "usageEncrypt": "加密",
+        "usageDecrypt": "解密",
+        "usageWrapKey": "包装密钥",
+        "usageUnwrapKey": "解包密钥",
+        "usageDeriveKey": "派生密钥"
     },
     "keysExport": {
         "secretData": "保密数据",
@@ -605,7 +613,10 @@
         "usageDecrypt": "解密",
         "usageWrap": "包装",
         "usageUnwrap": "解包",
-        "invalidBase64": "无效的 Base64 格式"
+        "invalidBase64": "无效的 Base64 格式",
+        "unwrappingKeyId": "解包密钥 ID",
+        "unwrappingKeyIdHelp": "配合解包使用：用于解包对象的密钥，替换文件中指定的密钥。对于在另一 HSM 上包装的密钥，填写目标 HSM 上持有相同值的密钥（hsm::<型号>::<槽位>::<ID>）。",
+        "enterUnwrappingKeyId": "输入解包密钥 ID"
     },
     "deriveKey": {
         "title": "派生密钥",
@@ -672,7 +683,28 @@
         "passwordRequired": "必须提供密码",
         "importPasswordFailed": "无法将密码作为保密数据导入",
         "keyIdRequired": "必须提供 Key ID",
-        "success": "已创建派生密钥，ID：{{keyId}}"
+        "success": "已创建派生密钥，ID：{{keyId}}",
+        "nist800108cMethod": "NIST SP 800-108（计数器）",
+        "introNist": "<strong>NIST SP 800-108（计数器）</strong>：在 HSM 内部，使用操作员计数器和标签，从 HSM 主密钥派生密钥。派生密钥由分发密钥包装后存储，KMS 中永远不可见。",
+        "nistCard": "HSM 内派生（NIST SP 800-108 计数器模式）",
+        "nistIntro": "主密钥必须是在 HSM 中创建、具有「派生密钥」用途的 AES-256 密钥（hsm::<型号>::<槽位>::<ID>）。包装密钥是在同一 HSM 槽位上预置的分发密钥。",
+        "masterKeyId": "主密钥 ID",
+        "masterKeyIdHelp": "HSM 主密钥：hsm::<型号>::<槽位>::<ID>，或 hsm::<型号>::<槽位>::<ID>@<代数>",
+        "pleaseEnterMasterKeyId": "请输入主密钥 ID",
+        "enterMasterKeyId": "输入主密钥 ID",
+        "counter": "计数器",
+        "counterHelp": "操作员计数器，0 至 4294967295。相同的主密钥代数、标签、计数器、长度和包装密钥总是得到相同的密钥，因此第二次派生会被拒绝。",
+        "pleaseEnterCounter": "请输入计数器",
+        "label": "标签",
+        "labelHelp": "可选，UTF-8，最多 64 字节，不含 NUL 字符",
+        "labelPlaceholder": "例如 payments",
+        "wrappingKeyId": "包装密钥 ID",
+        "wrappingKeyIdHelp": "用于包装派生密钥的分发密钥，与主密钥位于同一 HSM 槽位",
+        "pleaseEnterWrappingKeyId": "请输入包装密钥 ID",
+        "enterWrappingKeyId": "输入包装密钥 ID",
+        "masterKeyIdRequired": "必须提供主密钥 ID",
+        "counterRequired": "必须提供计数器",
+        "wrappingKeyIdRequired": "必须提供包装密钥 ID"
     },
     "cseInfo": {
         "title": "CSE 信息",

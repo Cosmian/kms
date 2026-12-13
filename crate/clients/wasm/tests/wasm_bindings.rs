@@ -57,6 +57,73 @@ fn test_numeric_options_accept_strings_and_undefined() {
     assert!(result.is_ok(), "{:?}", result.err());
 }
 
+fn js_options(entries: &[(&str, JsValue)]) -> JsValue {
+    let object = js_sys::Object::new();
+    for (key, value) in entries {
+        js_sys::Reflect::set(&object, &(*key).into(), value).unwrap();
+    }
+    object.into()
+}
+
+/// NIST800-108-C needs the counter and the wrapping key, and sends no salt or digest.
+#[wasm_bindgen_test]
+fn test_derive_key_nist800_108c_options() {
+    let entries = |extra: &[(&'static str, JsValue)]| {
+        let mut entries = vec![
+            ("base_key_id", JsValue::from("hsm::kryoptic::1::mk")),
+            ("derivation_method", "NIST800-108-C".into()),
+            ("hashing_algorithm", "SHA256".into()),
+            ("symmetric_algorithm", "Aes".into()),
+            ("cryptographic_length", 256.into()),
+        ];
+        entries.extend(extra.iter().cloned());
+        js_options(&entries)
+    };
+    let full = [
+        ("counter", JsValue::from(42)),
+        ("label", "payments".into()),
+        ("wrapping_key_id", "hsm::kryoptic::1::kek".into()),
+    ];
+    assert!(w::derive_key_ttlv_request(&[], None, entries(&full)).is_ok());
+    let err = w::derive_key_ttlv_request(&[], None, entries(&full[1..]))
+        .expect_err("the counter is required");
+    assert!(err.as_string().unwrap().contains("counter"));
+    let err = w::derive_key_ttlv_request(&[], None, entries(&full[..2]))
+        .expect_err("the wrapping key is required");
+    assert!(err.as_string().unwrap().contains("wrapping_key_id"));
+    let mut bad_label = full.to_vec();
+    bad_label[1] = ("label", "a\0b".into());
+    assert!(w::derive_key_ttlv_request(&[], None, entries(&bad_label)).is_err());
+}
+
+#[wasm_bindgen_test]
+fn test_sym_key_create_key_usage_and_import_unwrapping_key() {
+    let create = |usage: JsValue| {
+        w::create_sym_key_ttlv_request(
+            None,
+            vec![],
+            Some(256),
+            "Aes",
+            true,
+            None,
+            js_options(&[("key_usage", usage)]),
+        )
+    };
+    let ok = create(js_sys::Array::of1(&"DeriveKey".into()).into());
+    assert!(ok.is_ok(), "{:?}", ok.err());
+    assert!(create(js_sys::Array::of1(&"no-such-usage".into()).into()).is_err());
+    // an unwrapping key only makes sense when unwrapping
+    let err = w::import_ttlv_request(
+        b"{}",
+        js_options(&[
+            ("key_format", "json-ttlv".into()),
+            ("unwrapping_key_id", "hsm::kryoptic::2::kek".into()),
+        ]),
+    )
+    .expect_err("unwrapping_key_id requires unwrap");
+    assert!(!err.is_undefined());
+}
+
 #[wasm_bindgen_test]
 fn test_locate_ttlv_request() {
     let r = w::locate_ttlv_request(
@@ -312,6 +379,7 @@ fn test_import_ttlv_request() {
             tags: vec![],
             key_usage: None,
             wrapping_key_id: None,
+            unwrapping_key_id: None,
         })
         .unwrap(),
     );
@@ -976,6 +1044,9 @@ fn test_derive_key_requests() {
             symmetric_algorithm: "aes".to_owned(),
             cryptographic_length: 256,
             derived_key_id: None,
+            counter: None,
+            label: None,
+            wrapping_key_id: None,
         })
         .unwrap(),
     );

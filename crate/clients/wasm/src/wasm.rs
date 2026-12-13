@@ -18,8 +18,8 @@ use cosmian_kms_client_utils::{
         build_create_covercrypt_master_keypair_request, build_create_covercrypt_usk_request,
     },
     create_utils::{
-        Curve, SymmetricAlgorithm, prepare_sym_key_elements, set_key_pair_validity_dates,
-        set_validity_dates,
+        Curve, Nist800108cDerivation, SymmetricAlgorithm, nist800_108c_derive_key_request,
+        prepare_sym_key_elements, set_key_pair_validity_dates, set_validity_dates,
     },
     error::UtilsError,
     export_utils::{
@@ -31,7 +31,7 @@ use cosmian_kms_client_utils::{
         CertificateInputFormat, ImportKeyFormat, KeyMaterialSource, KeyUsage,
         build_private_key_from_der_bytes, build_usage_mask_from_key_usage,
         prepare_certificate_attributes, prepare_key_import_elements,
-        read_object_from_json_ttlv_bytes,
+        read_object_from_json_ttlv_bytes, set_unwrapping_key_id,
     },
     locate_utils::{LocateCriteria, ObjectLinkIds, build_locate_request},
     reexport::cosmian_kmip::{
@@ -906,6 +906,14 @@ fn reject_wrap_key_id(wrap_key_id: Option<&str>) -> Result<(), JsValue> {
 }
 
 fn parse_create_options(options: JsValue) -> Result<CreateOptions, JsValue> {
+    parse_create_options_with(options, &[])
+}
+
+/// Like [`parse_create_options`], for a function that reads `extra_keys` of the same object itself.
+fn parse_create_options_with(
+    options: JsValue,
+    extra_keys: &[&str],
+) -> Result<CreateOptions, JsValue> {
     if options.is_undefined() || options.is_null() {
         return Ok(CreateOptions::default());
     }
@@ -917,6 +925,7 @@ fn parse_create_options(options: JsValue) -> Result<CreateOptions, JsValue> {
     for key in js_sys::Object::keys(object) {
         match key.as_string().as_deref() {
             Some("wrap_key_id" | "activation_date" | "deactivation_date") => {}
+            Some(key) if extra_keys.contains(&key) => {}
             other => {
                 return Err(JsValue::from_str(&format!(
                     "Invalid options: unknown key {}",
@@ -1214,6 +1223,14 @@ pub fn get_pqc_algorithms() -> Result<JsValue, JsValue> {
     serde_wasm_bindgen::to_value(&algorithms).map_err(|e| JsValue::from(e.to_string()))
 }
 
+/// Options of [`create_sym_key_ttlv_request`] that [`CreateOptions`] does not carry.
+#[derive(Deserialize, Default)]
+struct SymKeyCreateOptions {
+    /// Cryptographic usages of the key (`derive-key`, `encrypt`, ...); the algorithm default when empty.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    key_usage: Option<Vec<String>>,
+}
+
 #[wasm_bindgen]
 pub fn create_sym_key_ttlv_request(
     key_id: Option<String>,
@@ -1224,16 +1241,42 @@ pub fn create_sym_key_ttlv_request(
     wrap_key_b64: Option<String>,
     options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let SymKeyCreateOptions { key_usage } = if options.is_undefined() || options.is_null() {
+        SymKeyCreateOptions::default()
+    } else {
+        serde_wasm_bindgen::from_value(options.clone())
+            .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))?
+    };
     let CreateOptions {
         wrap_key_id,
         activation_date,
         deactivation_date,
-    } = parse_create_options(options)?;
+    } = parse_create_options_with(options, &["key_usage"])?;
+    let usage_mask = key_usage
+        .filter(|usages| !usages.is_empty())
+        .map(|usages| {
+            let usages = usages
+                .iter()
+                .map(|usage| {
+                    usage
+                        .parse::<KeyUsage>()
+                        .map_err(|e| JsValue::from_str(&format!("Invalid key usage {usage}: {e}")))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            build_usage_mask_from_key_usage(&usages)
+                .ok_or_else(|| JsValue::from_str("Invalid key usage"))
+        })
+        .transpose()?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let key_id = none_if_empty(key_id);
     let wrap_key_id = none_if_empty(wrap_key_id);
     let wrap_key_b64 = none_if_empty(wrap_key_b64);
+    if usage_mask.is_some() && wrap_key_b64.is_some() {
+        return Err(JsValue::from_str(
+            "key_usage cannot be combined with an imported key (wrap_key_b64)",
+        ));
+    }
     let algorithm = SymmetricAlgorithm::from_str(symmetric_algorithm)
         .map_err(|e| JsValue::from_str(&format!("Invalid cryptographic algorithm: {e}")))?;
     let (number_of_bits, key_bytes, algorithm) =
@@ -1275,6 +1318,9 @@ pub fn create_sym_key_ttlv_request(
             wrap_key_id.as_ref(),
         )
         .map_err(|e| JsValue::from_str(&format!("Sym key request creation failed: {e}")))?;
+        if usage_mask.is_some() {
+            request.attributes.cryptographic_usage_mask = usage_mask;
+        }
         apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
         to_wasm_ttlv(&request)
     }
@@ -2023,6 +2069,10 @@ pub struct ImportTtlvRequestOptions {
     /// Wrapping key id.
     #[serde(default, deserialize_with = "undefined_as_default")]
     pub wrapping_key_id: Option<String>,
+    /// With `unwrap`: the key that unwraps the object, replacing the one named in the file
+    /// (an HSM key on the target HSM for a key wrapped on another HSM).
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub unwrapping_key_id: Option<String>,
 }
 
 #[wasm_bindgen]
@@ -2038,6 +2088,7 @@ pub fn import_ttlv_request(key_bytes: &[u8], options: JsValue) -> Result<JsValue
         tags,
         key_usage,
         wrapping_key_id,
+        unwrapping_key_id,
     } = serde_wasm_bindgen::from_value(options)
         .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))?;
     let vendor_id = get_vendor_id();
@@ -2047,6 +2098,7 @@ pub fn import_ttlv_request(key_bytes: &[u8], options: JsValue) -> Result<JsValue
     let private_key_id = none_if_empty(private_key_id);
     let certificate_id = none_if_empty(certificate_id);
     let wrapping_key_id = none_if_empty(wrapping_key_id);
+    let unwrapping_key_id = none_if_empty(unwrapping_key_id);
     let key_usage = key_usage.map(|vec| {
         vec.into_iter()
             .filter_map(|s| s.parse::<KeyUsage>().ok())
@@ -2070,6 +2122,14 @@ pub fn import_ttlv_request(key_bytes: &[u8], options: JsValue) -> Result<JsValue
         wrapping_key_id.as_ref(),
     )
     .map_err(|e| JsValue::from(e.to_string()))?;
+    let mut object = object;
+    if let Some(unwrapping_key_id) = &unwrapping_key_id {
+        if !unwrap {
+            return Err(JsValue::from_str("unwrapping_key_id requires unwrap"));
+        }
+        set_unwrapping_key_id(&mut object, unwrapping_key_id)
+            .map_err(|e| JsValue::from(e.to_string()))?;
+    }
     let request = import_object_request(
         vendor_id,
         unique_identifier,
@@ -3194,7 +3254,7 @@ pub fn mac_verify_ttlv_request(
 pub struct DeriveKeyTtlvRequestOptions {
     /// Unique identifier of the base key.
     pub base_key_id: String,
-    /// `PBKDF2` or `HKDF`.
+    /// `PBKDF2`, `HKDF` or `NIST800-108-C`.
     pub derivation_method: String,
     /// PBKDF2 iteration count.
     #[serde(default, deserialize_with = "lenient_number")]
@@ -3209,6 +3269,15 @@ pub struct DeriveKeyTtlvRequestOptions {
     /// Optional unique identifier for the derived key.
     #[serde(default, deserialize_with = "undefined_as_default")]
     pub derived_key_id: Option<String>,
+    /// `NIST800-108-C` only: the operator counter (0 to 4294967295).
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub counter: Option<u32>,
+    /// `NIST800-108-C` only: the label, UTF-8, at most 64 bytes, no NUL byte.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub label: Option<String>,
+    /// `NIST800-108-C` only: the distribution key that wraps the derived key.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub wrapping_key_id: Option<String>,
 }
 
 /// Build a KMIP `DeriveKey` TTLV request.
@@ -3218,8 +3287,10 @@ pub struct DeriveKeyTtlvRequestOptions {
 /// - `salt`: salt bytes (required).
 /// - `initialization_vector`: optional IV bytes.
 /// - `options`: `DeriveKeyTtlvRequestOptions` (`base_key_id`, `derivation_method`
-///   `"PBKDF2"`/`"HKDF"`, `iteration_count`, `hashing_algorithm`, `symmetric_algorithm`,
-///   `cryptographic_length`, `derived_key_id`).
+///   `"PBKDF2"`/`"HKDF"`/`"NIST800-108-C"`, `iteration_count`, `hashing_algorithm`,
+///   `symmetric_algorithm`, `cryptographic_length`, `derived_key_id`, and for NIST800-108-C
+///   `counter`, `label` and `wrapping_key_id`; `salt` and `initialization_vector` are ignored
+///   by that method).
 #[wasm_bindgen]
 pub fn derive_key_ttlv_request(
     salt: &[u8],
@@ -3236,10 +3307,38 @@ pub fn derive_key_ttlv_request(
         symmetric_algorithm,
         cryptographic_length,
         derived_key_id,
+        counter,
+        label,
+        wrapping_key_id,
     } = serde_wasm_bindgen::from_value(options)
         .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))?;
     let salt = salt.to_vec();
     let derived_key_id = none_if_empty(derived_key_id);
+    if matches!(
+        derivation_method.to_uppercase().as_str(),
+        "NIST800-108-C" | "NIST800_108C"
+    ) {
+        let counter =
+            counter.ok_or_else(|| JsValue::from_str("counter is required with NIST800-108-C"))?;
+        let wrapping_key_id = none_if_empty(wrapping_key_id)
+            .ok_or_else(|| JsValue::from_str("wrapping_key_id is required with NIST800-108-C"))?;
+        let algorithm = SymmetricAlgorithm::from_str(&symmetric_algorithm)
+            .map_err(|e| JsValue::from_str(&format!("Invalid symmetric algorithm: {e}")))?;
+        let request = nist800_108c_derive_key_request(
+            get_vendor_id().as_str(),
+            &Nist800108cDerivation {
+                base_key_id: &base_key_id,
+                counter,
+                label: label.as_deref().unwrap_or_default(),
+                wrapping_key_id: &wrapping_key_id,
+                length_in_bits: cryptographic_length,
+                algorithm,
+                derived_key_id: derived_key_id.as_deref(),
+            },
+        )
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        return to_wasm_ttlv(&request);
+    }
     let method = match derivation_method.to_uppercase().as_str() {
         "PBKDF2" => DerivationMethod::PBKDF2,
         "HKDF" => DerivationMethod::HKDF,
