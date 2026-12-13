@@ -378,6 +378,11 @@ pub(crate) async fn derive_hsm_bound_key(
 
 /// The non-destroyed `hsm-bound` keys of `user` derived from the master keyset `keyset_base`
 /// (`hsm::<prefix>::<slot>::<id>`, no generation), with their attributes.
+///
+/// Known limitation: the scan is per owner. Two users deriving the same (master key, label,
+/// counter, length, `KEK_S`) are not told apart, and Re-Key picks the next counter among the
+/// caller's own keys. The result is a duplicate of the same key, never a disclosure; the
+/// uniqueness check is best-effort, as it already is across cluster nodes.
 pub(crate) async fn derived_family(
     kms: &KMS,
     user: &UserId,
