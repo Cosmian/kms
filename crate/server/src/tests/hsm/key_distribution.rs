@@ -13,10 +13,12 @@
 
 use std::sync::Arc;
 
+use cosmian_kms_access::access::Access;
 use cosmian_kms_interfaces::as_hsm_uid;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{CryptographicUsageMask, KeyWrapType},
     kmip_2_1::{
+        KmipOperation,
         extra::{
             sp800_108::{VENDOR_ATTR_HSM_BOUND, encode_derivation_data},
             tagging::VENDOR_ID_COSMIAN,
@@ -461,6 +463,30 @@ pub(super) async fn test_hsm_key_distribution() -> KResult<()> {
             .get_link(LinkType::DerivationBaseObjectLink),
         Some(LinkedObjectIdentifier::TextString(new_mk))
     );
+
+    // 6c-bis. the master key checks of DeriveKey apply to Re-Key: a caller with ReKey on the DK
+    // but no DeriveKey on the master key learns nothing about it and derives nothing
+    let outsider = Uuid::new_v4().to_string();
+    kms.grant_access(
+        &Access {
+            unique_identifier: Some(UniqueIdentifier::TextString(renewed_again.clone())),
+            user_id: outsider.clone(),
+            operation_types: vec![KmipOperation::Rekey],
+        },
+        &user,
+    )
+    .await?;
+    let err = kms
+        .rekey(
+            ReKey {
+                unique_identifier: Some(UniqueIdentifier::TextString(renewed_again.clone())),
+                ..ReKey::default()
+            },
+            &UserId::from(outsider.as_str()),
+        )
+        .await
+        .expect_err("Re-Key must not derive from a master key the caller cannot derive from");
+    assert!(err.to_string().contains("object not found"), "{err}");
 
     // 6c. Offset and attributes cannot be honoured on a derived key: refused, not dropped
     kms.rekey(

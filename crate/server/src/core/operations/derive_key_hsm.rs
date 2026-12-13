@@ -144,47 +144,7 @@ pub(crate) async fn derive_key_nist800_108c(
     let base_uid = resolve_uid_or_keyset(base_handle, "DeriveKey", kms, user)
         .await?
         .unwrap_or_else(|| base_handle.as_str().to_owned());
-    let Some(base) = kms.database.retrieve_object(&base_uid).await? else {
-        kms_bail!(KmsError::Kmip21Error(
-            ErrorReason::Object_Not_Found,
-            format!("object not found for identifier {base_handle}")
-        ))
-    };
-    if !user_has_permission(user, Some(&base), &KmipOperation::DeriveKey, kms).await? {
-        // Same answer as for a missing object: an unauthorized caller learns nothing.
-        kms_bail!(KmsError::Kmip21Error(
-            ErrorReason::Object_Not_Found,
-            format!("object not found for identifier {base_handle}")
-        ));
-    }
-    base.check_process_window()?;
-    let base_state = base.effective_state();
-    if base_state != State::Active {
-        kms_bail!(KmsError::Kmip21Error(
-            ErrorReason::Wrong_Key_Lifecycle_State,
-            format!("DeriveKey: base object state {base_state:?} is not accepted (must be Active)")
-        ));
-    }
-    if !base
-        .attributes()
-        .is_usage_authorized_for(CryptographicUsageMask::DeriveKey)?
-    {
-        kms_bail!(KmsError::Kmip21Error(
-            ErrorReason::Incompatible_Cryptographic_Usage_Mask,
-            "DeriveKey: base object does not have DeriveKey usage mask".to_owned()
-        ));
-    }
-    if base.object().object_type() != ObjectType::SymmetricKey
-        || base
-            .attributes()
-            .cryptographic_length
-            .is_some_and(|bits| bits != 256)
-    {
-        kms_bail!(KmsError::Kmip21Error(
-            ErrorReason::Invalid_Object_Type,
-            "DeriveKey: the NIST800-108-C master key must be an AES-256 symmetric key".to_owned()
-        ));
-    }
+    check_master_key(kms, user, &base_uid).await?;
 
     let keyset_base = ObjectHandle::from(base_uid.as_str())
         .hsm_parts()?
@@ -249,6 +209,55 @@ pub(crate) async fn derive_key_nist800_108c(
     Ok(DeriveKeyResponse {
         unique_identifier: UniqueIdentifier::TextString(uid),
     })
+}
+
+/// The checks every derivation from a master key passes, `DeriveKey` and the re-derivation of
+/// Re-Key alike: the caller holds `DeriveKey` on it (an unauthorized caller gets the answer of a
+/// missing object), and it is Active, inside its process window, usable for `DeriveKey` and an
+/// AES-256 symmetric key.
+async fn check_master_key(kms: &KMS, user: &UserId, base_uid: &str) -> KResult<()> {
+    let Some(base) = kms.database.retrieve_object(base_uid).await? else {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Object_Not_Found,
+            format!("object not found for identifier {base_uid}")
+        ))
+    };
+    if !user_has_permission(user, Some(&base), &KmipOperation::DeriveKey, kms).await? {
+        // Same answer as for a missing object: an unauthorized caller learns nothing.
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Object_Not_Found,
+            format!("object not found for identifier {base_uid}")
+        ));
+    }
+    base.check_process_window()?;
+    let base_state = base.effective_state();
+    if base_state != State::Active {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!("DeriveKey: base object state {base_state:?} is not accepted (must be Active)")
+        ));
+    }
+    if !base
+        .attributes()
+        .is_usage_authorized_for(CryptographicUsageMask::DeriveKey)?
+    {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Incompatible_Cryptographic_Usage_Mask,
+            "DeriveKey: base object does not have DeriveKey usage mask".to_owned()
+        ));
+    }
+    if base.object().object_type() != ObjectType::SymmetricKey
+        || base
+            .attributes()
+            .cryptographic_length
+            .is_some_and(|bits| bits != 256)
+    {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Object_Type,
+            "DeriveKey: the NIST800-108-C master key must be an AES-256 symmetric key".to_owned()
+        ));
+    }
+    Ok(())
 }
 
 /// The KEK a stored wrapped key names, if any.
@@ -469,6 +478,7 @@ pub(crate) async fn rederive_hsm_bound_key(
     )
     .await?
     .unwrap_or_else(|| source.keyset_base.clone());
+    check_master_key(kms, user, &latest).await?;
     let highest = derived_family(kms, user, &source.keyset_base)
         .await?
         .iter()
