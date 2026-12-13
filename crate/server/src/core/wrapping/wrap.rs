@@ -1132,6 +1132,11 @@ pub(crate) async fn wrap_sensitive_hsm_key(
                  {wrapping_key_uid}"
             )));
         }
+        // A distribution KEK only wraps inside an HSM (DeriveKey): this export would wrap an HSM
+        // key the caller can still use under it, and so inject it into the distribution domain.
+        if !is_server_kek {
+            refuse_distribution_kek(crypto_oracle.as_ref(), wrapping_key_uid).await?;
+        }
         let metadata = crypto_oracle
             .get_key_metadata(wrapping_key_uid)
             .await?

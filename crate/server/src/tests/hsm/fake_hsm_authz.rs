@@ -3463,6 +3463,60 @@ async fn test_distribution_kek_never_opens_a_plaintext() -> KResult<()> {
     Ok(())
 }
 
+/// A distribution KEK wraps no chosen key through the KMS: neither an object wrapped under it
+/// (wrap on create), nor a sensitive HSM key exported under it.
+#[tokio::test]
+async fn test_distribution_kek_wraps_nothing_for_a_caller() -> KResult<()> {
+    let hsm = FakeHsm::new(false).with_unwrap_template(b"wrapping_key");
+    let (kms, _hsm) = Box::pin(kms_with_given_fake_hsm(rsa_aes_key_wrap_conf(false), hsm)).await?;
+    let distribution = "key hsm::0::wrapping_key is a distribution KEK";
+
+    assert_refused(
+        export_external_aes_under(&kms, ADMIN, HSM_KEY, None).await,
+        distribution,
+    );
+
+    // Export with a Key Wrapping Specification: on a KMS without a server key_encryption_key (with
+    // one, a stored key is already wrapped and is returned as stored)
+    let hsm = FakeHsm::new(false).with_unwrap_template(b"wrapping_key");
+    let (kms, _hsm) = Box::pin(kms_with_given_fake_hsm(https_clap_config(), hsm)).await?;
+    let request = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        EMPTY_TAGS,
+        false,
+        None,
+    )?;
+    let uid = kms
+        .create(request, &UserId::from(ADMIN))
+        .await?
+        .unique_identifier
+        .to_string();
+    let export = Export {
+        unique_identifier: Some(text_uid(&uid)),
+        key_wrapping_specification: Some(KeyWrappingSpecification {
+            encryption_key_information: Some(EncryptionKeyInformation {
+                unique_identifier: text_uid(HSM_KEY),
+                cryptographic_parameters: None,
+            }),
+            encoding_option: Some(EncodingOption::NoEncoding),
+            ..KeyWrappingSpecification::default()
+        }),
+        ..Export::default()
+    };
+    let exported = kms.export(export, &UserId::from(ADMIN)).await;
+    assert_refused(exported, distribution);
+
+    // wrap on create
+    assert_refused(
+        create_key_wrapped_by(&kms, ADMIN, HSM_KEY).await,
+        distribution,
+    );
+    Ok(())
+}
+
 /// The server KEK unwraps stored objects through the oracle: it stays exempt from the
 /// distribution-KEK check, even carrying a template, and pays no extra HSM call.
 #[tokio::test]

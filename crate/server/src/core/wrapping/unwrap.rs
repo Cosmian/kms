@@ -15,7 +15,7 @@ use cosmian_kms_server_database::reexport::{
         symmetric::rfc5649::rfc5649_unwrap,
         wrap::{decode_unwrapped_key, unwrap_key_block},
     },
-    cosmian_kms_interfaces::{CryptoOracle, ObjectWithMetadata},
+    cosmian_kms_interfaces::{CryptoOracle, InterfaceError, ObjectWithMetadata},
 };
 use cosmian_logger::{debug, warn};
 
@@ -235,6 +235,8 @@ pub(crate) async fn refuse_distribution_kek(
             "key {uid} is a distribution KEK: it can only be used inside an HSM (DeriveKey, or \
              Import with an hsm:: unique identifier)"
         ))),
+        // a missing key keeps its own error
+        Err(e @ InterfaceError::ItemNotFound(_)) => Err(e.into()),
         Err(e) => Err(KmsError::NotSupported(format!(
             "key {uid}: cannot tell whether it is a distribution KEK, refusing: {e}"
         ))),
