@@ -49,6 +49,8 @@ use time::OffsetDateTime;
 
 const VENDOR: &str = "acme";
 const OWNER: &str = "bench-owner";
+/// Row limit of the benchmarked Locate, as the server's default `max_locate_items`.
+const LOCATE_LIMIT: usize = 1000;
 const BASE_ACTIVATION: i64 = 1_767_225_600; // 2026-01-01T00:00:00Z
 
 fn env_usize(name: &str, default: usize) -> usize {
@@ -257,6 +259,35 @@ fn scenarios(n: usize) -> Vec<Scenario> {
                 ],
             ),
         },
+        // one filter per value type the seed carries: the index matches the KMIP type and the value
+        Scenario {
+            id: "vendor_typed_text",
+            filter: with_vendor(
+                Attributes::default(),
+                vec![vendor_attr("department", text("dept-5"))],
+            ),
+        },
+        Scenario {
+            id: "vendor_typed_integer",
+            filter: with_vendor(
+                Attributes::default(),
+                vec![vendor_attr(
+                    "cost_center",
+                    VendorAttributeValue::Integer(45),
+                )],
+            ),
+        },
+        // same number, other KMIP type: matches nothing, the probe still has to prove it
+        Scenario {
+            id: "vendor_typed_miss",
+            filter: with_vendor(
+                Attributes::default(),
+                vec![vendor_attr(
+                    "cost_center",
+                    VendorAttributeValue::LongInteger(45),
+                )],
+            ),
+        },
         Scenario {
             id: "mixed",
             filter: tagged(
@@ -349,7 +380,7 @@ async fn locate_server(db: &Database, filter: &Attributes) -> Rows {
         false,
         VENDOR_ID_COSMIAN,
         &FindOptions {
-            limit: Some(1000),
+            limit: Some(LOCATE_LIMIT),
             destroyed: DestroyedFilter::Exclude,
             ..FindOptions::default()
         },
@@ -376,7 +407,7 @@ async fn locate_client(db: &Database, filter: &Attributes) -> Rows {
         .await
         .expect("find");
     rows.retain(|(_, _, a)| post_filter(filter, a));
-    rows.truncate(1000);
+    rows.truncate(LOCATE_LIMIT);
     rows
 }
 
@@ -417,7 +448,14 @@ fn bench_locate(c: &mut Criterion) {
             client.len()
         );
         if consistent {
-            assert_eq!(uids(&server), uids(&client), "{}: server != client", s.id);
+            assert_eq!(server.len(), client.len(), "{}: row count", s.id);
+            // At the limit both sides return a page of a larger match set: the server page is
+            // ordered (newest first), the client baseline fetches with no limit hence no ORDER BY,
+            // so on PostgreSQL (heap order) the two pages hold different rows. Compare the rows
+            // only when the match set fits in one page.
+            if server.len() < LOCATE_LIMIT {
+                assert_eq!(uids(&server), uids(&client), "{}: server != client", s.id);
+            }
         }
     }
 
