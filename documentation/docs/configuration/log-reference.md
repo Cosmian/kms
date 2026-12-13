@@ -939,18 +939,18 @@ Crate path: `crate/server_database`
 | `warn` | `state sync: skipping object with an invalid state column` | `src/stores/migrate.rs` | `uid` (object uid), `error` (state parse error) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `warn` | `state sync: skipping object with unparsable attributes` | `src/stores/sql/sqlite.rs` | `uid` (object uid) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `info` | `Database written by a newer compatible KMS: leaving its schema untouched` | `src/stores/migrate.rs` | - | - |
-| `warn` | `attribute index: object '{uid_for_log}' not indexed: {e}` | `src/stores/sql/sqlite.rs` | `uid_for_log`, `e` | Object left out of the `object_attributes` index after a write; Locate by custom attribute may miss it until the next startup reconciliation. |
-| `warn` | `attribute index: object '{uid}' not indexed: {e}` | `src/stores/sql/mysql.rs` | `uid`, `e` | Object left out of the `object_attributes` index after a write; Locate by custom attribute may miss it until the next startup reconciliation. |
-| `warn` | `attribute index: object '{uid}' not indexed: {e}` | `src/stores/sql/pgsql.rs` | `uid`, `e` | Object left out of the `object_attributes` index after a write; Locate by custom attribute may miss it until the next startup reconciliation. |
+| `warn` | `attribute index: object '{uid_for_log}' not indexed: {e}` | `src/stores/sql/sqlite.rs` | `uid_for_log`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
+| `warn` | `attribute index: object '{uid}' not indexed: {e}` | `src/stores/sql/mysql.rs` | `uid`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
+| `warn` | `attribute index: object '{uid}' not indexed: {e}` | `src/stores/sql/pgsql.rs` | `uid`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
 | `warn` | `attribute index: skipping object '{uid}': {e}` | `src/stores/sql/mysql.rs` | `uid`, `e` | Object skipped by the startup reconciliation (unreadable record); it is not findable by attribute filters. |
 | `warn` | `attribute index: skipping object '{uid}': {e}` | `src/stores/sql/pgsql.rs` | `uid`, `e` | Object skipped by the startup reconciliation (unreadable record); it is not findable by attribute filters. |
 | `warn` | `attribute index: skipping object '{uid}': {e}` | `src/stores/sql/sqlite.rs` | `uid`, `e` | Object skipped by the startup reconciliation (unreadable record); it is not findable by attribute filters. |
 | `info` | `attribute index: reconciled {total} objects in {:?}` | `src/stores/sql/mysql.rs` | `total` | Startup reconciliation of the attribute index finished. |
 | `info` | `attribute index: reconciled {total} objects in {:?}` | `src/stores/sql/pgsql.rs` | `total` | Startup reconciliation of the attribute index finished. |
 | `info` | `attribute index: reconciled {total} objects in {:?}` | `src/stores/sql/sqlite.rs` | `total` | Startup reconciliation of the attribute index finished. |
-| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/mysql.rs` | `count`, `total` | Progress of the one-time attribute index rebuild at startup. |
-| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/pgsql.rs` | `count`, `total` | Progress of the one-time attribute index rebuild at startup. |
-| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/sqlite.rs` | `count`, `total` | Progress of the one-time attribute index rebuild at startup. |
+| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/mysql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
+| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/pgsql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
+| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/sqlite.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 
 ### `cosmian_kms_crypto`
 

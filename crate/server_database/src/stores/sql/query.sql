@@ -235,8 +235,10 @@ SELECT id, '_version', 0, '', version FROM objects WHERE id = $1;
 -- name: delete-object-attributes
 DELETE FROM object_attributes WHERE id = $1;
 
+-- NOT EXISTS, not NOT IN: PostgreSQL stops hashing the NOT IN subquery beyond work_mem, which
+-- makes the purge quadratic on large databases.
 -- name: purge-orphan-object-attributes
-DELETE FROM object_attributes WHERE id NOT IN (SELECT id FROM objects);
+DELETE FROM object_attributes WHERE NOT EXISTS (SELECT 1 FROM objects o WHERE o.id = object_attributes.id);
 
 -- name: select-objects-attribute-index-stale
 SELECT o.id, o.attributes, o.version

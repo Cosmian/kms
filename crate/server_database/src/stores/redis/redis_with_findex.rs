@@ -53,10 +53,9 @@ use crate::{
     },
 };
 
-/// Completion marker of the one-time `attr::` keyword backfill (see
-/// [`RedisWithFindex::backfill_attribute_index`], run by `Database::instantiate`: it reads a
-/// sealed parameter, which `instantiate` alone does not require the master key for).
-const ATTRIBUTE_INDEX_BACKFILL_PARAM: &str = "attribute_index_keywords_backfilled";
+/// Objects whose `attr::` keywords one backfill chunk inserts together: bounds the memory of the
+/// keyword map while sharing one Findex insert between the objects carrying the same keyword.
+const ATTRIBUTE_INDEX_BACKFILL_CHUNK: usize = 1000;
 
 const REDIS_WITH_FINDEX_MASTER_KEY_DERIVATION_SALT: &[u8; 16] = b"rediswithfindex_";
 const REDIS_WITH_FINDEX_MASTER_DB_KEY_DERIVATION_SALT: &[u8; 2] = b"db";
@@ -600,30 +599,45 @@ impl RedisWithFindex {
         (uid, object.state, attributes)
     }
 
-    /// Index every attribute of the objects stored by a KMS that predates the `attr::` keywords.
-    /// Re-inserting an indexed keyword is idempotent. Objects an older KMS writes afterwards lack
-    /// the keywords until the marker is deleted and the server restarted.
+    /// Index every attribute of the stored objects under its `attr::` keywords.
+    ///
+    /// Run at every start, not once: an older KMS (rolling upgrade, or a downgrade followed by an
+    /// upgrade) writes objects without the keywords, which no equality filter could ever find
+    /// again. Re-inserting an indexed keyword is idempotent.
     pub(crate) async fn backfill_attribute_index(&self) -> DbResult<()> {
-        if self
-            .objects_db
-            .get_parameter(ATTRIBUTE_INDEX_BACKFILL_PARAM)
-            .await?
-            .as_deref()
-            == Some("true")
-        {
-            return Ok(());
-        }
-        for (uid, object) in self.objects_db.scan_all_objects().await? {
-            let uid = IndexedValue::from(uid.as_bytes());
-            for entry in object.index_entries()? {
-                self.findex
-                    .insert(attribute_keyword(&entry), [uid.clone()])
-                    .await?;
+        let objects = self.objects_db.scan_all_objects().await?;
+        for chunk in objects.chunks(ATTRIBUTE_INDEX_BACKFILL_CHUNK) {
+            let mut by_keyword: HashMap<Keyword, Vec<IndexedValue>> = HashMap::new();
+            for (uid, object) in chunk {
+                let uid = IndexedValue::from(uid.as_bytes());
+                for entry in object.index_entries()? {
+                    by_keyword
+                        .entry(attribute_keyword(&entry))
+                        .or_default()
+                        .push(uid.clone());
+                }
+            }
+            for (keyword, uids) in by_keyword {
+                self.findex.insert(keyword, uids).await?;
             }
         }
-        self.objects_db
-            .set_parameter(ATTRIBUTE_INDEX_BACKFILL_PARAM, "true")
-            .await
+        Ok(())
+    }
+
+    /// Remove the `attr::` keywords of `uid`, as an older KMS that does not write them leaves
+    /// an object (see the reconcile test).
+    #[cfg(test)]
+    pub(crate) async fn drop_attribute_keywords(&self, uid: &str) -> DbResult<()> {
+        let Some(object) = self.objects_db.object_get(uid).await? else {
+            return Ok(());
+        };
+        let indexed = IndexedValue::from(uid.as_bytes());
+        for entry in object.index_entries()? {
+            self.findex
+                .delete(attribute_keyword(&entry), [indexed.clone()])
+                .await?;
+        }
+        Ok(())
     }
 
     /// Run a full key scan and replace the cached snapshot with it.

@@ -108,11 +108,13 @@ CREATE TABLE IF NOT EXISTS tags
 );
 
 -- Generic attribute index (see stores/attribute_index.rs). `name` and `value` are binary
--- collated: Locate matches are case sensitive, like the JSON comparisons they replace.
+-- collated: Locate matches are case sensitive, like the JSON comparisons they replace. `id` is
+-- binary collated too: it is compared with `objects.id`, whose collation may differ from the
+-- database default (ERROR 1267), and MySQL then coerces to the binary side.
 -- name: create-table-object_attributes
 CREATE TABLE IF NOT EXISTS object_attributes
 (
-    id    VARCHAR(128) NOT NULL,
+    id    VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
     name  VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
     inst  INT NOT NULL,
     value VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,

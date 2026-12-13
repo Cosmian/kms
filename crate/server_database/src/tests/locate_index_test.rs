@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, future::Future};
 
 use cosmian_kmip::{
     kmip_0::kmip_types::CryptographicUsageMask,
@@ -415,5 +415,46 @@ pub(super) async fn locate_index<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
     let all = find(Attributes::default()).await?;
     assert_eq!(all, set([&finance, &many]));
 
+    Ok(())
+}
+
+/// The index is rebuilt at every start: rows lost or left over by an older KMS (which does not
+/// maintain them) are repaired, so the objects it wrote are found again by their attributes.
+/// `damage` removes the index entries of the given object behind the store's back (and plants
+/// an orphan entry where the backend has index rows); `reopen` starts a new instance on the same
+/// data without clearing it.
+pub(super) async fn attribute_index_reconcile_test<DB, D, DFut, R, RFut>(
+    db: &DB,
+    damage: D,
+    reopen: R,
+) -> DbResult<()>
+where
+    DB: ObjectsStore,
+    D: FnOnce(String) -> DFut,
+    DFut: Future<Output = DbResult<()>>,
+    R: FnOnce() -> RFut,
+    RFut: Future<Output = DbResult<DB>>,
+{
+    let run = Uuid::new_v4().simple().to_string();
+    let owner = UserId::from(format!("reconcile-{run}"));
+    let filter = vendor_filter(vec![vendor("reconcile", text(&run))]);
+    let uid = create(
+        db,
+        &owner,
+        vendor_filter(vec![vendor("reconcile", text(&run))]),
+    )
+    .await?;
+    assert_eq!(locate(db, &owner, &filter, vec![]).await?, set([&uid]));
+
+    damage(uid.clone()).await?;
+    // the damage reached what Locate reads
+    assert_eq!(locate(db, &owner, &filter, vec![]).await?, HashSet::new());
+
+    let reopened = reopen().await?;
+    assert_eq!(
+        locate(&reopened, &owner, &filter, vec![]).await?,
+        set([&uid])
+    );
+    reopened.delete(&uid).await?;
     Ok(())
 }
