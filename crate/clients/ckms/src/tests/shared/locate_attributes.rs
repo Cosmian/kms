@@ -17,7 +17,13 @@ fn locate_with(conf: &str, args: &[&str]) -> CosmianResult<Vec<String>> {
     Ok(extract_locate_uids(&run_ckms(conf, &all)?).unwrap_or_default())
 }
 
-fn set_vendor_attribute(conf: &str, id: &str, name: &str, value: &str) -> CosmianResult<()> {
+fn set_vendor_attribute(
+    conf: &str,
+    id: &str,
+    name: &str,
+    attribute_type: &str,
+    value: &str,
+) -> CosmianResult<()> {
     run_ckms(
         conf,
         &[
@@ -29,8 +35,10 @@ fn set_vendor_attribute(conf: &str, id: &str, name: &str, value: &str) -> Cosmia
             "acme",
             "-n",
             name,
+            "--attribute-type",
+            attribute_type,
             "--attribute-value",
-            &hex::encode(value),
+            value,
         ],
     )?;
     Ok(())
@@ -45,13 +53,13 @@ async fn test_locate_by_vendor_attributes() -> CosmianResult<()> {
     let other = format!("team-{}", Uuid::new_v4().simple());
 
     let prod_blue = create_symmetric_key(&conf, &[])?;
-    set_vendor_attribute(&conf, &prod_blue, &name, "prod")?;
-    set_vendor_attribute(&conf, &prod_blue, &other, "blue")?;
+    set_vendor_attribute(&conf, &prod_blue, &name, "bytes", &hex::encode("prod"))?;
+    set_vendor_attribute(&conf, &prod_blue, &other, "bytes", &hex::encode("blue"))?;
     let prod_red = create_symmetric_key(&conf, &[])?;
-    set_vendor_attribute(&conf, &prod_red, &name, "prod")?;
-    set_vendor_attribute(&conf, &prod_red, &other, "red")?;
+    set_vendor_attribute(&conf, &prod_red, &name, "bytes", &hex::encode("prod"))?;
+    set_vendor_attribute(&conf, &prod_red, &other, "bytes", &hex::encode("red"))?;
     let dev = create_symmetric_key(&conf, &[])?;
-    set_vendor_attribute(&conf, &dev, &name, "dev")?;
+    set_vendor_attribute(&conf, &dev, &name, "bytes", &hex::encode("dev"))?;
 
     let prod = format!("acme:{name}={}", hex::encode("prod"));
     let mut ids = locate_with(&conf, &["--vendor-attribute", &prod])?;
@@ -76,6 +84,70 @@ async fn test_locate_by_vendor_attributes() -> CosmianResult<()> {
         locate_with(&conf, &["--vendor-attribute", &absent])?,
         Vec::<String>::new()
     );
+    Ok(())
+}
+
+/// The value type is part of the match: a text or integer attribute is only found with its type.
+#[tokio::test]
+async fn test_locate_by_typed_vendor_attributes() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let name = format!("env-{}", Uuid::new_v4().simple());
+    let cost = format!("cost-{}", Uuid::new_v4().simple());
+
+    let a = create_symmetric_key(&conf, &[])?;
+    set_vendor_attribute(&conf, &a, &name, "text", "prod")?;
+    set_vendor_attribute(&conf, &a, &cost, "integer", "45")?;
+    let b = create_symmetric_key(&conf, &[])?;
+    set_vendor_attribute(&conf, &b, &name, "text", "dev")?;
+
+    for (filters, expected) in [
+        (vec![format!("acme:{name}=text:prod")], vec![a.clone()]),
+        (vec![format!("acme:{name}=TEXT:prod")], vec![a.clone()]),
+        (vec![format!("acme:{cost}=integer:45")], vec![a.clone()]),
+        (vec![format!("acme:{cost}=long-integer:45")], vec![]),
+        (vec![format!("acme:{name}={}", hex::encode("prod"))], vec![]),
+        (
+            vec![
+                format!("acme:{name}=text:prod"),
+                format!("acme:{cost}=integer:45"),
+            ],
+            vec![a.clone()],
+        ),
+    ] {
+        let mut args = Vec::new();
+        for filter in &filters {
+            args.extend(["--vendor-attribute", filter.as_str()]);
+        }
+        assert_eq!(locate_with(&conf, &args)?, expected, "{filters:?}");
+    }
+
+    for (attribute_type, value, expected) in [
+        ("integer", "abc", "is not a valid integer value"),
+        ("float", "1", "float"),
+    ] {
+        let stderr = run_ckms_expect_error(
+            &conf,
+            &[
+                "attributes",
+                "set",
+                "--id",
+                &a,
+                "-v",
+                "acme",
+                "-n",
+                &format!("{cost}2"),
+                "--attribute-type",
+                attribute_type,
+                "--attribute-value",
+                value,
+            ],
+        )?;
+        assert!(
+            stderr.contains(expected),
+            "{attribute_type}={value}: expected '{expected}' in: {stderr}"
+        );
+    }
     Ok(())
 }
 
@@ -118,9 +190,27 @@ async fn test_locate_rejects_malformed_attribute_filters() -> CosmianResult<()> 
     let ctx = start_default_test_kms_server().await;
     let conf = owner_config(ctx);
     for (flag, value, expected) in [
-        ("--vendor-attribute", "acme:name", "VENDOR:NAME=HEX"),
-        ("--vendor-attribute", "acme=00", "VENDOR:NAME=HEX"),
-        ("--vendor-attribute", "acme:name=zz", "not valid hex"),
+        (
+            "--vendor-attribute",
+            "acme:name",
+            "VENDOR:NAME=[TYPE:]VALUE",
+        ),
+        ("--vendor-attribute", "acme=00", "VENDOR:NAME=[TYPE:]VALUE"),
+        (
+            "--vendor-attribute",
+            "acme:name=zz",
+            "is not a valid bytes value",
+        ),
+        (
+            "--vendor-attribute",
+            "acme:name=float:1",
+            "unknown attribute type",
+        ),
+        (
+            "--vendor-attribute",
+            "acme:name=integer:x",
+            "is not a valid integer value",
+        ),
         ("--date-range", "ActivationDate=1", "NAME=START..END"),
         ("--date-range", "Birthday=1..2", "unknown Date attribute"),
         (

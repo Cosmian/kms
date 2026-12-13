@@ -15,6 +15,7 @@ use cosmian_kms_client::{
     reexport::cosmian_kms_client_utils::{
         create_utils::unix_seconds_to_datetime,
         import_utils::{KeyUsage, build_usage_mask_from_key_usage},
+        locate_utils::{VENDOR_ATTRIBUTE_TYPES, parse_vendor_attribute_value},
     },
 };
 use cosmian_logger::{info, trace};
@@ -34,9 +35,27 @@ pub struct VendorAttributeCli {
     /// The attribute name.
     #[clap(long, short = 'n', requires = "vendor_identification")]
     pub attribute_name: Option<String>,
-    /// The attribute value (in hex format).
+    /// The attribute value, in the format of `--attribute-type`.
     #[clap(long, requires = "vendor_identification")]
     pub attribute_value: Option<String>,
+    /// The attribute value type; the value is hex for `bytes` and Unix seconds for `date-time`.
+    #[clap(
+        long,
+        requires = "vendor_identification",
+        default_value = "bytes",
+        value_parser = clap::builder::PossibleValuesParser::new(VENDOR_ATTRIBUTE_TYPES)
+    )]
+    pub attribute_type: String,
+}
+
+impl VendorAttributeCli {
+    fn value(&self) -> Result<VendorAttributeValue, crate::error::KmsCliError> {
+        parse_vendor_attribute_value(
+            &self.attribute_type,
+            self.attribute_value.as_deref().unwrap_or_default(),
+        )
+        .map_err(crate::error::KmsCliError::InvalidRequest)
+    }
 }
 
 impl TryFrom<&VendorAttributeCli> for Attribute {
@@ -49,9 +68,7 @@ impl TryFrom<&VendorAttributeCli> for Attribute {
                 .clone()
                 .unwrap_or_default(),
             attribute_name: vendor_attribute.attribute_name.clone().unwrap_or_default(),
-            attribute_value: VendorAttributeValue::ByteString(hex::decode(
-                vendor_attribute.attribute_value.clone().unwrap_or_default(),
-            )?),
+            attribute_value: vendor_attribute.value()?,
         };
         Ok(Self::VendorAttribute(vendor_attribute))
     }
@@ -67,9 +84,7 @@ impl TryFrom<&VendorAttributeCli> for VendorAttribute {
                 .clone()
                 .unwrap_or_default(),
             attribute_name: vendor_attribute.attribute_name.clone().unwrap_or_default(),
-            attribute_value: VendorAttributeValue::ByteString(hex::decode(
-                vendor_attribute.attribute_value.clone().unwrap_or_default(),
-            )?),
+            attribute_value: vendor_attribute.value()?,
         };
         Ok(vendor_attribute)
     }

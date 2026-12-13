@@ -93,13 +93,16 @@ pub struct LocateObjectsAction {
     #[clap(long = "certificate-id", short = 'c')]
     pub(crate) certificate_id: Option<String>,
 
-    /// Locate objects carrying this custom (vendor) attribute, as `VENDOR:NAME=HEX`
-    /// where `HEX` is the hex-encoded attribute value (the format of `ckms attributes set`).
+    /// Locate objects carrying this custom (vendor) attribute, as `VENDOR:NAME=[TYPE:]VALUE`.
+    /// `TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+    /// `date-time` (Unix seconds), `interval` or `date-time-extended`.
+    /// Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+    /// The type must be the stored one: an Integer attribute does not match as a long-integer.
     /// To require several attributes, use the option multiple times:
     /// every attribute must match.
     #[clap(
         long = "vendor-attribute",
-        value_name = "VENDOR:NAME=HEX",
+        value_name = "VENDOR:NAME=[TYPE:]VALUE",
         value_parser = parse_vendor_attribute,
         verbatim_doc_comment
     )]

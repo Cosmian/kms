@@ -5,7 +5,8 @@
 - Locate honours KMIP date ranges: two instances of a Date attribute (KMIP 1.4 §4.9, KMIP 2.1 §6.1.28) match the objects whose attribute lies in the inclusive range.
 
 ### CLI
-- `ckms locate` accepts `--vendor-attribute VENDOR:NAME=HEX` and `--date-range NAME=START..END` (Unix seconds), each repeatable, to locate objects by custom attributes and Date attributes.
+- `ckms locate` accepts `--vendor-attribute VENDOR:NAME=[TYPE:]VALUE` and `--date-range NAME=START..END` (Unix seconds), each repeatable, to locate objects by custom attributes and Date attributes. `TYPE` is `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`, `date-time` (Unix seconds), `interval` or `date-time-extended`; without it the value is hex bytes. The type is part of the match.
+- `ckms attributes set|modify|delete` accept `--attribute-type` (default `bytes`, so existing commands are unchanged) to write custom attributes of the types above.
 
 ### Web UI
 - The Locate page filters by custom attributes (`VENDOR:NAME=HEX`) and by Date attribute ranges (`NAME=START..END`), like `ckms locate`.
@@ -16,7 +17,7 @@
 ## Bug Fixes
 
 ### Server
-- Locate no longer ignores a filter on a Date attribute: objects that do not carry the requested date no longer match. A filter on Original Creation Date matches nothing, as the server does not set that attribute on Create.
+- Locate no longer ignores a filter on a Date attribute: objects that do not carry the requested date no longer match.
 
 ## Build
 - Add the `locate` Criterion benchmark (`cargo bench -p cosmian_kms_server_database --bench locate`) comparing server-side and client-side filtering on SQLite, PostgreSQL, MySQL and Redis.

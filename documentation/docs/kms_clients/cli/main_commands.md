@@ -442,7 +442,11 @@ Possible values:  `"true", "false"`
 
 `--attribute-name [-n] <ATTRIBUTE_NAME>` The attribute name
 
-`--attribute-value <ATTRIBUTE_VALUE>` The attribute value (in hex format)
+`--attribute-value <ATTRIBUTE_VALUE>` The attribute value, in the format of `--attribute-type`
+
+`--attribute-type <ATTRIBUTE_TYPE>` The attribute value type; the value is hex for `bytes` and Unix seconds for `date-time`
+
+Possible values:  `"text", "integer", "long-integer", "big-integer", "bytes", "boolean", "date-time", "interval", "date-time-extended"` [default: `"bytes"`]
 
 
 
@@ -491,7 +495,11 @@ Possible values:  `"true", "false"`
 
 `--attribute-name [-n] <ATTRIBUTE_NAME>` The attribute name
 
-`--attribute-value <ATTRIBUTE_VALUE>` The attribute value (in hex format)
+`--attribute-value <ATTRIBUTE_VALUE>` The attribute value, in the format of `--attribute-type`
+
+`--attribute-type <ATTRIBUTE_TYPE>` The attribute value type; the value is hex for `bytes` and Unix seconds for `date-time`
+
+Possible values:  `"text", "integer", "long-integer", "big-integer", "bytes", "boolean", "date-time", "interval", "date-time-extended"` [default: `"bytes"`]
 
 `--attribute <ATTRIBUTE>` The attributes or tags to retrieve.
 To specify multiple attributes, use the option multiple times.
@@ -543,7 +551,11 @@ Possible values:  `"true", "false"`
 
 `--attribute-name [-n] <ATTRIBUTE_NAME>` The attribute name
 
-`--attribute-value <ATTRIBUTE_VALUE>` The attribute value (in hex format)
+`--attribute-value <ATTRIBUTE_VALUE>` The attribute value, in the format of `--attribute-type`
+
+`--attribute-type <ATTRIBUTE_TYPE>` The attribute value type; the value is hex for `bytes` and Unix seconds for `date-time`
+
+Possible values:  `"text", "integer", "long-integer", "big-integer", "bytes", "boolean", "date-time", "interval", "date-time-extended"` [default: `"bytes"`]
 
 
 
@@ -4114,8 +4126,11 @@ To specify multiple tags, use the option multiple times.
 
 `--certificate-id [-c] <CERTIFICATE_ID>` Locate an object which has a link to this certificate key id
 
-`--vendor-attribute <VENDOR:NAME=HEX>` Locate objects carrying this custom (vendor) attribute, as `VENDOR:NAME=HEX`
-where `HEX` is the hex-encoded attribute value (the format of `ckms attributes set`).
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Locate objects carrying this custom (vendor) attribute, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+The type must be the stored one: an Integer attribute does not match as a long-integer.
 To require several attributes, use the option multiple times:
 every attribute must match.
 

@@ -92,23 +92,82 @@ pub fn build_locate_request(
     })
 }
 
-/// Parse `VENDOR:NAME=HEX` into a byte-string vendor attribute (`HEX` is the encoding used by
-/// `ckms attributes set`).
+/// Value types of a custom (vendor) attribute, as typed on the command line.
+pub const VENDOR_ATTRIBUTE_TYPES: [&str; 9] = [
+    "text",
+    "integer",
+    "long-integer",
+    "big-integer",
+    "bytes",
+    "boolean",
+    "date-time",
+    "interval",
+    "date-time-extended",
+];
+
+/// Parse the text `value` of a custom attribute of type `attribute_type` (one of
+/// [`VENDOR_ATTRIBUTE_TYPES`], case insensitive). `bytes` values are hex, `date-time` values are
+/// Unix seconds and `date-time-extended` values are KMIP microseconds.
 ///
 /// # Errors
-/// Returns a message for the user when the text does not follow the syntax or `HEX` is not hex.
+/// Returns a message for the user when the type is unknown or `value` is not valid for it.
+pub fn parse_vendor_attribute_value(
+    attribute_type: &str,
+    value: &str,
+) -> Result<VendorAttributeValue, String> {
+    let canonical = VENDOR_ATTRIBUTE_TYPES
+        .iter()
+        .find(|t| t.eq_ignore_ascii_case(attribute_type))
+        .ok_or_else(|| {
+            format!(
+                "unknown attribute type '{attribute_type}', expected one of: {}",
+                VENDOR_ATTRIBUTE_TYPES.join(", ")
+            )
+        })?;
+    let invalid =
+        |e: &dyn std::fmt::Display| format!("'{value}' is not a valid {canonical} value: {e}");
+    Ok(match *canonical {
+        "text" => VendorAttributeValue::TextString(value.to_owned()),
+        "integer" => VendorAttributeValue::Integer(value.parse().map_err(|e| invalid(&e))?),
+        "long-integer" => {
+            VendorAttributeValue::LongInteger(value.parse().map_err(|e| invalid(&e))?)
+        }
+        "big-integer" => VendorAttributeValue::BigInteger(value.parse().map_err(|e| invalid(&e))?),
+        "bytes" => VendorAttributeValue::ByteString(hex::decode(value).map_err(|e| invalid(&e))?),
+        "boolean" => VendorAttributeValue::Boolean(value.parse().map_err(|e| invalid(&e))?),
+        "date-time" => VendorAttributeValue::DateTime(
+            OffsetDateTime::from_unix_timestamp(value.parse().map_err(|e| invalid(&e))?)
+                .map_err(|e| invalid(&e))?,
+        ),
+        "interval" => VendorAttributeValue::Interval(value.parse().map_err(|e| invalid(&e))?),
+        _ => VendorAttributeValue::DateTimeExtended(value.parse().map_err(|e| invalid(&e))?),
+    })
+}
+
+/// Parse `VENDOR:NAME=[TYPE:]VALUE` into a vendor attribute. `TYPE` is one of
+/// [`VENDOR_ATTRIBUTE_TYPES`]; without it the value is hex bytes, the default of
+/// `ckms attributes set`. Hex never contains `:`, so the prefix is unambiguous, and a text value
+/// may itself contain `:` (`text:a:b`). The type is part of the match when locating: Integer 5
+/// is not LongInteger 5.
+///
+/// # Errors
+/// Returns a message for the user when the text does not follow the syntax, `TYPE` is unknown or
+/// `VALUE` is not valid for it.
 pub fn parse_vendor_attribute(value: &str) -> Result<VendorAttribute, String> {
-    let (vendor_name, hex_value) = value.split_once('=').ok_or("expected VENDOR:NAME=HEX")?;
+    const SYNTAX: &str = "expected VENDOR:NAME=[TYPE:]VALUE";
+    let (vendor_name, typed) = value.split_once('=').ok_or(SYNTAX)?;
     let (vendor_identification, attribute_name) = vendor_name
         .split_once(':')
         .filter(|(vendor, name)| !vendor.is_empty() && !name.is_empty())
-        .ok_or("expected VENDOR:NAME=HEX")?;
+        .ok_or(SYNTAX)?;
+    let attribute_value = match typed.split_once(':') {
+        Some((attribute_type, value)) => parse_vendor_attribute_value(attribute_type, value)?,
+        None => parse_vendor_attribute_value("bytes", typed)?,
+    };
     Ok(VendorAttribute {
         vendor_identification: vendor_identification.to_owned(),
         attribute_name: attribute_name.to_owned(),
-        attribute_value: VendorAttributeValue::ByteString(
-            hex::decode(hex_value).map_err(|e| format!("the value is not valid hex: {e}"))?,
-        ),
+        attribute_value,
     })
 }
 
@@ -171,12 +230,66 @@ mod tests {
             "acme:=00",
             "acme:env=zz",
             "acme:env=0",
+            "acme:env=float:1",
+            "acme:env=integer:2147483648",
+            "acme:env=boolean:yes",
+            "acme:env=date-time:x",
         ] {
             assert!(
                 parse_vendor_attribute(bad).is_err(),
                 "{bad} must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn typed_vendor_attribute_values_are_parsed() {
+        let value = |text: &str| {
+            parse_vendor_attribute(&format!("acme:env={text}"))
+                .unwrap_or_else(|e| panic!("{text}: {e}"))
+                .attribute_value
+        };
+        assert_eq!(
+            value("text:prod"),
+            VendorAttributeValue::TextString("prod".to_owned())
+        );
+        assert_eq!(value("integer:45"), VendorAttributeValue::Integer(45));
+        assert_eq!(
+            value("long-integer:-7"),
+            VendorAttributeValue::LongInteger(-7)
+        );
+        assert_eq!(
+            value("big-integer:123456789012345678901234567890"),
+            VendorAttributeValue::BigInteger(
+                "123456789012345678901234567890"
+                    .parse()
+                    .unwrap_or_else(|e| panic!("{e:?}"))
+            )
+        );
+        assert_eq!(
+            value("bytes:70726f64"),
+            VendorAttributeValue::ByteString(b"prod".to_vec())
+        );
+        assert_eq!(value("boolean:true"), VendorAttributeValue::Boolean(true));
+        assert_eq!(
+            value("date-time:86400"),
+            VendorAttributeValue::DateTime(
+                OffsetDateTime::from_unix_timestamp(86400).unwrap_or_else(|e| panic!("{e}"))
+            )
+        );
+        assert_eq!(value("interval:60"), VendorAttributeValue::Interval(60));
+        assert_eq!(
+            value("date-time-extended:5"),
+            VendorAttributeValue::DateTimeExtended(5)
+        );
+        assert_eq!(
+            value("TEXT:x"),
+            VendorAttributeValue::TextString("x".to_owned())
+        );
+        assert_eq!(
+            value("text:a:b"),
+            VendorAttributeValue::TextString("a:b".to_owned())
+        );
     }
 
     #[test]
