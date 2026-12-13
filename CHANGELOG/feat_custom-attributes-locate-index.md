@@ -19,6 +19,7 @@
 
 ### Server
 - Locate no longer ignores a filter on a Date attribute: objects that do not carry the requested date no longer match.
+- A custom (vendor) attribute holding an empty byte string is no longer rejected with `unknown variant 'Structure'` when sent as JSON TTLV.
 
 ## Build
 - Add the `locate` Criterion benchmark (`cargo bench -p cosmian_kms_server_database --bench locate`) comparing server-side and client-side filtering on SQLite, PostgreSQL, MySQL and Redis.
