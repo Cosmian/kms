@@ -148,7 +148,7 @@ pub fn parse_vendor_attribute_value(
 /// [`VENDOR_ATTRIBUTE_TYPES`]; without it the value is hex bytes, the default of
 /// `ckms attributes set`. Hex never contains `:`, so the prefix is unambiguous, and a text value
 /// may itself contain `:` (`text:a:b`). The type is part of the match when locating: Integer 5
-/// is not LongInteger 5.
+/// is not `LongInteger` 5.
 ///
 /// # Errors
 /// Returns a message for the user when the text does not follow the syntax, `TYPE` is unknown or

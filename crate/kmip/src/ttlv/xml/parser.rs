@@ -158,7 +158,7 @@ impl KmipXmlDoc {
 /// Resolve the vector placeholders.
 ///
 /// `now` is the current UNIX time for request messages: `$NOW-20` becomes `<now>-20`, which the
-/// DateTime deserializer evaluates, so a request range really brackets the current time.
+/// `DateTime` deserializer evaluates, so a request range really brackets the current time.
 /// Responses pass `None`: `$NOW` collapses to the UNIX epoch, the marker the comparator reads
 /// as "any date present".
 fn substitute_placeholders(raw: &str, now: Option<i64>) -> Result<String, KmipError> {
