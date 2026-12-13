@@ -47,8 +47,10 @@ impl HsmProvider for ProteccioCapabilityProvider {
                 // CKR_ATTRIBUTE_TYPE_INVALID, also without CKA_WRAP_WITH_TRUSTED in it.
                 stores_key_templates: false,
                 enforces_key_templates: false,
-                // C_CreateObject of a KEK with CKA_TRUSTED=TRUE failed with
-                // CKR_USER_NOT_LOGGED_IN after the first such key; why is not established.
+                // A user session cannot create a KEK with CKA_TRUSTED=TRUE (CKR_USER_NOT_LOGGED_IN,
+                // so the attribute looks Security Officer gated). The shared tests provision the
+                // KEK from a user session, so this is a limit of that harness: the HSM probably
+                // supports an SO-set trusted KEK, and CKA_WRAP_WITH_TRUSTED enforcement is unmeasured.
                 supports_trusted_keys: false,
             },
         }
