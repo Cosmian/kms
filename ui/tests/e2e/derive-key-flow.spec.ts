@@ -9,9 +9,9 @@
  *   • NIST SP 800-108 (counter) form and its refusal of a database master key
  *   • a key created from the UI with the Derive Key usage can be derived from
  *
- * The base key is created via direct KMIP API call (bypasses the UI) because
- * the standard key-creation form does not expose the `DeriveKey` cryptographic
- * usage mask (0x0000_0200 = 512) required by the server.
+ * The PBKDF2/HKDF tests create their base key via a direct KMIP API call that sets
+ * the `DeriveKey` cryptographic usage mask (0x0000_0200 = 512) required by the
+ * server; the Derive Key usage test creates it from the Create Symmetric Key form.
  */
 import { expect, test } from "@playwright/test";
 import {
