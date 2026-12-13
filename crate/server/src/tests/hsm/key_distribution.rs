@@ -476,6 +476,16 @@ pub(super) async fn test_hsm_key_distribution() -> KResult<()> {
         &user,
     )
     .await?;
+    // the grant on the wrapping key is given too: DeriveKey on the master key is the only one missing
+    kms.grant_access(
+        &Access {
+            unique_identifier: Some(UniqueIdentifier::TextString(kek_uid.clone())),
+            user_id: outsider.clone(),
+            operation_types: vec![KmipOperation::Encrypt],
+        },
+        &user,
+    )
+    .await?;
     let err = kms
         .rekey(
             ReKey {
