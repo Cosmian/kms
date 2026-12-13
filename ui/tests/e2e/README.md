@@ -725,6 +725,7 @@ Covers:
 - Navigation to get/set/modify/delete attribute pages
 - `child_id` link: set+delete; set+modify
 - Typed custom (vendor) attribute: set as text, then locate with `VENDOR:NAME=text:VALUE`
+- Custom attribute value not fitting its type (`abc`, `2147483648` as integer) is rejected; `2147483647` is stored as Integer and not found as long-integer
 - Name attribute (KMIP standard, issue #746): set; set → get (not hex); set → modify → delete
 - `key_usage`: set → delete
 - Multiple link attributes on one key

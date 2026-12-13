@@ -102,6 +102,35 @@ test.describe("Object attributes", () => {
         expect(extractCount(text)).toBe(1);
     });
 
+    test("a custom attribute value that does not fit its type is rejected", async ({ page }) => {
+        const keyId = await createSymKey(page);
+        const name = `e2e-${Date.now()}`;
+
+        await gotoAndWait(page, "/ui/attributes/set");
+        await page.fill('input[placeholder="Enter object ID"]', keyId);
+        await selectOption(page, "attribute-name-select", "Custom (Vendor) Attribute");
+        await page.fill('[data-testid="vendor-identification-input"]', "acme");
+        await page.fill('[data-testid="vendor-attribute-name-input"]', name);
+        await selectOption(page, "vendor-attribute-type-select", "integer");
+
+        // not a number, then one past i32::MAX: neither request reaches the server
+        for (const value of ["abc", "2147483648"]) {
+            await page.fill('[data-testid="vendor-attribute-value-input"]', value);
+            const text = await submitAndWaitForResponse(page);
+            expect(text).toMatch(/not a valid integer value/i);
+        }
+
+        // i32::MAX is accepted and found as an Integer, not as a LongInteger
+        await page.fill('[data-testid="vendor-attribute-value-input"]', "2147483647");
+        expect(await submitAndWaitForResponse(page)).toMatch(/Attribute has been set for/i);
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#vendorAttributes", `acme:${name}=long-integer:2147483647`);
+        expect(await submitAndWaitForResponse(page)).toMatch(/0 object/i);
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#vendorAttributes", `acme:${name}=integer:2147483647`);
+        expect(extractCount(await submitAndWaitForResponse(page))).toBe(1);
+    });
+
     test("set then modify a child_id attribute on a key", async ({ page }) => {
         const keyId = await createSymKey(page);
         const initialId = "00000000-0000-0000-0000-000000000002";
