@@ -3865,6 +3865,12 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_neg_decrypt_hsm_bound_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/decrypt/decrypt_hsm_bound_key").await
+    }
+
+    #[tokio::test]
     async fn test_neg_decrypt_wrong_key() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/decrypt/decrypt_wrong_key").await
@@ -4028,6 +4034,15 @@ ObjectType = "SymmetricKey"
     async fn test_neg_derive_key_pbkdf2_no_salt() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/derive_key/derive_key_pbkdf2_no_salt").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_derive_key_nist800_108c_database_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/negative/derive_key/derive_key_nist800_108c_database_key",
+        )
+        .await
     }
 
     #[tokio::test]
