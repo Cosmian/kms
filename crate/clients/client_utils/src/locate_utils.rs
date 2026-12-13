@@ -293,6 +293,51 @@ mod tests {
     }
 
     #[test]
+    fn typed_vendor_attribute_edge_values() {
+        let value = |t: &str, v: &str| parse_vendor_attribute_value(t, v);
+        // i32 bounds: Integer is 32 bits, LongInteger is not
+        assert_eq!(
+            value("integer", "2147483647"),
+            Ok(VendorAttributeValue::Integer(i32::MAX))
+        );
+        assert_eq!(
+            value("integer", "-2147483648"),
+            Ok(VendorAttributeValue::Integer(i32::MIN))
+        );
+        value("integer", "-2147483649").unwrap_err();
+        assert_eq!(
+            value("long-integer", "2147483648"),
+            Ok(VendorAttributeValue::LongInteger(2_147_483_648))
+        );
+        value("long-integer", "9223372036854775808").unwrap_err();
+        // an empty value is valid for text and bytes (empty), invalid for every numeric type
+        assert_eq!(
+            value("text", ""),
+            Ok(VendorAttributeValue::TextString(String::new()))
+        );
+        assert_eq!(
+            value("bytes", ""),
+            Ok(VendorAttributeValue::ByteString(Vec::new()))
+        );
+        for numeric in [
+            "integer",
+            "long-integer",
+            "big-integer",
+            "boolean",
+            "date-time",
+        ] {
+            assert!(value(numeric, "").is_err(), "{numeric} must reject ''");
+        }
+        // hex must have an even length, with or without the type prefix
+        value("bytes", "abc").unwrap_err();
+        parse_vendor_attribute("acme:env=bytes:abc").unwrap_err();
+        // date-time outside the range the date library can represent
+        value("date-time", "99999999999999999").unwrap_err();
+        value("date-time", "-99999999999999999").unwrap_err();
+        value("date-time", "1.5").unwrap_err();
+    }
+
+    #[test]
     fn date_range_keeps_bounds_in_the_given_order_and_ignores_case() {
         // neither bound is guaranteed to be the smaller one: the parser must not reorder them
         let range = parse_date_range("activationdate=200..100").unwrap_or_else(|e| panic!("{e}"));
