@@ -155,6 +155,8 @@ An HSM key can carry a KMIP Activation Date and Deactivation Date only on HSMs t
 
 ## Destroy
 
+Destroy of an HSM key that still wraps objects stored in the KMS database is refused (permission denied), for every owner of those objects: the stored blobs could never be opened again.
+
 Unlike KMS keys, HSM keys must not be revoked before being destroyed. The `Destroy` operation will remove the
 key from the HSM.
 

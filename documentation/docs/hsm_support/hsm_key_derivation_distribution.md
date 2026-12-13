@@ -10,8 +10,8 @@ With one KMS per site, the JSON TTLV file goes from Export on the first KMS to I
 
 ## Before you start
 
-- **A model that supports it.** Only models that store `CKA_DERIVE_TEMPLATE` and `CKA_UNWRAP_TEMPLATE` take part. Every other model is refused with `HSM <prefix> does not support CKA_DERIVE_TEMPLATE/CKA_UNWRAP_TEMPLATE, required for hsm-bound key distribution`, instead of silently degrading. The HSM must also offer `CKM_SP800_108_COUNTER_KDF` (PKCS#11 v3.0), or the KMS answers `HSM <prefix> does not support CKM_SP800_108_COUNTER_KDF`.
-- **The distribution key `KEK_S`, provisioned by your ceremony.** The KMS never creates, imports or exports it. It is an AES-256 key with the same value on every HSM of the domain, with `CKA_WRAP=TRUE`, `CKA_UNWRAP=TRUE`, `CKA_ENCRYPT=FALSE`, `CKA_DECRYPT=FALSE`, `CKA_EXTRACTABLE=FALSE`, `CKA_TRUSTED=TRUE` (set by the Security Officer), and a `CKA_UNWRAP_TEMPLATE` of `CKA_SENSITIVE=TRUE` and `CKA_EXTRACTABLE=FALSE`. Before every use the KMS reads these attributes and refuses on a mismatch: `distribution KEK <uid> does not meet the requirements: <attribute> must be <value>`.
+- **A model that supports it.** Only models that declare support for `CKA_DERIVE_TEMPLATE` and `CKA_UNWRAP_TEMPLATE` take part. Every other model is refused with `HSM <prefix> does not support CKA_DERIVE_TEMPLATE/CKA_UNWRAP_TEMPLATE, required for hsm-bound key distribution`, instead of silently degrading. The HSM must also offer `CKM_SP800_108_COUNTER_KDF` (PKCS#11 v3.0), or the KMS answers `HSM <prefix> does not support CKM_SP800_108_COUNTER_KDF`.
+- **The distribution key `KEK_S`, provisioned by your ceremony.** The KMS never creates, imports or exports it. It is an AES-256 key with the same value on every HSM of the domain, with `CKA_WRAP=TRUE`, `CKA_UNWRAP=TRUE`, `CKA_ENCRYPT=FALSE`, `CKA_DECRYPT=FALSE`, `CKA_EXTRACTABLE=FALSE`, `CKA_TRUSTED=TRUE` (set by the Security Officer), and a `CKA_UNWRAP_TEMPLATE` of `CKA_SENSITIVE=TRUE` and `CKA_EXTRACTABLE=FALSE`. Before every use the KMS reads these attributes and refuses on a mismatch (on a model that cannot store the templates or `CKA_TRUSTED`, such as Kryoptic, it checks and requires neither): `distribution KEK <uid> does not meet the requirements: <attribute> must be <value>`.
 - **Permissions.** Derive Key on the master key, Encrypt on `KEK_S` (as for any wrapping with an HSM key), and on the target HSM Create plus Decrypt on the unwrapping `KEK_S`.
 
 ## Create the master key
@@ -77,7 +77,7 @@ The target HSM runs `C_UnwrapKey` and creates a sensitive, non-extractable token
 
 ## What the KMS refuses
 
-An `hsm-bound` key, and any key wrapped under a distribution key, can only be opened inside an HSM. The KMS refuses Decrypt or Encrypt with it, Export or Get unwrapped, database Import unwrapped, and software Re-Key. Its `hsm-bound` attribute cannot be changed, and `KEK_S` cannot be destroyed while stored keys are wrapped under it. Because imported keys are non-extractable, they are never pulled into the KMS by [`hsm_transport_key`](hsm_transport_key.md).
+An `hsm-bound` key, and any key wrapped under a distribution key, can only be opened inside an HSM. The KMS refuses Decrypt or Encrypt with it, Export or Get unwrapped, database Import unwrapped, and software Re-Key. Its `hsm-bound` attribute cannot be changed, and `KEK_S` cannot be destroyed while stored keys are wrapped under it (this applies to any HSM key that wraps stored objects). Because imported keys are non-extractable, they are never pulled into the KMS by [`hsm_transport_key`](hsm_transport_key.md).
 
 ## Renew a derived key
 
@@ -98,7 +98,7 @@ Re-Key derives from the latest generation of the master key, with the same label
 
 | Model | Takes part | Level |
 |---|---|---|
-| Kryoptic | Yes | 1. Kryoptic does not store the templates, so the KMS omits them and neither requires nor reads them back. |
+| Kryoptic | Yes | 1. Kryoptic stores neither the templates nor `CKA_TRUSTED`/`CKA_WRAP_WITH_TRUSTED`, so the KMS omits them and neither requires nor reads them back. |
 | Every other model | No, refused | None. A model is enabled only once its template support and, for Level 2, its enforcement are proven on the hardware. |
 
 A shared test run by every model's CI creates a key with an unwrap template, unwraps a key with `CKA_SENSITIVE=FALSE` and reads its value. It expects the read to fail if and only if the model declares that it enforces templates.
