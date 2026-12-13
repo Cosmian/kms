@@ -1,5 +1,6 @@
 use std::{collections::HashMap, future::Future, sync::Arc};
 
+use cosmian_kms_access::audit::{AuditEventDraft, AuditResult, audit_now};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::State,
     kmip_2_1::kmip_objects::{Object, ObjectType},
@@ -325,6 +326,9 @@ pub fn spawn_crl_refresh_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
 /// Stable `event` field of the per-object expiry alert line; monitoring tools match on it.
 const EXPIRY_ALERT_EVENT: &str = "object_expiring";
 
+/// `operation` of the audit event recorded for each object about to expire.
+const EXPIRY_AUDIT_OPERATION: &str = "expiry:object-expiring";
+
 /// An object whose expiry falls within the alert window.
 #[derive(Debug)]
 pub(crate) struct ExpiringObject {
@@ -408,8 +412,9 @@ pub(crate) async fn find_expiring_objects(
     Ok(expiring)
 }
 
-/// Log one WARN line per object about to expire, then an INFO summary line.
-/// The field names of the WARN line are an external contract for monitoring tools.
+/// Log one WARN line per object about to expire, then an INFO summary line. When audit is
+/// enabled, each WARN line also gets one event in the audit trail, with the same field names in
+/// its `details`. The field names of the WARN line are an external contract for monitoring tools.
 async fn log_expiring_objects(kms: &KMS) {
     let now = time::OffsetDateTime::now_utc();
     let horizon_days = kms.params.expiry_alert_horizon_days;
@@ -420,6 +425,8 @@ async fn log_expiring_objects(kms: &KMS) {
             return;
         }
     };
+    let audit = kms.audit_store.as_ref();
+    let mut drafts = Vec::new();
     for o in &expiring {
         let days_left = (o.expires_at - now).whole_days();
         let expires_at = o
@@ -438,6 +445,36 @@ async fn log_expiring_objects(kms: &KMS) {
             o.uid,
             o.source
         );
+        if audit.is_some() {
+            drafts.push(AuditEventDraft {
+                timestamp: audit_now(),
+                operation: EXPIRY_AUDIT_OPERATION.to_owned(),
+                user: "server".to_owned(),
+                object_uid: Some(o.uid.clone()),
+                algorithm: None,
+                client_ip: None,
+                result: AuditResult::Success,
+                duration_ms: 0,
+                request_id: None,
+                details: Some(
+                    serde_json::json!({
+                        "object_type": o.object_type,
+                        "expiry_source": o.source,
+                        "expires_at": expires_at,
+                        "days_left": days_left,
+                    })
+                    .to_string(),
+                ),
+            });
+        }
+    }
+    if let Some(store) = audit
+        && !drafts.is_empty()
+    {
+        let n = drafts.len();
+        if !store.persist(drafts, true).await {
+            warn!("[expiry-alert] Failed to write {n} expiry event(s) to the audit trail");
+        }
     }
     info!(
         event = "expiry_check",
@@ -679,6 +716,7 @@ pub fn spawn_metrics_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
 mod tests {
     use std::{collections::HashMap, time::Duration};
 
+    use cosmian_kms_access::audit::{AuditEvent, AuditResult};
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
         extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
         kmip_attributes::{Attribute, Attributes},
@@ -690,7 +728,9 @@ mod tests {
         requests::symmetric_key_create_request,
     };
 
-    use super::{find_expiring_objects, run_auto_rotation_job};
+    use super::{
+        EXPIRY_AUDIT_OPERATION, find_expiring_objects, log_expiring_objects, run_auto_rotation_job,
+    };
     use crate::{
         config::RegionRole,
         middlewares::UserId,
@@ -743,6 +783,65 @@ mod tests {
 
             assert_eq!(is_due().await?, !rotated, "{role:?}: rotated={rotated}");
         }
+        Ok(())
+    }
+
+    /// Each expiry warning is also recorded in the audit trail when audit is enabled.
+    #[tokio::test]
+    async fn test_expiry_alert_writes_audit_events() -> KResult<()> {
+        let path =
+            std::env::temp_dir().join(format!("kms_expiry_audit_{}.jsonl", std::process::id()));
+        std::fs::remove_file(&path).ok();
+        let mut config = https_clap_config();
+        config.audit.audit_enable = true;
+        config.audit.audit_channel_capacity = 128;
+        config.audit.audit_max_backlog = 64;
+        config.audit.file.audit_file_path = Some(path.clone());
+        let kms = test_kms_with_config(config).await?;
+        let owner = UserId::from("expiry_alert@example.com");
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        let uid = kms.create(request, &owner).await?.unique_identifier;
+        kms.set_attribute(
+            SetAttribute {
+                unique_identifier: Some(uid.clone()),
+                new_attribute: Attribute::DeactivationDate(
+                    time::OffsetDateTime::now_utc() + time::Duration::days(5),
+                ),
+            },
+            &owner,
+        )
+        .await?;
+
+        log_expiring_objects(&kms).await;
+
+        let file = std::fs::File::open(&path)?;
+        let mut events = Vec::new();
+        for line in std::io::BufRead::lines(std::io::BufReader::new(file)) {
+            let event: AuditEvent = serde_json::from_str(&line?)?;
+            if event.operation == EXPIRY_AUDIT_OPERATION {
+                events.push(event);
+            }
+        }
+        std::fs::remove_file(&path).ok();
+        assert_eq!(events.len(), 1, "{events:?}");
+        let event = &events[0];
+        assert_eq!(event.object_uid.as_deref(), Some(uid.to_string().as_str()));
+        assert_eq!(event.user, "server");
+        assert_eq!(event.result, AuditResult::Success);
+        let details: serde_json::Value =
+            serde_json::from_str(event.details.as_deref().expect("details"))?;
+        assert_eq!(details["expiry_source"], "deactivation_date");
+        assert_eq!(details["object_type"], "SymmetricKey");
+        assert_eq!(details["days_left"], 4);
+        assert!(details["expires_at"].is_string());
         Ok(())
     }
 

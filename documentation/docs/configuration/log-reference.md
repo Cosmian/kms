@@ -858,6 +858,7 @@ Crate path: `crate/server`
 | `info` | `expiry_check` | `src/cron.rs` | - | - |
 | `debug` | `[expiry-alert-cron] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
 | `debug` | `[expiry-alert] Skipping expiry check on follower region` | `src/cron.rs` | - | - |
+| `warn` | `[expiry-alert] Failed to write {n} expiry event(s) to the audit trail` | `src/cron.rs` | `n` | - |
 
 ### `cosmian_kms_server_database`
 
