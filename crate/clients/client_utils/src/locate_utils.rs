@@ -133,7 +133,10 @@ pub fn parse_vendor_attribute_value(
             VendorAttributeValue::LongInteger(value.parse().map_err(|e| invalid(&e))?)
         }
         "big-integer" => VendorAttributeValue::BigInteger(value.parse().map_err(|e| invalid(&e))?),
-        // the JSON TTLV codec turns an empty ByteString into a Structure the server rejects
+        // shortcut: workaround, not the fix. `serialize_seq` (kmip/src/ttlv/kmip_ttlv_serializer.rs)
+        // only collects bytes for `BYTE_LIKE_TAGS`, so an empty `VendorAttributeValue::ByteString`
+        // stays `Structure([])` and the server answers 'unknown variant `Structure`'. Remove this
+        // arm once that serializer emits an empty ByteString (the type is persisted: kms-db-compat).
         "bytes" if value.is_empty() => return Err(invalid(&"a byte string cannot be empty")),
         "bytes" => VendorAttributeValue::ByteString(hex::decode(value).map_err(|e| invalid(&e))?),
         "boolean" => VendorAttributeValue::Boolean(value.parse().map_err(|e| invalid(&e))?),
