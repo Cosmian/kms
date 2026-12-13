@@ -3,7 +3,7 @@ use cosmian_kms_base_hsm::{
     BaseHsm,
     hsm_capabilities::{
         AesCapabilities, AesGcmCapabilities, EcCapabilities, HsmCapabilities, HsmProvider,
-        RsaCapabilities,
+        KeyDistributionCapabilities, RsaCapabilities,
     },
 };
 
@@ -39,6 +39,7 @@ impl HsmProvider for ProteccioCapabilityProvider {
             supports_key_dates: true,
             skip_finalize_on_drop: false,
             max_concurrent_sessions: 128,
+            key_distribution: KeyDistributionCapabilities::default(),
         }
     }
 }

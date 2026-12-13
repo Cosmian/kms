@@ -770,3 +770,66 @@ async fn test_pkcs12_sensitive_export_requires_non_empty_password() -> KResult<(
     );
     Ok(())
 }
+
+/// The `hsm-bound` marker is client-settable: a plaintext key registered with it, Sensitive and
+/// not Extractable must stay undownloadable, whatever the wrapping request.
+#[tokio::test]
+async fn test_plaintext_key_marked_hsm_bound_is_not_exportable() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_objects::ObjectType,
+        kmip_operations::{Export, Import},
+        requests::create_symmetric_key_kmip_object,
+    };
+
+    log_init(option_env!("RUST_LOG"));
+    let kms = test_kms().await?;
+    let user = UserId::from(USER);
+
+    let mut attributes = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        Vec::<String>::new(),
+        true,
+        None,
+    )?
+    .attributes;
+    attributes.unique_identifier = None;
+    attributes.extractable = Some(false);
+    attributes.set_hsm_bound(VENDOR_ID_COSMIAN);
+    let object = create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[0x42; 32], &attributes)?;
+    let uid = kms
+        .import(
+            Import {
+                unique_identifier: UniqueIdentifier::default(),
+                object_type: ObjectType::SymmetricKey,
+                object,
+                attributes,
+                key_wrap_type: None,
+                replace_existing: None,
+            },
+            &user,
+        )
+        .await?
+        .unique_identifier;
+
+    let err = kms
+        .export(
+            Export {
+                unique_identifier: Some(uid),
+                key_format_type: None,
+                key_wrap_type: None,
+                key_compression_type: None,
+                key_wrapping_specification: None,
+            },
+            &user,
+        )
+        .await
+        .expect_err("a plaintext key must not leave through the hsm-bound exemption");
+    assert!(
+        matches!(err, KmsError::Kmip21Error(ErrorReason::Not_Extractable, _)),
+        "expected Not_Extractable, got: {err:?}"
+    );
+    Ok(())
+}

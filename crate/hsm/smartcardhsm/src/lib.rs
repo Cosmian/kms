@@ -2,7 +2,7 @@
 
 use cosmian_kms_base_hsm::hsm_capabilities::{
     AesCapabilities, AesGcmCapabilities, EcCapabilities, HsmCapabilities, HsmProvider,
-    RsaCapabilities,
+    KeyDistributionCapabilities, RsaCapabilities,
 };
 
 /// Path to the `SmartcardHSM` `PKCS#11` shared library
@@ -41,6 +41,7 @@ impl HsmProvider for SmartcardHsmCapabilityProvider {
             supports_key_dates: true,
             skip_finalize_on_drop: false,
             max_concurrent_sessions: 8,
+            key_distribution: KeyDistributionCapabilities::default(),
         }
     }
 }

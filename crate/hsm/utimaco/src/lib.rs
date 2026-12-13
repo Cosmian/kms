@@ -1,7 +1,7 @@
 //! Copyright 2024 Cosmian Tech SAS
 use cosmian_kms_base_hsm::hsm_capabilities::{
     AesCapabilities, AesGcmCapabilities, EcCapabilities, HsmCapabilities, HsmProvider,
-    RsaCapabilities,
+    KeyDistributionCapabilities, RsaCapabilities,
 };
 
 /// Path to the Utimaco `PKCS#11` shared library
@@ -40,6 +40,7 @@ impl HsmProvider for UtimacoCapabilityProvider {
             supports_key_dates: true,
             skip_finalize_on_drop: false,
             max_concurrent_sessions: 128,
+            key_distribution: KeyDistributionCapabilities::default(),
         }
     }
 }

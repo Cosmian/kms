@@ -11,7 +11,7 @@ use cosmian_kms_server_database::reexport::{
             kmip_attributes::Attributes,
             kmip_objects::ObjectType,
             kmip_operations::{Create, ReKey, ReKeyResponse},
-            kmip_types::UniqueIdentifier,
+            kmip_types::{LinkType, LinkedObjectIdentifier, UniqueIdentifier},
         },
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
@@ -21,7 +21,14 @@ use super::super::common::{
     RekeyOperation, ReplacementObject, RotationCandidate, reject_hsm_uid, rekey_state_error,
 };
 use crate::{
-    core::{KMS, operations::key_ops::KeySelectionSpec, uid_utils::from_request},
+    core::{
+        KMS,
+        operations::{
+            derive_key_hsm::{check_rederivable, rederive_hsm_bound_key},
+            key_ops::KeySelectionSpec,
+        },
+        uid_utils::from_request,
+    },
     middlewares::UserId,
     result::KResult,
 };
@@ -93,6 +100,10 @@ impl RekeyOperation for SqlSymmetricRekeyer {
         kms.enforce_keyset_latest(owm.id(), owm.attributes(), user, "ReKey")
             .await?;
 
+        if owm.attributes().is_hsm_bound(kms.vendor_id()) {
+            check_rederivable(kms, owm.object(), owm.attributes())?;
+        }
+
         let uid = owm.id().to_owned();
         Ok([RotationCandidate { owm, uid }])
     }
@@ -100,13 +111,31 @@ impl RekeyOperation for SqlSymmetricRekeyer {
     async fn generate_replacement(
         &self,
         kms: &KMS,
-        _user: &UserId,
+        user: &UserId,
         candidates: &[RotationCandidate; 1],
     ) -> KResult<[ReplacementObject; 1]> {
         let [candidate] = candidates;
         let new_uid = kms
             .rotation_successor_uid(&candidate.uid, candidate.owm.attributes())
             .await?;
+        if candidate.owm.attributes().is_hsm_bound(kms.vendor_id()) {
+            // The key bytes exist only in HSMs: derive again with the next counter.
+            let derived = rederive_hsm_bound_key(
+                kms,
+                user,
+                candidate.owm.object(),
+                candidate.owm.attributes(),
+            )
+            .await?;
+            return Ok([ReplacementObject {
+                new_uid,
+                old_uid: candidate.uid.clone(),
+                object: derived.object,
+                attributes: derived.attributes,
+                tags: derived.tags,
+                rewrap_to: None, // wrapped under KEK_S: nothing is wrapped by a derived key
+            }]);
+        }
         Self::build_replacement(kms, candidates, new_uid)
     }
 
@@ -118,6 +147,29 @@ impl RekeyOperation for SqlSymmetricRekeyer {
     ) -> KResult<()> {
         let [candidate] = candidates;
         let [replacement] = replacements;
+
+        if candidate.owm.attributes().is_hsm_bound(kms.vendor_id()) {
+            // The replacement is derived Active, with the lifecycle of a fresh derivation: an
+            // Offset or new attributes cannot be honoured, so refuse them rather than drop them.
+            if self.offset.is_some() || self.attributes.is_some() {
+                return Err(crate::error::KmsError::InvalidRequest(
+                    "Re-Key of an hsm-bound key derives the next counter and accepts no Offset \
+                     or attributes"
+                        .to_owned(),
+                ));
+            }
+            let old = candidate.owm.attributes();
+            let attributes = &mut replacement.attributes;
+            attributes.unique_identifier =
+                Some(UniqueIdentifier::TextString(replacement.new_uid.clone()));
+            attributes.name.clone_from(&old.name);
+            attributes.set_link(
+                LinkType::ReplacedObjectLink,
+                LinkedObjectIdentifier::TextString(candidate.uid.clone()),
+            );
+            attributes.set_rotation_metadata_from(old)?;
+            return Ok(());
+        }
 
         let new_attrs = candidate
             .owm

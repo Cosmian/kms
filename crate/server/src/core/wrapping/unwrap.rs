@@ -15,7 +15,7 @@ use cosmian_kms_server_database::reexport::{
         symmetric::rfc5649::rfc5649_unwrap,
         wrap::{decode_unwrapped_key, unwrap_key_block},
     },
-    cosmian_kms_interfaces::ObjectWithMetadata,
+    cosmian_kms_interfaces::{CryptoOracle, ObjectWithMetadata},
 };
 use cosmian_logger::{debug, warn};
 
@@ -67,9 +67,13 @@ pub(crate) async fn unwrap_stored_object(
     kms: &KMS,
     user: &UserId,
 ) -> KResult<()> {
-    let kek_wrapped = object
-        .wrapping_key_uid()
-        .is_some_and(|uid| is_stored_object_kek(kms, &uid));
+    let wrapping_uid = object.wrapping_key_uid();
+    let kek_wrapped = wrapping_uid
+        .as_deref()
+        .is_some_and(|uid| is_stored_object_kek(kms, uid));
+    if !kek_wrapped && wrapping_uid.is_some_and(|w| ObjectHandle::from(w.as_str()).is_hsm()) {
+        refuse_hsm_bound(uid, kms).await?;
+    }
     unwrap(object, kms, user, true).await?;
     if kek_wrapped && take_row_binding(object).as_deref() != Some(uid) {
         return Err(KmsError::ServerError(format!(
@@ -192,6 +196,49 @@ fn unwrapping_key_uid(key_block: &KeyBlock) -> KResult<String> {
         })?
         .unique_identifier
         .to_string())
+}
+
+/// Refuse a stored object marked `hsm-bound` that sits under a non-server HSM key.
+///
+/// Secondary to the key-side [`refuse_distribution_kek`]: it gives a clearer error, and also
+/// covers an `hsm-bound` object wrapped by an ordinary HSM key. The attributes are not in the
+/// wrapped `Object`, so this reads the row: only paid for objects wrapped by a non-server HSM key.
+async fn refuse_hsm_bound(uid: &str, kms: &KMS) -> KResult<()> {
+    let hsm_bound = kms
+        .database
+        .retrieve_object(uid)
+        .await?
+        .is_some_and(|owm| owm.attributes().is_hsm_bound(kms.vendor_id()));
+    if hsm_bound {
+        return Err(KmsError::NotSupported(format!(
+            "object {uid} is hsm-bound: it can only be unwrapped inside an HSM (Import with an \
+             hsm:: unique identifier)"
+        )));
+    }
+    Ok(())
+}
+
+/// Refuse to open any plaintext under the HSM key `uid` when it is a distribution KEK (a key
+/// with a `CKA_UNWRAP_TEMPLATE`).
+///
+/// Such a key must only wrap and unwrap inside an HSM. The check is key-side on purpose: an
+/// exported wrapped key carries no `hsm-bound` marker, and unwrapping it through the KMS would
+/// otherwise read `CKA_VALUE`, which a mere `CKA_UNWRAP` allows. Fails closed: a key whose
+/// template cannot be read is refused.
+pub(crate) async fn refuse_distribution_kek(
+    crypto_oracle: &dyn CryptoOracle,
+    uid: &str,
+) -> KResult<()> {
+    match crypto_oracle.is_distribution_kek(uid).await {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(KmsError::NotSupported(format!(
+            "unwrapping key {uid} is a distribution KEK: it can only be used inside an HSM \
+             (Import with an hsm:: unique identifier)"
+        ))),
+        Err(e) => Err(KmsError::NotSupported(format!(
+            "unwrapping key {uid}: cannot tell whether it is a distribution KEK, refusing: {e}"
+        ))),
+    }
 }
 
 /// Is `uid`, the wrapping key UID recorded in a stored key block, the server
@@ -338,7 +385,7 @@ async fn unwrap_using_kms(
 ///
 /// Unwrapping decrypts with the HSM key: it requires the same explicit `Decrypt` grant (or HSM
 /// ownership) as a direct KMIP Decrypt, except for the server KEK on stored objects.
-async fn authorize_oracle_unwrap(
+pub(crate) async fn authorize_oracle_unwrap(
     kms: &KMS,
     user: &UserId,
     unwrapping_key_uid: &str,
@@ -398,6 +445,10 @@ async fn unwrap_using_crypto_oracle(
     let crypto_oracle = lock.get(prefix).ok_or_else(|| {
         KmsError::InvalidRequest(format!("Encrypt: unknown crypto oracle prefix: {prefix}"))
     })?;
+    // The server KEK unwraps stored objects through the oracle: exempt, and no extra HSM call.
+    if !is_stored_object_kek(kms, unwrapping_key_uid) {
+        refuse_distribution_kek(crypto_oracle.as_ref(), unwrapping_key_uid).await?;
+    }
     let (wrapped_key, wk) = if hybrid.is_some() {
         let bits = crypto_oracle
             .get_key_metadata(unwrapping_key_uid)

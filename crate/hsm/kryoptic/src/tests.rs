@@ -16,6 +16,8 @@ use pkcs11_sys::{
 use crate::{KRYOPTIC_PKCS11_LIB, KryopticCapabilityProvider};
 
 const SLOT_ID: usize = 1;
+/// Second token (`HSM_SLOT_ID_2`), for the two-slot key distribution tests.
+const SLOT_ID_2: usize = 2;
 const SO_PIN: &str = "87654321";
 const USER_PIN: &str = "12345678";
 
@@ -28,7 +30,9 @@ fn configure_kryoptic_token() -> PathBuf {
     fs::write(
         &conf_path,
         format!(
-            "[[slots]]\nslot = {SLOT_ID}\ndbtype = \"sqlite\"\ndbargs = \"{}\"\n",
+            "[[slots]]\nslot = {SLOT_ID}\ndbtype = \"sqlite\"\ndbargs = \"{}\"\n\n\
+             [[slots]]\nslot = {SLOT_ID_2}\ndbtype = \"sqlite\"\ndbargs = \"{}.2\"\n",
+            db_path.display(),
             db_path.display()
         ),
     )
@@ -78,63 +82,65 @@ fn bootstrap_kryoptic_token(lib_path: &Path) -> Library {
         let rv = init((&raw mut init_args).cast::<c_void>());
         assert_eq!(rv, CKR_OK, "C_Initialize failed with rv {rv}");
 
-        let init_token = functions
-            .C_InitToken
-            .expect("C_InitToken function pointer is null");
-        let mut so_pin = SO_PIN.as_bytes().to_vec();
-        let mut label = *b"Cosmian Kryoptic Token          ";
-        let rv = init_token(
-            CK_SLOT_ID::try_from(SLOT_ID).expect("slot id out of range"),
-            so_pin.as_mut_ptr(),
-            CK_ULONG::try_from(so_pin.len()).expect("SO PIN length out of range"),
-            label.as_mut_ptr(),
-        );
-        assert_eq!(rv, CKR_OK, "C_InitToken failed with rv {rv}");
+        for slot_id in [SLOT_ID, SLOT_ID_2] {
+            let init_token = functions
+                .C_InitToken
+                .expect("C_InitToken function pointer is null");
+            let mut so_pin = SO_PIN.as_bytes().to_vec();
+            let mut label = *b"Cosmian Kryoptic Token          ";
+            let rv = init_token(
+                CK_SLOT_ID::try_from(slot_id).expect("slot id out of range"),
+                so_pin.as_mut_ptr(),
+                CK_ULONG::try_from(so_pin.len()).expect("SO PIN length out of range"),
+                label.as_mut_ptr(),
+            );
+            assert_eq!(rv, CKR_OK, "C_InitToken failed with rv {rv}");
 
-        let open_session = functions
-            .C_OpenSession
-            .expect("C_OpenSession function pointer is null");
-        let mut session_handle: CK_SESSION_HANDLE = 0;
-        let rv = open_session(
-            CK_SLOT_ID::try_from(SLOT_ID).expect("slot id out of range"),
-            CKF_RW_SESSION | CKF_SERIAL_SESSION,
-            ptr::null_mut(),
-            None,
-            &raw mut session_handle,
-        );
-        assert_eq!(rv, CKR_OK, "C_OpenSession (bootstrap) failed with rv {rv}");
+            let open_session = functions
+                .C_OpenSession
+                .expect("C_OpenSession function pointer is null");
+            let mut session_handle: CK_SESSION_HANDLE = 0;
+            let rv = open_session(
+                CK_SLOT_ID::try_from(slot_id).expect("slot id out of range"),
+                CKF_RW_SESSION | CKF_SERIAL_SESSION,
+                ptr::null_mut(),
+                None,
+                &raw mut session_handle,
+            );
+            assert_eq!(rv, CKR_OK, "C_OpenSession (bootstrap) failed with rv {rv}");
 
-        let login = functions.C_Login.expect("C_Login function pointer is null");
-        let rv = login(
-            session_handle,
-            CKU_SO,
-            so_pin.as_mut_ptr(),
-            CK_ULONG::try_from(so_pin.len()).expect("SO PIN length out of range"),
-        );
-        assert_eq!(rv, CKR_OK, "C_Login (SO) failed with rv {rv}");
+            let login = functions.C_Login.expect("C_Login function pointer is null");
+            let rv = login(
+                session_handle,
+                CKU_SO,
+                so_pin.as_mut_ptr(),
+                CK_ULONG::try_from(so_pin.len()).expect("SO PIN length out of range"),
+            );
+            assert_eq!(rv, CKR_OK, "C_Login (SO) failed with rv {rv}");
 
-        let init_pin = functions
-            .C_InitPIN
-            .expect("C_InitPIN function pointer is null");
-        let mut user_pin = USER_PIN.as_bytes().to_vec();
-        let rv = init_pin(
-            session_handle,
-            user_pin.as_mut_ptr(),
-            CK_ULONG::try_from(user_pin.len()).expect("user PIN length out of range"),
-        );
-        assert_eq!(rv, CKR_OK, "C_InitPIN failed with rv {rv}");
+            let init_pin = functions
+                .C_InitPIN
+                .expect("C_InitPIN function pointer is null");
+            let mut user_pin = USER_PIN.as_bytes().to_vec();
+            let rv = init_pin(
+                session_handle,
+                user_pin.as_mut_ptr(),
+                CK_ULONG::try_from(user_pin.len()).expect("user PIN length out of range"),
+            );
+            assert_eq!(rv, CKR_OK, "C_InitPIN failed with rv {rv}");
 
-        let logout = functions
-            .C_Logout
-            .expect("C_Logout function pointer is null");
-        let rv = logout(session_handle);
-        assert_eq!(rv, CKR_OK, "C_Logout failed with rv {rv}");
+            let logout = functions
+                .C_Logout
+                .expect("C_Logout function pointer is null");
+            let rv = logout(session_handle);
+            assert_eq!(rv, CKR_OK, "C_Logout failed with rv {rv}");
 
-        let close_session = functions
-            .C_CloseSession
-            .expect("C_CloseSession function pointer is null");
-        let rv = close_session(session_handle);
-        assert_eq!(rv, CKR_OK, "C_CloseSession (bootstrap) failed with rv {rv}");
+            let close_session = functions
+                .C_CloseSession
+                .expect("C_CloseSession function pointer is null");
+            let rv = close_session(session_handle);
+            assert_eq!(rv, CKR_OK, "C_CloseSession (bootstrap) failed with rv {rv}");
+        }
     }
     library
 }
@@ -211,6 +217,7 @@ fn test_hsm_kryoptic_all() -> HResult<()> {
     shared::check_pkcs11_v3_interface_list_is_populated(&hsm)?;
     shared::check_eddsa_sign_and_verify_round_trip(&hsm, &test_cfg)?;
     shared::check_hkdf_derive(&hsm, &test_cfg)?;
+    shared::hsm_key_distribution(&hsm, &test_cfg)?;
     shared::check_message_based_aes_gcm_round_trip(&hsm, &test_cfg)?;
 
     Ok(())

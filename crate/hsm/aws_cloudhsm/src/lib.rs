@@ -2,7 +2,7 @@
 
 use cosmian_kms_base_hsm::hsm_capabilities::{
     AesCapabilities, AesGcmCapabilities, EcCapabilities, HsmCapabilities, HsmProvider,
-    RsaCapabilities,
+    KeyDistributionCapabilities, RsaCapabilities,
 };
 
 /// Path to the AWS `CloudHSM` `PKCS#11` shared library (AWS `CloudHSM` Client SDK 5).
@@ -46,6 +46,7 @@ impl HsmProvider for AwsCloudHsmCapabilityProvider {
             supports_key_dates: false,
             skip_finalize_on_drop: false,
             max_concurrent_sessions: 128,
+            key_distribution: KeyDistributionCapabilities::default(),
         }
     }
 }

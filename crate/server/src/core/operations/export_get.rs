@@ -138,6 +138,24 @@ pub(crate) fn check_extractable_and_sensitive(
     Ok(())
 }
 
+/// An `hsm-bound` object (an HSM-derived key wrapped under a distribution KEK) leaves the KMS
+/// only as stored: that wrapped file is the distribution artifact. Opening or re-wrapping it
+/// would put its plaintext in KMS memory.
+fn check_hsm_bound(owm: &ObjectWithMetadata, request: &Export, vendor_id: &str) -> KResult<()> {
+    if owm.attributes().is_hsm_bound(vendor_id)
+        && (request.key_wrapping_specification.is_some()
+            || request.key_wrap_type == Some(KeyWrapType::NotWrapped))
+    {
+        return Err(KmsError::NotSupported(format!(
+            "object {} is hsm-bound: it cannot be exported unwrapped or re-wrapped, only as \
+             stored; it can only be unwrapped inside an HSM (Import with an hsm:: unique \
+             identifier)",
+            owm.id()
+        )));
+    }
+    Ok(())
+}
+
 /// Export an object
 ///
 /// This function is used by the KMIP Export and Get operations
@@ -179,7 +197,15 @@ pub(crate) async fn export_get_with_protocol_version(
     // Log basic object metadata before any processing
     trace!(target: "kmip", "retrieved object uid={} type={:?} state={:?} key_fmt={:?}",
         owm.id(), owm.object().object_type(), owm.state(), owm.object().key_block().ok().map(|kb| kb.key_format_type));
-    check_extractable_and_sensitive(&owm, &request.key_wrapping_specification, false)?;
+    check_hsm_bound(&owm, &request, kms.vendor_id())?;
+    // An `hsm-bound` key is Sensitive and not Extractable (its plaintext never leaves the HSM), yet
+    // its stored, KEK-wrapped file is the distribution artifact: `check_hsm_bound` restricted the
+    // request to that file. The marker is client-settable on Import/Register/Create, so the
+    // exemption holds only for an object actually stored wrapped; a plaintext one gets the full
+    // check.
+    if !(owm.attributes().is_hsm_bound(kms.vendor_id()) && owm.object().is_wrapped()) {
+        check_extractable_and_sensitive(&owm, &request.key_wrapping_specification, false)?;
+    }
 
     // Revoked (Deactivated / Compromised) objects must NOT be accessible via Get (without
     // allow_revoked). The client uses Export with allow_revoked=true when retrieval of a revoked

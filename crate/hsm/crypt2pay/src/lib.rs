@@ -3,7 +3,7 @@ use cosmian_kms_base_hsm::{
     BaseHsm,
     hsm_capabilities::{
         AesCapabilities, AesGcmCapabilities, EcCapabilities, HsmCapabilities, HsmProvider,
-        RsaCapabilities,
+        KeyDistributionCapabilities, RsaCapabilities,
     },
 };
 
@@ -44,6 +44,7 @@ impl HsmProvider for Crypt2payCapabilityProvider {
             supports_key_dates: false,
             skip_finalize_on_drop: true,
             max_concurrent_sessions: 128,
+            key_distribution: KeyDistributionCapabilities::default(),
         }
     }
 }
