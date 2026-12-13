@@ -12,7 +12,10 @@ use cosmian_kms_client::{
     },
 };
 
-use crate::{actions::console, error::result::KmsCliResult};
+use crate::{
+    actions::console,
+    error::{KmsCliError, result::KmsCliResult},
+};
 
 /// Import a secret data or a key in the KMS.
 ///
@@ -82,6 +85,13 @@ pub struct ImportSecretDataOrKeyAction {
     #[clap(long)]
     pub(crate) key_usage: Option<Vec<KeyUsage>>,
 
+    /// For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier
+    /// starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM.
+    /// It replaces the wrapping key named by the file, which is the key of the HSM that wrapped
+    /// the key and is usually not the same identifier on the target.
+    #[clap(long = "unwrapping-key-id", requires = "unwrap")]
+    pub(crate) unwrapping_key_id: Option<String>,
+
     /// The key encryption key (KEK) used to wrap this imported key with.
     /// If the wrapping key is:
     /// - A symmetric key, AES-GCM will be used,
@@ -132,6 +142,22 @@ impl ImportSecretDataOrKeyAction {
             },
             self.wrapping_key_id.as_ref(),
         )?;
+        let mut object = object;
+        if let Some(unwrapping_key_id) = &self.unwrapping_key_id {
+            let wrapping_data = object
+                .key_block_mut()?
+                .key_wrapping_data
+                .as_mut()
+                .and_then(|data| data.encryption_key_information.as_mut())
+                .ok_or_else(|| {
+                    KmsCliError::Default(
+                        "--unwrapping-key-id requires a key wrapped by an encryption key"
+                            .to_owned(),
+                    )
+                })?;
+            wrapping_data.unique_identifier =
+                UniqueIdentifier::TextString(unwrapping_key_id.clone());
+        }
         let object_type: ObjectType = object.object_type();
 
         // import the key

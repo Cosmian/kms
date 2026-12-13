@@ -8,8 +8,9 @@ use cosmian_kms_client::{
             create_symmetric_key_kmip_object, import_object_request, symmetric_key_create_request,
         },
     },
-    reexport::cosmian_kms_client_utils::create_utils::{
-        SymmetricAlgorithm, prepare_sym_key_elements,
+    reexport::cosmian_kms_client_utils::{
+        create_utils::{SymmetricAlgorithm, prepare_sym_key_elements},
+        import_utils::{KeyUsage, build_usage_mask_from_key_usage},
     },
 };
 
@@ -68,6 +69,14 @@ pub struct CreateKeyAction {
     /// omitting it or `--sensitive false` leaves it exportable, including on an HSM.
     #[clap(long = "sensitive", num_args = 0..=1, default_missing_value = "true")]
     pub sensitive: Option<bool>,
+
+    /// The cryptographic operations the key is allowed to perform; repeat the option to
+    /// combine several (for example `--key-usage derive-key`). The default is the usage of
+    /// the algorithm. A key created with `derive-key` only is a master key for `ckms derive-key
+    /// --derivation-method nist800-108-c` when it is created in an HSM.
+    /// Not available with `--bytes-b64`.
+    #[clap(long = "key-usage", conflicts_with = "wrap_key_b64")]
+    pub key_usage: Option<Vec<KeyUsage>>,
 
     /// The key encryption key (KEK) used to wrap this new key with.
     /// If the wrapping key is:
@@ -148,6 +157,13 @@ impl CreateKeyAction {
             )?;
             if self.sensitive == Some(false) {
                 create_key_request.attributes.sensitive = Some(false);
+            }
+            if let Some(mask) = self
+                .key_usage
+                .as_deref()
+                .and_then(build_usage_mask_from_key_usage)
+            {
+                create_key_request.attributes.cryptographic_usage_mask = Some(mask);
             }
             self.validity_dates
                 .apply(&mut create_key_request.attributes)?;

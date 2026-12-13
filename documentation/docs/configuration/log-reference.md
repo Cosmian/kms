@@ -850,6 +850,8 @@ Crate path: `crate/server`
 | `trace` | `SetAttribute: writing a {days}-day rotation schedule on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `days`, `id` | - |
 | `warn` | `Locate: failed to persist transition of object {uid} to {target}: {e}` | `src/core/operations/locate.rs` | `uid`, `target`, `e` | - |
 | `warn` | `Azure EKM: failed to stamp {AZURE_EKM_SYSTEM_TAG} on '{key_name}': {e}` | `src/routes/azure_ekm/mod.rs` | `AZURE_EKM_SYSTEM_TAG`, `key_name`, `e` | - |
+| `debug` | `DeriveKey NIST800-108-C stored {uid}` | `src/core/operations/derive_key_hsm.rs` | `uid`: stored wrapped derived key | Logs no key material: the key is stored wrapped under the distribution KEK |
+| `debug` | `Imported the wrapped key into the HSM as {uid}` | `src/core/operations/import_hsm.rs` | `uid`: `hsm::` identifier of the new token key | Logs no key material: the unwrap ran inside the HSM |
 | `warn` | `[expiry-alert-cron] Failed to build runtime: {e}` | `src/cron.rs` | `e` | - |
 | `warn` | `[expiry-alert] Cannot parse certificate {uid}: {e}` | `src/cron.rs` | `uid`, `e` | - |
 | `warn` | `[expiry-alert] Failed to list objects: {e}` | `src/cron.rs` | `e` | - |
@@ -1228,6 +1230,7 @@ Crate path: `crate/hsm/base_hsm`
 | `debug` | `PKCS#11 v3 message AES-GCM unsupported; using classic AES-GCM: {reason}` | `src/session/session_impl.rs` | `reason` | - |
 | `warn` | `could not hide OPENSSL_CONF from msvcrt-based PKCS#11 libraries: {e}` | `src/hsm_lib.rs` | `e` | - |
 | `warn` | `{e}` | `src/slots.rs` | `e` | - |
+| `warn` | `Failed to destroy a temporary HSM session object: {e}` | `src/session/sp800_108.rs` | `e`: PKCS#11 error | The derived session object may stay on the HSM until the session closes |
 
 ---
 

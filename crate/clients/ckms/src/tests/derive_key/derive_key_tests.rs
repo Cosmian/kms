@@ -26,7 +26,8 @@ use crate::{
     error::{CosmianError, result::CosmianResult},
     tests::{
         secret_data::create_secret::create_secret_data,
-        utils::{ckms_bin, recover_cmd_logs},
+        symmetric::create_key::create_symmetric_key,
+        utils::{ckms_bin, recover_cmd_logs, run_ckms, run_ckms_expect_error},
     },
 };
 
@@ -192,6 +193,9 @@ pub(crate) async fn test_derive_symmetric_key_pbkdf2() -> CosmianResult<()> {
             cryptographic_length: 256,
             derived_key_id: Some("test-derived-symmetric-pbkdf2".to_owned()),
             info: None,
+            counter: None,
+            label: None,
+            wrapping_key_id: None,
         },
     )?;
 
@@ -236,6 +240,9 @@ pub(crate) async fn test_derive_symmetric_key_hkdf() -> CosmianResult<()> {
             cryptographic_length: 512,
             derived_key_id: Some("test-derived-symmetric-hkdf".to_owned()),
             info: None,
+            counter: None,
+            label: None,
+            wrapping_key_id: None,
         },
     )?;
 
@@ -283,6 +290,9 @@ pub(crate) async fn test_derive_symmetric_key_different_lengths() -> CosmianResu
                 cryptographic_length: length,
                 derived_key_id: Some(format!("test-derived-symmetric-{length}-bits")),
                 info: None,
+                counter: None,
+                label: None,
+                wrapping_key_id: None,
             },
         )?;
 
@@ -333,6 +343,9 @@ pub(crate) async fn test_derive_from_secret_data() -> CosmianResult<()> {
             cryptographic_length: 256,
             derived_key_id: Some("test-derived-from-secret".to_owned()),
             info: None,
+            counter: None,
+            label: None,
+            wrapping_key_id: None,
         },
     )?;
 
@@ -385,6 +398,9 @@ pub(crate) async fn test_derive_key_different_algorithms() -> CosmianResult<()> 
                 cryptographic_length: 256,
                 derived_key_id: Some(format!("test-derived-{method}-{digest:?}")),
                 info: None,
+                counter: None,
+                label: None,
+                wrapping_key_id: None,
             },
         )?;
 
@@ -423,6 +439,9 @@ pub(crate) async fn test_derive_key_from_password() -> CosmianResult<()> {
             cryptographic_length: 256,
             derived_key_id: Some("test-derived-from-password".to_owned()),
             info: None,
+            counter: None,
+            label: None,
+            wrapping_key_id: None,
         },
     )?;
 
@@ -460,6 +479,9 @@ pub(crate) async fn test_derive_key_from_unicode_password() -> CosmianResult<()>
             cryptographic_length: 384,
             derived_key_id: Some("test-derived-from-unicode-password".to_owned()),
             info: None,
+            counter: None,
+            label: None,
+            wrapping_key_id: None,
         },
     )?;
 
@@ -504,6 +526,9 @@ pub(crate) async fn test_derive_key_x25519() -> CosmianResult<()> {
             cryptographic_length: 256,
             derived_key_id: Some("test-derived-x25519-shared-secret".to_owned()),
             info: None,
+            counter: None,
+            label: None,
+            wrapping_key_id: None,
         },
     )?;
 
@@ -533,5 +558,158 @@ pub(crate) async fn test_derive_key_x25519() -> CosmianResult<()> {
         "unexpected error: {stderr}"
     );
 
+    Ok(())
+}
+
+/// Run `ckms derive-key --derivation-method nist800-108-c` and return the error message.
+fn nist800_108c_error(cli_conf_path: &str, extra_args: &[&str]) -> CosmianResult<String> {
+    let mut args = vec!["derive-key", "--derivation-method", "nist800-108-c"];
+    args.extend_from_slice(extra_args);
+    run_ckms_expect_error(cli_conf_path, &args)
+}
+
+#[tokio::test]
+pub(crate) async fn test_derive_nist800_108c_argument_errors() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+
+    let err = nist800_108c_error(
+        &conf,
+        &["--counter", "1", "--wrapping-key-id", "hsm::a::1::k"],
+    )?;
+    assert!(err.contains("--key-id"), "{err}");
+
+    let err = nist800_108c_error(
+        &conf,
+        &[
+            "--key-id",
+            "hsm::a::1::mk",
+            "--wrapping-key-id",
+            "hsm::a::1::k",
+        ],
+    )?;
+    assert!(err.contains("--counter"), "{err}");
+
+    let err = nist800_108c_error(&conf, &["--key-id", "hsm::a::1::mk", "--counter", "1"])?;
+    assert!(err.contains("--wrapping-key-id"), "{err}");
+
+    // the counter is a 32-bit unsigned integer
+    let err = nist800_108c_error(
+        &conf,
+        &[
+            "--key-id",
+            "hsm::a::1::mk",
+            "--counter",
+            "4294967296",
+            "--wrapping-key-id",
+            "hsm::a::1::k",
+        ],
+    )?;
+    assert!(err.contains("--counter"), "{err}");
+
+    // at most 64 bytes of label
+    let long_label = "x".repeat(65);
+    let err = nist800_108c_error(
+        &conf,
+        &[
+            "--key-id",
+            "hsm::a::1::mk",
+            "--counter",
+            "1",
+            "--label",
+            &long_label,
+            "--wrapping-key-id",
+            "hsm::a::1::k",
+        ],
+    )?;
+    assert!(err.contains("label"), "{err}");
+    Ok(())
+}
+
+#[tokio::test]
+pub(crate) async fn test_derive_nist800_108c_refuses_database_base_key() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let kms_client = ctx.get_owner_client();
+    let conf = owner_config(ctx);
+    let base_key_id = create_derivable_symmetric_key_with_client(&kms_client, vec![], None).await?;
+
+    let err = nist800_108c_error(
+        &conf,
+        &[
+            "--key-id",
+            &base_key_id,
+            "--counter",
+            "42",
+            "--label",
+            "payments",
+            "--wrapping-key-id",
+            "hsm::a::1::k",
+        ],
+    )?;
+    assert!(err.contains("only supported for HSM base keys"), "{err}");
+    Ok(())
+}
+
+#[tokio::test]
+pub(crate) async fn test_sym_key_create_key_usage() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let derive = |key_id: &str| {
+        run_ckms(
+            &conf,
+            &[
+                "derive-key",
+                "--key-id",
+                key_id,
+                "--salt",
+                "0123456789abcdef",
+            ],
+        )
+    };
+
+    // a key restricted to `derive-key` can be derived from...
+    let derivable = create_symmetric_key(&conf, &["--key-usage", "derive-key"])?;
+    derive(&derivable)?;
+    // ...a key restricted to `encrypt` cannot
+    let encrypt_only = create_symmetric_key(&conf, &["--key-usage", "encrypt"])?;
+    derive(&encrypt_only).unwrap_err();
+
+    // the usage cannot be set on a key whose bytes are supplied
+    let err = run_ckms_expect_error(
+        &conf,
+        &[
+            "sym",
+            "keys",
+            "create",
+            "--key-usage",
+            "derive-key",
+            "--bytes-b64",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        ],
+    )?;
+    assert!(err.contains("--bytes-b64"), "{err}");
+    Ok(())
+}
+
+#[tokio::test]
+pub(crate) async fn test_import_unwrapping_key_id_requires_unwrap() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let err = run_ckms_expect_error(
+        &conf,
+        &[
+            "sym",
+            "keys",
+            "import",
+            "--unwrapping-key-id",
+            "hsm::a::1::k",
+            "key.json",
+        ],
+    )?;
+    assert!(err.contains("--unwrap"), "{err}");
     Ok(())
 }

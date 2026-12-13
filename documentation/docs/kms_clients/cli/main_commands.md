@@ -1016,6 +1016,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
 
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
+
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
 
@@ -1512,6 +1514,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
 
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
+
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
 
@@ -1872,6 +1876,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -2311,6 +2317,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -3029,7 +3037,7 @@ Possible values:  `"true", "false"`
 
 `--peer-public-key-id <PEER_PUBLIC_KEY_ID>` The unique identifier of the peer's X25519 public key. Required (and only used) with --x25519
 
-`--derivation-method [-m] <DERIVATION_METHOD>` The derivation method to use (PBKDF2 or HKDF). Ignored with --x25519
+`--derivation-method [-m] <DERIVATION_METHOD>` The derivation method to use: PBKDF2, HKDF or NIST800-108-C. Ignored with --x25519. NIST800-108-C (NIST SP 800-108 counter mode) runs inside an HSM: --key-id is the HSM master key (`hsm::<model>::<slot>::<id>`), and --counter and --wrapping-key-id are required. The derived key is returned wrapped by the distribution key and cannot be used in the KMS
 
 `--salt [-s] <SALT>` Salt for key derivation (in hex format). Required unless --x25519 is used
 
@@ -3050,6 +3058,12 @@ Possible values:  `"chacha20", "aes", "sha3", "shake"` [default: `"aes"`]
 `--length [-l] <CRYPTOGRAPHIC_LENGTH>` Length of the derived key in bits
 
 `--derived-key-id <DERIVED_KEY_ID>` Optional unique identifier for the derived key
+
+`--counter <COUNTER>` NIST800-108-C only: the operator counter of the derived key (0 to 4294967295). Two derivations with the same master key generation, label, counter, length and wrapping key give the same key, so the KMS refuses a second one
+
+`--label <LABEL>` NIST800-108-C only: the label of the derived key, UTF-8, at most 64 bytes, no NUL byte. Empty by default
+
+`--wrapping-key-id <WRAPPING_KEY_ID>` NIST800-108-C only: the distribution key that wraps the derived key, on the same HSM slot as the master key (`hsm::<model>::<slot>::<id>`)
 
 
 
@@ -3270,6 +3284,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
@@ -4618,6 +4634,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
 
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
+
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
 
@@ -5044,6 +5062,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
 
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
+
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
 
@@ -5384,6 +5404,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
 
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
+
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:
 
@@ -5579,6 +5601,10 @@ Possible values:  `"chacha20", "aes", "sha3", "shake"` [default: `"aes"`]
 
 Possible values:  `"true", "false"`
 
+`--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform; repeat the option to combine several (for example `--key-usage derive-key`). The default is the usage of the algorithm. A key created with `derive-key` only is a master key for `ckms derive-key --derivation-method nist800-108-c` when it is created in an HSM. Not available with `--bytes-b64`
+
+Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this new key with.
 If the wrapping key is:
 
@@ -5755,6 +5781,8 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--key-usage <KEY_USAGE>` The cryptographic operations the key is allowed to perform
 
 Possible values:  `"sign", "verify", "encrypt", "decrypt", "wrap-key", "unwrap-key", "mac-generate", "mac-verify", "derive-key", "key-agreement", "certificate-sign", "crl-sign", "authenticate", "unrestricted"`
+
+`--unwrapping-key-id <UNWRAPPING_KEY_ID>` For a wrapped JSON TTLV key imported with `--unwrap` into an HSM (a unique identifier starting with `hsm::`): the unique identifier of the unwrapping key on the target HSM. It replaces the wrapping key named by the file, which is the key of the HSM that wrapped the key and is usually not the same identifier on the target
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this imported key with.
 If the wrapping key is:

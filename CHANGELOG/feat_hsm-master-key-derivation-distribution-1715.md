@@ -7,6 +7,11 @@
 - HSM AES keys created with the `DeriveKey` usage mask (and no other) are derive-only master keys.
 - HSM models declare their support in `HsmCapabilities::key_distribution`; a model without key-template support refuses these operations. Kryoptic stores no templates, so on it only the KMS-side guarantee level applies.
 
+### CLI
+- `ckms derive-key --derivation-method nist800-108-c --key-id hsm::<model>::<slot>::<id> --counter <n> [--label <text>] --wrapping-key-id <hsm key>` derives a key in the HSM and stores it wrapped.
+- `ckms sym keys create --key-usage <usage>` (repeatable) sets the usage of the generated key, for example `derive-key` for an HSM master key.
+- `ckms sym keys import --unwrap --unwrapping-key-id <hsm key>` imports a wrapped key into an `hsm::` unique identifier, replacing the wrapping key named in the file by the key on the target HSM.
+
 ### Guards
 - The KMS never opens an `hsm-bound` key, nor any key wrapped under a distribution KEK: Decrypt, unwrapped Export/Get, unwrapped database Import and software Re-Key are refused.
 

@@ -44,6 +44,7 @@ impl ImportKekAction {
             tags: vec!["azure".to_owned(), format!("kid:{}", self.kid)],
             key_usage: Some(vec![KeyUsage::WrapKey, KeyUsage::Encrypt]),
             wrapping_key_id: None,
+            unwrapping_key_id: None,
         };
 
         Box::pin(import_action.run(kms_client)).await
