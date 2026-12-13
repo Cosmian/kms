@@ -12,6 +12,7 @@ mod import_export_encodings;
 mod import_export_wrapping;
 #[cfg(not(target_os = "windows"))]
 mod locate;
+mod locate_attributes;
 mod revoke;
 #[cfg(feature = "non-fips")]
 mod wrap_unwrap;

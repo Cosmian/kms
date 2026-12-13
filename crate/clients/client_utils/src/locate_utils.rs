@@ -1,8 +1,10 @@
 use cosmian_kmip::kmip_2_1::{
     kmip_attributes::Attributes,
     kmip_objects::ObjectType,
-    kmip_operations::Locate,
-    kmip_types::{CryptographicAlgorithm, KeyFormatType, LinkType, LinkedObjectIdentifier},
+    kmip_operations::{Locate, LocateDateRange},
+    kmip_types::{
+        CryptographicAlgorithm, KeyFormatType, LinkType, LinkedObjectIdentifier, VendorAttribute,
+    },
 };
 
 use crate::error::UtilsError;
@@ -18,6 +20,10 @@ pub struct LocateCriteria {
     pub key_format_type: Option<KeyFormatType>,
     /// KMIP object type
     pub object_type: Option<ObjectType>,
+    /// Custom (Vendor) Attributes the objects must all carry
+    pub vendor_attributes: Vec<VendorAttribute>,
+    /// Inclusive ranges the objects' Date attributes must fall in
+    pub date_ranges: Vec<LocateDateRange>,
 }
 
 /// Identifiers of linked objects (certificate, private key, public key) used
@@ -74,8 +80,12 @@ pub fn build_locate_request(
     if let Some(tags) = tags {
         attributes.set_tags(vendor_id, tags)?;
     }
+    for vendor_attribute in &criteria.vendor_attributes {
+        attributes.add_vendor_attribute(vendor_attribute.clone());
+    }
     Ok(Locate {
         attributes,
+        date_ranges: criteria.date_ranges.clone(),
         ..Default::default()
     })
 }

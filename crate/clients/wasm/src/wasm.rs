@@ -865,6 +865,7 @@ pub fn locate_ttlv_request(options: JsValue) -> Result<JsValue, JsValue> {
             cryptographic_length,
             key_format_type,
             object_type,
+            ..LocateCriteria::default()
         },
         &ObjectLinkIds {
             certificate_id,

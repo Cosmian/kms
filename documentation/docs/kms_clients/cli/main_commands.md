@@ -4114,6 +4114,17 @@ To specify multiple tags, use the option multiple times.
 
 `--certificate-id [-c] <CERTIFICATE_ID>` Locate an object which has a link to this certificate key id
 
+`--vendor-attribute <VENDOR:NAME=HEX>` Locate objects carrying this custom (vendor) attribute, as `VENDOR:NAME=HEX`
+where `HEX` is the hex-encoded attribute value (the format of `ckms attributes set`).
+To require several attributes, use the option multiple times:
+every attribute must match.
+
+`--date-range <NAME=START..END>` Locate objects whose Date attribute is in an inclusive range, as `NAME=START..END`
+where the bounds are Unix timestamps in seconds.
+`NAME` is a KMIP Date attribute, e.g. `ActivationDate`, `InitialDate`, `DeactivationDate`,
+`LastChangeDate` or `RotateDate` (case insensitive).
+To restrict several dates, use the option multiple times.
+
 
 
 ---
