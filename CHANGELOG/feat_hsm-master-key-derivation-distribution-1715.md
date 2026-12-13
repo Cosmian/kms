@@ -22,6 +22,9 @@
 
 ### Guards
 - The KMS never opens an `hsm-bound` key, nor any key wrapped under a distribution KEK: Decrypt, unwrapped Export/Get, unwrapped database Import and software Re-Key are refused.
+- Destroy of an HSM key that still wraps objects stored in the KMS database is refused (permission denied), for every owner of those objects.
+- A derived key can be derived into a database identifier only: an `hsm::` identifier in the Derive Key request is refused. The default unwrap types never apply to an `hsm-bound` key. A master key explicitly marked non-sensitive is refused.
+- Scheduled rotation of a derived key works: a zero Offset is accepted.
 
 ## Build
 - `mise run test:hsm:kryoptic` configures and initialises a second Kryoptic token (`HSM_SLOT_ID_2`) for the two-slot key distribution test.

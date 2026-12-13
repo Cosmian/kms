@@ -501,7 +501,7 @@ pub(super) async fn test_hsm_key_distribution() -> KResult<()> {
     // 6c. Offset and attributes cannot be honoured on a derived key: refused, not dropped
     kms.rekey(
         ReKey {
-            unique_identifier: Some(UniqueIdentifier::TextString(renewed_again)),
+            unique_identifier: Some(UniqueIdentifier::TextString(renewed_again.clone())),
             offset: Some(3600),
             ..ReKey::default()
         },
@@ -509,6 +509,17 @@ pub(super) async fn test_hsm_key_distribution() -> KResult<()> {
     )
     .await
     .expect_err("an Offset on an hsm-bound Re-Key must be refused");
+
+    // 6d. a zero Offset is what scheduled rotation sends: it derives the next counter
+    kms.rekey(
+        ReKey {
+            unique_identifier: Some(UniqueIdentifier::TextString(renewed_again.clone())),
+            offset: Some(0),
+            ..ReKey::default()
+        },
+        &user,
+    )
+    .await?;
 
     // 7. a database base key has no software SP 800-108 path
     let err = kms
@@ -519,5 +530,22 @@ pub(super) async fn test_hsm_key_distribution() -> KResult<()> {
         .await
         .expect_err("NIST800-108-C needs an HSM base key");
     assert!(err.to_string().contains("only supported for HSM base keys"));
+
+    // 8. the derived key is stored in the database: an hsm:: identifier would be routed to the
+    // HSM, which would create an unrelated random key
+    let err = kms
+        .derive_key(
+            derive_request(
+                &mk_uid,
+                &kek_uid,
+                b"payments",
+                9000,
+                Some(&format!("hsm::kryoptic::0::dk-{run}")),
+            )?,
+            &user,
+        )
+        .await
+        .expect_err("an hsm:: identifier for the derived key must be refused");
+    assert!(err.to_string().contains("hsm:: identifier"), "{err}");
     Ok(())
 }

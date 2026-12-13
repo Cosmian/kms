@@ -101,6 +101,15 @@ impl RekeyOperation for SqlSymmetricRekeyer {
             .await?;
 
         if owm.attributes().is_hsm_bound(kms.vendor_id()) {
+            // Refused before the HSM derivation of `generate_replacement`. A zero Offset is what
+            // scheduled rotation sends when no Rotate Offset is set.
+            if self.offset.is_some_and(|offset| offset != 0) || self.attributes.is_some() {
+                return Err(crate::error::KmsError::InvalidRequest(
+                    "Re-Key of an hsm-bound key derives the next counter and accepts no Offset \
+                     or attributes"
+                        .to_owned(),
+                ));
+            }
             check_rederivable(kms, owm.object(), owm.attributes())?;
         }
 
@@ -149,15 +158,7 @@ impl RekeyOperation for SqlSymmetricRekeyer {
         let [replacement] = replacements;
 
         if candidate.owm.attributes().is_hsm_bound(kms.vendor_id()) {
-            // The replacement is derived Active, with the lifecycle of a fresh derivation: an
-            // Offset or new attributes cannot be honoured, so refuse them rather than drop them.
-            if self.offset.is_some() || self.attributes.is_some() {
-                return Err(crate::error::KmsError::InvalidRequest(
-                    "Re-Key of an hsm-bound key derives the next counter and accepts no Offset \
-                     or attributes"
-                        .to_owned(),
-                ));
-            }
+            // The replacement is derived Active, with the lifecycle of a fresh derivation.
             let old = candidate.owm.attributes();
             let attributes = &mut replacement.attributes;
             attributes.unique_identifier =

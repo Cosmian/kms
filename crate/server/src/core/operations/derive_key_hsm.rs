@@ -168,6 +168,16 @@ pub(crate) async fn derive_key_nist800_108c(
     }
 
     let uid = requested_derived_object_id(&request.attributes);
+    // An `hsm::` identifier would route the create to the HSM, which would ignore the wrapped
+    // blob and generate an unrelated random key: the derived key is stored in the database.
+    if ObjectHandle::from(uid.as_str()).is_hsm() {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            "DeriveKey: the derived key is stored in the database; its identifier cannot be an \
+             hsm:: identifier (import it into an HSM instead)"
+                .to_owned()
+        ));
+    }
     let mut derived = derive_hsm_bound_key(
         kms,
         user,
@@ -227,6 +237,13 @@ async fn check_master_key(kms: &KMS, user: &UserId, base_uid: &str) -> KResult<(
         kms_bail!(KmsError::Kmip21Error(
             ErrorReason::Object_Not_Found,
             format!("object not found for identifier {base_uid}")
+        ));
+    }
+    // Level 1 of the guarantees: the master key bytes must stay unreadable from the HSM.
+    if base.attributes().sensitive == Some(false) {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Object_Type,
+            "DeriveKey: the NIST800-108-C master key must be sensitive".to_owned()
         ));
     }
     base.check_process_window()?;

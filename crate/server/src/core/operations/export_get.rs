@@ -1213,6 +1213,8 @@ async fn unwrap_if_requested(
     if key_wrap_type.is_none()
         && let Some(defaults) = &kms.params.default_unwrap_types
         && defaults.contains(&object_type)
+        // An hsm-bound object can only be unwrapped inside an HSM: the default never applies.
+        && !object_with_metadata.attributes().is_hsm_bound(kms.vendor_id())
     {
         key_wrap_type = Some(KeyWrapType::NotWrapped);
         debug!("Setting key_wrap_type to NotWrapped due to default_unwrap_types");
