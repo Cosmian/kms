@@ -67,12 +67,21 @@ database and is not part of this replication.
 | Table (PostgreSQL) | Replicated by Spock | Why |
 | ------------------ | ------------------- | --- |
 | `objects`, `tags`, `read_access`, `parameters` | Yes | Object store, last-update-wins |
+| `object_attributes` | Yes | Locate index derived from the object, rows keyed by object UID; added in this release, see the upgrade step below |
 | `object_state_events`, `object_state_event_tombstones` | Yes | Insert-only lifecycle log (see [Object-state conflict merge](#object-state-conflict-merge)) |
 | `crypto_officer_activations`, `crls` | Yes | Written by the leader region, read by every region |
 | `gcm_invocations` | Yes, with delta-apply | The AES-GCM counts of the regions add up |
 | `ui_session_revocations` | Yes | A Web UI logout is honored by every region |
 | `derivation_reservations` | Yes | A NIST800-108-C derivation made in one region is refused in the others |
 | `cluster_nodes` | **No** | Heartbeats and elected leader are per region |
+
+**Existing deployments.** `repset_add_all_tables` ran when the replication was set up, so `object_attributes`, created by the first start of this release, is not replicated until you run, on every node:
+
+```sql
+SELECT spock.repset_add_table('default', 'object_attributes');
+```
+
+Until then `mr_guard_replication_set_complete` fails and a Locate on custom attributes does not see the objects created in the other regions. Replication is asynchronous: an object just created in another region may not be found by its custom attributes for the replication lag.
 
 `kms_migration_lock` and `kms_cron_locks` exist on MySQL only. The full list and the purpose of each table is in
 [Database tables](tables.md).

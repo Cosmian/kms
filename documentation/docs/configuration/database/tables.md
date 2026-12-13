@@ -181,6 +181,12 @@ The table is created, and rebuilt for the objects whose `_version` row is missin
 
 **Downgrade.** SAFE. A previous KMS ignores the table; objects it writes or updates have no current `_version` row and are reindexed at the next start of this release.
 
+**Replication.** Derived data written in the same transaction as the object, read by every instance that locates objects.
+*Cluster (several KMS instances on one database):* shared, nothing is kept in process memory.
+*PostgreSQL multi-region (Spock):* replicated with the other `public` tables, as insert and delete of rows keyed by object UID. An object created in one region is found by its custom attributes in the others once its rows have replicated (asynchronous lag). Two regions that update the same object while partitioned each replace the index rows of that object: the object row is last-update-wins, but the index rows of both updates can remain until the object is next updated, so a Locate on a value of the losing update can return the object in the meantime. The primary key gives `REPLICA IDENTITY DEFAULT`. On a deployment wired before this release, run `SELECT spock.repset_add_table('default', 'object_attributes');` on every node (see [Which tables are replicated](multi_region.md#which-tables-are-replicated)).
+*MySQL / Galera:* replicated synchronously like every InnoDB table with a primary key.
+*Redis with Findex:* there is no table; the same leaves are Findex keywords (`attr::` prefix) in the shared Redis database, indexed in the same write as the object.
+
 ## parameters
 
 A generic key/value store used internally by the KMS for database metadata.

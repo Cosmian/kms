@@ -1212,6 +1212,33 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         }
     }
 
+    // S11: `object_attributes` replicates, so Locate on a custom attribute finds an object
+    // written in the other region, and two objects created concurrently while partitioned are
+    // both found everywhere.
+    let value = Uuid::new_v4().to_string();
+    let uid = locate_index_test::create_with_custom_attribute(&pg1, &value).await?;
+    sync_both(&pg1, &pg2).await?;
+    if locate_index_test::locate_by_custom_attribute(&pg2, &value).await? != HashSet::from([uid]) {
+        return Err(DbError::ServerError(
+            "S11: object_attributes was not replicated".to_owned(),
+        ));
+    }
+    let value = Uuid::new_v4().to_string();
+    set_replication(&pg1, &pg2, false).await?;
+    let a = locate_index_test::create_with_custom_attribute(&pg1, &value).await?;
+    let b = locate_index_test::create_with_custom_attribute(&pg2, &value).await?;
+    set_replication(&pg1, &pg2, true).await?;
+    sync_both(&pg1, &pg2).await?;
+    for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+        if locate_index_test::locate_by_custom_attribute(pg, &value).await?
+            != HashSet::from([a.clone(), b.clone()])
+        {
+            return Err(DbError::ServerError(format!(
+                "S11 {name}: concurrent objects with one custom attribute value were not both found"
+            )));
+        }
+    }
+
     // Grants: whole-row last-update-wins is the accepted contract; the nodes must agree and
     // the row is either gone or holds both operations.
     let uid = new_object(false).await?;
@@ -1534,6 +1561,22 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
         return Err(DbError::ServerError(format!(
             "read_access did not converge: my1={perm1:?}, my2={perm2:?}"
         )));
+    }
+
+    // G10: `object_attributes` replicates synchronously: an object written on one node is found
+    // by its custom attribute on the other, and objects created concurrently on both are all found.
+    let value = Uuid::new_v4().to_string();
+    let (a, b) = tokio::join!(
+        locate_index_test::create_with_custom_attribute(&my1, &value),
+        locate_index_test::create_with_custom_attribute(&my2, &value)
+    );
+    let both = HashSet::from([a?, b?]);
+    for (name, my) in [("my1", &my1), ("my2", &my2)] {
+        if locate_index_test::locate_by_custom_attribute(my, &value).await? != both {
+            return Err(DbError::ServerError(format!(
+                "G10 {name}: object_attributes did not replicate"
+            )));
+        }
     }
 
     // G9: scheduled jobs are mutually exclusive across the two Galera nodes.

@@ -91,6 +91,33 @@ async fn locate<DB: ObjectsStore>(
         .collect())
 }
 
+/// Create an object carrying the custom attribute `acme:replicated = value` (multi-region tests).
+pub(super) async fn create_with_custom_attribute<DB: ObjectsStore>(
+    db: &DB,
+    value: &str,
+) -> DbResult<String> {
+    create(
+        db,
+        &UserId::from("replication-owner"),
+        vendor_filter(vec![vendor("replicated", text(value))]),
+    )
+    .await
+}
+
+/// Objects found by `acme:replicated = value` (multi-region tests).
+pub(super) async fn locate_by_custom_attribute<DB: ObjectsStore>(
+    db: &DB,
+    value: &str,
+) -> DbResult<HashSet<String>> {
+    locate(
+        db,
+        &UserId::from("replication-owner"),
+        &vendor_filter(vec![vendor("replicated", text(value))]),
+        vec![],
+    )
+    .await
+}
+
 fn set<const N: usize>(uids: [&String; N]) -> HashSet<String> {
     uids.into_iter().cloned().collect()
 }

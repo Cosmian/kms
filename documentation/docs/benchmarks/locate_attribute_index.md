@@ -70,7 +70,7 @@ filtered by the caller after fetching up to the limit of rows. With the index, t
 | type_algo_len | 1000 | 162 | 101 | 1.6x |
 | name_exact | 1 | 30.29 | 1.10 | 27.5x |
 | object_group | 100 | 23.42 | 3.90 | 6.0x |
-| tag | 1000 | 28.31 | 104 | 0.3x |
+| tag (re-measured, see below) | 1000 | 38.07 | 31.10 | 1.2x |
 | vendor_unique | 1 | 272 | 0.98 | 277.5x |
 | vendor_combo | 4 | 275 | 1.29 | 212.9x |
 | mixed | 0 | 28.40 | 2.31 | 12.3x |
@@ -98,7 +98,7 @@ filtered by the caller after fetching up to the limit of rows. With the index, t
 - Selective custom-attribute filters (`vendor_unique`, `vendor_combo`) and name, group and contact filters go from hundreds of milliseconds to about a millisecond or less on the SQL backends:
   they are index probes instead of a fetch of 1 000 candidate objects followed by a client-side filter.
 - Scenarios that already match 1 000 rows (`type_algo_len`, `tag`, `usage_mask`) are bounded by reading and decoding the 1 000 rows; the gain is limited to the avoided second pass.
-- The MySQL `tag` row is measurement noise, not a regression: the SQL is unchanged for a tag-only filter, and back-to-back runs of the previous and the new binary give 31 to 69 ms for both.
+- The MySQL `tag` row was re-measured: the first run gave 28 ms before and 104 ms after, but the SQL is unchanged for a tag-only filter, and two back-to-back runs of the previous and the new binary gave 69 and 38 ms (previous) against 68 and 31 ms (new). The row shows the second pair; MySQL timings of this scenario vary by more than 2x between runs.
 - Redis with Findex: filters with a selective keyword (`vendor_unique`, `vendor_combo`, `contact_info`, `object_group`) are served from the keyword index. A filter with no selective keyword (`type_algo_len`, `name_exact`, `mixed`) still scans the objects and is unchanged;
-  `usage_mask` is slower because every candidate is now also checked against the mask rows of the index.
+  `usage_mask` is slower (825 ms before, 1 155 ms after, single run); the cause was not investigated.
 - Writes pay for the index: creating an object with 24 vendor attributes costs 1 to 5 ms more per object (rows written to `object_attributes`, or keywords added in Redis).

@@ -4,6 +4,9 @@
 - Locate applies every attribute of the request in the database, custom (vendor) attributes, names, usage masks and dates included, through a new `object_attributes` index (SQLite, PostgreSQL, MySQL) or `attr::` keywords (Redis-with-Findex). The index is built at the first start after the upgrade.
 - Locate honours KMIP date ranges: two instances of a Date attribute (KMIP 1.4 §4.9) or a `LocateDateRange` (KMIP 2.1 §6.1.28) match the objects whose attribute lies in the inclusive range.
 
+### Setup action
+- PostgreSQL multi-region (Spock) deployments wired before this release: run `SELECT spock.repset_add_table('default', 'object_attributes');` on every node after the upgrade, so the new index table replicates. Single-region, MySQL/Galera and Redis deployments need nothing.
+
 ## Bug Fixes
 
 ### Server
