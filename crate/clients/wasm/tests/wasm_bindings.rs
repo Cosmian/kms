@@ -121,7 +121,11 @@ fn test_sym_key_create_key_usage_and_import_unwrapping_key() {
         ]),
     )
     .expect_err("unwrapping_key_id requires unwrap");
-    assert!(!err.is_undefined());
+    assert!(
+        err.as_string()
+            .is_some_and(|m| m.contains("requires unwrap")),
+        "{err:?}"
+    );
 }
 
 #[wasm_bindgen_test]

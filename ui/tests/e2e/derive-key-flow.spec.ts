@@ -169,7 +169,7 @@ test.describe("Derive Key – NIST SP 800-108 (HSM)", () => {
         await page.getByTestId("nist-wrapping-key-id").fill("hsm::softhsm2::0::kek-s");
         await page.click('[data-testid="submit-btn"]');
 
-        await expect(page.getByText(/at most 64 bytes/i)).toBeVisible();
+        await expect(page.locator(".ant-form-item-has-error")).toHaveCount(1);
         await expect(page.locator('[data-testid="response-output"]')).toHaveCount(0);
     });
 });

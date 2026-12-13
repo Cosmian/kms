@@ -3039,7 +3039,7 @@ Possible values:  `"true", "false"`
 
 `--derivation-method [-m] <DERIVATION_METHOD>` The derivation method to use: PBKDF2, HKDF or NIST800-108-C. Ignored with --x25519. NIST800-108-C (NIST SP 800-108 counter mode) runs inside an HSM: --key-id is the HSM master key (`hsm::<model>::<slot>::<id>`), and --counter and --wrapping-key-id are required. The derived key is returned wrapped by the distribution key and cannot be used in the KMS
 
-`--salt [-s] <SALT>` Salt for key derivation (in hex format). Required unless --x25519 is used
+`--salt [-s] <SALT>` Salt for key derivation (in hex format). Required for PBKDF2 and HKDF (not used with NIST800-108-C or --x25519)
 
 `--iteration-count [-i] <ITERATION_COUNT>` Number of iterations for PBKDF2 derivation
 

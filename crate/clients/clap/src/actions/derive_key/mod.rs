@@ -77,7 +77,7 @@ pub struct DeriveKeyAction {
     pub derivation_method: String,
 
     /// Salt for key derivation (in hex format).
-    /// Required unless --x25519 is used
+    /// Required for PBKDF2 and HKDF (not used with NIST800-108-C or --x25519)
     #[clap(long , short = 's',
         value_parser = parse_hex_string)]
     pub salt: Option<String>,

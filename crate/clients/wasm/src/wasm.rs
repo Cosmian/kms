@@ -2107,6 +2107,9 @@ pub fn import_ttlv_request(key_bytes: &[u8], options: JsValue) -> Result<JsValue
     let key_format =
         ImportKeyFormat::from_str(&key_format).map_err(|e| JsValue::from(e.to_string()))?;
 
+    if unwrapping_key_id.is_some() && !unwrap {
+        return Err(JsValue::from_str("unwrapping_key_id requires unwrap"));
+    }
     let (object, import_attributes) = prepare_key_import_elements(
         vendor_id,
         &key_usage,
@@ -2124,9 +2127,6 @@ pub fn import_ttlv_request(key_bytes: &[u8], options: JsValue) -> Result<JsValue
     .map_err(|e| JsValue::from(e.to_string()))?;
     let mut object = object;
     if let Some(unwrapping_key_id) = &unwrapping_key_id {
-        if !unwrap {
-            return Err(JsValue::from_str("unwrapping_key_id requires unwrap"));
-        }
         set_unwrapping_key_id(&mut object, unwrapping_key_id)
             .map_err(|e| JsValue::from(e.to_string()))?;
     }
