@@ -789,6 +789,20 @@ Options:
 
           [default: 30]
 
+      --expiry-alert-check-interval-secs <EXPIRY_ALERT_CHECK_INTERVAL_SECS>
+          Interval in seconds between background checks for objects about to expire.
+          Each check logs one WARN line per object (any type with a Deactivation Date,
+          and certificates by their X.509 notAfter) expiring within `expiry_alert_horizon_days`.
+          The first check runs at startup. Set to 0 to disable; otherwise at least 60.
+          Default: 86400 (daily).
+
+          [default: 86400]
+
+      --expiry-alert-horizon-days <EXPIRY_ALERT_HORIZON_DAYS>
+          Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
+
+          [default: 30]
+
       --keyset-warn-depth <KEYSET_WARN_DEPTH>
           Depth at which a successful keyset chain decryption triggers a server-side warning.
           Keyset chain traversal is unbounded (stopped only by cycle detection);

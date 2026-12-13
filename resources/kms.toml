@@ -59,6 +59,13 @@ default_username = "admin"
 # Set to 0 to disable these counts on very large databases. Default: 30.
 # metrics_count_interval_secs = 30
 
+# Interval (seconds) between background checks for objects about to expire; each
+# check logs one WARN line per object expiring within `expiry_alert_horizon_days`.
+# Set to 0 to disable; otherwise at least 60. Default: 86400.
+# expiry_alert_check_interval_secs = 86400
+# Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
+# expiry_alert_horizon_days = 30
+
 [http]
 port = 9998
 hostname = "0.0.0.0"

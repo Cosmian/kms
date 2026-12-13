@@ -437,6 +437,12 @@ pub struct ServerParams {
     /// Interval in seconds between metrics COUNT refreshes; 0 disables them.
     pub metrics_count_interval_secs: u64,
 
+    /// Interval in seconds between expiry alert checks; 0 disables them.
+    pub expiry_alert_check_interval_secs: u64,
+
+    /// Look-ahead window, in days, of the expiry alert check.
+    pub expiry_alert_horizon_days: u32,
+
     /// Depth at which a successful keyset chain decryption triggers a warning.
     /// Keyset chain traversal is unbounded (stopped only by cycle detection); this
     /// threshold lets operators know when a ciphertext required walking many
@@ -1216,6 +1222,27 @@ impl ServerParams {
             },
             keyset_warn_depth: conf.keyset_warn_depth,
             metrics_count_interval_secs: conf.metrics_count_interval_secs,
+            expiry_alert_check_interval_secs: {
+                let v = conf.expiry_alert_check_interval_secs;
+                // 0 means disabled; any non-zero value must be at least 60 seconds.
+                if v > 0 && v < 60 {
+                    return Err(KmsError::ServerError(format!(
+                        "expiry_alert_check_interval_secs must be 0 (disabled) or at least 60 \
+                         seconds; {v} is too small"
+                    )));
+                }
+                v
+            },
+            expiry_alert_horizon_days: {
+                let v = conf.expiry_alert_horizon_days;
+                // `now + horizon` panics once past year 9999; 100 years is far beyond any use.
+                if v > 36_500 {
+                    return Err(KmsError::ServerError(format!(
+                        "expiry_alert_horizon_days must be at most 36500 days; {v} is too large"
+                    )));
+                }
+                v
+            },
             jwks_endpoint: conf.jwks_endpoint,
             // Vault-compatible API — opt-in via config file or CLI flags.
             vault: VaultParams {
@@ -1836,6 +1863,11 @@ impl fmt::Debug for ServerParams {
             "metrics_count_interval_secs",
             &self.metrics_count_interval_secs,
         );
+        debug_struct.field(
+            "expiry_alert_check_interval_secs",
+            &self.expiry_alert_check_interval_secs,
+        );
+        debug_struct.field("expiry_alert_horizon_days", &self.expiry_alert_horizon_days);
         debug_struct.field("keyset_warn_depth", &self.keyset_warn_depth);
         if self.jwks_endpoint.enabled {
             debug_struct

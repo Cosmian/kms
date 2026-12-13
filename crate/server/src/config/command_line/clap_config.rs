@@ -147,6 +147,8 @@ impl Default for ClapConfig {
             azure_ekm_config: AzureEkmConfig::default(),
             auto_rotation_check_interval_secs: 0,
             metrics_count_interval_secs: 30,
+            expiry_alert_check_interval_secs: 86400,
+            expiry_alert_horizon_days: 30,
             keyset_warn_depth: 5,
             jwks_endpoint: JwksEndpointConfig::default(),
             secret_backends: SecretBackendConfig::default(),
@@ -412,6 +414,18 @@ pub struct ClapConfig {
     /// Default: 30.
     #[clap(long, default_value = "30", verbatim_doc_comment)]
     pub metrics_count_interval_secs: u64,
+
+    /// Interval in seconds between background checks for objects about to expire.
+    /// Each check logs one WARN line per object (any type with a Deactivation Date,
+    /// and certificates by their X.509 notAfter) expiring within `expiry_alert_horizon_days`.
+    /// The first check runs at startup. Set to 0 to disable; otherwise at least 60.
+    /// Default: 86400 (daily).
+    #[clap(long, default_value = "86400", verbatim_doc_comment)]
+    pub expiry_alert_check_interval_secs: u64,
+
+    /// Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
+    #[clap(long, default_value = "30", verbatim_doc_comment)]
+    pub expiry_alert_horizon_days: u32,
 
     /// Depth at which a successful keyset chain decryption triggers a server-side warning.
     /// Keyset chain traversal is unbounded (stopped only by cycle detection);
@@ -968,6 +982,11 @@ impl fmt::Debug for ClapConfig {
             "metrics_count_interval_secs",
             &self.metrics_count_interval_secs,
         );
+        let x = x.field(
+            "expiry_alert_check_interval_secs",
+            &self.expiry_alert_check_interval_secs,
+        );
+        let x = x.field("expiry_alert_horizon_days", &self.expiry_alert_horizon_days);
         let x = x.field("keyset_warn_depth", &self.keyset_warn_depth);
         let x = if self.auth_verifier.is_enabled() {
             x.field("auth_verifier_url", &self.auth_verifier.auth_verifier_url)

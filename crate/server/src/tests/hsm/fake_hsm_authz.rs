@@ -754,7 +754,7 @@ async fn kms_with_fake_hsm(with_kek: bool) -> KResult<Arc<KMS>> {
         // force every read of a KEK-wrapped key through the unwrap path
         conf.db.disable_unwrapped_cache = true;
     }
-    kms_with_fake_hsm_conf(conf).await
+    Box::pin(kms_with_fake_hsm_conf(conf)).await
 }
 
 /// KMS built from `conf` with `FakeHsm` mounted on the `hsm` prefix.

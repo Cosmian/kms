@@ -1,11 +1,18 @@
 use std::{collections::HashMap, future::Future, sync::Arc};
 
+use cosmian_kms_server_database::reexport::cosmian_kmip::{
+    kmip_0::kmip_types::State,
+    kmip_2_1::kmip_objects::{Object, ObjectType},
+};
 use cosmian_logger::{debug, error, info, warn};
 use tokio::sync::oneshot;
 
-use crate::core::{
-    KMS,
-    operations::{dispatch_renewal_warnings, run_auto_rotation},
+use crate::{
+    core::{
+        KMS,
+        operations::{dispatch_renewal_warnings, run_auto_rotation},
+    },
+    result::KResult,
 };
 
 const CLUSTER_HEARTBEAT_INTERVAL_SECS: u64 = 5;
@@ -315,6 +322,184 @@ pub fn spawn_crl_refresh_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
     shutdown_tx
 }
 
+/// Stable `event` field of the per-object expiry alert line; monitoring tools match on it.
+const EXPIRY_ALERT_EVENT: &str = "object_expiring";
+
+/// An object whose expiry falls within the alert window.
+#[derive(Debug)]
+pub(crate) struct ExpiringObject {
+    pub(crate) uid: String,
+    /// `ObjectType` display string, e.g. `SymmetricKey`, `Certificate`; `unknown` when unset.
+    pub(crate) object_type: String,
+    pub(crate) expires_at: time::OffsetDateTime,
+    /// `"deactivation_date"` or `"x509_not_after"`: whichever comes first.
+    pub(crate) source: &'static str,
+}
+
+/// X.509 `notAfter` of the stored certificate `uid`; `None` (with a warning) when it cannot be
+/// loaded or parsed.
+async fn certificate_not_after(kms: &KMS, uid: &str) -> Option<time::OffsetDateTime> {
+    let owm = match kms.database.retrieve_object_arc(uid).await {
+        Ok(Some(owm)) => owm,
+        Ok(None) => return None,
+        Err(e) => {
+            warn!(uid, "[expiry-alert] Failed to load certificate {uid}: {e}");
+            return None;
+        }
+    };
+    let Object::Certificate(cert) = owm.object() else {
+        return None;
+    };
+    match x509_parser::parse_x509_certificate(&cert.certificate_value) {
+        Ok((_, x509)) => Some(x509.validity().not_after.to_datetime()),
+        Err(e) => {
+            warn!(uid, "[expiry-alert] Cannot parse certificate {uid}: {e}");
+            None
+        }
+    }
+}
+
+/// List the PreActive/Active objects whose earliest expiry (Deactivation Date or, for
+/// certificates, X.509 `notAfter`) lies in `(now, now + horizon_days]`.
+///
+/// Objects already past their date are not reported: the KMS treats them as Deactivated.
+pub(crate) async fn find_expiring_objects(
+    kms: &KMS,
+    now: time::OffsetDateTime,
+    horizon_days: u32,
+) -> KResult<Vec<ExpiringObject>> {
+    let horizon = now + time::Duration::days(i64::from(horizon_days));
+    let mut expiring = Vec::new();
+    // shortcut: loads the attributes of every PreActive/Active object per check; add a projection
+    // query (uid, type, DeactivationDate) if checks get slow on very large databases.
+    for state in [State::PreActive, State::Active] {
+        for (uid, _state, attributes) in kms
+            .database
+            .find_all(None, Some(state), kms.vendor_id())
+            .await?
+        {
+            let not_after = if attributes.object_type == Some(ObjectType::Certificate) {
+                certificate_not_after(kms, &uid).await
+            } else {
+                None
+            };
+            let earliest = [
+                (attributes.deactivation_date, "deactivation_date"),
+                (not_after, "x509_not_after"),
+            ]
+            .into_iter()
+            .filter_map(|(date, source)| date.map(|d| (d, source)))
+            .min_by_key(|(date, _)| *date);
+            if let Some((expires_at, source)) = earliest
+                && now < expires_at
+                && expires_at <= horizon
+            {
+                expiring.push(ExpiringObject {
+                    uid,
+                    object_type: attributes
+                        .object_type
+                        .map_or_else(|| "unknown".to_owned(), |t| t.to_string()),
+                    expires_at,
+                    source,
+                });
+            }
+        }
+    }
+    Ok(expiring)
+}
+
+/// Log one WARN line per object about to expire, then an INFO summary line.
+/// The field names of the WARN line are an external contract for monitoring tools.
+async fn log_expiring_objects(kms: &KMS) {
+    let now = time::OffsetDateTime::now_utc();
+    let horizon_days = kms.params.expiry_alert_horizon_days;
+    let expiring = match find_expiring_objects(kms, now, horizon_days).await {
+        Ok(expiring) => expiring,
+        Err(e) => {
+            warn!("[expiry-alert] Failed to list objects: {e}");
+            return;
+        }
+    };
+    for o in &expiring {
+        let days_left = (o.expires_at - now).whole_days();
+        let expires_at = o
+            .expires_at
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_else(|_| o.expires_at.to_string());
+        warn!(
+            event = EXPIRY_ALERT_EVENT,
+            uid = o.uid.as_str(),
+            object_type = o.object_type.as_str(),
+            expiry_source = o.source,
+            expires_at = expires_at.as_str(),
+            days_left,
+            "[expiry-alert] {} {} expires in {days_left} day(s) at {expires_at} ({})",
+            o.object_type,
+            o.uid,
+            o.source
+        );
+    }
+    info!(
+        event = "expiry_check",
+        expiring = expiring.len(),
+        horizon_days,
+        "[expiry-alert] {} object(s) expire within {horizon_days} day(s)",
+        expiring.len()
+    );
+}
+
+/// One run of the expiry alert job. The follower region replicates the same objects, so only the
+/// leader region logs them. Each node still logs once per interval: monitoring dedups on `uid`.
+async fn run_expiry_alert_job(kms: &Arc<KMS>) {
+    if is_follower_region(kms) {
+        debug!("[expiry-alert] Skipping expiry check on follower region");
+        return;
+    }
+    run_with_cluster_lock(kms, "expiry-alert", || async {
+        log_expiring_objects(kms).await;
+    })
+    .await;
+}
+
+/// Spawn a background thread that logs a WARN line per object expiring within
+/// `expiry_alert_horizon_days`, every `expiry_alert_check_interval_secs` (first check at startup).
+///
+/// Not to be spawned when the interval is 0. Returns a `oneshot::Sender<()>` that stops the
+/// thread when sent.
+pub fn spawn_expiry_alert_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let interval_secs = kms.params.expiry_alert_check_interval_secs;
+
+    std::thread::spawn(move || {
+        let rt = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(e) => {
+                warn!("[expiry-alert-cron] Failed to build runtime: {e}");
+                return;
+            }
+        };
+
+        rt.block_on(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(interval_secs));
+            let mut shutdown_rx = shutdown_rx;
+            loop {
+                tokio::select! {
+                    _ = interval.tick() => run_expiry_alert_job(&kms).await,
+                    _ = &mut shutdown_rx => {
+                        debug!("[expiry-alert-cron] Shutdown signal received; stopping");
+                        break;
+                    }
+                }
+            }
+        });
+    });
+
+    shutdown_tx
+}
+
 /// Scan all stored CRLs and regenerate those expiring within `overlap_hours`, or whose set of
 /// revoked certificates is out of date.
 pub(crate) async fn refresh_expiring_crls(kms: &Arc<KMS>, overlap_hours: i64) {
@@ -496,13 +681,16 @@ mod tests {
 
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
         extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
-        kmip_attributes::Attribute,
-        kmip_operations::SetAttribute,
-        kmip_types::{CryptographicAlgorithm, UniqueIdentifier},
+        kmip_attributes::{Attribute, Attributes},
+        kmip_operations::{Certify, SetAttribute},
+        kmip_types::{
+            CertificateAttributes, CryptographicAlgorithm, CryptographicDomainParameters,
+            RecommendedCurve, UniqueIdentifier,
+        },
         requests::symmetric_key_create_request,
     };
 
-    use super::run_auto_rotation_job;
+    use super::{find_expiring_objects, run_auto_rotation_job};
     use crate::{
         config::RegionRole,
         middlewares::UserId,
@@ -555,6 +743,82 @@ mod tests {
 
             assert_eq!(is_due().await?, !rotated, "{role:?}: rotated={rotated}");
         }
+        Ok(())
+    }
+
+    /// Keys are reported by Deactivation Date and certificates by X.509 `notAfter`, only inside
+    /// the horizon.
+    #[tokio::test]
+    async fn test_find_expiring_objects_reports_deactivation_and_x509_expiry() -> KResult<()> {
+        let kms = test_kms_with_config(https_clap_config()).await?;
+        let owner = UserId::from("expiry_alert@example.com");
+        let now = time::OffsetDateTime::now_utc();
+
+        let mut key_uids = Vec::new();
+        for days in [5, 60] {
+            let request = symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                EMPTY_TAGS,
+                false,
+                None,
+            )?;
+            let uid = kms.create(request, &owner).await?.unique_identifier;
+            kms.set_attribute(
+                SetAttribute {
+                    unique_identifier: Some(uid.clone()),
+                    new_attribute: Attribute::DeactivationDate(now + time::Duration::days(days)),
+                },
+                &owner,
+            )
+            .await?;
+            key_uids.push(uid.to_string());
+        }
+        let (soon, late) = (&key_uids[0], &key_uids[1]);
+
+        let mut attributes = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::ECDSA),
+            cryptographic_domain_parameters: Some(CryptographicDomainParameters {
+                recommended_curve: Some(RecommendedCurve::P256),
+                ..CryptographicDomainParameters::default()
+            }),
+            activation_date: Some(now),
+            certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                "CN=expiry-alert-test",
+            )?),
+            ..Attributes::default()
+        };
+        attributes.set_requested_validity_days(kms.vendor_id(), 10);
+        let cert = kms
+            .certify(
+                Certify {
+                    attributes: Some(attributes),
+                    ..Certify::default()
+                },
+                &owner,
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+
+        let expiring = find_expiring_objects(&kms, now, 30).await?;
+        let find = |uid: &str| expiring.iter().find(|o| o.uid == uid);
+        assert_eq!(find(soon).map(|o| o.source), Some("deactivation_date"));
+        let cert_hit = find(&cert).expect("certificate must be reported");
+        assert_eq!(cert_hit.source, "x509_not_after");
+        assert_eq!(cert_hit.object_type, "Certificate");
+        assert!(
+            find(late).is_none(),
+            "60 days is outside the 30-day horizon"
+        );
+
+        let expiring = find_expiring_objects(&kms, now, 3).await?;
+        assert!(
+            expiring.iter().all(|o| o.uid != *soon && o.uid != cert),
+            "5-day key and 10-day certificate are outside a 3-day horizon"
+        );
         Ok(())
     }
 }
