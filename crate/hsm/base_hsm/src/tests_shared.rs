@@ -4503,8 +4503,8 @@ where
 pub fn unwrap_template_enforcement_matches_capability(slot: &Arc<SlotManager>) -> HResult<()> {
     log_init(None);
     let capabilities = &slot.capabilities().key_distribution;
-    if !capabilities.supports_key_templates {
-        info!("Skipping the unwrap template enforcement test: the model has no key templates");
+    if !capabilities.supports_key_templates || !capabilities.stores_key_templates {
+        info!("Skipping the unwrap template enforcement test: the token stores no key templates");
         return Ok(());
     }
     // only names the slot in the mechanism lookup's error message

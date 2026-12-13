@@ -39,7 +39,16 @@ impl HsmProvider for ProteccioCapabilityProvider {
             supports_key_dates: true,
             skip_finalize_on_drop: false,
             max_concurrent_sessions: 128,
-            key_distribution: KeyDistributionCapabilities::default(),
+            // Probed on hardware (issue #1715): the HSM derives SP 800-108 keys and wraps them,
+            // but cannot hold templates or trusted keys.
+            key_distribution: KeyDistributionCapabilities {
+                supports_key_templates: true,
+                // CKA_DERIVE_TEMPLATE in C_GenerateKey: CKR_ATTRIBUTE_TYPE_INVALID
+                stores_key_templates: false,
+                enforces_key_templates: false,
+                // CKA_TRUSTED on a KEK: CKR_USER_NOT_LOGGED_IN (Security Officer only)
+                supports_trusted_keys: false,
+            },
         }
     }
 }
