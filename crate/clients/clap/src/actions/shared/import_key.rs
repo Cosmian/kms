@@ -7,15 +7,15 @@ use cosmian_kms_client::{
     kmip_2_1::{kmip_types::UniqueIdentifier, requests::import_object_request},
     read_bytes_from_file,
     reexport::cosmian_kms_client_utils::{
-        import_utils::{ImportKeyFormat, KeyMaterialSource, KeyUsage, prepare_key_import_elements},
+        import_utils::{
+            ImportKeyFormat, KeyMaterialSource, KeyUsage, prepare_key_import_elements,
+            set_unwrapping_key_id,
+        },
         locate_utils::ObjectLinkIds,
     },
 };
 
-use crate::{
-    actions::console,
-    error::{KmsCliError, result::KmsCliResult},
-};
+use crate::{actions::console, error::result::KmsCliResult};
 
 /// Import a secret data or a key in the KMS.
 ///
@@ -144,19 +144,7 @@ impl ImportSecretDataOrKeyAction {
         )?;
         let mut object = object;
         if let Some(unwrapping_key_id) = &self.unwrapping_key_id {
-            let wrapping_data = object
-                .key_block_mut()?
-                .key_wrapping_data
-                .as_mut()
-                .and_then(|data| data.encryption_key_information.as_mut())
-                .ok_or_else(|| {
-                    KmsCliError::Default(
-                        "--unwrapping-key-id requires a key wrapped by an encryption key"
-                            .to_owned(),
-                    )
-                })?;
-            wrapping_data.unique_identifier =
-                UniqueIdentifier::TextString(unwrapping_key_id.clone());
+            set_unwrapping_key_id(&mut object, unwrapping_key_id)?;
         }
         let object_type: ObjectType = object.object_type();
 
