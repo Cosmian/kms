@@ -29,7 +29,7 @@
     "enterCertificateId": "输入证书 ID",
     "attributeFilters": "属性过滤器",
     "vendorAttributes": "自定义属性",
-    "vendorAttributesHelp": "对象必须带有每个属性，格式为 供应商:名称=HEX（十六进制编码的值）",
+    "vendorAttributesHelp": "对象必须带有每个属性，格式为 供应商:名称=[类型:]值；类型为 text、integer、long-integer、big-integer、bytes、boolean、date-time（Unix 秒）、interval 或 date-time-extended；省略类型时，值为十六进制字节",
     "enterVendorAttributes": "例如 acme:env=70726f64",
     "dateRanges": "日期范围",
     "dateRangesHelp": "日期属性的闭区间，格式为 名称=起始..结束（Unix 秒）",

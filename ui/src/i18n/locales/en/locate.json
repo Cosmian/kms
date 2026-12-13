@@ -29,7 +29,7 @@
     "enterCertificateId": "Enter certificate ID",
     "attributeFilters": "Attribute Filters",
     "vendorAttributes": "Custom Attributes",
-    "vendorAttributesHelp": "Objects must carry every attribute, as VENDOR:NAME=HEX (hex-encoded value)",
+    "vendorAttributesHelp": "Objects must carry every attribute, as VENDOR:NAME=[TYPE:]VALUE; TYPE is text, integer, long-integer, big-integer, bytes, boolean, date-time (Unix seconds), interval or date-time-extended; without TYPE the value is hex bytes",
     "enterVendorAttributes": "e.g. acme:env=70726f64",
     "dateRanges": "Date Ranges",
     "dateRangesHelp": "Inclusive range on a Date attribute, as NAME=START..END (Unix seconds)",

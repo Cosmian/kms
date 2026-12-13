@@ -140,10 +140,12 @@ fn test_locate_ttlv_request() {
             public_key_id: None,
             private_key_id: None,
             certificate_id: None,
+            vendor_attributes: vec!["acme:env=text:prod".to_owned()],
+            date_ranges: Vec::new(),
         })
         .unwrap(),
     );
-    assert!(r.is_ok() || r.is_err());
+    assert!(r.is_ok(), "{:?}", r.err());
 }
 
 #[wasm_bindgen_test]
@@ -910,9 +912,13 @@ fn test_set_vendor_attribute_ttlv_request() {
         "kid".to_string(),
         "cosmian",
         "x-cosmian-crypto-officer-ceremony",
+        "text",
         "val",
     );
-    assert!(r.is_ok() || r.is_err());
+    assert!(r.is_ok());
+    let r =
+        w::set_vendor_attribute_ttlv_request("kid".to_string(), "cosmian", "cost", "integer", "x");
+    assert!(r.is_err());
 }
 
 #[wasm_bindgen_test]

@@ -1,4 +1,4 @@
-import { Button, Card, Form, Select, Space, Typography } from "antd";
+import { Button, Card, Form, Input, Select, Space, Typography } from "antd";
 import dayjs from "dayjs";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -7,9 +7,16 @@ import {
     get_crypto_algorithms,
     parse_set_attribute_ttlv_response,
     set_attribute_ttlv_request,
+    set_vendor_attribute_ttlv_request,
 } from "../../wasm/pkg/cosmian_kms_client_wasm";
 import { useActionState } from "../../hooks/useActionState";
-import { ATTRIBUTE_REGISTRY, SET_MODIFY_ATTRIBUTES, type AlgoOption } from "./attributeRegistry";
+import {
+    ATTRIBUTE_REGISTRY,
+    SET_MODIFY_ATTRIBUTES,
+    VENDOR_ATTRIBUTE_OPTION,
+    VENDOR_ATTRIBUTE_TYPES,
+    type AlgoOption,
+} from "./attributeRegistry";
 import AttributeValueInput from "./AttributeValueInput";
 import KeyIdInput from "../../components/common/KeyIdInput";
 
@@ -21,6 +28,9 @@ interface AttributeSetFormData {
     tags?: string[];
     attribute_name: string;
     attribute_value: string | string[];
+    vendor_identification?: string;
+    vendor_attribute_name?: string;
+    vendor_attribute_type?: string;
 }
 
 const AttributeSetForm: React.FC = () => {
@@ -70,7 +80,16 @@ const AttributeSetForm: React.FC = () => {
                 const date = dayjs(attributeValue);
                 attributeValue = Math.floor(date.valueOf() / 1000).toString();
             }
-            const request = set_attribute_ttlv_request(id, values.attribute_name, attributeValue);
+            const request =
+                values.attribute_name === VENDOR_ATTRIBUTE_OPTION
+                    ? set_vendor_attribute_ttlv_request(
+                          id,
+                          values.vendor_identification ?? "",
+                          values.vendor_attribute_name ?? "",
+                          values.vendor_attribute_type ?? "text",
+                          attributeValue,
+                      )
+                    : set_attribute_ttlv_request(id, values.attribute_name, attributeValue);
             const result_str = await sendKmipRequest(request, serverUrl);
 
             if (result_str) {
@@ -125,10 +144,49 @@ const AttributeSetForm: React.FC = () => {
                                         {attrLabel(attr.value, attr.label)}
                                     </Option>
                                 ))}
+                                <Option key={VENDOR_ATTRIBUTE_OPTION} value={VENDOR_ATTRIBUTE_OPTION}>
+                                    {t("attributeSet.vendorAttribute")}
+                                </Option>
                             </Select>
                         </Form.Item>
 
-                        <AttributeValueInput selectedAttributeName={selectedAttributeName} cryptoAlgorithms={cryptoAlgorithms} />
+                        {selectedAttributeName === VENDOR_ATTRIBUTE_OPTION ? (
+                            <>
+                                <Form.Item
+                                    name="vendor_identification"
+                                    label={t("attributeSet.vendorIdentification")}
+                                    rules={[{ required: true, message: t("attributeSet.vendorIdentification") }]}
+                                >
+                                    <Input data-testid="vendor-identification-input" />
+                                </Form.Item>
+                                <Form.Item
+                                    name="vendor_attribute_name"
+                                    label={t("attributeSet.vendorAttributeName")}
+                                    rules={[{ required: true, message: t("attributeSet.vendorAttributeName") }]}
+                                >
+                                    <Input data-testid="vendor-attribute-name-input" />
+                                </Form.Item>
+                                <Form.Item name="vendor_attribute_type" label={t("attributeSet.vendorAttributeType")} initialValue="text">
+                                    <Select data-testid="vendor-attribute-type-select">
+                                        {VENDOR_ATTRIBUTE_TYPES.map((type) => (
+                                            <Option key={type} value={type}>
+                                                {type}
+                                            </Option>
+                                        ))}
+                                    </Select>
+                                </Form.Item>
+                                <Form.Item
+                                    name="attribute_value"
+                                    label={t("attributeValueInput.attributeValue")}
+                                    help={t("attributeSet.vendorAttributeValueHelp")}
+                                    rules={[{ required: true, message: t("attributeValueInput.pleaseEnterAttributeValue") }]}
+                                >
+                                    <Input data-testid="vendor-attribute-value-input" />
+                                </Form.Item>
+                            </>
+                        ) : (
+                            <AttributeValueInput selectedAttributeName={selectedAttributeName} cryptoAlgorithms={cryptoAlgorithms} />
+                        )}
                     </Card>
 
                     <Form.Item>

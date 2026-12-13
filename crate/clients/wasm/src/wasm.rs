@@ -35,7 +35,7 @@ use cosmian_kms_client_utils::{
     },
     locate_utils::{
         LocateCriteria, ObjectLinkIds, build_locate_request, parse_date_range,
-        parse_vendor_attribute,
+        parse_vendor_attribute, parse_vendor_attribute_value,
     },
     reexport::cosmian_kmip::{
         kmip_0::{
@@ -69,7 +69,6 @@ use cosmian_kms_client_utils::{
                 AttributeReference, CryptographicAlgorithm, CryptographicParameters,
                 DerivationMethod, KeyFormatType, LinkType, LinkedObjectIdentifier, OpaqueDataType,
                 QueryFunction, RecommendedCurve, Tag, UniqueIdentifier, VendorAttribute,
-                VendorAttributeValue,
             },
             requests::{
                 EcKeyUsage, PgpKeyCreateCommon, build_revoke_key_request,
@@ -818,7 +817,7 @@ pub struct LocateTtlvRequestOptions {
     /// Certificate id.
     #[serde(default, deserialize_with = "undefined_as_default")]
     pub certificate_id: Option<String>,
-    /// Custom attributes, as `VENDOR:NAME=HEX`.
+    /// Custom attributes, as `VENDOR:NAME=[TYPE:]VALUE`.
     #[serde(default, deserialize_with = "undefined_as_default")]
     pub vendor_attributes: Vec<String>,
     /// Date ranges, as `NAME=START..END` with Unix seconds bounds.
@@ -2975,18 +2974,23 @@ wasm_response_parser!(parse_set_attribute_ttlv_response, SetAttributeResponse);
 /// * `unique_identifier` — The UID of the object to update.
 /// * `vendor_id` — The vendor identification string (e.g. `"cosmian"`).
 /// * `attr_name` — The vendor attribute name (e.g. `"x-cosmian-crypto-officer-ceremony"`).
-/// * `attr_value` — The string value; serialized as `VendorAttributeValue::TextString`.
+/// * `attr_type` — The value type, one of the `ckms` types: `text`, `integer`, `long-integer`,
+///   `big-integer`, `bytes` (hex), `boolean`, `date-time` (Unix seconds), `interval` or
+///   `date-time-extended`. Locate matches on the type, so it must be the one to search with.
+/// * `attr_value` — The value, in the format of `attr_type`.
 #[wasm_bindgen]
 pub fn set_vendor_attribute_ttlv_request(
     unique_identifier: String,
     vendor_id: &str,
     attr_name: &str,
+    attr_type: &str,
     attr_value: &str,
 ) -> Result<JsValue, JsValue> {
     let attr = Attribute::VendorAttribute(VendorAttribute {
         vendor_identification: vendor_id.to_owned(),
         attribute_name: attr_name.to_owned(),
-        attribute_value: VendorAttributeValue::TextString(attr_value.to_owned()),
+        attribute_value: parse_vendor_attribute_value(attr_type, attr_value)
+            .map_err(JsValue::from)?,
     });
     let request = SetAttribute {
         unique_identifier: Some(UniqueIdentifier::TextString(unique_identifier)),

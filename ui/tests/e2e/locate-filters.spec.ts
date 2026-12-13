@@ -12,22 +12,17 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import {
+    addTag,
     createEcKeyPair,
     createRsaKeyPair,
     createSymKey,
+    extractCount,
     extractUuid,
     gotoAndWait,
     selectOptionById,
     submitAndWaitForResponse,
     UI_READY_TIMEOUT,
 } from "./helpers";
-
-/** Extract the numeric count from a locate response string like "5 Object(s) located." */
-function extractCount(text: string): number {
-    const countMatch = text.match(/(\d+)\s*object/i);
-    expect(countMatch).not.toBeNull();
-    return Number.parseInt(countMatch![1], 10);
-}
 
 /** Count visible table rows on the current page. */
 async function countTableRows(page: Page): Promise<number> {
@@ -205,13 +200,6 @@ test.describe("Locate filters – combined", () => {
     });
 });
 
-/** Type `value` in the tags-mode select `#id` and validate it with Enter. */
-async function addTag(page: Page, id: string, value: string): Promise<void> {
-    await page.locator(id).click();
-    await page.keyboard.type(value);
-    await page.keyboard.press("Enter");
-}
-
 test.describe("Locate filters – attributes and date ranges", () => {
     // equivalent to: ckms locate --date-range InitialDate=0..4102444800
     test("locate by a date range containing the creation date finds keys", async ({ page }) => {
@@ -241,6 +229,13 @@ test.describe("Locate filters – attributes and date ranges", () => {
         await addTag(page, "#vendorAttributes", "acme:no-such-attribute=00");
         const text = await submitAndWaitForResponse(page);
         expect(text).toMatch(/0 object/i);
+    });
+
+    test("an unknown custom attribute type is reported", async ({ page }) => {
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#vendorAttributes", "acme:env=float:1");
+        const text = await submitAndWaitForResponse(page);
+        expect(text).toMatch(/unknown attribute type/i);
     });
 
     test("a malformed date range is reported", async ({ page }) => {

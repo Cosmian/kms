@@ -74,7 +74,12 @@
         "submit": "Set Attribute",
         "success": "Attribute has been set for {{id}}",
         "missingObjectId": "Missing object identifier.",
-        "missingAttribute": "Missing attribute."
+        "missingAttribute": "Missing attribute.",
+        "vendorAttribute": "Custom (Vendor) Attribute",
+        "vendorIdentification": "Vendor Identification",
+        "vendorAttributeName": "Attribute Name",
+        "vendorAttributeType": "Value Type",
+        "vendorAttributeValueHelp": "Value in the chosen type: hex for bytes, Unix seconds for date-time"
     },
     "form": {
         "objectIdentification": "Object Identification",

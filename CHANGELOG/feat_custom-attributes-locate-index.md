@@ -9,7 +9,8 @@
 - `ckms attributes set|modify|delete` accept `--attribute-type` (default `bytes`, so existing commands are unchanged) to write custom attributes of the types above.
 
 ### Web UI
-- The Locate page filters by custom attributes (`VENDOR:NAME=HEX`) and by Date attribute ranges (`NAME=START..END`), like `ckms locate`.
+- The Locate page filters by custom attributes (`VENDOR:NAME=[TYPE:]VALUE`) and by Date attribute ranges (`NAME=START..END`), like `ckms locate`.
+- The Attribute Set page sets a custom (vendor) attribute of any value type.
 
 ### Setup action
 - PostgreSQL multi-region (Spock) deployments wired before this release: run `SELECT spock.repset_add_table('default', 'object_attributes');` on every node after the upgrade, so the new index table replicates. Single-region, MySQL/Galera and Redis deployments need nothing.

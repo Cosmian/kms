@@ -14,7 +14,16 @@
  *   • error handling: non-existent object ID returns a response (no UI crash)
  */
 import { expect, test } from "@playwright/test";
-import { UI_READY_TIMEOUT, createSymKey, gotoAndWait, selectOption, selectOptionById, submitAndWaitForResponse } from "./helpers";
+import {
+    UI_READY_TIMEOUT,
+    addTag,
+    createSymKey,
+    extractCount,
+    gotoAndWait,
+    selectOption,
+    selectOptionById,
+    submitAndWaitForResponse,
+} from "./helpers";
 
 test.describe("Object attributes", () => {
     // ── Navigation smoke tests ────────────────────────────────────────────────
@@ -71,6 +80,26 @@ test.describe("Object attributes", () => {
         await selectOption(page, "attribute-name-select", "Child ID link");
         const deleteText = await submitAndWaitForResponse(page);
         expect(deleteText).toMatch(/has been deleted for/i);
+    });
+
+    test("set a typed custom attribute then locate it", async ({ page }) => {
+        const keyId = await createSymKey(page);
+        const name = `e2e-${Date.now()}`;
+
+        await gotoAndWait(page, "/ui/attributes/set");
+        await page.fill('input[placeholder="Enter object ID"]', keyId);
+        await selectOption(page, "attribute-name-select", "Custom (Vendor) Attribute");
+        await page.fill('[data-testid="vendor-identification-input"]', "acme");
+        await page.fill('[data-testid="vendor-attribute-name-input"]', name);
+        await page.fill('[data-testid="vendor-attribute-value-input"]', "prod");
+        const setText = await submitAndWaitForResponse(page);
+        expect(setText).toMatch(/Attribute has been set for/i);
+
+        // The attribute was stored as text: only the text type finds it
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#vendorAttributes", `acme:${name}=text:prod`);
+        const text = await submitAndWaitForResponse(page);
+        expect(extractCount(text)).toBe(1);
     });
 
     test("set then modify a child_id attribute on a key", async ({ page }) => {

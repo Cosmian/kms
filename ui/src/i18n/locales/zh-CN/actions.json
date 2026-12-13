@@ -74,7 +74,12 @@
         "submit": "设置属性",
         "success": "已为 {{id}} 设置属性",
         "missingObjectId": "缺少对象标识符。",
-        "missingAttribute": "缺少属性。"
+        "missingAttribute": "缺少属性。",
+        "vendorAttribute": "自定义（供应商）属性",
+        "vendorIdentification": "供应商标识",
+        "vendorAttributeName": "属性名称",
+        "vendorAttributeType": "值类型",
+        "vendorAttributeValueHelp": "所选类型的值：bytes 为十六进制，date-time 为 Unix 秒"
     },
     "form": {
         "objectIdentification": "对象标识",

@@ -74,7 +74,12 @@
         "submit": "Définir l'attribut",
         "success": "L'attribut a été défini pour {{id}}",
         "missingObjectId": "Identifiant d'objet manquant.",
-        "missingAttribute": "Attribut manquant."
+        "missingAttribute": "Attribut manquant.",
+        "vendorAttribute": "Attribut personnalisé (fournisseur)",
+        "vendorIdentification": "Identifiant du fournisseur",
+        "vendorAttributeName": "Nom de l'attribut",
+        "vendorAttributeType": "Type de valeur",
+        "vendorAttributeValueHelp": "Valeur dans le type choisi : hexadécimal pour bytes, secondes Unix pour date-time"
     },
     "form": {
         "objectIdentification": "Identification de l'objet",

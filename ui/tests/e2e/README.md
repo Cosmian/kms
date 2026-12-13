@@ -305,7 +305,7 @@ Covers seven groups of locate filters:
 - **Cryptographic length**: locate by exact bit-length (256, 2048)
 - **Key format type**: locate by Raw, PKCS8, etc.
 - **Linked object IDs**: locate by private→public key link
-- **Attributes and date ranges**: locate by an `InitialDate` range, by a custom attribute nobody carries, and the error shown for a malformed range
+- **Attributes and date ranges**: locate by an `InitialDate` range, by a custom attribute nobody carries, and the errors shown for an unknown custom attribute type and a malformed range
 - **Combined**: ObjectType + algorithm + length simultaneously
 - **Table rendering**: columns (UID, Type, Key Format Type, State, Algorithm, Length) render correctly; UID links navigate to detail pages
 
@@ -724,6 +724,7 @@ Covers:
 
 - Navigation to get/set/modify/delete attribute pages
 - `child_id` link: set+delete; set+modify
+- Typed custom (vendor) attribute: set as text, then locate with `VENDOR:NAME=text:VALUE`
 - Name attribute (KMIP standard, issue #746): set; set → get (not hex); set → modify → delete
 - `key_usage`: set → delete
 - Multiple link attributes on one key
