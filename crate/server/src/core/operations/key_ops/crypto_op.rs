@@ -594,12 +594,15 @@ impl KMS {
         let unwrapped = if owm.object().is_wrapped() {
             let object = Box::pin(self.get_unwrapped(owm.id(), owm.object(), user))
                 .await
-                .with_context(|| {
-                    format!(
-                        "{}: the key: {}, cannot be unwrapped.",
+                .map_err(|e| match e {
+                    // A deliberate refusal (hsm-bound key, distribution KEK) keeps its KMIP
+                    // reason instead of becoming a generic server error.
+                    KmsError::NotSupported(_) => e,
+                    e => KmsError::ServerError(format!(
+                        "{}: the key: {}, cannot be unwrapped.: {e}",
                         Op::OP_NAME,
                         owm.id()
-                    )
+                    )),
                 })?;
             Some(ObjectWithMetadata::new(
                 owm.id().to_owned(),
