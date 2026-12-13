@@ -3,9 +3,9 @@
   "build": {
     "variant": "non-fips",
     "derivation": "kms-cli-non-fips-dynamic-openssl",
-    "output_path": "/nix/store/ln8py0jqn36hddg9ashl4jj2xia095n1-cosmian-kms-cli-dynamic-5.30.0",
-    "sbomnix_target": "/nix/store/ln8py0jqn36hddg9ashl4jj2xia095n1-cosmian-kms-cli-dynamic-5.30.0",
-    "timestamp": "2026-12-12T01:13:08Z",
+    "output_path": "/nix/store/sl6gdhj3jac4rhwcl24l2v31b24vhf76-cosmian-kms-cli-dynamic-5.30.0",
+    "sbomnix_target": "/nix/store/sl6gdhj3jac4rhwcl24l2v31b24vhf76-cosmian-kms-cli-dynamic-5.30.0",
+    "timestamp": "2026-12-13T01:14:51Z",
     "generator": {
       "tool": "sbomnix",
       "version": "v1.8.0"
