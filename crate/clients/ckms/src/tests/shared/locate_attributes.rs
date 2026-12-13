@@ -122,6 +122,17 @@ async fn test_locate_by_typed_vendor_attributes() -> CosmianResult<()> {
         assert_eq!(locate_with(&conf, &args)?, expected, "{filters:?}");
     }
 
+    // an empty byte string is a valid value that must survive the JSON TTLV round trip
+    let empty = format!("empty-{}", Uuid::new_v4().simple());
+    set_vendor_attribute(&conf, &b, &empty, "bytes", "")?;
+    for filter in [format!("acme:{empty}="), format!("acme:{empty}=bytes:")] {
+        assert_eq!(
+            locate_with(&conf, &["--vendor-attribute", &filter])?,
+            vec![b.clone()],
+            "{filter}"
+        );
+    }
+
     for (attribute_type, value, expected) in [
         ("integer", "abc", "is not a valid integer value"),
         ("float", "1", "float"),

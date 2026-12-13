@@ -133,11 +133,6 @@ pub fn parse_vendor_attribute_value(
             VendorAttributeValue::LongInteger(value.parse().map_err(|e| invalid(&e))?)
         }
         "big-integer" => VendorAttributeValue::BigInteger(value.parse().map_err(|e| invalid(&e))?),
-        // shortcut: workaround, not the fix. `serialize_seq` (kmip/src/ttlv/kmip_ttlv_serializer.rs)
-        // only collects bytes for `BYTE_LIKE_TAGS`, so an empty `VendorAttributeValue::ByteString`
-        // stays `Structure([])` and the server answers 'unknown variant `Structure`'. Remove this
-        // arm once that serializer emits an empty ByteString (the type is persisted: kms-db-compat).
-        "bytes" if value.is_empty() => return Err(invalid(&"a byte string cannot be empty")),
         "bytes" => VendorAttributeValue::ByteString(hex::decode(value).map_err(|e| invalid(&e))?),
         "boolean" => VendorAttributeValue::Boolean(value.parse().map_err(|e| invalid(&e))?),
         "date-time" => VendorAttributeValue::DateTime(
@@ -315,15 +310,19 @@ mod tests {
             Ok(VendorAttributeValue::LongInteger(2_147_483_648))
         );
         value("long-integer", "9223372036854775808").unwrap_err();
-        // an empty value is valid for text only: an empty ByteString does not survive the JSON
-        // TTLV the server is called with (live Codec_Error), and numeric types need digits
+        // an empty value is a valid (empty) text or byte string, and invalid for every other type
         assert_eq!(
             value("text", ""),
             Ok(VendorAttributeValue::TextString(String::new()))
         );
-        value("bytes", "").unwrap_err();
-        parse_vendor_attribute("acme:env=").unwrap_err();
-        parse_vendor_attribute("acme:env=bytes:").unwrap_err();
+        assert_eq!(
+            value("bytes", ""),
+            Ok(VendorAttributeValue::ByteString(Vec::new()))
+        );
+        assert_eq!(
+            parse_vendor_attribute("acme:env=").map(|a| a.attribute_value),
+            Ok(VendorAttributeValue::ByteString(Vec::new()))
+        );
         for numeric in [
             "integer",
             "long-integer",
