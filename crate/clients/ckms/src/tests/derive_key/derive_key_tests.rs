@@ -713,3 +713,54 @@ pub(crate) async fn test_import_unwrapping_key_id_requires_unwrap() -> CosmianRe
     assert!(err.contains("--unwrap"), "{err}");
     Ok(())
 }
+
+/// `--unwrapping-key-id` replaces the wrapping key named in the exported file: a key wrapped
+/// under KEK1 is opened with another key holding the same bytes, and a key with other bytes
+/// fails (without the option the file's own KEK1 would open it).
+#[tokio::test]
+pub(crate) async fn test_import_unwrapping_key_id_replaces_the_wrapping_key() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let kek = |bytes_b64: &str| create_symmetric_key(&conf, &["--bytes-b64", bytes_b64]);
+    let kek_1 = kek("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")?;
+    let same_bytes = kek("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")?;
+    let other_bytes = kek("AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=")?;
+    let wrapped_key = create_symmetric_key(&conf, &["--wrapping-key-id", &kek_1])?;
+
+    let tmp_dir = tempfile::TempDir::new()?;
+    let file = tmp_dir.path().join("wrapped.json");
+    let file = file.to_str().unwrap_or_default();
+    run_ckms(
+        &conf,
+        &[
+            "sym",
+            "keys",
+            "export",
+            "--key-id",
+            &wrapped_key,
+            "--key-format",
+            "json-ttlv",
+            file,
+        ],
+    )?;
+    let import = |unwrapping_key: &str| {
+        run_ckms(
+            &conf,
+            &[
+                "sym",
+                "keys",
+                "import",
+                "--key-format",
+                "json-ttlv",
+                "--unwrap",
+                "--unwrapping-key-id",
+                unwrapping_key,
+                file,
+            ],
+        )
+    };
+    import(&same_bytes)?;
+    import(&other_bytes).expect_err("a key with other bytes must not open the file");
+    Ok(())
+}

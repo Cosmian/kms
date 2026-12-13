@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::{
     error::{CosmianError, result::CosmianResult},
     tests::{
+        attributes::test_set_attribute::get_attributes,
         symmetric::{
             create_key::create_symmetric_key,
             encrypt_decrypt::{decrypt, encrypt},
@@ -100,7 +101,15 @@ async fn test_ckms_hsm_key_distribution() -> CosmianResult<()> {
     let mut again = derive_args("42");
     again.retain(|a| a != &dk && a != "--derived-key-id");
     let args: Vec<&str> = again.iter().map(String::as_str).collect();
-    run_ckms_expect_error(&conf, &args)?;
+    let err = run_ckms_expect_error(&conf, &args)?;
+    assert!(
+        err.contains(&dk),
+        "the refusal must name the existing key: {err}"
+    );
+    // the counter and the label are stored with the derived key
+    let attributes = get_attributes(&conf, &dk)?.to_string();
+    assert!(attributes.contains("derivation-counter"), "{attributes}");
+    assert!(attributes.contains("derivation-label"), "{attributes}");
 
     // 3. the KMS never opens the blob: `export --unwrap` is refused, the stored export is not
     let tmp_dir = TempDir::new()?;
