@@ -134,8 +134,8 @@
     <text class="lbl" x="200" y="612" text-anchor="middle">KEK_S copy on HSM B</text>
     <circle cx="83" cy="618" r="10" fill="#f14611"/>
     <text class="num" x="83" y="622" text-anchor="middle">8</text>
-    <text class="lbl" x="510" y="652" text-anchor="middle">C_UnwrapKey (sensitive,</text>
-    <text class="lbl" x="510" y="668" text-anchor="middle">non-extractable)</text>
+    <text class="lbl" x="610" y="652" text-anchor="middle">C_UnwrapKey (sensitive,</text>
+    <text class="lbl" x="610" y="668" text-anchor="middle">non-extractable)</text>
     <circle cx="283" cy="674" r="10" fill="#f14611"/>
     <text class="num" x="283" y="678" text-anchor="middle">9</text>
   </g>
