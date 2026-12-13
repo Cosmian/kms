@@ -179,7 +179,7 @@ The primary key is (`id`, `name`, `inst`, `value`). The secondary indexes `idx_o
 
 The table is created, and rebuilt for the objects whose `_version` row is missing or stale, at startup; the first start after an upgrade reindexes every object once.
 
-**Downgrade.** SAFE. A previous KMS ignores the table; objects it writes or updates have no current `_version` row and are reindexed at the next start of this release.
+**Downgrade.** SAFE. A previous KMS ignores the table; objects it writes or updates have no current `_version` row and are reindexed at the next start of this release. While a previous release still shares the database (rolling upgrade, cluster), a Locate served by this release does not find those objects by their attributes, and may still match their previous attributes, until this release restarts.
 
 **Replication.** Derived data written in the same transaction as the object, read by every instance that locates objects.
 *Cluster (several KMS instances on one database):* shared, nothing is kept in process memory.
