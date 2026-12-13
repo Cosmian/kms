@@ -6,7 +6,6 @@ use cosmian_kms_client::{
     KmsClient,
     kmip_0::kmip_types::CryptographicUsageMask,
     kmip_2_1::{
-        extra::sp800_108::encode_derivation_data,
         kmip_attributes::Attributes as KmipAttributes,
         kmip_data_structures::DerivationParameters,
         kmip_objects::ObjectType,
@@ -15,7 +14,8 @@ use cosmian_kms_client::{
         requests::import_object_request,
     },
     reexport::cosmian_kms_client_utils::create_utils::{
-        SymmetricAlgorithm, prepare_sym_key_elements,
+        Nist800108cDerivation, SymmetricAlgorithm, nist800_108c_derive_key_request,
+        prepare_sym_key_elements,
     },
 };
 use zeroize::Zeroizing;
@@ -226,40 +226,18 @@ impl DeriveKeyAction {
         let wrapping_key_id = self.wrapping_key_id.as_ref().ok_or_else(|| {
             KmsCliError::Default("--wrapping-key-id is required with NIST800-108-C".to_owned())
         })?;
-        let derivation_data = encode_derivation_data(
-            self.label.as_deref().unwrap_or_default().as_bytes(),
-            counter,
-        )?;
-
-        let (cryptographic_length, _, algorithm) =
-            prepare_sym_key_elements(Some(self.cryptographic_length), &None, self.algorithm)
-                .map_err(|e| KmsCliError::Default(format!("Invalid cryptographic length: {e}")))?;
-        let mut attributes = KmipAttributes {
-            cryptographic_algorithm: Some(algorithm),
-            cryptographic_length: Some(i32::try_from(cryptographic_length)?),
-            cryptographic_usage_mask: Some(
-                CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
-            ),
-            key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
-            object_type: Some(ObjectType::SymmetricKey),
-            ..Default::default()
-        };
-        attributes.set_wrapping_key_id(kms_rest_client.config.vendor_id.as_str(), wrapping_key_id);
-        if let Some(ref derived_key_id) = self.derived_key_id {
-            attributes.unique_identifier =
-                Some(UniqueIdentifier::TextString(derived_key_id.clone()));
-        }
-
-        let derive_request = DeriveKey::new_single_base(
-            ObjectType::SymmetricKey,
-            UniqueIdentifier::TextString(key_id.clone()),
-            DerivationMethod::NIST800_108C,
-            DerivationParameters {
-                derivation_data: Some(Zeroizing::new(derivation_data).into()),
-                ..Default::default()
+        let derive_request = nist800_108c_derive_key_request(
+            kms_rest_client.config.vendor_id.as_str(),
+            &Nist800108cDerivation {
+                base_key_id: key_id,
+                counter,
+                label: self.label.as_deref().unwrap_or_default(),
+                wrapping_key_id,
+                length_in_bits: self.cryptographic_length,
+                algorithm: self.algorithm,
+                derived_key_id: self.derived_key_id.as_deref(),
             },
-            attributes,
-        );
+        )?;
         let response = kms_rest_client.derive_key(derive_request).await?;
 
         console::Stdout::new(&format!(
