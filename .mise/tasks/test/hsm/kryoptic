@@ -149,4 +149,28 @@ else
   print_status "Skipping Kryoptic RSA certificate transport key test (non-fips only)"
 fi
 
+# ── 6. Run the `ckms` key distribution test ─────────────────────────────────
+# The same distribution KEK is provisioned on both slots by a process of its own (the key
+# ceremony), then `ckms` derives, exports and imports across the two slots.
+print_header "Running ckms HSM key distribution test"
+HSM_DISTRIBUTION_KEK_ID="kek-s-ckms-$(date +%s)"
+export HSM_DISTRIBUTION_KEK_ID
+distribution_env=(
+  PATH="$PATH"
+  KRYOPTIC_CONF="$KRYOPTIC_CONF"
+  KRYOPTIC_PKCS11_LIB="$KRYOPTIC_PKCS11_LIB"
+  HSM_MODEL="kryoptic"
+  HSM_USER_PASSWORD="$HSM_USER_PASSWORD"
+  HSM_SLOT_ID="$HSM_SLOT_ID"
+  HSM_SLOT_ID_2="$HSM_SLOT_ID_2"
+  HSM_DISTRIBUTION_KEK_ID="$HSM_DISTRIBUTION_KEK_ID"
+)
+env "${distribution_env[@]}" cargo test -p kryoptic_pkcs11_loader --features kryoptic \
+  ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
+  -- --nocapture tests::kryoptic_provision_distribution_keks --ignored --exact
+env "${distribution_env[@]}" cargo test -p ckms \
+  ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
+  -- --nocapture tests::hsm::key_distribution::test_ckms_hsm_key_distribution --ignored --exact
+print_status "ckms HSM key distribution test completed"
+
 print_success "Kryoptic tests completed"

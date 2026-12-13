@@ -249,6 +249,29 @@ fn kryoptic_provision_transport_key() -> HResult<()> {
     shared::provision_rsa_transport_key(&hsm, &cfg, Path::new(&dir), "tk_cert")
 }
 
+/// Stand-in for the key ceremony of the `ckms` key distribution test: provision the distribution
+/// KEK `HSM_DISTRIBUTION_KEK_ID`, with the same value, on the slots `HSM_SLOT_ID` and
+/// `HSM_SLOT_ID_2`, from a process of its own that finishes before any KMS opens the tokens.
+#[test]
+#[ignore = "Requires the kryoptic cdylib and a token bootstrapped by test_hsm_kryoptic_all"]
+fn kryoptic_provision_distribution_keks() -> HResult<()> {
+    let env_var = |name: &str| {
+        std::env::var(name)
+            .map_err(|e| cosmian_kms_base_hsm::HError::Default(format!("{name} must be set: {e}")))
+    };
+    let (id, password) = (
+        env_var("HSM_DISTRIBUTION_KEK_ID")?,
+        env_var("HSM_USER_PASSWORD")?,
+    );
+    for slot in ["HSM_SLOT_ID", "HSM_SLOT_ID_2"] {
+        let slot_id = env_var(slot)?.parse().map_err(|e| {
+            cosmian_kms_base_hsm::HError::Default(format!("{slot} is not a slot id: {e}"))
+        })?;
+        crate::provision_distribution_kek(slot_id, &password, &id, &[0x42; 32])?;
+    }
+    Ok(())
+}
+
 /// Last phase of the RSA certificate transport key test: destroy the copy loaded by the provisioning test.
 #[test]
 #[ignore = "Requires the kryoptic cdylib and a token bootstrapped by test_hsm_kryoptic_all"]
