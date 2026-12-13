@@ -133,6 +133,8 @@ pub fn parse_vendor_attribute_value(
             VendorAttributeValue::LongInteger(value.parse().map_err(|e| invalid(&e))?)
         }
         "big-integer" => VendorAttributeValue::BigInteger(value.parse().map_err(|e| invalid(&e))?),
+        // the JSON TTLV codec turns an empty ByteString into a Structure the server rejects
+        "bytes" if value.is_empty() => return Err(invalid(&"a byte string cannot be empty")),
         "bytes" => VendorAttributeValue::ByteString(hex::decode(value).map_err(|e| invalid(&e))?),
         "boolean" => VendorAttributeValue::Boolean(value.parse().map_err(|e| invalid(&e))?),
         "date-time" => VendorAttributeValue::DateTime(
@@ -310,15 +312,15 @@ mod tests {
             Ok(VendorAttributeValue::LongInteger(2_147_483_648))
         );
         value("long-integer", "9223372036854775808").unwrap_err();
-        // an empty value is valid for text and bytes (empty), invalid for every numeric type
+        // an empty value is valid for text only: an empty ByteString does not survive the JSON
+        // TTLV the server is called with (live Codec_Error), and numeric types need digits
         assert_eq!(
             value("text", ""),
             Ok(VendorAttributeValue::TextString(String::new()))
         );
-        assert_eq!(
-            value("bytes", ""),
-            Ok(VendorAttributeValue::ByteString(Vec::new()))
-        );
+        value("bytes", "").unwrap_err();
+        parse_vendor_attribute("acme:env=").unwrap_err();
+        parse_vendor_attribute("acme:env=bytes:").unwrap_err();
         for numeric in [
             "integer",
             "long-integer",
