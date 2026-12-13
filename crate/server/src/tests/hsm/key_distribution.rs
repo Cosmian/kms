@@ -16,7 +16,7 @@ use std::sync::Arc;
 use cosmian_kms_access::access::Access;
 use cosmian_kms_interfaces::as_hsm_uid;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{CryptographicUsageMask, KeyWrapType},
+    kmip_0::kmip_types::{BlockCipherMode, CryptographicUsageMask, KeyWrapType},
     kmip_2_1::{
         KmipOperation,
         extra::{
@@ -26,10 +26,10 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_attributes::Attributes,
         kmip_data_structures::DerivationParameters,
         kmip_objects::{Object, ObjectType},
-        kmip_operations::{DeriveKey, Export, Get, Import, ReKey},
+        kmip_operations::{DeriveKey, Encrypt, Export, Get, Import, ReKey},
         kmip_types::{
-            CryptographicAlgorithm, DerivationMethod, LinkType, LinkedObjectIdentifier,
-            UniqueIdentifier,
+            CryptographicAlgorithm, CryptographicParameters, DerivationMethod, LinkType,
+            LinkedObjectIdentifier, UniqueIdentifier,
         },
         requests::symmetric_key_create_request,
     },
@@ -547,5 +547,46 @@ pub(super) async fn test_hsm_key_distribution() -> KResult<()> {
         .await
         .expect_err("an hsm:: identifier for the derived key must be refused");
     assert!(err.to_string().contains("hsm:: identifier"), "{err}");
+
+    // 9. creating an HSM object is reserved to the HSM admin: the Decrypt grant on KEK_S, enough
+    // to open a blob in the HSM, does not allow an import under a chosen identifier
+    kms.grant_access(
+        &Access {
+            unique_identifier: Some(UniqueIdentifier::TextString(kek_uid.clone())),
+            user_id: outsider.clone(),
+            operation_types: vec![KmipOperation::Decrypt],
+        },
+        &user,
+    )
+    .await?;
+    let err = import_into_hsm(
+        &kms,
+        &UserId::from(outsider.as_str()),
+        &as_hsm_uid!(slot, format!("twin-outsider-{run}")),
+        exported.clone(),
+        Attributes::default(),
+    )
+    .await
+    .expect_err("a non-admin must not import into an HSM");
+    assert!(err.to_string().contains("Only the HSM Admin"), "{err}");
+
+    // 10. a caller cannot wrap a key of their choosing under KEK_S (it would join the domain)
+    let err = kms
+        .encrypt(
+            Encrypt {
+                unique_identifier: Some(UniqueIdentifier::TextString(kek_uid.clone())),
+                data: Some(vec![0x42; 32].into()),
+                cryptographic_parameters: Some(CryptographicParameters {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    block_cipher_mode: Some(BlockCipherMode::AESKeyWrapPadding),
+                    ..CryptographicParameters::default()
+                }),
+                ..Encrypt::default()
+            },
+            &UserId::from(outsider.as_str()),
+        )
+        .await
+        .expect_err("a key-wrap Encrypt under KEK_S must be refused");
+    assert!(err.to_string().contains("distribution KEK"), "{err}");
     Ok(())
 }

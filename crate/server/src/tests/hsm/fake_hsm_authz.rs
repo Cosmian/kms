@@ -3388,7 +3388,7 @@ async fn test_distribution_kek_never_opens_a_plaintext() -> KResult<()> {
     let (kms, _hsm) = Box::pin(kms_with_given_fake_hsm(https_clap_config(), hsm)).await?;
     let ciphertext = [0x0F_u8; 32];
     let admin = UserId::from(ADMIN);
-    let distribution = "unwrapping key hsm::0::wrapping_key is a distribution KEK";
+    let distribution = "key hsm::0::wrapping_key is a distribution KEK";
 
     let under_kek = import_stored(&kms, key_wrapped_by(HSM_KEY, &ciphertext), false).await?;
     assert_refused(
@@ -3417,6 +3417,23 @@ async fn test_distribution_kek_never_opens_a_plaintext() -> KResult<()> {
     };
     assert_refused(
         kms.decrypt(key_wrap_decrypt(HSM_KEY), &admin).await,
+        distribution,
+    );
+
+    // a caller cannot wrap a key of their choosing under it either (Encrypt in key-wrap mode,
+    // or wrapping an object with it)
+    let key_wrap_encrypt = |uid: &str| Encrypt {
+        unique_identifier: Some(text_uid(uid)),
+        data: Some(ciphertext.to_vec().into()),
+        cryptographic_parameters: Some(CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            block_cipher_mode: Some(BlockCipherMode::AESKeyWrapPadding),
+            ..CryptographicParameters::default()
+        }),
+        ..Encrypt::default()
+    };
+    assert_refused(
+        kms.encrypt(key_wrap_encrypt(HSM_KEY), &admin).await,
         distribution,
     );
 
@@ -3472,6 +3489,46 @@ async fn test_server_kek_is_exempt_from_the_distribution_kek_guard() -> KResult<
     assert!(is_stored_wrapped_by(&kms, &uid, HSM_KEK).await?);
     encrypt(&kms, OUTSIDER, &uid).await?;
     assert_eq!(hsm.unwrap_template_calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+/// `default_unwrap_types` never applies to an `hsm-bound` object (which only an HSM can unwrap):
+/// Export, Get and Destroy of the stored blob keep working.
+#[tokio::test]
+async fn test_default_unwrap_types_skip_hsm_bound_objects() -> KResult<()> {
+    let mut conf = https_clap_config();
+    conf.default_unwrap_type = Some(vec!["SymmetricKey".to_owned()]);
+    let (kms, _hsm) = Box::pin(kms_with_given_fake_hsm(conf, FakeHsm::new(false))).await?;
+    let admin = UserId::from(ADMIN);
+    let uid = import_stored(&kms, key_wrapped_by(HSM_KEY, &[0x0F_u8; 32]), true).await?;
+    let exported = kms
+        .export(
+            Export {
+                unique_identifier: Some(text_uid(&uid)),
+                ..Export::default()
+            },
+            &admin,
+        )
+        .await?;
+    assert!(exported.object.is_wrapped());
+    let got = kms
+        .get(
+            Get {
+                unique_identifier: Some(text_uid(&uid)),
+                ..Get::default()
+            },
+            &admin,
+        )
+        .await?;
+    assert!(got.object.is_wrapped());
+    Box::pin(kms.destroy(
+        Destroy {
+            unique_identifier: Some(text_uid(&uid)),
+            ..Destroy::default()
+        },
+        &admin,
+    ))
+    .await?;
     Ok(())
 }
 

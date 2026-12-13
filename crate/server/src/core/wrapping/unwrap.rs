@@ -218,8 +218,8 @@ async fn refuse_hsm_bound(uid: &str, kms: &KMS) -> KResult<()> {
     Ok(())
 }
 
-/// Refuse to open any plaintext under the HSM key `uid` when it is a distribution KEK (a key
-/// with a `CKA_UNWRAP_TEMPLATE`).
+/// Refuse to wrap or open any plaintext under the HSM key `uid` when it is a distribution KEK
+/// (a key with a `CKA_UNWRAP_TEMPLATE`).
 ///
 /// Such a key must only wrap and unwrap inside an HSM. The check is key-side on purpose: an
 /// exported wrapped key carries no `hsm-bound` marker, and unwrapping it through the KMS would
@@ -232,11 +232,11 @@ pub(crate) async fn refuse_distribution_kek(
     match crypto_oracle.is_distribution_kek(uid).await {
         Ok(false) => Ok(()),
         Ok(true) => Err(KmsError::NotSupported(format!(
-            "unwrapping key {uid} is a distribution KEK: it can only be used inside an HSM \
-             (Import with an hsm:: unique identifier)"
+            "key {uid} is a distribution KEK: it can only be used inside an HSM (DeriveKey, or \
+             Import with an hsm:: unique identifier)"
         ))),
         Err(e) => Err(KmsError::NotSupported(format!(
-            "unwrapping key {uid}: cannot tell whether it is a distribution KEK, refusing: {e}"
+            "key {uid}: cannot tell whether it is a distribution KEK, refusing: {e}"
         ))),
     }
 }

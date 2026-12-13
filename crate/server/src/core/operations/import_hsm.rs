@@ -69,6 +69,13 @@ pub(crate) async fn import_into_hsm(
             "Replace Existing is not supported for an HSM target".to_owned()
         ));
     }
+    // Like the creation of any other HSM object, and unlike the Decrypt grant on the unwrapping
+    // key below, this cannot be delegated: it decides which identifiers (such as `mk@N+1`) exist.
+    if !kms.database.is_object_owned_by(&uid, user).await? {
+        kms_bail!(KmsError::Unauthorized(
+            "Only the HSM Admin can create HSM objects".to_owned()
+        ));
+    }
     let object_attributes = request.object.attributes().ok();
     if request.attributes.extractable == Some(true)
         || object_attributes.is_some_and(|attributes| attributes.extractable == Some(true))

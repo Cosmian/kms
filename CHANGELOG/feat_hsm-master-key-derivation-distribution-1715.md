@@ -25,6 +25,7 @@
 - Destroy of an HSM key that still wraps objects stored in the KMS database is refused (permission denied), for every owner of those objects.
 - A derived key can be derived into a database identifier only: an `hsm::` identifier in the Derive Key request is refused. The default unwrap types never apply to an `hsm-bound` key. A master key explicitly marked non-sensitive is refused.
 - Scheduled rotation of a derived key works: a zero Offset is accepted.
+- Import into an HSM is reserved to the HSM admin, like any other HSM object creation, and a distribution KEK cannot wrap a caller-chosen key (key-wrap Encrypt, or wrapping an object with it): it only wraps inside an HSM, through Derive Key.
 
 ## Build
 - `mise run test:hsm:kryoptic` configures and initialises a second Kryoptic token (`HSM_SLOT_ID_2`) for the two-slot key distribution test.
