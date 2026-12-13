@@ -741,6 +741,9 @@ pub(crate) async fn test_import_unwrapping_key_id_replaces_the_wrapping_key() ->
             &wrapped_key,
             "--key-format",
             "json-ttlv",
+            // explicit, so the file is wrapped whatever the server does for a stored key
+            "--wrap-key-id",
+            &kek_1,
             file,
         ],
     )?;
