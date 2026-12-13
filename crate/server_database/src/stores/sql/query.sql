@@ -75,6 +75,22 @@ CREATE TABLE IF NOT EXISTS tags (
         UNIQUE (id, tag)
 );
 
+-- Generic attribute index: one row per leaf of an object's attributes (see
+-- stores/attribute_index.rs). `inst` correlates the leaves of one multi-instance attribute;
+-- the `_version` row records the `objects.version` the rows were derived from.
+-- name: create-table-object_attributes
+CREATE TABLE IF NOT EXISTS object_attributes (
+        id VARCHAR(128) NOT NULL,
+        name VARCHAR(255) NOT NULL,
+        inst INTEGER NOT NULL,
+        value VARCHAR(191) NOT NULL,
+        num BIGINT,
+        CONSTRAINT object_attributes_pkey PRIMARY KEY (id, name, inst, value)
+);
+
+-- name: clean-table-object_attributes
+DELETE FROM object_attributes;
+
 -- name: clean-table-objects
 DELETE FROM objects;
 
@@ -198,6 +214,40 @@ CREATE INDEX IF NOT EXISTS idx_objects_wrapping_key_id ON objects (wrapping_key_
 
 -- name: create-index-tags-tag-id
 CREATE INDEX IF NOT EXISTS idx_tags_tag_id ON tags (tag, id);
+
+-- name: create-index-object_attributes-lookup
+CREATE INDEX IF NOT EXISTS idx_object_attributes_name_value ON object_attributes (name, value, id);
+
+-- name: create-index-object_attributes-range
+CREATE INDEX IF NOT EXISTS idx_object_attributes_name_num ON object_attributes (name, num, id);
+
+-- name: insert-object-attribute
+INSERT INTO object_attributes (id, name, inst, value, num) VALUES ($1, $2, $3, $4, $5);
+
+-- name: insert-object-attributes-unnest
+INSERT INTO object_attributes (id, name, inst, value, num)
+SELECT $1::text, n, i, v, x FROM UNNEST($2::text[], $3::int[], $4::text[], $5::bigint[]) AS t(n, i, v, x);
+
+-- name: insert-object-attributes-version-marker
+INSERT INTO object_attributes (id, name, inst, value, num)
+SELECT id, '_version', 0, '', version FROM objects WHERE id = $1;
+
+-- name: delete-object-attributes
+DELETE FROM object_attributes WHERE id = $1;
+
+-- name: purge-orphan-object-attributes
+DELETE FROM object_attributes WHERE id NOT IN (SELECT id FROM objects);
+
+-- name: select-objects-attribute-index-stale
+SELECT o.id, o.attributes, o.version
+FROM objects o
+LEFT JOIN object_attributes m ON m.id = o.id AND m.name = '_version'
+WHERE (m.id IS NULL OR m.num <> o.version) AND o.id > $1
+ORDER BY o.id
+LIMIT $2;
+
+-- name: select-object-version-for-update
+SELECT version FROM objects WHERE id = $1 FOR UPDATE;
 
 -- name: create-index-objects-rotate-lookup
 CREATE INDEX IF NOT EXISTS idx_objects_rotate_name ON objects ((attributes ->> 'RotateName'), owner) WHERE (attributes ->> 'RotateName') IS NOT NULL;

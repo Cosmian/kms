@@ -2572,6 +2572,17 @@ pub struct Locate {
     /// Specifies an attribute and its value(s) that are REQUIRED to match those
     /// in a candidate object (according to the matching rules defined above).
     pub attributes: Attributes,
+    /// Inclusive Date ranges that candidates must satisfy (KMIP 2.1 §6.1.28).
+    ///
+    /// On the wire a range is two instances of the same Date attribute inside `attributes`; the
+    /// TTLV layer moves them into this field when decoding and back when encoding (see
+    /// `ttlv::locate_date_ranges`), so this field itself is never a wire element.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        rename = "LocateDateRange"
+    )]
+    pub date_ranges: Vec<LocateDateRange>,
 }
 
 impl_display!(Locate, "Locate", {
@@ -2580,7 +2591,36 @@ impl_display!(Locate, "Locate", {
     opt storage_status_mask,
     opt object_group_member,
     req attributes,
+    req_debug date_ranges,
 });
+
+/// Names of the Date attributes a Locate request can restrict with a range, as they appear in
+/// `Attributes`.
+pub const LOCATE_DATE_ATTRIBUTES: [&str; 12] = [
+    "ActivationDate",
+    "ArchiveDate",
+    "CompromiseDate",
+    "CompromiseOccurrenceDate",
+    "DeactivationDate",
+    "DestroyDate",
+    "InitialDate",
+    "LastChangeDate",
+    "OriginalCreationDate",
+    "ProcessStartDate",
+    "ProtectStopDate",
+    "RotateDate",
+];
+
+/// An inclusive range on a Date attribute of a Locate request (KMIP 2.1 §6.1.28: two instances of
+/// the same Date attribute). Neither bound is guaranteed to be the smaller one.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct LocateDateRange {
+    /// One of [`LOCATE_DATE_ATTRIBUTES`].
+    pub attribute_name: String,
+    pub start: OffsetDateTime,
+    pub end: OffsetDateTime,
+}
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
 #[serde(rename_all = "PascalCase")]

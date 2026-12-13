@@ -107,6 +107,23 @@ CREATE TABLE IF NOT EXISTS tags
     PRIMARY KEY (id, tag)
 );
 
+-- Generic attribute index (see stores/attribute_index.rs). `name` and `value` are binary
+-- collated: Locate matches are case sensitive, like the JSON comparisons they replace.
+-- name: create-table-object_attributes
+CREATE TABLE IF NOT EXISTS object_attributes
+(
+    id    VARCHAR(128) NOT NULL,
+    name  VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    inst  INT NOT NULL,
+    value VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    num   BIGINT,
+    PRIMARY KEY (id, name, inst, value)
+);
+
+-- name: clean-table-object_attributes
+DELETE
+FROM object_attributes;
+
 -- name: clean-table-objects
 DELETE
 FROM objects;
@@ -326,6 +343,47 @@ CREATE INDEX idx_objects_wrapping_key_id ON objects (wrapping_key_id);
 
 -- name: create-index-tags-tag-id
 CREATE INDEX idx_tags_tag_id ON tags (tag, id);
+
+-- name: create-index-object_attributes-lookup
+CREATE INDEX idx_object_attributes_name_value ON object_attributes (name, value, id);
+
+-- name: create-index-object_attributes-range
+CREATE INDEX idx_object_attributes_name_num ON object_attributes (name, num, id);
+
+-- name: insert-object-attribute
+INSERT INTO object_attributes (id, name, inst, value, num)
+VALUES (?, ?, ?, ?, ?);
+
+-- name: insert-object-attributes-version-marker
+INSERT INTO object_attributes (id, name, inst, value, num)
+SELECT id, '_version', 0, '', version
+FROM objects
+WHERE id = ?;
+
+-- name: delete-object-attributes
+DELETE
+FROM object_attributes
+WHERE id = ?;
+
+-- name: purge-orphan-object-attributes
+DELETE
+FROM object_attributes
+WHERE id NOT IN (SELECT id FROM objects);
+
+-- name: select-objects-attribute-index-stale
+SELECT o.id, o.attributes, o.version
+FROM objects o
+         LEFT JOIN object_attributes m ON m.id = o.id AND m.name = '_version'
+WHERE (m.id IS NULL OR m.num <> o.version)
+  AND o.id > ?
+ORDER BY o.id
+LIMIT ?;
+
+-- name: select-object-version-for-update
+SELECT version
+FROM objects
+WHERE id = ?
+FOR UPDATE;
 
 -- name: create-table-crypto_officer_activations
 CREATE TABLE IF NOT EXISTS crypto_officer_activations (

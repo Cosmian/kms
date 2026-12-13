@@ -10,16 +10,13 @@
 //! - `KMS_BENCH_OBJECTS` (default 10000), `KMS_BENCH_VENDOR_ATTRS` (default 20)
 //! - `KMS_POSTGRES_URL`, `KMS_MYSQL_URL`, `KMS_REDIS_URL`
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::print_stderr,
-    clippy::cast_possible_wrap,
-    clippy::cast_possible_truncation,
     clippy::indexing_slicing,
-    clippy::too_many_lines,
     clippy::panic,
-    clippy::missing_docs_in_private_items
+    reason = "benchmark harness: a failed setup must abort the run"
 )]
 
 use std::{
@@ -81,7 +78,7 @@ fn object_attributes(i: usize, extra_attrs: usize) -> Attributes {
     let mut attributes = Attributes {
         object_type: Some(ObjectType::SymmetricKey),
         cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
-        cryptographic_length: Some(if i % 2 == 0 { 256 } else { 128 }),
+        cryptographic_length: Some(if i.is_multiple_of(2) { 256 } else { 128 }),
         name: Some(vec![Name {
             name_type: NameType::UninterpretedTextString,
             name_value: format!("key-{i}"),
@@ -90,7 +87,8 @@ fn object_attributes(i: usize, extra_attrs: usize) -> Attributes {
         contact_information: Some(format!("owner-{}", i % 50)),
         cryptographic_usage_mask: Some(mask),
         activation_date: Some(
-            OffsetDateTime::from_unix_timestamp(BASE_ACTIVATION + i as i64).unwrap(),
+            OffsetDateTime::from_unix_timestamp(BASE_ACTIVATION + i64::try_from(i).unwrap())
+                .unwrap(),
         ),
         ..Attributes::default()
     };
@@ -98,7 +96,7 @@ fn object_attributes(i: usize, extra_attrs: usize) -> Attributes {
     attributes.add_vendor_attribute(vendor_attr("env", text(["prod", "staging", "dev"][i % 3])));
     attributes.add_vendor_attribute(vendor_attr(
         "cost_center",
-        VendorAttributeValue::Integer((i % 1000) as i32),
+        VendorAttributeValue::Integer(i32::try_from(i % 1000).unwrap()),
     ));
     attributes.add_vendor_attribute(vendor_attr("app_id", text(format!("app-{i}"))));
     for k in 0..extra_attrs {
@@ -265,7 +263,7 @@ fn scenarios(n: usize) -> Vec<Scenario> {
                 with_vendor(
                     Attributes {
                         cryptographic_length: Some(128),
-                        ..sym.clone()
+                        ..sym
                     },
                     vec![vendor_attr("department", text("dept-5"))],
                 ),

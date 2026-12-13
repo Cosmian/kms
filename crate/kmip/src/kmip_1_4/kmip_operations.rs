@@ -685,8 +685,33 @@ impl From<Locate> for kmip_2_1::kmip_operations::Locate {
         {
             all_attrs.extend(ta_attrs.into_iter().map(Into::into));
         }
+        // KMIP 1.4 §4.9: two instances of one Date attribute are an inclusive range. A third
+        // instance is ignored: the conversion cannot fail.
+        let mut date_ranges: Vec<kmip_2_1::kmip_operations::LocateDateRange> = Vec::new();
+        let mut seen: Vec<(&'static str, OffsetDateTime)> = Vec::new();
+        for attr in &all_attrs {
+            let Some((name, date)) = attr.as_date() else {
+                continue;
+            };
+            if let Some(&(_, first)) = seen.iter().find(|(n, _)| *n == name) {
+                if !date_ranges.iter().any(|r| r.attribute_name == name) {
+                    date_ranges.push(kmip_2_1::kmip_operations::LocateDateRange {
+                        attribute_name: name.to_owned(),
+                        start: first,
+                        end: date,
+                    });
+                }
+            } else {
+                seen.push((name, date));
+            }
+        }
+        all_attrs.retain(|attr| {
+            attr.as_date()
+                .is_none_or(|(name, _)| !date_ranges.iter().any(|r| r.attribute_name == name))
+        });
         let attributes: Attributes = all_attrs.into();
         Self {
+            date_ranges,
             maximum_items: locate.maximum_items,
             offset_items: locate.offset_items,
             storage_status_mask: locate.storage_status_mask,

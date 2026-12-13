@@ -7,6 +7,7 @@ use self::{
     database_tests::{crud, get_or_insert_parameter, tx_and_list, upsert},
     find_attributes_test::find_attributes,
     json_access_test::json_access,
+    locate_index_test::locate_index,
     owner_test::owner,
     permissions_test::permissions,
     tagging_tests::tags,
@@ -38,6 +39,7 @@ mod database_tests;
 mod find_attributes_test;
 mod json_access_test;
 mod list_uids_for_tags_test;
+mod locate_index_test;
 mod owner_test;
 mod permissions_test;
 #[cfg(feature = "non-fips")]
@@ -125,6 +127,7 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     test_protected_parameters().await?;
     Box::pin(json_access(&get_redis_with_findex().await?)).await?;
     find_attributes(&get_redis_with_findex().await?).await?;
+    locate_index(&get_redis_with_findex().await?).await?;
     owner(&get_redis_with_findex().await?).await?;
     permissions(&get_redis_with_findex().await?).await?;
     Box::pin(tags(&get_redis_with_findex().await?, false)).await?;
@@ -180,6 +183,7 @@ pub(crate) async fn test_db_sqlite() -> DbResult<()> {
     }
     Box::pin(json_access(&get_sqlite(&db_file).await?)).await?;
     find_attributes(&get_sqlite(&db_file).await?).await?;
+    locate_index(&get_sqlite(&db_file).await?).await?;
     owner(&get_sqlite(&db_file).await?).await?;
     permissions(&get_sqlite(&db_file).await?).await?;
     Box::pin(tags(&get_sqlite(&db_file).await?, true)).await?;
@@ -252,6 +256,7 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
     // log_init(Some("trace"));
     Box::pin(json_access(&get_pgsql().await?)).await?;
     find_attributes(&get_pgsql().await?).await?;
+    locate_index(&get_pgsql().await?).await?;
     owner(&get_pgsql().await?).await?;
     permissions(&get_pgsql().await?).await?;
     Box::pin(tags(&get_pgsql().await?, true)).await?;
@@ -1245,6 +1250,7 @@ pub(crate) async fn test_db_mysql() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
     Box::pin(json_access(&get_mysql().await?)).await?;
     find_attributes(&get_mysql().await?).await?;
+    locate_index(&get_mysql().await?).await?;
     owner(&get_mysql().await?).await?;
     permissions(&get_mysql().await?).await?;
     Box::pin(tags(&get_mysql().await?, true)).await?;

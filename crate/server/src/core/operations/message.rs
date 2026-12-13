@@ -24,7 +24,10 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_types::{OperationEnumeration, UniqueIdentifier, UniqueIdentifierEnumeration},
     },
     time_normalize,
-    ttlv::{KmipFlavor, TTLV, TTLValue, TtlvDeserializer, TtlvError, to_ttlv},
+    ttlv::{
+        KmipFlavor, TTLV, TTLValue, TtlvDeserializer, TtlvError, normalize_locate_date_ranges,
+        to_ttlv,
+    },
 };
 use cosmian_logger::{error, info, trace};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -256,7 +259,9 @@ pub(crate) fn decode_request_message(ttlv: &TTLV) -> Result<DecodedRequestMessag
             }
             let decoded = match major {
                 1 => decode(item).map(RequestMessageBatchItemVersioned::V14),
-                2 => decode(item).map(RequestMessageBatchItemVersioned::V21),
+                2 => normalize_locate_date_ranges(item)
+                    .and_then(|item| decode(&item))
+                    .map(RequestMessageBatchItemVersioned::V21),
                 x => {
                     return Err(TtlvError::from(format!(
                         "unsupported protocol version: {x}"

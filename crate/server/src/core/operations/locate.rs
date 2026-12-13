@@ -7,7 +7,7 @@ use cosmian_kms_server_database::reexport::{
         kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
             kmip_attributes::Attributes,
-            kmip_operations::{Locate, LocateResponse},
+            kmip_operations::{LOCATE_DATE_ATTRIBUTES, Locate, LocateDateRange, LocateResponse},
             kmip_types::{RotateNameType, StorageStatusMask, UniqueIdentifier},
         },
     },
@@ -40,6 +40,21 @@ const MAX_LOCATE_OFFSET_ITEMS: usize = 1_000_000;
 /// Largest number of tags in one Locate filter: each tag adds an `INNER JOIN` to the query.
 const MAX_LOCATE_TAGS: usize = 32;
 
+/// A date range names one of the Date attributes (KMIP 2.1 §6.1.28); its bounds are inclusive
+/// whatever their order in the request.
+fn normalize_date_range(mut range: LocateDateRange) -> KResult<LocateDateRange> {
+    if !LOCATE_DATE_ATTRIBUTES.contains(&range.attribute_name.as_str()) {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            format!("Locate: {} is not a Date attribute", range.attribute_name),
+        ));
+    }
+    if range.start > range.end {
+        core::mem::swap(&mut range.start, &mut range.end);
+    }
+    Ok(range)
+}
+
 pub(crate) async fn locate(
     kms: &KMS,
     request: Locate,
@@ -62,6 +77,11 @@ pub(crate) async fn locate(
             format!("Locate filters on {tag_count} tags; the maximum is {MAX_LOCATE_TAGS}"),
         ));
     }
+    let date_ranges = request
+        .date_ranges
+        .into_iter()
+        .map(normalize_date_range)
+        .collect::<KResult<Vec<_>>>()?;
     // Determine the effective state filter: prefer explicit parameter, else Attributes.state
     let effective_state = state.or(attributes.state);
 
@@ -159,6 +179,7 @@ pub(crate) async fn locate(
         },
         hsm_granted_uids,
         hsm_admin_prefixes: Arc::new(hsm_admin_prefixes),
+        date_ranges,
     };
     // Find all the objects that match the attributes.
     // CryptoOfficer ownership bypass: active COs call find_all (no user filter) and
@@ -547,6 +568,7 @@ mod tests {
             destroyed: DestroyedFilter::Exclude,
             hsm_granted_uids: Some(Arc::new(BTreeSet::from(granted))),
             hsm_admin_prefixes: Arc::default(),
+            date_ranges: Vec::new(),
         };
         if seen != [expected] {
             return Err(KmsError::Default(format!(

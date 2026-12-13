@@ -524,9 +524,10 @@ const LOCATED_ITEMS_BACKFILL: &str = "the vector omits Located Items after a Loc
                                       all 5 matches); the library XML parser backfills it with \
                                       the number of returned UIDs (ttlv/xml/parser.rs), so the \
                                       expectation becomes 1 and the server's omission mismatches";
-const LOCATE_DATE_RANGE: &str = "KMIP 2.0 Locate with a date range (two Original Creation Date \
-                                 instances, §6.1.27 \"a time or a time range\"): the 2.x \
-                                 Attributes model holds one instance";
+const LOCATE_DATE_RANGE: &str = "Locate with a range on Original Creation Date: the XML parser \
+                                 rewrites $NOW, $NOW-n and $NOW+n to the epoch \
+                                 (ttlv/xml/parser.rs), so the range is 1970-01-01 plus 0 to n \
+                                 seconds and cannot contain any object the server creates";
 const OFFSET_13_ORDER: &str = "OASIS 1.3 draft inconsistent: its first Locate expects the five \
                                keys newest first ($UNIQUE_IDENTIFIER_4..0), the following Maximum \
                                Items/Offset Items Locates expect them oldest first (_0, _1, _2, \
@@ -837,12 +838,17 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
     ),
     (
         "TC-OFFSET-1-13",
-        "unique_identifier[0] expected=",
-        OFFSET_13_ORDER,
+        "unique_identifier expected=Some actual=None",
+        LOCATE_DATE_RANGE,
+    ),
+    (
+        "TC-OFFSET-1-14",
+        "unique_identifier expected=Some actual=None",
+        LOCATE_DATE_RANGE,
     ),
     (
         "TC-OFFSET-1-20",
-        "duplicate field `OriginalCreationDate`",
+        "located_items expected=Some(5) actual=Some(0)",
         LOCATE_DATE_RANGE,
     ),
     (
