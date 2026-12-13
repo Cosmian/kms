@@ -32,6 +32,7 @@
       - [HSM key labels and tags](hsm_support/tagging.md)
       - [AES-GCM IVs with HSM keys](hsm_support/hsm_aes_gcm_iv.md)
       - [Running HSM AES keys in the KMS](hsm_support/hsm_transport_key.md)
+      - [Deriving and distributing keys between HSMs](hsm_support/hsm_key_derivation_distribution.md)
       - [Rotating HSM keys](kmip_support/key_rotation/hsm.md)
         - [How to rotate HSM keys](kmip_support/key_rotation/hsm_keysets_how_to.md)
         - [HSM keysets reference](kmip_support/key_rotation/hsm_keysets_reference.md)
