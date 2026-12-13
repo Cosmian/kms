@@ -17,6 +17,7 @@ use crate::error::result::CosmianResult;
 use crate::tests::hsm::encrypt_decrypt::{test_rsa_pkcs_oaep, test_rsa_pkcs_v15};
 
 mod encrypt_decrypt;
+#[cfg(feature = "non-fips")] // uses the non-FIPS-only force_save_kms_cli_config helper
 mod key_distribution;
 mod multi_softhsm2;
 mod rekey;
