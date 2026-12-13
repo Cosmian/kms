@@ -845,6 +845,64 @@ mod tests {
         Ok(())
     }
 
+    /// A batch of expiring objects yields one audit event each, and an object outside the horizon
+    /// yields none.
+    #[tokio::test]
+    async fn test_expiry_alert_audits_each_object_inside_horizon_only() -> KResult<()> {
+        let path = std::env::temp_dir().join(format!(
+            "kms_expiry_audit_batch_{}.jsonl",
+            std::process::id()
+        ));
+        std::fs::remove_file(&path).ok();
+        let mut config = https_clap_config();
+        config.audit.audit_enable = true;
+        config.audit.audit_channel_capacity = 128;
+        config.audit.audit_max_backlog = 64;
+        config.audit.file.audit_file_path = Some(path.clone());
+        let kms = test_kms_with_config(config).await?;
+        let owner = UserId::from("expiry_alert@example.com");
+        let now = time::OffsetDateTime::now_utc();
+        let mut uids = Vec::new();
+        for days in [3, 7, 365] {
+            let request = symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                EMPTY_TAGS,
+                false,
+                None,
+            )?;
+            let uid = kms.create(request, &owner).await?.unique_identifier;
+            kms.set_attribute(
+                SetAttribute {
+                    unique_identifier: Some(uid.clone()),
+                    new_attribute: Attribute::DeactivationDate(now + time::Duration::days(days)),
+                },
+                &owner,
+            )
+            .await?;
+            uids.push(uid.to_string());
+        }
+
+        log_expiring_objects(&kms).await;
+
+        let file = std::fs::File::open(&path)?;
+        let mut audited = Vec::new();
+        for line in std::io::BufRead::lines(std::io::BufReader::new(file)) {
+            let event: AuditEvent = serde_json::from_str(&line?)?;
+            if event.operation == EXPIRY_AUDIT_OPERATION {
+                audited.extend(event.object_uid);
+            }
+        }
+        std::fs::remove_file(&path).ok();
+        audited.sort();
+        let mut expected = vec![uids[0].clone(), uids[1].clone()];
+        expected.sort();
+        assert_eq!(audited, expected, "365 days is outside the 30-day horizon");
+        Ok(())
+    }
+
     /// Keys are reported by Deactivation Date and certificates by X.509 `notAfter`, only inside
     /// the horizon.
     #[tokio::test]
