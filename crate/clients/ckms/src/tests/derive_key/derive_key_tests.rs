@@ -1,3 +1,5 @@
+use std::fs;
+
 use clap::ValueEnum;
 use cosmian_kms_cli_actions::{
     actions::{
@@ -729,6 +731,26 @@ pub(crate) async fn test_import_unwrapping_key_id_replaces_the_wrapping_key() ->
     let wrapped_key = create_symmetric_key(&conf, &["--wrapping-key-id", &kek_1])?;
 
     let tmp_dir = tempfile::TempDir::new()?;
+    // a default export of a key created with --wrapping-key-id stays wrapped: no plaintext
+    let default_export = tmp_dir.path().join("default.json");
+    let default_export = default_export.to_str().unwrap_or_default();
+    run_ckms(
+        &conf,
+        &[
+            "sym",
+            "keys",
+            "export",
+            "--key-id",
+            &wrapped_key,
+            "--key-format",
+            "json-ttlv",
+            default_export,
+        ],
+    )?;
+    assert!(
+        fs::read_to_string(default_export)?.contains("KeyWrappingData"),
+        "a default export of a wrapped key must stay wrapped"
+    );
     let file = tmp_dir.path().join("wrapped.json");
     let file = file.to_str().unwrap_or_default();
     run_ckms(
