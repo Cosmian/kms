@@ -16,7 +16,10 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::CryptographicUsageMask,
     kmip_2_1::{
         extra::tagging::VENDOR_ID_COSMIAN,
-        kmip_operations::{Create, CreateKeyPair, CreateKeyPairResponse, CreateResponse, Locate},
+        kmip_operations::{
+            Create, CreateKeyPair, CreateKeyPairResponse, CreateResponse, GetAttributes,
+            GetAttributesResponse, Locate, LocateDateRange,
+        },
         kmip_types::{CryptographicAlgorithm, Name, NameType, UniqueIdentifier},
     },
 };
@@ -337,6 +340,109 @@ async fn test_locate_filters_by_object_type_and_and_semantics() -> KResult<()> {
     // Note: negative AND semantics checks are unreliable if the server ignores
     // one of the attributes during Locate. We keep the positive AND test above.
 
+    Ok(())
+}
+
+/// Create, Create Key Pair set Original Creation Date (KMIP 1.4 §3.43) and Locate finds it by range.
+#[actix_web::test]
+async fn test_locate_by_original_creation_date() -> KResult<()> {
+    let app = test_app(None).await;
+
+    let sym: CreateResponse = post_2_1(
+        &app,
+        Create {
+            object_type: ObjectType::SymmetricKey,
+            attributes: Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(
+                    CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+                ),
+                ..Default::default()
+            },
+            protection_storage_masks: None,
+        },
+    )
+    .await?;
+    let kp: CreateKeyPairResponse = post_2_1(
+        &app,
+        CreateKeyPair {
+            common_attributes: None,
+            private_key_attributes: Some(Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::EC),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
+                ..Default::default()
+            }),
+            public_key_attributes: Some(Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::EC),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(CryptographicUsageMask::Verify),
+                ..Default::default()
+            }),
+            common_protection_storage_masks: None,
+            private_protection_storage_masks: None,
+            public_protection_storage_masks: None,
+        },
+    )
+    .await?;
+    let uids = [
+        sym.unique_identifier,
+        kp.private_key_unique_identifier,
+        kp.public_key_unique_identifier,
+    ];
+
+    let now = time::OffsetDateTime::now_utc();
+    let locate = |uid: &UniqueIdentifier, start, end| Locate {
+        maximum_items: None,
+        offset_items: None,
+        storage_status_mask: None,
+        object_group_member: None,
+        attributes: Attributes {
+            unique_identifier: Some(uid.clone()),
+            ..Default::default()
+        },
+        date_ranges: vec![LocateDateRange {
+            attribute_name: "OriginalCreationDate".to_owned(),
+            start,
+            end,
+        }],
+    };
+    for uid in &uids {
+        let hits: Vec<UniqueIdentifier> = post_2_1(
+            &app,
+            locate(
+                uid,
+                now - time::Duration::seconds(60),
+                now + time::Duration::seconds(60),
+            ),
+        )
+        .await?;
+        assert_eq!(&hits, std::slice::from_ref(uid));
+        let past: Vec<UniqueIdentifier> = post_2_1(
+            &app,
+            locate(
+                uid,
+                now - time::Duration::seconds(7200),
+                now - time::Duration::seconds(3600),
+            ),
+        )
+        .await?;
+        assert!(
+            past.is_empty(),
+            "range in the past must not match: {past:?}"
+        );
+    }
+
+    let attrs: GetAttributesResponse = post_2_1(
+        &app,
+        GetAttributes {
+            unique_identifier: Some(uids[0].clone()),
+            attribute_reference: None,
+        },
+    )
+    .await?;
+    assert!(attrs.attributes.original_creation_date.is_some());
     Ok(())
 }
 

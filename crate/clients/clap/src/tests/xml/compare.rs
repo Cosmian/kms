@@ -536,7 +536,7 @@ pub(crate) fn compare_attributes(
             }
         )+};
     }
-    // `$NOW` and `$NOW-<delta>` parse to the UNIX epoch: the server's real date must be present.
+    // `$NOW` in an expected response parses to the UNIX epoch: the server's real date must be present.
     macro_rules! cmp_date {
         ($($field:ident),+ $(,)?) => {$(
             let ok = if e.$field == Some(time::OffsetDateTime::UNIX_EPOCH) {
