@@ -1880,6 +1880,7 @@ dependencies = [
  "cosmian_kms_interfaces",
  "cosmian_logger",
  "cosmian_sse_memories",
+ "criterion",
  "deadpool-postgres",
  "hex",
  "moka",
