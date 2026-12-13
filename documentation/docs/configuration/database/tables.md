@@ -17,6 +17,7 @@ The KMS object-store schema has ten tables shared by all SQL backends, plus `obj
 | `objects` | KMIP objects (keys, certificates, secrets, and so on) |
 | `read_access` | Per-user read permissions granted on objects |
 | `tags` | Tags attached to objects, used by `Locate` |
+| `object_attributes` | One row per leaf of each object's attributes, so `Locate` filters on any attribute, vendor attributes and date ranges included, without scanning `objects` |
 | `crypto_officer_activations` | Records of the Crypto Officer activation ceremony |
 | `crls` | Most recently signed CRL per issuer CA (RFC 5280 §5), for CDP serving after restart |
 | `ui_session_revocations` | Web UI sessions revoked by logout, shared by every KMS instance on the database |
@@ -161,6 +162,24 @@ In PostgreSQL (converted at startup) and MySQL (since 5.14.0), it is the composi
 A secondary index `idx_tags_tag_id` on (`tag`, `id`) supports Locate-by-tags lookups.
 
 **Downgrade.** SAFE. The PostgreSQL primary key covers the columns of the previous unique constraint, and an older KMS always writes both columns.
+
+## object_attributes
+
+Index of the attributes of every object, used by `Locate` to apply *all* the attributes of a request (names, usage masks, dates, [custom attributes](../../kmip_support/attributes.md)) in SQL instead of in the client. It is derived data: the source of truth stays `objects.attributes`.
+
+| Column | Type | Description |
+| ------ | ---- | ----------- |
+| `id` | `VARCHAR(128)` | The object UID. References `objects.id`. |
+| `name` | `VARCHAR(255)` | Dotted path of the attribute leaf (`Name.NameValue`, `ActivationDate`), or `Attribute:<vendor>:<name>` for a custom attribute. |
+| `inst` | `INTEGER` | Instance number of a multi-instance attribute, so the leaves of one requested structure match the same stored instance. |
+| `value` | `VARCHAR(191)` | The leaf as text (longer values are hashed). |
+| `num` | `BIGINT` | The leaf as an integer when it is one (dates in seconds, masks), for range, bit-mask and `>=` tests. |
+
+The primary key is (`id`, `name`, `inst`, `value`). The secondary indexes `idx_object_attributes_name_value` on (`name`, `value`, `id`) and `idx_object_attributes_name_num` on (`name`, `num`, `id`) serve equality and range probes. A `_version` row per object records the `objects.version` the rows were derived from.
+
+The table is created, and rebuilt for the objects whose `_version` row is missing or stale, at startup; the first start after an upgrade reindexes every object once.
+
+**Downgrade.** SAFE. A previous KMS ignores the table; objects it writes or updates have no current `_version` row and are reindexed at the next start of this release.
 
 ## parameters
 
@@ -461,7 +480,7 @@ In a multi-region active-active deployment each region keeps its own rows: remov
 
 ## Links between tables
 
-- `objects.id` is referenced by `read_access.id` and `tags.id`: one object can have many access rows and many tags.
+- `objects.id` is referenced by `read_access.id`, `tags.id` and `object_attributes.id`: one object can have many access rows, tags and attribute rows.
 - `objects.wrapping_key_id` points to `objects.id`: a wrapping key is itself an object, and many objects can be wrapped by the same key.
 - `crls.issuer_id` logically references `objects.id` (the CA certificate): one CA has at most one current CRL row.
 - `gcm_invocations.object_id` logically references `objects.id` (an AES key): one key has at most one counter row.

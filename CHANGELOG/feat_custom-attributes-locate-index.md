@@ -1,0 +1,13 @@
+## Features
+
+### Server
+- Locate applies every attribute of the request in the database, custom (vendor) attributes, names, usage masks and dates included, through a new `object_attributes` index (SQLite, PostgreSQL, MySQL) or `attr::` keywords (Redis-with-Findex). The index is built at the first start after the upgrade.
+- Locate honours KMIP date ranges: two instances of a Date attribute (KMIP 1.4 §4.9) or a `LocateDateRange` (KMIP 2.1 §6.1.28) match the objects whose attribute lies in the inclusive range.
+
+## Bug Fixes
+
+### Server
+- Locate no longer ignores a filter on a Date attribute: objects that do not carry the requested date no longer match. A filter on Original Creation Date matches nothing, as the server does not set that attribute on Create.
+
+## Build
+- Add the `locate` Criterion benchmark (`cargo bench -p cosmian_kms_server_database --bench locate`) comparing server-side and client-side filtering on SQLite, PostgreSQL, MySQL and Redis.
