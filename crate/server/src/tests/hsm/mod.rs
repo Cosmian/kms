@@ -103,10 +103,6 @@ async fn test_hsm_all() {
     Box::pin(symmetric_dek::test_wrapped_symmetric_dek())
         .await
         .unwrap();
-    info!("HSM: key_distribution (issue #1715)");
-    Box::pin(key_distribution::test_hsm_key_distribution())
-        .await
-        .expect("HSM key_distribution suite failed");
     info!("HSM: kek_wrap_modes");
     Box::pin(kek_wrap_modes::test_hsm_kek_wrap_modes())
         .await
@@ -578,7 +574,8 @@ async fn send_message(
 }
 
 /// HSM key distribution (issue #1715: master key, SP 800-108 derivation, wrapped import,
-/// renewal), standalone; also part of `test_hsm_all`. Kryoptic only.
+/// renewal), standalone: it needs its own process, because the HSM library opens the slots of the
+/// first KMS it serves and `test_hsm_all` has already opened only the first one.
 #[tokio::test]
 #[ignore = "Requires a working HSM setup"]
 async fn test_hsm_key_distribution() -> KResult<()> {

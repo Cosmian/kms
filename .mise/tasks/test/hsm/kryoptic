@@ -72,6 +72,25 @@ env \
 
 print_status "Kryoptic KMS server tests completed"
 
+# The two-slot key distribution test runs in a process of its own: the HSM library opens the
+# slots of the first KMS of a process, and `test_hsm_all` has opened only slot 1.
+print_header "Running KMS server HSM key distribution test"
+env \
+  PATH="$PATH" \
+  KRYOPTIC_CONF="$KRYOPTIC_CONF" \
+  KRYOPTIC_PKCS11_LIB="$KRYOPTIC_PKCS11_LIB" \
+  HSM_MODEL="kryoptic" \
+  HSM_USER_PASSWORD="$HSM_USER_PASSWORD" \
+  HSM_SLOT_ID="$HSM_SLOT_ID" \
+  HSM_SLOT_ID_2="$HSM_SLOT_ID_2" \
+  KMS_TEST_DB="${KMS_TEST_DB:-sqlite}" \
+  cargo test \
+  -p cosmian_kms_server \
+  ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
+  --lib -- tests::hsm::test_hsm_key_distribution --ignored --exact
+
+print_status "Kryoptic KMS server key distribution test completed"
+
 # ── 3. Run test_kms_server HSM vector tests ──────────────────────────────────
 print_header "Running test_kms_server HSM vector tests"
 env \
