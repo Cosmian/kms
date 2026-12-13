@@ -145,3 +145,68 @@ pub fn parse_date_range(value: &str) -> Result<LocateDateRange, String> {
         end: timestamp(end)?,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vendor_attribute_is_split_and_hex_decoded() {
+        let attribute =
+            parse_vendor_attribute("acme:env=70726f64").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(attribute.vendor_identification, "acme");
+        assert_eq!(attribute.attribute_name, "env");
+        assert_eq!(
+            attribute.attribute_value,
+            VendorAttributeValue::ByteString(b"prod".to_vec())
+        );
+    }
+
+    #[test]
+    fn vendor_attribute_rejects_malformed_text() {
+        for bad in [
+            "acme:env",
+            "acme=00",
+            ":env=00",
+            "acme:=00",
+            "acme:env=zz",
+            "acme:env=0",
+        ] {
+            assert!(
+                parse_vendor_attribute(bad).is_err(),
+                "{bad} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn date_range_keeps_bounds_in_the_given_order_and_ignores_case() {
+        // neither bound is guaranteed to be the smaller one: the parser must not reorder them
+        let range = parse_date_range("activationdate=200..100").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(range.attribute_name, "ActivationDate");
+        assert_eq!(range.start.unix_timestamp(), 200);
+        assert_eq!(range.end.unix_timestamp(), 100);
+    }
+
+    #[test]
+    fn date_range_accepts_negative_timestamps() {
+        let range = parse_date_range("InitialDate=-10..-5").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(range.start.unix_timestamp(), -10);
+        assert_eq!(range.end.unix_timestamp(), -5);
+    }
+
+    #[test]
+    fn date_range_rejects_malformed_text() {
+        for bad in [
+            "InitialDate",
+            "InitialDate=1",
+            "InitialDate=1..",
+            "InitialDate=..2",
+            "InitialDate=a..2",
+            "Birthday=1..2",
+            "InitialDate=1..99999999999999",
+        ] {
+            assert!(parse_date_range(bad).is_err(), "{bad} must be rejected");
+        }
+    }
+}
