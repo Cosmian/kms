@@ -463,7 +463,11 @@ impl Session {
         let (mut sensitive, mut extractable) = (None, None);
         for (attribute, buffer) in items.iter().zip(&supplied) {
             // only a pointer the application supplied is dereferenced
-            if attribute.pValue != *buffer || attribute.ulValueLen != 1 {
+            if attribute.pValue == *buffer && attribute.ulValueLen != 1 {
+                // a valid template may hold non-boolean attributes: only the two flags count
+                continue;
+            }
+            if attribute.pValue != *buffer {
                 if len % item != 0
                     || !self
                         .hsm_capabilities()
