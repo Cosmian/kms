@@ -3707,7 +3707,7 @@ async fn test_hsm_bound_attributes_are_read_only() -> KResult<()> {
                 kms.database
                     .retrieve_object(&uid)
                     .await?
-                    .ok_or_else(|| KmsError::ItemNotFound(uid))?
+                    .ok_or(KmsError::ItemNotFound(uid))?
                     .attributes()
                     .clone(),
             )
