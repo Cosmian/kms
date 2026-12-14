@@ -3,9 +3,9 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "SPDXRef-nix-store-8232zfm4xbdswy91k3drcisgjrx7zql6-cosmian-kms-cli-dynamic-5.30.0.drv",
-  "documentNamespace": "sbomnix://9cc620ed-6575-4151-a54b-4dd8c21fefd8",
+  "documentNamespace": "sbomnix://1cd8f613-7b04-4e8f-b4d5-41d88e09e999",
   "creationInfo": {
-    "created": "2026-12-13T01:12:05.898060+00:00",
+    "created": "2026-12-14T01:17:43.619350+00:00",
     "creators": [
       "Tool: sbomnix-1.8.0+g30c95eb"
     ]
