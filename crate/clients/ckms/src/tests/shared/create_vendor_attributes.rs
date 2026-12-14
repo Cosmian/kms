@@ -7,10 +7,7 @@ use crate::{
     error::result::CosmianResult,
     tests::{
         symmetric::create_key::create_symmetric_key,
-        utils::{
-            extract_uids::{extract_locate_uids, extract_private_key},
-            owner_config, run_ckms, run_ckms_expect_error,
-        },
+        utils::{extract_uids::extract_locate_uids, owner_config, run_ckms, run_ckms_expect_error},
     },
 };
 
@@ -178,7 +175,7 @@ async fn test_create_covercrypt_keys_with_vendor_attributes() -> CosmianResult<(
     )?;
     assert_eq!(locate_with(&conf, &[&pair_attr])?.len(), 2);
 
-    let master_private = extract_private_key(&stdout)
+    let master_private = crate::tests::utils::extract_uids::extract_private_key(&stdout)
         .ok_or_else(|| crate::error::CosmianError::Default("missing private key id".to_owned()))?;
     let user_attr = format!("acme:{}=text:user", unique("kind"));
     run_ckms(
