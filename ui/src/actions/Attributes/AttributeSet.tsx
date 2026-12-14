@@ -7,6 +7,7 @@ import {
     get_crypto_algorithms,
     parse_set_attribute_ttlv_response,
     set_attribute_ttlv_request,
+    set_vendor_attribute_spec_ttlv_request,
     set_vendor_attribute_ttlv_request,
 } from "../../wasm/pkg/cosmian_kms_client_wasm";
 import { useActionState } from "../../hooks/useActionState";
@@ -19,6 +20,7 @@ import {
 } from "./attributeRegistry";
 import AttributeValueInput from "./AttributeValueInput";
 import KeyIdInput from "../../components/common/KeyIdInput";
+import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 
 const { Title } = Typography;
 const { Option } = Select;
@@ -31,6 +33,7 @@ interface AttributeSetFormData {
     vendor_identification?: string;
     vendor_attribute_name?: string;
     vendor_attribute_type?: string;
+    vendorAttributes?: string[];
 }
 
 const AttributeSetForm: React.FC = () => {
@@ -90,7 +93,13 @@ const AttributeSetForm: React.FC = () => {
                           attributeValue,
                       )
                     : set_attribute_ttlv_request(id, values.attribute_name, attributeValue);
+            // Each additional custom attribute is its own SetAttribute request, as `ckms attributes set`
+            // does for a repeated `--vendor-attribute`; a malformed one fails before anything is sent.
+            const extraRequests = (values.vendorAttributes ?? []).map((spec) => set_vendor_attribute_spec_ttlv_request(id, spec));
             const result_str = await sendKmipRequest(request, serverUrl);
+            for (const extra of extraRequests) {
+                await sendKmipRequest(extra, serverUrl);
+            }
 
             if (result_str) {
                 const response = parse_set_attribute_ttlv_response(result_str);
@@ -187,6 +196,7 @@ const AttributeSetForm: React.FC = () => {
                         ) : (
                             <AttributeValueInput selectedAttributeName={selectedAttributeName} cryptoAlgorithms={cryptoAlgorithms} />
                         )}
+                        <VendorAttributeFields label={t("vendorAttributes.setLabel")} help={t("vendorAttributes.setHelp")} />
                     </Card>
 
                     <Form.Item>

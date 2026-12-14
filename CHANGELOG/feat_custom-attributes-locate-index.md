@@ -13,6 +13,7 @@
 ### Web UI
 - The Locate page filters by custom attributes (`VENDOR:NAME=[TYPE:]VALUE`) and by Date attribute ranges (`NAME=START..END`), like `ckms locate`.
 - The Attribute Set page sets a custom (vendor) attribute of any value type.
+- Every creation form (symmetric, RSA, EC, PQC, Covercrypt, FPE, PGP, secret data, opaque object) takes any number of custom attributes (`VENDOR:NAME=[TYPE:]VALUE`), created with the object like `ckms --vendor-attribute`; both keys of a key pair carry them. The Attribute Set page accepts additional custom attributes in the same submission.
 
 ### Setup action
 - PostgreSQL multi-region (Spock) deployments wired before this release: run `SELECT spock.repset_add_table('default', 'object_attributes');` on every node after the upgrade, so the new index table replicates. Single-region, MySQL/Galera and Redis deployments need nothing.

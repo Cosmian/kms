@@ -726,6 +726,8 @@ Covers:
 - `child_id` link: set+delete; set+modify
 - Typed custom (vendor) attribute: set as text, then locate with `VENDOR:NAME=text:VALUE`
 - Custom attribute value not fitting its type (`abc`, `2147483648` as integer) is rejected; `2147483647` is stored as Integer and not found as long-integer
+- Several custom attributes at creation: a sym key form with two attributes is found by both and by neither when one value differs; both keys of an RSA key pair carry the attribute; a malformed one is rejected
+- Several custom attributes in one Attribute Set submission (the selected attribute plus extra `VENDOR:NAME=[TYPE:]VALUE` entries)
 - Name attribute (KMIP standard, issue #746): set; set → get (not hex); set → modify → delete
 - `key_usage`: set → delete
 - Multiple link attributes on one key

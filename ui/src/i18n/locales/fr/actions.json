@@ -5,6 +5,13 @@
         "deactivationDate": "Date de désactivation",
         "deactivationDateHelp": "Facultatif. Une fois cette date passée, l'objet est Deactivated et ne peut plus protéger de données."
     },
+    "vendorAttributes": {
+        "label": "Attributs personnalisés",
+        "help": "Facultatif. Un par entrée, au format FOURNISSEUR:NOM=[TYPE:]VALEUR ; TYPE vaut text, integer, long-integer, big-integer, bytes, boolean, date-time (secondes Unix), interval ou date-time-extended ; sans TYPE la valeur est en octets hexadécimaux. L'objet est créé avec tous ces attributs.",
+        "placeholder": "ex. acme:dept=text:finance",
+        "setLabel": "Attributs personnalisés supplémentaires",
+        "setHelp": "Facultatif. Autres attributs personnalisés à définir sur l'objet lors de la même soumission, un par entrée, au format FOURNISSEUR:NOM=[TYPE:]VALEUR (même syntaxe que Localiser)."
+    },
     "attribute": {
         "activation_date": "Date d'activation",
         "deactivation_date": "Date de désactivation",
