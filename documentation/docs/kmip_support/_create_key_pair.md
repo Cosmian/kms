@@ -38,8 +38,9 @@ For `EC`, `ECDH` and `ECDSA` key pairs, the curve is chosen the same way in FIPS
 | no curve, any other or no length | `P384` |
 
 `P384` is the default because NSA CNSA 1.0 ([RFC 9151](https://www.rfc-editor.org/rfc/rfc9151)) requires it for
-ECDH and ECDSA, and `ckms` and the Web UI use it too. `DeriveKey` only supports X25519 keys: set the Recommended
-Curve to `CURVE25519` to create them. A curve chosen by the server is checked against the KMIP algorithm policy.
+ECDH and ECDSA, and `ckms` and the Web UI use it too. Asymmetric (ECDH) `DeriveKey` only supports X25519 keys
+(non-FIPS builds): set the Recommended Curve to `CURVE25519` to create them. A curve chosen by the server is checked
+against the KMIP algorithm policy.
 
 ## Example - X25519 Key Pair
 
