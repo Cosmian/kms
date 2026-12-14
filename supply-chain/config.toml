@@ -521,6 +521,11 @@ version = "0.17.0"
 criteria = "safe-to-deploy"
 notes = "transitive or direct dependency of the workspace (dependency bump to 0.17.0) — unaudited, pending review"
 
+[[exemptions.ecdsa]]
+version = "0.17.1"
+criteria = "safe-to-deploy"
+notes = "fix RUSTSEC-2026-0675 (transitive via k256 0.14.0) — unaudited, pending review"
+
 [[exemptions.ed25519-dalek]]
 version = "2.2.0"
 criteria = "safe-to-deploy"
@@ -534,6 +539,11 @@ notes = "priority: build-time code (sys/proc-macro/build.rs) — needs manual au
 version = "0.14.1"
 criteria = "safe-to-deploy"
 notes = "transitive or direct dependency of the workspace (dependency bump to 0.14.1) — unaudited, pending review"
+
+[[exemptions.elliptic-curve]]
+version = "0.14.3"
+criteria = "safe-to-deploy"
+notes = "required by ecdsa 0.17.1 (^0.14.2, transitive via k256 0.14.0) — unaudited, pending review"
 
 [[exemptions.encode_unicode]]
 version = "1.0.0"
