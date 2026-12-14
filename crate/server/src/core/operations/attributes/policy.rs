@@ -1,12 +1,14 @@
+use std::collections::HashSet;
+
 use cosmian_kms_interfaces::{HSM_ACTIVATION_CLOCK_SKEW, ObjectWithMetadata};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::ErrorReason,
     kmip_2_1::{
         KmipOperation,
         attribute_policy::AttributeEditPolicy,
-        extra::tagging::VENDOR_ID_COSMIAN,
+        extra::tagging::{VENDOR_ATTR_TAG, VENDOR_ID_COSMIAN},
         kmip_attributes::{Attribute, Attributes},
-        kmip_types::{RotateName, RotateNameType, Tag},
+        kmip_types::{RotateName, RotateNameType, Tag, VendorAttributeValue},
     },
 };
 
@@ -176,8 +178,32 @@ pub(crate) fn reject_server_vendor_attributes(attributes: &Attributes) -> KResul
     Ok(())
 }
 
-/// Rejects client writes to server-owned custom attributes (see [`is_server_vendor_attribute`]).
+/// Whether a custom attribute is the KMS tag storage attribute (`(kms_vendor_id, "tag")`).
+pub(crate) fn is_tag_vendor_attribute(
+    kms_vendor_id: &str,
+    vendor_identification: &str,
+    attribute_name: &str,
+) -> bool {
+    vendor_identification == kms_vendor_id && attribute_name == VENDOR_ATTR_TAG
+}
+
+/// Whether a custom attribute survives a wildcard `DeleteAttribute(Tag::VendorExtension)`.
+pub(crate) fn is_protected_attribute_edit(
+    kms_vendor_id: &str,
+    vendor_identification: &str,
+    attribute_name: &str,
+) -> bool {
+    is_server_vendor_attribute(vendor_identification, attribute_name)
+        || is_tag_vendor_attribute(kms_vendor_id, vendor_identification, attribute_name)
+}
+
+/// Rejects client writes to server-owned custom attributes.
+///
+/// The KMS `(kms_vendor_id, "tag")` attribute is handled separately by [`parse_kmip_user_tags`]
+/// and [`apply_kmip_tag_edit`] so valid user-tag edits stay backward-compatible while `_` system
+/// tags remain server-owned and DB-indexed.
 pub(crate) fn check_vendor_attribute(
+    _kms_vendor_id: &str,
     attribute: &Attribute,
     operation: KmipOperation,
 ) -> KResult<()> {
@@ -189,6 +215,102 @@ pub(crate) fn check_vendor_attribute(
         }
         _ => Ok(()),
     }
+}
+
+/// Parse and validate a client-supplied `(kms_vendor_id, "tag")` vendor attribute.
+///
+/// Returns `Ok(None)` for any other attribute, `Ok(Some(user_tags))` for a valid JSON array of
+/// non-empty, non-`_`-prefixed user tags, and a KMIP error for malformed values or reserved `_`
+/// system tags.
+pub(crate) fn parse_kmip_user_tags(
+    kms_vendor_id: &str,
+    attribute: &Attribute,
+    operation: KmipOperation,
+) -> KResult<Option<HashSet<String>>> {
+    let Attribute::VendorAttribute(va) = attribute else {
+        return Ok(None);
+    };
+    if !is_tag_vendor_attribute(kms_vendor_id, &va.vendor_identification, &va.attribute_name) {
+        return Ok(None);
+    }
+    let reason = if operation == KmipOperation::SetAttribute {
+        ErrorReason::Invalid_Attribute_Value
+    } else {
+        ErrorReason::Invalid_Field
+    };
+    let VendorAttributeValue::TextString(raw) = &va.attribute_value else {
+        return Err(KmsError::Kmip21Error(
+            reason,
+            "KMS tag vendor attribute value must be a JSON string array".to_owned(),
+        ));
+    };
+    let tags: HashSet<String> = serde_json::from_str(raw).map_err(|e| {
+        KmsError::Kmip21Error(
+            reason,
+            format!("KMS tag vendor attribute must be a JSON string array: {e}"),
+        )
+    })?;
+    Attributes::check_user_tags(&tags).map_err(|e| KmsError::Kmip21Error(reason, e.to_string()))?;
+    Ok(Some(tags))
+}
+
+/// Require ownership or an explicit attribute-edit grant (never a bare `Get` wildcard) and reject
+/// HSM objects (whose store cannot persist KMIP tag updates).
+pub(crate) async fn check_tag_edit_permission(
+    kms: &KMS,
+    owm: &ObjectWithMetadata,
+    user: &UserId,
+    operation: KmipOperation,
+) -> KResult<()> {
+    if ObjectHandle::from(owm.id()).is_hsm() {
+        return Err(KmsError::NotSupported(format!(
+            "{operation:?}: editing tags on HSM objects is not supported"
+        )));
+    }
+    if kms
+        .user_can_perform_operation(owm, user, &operation)
+        .await?
+    {
+        return Ok(());
+    }
+    Err(KmsError::Kmip21Error(
+        ErrorReason::Permission_Denied,
+        format!("DENIED: editing tags requires ownership or explicit {operation:?} grant"),
+    ))
+}
+
+/// Apply a KMIP user-tag mutation through [`KMS::try_update_tags`], re-checking object identity
+/// and lifecycle state on every CAS retry so concurrent delete/replace/state changes cannot slip
+/// past authorization.
+pub(crate) async fn apply_kmip_tag_edit<F>(
+    kms: &KMS,
+    owm: &ObjectWithMetadata,
+    user: &UserId,
+    operation: KmipOperation,
+    mut edit: F,
+) -> KResult<HashSet<String>>
+where
+    F: FnMut(&mut HashSet<String>) -> KResult<bool>,
+{
+    check_tag_edit_permission(kms, owm, user, operation).await?;
+    let expected_owner = owm.owner().to_owned();
+    let expected_state = owm.state();
+    kms.try_update_tags(owm.id(), |fresh, tags| {
+        if fresh.owner() != expected_owner || fresh.state() != expected_state {
+            return Err(KmsError::Conflict(format!(
+                "object {} changed state or ownership during tag update; retry",
+                fresh.id()
+            )));
+        }
+        edit(tags)
+    })
+    .await?
+    .ok_or_else(|| {
+        KmsError::Kmip21Error(
+            ErrorReason::Item_Not_Found,
+            format!("object {} not found", owm.id()),
+        )
+    })
 }
 
 /// Rejects attributes the server manages for this operation.

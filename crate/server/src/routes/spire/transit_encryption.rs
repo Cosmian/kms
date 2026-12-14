@@ -43,15 +43,21 @@ use zeroize::Zeroizing;
 
 use super::{
     error::{SpireApiError, SpireResult},
-    transit::{TransitKeyInfo, TransitKeyInfoWrapper, TransitKeyVersionEntry, transit_tag_name},
+    transit::{
+        TRANSIT_SYSTEM_TAG, TransitKeyInfo, TransitKeyInfoWrapper, TransitKeyVersionEntry,
+        transit_system_tag_name, transit_tag_name,
+    },
 };
 use crate::{core::KMS, error::KmsError};
 
 /// Vault key type of the symmetric transit keys served by this module.
 pub(crate) const AES256_GCM96: &str = "aes256-gcm96";
 
-/// Tag prefix carrying the Vault key version of a symmetric transit key.
-const TRANSIT_VERSION_TAG_PREFIX: &str = "vault_transit_version:";
+/// Protected system tag prefix carrying the Vault key version of a symmetric transit key.
+const TRANSIT_VERSION_SYSTEM_TAG_PREFIX: &str = "_vault_transit_version:";
+
+/// Legacy mutable tag prefix kept for compatibility with nightly symmetric transit keys.
+const TRANSIT_VERSION_LEGACY_TAG_PREFIX: &str = "vault_transit_version:";
 
 /// AES-GCM nonce length used by Vault (96 bits).
 const GCM_NONCE_LEN: usize = 12;
@@ -127,8 +133,12 @@ pub(crate) struct DecryptTransitResponse {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-fn version_tag(version: u32) -> String {
-    format!("{TRANSIT_VERSION_TAG_PREFIX}{version}")
+fn system_version_tag(version: u32) -> String {
+    format!("{TRANSIT_VERSION_SYSTEM_TAG_PREFIX}{version}")
+}
+
+fn legacy_version_tag(version: u32) -> String {
+    format!("{TRANSIT_VERSION_LEGACY_TAG_PREFIX}{version}")
 }
 
 /// Format a Vault ciphertext: `vault:v{version}:{base64(nonce || ct || tag)}`.
@@ -214,48 +224,91 @@ fn aes_gcm_parameters() -> CryptographicParameters {
 /// sorted by ascending version.
 ///
 /// Ownership is required for the same key-substitution reason as
-/// [`super::transit`]'s asymmetric lookup. Should two objects carry the same
-/// version (concurrent rotations), the lowest UID wins so every request resolves
-/// the same key.
+/// [`super::transit`]'s asymmetric lookup. Both protected `_vault_transit:<name>` keys
+/// and legacy/nightly `vault_transit:<name>` keys are discovered so every pre-existing
+/// version stays pinned to its original UID across rotations. Version numbers are read
+/// from the authoritative DB tag index (never `attributes.vendor_attributes`). Protected
+/// version tags take precedence over legacy-only collisions, and duplicate UIDs claiming
+/// the same version at the same trust tier fail closed as ambiguous.
 pub(crate) async fn find_owned_symmetric_versions(
     kms: &KMS,
     user: &UserId,
     name: &str,
 ) -> SpireResult<Vec<SymmetricKeyVersion>> {
-    let mut filter = Attributes {
-        object_type: Some(ObjectType::SymmetricKey),
-        ..Default::default()
-    };
-    filter
-        .set_tags(kms.vendor_id(), [transit_tag_name(name)])
-        .map_err(|e| {
-            SpireApiError::InternalError(format!("failed to build transit key tag filter: {e}"))
-        })?;
-    let mut results = kms
-        .database
-        .find(Some(&filter), None, user, true, kms.vendor_id())
-        .await
-        .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
-    results.sort_by(|a, b| a.0.cmp(&b.0));
+    let system_name_tag = transit_system_tag_name(name);
+    let legacy_name_tag = transit_tag_name(name);
 
-    let mut versions: Vec<SymmetricKeyVersion> = Vec::new();
-    for (uid, _state, attributes) in results {
-        let Some(version) = attributes.get_tags(kms.vendor_id()).iter().find_map(|t| {
-            t.strip_prefix(TRANSIT_VERSION_TAG_PREFIX)?
+    let mut candidates: HashMap<String, Attributes> = HashMap::new();
+    for tag in [&system_name_tag, &legacy_name_tag] {
+        let mut filter = Attributes {
+            object_type: Some(ObjectType::SymmetricKey),
+            ..Default::default()
+        };
+        filter
+            .set_tags(kms.vendor_id(), [tag.as_str()])
+            .map_err(|e| {
+                SpireApiError::InternalError(format!("failed to build transit key tag filter: {e}"))
+            })?;
+        let results = kms
+            .database
+            .find(Some(&filter), None, user, true, kms.vendor_id())
+            .await
+            .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+        for (uid, _state, attributes) in results {
+            candidates.entry(uid).or_insert(attributes);
+        }
+    }
+
+    // Track `(is_protected, SymmetricKeyVersion)` per version number so protected
+    // versions win over legacy-only collisions while same-tier duplicates fail closed.
+    let mut by_version: HashMap<u32, (bool, SymmetricKeyVersion)> = HashMap::new();
+    for (uid, attributes) in candidates {
+        let tags = kms
+            .database
+            .retrieve_tags(&uid)
+            .await
+            .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
+        let has_system_name = tags.contains(&system_name_tag);
+        let parsed_system_version = tags.iter().find_map(|t| {
+            t.strip_prefix(TRANSIT_VERSION_SYSTEM_TAG_PREFIX)?
                 .parse::<u32>()
                 .ok()
-        }) else {
+        });
+        let (version, is_protected) = if let Some(v) = parsed_system_version {
+            (v, has_system_name)
+        } else if let Some(v) = tags.iter().find_map(|t| {
+            t.strip_prefix(TRANSIT_VERSION_LEGACY_TAG_PREFIX)?
+                .parse::<u32>()
+                .ok()
+        }) {
+            (v, false)
+        } else {
             continue;
         };
-        if versions.iter().any(|v| v.version == version) {
-            continue;
-        }
-        versions.push(SymmetricKeyVersion {
+
+        let entry = SymmetricKeyVersion {
             version,
             uid,
             attributes,
-        });
+        };
+        match by_version.get(&version) {
+            None => {
+                by_version.insert(version, (is_protected, entry));
+            }
+            Some((existing_protected, _)) if is_protected && !existing_protected => {
+                by_version.insert(version, (true, entry));
+            }
+            Some((existing_protected, _)) if !is_protected && *existing_protected => {}
+            Some(_) => {
+                return Err(SpireApiError::InternalError(format!(
+                    "ambiguous transit key '{name}': multiple owned symmetric keys match version \
+                     {version}"
+                )));
+            }
+        }
     }
+
+    let mut versions: Vec<SymmetricKeyVersion> = by_version.into_values().map(|(_, v)| v).collect();
     versions.sort_by_key(|v| v.version);
     Ok(versions)
 }
@@ -267,8 +320,10 @@ pub(crate) async fn create_symmetric_version(
     name: &str,
     version: u32,
 ) -> SpireResult<()> {
-    let name_tag = transit_tag_name(name);
-    let version_tag = version_tag(version);
+    let legacy_name_tag = transit_tag_name(name);
+    let legacy_ver_tag = legacy_version_tag(version);
+    let system_name_tag = transit_system_tag_name(name);
+    let system_ver_tag = system_version_tag(version);
     // sensitive = true → the key can never be exported (Get/Export are refused);
     // encryption and decryption happen server-side and are unaffected.
     let create_req = symmetric_key_create_request(
@@ -276,14 +331,22 @@ pub(crate) async fn create_symmetric_version(
         None,
         256,
         CryptographicAlgorithm::AES,
-        [name_tag.as_str(), version_tag.as_str()],
+        [legacy_name_tag.as_str(), legacy_ver_tag.as_str()],
         true,
         None,
     )
     .map_err(|e| SpireApiError::InternalError(e.to_string()))?;
-    kms.create(create_req, user)
-        .await
-        .map_err(SpireApiError::from)?;
+    kms.create_with_system_tags(
+        create_req,
+        user,
+        &[
+            TRANSIT_SYSTEM_TAG,
+            system_name_tag.as_str(),
+            system_ver_tag.as_str(),
+        ],
+    )
+    .await
+    .map_err(SpireApiError::from)?;
     debug!("vault transit: created {AES256_GCM96} key '{name}' version {version}");
     Ok(())
 }
@@ -1076,6 +1139,144 @@ mod tests {
                 .await
                 .0,
             400
+        );
+        Ok(())
+    }
+
+    /// Step 2 (#1544): nightly symmetric keys carrying legacy `vault_transit:<name>` +
+    /// `vault_transit_version:<n>` stay pinned to their original UIDs after rotation to
+    /// protected v3, old v1/v2 ciphertexts still decrypt, and duplicate same-tier versions
+    /// fail closed instead of silently selecting a UID.
+    #[tokio::test]
+    async fn nightly_symmetric_versions_pinned_across_rotation_and_ambiguity_refused() -> KResult<()>
+    {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_types::CryptographicAlgorithm, requests::symmetric_key_create_request,
+        };
+
+        use super::{TRANSIT_SYSTEM_TAG, legacy_version_tag, transit_tag_name};
+
+        let kms = test_kms().await?;
+        let user = UserId::from("vault-unseal");
+
+        // Seed nightly legacy v1 and v2 directly via KMIP Create (no `_vault_transit*` tags).
+        let seed_legacy = |ver: u32| -> KResult<
+            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::Create,
+        > {
+            let name_tag = transit_tag_name("unseal");
+            let ver_tag = legacy_version_tag(ver);
+            symmetric_key_create_request(
+                kms.vendor_id(),
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                [name_tag.as_str(), ver_tag.as_str()],
+                true,
+                None,
+            )
+            .map_err(|e| crate::error::KmsError::InvalidRequest(e.to_string()))
+        };
+        let uid_v1 = kms
+            .create(seed_legacy(1)?, &user)
+            .await?
+            .unique_identifier
+            .to_string();
+        let uid_v2 = kms
+            .create(seed_legacy(2)?, &user)
+            .await?
+            .unique_identifier
+            .to_string();
+
+        // Encrypt ciphertexts under v1 and v2 before rotation.
+        let (s1, enc_v1) = encrypt(
+            &kms,
+            "vault-unseal",
+            "unseal",
+            json!({"plaintext": b64(b"seal-v1"), "key_version": 1}),
+        )
+        .await;
+        assert_eq!(s1, 200, "{enc_v1}");
+        let ct_v1 = ciphertext(&enc_v1);
+        assert!(ct_v1.starts_with("vault:v1:"));
+
+        let (s2, enc_v2) = encrypt(
+            &kms,
+            "vault-unseal",
+            "unseal",
+            json!({"plaintext": b64(b"seal-v2"), "key_version": 2}),
+        )
+        .await;
+        assert_eq!(s2, 200, "{enc_v2}");
+        let ct_v2 = ciphertext(&enc_v2);
+        assert!(ct_v2.starts_with("vault:v2:"));
+
+        // Rotate: creates v3 with protected `_vault_transit*` tags + legacy aliases.
+        let (sr, rot) = call(&kms, "vault-unseal", "POST", "/keys/unseal/rotate", None).await;
+        assert_eq!(sr, 200, "{rot}");
+        assert_eq!(rot["data"]["latest_version"], 3);
+
+        let versions = find_owned_symmetric_versions(&kms, &user, "unseal")
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
+        assert_eq!(versions.len(), 3);
+        assert_eq!(
+            (versions[0].version, versions[0].uid.as_str()),
+            (1, uid_v1.as_str())
+        );
+        assert_eq!(
+            (versions[1].version, versions[1].uid.as_str()),
+            (2, uid_v2.as_str())
+        );
+        assert_eq!(versions[2].version, 3);
+
+        let v3_tags = kms.database.retrieve_tags(&versions[2].uid).await?;
+        assert!(v3_tags.contains(TRANSIT_SYSTEM_TAG));
+        assert!(v3_tags.contains("_vault_transit:unseal"));
+        assert!(v3_tags.contains("_vault_transit_version:3"));
+        assert!(v3_tags.contains("vault_transit:unseal"));
+        assert!(v3_tags.contains("vault_transit_version:3"));
+
+        // Old v1 and v2 ciphertexts still decrypt to the original plaintexts.
+        let (d1, dec1) =
+            decrypt(&kms, "vault-unseal", "unseal", json!({"ciphertext": ct_v1})).await;
+        assert_eq!(d1, 200, "{dec1}");
+        assert_eq!(dec1["data"]["plaintext"], b64(b"seal-v1"));
+
+        let (d2, dec2) =
+            decrypt(&kms, "vault-unseal", "unseal", json!({"ciphertext": ct_v2})).await;
+        assert_eq!(d2, 200, "{dec2}");
+        assert_eq!(dec2["data"]["plaintext"], b64(b"seal-v2"));
+
+        // Encrypt/decrypt under new protected v3 works too.
+        let (s3, enc_v3) = encrypt(
+            &kms,
+            "vault-unseal",
+            "unseal",
+            json!({"plaintext": b64(b"seal-v3")}),
+        )
+        .await;
+        assert_eq!(s3, 200, "{enc_v3}");
+        let ct_v3 = ciphertext(&enc_v3);
+        assert!(ct_v3.starts_with("vault:v3:"));
+        let (d3, dec3) =
+            decrypt(&kms, "vault-unseal", "unseal", json!({"ciphertext": ct_v3})).await;
+        assert_eq!(d3, 200, "{dec3}");
+        assert_eq!(dec3["data"]["plaintext"], b64(b"seal-v3"));
+
+        // A user-planted legacy key claiming version 3 cannot collide with protected v3.
+        kms.create(seed_legacy(3)?, &user).await?;
+        let after_collision = find_owned_symmetric_versions(&kms, &user, "unseal")
+            .await
+            .map_err(|e| crate::error::KmsError::ServerError(format!("{e:?}")))?;
+        assert_eq!(after_collision[2].uid, versions[2].uid);
+
+        // Two legacy-only keys claiming version 1 fail closed as ambiguous.
+        kms.create(seed_legacy(1)?, &user).await?;
+        assert!(
+            find_owned_symmetric_versions(&kms, &user, "unseal")
+                .await
+                .is_err(),
+            "duplicate legacy keys sharing a version number must fail closed"
         );
         Ok(())
     }
