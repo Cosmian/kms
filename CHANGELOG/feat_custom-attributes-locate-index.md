@@ -8,6 +8,8 @@
 - `ckms locate` accepts `--vendor-attribute VENDOR:NAME=[TYPE:]VALUE` and `--date-range NAME=START..END` (Unix seconds), each repeatable, to locate objects by custom attributes and Date attributes. `TYPE` is `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`, `date-time` (Unix seconds), `interval` or `date-time-extended`; without it the value is hex bytes. The type is part of the match.
 - `ckms attributes set|modify|delete` accept `--attribute-type` (default `bytes`, so existing commands are unchanged) to write custom attributes of the types above.
 
+- Every `ckms` creation command (`sym keys create`, `rsa|ec keys create`, `secret-data create`, `opaque-object create`, and the Covercrypt, PQC, FPE and PGP key commands) accepts a repeatable `--vendor-attribute VENDOR:NAME=[TYPE:]VALUE`: the object is created with all its custom attributes in one request. `ckms attributes set|modify|delete` accept the same repeatable flag, so several custom attributes can be written in one call.
+
 ### Web UI
 - The Locate page filters by custom attributes (`VENDOR:NAME=[TYPE:]VALUE`) and by Date attribute ranges (`NAME=START..END`), like `ckms locate`.
 - The Attribute Set page sets a custom (vendor) attribute of any value type.

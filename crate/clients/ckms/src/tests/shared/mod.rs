@@ -3,6 +3,7 @@ pub(crate) use export::{ExportKeyParams, export_key};
 pub(crate) use import::{ImportKeyParams, import_key};
 pub(crate) use revoke::revoke;
 
+mod create_vendor_attributes;
 mod destroy;
 mod export;
 mod export_import;

@@ -448,6 +448,12 @@ Possible values:  `"true", "false"`
 
 Possible values:  `"text", "integer", "long-integer", "big-integer", "bytes", "boolean", "date-time", "interval", "date-time-extended"` [default: `"bytes"`]
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` A custom (vendor) attribute as `VENDOR:NAME=[TYPE:]VALUE`, the compact form of
+`--vendor-identification`, `--attribute-name`, `--attribute-value` and `--attribute-type`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`; without it the value is hex bytes.
+To set several custom attributes, use the option multiple times.
+
 
 
 ---
@@ -500,6 +506,12 @@ Possible values:  `"true", "false"`
 `--attribute-type <ATTRIBUTE_TYPE>` The attribute value type; the value is hex for `bytes` and Unix seconds for `date-time`
 
 Possible values:  `"text", "integer", "long-integer", "big-integer", "bytes", "boolean", "date-time", "interval", "date-time-extended"` [default: `"bytes"`]
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` A custom (vendor) attribute as `VENDOR:NAME=[TYPE:]VALUE`, the compact form of
+`--vendor-identification`, `--attribute-name`, `--attribute-value` and `--attribute-type`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`; without it the value is hex bytes.
+To set several custom attributes, use the option multiple times.
 
 `--attribute <ATTRIBUTE>` The attributes or tags to retrieve.
 To specify multiple attributes, use the option multiple times.
@@ -556,6 +568,12 @@ Possible values:  `"true", "false"`
 `--attribute-type <ATTRIBUTE_TYPE>` The attribute value type; the value is hex for `bytes` and Unix seconds for `date-time`
 
 Possible values:  `"text", "integer", "long-integer", "big-integer", "bytes", "boolean", "date-time", "interval", "date-time-extended"` [default: `"bytes"`]
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` A custom (vendor) attribute as `VENDOR:NAME=[TYPE:]VALUE`, the compact form of
+`--vendor-identification`, `--attribute-name`, `--attribute-value` and `--attribute-type`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`; without it the value is hex bytes.
+To set several custom attributes, use the option multiple times.
 
 
 
@@ -891,6 +909,13 @@ If the wrapping key is:
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -925,6 +950,13 @@ If the wrapping key is:
 `--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
 
 
 
@@ -1424,6 +1456,13 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -1786,6 +1825,13 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
 
 
 
@@ -2185,6 +2231,13 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
 
 
 
@@ -3194,6 +3247,13 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
 
 
 
@@ -4558,6 +4618,13 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -4986,6 +5053,13 @@ Possible values:  `"unknown", "vendor"` [default: `"vendor"`]
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -5328,6 +5402,13 @@ If the wrapping key is:
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
+
 
 
 ---
@@ -5651,6 +5732,13 @@ Possible values:  `"true", "false"` [default: `"false"`]
 `--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
 
 `--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
+`--vendor-attribute <VENDOR:NAME=[TYPE:]VALUE>` Custom (vendor) attribute of the new object, as `VENDOR:NAME=[TYPE:]VALUE`.
+`TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+`date-time` (Unix seconds), `interval` or `date-time-extended`.
+Without `TYPE` the value is hex bytes (the default of `ckms attributes set`).
+To set several attributes, use the option multiple times.
+On a key pair, both keys carry the attributes.
 
 
 

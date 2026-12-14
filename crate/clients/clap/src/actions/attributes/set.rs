@@ -15,7 +15,9 @@ use cosmian_kms_client::{
     reexport::cosmian_kms_client_utils::{
         create_utils::unix_seconds_to_datetime,
         import_utils::{KeyUsage, build_usage_mask_from_key_usage},
-        locate_utils::{VENDOR_ATTRIBUTE_TYPES, parse_vendor_attribute_value},
+        locate_utils::{
+            VENDOR_ATTRIBUTE_TYPES, parse_vendor_attribute, parse_vendor_attribute_value,
+        },
     },
 };
 use cosmian_logger::{info, trace};
@@ -156,6 +158,19 @@ pub struct SetOrDeleteAttributes {
 
     #[clap(flatten)]
     pub vendor_attributes: Option<VendorAttributeCli>,
+
+    /// A custom (vendor) attribute as `VENDOR:NAME=[TYPE:]VALUE`, the compact form of
+    /// `--vendor-identification`, `--attribute-name`, `--attribute-value` and `--attribute-type`.
+    /// `TYPE` is one of `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`,
+    /// `date-time` (Unix seconds), `interval` or `date-time-extended`; without it the value is hex bytes.
+    /// To set several custom attributes, use the option multiple times.
+    #[clap(
+        long = "vendor-attribute",
+        value_name = "VENDOR:NAME=[TYPE:]VALUE",
+        value_parser = parse_vendor_attribute,
+        verbatim_doc_comment
+    )]
+    pub vendor_attribute_list: Vec<VendorAttribute>,
 }
 
 /// Push a `Link` attribute into the result vector if the field is `Some`.
@@ -228,6 +243,13 @@ impl SetOrDeleteAttributes {
         if let Some(vendor_attributes) = &self.vendor_attributes {
             result.push(Attribute::try_from(vendor_attributes)?);
         }
+
+        result.extend(
+            self.vendor_attribute_list
+                .iter()
+                .cloned()
+                .map(Attribute::VendorAttribute),
+        );
 
         Ok(result)
     }
