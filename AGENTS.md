@@ -53,6 +53,7 @@ The following files in `.github/instructions/` are automatically applied by agen
 | `docker.instructions.md` | `nix/docker.nix`, `nix/k8s-images.nix`, `docker-compose.yml`, `.mise/scripts/docker-compose.yml`, `.mise/scripts/test/pkg/test_docker_image.sh`, `.mise/lib/k8s.sh`, `.mise/tasks/build/docker`, `.mise/tasks/test/pkg/docker`, `.mise/tasks/test/k8s/**`, `charts/cosmian-kms/**/*`, `.github/workflows/packaging-docker.yml` | Docker image build/test (Nix), docker-compose, Helm chart, Kubernetes helpers |
 | `mermaid.instructions.md` | `**/*.md` | Mermaid diagram conventions: `<br/>` line breaks, no list markers in node/edge labels, label width limits (no right-edge clipping), supported Markdown subset, no keyword ids, mmdc render check |
 | `test-task-readme.instructions.md` | `.mise/tasks/test/**`, `.mise/scripts/test/**` | `.mise/tasks/test/README.md` is the only test-task doc: update the affected task entries and their Mermaid diagrams on every task or script change; sync rule 4.21 |
+| `algorithm-docs.instructions.md` | `documentation/docs/hsm_support/algorithm_support.md`, `documentation/docs/certifications_and_compliance/cryptographic_algorithms/algorithms.md`, `crate/hsm/**/*.rs`, `crate/crypto/src/**/*.rs` | Sync rule 4.22 — the HSM algorithm support matrix and the cryptographic algorithms page change with the code that defines them, and every algorithm or mechanism names its standard (and, for PKCS#11, the version) |
 | `database-compatibility.instructions.md` | `crate/server_database/**`, `crate/kmip/src/kmip_0/kmip_types.rs`, `crate/kmip/src/kmip_2_1/kmip_attributes.rs`, `crate/kmip/src/kmip_2_1/kmip_objects.rs`, `crate/kmip/src/kmip_2_1/kmip_types.rs` | Sync rule 4.18 — upgrade, downgrade (N-1), round-trip and mixed-version rules for SQL / Redis-with-Findex / persisted KMIP serde changes |
 | `database-replication.instructions.md` | `crate/server_database/**`, `crate/interfaces/src/stores/**`, `**/*.sql` | Cluster (several KMS instances on one database) and multi-region (PostgreSQL Spock, MySQL Galera) decisions to take whenever a database change adds, alters or relies on stored data |
 | `diagrams.instructions.md` | `documentation/docs/**/diagrams/*.svg`, `documentation/diagram-kit/**`, `.mise/scripts/bench/architecture/*.svg` | Hand-authored SVG diagrams for the mdBook docs: design tokens, layout rules, accessibility, self-contained SVG, render check |
@@ -333,6 +334,7 @@ Run **`/kms-sync-rules`** (or `mise run dev:sync-rules`): it maps the diff throu
 | New or bumped third-party dependency (crate, npm/Python/Go package, base image, action, installer) | 4.19 (+ 4.11 when a lock file changed) |
 | Test/script needs a KMS, Auth Verifier or ckms config | 4.20 |
 | Test task or `.mise/scripts/test/` script added, renamed, removed or changed | 4.21 |
+| Algorithm, KDF or PKCS#11 mechanism added or changed, HSM capability or shared HSM test step changed | 4.22 |
 
 > Normative checklists live in the `.github/instructions/*.instructions.md` file each rule names (4.8 lives in `.github/skills/kms-sync-rules/SKILL.md`); the path → rule map is `.github/sync-map.toml`.
 
