@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="714" viewBox="0 0 820 714" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">Deriving a key in HSM A and importing it wrapped into HSM B</title>
-  <desc id="d">The operator creates a derive-only master key in HSM A through the KMS and derives a key from it with NIST SP 800-108 and a counter. HSM A returns the derived key wrapped under KEK_S. The operator exports that blob and imports it with the KEK_S copy of HSM B, which unwraps it as a sensitive, non-extractable key.</desc>
+  <desc id="d">The operator creates a derive-only master key in HSM A through the KMS and derives a key from it with NIST SP 800-108 and a counter. HSM A returns the derived key wrapped under KEK_S. The operator exports that blob and sends it in an Import request to the KMS, which has HSM B unwrap it under its KEK_S copy as a sensitive, non-extractable key.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -130,8 +130,8 @@
     <text class="lbl" x="200" y="556" text-anchor="middle">JSON TTLV, still wrapped</text>
     <circle cx="317" cy="562" r="10" fill="#f14611"/>
     <text class="num" x="317" y="566" text-anchor="middle">7</text>
-    <text class="lbl" x="200" y="596" text-anchor="middle">Import, unwrapping key</text>
-    <text class="lbl" x="200" y="612" text-anchor="middle">KEK_S copy on HSM B</text>
+    <text class="lbl" x="200" y="596" text-anchor="middle">Import request (via KMS)</text>
+    <text class="lbl" x="200" y="612" text-anchor="middle">unwrap with KEK_S of HSM B</text>
     <circle cx="83" cy="618" r="10" fill="#f14611"/>
     <text class="num" x="83" y="622" text-anchor="middle">8</text>
     <text class="lbl" x="610" y="652" text-anchor="middle">C_UnwrapKey (sensitive,</text>
