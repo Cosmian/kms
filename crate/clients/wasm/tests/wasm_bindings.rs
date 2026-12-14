@@ -1138,8 +1138,12 @@ fn test_create_requests_carry_vendor_attributes() {
         w::create_sym_key_ttlv_request(None, vec![], Some(256), "Aes", false, None, options)
             .unwrap();
     let json = String::from(js_sys::JSON::stringify(&request).unwrap());
-    assert!(json.contains("finance") && json.contains("dept"), "{json}");
-    assert!(json.contains("level"), "{json}");
+    // The value type is part of what Locate matches on: text must stay TextString, not hex bytes.
+    assert!(
+        json.contains(r#""type":"TextString","value":"finance""#),
+        "{json}"
+    );
+    assert!(json.contains(r#""type":"Integer","value":7"#), "{json}");
 
     let options = create_options(&[("vendor_attributes", attributes.into())]);
     let request = w::create_rsa_key_pair_ttlv_request(None, vec![], 2048, false, options).unwrap();
