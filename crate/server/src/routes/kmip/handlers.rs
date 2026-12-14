@@ -1278,6 +1278,90 @@ mod tests {
 
         Ok(())
     }
+
+    #[tokio::test]
+    async fn handle_ttlv_strips_2_0_request_message_but_keeps_bare_2_1_operation()
+    -> crate::result::KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::{
+            kmip_0::kmip_messages::{
+                RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
+            },
+            kmip_2_1::{
+                kmip_attributes::Attributes,
+                kmip_messages::RequestMessageBatchItem,
+                kmip_objects::ObjectType,
+                kmip_operations::{Create, GetAttributes, GetAttributesResponse, Operation},
+                kmip_types::{CryptographicAlgorithm, RotateName, UniqueIdentifier},
+            },
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = crate::middlewares::UserId::from("handle-ttlv-20@example.com");
+        let uid = format!("ttlv-20-{}", uuid::Uuid::new_v4().simple());
+        kms.create(
+            Create {
+                object_type: ObjectType::SymmetricKey,
+                attributes: Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(256),
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                    rotate_name: Some(RotateName::text(&uid)),
+                    ..Attributes::default()
+                },
+                protection_storage_masks: None,
+            },
+            &user,
+        )
+        .await?;
+
+        let req_20 = RequestMessage {
+            request_header: RequestMessageHeader {
+                protocol_version: cosmian_kmip::kmip_0::kmip_types::ProtocolVersion {
+                    protocol_version_major: 2,
+                    protocol_version_minor: 0,
+                },
+                batch_count: 1,
+                ..Default::default()
+            },
+            batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
+                RequestMessageBatchItem::new(Operation::GetAttributes(GetAttributes {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
+                    attribute_reference: None,
+                })),
+            ))],
+        };
+        let resp_20_ttlv = super::handle_ttlv(&kms, super::to_ttlv(&req_20)?, &user, 2, 1).await?;
+        let resp_20: ResponseMessage = cosmian_kmip::ttlv::from_ttlv(&resp_20_ttlv)?;
+        let Some(ResponseMessageBatchItemVersioned::V21(batch_item)) = resp_20.batch_item.first()
+        else {
+            return Err(super::KmsError::Default(
+                "expected V21 batch item".to_owned(),
+            ));
+        };
+        let Some(Operation::GetAttributesResponse(ga_20)) = &batch_item.response_payload else {
+            return Err(super::KmsError::Default(
+                "expected GetAttributesResponse".to_owned(),
+            ));
+        };
+        if ga_20.attributes.rotate_name.is_some() || ga_20.attributes.rotate_generation.is_some() {
+            return Err(super::KmsError::Default(
+                "2.0 RequestMessage on /kmip/2_1 leaked Rotate* attributes".to_owned(),
+            ));
+        }
+
+        let bare_ttlv = super::to_ttlv(&GetAttributes {
+            unique_identifier: Some(UniqueIdentifier::TextString(uid)),
+            attribute_reference: None,
+        })?;
+        let bare_resp_ttlv = super::handle_ttlv(&kms, bare_ttlv, &user, 2, 1).await?;
+        let bare_resp: GetAttributesResponse = cosmian_kmip::ttlv::from_ttlv(&bare_resp_ttlv)?;
+        if bare_resp.attributes.rotate_name.is_none() {
+            return Err(super::KmsError::Default(
+                "bare /kmip/2_1 operation unexpectedly stripped RotateName".to_owned(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
