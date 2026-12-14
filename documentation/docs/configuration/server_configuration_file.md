@@ -239,6 +239,16 @@ info = false
 # Default: 30.
 # metrics_count_interval_secs = 30
 
+# Interval in seconds between background checks for objects about to expire.
+# Each check logs one WARN line per object (any type with a Deactivation Date,
+# and certificates by their X.509 notAfter) expiring within `expiry_alert_horizon_days`.
+# The first check runs at startup. Set to 0 to disable; otherwise at least 60.
+# Default: 86400 (daily).
+# expiry_alert_check_interval_secs = 86400
+
+# Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
+# expiry_alert_horizon_days = 30
+
 # Check the database configuration documentation pages for more information
 [db]
 # The main database of the KMS server that holds default cryptographic objects and permissions.
