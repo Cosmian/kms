@@ -2,6 +2,5 @@
 
 ### KMIP
 
-- `CreateKeyPair` for `EC`, `ECDH` or `ECDSA` without a `RecommendedCurve` now picks the NIST curve of the `CryptographicLength` (224, 256, 384, 521), or P-384 when the length is also missing, except non-FIPS `ECDH` without signing usage and without a larger NIST length, which keeps `CURVE25519` for `DeriveKey` compatibility. It used to create an X25519 key pair in non-FIPS builds, which cannot sign, and a P-521 key pair in FIPS builds ([#1685](https://github.com/Cosmian/kms/issues/1685)).
-- `CreateKeyPair` rejects a `CryptographicLength` that does not match the requested `RecommendedCurve` with `Invalid_Attribute_Value`, instead of silently ignoring it ([#1685](https://github.com/Cosmian/kms/issues/1685)).
+- `CreateKeyPair` for `EC`, `ECDH` or `ECDSA` without a `RecommendedCurve` now creates a P-256, P-224 or P-521 key pair when the `CryptographicLength` is 256, 224 or 521, and a P-384 key pair otherwise, in FIPS and non-FIPS builds. It used to create an X25519 key pair in non-FIPS builds, which cannot sign, and a P-521 key pair in FIPS builds, whatever the length ([#1685](https://github.com/Cosmian/kms/issues/1685)). **Upgrade action:** KMIP clients that omit the curve and need an X25519 key (for example for `DeriveKey`) must set `RecommendedCurve` to `CURVE25519`. `ckms` and the Web UI always send a curve and are not affected.
 - `ReKeyKeyPair` keeps the curve of an imported EC, X25519 or X448 private key ([#1685](https://github.com/Cosmian/kms/issues/1685)).

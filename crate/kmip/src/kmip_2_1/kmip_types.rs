@@ -378,15 +378,10 @@ pub enum RecommendedCurve {
 }
 
 impl Default for RecommendedCurve {
-    /// Defaulting to highest security FIPS compliant curve.
-    #[cfg(not(feature = "non-fips"))]
+    /// P-384 in every build: approved for ECDSA and ECDH (NIST SP 800-186), required by
+    /// NSA CNSA 1.0 (RFC 9151), and the `ckms` / Web UI default.
     fn default() -> Self {
-        Self::P521
-    }
-
-    #[cfg(feature = "non-fips")]
-    fn default() -> Self {
-        Self::CURVE25519
+        Self::P384
     }
 }
 
