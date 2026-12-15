@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+#MISE description="Backup, wipe, restore and verify the database of every backend (sqlite online backup, PostgreSQL base backup + WAL PITR, MySQL dump + binlog PITR), with measured RPO/RTO"
+#USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="fips" {
+#USAGE   choices "fips" "non-fips"
+#USAGE }
+#USAGE flag "-b --backend <backend>" env="BACKEND" help="Database backend" default="all" {
+#USAGE   choices "sqlite" "postgresql" "mysql" "all"
+#USAGE }
+#USAGE flag "--kms <path>" env="KMS_BIN" help="Server binary (default: cargo-built branch server)"
+#USAGE flag "--ckms <path>" env="CKMS_BIN" help="ckms binary (default: cargo-built branch ckms)"
+#USAGE flag "--artifacts-dir <dir>" env="ARTIFACTS_DIR" help="Timing reports (backup-restore-<backend>.tsv), per-backend logs and failure artifacts"
+set -euo pipefail
+# shellcheck source=.mise/lib/common.sh
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+# shellcheck source=.mise/lib/kms_build.sh
+source "${MISE_CONFIG_ROOT}/.mise/lib/kms_build.sh"
+kms_init_env "${usage_variant:-fips}" "static"
+setup_test_logging
+
+REPO_ROOT="$(get_repo_root "${MISE_CONFIG_ROOT}")"
+SCRIPT="${REPO_ROOT}/.mise/scripts/test/db/run_db_backup_restore.sh"
+
+case "${usage_backend:-all}" in
+  all) backends=(sqlite postgresql mysql) ;;
+  *) backends=("${usage_backend}") ;;
+esac
+if [ "${usage_backend:-all}" != sqlite ] && ! docker_ready; then
+  skip_test "Docker is not running: the PostgreSQL and MySQL backup/restore tests need it."
+fi
+
+kms="${usage_kms:-}"
+ckms="${usage_ckms:-}"
+if [ -z "${kms}" ]; then
+  # shellcheck disable=SC2119
+  kms_build_server
+  kms="$(get_kms_bin)"
+fi
+if [ -z "${ckms}" ]; then
+  # shellcheck disable=SC2119
+  kms_build_cli
+  ckms="$(get_ckms_bin)"
+fi
+
+out="${usage_artifacts_dir:-${REPO_ROOT}/target/db-backup-restore/${VARIANT}}"
+mkdir -p "${out}"
+args=(--variant "${VARIANT}" --kms "${kms}" --ckms "${ckms}" --artifacts-dir "${out}")
+
+if [ "${#backends[@]}" -eq 1 ]; then
+  exec bash "${SCRIPT}" --backend "${backends[0]}" "${args[@]}"
+fi
+
+# One process per backend (own containers, volumes and work dir via $$), in parallel.
+pids=()
+for b in "${backends[@]}"; do
+  bash "${SCRIPT}" --backend "${b}" "${args[@]}" >"${out}/backup-restore-${b}.log" 2>&1 &
+  pids+=($!)
+done
+failed=()
+for i in "${!pids[@]}"; do
+  wait "${pids[$i]}" || failed+=("${backends[$i]}")
+done
+for b in "${backends[@]}"; do
+  if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    echo "::group::backup/restore log: ${b}"
+    cat "${out}/backup-restore-${b}.log"
+    echo "::endgroup::"
+  else
+    print_header "backup/restore log: ${b}"
+    cat "${out}/backup-restore-${b}.log"
+  fi
+done
+if [ "${#failed[@]}" -gt 0 ]; then
+  print_warning "backup/restore failed on: ${failed[*]}"
+  exit 1
+fi
+print_success "Backup/restore passed on: ${backends[*]} (${VARIANT})"

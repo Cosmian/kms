@@ -1,0 +1,439 @@
+#!/usr/bin/env bash
+# Backup, disaster, restore and verify the database of one backend, with timings.
+#
+#   run_db_backup_restore.sh --backend sqlite|postgresql|mysql --kms BIN --ckms BIN
+#                            [--variant fips|non-fips] [--artifacts-dir DIR]
+#
+# Flow: start the database and a host KMS, fill it with `populate_db.sh populate`, take the backup while the KMS runs,
+# write two marker objects after it, destroy the database, then restore it in every scenario of the backend and
+# check it with `populate_db.sh verify` plus a `ckms locate` of the markers:
+#   sqlite      online backup (Python sqlite3 backup API)                              -> markers lost
+#   postgresql  pg_basebackup + continuous WAL archiving: base only, PITR to a time,
+#               PITR to the end of the archive                                          -> see check_markers
+#   mysql       mysqldump --single-transaction + streamed binary logs: dump only, PITR to a position, PITR to the end
+# The measured durations are written to DIR/backup-restore-<backend>.tsv and printed as a table.
+set -euo pipefail
+
+# shellcheck source=.mise/lib/common.sh
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+# shellcheck source=.mise/lib/kms_server.sh
+source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
+REPO_ROOT="$(get_repo_root "${MISE_CONFIG_ROOT}")"
+# Client configs hold repo-root-relative certificate paths.
+cd "${REPO_ROOT}"
+
+# Test-only password of the ephemeral database containers (loopback only).
+readonly DB_PASSWORD="kms-backup-restore"
+readonly TAG_AFTER_BACKUP="bkr-after-backup" TAG_AFTER_TARGET="bkr-after-target"
+readonly CERT_DIR="${REPO_ROOT}/test_data/certificates/client_server"
+readonly OWNER_CONF="${REPO_ROOT}/test_data/configs/client/cert_owner.toml"
+
+BACKEND="" KMS_BIN="" CKMS_BIN="" VARIANT="fips" ARTIFACTS_DIR="${REPO_ROOT}/target/db-backup-restore"
+KMS_PID="" KMS_PORT="" KMS_RUNS=0 DB="kms-bkr-db-$$" DB_PORT="" DB_IMAGE="" BINLOG_IMAGE=""
+WAL_VOLUME="kms-bkr-pgwal-$$" BACKUP_VOLUME="kms-bkr-pgbackup-$$" BINLOG_VOLUME="kms-bkr-binlog-$$"
+BINLOG_FILE="" BINLOG_START_POS=""
+WORK_DIR="$(mktemp -d -t kms-db-backup-restore-XXXXXX)"
+VOLUMES=()
+REPORT=""
+BACKUP_SECONDS=0 DISASTER_AT=0 BACKUP_DONE_AT=0
+
+# Remove the server, the containers, the volumes and the working directory on exit.
+cleanup() {
+  local status="$?" volume
+  [ -z "${KMS_PID}" ] || kill "${KMS_PID}" 2>/dev/null || true
+  docker rm --force --volumes "${DB}" "${DB}-binlog" >/dev/null 2>&1 || true
+  for volume in ${VOLUMES[@]+"${VOLUMES[@]}"}; do docker volume rm --force "${volume}" >/dev/null 2>&1 || true; done
+  if [ "${status}" != 0 ] && [ -d "${WORK_DIR}" ]; then
+    mkdir -p "${ARTIFACTS_DIR}/${BACKEND}-failure" && cp -a "${WORK_DIR}/." "${ARTIFACTS_DIR}/${BACKEND}-failure/" 2>/dev/null || true
+  fi
+  rm -rf -- "${WORK_DIR:?}"
+  exit "${status}"
+}
+trap cleanup EXIT
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --backend) BACKEND="$2" ;;
+    --kms) KMS_BIN="$2" ;;
+    --ckms) CKMS_BIN="$2" ;;
+    --variant) VARIANT="$2" ;;
+    --artifacts-dir) ARTIFACTS_DIR="$2" ;;
+    *) print_error "Unknown argument: $1" ;;
+  esac
+  shift 2
+done
+case "${BACKEND}" in sqlite | postgresql | mysql) ;; *) print_error "--backend must be sqlite, postgresql or mysql" ;; esac
+[ -x "${KMS_BIN}" ] || print_error "--kms is not an executable file: ${KMS_BIN}"
+[ -x "${CKMS_BIN}" ] || print_error "--ckms is not an executable file: ${CKMS_BIN}"
+[ ! -e /etc/cosmian/kms.toml ] || print_error "/etc/cosmian/kms.toml would override the server CLI flags; move it away."
+require_cmd jq
+require_cmd curl
+require_cmd python3
+if [ "${BACKEND}" != sqlite ]; then
+  docker_ready || print_error "Docker must be running for the ${BACKEND} backup/restore test."
+  case "${BACKEND}" in postgresql) DB_IMAGE="$(compose_image postgres)" ;; *)
+    DB_IMAGE="$(compose_image mysql)"
+    # The mysql image has no mysqlbinlog: the Percona XtraDB Cluster image of the Galera profile ships it.
+    BINLOG_IMAGE="$(compose_image percona)"
+    ;;
+  esac
+fi
+mkdir -p "${ARTIFACTS_DIR}"
+ARTIFACTS_DIR="$(cd "${ARTIFACTS_DIR}" && pwd)"
+REPORT="${ARTIFACTS_DIR}/backup-restore-${BACKEND}.tsv"
+printf 'scenario\tbackup_s\trto_s\trpo_s\tnote\n' >"${REPORT}"
+
+# ── KMS server and ckms ─────────────────────────────────────────────────────────
+
+# Probe the mTLS KMIP endpoint: an empty request is answered 422 once the server is up.
+probe_kms() {
+  local code
+  code="$(curl -sS --max-time 2 -o /dev/null -w '%{http_code}' --cacert "${CERT_DIR}/ca/ca.crt" \
+    --cert "${CERT_DIR}/owner/owner.client.acme.com.crt" --key "${CERT_DIR}/owner/owner.client.acme.com.key" \
+    --resolve "kmserver.acme.com:${KMS_PORT}:127.0.0.1" -X POST -H 'Content-Type: application/json' -d '{}' \
+    "https://kmserver.acme.com:${KMS_PORT}/kmip/2_1" 2>/dev/null || true)"
+  [ "${code}" = 422 ]
+}
+
+# Print the KMS database flags for a database name (a directory for sqlite).
+kms_db_args() {
+  case "${BACKEND}" in
+    sqlite) echo "--database-type sqlite --sqlite-path $1" ;;
+    postgresql) echo "--database-type postgresql --database-url postgresql://kms:${DB_PASSWORD}@127.0.0.1:${DB_PORT}/$1" ;;
+    mysql) echo "--database-type mysql --database-url mysql://kms:${DB_PASSWORD}@127.0.0.1:${DB_PORT}/$1" ;;
+  esac
+}
+
+# Start the host KMS on the database $1 and wait until it answers.
+kms_up() {
+  local run_dir="${WORK_DIR}/kms-$((++KMS_RUNS))" attempt
+  local -a db_args
+  read -r -a db_args <<<"$(kms_db_args "$1")"
+  mkdir -p "${run_dir}/workspace" "${run_dir}/tmp"
+  for attempt in 1 2 3; do
+    KMS_PORT="$(kms_pick_free_port)"
+    env -u COSMIAN_KMS_CONF "${KMS_BIN}" "${db_args[@]}" --hostname 127.0.0.1 --port "${KMS_PORT}" \
+      --root-data-path "${run_dir}/workspace" --tmp-path "${run_dir}/tmp" \
+      --tls-cert-file "${CERT_DIR}/server/kmserver.acme.com.crt" --tls-key-file "${CERT_DIR}/server/kmserver.acme.com.key" \
+      --clients-ca-cert-file "${CERT_DIR}/ca/ca.crt" >"${run_dir}/kms.log" 2>&1 &
+    KMS_PID=$!
+    wait_for_command 120 kms_ready_or_dead || true
+    ! probe_kms || return 0
+    grep -q 'Address already in use' "${run_dir}/kms.log" || break
+    print_warning "KMS port ${KMS_PORT} was taken, retrying (${attempt}/3)"
+  done
+  tail -n 30 "${run_dir}/kms.log" >&2
+  print_error "the KMS did not start on database $1"
+}
+
+# Stops the wait for the KMS as soon as its process exited.
+kms_ready_or_dead() { probe_kms || ! kill -0 "${KMS_PID}" 2>/dev/null; }
+
+kms_down() {
+  [ -z "${KMS_PID}" ] || {
+    kill "${KMS_PID}" 2>/dev/null || true
+    wait "${KMS_PID}" 2>/dev/null || true
+  }
+  KMS_PID=""
+}
+
+kms_url() { echo "https://127.0.0.1:${KMS_PORT}"; }
+
+# ckms as the owner of the objects.
+ckms_owner() {
+  COSMIAN_KMS_CLI_FORMAT=json "${CKMS_BIN}" -c "${OWNER_CONF}" --url "$(kms_url)" "$@" </dev/null
+}
+
+populate() {
+  bash "${REPO_ROOT}/.mise/scripts/test/db/populate_db.sh" populate --ckms "${CKMS_BIN}" --url "$(kms_url)" \
+    --state-dir "${WORK_DIR}/state" --variant "${VARIANT}"
+}
+
+# Replay the objects recorded by populate; succeeds only when every one is back.
+verify() {
+  bash "${REPO_ROOT}/.mise/scripts/test/db/populate_db.sh" verify --ckms "${CKMS_BIN}" --url "$(kms_url)" \
+    --state-dir "${WORK_DIR}/state" --variant "${VARIANT}"
+}
+
+# Create the marker object tagged $1 (a write that a backup taken earlier cannot contain).
+create_marker() {
+  ckms_owner sym keys create --number-of-bits 256 --tag "$1" "$1" >/dev/null
+}
+
+# Number of objects tagged $1; the locate itself must succeed.
+count_marker() {
+  ckms_owner locate --tag "$1" | jq -r '(.unique_identifiers // []) | length'
+}
+
+# check_markers <after-backup: present|absent> <after-target: present|absent|any>
+check_markers() {
+  local tag expected count
+  for tag in "${TAG_AFTER_BACKUP}:$1" "${TAG_AFTER_TARGET}:$2"; do
+    expected="${tag#*:}"
+    [ "${expected}" != any ] || continue
+    count="$(count_marker "${tag%%:*}")"
+    case "${expected}" in
+      present) [ "${count}" = 1 ] || print_error "marker ${tag%%:*} should be restored (found ${count})" ;;
+      absent) [ "${count}" = 0 ] || print_error "marker ${tag%%:*} must not be restored (found ${count})" ;;
+    esac
+  done
+}
+
+# A database that lost its data must fail the verification: guards the verification itself.
+verify_fails_on_empty_database() {
+  kms_up "$1"
+  if verify >"${WORK_DIR}/empty-verify.log" 2>&1; then
+    kms_down
+    print_error "populate_db.sh verify passed on an empty database: the verification has no teeth"
+  fi
+  kms_down
+  print_status "verification correctly fails on an empty database"
+}
+
+# ── Report ──────────────────────────────────────────────────────────────────────
+
+now() { date +%s; }
+
+# record <scenario> <rto_s> <rpo_s> <note>
+record() {
+  printf '%s\t%s\t%s\t%s\t%s\n' "$1" "${BACKUP_SECONDS}" "$2" "$3" "$4" >>"${REPORT}"
+  print_success "${BACKEND} ${1}: RTO ${2}s, RPO ${3}$([ "$3" = n/a ] || echo s) (${4})"
+}
+
+# Restore scenario epilogue: verify the objects, check the markers, stop the KMS and record the timings.
+finish_scenario() {
+  local scenario="$1" started="$2" rpo="$3" note="$4" after_backup="$5" after_target="$6" db_name="${7:-kms}"
+  kms_up "${db_name}"
+  verify
+  check_markers "${after_backup}" "${after_target}"
+  record "${scenario}" "$(($(now) - started))" "${rpo}" "${note}"
+  kms_down
+}
+
+# ── SQLite ──────────────────────────────────────────────────────────────────────
+
+# Online backup of the database file through the SQLite backup API, with the KMS running.
+backup_sqlite() {
+  python3 - "$1/kms.db" "$2/kms.db" <<'PY'
+import sqlite3, sys
+src = sqlite3.connect(sys.argv[1])
+dst = sqlite3.connect(sys.argv[2])
+with dst:
+    src.backup(dst)
+assert dst.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+dst.close()
+src.close()
+PY
+}
+
+run_sqlite() {
+  local live="${WORK_DIR}/live" backup="${WORK_DIR}/backup" started
+  mkdir -p "${live}" "${backup}" "${WORK_DIR}/empty"
+  kms_up "${live}"
+  populate
+  started="$(now)"
+  backup_sqlite "${live}" "${backup}"
+  BACKUP_SECONDS=$(($(now) - started))
+  BACKUP_DONE_AT="$(now)"
+  create_marker "${TAG_AFTER_BACKUP}"
+  kms_down
+  verify_fails_on_empty_database "${WORK_DIR}/empty"
+  rm -rf -- "${live:?}"
+  [ -s "${backup}/kms.db" ] || print_error "no backup to restore"
+  DISASTER_AT="$(now)"
+  mkdir -p "${live}"
+  cp "${backup}/kms.db" "${live}/kms.db"
+  finish_scenario "online-backup" "${DISASTER_AT}" "$((DISASTER_AT - BACKUP_DONE_AT))" \
+    "data written after the backup is lost" absent any "${live}"
+}
+
+# ── PostgreSQL ──────────────────────────────────────────────────────────────────
+
+pg_sql() { docker exec --user postgres "${DB}" psql --username kms --dbname kms --no-align --tuples-only --quiet -c "$1"; }
+
+# Start the primary (archive=1) or a restored server on the data volume $1.
+start_pg() {
+  local data_volume="$1" archive="$2"
+  local -a archive_args=()
+  [ "${archive}" = 0 ] || archive_args=(-c wal_level=replica -c archive_mode=on -c archive_timeout=5
+    -c 'archive_command=test ! -f /wal/%f && cp %p /wal/%f')
+  docker rm --force --volumes "${DB}" >/dev/null 2>&1 || true
+  docker run --detach --name "${DB}" --publish 127.0.0.1::5432 --env POSTGRES_USER=kms \
+    --env POSTGRES_PASSWORD="${DB_PASSWORD}" --env POSTGRES_DB=kms --env PGDATA=/var/lib/postgresql/data \
+    --volume "${data_volume}:/var/lib/postgresql/data" --volume "${WAL_VOLUME}:/wal" --volume "${BACKUP_VOLUME}:/backup" \
+    "${DB_IMAGE}" "${archive_args[@]}" >/dev/null
+  wait_for_command 120 docker exec "${DB}" pg_isready --quiet --host 127.0.0.1 --username kms --dbname kms ||
+    {
+      docker logs "${DB}" >&2
+      print_error "PostgreSQL did not start"
+    }
+  DB_PORT="$(docker port "${DB}" 5432/tcp | head -n1)"
+  DB_PORT="${DB_PORT##*:}"
+}
+
+pg_not_in_recovery() { [ "$(pg_sql 'SELECT pg_is_in_recovery()' 2>/dev/null)" = f ]; }
+
+# Restore the base backup into a fresh data volume with the recovery settings $2 (empty: no archive recovery).
+restore_pg_base() {
+  local data_volume="$1" recovery_conf="$2"
+  VOLUMES+=("${data_volume}")
+  docker run --rm --user root --env RECOVERY_CONF="${recovery_conf}" --volume "${data_volume}:/var/lib/postgresql/data" \
+    --volume "${BACKUP_VOLUME}:/backup:ro" --entrypoint bash "${DB_IMAGE}" -c '
+      set -e
+      cp -a /backup/base/. /var/lib/postgresql/data/
+      if [ -n "${RECOVERY_CONF}" ]; then
+        touch /var/lib/postgresql/data/recovery.signal
+        printf "%s\n" "${RECOVERY_CONF}" >>/var/lib/postgresql/data/postgresql.auto.conf
+      fi
+      chown -R postgres:postgres /var/lib/postgresql/data
+      chmod 700 /var/lib/postgresql/data'
+}
+
+# restore_pg <scenario> <recovery conf> <after-backup> <after-target> <rpo> <note>
+restore_pg() {
+  local scenario="$1" recovery_conf="$2" started data_volume="kms-bkr-pgdata-$$-$1"
+  started="$(now)"
+  restore_pg_base "${data_volume}" "${recovery_conf}"
+  start_pg "${data_volume}" 0
+  wait_for_command 120 pg_not_in_recovery || print_error "PostgreSQL did not finish recovery"
+  finish_scenario "${scenario}" "${started}" "$5" "$6" "$3" "$4"
+  docker rm --force --volumes "${DB}" >/dev/null 2>&1 || true
+}
+
+run_postgresql() {
+  local data_volume="kms-bkr-pgdata-$$" started target_time lsn archived_gap
+  VOLUMES+=("${data_volume}" "${WAL_VOLUME}" "${BACKUP_VOLUME}")
+  docker run --rm --user root --volume "${WAL_VOLUME}:/wal" --volume "${BACKUP_VOLUME}:/backup" \
+    --entrypoint chown "${DB_IMAGE}" postgres:postgres /wal /backup
+  start_pg "${data_volume}" 1
+  kms_up kms
+  populate
+  started="$(now)"
+  docker exec --user postgres "${DB}" pg_basebackup --username kms --pgdata /backup/base --wal-method stream \
+    --checkpoint fast --no-sync
+  BACKUP_SECONDS=$(($(now) - started))
+  BACKUP_DONE_AT="$(now)"
+  create_marker "${TAG_AFTER_BACKUP}"
+  target_time="$(pg_sql 'SELECT clock_timestamp()')"
+  create_marker "${TAG_AFTER_TARGET}"
+  lsn="$(pg_sql 'SELECT pg_current_wal_lsn()')"
+  # No forced WAL switch: archive_timeout bounds the loss window, which is what this measures.
+  wait_for_command 120 pg_archived_up_to "${lsn}" || print_error "WAL not archived within 120 s"
+  archived_gap="$(pg_sql "SELECT round(extract(epoch FROM last_archived_time - '${target_time}'::timestamptz))::int FROM pg_stat_archiver")"
+  kms_down
+  pg_sql 'CREATE DATABASE kms_empty' >/dev/null
+  verify_fails_on_empty_database kms_empty
+  docker exec "${DB}" test -s /backup/base/PG_VERSION || print_error "no base backup to restore"
+  docker kill "${DB}" >/dev/null
+  docker rm --force --volumes "${DB}" >/dev/null
+  DISASTER_AT="$(now)"
+  local restore_cmd="restore_command = 'cp /wal/%f %p'"
+  restore_pg base "" absent absent "$((DISASTER_AT - BACKUP_DONE_AT))" "base backup only: writes after it are lost"
+  restore_pg pitr-to-time "${restore_cmd}
+recovery_target_time = '${target_time}'
+recovery_target_action = 'promote'" present absent n/a "recovered up to the chosen time, the later write is excluded"
+  restore_pg pitr-to-end "${restore_cmd}" present present "${archived_gap}" \
+    "everything archived is replayed; loss window = archive lag (archive_timeout 5 s)"
+}
+
+# True once the WAL segment holding LSN $1 is archived.
+pg_archived_up_to() {
+  [ "$(pg_sql "SELECT coalesce(last_archived_wal >= pg_walfile_name('$1'), false) FROM pg_stat_archiver" 2>/dev/null)" = t ]
+}
+
+# ── MySQL ───────────────────────────────────────────────────────────────────────
+
+mysql_root() { docker exec --interactive --env MYSQL_PWD="${DB_PASSWORD}" "${DB}" mysql --user root --batch --skip-column-names "$@"; }
+
+# Start a fresh MySQL container with the binary-log archive volume.
+start_mysql() {
+  docker rm --force --volumes "${DB}" >/dev/null 2>&1 || true
+  docker run --detach --name "${DB}" --publish 127.0.0.1::3306 --env MYSQL_USER=kms --env MYSQL_PASSWORD="${DB_PASSWORD}" \
+    --env MYSQL_ROOT_PASSWORD="${DB_PASSWORD}" --env MYSQL_DATABASE=kms \
+    "${DB_IMAGE}" >/dev/null
+  wait_for_command 180 docker exec --env MYSQL_PWD="${DB_PASSWORD}" "${DB}" mysqladmin ping --silent --host 127.0.0.1 --user root ||
+    {
+      docker logs "${DB}" >&2
+      print_error "MySQL did not start"
+    }
+  DB_PORT="$(docker port "${DB}" 3306/tcp | head -n1)"
+  DB_PORT="${DB_PORT##*:}"
+}
+
+# Current binary log position, as "file position".
+mysql_binlog_position() { mysql_root -e 'SHOW MASTER STATUS' | awk '{print $1, $2}'; }
+
+# Run a sh command $1 in a client container sharing the network of the database and mounting the binary-log archive.
+binlog_client() {
+  docker run --rm --interactive --user root --network "container:${DB}" --env MYSQL_PWD="${DB_PASSWORD}" \
+    --volume "${BINLOG_VOLUME}:/binlog-archive" --entrypoint sh "${BINLOG_IMAGE}" -c "$1"
+}
+
+# True once the streamed copy of binary log $1 holds at least $2 bytes.
+binlog_archived_up_to() {
+  [ "$(binlog_client "stat -c %s /binlog-archive/$1 2>/dev/null || echo 0")" -ge "$2" ]
+}
+
+# restore_mysql <scenario> <stop-position or empty> <after-backup> <after-target> <rpo> <note>
+restore_mysql() {
+  local scenario="$1" stop="$2" started stop_arg=""
+  started="$(now)"
+  [ -z "${stop}" ] || stop_arg="--stop-position=${stop}"
+  start_mysql
+  mysql_root <"${WORK_DIR}/backup.sql"
+  if [ "${stop}" != none ]; then
+    binlog_client \
+      "mysqlbinlog --start-position=${BINLOG_START_POS} ${stop_arg} /binlog-archive/${BINLOG_FILE} | mysql --host 127.0.0.1 --user root" ||
+      print_error "binary log replay failed"
+  fi
+  finish_scenario "${scenario}" "${started}" "$5" "$6" "$3" "$4"
+}
+
+run_mysql() {
+  local started position_1 position_2 start_line marker_at stream_lag
+  VOLUMES+=("${BINLOG_VOLUME}")
+  start_mysql
+  kms_up kms
+  populate
+  started="$(now)"
+  docker exec --env MYSQL_PWD="${DB_PASSWORD}" "${DB}" mysqldump --user root --databases kms --single-transaction \
+    --source-data=2 --flush-logs --routines --triggers --no-tablespaces >"${WORK_DIR}/backup.sql"
+  BACKUP_SECONDS=$(($(now) - started))
+  BACKUP_DONE_AT="$(now)"
+  # MySQL 8.0 writes MASTER_LOG_*, 8.2 and later SOURCE_LOG_*.
+  start_line="$(grep -m1 -oE "(MASTER|SOURCE)_LOG_FILE='[^']+', (MASTER|SOURCE)_LOG_POS=[0-9]+" "${WORK_DIR}/backup.sql")" ||
+    print_error "no binary log coordinates in the dump"
+  BINLOG_FILE="$(sed -E "s/[A-Z]+_LOG_FILE='([^']+)'.*/\1/" <<<"${start_line}")"
+  BINLOG_START_POS="${start_line##*=}"
+  # Continuous binary log archiving: stream the log to the archive volume (the volume survives the disaster).
+  docker run --detach --name "${DB}-binlog" --user root --network "container:${DB}" --env MYSQL_PWD="${DB_PASSWORD}" \
+    --volume "${BINLOG_VOLUME}:/binlog-archive" --entrypoint mysqlbinlog "${BINLOG_IMAGE}" --read-from-remote-server \
+    --host 127.0.0.1 --user root --raw --stop-never --result-file=/binlog-archive/ "${BINLOG_FILE}" >/dev/null
+  create_marker "${TAG_AFTER_BACKUP}"
+  position_1="$(mysql_binlog_position)"
+  create_marker "${TAG_AFTER_TARGET}"
+  position_2="$(mysql_binlog_position)"
+  marker_at="$(now)"
+  wait_for_command 60 binlog_archived_up_to "${BINLOG_FILE}" "${position_2##* }" || print_error "binary log not archived"
+  stream_lag=$(($(now) - marker_at))
+  kms_down
+  mysql_root -e "CREATE DATABASE kms_empty; GRANT ALL ON kms_empty.* TO 'kms'@'%'"
+  verify_fails_on_empty_database kms_empty
+  [ -s "${WORK_DIR}/backup.sql" ] || print_error "no dump to restore"
+  docker rm --force --volumes "${DB}" "${DB}-binlog" >/dev/null
+  DISASTER_AT="$(now)"
+  restore_mysql dump-only none absent absent "$((DISASTER_AT - BACKUP_DONE_AT))" \
+    "dump only: writes after it are lost"
+  restore_mysql pitr-to-position "${position_1##* }" present absent n/a \
+    "binary log replayed up to a chosen position, the later write is excluded"
+  restore_mysql pitr-to-end "" present present "${stream_lag}" \
+    "binary log streamed continuously and replayed to its last event; loss window = streaming lag (1 s resolution)"
+}
+
+# ── Main ────────────────────────────────────────────────────────────────────────
+
+print_header "Backup/restore: ${BACKEND} (${VARIANT})"
+"run_${BACKEND}"
+print_status "timings"
+column -t -s "$(printf '\t')" "${REPORT}"
+print_success "${BACKEND} backup/restore passed (${VARIANT})"
