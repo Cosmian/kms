@@ -70,6 +70,7 @@ pub(crate) async fn create_key_pair(
     {
         super::attributes::policy::reject_server_vendor_attributes(attrs)?;
         check_attributes_rotate_name_type("CreateKeyPair", attrs)?;
+        Attributes::check_user_tags(&attrs.get_tags(kms.vendor_id()))?;
     }
 
     // generate uids and create the key pair and tags

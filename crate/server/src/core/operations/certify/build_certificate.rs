@@ -163,8 +163,8 @@ pub(crate) async fn build_and_sign_certificate(
     if !tags.is_empty() {
         Attributes::check_user_tags(&tags)?;
     }
-    // add subject tags if any
-    tags.extend(subject.tags(vendor_id).iter().cloned());
+    // add subject tags from the authoritative DB tag index if any
+    tags.extend(subject.tags());
     // add the certificate "system" tag
     tags.insert(SYSTEM_TAG_CERTIFICATE.to_owned());
     // a renewed certificate inherits the old certificate's tags: replace the old serial tag
