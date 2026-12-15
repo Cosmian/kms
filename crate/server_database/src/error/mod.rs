@@ -2,7 +2,9 @@ mod db_error;
 mod result;
 
 pub use db_error::DbError;
-pub(crate) use result::{DbResult, DbResultHelper};
+pub(crate) use result::DbResult;
+#[cfg(any(feature = "db-mysql", test))]
+pub(crate) use result::DbResultHelper;
 
 /// Return early with an error if a condition is not satisfied.
 ///

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Count production Rust LOC by KMS server feature ownership"
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+
+require_cmd python3 "Python 3 is required to count feature LOC."
+REPO_ROOT="$(get_repo_root)"
+
+print_header "Production Rust LOC by feature"
+python3 "${REPO_ROOT}/.mise/scripts/git/feature_loc.py"
+print_success "Feature LOC report generated"

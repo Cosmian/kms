@@ -84,7 +84,7 @@ static GENERATED_CRL_CACHE: LazyLock<tokio::sync::RwLock<CrlCacheInner>> =
 /// asserting that a given `KMS` instance served a CRL from its own local DB row (not a
 /// coincidental cache hit populated by a *different* simulated region's `generate_crl` call in
 /// the same process) must call this first.
-#[cfg(test)]
+#[cfg(all(test, feature = "db-postgres"))]
 pub(crate) async fn clear_generated_crl_cache_for_tests() {
     GENERATED_CRL_CACHE.write().await.clear();
 }

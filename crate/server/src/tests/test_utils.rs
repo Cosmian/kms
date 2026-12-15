@@ -880,6 +880,7 @@ where
 }
 
 /// Direct admin connection to a pgEdge node; the connection task is spawned and logged on error.
+#[cfg(feature = "db-postgres")]
 pub(crate) async fn pgedge_admin_client(url: &str) -> KResult<tokio_postgres::Client> {
     let (client, connection) = tokio_postgres::connect(url, tokio_postgres::NoTls)
         .await
@@ -906,6 +907,7 @@ pub(crate) async fn pgedge_admin_client(url: &str) -> KResult<tokio_postgres::Cl
 /// `127.0.0.1:<mapped-port>`); the Spock node DSNs registered on each side use the Docker Compose
 /// service hostnames (`pgedge1`/`pgedge2`) since that is how the two Postgres containers reach
 /// each other for replication traffic.
+#[cfg(feature = "db-postgres")]
 pub(crate) async fn wire_spock_bidirectional(url1: &str, url2: &str) -> KResult<()> {
     let c1 = pgedge_admin_client(url1).await?;
     let c2 = pgedge_admin_client(url2).await?;
@@ -1009,6 +1011,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
 /// Enable or disable one Spock subscription (`sub_n1_n2` on node 1 pulls B→A, `sub_n2_n1` on
 /// node 2 pulls A→B): the replication link of a partition. Same call as `set_replication` of
 /// `cosmian_kms_server_database`'s tests.
+#[cfg(feature = "db-postgres")]
 pub(crate) async fn set_spock_link(
     client: &tokio_postgres::Client,
     sub: &str,
@@ -1023,6 +1026,7 @@ pub(crate) async fn set_spock_link(
 
 /// Block until everything committed so far on `provider` has been applied on `subscriber`.
 /// `origin` is the Spock node name of `provider` (`n1` or `n2`).
+#[cfg(feature = "db-postgres")]
 pub(crate) async fn sync_spock_one(
     provider: &tokio_postgres::Client,
     subscriber: &tokio_postgres::Client,
@@ -1051,6 +1055,7 @@ pub(crate) async fn sync_spock_one(
 }
 
 /// Block until everything committed so far on each node has been applied on the other.
+#[cfg(feature = "db-postgres")]
 pub(crate) async fn sync_spock_both(
     c1: &tokio_postgres::Client,
     c2: &tokio_postgres::Client,
@@ -1061,6 +1066,7 @@ pub(crate) async fn sync_spock_both(
 
 /// Poll until every subscription of the node reports `replicating`, so a heal or restart never
 /// leaves a subscription silently down.
+#[cfg(feature = "db-postgres")]
 pub(crate) async fn wait_spock_replicating(client: &tokio_postgres::Client) -> KResult<()> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {

@@ -1,5 +1,10 @@
 //! Shared helper functions for all secret backends.
 
+#[cfg(any(
+    feature = "aws-ssm",
+    feature = "azure-key-vault",
+    feature = "vault-kv2"
+))]
 use serde::de::DeserializeOwned;
 
 use crate::{SecretBackendError, SecretResult};
@@ -40,6 +45,11 @@ pub(super) fn parse_uri<'a>(
 }
 
 /// Check that a required credential is non-empty.
+#[cfg(any(
+    feature = "aws-ssm",
+    feature = "azure-key-vault",
+    feature = "vault-kv2"
+))]
 pub(super) fn require_non_empty(value: &str, name: &str, backend: &str) -> SecretResult<()> {
     if value.is_empty() {
         return Err(SecretBackendError(format!(
@@ -51,6 +61,11 @@ pub(super) fn require_non_empty(value: &str, name: &str, backend: &str) -> Secre
 
 /// Send an HTTP request and return the JSON body deserialized as `T`,
 /// or a descriptive error including the URI and backend name.
+#[cfg(any(
+    feature = "aws-ssm",
+    feature = "azure-key-vault",
+    feature = "vault-kv2"
+))]
 pub(super) async fn http_json<T: DeserializeOwned>(
     req: reqwest::RequestBuilder,
     uri: &str,

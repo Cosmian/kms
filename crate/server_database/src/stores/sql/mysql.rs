@@ -18,7 +18,6 @@ use cosmian_logger::{debug, info, trace, warn};
 #[cfg(feature = "non-fips")]
 use mysql_async::ClientIdentity;
 use mysql_async::{Conn, Pool, SslOpts, Transaction, prelude::*};
-use rawsql::Loader;
 use serde_json::Value;
 use url::Url;
 use uuid::Uuid;
@@ -36,9 +35,7 @@ use crate::{
         },
         mysql_queries,
         sql::{
-            crl_number_from_sql, crl_number_to_sql,
-            database::SqlDatabase,
-            key_inventory_row,
+            crl_number_from_sql, crl_number_to_sql, key_inventory_row,
             locate_query::{
                 LocateParam, LocateQuery, MySqlPlaceholder, filter_due_for_rotation,
                 find_by_rotate_name_query, find_due_for_rotation_query, query_all_from_attributes,
@@ -658,12 +655,6 @@ impl MySqlPool {
 // Note: TLS can be enabled by compiling mysql_async with a TLS backend feature
 // and configuring SslOpts within OptsBuilder. This module does not hardwire TLS
 // to keep the default build backend-agnostic.
-
-impl SqlDatabase for MySqlPool {
-    fn get_loader(&self) -> DbResult<&'static Loader> {
-        mysql_queries()
-    }
-}
 
 #[async_trait(?Send)]
 impl ObjectsStore for MySqlPool {

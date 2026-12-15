@@ -1,6 +1,10 @@
+#[cfg(any(feature = "db-sqlite", feature = "db-postgres"))]
 use std::path::Path;
 
-use cosmian_logger::{log_init, reexport::tracing};
+use cosmian_logger::log_init;
+#[cfg(feature = "db-postgres")]
+use cosmian_logger::reexport::tracing;
+#[cfg(feature = "db-sqlite")]
 use tempfile::TempDir;
 
 use self::{
@@ -11,24 +15,34 @@ use self::{
     permissions_test::permissions,
     tagging_tests::tags,
 };
+#[cfg(any(feature = "db-mysql", feature = "db-postgres"))]
+use crate::error::DbError;
+#[cfg(feature = "db-mysql")]
+use crate::stores::MySqlPool;
+#[cfg(feature = "db-postgres")]
+use crate::stores::PgPool;
 #[cfg(feature = "non-fips")]
 use crate::stores::RedisWithFindex;
+#[cfg(feature = "db-sqlite")]
+use crate::stores::SqlitePool;
 #[cfg(feature = "non-fips")]
 use crate::stores::additional_redis_findex_tests::{
     issue_940_repro::test_issue_940, test_active_key_count_counter,
     test_certificate_serial_tag_backfill, test_corner_case, test_live_count_counter,
     test_objects_db, test_permissions_db, test_protected_parameters, test_wrapped_by_backfill,
 };
+#[cfg(feature = "db-sqlite")]
+use crate::tests::database_tests::create_duplicate_uid_test;
+#[cfg(any(feature = "db-mysql", feature = "db-postgres"))]
+use crate::tests::database_tests::lifecycle_state_contract_test;
 use crate::{
-    error::{DbError, DbResult},
-    stores::{MySqlPool, PgPool, SqlitePool},
+    error::DbResult,
     tests::{
         database_tests::{
             atomic, block_cipher_mode_migration_after_json_deserialization, compare_and_swap_test,
-            count_non_destroyed_keys_test, create_duplicate_uid_test, find_due_for_rotation_test,
-            find_with_options_test, gcm_invocations_orphan_purge_test, gcm_invocations_test,
-            key_inventory_test, lifecycle_state_contract_test, ui_session_revocation_test,
-            update_if_version_test, wrapping_key_link_test,
+            count_non_destroyed_keys_test, find_due_for_rotation_test, find_with_options_test,
+            gcm_invocations_orphan_purge_test, gcm_invocations_test, key_inventory_test,
+            ui_session_revocation_test, update_if_version_test, wrapping_key_link_test,
         },
         list_uids_for_tags_test::list_uids_for_tags_test,
     },
@@ -44,7 +58,9 @@ mod permissions_test;
 mod redis_kdf_salt_tests;
 #[cfg(feature = "non-fips")]
 mod redis_migration_tests;
+#[cfg(all(feature = "db-sqlite", feature = "db-mysql", feature = "db-postgres"))]
 mod sql_migration_tests;
+#[cfg(feature = "db-sqlite")]
 mod sqlite_migration_tests;
 mod tagging_tests;
 
@@ -56,12 +72,14 @@ pub(crate) fn get_redis_url() -> String {
     )
 }
 
+#[cfg(feature = "db-sqlite")]
 async fn get_sqlite(db_file: &Path) -> DbResult<SqlitePool> {
     SqlitePool::instantiate(db_file, true, None).await
 }
 
 // To run local tests with a Postgres in Docker, run
 // docker run --name postgres -e POSTGRES_USER=kms -e POSTGRES_PASSWORD=kms -e POSTGRES_DB=kms -p 5432:5432  -d postgres
+#[cfg(feature = "db-postgres")]
 async fn get_pgsql() -> DbResult<PgPool> {
     let postgres_url =
         option_env!("KMS_POSTGRES_URL").unwrap_or("postgresql://kms:kms@127.0.0.1:5432/kms");
@@ -72,6 +90,7 @@ async fn get_pgsql() -> DbResult<PgPool> {
 // To run local tests with a MariaDB in Docker, run
 // docker run --name mariadb --env MARIADB_DATABASE=kms  --env MARIADB_USER=kms --env MARIADB_PASSWORD=kms --env MARIADB_ROOT_PASSWORD=cosmian -p 3306:3306 -d mariadb
 // docker run --name mysql --env MYSQL_DATABASE=kms  --env MYSQL_USER=kms --env MYSQL_PASSWORD=kms --env MYSQL_ROOT_PASSWORD=cosmian -p 3306:3306 -d mysql:8.0.42
+#[cfg(feature = "db-mysql")]
 async fn get_mysql() -> DbResult<MySqlPool> {
     let mysql_url = option_env!("KMS_MYSQL_URL").unwrap_or("mysql://kms:kms@localhost:3306/kms");
     let my_sql = MySqlPool::instantiate(mysql_url, true, None).await?;
@@ -166,6 +185,7 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
 /// ));
 /// ```
 #[tokio::test]
+#[cfg(feature = "db-sqlite")]
 pub(crate) async fn test_db_sqlite() -> DbResult<()> {
     // log_init(option_env!("RUST_LOG"));
     log_init(Some("info"));
@@ -238,6 +258,7 @@ pub(crate) fn legacy_certificate_object() -> cosmian_kmip::kmip_2_1::kmip_object
 }
 
 #[ignore = "Requires a running PostgreSQL instance"]
+#[cfg(feature = "db-postgres")]
 #[tokio::test]
 pub(crate) async fn test_db_postgresql() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
@@ -279,6 +300,7 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
 // Multi-host PostgreSQL tests — require two running PostgreSQL instances:
 //   Port 5432: docker run --name pg1 -e POSTGRES_USER=kms -e POSTGRES_PASSWORD=kms -e POSTGRES_DB=kms -p 5432:5432 -d postgres
 //   Port 5433: docker run --name pg2 -e POSTGRES_USER=kms -e POSTGRES_PASSWORD=kms -e POSTGRES_DB=kms -p 5433:5432 -d postgres
+#[cfg(feature = "db-postgres")]
 async fn get_pgsql_multihost() -> DbResult<PgPool> {
     let url = option_env!("KMS_POSTGRES_MULTIHOST_URL").unwrap_or(
         "postgresql://kms:kms@127.0.0.1:5432,127.0.0.1:5433/kms?target_session_attrs=read-write",
@@ -288,6 +310,7 @@ async fn get_pgsql_multihost() -> DbResult<PgPool> {
 
 #[ignore = "Requires two running PostgreSQL instances on ports 5432 and 5433. \
              Must not run concurrently with test_db_postgresql (shared DB on port 5432)."]
+#[cfg(feature = "db-postgres")]
 #[tokio::test]
 pub(crate) async fn test_db_postgresql_multihost() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
@@ -300,6 +323,7 @@ pub(crate) async fn test_db_postgresql_multihost() -> DbResult<()> {
 }
 
 /// What a Destroy leaves behind: the same object with empty key material.
+#[cfg(any(feature = "db-mysql", feature = "db-postgres"))]
 fn zeroized_copy(
     object: &cosmian_kmip::kmip_2_1::kmip_objects::Object,
 ) -> DbResult<cosmian_kmip::kmip_2_1::kmip_objects::Object> {
@@ -320,6 +344,7 @@ fn zeroized_copy(
 }
 
 #[ignore = "Requires a running PostgreSQL instance"]
+#[cfg(feature = "db-postgres")]
 #[tokio::test]
 pub(crate) async fn test_db_postgresql_state_event_merge() -> DbResult<()> {
     use std::collections::HashSet;
@@ -624,6 +649,7 @@ pub(crate) async fn test_db_postgresql_state_event_merge() -> DbResult<()> {
 /// (non-replicated) `PostgreSQL` instances satisfy the connection requirements.
 #[ignore = "Orchestrated by `mise run test:db:psql` (requires the pg-failover \
              Docker Compose profile and the KMS_PG_FAILOVER_* signal-file env vars)."]
+#[cfg(feature = "db-postgres")]
 #[tokio::test]
 pub(crate) async fn test_db_postgresql_failover() -> DbResult<()> {
     log_init(Some("warn,cosmian_kms_server_database=warn"));
@@ -716,6 +742,7 @@ pub(crate) async fn test_db_postgresql_failover() -> DbResult<()> {
 }
 
 /// Enable or disable both Spock subscriptions of the two-node test cluster.
+#[cfg(feature = "db-postgres")]
 async fn set_replication(pg1: &PgPool, pg2: &PgPool, enabled: bool) -> DbResult<()> {
     let func = if enabled { "sub_enable" } else { "sub_disable" };
     for (pg, sub) in [(pg1, "sub_n1_n2"), (pg2, "sub_n2_n1")] {
@@ -729,6 +756,7 @@ async fn set_replication(pg1: &PgPool, pg2: &PgPool, enabled: bool) -> DbResult<
 }
 
 /// Block until everything committed so far on each node has been applied on the other.
+#[cfg(feature = "db-postgres")]
 async fn sync_both(pg1: &PgPool, pg2: &PgPool) -> DbResult<()> {
     for (provider, subscriber, origin) in [(pg1, pg2, "n1"), (pg2, pg1, "n2")] {
         let lsn: String = provider
@@ -761,6 +789,7 @@ async fn sync_both(pg1: &PgPool, pg2: &PgPool) -> DbResult<()> {
     Ok(())
 }
 
+#[cfg(any(feature = "db-mysql", feature = "db-postgres"))]
 async fn state_on(
     db: &impl cosmian_kms_interfaces::ObjectsStore,
     uid: &str,
@@ -769,6 +798,7 @@ async fn state_on(
 }
 
 #[ignore = "Orchestrated by `mise run test:db:pgedge` (requires the pgedge Docker Compose profile)."]
+#[cfg(feature = "db-postgres")]
 #[tokio::test]
 pub(crate) async fn test_db_pgedge_active_active() -> DbResult<()> {
     use std::collections::HashSet;
@@ -1180,6 +1210,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
 }
 
 #[ignore = "Requires a running MySQL or MariaDB instance"]
+#[cfg(feature = "db-mysql")]
 #[tokio::test]
 pub(crate) async fn test_db_mysql() -> DbResult<()> {
     log_init(option_env!("RUST_LOG"));
@@ -1214,11 +1245,20 @@ pub(crate) async fn test_db_mysql() -> DbResult<()> {
         .await
     })
     .await?;
+    Ok(())
+}
+
+#[cfg(all(feature = "db-sqlite", feature = "db-mysql", feature = "db-postgres"))]
+#[ignore = "Requires a running MySQL or MariaDB instance"]
+#[tokio::test]
+pub(crate) async fn test_mysql_migration_scenarios() -> DbResult<()> {
+    log_init(option_env!("RUST_LOG"));
     Box::pin(sql_migration_tests::mysql_migration_scenarios()).await?;
     Ok(())
 }
 
 #[ignore = "Orchestrated by `mise run test:db:galera` (requires the galera Docker Compose profile)."]
+#[cfg(feature = "db-mysql")]
 #[tokio::test]
 pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
     use std::collections::HashSet;

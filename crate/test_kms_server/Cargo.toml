@@ -29,9 +29,34 @@ harness = false
 actix-server = { workspace = true }
 cosmian_kms_client = { workspace = true }
 cosmian_kms_server = { workspace = true, features = [
+  "audit-postgres",
+  "db-mysql",
+  "db-postgres",
+  "db-sqlite",
+  "hsm-aws-cloudhsm",
+  "hsm-azure-cloud-hsm",
+  "hsm-crypt2pay",
+  "hsm-gcp-cloud-hsm",
+  "hsm-idemia-sphere",
+  "hsm-kryoptic",
+  "hsm-luna",
+  "hsm-proteccio",
+  "hsm-smartcardhsm",
+  "hsm-softhsm2",
+  "hsm-utimaco",
   "insecure",
+  "interop",
+  "secret-vault-kv2",
+  "secret-aws-ssm",
+  "secret-azure-key-vault",
+  "secret-kms",
 ] }
-cosmian_kms_server_database = { workspace = true }
+cosmian_kms_server_database = { workspace = true, features = [
+  "audit-postgres",
+  "db-mysql",
+  "db-postgres",
+  "db-sqlite",
+] }
 cosmian_logger = { workspace = true }
 hex = { workspace = true }
 openssl = { workspace = true }

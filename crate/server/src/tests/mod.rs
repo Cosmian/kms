@@ -27,9 +27,11 @@ mod kmip_server_tests;
 mod locate;
 mod ms_dke;
 mod mtls_db;
-#[cfg(feature = "non-fips")]
+#[cfg(all(feature = "non-fips", feature = "db-postgres"))]
 mod pgedge_ceremony_tests;
+#[cfg(feature = "db-postgres")]
 mod pgedge_crl_tests;
+#[cfg(feature = "db-postgres")]
 mod pgedge_negative_tests;
 mod pqc_import_tests;
 mod revocation_authority_tests;

@@ -55,7 +55,9 @@ use super::{audit_queries, row::event_from_row};
 use crate::{
     db_error,
     error::{DbError, DbResult},
-    stores::sql::{pg_retry_backoff_ms, pg_url_verifies_server_cert, prepare_pg_connection},
+    stores::pgsql_common::{
+        PG_MAX_RETRIES, pg_retry_backoff_ms, pg_url_verifies_server_cert, prepare_pg_connection,
+    },
 };
 
 /// The SQL text of the named audit query.
@@ -846,7 +848,7 @@ impl AuditSink for PgAuditSink {
 
     async fn write_event_atomic(&mut self, event: &AuditEvent) -> InterfaceResult<WriteOutcome> {
         let mut last_err = None;
-        for attempt in 0..crate::stores::sql::PG_MAX_RETRIES {
+        for attempt in 0..PG_MAX_RETRIES {
             match Self::write_event_once(
                 &self.pool,
                 &self.instance_id,
@@ -856,7 +858,7 @@ impl AuditSink for PgAuditSink {
             .await
             {
                 Ok(outcome) => return Ok(outcome),
-                Err(e) if e.is_transient() && attempt + 1 < crate::stores::sql::PG_MAX_RETRIES => {
+                Err(e) if e.is_transient() && attempt + 1 < PG_MAX_RETRIES => {
                     let delay = pg_retry_backoff_ms(attempt);
                     tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                     last_err = Some(e);

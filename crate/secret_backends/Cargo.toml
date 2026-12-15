@@ -16,15 +16,22 @@ workspace = true
 [lib]
 doctest = false
 
+[features]
+default = ["vault-kv2", "aws-ssm", "azure-key-vault", "cosmian-kms"]
+aws-ssm = ["dep:hex", "dep:openssl", "dep:time", "dep:reqwest"]
+azure-key-vault = ["dep:reqwest"]
+cosmian-kms = ["dep:cosmian_kmip", "dep:reqwest"]
+vault-kv2 = ["dep:reqwest"]
+
 [dependencies]
 clap = { workspace = true, features = ["derive", "env", "std"] }
-cosmian_kmip = { workspace = true }
-hex = { workspace = true }
-openssl = { workspace = true }
-reqwest = { workspace = true, features = ["json", "native-tls"] }
+cosmian_kmip = { workspace = true, optional = true }
+hex = { workspace = true, features = ["alloc"], optional = true }
+openssl = { workspace = true, optional = true }
+reqwest = { workspace = true, features = ["json", "native-tls"], optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-time = { workspace = true, features = ["formatting", "macros"] }
+time = { workspace = true, features = ["formatting", "macros"], optional = true }
 tokio = { workspace = true, features = ["rt"] }
 toml = { workspace = true }

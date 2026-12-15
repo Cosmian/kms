@@ -10,8 +10,10 @@ use cosmian_kms_interfaces::InterfaceError;
 use cosmian_logger::reexport::tracing;
 #[cfg(feature = "non-fips")]
 use cosmian_sse_memories::{ADDRESS_LENGTH, Address, RedisMemoryError};
+#[cfg(feature = "postgres-common")]
 use deadpool_postgres::PoolError;
 use thiserror::Error;
+#[cfg(feature = "postgres-common")]
 use tokio_postgres::error::SqlState;
 
 use crate::DbError::CryptographicError;
@@ -130,6 +132,7 @@ pub enum DbError {
 
 impl DbError {
     /// `true` when the failure is transient and the operation may be retried.
+    #[cfg(feature = "postgres-common")]
     pub(crate) const fn is_transient(&self) -> bool {
         matches!(self, Self::Transient(_))
     }
@@ -137,6 +140,7 @@ impl DbError {
 
 /// SQLSTATEs that a retry on a fresh connection or transaction can cure: deadlock,
 /// serialization failure, and the connection failures seen during a failover or restart.
+#[cfg(feature = "postgres-common")]
 const TRANSIENT_SQLSTATES: [SqlState; 9] = [
     SqlState::T_R_DEADLOCK_DETECTED,
     SqlState::T_R_SERIALIZATION_FAILURE,
@@ -151,6 +155,7 @@ const TRANSIENT_SQLSTATES: [SqlState; 9] = [
 
 /// Whether `e` is a transient failure: a transient SQLSTATE, a closed connection, or a
 /// refused/reset/broken socket anywhere in the error's source chain.
+#[cfg(feature = "postgres-common")]
 fn is_transient_pg_error(e: &tokio_postgres::Error) -> bool {
     e.code()
         .is_some_and(|code| TRANSIENT_SQLSTATES.contains(code))
@@ -225,6 +230,7 @@ impl From<std::io::Error> for DbError {
 }
 
 // SQL driver error conversions (sqlx-free)
+#[cfg(feature = "db-sqlite")]
 impl From<rusqlite::Error> for DbError {
     fn from(e: rusqlite::Error) -> Self {
         let msg = e.to_string();
@@ -241,6 +247,7 @@ impl From<rusqlite::Error> for DbError {
     }
 }
 
+#[cfg(feature = "postgres-common")]
 impl From<tokio_postgres::Error> for DbError {
     fn from(e: tokio_postgres::Error) -> Self {
         let transient = is_transient_pg_error(&e);
@@ -268,6 +275,7 @@ impl From<tokio_postgres::Error> for DbError {
     }
 }
 
+#[cfg(feature = "postgres-common")]
 impl From<deadpool_postgres::PoolError> for DbError {
     fn from(e: deadpool_postgres::PoolError) -> Self {
         if matches!(&e, PoolError::Backend(pg) if is_transient_pg_error(pg)) {
@@ -278,6 +286,7 @@ impl From<deadpool_postgres::PoolError> for DbError {
     }
 }
 
+#[cfg(feature = "db-mysql")]
 impl From<mysql_async::Error> for DbError {
     fn from(e: mysql_async::Error) -> Self {
         match e {
@@ -302,6 +311,7 @@ impl From<serde_json::Error> for DbError {
     }
 }
 
+#[cfg(feature = "db-mysql")]
 impl From<mysql_async::UrlError> for DbError {
     fn from(e: mysql_async::UrlError) -> Self {
         Self::UrlError(e.to_string())
@@ -411,7 +421,7 @@ impl From<DbError> for InterfaceError {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "postgres-common"))]
 #[expect(
     clippy::panic_in_result_fn,
     reason = "Result-returning tests assert with assert!/assert_eq!"

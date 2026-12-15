@@ -6,17 +6,22 @@ use cosmian_logger::debug;
 use time::OffsetDateTime;
 
 pub(crate) mod locate_query;
+#[cfg(feature = "db-mysql")]
 mod mysql;
+#[cfg(feature = "db-mysql")]
 pub(crate) use mysql::MySqlPool;
-#[cfg(test)]
+#[cfg(all(test, feature = "db-mysql"))]
 pub(crate) use mysql::get_lock_refused;
+#[cfg(feature = "db-postgres")]
 mod pgsql;
-pub(crate) use pgsql::{
-    PG_MAX_RETRIES, PgPool, pg_retry_backoff_ms, pg_url_verifies_server_cert, prepare_pg_connection,
-};
+#[cfg(feature = "db-postgres")]
+pub(crate) use pgsql::PgPool;
+#[cfg(feature = "db-sqlite")]
 mod sqlite;
+#[cfg(feature = "db-sqlite")]
 pub(crate) use sqlite::SqlitePool;
 
+#[cfg(feature = "db-postgres")]
 mod database;
 
 /// Add one `(id, owner, state, operations)` row to the per-object map of

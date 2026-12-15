@@ -11,18 +11,14 @@ use cosmian_kms_interfaces::{
 };
 use cosmian_logger::reexport::tracing;
 use deadpool_postgres::{Config as PgConfig, GenericClient, ManagerConfig, Pool, RecyclingMethod};
-use openssl::{
-    ssl::{SslConnector, SslFiletype, SslMethod, SslVerifyMode},
-    x509::{
-        X509,
-        store::{X509Store, X509StoreBuilder},
-    },
-};
-use postgres_openssl::MakeTlsConnector;
 use rawsql::Loader;
 use tokio_postgres::types::{Json, ToSql};
 use uuid::Uuid;
 
+#[cfg(test)]
+use crate::stores::pgsql_common::{
+    extract_query_params, pg_url_verifies_server_cert, rebuild_url_without_ssl_params,
+};
 use crate::{
     core::{CRON_LOCK_CONNECTIONS, ClusterLockGuard, ClusterNode},
     db_error,
@@ -34,6 +30,7 @@ use crate::{
             certificate_serial_tag, is_last_state_sync_batch, synced_state_json,
             wait_for_migration_lock,
         },
+        pgsql_common::{PG_MAX_RETRIES, pg_retry_backoff_ms, prepare_pg_connection},
         pgsql_queries,
         sql::{
             crl_number_from_sql, crl_number_to_sql,
@@ -48,10 +45,6 @@ use crate::{
     },
 };
 
-// Retry parameters for transient PostgreSQL errors (deadlocks, serialization,
-// and connection failures during failover).
-pub(crate) const PG_MAX_RETRIES: u32 = 6;
-
 /// Bounds on getting a pooled connection: a database that accepts TCP but never answers
 /// (frozen host, paused container) fails the request instead of blocking it forever.
 /// A `Timeout` pool error is not transient, so `pg_retry!` returns it at once.
@@ -62,126 +55,6 @@ const PG_POOL_TIMEOUTS: deadpool_postgres::Timeouts = deadpool_postgres::Timeout
     create: Some(std::time::Duration::from_secs(5)),
     recycle: Some(std::time::Duration::from_secs(1)),
 };
-
-pub(crate) fn pg_retry_backoff_ms(attempt: u32) -> u64 {
-    let cap = attempt.min(PG_MAX_RETRIES);
-    50_u64 * (1_u64 << cap)
-}
-
-fn decode_pg_ssl_file_query_value(value: &str) -> String {
-    // Keep the common fast path allocation-free.
-    if !value.as_bytes().iter().any(|b| *b == b'%' || *b == b'+') {
-        return value.to_owned();
-    }
-
-    // Decode query value semantics (`%xx` and `+`) without reparsing the full URL.
-    // This is required when PostgreSQL URLs are split manually (multi-host support),
-    // otherwise OpenSSL receives encoded file paths like `%2Fhome%2F...`.
-    let encoded = format!("v={value}");
-    url::form_urlencoded::parse(encoded.as_bytes())
-        .find_map(|(k, v)| (k == "v").then(|| v.into_owned()))
-        .unwrap_or_else(|| value.to_owned())
-}
-
-/// Trust store holding only the certificates of `path`. `set_ca_file` would add them to the
-/// system CAs; libpq trusts `sslrootcert` alone, so a pinned private CA must too.
-fn pinned_ca_store(path: &str) -> DbResult<X509Store> {
-    let load_err =
-        |e: &dyn std::fmt::Display| DbError::DatabaseError(format!("Failed to load CA: {e}"));
-    let pem = std::fs::read(path).map_err(|e| load_err(&e))?;
-    let certs = X509::stack_from_pem(&pem).map_err(|e| load_err(&e))?;
-    let mut store = X509StoreBuilder::new().map_err(|e| load_err(&e))?;
-    for cert in certs {
-        store.add_cert(cert).map_err(|e| load_err(&e))?;
-    }
-    Ok(store.build())
-}
-
-/// `(mode for tokio-postgres, verify chain, verify hostname)` implied by the URL's `sslmode`.
-fn pg_tls_policy(query_params: &HashMap<String, String>) -> DbResult<(&'static str, bool, bool)> {
-    let sslmode = query_params.get("sslmode").map_or("prefer", String::as_str);
-    // libpq only verifies the chain for plain `require` when a root cert is given.
-    Ok(match sslmode {
-        "disable" => ("disable", false, false),
-        // tokio-postgres has no `allow`; `prefer` can only add encryption.
-        "allow" | "prefer" => ("prefer", false, false),
-        "require" => ("require", query_params.contains_key("sslrootcert"), false),
-        // Like libpq: without a pinned CA and the hostname check, any certificate issued by a
-        // system CA would be accepted.
-        "verify-ca" if !query_params.contains_key("sslrootcert") => {
-            return Err(DbError::DatabaseError(
-                "PostgreSQL sslmode=verify-ca requires sslrootcert=<ca.pem>: it skips the \
-                 hostname check, so the server must chain to a pinned CA (or use \
-                 sslmode=verify-full)"
-                    .to_owned(),
-            ));
-        }
-        "verify-ca" => ("require", true, false),
-        "verify-full" => ("require", true, true),
-        other => {
-            return Err(DbError::DatabaseError(format!(
-                "invalid PostgreSQL sslmode '{other}': expected one of disable, allow, prefer, \
-                 require, verify-ca, verify-full"
-            )));
-        }
-    })
-}
-
-/// Whether connecting with this URL authenticates the server certificate.
-pub(crate) fn pg_url_verifies_server_cert(url: &str) -> bool {
-    pg_tls_policy(&extract_query_params(url)).is_ok_and(|(_, verify_chain, _)| verify_chain)
-}
-
-/// Turns a libpq-style `PostgreSQL` URL into what tokio-postgres can enforce: the URL
-/// (ssl file params stripped, `sslmode` rewritten to one of `disable`/`prefer`/`require`,
-/// the only values tokio-postgres parses) and a TLS connector carrying the certificate
-/// checks that `sslmode` implies. Shared by the object-store and audit connections.
-///
-/// The connector is always returned; tokio-postgres ignores it for `sslmode=disable`.
-pub(crate) fn prepare_pg_connection(url: &str) -> DbResult<(String, MakeTlsConnector)> {
-    let query_params = extract_query_params(url);
-    let (wire_mode, verify_chain, verify_hostname) = pg_tls_policy(&query_params)?;
-
-    let mut builder = SslConnector::builder(SslMethod::tls())
-        .map_err(|e| DbError::DatabaseError(format!("TLS setup failed: {e}")))?;
-    builder.set_verify(if verify_chain {
-        SslVerifyMode::PEER
-    } else {
-        SslVerifyMode::NONE
-    });
-
-    if wire_mode != "disable" {
-        if let Some(ca_file) = query_params.get("sslrootcert") {
-            let ca_file = decode_pg_ssl_file_query_value(ca_file.as_ref());
-            builder.set_cert_store(pinned_ca_store(&ca_file)?);
-        }
-        if let Some(cert_file) = query_params.get("sslcert") {
-            let cert_file = decode_pg_ssl_file_query_value(cert_file.as_ref());
-            builder
-                .set_certificate_file(cert_file.as_str(), SslFiletype::PEM)
-                .map_err(|e| DbError::DatabaseError(format!("Failed to load client cert: {e}")))?;
-        }
-        if let Some(key_file) = query_params.get("sslkey") {
-            let key_file = decode_pg_ssl_file_query_value(key_file.as_ref());
-            builder
-                .set_private_key_file(key_file.as_str(), SslFiletype::PEM)
-                .map_err(|e| DbError::DatabaseError(format!("Failed to load client key: {e}")))?;
-        }
-    }
-
-    let mut connector = MakeTlsConnector::new(builder.build());
-    if !verify_hostname {
-        // postgres-openssl checks the hostname by default; `verify-ca` must not.
-        connector.set_callback(|config, _domain| {
-            config.set_verify_hostname(false);
-            Ok(())
-        });
-    }
-
-    let clean_url = rebuild_url_without_ssl_params(url, &query_params);
-    let sep = if clean_url.contains('?') { '&' } else { '?' };
-    Ok((format!("{clean_url}{sep}sslmode={wire_mode}"), connector))
-}
 
 /// Get a client from the pool, retrying on transient connection errors.
 /// Used by Migrate trait methods for startup resilience.
@@ -2296,48 +2169,6 @@ impl PermissionsStore for PgPool {
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             Ok(!rows.is_empty())
         })
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Multi-host URL helpers
-// ---------------------------------------------------------------------------
-
-/// SSL-related query parameters that are handled via `MakeTlsConnector`
-/// and must be stripped from the URL before passing to `deadpool-postgres`.
-const SSL_PARAMS: &[&str] = &["sslmode", "sslrootcert", "sslcert", "sslkey"];
-
-/// Extract query parameters from a `PostgreSQL` connection URL by splitting on `?`/`&`.
-/// This avoids `Url::parse()` which cannot handle multi-host connection strings.
-pub(crate) fn extract_query_params(url: &str) -> HashMap<String, String> {
-    let mut params = HashMap::new();
-    if let Some(query_start) = url.find('?') {
-        let query = &url[query_start + 1..];
-        for pair in query.split('&') {
-            if let Some((key, value)) = pair.split_once('=') {
-                params.insert(key.to_owned(), value.to_owned());
-            }
-        }
-    }
-    params
-}
-
-/// Rebuild the connection URL, removing only SSL-related query parameters.
-/// Other parameters like `target_session_attrs` are preserved for `tokio-postgres`.
-pub(crate) fn rebuild_url_without_ssl_params(
-    url: &str,
-    params: &HashMap<String, String>,
-) -> String {
-    let base = url.split('?').next().unwrap_or(url);
-    let non_ssl_params: Vec<String> = params
-        .iter()
-        .filter(|(k, _)| !SSL_PARAMS.contains(&k.as_str()))
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect();
-    if non_ssl_params.is_empty() {
-        base.to_owned()
-    } else {
-        format!("{}?{}", base, non_ssl_params.join("&"))
     }
 }
 

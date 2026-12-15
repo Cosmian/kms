@@ -147,6 +147,7 @@ impl AuditStore {
     /// # Errors
     /// Returns an error if `channel_capacity` is 0, the connection/advisory
     /// lock/schema-validation fails, or the existing chain fails full verification.
+    #[cfg(feature = "audit-postgres")]
     pub(crate) async fn start_postgres(
         url: &str,
         instance_id: &str,
@@ -180,6 +181,19 @@ impl AuditStore {
             chain_head,
             channel_capacity,
             Arc::new(AuditWriteState::default()),
+        ))
+    }
+
+    #[cfg(not(feature = "audit-postgres"))]
+    pub(crate) async fn start_postgres(
+        _url: &str,
+        _instance_id: &str,
+        _channel_capacity: usize,
+        _fail_closed: bool,
+    ) -> KResult<Self> {
+        Err(KmsError::ServerError(
+            "PostgreSQL audit support is not enabled in this build (Cargo feature `audit-postgres`)"
+                .to_owned(),
         ))
     }
 
@@ -1532,7 +1546,7 @@ mod tests {
 /// (`AuditStore::start_postgres`/`enqueue`/`flush`) — proving the server's own startup
 /// call site actually recovers content corruption, not just the
 /// `cosmian_kms_server_database` sink underneath it in isolation.
-#[cfg(test)]
+#[cfg(all(test, feature = "audit-postgres"))]
 mod live_postgres_tests {
     use cosmian_kms_access::audit::{AuditEventDraft, AuditResult, audit_now};
     use cosmian_kms_interfaces::AuditSink;
@@ -1714,5 +1728,21 @@ mod live_postgres_tests {
             "sentinel result should record the drop: {:?}",
             sentinel.result
         );
+    }
+}
+
+#[cfg(all(test, not(feature = "audit-postgres")))]
+mod disabled_postgres_tests {
+    use super::AuditStore;
+    use crate::error::KmsError;
+
+    #[tokio::test]
+    async fn postgres_backend_fails_explicitly_when_not_compiled() {
+        let result = AuditStore::start_postgres("", "", 1, false).await;
+        assert!(matches!(
+            result,
+            Err(KmsError::ServerError(message))
+                if message.contains("Cargo feature `audit-postgres`")
+        ));
     }
 }

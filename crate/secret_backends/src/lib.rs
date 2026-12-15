@@ -5,10 +5,20 @@
 //! Credentials are passed via `SecretBackendConfig` (populated by clap/env).
 //! Zero `std::env::var` calls in production code.
 
+#[cfg(feature = "aws-ssm")]
 mod aws;
+#[cfg(feature = "azure-key-vault")]
 mod azure;
+#[cfg(any(
+    feature = "aws-ssm",
+    feature = "azure-key-vault",
+    feature = "cosmian-kms",
+    feature = "vault-kv2"
+))]
 mod common;
+#[cfg(feature = "cosmian-kms")]
 mod cosmian_kms;
+#[cfg(feature = "vault-kv2")]
 mod vault;
 
 use clap::{Args, ValueEnum};
@@ -107,6 +117,12 @@ pub struct SecretBackendConfig {
 // ─── Trait ──────────────────────────────────────────────────────────────────
 
 /// Each secret backend implements this single method.
+#[cfg(any(
+    feature = "aws-ssm",
+    feature = "azure-key-vault",
+    feature = "cosmian-kms",
+    feature = "vault-kv2"
+))]
 pub(crate) trait SecretBackend {
     fn resolve(&self, uri: &str) -> SecretResult<String>;
 }
@@ -114,6 +130,12 @@ pub(crate) trait SecretBackend {
 // ─── TOML walker ────────────────────────────────────────────────────────────
 
 /// Replace every TOML string starting with `secret://` using the active backend.
+#[cfg(any(
+    feature = "aws-ssm",
+    feature = "azure-key-vault",
+    feature = "cosmian-kms",
+    feature = "vault-kv2"
+))]
 fn resolve_secret_uris(value: &mut toml::Value, backend: &dyn SecretBackend) -> SecretResult<()> {
     match value {
         toml::Value::String(s) => {
@@ -138,22 +160,53 @@ fn resolve_secret_uris(value: &mut toml::Value, backend: &dyn SecretBackend) -> 
 
 /// Entry point: replace every `secret://` string in `value` using the selected backend.
 /// Does nothing when `config.backend` is `None`.
+///
+/// # Errors
+/// Returns an error when the selected backend is not compiled into this build or URI resolution
+/// fails.
 pub fn resolve_config(value: &mut toml::Value, config: &SecretBackendConfig) -> SecretResult<()> {
     match &config.backend {
-        None => Ok(()),
+        None => {
+            let _ = value;
+            Ok(())
+        }
+        #[cfg(feature = "vault-kv2")]
         Some(SecretBackendKind::Vault) => {
             resolve_secret_uris(value, &vault::VaultBackend::new(&config.vault))
         }
+        #[cfg(not(feature = "vault-kv2"))]
+        Some(SecretBackendKind::Vault) => Err(SecretBackendError(
+            "Secret backend 'vault' is not enabled in this build; enable 'vault-kv2' on cosmian_kms_secret_backends or 'secret-vault-kv2' on cosmian_kms_server."
+                .to_owned(),
+        )),
+        #[cfg(feature = "aws-ssm")]
         Some(SecretBackendKind::AwsSsm) => {
             resolve_secret_uris(value, &aws::AwsSsmBackend::new(&config.aws))
         }
+        #[cfg(not(feature = "aws-ssm"))]
+        Some(SecretBackendKind::AwsSsm) => Err(SecretBackendError(
+            "Secret backend 'aws-ssm' is not enabled in this build; enable 'aws-ssm' on cosmian_kms_secret_backends or 'secret-aws-ssm' on cosmian_kms_server."
+                .to_owned(),
+        )),
+        #[cfg(feature = "azure-key-vault")]
         Some(SecretBackendKind::AzureKv) => {
             resolve_secret_uris(value, &azure::AzureKvBackend::new(&config.azure))
         }
+        #[cfg(not(feature = "azure-key-vault"))]
+        Some(SecretBackendKind::AzureKv) => Err(SecretBackendError(
+            "Secret backend 'azure-kv' is not enabled in this build; enable 'azure-key-vault' on cosmian_kms_secret_backends or 'secret-azure-key-vault' on cosmian_kms_server."
+                .to_owned(),
+        )),
+        #[cfg(feature = "cosmian-kms")]
         Some(SecretBackendKind::CosmianKms) => resolve_secret_uris(
             value,
             &cosmian_kms::CosmianKmsBackend::new(&config.cosmian_kms),
         ),
+        #[cfg(not(feature = "cosmian-kms"))]
+        Some(SecretBackendKind::CosmianKms) => Err(SecretBackendError(
+            "Secret backend 'cosmian-kms' is not enabled in this build; enable 'cosmian-kms' on cosmian_kms_secret_backends or 'secret-kms' on cosmian_kms_server."
+                .to_owned(),
+        )),
     }
 }
 
@@ -162,6 +215,87 @@ pub fn resolve_config(value: &mut toml::Value, config: &SecretBackendConfig) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_backend_leaves_secret_uris_unchanged() {
+        let mut value = toml::Value::String("secret://mount/path".to_owned());
+        resolve_config(&mut value, &SecretBackendConfig::default())
+            .expect("an unset backend must leave the config unchanged");
+        assert_eq!(value.as_str(), Some("secret://mount/path"));
+    }
+
+    #[cfg(not(feature = "vault-kv2"))]
+    #[test]
+    fn disabled_vault_backend_is_rejected_without_uris() {
+        let mut value = toml::Value::String("ordinary config value".to_owned());
+        let error = resolve_config(
+            &mut value,
+            &SecretBackendConfig {
+                backend: Some(SecretBackendKind::Vault),
+                ..Default::default()
+            },
+        )
+        .expect_err("a configured backend missing from the build must be rejected");
+        assert_eq!(
+            error.to_string(),
+            "Secret backend 'vault' is not enabled in this build; enable 'vault-kv2' on cosmian_kms_secret_backends or 'secret-vault-kv2' on cosmian_kms_server."
+        );
+        assert_eq!(value.as_str(), Some("ordinary config value"));
+    }
+
+    #[cfg(not(feature = "aws-ssm"))]
+    #[test]
+    fn disabled_aws_backend_is_rejected() {
+        let mut value = toml::Value::String("secret://region/name".to_owned());
+        let error = resolve_config(
+            &mut value,
+            &SecretBackendConfig {
+                backend: Some(SecretBackendKind::AwsSsm),
+                ..Default::default()
+            },
+        )
+        .expect_err("a configured backend missing from the build must be rejected");
+        assert_eq!(
+            error.to_string(),
+            "Secret backend 'aws-ssm' is not enabled in this build; enable 'aws-ssm' on cosmian_kms_secret_backends or 'secret-aws-ssm' on cosmian_kms_server."
+        );
+    }
+
+    #[cfg(not(feature = "azure-key-vault"))]
+    #[test]
+    fn disabled_azure_backend_is_rejected() {
+        let mut value = toml::Value::String("secret://vault/secrets/name".to_owned());
+        let error = resolve_config(
+            &mut value,
+            &SecretBackendConfig {
+                backend: Some(SecretBackendKind::AzureKv),
+                ..Default::default()
+            },
+        )
+        .expect_err("a configured backend missing from the build must be rejected");
+        assert_eq!(
+            error.to_string(),
+            "Secret backend 'azure-kv' is not enabled in this build; enable 'azure-key-vault' on cosmian_kms_secret_backends or 'secret-azure-key-vault' on cosmian_kms_server."
+        );
+    }
+
+    #[cfg(not(feature = "cosmian-kms"))]
+    #[test]
+    fn disabled_kms_backend_is_rejected() {
+        let mut value = toml::Value::String("secret://kms.example.com/object-id".to_owned());
+        let error = resolve_config(
+            &mut value,
+            &SecretBackendConfig {
+                backend: Some(SecretBackendKind::CosmianKms),
+                ..Default::default()
+            },
+        )
+        .expect_err("a configured backend missing from the build must be rejected");
+        assert_eq!(
+            error.to_string(),
+            "Secret backend 'cosmian-kms' is not enabled in this build; enable 'cosmian-kms' on cosmian_kms_secret_backends or 'secret-kms' on cosmian_kms_server."
+        );
+    }
 
     /// Helper: wrap a URI in a minimal TOML table and resolve it.
     fn resolve_single_uri(uri: &str, config: &SecretBackendConfig) -> SecretResult<String> {

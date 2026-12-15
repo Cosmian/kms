@@ -212,6 +212,7 @@ impl UnwrappedCache {
 }
 
 #[cfg(test)]
+#[cfg(feature = "db-sqlite")]
 #[expect(
     clippy::panic_in_result_fn,
     reason = "Result-returning tests assert with assert!/assert_eq!"

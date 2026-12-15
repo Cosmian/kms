@@ -123,7 +123,9 @@ pub(super) trait PlaceholderTrait {
     }
 }
 
+#[cfg(feature = "db-mysql")]
 pub(super) struct MySqlPlaceholder;
+#[cfg(feature = "db-mysql")]
 impl PlaceholderTrait for MySqlPlaceholder {
     const JSON_FN_EACH_ELEMENT: &'static str = "json_search";
     const JSON_TEXT_LINK_OBJ_ID: &'static str = "'$[*].LinkedObjectIdentifier'";
@@ -195,7 +197,9 @@ impl PlaceholderTrait for MySqlPlaceholder {
 /// While JSONB has slightly slower inserts (due to binary conversion), the query
 /// performance improvement is substantial, especially for complex JSON operations
 /// like those used in attribute searches and link/name evaluations.
+#[cfg(feature = "db-postgres")]
 pub(super) struct PgSqlPlaceholder;
+#[cfg(feature = "db-postgres")]
 impl PlaceholderTrait for PgSqlPlaceholder {
     const JSON_FN_EACH_ELEMENT: &'static str = "jsonb_array_elements";
     const JSON_FN_EXTRACT_PATH: &'static str = "jsonb_extract_path";
@@ -245,7 +249,9 @@ impl PlaceholderTrait for PgSqlPlaceholder {
     }
 }
 
+#[cfg(feature = "db-sqlite")]
 pub(super) struct SqlitePlaceholder;
+#[cfg(feature = "db-sqlite")]
 impl PlaceholderTrait for SqlitePlaceholder {
     /// `SQLite` `json_extract` returns the integer `1` for a JSON `true` value.
     const BOOL_TRUE_LITERAL: &'static str = "1";
@@ -778,10 +784,13 @@ mod tests {
     use cosmian_kmip::kmip_2_1::{extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes};
     use cosmian_kms_interfaces::{DestroyedFilter, FindOptions};
 
-    use super::{
-        LocateParam, MySqlPlaceholder, PgSqlPlaceholder, SqlitePlaceholder,
-        filter_due_for_rotation, query_from_attributes,
-    };
+    #[cfg(feature = "db-mysql")]
+    use super::MySqlPlaceholder;
+    #[cfg(feature = "db-postgres")]
+    use super::PgSqlPlaceholder;
+    #[cfg(feature = "db-sqlite")]
+    use super::SqlitePlaceholder;
+    use super::{LocateParam, filter_due_for_rotation, query_from_attributes};
 
     fn tagged_attributes() -> Attributes {
         let mut attributes = Attributes::default();
@@ -793,6 +802,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "db-postgres")]
     fn pg_query_joins_per_tag_and_uses_numbered_placeholders() {
         let query = query_from_attributes::<PgSqlPlaceholder>(
             Some(&tagged_attributes()),
@@ -822,6 +832,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "db-postgres")]
     fn pg_query_default_options_omit_limit_and_exclusion() {
         let query = query_from_attributes::<PgSqlPlaceholder>(
             Some(&tagged_attributes()),
@@ -836,6 +847,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "db-postgres")]
     fn tag_joins_are_bound_in_sorted_order() {
         let query = query_from_attributes::<PgSqlPlaceholder>(
             Some(&tagged_attributes()),
@@ -861,6 +873,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "db-mysql")]
     fn mysql_query_uses_question_placeholders() {
         let query = query_from_attributes::<MySqlPlaceholder>(
             Some(&tagged_attributes()),
@@ -886,6 +899,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "db-sqlite")]
     fn sqlite_query_uses_numbered_placeholders() {
         let query = query_from_attributes::<SqlitePlaceholder>(
             Some(&tagged_attributes()),
@@ -992,10 +1006,9 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "db-sqlite")]
     fn locate_query_filters_by_rotate_name_across_sql_dialects() {
         use cosmian_kmip::kmip_2_1::kmip_types::{RotateName, RotateNameType};
-
-        use super::query_all_from_attributes;
 
         let attrs = Attributes {
             rotate_name: Some(RotateName::text("fixture-rotate")),
@@ -1024,42 +1037,6 @@ mod tests {
         );
         assert!(
             sqlite
-                .params
-                .contains(&LocateParam::Text("fixture-rotate".to_owned()))
-        );
-
-        let pg = query_all_from_attributes::<PgSqlPlaceholder>(
-            Some(&attrs),
-            None,
-            VENDOR_ID_COSMIAN,
-            &opts,
-        );
-        assert!(
-            pg.sql
-                .contains("(objects.attributes)::jsonb ->> 'RotateName' ="),
-            "postgres sql: {}",
-            pg.sql
-        );
-        assert!(
-            pg.params
-                .contains(&LocateParam::Text("fixture-rotate".to_owned()))
-        );
-
-        let mysql = query_all_from_attributes::<MySqlPlaceholder>(
-            Some(&attrs),
-            None,
-            VENDOR_ID_COSMIAN,
-            &opts,
-        );
-        assert!(
-            mysql
-                .sql
-                .contains("JSON_UNQUOTE(JSON_EXTRACT(objects.attributes, '$.RotateName')) = ?"),
-            "mysql sql: {}",
-            mysql.sql
-        );
-        assert!(
-            mysql
                 .params
                 .contains(&LocateParam::Text("fixture-rotate".to_owned()))
         );
@@ -1094,5 +1071,67 @@ mod tests {
                 sqlite.sql
             );
         }
+    }
+
+    #[test]
+    #[cfg(feature = "db-postgres")]
+    fn locate_query_filters_by_rotate_name_in_postgres() {
+        use cosmian_kmip::kmip_2_1::kmip_types::RotateName;
+
+        use super::query_all_from_attributes;
+
+        let attrs = Attributes {
+            rotate_name: Some(RotateName::text("fixture-rotate")),
+            ..Attributes::default()
+        };
+        let query = query_all_from_attributes::<PgSqlPlaceholder>(
+            Some(&attrs),
+            None,
+            VENDOR_ID_COSMIAN,
+            &FindOptions::default(),
+        );
+        assert!(
+            query
+                .sql
+                .contains("(objects.attributes)::jsonb ->> 'RotateName' ="),
+            "{}",
+            query.sql
+        );
+        assert!(
+            query
+                .params
+                .contains(&LocateParam::Text("fixture-rotate".to_owned()))
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "db-mysql")]
+    fn locate_query_filters_by_rotate_name_in_mysql() {
+        use cosmian_kmip::kmip_2_1::kmip_types::RotateName;
+
+        use super::query_all_from_attributes;
+
+        let attrs = Attributes {
+            rotate_name: Some(RotateName::text("fixture-rotate")),
+            ..Attributes::default()
+        };
+        let query = query_all_from_attributes::<MySqlPlaceholder>(
+            Some(&attrs),
+            None,
+            VENDOR_ID_COSMIAN,
+            &FindOptions::default(),
+        );
+        assert!(
+            query
+                .sql
+                .contains("JSON_UNQUOTE(JSON_EXTRACT(objects.attributes, '$.RotateName')) = ?"),
+            "{}",
+            query.sql
+        );
+        assert!(
+            query
+                .params
+                .contains(&LocateParam::Text("fixture-rotate".to_owned()))
+        );
     }
 }

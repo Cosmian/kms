@@ -48,6 +48,7 @@ pub use error::DbError;
 mod stores;
 #[cfg(feature = "non-fips")]
 pub use stores::redis_master_key_from_password;
+#[cfg(feature = "audit-postgres")]
 pub use stores::{PgAuditReader, PgAuditSink};
 #[cfg(test)]
 mod tests;

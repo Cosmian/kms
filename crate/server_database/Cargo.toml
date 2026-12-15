@@ -17,6 +17,16 @@ workspace = true
 doctest = false
 
 [features]
+default = ["audit-postgres", "db-mysql", "db-postgres", "db-sqlite"]
+audit-postgres = ["postgres-common"]
+db-mysql = ["dep:mysql_async"]
+db-postgres = ["postgres-common"]
+db-sqlite = ["dep:rusqlite"]
+postgres-common = [
+  "dep:deadpool-postgres",
+  "dep:postgres-openssl",
+  "dep:tokio-postgres",
+]
 non-fips = [
   "cosmian_kms_crypto/non-fips",
   "cosmian_kmip/non-fips",
@@ -38,16 +48,16 @@ cosmian_kms_crypto = { workspace = true }
 cosmian_kms_interfaces = { workspace = true }
 cosmian_logger = { workspace = true }
 cosmian_sse_memories = { workspace = true, optional = true }
-deadpool-postgres = { workspace = true }
+deadpool-postgres = { workspace = true, optional = true }
 hex = { workspace = true }
 moka = { workspace = true }
 mysql_async = { workspace = true, features = [
   "native-tls-tls",
   "minimal",
-] }
+], optional = true }
 
 openssl = { workspace = true }
-postgres-openssl = { workspace = true }
+postgres-openssl = { workspace = true, optional = true }
 rawsql = { workspace = true }
 redis = { workspace = true, features = [
   "aio",
@@ -58,7 +68,7 @@ redis = { workspace = true, features = [
   "tls-native-tls",
   "tokio-native-tls-comp",
 ], optional = true }
-rusqlite = { workspace = true, features = ["bundled", "fallible_uint", "serde_json"] }
+rusqlite = { workspace = true, features = ["bundled", "fallible_uint", "serde_json"], optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
 strum = { workspace = true }
@@ -69,7 +79,7 @@ tokio-postgres = { workspace = true, features = [
   "with-uuid-1",
   "with-serde_json-1",
   "with-time-0_3",
-] }
+], optional = true }
 url = { workspace = true }
 uuid = { workspace = true }
 zeroize = { workspace = true, features = ["alloc"] }

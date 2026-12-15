@@ -42,7 +42,12 @@ cosmian_kmip = { workspace = true } # only to be reexported, not used directly
 cosmian_kms_base_hsm = { workspace = true }
 cosmian_kms_client = { workspace = true }
 cosmian_kms_crypto = { workspace = true }
-cosmian_kms_server_database = { workspace = true }
+cosmian_kms_server_database = { workspace = true, features = [
+  "audit-postgres",
+  "db-mysql",
+  "db-postgres",
+  "db-sqlite",
+] }
 cosmian_logger = { workspace = true }
 criterion = { workspace = true }
 der = { workspace = true, features = ["pem"] }

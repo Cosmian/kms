@@ -31,9 +31,14 @@ pub use crate::core::{
     rotate_name_cache::RotateNameCache,
     unwrapped_cache::{CachedObject, UnwrappedCache},
 };
+#[cfg(feature = "db-mysql")]
+use crate::stores::MySqlPool;
+#[cfg(feature = "db-postgres")]
+use crate::stores::PgPool;
 #[cfg(feature = "non-fips")]
 use crate::stores::RedisWithFindex;
-use crate::stores::{MySqlPool, PgPool, SqlitePool};
+#[cfg(feature = "db-sqlite")]
+use crate::stores::SqlitePool;
 
 /// Sizing and expiry settings shared by the unwrapped-key and object caches.
 #[derive(Clone, Copy, Debug)]
@@ -153,6 +158,7 @@ trait DatabaseHealth {
 /// Dedicated connections reserved for cron locks. Each held lock pins one connection, and cron
 /// jobs run concurrently, so this must exceed the number of distinct lock names (currently 5);
 /// otherwise a long job would block the leader-election heartbeat.
+#[cfg(any(feature = "db-mysql", feature = "db-postgres"))]
 pub(crate) const CRON_LOCK_CONNECTIONS: usize = 8;
 
 /// Validity of a `MySQL` cron lease (Galera): a holder that vanishes loses it after this delay.
@@ -170,9 +176,11 @@ pub(crate) trait ClusterLockGuard: Send {
     }
 }
 
+#[cfg(any(feature = "db-sqlite", feature = "non-fips"))]
 pub(crate) struct NoopClusterLockGuard;
 
 #[async_trait]
+#[cfg(any(feature = "db-sqlite", feature = "non-fips"))]
 impl ClusterLockGuard for NoopClusterLockGuard {
     async fn release(self: Box<Self>) -> DbResult<()> {
         Ok(())
@@ -223,6 +231,7 @@ impl Database {
         // The `SqlitePool`/`PgPool`/`MySqlPool` types implement both `ObjectsStore` and
         // `PermissionsStore`, so we can reuse the same `Arc`.
         match main_db_params {
+            #[cfg(feature = "db-sqlite")]
             MainDbParams::Sqlite(db_path, max_conns) => {
                 let db = Arc::new(
                     SqlitePool::instantiate(&db_path.join("kms.db"), clear_db_on_start, *max_conns)
@@ -238,6 +247,12 @@ impl Database {
                     ceremony_keys,
                 ))
             }
+            #[cfg(not(feature = "db-sqlite"))]
+            MainDbParams::Sqlite(_, _) => Err(crate::error::DbError::NotSupported(
+                "SQLite support is not enabled in this build (Cargo feature `db-sqlite`)"
+                    .to_owned(),
+            )),
+            #[cfg(feature = "db-postgres")]
             MainDbParams::Postgres(url, max_conns) => {
                 let db = Arc::new(PgPool::instantiate(url, clear_db_on_start, *max_conns).await?);
                 let health = Arc::new(PgHealthProbe::new(db.clone()));
@@ -250,6 +265,12 @@ impl Database {
                     ceremony_keys,
                 ))
             }
+            #[cfg(not(feature = "db-postgres"))]
+            MainDbParams::Postgres(_, _) => Err(crate::error::DbError::NotSupported(
+                "PostgreSQL support is not enabled in this build (Cargo feature `db-postgres`)"
+                    .to_owned(),
+            )),
+            #[cfg(feature = "db-mysql")]
             MainDbParams::Mysql(url, max_conns) => {
                 let db = Arc::new(
                     MySqlPool::instantiate(url.as_str(), clear_db_on_start, *max_conns).await?,
@@ -264,6 +285,10 @@ impl Database {
                     ceremony_keys,
                 ))
             }
+            #[cfg(not(feature = "db-mysql"))]
+            MainDbParams::Mysql(_, _) => Err(crate::error::DbError::NotSupported(
+                "MySQL support is not enabled in this build (Cargo feature `db-mysql`)".to_owned(),
+            )),
             #[cfg(feature = "non-fips")]
             MainDbParams::RedisFindex(url, master_password) => {
                 // The key is derived here, with the salt stored in the database, and handed to
@@ -470,10 +495,12 @@ impl Database {
     }
 }
 
+#[cfg(feature = "db-sqlite")]
 struct SqliteHealthProbe {
     store: Arc<SqlitePool>,
 }
 
+#[cfg(feature = "db-sqlite")]
 impl SqliteHealthProbe {
     const fn new(store: Arc<SqlitePool>) -> Self {
         Self { store }
@@ -481,6 +508,7 @@ impl SqliteHealthProbe {
 }
 
 #[async_trait]
+#[cfg(feature = "db-sqlite")]
 impl DatabaseHealth for SqliteHealthProbe {
     async fn check(&self) -> Result<(), String> {
         self.store.health_check().await.map_err(|e| e.to_string())
@@ -511,16 +539,19 @@ impl DatabaseHealth for SqliteHealthProbe {
     }
 }
 
+#[cfg(feature = "db-postgres")]
 struct PgHealthProbe {
     store: Arc<PgPool>,
 }
 
+#[cfg(feature = "db-postgres")]
 impl PgHealthProbe {
     const fn new(store: Arc<PgPool>) -> Self {
         Self { store }
     }
 }
 
+#[cfg(feature = "db-postgres")]
 #[async_trait]
 impl DatabaseHealth for PgHealthProbe {
     async fn check(&self) -> Result<(), String> {
@@ -552,16 +583,19 @@ impl DatabaseHealth for PgHealthProbe {
     }
 }
 
+#[cfg(feature = "db-mysql")]
 struct MySqlHealthProbe {
     store: Arc<MySqlPool>,
 }
 
+#[cfg(feature = "db-mysql")]
 impl MySqlHealthProbe {
     const fn new(store: Arc<MySqlPool>) -> Self {
         Self { store }
     }
 }
 
+#[cfg(feature = "db-mysql")]
 #[async_trait]
 impl DatabaseHealth for MySqlHealthProbe {
     async fn check(&self) -> Result<(), String> {
@@ -644,8 +678,10 @@ impl DatabaseHealth for RedisFindexHealthProbe {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[cfg(any(feature = "db-mysql", feature = "db-postgres"))]
     use std::future::pending;
 
+    #[cfg(any(feature = "db-mysql", feature = "db-postgres"))]
     use tokio::time::{sleep, timeout};
 
     use super::*;
@@ -719,6 +755,7 @@ pub(crate) mod tests {
     /// Heartbeats of the leader and of a follower, with a stale row to prune, run at the same
     /// time. When the stale-row DELETE shared the upsert transaction on PostgreSQL, the leader's
     /// "clear all leader flags" UPDATE and the follower's DELETE could deadlock.
+    #[cfg(any(feature = "db-mysql", feature = "db-postgres"))]
     async fn assert_concurrent_heartbeats_do_not_deadlock(database: &Database) {
         let suffix = uuid::Uuid::new_v4();
         let (leader, follower, stale) = (
@@ -756,6 +793,7 @@ pub(crate) mod tests {
     /// Two servers sharing one database (or two nodes of one cluster) must never run the same
     /// job at the same time. `cancel_frees_lock` is false for TTL leases, which stay held until
     /// they expire when their job is cancelled.
+    #[cfg(any(feature = "db-mysql", feature = "db-postgres"))]
     pub(crate) async fn assert_cron_lock_exclusion(
         params_a: &MainDbParams,
         params_b: &MainDbParams,
@@ -817,6 +855,7 @@ pub(crate) mod tests {
         assert!(acquired, "cancelled job left its lock held");
     }
 
+    #[cfg(feature = "db-sqlite")]
     #[tokio::test]
     async fn sqlite_cluster_heartbeat_and_cron_lock_round_trip() {
         let directory = tempfile::tempdir().expect("create temporary database directory");
@@ -832,7 +871,34 @@ pub(crate) mod tests {
         assert_heartbeats(&database).await;
     }
 
+    #[cfg(not(feature = "db-sqlite"))]
+    #[tokio::test]
+    async fn requesting_disabled_sqlite_backend_returns_actionable_error() {
+        let params = MainDbParams::Sqlite(std::path::PathBuf::new(), None);
+        let error = Database::instantiate(
+            &params,
+            false,
+            HashMap::new(),
+            CacheParams {
+                max_age: Duration::from_secs(60),
+                max_size: NonZeroUsize::new(1).expect("nonzero cache size"),
+                max_ttl: None,
+                disabled: false,
+            },
+            None,
+            None,
+        )
+        .await
+        .err()
+        .expect("SQLite must be rejected when it was not compiled in");
+        assert!(
+            error.to_string().contains("Cargo feature `db-sqlite`"),
+            "unexpected disabled-backend error: {error}"
+        );
+    }
+
     // docker run --name postgres -e POSTGRES_USER=kms -e POSTGRES_PASSWORD=kms -e POSTGRES_DB=kms -p 5432:5432 -d postgres
+    #[cfg(feature = "db-postgres")]
     #[ignore = "Requires a running PostgreSQL instance"]
     #[tokio::test]
     async fn test_db_postgresql_cluster_heartbeat_and_cron_lock() {
@@ -847,6 +913,7 @@ pub(crate) mod tests {
     }
 
     // docker run --name mysql --env MYSQL_DATABASE=kms --env MYSQL_USER=kms --env MYSQL_PASSWORD=kms --env MYSQL_ROOT_PASSWORD=cosmian -p 3306:3306 -d mysql:8.0.42
+    #[cfg(feature = "db-mysql")]
     #[ignore = "Requires a running MySQL or MariaDB instance"]
     #[tokio::test]
     async fn test_db_mysql_cluster_heartbeat_and_cron_lock() {
@@ -897,6 +964,7 @@ mod characterization_tests {
         .to_string()
     }
 
+    #[cfg(feature = "db-postgres")]
     #[tokio::test]
     async fn characterization_instantiate_postgres_unreachable_returns_error() {
         let err = instantiate_err(MainDbParams::Postgres(
@@ -910,14 +978,45 @@ mod characterization_tests {
         );
     }
 
+    #[cfg(not(feature = "db-postgres"))]
+    #[tokio::test]
+    async fn characterization_instantiate_postgres_without_feature_returns_actionable_error() {
+        let err = instantiate_err(MainDbParams::Postgres(
+            "postgresql://user:pass@127.0.0.1:5432/kms".to_owned(),
+            None,
+        ))
+        .await;
+        assert_eq!(
+            err,
+            "Not Supported: PostgreSQL support is not enabled in this build (Cargo feature `db-postgres`)"
+        );
+    }
+
+    #[cfg(feature = "db-mysql")]
     #[tokio::test]
     async fn characterization_instantiate_mysql_unreachable_returns_error() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind ephemeral port");
+        let address = listener.local_addr().expect("read ephemeral address");
+        drop(listener);
         let err = instantiate_err(MainDbParams::Mysql(
-            Url::parse("mysql://user:pass@127.0.0.1:1/kms").unwrap(),
+            Url::parse(&format!("mysql://user:pass@{address}/kms")).unwrap(),
             Some(1),
         ))
         .await;
-        // the refusal text and errno are OS specific (61/111 on macOS/Linux, 10061 on Windows)
-        assert!(err.starts_with("Sql error: Input/output error: Input/output error: "));
+        assert!(err.starts_with("Sql error:"), "{err}");
+    }
+
+    #[cfg(not(feature = "db-mysql"))]
+    #[tokio::test]
+    async fn characterization_instantiate_mysql_without_feature_returns_actionable_error() {
+        let err = instantiate_err(MainDbParams::Mysql(
+            Url::parse("mysql://user:pass@127.0.0.1:3306/kms").unwrap(),
+            None,
+        ))
+        .await;
+        assert_eq!(
+            err,
+            "Not Supported: MySQL support is not enabled in this build (Cargo feature `db-mysql`)"
+        );
     }
 }

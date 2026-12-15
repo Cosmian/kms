@@ -42,29 +42,93 @@ winresource = { workspace = true }
 doctest = false
 
 [features]
-default = ["interop"]
+default = [
+  "audit-postgres",
+  "db-mysql",
+  "db-postgres",
+  "db-sqlite",
+  "hsm-aws-cloudhsm",
+  "hsm-azure-cloud-hsm",
+  "hsm-crypt2pay",
+  "hsm-gcp-cloud-hsm",
+  "hsm-idemia-sphere",
+  "hsm-kryoptic",
+  "hsm-luna",
+  "hsm-proteccio",
+  "hsm-smartcardhsm",
+  "hsm-softhsm2",
+  "hsm-utimaco",
+  "interop",
+  "secret-vault-kv2",
+  "secret-aws-ssm",
+  "secret-azure-key-vault",
+  "secret-kms",
+]
 # Do not verify auth0 token expiration date, and https ssl is auto-signed (to avoid to be banned by letsencrypt)
 insecure = []
 # The binary won't start after a date chosen at compile-time
 timeout = []
+# Resolve Vault KV-v2 secret URIs from server configuration.
+secret-vault-kv2 = ["cosmian_kms_secret_backends/vault-kv2"]
+# Resolve AWS Systems Manager Parameter Store secret URIs from server configuration.
+secret-aws-ssm = ["cosmian_kms_secret_backends/aws-ssm"]
+# Resolve Azure Key Vault secret URIs from server configuration.
+secret-azure-key-vault = ["cosmian_kms_secret_backends/azure-key-vault"]
+# Resolve secrets from another KMS server over KMIP.
+secret-kms = ["cosmian_kms_secret_backends/cosmian-kms"]
 # Enable extra cryptographic mechanisms which are non-FIPS compliant.
 non-fips = [
   "cosmian_kms_base_hsm/non-fips",
   "cosmian_kms_interfaces/non-fips",
   "cosmian_kms_client_utils/non-fips",
   "cosmian_kms_server_database/non-fips",
-  "aws_cloudhsm_pkcs11_loader/non-fips",
-  "azure_cloud_hsm_pkcs11_loader/non-fips",
-  "crypt2pay_pkcs11_loader/non-fips",
-  "idemia_sphere_pkcs11_loader/non-fips",
-  "luna_pkcs11_loader/non-fips",
-  "proteccio_pkcs11_loader/non-fips",
-  "smartcardhsm_pkcs11_loader/non-fips",
-  "softhsm2_pkcs11_loader/non-fips",
-  "utimaco_pkcs11_loader/non-fips",
+  "aws_cloudhsm_pkcs11_loader?/non-fips",
+  "azure_cloud_hsm_pkcs11_loader?/non-fips",
+  "crypt2pay_pkcs11_loader?/non-fips",
+  "idemia_sphere_pkcs11_loader?/non-fips",
+  "luna_pkcs11_loader?/non-fips",
+  "proteccio_pkcs11_loader?/non-fips",
+  "smartcardhsm_pkcs11_loader?/non-fips",
+  "softhsm2_pkcs11_loader?/non-fips",
+  "utimaco_pkcs11_loader?/non-fips",
 ]
 # Enable interop test operations (should only be used for testing)
 interop = ["cosmian_kms_server_database/interop"]
+# Enable the PostgreSQL audit backend.
+audit-postgres = [
+  "cosmian_kms_server_database/audit-postgres",
+  "dep:tokio-postgres",
+]
+db-mysql = ["cosmian_kms_server_database/db-mysql"]
+# Enable the PostgreSQL main database backend.
+db-postgres = [
+  "cosmian_kms_server_database/db-postgres",
+  "dep:tokio-postgres",
+]
+# Enable the SQLite main database backend.
+db-sqlite = ["cosmian_kms_server_database/db-sqlite"]
+# Enable the AWS CloudHSM PKCS#11 backend.
+hsm-aws-cloudhsm = ["dep:aws_cloudhsm_pkcs11_loader"]
+# Enable the Azure Cloud HSM PKCS#11 backend.
+hsm-azure-cloud-hsm = ["dep:azure_cloud_hsm_pkcs11_loader"]
+# Enable the Crypt2pay PKCS#11 backend.
+hsm-crypt2pay = ["dep:crypt2pay_pkcs11_loader"]
+# Enable the GCP Cloud HSM PKCS#11 backend.
+hsm-gcp-cloud-hsm = ["dep:gcp_cloud_hsm_pkcs11_loader"]
+# Enable the Idemia SPHERE PKCS#11 backend.
+hsm-idemia-sphere = ["dep:idemia_sphere_pkcs11_loader"]
+# Enable the Kryoptic PKCS#11 backend.
+hsm-kryoptic = ["dep:kryoptic_pkcs11_loader"]
+# Enable the Thales Luna PKCS#11 backend.
+hsm-luna = ["dep:luna_pkcs11_loader"]
+# Enable the Proteccio PKCS#11 backend.
+hsm-proteccio = ["dep:proteccio_pkcs11_loader"]
+# Enable the SmartCardHSM PKCS#11 backend.
+hsm-smartcardhsm = ["dep:smartcardhsm_pkcs11_loader"]
+# Enable the SoftHSM2 PKCS#11 backend and generic "other" PKCS#11 backend.
+hsm-softhsm2 = ["dep:softhsm2_pkcs11_loader"]
+# Enable the Utimaco PKCS#11 backend.
+hsm-utimaco = ["dep:utimaco_pkcs11_loader"]
 
 [dependencies]
 actix-cors = { workspace = true }
@@ -73,8 +137,8 @@ actix-tls = { workspace = true }
 actix-web = { workspace = true, features = ["macros", "openssl"] }
 async-recursion = { workspace = true }
 async-trait = { workspace = true }
-aws_cloudhsm_pkcs11_loader = { workspace = true }
-azure_cloud_hsm_pkcs11_loader = { workspace = true }
+aws_cloudhsm_pkcs11_loader = { workspace = true, optional = true }
+azure_cloud_hsm_pkcs11_loader = { workspace = true, optional = true }
 base64 = { workspace = true }
 clap = { workspace = true, features = [
   "help",
@@ -89,24 +153,24 @@ clap-config-fallback = { workspace = true }
 cosmian_kms_access = { workspace = true }
 cosmian_kms_base_hsm = { workspace = true }
 cosmian_kms_interfaces = { workspace = true }
-cosmian_kms_secret_backends = { workspace = true }
-cosmian_kms_server_database = { workspace = true }
+cosmian_kms_secret_backends = { workspace = true, default-features = false }
+cosmian_kms_server_database = { workspace = true, default-features = false }
 cosmian_logger = { workspace = true }
-crypt2pay_pkcs11_loader = { workspace = true }
+crypt2pay_pkcs11_loader = { workspace = true, optional = true }
 dashmap = { workspace = true }
 der = { workspace = true, features = ["alloc", "derive", "oid"] }
 dialoguer = { workspace = true }
 dotenvy = { workspace = true }
 flate2 = { workspace = true, features = ["rust_backend"] }
 futures = { workspace = true }
-gcp_cloud_hsm_pkcs11_loader = { workspace = true }
+gcp_cloud_hsm_pkcs11_loader = { workspace = true, optional = true }
 governor = { workspace = true, features = ["std"] }
 hex = { workspace = true, features = ["serde"] }
 http = { workspace = true }
-idemia_sphere_pkcs11_loader = { workspace = true }
+idemia_sphere_pkcs11_loader = { workspace = true, optional = true }
 ipnet = { workspace = true, features = ["serde"] }
 jsonwebtoken = { workspace = true }
-kryoptic_pkcs11_loader = { workspace = true }
+kryoptic_pkcs11_loader = { workspace = true, optional = true }
 moka = { workspace = true, features = ["sync"] }
 num-bigint-dig = { workspace = true, features = [
   "std",
@@ -120,7 +184,7 @@ opentelemetry = { workspace = true }
 opentelemetry-otlp = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 percent-encoding = { workspace = true }
-proteccio_pkcs11_loader = { workspace = true }
+proteccio_pkcs11_loader = { workspace = true, optional = true }
 regex = { workspace = true, features = ["std", "unicode-perl", "unicode-case"] }
 reqwest = { workspace = true, features = [ # Remove "default" which includes rustls
   "json",
@@ -132,17 +196,18 @@ serde_ignored = { workspace = true }
 serde_json = { workspace = true }
 ssh-encoding = { workspace = true }
 ssh-key = { workspace = true }
-luna_pkcs11_loader = { workspace = true }
-smartcardhsm_pkcs11_loader = { workspace = true }
-softhsm2_pkcs11_loader = { workspace = true }
+luna_pkcs11_loader = { workspace = true, optional = true }
+smartcardhsm_pkcs11_loader = { workspace = true, optional = true }
+softhsm2_pkcs11_loader = { workspace = true, optional = true }
 strum = { workspace = true, features = ["std", "derive", "strum_macros"] }
 thiserror = { workspace = true }
 time = { workspace = true, features = ["local-offset", "formatting", "parsing", "macros"] }
 tokio = { workspace = true, features = ["full"] }
+tokio-postgres = { workspace = true, optional = true }
 toml = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
-utimaco_pkcs11_loader = { workspace = true }
+utimaco_pkcs11_loader = { workspace = true, optional = true }
 uuid = { workspace = true, features = ["v4"] }
 x509-cert = { workspace = true }
 x509-parser = { workspace = true }
@@ -158,7 +223,6 @@ cosmian_kms_interfaces = { workspace = true }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 serial_test = { workspace = true }
 tempfile = { workspace = true }
-tokio-postgres = { workspace = true }
 
 # ------------------------------------------------------------------------------
 # START DEBIAN PACKAGING

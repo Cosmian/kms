@@ -1080,6 +1080,7 @@ impl Database {
 }
 
 #[cfg(test)]
+#[cfg(feature = "db-sqlite")]
 mod tests {
     use std::{
         collections::{HashMap, HashSet},
@@ -2198,6 +2199,7 @@ mod tests {
 }
 
 #[cfg(test)]
+#[cfg(feature = "db-sqlite")]
 mod characterization_tests {
     //! Characterization tests pinning the BASE behavior of `Database::atomic` and of the cache
     //! parameters threaded through `Database::instantiate` (sqlite backend).

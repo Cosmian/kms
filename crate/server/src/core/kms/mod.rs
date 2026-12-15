@@ -11,10 +11,14 @@ use std::{
 };
 
 // AWS CloudHSM's PKCS#11 client (Client SDK 5) supports Linux x86_64 and arm64, but not macOS.
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "hsm-aws-cloudhsm", target_os = "linux"))]
 use aws_cloudhsm_pkcs11_loader::{AWS_CLOUDHSM_PKCS11_LIB, AwsCloudhsm};
 // Azure Cloud HSM's client SDK is Linux x86_64 only.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    feature = "hsm-azure-cloud-hsm",
+    target_os = "linux",
+    target_arch = "x86_64"
+))]
 use azure_cloud_hsm_pkcs11_loader::{AZURE_CLOUD_HSM_PKCS11_LIB, AzureCloudHsm};
 use cosmian_kms_server_database::{
     CEREMONY_SECRET_LENGTH, CacheParams, CeremonyKeys, Database, DbMetricsRecorder,
@@ -26,30 +30,42 @@ use cosmian_kms_server_database::{
 };
 use cosmian_logger::trace;
 // Proprietary HSMs (Proteccio, Utimaco, Crypt2pay) ship Linux x86_64-only PKCS#11 libs.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(feature = "hsm-crypt2pay", target_os = "linux", target_arch = "x86_64"))]
 use crypt2pay_pkcs11_loader::{CRYPT2PAY_PKCS11_LIB, Crypt2pay};
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "hsm-gcp-cloud-hsm", target_os = "linux"))]
 use gcp_cloud_hsm_pkcs11_loader::{GCP_CLOUD_HSM_PKCS11_LIB, GcpCloudHsm};
 // The Idemia SPHERE HSM simulator is a Windows DLL; the real HSM client library is
 // configured through `IDEMIA_SPHERE_PKCS11_LIB` on Linux and macOS.
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(all(
+    feature = "hsm-idemia-sphere",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 use idemia_sphere_pkcs11_loader::{IDEMIA_SPHERE_PKCS11_LIB, IdemiaSphere};
 // SoftHSM2 and SmartCardHSM are cross-platform (Linux x86_64, Linux aarch64, and macOS).
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(all(
+    feature = "hsm-kryoptic",
+    any(target_os = "linux", target_os = "macos")
+))]
 use kryoptic_pkcs11_loader::{KRYOPTIC_PKCS11_LIB, Kryoptic};
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(feature = "hsm-luna", target_os = "linux", target_arch = "x86_64"))]
 use luna_pkcs11_loader::{LUNA_PKCS11_LIB, Luna};
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(feature = "hsm-proteccio", target_os = "linux", target_arch = "x86_64"))]
 use proteccio_pkcs11_loader::{PROTECCIO_PKCS11_LIB, Proteccio};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(all(
+    feature = "hsm-smartcardhsm",
+    any(target_os = "linux", target_os = "macos")
+))]
 use smartcardhsm_pkcs11_loader::{SMARTCARDHSM_PKCS11_LIB, Smartcardhsm};
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(all(
+    feature = "hsm-softhsm2",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 use softhsm2_pkcs11_loader::{OtherHsm, SOFTHSM2_PKCS11_LIB, Softhsm2};
 use tokio::{
     sync::{OnceCell, RwLock},
     task::JoinHandle,
 };
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(feature = "hsm-utimaco", target_os = "linux", target_arch = "x86_64"))]
 use utimaco_pkcs11_loader::{UTIMACO_PKCS11_LIB, Utimaco};
 use zeroize::Zeroizing;
 
@@ -58,11 +74,11 @@ const INTERNAL_UID_KEY_PARAM: &str = "kv_metadata_uid_key";
 /// Length in bytes of the internal UID key.
 const INTERNAL_UID_KEY_LENGTH: usize = 32;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "hsm-softhsm2", target_os = "linux"))]
 const OTHER_HSM_PKCS11_LIB: &str = "/lib/libkmshsm.so";
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "hsm-softhsm2", target_os = "macos"))]
 const OTHER_HSM_PKCS11_LIB: &str = "/usr/local/lib/libkmshsm.dylib";
-#[cfg(target_os = "windows")]
+#[cfg(all(feature = "hsm-softhsm2", target_os = "windows"))]
 const OTHER_HSM_PKCS11_LIB: &str = "libkmshsm.dll";
 
 // Reuse HSM instances across multiple test servers (e.g. Utimaco) to
@@ -90,7 +106,22 @@ use crate::{
 
 /// Macro to instantiate an HSM with support for environment variable override.
 /// Returns an `Arc<dyn HSM + Send + Sync>` without touching any global state.
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(all(
+    any(
+        feature = "hsm-aws-cloudhsm",
+        feature = "hsm-azure-cloud-hsm",
+        feature = "hsm-crypt2pay",
+        feature = "hsm-gcp-cloud-hsm",
+        feature = "hsm-idemia-sphere",
+        feature = "hsm-kryoptic",
+        feature = "hsm-luna",
+        feature = "hsm-proteccio",
+        feature = "hsm-smartcardhsm",
+        feature = "hsm-softhsm2",
+        feature = "hsm-utimaco"
+    ),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 macro_rules! instantiate_hsm_with_env {
     ($hsm_type:ty, $env_var:expr, $default_lib:expr, $hsm_name:expr, $slot_passwords:expr) => {{
         let lib_path = std::env::var($env_var).unwrap_or_else(|_| $default_lib.to_owned());
@@ -637,7 +668,7 @@ impl KMS {
         slot_passwords: std::collections::HashMap<usize, Option<String>>,
     ) -> Result<Arc<dyn HSM + Send + Sync>, KmsError> {
         match model {
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(all(feature = "hsm-crypt2pay", target_os = "linux", target_arch = "x86_64"))]
             "crypt2pay" => Ok(instantiate_hsm_with_env!(
                 Crypt2pay,
                 "CRYPT2PAY_PKCS11_LIB",
@@ -645,7 +676,7 @@ impl KMS {
                 "Crypt2pay",
                 slot_passwords
             )),
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(all(feature = "hsm-proteccio", target_os = "linux", target_arch = "x86_64"))]
             "proteccio" => Ok(instantiate_hsm_with_env!(
                 Proteccio,
                 "PROTECCIO_PKCS11_LIB",
@@ -653,7 +684,7 @@ impl KMS {
                 "Proteccio",
                 slot_passwords
             )),
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(all(feature = "hsm-utimaco", target_os = "linux", target_arch = "x86_64"))]
             "utimaco" => Ok(instantiate_hsm_with_env!(
                 Utimaco,
                 "UTIMACO_PKCS11_LIB",
@@ -661,7 +692,10 @@ impl KMS {
                 "Utimaco",
                 slot_passwords
             )),
-            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            #[cfg(all(
+                feature = "hsm-softhsm2",
+                any(target_os = "linux", target_os = "macos", target_os = "windows")
+            ))]
             "softhsm2" => Ok(instantiate_hsm_with_env!(
                 Softhsm2,
                 "SOFTHSM2_PKCS11_LIB",
@@ -669,7 +703,10 @@ impl KMS {
                 "Softhsm2",
                 slot_passwords
             )),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(all(
+                feature = "hsm-kryoptic",
+                any(target_os = "linux", target_os = "macos")
+            ))]
             "kryoptic" => Ok(instantiate_hsm_with_env!(
                 Kryoptic,
                 "KRYOPTIC_PKCS11_LIB",
@@ -677,7 +714,10 @@ impl KMS {
                 "Kryoptic",
                 slot_passwords
             )),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(all(
+                feature = "hsm-smartcardhsm",
+                any(target_os = "linux", target_os = "macos")
+            ))]
             "smartcardhsm" => Ok(instantiate_hsm_with_env!(
                 Smartcardhsm,
                 "SMARTCARDHSM_PKCS11_LIB",
@@ -685,7 +725,7 @@ impl KMS {
                 "Smartcardhsm",
                 slot_passwords
             )),
-            #[cfg(target_os = "linux")]
+            #[cfg(all(feature = "hsm-aws-cloudhsm", target_os = "linux"))]
             "aws_cloudhsm" => Ok(instantiate_hsm_with_env!(
                 AwsCloudhsm,
                 "AWS_CLOUDHSM_PKCS11_LIB",
@@ -693,7 +733,11 @@ impl KMS {
                 "AwsCloudhsm",
                 slot_passwords
             )),
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(all(
+                feature = "hsm-azure-cloud-hsm",
+                target_os = "linux",
+                target_arch = "x86_64"
+            ))]
             "azure_cloud_hsm" => Ok(instantiate_hsm_with_env!(
                 AzureCloudHsm,
                 "AZURE_CLOUD_HSM_PKCS11_LIB",
@@ -701,7 +745,7 @@ impl KMS {
                 "Azure Cloud HSM",
                 slot_passwords
             )),
-            #[cfg(target_os = "linux")]
+            #[cfg(all(feature = "hsm-gcp-cloud-hsm", target_os = "linux"))]
             "gcp_cloud_hsm" => Ok(instantiate_hsm_with_env!(
                 GcpCloudHsm,
                 "GCP_CLOUD_HSM_PKCS11_LIB",
@@ -709,7 +753,7 @@ impl KMS {
                 "GCP Cloud HSM",
                 slot_passwords
             )),
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(all(feature = "hsm-luna", target_os = "linux", target_arch = "x86_64"))]
             "luna" => Ok(instantiate_hsm_with_env!(
                 Luna,
                 "LUNA_PKCS11_LIB",
@@ -717,7 +761,10 @@ impl KMS {
                 "Luna",
                 slot_passwords
             )),
-            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            #[cfg(all(
+                feature = "hsm-softhsm2",
+                any(target_os = "linux", target_os = "macos", target_os = "windows")
+            ))]
             "other" => Ok(instantiate_hsm_with_env!(
                 OtherHsm,
                 "OTHER_HSM_PKCS11_LIB",
@@ -725,6 +772,10 @@ impl KMS {
                 "Other",
                 slot_passwords
             )),
+            #[cfg(all(
+                feature = "hsm-idemia-sphere",
+                any(target_os = "linux", target_os = "macos", target_os = "windows")
+            ))]
             "idemia_sphere" => Ok(instantiate_hsm_with_env!(
                 IdemiaSphere,
                 "IDEMIA_SPHERE_PKCS11_LIB",
@@ -732,11 +783,58 @@ impl KMS {
                 "Idemia SPHERE",
                 slot_passwords
             )),
-            _ => kms_bail!(
-                "Unsupported HSM model: {model}. Supported values: \
-                 luna, proteccio, crypt2pay, smartcardhsm, aws_cloudhsm, azure_cloud_hsm, \
-                 gcp_cloud_hsm, softhsm2, utimaco, kryoptic, idemia_sphere, other"
+            #[cfg(not(feature = "hsm-crypt2pay"))]
+            "crypt2pay" => kms_bail!(
+                "HSM model 'crypt2pay' is unavailable in this build; enable the `hsm-crypt2pay` Cargo feature"
             ),
+            #[cfg(not(feature = "hsm-proteccio"))]
+            "proteccio" => kms_bail!(
+                "HSM model 'proteccio' is unavailable in this build; enable the `hsm-proteccio` Cargo feature"
+            ),
+            #[cfg(not(feature = "hsm-utimaco"))]
+            "utimaco" => kms_bail!(
+                "HSM model 'utimaco' is unavailable in this build; enable the `hsm-utimaco` Cargo feature"
+            ),
+            #[cfg(not(feature = "hsm-softhsm2"))]
+            "softhsm2" | "other" => kms_bail!(
+                "HSM model '{model}' is unavailable in this build; enable the `hsm-softhsm2` Cargo feature"
+            ),
+            #[cfg(not(feature = "hsm-kryoptic"))]
+            "kryoptic" => kms_bail!(
+                "HSM model 'kryoptic' is unavailable in this build; enable the `hsm-kryoptic` Cargo feature"
+            ),
+            #[cfg(not(feature = "hsm-smartcardhsm"))]
+            "smartcardhsm" => kms_bail!(
+                "HSM model 'smartcardhsm' is unavailable in this build; enable the `hsm-smartcardhsm` Cargo feature"
+            ),
+            #[cfg(not(feature = "hsm-aws-cloudhsm"))]
+            "aws_cloudhsm" => kms_bail!(
+                "HSM model 'aws_cloudhsm' is unavailable in this build; enable the `hsm-aws-cloudhsm` Cargo feature"
+            ),
+            #[cfg(not(feature = "hsm-azure-cloud-hsm"))]
+            "azure_cloud_hsm" => kms_bail!(
+                "HSM model 'azure_cloud_hsm' is unavailable in this build; enable the `hsm-azure-cloud-hsm` Cargo feature"
+            ),
+            #[cfg(not(feature = "hsm-gcp-cloud-hsm"))]
+            "gcp_cloud_hsm" => kms_bail!(
+                "HSM model 'gcp_cloud_hsm' is unavailable in this build; enable the `hsm-gcp-cloud-hsm` Cargo feature"
+            ),
+            #[cfg(not(feature = "hsm-luna"))]
+            "luna" => kms_bail!(
+                "HSM model 'luna' is unavailable in this build; enable the `hsm-luna` Cargo feature"
+            ),
+            #[cfg(not(feature = "hsm-idemia-sphere"))]
+            "idemia_sphere" => kms_bail!(
+                "HSM model 'idemia_sphere' is unavailable in this build; enable the `hsm-idemia-sphere` Cargo feature"
+            ),
+            _ => {
+                drop(slot_passwords);
+                kms_bail!(
+                    "Unsupported HSM model: {model}. Supported values: \
+                     luna, proteccio, crypt2pay, smartcardhsm, aws_cloudhsm, azure_cloud_hsm, \
+                     gcp_cloud_hsm, softhsm2, utimaco, kryoptic, idemia_sphere, other"
+                )
+            }
         }
     }
 }
@@ -754,6 +852,59 @@ mod tests {
         result::KResult,
         tests::test_utils::{test_kms, test_kms_follower, test_kms_with_config},
     };
+
+    #[cfg(all(
+        not(any(
+            feature = "hsm-aws-cloudhsm",
+            feature = "hsm-azure-cloud-hsm",
+            feature = "hsm-crypt2pay",
+            feature = "hsm-gcp-cloud-hsm",
+            feature = "hsm-idemia-sphere",
+            feature = "hsm-kryoptic",
+            feature = "hsm-luna",
+            feature = "hsm-proteccio",
+            feature = "hsm-smartcardhsm",
+            feature = "hsm-softhsm2",
+            feature = "hsm-utimaco"
+        )),
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    #[test]
+    fn compiled_out_hsm_models_report_the_required_feature() {
+        let models = [
+            ("crypt2pay", "hsm-crypt2pay"),
+            ("proteccio", "hsm-proteccio"),
+            ("utimaco", "hsm-utimaco"),
+            ("softhsm2", "hsm-softhsm2"),
+            ("other", "hsm-softhsm2"),
+            ("kryoptic", "hsm-kryoptic"),
+            ("smartcardhsm", "hsm-smartcardhsm"),
+            ("aws_cloudhsm", "hsm-aws-cloudhsm"),
+            ("azure_cloud_hsm", "hsm-azure-cloud-hsm"),
+            ("gcp_cloud_hsm", "hsm-gcp-cloud-hsm"),
+            ("luna", "hsm-luna"),
+            ("idemia_sphere", "hsm-idemia-sphere"),
+        ];
+
+        for (model, feature) in models {
+            let result = KMS::instantiate_one_hsm(model, HashMap::new());
+            let Err(error) = result else {
+                panic!("compiled-out HSM model '{model}' unexpectedly instantiated");
+            };
+            assert!(
+                error.to_string().contains(feature),
+                "disabled HSM model '{model}' should name '{feature}', got: {error}"
+            );
+        }
+
+        let Err(error) = KMS::instantiate_one_hsm("unknown", HashMap::new()) else {
+            panic!("unknown HSM model unexpectedly instantiated");
+        };
+        assert!(
+            error.to_string().contains("Unsupported HSM model: unknown"),
+            "unknown HSM models should retain the unsupported-model error, got: {error}"
+        );
+    }
 
     /// Regression test for COSMIAN-2026-004: OTLP plaintext HTTP must be rejected
     /// unless explicitly allowed via `otlp_allow_insecure`.

@@ -653,6 +653,7 @@ pub(super) async fn crud<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
 
 /// Creating an object whose UID already exists must report `ObjectAlreadyExists`
 /// (the `SQLite` backend maps a constraint violation), not a generic DB error.
+#[cfg(feature = "db-sqlite")]
 pub(super) async fn create_duplicate_uid_test<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
     log_init(None);
     let key = create_symmetric_key_kmip_object(
@@ -1726,6 +1727,7 @@ where
 
 /// Lifecycle-state contract every multi-region-capable backend (`MainDbParams::supports_multi_region`)
 /// must hold; SQLite and Redis keep blind writes and do not run it.
+#[cfg(any(feature = "db-mysql", feature = "db-postgres"))]
 pub(super) async fn lifecycle_state_contract_test<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
     log_init(None);
 
