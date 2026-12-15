@@ -253,5 +253,8 @@ database highly available with the tools of your database:
 
 Point `database_url` of all the nodes to the address that follows the primary (a VIP or the endpoint of the managed
 service). The details and the constraints of each engine are in
-[Database configuration](../configuration/database/configuration.md). Back up the database regularly and test the
-restores: it is the source of truth of the whole cluster.
+[Database configuration](../configuration/database/configuration.md).
+
+High availability is not a backup: a deletion by mistake is replicated at once. The database is the source of truth of
+the whole cluster, so back it up and test the restores with [Back up and restore](./backup_restore.md), which covers
+every profile, point-in-time recovery and the recovery point and time to expect.

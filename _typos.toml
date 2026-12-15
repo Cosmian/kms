@@ -14,6 +14,7 @@ typ = "typ"
 TOI = "TOI"
 # Recovery Time Objective (backup and restore documentation)
 RTO = "RTO"
+IST = "IST"
 # Dell SADE (Unity log c4_sade_sm.log)
 sade = "sade"
 Hashi = "Hashi"

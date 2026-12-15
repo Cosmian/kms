@@ -1,0 +1,234 @@
+# Back up and restore
+
+The KMS nodes are stateless: everything worth keeping is in the database, plus the keys that protect it when you use a
+key encryption key (KEK) or an HSM. This page gives, for each deployment profile of
+[High availability and deployment profiles](./high_availability_mode.md), what to back up, how to restore it, and
+the recovery point and recovery time you can expect. The SQLite, PostgreSQL and MySQL procedures are run end to end by
+`mise run test:db:backup-restore` (see [How the procedures are tested](#how-the-procedures-are-tested)); the Galera,
+Spock and pgBackRest procedures come from the vendors' documentation and are not run in CI.
+
+![The database is backed up to a separate site and restored after a disaster](diagrams/backup_restore_overview.svg)
+
+!!! warning
+    **Replication is not a backup.** A `Destroy`, a `Revoke` or a deletion by mistake is replicated to every node of a
+    Galera cluster and to every region of a Spock deployment within seconds. Only a backup, with point-in-time recovery
+    when you need to go back to the moment before the mistake, brings it back.
+
+## What to back up
+
+| What | Why | How |
+| ---- | --- | --- |
+| The database | It holds every object, attribute, tag and permission | The procedures below |
+| The KEK, when `key_encryption_key` is set | The database then holds the objects wrapped under the KEK: without the KEK the backup is unreadable | Keep the KEK where it lives, in an HSM or in a KMS object, with its own backup and custody, **separate from the database backup** |
+| The HSM keys (`hsm::` identifiers) | They never leave the HSM and are not in the database | Back them up with the HSM vendor's procedure, out of band. In a multi-region deployment, each region needs the same HSM keys |
+| `kms.toml`, the TLS certificates and the client certificate authorities | The new node needs the same configuration | Your configuration management, or a copy of `/etc/cosmian` |
+
+Without a KEK, objects are stored in clear in the database: the backup holds plaintext key material. Encrypt it and
+restrict access to it as you would the keys themselves. With a KEK, the backup holds wrapped keys, which stay bound to
+their database row (see [Database tables](../configuration/database/tables.md)), so restore the rows as they were
+backed up. The upgrade command takes its own backup before each upgrade: see
+[Upgrading with cosmian_kms upgrade](./upgrading/automatic_upgrade.md).
+
+## Choosing the procedure
+
+| Profile | Database | Back up and restore with | Tested in CI |
+| ------- | -------- | ------------------------ | ------------ |
+| 1, single node | SQLite (default) | [SQLite online backup](#sqlite) | yes |
+| 1 to 5, shared database | PostgreSQL | [Base backup and WAL archiving](#postgresql) (pgBackRest in production) | yes (`pg_basebackup`) |
+| 1 to 5, shared database | MySQL / MariaDB | [Dump and binary log](#mysql-and-mariadb) | yes (MySQL) |
+| 1 to 5, shared database | Redis with Findex (non-FIPS) | Snapshot the whole Redis database (RDB or AOF) in one operation, and keep `redis_master_password`: the backup is unreadable without it | no |
+| 6, multi-region | PostgreSQL with Spock | [Restore one region, rebuild the others](#spock-multi-region-postgresql) | no |
+| 6, multi-region | MySQL Galera | [xtrabackup and SST](#galera-multi-region-mysql) | no |
+
+In profiles 2 to 5 the nodes share one database: back it up once, whatever the number of nodes. In profile 6 each region
+has its own database, but the regions are not independent backups: follow the Spock or Galera procedure.
+
+## SQLite
+
+The KMS runs SQLite in WAL mode, so copying `kms.db` while the server runs can give a corrupt file. Use the SQLite backup
+API, which gives a consistent copy without stopping the KMS:
+
+```sh
+sqlite3 /var/lib/cosmian-kms/sqlite-data/kms.db ".backup '/backup/kms.db'"
+sqlite3 /backup/kms.db "PRAGMA integrity_check"   # must print: ok
+```
+
+The test uses the same API through Python's `sqlite3.Connection.backup()`.
+
+To restore, stop the KMS, put the backup in the `sqlite_path` directory as `kms.db`, **delete any `kms.db-wal` and
+`kms.db-shm` left by the lost database**, and start the KMS. SQLite has no log to replay: you recover the state of the
+last backup. Schedule the backup at the interval of data you accept to lose.
+
+## PostgreSQL
+
+Continuous WAL archiving plus periodic base backups give point-in-time recovery (PITR): the restored database is the
+state at any moment between the base backup and the last archived WAL segment.
+
+On the primary, archive the WAL, then take a base backup while the KMS runs:
+
+```ini
+# postgresql.conf
+wal_level = replica
+archive_mode = on
+archive_timeout = 5                                   # seconds; bounds the loss window
+archive_command = 'test ! -f /wal/%f && cp %p /wal/%f'
+```
+
+```sh
+pg_basebackup --username kms --pgdata /backup/base --wal-method stream --checkpoint fast
+```
+
+The archive and the backup go to a **separate site**, not to the volume of the database. To restore, create a new data
+directory from `/backup/base`, add a `recovery.signal` file and these settings, and start PostgreSQL:
+
+```ini
+# postgresql.auto.conf
+restore_command = 'cp /wal/%f %p'
+recovery_target_time = '2026-01-15 10:42:00+00'       # omit to replay the whole archive
+recovery_target_action = 'promote'
+```
+
+Wait until `pg_is_in_recovery()` is false, then start the KMS nodes on it. Choose the target just before the mistake
+you are recovering from.
+
+For production, use [pgBackRest](https://pgbackrest.org/user-guide.html) instead of `cp`: it adds parallel and
+incremental backups, compression, encryption, retention and a repository on object storage. After `stanza-create`, set
+`archive_command = 'pgbackrest --stanza=<name> archive-push %p'`, run `pgbackrest --stanza=<name> backup`, and restore
+with `pgbackrest --stanza=<name> --delta --type=time "--target=<timestamp>" --target-action=promote restore`
+(PostgreSQL stopped). pgBackRest is not part of the stock PostgreSQL image, so CI exercises the same mechanism with
+`pg_basebackup` and `archive_command`.
+
+For a managed PostgreSQL service, use its snapshot and PITR feature; the restored instance replaces `database_url`.
+
+## MySQL and MariaDB
+
+A logical dump gives a consistent starting point; the binary log, archived continuously, gives PITR from there.
+
+```sh
+mysqldump --user root --databases kms --single-transaction --source-data=2 --flush-logs \
+  --routines --triggers --no-tablespaces > backup.sql
+```
+
+`--source-data=2` (`--master-data=2` on MariaDB and on MySQL before 8.0.26) writes the binary log file and position of the dump in a comment (`MASTER_LOG_FILE` and
+`MASTER_LOG_POS`, or `SOURCE_LOG_FILE` and `SOURCE_LOG_POS`, depending on the version) and `--flush-logs` starts a new
+file at that point. Stream the binary log to a separate site from that file onward:
+
+```sh
+mysqlbinlog --read-from-remote-server --host <primary> --user <user> --raw --stop-never \
+  --result-file=/binlog-archive/ <first binary log file>
+```
+
+To restore, start an empty server, load the dump, then replay the archive from the dump position up to the target:
+
+```sh
+mysql --user root < backup.sql
+mysqlbinlog --start-position=<MASTER_LOG_POS> [--stop-position=<position before the mistake>] \
+  /binlog-archive/<file> | mysql --user root
+```
+
+Repeat the replay for each archived file after the first. Binary logging is on by default in MySQL 8.0; on MariaDB set
+`log_bin`. Keep `binlog_expire_logs_seconds` (default 30 days) longer than the interval between dumps.
+Percona XtraBackup gives faster physical backups for large databases.
+
+## Spock multi-region PostgreSQL
+
+!!! note
+    This procedure follows the [pgEdge documentation](https://docs.pgedge.com/ansible/recovery/). It is not run in CI.
+
+Do not restore each region from its own backup: regions restored to different moments have no common position from
+which to resume replication, and the disagreement would be replicated. Restore **one** region and rebuild the others
+from it:
+
+1. Stop the KMS nodes of every region. Pick the region to restore from, with PITR if needed (the [PostgreSQL](#postgresql)
+   procedure applied to that region).
+2. On the restored database, remove the Spock metadata it came back with: the node entries of the other regions, every
+   subscription and the replication origins behind them.
+3. Rebuild each other region **empty** and copy the restored one into it with `spock sub-create ... --synchronize_structure=True
+   --synchronize_data=True`, then re-create the subscriptions of the mesh, with the replication sets described in
+   [Multi-region active-active deployment](../configuration/database/multi_region.md#which-tables-are-replicated).
+4. Keep `region_role` as before: exactly one leader. Start the KMS nodes of the restored region, then the others, and
+   check `GET /health?strict=true` in each region.
+
+The data of the other regions written after the chosen backup point is discarded: it is replaced by the restored
+state. The HSM keys of each region are not in the database (see [What to back up](#what-to-back-up)).
+
+## Galera multi-region MySQL
+
+!!! note
+    This procedure follows the [Percona XtraDB Cluster](https://docs.percona.com/percona-xtradb-cluster/8.0/state-snapshot-transfer.html)
+    and [XtraBackup](https://docs.percona.com/percona-xtrabackup/8.0/restore-a-backup.html) documentation. It is not run in CI.
+
+- **Lose a node**: no backup is needed. Start it empty (or with its old data directory) and it rejoins the cluster
+  through a state snapshot transfer (SST) from a donor. The default `xtrabackup-v2` method keeps the donor available.
+  Start the first node of a restarted cluster alone, before the others.
+- **Lose the whole cluster, or undo a mistake**: take regular physical backups with Percona XtraBackup (`xtrabackup
+  --backup`, then `--prepare`) on one node. To restore, stop every node, restore the prepared backup on **one** node
+  with `--copy-back`, make sure `grastate.dat` is present and set `safe_to_bootstrap: 1` on that node only, bootstrap
+  the cluster from it, and start the other nodes empty: they receive the data by SST (or IST). The regions are nodes of one
+  cluster, so this restores every region.
+- **Point in time**: only if you archive the binary log of one node (`log_bin`) as in
+  [MySQL and MariaDB](#mysql-and-mariadb): restore the backup on that node, replay its log up to the target, then let
+  the other nodes join. This combination is not validated.
+
+Writes made to the cluster after the backup are lost, in every region.
+
+## After a restore
+
+- **Revocations and destructions after the backup come back undone.** Objects revoked (including as compromised) or
+  destroyed after the backup are `Active` again, and the key material of a destroyed object is back. Before reopening
+  client traffic, replay from the audit log the `Revoke` and `Destroy` operations recorded after the backup time. Keys
+  created after the backup are gone: tell their owners.
+- Start the KMS on the restored database and check `GET /health?strict=true`. Then read objects back with `ckms`, for
+  example `ckms locate` and an export of a known key, and compare it with a trusted copy. The test does this for every
+  kind of object with `populate_db.sh verify`.
+- With a KEK, make sure the KMS starts with the same KEK as the one that wrapped the backup.
+- A restore on a database that is shared with other nodes needs every KMS node stopped first, then started on the
+  restored database.
+
+## Recovery point and recovery time
+
+The **recovery point objective** (RPO) is the data you lose; the **recovery time objective** (RTO) is the time from the
+disaster to a verified, serving KMS.
+
+| Profile and engine | RPO | RTO |
+| ------------------ | --- | --- |
+| 1, SQLite | The time since the last backup: the backup interval | Copy the file and start: seconds |
+| 1 to 5, PostgreSQL | With archiving: the `archive_timeout` plus the time to ship the segment; without: the backup interval | Restore the base backup and replay the WAL: grows with the size of the database and the amount of WAL |
+| 1 to 5, MySQL / MariaDB | With the binary log streamed: the streaming lag, about a second; without: the dump interval | Load the dump and replay the log: grows with the size of the database and of the log |
+| 6, Spock | As for PostgreSQL, for the region restored; the other regions lose what they wrote after it | The restore of one region plus the copy of its data into each other region |
+| 6, Galera | The time since the last physical backup, in every region | The restore on one node plus the SST of the others |
+
+Measured by `mise run test:db:backup-restore` on a developer machine (Docker Desktop on macOS, non-FIPS binaries) with the
+small data set seeded by `populate_db.sh` (one object of each kind), with a 1 second resolution. The RTO runs from the
+destruction of the database to a successful verification of every object, and so includes the restore, the start of
+the KMS and the verification; it does not include detecting the disaster or provisioning a host. Expect it to grow with
+the size of your database: measure it on yours.
+
+| Engine | Scenario | RTO | RPO |
+| ------ | -------- | --- | --- |
+| SQLite | online backup | 5 to 7 s | time since the backup |
+| PostgreSQL | base backup only | 10 to 12 s | time since the backup |
+| PostgreSQL | PITR to a chosen time | 10 to 11 s | none by construction (stops at the target) |
+| PostgreSQL | PITR to the end of the archive | 11 to 13 s | 4 to 5 s (`archive_timeout` 5 s) |
+| MySQL | dump only | 27 to 37 s | time since the dump |
+| MySQL | binary log replayed to a position | 30 to 41 s | none by construction |
+| MySQL | binary log replayed to the end | 30 to 39 s | 0 to 1 s (streaming lag) |
+
+The Spock and Galera rows of the table above are estimates from their components, not measurements: run your own drill.
+
+## How the procedures are tested
+
+`mise run test:db:backup-restore --backend sqlite|postgresql|mysql|all` (add `--variant non-fips` for non-FIPS binaries)
+fills the database with `populate_db.sh`, backs it up while the KMS runs, writes two marker objects after the backup
+(the second after the recovery target), destroys the database, restores it, and checks with `ckms` that every object is
+back and that the markers are present or absent exactly as the scenario says. It also checks that the verification
+fails on an empty database, and that the backup is not empty. PostgreSQL and MySQL need Docker. The timings are written
+to `target/db-backup-restore/<variant>/backup-restore-<backend>.tsv`. CI runs it as the `db:backup-restore` unit; the
+task is described in the [test task README](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).
+
+## See also
+
+- [High availability and deployment profiles](./high_availability_mode.md)
+- [Multi-region active-active deployment](../configuration/database/multi_region.md)
+- [Database migrations](./upgrading/database_migrations.md)
+- [Upgrading with cosmian_kms upgrade](./upgrading/automatic_upgrade.md)

@@ -193,6 +193,7 @@
     - [High availability and deployment profiles](installation/high_availability_mode.md)
     - [HAProxy and Keepalived](installation/haproxy_keepalived.md)
     - [Cluster coordination](installation/cluster_coordination.md)
+    - [Back up and restore](installation/backup_restore.md)
   - [Upgrading](installation/upgrading/index.md)
     - [Upgrading with cosmian_kms upgrade](installation/upgrading/automatic_upgrade.md)
     - [Database Migrations](installation/upgrading/database_migrations.md)
