@@ -616,7 +616,8 @@ Notes:
 - "Vendor Attributes" are available via the Cosmian vendor namespace and are accessible via GetAttributes.
 - `AlwaysSensitive`, `NeverExtractable`, `Extractable`, and `Sensitive` were introduced in **KMIP 1.4**
   and must not appear in responses to KMIP 1.0–1.3 clients (the server enforces this automatically).
-- `Rotate*` attributes were introduced in **KMIP 2.1**.
+- `Rotate*` attributes were introduced in **KMIP 2.1** and are automatically omitted from
+  responses to KMIP 2.0 clients.
 - `Rotate Name` uses the KMIP 2.1 §4.53 structure (`Rotate Name Value` and `Rotate Name Type`)
   with `Uninterpreted Text String` (`Rotate Name Type` = `URI` is refused with
   `Feature Not Supported` when written, and a `Locate` filter with `URI` matches no object). A
