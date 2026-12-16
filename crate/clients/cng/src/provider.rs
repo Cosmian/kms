@@ -488,8 +488,8 @@ fn alloc_ksp_buffer(size: usize) -> Option<*mut u8> {
     Some(ptr)
 }
 
-/// `NCryptFreeBuffer` — free a buffer allocated by [`alloc_ksp_buffer`] (`EnumKeys`,
-/// `EnumAlgorithms`): one deallocation with the recorded layout; unknown pointers are rejected.
+/// `NCryptFreeBuffer` — free a buffer allocated by [`alloc_ksp_buffer`] (`EnumKeys` names and
+/// enumeration state, `EnumAlgorithms`): one deallocation with the recorded layout; unknown pointers are rejected.
 unsafe extern "system" fn free_buffer(pv_input: *mut core::ffi::c_void) -> SecurityStatus {
     if pv_input.is_null() {
         return ERROR_SUCCESS;
@@ -1344,12 +1344,25 @@ unsafe extern "system" fn enum_keys(
         *pp_key_name = key_name_ptr;
     }
 
-    // Advance enum state
+    // Advance enum state: a registered buffer (NCrypt releases it with NCryptFreeBuffer), reused
+    // in place on later calls so none is leaked.
     if !idx_ptr.is_null() {
-        let new_idx = Box::new(idx + 1);
         // SAFETY: idx_ptr is non-null (checked just above) and is the caller-owned enum-state slot.
-        unsafe {
-            *idx_ptr = Box::into_raw(new_idx);
+        let state = unsafe { *idx_ptr };
+        if state.is_null() {
+            let Some(buf) = alloc_ksp_buffer(size_of::<usize>()) else {
+                return NTE_NO_MEMORY;
+            };
+            let new_state = buf.cast::<usize>();
+            // SAFETY: buf is a zeroed allocation of size_of::<usize>() bytes with sufficient
+            // alignment; idx_ptr is the caller-owned enum-state slot.
+            unsafe {
+                new_state.write(idx + 1);
+                *idx_ptr = new_state;
+            }
+        } else {
+            // SAFETY: state is the registered buffer stored by a previous enum_keys call.
+            unsafe { *state = idx + 1 };
         }
     }
 
