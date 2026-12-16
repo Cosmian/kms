@@ -850,23 +850,23 @@ mod tests {
     fn kmip1_query_operations_are_gated_by_minor_version() {
         use cosmian_kmip::kmip_1_4::kmip_types::OperationEnumeration as Op;
         assert_eq!(
-            super::kmip1_minor_version_introduced_operation(&Op::Create),
+            super::kmip1_minor_version_introduced_operation(Op::Create),
             0
         );
         assert_eq!(
-            super::kmip1_minor_version_introduced_operation(&Op::DiscoverVersions),
+            super::kmip1_minor_version_introduced_operation(Op::DiscoverVersions),
             1
         );
         assert_eq!(
-            super::kmip1_minor_version_introduced_operation(&Op::Encrypt),
+            super::kmip1_minor_version_introduced_operation(Op::Encrypt),
             2
         );
         assert_eq!(
-            super::kmip1_minor_version_introduced_operation(&Op::CreateSplitKey),
+            super::kmip1_minor_version_introduced_operation(Op::CreateSplitKey),
             2
         );
         assert_eq!(
-            super::kmip1_minor_version_introduced_operation(&Op::Import),
+            super::kmip1_minor_version_introduced_operation(Op::Import),
             4
         );
     }
@@ -1501,7 +1501,7 @@ fn append_auth_tag_to_encrypt_response(response: &mut ResponseMessage) {
 /// (KMIP 1.1 added Re-key Key Pair and Discover Versions; 1.2 the cryptographic, RNG and
 /// split-key operations; 1.4 Import and Export).
 const fn kmip1_minor_version_introduced_operation(
-    operation: &cosmian_kmip::kmip_1_4::kmip_types::OperationEnumeration,
+    operation: cosmian_kmip::kmip_1_4::kmip_types::OperationEnumeration,
 ) -> i32 {
     use cosmian_kmip::kmip_1_4::kmip_types::OperationEnumeration as Op;
     match operation {
@@ -1536,7 +1536,7 @@ fn filter_kmip1_query_response(response: &mut ResponseMessage, minor: i32) {
             continue;
         };
         if let Some(operations) = query.operation.as_mut() {
-            operations.retain(|op| kmip1_minor_version_introduced_operation(op) <= minor);
+            operations.retain(|op| kmip1_minor_version_introduced_operation(*op) <= minor);
         }
         if minor < 2
             && let Some(object_types) = query.object_type.as_mut()

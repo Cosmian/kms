@@ -2031,7 +2031,7 @@ impl From<kmip_2_1::kmip_data_structures::ServerInformation> for ServerInformati
 mod tests {
     use super::{Attribute, KeyValue};
     use crate::{
-        KmipError, SensitiveBytes,
+        SensitiveBytes,
         kmip_0::kmip_types::{
             AlternativeName, AlternativeNameType, DRBGAlgorithm, KeyValueLocation,
             KeyValueLocationType, RNGAlgorithm,
@@ -2047,7 +2047,7 @@ mod tests {
     /// attribute they cannot decode. Those attributes must not be embedded; Get Attributes still
     /// returns them.
     #[test]
-    fn key_value_1_4_omits_pykmip_undecodable_attributes() -> Result<(), KmipError> {
+    fn key_value_1_4_omits_pykmip_undecodable_attributes() {
         let kv = kmip_2_1::kmip_data_structures::KeyValue::Structure {
             key_material: kmip_2_1::kmip_data_structures::KeyMaterial::ByteString(
                 SensitiveBytes::from(vec![0_u8; 32]),
@@ -2082,7 +2082,7 @@ mod tests {
         let KeyValue::Structure {
             attribute: Some(attrs),
             ..
-        } = KeyValue::try_from(kv)?
+        } = KeyValue::try_from(kv).expect("Key Value conversion")
         else {
             panic!("expected a Key Value structure with attributes");
         };
@@ -2104,6 +2104,5 @@ mod tests {
                 .iter()
                 .any(|a| matches!(a, Attribute::CryptographicAlgorithm(_)))
         );
-        Ok(())
     }
 }

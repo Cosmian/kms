@@ -87,7 +87,7 @@ pub(crate) fn kmip_error_response_fields(error: &KmsError) -> (ErrorReason, Stri
 /// 157, 189, 249, 298 list Permission Denied); KMIP 2.1 added it. Unknown Object Group,
 /// Constraint Violation and Duplicate Process Request (§11.46, 0x4A–0x4C) are 2.1-only too and
 /// collapse to the closest KMIP 2.0 reason, as for KMIP 1.x. Other versions: unchanged.
-fn result_reason_for_version(
+const fn result_reason_for_version(
     reason: ErrorReason,
     operation: OperationEnumeration,
     version: ProtocolVersion,
