@@ -24,7 +24,7 @@
 - The KMS never opens an `hsm-bound` key, nor any key wrapped under a distribution KEK: Decrypt, unwrapped Export/Get, unwrapped database Import and software Re-Key are refused.
 - Destroy of an HSM key that still wraps objects stored in the KMS database is refused (permission denied), for every owner of those objects.
 - A derived key can be derived into a database identifier only: an `hsm::` identifier in the Derive Key request is refused. The default unwrap types never apply to an `hsm-bound` key. A master key explicitly marked non-sensitive is refused.
-- Scheduled rotation of a derived key works: a zero Offset is accepted.
+- Re-Key of a derived key honours the Offset: the replacement is derived with the next counter and its Activation Date is now + Offset (Pre-Active until then), so scheduled rotation with a Rotate Offset no longer fails. An out-of-range Offset and request attributes are refused.
 - Import into an HSM is reserved to the HSM admin, like any other HSM object creation, and a distribution KEK cannot wrap a caller-chosen key (key-wrap Encrypt, or wrapping an object with it): it only wraps inside an HSM, through Derive Key.
 
 ## Build

@@ -84,6 +84,7 @@ use crate::{
     config::ClapConfig,
     core::{
         KMS,
+        operations::run_auto_rotation,
         wrapping::{
             KEK_MIGRATED_FROM_PARAM, KEK_ROW_BOUND_PARAM, KEK_RSA_AES_REWRAPPED_PARAM,
             bind_stored_objects, ensure_hsm_transport_key_on, ensure_kek_wrapping,
@@ -3909,16 +3910,106 @@ async fn test_hsm_derive_key_orchestration() -> KResult<()> {
         old.attributes().get_link(LinkType::ReplacementObjectLink),
         Some(LinkedObjectIdentifier::TextString(renewed.clone()))
     );
-    kms.rekey(
-        ReKey {
-            unique_identifier: Some(UniqueIdentifier::TextString(renewed)),
-            offset: Some(60),
-            ..ReKey::default()
-        },
-        &admin,
-    )
-    .await
-    .expect_err("an Offset cannot be honoured on a derived key");
+    assert_refused(
+        kms.rekey(
+            ReKey {
+                unique_identifier: Some(text_uid(&renewed)),
+                attributes: Some(Attributes::default()),
+                ..ReKey::default()
+            },
+            &admin,
+        )
+        .await,
+        "accepts no attributes",
+    );
+    assert_refused(
+        kms.rekey(
+            ReKey {
+                unique_identifier: Some(text_uid(&renewed)),
+                offset: Some(i64::MAX),
+                ..ReKey::default()
+            },
+            &admin,
+        )
+        .await,
+        "out of the supported range",
+    );
+    let before = time::OffsetDateTime::now_utc();
+    let delayed = kms
+        .rekey(
+            ReKey {
+                unique_identifier: Some(text_uid(&renewed)),
+                offset: Some(60),
+                ..ReKey::default()
+            },
+            &admin,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    let delayed_owm = kms
+        .database
+        .retrieve_object(&delayed)
+        .await?
+        .expect("stored");
+    assert_eq!(delayed_owm.state(), State::PreActive);
+    let activation = delayed_owm
+        .attributes()
+        .activation_date
+        .expect("activation date");
+    assert!(
+        activation >= before + time::Duration::seconds(59)
+            && activation <= time::OffsetDateTime::now_utc() + time::Duration::seconds(61),
+        "activation {activation} is not now + 60s"
+    );
+    assert_eq!(
+        delayed_owm
+            .attributes()
+            .derivation_counter(VENDOR_ID_COSMIAN),
+        Some(45)
+    );
+    Ok(())
+}
+
+/// Scheduled rotation of an hsm-bound key with a Rotate Offset derives the next counter and
+/// delays the replacement's activation by the offset, instead of failing every cycle.
+#[tokio::test]
+async fn test_hsm_bound_scheduled_rotation_honours_rotate_offset() -> KResult<()> {
+    let (kms, _hsm) = kms_with_distribution_hsm().await?;
+    let dk = derive(&kms, ADMIN, MK_KEYSET, KEK_S, 42, Some("dk-42")).await?;
+    let owm = kms.database.retrieve_object(&dk).await?.expect("stored");
+    let mut attributes = owm.attributes().clone();
+    attributes.rotate_automatic = Some(true);
+    attributes.rotate_interval = Some(60);
+    attributes.rotate_offset = Some(3600);
+    attributes.initial_date = Some(time::OffsetDateTime::now_utc() - time::Duration::hours(1));
+    let tags = kms.database.retrieve_tags(&dk).await?;
+    kms.database
+        .update_object(&dk, owm.object(), &attributes, Some(&tags))
+        .await?;
+
+    run_auto_rotation(&kms).await;
+
+    let old = kms.database.retrieve_object(&dk).await?.expect("stored");
+    let Some(LinkedObjectIdentifier::TextString(successor)) =
+        old.attributes().get_link(LinkType::ReplacementObjectLink)
+    else {
+        panic!("the scheduled rotation must replace the hsm-bound key");
+    };
+    let new = kms
+        .database
+        .retrieve_object(&successor)
+        .await?
+        .expect("stored");
+    assert_eq!(new.state(), State::PreActive);
+    assert!(
+        new.attributes().activation_date.expect("activation date")
+            > time::OffsetDateTime::now_utc() + time::Duration::minutes(59)
+    );
+    assert_eq!(
+        new.attributes().derivation_counter(VENDOR_ID_COSMIAN),
+        Some(43)
+    );
     Ok(())
 }
 

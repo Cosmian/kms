@@ -16,7 +16,7 @@ use std::sync::Arc;
 use cosmian_kms_access::access::Access;
 use cosmian_kms_interfaces::as_hsm_uid;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{BlockCipherMode, CryptographicUsageMask, KeyWrapType},
+    kmip_0::kmip_types::{BlockCipherMode, CryptographicUsageMask, KeyWrapType, State},
     kmip_2_1::{
         KmipOperation,
         extra::{
@@ -498,28 +498,54 @@ pub(super) async fn test_hsm_key_distribution() -> KResult<()> {
         .expect_err("Re-Key must not derive from a master key the caller cannot derive from");
     assert!(err.to_string().contains("object not found"), "{err}");
 
-    // 6c. Offset and attributes cannot be honoured on a derived key: refused, not dropped
-    kms.rekey(
-        ReKey {
-            unique_identifier: Some(UniqueIdentifier::TextString(renewed_again.clone())),
-            offset: Some(3600),
-            ..ReKey::default()
-        },
-        &user,
-    )
-    .await
-    .expect_err("an Offset on an hsm-bound Re-Key must be refused");
+    // 6c. attributes cannot be honoured on a derived key: refused, not dropped
+    let err = kms
+        .rekey(
+            ReKey {
+                unique_identifier: Some(UniqueIdentifier::TextString(renewed_again.clone())),
+                attributes: Some(Attributes::default()),
+                ..ReKey::default()
+            },
+            &user,
+        )
+        .await
+        .expect_err("attributes on an hsm-bound Re-Key must be refused");
+    assert!(err.to_string().contains("accepts no attributes"), "{err}");
 
-    // 6d. a zero Offset is what scheduled rotation sends: it derives the next counter
-    kms.rekey(
-        ReKey {
-            unique_identifier: Some(UniqueIdentifier::TextString(renewed_again.clone())),
-            offset: Some(0),
-            ..ReKey::default()
-        },
-        &user,
-    )
-    .await?;
+    // 6d. a zero Offset is what scheduled rotation sends without a Rotate Offset: it derives
+    // the next counter
+    let renewed_now = kms
+        .rekey(
+            ReKey {
+                unique_identifier: Some(UniqueIdentifier::TextString(renewed_again.clone())),
+                offset: Some(0),
+                ..ReKey::default()
+            },
+            &user,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+
+    // 6e. a positive Offset delays the Activation Date: the replacement is Pre-Active
+    let delayed = kms
+        .rekey(
+            ReKey {
+                unique_identifier: Some(UniqueIdentifier::TextString(renewed_now)),
+                offset: Some(3600),
+                ..ReKey::default()
+            },
+            &user,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    let delayed_owm = kms
+        .database
+        .retrieve_object(&delayed)
+        .await?
+        .expect("stored");
+    assert_eq!(delayed_owm.state(), State::PreActive);
 
     // 7. a database base key has no software SP 800-108 path
     let err = kms

@@ -16,6 +16,7 @@ use cosmian_kms_server_database::reexport::{
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
+use time::{Duration, OffsetDateTime};
 
 use super::super::common::{
     RekeyOperation, ReplacementObject, RotationCandidate, reject_hsm_uid, rekey_state_error,
@@ -101,15 +102,15 @@ impl RekeyOperation for SqlSymmetricRekeyer {
             .await?;
 
         if owm.attributes().is_hsm_bound(kms.vendor_id()) {
-            // Refused before the HSM derivation of `generate_replacement`. A zero Offset is what
-            // scheduled rotation sends when no Rotate Offset is set.
-            if self.offset.is_some_and(|offset| offset != 0) || self.attributes.is_some() {
+            // Refused before the HSM derivation of `generate_replacement`: the replacement keeps
+            // the derivation parameters of the source, so request attributes would be dropped.
+            if self.attributes.is_some() {
                 return Err(crate::error::KmsError::InvalidRequest(
-                    "Re-Key of an hsm-bound key derives the next counter and accepts no Offset \
-                     or attributes"
+                    "Re-Key of an hsm-bound key derives the next counter and accepts no attributes"
                         .to_owned(),
                 ));
             }
+            hsm_bound_activation_date(self.offset)?;
             check_rederivable(kms, owm.object(), owm.attributes())?;
         }
 
@@ -169,6 +170,15 @@ impl RekeyOperation for SqlSymmetricRekeyer {
                 LinkedObjectIdentifier::TextString(candidate.uid.clone()),
             );
             attributes.set_rotation_metadata_from(old)?;
+            // The Offset delays the Activation Date (KMIP 2.1 §6.1.46): Pre-Active until then.
+            if let Some(activation) = hsm_bound_activation_date(self.offset)?
+                && attributes
+                    .activation_date
+                    .is_some_and(|now| activation > now)
+            {
+                attributes.state = Some(State::PreActive);
+                attributes.activation_date = Some(activation);
+            }
             return Ok(());
         }
 
@@ -242,6 +252,24 @@ impl SqlSymmetricRekeyer {
             rewrap_to: Some(candidate.uid.clone()), // placeholder, replaced in prepare_attributes
         }])
     }
+}
+
+/// Activation Date of an `hsm-bound` replacement: `now + offset` (KMIP 2.1 §6.1.46 `Offset`),
+/// `None` without an Offset.
+fn hsm_bound_activation_date(offset: Option<i64>) -> KResult<Option<OffsetDateTime>> {
+    offset
+        .map(|secs| {
+            OffsetDateTime::now_utc()
+                .replace_millisecond(0)
+                .map_err(|e| crate::error::KmsError::InvalidRequest(e.to_string()))?
+                .checked_add(Duration::seconds(secs))
+                .ok_or_else(|| {
+                    crate::error::KmsError::InvalidRequest(format!(
+                        "Offset {secs}s moves a date out of the supported range"
+                    ))
+                })
+        })
+        .transpose()
 }
 
 #[cfg(test)]
