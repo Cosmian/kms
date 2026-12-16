@@ -228,9 +228,10 @@ async fn resolve_key_lineage(
         else {
             break;
         };
-        // Only the server writes the reciprocal `ReplacedObjectLink` (Re-Key). A
-        // `ReplacementObjectLink` a client planted towards another key would otherwise make
-        // Encrypt/Decrypt run on that key as its owner for a caller who holds no right on it.
+        // Re-Key writes the reciprocal `ReplacedObjectLink`. Requiring it (and the same owner)
+        // stops a `ReplacementObjectLink` planted on one key from redirecting Encrypt/Decrypt to
+        // another key. Residual: a user holding attribute-edit grants on both keys could plant
+        // both links, so such grants must be treated as owner-equivalent.
         if next.owner_id() != &owner
             || !matches!(
                 next.attributes().get_link(LinkType::ReplacedObjectLink),

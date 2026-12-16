@@ -31,6 +31,7 @@ This page is for operators moving a running KMS from 5.30 to 5.31. 5.31 closes t
 
 | From 5.31 | What to do on an existing installation |
 |---|---|
+| `Certify` no longer adds `id-ce-noRevAvail` to self-signed CA certificates, and `Validate` rejects a certificate that carries it together with `CA:TRUE`, a CRL distribution point or an OCSP access location (RFC 9608 §3). | Check roots issued by earlier versions with a CA extension config: `openssl x509 -in root.pem -noout -text \| grep -i "No Revocation"`. Re-issue any that match; chains anchored on them validate as `Invalid` after the upgrade. |
 | KMIP 1.0 to 1.3 and 2.0 responses carry only the fields, operations, Result Reasons and attributes defined by the negotiated version (`Authenticated Encryption Tag`, Query operation list, attributes PyKMIP-based clients cannot decode). | No action; clients that failed on `Get` since 5.30 (for example VAST Data) work again. |
 | A KMIP 2.x request with `AsynchronousIndicator = Mandatory` is refused with `Feature Not Supported`, and 2.0 responses no longer carry the 2.1 `Rotate*` attributes. | Send `AsynchronousIndicator` as optional, or not at all. |
 | The `Rotate Name` attribute is encoded as the KMIP 2.1 §4.53 structure; the legacy text form is still accepted on input, and a `URI` name type is refused with `Feature Not Supported`. | Upgrade `ckms` and the Ansible collection with the server. |
