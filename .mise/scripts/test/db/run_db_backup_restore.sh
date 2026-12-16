@@ -497,6 +497,9 @@ run_pgbackrest() {
   }
   BACKUP_SECONDS=$(($(now) - started))
   BACKUP_DONE_AT="$(now)"
+  # pgBackRest records the stop time of the backup with a 1 second resolution and only restores to a target after it:
+  # a target taken within that second fails with "unable to find backup set with stop time less than".
+  sleep 2
   create_marker "${TAG_AFTER_BACKUP}"
   target_time="$(pg_sql 'SELECT clock_timestamp()')"
   create_marker "${TAG_AFTER_TARGET}"

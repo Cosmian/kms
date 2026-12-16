@@ -232,9 +232,9 @@ the size of your database: measure it on yours.
 | PostgreSQL | base backup only | 10 to 12 s | time since the backup |
 | PostgreSQL | PITR to a chosen time | 10 to 11 s | none by construction (stops at the target) |
 | PostgreSQL | PITR to the end of the archive | 11 to 13 s | 4 to 5 s (`archive_timeout` 5 s) |
-| PostgreSQL with pgBackRest | full backup only | 16 to 21 s | time since the backup |
+| PostgreSQL with pgBackRest | full backup only | 13 to 21 s | time since the backup |
 | PostgreSQL with pgBackRest | PITR to a chosen time | 13 to 16 s | none by construction (stops at the target) |
-| PostgreSQL with pgBackRest | PITR to the end of the archive | 13 to 14 s | 3 to 5 s (`archive_timeout` 5 s) |
+| PostgreSQL with pgBackRest | PITR to the end of the archive | 13 to 14 s | 2 to 5 s (`archive_timeout` 5 s) |
 | MySQL | dump only | 27 to 37 s | time since the dump |
 | MySQL | binary log replayed to a position | 30 to 41 s | none by construction |
 | MySQL | binary log replayed to the end | 30 to 39 s | 0 to 1 s (streaming lag) |
