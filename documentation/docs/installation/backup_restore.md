@@ -245,7 +245,7 @@ the size of your database: measure it on yours.
 | Spock | one region restored (PITR to the end of the archive) | 10 to 18 s | 4 to 5 s (`archive_timeout` 5 s) |
 | Spock | one region restored (base backup only) | 9 to 21 s | time since the backup, in every region |
 | Spock | restored region and the other one rebuilt, PITR to the end | 21 to 37 s | 4 to 5 s |
-| Spock | restored region and the other one rebuilt, base backup only | 22 to 47 s | time since the backup, in every region |
+| Spock | restored region and the other one rebuilt, base backup only | 20 to 47 s | time since the backup, in every region |
 
 The Spock ranges cover four runs, one of which was markedly slower than the other two (18, 21, 37 and 47 s): the
 range keeps it. The "restored region and the other one rebuilt" rows run from the destruction of both regions to both
