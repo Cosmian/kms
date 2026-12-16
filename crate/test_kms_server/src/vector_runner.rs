@@ -4895,6 +4895,15 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/fips/kmip_operations/locate_by_tag").await
     }
 
+    #[tokio::test]
+    async fn test_vec_locate_custom_attributes_date_range() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/locate_custom_attributes_date_range",
+        )
+        .await
+    }
+
     // ── Access control: owner/user certificate identities ───────────────
 
     #[tokio::test]
