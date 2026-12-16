@@ -383,7 +383,7 @@ sequenceDiagram
 
 All four tasks delegate to the same underlying test harness; only the target backend changes.
 
-`test:cloud:secret-cosmian-kms` registers its secret and reads the returned `UniqueIdentifier` through `.mise/scripts/lib/kmip_json.py` (`post`, `find`), the shared KMIP JSON-TTLV helper.
+`test:cloud:secret-cosmian-kms` registers its secret and reads the returned `UniqueIdentifier` through `.mise/scripts/lib/kmip_json.py` (`post`, `find`), the shared KMIP JSON-TTLV helper. `test:cloud:secret-vault` starts an isolated dev Vault service via root `docker-compose.yml` (`--profile secret-vault`, `up -d --wait`, ephemeral loopback port, `down -v --remove-orphans`).
 
 ### Architecture Overview
 
@@ -1342,12 +1342,13 @@ sequenceDiagram
     Fixture->>Docker: run KMS + perform ops
     Docker-->>Fixture: JSONL file
     Fixture-->>Script: /tmp/kms-audit-*.jsonl
-    Script->>Docker: start OpenSearch / Splunk container
-    Docker-->>Script: HTTP ready
+    Script->>Docker: docker compose --profile audit-opensearch|audit-splunk up -d --wait
+    Docker-->>Script: healthy + ephemeral port
     Script->>Python: validate --backend opensearch|splunk
     Python->>Docker: index / search all fields
     Docker-->>Python: mappings + hits
     Python-->>Script: PASS all fields compatible
+    Script->>Docker: docker compose down -v --remove-orphans
 ```
 
 ---
@@ -1383,7 +1384,7 @@ sequenceDiagram
     participant Receiver as syslog receiver
 
     Test->>KMS: start KMS with CEF export
-    Test->>Receiver: start Docker UDP/TCP syslog
+    Test->>Receiver: UDP listener or docker compose --profile siem-rsyslog up -d --wait
     Test->>KMS: trigger KMIP operations
     KMS->>Receiver: CEF v27 syslog messages
     Receiver-->>Test: captured lines
@@ -1469,16 +1470,16 @@ sequenceDiagram
     participant VM as VictoriaMetrics
     participant Grafana as Grafana
 
-    Test->>OTel: docker run otel-collector
-    Test->>VM: docker run victoriametrics
-    Test->>Grafana: docker run grafana
+    Test->>OTel: docker compose --profile monitoring-test up -d --wait
+    Note over OTel,Grafana: isolated project, ephemeral ports, VM + Grafana healthchecks
     Test->>KMS: start KMS with otlp URL
     KMS->>OTel: push metrics OTLP/gRPC
-    OTel->>VM: remote_write
+    OTel->>VM: remote_write via service DNS
     Test->>VM: query kms_server_uptime_seconds_total
     VM-->>Test: non-zero value
     Test->>Grafana: GET /api/health
     Grafana-->>Test: HTTP 200
+    Test->>OTel: docker compose down -v --remove-orphans
 ```
 
 ---
