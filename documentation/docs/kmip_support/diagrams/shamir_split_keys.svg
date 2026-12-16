@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="300" viewBox="0 0 820 300" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Shamir M-of-N split key: key wrapped under a shared key-wrapping key</title>
+  <desc id="d">CreateSplitKey draws a random polynomial over the P-256 scalar field with cosmian_crypto_core. SHA3-256 of the constant term is an AES-256 key-wrapping key. The key is wrapped with it using RFC 5649. Each of the N shares holds one polynomial point plus the wrapped key. JoinSplitKey interpolates any M points, recovers the constant term, derives the same wrapping key and unwraps the key.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .box{fill:#f6f8fa;stroke:#57606a;stroke-width:1.4}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <text class="t" x="20" y="28">CreateSplitKey</text>
+  <rect class="box" x="20" y="44" width="170" height="64" rx="8"/>
+  <text class="t" x="105" y="72" text-anchor="middle">Key (any length)</text>
+  <text class="s" x="105" y="92" text-anchor="middle">the secret to protect</text>
+  <rect class="box" x="250" y="44" width="230" height="64" rx="8"/>
+  <text class="t" x="365" y="72" text-anchor="middle">Random polynomial</text>
+  <text class="s" x="365" y="92" text-anchor="middle">degree M-1, P-256 scalar field</text>
+  <rect class="box" x="540" y="44" width="260" height="64" rx="8"/>
+  <text class="t" x="670" y="72" text-anchor="middle">Wrapping key (AES-256)</text>
+  <text class="s" x="670" y="92" text-anchor="middle">SHA3-256 of the constant term</text>
+  <path class="edge" d="M480 76H536" marker-end="url(#ah)"/>
+  <path class="edge" d="M670 108V150H105V114" marker-end="url(#ah)"/>
+  <text class="s" x="390" y="144" text-anchor="middle">RFC 5649 wrap of the key</text>
+  <rect class="box" x="20" y="170" width="250" height="52" rx="8"/>
+  <text class="t" x="145" y="192" text-anchor="middle">Share 1 = point 1 + wrapped key</text>
+  <text class="s" x="145" y="210" text-anchor="middle">(index, threshold, scalar)</text>
+  <rect class="box" x="285" y="170" width="250" height="52" rx="8"/>
+  <text class="t" x="410" y="192" text-anchor="middle">Share 2 = point 2 + wrapped key</text>
+  <text class="s" x="410" y="210" text-anchor="middle">(index, threshold, scalar)</text>
+  <rect class="box" x="550" y="170" width="250" height="52" rx="8"/>
+  <text class="t" x="675" y="192" text-anchor="middle">Share N = point N + wrapped key</text>
+  <text class="s" x="675" y="210" text-anchor="middle">(index, threshold, scalar)</text>
+  <text class="t" x="20" y="256">JoinSplitKey</text>
+  <text class="s" x="20" y="278">Any M shares: interpolate at 0, recover the constant term, derive the wrapping key, unwrap the key. Fewer than M, or a corrupted share: the unwrap fails.</text>
+</svg>

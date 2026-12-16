@@ -6,6 +6,10 @@
 - **CLI:** `ckms sym keys create-split-key` gains `--threshold` (`-t`) and the `--parts` alias of `--total-parts`; `--method polynomial-prime-field` (alias `shamir`) selects Shamir sharing, which is also chosen when `--threshold` is below `--total-parts`. `ckms sym keys join-split-key` accepts any M shares of a Shamir split.
 - **Web UI:** the Split Key page has an optional Threshold (M) field.
 
+## Documentation
+
+- New page "Shamir split keys" (KMIP support) explaining the M-of-N split and join built on `cosmian_crypto_core`.
+
 ## Build
 
 - The pinned Rust toolchain moves to 1.100.1, required by `cosmian_crypto_core` 12.
