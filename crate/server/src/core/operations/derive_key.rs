@@ -48,6 +48,7 @@ use crate::{
         operations::{
             key_ops::crypto_op::ObjectLifecycleExt,
             mac::{compute_hmac, hmac_algorithm_to_hashing},
+            work_budget::run_cpu_heavy,
         },
         retrieve_object_utils::user_has_permission,
         uid_utils::ObjectHandle,
@@ -1089,11 +1090,14 @@ async fn derive_pbkdf2_blocking(
 ) -> KResult<Zeroizing<Vec<u8>>> {
     let key = Zeroizing::new(key.to_vec());
     let salt = salt.to_vec();
-    tokio::task::spawn_blocking(move || {
-        derive_pbkdf2(&key, &salt, iterations, length, hashing_algorithm)
-    })
+    let blocks = u64::try_from(length.div_ceil(get_message_digest(hashing_algorithm)?.size()))
+        .unwrap_or(u64::MAX);
+    run_cpu_heavy(
+        "PBKDF2 derivation",
+        u64::from(iterations).saturating_mul(blocks),
+        move || derive_pbkdf2(&key, &salt, iterations, length, hashing_algorithm),
+    )
     .await
-    .map_err(|e| KmsError::Default(format!("PBKDF2 derivation task failed: {e}")))?
 }
 
 /// HKDF key derivation using OpenSSL's native HKDF implementation

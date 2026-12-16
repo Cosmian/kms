@@ -37,6 +37,9 @@ const MAX_LOCATE_ITEMS: i32 = 1000;
 /// unbounded offset would make every Locate scan and discard that many rows.
 const MAX_LOCATE_OFFSET_ITEMS: usize = 1_000_000;
 
+/// Largest number of tags in one Locate filter: each tag adds an `INNER JOIN` to the query.
+const MAX_LOCATE_TAGS: usize = 32;
+
 pub(crate) async fn locate(
     kms: &KMS,
     request: Locate,
@@ -52,6 +55,13 @@ pub(crate) async fn locate(
     }
     let storage_status_mask = request.storage_status_mask;
     let attributes = request.attributes;
+    let tag_count = attributes.get_tags(kms.vendor_id()).len();
+    if tag_count > MAX_LOCATE_TAGS {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Server_Limit_Exceeded,
+            format!("Locate filters on {tag_count} tags; the maximum is {MAX_LOCATE_TAGS}"),
+        ));
+    }
     // Determine the effective state filter: prefer explicit parameter, else Attributes.state
     let effective_state = state.or(attributes.state);
 

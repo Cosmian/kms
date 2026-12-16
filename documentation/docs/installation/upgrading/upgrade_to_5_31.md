@@ -19,6 +19,12 @@ This page is for operators moving a running KMS from 5.30 to 5.31. 5.31 closes t
 | The new `hsm_transport_key` setting (`--hsm-transport-key`, `KMS_HSM_TRANSPORT_KEY`) is checked at startup: the server refuses to start when a slot of a configured HSM instance holds no copy of the transport key generation in use. | No action if you do not set it. Otherwise load the copy of the transport key on every configured slot before restarting, and create the transport key on a KMS started without `hsm_transport_key`. It must be RSA of at least 2048 bits, EC P-256, P-384 or P-521, or AES 128, 192 or 256. |
 | The new `tls_groups` setting (`--tls-groups`, `KMS_TLS_GROUPS`) selects the TLS key-exchange groups; an unknown group stops the server at startup. | No action if you do not set it (the OpenSSL default groups apply). |
 
+## Authentication and identities
+
+| From 5.31 | What to do on an existing installation |
+|---|---|
+| The server logs a warning at startup for every `jwt_auth_provider` configured without an audience; such a provider accepts any token the identity provider issued to another application for the same user. | Set the audience of each provider (`issuer,jwks_uri,audience`). |
+
 ## Database and storage
 
 | From 5.31 | What to do on an existing installation |
@@ -38,6 +44,7 @@ This page is for operators moving a running KMS from 5.30 to 5.31. 5.31 closes t
 | The Rotate Offset is the offset of every automatic re-key, instead of a delay of the first rotation. | A key armed with an offset above 0 now gets a Pre-Active replacement for that many seconds, and its keyset has no usable key meanwhile: unset the offset to keep a keyset in continuous use. |
 | `SetAttribute`, `ModifyAttribute` and `AddAttribute` refuse a Deactivation Date change on an object that is neither Pre-Active nor Active (`Wrong_Key_Lifecycle_State`). | No action. |
 | Tags starting with `_` are reserved: every operation that sets tags rejects them, and a user holding only a `Get` grant can no longer edit tags (COSMIAN-2026-086). | Stop writing `_`-prefixed tags from clients; remove tag edits from `Get`-only users. |
+| One KMIP message shares a CPU budget between its items, waits at most 30 s for a free CPU slot before RSA key generation (3072 bits and more) or PBKDF2 (above 1 M iterations), refuses items after a 64 MiB multi-item response, and rejects a `Log` message above 64 KiB or a `Locate` filter on more than 32 tags (`Server_Limit_Exceeded` or `Response_Too_Large`). | Split a message that packs many RSA-4096 key pairs (about 54 per message) or PBKDF2 derivations (300 M iterations per message), and retry after `Server_Limit_Exceeded`. No action for single-operation requests. |
 
 ## FIPS and HSM
 
@@ -45,6 +52,7 @@ This page is for operators moving a running KMS from 5.30 to 5.31. 5.31 closes t
 |---|---|
 | An HSM administrator has rights only on the keys of its own HSM instance. | No action; review the administrators of each HSM instance if one relied on cross-instance access. |
 | FIPS builds refuse RSA-OAEP with SHA-1 in the ECDH re-wrap path used by JOSE `RSA-OAEP` decrypt. | Use SHA-256 or stronger with `RSA-OAEP` in JOSE clients (`RSA-OAEP-256`). |
+| A PIN the HSM token refuses (`CKR_PIN_INCORRECT`, `CKR_PIN_LOCKED`, `CKR_PIN_EXPIRED`) is not retried on every request: the slot reports the failure until the server restarts. | After correcting the PIN, restart the server. |
 
 ## HTTP APIs and integrations
 
