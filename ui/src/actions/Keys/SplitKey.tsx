@@ -121,11 +121,7 @@ const SplitKeyForm: React.FC = () => {
                             <InputNumber min={2} max={20} data-testid="split-key-share-count-input" style={{ width: 120 }} />
                         </Form.Item>
 
-                        <Form.Item
-                            name="threshold"
-                            label={t("splitKey.thresholdLabel")}
-                            tooltip={t("splitKey.thresholdTooltip")}
-                        >
+                        <Form.Item name="threshold" label={t("splitKey.thresholdLabel")} tooltip={t("splitKey.thresholdTooltip")}>
                             <InputNumber
                                 min={2}
                                 max={shareCount}
