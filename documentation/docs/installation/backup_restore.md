@@ -3,9 +3,7 @@
 The KMS nodes are stateless: everything worth keeping is in the database, plus the keys that protect it when you use a
 key encryption key (KEK) or an HSM. This page gives, for each deployment profile of
 [High availability and deployment profiles](./high_availability_mode.md), what to back up, how to restore it, and
-the recovery point and recovery time you can expect. The SQLite, PostgreSQL, pgBackRest, MySQL and Galera procedures are run end to end by
-`mise run test:db:backup-restore` (see [How the procedures are tested](#how-the-procedures-are-tested)); the Spock
-procedure comes from the vendor's documentation and is not run in CI.
+the recovery point and recovery time you can expect. Every procedure is run end to end by `mise run test:db:backup-restore` (see [How the procedures are tested](#how-the-procedures-are-tested)).
 
 ![The database is backed up to a separate site and restored after a disaster](diagrams/backup_restore_overview.svg)
 
@@ -37,7 +35,7 @@ backed up. The upgrade command takes its own backup before each upgrade: see
 | 1 to 5, shared database | PostgreSQL | [Base backup and WAL archiving](#postgresql) (pgBackRest in production) | yes (`pg_basebackup`, and pgBackRest) |
 | 1 to 5, shared database | MySQL / MariaDB | [Dump and binary log](#mysql-and-mariadb) | yes (MySQL) |
 | 1 to 5, shared database | Redis with Findex (non-FIPS) | Snapshot the whole Redis database (RDB or AOF) in one operation, and keep `redis_master_password`: the backup is unreadable without it | no |
-| 6, multi-region | PostgreSQL with Spock | [Restore one region, rebuild the others](#spock-multi-region-postgresql) | no |
+| 6, multi-region | PostgreSQL with Spock | [Restore one region, rebuild the others](#spock-multi-region-postgresql) | yes (pgEdge) |
 | 6, multi-region | MySQL Galera | [xtrabackup and SST](#galera-multi-region-mysql) | yes (Percona XtraDB Cluster) |
 
 In profiles 2 to 5 the nodes share one database: back it up once, whatever the number of nodes. In profile 6 each region
@@ -51,7 +49,7 @@ corrupted file restored in a hurry gives a database that looks fine and is not.
 | Engine | Check | Rejects |
 | ------ | ----- | ------- |
 | SQLite | `PRAGMA integrity_check` must print `ok` | A truncated file or an overwritten page (`database disk image is malformed`) |
-| PostgreSQL | `pg_verifybackup <base backup directory>` | A file that no longer matches the backup manifest (`checksum mismatch`) |
+| PostgreSQL, and a Spock region | `pg_verifybackup <base backup directory>` | A file that no longer matches the backup manifest (`checksum mismatch`) |
 | PostgreSQL with pgBackRest | `pgbackrest --stanza=<name> --output=text verify` must print nothing | A repository file whose checksum no longer matches (`checksum invalid`). The command exits 0 even then: read its report |
 | MySQL / MariaDB | The last lines of the dump end with `-- Dump completed on <date>` | A truncated dump |
 | Galera with XtraBackup | `innochecksum` on every `*.ibd` file and on `ibdata1` of the prepared backup | A page whose checksum no longer matches (`Exceeded the maximum allowed checksum mismatch count`) |
@@ -150,7 +148,8 @@ Percona XtraBackup gives faster physical backups for large databases.
 ## Spock multi-region PostgreSQL
 
 !!! note
-    This procedure follows the [pgEdge documentation](https://docs.pgedge.com/ansible/recovery/). It is not run in CI.
+    This procedure follows the [pgEdge documentation](https://docs.pgedge.com/ansible/recovery/).
+    `mise run test:db:backup-restore --backend spock` runs it on two pgEdge PostgreSQL 16 regions with Spock 5.
 
 Do not restore each region from its own backup: regions restored to different moments have no common position from
 which to resume replication, and the disagreement would be replicated. Restore **one** region and rebuild the others
@@ -158,11 +157,15 @@ from it:
 
 1. Stop the KMS nodes of every region. Pick the region to restore from, with PITR if needed (the [PostgreSQL](#postgresql)
    procedure applied to that region).
-2. On the restored database, remove the Spock metadata it came back with: the node entries of the other regions, every
-   subscription and the replication origins behind them.
-3. Rebuild each other region **empty** and copy the restored one into it with `spock sub-create ... --synchronize_structure=True
-   --synchronize_data=True`, then re-create the subscriptions of the mesh, with the replication sets described in
-   [Multi-region active-active deployment](../configuration/database/multi_region.md#which-tables-are-replicated).
+2. On the restored database, remove the Spock metadata it came back with: `spock.sub_drop` for every subscription,
+   `spock.node_drop` for the nodes of the other regions, then `pg_replication_origin_drop` for the replication origins
+   behind them. The region keeps its own node and its replication sets. Replication slots are not part of a backup; drop
+   any inactive `spk_*` slot left on it by a lost region.
+3. Rebuild each other region **empty**: create its Spock node, then `spock.sub_create(..., synchronize_structure := true,
+   synchronize_data := true)` on the restored region (the `spock sub-create` command of the pgEdge CLI does the same) and
+   `spock.sub_wait_for_sync`. Add the replicated tables and the delta-apply setting of the GCM counter as described in
+   [Multi-region active-active deployment](../configuration/database/multi_region.md#which-tables-are-replicated), then
+   create the subscription of the restored region on the rebuilt one, so that the mesh works both ways.
 4. Keep `region_role` as before: exactly one leader. Start the KMS nodes of the restored region, then the others, and
    check `GET /health?strict=true` in each region.
 
@@ -214,7 +217,7 @@ disaster to a verified, serving KMS.
 | 1, SQLite | The time since the last backup: the backup interval | Copy the file and start: seconds |
 | 1 to 5, PostgreSQL | With archiving: the `archive_timeout` plus the time to ship the segment; without: the backup interval | Restore the base backup and replay the WAL: grows with the size of the database and the amount of WAL |
 | 1 to 5, MySQL / MariaDB | With the binary log streamed: the streaming lag, about a second; without: the dump interval | Load the dump and replay the log: grows with the size of the database and of the log |
-| 6, Spock | As for PostgreSQL, for the region restored; the other regions lose what they wrote after it | The restore of one region plus the copy of its data into each other region |
+| 6, Spock | As for PostgreSQL, for the region restored; the other regions lose what they wrote after it; none when a single region is lost | The restore of one region plus the copy of its data into each other region; the copy alone when a region is lost |
 | 6, Galera | The time since the last physical backup, in every region; none when a single node is lost | The restore on one node plus the SST of the others; the SST alone when a node is lost |
 
 Measured by `mise run test:db:backup-restore` on a developer machine (Docker Desktop on macOS, non-FIPS binaries) with the
@@ -238,16 +241,23 @@ the size of your database: measure it on yours.
 | Galera | one node lost, rebuilt by SST | 35 to 37 s | none (the other node holds everything) |
 | Galera | whole cluster restored from the backup on one node | 18 to 20 s | time since the backup, in every region |
 | Galera | second node added empty after the restore (SST) | 31 to 33 s | none |
+| Spock | one region lost, rebuilt empty from the other | 11 to 12 s | none |
+| Spock | one region restored (PITR to the end of the archive) | 10 to 18 s | 5 s (`archive_timeout` 5 s) |
+| Spock | one region restored (base backup only) | 9 to 21 s | time since the backup, in every region |
+| Spock | restored region and the other one rebuilt, PITR to the end | 21 to 37 s | 5 s |
+| Spock | restored region and the other one rebuilt, base backup only | 22 to 47 s | time since the backup, in every region |
 
-The Spock row of the table above is an estimate from its components, not a measurement: run your own drill.
+The Spock ranges cover three runs, one of which was markedly slower than the other two (18, 21, 37 and 47 s): the
+range keeps it. The "restored region and the other one rebuilt" rows run from the destruction of both regions to both
+serving, so they include the restore row above them.
 
 ## How the procedures are tested
 
-`mise run test:db:backup-restore --backend sqlite|postgresql|pgbackrest|mysql|galera|all` (add `--variant non-fips` for non-FIPS binaries)
+`mise run test:db:backup-restore --backend sqlite|postgresql|pgbackrest|mysql|galera|spock|all` (add `--variant non-fips` for non-FIPS binaries)
 fills the database with `populate_db.sh`, backs it up while the KMS runs, writes two marker objects after the backup
 (the second after the recovery target), destroys the database, restores it, and checks with `ckms` that every object is
 back and that the markers are present or absent exactly as the scenario says. It also checks that the verification
-fails on an empty database, that the backup is not empty, and that a corrupted backup is detected (see [Check the backup](#check-the-backup)). PostgreSQL, pgBackRest, MySQL and Galera need Docker. The timings are written
+fails on an empty database, that the backup is not empty, and that a corrupted backup is detected (see [Check the backup](#check-the-backup)). PostgreSQL, pgBackRest, MySQL, Galera and Spock need Docker. The timings are written
 to `target/db-backup-restore/<variant>/backup-restore-<backend>.tsv`. CI runs it as the `db:backup-restore` unit; the
 task is described in the [test task README](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).
 
