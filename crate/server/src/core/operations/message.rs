@@ -84,12 +84,17 @@ pub(crate) fn kmip_error_response_fields(error: &KmsError) -> (ErrorReason, Stri
 }
 
 /// KMIP 2.0 lists no Wrong Key Lifecycle State for the attribute operations (2.0 Tables 154,
-/// 157, 189, 249, 298 list Permission Denied); KMIP 2.1 added it. Other versions: unchanged.
+/// 157, 189, 249, 298 list Permission Denied); KMIP 2.1 added it. Unknown Object Group,
+/// Constraint Violation and Duplicate Process Request (§11.46, 0x4A–0x4C) are 2.1-only too and
+/// collapse to the closest KMIP 2.0 reason, as for KMIP 1.x. Other versions: unchanged.
 fn result_reason_for_version(
     reason: ErrorReason,
     operation: OperationEnumeration,
     version: ProtocolVersion,
 ) -> ErrorReason {
+    if version.protocol_version_major != 2 || version.protocol_version_minor != 0 {
+        return reason;
+    }
     let attribute_operation = matches!(
         operation,
         OperationEnumeration::AddAttribute
@@ -98,14 +103,15 @@ fn result_reason_for_version(
             | OperationEnumeration::ModifyAttribute
             | OperationEnumeration::SetAttribute
     );
-    if reason == ErrorReason::Wrong_Key_Lifecycle_State
-        && attribute_operation
-        && version.protocol_version_major == 2
-        && version.protocol_version_minor == 0
-    {
-        ErrorReason::Permission_Denied
-    } else {
-        reason
+    match reason {
+        ErrorReason::Constraint_Violation | ErrorReason::Duplicate_Process_Request => {
+            ErrorReason::Invalid_Field
+        }
+        ErrorReason::Unknown_Object_Group => ErrorReason::Item_Not_Found,
+        ErrorReason::Wrong_Key_Lifecycle_State if attribute_operation => {
+            ErrorReason::Permission_Denied
+        }
+        other => other,
     }
 }
 
@@ -1707,6 +1713,38 @@ mod tests {
         assert_eq!(
             result_reason_for_version(wkls, OperationEnumeration::Destroy, version(0)),
             wkls
+        );
+    }
+
+    #[test]
+    fn kmip_2_0_does_not_receive_kmip_2_1_only_result_reasons() {
+        let version = |minor| ProtocolVersion {
+            protocol_version_major: 2,
+            protocol_version_minor: minor,
+        };
+        assert_eq!(
+            result_reason_for_version(
+                ErrorReason::Constraint_Violation,
+                OperationEnumeration::Create,
+                version(0)
+            ),
+            ErrorReason::Invalid_Field
+        );
+        assert_eq!(
+            result_reason_for_version(
+                ErrorReason::Constraint_Violation,
+                OperationEnumeration::Create,
+                version(1)
+            ),
+            ErrorReason::Constraint_Violation
+        );
+        assert_eq!(
+            result_reason_for_version(
+                ErrorReason::Unknown_Object_Group,
+                OperationEnumeration::Locate,
+                version(0)
+            ),
+            ErrorReason::Item_Not_Found
         );
     }
 
