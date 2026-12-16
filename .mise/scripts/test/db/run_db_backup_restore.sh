@@ -41,6 +41,8 @@ VOLUMES=()
 REPORT=""
 BACKUP_SECONDS=0 DISASTER_AT=0 BACKUP_DONE_AT=0
 PG_ARCHIVE_COMMAND='test ! -f /wal/%f && cp %p /wal/%f'
+# The data directory of the PostgreSQL image under test (the pgEdge image of the Spock backend differs).
+PG_DATA_DIR=/var/lib/postgresql/data
 
 # Remove the server, the containers, the volumes and the working directory on exit.
 cleanup() {
@@ -69,7 +71,7 @@ while [ "$#" -gt 0 ]; do
   esac
   shift 2
 done
-case "${BACKEND}" in sqlite | postgresql | pgbackrest | mysql | galera) ;; *) print_error "--backend must be sqlite, postgresql, pgbackrest, mysql or galera" ;; esac
+case "${BACKEND}" in sqlite | postgresql | pgbackrest | mysql | galera | spock) ;; *) print_error "--backend must be sqlite, postgresql, pgbackrest, mysql, galera or spock" ;; esac
 [ -x "${KMS_BIN}" ] || print_error "--kms is not an executable file: ${KMS_BIN}"
 [ -x "${CKMS_BIN}" ] || print_error "--ckms is not an executable file: ${CKMS_BIN}"
 [ ! -e /etc/cosmian/kms.toml ] || print_error "/etc/cosmian/kms.toml would override the server CLI flags; move it away."
@@ -81,6 +83,10 @@ if [ "${BACKEND}" != sqlite ]; then
   case "${BACKEND}" in
     postgresql | pgbackrest) DB_IMAGE="$(compose_image postgres)" ;;
     galera) DB_IMAGE="$(compose_image galera-1)" ;;
+    spock)
+      DB_IMAGE="$(compose_image pgedge-1)"
+      PG_DATA_DIR=/var/lib/pgsql/16/data
+      ;;
     *)
       DB_IMAGE="$(compose_image mysql)"
       # The mysql image has no mysqlbinlog: the Percona XtraDB Cluster image of the Galera profile ships it.
@@ -109,7 +115,7 @@ probe_kms() {
 kms_db_args() {
   case "${BACKEND}" in
     sqlite) echo "--database-type sqlite --sqlite-path $1" ;;
-    postgresql | pgbackrest) echo "--database-type postgresql --database-url postgresql://kms:${DB_PASSWORD}@127.0.0.1:${DB_PORT}/$1" ;;
+    postgresql | pgbackrest | spock) echo "--database-type postgresql --database-url postgresql://kms:${DB_PASSWORD}@127.0.0.1:${DB_PORT}/$1" ;;
     mysql | galera) echo "--database-type mysql --database-url mysql://kms:${DB_PASSWORD}@127.0.0.1:${DB_PORT}/$1" ;;
   esac
 }
@@ -331,16 +337,16 @@ pg_not_in_recovery() { [ "$(pg_sql 'SELECT pg_is_in_recovery()' 2>/dev/null)" = 
 restore_pg_base() {
   local data_volume="$1" recovery_conf="$2"
   VOLUMES+=("${data_volume}")
-  docker run --rm --user root --env RECOVERY_CONF="${recovery_conf}" --volume "${data_volume}:/var/lib/postgresql/data" \
-    --volume "${BACKUP_VOLUME}:/backup:ro" --entrypoint bash "${DB_IMAGE}" -c '
+  docker run --rm --user root --env RECOVERY_CONF="${recovery_conf}" --env DATA_DIR="${PG_DATA_DIR}" \
+    --volume "${data_volume}:${PG_DATA_DIR}" --volume "${BACKUP_VOLUME}:/backup:ro" --entrypoint bash "${DB_IMAGE}" -c '
       set -e
-      cp -a /backup/base/. /var/lib/postgresql/data/
+      cp -a /backup/base/. "${DATA_DIR}/"
       if [ -n "${RECOVERY_CONF}" ]; then
-        touch /var/lib/postgresql/data/recovery.signal
-        printf "%s\n" "${RECOVERY_CONF}" >>/var/lib/postgresql/data/postgresql.auto.conf
+        touch "${DATA_DIR}/recovery.signal"
+        printf "%s\n" "${RECOVERY_CONF}" >>"${DATA_DIR}/postgresql.auto.conf"
       fi
-      chown -R postgres:postgres /var/lib/postgresql/data
-      chmod 700 /var/lib/postgresql/data'
+      chown -R postgres:postgres "${DATA_DIR}"
+      chmod 700 "${DATA_DIR}"'
 }
 
 # restore_pg <scenario> <recovery conf> <after-backup> <after-target> <rpo> <note>
@@ -753,6 +759,181 @@ run_galera() {
   galera_wait "${DB}-b" 2
   DB_PORT="$(galera_port "${DB}-b")"
   finish_scenario sst-second-node "${started}" n/a "the second node starts empty and receives the restored data by SST" absent absent
+}
+
+# ── Spock multi-region PostgreSQL ───────────────────────────────────────────────
+
+# Two pgEdge regions on a private network: region A is the container ${DB} (it is backed up), region B is ${DB}-b.
+SPOCK_B_PORT=""
+readonly SPOCK_DSN_SUFFIX="port=5432 dbname=kms user=kms password=${DB_PASSWORD}"
+
+# spock_sql <container> <sql>
+spock_sql() { docker exec --user postgres "$1" psql --username kms --dbname kms --no-align --tuples-only --quiet \
+  --variable ON_ERROR_STOP=1 -c "$2"; }
+
+spock_port() { docker port "$1" 5432/tcp | head -n1 | sed 's/.*://'; }
+
+# Start region $1 on the data volume $2; archive=1 turns on the WAL archiving of the region that is backed up.
+spock_start() {
+  local name="$1" data_volume="$2" archive="$3"
+  local -a archive_args=()
+  [ "${archive}" = 0 ] || archive_args=(-c archive_mode=on -c archive_timeout=5 -c "archive_command=${PG_ARCHIVE_COMMAND}")
+  docker rm --force --volumes "${name}" >/dev/null 2>&1 || true
+  docker run --detach --name "${name}" --network "${DB}-net" --publish 127.0.0.1::5432 --env POSTGRES_USER=kms \
+    --env POSTGRES_PASSWORD="${DB_PASSWORD}" --env POSTGRES_DB=kms --volume "${data_volume}:${PG_DATA_DIR}" \
+    --volume "${WAL_VOLUME}:/wal" --volume "${BACKUP_VOLUME}:/backup" "${DB_IMAGE}" postgres \
+    -c listen_addresses='*' -c wal_level=logical -c max_worker_processes=10 -c max_replication_slots=10 \
+    -c max_wal_senders=10 -c track_commit_timestamp=on -c shared_preload_libraries=spock \
+    -c output_plugin_libraries=spock_output "${archive_args[@]}" >/dev/null
+  wait_for_command 120 docker exec "${name}" pg_isready --quiet --host 127.0.0.1 --username kms --dbname kms ||
+    {
+      docker logs "${name}" >&2
+      print_error "PostgreSQL ${name} did not start"
+    }
+}
+
+# Replicate every table of the region $1 (node $2) except the local-only cluster_nodes, and make the GCM counter
+# merge by delta: the settings of docs "Multi-region active-active deployment".
+spock_replicate_tables() {
+  spock_sql "$1" "SELECT spock.repset_add_all_tables('default', ARRAY['public'])" >/dev/null
+  spock_sql "$1" "SELECT spock.repset_remove_table('default', 'cluster_nodes')" >/dev/null
+  spock_sql "$1" "ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_apply_function = spock.delta_apply)"
+}
+
+# Create the subscription $2 of region $1 on the provider region $3, optionally copying its structure and data; the
+# creation can stall right after the node is created, so it is bounded and retried once.
+spock_subscribe() {
+  local container="$1" sub="$2" provider="$3" sync="$4" attempt
+  for attempt in 1 2; do
+    timeout 60 docker exec --user postgres "${container}" psql --username kms --dbname kms --quiet --no-align --tuples-only \
+      --variable ON_ERROR_STOP=1 -c "SELECT spock.sub_create(subscription_name := '${sub}', provider_dsn := 'host=${provider} ${SPOCK_DSN_SUFFIX}', synchronize_structure := ${sync}, synchronize_data := ${sync})" \
+      >/dev/null && {
+        spock_sql "${container}" "SELECT spock.sub_wait_for_sync('${sub}')" >/dev/null
+        return 0
+      }
+    spock_sql "${container}" "SELECT spock.sub_drop('${sub}', true)" >/dev/null 2>&1 || true
+  done
+  print_error "Spock subscription ${sub} on ${container} could not be created"
+}
+
+# Wait until everything committed so far on region $1 (Spock node $3) is applied on region $2.
+spock_sync() {
+  local lsn applied
+  lsn="$(spock_sql "$1" "SELECT spock.sync_event()")"
+  applied="$(spock_sql "$2" "CALL spock.wait_for_sync_event(NULL, '$3', '${lsn}'::pg_lsn, 120)")"
+  [ "${applied}" = t ] || print_error "region $2 did not apply the writes of region $1"
+}
+
+# Attach the empty region B to the running region A (node n1): B copies A, then A subscribes to B. This is the procedure
+# of the documentation, and also how the initial mesh is built.
+spock_attach_b() {
+  local b="${DB}-b"
+  spock_sql "${DB}" "SELECT spock.sub_drop('sub_n1_n2', true)" >/dev/null 2>&1 || true
+  # A slot left by the lost subscription of B would make the new one fail.
+  spock_sql "${DB}" "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name LIKE 'spk_kms_n1_%' AND NOT active" >/dev/null
+  spock_sql "${b}" "CREATE EXTENSION IF NOT EXISTS spock" >/dev/null
+  spock_sql "${b}" "SELECT spock.node_create(node_name := 'n2', dsn := 'host=${b} ${SPOCK_DSN_SUFFIX}')" >/dev/null
+  spock_subscribe "${b}" sub_n2_n1 "${DB}" true
+  spock_replicate_tables "${b}"
+  spock_subscribe "${DB}" sub_n1_n2 "${b}" false
+  SPOCK_B_PORT="$(spock_port "${b}")"
+}
+
+# Remove from the restored region A the Spock metadata that came with the backup: the subscriptions, the nodes of the
+# other regions and the replication origins behind them. A keeps its own node and its replication sets.
+spock_strip_region() {
+  spock_sql "${DB}" "SELECT spock.sub_drop(sub_name, true) FROM spock.subscription" >/dev/null
+  spock_sql "${DB}" "SELECT spock.node_drop(node_name, true) FROM spock.node WHERE node_name <> 'n1'" >/dev/null
+  spock_sql "${DB}" "SELECT pg_replication_origin_drop(roname) FROM pg_replication_origin" >/dev/null
+}
+
+# A write on region B must reach region A and the two regions must hold the same objects: the mesh works both ways again.
+spock_check_mesh() {
+  local count_a count_b
+  SPOCK_MESH_N=$((${SPOCK_MESH_N:-0} + 1))
+  DB_PORT="${SPOCK_B_PORT}"
+  kms_up kms
+  create_marker "bkr-mesh-${SPOCK_MESH_N}"
+  kms_down
+  spock_sync "${DB}-b" "${DB}" n2
+  spock_sync "${DB}" "${DB}-b" n1
+  count_a="$(spock_sql "${DB}" "SELECT count(*) FROM objects")"
+  count_b="$(spock_sql "${DB}-b" "SELECT count(*) FROM objects")"
+  [ "${count_a}" = "${count_b}" ] && [ "${count_a}" -gt 0 ] ||
+    print_error "the regions disagree after the rebuild: ${count_a} objects in A, ${count_b} in B"
+  DB_PORT="$(spock_port "${DB}")"
+}
+
+# Disaster of both regions, restore of region A with the recovery settings $2, rebuild of region B, and verification of
+# both. spock_disaster <scenario> <recovery conf> <after-backup> <after-target> <rpo> <note>
+spock_disaster() {
+  local scenario="$1" started data_volume_a="kms-bkr-spock-a-$$-$1" data_volume_b="kms-bkr-spock-b-$$-$1"
+  docker rm --force --volumes "${DB}" "${DB}-b" >/dev/null 2>&1 || true
+  DISASTER_AT="$(now)"
+  started="${DISASTER_AT}"
+  restore_pg_base "${data_volume_a}" "$2"
+  spock_start "${DB}" "${data_volume_a}" 0
+  wait_for_command 120 pg_not_in_recovery || print_error "region A did not finish recovery"
+  spock_strip_region
+  DB_PORT="$(spock_port "${DB}")"
+  finish_scenario "${scenario}-restore-region" "${started}" "$5" "$6" "$3" "$4"
+  VOLUMES+=("${data_volume_b}")
+  spock_start "${DB}-b" "${data_volume_b}" 0
+  spock_attach_b
+  DB_PORT="${SPOCK_B_PORT}"
+  finish_scenario "${scenario}-both-regions" "${started}" n/a \
+    "both regions serve again: the other one is rebuilt empty from the restored one and what it wrote after the backup is replaced" "$3" "$4"
+  spock_check_mesh
+}
+
+run_spock() {
+  local volume_a="kms-bkr-spock-a-$$" volume_b="kms-bkr-spock-b-$$" started target_time lsn archived_gap
+  VOLUMES+=("${volume_a}" "${volume_b}" "${WAL_VOLUME}" "${BACKUP_VOLUME}")
+  docker network create "${DB}-net" >/dev/null
+  docker run --rm --user root --volume "${WAL_VOLUME}:/wal" --volume "${BACKUP_VOLUME}:/backup" \
+    --entrypoint chown "${DB_IMAGE}" postgres:postgres /wal /backup
+  spock_start "${DB}" "${volume_a}" 1
+  DB_PORT="$(spock_port "${DB}")"
+  # The first start of the KMS creates its tables, which Spock needs to replicate.
+  kms_up kms
+  spock_sql "${DB}" "CREATE EXTENSION IF NOT EXISTS spock" >/dev/null
+  spock_sql "${DB}" "SELECT spock.node_create(node_name := 'n1', dsn := 'host=${DB} ${SPOCK_DSN_SUFFIX}')" >/dev/null
+  spock_replicate_tables "${DB}"
+  spock_start "${DB}-b" "${volume_b}" 0
+  spock_attach_b
+  populate
+  started="$(now)"
+  docker exec --user postgres "${DB}" pg_basebackup --username kms --pgdata /backup/base --wal-method stream \
+    --checkpoint fast --no-sync
+  BACKUP_SECONDS=$(($(now) - started))
+  BACKUP_DONE_AT="$(now)"
+  create_marker "${TAG_AFTER_BACKUP}"
+  target_time="$(pg_sql 'SELECT clock_timestamp()')"
+  create_marker "${TAG_AFTER_TARGET}"
+  lsn="$(pg_sql 'SELECT pg_current_wal_lsn()')"
+  wait_for_command 120 pg_archived_up_to "${lsn}" || print_error "WAL not archived within 120 s"
+  archived_gap="$(pg_sql "SELECT round(extract(epoch FROM last_archived_time - '${target_time}'::timestamptz))::int FROM pg_stat_archiver")"
+  spock_sync "${DB}" "${DB}-b" n1
+  kms_down
+  # Loss of region B: it is rebuilt empty from A and serves every object, including the writes made after the backup.
+  started="$(now)"
+  docker rm --force --volumes "${DB}-b" >/dev/null
+  docker volume rm "${volume_b}" >/dev/null
+  spock_start "${DB}-b" "${volume_b}" 0
+  spock_attach_b
+  DB_PORT="${SPOCK_B_PORT}"
+  finish_scenario region-loss "${started}" 0 "one region lost: it is rebuilt from the other, nothing is lost" present present
+  spock_check_mesh
+  DB_PORT="$(spock_port "${DB}")"
+  pg_sql 'CREATE DATABASE kms_empty' >/dev/null
+  verify_fails_on_empty_database kms_empty
+  docker exec "${DB}" test -s /backup/base/PG_VERSION || print_error "no base backup to restore"
+  corrupt_pg_backup
+  detect_corruption "pg_verifybackup" pg_verifybackup_base pg_verifybackup_corrupt
+  record corrupt-backup n/a n/a "a corrupted base backup is rejected by pg_verifybackup before any restore"
+  spock_disaster pitr-to-end "restore_command = 'cp /wal/%f %p'" present present "${archived_gap}" \
+    "the restored region replays the whole archive; loss window = archive lag (archive_timeout 5 s)"
+  spock_disaster base "" absent absent "$(($(now) - BACKUP_DONE_AT))" "base backup only: writes after it are lost in every region"
 }
 
 # ── Main ────────────────────────────────────────────────────────────────────────

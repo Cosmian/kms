@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-#MISE description="Backup, wipe, restore and verify the database of every backend (sqlite online backup, PostgreSQL base backup + WAL PITR, PostgreSQL with pgBackRest, MySQL dump + binlog PITR, 2-node Galera XtraBackup), with measured RPO/RTO"
+#MISE description="Backup, wipe, restore and verify the database of every backend (sqlite online backup, PostgreSQL base backup + WAL PITR, PostgreSQL with pgBackRest, MySQL dump + binlog PITR, 2-node Galera XtraBackup, 2-region Spock), with measured RPO/RTO"
 #USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="fips" {
 #USAGE   choices "fips" "non-fips"
 #USAGE }
 #USAGE flag "-b --backend <backend>" env="BACKEND" help="Database backend" default="all" {
-#USAGE   choices "sqlite" "postgresql" "pgbackrest" "mysql" "galera" "all"
+#USAGE   choices "sqlite" "postgresql" "pgbackrest" "mysql" "galera" "spock" "all"
 #USAGE }
 #USAGE flag "--kms <path>" env="KMS_BIN" help="Server binary (default: cargo-built branch server)"
 #USAGE flag "--ckms <path>" env="CKMS_BIN" help="ckms binary (default: cargo-built branch ckms)"
@@ -21,11 +21,11 @@ REPO_ROOT="$(get_repo_root "${MISE_CONFIG_ROOT}")"
 SCRIPT="${REPO_ROOT}/.mise/scripts/test/db/run_db_backup_restore.sh"
 
 case "${usage_backend:-all}" in
-  all) backends=(sqlite postgresql pgbackrest mysql galera) ;;
+  all) backends=(sqlite postgresql pgbackrest mysql galera spock) ;;
   *) backends=("${usage_backend}") ;;
 esac
 if [ "${usage_backend:-all}" != sqlite ] && ! docker_ready; then
-  skip_test "Docker is not running: the PostgreSQL, pgBackRest, MySQL and Galera backup/restore tests need it."
+  skip_test "Docker is not running: the PostgreSQL, pgBackRest, MySQL, Galera and Spock backup/restore tests need it."
 fi
 
 kms="${usage_kms:-}"

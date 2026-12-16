@@ -389,7 +389,13 @@ class ComposeAttribution(unittest.TestCase):
         self.assertEqual(self.units(one), {'db:mariadb'})
         two = one.replace('\nvolumes:', '  pgedge-1:\n    image: e:1\n\nvolumes:')
         self.assertEqual(
-            self.units(two), {'db:mariadb', 'db:pgedge', 'db:multi-region-guards'}
+            self.units(two),
+            {
+                'db:mariadb',
+                'db:pgedge',
+                'db:multi-region-guards',
+                'db:backup-restore',
+            },
         )
 
     def test_unattributable_change_is_none(self) -> None:
