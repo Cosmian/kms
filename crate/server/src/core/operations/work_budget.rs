@@ -4,7 +4,8 @@
 //! items free to pin the blocking pool for hours. Each [`process_message`](super::message) call
 //! therefore shares one budget between its items, and all CPU-heavy tasks of the process share
 //! a pool of permits sized to the available cores, so a few concurrent requests queue instead
-//! of saturating every core.
+//! of saturating every core. Cheap work skips the pool and a wait for a permit is bounded, so a
+//! few long jobs cannot starve everything else.
 
 use std::{
     num::NonZeroUsize,
@@ -12,6 +13,7 @@ use std::{
         Arc, LazyLock,
         atomic::{AtomicU64, Ordering},
     },
+    time::Duration,
 };
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::ErrorReason;
@@ -25,6 +27,15 @@ use crate::{error::KmsError, result::KResult};
 /// message always runs, whatever its cost, so a single maximal item stays possible; it just
 /// leaves nothing for the following ones.
 pub(crate) const MAX_REQUEST_WORK: u64 = 300_000_000;
+
+/// Work up to which a job runs without a CPU permit (about 0.3 s of one core; an RSA-2048 key
+/// pair costs 0.35 M). An EC key pair or a 1000-iteration PBKDF2 must not queue behind an
+/// RSA-16384 key generation that holds every permit for minutes. It is still charged to the
+/// request budget.
+const LIGHT_WORK: u64 = 1_000_000;
+
+/// Longest wait for a CPU permit before the request is refused as busy.
+const CPU_WAIT: Duration = Duration::from_secs(30);
 
 /// Remaining work of the request message being processed.
 pub(crate) type RequestBudget = Arc<AtomicU64>;
@@ -85,19 +96,42 @@ pub(crate) const fn rsa_keygen_cost(bits: u64) -> u64 {
     bits.saturating_pow(4) / 50_000_000
 }
 
-/// Charges `cost` to the request budget, waits for a CPU permit and runs `work` on the blocking
-/// pool. The permit is held until `work` returns, even if the caller is dropped meanwhile,
-/// because a running blocking task cannot be cancelled.
+/// Charges `cost` to the request budget, waits (at most [`CPU_WAIT`]) for a CPU permit unless
+/// the work is light, and runs `work` on the blocking pool. The permit is held until `work`
+/// returns, even if the caller is dropped meanwhile, because a running blocking task cannot be
+/// cancelled.
 pub(crate) async fn run_cpu_heavy<T: Send + 'static>(
     what: &'static str,
     cost: u64,
     work: impl FnOnce() -> KResult<T> + Send + 'static,
 ) -> KResult<T> {
+    run_on_pool(&CPU_PERMITS, CPU_WAIT, what, cost, work).await
+}
+
+async fn run_on_pool<T: Send + 'static>(
+    pool: &Arc<Semaphore>,
+    wait: Duration,
+    what: &'static str,
+    cost: u64,
+    work: impl FnOnce() -> KResult<T> + Send + 'static,
+) -> KResult<T> {
     charge(cost)?;
-    let permit = Arc::clone(&CPU_PERMITS)
-        .acquire_owned()
-        .await
-        .map_err(|e| KmsError::Default(format!("{what}: CPU limiter closed: {e}")))?;
+    let permit = if cost <= LIGHT_WORK {
+        None
+    } else {
+        let acquired = tokio::time::timeout(wait, Arc::clone(pool).acquire_owned())
+            .await
+            .map_err(|elapsed| {
+                KmsError::Kmip21Error(
+                    ErrorReason::Server_Limit_Exceeded,
+                    format!(
+                        "{what}: the server is busy with other CPU-heavy requests ({elapsed}), \
+                         retry later"
+                    ),
+                )
+            })?;
+        Some(acquired.map_err(|e| KmsError::Default(format!("{what}: CPU limiter closed: {e}")))?)
+    };
     tokio::task::spawn_blocking(move || {
         let result = work();
         drop(permit);
@@ -132,6 +166,37 @@ mod tests {
             run_cpu_heavy("rest", 4, || Ok(())).await
         })
         .await
+    }
+
+    /// A heavy job waits for a permit and is refused as busy after `wait`; a light job and a
+    /// job once the permit is back run immediately.
+    #[tokio::test]
+    async fn heavy_work_waits_for_a_permit_but_light_work_does_not() -> KResult<()> {
+        let pool = Arc::new(Semaphore::new(1));
+        let held = Arc::clone(&pool)
+            .acquire_owned()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let wait = Duration::from_millis(50);
+
+        run_on_pool(&pool, wait, "light", LIGHT_WORK, || Ok(())).await?;
+        let busy = run_on_pool(&pool, wait, "heavy", LIGHT_WORK + 1, || Ok(())).await;
+        assert!(
+            matches!(
+                busy,
+                Err(KmsError::Kmip21Error(ErrorReason::Server_Limit_Exceeded, _))
+            ),
+            "{busy:?}"
+        );
+
+        drop(held);
+        run_on_pool(&pool, wait, "heavy", LIGHT_WORK + 1, || Ok(())).await?;
+        assert_eq!(
+            pool.available_permits(),
+            1,
+            "the permit is returned after the job"
+        );
+        Ok(())
     }
 
     #[tokio::test]

@@ -13,7 +13,7 @@ use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::elliptic_
 use cosmian_kms_server_database::reexport::{cosmian_kms_crypto::crypto::{
     elliptic_curves::operation::{
         EcKeySpec, create_approved_ecc_key_pair, create_ed25519_key_pair, create_ed448_key_pair
-    }, rsa::operation::create_rsa_key_pair, KeyPair, KeyPairIdentity
+    }, rsa::operation::{MAX_RSA_MODULUS_LENGTH, create_rsa_key_pair}, KeyPair, KeyPairIdentity
 }};
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::{ cosmian_kms_crypto::crypto::{
@@ -630,7 +630,12 @@ fn key_pair_cost(request: &CreateKeyPair) -> u64 {
         .filter_map(|a| a.cryptographic_length)
         .max()
         .unwrap_or(0);
-    rsa_keygen_cost(u64::try_from(bits).unwrap_or(0))
+    // An unsupported size is refused at once by `create_rsa_key_pair`: it must not use up the
+    // budget of the request (or wait for a CPU permit).
+    u64::try_from(bits)
+        .ok()
+        .filter(|bits| *bits <= u64::from(MAX_RSA_MODULUS_LENGTH))
+        .map_or(0, rsa_keygen_cost)
 }
 
 /// Runs [`generate_key_pair`] on the blocking pool: RSA prime search (up to

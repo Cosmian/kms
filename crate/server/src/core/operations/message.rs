@@ -2359,11 +2359,10 @@ mod batch_tests {
             .collect()
     }
 
-    /// The first costly item of a message runs whatever its cost, and spends the whole CPU
-    /// budget: the following costly items of the same message are refused. The modulus is above
-    /// the maximum so the item itself fails fast, after being charged.
+    /// An unsupported RSA modulus is refused at once and costs nothing: it must not use up the
+    /// CPU budget of the message and make the following (valid) items fail as "too costly".
     #[tokio::test]
-    async fn costly_items_after_the_cpu_budget_is_spent_are_refused() -> KResult<()> {
+    async fn refused_rsa_sizes_do_not_spend_the_cpu_budget() -> KResult<()> {
         let oversized_rsa = || {
             Operation::CreateKeyPair(Box::new(CreateKeyPair {
                 common_attributes: Some(Attributes {
@@ -2375,19 +2374,11 @@ mod batch_tests {
             }))
         };
         let results = run_continuing(vec![oversized_rsa(), oversized_rsa()]).await?;
-        assert_eq!(
-            results,
-            vec![
-                (
-                    ResultStatusEnumeration::OperationFailed,
-                    Some(ErrorReason::Cryptographic_Failure)
-                ),
-                (
-                    ResultStatusEnumeration::OperationFailed,
-                    Some(ErrorReason::Server_Limit_Exceeded)
-                ),
-            ]
+        let refused = (
+            ResultStatusEnumeration::OperationFailed,
+            Some(ErrorReason::Cryptographic_Failure),
         );
+        assert_eq!(results, vec![refused, refused]);
         Ok(())
     }
 
