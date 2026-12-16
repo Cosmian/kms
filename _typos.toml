@@ -12,7 +12,7 @@ vas = "vas"
 passin = "passin"
 typ = "typ"
 TOI = "TOI"
-# Recovery Time Objective (backup and restore documentation)
+# Recovery Time Objective, Incremental State Transfer (backup and restore documentation)
 RTO = "RTO"
 IST = "IST"
 # Dell SADE (Unity log c4_sade_sm.log)
