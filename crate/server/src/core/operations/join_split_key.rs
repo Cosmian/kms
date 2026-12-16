@@ -212,7 +212,6 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
     // the stored bytes are AES-KW (RFC 5649) wrapped — retrieve the wrapping key from
     // the DB and unwrap before feeding the plaintext bytes into the reconstruction.
     let mut raw_shares: Vec<Zeroizing<Vec<u8>>> = Vec::with_capacity(owms.len());
-    let mut part_ids_in_order: Vec<i32> = Vec::with_capacity(owms.len());
     for owm in &owms {
         // Shares are stored wrapped by the server key encryption key when one is configured.
         let share_object = kms.get_unwrapped(owm.id(), owm.object(), user).await?;
@@ -261,7 +260,6 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
                 _ => Zeroizing::new(stored_bytes),
             };
 
-            part_ids_in_order.push(sk.key_part_identifier);
             raw_shares.push(share_bytes);
         }
     }
@@ -269,41 +267,26 @@ pub(crate) async fn retrieve_and_reconstruct_shares(
     let secret: Zeroizing<Vec<u8>> = match method {
         SplitKeyMethod::XOR => cosmian_kms_crypto::crypto::split_key::xor_join(&raw_shares)
             .map_err(|e| KmsError::InvalidRequest(format!("reconstruction error: {e}")))?,
-        SplitKeyMethod::PolynomialSharingGf28 => {
-            // The Key Part Identifier is the Shamir abscissa (checked above to be in 1..=255).
-            let labelled = part_ids_in_order
-                .iter()
-                .zip(raw_shares)
-                .map(|(id, share)| {
-                    u8::try_from(*id).map(|x| (x, share)).map_err(|e| {
-                        KmsError::InvalidRequest(format!("invalid key_part_identifier: {e}"))
-                    })
-                })
-                .collect::<KResult<Vec<_>>>()?;
-            let threshold = u32::try_from(threshold).map_err(|e| {
-                KmsError::InvalidRequest(format!("invalid split_key_threshold: {e}"))
-            })?;
-            cosmian_kms_crypto::crypto::split_key::shamir_join(threshold, &labelled).map_err(
-                |e| {
-                    if matches!(
-                        e,
-                        cosmian_kms_crypto::crypto::split_key::SplitKeyError::InconsistentShares(_)
-                    ) {
-                        tracing::error!(
-                            target: "audit",
-                            user = %user,
-                            shares = ?share_uid_strings,
-                            "JoinSplitKey: inconsistent Shamir share rejected: {e}",
-                        );
-                    }
-                    KmsError::InvalidRequest(format!("reconstruction error: {e}"))
-                },
-            )?
+        SplitKeyMethod::PolynomialSharingPrimeField => {
+            cosmian_kms_crypto::crypto::split_key::shamir_join(&raw_shares).map_err(|e| {
+                if matches!(
+                    e,
+                    cosmian_kms_crypto::crypto::split_key::SplitKeyError::InconsistentShares(_)
+                ) {
+                    tracing::error!(
+                        target: "audit",
+                        user = %user,
+                        shares = ?share_uid_strings,
+                        "JoinSplitKey: inconsistent Shamir share rejected: {e}",
+                    );
+                }
+                KmsError::InvalidRequest(format!("reconstruction error: {e}"))
+            })?
         }
-        SplitKeyMethod::PolynomialSharingGf216 | SplitKeyMethod::PolynomialSharingPrimeField => {
+        SplitKeyMethod::PolynomialSharingGf28 | SplitKeyMethod::PolynomialSharingGf216 => {
             kms_bail!(KmsError::NotSupported(format!(
                 "JoinSplitKey: split_key_method {method:?} is not supported; shares were \
-                 created with XOR or PolynomialSharingGf28."
+                 created with XOR or PolynomialSharingPrimeField."
             )));
         }
     };

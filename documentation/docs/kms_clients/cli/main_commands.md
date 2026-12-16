@@ -5617,7 +5617,7 @@ Split an existing symmetric key into multiple shares (split knowledge).
 
 `--threshold [-t] <THRESHOLD>` Number of shares (M, 2 <= M <= N) required to reconstruct the key. Defaults to `--total-parts` (all shares required)
 
-`--method [-m] <METHOD>` The splitting method. Accepted values: `xor` (n-of-n, all shares required) and `polynomial-gf28` (Shamir M-of-N, alias `shamir`). Defaults to `xor`, or to `polynomial-gf28` when `--threshold` is below `--total-parts`
+`--method [-m] <METHOD>` The splitting method. Accepted values: `xor` (n-of-n, all shares required) and `polynomial-prime-field` (Shamir M-of-N, alias `shamir`). Defaults to `xor`, or to `polynomial-prime-field` when `--threshold` is below `--total-parts`
 
 Possible values:  `"xor"` [default: `"xor"`]
 

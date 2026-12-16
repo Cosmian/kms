@@ -2479,7 +2479,7 @@ async fn test_global_ceremony_non_candidate_split_is_ordinary() -> KResult<()> {
     Ok(())
 }
 
-// ─── Shamir M-of-N (PolynomialSharingGf28) ───────────────────────────────────
+// ─── Shamir M-of-N (PolynomialSharingPrimeField) ─────────────────────────────
 
 /// Split `key_uid` 2-of-3 with Shamir sharing; return share UIDs.
 async fn split_key_shamir(kms: &KMS, owner: &str, key_uid: &str) -> KResult<Vec<String>> {
@@ -2488,7 +2488,7 @@ async fn split_key_shamir(kms: &KMS, owner: &str, key_uid: &str) -> KResult<Vec<
         unique_identifier: Some(UniqueIdentifier::TextString(key_uid.to_owned())),
         split_key_parts: 3,
         split_key_threshold: 2,
-        split_key_method: SplitKeyMethod::PolynomialSharingGf28,
+        split_key_method: SplitKeyMethod::PolynomialSharingPrimeField,
         prime_field_size: None,
         attributes: None,
         protection_storage_masks: None,

@@ -1,21 +1,33 @@
 //! Cryptographic primitives for key splitting.
 //!
-//! Two information-theoretically secure schemes (any set of shares below the threshold
-//! reveals zero information about the secret):
-//!
 //! - **XOR** *n*-of-*n* ([`xor_split`] / [`xor_join`]): every share is required.
 //!   Each share is a raw byte vector of the same length as the secret and
-//!   `secret = share_0 XOR share_1 XOR ... XOR share_{n-1}`.
-//! - **Shamir** *M*-of-*N* over GF(2^8) ([`shamir_split`] / [`shamir_join`], KMIP
-//!   `PolynomialSharingGF2^8`): any *M* of the *N* shares rebuild the secret. Every secret
-//!   byte is the constant term of its own random degree-(*M*-1) polynomial over GF(2^8)
-//!   (AES field, reduction polynomial `x^8 + x^4 + x^3 + x + 1`); share *i* (1-based, the
-//!   KMIP Key Part Identifier) is the vector of the polynomials evaluated at `x = i`.
-//!   Shares have the length of the secret; the abscissa is not stored in the share.
+//!   `secret = share_0 XOR share_1 XOR ... XOR share_{n-1}`. Any set of shares below *n*
+//!   reveals zero information about the secret.
+//! - **Shamir** *M*-of-*N* ([`shamir_split`] / [`shamir_join`], KMIP
+//!   `PolynomialSharingPrimeField`): any *M* of the *N* shares rebuild the secret.
+//!   Sharing is done by `cosmian_crypto_core` over the P-256 scalar field: the shared value is
+//!   SHA3-256 of the polynomial constant term, used as an AES-256 key-wrapping key (RFC 5649)
+//!   for the actual secret. Every share carries the wrapped secret, so below *M* shares the
+//!   secret stays protected by AES-256, and any corrupted or mixed share is detected at join.
 
+use std::{collections::BTreeMap, num::NonZeroUsize};
+
+use cosmian_crypto_base::{
+    CsRng,
+    bytes_ser_de::{Deserializer, Serializer},
+};
+use cosmian_crypto_core_v12::{
+    reexport::rand_core::SeedableRng,
+    shamir::{ShamirSecretSharing, ShamirShare},
+};
+use cosmian_openssl_provider::{hash::Sha3_256, p256::P256Scalar};
 use zeroize::Zeroizing;
 
-use crate::crypto::KmsRng;
+use crate::crypto::{
+    KmsRng,
+    symmetric::rfc5649::{rfc5649_unwrap, rfc5649_wrap},
+};
 
 // ─── Public API ─────────────────────────────────────────────────────────────
 
@@ -106,65 +118,35 @@ pub fn xor_join(shares: &[Zeroizing<Vec<u8>>]) -> Result<Zeroizing<Vec<u8>>, Spl
     Ok(secret)
 }
 
-// ─── Shamir M-of-N over GF(2^8) ─────────────────────────────────────────────
+// ─── Shamir M-of-N over the P-256 scalar field ──────────────────────────────
 
-/// Multiply in GF(2^8) modulo `x^8 + x^4 + x^3 + x + 1` (0x11B), without secret-dependent
-/// branches or table lookups (constant time).
-const fn gf_mul(mut a: u8, mut b: u8) -> u8 {
-    let mut product = 0_u8;
-    let mut i = 0;
-    while i < 8 {
-        product ^= a & 0_u8.wrapping_sub(b & 1);
-        a = (a << 1) ^ (0x1B & 0_u8.wrapping_sub(a >> 7));
-        b >>= 1;
-        i += 1;
-    }
-    product
-}
+type Sss = ShamirSecretSharing<32, P256Scalar, Sha3_256>;
 
-/// Multiplicative inverse in GF(2^8), `a^254` (the inverse of 0 is 0).
-const fn gf_inv(a: u8) -> u8 {
-    let a2 = gf_mul(a, a);
-    let a3 = gf_mul(a2, a);
-    let a6 = gf_mul(a3, a3);
-    let a12 = gf_mul(a6, a6);
-    let a15 = gf_mul(a12, a3);
-    let a30 = gf_mul(a15, a15);
-    let a60 = gf_mul(a30, a30);
-    let a120 = gf_mul(a60, a60);
-    let a240 = gf_mul(a120, a120);
-    let a14 = gf_mul(a12, a2);
-    gf_mul(a240, a14)
-}
+/// Order of the P-256 group (the prime of the scalar field Shamir sharing works in), big-endian.
+/// Reported as the KMIP `Prime Field Size` of Shamir shares.
+pub const P256_ORDER_BE: [u8; 32] = [
+    0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xBC, 0xE6, 0xFA, 0xAD, 0xA7, 0x17, 0x9E, 0x84, 0xF3, 0xB9, 0xCA, 0xC2, 0xFC, 0x63, 0x25, 0x51,
+];
 
-/// Upper bound on `shares x threshold x secret length`, the number of GF(2^8) products of a
-/// split or join: it bounds the CPU a request can consume. A 255-of-255 split is limited to
-/// 258-byte secrets; a 32-byte key never reaches the limit.
-pub const MAX_SHAMIR_WORK: usize = 1 << 24;
-
-fn check_shamir_work(shares: usize, threshold: u32, len: usize) -> Result<(), SplitKeyError> {
-    let work = shares
-        .saturating_mul(usize::try_from(threshold).unwrap_or(usize::MAX))
-        .saturating_mul(len);
-    if work > MAX_SHAMIR_WORK {
-        return Err(SplitKeyError::TooExpensive(work));
-    }
-    Ok(())
+fn shamir_err(e: impl std::fmt::Display) -> SplitKeyError {
+    SplitKeyError::Shamir(e.to_string())
 }
 
 /// Split `secret` into `total_parts` Shamir shares, any `threshold` of which rebuild it.
 ///
-/// Share `i` (0-based position in the returned vector) belongs to the abscissa `x = i + 1`,
-/// i.e. KMIP Key Part Identifier `i + 1`; shares must be re-labelled that way for
-/// [`shamir_join`]. Each share has the length of `secret`.
+/// A fresh AES-256 key-wrapping key is shared with `cosmian_crypto_core` Shamir sharing; the
+/// secret is RFC 5649-wrapped under it and the wrapped secret is stored in every share.
+/// Share *i* (1-based, the KMIP Key Part Identifier) is `serialize(Shamir share) ||
+/// serialize(wrapped secret)`.
 ///
 /// # Cryptographic requirement
-/// The random polynomial coefficients are drawn from [`KmsRng`] (fail-closed).
+/// The sharing RNG is seeded from [`KmsRng`] (fail-closed). Taking a `&KmsRng` rather than a
+/// generic RNG makes this a compile-time guarantee.
 ///
 /// # Errors
-/// Returns [`SplitKeyError`] if `secret` is empty, `threshold < 2`,
-/// `total_parts < threshold`, `total_parts > 255`, `total_parts * threshold * secret.len()`
-/// exceeds [`MAX_SHAMIR_WORK`], or the RNG fails.
+/// Returns [`SplitKeyError`] if `secret` is empty, `2 <= threshold <= total_parts <= 255` does
+/// not hold, or the RNG, sharing or wrapping fails.
 pub fn shamir_split(
     secret: &[u8],
     threshold: u32,
@@ -174,117 +156,110 @@ pub fn shamir_split(
     if secret.is_empty() {
         return Err(SplitKeyError::EmptySecret);
     }
-    let parts = u8::try_from(total_parts)
-        .map_err(|_e| SplitKeyError::InvalidThreshold(threshold, total_parts))?;
-    if threshold < 2 || total_parts < threshold {
+    if !(2..=total_parts).contains(&threshold) || total_parts > 255 {
         return Err(SplitKeyError::InvalidThreshold(threshold, total_parts));
     }
-    check_shamir_work(usize::from(parts), threshold, secret.len())?;
-    let degree = usize::try_from(threshold - 1)
-        .map_err(|_e| SplitKeyError::InvalidThreshold(threshold, total_parts))?;
-    // Coefficients of x^1..x^degree for every secret byte, laid out coefficient-major.
-    let mut coefficients = Zeroizing::new(vec![0_u8; degree * secret.len()]);
-    rng.fill_bytes(&mut coefficients)
+    let to_nz = |v: u32| {
+        usize::try_from(v)
+            .ok()
+            .and_then(NonZeroUsize::new)
+            .ok_or(SplitKeyError::InvalidThreshold(threshold, total_parts))
+    };
+
+    // `P256Scalar::random` draws every polynomial coefficient from this generator, so all
+    // sharing entropy descends from `KmsRng`.
+    let mut seed = Zeroizing::new([0_u8; 32]);
+    rng.fill_bytes(&mut seed[..])
         .map_err(|e| SplitKeyError::Rng(e.to_string()))?;
-    Ok(shamir_evaluate(secret, &coefficients, parts))
-}
+    let mut csrng = CsRng::from_seed(*seed);
 
-/// Evaluate, for `x = 1..=total_parts`, the polynomials whose constant terms are `secret`
-/// and whose higher coefficients are `coefficients` (Horner, constant time).
-fn shamir_evaluate(secret: &[u8], coefficients: &[u8], total_parts: u8) -> Vec<Zeroizing<Vec<u8>>> {
-    let len = secret.len();
-    (1..=total_parts)
-        .map(|x| {
-            let mut share = Zeroizing::new(secret.to_vec());
-            // Horner: ((c_d * x + c_{d-1}) * x + ... + c_1) * x + c_0.
-            for (pos, y) in share.iter_mut().enumerate() {
-                let mut acc = 0_u8;
-                for chunk in coefficients.chunks(len).rev() {
-                    acc = gf_mul(acc ^ chunk.get(pos).copied().unwrap_or(0), x);
-                }
-                *y ^= acc;
-            }
-            share
+    let (kek, shares) =
+        Sss::split(&mut csrng, to_nz(threshold)?, to_nz(total_parts)?).map_err(shamir_err)?;
+    let wrapped = rfc5649_wrap(secret, &kek[..]).map_err(shamir_err)?;
+
+    shares
+        .iter()
+        .map(|share| {
+            let mut ser = Serializer::new();
+            ser.write(share).map_err(shamir_err)?;
+            ser.write_vec(&wrapped).map_err(shamir_err)?;
+            Ok(ser.finalize())
         })
         .collect()
 }
 
-/// Lagrange coefficients, for the given distinct abscissae, that evaluate the interpolated
-/// polynomial at `at`. The abscissae are public, so the inversion need not be hidden.
-fn lagrange_coefficients(xs: &[u8], at: u8) -> Vec<u8> {
-    xs.iter()
-        .enumerate()
-        .map(|(i, &xi)| {
-            xs.iter()
-                .enumerate()
-                .filter(|(j, _)| *j != i)
-                .fold(1_u8, |acc, (_, &xj)| {
-                    gf_mul(acc, gf_mul(at ^ xj, gf_inv(xi ^ xj)))
-                })
-        })
-        .collect()
-}
-
-/// Interpolate the polynomials through `shares` and evaluate them at `at`.
-fn interpolate(xs: &[u8], shares: &[&Zeroizing<Vec<u8>>], at: u8) -> Zeroizing<Vec<u8>> {
-    let lambdas = lagrange_coefficients(xs, at);
-    let mut out = Zeroizing::new(vec![0_u8; shares.first().map_or(0, |s| s.len())]);
-    for (share, lambda) in shares.iter().zip(lambdas) {
-        for (o, y) in out.iter_mut().zip(share.iter()) {
-            *o ^= gf_mul(lambda, *y);
-        }
-    }
-    out
-}
-
-/// Reconstruct the secret from at least `threshold` Shamir shares.
+/// Reconstruct the secret from Shamir shares produced by [`shamir_split`].
 ///
-/// Each element of `shares` is `(key_part_identifier, share_bytes)`, the identifier being the
-/// 1-based abscissa given by [`shamir_split`]. The first `threshold` shares define the
-/// polynomials; every additional share must lie on them, otherwise
-/// [`SplitKeyError::InconsistentShares`] is returned — this detects a corrupted or forged
-/// share whenever more than `threshold` shares are supplied. With exactly `threshold`
-/// shares Shamir sharing has no redundancy, so a tampered share yields a wrong secret
-/// without error.
+/// The threshold is read from the shares. RFC 5649 unwrapping authenticates the rebuilt
+/// key-wrapping key, so a corrupted share among the first `threshold` ones is reported as an
+/// error rather than yielding a wrong secret, and every surplus share is checked against the
+/// key as well.
 ///
 /// # Errors
-/// Returns [`SplitKeyError`] if fewer than `threshold` shares are given, an identifier is
-/// 0 or repeated, share lengths differ, or the extra shares are inconsistent.
-pub fn shamir_join(
-    threshold: u32,
-    shares: &[(u8, Zeroizing<Vec<u8>>)],
-) -> Result<Zeroizing<Vec<u8>>, SplitKeyError> {
-    let needed = usize::try_from(threshold).unwrap_or(usize::MAX);
-    if threshold < 2 {
-        return Err(SplitKeyError::InvalidThreshold(threshold, threshold));
+/// Returns [`SplitKeyError`] if no share is given, a share is malformed, shares come from
+/// different splits or repeat an index, there are fewer shares than the threshold, or the
+/// rebuilt key-wrapping key does not unwrap the secret.
+pub fn shamir_join(shares: &[Zeroizing<Vec<u8>>]) -> Result<Zeroizing<Vec<u8>>, SplitKeyError> {
+    if shares.is_empty() {
+        return Err(SplitKeyError::NoShares);
     }
-    if shares.len() < needed {
-        return Err(SplitKeyError::NotEnoughShares(threshold, shares.len()));
-    }
-    let len = shares.first().map_or(0, |(_, s)| s.len());
-    if len == 0 {
-        return Err(SplitKeyError::EmptySecret);
-    }
-    check_shamir_work(shares.len(), threshold, len)?;
-    for (i, (x, share)) in shares.iter().enumerate() {
-        if *x == 0 || shares.iter().take(i).any(|(other, _)| other == x) {
-            return Err(SplitKeyError::InvalidShareIdentifier(*x));
-        }
-        if share.len() != len {
-            return Err(SplitKeyError::InconsistentShareLength);
-        }
-    }
+    let inconsistent = |msg: &str| SplitKeyError::InconsistentShares(msg.to_owned());
 
-    let (base, extra) = shares.split_at(needed);
-    let xs: Vec<u8> = base.iter().map(|(x, _)| *x).collect();
-    let ys: Vec<&Zeroizing<Vec<u8>>> = base.iter().map(|(_, s)| s).collect();
-    for (x, share) in extra {
-        let expected = interpolate(&xs, &ys, *x);
-        if !openssl::memcmp::eq(&expected, share) {
-            return Err(SplitKeyError::InconsistentShares(*x));
+    let mut by_index: BTreeMap<NonZeroUsize, ShamirShare<P256Scalar>> = BTreeMap::new();
+    let mut common: Option<(NonZeroUsize, Vec<u8>)> = None;
+    for bytes in shares {
+        let mut de = Deserializer::new(bytes);
+        let share: ShamirShare<P256Scalar> = de
+            .read()
+            .map_err(|e| SplitKeyError::InconsistentShares(format!("malformed share: {e}")))?;
+        let wrapped = de
+            .read_vec()
+            .map_err(|e| SplitKeyError::InconsistentShares(format!("malformed share: {e}")))?;
+        if !de.value().is_empty() {
+            return Err(inconsistent("malformed share: trailing bytes"));
+        }
+        match &common {
+            None => common = Some((share.threshold(), wrapped)),
+            Some((threshold, first_wrapped)) => {
+                if *threshold != share.threshold() || *first_wrapped != wrapped {
+                    return Err(inconsistent("shares come from different splits"));
+                }
+            }
+        }
+        let index = share.index();
+        if by_index.insert(index, share).is_some() {
+            return Err(SplitKeyError::InconsistentShares(format!(
+                "duplicate share index {index}"
+            )));
         }
     }
-    Ok(interpolate(&xs, &ys, 0))
+    let (threshold, wrapped) = common.ok_or(SplitKeyError::NoShares)?;
+
+    let kek = Sss::merge(&by_index).map_err(shamir_err)?;
+    let secret = rfc5649_unwrap(&wrapped, &kek[..]).map_err(|_e| {
+        inconsistent("shares do not reconstruct the key-wrapping key: corrupted or mixed shares")
+    })?;
+
+    // `merge` only uses the first `threshold` shares: check every surplus share by rebuilding
+    // the key-wrapping key from it and the first `threshold - 1` shares; AES-KW authenticates it.
+    let ordered: Vec<&ShamirShare<P256Scalar>> = by_index.values().collect();
+    let base = ordered.len().min(threshold.get() - 1);
+    for surplus in ordered.iter().skip(threshold.get()) {
+        let subset: BTreeMap<_, _> = ordered
+            .iter()
+            .take(base)
+            .chain(std::iter::once(surplus))
+            .map(|share| (share.index(), (*share).clone()))
+            .collect();
+        let kek = Sss::merge(&subset).map_err(shamir_err)?;
+        rfc5649_unwrap(&wrapped, &kek[..]).map_err(|_e| {
+            SplitKeyError::InconsistentShares(format!(
+                "share {} is inconsistent with the other shares: corrupted or mixed shares",
+                surplus.index()
+            ))
+        })?;
+    }
+    Ok(secret)
 }
 
 // ─── Error type ─────────────────────────────────────────────────────────────
@@ -312,24 +287,13 @@ pub enum SplitKeyError {
     #[error("invalid Shamir parameters: threshold {0}, total parts {1}")]
     InvalidThreshold(u32, u32),
 
-    /// The share count x threshold x secret length product exceeds [`MAX_SHAMIR_WORK`].
-    #[error("Shamir work {0} (shares x threshold x length) exceeds the limit {MAX_SHAMIR_WORK}")]
-    TooExpensive(usize),
+    /// Shares are malformed, come from different splits, repeat an index, or are corrupted.
+    #[error("inconsistent shares: {0}")]
+    InconsistentShares(String),
 
-    /// Fewer shares than the threshold were provided.
-    #[error("{1} shares provided but the threshold is {0}")]
-    NotEnoughShares(u32, usize),
-
-    /// A share identifier is 0 or appears twice.
-    #[error("invalid or duplicate share identifier {0}")]
-    InvalidShareIdentifier(u8),
-
-    /// A share does not lie on the polynomial defined by the first `threshold` shares.
-    #[error(
-        "share {0} does not lie on the polynomial of the other shares: at least one share is \
-         corrupted or comes from another key"
-    )]
-    InconsistentShares(u8),
+    /// The Shamir sharing library or the key wrapping failed.
+    #[error("Shamir secret sharing error: {0}")]
+    Shamir(String),
 
     /// The random number generator failed to produce share material.
     #[error("RNG failure: {0}")]
@@ -413,123 +377,99 @@ mod tests {
         .unwrap_err();
     }
 
-    fn labelled(shares: Vec<Zeroizing<Vec<u8>>>) -> Vec<(u8, Zeroizing<Vec<u8>>)> {
-        (1_u8..=255).zip(shares).collect()
+    fn pick(shares: &[Zeroizing<Vec<u8>>], idx: &[usize]) -> Vec<Zeroizing<Vec<u8>>> {
+        idx.iter().map(|&i| shares[i].clone()).collect()
     }
 
     #[test]
-    fn test_gf_mul_fips197_vectors() {
-        // FIPS 197 §4.2 and §4.2.1
-        assert_eq!(gf_mul(0x57, 0x83), 0xC1);
-        assert_eq!(gf_mul(0x57, 0x13), 0xFE);
-        assert_eq!(gf_mul(0x53, 0xCA), 0x01);
-        assert_eq!(gf_inv(0x53), 0xCA);
-        assert_eq!(gf_inv(0), 0);
-        for a in 1..=255_u8 {
-            assert_eq!(gf_mul(a, gf_inv(a)), 1, "inverse of {a}");
-        }
-    }
-
-    #[test]
-    fn test_shamir_known_answer() {
-        // 2-of-3, f(x) = 0x2A + 0x57·x: f(1) = 0x7D, f(2) = 0x84, f(3) = 0xD3.
-        let shares = shamir_evaluate(&[0x2A], &[0x57], 3);
-        let got: Vec<u8> = shares.iter().map(|s| s[0]).collect();
-        assert_eq!(got, [0x7D, 0x84, 0xD3]);
-        for pair in [[0_usize, 1], [0, 2], [1, 2]] {
-            let subset: Vec<_> = pair
-                .iter()
-                .map(|&i| (u8::try_from(i + 1).unwrap(), shares[i].clone()))
-                .collect();
-            assert_eq!(&*shamir_join(2, &subset).unwrap(), &[0x2A]);
-        }
-    }
-
-    #[test]
-    fn test_shamir_any_m_of_n_reconstructs() {
-        let secret: Vec<u8> = (0..32).collect();
-        let (m, n) = (3_usize, 5_usize);
-        let shares = labelled(shamir_split(&secret, 3, 5, &KmsRng::new()).unwrap());
-        assert_eq!(shares.len(), n);
-        for a in 0..n {
-            for b in a + 1..n {
-                for c in b + 1..n {
-                    let subset = vec![shares[a].clone(), shares[b].clone(), shares[c].clone()];
-                    assert_eq!(subset.len(), m);
-                    assert_eq!(&*shamir_join(3, &subset).unwrap(), &secret);
-                }
+    fn test_shamir_any_2_of_3_reconstructs() {
+        for len in [1_usize, 32, 8192] {
+            let secret = vec![0xA5_u8; len];
+            let shares = shamir_split(&secret, 2, 3, &KmsRng::new()).unwrap();
+            assert_eq!(shares.len(), 3);
+            for subset in [[0, 1], [0, 2], [1, 2], [2, 0]] {
+                let rec = shamir_join(&pick(&shares, &subset)).unwrap();
+                assert_eq!(&*rec, secret.as_slice());
             }
+            // Surplus share is accepted.
+            assert_eq!(&*shamir_join(&shares).unwrap(), secret.as_slice());
         }
-        // More than M shares, in any order, also works.
-        let mut all = shares;
-        all.reverse();
-        assert_eq!(&*shamir_join(3, &all).unwrap(), &secret);
     }
 
     #[test]
-    fn test_shamir_255_parts_and_long_secret() {
-        let secret = vec![0xA5_u8; 1000];
-        let shares = labelled(shamir_split(&secret, 2, 255, &KmsRng::new()).unwrap());
-        assert_eq!(shares.len(), 255);
-        let subset = vec![shares[0].clone(), shares[254].clone()];
-        assert_eq!(&*shamir_join(2, &subset).unwrap(), &secret);
+    fn test_shamir_fewer_than_threshold_fails() {
+        let shares = shamir_split(&[7_u8; 32], 2, 3, &KmsRng::new()).unwrap();
+        assert!(matches!(
+            shamir_join(&pick(&shares, &[1])),
+            Err(SplitKeyError::Shamir(_))
+        ));
+        assert!(matches!(shamir_join(&[]), Err(SplitKeyError::NoShares)));
     }
 
     #[test]
-    fn test_shamir_work_limit() {
+    fn test_shamir_mixed_splits_fail() {
         let rng = KmsRng::new();
-        let big = vec![0_u8; 8192];
+        let a = shamir_split(&[1_u8; 32], 2, 3, &rng).unwrap();
+        let b = shamir_split(&[1_u8; 32], 2, 3, &rng).unwrap();
+        let mixed = vec![a[0].clone(), a[1].clone(), b[2].clone()];
         assert!(matches!(
-            shamir_split(&big, 128, 255, &rng),
-            Err(SplitKeyError::TooExpensive(_))
+            shamir_join(&mixed),
+            Err(SplitKeyError::InconsistentShares(_))
         ));
-        let shares = vec![(1_u8, Zeroizing::new(big)); 200];
-        assert!(matches!(
-            shamir_join(100, &shares),
-            Err(SplitKeyError::TooExpensive(_))
-        ));
-        // 258 bytes x 255 x 255 is just under the limit, 259 just over.
-        shamir_split(&vec![1_u8; 258], 255, 255, &rng).unwrap();
-        shamir_split(&vec![1_u8; 259], 255, 255, &rng).unwrap_err();
     }
 
     #[test]
-    fn test_shamir_fewer_than_m_rejected() {
-        let secret = vec![0x11_u8; 16];
-        let shares = labelled(shamir_split(&secret, 3, 5, &KmsRng::new()).unwrap());
-        assert!(matches!(
-            shamir_join(3, &shares[..2]),
-            Err(SplitKeyError::NotEnoughShares(3, 2))
-        ));
-        // Interpolating M-1 shares as if the threshold were M-1 gives a wrong secret.
-        assert_ne!(&*shamir_join(2, &shares[..2]).unwrap(), &secret);
+    fn test_shamir_corrupted_scalar_detected() {
+        let secret = [9_u8; 32];
+        let shares = shamir_split(&secret, 2, 3, &KmsRng::new()).unwrap();
+        // share = index | threshold | scalar | len-prefixed wrapped secret (32 + 8 bytes).
+        let mut bad = shares[0].clone();
+        let pos = bad.len() - 1 - 40 - 1;
+        bad[pos] ^= 0x01;
+        let res = shamir_join(&[bad, shares[1].clone()]);
+        assert!(matches!(res, Err(SplitKeyError::InconsistentShares(_))));
     }
 
     #[test]
-    fn test_shamir_tamper_detected_with_surplus_share() {
-        let secret = vec![0x42_u8; 24];
-        let mut shares = labelled(shamir_split(&secret, 2, 4, &KmsRng::new()).unwrap());
-        shares[3].1[5] ^= 0x01;
+    fn test_shamir_corrupted_surplus_share_detected() {
+        let secret = [5_u8; 32];
+        let shares = shamir_split(&secret, 2, 3, &KmsRng::new()).unwrap();
+        let mut bad = shares[2].clone();
+        let pos = bad.len() - 1 - 40 - 1;
+        bad[pos] ^= 0x01;
+        let res = shamir_join(&[shares[0].clone(), shares[1].clone(), bad]);
+        assert!(matches!(res, Err(SplitKeyError::InconsistentShares(_))));
+    }
+
+    #[test]
+    fn test_shamir_duplicate_share_fails() {
+        let shares = shamir_split(&[3_u8; 16], 2, 3, &KmsRng::new()).unwrap();
+        let dup = vec![shares[0].clone(), shares[0].clone()];
         assert!(matches!(
-            shamir_join(2, &shares),
-            Err(SplitKeyError::InconsistentShares(4))
+            shamir_join(&dup),
+            Err(SplitKeyError::InconsistentShares(_))
         ));
-        // Exactly M shares: no redundancy, wrong secret but no error.
-        shares[0].1[0] ^= 0x01;
-        assert_ne!(&*shamir_join(2, &shares[..2]).unwrap(), &secret);
     }
 
     #[test]
     fn test_shamir_invalid_inputs() {
         let rng = KmsRng::new();
-        shamir_split(b"", 2, 3, &rng).unwrap_err();
-        shamir_split(b"k", 1, 3, &rng).unwrap_err();
-        shamir_split(b"k", 4, 3, &rng).unwrap_err();
-        shamir_split(b"k", 2, 256, &rng).unwrap_err();
-        let one = Zeroizing::new(vec![1_u8]);
-        shamir_join(2, &[(0, one.clone()), (1, one.clone())]).unwrap_err();
-        shamir_join(2, &[(1, one.clone()), (1, one.clone())]).unwrap_err();
-        shamir_join(2, &[(1, one.clone()), (2, Zeroizing::new(vec![1, 2]))]).unwrap_err();
-        shamir_join(1, &[(1, one)]).unwrap_err();
+        assert!(matches!(
+            shamir_split(b"key", 1, 3, &rng),
+            Err(SplitKeyError::InvalidThreshold(1, 3))
+        ));
+        assert!(matches!(
+            shamir_split(b"key", 4, 3, &rng),
+            Err(SplitKeyError::InvalidThreshold(4, 3))
+        ));
+        assert!(matches!(
+            shamir_split(b"key", 2, 256, &rng),
+            Err(SplitKeyError::InvalidThreshold(2, 256))
+        ));
+        assert!(matches!(
+            shamir_split(b"", 2, 3, &rng),
+            Err(SplitKeyError::EmptySecret)
+        ));
+        assert_eq!(shamir_split(b"key", 255, 255, &rng).unwrap().len(), 255);
     }
 }

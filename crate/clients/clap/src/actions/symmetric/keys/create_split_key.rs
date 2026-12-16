@@ -21,9 +21,9 @@ use crate::{
 ///
 /// The key is split into `--total-parts` (alias `--parts`) shares. With the default `xor`
 /// method all shares are required to reconstruct the key (n-of-n). With
-/// `--method polynomial-gf28` (Shamir sharing over GF(2^8)), any `--threshold` of the shares
-/// rebuild the key (M-of-N). Giving a `--threshold` below `--total-parts` selects
-/// `polynomial-gf28` when no `--method` is given.
+/// `--method polynomial-prime-field` (Shamir sharing over the P-256 scalar field), any
+/// `--threshold` of the shares rebuild the key (M-of-N). Giving a `--threshold` below
+/// `--total-parts` selects `polynomial-prime-field` when no `--method` is given.
 ///
 /// By default this is a **generic split**: all shares are owned by the calling user.
 ///
@@ -65,9 +65,9 @@ pub struct CreateSplitKeyAction {
     pub threshold: Option<i32>,
 
     /// The splitting method. Accepted values: `xor` (n-of-n, all shares required) and
-    /// `polynomial-gf28` (Shamir M-of-N, alias `shamir`). Defaults to `xor`, or to
-    /// `polynomial-gf28` when `--threshold` is below `--total-parts`.
-    #[clap(long, short = 'm')]
+    /// `polynomial-prime-field` (Shamir M-of-N, alias `shamir`). Defaults to `xor`, or to
+    /// `polynomial-prime-field` when `--threshold` is below `--total-parts`.
+    #[clap(long, short = 'm', ignore_case = true)]
     pub method: Option<SplitKeyMethodArg>,
 
     /// Stamp the `x-cosmian-crypto-officer-ceremony` vendor attribute on the key
@@ -83,28 +83,15 @@ pub struct CreateSplitKeyAction {
 #[derive(Clone, Debug, ValueEnum)]
 pub enum SplitKeyMethodArg {
     Xor,
-    PolynomialGf28,
-}
-
-impl std::str::FromStr for SplitKeyMethodArg {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().replace('_', "-").as_str() {
-            "xor" => Ok(Self::Xor),
-            "polynomial-gf28" | "polynomial-sharing-gf28" | "shamir" => Ok(Self::PolynomialGf28),
-            other => Err(format!(
-                "unknown split key method `{other}`. Accepted: xor, polynomial-gf28"
-            )),
-        }
-    }
+    #[value(alias = "polynomial-sharing-prime-field", alias = "shamir")]
+    PolynomialPrimeField,
 }
 
 impl From<&SplitKeyMethodArg> for SplitKeyMethod {
     fn from(arg: &SplitKeyMethodArg) -> Self {
         match arg {
             SplitKeyMethodArg::Xor => Self::XOR,
-            SplitKeyMethodArg::PolynomialGf28 => Self::PolynomialSharingGf28,
+            SplitKeyMethodArg::PolynomialPrimeField => Self::PolynomialSharingPrimeField,
         }
     }
 }
@@ -149,7 +136,7 @@ impl CreateSplitKeyAction {
         let threshold = self.threshold.unwrap_or(self.total_parts);
         let method = match &self.method {
             Some(method) => SplitKeyMethod::from(method),
-            None if threshold < self.total_parts => SplitKeyMethod::PolynomialSharingGf28,
+            None if threshold < self.total_parts => SplitKeyMethod::PolynomialSharingPrimeField,
             None => SplitKeyMethod::XOR,
         };
         let request = CreateSplitKey {
@@ -238,7 +225,7 @@ mod characterization_tests {
         for value in ["xor", "XOR"] {
             assert!(matches!(
                 parse(value).unwrap().method,
-                SplitKeyMethodArg::Xor
+                Some(SplitKeyMethodArg::Xor)
             ));
         }
     }

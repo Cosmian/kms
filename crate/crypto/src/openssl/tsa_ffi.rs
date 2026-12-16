@@ -8,7 +8,6 @@
 //! `// SAFETY:` comment.
 #![expect(
     unsafe_code,
-    non_camel_case_types,
     reason = "OpenSSL TS FFI boundary; opaque types keep their C names"
 )]
 
@@ -20,17 +19,23 @@ use openssl_sys::{
 };
 
 /// `TS_REQ` (opaque).
-pub(crate) enum TS_REQ {}
+#[repr(C)]
+pub(crate) struct TS_REQ([u8; 0]);
 /// `TS_RESP` (opaque).
-pub(crate) enum TS_RESP {}
+#[repr(C)]
+pub(crate) struct TS_RESP([u8; 0]);
 /// `TS_MSG_IMPRINT` (opaque).
-pub(crate) enum TS_MSG_IMPRINT {}
+#[repr(C)]
+pub(crate) struct TS_MSG_IMPRINT([u8; 0]);
 /// `TS_VERIFY_CTX` (opaque).
-pub(crate) enum TS_VERIFY_CTX {}
+#[repr(C)]
+pub(crate) struct TS_VERIFY_CTX([u8; 0]);
 /// `TS_TST_INFO` (opaque).
-pub(crate) enum TS_TST_INFO {}
+#[repr(C)]
+pub(crate) struct TS_TST_INFO([u8; 0]);
 /// `TS_RESP_CTX` (opaque).
-pub(crate) enum TS_RESP_CTX {}
+#[repr(C)]
+pub(crate) struct TS_RESP_CTX([u8; 0]);
 
 /// Verify the token signature and its certificate chain.
 pub(crate) const TS_VFY_SIGNATURE: c_uint = 1 << 0;

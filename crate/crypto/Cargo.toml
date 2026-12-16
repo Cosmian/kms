@@ -43,6 +43,9 @@ non-fips = [
 base64 = { workspace = true }
 cosmian_cover_crypt = { workspace = true, features = ["generic-kem"], optional = true }
 cosmian_crypto_core = { workspace = true, features = ["aes", "sha3"] }
+cosmian_crypto_base = { workspace = true }
+cosmian_crypto_core_v12 = { workspace = true }
+cosmian_openssl_provider = { workspace = true }
 cosmian_kmip = { workspace = true }
 cosmian_kms_client_utils = { workspace = true, optional = true }
 cosmian_logger = { workspace = true }

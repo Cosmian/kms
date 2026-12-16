@@ -152,7 +152,7 @@ async fn test_join_split_key_with_missing_share_fails() -> CosmianResult<()> {
     Ok(())
 }
 
-/// SK-4: Polynomial methods the server does not implement (GF(2^16), prime field) are
+/// SK-4: Polynomial methods the server does not implement (GF(2^8), GF(2^16)) are
 /// rejected by the CLI — NOT silently mapped to XOR.
 #[tokio::test]
 async fn test_create_split_key_unsupported_polynomial_method_is_rejected() -> CosmianResult<()> {
@@ -173,7 +173,26 @@ async fn test_create_split_key_unsupported_polynomial_method_is_rejected() -> Co
         ],
     )?;
     assert!(
-        stderr.contains("unknown split key method") && stderr.contains("polynomial-gf28"),
+        stderr.contains("invalid value 'polynomial-gf216'")
+            && stderr.contains("[possible values: xor, polynomial-prime-field"),
+        "expected method rejection, got: {stderr}"
+    );
+
+    // GF(2^8) sharing was dropped in favour of the prime-field method.
+    let stderr = run_ckms_expect_error(
+        &conf,
+        &[
+            "sym",
+            "keys",
+            "create-split-key",
+            "--key-id",
+            &key_id,
+            "--method",
+            "polynomial-gf28",
+        ],
+    )?;
+    assert!(
+        stderr.contains("invalid value 'polynomial-gf28'"),
         "expected method rejection, got: {stderr}"
     );
 
@@ -201,13 +220,13 @@ async fn test_create_split_key_shamir_2_of_3_and_join() -> CosmianResult<()> {
     }
     join_split_key(&conf, &shares, &[])?;
 
-    // 3-of-5 explicitly with `--method polynomial-gf28`: two shares are not enough.
+    // 3-of-5 explicitly with `--method polynomial-prime-field`: two shares are not enough.
     let other_key_id = create_symmetric_key(&conf, &[])?;
     let shares = create_split_key(
         &conf,
         &other_key_id,
         5,
-        &["--threshold", "3", "--method", "polynomial-gf28"],
+        &["--threshold", "3", "--method", "polynomial-prime-field"],
     )?;
     let first = shares.first().expect("at least one share");
     let second = shares.get(1).expect("at least two shares");
@@ -232,7 +251,7 @@ async fn test_create_split_key_shamir_2_of_3_and_join() -> CosmianResult<()> {
             "-t",
             "2",
             "--method",
-            "polynomial-sharing-gf28",
+            "polynomial-sharing-prime-field",
         ],
     )?;
     assert!(
