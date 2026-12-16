@@ -89,6 +89,7 @@ async fn run_promote(config: &Path, extra: &[&str]) -> std::io::Result<std::proc
 }
 
 /// Run the script with a SQL command that always fails, so that no test touches a database.
+#[cfg(unix)]
 async fn run_bare(args: &[&str]) -> std::io::Result<std::process::Output> {
     Command::new("bash")
         .arg(promote_script())
