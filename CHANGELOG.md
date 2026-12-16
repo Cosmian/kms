@@ -60,6 +60,7 @@ Advisories fixed in 5.31.0; see [SECURITY.md](SECURITY.md) for scope, affected v
 #### Pre-release audit hardening
 
 - **Audit fixes**: Deactivation Date changes refused on Deactivated objects, RFC 9608 `noRevAvail` conflicts rejected by `Validate`, Azure EKM lineage follows only confirmed links, HSM administrators limited to their own instance, AES-GCM invocation cap for `hsm_transport_key`, owner-only support bundles and extended scrubbing, `rolling_log_max_files` (default 30), Windows readiness and CNG hardening, Helm `kms.httpWorkers` and `kms.multiRegion`. **Upgrade action:** set `rolling_log_max_files = 0` to keep every log file; rename `kms.serverWorkers` to `kms.httpWorkers` ([fix_prerelease-5-31-0-audit](CHANGELOG/5.31.0/fix_prerelease-5-31-0-audit.md)).
+- **Threat-model fixes**: one CPU budget per KMIP message and a bounded wait for a CPU permit on RSA key generation and PBKDF2 (`Server_Limit_Exceeded`), 64 MiB cap on multi-item responses, `Log` and `Locate` size limits, a PIN refused by an HSM token is no longer retried on every request, startup warning for `jwt_auth_provider` entries without an audience ([fix_threat-model-high-findings](CHANGELOG/5.31.0/fix_threat-model-high-findings.md)).
 
 ### ♻️ Refactor
 
