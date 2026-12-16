@@ -238,7 +238,8 @@ events = ["schedule", "tag", "workflow_dispatch"]
 timeout = 300
 
 [units."db:backup-restore"]
-# Backup, wipe, restore and verify per backend: sqlite, PostgreSQL (base backup + WAL PITR), MySQL (dump + binlog PITR).
+# Backup, wipe, restore and verify per backend: sqlite, PostgreSQL (base backup + WAL PITR), PostgreSQL with pgBackRest,
+# MySQL (dump + binlog PITR).
 sets = ["db_core", "pg_store", "mysql_store"]
 files = '^\.mise/tasks/test/db/backup-restore$ | ^\.mise/scripts/test/db/(run_db_backup_restore|populate_db)\.sh$'
 variants = ["fips", "non-fips"]

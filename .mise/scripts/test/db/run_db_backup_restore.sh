@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Backup, disaster, restore and verify the database of one backend, with timings.
 #
-#   run_db_backup_restore.sh --backend sqlite|postgresql|mysql --kms BIN --ckms BIN
+#   run_db_backup_restore.sh --backend sqlite|postgresql|pgbackrest|mysql --kms BIN --ckms BIN
 #                            [--variant fips|non-fips] [--artifacts-dir DIR]
 #
 # Flow: start the database and a host KMS, fill it with `populate_db.sh populate`, take the backup while the KMS runs,
@@ -10,6 +10,8 @@
 #   sqlite      online backup (Python sqlite3 backup API)                              -> markers lost
 #   postgresql  pg_basebackup + continuous WAL archiving: base only, PITR to a time,
 #               PITR to the end of the archive                                          -> see check_markers
+#   pgbackrest  pgBackRest full backup + WAL archive (archive-push): base only, PITR to a time, PITR to the end,
+#               and `pgbackrest verify` on a corrupted repository
 #   mysql       mysqldump --single-transaction + streamed binary logs: dump only, PITR to a position, PITR to the end
 # The measured durations are written to DIR/backup-restore-<backend>.tsv and printed as a table.
 set -euo pipefail
@@ -29,13 +31,14 @@ readonly CERT_DIR="${REPO_ROOT}/test_data/certificates/client_server"
 readonly OWNER_CONF="${REPO_ROOT}/test_data/configs/client/cert_owner.toml"
 
 BACKEND="" KMS_BIN="" CKMS_BIN="" VARIANT="fips" ARTIFACTS_DIR="${REPO_ROOT}/target/db-backup-restore"
-KMS_PID="" KMS_PORT="" KMS_RUNS=0 DB="kms-bkr-db-$$" DB_PORT="" DB_IMAGE="" BINLOG_IMAGE=""
+KMS_PID="" KMS_PORT="" KMS_RUNS=0 DB="kms-bkr-db-$$" DB_PORT="" DB_IMAGE="" BINLOG_IMAGE="" BUILT_IMAGE=""
 WAL_VOLUME="kms-bkr-pgwal-$$" BACKUP_VOLUME="kms-bkr-pgbackup-$$" BINLOG_VOLUME="kms-bkr-binlog-$$"
 BINLOG_FILE="" BINLOG_START_POS=""
 WORK_DIR="$(mktemp -d -t kms-db-backup-restore-XXXXXX)"
 VOLUMES=()
 REPORT=""
 BACKUP_SECONDS=0 DISASTER_AT=0 BACKUP_DONE_AT=0
+PG_ARCHIVE_COMMAND='test ! -f /wal/%f && cp %p /wal/%f'
 
 # Remove the server, the containers, the volumes and the working directory on exit.
 cleanup() {
@@ -46,6 +49,7 @@ cleanup() {
   if [ "${status}" != 0 ] && [ -d "${WORK_DIR}" ]; then
     mkdir -p "${ARTIFACTS_DIR}/${BACKEND}-failure" && cp -a "${WORK_DIR}/." "${ARTIFACTS_DIR}/${BACKEND}-failure/" 2>/dev/null || true
   fi
+  [ -z "${BUILT_IMAGE}" ] || docker rmi --force "${BUILT_IMAGE}" >/dev/null 2>&1 || true
   rm -rf -- "${WORK_DIR:?}"
   exit "${status}"
 }
@@ -62,7 +66,7 @@ while [ "$#" -gt 0 ]; do
   esac
   shift 2
 done
-case "${BACKEND}" in sqlite | postgresql | mysql) ;; *) print_error "--backend must be sqlite, postgresql or mysql" ;; esac
+case "${BACKEND}" in sqlite | postgresql | pgbackrest | mysql) ;; *) print_error "--backend must be sqlite, postgresql, pgbackrest or mysql" ;; esac
 [ -x "${KMS_BIN}" ] || print_error "--kms is not an executable file: ${KMS_BIN}"
 [ -x "${CKMS_BIN}" ] || print_error "--ckms is not an executable file: ${CKMS_BIN}"
 [ ! -e /etc/cosmian/kms.toml ] || print_error "/etc/cosmian/kms.toml would override the server CLI flags; move it away."
@@ -71,7 +75,7 @@ require_cmd curl
 require_cmd python3
 if [ "${BACKEND}" != sqlite ]; then
   docker_ready || print_error "Docker must be running for the ${BACKEND} backup/restore test."
-  case "${BACKEND}" in postgresql) DB_IMAGE="$(compose_image postgres)" ;; *)
+  case "${BACKEND}" in postgresql | pgbackrest) DB_IMAGE="$(compose_image postgres)" ;; *)
     DB_IMAGE="$(compose_image mysql)"
     # The mysql image has no mysqlbinlog: the Percona XtraDB Cluster image of the Galera profile ships it.
     BINLOG_IMAGE="$(compose_image percona)"
@@ -99,7 +103,7 @@ probe_kms() {
 kms_db_args() {
   case "${BACKEND}" in
     sqlite) echo "--database-type sqlite --sqlite-path $1" ;;
-    postgresql) echo "--database-type postgresql --database-url postgresql://kms:${DB_PASSWORD}@127.0.0.1:${DB_PORT}/$1" ;;
+    postgresql | pgbackrest) echo "--database-type postgresql --database-url postgresql://kms:${DB_PASSWORD}@127.0.0.1:${DB_PORT}/$1" ;;
     mysql) echo "--database-type mysql --database-url mysql://kms:${DB_PASSWORD}@127.0.0.1:${DB_PORT}/$1" ;;
   esac
 }
@@ -300,7 +304,7 @@ start_pg() {
   local data_volume="$1" archive="$2"
   local -a archive_args=()
   [ "${archive}" = 0 ] || archive_args=(-c wal_level=replica -c archive_mode=on -c archive_timeout=5
-    -c 'archive_command=test ! -f /wal/%f && cp %p /wal/%f')
+    -c "archive_command=${PG_ARCHIVE_COMMAND}")
   docker rm --force --volumes "${DB}" >/dev/null 2>&1 || true
   docker run --detach --name "${DB}" --publish 127.0.0.1::5432 --env POSTGRES_USER=kms \
     --env POSTGRES_PASSWORD="${DB_PASSWORD}" --env POSTGRES_DB=kms --env PGDATA=/var/lib/postgresql/data \
@@ -400,6 +404,108 @@ corrupt_pg_backup() {
 # True once the WAL segment holding LSN $1 is archived.
 pg_archived_up_to() {
   [ "$(pg_sql "SELECT coalesce(last_archived_wal >= pg_walfile_name('$1'), false) FROM pg_stat_archiver" 2>/dev/null)" = t ]
+}
+
+# ── PostgreSQL with pgBackRest ──────────────────────────────────────────────────
+
+# pgBackRest is not in the PostgreSQL image: derive an image from it with the package of its signed PGDG apt repository,
+# the repository path (the backup volume) and the connection of the stanza "kms".
+build_pgbackrest_image() {
+  BUILT_IMAGE="kms-bkr-pgbackrest-$$"
+  docker build --quiet --tag "${BUILT_IMAGE}" - >/dev/null <<DOCKERFILE || print_error "cannot build the pgBackRest image"
+FROM ${DB_IMAGE}
+RUN apt-get update && apt-get install --yes --no-install-recommends pgbackrest && rm -rf /var/lib/apt/lists/*
+RUN printf '[global]\nrepo1-path=/backup/repo\nstart-fast=y\n[kms]\npg1-path=/var/lib/postgresql/data\npg1-user=kms\npg1-database=kms\n' > /etc/pgbackrest.conf
+DOCKERFILE
+  DB_IMAGE="${BUILT_IMAGE}"
+}
+
+# pgbackrest of the stanza "kms" in the running database container, as the postgres user.
+pgbr() { docker exec --user postgres "${DB}" pgbackrest --stanza=kms "$@"; }
+
+# The documented check of the repository: `pgbackrest verify` validates the checksums of the backup files and of the WAL.
+# It exits 0 even when it finds an error: the verdict is its report, empty when the repository is valid.
+pgbr_verify() {
+  local report
+  report="$(pgbr "$@" --output=text verify)" || return 1
+  [ -z "${report}" ] || {
+    printf '%s\n' "${report}"
+    return 1
+  }
+}
+pgbr_verify_repo() { pgbr_verify; }
+pgbr_verify_corrupt() { pgbr_verify --repo1-path=/backup/repo-corrupt; }
+
+# Copy the repository and overwrite 4096 bytes in the middle of the largest backed-up relation file.
+corrupt_pgbackrest_repo() {
+  docker exec --user postgres "${DB}" bash -c '
+    set -e
+    cp -a /backup/repo /backup/repo-corrupt
+    victim="$(find /backup/repo-corrupt/backup -path "*/pg_data/base/*" -type f -printf "%s %p\n" | sort -rn | head -n1 | cut -d" " -f2)"
+    [ -n "${victim}" ]
+    size="$(stat -c %s "${victim}")"
+    dd if=/dev/urandom of="${victim}" bs=1 seek="$((size / 2))" count=4096 conv=notrunc status=none'
+}
+
+# restore_pgbackrest <scenario> <after-backup> <after-target> <rpo> <note> [pgbackrest restore options...]
+restore_pgbackrest() {
+  local scenario="$1" after_backup="$2" after_target="$3" rpo="$4" note="$5" started data_volume="kms-bkr-pgdata-$$-$1"
+  shift 5
+  started="$(now)"
+  VOLUMES+=("${data_volume}")
+  docker run --rm --user root --volume "${data_volume}:/var/lib/postgresql/data" --entrypoint bash "${DB_IMAGE}" -c '
+    chown postgres:postgres /var/lib/postgresql/data && chmod 700 /var/lib/postgresql/data'
+  docker run --rm --user postgres --volume "${data_volume}:/var/lib/postgresql/data" --volume "${BACKUP_VOLUME}:/backup" \
+    --entrypoint pgbackrest "${DB_IMAGE}" --stanza=kms restore "$@" >"${WORK_DIR}/restore-${scenario}.log" 2>&1 ||
+    {
+      cat "${WORK_DIR}/restore-${scenario}.log" >&2
+      print_error "pgbackrest restore failed"
+    }
+  start_pg "${data_volume}" 0
+  wait_for_command 120 pg_not_in_recovery || print_error "PostgreSQL did not finish recovery"
+  finish_scenario "${scenario}" "${started}" "${rpo}" "${note}" "${after_backup}" "${after_target}"
+  docker rm --force --volumes "${DB}" >/dev/null 2>&1 || true
+}
+
+run_pgbackrest() {
+  local data_volume="kms-bkr-pgdata-$$" started target_time lsn archived_gap
+  VOLUMES+=("${data_volume}" "${WAL_VOLUME}" "${BACKUP_VOLUME}")
+  build_pgbackrest_image
+  PG_ARCHIVE_COMMAND='pgbackrest --stanza=kms archive-push %p'
+  docker run --rm --user root --volume "${BACKUP_VOLUME}:/backup" --entrypoint chown "${DB_IMAGE}" postgres:postgres /backup
+  start_pg "${data_volume}" 1
+  pgbr stanza-create >/dev/null
+  pgbr check >/dev/null
+  kms_up kms
+  populate
+  started="$(now)"
+  pgbr --type=full backup >"${WORK_DIR}/backup.log" 2>&1 || {
+    cat "${WORK_DIR}/backup.log" >&2
+    print_error "pgbackrest backup failed"
+  }
+  BACKUP_SECONDS=$(($(now) - started))
+  BACKUP_DONE_AT="$(now)"
+  create_marker "${TAG_AFTER_BACKUP}"
+  target_time="$(pg_sql 'SELECT clock_timestamp()')"
+  create_marker "${TAG_AFTER_TARGET}"
+  lsn="$(pg_sql 'SELECT pg_current_wal_lsn()')"
+  wait_for_command 120 pg_archived_up_to "${lsn}" || print_error "WAL not archived within 120 s"
+  archived_gap="$(pg_sql "SELECT round(extract(epoch FROM last_archived_time - '${target_time}'::timestamptz))::int FROM pg_stat_archiver")"
+  kms_down
+  pg_sql 'CREATE DATABASE kms_empty' >/dev/null
+  verify_fails_on_empty_database kms_empty
+  corrupt_pgbackrest_repo
+  detect_corruption "pgbackrest verify" pgbr_verify_repo pgbr_verify_corrupt
+  record corrupt-backup n/a n/a "a corrupted repository file is rejected by pgbackrest verify before any restore"
+  docker kill "${DB}" >/dev/null
+  docker rm --force --volumes "${DB}" >/dev/null
+  DISASTER_AT="$(now)"
+  restore_pgbackrest base absent absent "$((DISASTER_AT - BACKUP_DONE_AT))" "full backup only: writes after it are lost" \
+    --type=immediate --target-action=promote
+  restore_pgbackrest pitr-to-time present absent n/a "recovered up to the chosen time, the later write is excluded" \
+    --type=time "--target=${target_time}" --target-action=promote
+  restore_pgbackrest pitr-to-end present present "${archived_gap}" \
+    "everything archived is replayed; loss window = archive lag (archive_timeout 5 s)"
 }
 
 # ── MySQL ───────────────────────────────────────────────────────────────────────
