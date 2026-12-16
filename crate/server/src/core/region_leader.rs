@@ -488,6 +488,17 @@ mod tests {
         }
     }
 
+    /// The TTL accepts exactly `1..=1440` minutes: a larger value would never expire a dead claim.
+    #[test]
+    fn claim_ttl_validation_bounds() {
+        for minutes in [1, 5, 1440] {
+            validate_claim_ttl_minutes(minutes).expect("TTL inside 1..=1440");
+        }
+        for minutes in [0, 1441, u32::MAX] {
+            validate_claim_ttl_minutes(minutes).expect_err("TTL outside 1..=1440");
+        }
+    }
+
     /// A follower never writes or reads a claim, even with a `region_id`.
     #[tokio::test]
     async fn follower_does_not_claim() -> KResult<()> {

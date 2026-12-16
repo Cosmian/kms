@@ -261,3 +261,23 @@ pub(crate) fn configure_profile() -> KResult<(DeploymentProfile, RegionRole)> {
     )?;
     Ok((profile, region_role))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a multi-region leader is prompted; every other combination skips the prompt.
+    #[test]
+    fn region_id_prompt_only_for_multi_region_leader() {
+        for (profile, role) in [
+            (DeploymentProfile::SingleNode, RegionRole::Leader),
+            (DeploymentProfile::HaProxy, RegionRole::Leader),
+            (DeploymentProfile::MultiRegion, RegionRole::Follower),
+        ] {
+            assert_eq!(
+                configure_region_id(profile, role).expect("no prompt, no error"),
+                None
+            );
+        }
+    }
+}
