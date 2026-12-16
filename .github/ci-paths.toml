@@ -239,9 +239,14 @@ timeout = 300
 
 [units."db:backup-restore"]
 # Backup, wipe, restore and verify per backend: sqlite, PostgreSQL (base backup + WAL PITR), PostgreSQL with pgBackRest,
-# MySQL (dump + binlog PITR).
+# MySQL (dump + binlog PITR), 2-node Galera (XtraBackup, SST).
 sets = ["db_core", "pg_store", "mysql_store"]
-files = '^\.mise/tasks/test/db/backup-restore$ | ^\.mise/scripts/test/db/(run_db_backup_restore|populate_db)\.sh$'
+files = '''
+  ^\.mise/tasks/test/db/backup-restore$
+| ^\.mise/scripts/test/db/(run_db_backup_restore|populate_db)\.sh$
+| ^\.mise/scripts/galera-ssl\.cnf$
+| ^\.mise/lib/multi_region_guards\.sh$
+'''
 variants = ["fips", "non-fips"]
 timeout = 30
 

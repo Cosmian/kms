@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Backup, disaster, restore and verify the database of one backend, with timings.
 #
-#   run_db_backup_restore.sh --backend sqlite|postgresql|pgbackrest|mysql --kms BIN --ckms BIN
+#   run_db_backup_restore.sh --backend sqlite|postgresql|pgbackrest|mysql|galera --kms BIN --ckms BIN
 #                            [--variant fips|non-fips] [--artifacts-dir DIR]
 #
 # Flow: start the database and a host KMS, fill it with `populate_db.sh populate`, take the backup while the KMS runs,
@@ -12,6 +12,8 @@
 #               PITR to the end of the archive                                          -> see check_markers
 #   pgbackrest  pgBackRest full backup + WAL archive (archive-push): base only, PITR to a time, PITR to the end,
 #               and `pgbackrest verify` on a corrupted repository
+#   galera      2-node Percona XtraDB Cluster, XtraBackup backup + prepare: loss of one node (SST), then loss of the
+#               whole cluster (copy-back on one node, bootstrap, SST of the second node)
 #   mysql       mysqldump --single-transaction + streamed binary logs: dump only, PITR to a position, PITR to the end
 # The measured durations are written to DIR/backup-restore-<backend>.tsv and printed as a table.
 set -euo pipefail
@@ -44,7 +46,8 @@ PG_ARCHIVE_COMMAND='test ! -f /wal/%f && cp %p /wal/%f'
 cleanup() {
   local status="$?" volume
   [ -z "${KMS_PID}" ] || kill "${KMS_PID}" 2>/dev/null || true
-  docker rm --force --volumes "${DB}" "${DB}-binlog" >/dev/null 2>&1 || true
+  docker rm --force --volumes "${DB}" "${DB}-binlog" "${DB}-b" >/dev/null 2>&1 || true
+  docker network rm "${DB}-net" >/dev/null 2>&1 || true
   for volume in ${VOLUMES[@]+"${VOLUMES[@]}"}; do docker volume rm --force "${volume}" >/dev/null 2>&1 || true; done
   if [ "${status}" != 0 ] && [ -d "${WORK_DIR}" ]; then
     mkdir -p "${ARTIFACTS_DIR}/${BACKEND}-failure" && cp -a "${WORK_DIR}/." "${ARTIFACTS_DIR}/${BACKEND}-failure/" 2>/dev/null || true
@@ -66,7 +69,7 @@ while [ "$#" -gt 0 ]; do
   esac
   shift 2
 done
-case "${BACKEND}" in sqlite | postgresql | pgbackrest | mysql) ;; *) print_error "--backend must be sqlite, postgresql, pgbackrest or mysql" ;; esac
+case "${BACKEND}" in sqlite | postgresql | pgbackrest | mysql | galera) ;; *) print_error "--backend must be sqlite, postgresql, pgbackrest, mysql or galera" ;; esac
 [ -x "${KMS_BIN}" ] || print_error "--kms is not an executable file: ${KMS_BIN}"
 [ -x "${CKMS_BIN}" ] || print_error "--ckms is not an executable file: ${CKMS_BIN}"
 [ ! -e /etc/cosmian/kms.toml ] || print_error "/etc/cosmian/kms.toml would override the server CLI flags; move it away."
@@ -75,11 +78,14 @@ require_cmd curl
 require_cmd python3
 if [ "${BACKEND}" != sqlite ]; then
   docker_ready || print_error "Docker must be running for the ${BACKEND} backup/restore test."
-  case "${BACKEND}" in postgresql | pgbackrest) DB_IMAGE="$(compose_image postgres)" ;; *)
-    DB_IMAGE="$(compose_image mysql)"
-    # The mysql image has no mysqlbinlog: the Percona XtraDB Cluster image of the Galera profile ships it.
-    BINLOG_IMAGE="$(compose_image percona)"
-    ;;
+  case "${BACKEND}" in
+    postgresql | pgbackrest) DB_IMAGE="$(compose_image postgres)" ;;
+    galera) DB_IMAGE="$(compose_image galera-1)" ;;
+    *)
+      DB_IMAGE="$(compose_image mysql)"
+      # The mysql image has no mysqlbinlog: the Percona XtraDB Cluster image of the Galera profile ships it.
+      BINLOG_IMAGE="$(compose_image percona)"
+      ;;
   esac
 fi
 mkdir -p "${ARTIFACTS_DIR}"
@@ -104,7 +110,7 @@ kms_db_args() {
   case "${BACKEND}" in
     sqlite) echo "--database-type sqlite --sqlite-path $1" ;;
     postgresql | pgbackrest) echo "--database-type postgresql --database-url postgresql://kms:${DB_PASSWORD}@127.0.0.1:${DB_PORT}/$1" ;;
-    mysql) echo "--database-type mysql --database-url mysql://kms:${DB_PASSWORD}@127.0.0.1:${DB_PORT}/$1" ;;
+    mysql | galera) echo "--database-type mysql --database-url mysql://kms:${DB_PASSWORD}@127.0.0.1:${DB_PORT}/$1" ;;
   esac
 }
 
@@ -618,6 +624,135 @@ run_mysql() {
     "binary log replayed up to a chosen position, the later write is excluded"
   restore_mysql pitr-to-end "" present present "${stream_lag}" \
     "binary log streamed continuously and replayed to its last event; loss window = streaming lag (1 s resolution)"
+}
+
+# ── MySQL Galera (Percona XtraDB Cluster) ───────────────────────────────────────
+
+# XtraBackup ships with the Percona XtraDB Cluster image (the SST needs it), outside the PATH.
+readonly XTRABACKUP="/usr/bin/pxc_extra/pxb-8.0/bin/xtrabackup"
+GALERA_B_PORT=""
+
+galera_sql() { docker exec --env MYSQL_PWD="${DB_PASSWORD}" "$1" mysql --user root --host 127.0.0.1 --batch --skip-column-names -e "$2" 2>/dev/null; }
+
+# Start node $1 on the data volume $2; with a donor $3 it joins the cluster (and gets its data by SST), without it
+# bootstraps one. The backup volume is mounted on every node.
+galera_node() {
+  local name="$1" volume="$2" donor="${3:-}"
+  local -a join=()
+  [ -z "${donor}" ] || join=(--env "CLUSTER_JOIN=${donor}")
+  docker run --detach --name "${name}" --network "${DB}-net" --publish 127.0.0.1::3306 --env MYSQL_USER=kms \
+    --env MYSQL_PASSWORD="${DB_PASSWORD}" --env MYSQL_ROOT_PASSWORD="${DB_PASSWORD}" --env MYSQL_DATABASE=kms \
+    --env CLUSTER_NAME=kms-bkr --env PXC_STRICT_MODE=ENFORCING ${join[@]+"${join[@]}"} \
+    --volume "${volume}:/var/lib/mysql" --volume "${BACKUP_VOLUME}:/backup" \
+    --volume "${GALERA_CERTS}:/cert:ro" --volume "${REPO_ROOT}/.mise/scripts/galera-ssl.cnf:/etc/percona-xtradb-cluster.conf.d/ssl.cnf:ro" \
+    "${DB_IMAGE}" --wsrep-sync-wait=1 >/dev/null
+}
+
+galera_port() { docker port "$1" 3306/tcp | head -n1 | sed 's/.*://'; }
+
+# True when node $1 is Synced and the cluster has $2 nodes.
+galera_synced() {
+  [ "$(galera_sql "$1" "SHOW STATUS LIKE 'wsrep_local_state_comment'" | awk '{print $2}')" = Synced ] &&
+    [ "$(galera_sql "$1" "SHOW STATUS LIKE 'wsrep_cluster_size'" | awk '{print $2}')" = "$2" ]
+}
+
+# Wait until node $1 is Synced in a cluster of $2 nodes.
+galera_wait() {
+  wait_for_command 300 galera_synced "$1" "$2" ||
+    {
+      docker logs "$1" 2>&1 | tail -n 30 >&2
+      print_error "Galera node $1 is not synced in a cluster of $2 node(s)"
+    }
+}
+
+# The documented check of a prepared XtraBackup backup: innochecksum validates every page checksum of the tablespaces.
+galera_backup_ok() {
+  docker exec "${DB}" bash -c '
+    set -e
+    [ -s "$1/xtrabackup_checkpoints" ]
+    find "$1" \( -name "*.ibd" -o -name ibdata1 \) -print0 | xargs -0 -n1 innochecksum' _ "$1"
+}
+galera_intact_backup() { galera_backup_ok /backup/base; }
+galera_corrupt_backup() { galera_backup_ok /backup/base-corrupt; }
+
+# Copy the backup and overwrite 4096 bytes in the middle page of its largest application tablespace.
+corrupt_galera_backup() {
+  docker exec "${DB}" bash -c '
+    set -e
+    cp -a /backup/base /backup/base-corrupt
+    victim="$(find /backup/base-corrupt/kms -name "*.ibd" -printf "%s %p\n" | sort -rn | head -n1 | cut -d" " -f2)"
+    [ -n "${victim}" ]
+    size="$(stat -c %s "${victim}")"
+    dd if=/dev/urandom of="${victim}" bs=4096 seek="$((size / 2 / 16384 * 4))" count=1 conv=notrunc status=none'
+}
+
+run_galera() {
+  local volume_a="kms-bkr-galera-a-$$" volume_b="kms-bkr-galera-b-$$" started
+  GALERA_CERTS="${REPO_ROOT}/target/galera-certs"
+  # shellcheck source=.mise/lib/multi_region_guards.sh
+  source "${REPO_ROOT}/.mise/lib/multi_region_guards.sh"
+  _mr_galera_certs || print_error "cannot generate the Galera certificates"
+  VOLUMES+=("${volume_a}" "${volume_b}" "${BACKUP_VOLUME}")
+  docker network create "${DB}-net" >/dev/null
+  docker run --rm --user root --volume "${BACKUP_VOLUME}:/backup" --entrypoint chown "${DB_IMAGE}" mysql:mysql /backup
+  galera_node "${DB}" "${volume_a}"
+  galera_wait "${DB}" 1
+  galera_node "${DB}-b" "${volume_b}" "${DB}"
+  galera_wait "${DB}" 2
+  DB_PORT="$(galera_port "${DB}")"
+  GALERA_B_PORT="$(galera_port "${DB}-b")"
+  kms_up kms
+  populate
+  started="$(now)"
+  docker exec "${DB}" bash -c "set -e
+    ${XTRABACKUP} --backup --user=root --password='${DB_PASSWORD}' --target-dir=/backup/base >/tmp/xb-backup.log 2>&1
+    ${XTRABACKUP} --prepare --target-dir=/backup/base >/tmp/xb-prepare.log 2>&1" ||
+    {
+      docker exec "${DB}" tail -n 20 /tmp/xb-backup.log /tmp/xb-prepare.log >&2
+      print_error "xtrabackup backup or prepare failed"
+    }
+  BACKUP_SECONDS=$(($(now) - started))
+  BACKUP_DONE_AT="$(now)"
+  create_marker "${TAG_AFTER_BACKUP}"
+  create_marker "${TAG_AFTER_TARGET}"
+  kms_down
+  # Loss of one node: it rejoins empty through an SST and serves every object, including the writes made after the backup.
+  started="$(now)"
+  docker rm --force --volumes "${DB}-b" >/dev/null
+  docker volume rm "${volume_b}" >/dev/null
+  galera_node "${DB}-b" "${volume_b}" "${DB}"
+  galera_wait "${DB}" 2
+  galera_wait "${DB}-b" 2
+  GALERA_B_PORT="$(galera_port "${DB}-b")"
+  DB_PORT="${GALERA_B_PORT}"
+  finish_scenario node-loss "${started}" 0 "one node lost: it is rebuilt by SST from the other, nothing is lost" present present
+  DB_PORT="$(galera_port "${DB}")"
+  mysql_root -e "CREATE DATABASE kms_empty; GRANT ALL ON kms_empty.* TO 'kms'@'%'"
+  verify_fails_on_empty_database kms_empty
+  corrupt_galera_backup
+  detect_corruption "innochecksum of the prepared backup" galera_intact_backup galera_corrupt_backup
+  record corrupt-backup n/a n/a "a corrupted page of the prepared backup is rejected by innochecksum before any restore"
+  docker exec "${DB}" test -s /backup/base/xtrabackup_checkpoints || print_error "no backup to restore"
+  docker rm --force --volumes "${DB}" "${DB}-b" >/dev/null
+  docker volume rm "${volume_a}" "${volume_b}" >/dev/null
+  DISASTER_AT="$(now)"
+  # Loss of the whole cluster: copy the backup back on one node and bootstrap the cluster from it.
+  docker run --rm --user mysql --volume "${volume_a}:/var/lib/mysql" --volume "${BACKUP_VOLUME}:/backup" \
+    --entrypoint "${XTRABACKUP}" "${DB_IMAGE}" --copy-back --target-dir=/backup/base --datadir=/var/lib/mysql \
+    >"${WORK_DIR}/copy-back.log" 2>&1 || {
+      cat "${WORK_DIR}/copy-back.log" >&2
+      print_error "xtrabackup --copy-back failed"
+    }
+  galera_node "${DB}" "${volume_a}"
+  galera_wait "${DB}" 1
+  DB_PORT="$(galera_port "${DB}")"
+  finish_scenario cluster-restore "${DISASTER_AT}" "$((DISASTER_AT - BACKUP_DONE_AT))" \
+    "backup copied back on one node and bootstrapped: writes after the backup are lost, in every region" absent absent
+  started="$(now)"
+  galera_node "${DB}-b" "${volume_b}" "${DB}"
+  galera_wait "${DB}-b" 2
+  DB_PORT="$(galera_port "${DB}-b")"
+  finish_scenario sst-second-node "${started}" n/a "the second node starts empty and receives the restored data by SST" absent absent
 }
 
 # ── Main ────────────────────────────────────────────────────────────────────────
