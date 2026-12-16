@@ -18,6 +18,6 @@ export const buildCreateSplitKeyRequest = (keyId: string, n: number, threshold: 
         { tag: "UniqueIdentifier", type: "TextString", value: keyId },
         { tag: "SplitKeyParts", type: "Integer", value: n },
         { tag: "SplitKeyThreshold", type: "Integer", value: threshold },
-        { tag: "SplitKeyMethod", type: "Enumeration", value: threshold < n ? "PolynomialSharingGf28" : "XOR" },
+        { tag: "SplitKeyMethod", type: "Enumeration", value: threshold < n ? "PolynomialSharingPrimeField" : "XOR" },
     ],
 });

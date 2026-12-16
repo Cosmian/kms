@@ -71,9 +71,9 @@ describe("buildCreateSplitKeyRequest", () => {
         }
     });
 
-    test("uses Shamir PolynomialSharingGf28 with the threshold when it is below n", () => {
+    test("uses Shamir PolynomialSharingPrimeField with the threshold when it is below n", () => {
         const req = buildCreateSplitKeyRequest("k", 5, 3);
-        expect(req.value.find((v) => v.tag === "SplitKeyMethod")?.value).toBe("PolynomialSharingGf28");
+        expect(req.value.find((v) => v.tag === "SplitKeyMethod")?.value).toBe("PolynomialSharingPrimeField");
         expect(req.value.find((v) => v.tag === "SplitKeyParts")?.value).toBe(5);
         expect(req.value.find((v) => v.tag === "SplitKeyThreshold")?.value).toBe(3);
     });
