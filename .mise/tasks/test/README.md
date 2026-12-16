@@ -2219,7 +2219,7 @@ sequenceDiagram
 
 ### `test:interop:kmipkit`
 
-Non-FIPS only; needs Docker (outside CI), `git`, `cargo` and `lsof`. Fetches the pinned KMIPKit commit, applies [`kmipkit-fixes.patch`](../../scripts/kmipkit-fixes.patch), generates an mTLS PKI with KMIPKit's own generator inside the `alpine-pki` image, builds and starts the KMS with the binary KMIP socket on port 5696 (hard-coded by KMIPKit; the task refuses a busy port and checks that the listener is its own KMS process), then runs the KMIPKit live tests (`cargo test -p kmipkit-client --test cosmian_kms -- --ignored --test-threads=1`). The default fast gate runs the `cosmian_kms_` and `lifecycle::` families; `--full` runs every family (about 2 hours). One known fixture mismatch is skipped (`lifecycle::cosmian_528_revoke_opaqueobject`).
+Non-FIPS only; needs Docker (outside CI), `git`, `cargo` and `lsof`. Fetches the pinned KMIPKit commit (skips with exit 77 when the commit cannot be fetched: the upstream repository dropped it), applies [`kmipkit-fixes.patch`](../../scripts/kmipkit-fixes.patch), generates an mTLS PKI with KMIPKit's own generator inside the `alpine-pki` image, builds and starts the KMS with the binary KMIP socket on port 5696 (hard-coded by KMIPKit; the task refuses a busy port and checks that the listener is its own KMS process), then runs the KMIPKit live tests (`cargo test -p kmipkit-client --test cosmian_kms -- --ignored --test-threads=1`). The default fast gate runs the `cosmian_kms_` and `lifecycle::` families; `--full` runs every family (about 2 hours). One known fixture mismatch is skipped (`lifecycle::cosmian_528_revoke_opaqueobject`).
 
 ```mermaid
 sequenceDiagram
