@@ -136,6 +136,34 @@ pub struct DeriveKeyAction {
     pub wrapping_key_id: Option<String>,
 }
 
+/// The defaults of the CLI flags, so that callers set only what they need.
+impl Default for DeriveKeyAction {
+    fn default() -> Self {
+        Self {
+            key_id: None,
+            password: None,
+            #[cfg(feature = "non-fips")]
+            x25519: false,
+            #[cfg(feature = "non-fips")]
+            private_key_id: None,
+            #[cfg(feature = "non-fips")]
+            peer_public_key_id: None,
+            derivation_method: "PBKDF2".to_owned(),
+            salt: None,
+            iteration_count: 4096,
+            initialization_vector: None,
+            digest_algorithm: CHashingAlgorithm::SHA256,
+            info: None,
+            algorithm: SymmetricAlgorithm::default(),
+            cryptographic_length: 256,
+            derived_key_id: None,
+            counter: None,
+            label: None,
+            wrapping_key_id: None,
+        }
+    }
+}
+
 impl DeriveKeyAction {
     pub async fn run(&self, kms_rest_client: &KmsClient) -> KmsCliResult<()> {
         #[cfg(feature = "non-fips")]
@@ -375,5 +403,22 @@ impl DeriveKeyAction {
             salt: Some(salt.into()),
             iteration_count: Some(self.iteration_count),
         })
+    }
+}
+
+#[cfg(test)]
+mod default_tests {
+    use clap::Parser;
+
+    use super::DeriveKeyAction;
+
+    /// `Default` is hand-written: it must keep mirroring the clap `default_value`s.
+    #[test]
+    fn default_matches_clap_defaults() {
+        let parsed = DeriveKeyAction::try_parse_from(["derive-key"]).unwrap();
+        assert_eq!(
+            format!("{parsed:?}"),
+            format!("{:?}", DeriveKeyAction::default())
+        );
     }
 }

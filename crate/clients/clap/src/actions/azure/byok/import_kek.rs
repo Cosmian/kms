@@ -36,15 +36,10 @@ impl ImportKekAction {
             key_file: self.kek_file.clone(),
             key_id: self.key_id.clone(),
             key_format: ImportKeyFormat::Pem,
-            public_key_id: None,
-            private_key_id: None,
-            certificate_id: None,
-            unwrap: false,
             replace_existing: true,
             tags: vec!["azure".to_owned(), format!("kid:{}", self.kid)],
             key_usage: Some(vec![KeyUsage::WrapKey, KeyUsage::Encrypt]),
-            wrapping_key_id: None,
-            unwrapping_key_id: None,
+            ..Default::default()
         };
 
         Box::pin(import_action.run(kms_client)).await

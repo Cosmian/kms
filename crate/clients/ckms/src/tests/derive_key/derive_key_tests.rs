@@ -16,7 +16,6 @@ use cosmian_kms_cli_actions::{
             kmip_operations::{Activate, Create},
             kmip_types::{CryptographicAlgorithm, KeyFormatType},
         },
-        reexport::cosmian_kms_client_utils::create_utils::SymmetricAlgorithm,
     },
 };
 use cosmian_logger::log_init;
@@ -179,25 +178,9 @@ pub(crate) async fn test_derive_symmetric_key_pbkdf2() -> CosmianResult<()> {
         &owner_client_conf_path,
         DeriveKeyAction {
             key_id: Some(base_key_id),
-            password: None,
-            #[cfg(feature = "non-fips")]
-            x25519: false,
-            #[cfg(feature = "non-fips")]
-            private_key_id: None,
-            #[cfg(feature = "non-fips")]
-            peer_public_key_id: None,
-            derivation_method: "PBKDF2".to_owned(),
             salt: Some("0123456789abcdef0123456789abcdef".to_owned()),
-            iteration_count: 4096,
-            initialization_vector: None,
-            digest_algorithm: CHashingAlgorithm::SHA256,
-            algorithm: SymmetricAlgorithm::default(),
-            cryptographic_length: 256,
             derived_key_id: Some("test-derived-symmetric-pbkdf2".to_owned()),
-            info: None,
-            counter: None,
-            label: None,
-            wrapping_key_id: None,
+            ..Default::default()
         },
     )?;
 
@@ -226,25 +209,12 @@ pub(crate) async fn test_derive_symmetric_key_hkdf() -> CosmianResult<()> {
         &owner_client_conf_path,
         DeriveKeyAction {
             key_id: Some(base_key_id),
-            password: None,
-            #[cfg(feature = "non-fips")]
-            x25519: false,
-            #[cfg(feature = "non-fips")]
-            private_key_id: None,
-            #[cfg(feature = "non-fips")]
-            peer_public_key_id: None,
             derivation_method: "HKDF".to_owned(),
             salt: Some("fedcba9876543210".to_owned()),
-            iteration_count: 4096,
             initialization_vector: Some("1122334455667788".to_owned()),
-            digest_algorithm: CHashingAlgorithm::SHA256,
-            algorithm: SymmetricAlgorithm::default(),
             cryptographic_length: 512,
             derived_key_id: Some("test-derived-symmetric-hkdf".to_owned()),
-            info: None,
-            counter: None,
-            label: None,
-            wrapping_key_id: None,
+            ..Default::default()
         },
     )?;
 
@@ -276,25 +246,10 @@ pub(crate) async fn test_derive_symmetric_key_different_lengths() -> CosmianResu
             &owner_client_conf_path,
             DeriveKeyAction {
                 key_id: Some(base_key_id.clone()),
-                password: None,
-                #[cfg(feature = "non-fips")]
-                x25519: false,
-                #[cfg(feature = "non-fips")]
-                private_key_id: None,
-                #[cfg(feature = "non-fips")]
-                peer_public_key_id: None,
-                derivation_method: "PBKDF2".to_owned(),
                 salt: Some("0123456789abcdef0123456789abcdef".to_owned()),
-                iteration_count: 4096,
-                initialization_vector: None,
-                digest_algorithm: CHashingAlgorithm::SHA256,
-                algorithm: SymmetricAlgorithm::default(),
                 cryptographic_length: length,
                 derived_key_id: Some(format!("test-derived-symmetric-{length}-bits")),
-                info: None,
-                counter: None,
-                label: None,
-                wrapping_key_id: None,
+                ..Default::default()
             },
         )?;
 
@@ -329,25 +284,9 @@ pub(crate) async fn test_derive_from_secret_data() -> CosmianResult<()> {
         &owner_client_conf_path,
         DeriveKeyAction {
             key_id: Some(secret_data_id),
-            password: None,
-            #[cfg(feature = "non-fips")]
-            x25519: false,
-            #[cfg(feature = "non-fips")]
-            private_key_id: None,
-            #[cfg(feature = "non-fips")]
-            peer_public_key_id: None,
-            derivation_method: "PBKDF2".to_owned(),
             salt: Some("0123456789abcdef0123456789abcdef".to_owned()),
-            iteration_count: 4096,
-            initialization_vector: None,
-            digest_algorithm: CHashingAlgorithm::SHA256,
-            algorithm: SymmetricAlgorithm::default(),
-            cryptographic_length: 256,
             derived_key_id: Some("test-derived-from-secret".to_owned()),
-            info: None,
-            counter: None,
-            label: None,
-            wrapping_key_id: None,
+            ..Default::default()
         },
     )?;
 
@@ -384,25 +323,11 @@ pub(crate) async fn test_derive_key_different_algorithms() -> CosmianResult<()> 
             &owner_client_conf_path,
             DeriveKeyAction {
                 key_id: Some(base_key_id.clone()),
-                password: None,
-                #[cfg(feature = "non-fips")]
-                x25519: false,
-                #[cfg(feature = "non-fips")]
-                private_key_id: None,
-                #[cfg(feature = "non-fips")]
-                peer_public_key_id: None,
                 derivation_method: method.to_owned(),
                 salt: Some("0123456789abcdef0123456789abcdef".to_owned()),
-                iteration_count: 4096,
-                initialization_vector: None,
                 digest_algorithm: digest.clone(),
-                algorithm: SymmetricAlgorithm::default(),
-                cryptographic_length: 256,
                 derived_key_id: Some(format!("test-derived-{method}-{digest:?}")),
-                info: None,
-                counter: None,
-                label: None,
-                wrapping_key_id: None,
+                ..Default::default()
             },
         )?;
 
@@ -424,26 +349,10 @@ pub(crate) async fn test_derive_key_from_password() -> CosmianResult<()> {
     let derived_key_id = derive_key(
         &owner_client_conf_path,
         DeriveKeyAction {
-            key_id: None,
             password: Some("my-secure-password-123".to_owned()),
-            #[cfg(feature = "non-fips")]
-            x25519: false,
-            #[cfg(feature = "non-fips")]
-            private_key_id: None,
-            #[cfg(feature = "non-fips")]
-            peer_public_key_id: None,
-            derivation_method: "PBKDF2".to_owned(),
             salt: Some("0123456789abcdef0123456789abcdef".to_owned()),
-            iteration_count: 4096,
-            initialization_vector: None,
-            digest_algorithm: CHashingAlgorithm::SHA256,
-            algorithm: SymmetricAlgorithm::default(),
-            cryptographic_length: 256,
             derived_key_id: Some("test-derived-from-password".to_owned()),
-            info: None,
-            counter: None,
-            label: None,
-            wrapping_key_id: None,
+            ..Default::default()
         },
     )?;
 
@@ -464,26 +373,14 @@ pub(crate) async fn test_derive_key_from_unicode_password() -> CosmianResult<()>
     let derived_key_id = derive_key(
         &owner_client_conf_path,
         DeriveKeyAction {
-            key_id: None,
             password: Some("мой-пароль-🔐-密码-123".to_owned()), // my password
-            #[cfg(feature = "non-fips")]
-            x25519: false,
-            #[cfg(feature = "non-fips")]
-            private_key_id: None,
-            #[cfg(feature = "non-fips")]
-            peer_public_key_id: None,
             derivation_method: "HKDF".to_owned(),
             salt: Some("fedcba9876543210".to_owned()),
-            iteration_count: 4096,
             initialization_vector: Some("1122334455667788".to_owned()),
             digest_algorithm: CHashingAlgorithm::SHA512,
-            algorithm: SymmetricAlgorithm::default(),
             cryptographic_length: 384,
             derived_key_id: Some("test-derived-from-unicode-password".to_owned()),
-            info: None,
-            counter: None,
-            label: None,
-            wrapping_key_id: None,
+            ..Default::default()
         },
     )?;
 
@@ -514,23 +411,11 @@ pub(crate) async fn test_derive_key_x25519() -> CosmianResult<()> {
     let derived_key_id = derive_key(
         &owner_client_conf_path,
         DeriveKeyAction {
-            key_id: None,
-            password: None,
             x25519: true,
             private_key_id: Some(alice_private_key_id.clone()),
             peer_public_key_id: Some(bob_public_key_id),
-            derivation_method: "PBKDF2".to_owned(),
-            salt: None,
-            iteration_count: 4096,
-            initialization_vector: None,
-            digest_algorithm: CHashingAlgorithm::SHA256,
-            algorithm: SymmetricAlgorithm::default(),
-            cryptographic_length: 256,
             derived_key_id: Some("test-derived-x25519-shared-secret".to_owned()),
-            info: None,
-            counter: None,
-            label: None,
-            wrapping_key_id: None,
+            ..Default::default()
         },
     )?;
 

@@ -55,21 +55,12 @@ fn default_policy_allows_aes_gcm_encrypt_params() {
     let params = params_with_default_policy();
 
     let op = Operation::Encrypt(Box::new(Encrypt {
-        unique_identifier: None,
         cryptographic_parameters: Some(CryptographicParameters {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             block_cipher_mode: Some(BlockCipherMode::GCM),
-            padding_method: None,
-            hashing_algorithm: None,
-            digital_signature_algorithm: None,
             ..Default::default()
         }),
-        data: None,
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
+        ..Default::default()
     }));
 
     enforce(&params, "Encrypt", &op).expect("AES-GCM should be allowed by default policy");
@@ -254,18 +245,12 @@ fn default_policy_denies_disallowed_block_cipher_mode_ecb() {
     let params = params_with_allowlists(conf);
 
     let op = Operation::Encrypt(Box::new(Encrypt {
-        unique_identifier: None,
         cryptographic_parameters: Some(CryptographicParameters {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             block_cipher_mode: Some(BlockCipherMode::ECB),
             ..Default::default()
         }),
-        data: None,
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
+        ..Default::default()
     }));
 
     assert_policy_denied(enforce(&params, "Encrypt", &op));
@@ -424,18 +409,13 @@ fn default_policy_denies_padding_method_none_allowed_list() {
     let params = params_with_allowlists(conf);
 
     let op = Operation::Encrypt(Box::new(Encrypt {
-        unique_identifier: None,
         cryptographic_parameters: Some(CryptographicParameters {
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
             padding_method: Some(PaddingMethod::OAEP),
             ..Default::default()
         }),
         data: Some(b"hello".to_vec().into()),
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
+        ..Default::default()
     }));
 
     assert_policy_denied(enforce(&params, "Encrypt", &op));
@@ -499,18 +479,12 @@ fn enforced_policy_with_empty_allowlists_denies_all_operations() {
     }
 
     let encrypt = Operation::Encrypt(Box::new(Encrypt {
-        unique_identifier: None,
         cryptographic_parameters: Some(CryptographicParameters {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             block_cipher_mode: Some(BlockCipherMode::GCM),
             ..Default::default()
         }),
-        data: None,
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
+        ..Default::default()
     }));
     assert_policy_denied(enforce(&params, "Encrypt", &encrypt));
 
@@ -519,10 +493,7 @@ fn enforced_policy_with_empty_allowlists_denies_all_operations() {
             hashing_algorithm: Some(HashingAlgorithm::SHA256),
             ..Default::default()
         },
-        data: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     });
     assert_policy_denied(enforce(&params, "Hash", &hash));
 }

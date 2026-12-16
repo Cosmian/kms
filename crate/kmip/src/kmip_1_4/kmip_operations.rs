@@ -1507,7 +1507,7 @@ impl From<Query> for kmip_2_1::kmip_operations::Query {
 }
 
 /// Response to a Query request
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Default)]
 #[serde(rename_all = "PascalCase")]
 pub struct QueryResponse {
     /// List of operations supported by the server.

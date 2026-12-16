@@ -407,16 +407,10 @@ pub fn openssl_private_key_to_kmip(
                         d: Box::new(SafeBigInt::from(d)),
                     },
                     attributes: Some(Box::new(Attributes {
-                        activation_date: None,
-                        certificate_attributes: None,
-                        certificate_type: None,
-                        certificate_length: None,
                         cryptographic_algorithm: Some(cryptographic_algorithm),
                         cryptographic_length,
                         key_format_type: Some(KeyFormatType::TransparentECPrivateKey),
-                        link: None,
                         object_type: Some(ObjectType::PrivateKey),
-                        unique_identifier: None,
                         cryptographic_domain_parameters: Some(CryptographicDomainParameters {
                             recommended_curve: Some(recommended_curve),
                             ..CryptographicDomainParameters::default()

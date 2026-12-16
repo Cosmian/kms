@@ -1826,11 +1826,8 @@ pub fn sign_ttlv_request(
                 key_unique_identifier.to_owned(),
             )),
             cryptographic_parameters: cp,
-            data: None,
             digested_data: Some(data_or_digest),
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            ..Default::default()
         }
     } else {
         Sign {
@@ -1839,10 +1836,7 @@ pub fn sign_ttlv_request(
             )),
             cryptographic_parameters: cp,
             data: Some(data_or_digest.into()),
-            digested_data: None,
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            ..Default::default()
         }
     };
     to_wasm_ttlv(&request)
@@ -1869,12 +1863,9 @@ pub fn signature_verify_ttlv_request(
                 key_unique_identifier.to_owned(),
             )),
             cryptographic_parameters: cp,
-            data: None,
             digested_data: Some(data_or_digest),
             signature_data: Some(signature),
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            ..Default::default()
         }
     } else {
         SignatureVerify {
@@ -1883,11 +1874,8 @@ pub fn signature_verify_ttlv_request(
             )),
             cryptographic_parameters: cp,
             data: Some(data_or_digest),
-            digested_data: None,
             signature_data: Some(signature),
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            ..Default::default()
         }
     };
     to_wasm_ttlv(&request)
@@ -3120,9 +3108,7 @@ pub fn hash_ttlv_request(data: &[u8], hashing_algorithm: &str) -> Result<JsValue
             ..CryptographicParameters::default()
         },
         data: Some(data.to_vec()),
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     };
     to_wasm_ttlv(&request)
 }

@@ -1,8 +1,7 @@
 //! Copyright 2024 Cosmian Tech SAS
 
 use cosmian_kms_base_hsm::hsm_capabilities::{
-    AesCapabilities, AesGcmCapabilities, EcCapabilities, HsmCapabilities, HsmProvider,
-    KeyDistributionCapabilities, RsaCapabilities,
+    AesCapabilities, AesGcmCapabilities, HsmCapabilities, HsmProvider, RsaCapabilities,
 };
 
 /// Path to the `SoftHSM2` `PKCS#11` shared library.
@@ -37,33 +36,24 @@ pub struct SofthsmCapabilityProvider;
 impl HsmProvider for SofthsmCapabilityProvider {
     fn capabilities() -> HsmCapabilities {
         HsmCapabilities {
-            max_cbc_data_size: None,
             find_max_object_count: 32,
             aes: AesCapabilities {
-                supports_sensitive_attribute: true,
                 key_wrap_pad_is_rfc5649: true,
                 gcm: AesGcmCapabilities {
-                    supports_caller_iv: true,
                     supports_message: false,
+                    ..Default::default()
                 },
+                ..Default::default()
             },
             rsa: RsaCapabilities {
-                supports_sensitive_attribute: true,
                 oaep_requires_source_data_ptr: true,
                 supports_oaep_key_wrap: false,
+                ..Default::default()
             },
-            ec: EcCapabilities {
-                supports_sensitive_attribute: true,
-                enforces_ecdsa_digest_strength: false,
-            },
-            supports_message_sign_verify: false,
-            max_label_len: None,
             // `C_SetAttributeValue` stores CKA_START_DATE/CKA_END_DATE in plaintext on private
             // objects, then `C_GetAttributeValue` fails to decrypt them (CKR_GENERAL_ERROR).
             supports_key_dates: false,
-            skip_finalize_on_drop: false,
-            max_concurrent_sessions: 128,
-            key_distribution: KeyDistributionCapabilities::default(),
+            ..Default::default()
         }
     }
 }
@@ -85,3 +75,30 @@ impl HsmProvider for OtherCapabilityProvider {
 
 /// Generic PKCS#11 HSM (`hsm_model = "other"`).
 pub type OtherHsm = cosmian_kms_base_hsm::BaseHsm<OtherCapabilityProvider>;
+
+#[cfg(test)]
+mod key_distribution_status_tests {
+    use cosmian_kms_base_hsm::hsm_capabilities::HsmProvider;
+
+    use super::{OtherCapabilityProvider, SofthsmCapabilityProvider};
+
+    /// Key distribution is validated on Kryoptic and Proteccio only. These models have not been
+    /// measured, so they stay disabled (fail closed) and the KMS refuses them. Enable them only
+    /// after `tests_shared::key_distribution_matches_capability` reports them as working on the
+    /// hardware.
+    #[test]
+    fn key_distribution_is_disabled_until_validated() {
+        assert!(
+            !SofthsmCapabilityProvider::capabilities()
+                .key_distribution
+                .supports_key_templates,
+            "SoftHSM2 must keep key distribution disabled until it is validated on hardware"
+        );
+        assert!(
+            !OtherCapabilityProvider::capabilities()
+                .key_distribution
+                .supports_key_templates,
+            "the `other` model must keep key distribution disabled until it is validated on hardware"
+        );
+    }
+}

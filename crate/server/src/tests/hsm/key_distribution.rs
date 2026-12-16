@@ -590,3 +590,42 @@ pub(super) async fn test_hsm_key_distribution() -> KResult<()> {
     assert!(err.to_string().contains("distribution KEK"), "{err}");
     Ok(())
 }
+
+/// Every model but Kryoptic and Proteccio declares no key templates: the KMS refuses the
+/// derive-only master key of `hsm-bound` key distribution on it.
+pub(super) async fn test_hsm_key_distribution_unsupported() -> KResult<()> {
+    if matches!(get_hsm_model().as_deref(), Some("kryoptic" | "proteccio")) {
+        info!("HSM: key_distribution_unsupported skipped (the model supports key distribution)");
+        return Ok(());
+    }
+    let owner = Uuid::new_v4().to_string();
+    let user = UserId::from(owner.as_str());
+    let mut clap_config = hsm_clap_config(&owner, None)?;
+    clap_config.db.sqlite_path = get_tmp_sqlite_path();
+    let slot =
+        clap_config.hsm.hsm_slot.first().copied().ok_or_else(|| {
+            KmsError::Default("the HSM test configuration has no slot".to_owned())
+        })?;
+    let kms = Arc::new(test_kms_with_config(clap_config).await?);
+    let mk_uid = as_hsm_uid!(slot, format!("mk-unsupported-{}", Uuid::new_v4().simple()));
+    let mut create = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        Some(UniqueIdentifier::TextString(mk_uid)),
+        256,
+        CryptographicAlgorithm::AES,
+        EMPTY_TAGS,
+        true,
+        None,
+    )?;
+    create.attributes.cryptographic_usage_mask = Some(CryptographicUsageMask::DeriveKey);
+    let err = kms
+        .create(create, &user)
+        .await
+        .expect_err("a model without key templates must refuse a derive-only master key");
+    assert!(
+        err.to_string()
+            .contains("does not support CKA_DERIVE_TEMPLATE/CKA_UNWRAP_TEMPLATE"),
+        "{err}"
+    );
+    Ok(())
+}

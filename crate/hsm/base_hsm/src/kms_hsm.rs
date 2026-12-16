@@ -550,9 +550,7 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
                 let m = aes_key_wrap_mechanism(slot, slot_id, &algorithm, false)?;
                 Ok(EncryptedContent {
                     ciphertext: session.aes_key_wrap(handle, m, &data)?,
-                    iv: None,
-                    tag: None,
-                    cryptographic_algorithm: None,
+                    ..Default::default()
                 })
             } else {
                 Ok(session.encrypt(

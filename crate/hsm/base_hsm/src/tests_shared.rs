@@ -4605,3 +4605,37 @@ where
     derive_and_wrap_failure_leaves_no_object(hsm, cfg)?;
     unwrap_template_enforcement_matches_capability(&slot)
 }
+
+/// Capability honesty for a model whose key distribution has not been validated: the KMS refuses
+/// it (fail closed), and this step runs the key distribution suite below the KMS gate to measure
+/// it. A model that declares support must pass the suite. A model that does not declare it
+/// passes when the token lacks the mechanism or fails the suite, and FAILS when the suite passes:
+/// its status is then provably wrong.
+pub fn key_distribution_matches_capability<P>(hsm: &BaseHsm<P>, cfg: &HsmTestConfig) -> HResult<()>
+where
+    P: crate::hsm_capabilities::HsmProvider,
+{
+    let slot = get_slot(hsm, cfg)?;
+    if slot.capabilities().key_distribution.supports_key_templates {
+        return hsm_key_distribution(hsm, cfg);
+    }
+    if !offers_sp800_108(&slot, "the key distribution probe")? {
+        return Ok(());
+    }
+    match hsm_key_distribution(hsm, cfg) {
+        Ok(()) => Err(HError::Default(
+            "the token passes the key distribution suite although its HsmCapabilities keep key \
+             distribution disabled: record the measured flags (stores_key_templates, \
+             enforces_key_templates, supports_trusted_keys) and enable supports_key_templates"
+                .to_owned(),
+        )),
+        Err(e) => {
+            warn!(
+                "key distribution probe: the token fails the suite with its current flags, so key \
+                 distribution stays disabled ({e}). A CKR_ATTRIBUTE_TYPE_INVALID on a template \
+                 suggests retrying with stores_key_templates=false"
+            );
+            Ok(())
+        }
+    }
+}

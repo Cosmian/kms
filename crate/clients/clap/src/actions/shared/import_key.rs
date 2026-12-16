@@ -178,3 +178,25 @@ impl ImportSecretDataOrKeyAction {
         Ok(unique_identifier)
     }
 }
+
+#[cfg(test)]
+mod default_tests {
+    use std::path::PathBuf;
+
+    use clap::Parser;
+
+    use super::ImportSecretDataOrKeyAction;
+
+    /// The derived `Default` must keep matching the clap `default_value`s (the required
+    /// `key_file` is empty in `Default`).
+    #[test]
+    fn default_matches_clap_defaults() {
+        let mut parsed =
+            ImportSecretDataOrKeyAction::try_parse_from(["import", "key.json"]).unwrap();
+        parsed.key_file = PathBuf::new();
+        assert_eq!(
+            format!("{parsed:?}"),
+            format!("{:?}", ImportSecretDataOrKeyAction::default())
+        );
+    }
+}

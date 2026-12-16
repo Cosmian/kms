@@ -304,10 +304,7 @@ async fn test_sensitive_cannot_be_stripped_with_only_get_grant() -> KResult<()> 
     // Bob Get -> denied because key is sensitive and unwrapped.
     let get_req = Get {
         unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-        key_wrapping_specification: None,
-        key_compression_type: None,
-        key_format_type: None,
-        key_wrap_type: None,
+        ..Default::default()
     };
     let err = kms.get(get_req.clone(), &bob).await.unwrap_err();
     assert!(matches!(
@@ -542,10 +539,7 @@ async fn test_extractable_and_never_extractable_enforcement() -> KResult<()> {
     // 2. Get with no wrapping spec -> rejected with Not_Extractable.
     let get_req_plain = Get {
         unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-        key_wrapping_specification: None,
-        key_compression_type: None,
-        key_format_type: None,
-        key_wrap_type: None,
+        ..Default::default()
     };
     let err_plain = kms.get(get_req_plain, &user).await.unwrap_err();
     assert!(
@@ -560,9 +554,7 @@ async fn test_extractable_and_never_extractable_enforcement() -> KResult<()> {
     let get_req_wrapped = Get {
         unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
         key_wrapping_specification: Some(KeyWrappingSpecification::default()),
-        key_compression_type: None,
-        key_format_type: None,
-        key_wrap_type: None,
+        ..Default::default()
     };
     let err_wrapped = kms.get(get_req_wrapped, &user).await.unwrap_err();
     assert!(
@@ -626,10 +618,7 @@ async fn test_extractable_and_never_extractable_enforcement() -> KResult<()> {
         .await?;
     let def_get = Get {
         unique_identifier: Some(UniqueIdentifier::TextString(def_uid)),
-        key_wrapping_specification: None,
-        key_compression_type: None,
-        key_format_type: None,
-        key_wrap_type: None,
+        ..Default::default()
     };
     let def_err = kms.get(def_get, &user).await.unwrap_err();
     assert!(
@@ -646,9 +635,7 @@ async fn test_extractable_and_never_extractable_enforcement() -> KResult<()> {
         .rekey(
             ReKey {
                 unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-                offset: None,
-                attributes: None,
-                protection_storage_masks: None,
+                ..Default::default()
             },
             &user,
         )
@@ -818,10 +805,7 @@ async fn test_plaintext_key_marked_hsm_bound_is_not_exportable() -> KResult<()> 
         .export(
             Export {
                 unique_identifier: Some(uid),
-                key_format_type: None,
-                key_wrap_type: None,
-                key_compression_type: None,
-                key_wrapping_specification: None,
+                ..Default::default()
             },
             &user,
         )

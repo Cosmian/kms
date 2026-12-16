@@ -2331,9 +2331,7 @@ mod pgp_export_tests {
         Get {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
             key_wrapping_specification,
-            key_compression_type: None,
-            key_format_type: None,
-            key_wrap_type: None,
+            ..Default::default()
         }
     }
 

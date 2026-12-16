@@ -124,6 +124,7 @@ const JWE_RSA_ID: &[u8] = b"jwe_rsa";
 const HSM_KEYSET: &str = "hsm::0::keyset";
 const HSM_KEYSET_MEMBER: &str = "hsm::0::keyset_g1";
 
+#[derive(Default)]
 struct FakeKey {
     bytes: Zeroizing<Vec<u8>>,
     rotate_name: Option<String>,
@@ -178,6 +179,9 @@ struct FakeHsm {
     deleted: Mutex<Vec<Vec<u8>>>,
     /// `hsm-bound` key distribution is supported (`FakeHsm::with_distribution`).
     distribution: bool,
+    /// The model declares `CKA_DERIVE_TEMPLATE`/`CKA_UNWRAP_TEMPLATE` support, the flag the KMS
+    /// gates key distribution on (cleared by `FakeHsm::without_key_templates`).
+    key_templates: bool,
     /// Keys whose usage is derive-only (`CKA_DERIVE`).
     derive_only: HashSet<Vec<u8>>,
     /// Every `unwrap_key` (`C_UnwrapKey`) call received.
@@ -196,9 +200,7 @@ impl FakeHsm {
     fn new(fail_encrypt: bool) -> Self {
         let plain = |byte| FakeKey {
             bytes: Zeroizing::new(vec![byte; 32]),
-            rotate_name: None,
-            rotate_generation: None,
-            sensitive: false,
+            ..Default::default()
         };
         let mut keys = HashMap::new();
         keys.insert(b"wrapping_key".to_vec(), plain(1));
@@ -215,18 +217,14 @@ impl FakeHsm {
             b"rsa_kek".to_vec(),
             FakeKey {
                 bytes: Zeroizing::new(vec![4; 256]),
-                rotate_name: None,
-                rotate_generation: None,
-                sensitive: false,
+                ..Default::default()
             },
         );
         keys.insert(
             b"rsa_kek_pk".to_vec(),
             FakeKey {
                 bytes: Zeroizing::new(vec![4; 256]),
-                rotate_name: None,
-                rotate_generation: None,
-                sensitive: false,
+                ..Default::default()
             },
         );
         // an AES key provisioned outside the KMS: sensitive, only extractable by `C_WrapKey`
@@ -261,6 +259,7 @@ impl FakeHsm {
             unwrap_template_calls: AtomicUsize::new(0),
             deleted: Mutex::new(Vec::new()),
             distribution: false,
+            key_templates: false,
             derive_only: HashSet::new(),
             unwraps: Mutex::new(Vec::new()),
         }
@@ -292,6 +291,14 @@ impl FakeHsm {
         }
         self.unwrap_templates.insert(b"kek_s".to_vec());
         self.distribution = true;
+        self.key_templates = true;
+        self
+    }
+
+    /// The keys of [`Self::with_distribution`] on a model that declares no key templates: the KMS
+    /// must refuse `hsm-bound` key distribution although every fake HSM operation would succeed.
+    fn without_key_templates(mut self) -> Self {
+        self.key_templates = false;
         self
     }
 
@@ -467,7 +474,7 @@ impl HSM for FakeHsm {
     }
 
     fn supports_key_templates(&self) -> bool {
-        self.distribution
+        self.key_templates
     }
 
     async fn supports_sp800_108_counter_kdf(&self, _slot_id: usize) -> InterfaceResult<bool> {
@@ -4024,5 +4031,77 @@ async fn test_hsm_import_orchestration() -> KResult<()> {
     assert_eq!(call.unwrapping_key_id, b"kek_s");
     assert_eq!(call.wrapped, stored_blob);
     assert_eq!(call.usage, KeyUsageFlags::ENCRYPT | KeyUsageFlags::DECRYPT);
+    Ok(())
+}
+
+/// On an HSM without key templates (every model but Kryoptic and Proteccio) the KMS refuses the
+/// derive-only master key, NIST800-108-C derivation and wrapped import, although the HSM would
+/// perform them.
+#[tokio::test]
+async fn test_hsm_key_distribution_refused_without_key_templates() -> KResult<()> {
+    const NO_TEMPLATES: &str = "does not support CKA_DERIVE_TEMPLATE/CKA_UNWRAP_TEMPLATE";
+    let admin = UserId::from(ADMIN);
+
+    // a real wrapped blob, from an HSM that supports key distribution
+    let (source, _) = kms_with_distribution_hsm().await?;
+    let dk = derive(&source, ADMIN, MK_KEYSET, KEK_S, 42, Some("dk-42")).await?;
+    let exported = source
+        .export(
+            Export {
+                unique_identifier: Some(text_uid(&dk)),
+                ..Export::default()
+            },
+            &admin,
+        )
+        .await?
+        .object;
+
+    let (kms, hsm) = Box::pin(kms_with_given_fake_hsm(
+        https_clap_config(),
+        FakeHsm::new(false)
+            .with_distribution()
+            .without_key_templates(),
+    ))
+    .await?;
+
+    let mut create = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        Some(UniqueIdentifier::TextString("hsm::0::mk-new".to_owned())),
+        256,
+        CryptographicAlgorithm::AES,
+        EMPTY_TAGS,
+        true,
+        None,
+    )?;
+    create.attributes.cryptographic_usage_mask = Some(CryptographicUsageMask::DeriveKey);
+    // This fake cannot create a derive-only key (`create_key_with_usage` is unsupported), so it
+    // refuses the request even when the templates gate is open: this assertion alone does not
+    // prove the gate. The real-HSM `test_hsm_key_distribution_unsupported` covers that path.
+    assert_refused(kms.create(create, &admin).await, NO_TEMPLATES);
+
+    assert_refused(
+        derive(&kms, ADMIN, MK_KEYSET, KEK_S, 7, None).await,
+        NO_TEMPLATES,
+    );
+
+    assert_refused(
+        kms.import(
+            Import {
+                unique_identifier: text_uid("hsm::0::twin"),
+                object_type: ObjectType::SymmetricKey,
+                replace_existing: None,
+                key_wrap_type: Some(KeyWrapType::NotWrapped),
+                attributes: Attributes::default(),
+                object: exported,
+            },
+            &admin,
+        )
+        .await,
+        NO_TEMPLATES,
+    );
+    assert!(
+        hsm.unwraps.lock().expect("lock").is_empty(),
+        "no C_UnwrapKey may reach the HSM"
+    );
     Ok(())
 }
