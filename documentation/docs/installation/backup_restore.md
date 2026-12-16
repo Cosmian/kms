@@ -43,6 +43,20 @@ backed up. The upgrade command takes its own backup before each upgrade: see
 In profiles 2 to 5 the nodes share one database: back it up once, whatever the number of nodes. In profile 6 each region
 has its own database, but the regions are not independent backups: follow the Spock or Galera procedure.
 
+## Check the backup
+
+A backup you have never read back is not a backup. Check each one when it is taken, and again before a restore: a
+corrupted file restored in a hurry gives a database that looks fine and is not.
+
+| Engine | Check | Rejects |
+| ------ | ----- | ------- |
+| SQLite | `PRAGMA integrity_check` must print `ok` | A truncated file or an overwritten page (`database disk image is malformed`) |
+| PostgreSQL | `pg_verifybackup <base backup directory>` | A file that no longer matches the backup manifest (`checksum mismatch`) |
+| MySQL / MariaDB | The last lines of the dump end with `-- Dump completed on <date>` | A truncated dump |
+
+`mise run test:db:backup-restore` corrupts a copy of the backup of each engine and requires the check to accept the intact
+backup and reject the corrupted one. A truncated MySQL dump that is loaded anyway fails the object verification.
+
 ## SQLite
 
 The KMS runs SQLite in WAL mode, so copying `kms.db` while the server runs can give a corrupt file. Use the SQLite backup
@@ -222,7 +236,7 @@ The Spock and Galera rows of the table above are estimates from their components
 fills the database with `populate_db.sh`, backs it up while the KMS runs, writes two marker objects after the backup
 (the second after the recovery target), destroys the database, restores it, and checks with `ckms` that every object is
 back and that the markers are present or absent exactly as the scenario says. It also checks that the verification
-fails on an empty database, and that the backup is not empty. PostgreSQL and MySQL need Docker. The timings are written
+fails on an empty database, that the backup is not empty, and that a corrupted backup is detected (see [Check the backup](#check-the-backup)). PostgreSQL and MySQL need Docker. The timings are written
 to `target/db-backup-restore/<variant>/backup-restore-<backend>.tsv`. CI runs it as the `db:backup-restore` unit; the
 task is described in the [test task README](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).
 

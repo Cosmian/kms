@@ -190,6 +190,20 @@ verify_fails_on_empty_database() {
   print_status "verification correctly fails on an empty database"
 }
 
+# The documented integrity check $2 must accept the intact backup and the check $3 must reject the corrupted one; $1 names
+# the check. Accepting the intact backup first means a check that always fails cannot satisfy the test.
+detect_corruption() {
+  local name="$1" intact_check="$2" corrupt_check="$3"
+  "${intact_check}" >"${WORK_DIR}/intact-check.log" 2>&1 || {
+    cat "${WORK_DIR}/intact-check.log" >&2
+    print_error "${name} rejects the intact backup"
+  }
+  if "${corrupt_check}" >"${WORK_DIR}/corrupt-check.log" 2>&1; then
+    print_error "${name} accepted a corrupted backup: the corruption is not detected"
+  fi
+  print_status "${name}: intact backup accepted, corrupted backup rejected ($(tail -n1 "${WORK_DIR}/corrupt-check.log" | cut -c1-100))"
+}
+
 # ── Report ──────────────────────────────────────────────────────────────────────
 
 now() { date +%s; }
@@ -197,7 +211,7 @@ now() { date +%s; }
 # record <scenario> <rto_s> <rpo_s> <note>
 record() {
   printf '%s\t%s\t%s\t%s\t%s\n' "$1" "${BACKUP_SECONDS}" "$2" "$3" "$4" >>"${REPORT}"
-  print_success "${BACKEND} ${1}: RTO ${2}s, RPO ${3}$([ "$3" = n/a ] || echo s) (${4})"
+  print_success "${BACKEND} ${1}: RTO ${2}$([ "$2" = n/a ] || echo s), RPO ${3}$([ "$3" = n/a ] || echo s) (${4})"
 }
 
 # Restore scenario epilogue: verify the objects, check the markers, stop the KMS and record the timings.
@@ -226,6 +240,32 @@ src.close()
 PY
 }
 
+# The documented check of the SQLite backup: the file is a database that passes integrity_check.
+sqlite_backup_ok() {
+  [ "$(python3 - "$1" <<'PY'
+import sqlite3, sys
+print(sqlite3.connect(sys.argv[1]).execute("PRAGMA integrity_check").fetchone()[0])
+PY
+  )" = ok ]
+}
+
+sqlite_intact_backup() { sqlite_backup_ok "${WORK_DIR}/backup/kms.db"; }
+sqlite_corrupt_backup() { sqlite_backup_ok "${WORK_DIR}/corrupt/kms.db"; }
+
+# A copy of the backup with a page-aligned block in the middle overwritten and the tail cut off.
+corrupt_sqlite_backup() {
+  cp "$1/kms.db" "$2/kms.db"
+  python3 - "$2/kms.db" <<'PY'
+import os, sys
+path = sys.argv[1]
+size = os.path.getsize(path)
+with open(path, "r+b") as f:
+    f.seek((size // 2) // 4096 * 4096)
+    f.write(os.urandom(4096))
+    f.truncate(size - size // 4)
+PY
+}
+
 run_sqlite() {
   local live="${WORK_DIR}/live" backup="${WORK_DIR}/backup" started
   mkdir -p "${live}" "${backup}" "${WORK_DIR}/empty"
@@ -238,6 +278,10 @@ run_sqlite() {
   create_marker "${TAG_AFTER_BACKUP}"
   kms_down
   verify_fails_on_empty_database "${WORK_DIR}/empty"
+  mkdir -p "${WORK_DIR}/corrupt"
+  corrupt_sqlite_backup "${backup}" "${WORK_DIR}/corrupt"
+  detect_corruption "SQLite integrity_check" sqlite_intact_backup sqlite_corrupt_backup
+  record corrupt-backup n/a n/a "a corrupted backup is rejected by integrity_check before any restore"
   rm -rf -- "${live:?}"
   [ -s "${backup}/kms.db" ] || print_error "no backup to restore"
   DISASTER_AT="$(now)"
@@ -324,6 +368,9 @@ run_postgresql() {
   pg_sql 'CREATE DATABASE kms_empty' >/dev/null
   verify_fails_on_empty_database kms_empty
   docker exec "${DB}" test -s /backup/base/PG_VERSION || print_error "no base backup to restore"
+  corrupt_pg_backup
+  detect_corruption "pg_verifybackup" pg_verifybackup_base pg_verifybackup_corrupt
+  record corrupt-backup n/a n/a "a corrupted base backup is rejected by pg_verifybackup before any restore"
   docker kill "${DB}" >/dev/null
   docker rm --force --volumes "${DB}" >/dev/null
   DISASTER_AT="$(now)"
@@ -334,6 +381,20 @@ recovery_target_time = '${target_time}'
 recovery_target_action = 'promote'" present absent n/a "recovered up to the chosen time, the later write is excluded"
   restore_pg pitr-to-end "${restore_cmd}" present present "${archived_gap}" \
     "everything archived is replayed; loss window = archive lag (archive_timeout 5 s)"
+}
+
+# The documented check of the base backup: every file matches the backup manifest.
+pg_verifybackup_base() { docker exec --user postgres "${DB}" pg_verifybackup /backup/base; }
+pg_verifybackup_corrupt() { docker exec --user postgres "${DB}" pg_verifybackup /backup/base-corrupt; }
+
+# Copy the base backup and overwrite one block of its largest relation file.
+corrupt_pg_backup() {
+  docker exec --user postgres "${DB}" bash -c '
+    set -e
+    cp -a /backup/base /backup/base-corrupt
+    victim="$(find /backup/base-corrupt/base -type f -size +64k -printf "%s %p\n" | sort -rn | head -n1 | cut -d" " -f2)"
+    [ -n "${victim}" ]
+    dd if=/dev/urandom of="${victim}" bs=8192 seek=1 count=1 conv=notrunc status=none'
 }
 
 # True once the WAL segment holding LSN $1 is archived.
@@ -389,6 +450,28 @@ restore_mysql() {
   finish_scenario "${scenario}" "${started}" "$5" "$6" "$3" "$4"
 }
 
+# The documented check of the dump: mysqldump ends a complete dump with a "Dump completed" comment.
+mysql_dump_complete() { grep -q '^-- Dump completed' <<<"$(tail -n 3 "$1")"; }
+mysql_intact_dump() { mysql_dump_complete "${WORK_DIR}/backup.sql"; }
+mysql_corrupt_dump() { mysql_dump_complete "${WORK_DIR}/corrupt.sql"; }
+
+# Loading a truncated dump must not give a database that passes the verification.
+restore_mysql_corrupt() {
+  local size
+  size="$(wc -c <"${WORK_DIR}/backup.sql")"
+  head -c "$((size / 2))" "${WORK_DIR}/backup.sql" >"${WORK_DIR}/corrupt.sql"
+  detect_corruption "dump completion marker" mysql_intact_dump mysql_corrupt_dump
+  start_mysql
+  mysql_root <"${WORK_DIR}/corrupt.sql" || print_status "loading the truncated dump failed, as expected"
+  kms_up kms
+  if verify >"${WORK_DIR}/corrupt-verify.log" 2>&1; then
+    kms_down
+    print_error "a database loaded from a truncated dump passed the verification"
+  fi
+  kms_down
+  record corrupt-backup n/a n/a "a truncated dump is rejected by the completion marker and fails the verification when loaded"
+}
+
 run_mysql() {
   local started position_1 position_2 start_line marker_at stream_lag
   VOLUMES+=("${BINLOG_VOLUME}")
@@ -422,6 +505,7 @@ run_mysql() {
   [ -s "${WORK_DIR}/backup.sql" ] || print_error "no dump to restore"
   docker rm --force --volumes "${DB}" "${DB}-binlog" >/dev/null
   DISASTER_AT="$(now)"
+  restore_mysql_corrupt
   restore_mysql dump-only none absent absent "$((DISASTER_AT - BACKUP_DONE_AT))" \
     "dump only: writes after it are lost"
   restore_mysql pitr-to-position "${position_1##* }" present absent n/a \
