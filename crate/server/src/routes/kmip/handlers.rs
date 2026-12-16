@@ -1730,6 +1730,11 @@ fn perform_request_tweaks(request: &mut DecodedRequestMessage, major: i32, minor
             if let cosmian_kmip::kmip_1_4::kmip_operations::Operation::Decrypt(decrypt) =
                 &mut item.request_payload
             {
+                // The AES-GCM default below predates KMIP 1.3; a 1.3 Decrypt without parameters
+                // (ECB/CBC, OASIS CS-BC-M-*-13) must keep its whole Data.
+                if minor == 3 && decrypt.cryptographic_parameters.is_none() {
+                    continue;
+                }
                 let cryptographic_parameters =
                     decrypt.cryptographic_parameters.clone().unwrap_or_else(|| {
                         cosmian_kmip::kmip_1_4::kmip_data_structures::CryptographicParameters {
