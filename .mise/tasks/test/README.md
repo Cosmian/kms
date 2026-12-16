@@ -2219,20 +2219,17 @@ sequenceDiagram
 
 ### `test:interop:kmipkit`
 
-Non-FIPS only; needs Docker (outside CI), `git`, `cargo` and `lsof`. Fetches the pinned KMIPKit commit (skips with exit 77 when the commit cannot be fetched: the upstream repository dropped it), applies [`kmipkit-fixes.patch`](../../scripts/kmipkit-fixes.patch), generates an mTLS PKI with KMIPKit's own generator inside the `alpine-pki` image, builds and starts the KMS with the binary KMIP socket on port 5696 (hard-coded by KMIPKit; the task refuses a busy port and checks that the listener is its own KMS process), then runs the KMIPKit live tests (`cargo test -p kmipkit-client --test cosmian_kms -- --ignored --test-threads=1`). The default fast gate runs the `cosmian_kms_` and `lifecycle::` families; `--full` runs every family (about 2 hours). One known fixture mismatch is skipped (`lifecycle::cosmian_528_revoke_opaqueobject`).
+Non-FIPS only; needs `git`, `cargo` and `openssl`. Fetches the pinned `garaguv/KMIPKit` tag `rust-v0.4.0` (skips with exit 77 when the ref cannot be fetched), generates the mTLS PKI with KMIPKit's `verifications/cosmian/certs.sh`, builds and starts the KMS (binary KMIP socket and HTTPS on free ports), then runs the verification battery `kmipkit-verify` over TTLV/TLS, TTLV/HTTPS and JSON/HTTPS for KMIP 2.0 and 2.1, with the 5.30.0 claims as comparison column. The report is written to `target/kmipkit-report/`. The battery exits 0 whatever the server supports, so the task fails only when the run is incomplete or leaves objects on the server; compare the Pass / Do not pass counts with the 5.30.0 baseline by hand.
 
 ```mermaid
 sequenceDiagram
     participant Task as test:interop:kmipkit
-    participant Docker as alpine-pki container
-    participant KMS as KMS server (port 5696, mTLS)
-    participant Kit as KMIPKit tests
-    Task->>Task: fetch pinned KMIPKit and apply patch
-    Task->>Docker: generate PKI
+    participant KMS as KMS server (mTLS + HTTPS)
+    participant Kit as kmipkit-verify
+    Task->>Task: fetch pinned KMIPKit, run certs.sh
     Task->>KMS: build and start
-    Task->>Task: check the listener is the local KMS
-    Task->>Kit: cargo test --ignored
-    Kit->>KMS: binary KMIP 2.1 over mTLS
+    Task->>Kit: cargo run kmipkit-verify
+    Kit->>KMS: KMIP 2.0/2.1 over TTLV/TLS, TTLV/HTTPS, JSON/HTTPS
     Task->>KMS: stop
 ```
 
