@@ -16,25 +16,39 @@ gh workflow run release.yml \
 
 ### What the workflow does — in order
 
+The workflow calls the shared `release-prepare.yml` and `release-finish.yml`
+of `Cosmian/reusable_workflows` (pinned by SHA); the KMS-specific steps are
+`.github/scripts/release/prepare.sh` and `verify.sh`.
+
 1. **Validates** inputs (semver format, `old_version` matches `Cargo.toml`,
-   branch/tag do not already exist).
-2. **Creates** `release/<new_version>` from `develop`.
-3. **Bumps** all version references via `.mise/scripts/release/release.sh --ci`
-   (sed-based substitutions across all `Cargo.toml` files and versioned docs)
-   and regenerates `Cargo.lock`.  Commits and pushes.
-4. **Updates Nix vendor hashes** by running `nix_build_update_hash.sh` on a
+   `release/<new_version>` does not already exist, tag state).
+2. **Creates** `release/<new_version>` from `develop`, bumps all version
+   references via `.mise/scripts/release/release.sh --ci` (sed-based
+   substitutions across all `Cargo.toml` files and versioned docs), regenerates
+   `Cargo.lock`, then commits `build: prepare release <new_version>` and pushes
+   (only the paths allowed by the workflow are accepted).
+3. **Updates Nix vendor hashes** by running `nix_build_update_hash.sh` on a
    Linux runner (builds all derivations in order, auto-fixes hash mismatches).
-   Commits and pushes the updated `nix/expected-hashes/` files.
+   Commits and pushes the updated `nix/expected-hashes/` files, then checks
+   their format.
+4. **Regenerates the generated docs** and commits them.
 5. **Triggers a packaging CI run** (`pr.yml` via `workflow_dispatch`) on the
    release branch, then polls until it completes.  This run publishes packages
    and SBOMs to `package.cosmian.com`.
 6. **Retrieves SBOMs** from `package.cosmian.com` and commits them.
-7. **Pushes the annotated Git tag** `<new_version>`.  This triggers `pr.yml`
-   (`on:push:tags`) which builds the final packages and creates the GitHub
-   Release.
-8. **Git-flow finalisation**: merges `release/<new_version>` into `main` (no-ff),
-   merges `release/<new_version>` back into `develop` (syncs the version bump),
-   then deletes the release branch.
+7. **Git-flow finalisation**: merges `release/<new_version>` into `main`, pushes
+   the annotated Git tag `<new_version>` on that merge (this triggers `pr.yml`
+   (`on:push:tags`), which builds the final packages and creates the GitHub
+   Release), merges `release/<new_version>` back into `develop` (syncs the
+   version bump), then deletes the release branch.
+
+### Re-running after a failure
+
+Run the workflow again with the same `old_version` and `new_version`. If the tag
+and `release/<new_version>` already exist, the workflow resumes: it skips the
+preparation and generation jobs and only completes the missing merges. A tag
+without its release branch is refused. Runs are queued (`concurrency: release`),
+never cancelled.
 
 ### Prerequisites
 
