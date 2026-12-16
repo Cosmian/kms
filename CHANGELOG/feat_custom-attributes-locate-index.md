@@ -3,6 +3,7 @@
 ### Server
 - Locate applies every attribute of the request in the database, custom (vendor) attributes, names, usage masks and dates included, through a new `object_attributes` index (SQLite, PostgreSQL, MySQL) or `attr::` keywords (Redis-with-Findex). The index is built at the first start after the upgrade and completed at every start. While a previous release still shares the database (rolling upgrade, cluster), objects it writes are not found by their attributes, and internal lookups such as CRL generation miss them, until this release restarts.
 - Locate honours KMIP date ranges: two instances of a Date attribute (KMIP 1.4 §4.9, KMIP 2.1 §6.1.28) match the objects whose attribute lies in the inclusive range.
+- A Locate filter on more than 32 attribute values (custom attributes, names, dates, usage masks, one per leaf) is refused with `Invalid_Field`, like the 32-tag limit: PostgreSQL took 1.0 s to plan 32, 21 s to plan 256 and over 4 minutes for 1024, on a table holding one object. Narrow the filter or split the request.
 
 ### CLI
 - `ckms locate` accepts `--vendor-attribute VENDOR:NAME=[TYPE:]VALUE` and `--date-range NAME=START..END` (Unix seconds), each repeatable, to locate objects by custom attributes and Date attributes. `TYPE` is `text`, `integer`, `long-integer`, `big-integer`, `bytes`, `boolean`, `date-time` (Unix seconds), `interval` or `date-time-extended`; without it the value is hex bytes. The type is part of the match.

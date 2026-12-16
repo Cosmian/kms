@@ -24,7 +24,13 @@ use cosmian_kmip::kmip_2_1::{
 use serde_json::Value;
 use time::{Date, OffsetDateTime};
 
-use crate::error::DbResult;
+use crate::error::{DbError, DbResult};
+
+/// Most leaves one Locate filter may carry. Each leaf is a join or an `IN` probe on
+/// `object_attributes` and PostgreSQL plans them super-linearly: measured on an almost empty table,
+/// 32 leaves took 1.0 s, 64 took 1.7 s and 256 took 21 s. Same cost class and same limit as the
+/// 32 tags `locate` accepts.
+const MAX_LOCATE_LEAVES: usize = 32;
 
 /// Longest `value` stored as is; longer values are replaced by their SHA-256 (see [`cap`]).
 /// Sized for the `VARCHAR(191)` of the SQL primary key (utf8mb4 index limit of MySQL).
@@ -310,6 +316,15 @@ pub(crate) fn criteria(
             },
         ));
     }
+
+    let leaves: usize = criteria.iter().map(|c| c.leaves.len()).sum();
+    if leaves > MAX_LOCATE_LEAVES {
+        // `InvalidRequest`, not a KMIP reason: the store boundary (`InterfaceError`) keeps only
+        // this kind of client error, anything else reaches the client as a generic failure.
+        return Err(DbError::InvalidRequest(format!(
+            "Locate filters on {leaves} attribute values; the maximum is {MAX_LOCATE_LEAVES}"
+        )));
+    }
     Ok(criteria)
 }
 
@@ -565,5 +580,29 @@ mod tests {
         let mut f = Attributes::default();
         f.set_tags("cosmian", ["t"]).unwrap();
         assert_eq!(criteria(&f, "cosmian", &[]).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn a_filter_beyond_the_leaf_cap_is_refused() {
+        let filter = |n: usize| {
+            let mut f = Attributes::default();
+            for i in 0..n {
+                vendor(
+                    &mut f,
+                    "acme",
+                    &format!("k{i}"),
+                    VendorAttributeValue::TextString("v".to_owned()),
+                );
+            }
+            f
+        };
+        assert_eq!(
+            criteria(&filter(MAX_LOCATE_LEAVES), "cosmian", &[])
+                .unwrap()
+                .len(),
+            MAX_LOCATE_LEAVES
+        );
+        let err = criteria(&filter(MAX_LOCATE_LEAVES + 1), "cosmian", &[]).unwrap_err();
+        assert!(matches!(err, DbError::InvalidRequest(_)), "{err}");
     }
 }

@@ -20,7 +20,10 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
             Create, CreateKeyPair, CreateKeyPairResponse, CreateResponse, GetAttributes,
             GetAttributesResponse, Locate, LocateDateRange,
         },
-        kmip_types::{CryptographicAlgorithm, Name, NameType, UniqueIdentifier},
+        kmip_types::{
+            CryptographicAlgorithm, Name, NameType, UniqueIdentifier, VendorAttribute,
+            VendorAttributeValue,
+        },
     },
 };
 use cosmian_logger::log_init;
@@ -466,6 +469,38 @@ async fn test_locate_rejects_oversized_offset_items() -> KResult<()> {
         "{err:?}"
     );
     kms.locate(locate(0), &user).await?;
+    Ok(())
+}
+
+/// A filter on more attribute values than the store can plan in reasonable time is refused, and a
+/// filter at the limit is served. PostgreSQL took 21 s to plan 256.
+#[tokio::test]
+async fn test_locate_rejects_oversized_attribute_filters() -> KResult<()> {
+    let kms = crate::tests::test_utils::test_kms().await?;
+    let user = UserId::from("locate_filter_size_user");
+    let locate = |count: usize| {
+        let mut attributes = Attributes::default();
+        for i in 0..count {
+            attributes.add_vendor_attribute(VendorAttribute {
+                vendor_identification: "acme".to_owned(),
+                attribute_name: format!("k{i}"),
+                attribute_value: VendorAttributeValue::TextString("v".to_owned()),
+            });
+        }
+        Locate {
+            attributes,
+            ..Locate::default()
+        }
+    };
+    kms.locate(locate(32), &user).await?;
+    let err = kms
+        .locate(locate(33), &user)
+        .await
+        .expect_err("33 attribute values must be refused");
+    assert!(
+        matches!(err, crate::error::KmsError::InvalidRequest(_)),
+        "{err:?}"
+    );
     Ok(())
 }
 
