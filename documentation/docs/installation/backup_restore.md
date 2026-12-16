@@ -241,13 +241,13 @@ the size of your database: measure it on yours.
 | Galera | one node lost, rebuilt by SST | 35 to 37 s | none (the other node holds everything) |
 | Galera | whole cluster restored from the backup on one node | 18 to 20 s | time since the backup, in every region |
 | Galera | second node added empty after the restore (SST) | 31 to 33 s | none |
-| Spock | one region lost, rebuilt empty from the other | 11 to 12 s | none |
-| Spock | one region restored (PITR to the end of the archive) | 10 to 18 s | 5 s (`archive_timeout` 5 s) |
+| Spock | one region lost, rebuilt empty from the other | 11 to 14 s | none |
+| Spock | one region restored (PITR to the end of the archive) | 10 to 18 s | 4 to 5 s (`archive_timeout` 5 s) |
 | Spock | one region restored (base backup only) | 9 to 21 s | time since the backup, in every region |
-| Spock | restored region and the other one rebuilt, PITR to the end | 21 to 37 s | 5 s |
+| Spock | restored region and the other one rebuilt, PITR to the end | 21 to 37 s | 4 to 5 s |
 | Spock | restored region and the other one rebuilt, base backup only | 22 to 47 s | time since the backup, in every region |
 
-The Spock ranges cover three runs, one of which was markedly slower than the other two (18, 21, 37 and 47 s): the
+The Spock ranges cover four runs, one of which was markedly slower than the other two (18, 21, 37 and 47 s): the
 range keeps it. The "restored region and the other one rebuilt" rows run from the destruction of both regions to both
 serving, so they include the restore row above them.
 

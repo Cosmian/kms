@@ -924,7 +924,6 @@ run_spock() {
   DB_PORT="${SPOCK_B_PORT}"
   finish_scenario region-loss "${started}" 0 "one region lost: it is rebuilt from the other, nothing is lost" present present
   spock_check_mesh
-  DB_PORT="$(spock_port "${DB}")"
   pg_sql 'CREATE DATABASE kms_empty' >/dev/null
   verify_fails_on_empty_database kms_empty
   docker exec "${DB}" test -s /backup/base/PG_VERSION || print_error "no base backup to restore"
