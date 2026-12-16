@@ -968,6 +968,13 @@ pub(crate) async fn verify_crls(
         // RFC 9608 §4: skip CRL checks for certificates that carry id-ce-noRevAvail.
         // The extension signals that no revocation information is available; a
         // relying party MUST NOT reject the certificate for lack of a CRL/OCSP response.
+        // RFC 9608 §3: noRevAvail combined with a CA, CRL DP, Freshest CRL or OCSP AIA
+        // makes the certificate invalid.
+        if let Some(conflict) = rfc9608::conflicting_extension(certificate) {
+            return Err(KmsError::Certificate(format!(
+                "certificate carries id-ce-noRevAvail together with {conflict} (RFC 9608 §3)"
+            )));
+        }
         if rfc9608::has_extension(certificate) {
             debug!("[{idx}] Certificate carries id-ce-noRevAvail (RFC 9608): skipping CRL check");
             continue;

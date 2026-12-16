@@ -41,6 +41,7 @@ pub struct AdvancedConfig {
     pub vendor_identification: String,
     pub key_encryption_key: Option<String>,
     pub key_encryption_key_wrapping_algorithm: Option<String>,
+    pub previous_key_encryption_key: Option<String>,
     pub hsm_transport_key: Option<String>,
     pub default_unwrap_type: Option<Vec<String>>,
     pub crypto_officer_users: Option<Vec<String>>,
@@ -142,6 +143,20 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         (idx > 0)
             .then(|| items.get(idx).map(|s| (*s).to_owned()))
             .flatten()
+    } else {
+        None
+    };
+
+    let previous_key_encryption_key = if key_encryption_key.is_some() {
+        let previous: String = Input::with_theme(&theme)
+            .with_prompt(
+                "UID of the previous KEK this one replaces: objects it still wraps are \
+                 re-wrapped once at startup (leave blank if none)",
+            )
+            .allow_empty(true)
+            .interact_text()
+            .prompt_err()?;
+        Some(previous.trim().to_owned()).filter(|s| !s.is_empty())
     } else {
         None
     };
@@ -308,6 +323,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         vendor_identification,
         key_encryption_key,
         key_encryption_key_wrapping_algorithm,
+        previous_key_encryption_key,
         hsm_transport_key,
         default_unwrap_type,
         crypto_officer_users,

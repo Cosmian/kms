@@ -9,6 +9,10 @@
 {{- if not (has .Values.kms.regionRole (list "" "leader" "follower")) }}
   {{- fail (printf "kms.regionRole must be empty, \"leader\" or \"follower\", got %q" (toString .Values.kms.regionRole)) }}
 {{- end }}
+{{- /* A region of a multi-region deployment must say whether it is the leader: an empty role runs as a leader, and two leaders both generate CRLs and activate ceremonies. */ -}}
+{{- if and .Values.kms.multiRegion (not .Values.kms.regionRole) }}
+  {{- fail "kms.multiRegion=true requires kms.regionRole to be \"leader\" in exactly one region and \"follower\" in every other one; an empty role runs as a second leader" }}
+{{- end }}
 {{- if and (eq .Values.kms.regionRole "follower") (not (has .Values.kms.database.type (list "postgresql" "mysql"))) }}
   {{- fail "kms.regionRole=follower requires kms.database.type postgresql or mysql; sqlite and redis-findex cannot replicate across regions" }}
 {{- end }}
@@ -113,9 +117,9 @@ spec:
             - name: KMS_CORS_ALLOWED_ORIGINS
               value: {{ .Values.kms.corsAllowedOrigins | quote }}
             {{- end }}
-            {{- if .Values.kms.serverWorkers }}
-            - name: KMS_SERVER_WORKERS
-              value: {{ .Values.kms.serverWorkers | quote }}
+            {{- if .Values.kms.httpWorkers }}
+            - name: KMS_HTTP_WORKERS
+              value: {{ .Values.kms.httpWorkers | quote }}
             {{- end }}
             {{- if .Values.kms.regionRole }}
             - name: KMS_REGION_ROLE

@@ -11,13 +11,16 @@
 # Prerequisites in this region, before the install:
 #   - a PostgreSQL node with Spock wired to the other regions' nodes;
 #   - a Secret holding this region's database URL under the key `database-url`:
-#       kubectl create secret generic kms-db \
-#         --from-literal=database-url='postgresql://kms:<password>@<this-region-db>:5432/kms'
+#       (write the URL, `postgresql://kms:<password>@<this-region-db>:5432/kms`, to a file with
+#       mode 0600, so that the password is on no command line or shell history, then)
+#       kubectl create secret generic kms-db --from-file=database-url=./database-url
+#       shred -u ./database-url
 # Authentication, TLS and an identical ceremony secret (KMS_CEREMONY_SECRET) in every
 # region are set as for a single-region release.
 replicaCount: 2
 
 kms:
+  multiRegion: true
   regionRole: follower
   database:
     type: postgresql

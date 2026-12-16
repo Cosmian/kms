@@ -16,7 +16,11 @@ use cosmian_kms_server_database::reexport::{
 use cosmian_logger::{trace, warn};
 
 use crate::{
-    core::{KMS, retrieve_object_utils::lifecycle_transition, uid_utils::ObjectHandle},
+    core::{
+        KMS,
+        retrieve_object_utils::{is_hsm_admin_of, lifecycle_transition},
+        uid_utils::ObjectHandle,
+    },
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -90,11 +94,15 @@ pub(crate) async fn locate(
             unique_identifier: None,
         });
     }
-    let is_hsm_admin = kms
+    // An HSM admin lists every key of the instances they administer, not of the others.
+    let hsm_admin_prefixes = kms
         .params
         .hsm_instances
         .iter()
-        .any(|inst| inst.admin.iter().any(|a| a == "*" || a == user));
+        .filter(|inst| is_hsm_admin_of(&kms.params.hsm_instances, &inst.prefix, user))
+        .map(|inst| inst.prefix.clone())
+        .collect::<BTreeSet<_>>();
+    let is_hsm_admin = hsm_admin_prefixes.len() == kms.params.hsm_instances.len();
     let query_limit = offset.checked_add(effective_max).ok_or_else(|| {
         KmsError::InvalidRequest("OffsetItems and MaximumItems are too large".to_owned())
     })?;
@@ -140,6 +148,7 @@ pub(crate) async fn locate(
             DestroyedFilter::Exclude
         },
         hsm_granted_uids,
+        hsm_admin_prefixes: Arc::new(hsm_admin_prefixes),
     };
     // Find all the objects that match the attributes.
     // CryptoOfficer ownership bypass: active COs call find_all (no user filter) and
@@ -527,6 +536,7 @@ mod tests {
             limit: Some(2),
             destroyed: DestroyedFilter::Exclude,
             hsm_granted_uids: Some(Arc::new(BTreeSet::from(granted))),
+            hsm_admin_prefixes: Arc::default(),
         };
         if seen != [expected] {
             return Err(KmsError::Default(format!(

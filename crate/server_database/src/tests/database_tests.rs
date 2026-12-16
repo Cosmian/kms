@@ -1679,7 +1679,8 @@ pub(super) async fn gcm_invocations_test<DB: ObjectsStore>(db: &DB) -> DbResult<
 }
 
 /// Counters left behind by a KMS that was downgraded and deleted keys are purged at the next
-/// startup, so a reused UID does not inherit a stale count; counters of live objects survive.
+/// startup, so a reused UID does not inherit a stale count; counters of live objects and of HSM
+/// keys (which have no object row) survive.
 pub(super) async fn gcm_invocations_orphan_purge_test<DB, F, Fut>(
     db: &DB,
     reopen: F,
@@ -1710,6 +1711,8 @@ where
     let orphan_uid = Uuid::new_v4().to_string();
     assert_eq!(db.reserve_gcm_invocations(&orphan_uid, 5).await?, Some(5));
     assert_eq!(db.reserve_gcm_invocations(&live_uid, 5).await?, Some(5));
+    let hsm_uid = format!("hsm::softhsm2::1::{}", Uuid::new_v4());
+    assert_eq!(db.reserve_gcm_invocations(&hsm_uid, 7).await?, Some(7));
 
     let reopened = reopen().await?;
     assert_eq!(
@@ -1720,7 +1723,12 @@ where
         reopened.reserve_gcm_invocations(&live_uid, 0).await?,
         Some(5)
     );
+    assert_eq!(
+        reopened.reserve_gcm_invocations(&hsm_uid, 0).await?,
+        Some(7)
+    );
     reopened.delete(&live_uid).await?;
+    reopened.delete_gcm_invocations(&hsm_uid).await?;
     Ok(())
 }
 

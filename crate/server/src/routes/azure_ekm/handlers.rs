@@ -172,7 +172,8 @@ pub(crate) async fn get_key_metadata_handler(
 /// Azure keeps calling the id it registered, but Re-Key gives the replacement a new id
 /// linked by `ReplacementObjectLink`. The caller's rights are checked on the registered key
 /// only and extend to its successors, because Azure cannot be re-granted per generation;
-/// a successor owned by another user ends the lineage. Returns the owner the KMIP
+/// a successor owned by another user, or that does not link back to its predecessor with
+/// `ReplacedObjectLink` (as Re-Key does), ends the lineage. Returns the owner the KMIP
 /// operations must run as.
 async fn resolve_key_lineage(
     kms: &KMS,
@@ -227,7 +228,15 @@ async fn resolve_key_lineage(
         else {
             break;
         };
-        if next.owner_id() != &owner {
+        // Only the server writes the reciprocal `ReplacedObjectLink` (Re-Key). A
+        // `ReplacementObjectLink` a client planted towards another key would otherwise make
+        // Encrypt/Decrypt run on that key as its owner for a caller who holds no right on it.
+        if next.owner_id() != &owner
+            || !matches!(
+                next.attributes().get_link(LinkType::ReplacedObjectLink),
+                Some(LinkedObjectIdentifier::TextString(prev)) if prev == last.id()
+            )
+        {
             break;
         }
         lineage.push(next);

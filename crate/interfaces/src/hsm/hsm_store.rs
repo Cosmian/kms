@@ -289,7 +289,11 @@ impl HsmStore {
                 })
         };
 
-        if let Some(granted) = &options.hsm_granted_uids {
+        if let Some(granted) = options
+            .hsm_granted_uids
+            .as_ref()
+            .filter(|_| !options.hsm_admin_prefixes.contains(&self.prefix))
+        {
             for uid in &**granted {
                 // Keys of another HSM instance do not parse with this prefix.
                 let Ok((slot_id, object_id)) = parse_uid_with_prefix(uid, &self.prefix) else {
@@ -2812,6 +2816,39 @@ mod tests {
             matches!(&first, Ok(uids) if uids == &["hsm::1::a"]),
             "{first:?}"
         );
+    }
+
+    /// The caller administers this store's instance: the granted uids are ignored and the device
+    /// is enumerated, whereas another instance's admin prefix leaves the lookup restricted.
+    #[tokio::test]
+    async fn test_find_with_granted_uids_enumerates_for_an_admin_prefix() {
+        let mut mock = MockHsm::new();
+        mock.expect_get_available_slot_list()
+            .return_once(|| Ok(vec![2]));
+        mock.expect_find()
+            .return_once(|_, _| Ok(vec![b"a".to_vec(), b"b".to_vec()]));
+        mock.expect_get_key_metadata()
+            .returning(|_, _| Ok(Some(test_metadata("key", HashSet::new()))));
+        let store = HsmStore::new(Arc::new(mock), &["admin".to_owned()], "cosmian", "hsm");
+        let user = UserId::from("user");
+        let find = |admin_prefix: &str| {
+            let options = FindOptions {
+                hsm_granted_uids: Some(Arc::new(BTreeSet::new())),
+                hsm_admin_prefixes: Arc::new(BTreeSet::from([admin_prefix.to_owned()])),
+                ..FindOptions::default()
+            };
+            let (store, user) = (&store, &user);
+            async move {
+                store
+                    .find_with_options(None, None, user, false, "cosmian", &options)
+                    .await
+                    .map(|rows| rows.len())
+            }
+        };
+        let other = find("hsm::other").await;
+        assert!(matches!(other, Ok(0)), "{other:?}");
+        let own = find("hsm").await;
+        assert!(matches!(own, Ok(2)), "{own:?}");
     }
 
     /// Without granted uids, enumeration stops reading metadata once the limit is reached.

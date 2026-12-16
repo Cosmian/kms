@@ -648,6 +648,12 @@ Options:
 
           [env: KMS_ROLLING_LOG_NAME=]
 
+      --rolling-log-max-files <ROLLING_LOG_MAX_FILES>
+          The number of daily rolling log files to keep; older ones are deleted at start-up and
+          then hourly. Defaults to 30. `0` keeps every file (the disk usage is then unbounded).
+
+          [env: KMS_ROLLING_LOG_MAX_FILES=]
+
       --enable-metering
           Enable metering in addition to tracing when telemetry is enabled
 
