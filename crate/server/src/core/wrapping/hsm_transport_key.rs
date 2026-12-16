@@ -37,6 +37,7 @@ use cosmian_logger::debug;
 use openssl::{
     bn::BigNumContext,
     ec::EcPoint,
+    nid::Nid,
     pkey::{Id, PKey, Private, Public},
 };
 use zeroize::Zeroizing;
@@ -458,6 +459,7 @@ async fn transport_key(
         let attributes = key_owm.attributes();
         return match private_key.id() {
             Id::RSA => {
+                ensure_rsa_transport_strength(&private_key)?;
                 if !attributes.is_usage_authorized_for(CryptographicUsageMask::UnwrapKey)? {
                     return Err(not_for_unwrapping());
                 }
@@ -467,6 +469,7 @@ async fn transport_key(
                 })
             }
             Id::EC => {
+                ensure_ec_transport_curve(&private_key)?;
                 if !attributes.is_usage_authorized_for(CryptographicUsageMask::KeyAgreement)? {
                     return Err(not_for_unwrapping());
                 }
@@ -492,8 +495,86 @@ async fn transport_key(
     {
         return Err(not_for_unwrapping());
     }
-    Ok(TransportKey::Aes {
-        hsm_copy,
-        key: key_block.key_bytes()?,
-    })
+    let key = key_block.key_bytes()?;
+    ensure_aes_transport_length(key.len())?;
+    Ok(TransportKey::Aes { hsm_copy, key })
+}
+
+/// Smallest RSA modulus accepted for a transport key, whatever the KMIP policy says.
+const MIN_RSA_TRANSPORT_BITS: u32 = 2048;
+
+fn ensure_rsa_transport_strength(private_key: &PKey<Private>) -> KResult<()> {
+    if private_key.bits() < MIN_RSA_TRANSPORT_BITS {
+        return Err(KmsError::InvalidRequest(format!(
+            "hsm_transport_key: the RSA key must have at least {MIN_RSA_TRANSPORT_BITS} bits, got \
+             {}",
+            private_key.bits()
+        )));
+    }
+    Ok(())
+}
+
+/// Only the curves of FIPS 186-5 that the HSMs implement for `CKM_ECDH_AES_KEY_WRAP`.
+fn ensure_ec_transport_curve(private_key: &PKey<Private>) -> KResult<()> {
+    let curve = private_key.ec_key()?.group().curve_name();
+    if matches!(
+        curve,
+        Some(Nid::X9_62_PRIME256V1 | Nid::SECP384R1 | Nid::SECP521R1)
+    ) {
+        return Ok(());
+    }
+    Err(KmsError::InvalidRequest(
+        "hsm_transport_key: the EC key must be on NIST P-256, P-384 or P-521".to_owned(),
+    ))
+}
+
+fn ensure_aes_transport_length(len: usize) -> KResult<()> {
+    if matches!(len, 16 | 24 | 32) {
+        return Ok(());
+    }
+    Err(KmsError::InvalidRequest(format!(
+        "hsm_transport_key: the AES key must be 128, 192 or 256 bits long, got {} bits",
+        len.saturating_mul(8)
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use openssl::{
+        ec::{EcGroup, EcKey},
+        rsa::Rsa,
+    };
+
+    use super::*;
+
+    #[test]
+    fn rsa_below_2048_is_refused() {
+        let weak = PKey::from_rsa(Rsa::generate(1024).unwrap()).unwrap();
+        ensure_rsa_transport_strength(&weak).unwrap_err();
+        let ok = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        ensure_rsa_transport_strength(&ok).unwrap();
+    }
+
+    #[test]
+    fn only_nist_prime_curves_are_accepted() {
+        let key = |nid| -> PKey<Private> {
+            let group = EcGroup::from_curve_name(nid).unwrap();
+            PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap()
+        };
+        ensure_ec_transport_curve(&key(Nid::SECP256K1)).unwrap_err();
+        ensure_ec_transport_curve(&key(Nid::SECP224R1)).unwrap_err();
+        for nid in [Nid::X9_62_PRIME256V1, Nid::SECP384R1, Nid::SECP521R1] {
+            ensure_ec_transport_curve(&key(nid)).unwrap();
+        }
+    }
+
+    #[test]
+    fn aes_lengths() {
+        for len in [0, 8, 15, 17, 64] {
+            assert!(ensure_aes_transport_length(len).is_err(), "{len}");
+        }
+        for len in [16, 24, 32] {
+            assert!(ensure_aes_transport_length(len).is_ok(), "{len}");
+        }
+    }
 }

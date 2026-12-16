@@ -5967,6 +5967,44 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_vec_delete_last_name() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/delete_last_name").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_get_x509_public_key() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/get_x509_public_key").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_system_tag_rejected() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/system_tag_rejected").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_deactivation_date_state_guard() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/deactivation_date_state_guard")
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_vec_validate_norevavail_with_crldp() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/validate_norevavail_with_crldp")
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_vec_create_split_key_sensitive() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/create_split_key_sensitive").await
+    }
+
+    #[tokio::test]
     async fn test_neg_sec_import_replace_existing_foreign() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/security/import_replace_existing_foreign").await

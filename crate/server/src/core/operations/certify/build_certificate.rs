@@ -111,6 +111,10 @@ pub(crate) async fn build_and_sign_certificate(
     // RFC 9881 §5 / RFC 9909 §6 / RFC 9935 §5: auto-add PQC keyUsage
     apply_pqc_key_usage(&mut x509_builder, subject, &attributes, vendor_id)?;
 
+    // `apply_user_extensions` consumes the vendor attribute carrying the extension config:
+    // read whether it declares a CA now, for the RFC 9608 §3 check below.
+    let user_config_is_ca = extension_config_is_ca(&attributes, vendor_id);
+
     // RFC 5280 §4.2: user-supplied extensions from vendor attribute CNF
     let (has_cdp, has_user_key_usage) =
         apply_user_extensions(&mut x509_builder, &mut attributes, vendor_id, issuer)?;
@@ -134,7 +138,7 @@ pub(crate) async fn build_and_sign_certificate(
     }
 
     // RFC 9608 §2–§3: auto-add noRevAvail for self-signed end-entity certs
-    apply_no_rev_avail(&mut x509_builder, issuer, &attributes, vendor_id, has_cdp)?;
+    apply_no_rev_avail(&mut x509_builder, issuer, user_config_is_ca, has_cdp)?;
 
     // Set the issuer name and serial number
     x509_builder.set_issuer_name(issuer.subject_name())?;
@@ -422,11 +426,10 @@ fn crl_distribution_points_der(crl_url: &str) -> KResult<Vec<u8>> {
 fn apply_no_rev_avail(
     x509_builder: &mut openssl::x509::X509Builder,
     issuer: &Issuer,
-    attributes: &Attributes,
-    vendor_id: &str,
+    is_ca: bool,
     has_cdp: bool,
 ) -> KResult<()> {
-    rfc9608::apply_extensions(x509_builder, issuer, attributes, vendor_id, has_cdp)
+    rfc9608::apply_extensions(x509_builder, issuer, is_ca, has_cdp)
 }
 
 /// Generate a fresh random certificate serial number (RFC 5280 §4.1.2.2).

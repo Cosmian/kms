@@ -60,7 +60,13 @@ mkdir -p "${KMIPKIT_DIR}" "${CERTS_DIR}"
 print_status "Fetching KMIPKit ${KMIPKIT_SHA}..."
 git -C "${KMIPKIT_DIR}" init -q
 git -C "${KMIPKIT_DIR}" remote add origin "${KMIPKIT_URL}"
-git -C "${KMIPKIT_DIR}" fetch -q --depth 1 origin "${KMIPKIT_SHA}"
+# The pinned revision comes from a repository we do not own, and no mirror of it exists any more
+# (upstream rewrote its history and replaced these tests with a verification battery). An
+# unreachable source is an environment fault, not a defect of the KMS: skip, loudly. A failure
+# once the tests run still fails the task.
+if ! git -C "${KMIPKIT_DIR}" fetch -q --depth 1 origin "${KMIPKIT_SHA}"; then
+  skip_test "KMIPKit ${KMIPKIT_SHA} is not fetchable from ${KMIPKIT_URL}; port this task to the upstream verification battery"
+fi
 git -C "${KMIPKIT_DIR}" checkout -q FETCH_HEAD
 
 # Fixes in the pinned KMIPKit tests: Sign/Verify usage masks, Sensitive tag (0x420120, not IV Length 0x4200CD), wrapped key-pair targets default to the row algorithm.

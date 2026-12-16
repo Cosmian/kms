@@ -314,6 +314,7 @@ pub fn run_configure_wizard() -> KResult<()> {
         vendor_identification: advanced.vendor_identification,
         key_encryption_key: advanced.key_encryption_key,
         key_encryption_key_wrapping_algorithm: advanced.key_encryption_key_wrapping_algorithm,
+        previous_key_encryption_key: advanced.previous_key_encryption_key,
         hsm_transport_key: advanced.hsm_transport_key,
         default_unwrap_type: advanced.default_unwrap_type,
         roles: crate::config::RolesConfig {

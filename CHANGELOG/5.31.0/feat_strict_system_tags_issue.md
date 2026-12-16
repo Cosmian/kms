@@ -1,3 +1,7 @@
+## Security
+
+- Reject `_`-prefixed user tags and tag edits by users holding only a `Get` grant across all operations that set tags (COSMIAN-2026-086).
+
 ## Bug Fixes
 
 ### KMIP

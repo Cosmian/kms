@@ -18,6 +18,8 @@ An active Crypto Officer (see [Role Management and Key Ceremony](../configuratio
 
 Other users get HTTP 401.
 
+The CLI writes the archive readable by its owner only (mode `0600` on Unix), an existing file included.
+
 ## Build it on the KMS host
 
 When the server does not start, or no Crypto Officer is available, build the bundle on the KMS host with the server binary:
@@ -29,7 +31,7 @@ sudo cosmian_kms --support-bundle
 cosmian_kms -c /path/to/kms.toml --support-bundle
 ```
 
-The command writes `kms-support-bundle-<UTC timestamp>.tar.gz` in the current directory, prints `Support bundle written to <path>` and exits. It needs read access to the configuration file and the log directory; it requires no login and no Crypto Officer. It starts no server and never opens the database, the HSMs, the audit store or telemetry, so `health.json` and `cluster-status.json` only say "not collected": download a bundle from a running server for live status. HSM status comes from the configuration.
+The command writes `kms-support-bundle-<UTC timestamp>.tar.gz` in the current directory, readable by its owner only (mode `0600` on Unix) and never over an existing file or symlink, prints `Support bundle written to <path>` and exits. It needs read access to the configuration file and the log directory; it requires no login and no Crypto Officer. It starts no server and never opens the database, the HSMs, the audit store or telemetry, so `health.json` and `cluster-status.json` only say "not collected": download a bundle from a running server for live status. HSM status comes from the configuration.
 
 **On Windows**, run it from an elevated PowerShell: `kms.toml` and the `logs` directory are readable only by SYSTEM and Administrators. An elevated shell starts in `C:\Windows\System32`, where the bundle would be written, so change directory first:
 
