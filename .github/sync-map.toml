@@ -120,6 +120,16 @@ exclude = '''^crate/server/src/core/operations/(mod|dispatch)\.rs$ | _tests?\.rs
 requires = '''^crate/test_kms_server/src/vector_runner\.rs$ | ^test_data$'''
 
 [[rule]]
+id = "4.10"
+title = "KMIP behavior changed: add or update a non-regression test vector"
+instructions = "test-vectors.instructions.md"
+skill = "kms-test-vector"
+paths = '''^crate/kmip/src/(kmip_0|kmip_1_4|kmip_2_1|ttlv)/ | ^crate/server/src/core/operations/ | ^crate/server/src/routes/kmip/'''
+exclude = '''/tests?/ | _tests?\.rs$'''
+changed = '^\s*(?!//)\S'
+requires = '''^test_data$'''
+
+[[rule]]
 id = "4.11"
 title = "Nix vendor hashes: not renewed in PRs (nightly does it)"
 instructions = "lockfile-hashes.instructions.md"

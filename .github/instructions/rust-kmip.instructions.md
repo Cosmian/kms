@@ -36,5 +36,7 @@ cargo test -p cosmian_kmip
 cargo test -p cosmian_kmip --features non-fips
 ```
 
+Every behavior change in this crate (tags, serde renames/aliases, 1.4⇄2.1 conversions, encapsulated attributes, version-specific enumeration values) ships a non-regression test vector — run `/kms-test-vector`; sync rule 4.10 fails CI otherwise (see `test-vectors.instructions.md` § When a vector is mandatory).
+
 > For compliance verification of KMIP operations, run `/kmip-compliance`.
 > Run `/kmip-compliance` when an operation or protocol behavior changes; schema-only changes unrelated to operation semantics may use a confirmed scoped skip.
