@@ -47,7 +47,7 @@ use super::{
 /// - TLS 1.2 ECDHE-RSA: `TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384`,
 ///   `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`,
 ///   `TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256`
-#[derive(Serialize, Eq, PartialEq, Debug, Clone)]
+#[derive(Serialize, Eq, PartialEq, Clone)]
 pub struct HttpClientConfig {
     // accept_invalid_certs is useful if the cli needs to connect to an HTTPS server
     // running an invalid or insecure TLS certificate
@@ -103,6 +103,38 @@ pub struct HttpClientConfig {
     /// Each entry must be in `"Header-Name: value"` format (same as curl's `-H`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_headers: Option<Vec<String>>,
+}
+
+/// Debug output redacts every credential so tracing a config never leaks secrets.
+impl std::fmt::Debug for HttpClientConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const REDACTED: &str = "<redacted>";
+        let red = |o: &Option<String>| o.as_ref().map(|_| REDACTED);
+        f.debug_struct("HttpClientConfig")
+            .field("accept_invalid_certs", &self.accept_invalid_certs)
+            .field("server_url", &self.server_url)
+            .field("verified_cert", &self.verified_cert)
+            .field("access_token", &red(&self.access_token))
+            .field("vault_token", &red(&self.vault_token))
+            .field("tls_client_pkcs12_path", &self.tls_client_pkcs12_path)
+            .field(
+                "tls_client_pkcs12_password",
+                &red(&self.tls_client_pkcs12_password),
+            )
+            .field("tls_client_pem_cert_path", &self.tls_client_pem_cert_path)
+            .field("tls_client_pem_key_path", &self.tls_client_pem_key_path)
+            .field("database_secret", &red(&self.database_secret))
+            .field("oauth2_conf", &self.oauth2_conf)
+            .field("cosmian_conf", &self.cosmian_conf)
+            .field("proxy_params", &self.proxy_params)
+            .field("cipher_suites", &self.cipher_suites)
+            .field("tls_groups", &self.tls_groups)
+            .field(
+                "custom_headers",
+                &self.custom_headers.as_ref().map(|_| REDACTED),
+            )
+            .finish()
+    }
 }
 
 impl Default for HttpClientConfig {
@@ -817,5 +849,32 @@ mod characterization_tests {
             json,
             r#"{"accept_invalid_certs":true,"server_url":"http://127.0.0.1:9998"}"#
         );
+    }
+}
+
+#[cfg(test)]
+mod debug_redaction_tests {
+    use super::HttpClientConfig;
+
+    #[test]
+    fn debug_redacts_credentials() {
+        let config = HttpClientConfig {
+            access_token: Some("tok-secret".to_owned()),
+            vault_token: Some("vault-secret".to_owned()),
+            database_secret: Some("db-secret".to_owned()),
+            tls_client_pkcs12_password: Some("p12-secret".to_owned()),
+            custom_headers: Some(vec!["Authorization: Bearer hdr-secret".to_owned()]),
+            ..HttpClientConfig::default()
+        };
+        let out = format!("{config:?}");
+        for s in [
+            "tok-secret",
+            "vault-secret",
+            "db-secret",
+            "p12-secret",
+            "hdr-secret",
+        ] {
+            assert!(!out.contains(s), "leaked {s}");
+        }
     }
 }
