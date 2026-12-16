@@ -42,9 +42,10 @@ use crate::{
 /// sequentially, so an unbounded batch would monopolise a worker and DB connections.
 pub(crate) const MAX_BATCH_ITEMS: usize = 10_000;
 
-/// Largest encoded size of the response to a multi-item batch. A client `Maximum Response Size`
-/// is only honoured for Query (see below), so without this a batch of `RNGRetrieve` items
-/// would build a response of hundreds of megabytes in memory.
+/// Size of the response to a multi-item batch beyond which the following items are refused
+/// (`Response_Too_Large`) instead of run, so the response stays below this plus one item. A
+/// client `Maximum Response Size` is only honoured for Query (see below), so without this a
+/// batch of `RNGRetrieve` items would build a response of hundreds of megabytes in memory.
 #[cfg(not(test))]
 const MAX_BATCH_RESPONSE_SIZE: usize = 64 * 1024 * 1024;
 /// Small enough for a test to reach it with a few items; encoding 64 MiB takes minutes unoptimised.
@@ -683,6 +684,14 @@ pub(crate) async fn process_message(
                         "this operation cannot be undone, so it is refused in an Undo batch"
                             .to_owned(),
                     )),
+                    // The cap is checked before running the item, never on its response: an item
+                    // that ran (a Create, say) must not have its response replaced.
+                    Ok(()) if batch_len > 1 && response_size > MAX_BATCH_RESPONSE_SIZE => {
+                        Err(KmsError::Kmip21Error(
+                            ErrorReason::Response_Too_Large,
+                            "TOO_LARGE".to_owned(),
+                        ))
+                    }
                     Ok(()) => {
                         work_budget::with_budget(
                             work.clone(),
@@ -785,17 +794,11 @@ pub(crate) async fn process_message(
 
         if track_response_size {
             let mut item_size = encoded_size(None, Some(&response_item), kmip_version).unwrap_or(0);
-            // The client limit is enforced for Query only, as before: deployed clients send a
-            // fixed value (9999 bytes or 1 MiB) on every operation without expecting it to be
-            // applied.
-            let client_limit =
-                maximum_response_size.filter(|_| operation == OperationEnumeration::Query);
-            let server_limit = (batch_len > 1).then_some(MAX_BATCH_RESPONSE_SIZE);
-            if client_limit
-                .into_iter()
-                .chain(server_limit)
-                .min()
-                .is_some_and(|limit| response_size.saturating_add(item_size) > limit)
+            // Enforced for Query only, as before: deployed clients send a fixed value (9999 bytes
+            // or 1 MiB) on every operation without expecting it to be applied.
+            if operation == OperationEnumeration::Query
+                && maximum_response_size
+                    .is_some_and(|limit| response_size.saturating_add(item_size) > limit)
                 && status_of(&response_item) == ResultStatusEnumeration::Success
             {
                 response_item = failed_item(
@@ -2397,7 +2400,10 @@ mod batch_tests {
                 data_length: 64 * 1024,
             })
         };
-        let results = run_continuing((0..40).map(|_| rng()).collect()).await?;
+        // the final Create is small but must not run once the cap is reached
+        let mut operations: Vec<Operation> = (0..40).map(|_| rng()).collect();
+        operations.push(create_aes());
+        let results = run_continuing(operations).await?;
         let last = results
             .last()
             .ok_or_else(|| KmsError::ServerError("no item".to_owned()))?;
