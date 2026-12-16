@@ -3,9 +3,9 @@
 The KMS nodes are stateless: everything worth keeping is in the database, plus the keys that protect it when you use a
 key encryption key (KEK) or an HSM. This page gives, for each deployment profile of
 [High availability and deployment profiles](./high_availability_mode.md), what to back up, how to restore it, and
-the recovery point and recovery time you can expect. The SQLite, PostgreSQL, pgBackRest and MySQL procedures are run end to end by
-`mise run test:db:backup-restore` (see [How the procedures are tested](#how-the-procedures-are-tested)); the Galera
-and Spock procedures come from the vendors' documentation and are not run in CI.
+the recovery point and recovery time you can expect. The SQLite, PostgreSQL, pgBackRest, MySQL and Galera procedures are run end to end by
+`mise run test:db:backup-restore` (see [How the procedures are tested](#how-the-procedures-are-tested)); the Spock
+procedure comes from the vendor's documentation and is not run in CI.
 
 ![The database is backed up to a separate site and restored after a disaster](diagrams/backup_restore_overview.svg)
 
@@ -38,7 +38,7 @@ backed up. The upgrade command takes its own backup before each upgrade: see
 | 1 to 5, shared database | MySQL / MariaDB | [Dump and binary log](#mysql-and-mariadb) | yes (MySQL) |
 | 1 to 5, shared database | Redis with Findex (non-FIPS) | Snapshot the whole Redis database (RDB or AOF) in one operation, and keep `redis_master_password`: the backup is unreadable without it | no |
 | 6, multi-region | PostgreSQL with Spock | [Restore one region, rebuild the others](#spock-multi-region-postgresql) | no |
-| 6, multi-region | MySQL Galera | [xtrabackup and SST](#galera-multi-region-mysql) | no |
+| 6, multi-region | MySQL Galera | [xtrabackup and SST](#galera-multi-region-mysql) | yes (Percona XtraDB Cluster) |
 
 In profiles 2 to 5 the nodes share one database: back it up once, whatever the number of nodes. In profile 6 each region
 has its own database, but the regions are not independent backups: follow the Spock or Galera procedure.
@@ -54,6 +54,7 @@ corrupted file restored in a hurry gives a database that looks fine and is not.
 | PostgreSQL | `pg_verifybackup <base backup directory>` | A file that no longer matches the backup manifest (`checksum mismatch`) |
 | PostgreSQL with pgBackRest | `pgbackrest --stanza=<name> --output=text verify` must print nothing | A repository file whose checksum no longer matches (`checksum invalid`). The command exits 0 even then: read its report |
 | MySQL / MariaDB | The last lines of the dump end with `-- Dump completed on <date>` | A truncated dump |
+| Galera with XtraBackup | `innochecksum` on every `*.ibd` file and on `ibdata1` of the prepared backup | A page whose checksum no longer matches (`Exceeded the maximum allowed checksum mismatch count`) |
 
 `mise run test:db:backup-restore` corrupts a copy of the backup of each engine and requires the check to accept the intact
 backup and reject the corrupted one. A truncated MySQL dump that is loaded anyway fails the object verification.
@@ -172,15 +173,17 @@ state. The HSM keys of each region are not in the database (see [What to back up
 
 !!! note
     This procedure follows the [Percona XtraDB Cluster](https://docs.percona.com/percona-xtradb-cluster/8.0/state-snapshot-transfer.html)
-    and [XtraBackup](https://docs.percona.com/percona-xtrabackup/8.0/restore-a-backup.html) documentation. It is not run in CI.
+    and [XtraBackup](https://docs.percona.com/percona-xtrabackup/8.0/restore-a-backup.html) documentation.
+    `mise run test:db:backup-restore --backend galera` runs it on a two-node Percona XtraDB Cluster 8.0.
 
 - **Lose a node**: no backup is needed. Start it empty (or with its old data directory) and it rejoins the cluster
   through a state snapshot transfer (SST) from a donor. The default `xtrabackup-v2` method keeps the donor available.
   Start the first node of a restarted cluster alone, before the others.
 - **Lose the whole cluster, or undo a mistake**: take regular physical backups with Percona XtraBackup (`xtrabackup
   --backup`, then `--prepare`) on one node. To restore, stop every node, restore the prepared backup on **one** node
-  with `--copy-back`, make sure `grastate.dat` is present and set `safe_to_bootstrap: 1` on that node only, bootstrap
-  the cluster from it, and start the other nodes empty: they receive the data by SST (or IST). The regions are nodes of one
+  with `--copy-back`. The copy does not restore `grastate.dat`: a node started on it has no cluster state and
+  bootstraps a new cluster by itself (the test relies on this). If `grastate.dat` is present, set `safe_to_bootstrap: 1`
+  on that node only. Then start the other nodes empty: they receive the data by SST (or IST). The regions are nodes of one
   cluster, so this restores every region.
 - **Point in time**: only if you archive the binary log of one node (`log_bin`) as in
   [MySQL and MariaDB](#mysql-and-mariadb): restore the backup on that node, replay its log up to the target, then let
@@ -212,7 +215,7 @@ disaster to a verified, serving KMS.
 | 1 to 5, PostgreSQL | With archiving: the `archive_timeout` plus the time to ship the segment; without: the backup interval | Restore the base backup and replay the WAL: grows with the size of the database and the amount of WAL |
 | 1 to 5, MySQL / MariaDB | With the binary log streamed: the streaming lag, about a second; without: the dump interval | Load the dump and replay the log: grows with the size of the database and of the log |
 | 6, Spock | As for PostgreSQL, for the region restored; the other regions lose what they wrote after it | The restore of one region plus the copy of its data into each other region |
-| 6, Galera | The time since the last physical backup, in every region | The restore on one node plus the SST of the others |
+| 6, Galera | The time since the last physical backup, in every region; none when a single node is lost | The restore on one node plus the SST of the others; the SST alone when a node is lost |
 
 Measured by `mise run test:db:backup-restore` on a developer machine (Docker Desktop on macOS, non-FIPS binaries) with the
 small data set seeded by `populate_db.sh` (one object of each kind), with a 1 second resolution. The RTO runs from the
@@ -232,16 +235,19 @@ the size of your database: measure it on yours.
 | MySQL | dump only | 27 to 37 s | time since the dump |
 | MySQL | binary log replayed to a position | 30 to 41 s | none by construction |
 | MySQL | binary log replayed to the end | 30 to 39 s | 0 to 1 s (streaming lag) |
+| Galera | one node lost, rebuilt by SST | 35 to 37 s | none (the other node holds everything) |
+| Galera | whole cluster restored from the backup on one node | 18 to 20 s | time since the backup, in every region |
+| Galera | second node added empty after the restore (SST) | 31 to 33 s | none |
 
-The Spock and Galera rows of the table above are estimates from their components, not measurements: run your own drill.
+The Spock row of the table above is an estimate from its components, not a measurement: run your own drill.
 
 ## How the procedures are tested
 
-`mise run test:db:backup-restore --backend sqlite|postgresql|pgbackrest|mysql|all` (add `--variant non-fips` for non-FIPS binaries)
+`mise run test:db:backup-restore --backend sqlite|postgresql|pgbackrest|mysql|galera|all` (add `--variant non-fips` for non-FIPS binaries)
 fills the database with `populate_db.sh`, backs it up while the KMS runs, writes two marker objects after the backup
 (the second after the recovery target), destroys the database, restores it, and checks with `ckms` that every object is
 back and that the markers are present or absent exactly as the scenario says. It also checks that the verification
-fails on an empty database, that the backup is not empty, and that a corrupted backup is detected (see [Check the backup](#check-the-backup)). PostgreSQL, pgBackRest and MySQL need Docker. The timings are written
+fails on an empty database, that the backup is not empty, and that a corrupted backup is detected (see [Check the backup](#check-the-backup)). PostgreSQL, pgBackRest, MySQL and Galera need Docker. The timings are written
 to `target/db-backup-restore/<variant>/backup-restore-<backend>.tsv`. CI runs it as the `db:backup-restore` unit; the
 task is described in the [test task README](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).
 

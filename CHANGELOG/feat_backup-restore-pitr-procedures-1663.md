@@ -5,7 +5,7 @@
 
 ## Testing
 
-- Add `mise run test:db:backup-restore --backend sqlite|postgresql|pgbackrest|mysql`: it seeds a database, backs it up, wipes it, restores it (with point-in-time recovery for PostgreSQL, pgBackRest and MySQL) and verifies the objects with `ckms`; each backend also corrupts a copy of its backup and requires the documented integrity check (`PRAGMA integrity_check`, `pg_verifybackup`, `pgbackrest verify`, the dump completion marker) to reject it; it runs in CI as the `db:backup-restore` unit
+- Add `mise run test:db:backup-restore --backend sqlite|postgresql|pgbackrest|mysql|galera`: it seeds a database, backs it up, wipes it, restores it (with point-in-time recovery for PostgreSQL, pgBackRest and MySQL, and the loss of a node and the SST for Galera) and verifies the objects with `ckms`; each backend also corrupts a copy of its backup and requires the documented integrity check (`PRAGMA integrity_check`, `pg_verifybackup`, `pgbackrest verify`, the dump completion marker, `innochecksum`) to reject it; it runs in CI as the `db:backup-restore` unit
 
 ---
 
