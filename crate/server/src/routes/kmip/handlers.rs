@@ -1387,11 +1387,18 @@ mod local_tests {
     }
 }
 
-/// Perform response tweaks for KMIP 1.1 and 1.2 since we only support structures for KMIP 1.4 and 2.1
+/// KMIP 1.x response shaping: only fields and values defined by the client's minor version
+/// (structures are only implemented for KMIP 1.4 and 2.1).
 fn perform_response_tweaks(response: &mut ResponseMessage, major: i32, minor: i32) {
-    if major == 1 && minor <= 2 {
+    if major != 1 {
+        return;
+    }
+    // The Authenticated Encryption Tag field exists only from KMIP 1.4 (§2.1.23).
+    if minor <= 3 {
         append_auth_tag_to_encrypt_response(response);
-        // Located Items was introduced in KMIP 1.3
+    }
+    // Located Items was introduced in KMIP 1.3
+    if minor <= 2 {
         for item in &mut response.batch_item {
             if let ResponseMessageBatchItemVersioned::V14(item) = item
                 && let Some(cosmian_kmip::kmip_1_4::kmip_operations::Operation::LocateResponse(
@@ -1402,17 +1409,15 @@ fn perform_response_tweaks(response: &mut ResponseMessage, major: i32, minor: i3
             }
         }
     }
-    if major == 1 {
-        strip_asymmetric_key_value_attributes(response);
-        strip_kmip1_version_unsupported_attrs(response, minor);
-    }
-    if major == 1 && minor == 0 {
+    strip_asymmetric_key_value_attributes(response);
+    strip_kmip1_version_unsupported_attrs(response, minor);
+    if minor == 0 {
         strip_kmip_10_initial_date(response);
     }
 }
 
-/// KMIP 1.1/1.2: concatenate the AE tag into the Encrypt response `data` field,
-/// because those versions have no dedicated `authenticated_encryption_tag` field.
+/// KMIP 1.0–1.3: concatenate the AE tag into the Encrypt response `data` field,
+/// because those versions have no dedicated `authenticated_encryption_tag` field (added in 1.4).
 fn append_auth_tag_to_encrypt_response(response: &mut ResponseMessage) {
     use cosmian_kmip::kmip_1_4::kmip_operations::Operation::EncryptResponse;
     for batch_item in &mut response.batch_item {
@@ -1570,9 +1575,10 @@ fn retain_kmip1_response_attributes(
     }
 }
 
-/// Perform response tweaks for KMIP 1.1 and 1.2 since we only support structures for KMIP 1.4 and 2.1
+/// KMIP 1.0–1.3 have no Authenticated Encryption Tag field: split the tag off the end of the
+/// Decrypt `Data`.
 fn perform_request_tweaks(request: &mut DecodedRequestMessage, major: i32, minor: i32) {
-    if major == 1 && minor <= 2 {
+    if major == 1 && minor <= 3 {
         for batch_item in &mut request.batch_item {
             let BatchItemInput::Item(item) = batch_item else {
                 continue;
@@ -1613,6 +1619,7 @@ fn perform_request_tweaks(request: &mut DecodedRequestMessage, major: i32, minor
                         }
                     };
                     if len > 0
+                        && decrypt.authenticated_encryption_tag.is_none()
                         && let Some(data) = &mut decrypt.data
                         && data.len() >= len
                     {
