@@ -53,6 +53,7 @@ agents when editing matching file types (`applyTo` in each file's YAML frontmatt
 | `database-replication.instructions.md` | `crate/server_database/**`, `crate/interfaces/src/stores/**`, `**/*.sql` |
 | `diagrams.instructions.md` | `documentation/docs/**/diagrams/*.svg`, `documentation/diagram-kit/**`, `.mise/scripts/bench/architecture/*.svg` |
 | `ship-branch.instructions.md` | `.github/skills/ship-branch/**`, `.github/skills/ci-fix/**`, `.github/skills/issue-workflow/**` |
+| `rebase-develop.instructions.md` | `.github/skills/rebase-develop/**` |
 | `algorithm-docs.instructions.md` | `documentation/docs/hsm_support/algorithm_support.md`, `documentation/docs/certifications_and_compliance/cryptographic_algorithms/algorithms.md`, `crate/hsm/**/*.rs`, `crate/crypto/src/**/*.rs` |
 
 ---
@@ -148,6 +149,7 @@ branch again; never rewrite shared history. Applies to every branch.
 | `/threat-model` | STRIDE-A threat model |
 | `/ci-fix` | Fix CI failures for a supplied run/job URL, HEAD, or the last nightly on develop (`/ci-fix nightly`); reruns lost hosted runners |
 | `/ship-branch` | Local changes → branch → commit (hooks on, fixed at the cause) → push → pull request → follow and fix CI until green |
+| `/rebase-develop` | Update the branch from `origin/develop` (backup, rebase, resolve, build, test); never force-pushes |
 | `/docs-diagrams` | Introduction SVG diagram + sequence diagrams for every mdBook page; `check_svg_diagrams.py --coverage` lists the gaps |
 
 ## Automatic skill routing
@@ -160,6 +162,7 @@ When a prompt matches a trigger below, read `.github/skills/<skill>/SKILL.md` an
 | `/ci-fix` | `\b(fix\|repair)\s+(the\s+)?ci\b` |
 | `/ci-fix` | `\bnightly\b.*\b(ci\|builds?\|runs?\|failures?)\b` |
 | `/ship-branch` | `\b(ship\s+(this\|the\s+branch\|my\s+changes)\|(create\|make\|new)\s+(a\s+)?(git\s+)?branch\b.*\bcommit\b.*\bpush\b)` |
+| `/rebase-develop` | `\b(rebase\s+(on\s+\|onto\s+)?(origin/)?develop\|update\s+(the\s+\|my\s+)?branch\s+from\s+develop\|git\s+rebase\s+-i)` |
 | `/issue-workflow` | `github\.com/Cosmian/kms/issues/\d+` |
 | `/issue-workflow` | `\b(resolve\|fix\|implement)\s+(github\s+)?issue\s+#?\d+` |
 | `/kms-pr-description` | `\bpr description\b` |

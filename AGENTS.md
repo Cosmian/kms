@@ -58,6 +58,7 @@ The following files in `.github/instructions/` are automatically applied by agen
 | `database-replication.instructions.md` | `crate/server_database/**`, `crate/interfaces/src/stores/**`, `**/*.sql` | Cluster (several KMS instances on one database) and multi-region (PostgreSQL Spock, MySQL Galera) decisions to take whenever a database change adds, alters or relies on stored data |
 | `diagrams.instructions.md` | `documentation/docs/**/diagrams/*.svg`, `documentation/diagram-kit/**`, `.mise/scripts/bench/architecture/*.svg` | Hand-authored SVG diagrams for the mdBook docs: design tokens, layout rules, accessibility, self-contained SVG, render check |
 | `ship-branch.instructions.md` | `.github/skills/ship-branch/**`, `.github/skills/ci-fix/**`, `.github/skills/issue-workflow/**` | Normative git rules for branch, commit, push, pull request and CI follow-up: no commits on protected branches, hooks are never bypassed, no force-push, CI is followed on the pull request head until green |
+| `rebase-develop.instructions.md` | `.github/skills/rebase-develop/**` | Normative rules to bring a branch up to date with `origin/develop`: backup branch first, no rewrite of pushed history without the user, submodule-pointer and generated-file conflicts, build and tests after the rebase, no force-push |
 
 Eviden KMS is a high-performance, source available **FIPS 140-3** compliant Key
 Management System written in **Rust**. It implements **KMIP 2.1 and 1.4** over HTTP/TLS
@@ -401,6 +402,7 @@ Prompts matching `.github/copilot-instructions.md` § Automatic skill routing ru
 | `/kms-release-notes <version>` | At release time — write the root `## [X.Y.Z]` entry of `CHANGELOG.md` from `git log` since the last tag, then consolidate the branch files |
 | `/ci-fix` | Fix CI failures for a supplied run, HEAD, or the last nightly on develop (`/ci-fix nightly`, fix branch + PR); one batched commit per pass; stops after 3 repeated failures |
 | `/ship-branch` | Local changes → branch → commit (pre-commit hooks never bypassed, fixed at the cause) → push → pull request → follow and fix CI with `/ci-fix` until green |
+| `/rebase-develop` | Bring the branch up to date with `origin/develop` (non-interactive `git rebase -i`): backup branch, conflicts resolved by rule, build and tests after, never force-pushes |
 | `/kms-sync-rules` | After every code change — auto-detects changed files and emits the applicable checklist |
 | `/meta-security [path]` | **Comprehensive security audit** — orchestrates all 4 security skills |
 | `/security-review [path]` | Before any PR — OWASP, CWE Top 25, 20 vulnerability families, KMIP auth |
