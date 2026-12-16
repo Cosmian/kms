@@ -3,9 +3,9 @@
 The KMS nodes are stateless: everything worth keeping is in the database, plus the keys that protect it when you use a
 key encryption key (KEK) or an HSM. This page gives, for each deployment profile of
 [High availability and deployment profiles](./high_availability_mode.md), what to back up, how to restore it, and
-the recovery point and recovery time you can expect. The SQLite, PostgreSQL and MySQL procedures are run end to end by
-`mise run test:db:backup-restore` (see [How the procedures are tested](#how-the-procedures-are-tested)); the Galera,
-Spock and pgBackRest procedures come from the vendors' documentation and are not run in CI.
+the recovery point and recovery time you can expect. The SQLite, PostgreSQL, pgBackRest and MySQL procedures are run end to end by
+`mise run test:db:backup-restore` (see [How the procedures are tested](#how-the-procedures-are-tested)); the Galera
+and Spock procedures come from the vendors' documentation and are not run in CI.
 
 ![The database is backed up to a separate site and restored after a disaster](diagrams/backup_restore_overview.svg)
 
@@ -34,7 +34,7 @@ backed up. The upgrade command takes its own backup before each upgrade: see
 | Profile | Database | Back up and restore with | Tested in CI |
 | ------- | -------- | ------------------------ | ------------ |
 | 1, single node | SQLite (default) | [SQLite online backup](#sqlite) | yes |
-| 1 to 5, shared database | PostgreSQL | [Base backup and WAL archiving](#postgresql) (pgBackRest in production) | yes (`pg_basebackup`) |
+| 1 to 5, shared database | PostgreSQL | [Base backup and WAL archiving](#postgresql) (pgBackRest in production) | yes (`pg_basebackup`, and pgBackRest) |
 | 1 to 5, shared database | MySQL / MariaDB | [Dump and binary log](#mysql-and-mariadb) | yes (MySQL) |
 | 1 to 5, shared database | Redis with Findex (non-FIPS) | Snapshot the whole Redis database (RDB or AOF) in one operation, and keep `redis_master_password`: the backup is unreadable without it | no |
 | 6, multi-region | PostgreSQL with Spock | [Restore one region, rebuild the others](#spock-multi-region-postgresql) | no |
@@ -52,6 +52,7 @@ corrupted file restored in a hurry gives a database that looks fine and is not.
 | ------ | ----- | ------- |
 | SQLite | `PRAGMA integrity_check` must print `ok` | A truncated file or an overwritten page (`database disk image is malformed`) |
 | PostgreSQL | `pg_verifybackup <base backup directory>` | A file that no longer matches the backup manifest (`checksum mismatch`) |
+| PostgreSQL with pgBackRest | `pgbackrest --stanza=<name> --output=text verify` must print nothing | A repository file whose checksum no longer matches (`checksum invalid`). The command exits 0 even then: read its report |
 | MySQL / MariaDB | The last lines of the dump end with `-- Dump completed on <date>` | A truncated dump |
 
 `mise run test:db:backup-restore` corrupts a copy of the backup of each engine and requires the check to accept the intact
@@ -109,8 +110,9 @@ For production, use [pgBackRest](https://pgbackrest.org/user-guide.html) instead
 incremental backups, compression, encryption, retention and a repository on object storage. After `stanza-create`, set
 `archive_command = 'pgbackrest --stanza=<name> archive-push %p'`, run `pgbackrest --stanza=<name> backup`, and restore
 with `pgbackrest --stanza=<name> --delta --type=time "--target=<timestamp>" --target-action=promote restore`
-(PostgreSQL stopped). pgBackRest is not part of the stock PostgreSQL image, so CI exercises the same mechanism with
-`pg_basebackup` and `archive_command`.
+(PostgreSQL stopped). CI runs these commands too, with a repository on a local volume, in the pgBackRest scenarios
+below; the stock PostgreSQL image has no pgBackRest, so the test installs the package from the PGDG apt repository. Run
+`pgbackrest --stanza=<name> --output=text verify` after each backup.
 
 For a managed PostgreSQL service, use its snapshot and PITR feature; the restored instance replaces `database_url`.
 
@@ -224,6 +226,9 @@ the size of your database: measure it on yours.
 | PostgreSQL | base backup only | 10 to 12 s | time since the backup |
 | PostgreSQL | PITR to a chosen time | 10 to 11 s | none by construction (stops at the target) |
 | PostgreSQL | PITR to the end of the archive | 11 to 13 s | 4 to 5 s (`archive_timeout` 5 s) |
+| PostgreSQL with pgBackRest | full backup only | 16 to 21 s | time since the backup |
+| PostgreSQL with pgBackRest | PITR to a chosen time | 13 to 16 s | none by construction (stops at the target) |
+| PostgreSQL with pgBackRest | PITR to the end of the archive | 13 to 14 s | 3 to 5 s (`archive_timeout` 5 s) |
 | MySQL | dump only | 27 to 37 s | time since the dump |
 | MySQL | binary log replayed to a position | 30 to 41 s | none by construction |
 | MySQL | binary log replayed to the end | 30 to 39 s | 0 to 1 s (streaming lag) |
@@ -232,11 +237,11 @@ The Spock and Galera rows of the table above are estimates from their components
 
 ## How the procedures are tested
 
-`mise run test:db:backup-restore --backend sqlite|postgresql|mysql|all` (add `--variant non-fips` for non-FIPS binaries)
+`mise run test:db:backup-restore --backend sqlite|postgresql|pgbackrest|mysql|all` (add `--variant non-fips` for non-FIPS binaries)
 fills the database with `populate_db.sh`, backs it up while the KMS runs, writes two marker objects after the backup
 (the second after the recovery target), destroys the database, restores it, and checks with `ckms` that every object is
 back and that the markers are present or absent exactly as the scenario says. It also checks that the verification
-fails on an empty database, that the backup is not empty, and that a corrupted backup is detected (see [Check the backup](#check-the-backup)). PostgreSQL and MySQL need Docker. The timings are written
+fails on an empty database, that the backup is not empty, and that a corrupted backup is detected (see [Check the backup](#check-the-backup)). PostgreSQL, pgBackRest and MySQL need Docker. The timings are written
 to `target/db-backup-restore/<variant>/backup-restore-<backend>.tsv`. CI runs it as the `db:backup-restore` unit; the
 task is described in the [test task README](https://github.com/Cosmian/kms/blob/develop/.mise/tasks/test/README.md).
 
