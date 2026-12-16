@@ -3406,6 +3406,18 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_integration_vast_data_5_6() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/vast_data_5_6").await
+    }
+
+    #[tokio::test]
+    async fn test_integration_ibm_ts4300() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/integrations/ibm_ts4300").await
+    }
+
+    #[tokio::test]
     async fn test_integration_vmware_vcenter() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/integrations/vmware_vcenter").await
@@ -5940,6 +5952,12 @@ ObjectType = "SymmetricKey"
     async fn test_neg_sec_sensitive_plaintext_get() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/security/sensitive_plaintext_get").await
+    }
+
+    #[tokio::test]
+    async fn test_neg_sec_sensitive_get_kmip_1_x() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/sensitive_get_kmip_1_x").await
     }
 
     #[tokio::test]
