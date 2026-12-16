@@ -810,6 +810,31 @@ mod tests {
     }
 
     #[test]
+    fn kmip1_query_operations_are_gated_by_minor_version() {
+        use cosmian_kmip::kmip_1_4::kmip_types::OperationEnumeration as Op;
+        assert_eq!(
+            super::kmip1_minor_version_introduced_operation(&Op::Create),
+            0
+        );
+        assert_eq!(
+            super::kmip1_minor_version_introduced_operation(&Op::DiscoverVersions),
+            1
+        );
+        assert_eq!(
+            super::kmip1_minor_version_introduced_operation(&Op::Encrypt),
+            2
+        );
+        assert_eq!(
+            super::kmip1_minor_version_introduced_operation(&Op::CreateSplitKey),
+            2
+        );
+        assert_eq!(
+            super::kmip1_minor_version_introduced_operation(&Op::Import),
+            4
+        );
+    }
+
+    #[test]
     fn json_error_response_preserves_protocol_reason() {
         let (reason, message) = super::kmip_error_response_fields(&super::KmsError::Kmip21Error(
             cosmian_kmip::kmip_0::kmip_types::ErrorReason::Unsupported_Protocol_Version,
@@ -1411,6 +1436,7 @@ fn perform_response_tweaks(response: &mut ResponseMessage, major: i32, minor: i3
     }
     strip_asymmetric_key_value_attributes(response);
     strip_kmip1_version_unsupported_attrs(response, minor);
+    filter_kmip1_query_response(response, minor);
     if minor == 0 {
         strip_kmip_10_initial_date(response);
     }
@@ -1429,6 +1455,55 @@ fn append_auth_tag_to_encrypt_response(response: &mut ResponseMessage) {
             && let Some(data) = resp.data.as_mut()
         {
             data.extend_from_slice(&auth_tag);
+        }
+    }
+}
+
+/// Minimum KMIP 1.x *minor* version whose Operation Enumeration defines `operation`
+/// (KMIP 1.1 added Re-key Key Pair and Discover Versions; 1.2 the cryptographic, RNG and
+/// split-key operations; 1.4 Import and Export).
+const fn kmip1_minor_version_introduced_operation(
+    operation: &cosmian_kmip::kmip_1_4::kmip_types::OperationEnumeration,
+) -> i32 {
+    use cosmian_kmip::kmip_1_4::kmip_types::OperationEnumeration as Op;
+    match operation {
+        Op::ReKeyKeyPair | Op::DiscoverVersions => 1,
+        Op::Encrypt
+        | Op::Decrypt
+        | Op::Sign
+        | Op::SignatureVerify
+        | Op::MAC
+        | Op::MACVerify
+        | Op::RNGRetrieve
+        | Op::RNGSeed
+        | Op::Hash
+        | Op::CreateSplitKey
+        | Op::JoinSplitKey => 2,
+        Op::Import | Op::Export => 4,
+        _ => 0,
+    }
+}
+
+/// KMIP 1.x: drop the Query operations and object types (PGP Key: 1.2) that the client's
+/// minor version does not define.
+fn filter_kmip1_query_response(response: &mut ResponseMessage, minor: i32) {
+    use cosmian_kmip::kmip_1_4::{
+        kmip_operations::Operation::QueryResponse, kmip_types::ObjectType,
+    };
+    for batch_item in &mut response.batch_item {
+        let ResponseMessageBatchItemVersioned::V14(item) = batch_item else {
+            continue;
+        };
+        let Some(QueryResponse(query)) = item.response_payload.as_mut() else {
+            continue;
+        };
+        if let Some(operations) = query.operation.as_mut() {
+            operations.retain(|op| kmip1_minor_version_introduced_operation(op) <= minor);
+        }
+        if minor < 2
+            && let Some(object_types) = query.object_type.as_mut()
+        {
+            object_types.retain(|ot| !matches!(ot, ObjectType::PGPKey));
         }
     }
 }
