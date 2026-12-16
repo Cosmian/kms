@@ -252,7 +252,7 @@ variants = ["fips", "non-fips"]
 # non-FIPS only, to avoid duplicating their job time.
 [units."db:pgedge"]
 sets = ["multi_region", "db_core", "db_shared", "pg_store"]
-files = '^\.mise/tasks/test/db/pgedge$ | ^\.mise/lib/multi_region_guards\.sh$ | ^crate/server/src/tests/pgedge_'
+files = '^\.mise/tasks/test/db/pgedge$ | ^\.mise/lib/multi_region_guards\.sh$ | ^crate/server/src/tests/pgedge_ | ^\.mise/scripts/ops/promote_region\.sh$'
 variants = ["fips", "non-fips"]
 
 [units."db:galera"]
@@ -262,7 +262,7 @@ variants = ["fips", "non-fips"]
 
 [units."db:multi-region-guards"]
 sets = ["multi_region", "db_core", "db_shared", "pg_store", "mysql_store"]
-files = '^\.mise/tasks/test/db/(pgedge|galera|multi-region-guards)$ | ^\.mise/lib/multi_region_guards\.sh$ | ^crate/server/src/tests/pgedge_'
+files = '^\.mise/tasks/test/db/(pgedge|galera|multi-region-guards)$ | ^\.mise/lib/multi_region_guards\.sh$ | ^crate/server/src/tests/pgedge_ | ^\.mise/scripts/ops/promote_region\.sh$'
 variants = ["non-fips"]
 
 [units.cloud]

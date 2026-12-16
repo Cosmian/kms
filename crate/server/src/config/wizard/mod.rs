@@ -155,6 +155,7 @@ pub fn run_configure_wizard() -> KResult<()> {
     writeln!(std::io::stdout().lock(), "[1/10] Deployment profile")?;
     writeln!(std::io::stdout().lock(), "──────────────────────────")?;
     let (profile, region_role) = profile_wizard::configure_profile()?;
+    let region_id = profile_wizard::configure_region_id(profile, region_role)?;
     writeln!(std::io::stdout().lock())?;
 
     // ── [2/10] Database ───────────────────────────────────────────────────────
@@ -334,6 +335,7 @@ pub fn run_configure_wizard() -> KResult<()> {
         default_username: auth_result.default_username,
         force_default_username: auth_result.force_default_username,
         region_role,
+        region_id,
         ..ClapConfig::default()
     };
 

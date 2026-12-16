@@ -45,6 +45,23 @@ Options:
           [env: KMS_REGION_ROLE=]
           [default: leader]
 
+      --region-id <REGION_ID>
+          Identifier of this node's region in a multi-region active-active deployment (letters,
+          digits, `.`, `_` and `-`, at most 64 characters). When set on a `leader` region, the
+          leader writes a claim to the replicated `parameters` table and refuses to start while
+          another region holds a claim younger than `region_leader_claim_ttl_minutes`: this
+          detects a second leader. Unset disables the check.
+
+          [env: KMS_REGION_ID=]
+
+      --region-leader-claim-ttl-minutes <REGION_LEADER_CLAIM_TTL_MINUTES>
+          How long, in minutes, the leader claim of another region blocks the start of a leader
+          in this region. The running leader refreshes its claim, so after a leader is lost the
+          claim expires this long after its last refresh. Only used when `region_id` is set.
+
+          [env: KMS_REGION_LEADER_CLAIM_TTL_MINUTES=]
+          [default: 5]
+
       --ms-dke-service-url <MS_DKE_SERVICE_URL>
           This setting enables the Microsoft Double Key Encryption service feature of this server.
 

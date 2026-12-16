@@ -3,7 +3,7 @@
 
 use std::io::Write as _;
 
-use dialoguer::{Confirm, Select, theme::ColorfulTheme};
+use dialoguer::{Confirm, Input, Select, theme::ColorfulTheme};
 
 use super::PromptResultExt;
 use crate::{
@@ -169,6 +169,29 @@ pub(crate) fn profile_notes(
         "Profile details: https://docs.cosmian.com/key_management_system/installation/high_availability_mode.html",
     );
     notes
+}
+
+/// For a leader region of a multi-region deployment, ask the optional region identifier that
+/// enables leader fencing (`region_id`): a second leader is then refused at startup.
+pub(crate) fn configure_region_id(
+    profile: DeploymentProfile,
+    region_role: RegionRole,
+) -> KResult<Option<String>> {
+    if profile != DeploymentProfile::MultiRegion || region_role != RegionRole::Leader {
+        return Ok(None);
+    }
+    let region_id: String = Input::with_theme(&ColorfulTheme::default())
+        .with_prompt("Region identifier for leader fencing (empty to disable)")
+        .allow_empty(true)
+        .validate_with(|input: &String| -> Result<(), String> {
+            if input.is_empty() {
+                return Ok(());
+            }
+            crate::core::region_leader::validate_region_id(input).map_err(|e| e.to_string())
+        })
+        .interact_text()
+        .prompt_err()?;
+    Ok((!region_id.is_empty()).then_some(region_id))
 }
 
 /// Ask the decision-tree questions and return the profile and the region role.
