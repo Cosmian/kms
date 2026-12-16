@@ -15,7 +15,12 @@
 //! - No panics across FFI boundaries — errors are converted to
 //!   `SECURITY_STATUS` codes and logged.
 //! - The shared Tokio runtime in `backend.rs` handles all async I/O.
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    alloc::{Layout, alloc_zeroed, dealloc},
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use cosmian_logger::error;
 use windows_sys::Win32::Security::Cryptography::{
@@ -47,8 +52,8 @@ use crate::{
     backend,
     error::{
         ERROR_SUCCESS, KspError, KspResult, NTE_BAD_ALGID, NTE_BAD_KEYSET, NTE_BUFFER_TOO_SMALL,
-        NTE_FAIL, NTE_INVALID_HANDLE, NTE_INVALID_PARAMETER, NTE_NO_MORE_ITEMS, NTE_NOT_SUPPORTED,
-        NTE_PERM, SecurityStatus,
+        NTE_FAIL, NTE_INVALID_HANDLE, NTE_INVALID_PARAMETER, NTE_NO_MEMORY, NTE_NO_MORE_ITEMS,
+        NTE_NOT_SUPPORTED, NTE_PERM, SecurityStatus,
     },
     key::{
         CngKeyCtx, ExportPolicy, KeyAlgorithm, KeyState, KeyUsage, PendingCreation,
@@ -460,35 +465,45 @@ unsafe extern "system" fn free_key(_h_provider: usize, h_key: usize) -> Security
     ERROR_SUCCESS
 }
 
-/// `NCryptFreeBuffer` — free a buffer allocated by the KSP (e.g. in `EnumKeys`).
-/// For `NCryptKeyName` structures, frees both the struct and its name buffer.
+/// Buffers handed to the caller (`EnumKeys`, `EnumAlgorithms`), keyed by address.
+///
+/// Every such buffer is ONE allocation (structs followed by their UTF-16 names), so
+/// `NCryptFreeBuffer` only has to know its layout: the registry records it and rejects any
+/// pointer this KSP did not return.
+static KSP_BUFFERS: Mutex<BTreeMap<usize, Layout>> = Mutex::new(BTreeMap::new());
+
+/// Allocate a zeroed, registered buffer of `size` bytes for `NCryptFreeBuffer` to release.
+fn alloc_ksp_buffer(size: usize) -> Option<*mut u8> {
+    let align = align_of::<NCryptAlgorithmName>().max(align_of::<NCryptKeyName>());
+    let layout = Layout::from_size_align(size.max(1), align).ok()?;
+    // SAFETY: layout has a non-zero size.
+    let ptr = unsafe { alloc_zeroed(layout) };
+    if ptr.is_null() {
+        return None;
+    }
+    KSP_BUFFERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(ptr.expose_provenance(), layout);
+    Some(ptr)
+}
+
+/// `NCryptFreeBuffer` — free a buffer allocated by [`alloc_ksp_buffer`] (`EnumKeys`,
+/// `EnumAlgorithms`): one deallocation with the recorded layout; unknown pointers are rejected.
 unsafe extern "system" fn free_buffer(pv_input: *mut core::ffi::c_void) -> SecurityStatus {
     if pv_input.is_null() {
         return ERROR_SUCCESS;
     }
-    // Free as NCryptKeyName struct: internally frees pszName buffer and struct
-    let key_name_ptr = pv_input.cast::<NCryptKeyName>();
-    // SAFETY: pv_input was allocated by enum_keys as a Box<NCryptKeyName> whose pszName is a leaked
-    // boxed [u16] ending in NUL; the slice is rebuilt with its real length (NUL scan + 1) so the
-    // dealloc layout matches, and each pointer is freed once. (NCryptFreeBuffer on the
-    // enum_algorithms list is a known layout mismatch: tracked as deferred.)
-    unsafe {
-        if let Some(key_name) = key_name_ptr.as_ref() {
-            // Free the embedded name buffer if present
-            if !key_name.pszName.is_null() {
-                let mut len = 0_usize;
-                while *key_name.pszName.add(len) != 0 {
-                    len += 1;
-                }
-                let _name_box = Box::from_raw(std::ptr::slice_from_raw_parts_mut(
-                    key_name.pszName,
-                    len + 1,
-                ));
-            }
-        }
-        // Free the struct itself
-        let _struct_box = Box::from_raw(key_name_ptr);
-    }
+    let layout = KSP_BUFFERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&pv_input.expose_provenance());
+    let Some(layout) = layout else {
+        return NTE_INVALID_PARAMETER;
+    };
+    // SAFETY: the address was returned by alloc_ksp_buffer with exactly this layout and the
+    // registry entry was just removed, so it is released once.
+    unsafe { dealloc(pv_input.cast::<u8>(), layout) };
     ERROR_SUCCESS
 }
 
@@ -1237,24 +1252,31 @@ unsafe extern "system" fn enum_algorithms(
         return ERROR_SUCCESS;
     }
 
-    // Allocate array (callers free via NCryptFreeBuffer). A boxed slice allocates with the
-    // `Layout::array::<NCryptAlgorithmName>` layout and the slice-to-element cast keeps its alignment.
+    // One allocation: the entry array followed by a copy of every name, released by
+    // NCryptFreeBuffer.
     let count = filtered.len();
-    let entries: Box<[NCryptAlgorithmName]> = filtered
-        .iter()
-        .map(|alg| NCryptAlgorithmName {
-            pszName: alg.name.as_ptr().cast_mut(),
-            dwClass: alg.ops,
-            dwAlgOperations: alg.ops,
-            dwFlags: 0,
-        })
-        .collect();
-    let ptr = Box::into_raw(entries).cast::<NCryptAlgorithmName>();
-
-    // SAFETY: pdw_alg_count and pp_alg_list are non-null (checked at entry); ptr is a leaked boxed slice of `count` entries the caller releases with NCryptFreeBuffer.
+    let names_len: usize = filtered.iter().map(|alg| alg.name.len()).sum();
+    let entries_bytes = count * size_of::<NCryptAlgorithmName>();
+    let Some(base) = alloc_ksp_buffer(entries_bytes + names_len * size_of::<u16>()) else {
+        return NTE_NO_MEMORY;
+    };
+    let entries = base.cast::<NCryptAlgorithmName>();
+    // SAFETY: base spans `entries_bytes` bytes of entries followed by `names_len` u16, so every
+    // write below stays in bounds; the entry-array size is a multiple of the u16 alignment.
     unsafe {
+        let mut name_dst = base.add(entries_bytes).cast::<u16>();
+        for (i, alg) in filtered.iter().enumerate() {
+            std::ptr::copy_nonoverlapping(alg.name.as_ptr(), name_dst, alg.name.len());
+            entries.add(i).write(NCryptAlgorithmName {
+                pszName: name_dst,
+                dwClass: alg.ops,
+                dwAlgOperations: alg.ops,
+                dwFlags: 0,
+            });
+            name_dst = name_dst.add(alg.name.len());
+        }
         *pdw_alg_count = u32::try_from(count).unwrap_or(u32::MAX);
-        *pp_alg_list = ptr;
+        *pp_alg_list = entries;
     }
     ERROR_SUCCESS
 }
@@ -1300,19 +1322,25 @@ unsafe extern "system" fn enum_keys(
     // Allocate a proper NCRYPT_KEY_NAME struct with the key name.
     // The struct contains: pszName (*const u16), pszAlgid (*const u16), dwLegacyKeySpec (u32), dwFlags (u32)
     let wide_name: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-    let leaked_name = Box::into_raw(wide_name.into_boxed_slice());
-
-    let key_name = NCryptKeyName {
-        pszName: leaked_name.cast::<u16>(),
-        pszAlgid: std::ptr::null_mut(),
-        dwLegacyKeySpec: 0,
-        dwFlags: 0,
+    // One allocation: the struct followed by its name, released by NCryptFreeBuffer.
+    let Some(base) =
+        alloc_ksp_buffer(size_of::<NCryptKeyName>() + wide_name.len() * size_of::<u16>())
+    else {
+        return NTE_NO_MEMORY;
     };
-
-    let key_name_box = Box::new(key_name);
-    let key_name_ptr = Box::into_raw(key_name_box);
-    // SAFETY: pp_key_name is non-null (checked at entry); key_name_ptr is a leaked Box released by NCryptFreeBuffer.
+    let key_name_ptr = base.cast::<NCryptKeyName>();
+    // SAFETY: base spans the struct followed by `wide_name.len()` u16, so both writes are in
+    // bounds; size_of::<NCryptKeyName>() is a multiple of the u16 alignment. pp_key_name is
+    // non-null (checked at entry).
     unsafe {
+        let name_dst = base.add(size_of::<NCryptKeyName>()).cast::<u16>();
+        std::ptr::copy_nonoverlapping(wide_name.as_ptr(), name_dst, wide_name.len());
+        key_name_ptr.write(NCryptKeyName {
+            pszName: name_dst,
+            pszAlgid: std::ptr::null_mut(),
+            dwLegacyKeySpec: 0,
+            dwFlags: 0,
+        });
         *pp_key_name = key_name_ptr;
     }
 
@@ -1548,3 +1576,36 @@ fn attrs_to_usage(
 
 // Re-export for use in blob.rs helpers called from key.rs
 use crate::blob::EcCurve;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: `NCryptFreeBuffer` on the `EnumAlgorithms` list used to free the static
+    /// algorithm names as a boxed slice (0xC0000374 heap corruption). The list is now one
+    /// registered allocation; it must be freed exactly once and foreign pointers rejected.
+    #[test]
+    fn enum_algorithms_list_is_freed_once() {
+        let mut count = 0_u32;
+        let mut list: *mut NCryptAlgorithmName = std::ptr::null_mut();
+        // SAFETY: both out-pointers refer to live locals.
+        let status = unsafe { enum_algorithms(0, 0, &raw mut count, &raw mut list, 0) };
+        assert_eq!(status, ERROR_SUCCESS);
+        assert_eq!(count, 7);
+        // SAFETY: the list holds `count` entries whose names are NUL-terminated and inline.
+        let first = unsafe { wide_ptr_to_string((*list).pszName) };
+        assert_eq!(first.as_deref().ok(), Some("RSA"));
+        // SAFETY: list was returned by enum_algorithms.
+        assert_eq!(unsafe { free_buffer(list.cast()) }, ERROR_SUCCESS);
+        // SAFETY: the pointer is no longer registered, so it is rejected without being touched.
+        assert_eq!(unsafe { free_buffer(list.cast()) }, NTE_INVALID_PARAMETER);
+    }
+
+    #[test]
+    fn free_buffer_rejects_foreign_pointer() {
+        let mut local = 0_u64;
+        // SAFETY: the pointer is not registered, so it is rejected without being touched.
+        let status = unsafe { free_buffer((&raw mut local).cast()) };
+        assert_eq!(status, NTE_INVALID_PARAMETER);
+    }
+}
