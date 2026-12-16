@@ -17,7 +17,7 @@ use cosmian_kms_server_database::reexport::{
             },
             kmip_types::{BlockCipherMode, ErrorReason, ProtocolVersion},
         },
-        kmip_1_4::kmip_attributes::Attribute as Kmip14Attribute,
+        kmip_1_4::{kmip_attributes::Attribute as Kmip14Attribute, kmip_types::ResultReason},
         ttlv::{
             KmipEnumerationVariant, KmipFlavor, TTLV, TTLValue, UNKNOWN_ENUMERATION, UNKNOWN_TAG,
             to_ttlv,
@@ -810,6 +810,43 @@ mod tests {
     }
 
     #[test]
+    fn kmip1_result_reasons_are_mapped_to_the_client_minor_version() {
+        use cosmian_kmip::kmip_1_4::kmip_types::ResultReason as R;
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::Sensitive, 3),
+            R::PermissionDenied
+        );
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::Sensitive, 4),
+            R::Sensitive
+        );
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::ObjectAlreadyExists, 3),
+            R::InvalidField
+        );
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::KeyValueNotPresent, 1),
+            R::IllegalOperation
+        );
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::KeyValueNotPresent, 2),
+            R::KeyValueNotPresent
+        );
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::EncodingOptionError, 0),
+            R::InvalidField
+        );
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::EncodingOptionError, 1),
+            R::EncodingOptionError
+        );
+        assert_eq!(
+            super::kmip1_result_reason_for_minor(R::ItemNotFound, 0),
+            R::ItemNotFound
+        );
+    }
+
+    #[test]
     fn kmip1_query_operations_are_gated_by_minor_version() {
         use cosmian_kmip::kmip_1_4::kmip_types::OperationEnumeration as Op;
         assert_eq!(
@@ -1437,6 +1474,7 @@ fn perform_response_tweaks(response: &mut ResponseMessage, major: i32, minor: i3
     strip_asymmetric_key_value_attributes(response);
     strip_kmip1_version_unsupported_attrs(response, minor);
     filter_kmip1_query_response(response, minor);
+    map_kmip1_result_reasons(response, minor);
     if minor == 0 {
         strip_kmip_10_initial_date(response);
     }
@@ -1504,6 +1542,34 @@ fn filter_kmip1_query_response(response: &mut ResponseMessage, minor: i32) {
             && let Some(object_types) = query.object_type.as_mut()
         {
             object_types.retain(|ot| !matches!(ot, ObjectType::PGPKey));
+        }
+    }
+}
+
+/// KMIP 1.x: the closest KMIP 1.0 Result Reason for a value the client's minor version does not
+/// define (Result Reason Enumeration: 1.1 added Encoding Option Error; 1.2 Key Value Not Present,
+/// Attestation Required/Failed; 1.4 Sensitive, Not Extractable, Object Already Exists).
+const fn kmip1_result_reason_for_minor(reason: ResultReason, minor: i32) -> ResultReason {
+    match reason {
+        ResultReason::EncodingOptionError if minor < 1 => ResultReason::InvalidField,
+        ResultReason::KeyValueNotPresent if minor < 2 => ResultReason::IllegalOperation,
+        ResultReason::AttestationRequired | ResultReason::AttestationFailed if minor < 2 => {
+            ResultReason::AuthenticationNotSuccessful
+        }
+        ResultReason::Sensitive | ResultReason::NotExtractable if minor < 4 => {
+            ResultReason::PermissionDenied
+        }
+        ResultReason::ObjectAlreadyExists if minor < 4 => ResultReason::InvalidField,
+        other => other,
+    }
+}
+
+fn map_kmip1_result_reasons(response: &mut ResponseMessage, minor: i32) {
+    for batch_item in &mut response.batch_item {
+        if let ResponseMessageBatchItemVersioned::V14(item) = batch_item
+            && let Some(reason) = item.result_reason.as_mut()
+        {
+            *reason = kmip1_result_reason_for_minor(*reason, minor);
         }
     }
 }

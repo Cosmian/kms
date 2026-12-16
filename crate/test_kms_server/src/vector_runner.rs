@@ -5955,6 +5955,12 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_neg_sec_sensitive_get_kmip_1_x() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/security/sensitive_get_kmip_1_x").await
+    }
+
+    #[tokio::test]
     async fn test_neg_sec_not_extractable_get_export_wrap() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/security/not_extractable_get_export_wrap").await

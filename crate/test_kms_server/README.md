@@ -65,7 +65,7 @@ under `test_data/vectors/` containing a `manifest.toml` and one JSON step file
 per KMIP operation. The vector runner uses singleton shared servers and
 replays the steps sequentially.
 
-**749 vectors** across 16 categories (including KAT):
+**750 vectors** across 16 categories (including KAT):
 
 | Category | Vector Directory Name | KMIP Operations | Steps |
 |----------|-----------------------|-----------------|-------|
@@ -528,6 +528,7 @@ replays the steps sequentially.
 | Negative / Security | `negative/security/multipart_correlation_value_theft` | A user granted Sign cannot continue another user's multi-part Sign stream | 6 |
 | Negative / Security | `negative/security/not_extractable_get_export_wrap` | A key created Extractable=false cannot be Got, Exported or Got wrapped | 6 |
 | Negative / Security | `negative/security/operator_set_constraints_denied` | An Operator cannot change the server constraints | 2 |
+| Negative / Security | `negative/security/sensitive_get_kmip_1_x` | A Sensitive key Get returns Sensitive (0x16) to KMIP 1.4 clients and Permission Denied (0x0C) to KMIP 1.0–1.3 clients, which do not define Sensitive. | 7 |
 | Negative / Security | `negative/security/sensitive_plaintext_get` | A Sensitive key can be neither Got nor Exported in plaintext, even by its owner | 4 |
 | Negative / Security | `negative/security/tag_handle_cross_tenant` | A tag handle never resolves to, nor reveals, another user's key | 6 |
 | Negative / Security | `negative/security/ticket_bound_to_user` | A Login ticket cannot be used or logged out by another user | 4 |
