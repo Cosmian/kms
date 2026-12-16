@@ -1,19 +1,20 @@
 use std::{
     fs::{self, OpenOptions},
     path::{Path, PathBuf},
-    sync::Once,
+    sync::OnceLock,
     thread,
     time::{Duration, Instant},
 };
 
-static INIT: Once = Once::new();
+static BINARY: OnceLock<PathBuf> = OnceLock::new();
 
-/// Ensures the ckms binary is built before any test runs
-/// Call this function at the start of every test that needs the ckms binary
-pub(crate) fn ensure_ckms_binary() {
-    INIT.call_once(|| {
-        build_ckms_binary();
-    });
+/// Ensures the ckms binary is built before any test runs and returns its path.
+/// Call this function at the start of every test that needs the ckms binary.
+///
+/// Tests must spawn this exact path: `assert_cmd`'s `cargo_bin` lookup relies on the layout of
+/// the test executable's directory, which differs between cargo versions.
+pub(crate) fn ensure_ckms_binary() -> &'static Path {
+    BINARY.get_or_init(build_ckms_binary)
 }
 
 /// Releases the cross-process build lock (see `build_ckms_binary`) when
@@ -75,7 +76,7 @@ fn is_fresh(binary_path: &Path, marker_path: &Path) -> bool {
     marker_newer_than_test_exe && fs::read_to_string(marker_path).is_ok_and(|s| s == stamp)
 }
 
-fn build_ckms_binary() {
+fn build_ckms_binary() -> PathBuf {
     // Get the path where the binary should be
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let workspace_root = std::path::Path::new(manifest_dir)
@@ -107,7 +108,7 @@ fn build_ckms_binary() {
     // Reuse the binary only if it is exactly the one our last build of this
     // variant produced; a plain `cargo build` (FIPS) overwrites the same path.
     if is_fresh(&binary_path, &marker_path) {
-        return;
+        return binary_path;
     }
 
     // `INIT` above only de-duplicates within a single OS process. Under
@@ -153,6 +154,7 @@ fn build_ckms_binary() {
             wait_for_binary(&binary_path, &lock_path, &marker_path, wait_timeout);
         }
     }
+    binary_path
 }
 fn run_cargo_build(workspace_root: &Path, binary_path: &Path) {
     use std::process::Command;

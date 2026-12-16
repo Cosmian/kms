@@ -18,6 +18,8 @@ use std::process::Command;
 use assert_cmd::prelude::*;
 use test_kms_server::{TestClientOptions, start_test_server, test_config_path};
 
+use crate::tests::ensure_ckms_binary;
+
 const PROXY_URL: &str = "http://localhost:8888";
 const PROXY_USER: &str = "myuser";
 const PROXY_PASSWORD: &str = "mypwd";
@@ -62,8 +64,7 @@ pub(crate) async fn test_server_version_using_forward_proxy() {
         Err(_) => format!("http://127.0.0.1:{}", ctx.server_port),
     };
 
-    Command::cargo_bin("ckms")
-        .expect("ckms binary not found")
+    Command::new(ensure_ckms_binary())
         .env("KMS_DEFAULT_URL", &kms_url)
         .env("CLI_PROXY_URL", PROXY_URL)
         .env("CLI_PROXY_BASIC_AUTH_USERNAME", PROXY_USER)
