@@ -282,6 +282,7 @@ runs the steps in order and stops at the first failure:
    does not answer for a reason other than a refused connection (a timeout may be a network partition): `--force`
    overrides that case once you have fenced the old leader.
 2. **Claim**: it waits for the claim of the old leader to expire (`--timeout`, by default the TTL plus one minute).
+   `--claim-ttl-minutes` (1 to 1440, default 5) must equal the `region_leader_claim_ttl_minutes` of the old leader.
    `--force` deletes the claim instead: use it only once the old leader is fenced by other means.
 3. **Configuration**: it sets `region_role = "leader"` and `region_id` in the TOML file and keeps the previous file as
    `<config>.bak`.

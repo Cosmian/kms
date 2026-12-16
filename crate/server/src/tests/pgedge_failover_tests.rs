@@ -249,17 +249,22 @@ async fn promote_region_script_rejects_bad_arguments() -> KResult<()> {
     assert!(!out.status.success());
     let out = run_bare(&["--region-id", "r"]).await?;
     assert!(!out.status.success());
-    let out = run_bare(&[
-        "--region-id",
-        "r",
-        "--config",
-        &config_str,
-        "--claim-ttl-minutes",
-        "0",
-    ])
-    .await?;
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("--claim-ttl-minutes must be"));
+    for bad_ttl in ["0", "1441", "99999", "abc", "-1"] {
+        let out = run_bare(&[
+            "--region-id",
+            "r",
+            "--config",
+            &config_str,
+            "--claim-ttl-minutes",
+            bad_ttl,
+        ])
+        .await?;
+        assert!(!out.status.success(), "TTL {bad_ttl:?} must be rejected");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("--claim-ttl-minutes must be"),
+            "TTL {bad_ttl:?} must be rejected for its value"
+        );
+    }
     assert_eq!(
         std::fs::read_to_string(&config)?,
         original,

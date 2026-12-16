@@ -78,8 +78,9 @@ done
 [[ "${REGION_ID}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "--region-id must be 1-64 characters from [A-Za-z0-9._-]"
 [ -n "${CONFIG}" ] || die "--config is required"
 [ -f "${CONFIG}" ] || die "configuration file not found: ${CONFIG}"
-[[ "${CLAIM_TTL_MINUTES}" =~ ^[0-9]+$ ]] && [ "${CLAIM_TTL_MINUTES}" -ge 1 ] || die "--claim-ttl-minutes must be a positive integer"
-[[ "${CLAIM_TTL_MINUTES}" =~ ^[0-9]{1,4}$ ]] || die "--claim-ttl-minutes must have at most 4 digits"
+[[ "${CLAIM_TTL_MINUTES}" =~ ^[0-9]{1,4}$ ]] && [ "$((10#${CLAIM_TTL_MINUTES}))" -ge 1 ] && [ "$((10#${CLAIM_TTL_MINUTES}))" -le 1440 ] ||
+  die "--claim-ttl-minutes must be an integer from 1 to 1440, like region_leader_claim_ttl_minutes"
+CLAIM_TTL_MINUTES=$((10#${CLAIM_TTL_MINUTES}))
 [[ "${TIMEOUT}" =~ ^[0-9]{1,9}$ ]] || die "--timeout must be a non-negative integer"
 if [ -z "${KMS_PROMOTE_SQL_CMD:-}" ]; then
   [ -n "${DATABASE_URL}" ] || die "--database-url is required (or set KMS_PROMOTE_SQL_CMD)"
