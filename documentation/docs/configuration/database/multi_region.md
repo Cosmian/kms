@@ -315,6 +315,12 @@ which the KMS already retries, so there is no last-update-wins merge to guard ag
 Operating notes:
 
 - Point all the KMS nodes of a region at the **same** database node, and run an arbitrator (`garbd`) in a third site.
+- Start the KMS servers of different regions one after the other when you can. Two servers that start at the same
+  time on two Galera nodes can make one of them stop with `ERROR 1213 (40001): Deadlock found when trying to get lock`,
+  while both create the schema and record the database version. The error is transient: the second start succeeds, so
+  run the server under a supervisor that restarts it (the packaged systemd unit has `Restart=on-failure` and
+  `RestartSec=3s`, and Kubernetes restarts a failed pod). It is most likely on an empty database or with a high latency
+  between the Galera nodes. A script or a CI job that starts several regions at once must tolerate one restart.
 - Scheduled jobs: Percona XtraDB Cluster in strict mode (and MariaDB Galera) refuses `GET_LOCK`. The KMS then takes a
   committed lease on a row of `kms_cron_leases` (300 seconds, renewed every 100 seconds while the job runs, on the clock of the database
   node: keep the nodes NTP-synchronised), which Galera replicates: a job runs once across the cluster. A rolling upgrade from a release before 6.0 is
