@@ -52,12 +52,11 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
     trace!("Create request");
     KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
     kms.enforce_create_permission(owner).await?;
-    super::attributes::policy::reject_server_vendor_attributes(&request.attributes)?;
-    check_attributes_rotate_name_type("Create", &request.attributes)?;
-    reject_inapplicable_attributes("Create", request.object_type, &request.attributes)?;
     // System tags (`_` prefix) are the server's: a user-supplied one could forge the KV store's
     // `_kv::` tags (see the Import path, which strips them).
-    Attributes::check_user_tags(&request.attributes.get_tags(kms.vendor_id()))?;
+    super::attributes::policy::check_generation_attributes(kms.vendor_id(), &request.attributes)?;
+    check_attributes_rotate_name_type("Create", &request.attributes)?;
+    reject_inapplicable_attributes("Create", request.object_type, &request.attributes)?;
 
     let (unique_identifier, mut object, tags) = match &request.object_type {
         ObjectType::SymmetricKey => kms.create_symmetric_key_and_tags(&request)?,
