@@ -268,7 +268,9 @@ host) and use a role that is a member of `pg_monitor`: a plain role does not see
 ### Regions to probe
 
 [`kms-health-targets.yml`](kms-health-targets.yml) lists the `/health?strict=true` URL of each region (file service
-discovery, reread every minute). The `kms_cluster` label of an entry must match the `KMS_CLUSTER` of that region's
+discovery, reread every minute). Put each URL between double quotes: without them the `?` makes the list invalid YAML,
+and VictoriaMetrics skips the whole file and logs `did not find expected ',' or ']'`. The `kms_cluster` label of an
+entry must match the `KMS_CLUSTER` of that region's
 OTel collector: the dashboard shows the health and the node count of a region side by side. Without the file filled,
 the region health panels and `KmsRegionUnhealthy` have no data.
 
