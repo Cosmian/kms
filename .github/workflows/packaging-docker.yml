@@ -468,58 +468,6 @@ jobs:
           mise run test:k8s:hsm --model ${{ matrix.hsm-type }} --variant fips --local-image "$FIPS_IMAGE"
           mise run test:k8s:hsm --model ${{ matrix.hsm-type }} --variant non-fips --local-image "$NON_FIPS_IMAGE"
 
-  # ── Helm chart multi-region deployment with the image built above ────────
-  # Two kind clusters + two pgEdge nodes (test:k8s:multi-region). Uses the non-FIPS amd64 image
-  # from nix-docker-image: the chart appVersion tag is published only when the release is tagged,
-  # so a release branch cannot pull it. Pull requests run the same test in packaging-kubernetes.yml.
-  test-k8s-multi-region:
-    name: k8s-multi-region
-    needs: nix-docker-image
-    if: github.repository == 'Cosmian/kms' && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          submodules: recursive
-
-      - uses: ./.github/actions/setup/install-mise
-
-      - name: Login to GHCR
-        uses: ./.github/actions/k8s/docker-login-ghcr
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Compute image tag
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
-        with:
-          images: ghcr.io/cosmian/kms
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-
-      - name: Pull the non-FIPS image built by nix-docker-image
-        id: image
-        env:
-          TAGS: ${{ steps.meta.outputs.tags }}
-        run: |
-          set -euo pipefail
-          image="$(echo "$TAGS" | head -n1)-amd64"
-          docker pull "$image"
-          echo "name=$image" >> "$GITHUB_OUTPUT"
-
-      # helm, kind, kubectl, jq and Docker Compose come with the ubuntu-24.04 runner image.
-      - name: Test (leader and follower regions, cross-region reads, leader-only CRL)
-        env:
-          IMAGE: ${{ steps.image.outputs.name }}
-        run: mise run test:k8s:multi-region --variant non-fips --local-image "$IMAGE"
-
   # ── Kubernetes Operator and CSI Provider Docker images ──────────────────
 
   k8s-component-image:

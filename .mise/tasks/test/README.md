@@ -2461,7 +2461,7 @@ sequenceDiagram
 
 **Description:** Deploys the Helm chart as a leader region and a follower region with the shipped example values ([`values-leader.yaml` and `values-follower.yaml`](../../../charts/cosmian-kms/examples/multi-region/)), each on its own kind cluster, against the two pgEdge (Spock) nodes of the root `docker-compose.yml` (`pgedge` profile), and checks the multi-region behaviour: a key created in one region is readable in the other, and `GET /certificates/<id>/crl` is refused with HTTP 422 on the follower.
 
-**Flags:** `--variant` selects `ghcr.io/cosmian/kms-fips` (default) or `ghcr.io/cosmian/kms` at the chart `appVersion`; the test does not build the KMS. `--local-image <repository>:<tag>` (`KMS_LOCAL_IMAGE`) deploys an image from the local Docker daemon instead: it is loaded into both kind clusters and used with `image.pullPolicy=Never`. `--link` is unused. CI runs `--variant non-fips` in two places: on pull requests, job `helm-multi-region` of `packaging-kubernetes.yml` (released image; skipped on pull requests into `release/*`, whose `appVersion` is not published yet); on packaging runs, job `test-k8s-multi-region` of `packaging-docker.yml` with `--local-image` set to the amd64 image built by `nix-docker-image`. The `ubuntu-24.04` runner image provides `helm`, `kind`, `kubectl`, `jq` and Docker Compose.
+**Flags:** `--variant` selects the released image, `ghcr.io/cosmian/kms-fips` (default) or `ghcr.io/cosmian/kms`, at the chart `appVersion`; the test does not build the KMS. `--link` is unused. CI runs `--variant non-fips` (job `helm-multi-region` of `packaging-kubernetes.yml`; the `ubuntu-24.04` runner image provides `helm`, `kind`, `kubectl`, `jq` and Docker Compose).
 
 **Prerequisites:** `docker` with a running daemon, `kind`, `kubectl`, `helm`, `jq`, `curl`; the leaf is skipped (exit 77) when one is missing outside CI. It starts and removes the `pgedge1` and `pgedge2` containers of the `test:db:pgedge` task: do not run both at the same time.
 
@@ -2505,7 +2505,6 @@ sequenceDiagram
 
     Task->>Pg: compose up pgedge-1 and pgedge-2 (empty)
     Task->>Kind: kind create cluster, twice
-    Task->>Kind: kind load docker-image (with --local-image)
     Task->>Kind: connect pgedge1 and pgedge2 to the network kind
     Task->>Helm: install values-leader in a, values-follower in b, --wait
     Helm->>KMS: deploy the pods, each creates its schema
