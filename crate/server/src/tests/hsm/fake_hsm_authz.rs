@@ -3185,3 +3185,26 @@ async fn hsm_without_key_dates_refuses_dated_create() -> KResult<()> {
     assert!(!is_refused(&result), "{result:?}");
     Ok(())
 }
+
+/// A tag edit on an HSM key is refused instead of reported as saved: the HSM store keeps no
+/// tag written after the key was created.
+///
+/// Guards: Cosmian/kms#1632
+#[tokio::test]
+async fn hsm_key_tag_edit_is_refused() -> KResult<()> {
+    let kms = kms_with_fake_hsm(false).await?;
+    let result = kms
+        .update_tags(HSM_KEY, |tags| tags.insert("team-a".to_owned()))
+        .await;
+    assert!(
+        matches!(result, Err(KmsError::NotSupported(_))),
+        "{result:?}"
+    );
+    assert!(
+        !kms.database
+            .retrieve_tags(HSM_KEY)
+            .await?
+            .contains("team-a")
+    );
+    Ok(())
+}
