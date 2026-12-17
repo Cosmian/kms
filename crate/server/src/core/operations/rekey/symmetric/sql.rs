@@ -405,6 +405,45 @@ mod tests {
         Ok(())
     }
 
+    /// The replacement keeps the user tags of the source key next to its own system tag.
+    ///
+    /// Guards: Cosmian/kms#1632
+    #[tokio::test]
+    async fn rekey_keeps_user_tags() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_tags_user@example.com");
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            ["fpe-ff1", "team-a"],
+            false,
+            None,
+        )?;
+        let uid = kms
+            .create(request, &user)
+            .await?
+            .unique_identifier
+            .to_string();
+        let new_uid = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid)),
+                    ..ReKey::default()
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+        let tags = kms.database.retrieve_tags(&new_uid).await?;
+        for expected in ["fpe-ff1", "team-a", "_kk"] {
+            assert!(tags.contains(expected), "{expected} missing from {tags:?}");
+        }
+        Ok(())
+    }
+
     /// Encryption concurrent with a failed rotation must never use a replacement
     /// that conflict cleanup can subsequently delete.
     #[tokio::test]

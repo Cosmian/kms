@@ -453,6 +453,44 @@ mod tests {
         Ok(())
     }
 
+    /// Each replacement keeps the user tags of the key it replaces, and its own system tag.
+    ///
+    /// Guards: Cosmian/kms#1632
+    #[tokio::test]
+    async fn rotating_a_key_pair_keeps_user_tags() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("keypair_tags@example.com");
+        let request = create_ec_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            ["signing", "team-b"],
+            RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
+            false,
+            None,
+        )?;
+        let pair = kms.create_key_pair(request, &user).await?;
+        let response = kms
+            .rekey_keypair(
+                ReKeyKeyPair {
+                    private_key_unique_identifier: Some(pair.private_key_unique_identifier.clone()),
+                    ..ReKeyKeyPair::default()
+                },
+                &user,
+            )
+            .await?;
+        for (new_uid, system_tag) in [
+            (response.private_key_unique_identifier.to_string(), "_sk"),
+            (response.public_key_unique_identifier.to_string(), "_pk"),
+        ] {
+            let tags = kms.database.retrieve_tags(&new_uid).await?;
+            for expected in ["signing", "team-b", system_tag] {
+                assert!(tags.contains(expected), "{expected} missing from {tags:?}");
+            }
+        }
+        Ok(())
+    }
+
     /// A concurrent write to the public key alone rejects the whole rotation: neither
     /// replacement is persisted and the private key is not retired.
     #[tokio::test]

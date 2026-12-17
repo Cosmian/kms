@@ -550,6 +550,7 @@ pub(crate) async fn execute_rekey<T: RekeyOperation>(
     let mut replacements = op.generate_replacement(kms, user, &candidates).await?;
     op.prepare_attributes(kms, &candidates, &mut replacements)?;
     for (candidate, replacement) in candidates.as_ref().iter().zip(replacements.as_mut()) {
+        inherit_user_tags(kms, &candidate.uid, replacement).await?;
         if matches!(
             replacement.object.object_type(),
             ObjectType::SymmetricKey | ObjectType::PrivateKey
@@ -585,6 +586,42 @@ pub(crate) async fn execute_rekey<T: RekeyOperation>(
 }
 
 // ─── Replacement setup and retirement helpers ────────────────────────────────
+
+/// Give a replacement key the user tags of the key it replaces.
+///
+/// The replacement is generated from attributes stripped of their tags
+/// (`Attributes::clean_for_generation`), so it only carries its own system tag. The user tags
+/// are read from the tag index, not from the JSON copy in the stored attributes, which can be
+/// stale. System tags (`_` prefix) are not inherited: the replacement gets its own, and the
+/// server-managed markers are handled by the caller. Certificates are left out: `ReCertify`
+/// already resolves the tags of the new certificate from the index.
+async fn inherit_user_tags(
+    kms: &KMS,
+    old_uid: &str,
+    replacement: &mut ReplacementObject,
+) -> KResult<()> {
+    if replacement.object.object_type() == ObjectType::Certificate {
+        return Ok(());
+    }
+    let user_tags: Vec<String> = kms
+        .database
+        .retrieve_tags(old_uid)
+        .await?
+        .into_iter()
+        .filter(|tag| !tag.starts_with('_'))
+        .collect();
+    if user_tags.is_empty() {
+        return Ok(());
+    }
+    replacement.tags.extend(user_tags);
+    replacement
+        .attributes
+        .set_tags(kms.vendor_id(), &replacement.tags)?;
+    if let Ok(object_attributes) = replacement.object.attributes_mut() {
+        object_attributes.set_tags(kms.vendor_id(), &replacement.tags)?;
+    }
+    Ok(())
+}
 
 /// Set up a newly generated key with replacement attributes and links.
 ///
