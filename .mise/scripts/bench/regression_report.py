@@ -7,7 +7,8 @@ for both versions (falling back to the flat `benchmarks/` layout used by older r
 compares every load-test point and Criterion benchmark, and prints a markdown report.
 
 Usage: regression_report.py <base_version> <new_version> [--dir ckms_bench]
-           [--threshold 5] [--base-url https://package.cosmian.com] [--output FILE] [--fail] [--all]
+           [--threshold 5] [--criterion-threshold 10] [--base-url https://package.cosmian.com]
+           [--output FILE] [--fail] [--all]
 Exit status: 1 when --fail is given and at least one regression, collapsed load point, or encryption/signature load point dropped from the new version is found, or when no benchmark id matches the baseline. Benchmarks only in the new version never fail.
 """
 from __future__ import annotations
@@ -103,6 +104,10 @@ def main() -> int:
     ap.add_argument('new')
     ap.add_argument('--dir', default='ckms_bench')
     ap.add_argument('--threshold', type=float, default=5.0)
+    # Each side is a single run on a shared runner: the confidence intervals only cover sampling
+    # noise within a run, not run-to-run variance, so 239 micro-benchmarks at 5% flag a different
+    # one every few nights (5-8%, never the same twice).
+    ap.add_argument('--criterion-threshold', type=float, default=10.0)
     ap.add_argument('--base-url', default='https://package.cosmian.com')
     ap.add_argument('--output')
     ap.add_argument('--fail', action='store_true')
@@ -115,10 +120,11 @@ def main() -> int:
 
     old, new = (load_version(a.base_url, v, a.dir) for v in (a.base, a.new))
     th = a.threshold
+    cth = a.criterion_threshold
     lines = [
         f"# Performance regression report: {a.base} -> {a.new}",
         '',
-        f"Threshold: {th:g}% (load: regression = throughput drop and p95 latency increase both beyond it; Criterion: median time increase beyond it with non-overlapping confidence intervals).",
+        f"Threshold: {th:g}% (load: regression = throughput drop and p95 latency increase both beyond it); {cth:g}% (Criterion: median time increase beyond it with non-overlapping confidence intervals).",
         '',
     ]
 
@@ -210,7 +216,7 @@ def main() -> int:
     for k in sorted(old['crit'].keys() & new['crit'].keys()):
         (o, _, o_hi), (n, n_lo, _) = old['crit'][k], new['crit'][k]
         d = pct(o, n)
-        status = 'OK' if d <= th else ('REGRESSION' if n_lo > o_hi else 'noise')
+        status = 'OK' if d <= cth else ('REGRESSION' if n_lo > o_hi else 'noise')
         rows.append(
             (
                 status,
