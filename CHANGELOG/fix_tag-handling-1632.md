@@ -2,9 +2,13 @@
 
 ### KMIP
 - `ReKey` and `ReKeyKeyPair` keep the user tags of the rotated key on its replacement: a key tagged `fpe-ff1` lost the tag on rotation and was no longer found by a Locate on that tag ([#1632](https://github.com/Cosmian/kms/issues/1632))
+- Creating a Covercrypt user decryption key, or re-keying a Covercrypt master key pair, no longer resets the tags of the master keys and user keys to the copy held in their stored attributes: tags added or removed since an object was written by an earlier version are kept ([#1632](https://github.com/Cosmian/kms/issues/1632))
 
 ### API
 - `POST` and `DELETE /v1/crypto/keys/{kid}/tags` on an HSM key (`hsm::…`) return `422 Unprocessable Entity` instead of `200 OK`: the tags of an HSM key are set when the key is created, and the edit was never saved. KMIP `AddAttribute` / `DeleteAttribute` already refused it ([#1632](https://github.com/Cosmian/kms/issues/1632))
+
+### DB
+- The KV store and the Redis-findex administrator listing read object tags from the tag index instead of the JSON copy in the stored attributes, which can be stale for objects written by earlier versions ([#1632](https://github.com/Cosmian/kms/issues/1632))
 
 ---
 

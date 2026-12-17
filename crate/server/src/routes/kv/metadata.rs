@@ -562,8 +562,9 @@ async fn expire_version(kms: &KMS, uid: &str, now: i64) -> KvResult<bool> {
     if matches!(owm.state(), State::Destroyed | State::Destroyed_Compromised) {
         return Ok(false);
     }
-    let tags = owm.attributes().get_tags(kms.vendor_id());
-    let (path, version) = tags
+    // The tag index, not the JSON copy in the attributes, which can be stale.
+    let existing_tags = kms.database.retrieve_tags(owm.id()).await?;
+    let (path, version) = existing_tags
         .iter()
         .find_map(|tag| parse_version_tag(tag))
         .ok_or_else(|| KvApiError::InternalError("TTL candidate has no version tag".to_owned()))?;
@@ -593,7 +594,6 @@ async fn expire_version(kms: &KMS, uid: &str, now: i64) -> KvResult<bool> {
             .and_then(|t| t.format(&Rfc3339).ok())
             .ok_or_else(|| KvApiError::InternalError("invalid sweep time".to_owned()))?;
     }
-    let existing_tags = kms.database.retrieve_tags(owm.id()).await?;
     let [wipe, mark_destroyed] = destroy_version_operations(kms.vendor_id(), &owm, existing_tags)?;
     let operations = [
         metadata_update_operation(kms, &meta_owm, &metadata)?,

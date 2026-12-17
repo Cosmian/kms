@@ -24,7 +24,7 @@ use cosmian_kms_server_database::reexport::{
 };
 use cosmian_logger::{debug, trace};
 
-use super::KMS;
+use super::{KMS, with_indexed_tags};
 use crate::{core::ObjectHandle, error::KmsError, kms_bail, middlewares::UserId, result::KResult};
 
 /// Create a User Decryption Key in the KMS.
@@ -96,7 +96,7 @@ pub(crate) async fn create_user_decryption_key(
             object_type: ObjectType::PrivateKey,
             replace_existing: Some(true),
             key_wrap_type: None,
-            attributes: owm.attributes().clone(),
+            attributes: with_indexed_tags(kmip_server, owm.id(), owm.attributes().clone()).await?,
             object: msk_obj,
         };
 

@@ -384,10 +384,12 @@ async fn find_version_object(
     let Some(version_owm) = kms.database.retrieve_object(&entry.object_uid).await? else {
         return Ok(None);
     };
+    // The tag index, not the JSON copy in the attributes, which can be stale.
     if version_owm.owner() != metadata_owm.owner()
-        || !version_owm
-            .attributes()
-            .get_tags(kms.vendor_id())
+        || !kms
+            .database
+            .retrieve_tags(version_owm.id())
+            .await?
             .contains(&version_tag(path, version))
     {
         return Err(KvApiError::InternalError(format!(
