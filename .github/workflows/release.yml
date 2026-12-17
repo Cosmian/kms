@@ -64,7 +64,7 @@ jobs:
     permissions:
       contents: read
     # Cosmian/reusable_workflows#65
-    uses: Cosmian/reusable_workflows/.github/workflows/release-prepare.yml@a916cdd3e9876f1674797ce18773f71c2be33c45 # feat/shared-gitflow-release
+    uses: Cosmian/reusable_workflows/.github/workflows/release-prepare.yml@24022c036455ea6ef602cf537b3ca72ffb7eba9e # feat/shared-gitflow-release
     with:
       old-version: ${{ inputs.old_version }}
       version: ${{ inputs.new_version }}
@@ -157,6 +157,7 @@ jobs:
     name: Verify Nix hashes
     needs: [prepare, update-generated-docs]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -211,7 +212,7 @@ jobs:
     permissions:
       contents: read
     # Cosmian/reusable_workflows#65
-    uses: Cosmian/reusable_workflows/.github/workflows/release-finish.yml@a916cdd3e9876f1674797ce18773f71c2be33c45 # feat/shared-gitflow-release
+    uses: Cosmian/reusable_workflows/.github/workflows/release-finish.yml@24022c036455ea6ef602cf537b3ca72ffb7eba9e # feat/shared-gitflow-release
     with:
       version: ${{ inputs.new_version }}
       source-branch: develop
