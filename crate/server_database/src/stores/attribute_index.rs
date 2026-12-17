@@ -26,10 +26,10 @@ use time::{Date, OffsetDateTime};
 
 use crate::error::{DbError, DbResult};
 
-/// Most leaves one Locate filter may carry. Each leaf is a join or an `IN` probe on
-/// `object_attributes` and PostgreSQL plans them super-linearly: measured on an almost empty table,
-/// 32 leaves took 1.0 s, 64 took 1.7 s and 256 took 21 s. Same cost class and same limit as the
-/// 32 tags `locate` accepts.
+/// Most tags plus leaves one Locate filter may carry. Each is a join or an `IN` probe in the same
+/// statement and PostgreSQL plans them super-linearly: measured on an almost empty table, 32
+/// leaves took 1.0 s, 64 took 1.7 s and 256 took 21 s. Same limit as the 32 tags `locate`
+/// accepts on their own.
 const MAX_LOCATE_LEAVES: usize = 32;
 
 /// Longest `value` stored as is; longer values are replaced by their SHA-256 (see [`cap`]).
@@ -256,6 +256,7 @@ pub(crate) fn criteria(
     date_ranges: &[LocateDateRange],
 ) -> DbResult<Vec<Criterion>> {
     let mut filter = filter.clone();
+    let tag_count = filter.get_tags(vendor_id).len();
     // The tags keep their own index.
     drop(filter.remove_vendor_attribute(vendor_id, VENDOR_ATTR_TAG));
     let rotate_name = filter.rotate_name.take();
@@ -271,6 +272,11 @@ pub(crate) fn criteria(
     // Leaves of one requested structure instance must match one stored instance.
     let mut groups: BTreeMap<(String, i32), Vec<Leaf>> = BTreeMap::new();
     for entry in entries_without_dates(&filter)? {
+        // `CertificateAttributes` has no optional field: a field left empty in the filter is not
+        // specified, it must not require an empty field on the stored certificate.
+        if entry.value.is_empty() && entry.name.starts_with("CertificateAttributes.") {
+            continue;
+        }
         let top = if entry.name.starts_with("Attribute:") {
             entry.name.clone()
         } else {
@@ -317,12 +323,12 @@ pub(crate) fn criteria(
         ));
     }
 
-    let leaves: usize = criteria.iter().map(|c| c.leaves.len()).sum();
-    if leaves > MAX_LOCATE_LEAVES {
+    let terms = tag_count + criteria.iter().map(|c| c.leaves.len()).sum::<usize>();
+    if terms > MAX_LOCATE_LEAVES {
         // `InvalidRequest`, not a KMIP reason: the store boundary (`InterfaceError`) keeps only
         // this kind of client error, anything else reaches the client as a generic failure.
         return Err(DbError::InvalidRequest(format!(
-            "Locate filters on {leaves} attribute values; the maximum is {MAX_LOCATE_LEAVES}"
+            "Locate filters on {terms} tags and attribute values; the maximum is {MAX_LOCATE_LEAVES}"
         )));
     }
     Ok(criteria)
@@ -604,5 +610,52 @@ mod tests {
         );
         let err = criteria(&filter(MAX_LOCATE_LEAVES + 1), "cosmian", &[]).unwrap_err();
         assert!(matches!(err, DbError::InvalidRequest(_)), "{err}");
+    }
+
+    #[test]
+    fn tags_and_attribute_values_share_the_cap() {
+        let filter = |tags: usize, values: usize| {
+            let mut f = Attributes::default();
+            f.set_tags("cosmian", (0..tags).map(|i| format!("t{i}")))
+                .unwrap();
+            for i in 0..values {
+                vendor(
+                    &mut f,
+                    "acme",
+                    &format!("k{i}"),
+                    VendorAttributeValue::TextString("v".to_owned()),
+                );
+            }
+            f
+        };
+        criteria(&filter(20, MAX_LOCATE_LEAVES - 20), "cosmian", &[]).unwrap();
+        let err = criteria(&filter(20, MAX_LOCATE_LEAVES - 19), "cosmian", &[]).unwrap_err();
+        assert!(matches!(err, DbError::InvalidRequest(_)), "{err}");
+    }
+
+    /// A subject CN is the one field set; the 23 other fields of `CertificateAttributes` are empty
+    /// strings, not criteria: they would reject every certificate that has an O, an issuer, ...
+    #[test]
+    fn unset_certificate_attribute_fields_are_not_criteria() {
+        use cosmian_kmip::kmip_2_1::kmip_types::CertificateAttributes;
+        let parse = |s: &str| CertificateAttributes::parse_subject_line(s).unwrap();
+        let filter = Attributes {
+            certificate_attributes: Some(parse("CN=x")),
+            ..Attributes::default()
+        };
+        let criteria = criteria(&filter, "cosmian", &[]).unwrap();
+        assert_eq!(criteria.len(), 1);
+        assert_eq!(criteria[0].leaves.len(), 1);
+
+        let stored = Attributes {
+            certificate_attributes: Some(parse("CN=x,O=acme,C=FR")),
+            ..Attributes::default()
+        };
+        assert!(matches(&index_entries(&stored).unwrap(), &criteria));
+        let other = Attributes {
+            certificate_attributes: Some(parse("CN=y,O=acme")),
+            ..Attributes::default()
+        };
+        assert!(!matches(&index_entries(&other).unwrap(), &criteria));
     }
 }

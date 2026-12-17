@@ -8,8 +8,8 @@ use cosmian_kmip::{
         kmip_objects::ObjectType,
         kmip_operations::LocateDateRange,
         kmip_types::{
-            CryptographicAlgorithm, Name, NameType, UsageLimits, UsageLimitsUnit, VendorAttribute,
-            VendorAttributeValue,
+            CertificateAttributes, CryptographicAlgorithm, Name, NameType, UsageLimits,
+            UsageLimitsUnit, VendorAttribute, VendorAttributeValue,
         },
         requests::create_symmetric_key_kmip_object,
     },
@@ -414,6 +414,30 @@ pub(super) async fn locate_index<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
     // an empty filter returns everything the user owns
     let all = find(Attributes::default()).await?;
     assert_eq!(all, set([&finance, &many]));
+
+    // a certificate filter names the fields it sets: the other 23 do not have to be empty
+    let subject = |line: &str| {
+        CertificateAttributes::parse_subject_line(line)
+            .map_err(|e| crate::error::DbError::InvalidRequest(e.to_string()))
+    };
+    let cert = create(
+        db,
+        &owner,
+        Attributes {
+            certificate_attributes: Some(subject(&format!("CN=cn-{run},O=acme,C=FR"))?),
+            ..Attributes::default()
+        },
+    )
+    .await?;
+    let by_cn = |cn: &str| -> DbResult<Attributes> {
+        Ok(Attributes {
+            certificate_attributes: Some(subject(&format!("CN={cn}"))?),
+            ..Attributes::default()
+        })
+    };
+    assert_eq!(find(by_cn(&format!("cn-{run}"))?).await?, set([&cert]));
+    assert!(find(by_cn("nobody")?).await?.is_empty());
+    db.delete(&cert).await?;
 
     Ok(())
 }
