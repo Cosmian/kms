@@ -29,12 +29,11 @@ smoke test. See `mise run bench:<task> --help` for the full flag list of each.
 benchmarks published on package.cosmian.com for both versions and compares them 1 to 1: every load-test point
 (encryption, signature, ...: throughput and p95) and every Criterion median. By default only the regressions are
 listed, plus points whose throughput collapsed below 10 req/s (with the counts of what was compared); `--all` lists every compared point with its OK/REGRESSION/noise status.
-It writes a markdown report to `target/bench_compare/<base>_vs_<new>.md`. `threshold` is a percentage (default 5) for the load tests.
-Criterion medians use `--criterion-threshold` (default 10): each version is one run on a shared runner and the confidence
-intervals do not cover run-to-run variance, so 5% flagged a different micro-benchmark every few nights.
-A Criterion slowdown beyond that threshold counts as a regression only when the confidence intervals do not overlap,
+It writes a markdown report to `target/bench_compare/<base>_vs_<new>.md`. `threshold` is a percentage (default 5).
+The 5% threshold is a project decision: never raise or split it, exclude benchmarks, or widen the noise rule to turn a run green; report and investigate the flagged benchmark instead.
+A Criterion slowdown beyond the threshold counts as a regression only when the confidence intervals do not overlap,
 otherwise it is marked `noise`. Benchmarks present in only one version are listed; new-only ones never fail, and a dropped
-Criterion id is a warning. `--dir <report dir>` (default `ckms_bench`), `--criterion-threshold <pct>`, `--fail` (non-zero exit on regression, collapsed
+Criterion id is a warning. `--dir <report dir>` (default `ckms_bench`), `--fail` (non-zero exit on regression, collapsed
 load point, or an encryption/signature load point dropped from the new version). It warns when the two runs' environments (CPU, variant, load parameters) differ: only
 compare runs from the same benchmark machine.
 
