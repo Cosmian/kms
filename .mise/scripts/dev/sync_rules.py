@@ -328,6 +328,26 @@ def self_test() -> None:
     op = C('crate/server/src/core/operations/foo.rs', 'A')
     assert ids(run(op, CL)) == {'4.10'}
     assert ids(run(op, CL, C('test_data'))) == set()
+    kmip = C(
+        'crate/kmip/src/kmip_1_4/kmip_data_structures.rs',
+        'M',
+        '    Ok(Attribute::RandomNumberGenerator(_))',
+    )
+    assert ids(run(kmip, CL)) == {'4.10'}
+    assert ids(run(kmip, CL, C('test_data'))) == set()
+    assert (
+        ids(
+            run(
+                C(
+                    'crate/kmip/src/kmip_1_4/kmip_data_structures.rs',
+                    'M',
+                    '    // comment only',
+                ),
+                CL,
+            )
+        )
+        == set()
+    )
     assert (
         '4.8'
         in run(C('crate/crypto/src/x.rs', 'M', '#[cfg(feature = "non-fips")]'), CL)[0]

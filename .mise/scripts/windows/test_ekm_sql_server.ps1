@@ -100,11 +100,12 @@ function Get-PhysicalSectorSize {
 # Some Azure hosts of the hosted runners (NVMe v6 series) report 8 KB physical sectors: SQL Server
 # then cannot open master.mdf and setup fails with 0x851A0019. A VHDX exposes the physical sector
 # size of its header (512 or 4096, MS-VHDX) whatever the host disk. Returns the data directory.
+# The VHDX also hosts the instance directory (see Install-SqlServer).
 function New-SqlDataVolume {
     $vhdx = Join-Path $WorkRoot "sqlserver-data.vhdx"
     $diskpartScript = Join-Path $WorkRoot "sqlserver-data.diskpart"
     Set-Content -Path $diskpartScript -Encoding ascii -Value @(
-        "create vdisk file=`"$vhdx`" maximum=4096 type=expandable",
+        "create vdisk file=`"$vhdx`" maximum=8192 type=expandable",
         "attach vdisk",
         "create partition primary",
         "format fs=ntfs quick label=SQLDATA",
@@ -165,7 +166,11 @@ function Install-SqlServer {
         # instance's databases.
         if ($env:GITHUB_ACTIONS -eq "true") {
             $script:SqlDataRoot = New-SqlDataVolume
-            $setupArgs += "/INSTALLSQLDATADIR=`"$script:SqlDataRoot`""
+            # INSTANCEDIR too: the resource database (mssqlsystemresource.mdf/.ldf) lives in the
+            # instance's Binn directory, not under INSTALLSQLDATADIR. On an 8 KB-sector system
+            # volume it fails to open and setup ends with 0x851A001A.
+            $instanceDir = "$(Split-Path -Qualifier $script:SqlDataRoot)\SQLInstance"
+            $setupArgs += "/INSTALLSQLDATADIR=`"$script:SqlDataRoot`"", "/INSTANCEDIR=`"$instanceDir`""
         }
         $setup = Start-Process -FilePath "${drive}:\setup.exe" -ArgumentList $setupArgs -Wait -PassThru
         # 3010 = success, reboot pending (not needed for the engine to run).

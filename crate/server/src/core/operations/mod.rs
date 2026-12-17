@@ -40,6 +40,7 @@ mod rng_seed;
 mod sign;
 mod signature_verify;
 mod validate;
+pub(crate) mod work_budget;
 
 pub(crate) use activate::activate;
 pub(crate) use attributes::{

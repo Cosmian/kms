@@ -14,11 +14,12 @@ Only these algorithms are allowed without the `non-fips` feature flag:
 - **Asymmetric**: RSA (2048, 3072, 4096), EC (P-256, P-384, P-521), Ed25519/Ed448 (signing only)
 - **Hash**: SHA-256, SHA-384, SHA-512, SHA-3
 - **MAC**: HMAC-SHA-256, HMAC-SHA-384, HMAC-SHA-512, CMAC-AES
-- **KDF**: HKDF, SP 800-108 KBKDF
+- **KDF**: HKDF, SP 800-108 KBKDF, ANSI X9.63 (SHA-256; SP 800-56A shared secrets)
+- **Post-quantum** (served by the OpenSSL FIPS provider, request `fips=yes`): ML-KEM-512/768/1024, ML-DSA-44/65/87, SLH-DSA, and the hybrid groups/KEMs `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`
 
 ## Non-FIPS algorithms (require `#[cfg(feature = "non-fips")]`)
 
-- Covercrypt, AES-XTS, ML-KEM, ML-DSA, SLH-DSA, ChaCha20-Poly1305
+- Covercrypt (and its RustCrypto hybrid KEMs P256/R25519 + ML-KEM), AES-XTS, ChaCha20-Poly1305, `X448MLKEM1024` (refused in FIPS builds by `hybrid_kem_algorithm_name`)
 - Put `#[cfg(feature = "non-fips")]` on a function, module, `impl`, struct field, enum variant or match arm. Never wrap statements or blocks inside a function body (`#[cfg(..)] { .. }`, `#[cfg(..)] let ..`, paired `#[cfg(feature..)]`/`#[cfg(not(feature..))]` statements) and never branch on `cfg!(feature = "non-fips")` at runtime: split into two functions with opposite `#[cfg]` and call the right one. About 30 existing files violate this (e.g. `create_key_pair.rs`, `export_get.rs`, `decrypt.rs`): legacy — when you touch one, fix it in the same change.
 
 ## OpenSSL provider initialization

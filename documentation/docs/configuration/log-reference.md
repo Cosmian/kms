@@ -863,6 +863,11 @@ Crate path: `crate/server`
 | `error` | `` [region-leader] two leaders: region `{holder}` claimed the leadership {age_secs}s ago while this region `{region_id}` is leader. Stop and fence one of the two regions `` | `src/core/region_leader.rs` | `holder`, `age_secs`, `region_id` | - |
 | `info` | `` [region-leader] the claim of region `{holder}` is {age_secs}s old and expired: region `{region_id}` takes the leadership `` | `src/core/region_leader.rs` | `holder`, `age_secs`, `region_id` | - |
 | `debug` | `` [region-leader] claim of region `{region_id}` refreshed `` | `src/core/region_leader.rs` | `region_id` | - |
+| `warn` | `cannot delete the old log file {old}: {e}` | `src/startup.rs` | `old`, `e` | - |
+| `warn` | `cannot prune the rolling log files in {}: {e}` | `src/startup.rs` | `e` | - |
+| `warn` | `` JWT provider `{issuer}` has no audience: any token it issued for another application is accepted. Append the expected audience to `jwt_auth_provider` (`issuer,jwks_uri,audience`). `` | `src/config/params/server_params.rs` | `issuer` | - |
+| `warn` | `rolling log retention is not running: {e}` | `src/startup.rs` | `e` | - |
+| `info` | `deleted {n} rolling log file(s) older than the newest {keep}` | `src/startup.rs` | `n`, `keep` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1226,6 +1231,7 @@ Crate path: `crate/hsm/base_hsm`
 | `debug` | `PKCS#11 v3 message AES-GCM failed; trying classic AES-GCM: {message_error}` | `src/session/session_impl.rs` | `message_error` | - |
 | `debug` | `PKCS#11 v3 message AES-GCM unsupported; using classic AES-GCM: {reason}` | `src/session/session_impl.rs` | `reason` | - |
 | `warn` | `could not hide OPENSSL_CONF from msvcrt-based PKCS#11 libraries: {e}` | `src/hsm_lib.rs` | `e` | - |
+| `warn` | `{e}` | `src/slots.rs` | `e` | - |
 
 ---
 

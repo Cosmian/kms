@@ -90,10 +90,12 @@ No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds Open
 - Randomness: every random byte comes from `KmsRng`; the root `clippy.toml` bans all other entropy sources and the ban is never suppressed — see `.github/instructions/rust.instructions.md` § Randomness.
 - Reuse before writing: before generating code, check the workspace, then locked dependencies, then maintained open-source libraries; reuse what exists and justify new code in the PR/commit. New dependencies need sync rule 4.19 vetting; never reimplement crypto primitives, parsers or protocols a vetted library provides (see `AGENTS.md` §4).
 - Regression test: every bug fix ships a test that fails before the fix (or the commit message says why not).
+- KMIP test vectors: every KMIP behavior change and every integration bug fix ships a non-regression vector in `test_data/vectors/` (sync rule 4.10, `/kms-test-vector`).
 - Positive, negative and edge tests: every new or changed behavior ships a positive test (valid input accepted), a negative test (invalid or forbidden input rejected with the expected error) and edge tests (empty, boundary, malformed, NUL, wrong case, absent versus empty) — see `.github/instructions/rust.instructions.md` § Positive, negative and edge tests.
 - CLI tests: no clap action (subcommand, flag, accepted value or default) is added or changed without Rust integration tests that run the `ckms` binary in `crate/clients/ckms/src/tests/`, committed with the action — see `.github/instructions/rust-cli.instructions.md` § Mandatory and `/ckms-subcommand-test`.
 - SQL: follow the [SQL placement rules and exceptions](instructions/rust-database.instructions.md#sql-statements-live-in-sql-files).
 - Secrets: compare in constant time, keep in `Zeroizing`, never log — see `.github/instructions/rust-security.instructions.md`.
+- Benchmark threshold: the `bench:compare` regression threshold is 5% and is a project decision — never raise, split or relax it, exclude benchmarks, or widen the noise rule to turn a benchmark run green; report the flagged benchmark and its delta instead (`.mise/tasks/bench/README.md`).
 - Commit subjects: conventional-commit type + descriptive subject; never `fix: PR review`, `fix: commit`.
 
 ## Feature rollout order & commit layering

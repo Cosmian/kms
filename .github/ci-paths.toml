@@ -427,7 +427,7 @@ variants = ["fips", "non-fips"]
 
 [units."interop:kmipkit"]
 sets = ["kmip_wire", "interop_shared"]
-files = '^\.mise/tasks/test/interop/kmipkit$ | ^\.mise/scripts/kmipkit-fixes\.patch$'
+files = '^\.mise/tasks/test/interop/kmipkit$'
 variants = ["non-fips"]
 
 [units."interop:mongodb"]

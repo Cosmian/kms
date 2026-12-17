@@ -276,6 +276,7 @@ mod tests {
                 log_to_syslog: false,
                 rolling_log_dir: Some(PathBuf::from("[rolling log dir]")),
                 rolling_log_name: Some("kms_log".to_owned()),
+                rolling_log_max_files: None,
                 enable_metering: false,
                 environment: Some("development".to_owned()),
                 ansi_colors: false,

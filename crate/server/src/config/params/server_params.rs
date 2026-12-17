@@ -839,6 +839,13 @@ impl ServerParams {
         if jwt_svid_auth_enabled {
             ensure_svid_providers_have_audience(identity_provider_configurations.as_deref())?;
         }
+        for issuer in issuers_without_audience(identity_provider_configurations.as_deref()) {
+            warn!(
+                "JWT provider `{issuer}` has no audience: any token it issued for another \
+                 application is accepted. Append the expected audience to `jwt_auth_provider` \
+                 (`issuer,jwks_uri,audience`)."
+            );
+        }
 
         // Determine whether CO users will come from the deprecated `privileged_users` path.
         // Used after `res` is built to preserve v5.26.0 behaviour: if the operator had
@@ -1621,6 +1628,15 @@ fn parse_kek_wrapping_algorithm(
     }))
 }
 
+/// Issuers of the providers that accept a token whatever its `aud` claim.
+fn issuers_without_audience(providers: Option<&[IdpConfig]>) -> impl Iterator<Item = &str> {
+    providers
+        .into_iter()
+        .flatten()
+        .filter(|idp| idp.jwt_audience.is_none())
+        .map(|idp| idp.jwt_issuer_uri.as_str())
+}
+
 /// `--jwt-svid-auth` is global: it makes EVERY `--jwt-auth-provider` issuer accept SPIFFE
 /// subjects. A JWT-SVID is minted for a specific audience and workloads hold SVIDs for many
 /// services, so without an expected audience any SVID issued for another service could be
@@ -1959,9 +1975,9 @@ mod tests {
 
     use super::{
         AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, HashingAlgorithm,
-        PaddingMethod, ServerParams, ensure_svid_providers_have_audience, normalized_pg_authority,
-        parse_hsm_transport_key, parse_kek_wrapping_algorithm, parse_previous_kek,
-        resolve_kv_mount,
+        PaddingMethod, ServerParams, ensure_svid_providers_have_audience, issuers_without_audience,
+        normalized_pg_authority, parse_hsm_transport_key, parse_kek_wrapping_algorithm,
+        parse_previous_kek, resolve_kv_mount,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
@@ -1974,6 +1990,19 @@ mod tests {
             jwks_uri: None,
             jwt_audience: audience.map(|a| vec![a.to_owned()]),
         }
+    }
+
+    #[test]
+    fn providers_without_audience_are_reported() {
+        let providers = [
+            provider("https://with", Some("kms")),
+            provider("https://without", None),
+        ];
+        assert_eq!(
+            issuers_without_audience(Some(&providers)).collect::<Vec<_>>(),
+            ["https://without"]
+        );
+        assert_eq!(issuers_without_audience(None).count(), 0);
     }
 
     /// `--jwt-svid-auth` is global, so a single provider without an audience would let

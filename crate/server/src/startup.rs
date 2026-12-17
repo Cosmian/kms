@@ -1,15 +1,22 @@
 //! Start-up steps shared by the console entry point (`main.rs`) and the Windows SCM service
 //! (`windows_service.rs`), so both validate, log and load the OpenSSL providers identically.
 
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use cosmian_logger::{TelemetryConfig, TracingConfig, info, tracing_init, warn};
 
 use crate::{
-    config::{ClapConfig, LoggingConfig, OpenTelemetryConfig, secret_flags_on_command_line},
+    config::{
+        ClapConfig, LoggingConfig, OpenTelemetryConfig, create_rolling_log_dir,
+        secret_flags_on_command_line,
+    },
     core::KMS,
     openssl_providers::{cpu_features_info, safe_openssl_version_info},
     result::{KResult, KResultHelper},
+    routes::support_bundle::is_rolling_log_date,
 };
 
 /// Default `RUST_LOG` filter when neither the configuration nor the environment sets one.
@@ -35,8 +42,8 @@ fn effective_rust_log(config_rust_log: Option<String>, info_only: bool) -> Optio
 /// (returns `None`) when the configured path cannot be used.
 fn writable_rolling_log_target(logging: &LoggingConfig) -> Option<(PathBuf, String)> {
     logging.rolling_log_target().and_then(|(dir, name)| {
-        // Attempt to create the directory hierarchy.
-        if let Err(e) = std::fs::create_dir_all(&dir) {
+        // Attempt to create the directory hierarchy (0750 on Unix).
+        if let Err(e) = create_rolling_log_dir(&dir) {
             eprintln!(
                 "WARNING: Cannot create rolling log directory '{}': {e}. \
                      File logging disabled. Use --rolling-log-dir or KMS_ROLLING_LOG_DIR \
@@ -66,6 +73,61 @@ fn writable_rolling_log_target(logging: &LoggingConfig) -> Option<(PathBuf, Stri
     })
 }
 
+/// Delete all but the `keep` newest `<name>.YYYY-MM-DD` files of `dir` and return how many were
+/// deleted. Symlinks and files that do not follow the daily naming are left alone.
+fn prune_rolling_logs(dir: &Path, name: &str, keep: usize) -> std::io::Result<usize> {
+    let prefix = format!("{name}.");
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        // `DirEntry::metadata` does not follow symlinks.
+        if let Some(file_name) = entry.file_name().to_str()
+            && file_name
+                .strip_prefix(&prefix)
+                .is_some_and(is_rolling_log_date)
+            && entry.metadata().is_ok_and(|m| m.is_file())
+        {
+            files.push(file_name.to_owned());
+        }
+    }
+    // The date suffix sorts lexicographically: newest first.
+    files.sort_unstable_by(|a, b| b.cmp(a));
+    let mut removed = 0;
+    for old in files.iter().skip(keep) {
+        match std::fs::remove_file(dir.join(old)) {
+            Ok(()) => removed += 1,
+            Err(e) => warn!("cannot delete the old log file {old}: {e}"),
+        }
+    }
+    Ok(removed)
+}
+
+/// Prune now, then every hour, forever.
+fn retention_loop(dir: &Path, name: &str, keep: usize) -> ! {
+    loop {
+        match prune_rolling_logs(dir, name, keep) {
+            Ok(0) => {}
+            Ok(n) => info!("deleted {n} rolling log file(s) older than the newest {keep}"),
+            Err(e) => warn!(
+                "cannot prune the rolling log files in {}: {e}",
+                dir.display()
+            ),
+        }
+        std::thread::sleep(Duration::from_secs(3600));
+    }
+}
+
+/// Bound the disk usage of the rolling log files for as long as the server runs (the logger
+/// writes one new file per day and never deletes any).
+fn spawn_log_retention(dir: PathBuf, name: String, keep: usize) {
+    let spawned = std::thread::Builder::new()
+        .name("log-retention".to_owned())
+        .spawn(move || retention_loop(&dir, &name, keep));
+    if let Err(e) = spawned {
+        warn!("rolling log retention is not running: {e}");
+    }
+}
+
 /// `log_to_syslog` has no effect on Windows: say so instead of silently ignoring it.
 #[cfg(windows)]
 fn warn_ignored_syslog(logging: &LoggingConfig) {
@@ -93,6 +155,7 @@ pub fn init_logging_and_crypto(clap_config: &ClapConfig) -> KResult<cosmian_logg
     }
 
     let log_to_file = writable_rolling_log_target(&clap_config.logging);
+    let log_retention = clap_config.logging.rolling_log_retention();
 
     // Initialize the tracing system
     let guards = tracing_init(&TracingConfig {
@@ -112,9 +175,13 @@ pub fn init_logging_and_crypto(clap_config: &ClapConfig) -> KResult<cosmian_logg
         log_to_syslog: clap_config.logging.log_to_syslog,
         // Use safe rust_log configuration without environment variable setting
         rust_log: effective_rust_log(clap_config.logging.rust_log.clone(), clap_config.info),
-        log_to_file,
+        log_to_file: log_to_file.clone(),
         with_ansi_colors: clap_config.logging.ansi_colors,
     });
+
+    if let (Some((dir, name)), Some(keep)) = (log_to_file, log_retention) {
+        spawn_log_retention(dir, name, keep);
+    }
 
     let (ossl_version, ossl_dir, ossl_number) = safe_openssl_version_info();
     if ossl_number == 0 {
@@ -154,4 +221,41 @@ pub fn init_logging_and_crypto(clap_config: &ClapConfig) -> KResult<cosmian_logg
     info!("Command line / file config: {clap_config:#?}");
 
     Ok(guards)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prune_keeps_the_newest_daily_files_and_foreign_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = [
+            "kms.2026-01-01",
+            "kms.2026-01-02",
+            "kms.2026-01-03",
+            "kms.2026-01-04",
+            "kms.notes",
+            "other.2026-01-01",
+        ];
+        for n in names {
+            std::fs::write(dir.path().join(n), n).unwrap();
+        }
+        assert_eq!(prune_rolling_logs(dir.path(), "kms", 2).unwrap(), 2);
+        let mut left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect::<Result<_, _>>()
+            .unwrap();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "kms.2026-01-03",
+                "kms.2026-01-04",
+                "kms.notes",
+                "other.2026-01-01"
+            ]
+        );
+    }
 }

@@ -83,10 +83,18 @@ When a configuration file is used (`-c`, `COSMIAN_KMS_CONF` or the default `/etc
 command line arguments and environment variables are ignored: on a packaged install, set
 `rolling_log_dir = ""` in the `[logging]` section.
 
-The server does not rotate away old files: remove or archive them with your usual log
-management (for example `logrotate` on Linux). On Windows, delete old files with a scheduled
-task, for example
-`Get-ChildItem 'C:\Program Files\Cosmian KMS Server\logs' -Filter 'kms.*' | Where-Object LastWriteTime -lt (Get-Date).AddDays(-30) | Remove-Item`.
+The server keeps the newest 30 daily files and deletes older ones (at start-up, then every hour),
+so file logging cannot fill the disk over time. Change the number with `rolling_log_max_files`
+(`--rolling-log-max-files`, `KMS_ROLLING_LOG_MAX_FILES`); `0` keeps every file, in which case
+remove or archive them yourself (for example with `logrotate`). Only files named
+`<name>.YYYY-MM-DD` are ever deleted.
+
+The log lines carry user identities, client addresses and object UIDs. When the server creates
+the log directory itself (it does not exist yet), it is created with mode `0750` on Unix, so other
+local users cannot read the log files whatever umask the logger applies to them. An existing
+directory keeps its owner's permissions: under the packaged systemd unit, `LogsDirectory=cosmian`
+and `UMask=0027` already give `0750` and `0640`. If you point `rolling_log_dir` at an existing
+directory, make sure only the service account and your administrators can read it.
 
 > **Warning (Windows):** The server does **not** expand Windows environment variables
 > such as `%LOCALAPPDATA%` in configuration files. If you override `rolling_log_dir`

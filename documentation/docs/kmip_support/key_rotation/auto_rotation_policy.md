@@ -136,12 +136,13 @@ ckms sym keys set-rotation-policy \
 the generation, marks the new key as `latest`, and marks the old key as
 non-latest.
 
-For **asymmetric key pairs**, use `SetAttribute` directly:
+For **asymmetric key pairs**, use the `set-rotation-policy` command of the key type
+(`ckms rsa keys`, `ckms ec keys`, `ckms pqc keys`):
 
 ```bash
-ckms objects set-attribute \
-    --id <PRIVATE_KEY_UID> \
-    x-rotate-interval 86400
+ckms rsa keys set-rotation-policy \
+    --key-id <PRIVATE_KEY_UID> \
+    --interval 86400
 ```
 
 ---
