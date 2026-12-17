@@ -230,6 +230,7 @@ Use `--features non-fips` to enable all non-approved algorithms.
 - **CLI tests**: no clap action (subcommand, flag, accepted value or default) is added or changed without Rust integration tests that run the `ckms` binary in `crate/clients/ckms/src/tests/`, committed with the action — see `.github/instructions/rust-cli.instructions.md` § Mandatory and `/ckms-subcommand-test`.
 - **SQL**: follow the [SQL placement rules and exceptions](.github/instructions/rust-database.instructions.md#sql-statements-live-in-sql-files).
 - **Secrets**: compare in constant time, keep in `Zeroizing`, never log — see `rust-security.instructions.md`.
+- **Benchmark threshold**: the `bench:compare` regression threshold is 5% (`.github/workflows/perf-benchmark.yml`) and is a project decision: never raise, split or relax it, exclude benchmarks, or widen the noise rule to turn a benchmark run green. Report the flagged benchmark and its delta instead — see `.mise/tasks/bench/README.md`.
 - **Commit subjects**: conventional-commit type + a descriptive subject (`fix(server): reject MAC with wrong length`); never `fix: PR review`, `fix: commit`, `fix: last fixes`.
 
 For idiomatic Rust (ownership, API design, naming, iterators) → run `/rust-best-practices`; KMS-specific rules stay in `.github/instructions/rust.instructions.md`.

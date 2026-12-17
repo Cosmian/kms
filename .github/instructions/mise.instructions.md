@@ -318,3 +318,7 @@ image catalog). In a task or script:
 4. End with `print_success "…"` on the happy path.
 5. For a test, create it under `.mise/tasks/test/<group>/`, start with the leaf prologue and list it in the group `_default` (see § Test leaves).
 6. If a non-test task orchestrates sub-tasks, use the `run_step` aggregator pattern.
+
+## Benchmark regression threshold
+
+`bench:compare` flags a regression at 5% (`.github/workflows/perf-benchmark.yml`, `.mise/tasks/bench/README.md`). That value is a project decision: never raise it, give Criterion its own looser threshold, exclude benchmarks or widen the noise rule to turn a run green. A flagged benchmark is reported and investigated, not silenced.
