@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:ce9b9580-e369-42fc-82ce-0f425b48d499",
+  "serialNumber": "urn:uuid:8382e0ef-0c9e-415e-9b4f-dcda13b3f080",
   "metadata": {
-    "timestamp": "2026-12-16T01:31:04.483324+00:00",
+    "timestamp": "2026-12-17T01:29:43.385786+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,7 +24,7 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/sr2rs5axl2a8s0s19avxiqndvl1mqcvg-cosmian-kms-server-5.30.0.drv",
+      "bom-ref": "/nix/store/3l91ipgx8isjhlwxl91a4qv1qzzhbqnk-cosmian-kms-server-5.30.0.drv",
       "name": "cosmian-kms-server",
       "version": "5.30.0",
       "purl": "pkg:nix/cosmian-kms-server@5.30.0",
@@ -32,11 +32,11 @@
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/4wimxyyq1ryiisczq90ix67f63pggni2-cosmian-kms-server-5.30.0"
+          "value": "/nix/store/qabv4bvhg5b21lb48cm869i86gqad21d-cosmian-kms-server-5.30.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/sr2rs5axl2a8s0s19avxiqndvl1mqcvg-cosmian-kms-server-5.30.0.drv"
+          "value": "/nix/store/3l91ipgx8isjhlwxl91a4qv1qzzhbqnk-cosmian-kms-server-5.30.0.drv"
         }
       ]
     },
@@ -23333,17 +23333,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/get-tsconfig@4.14.3",
+      "bom-ref": "pkg:npm/get-tsconfig@4.14.6",
       "name": "get-tsconfig",
-      "version": "4.14.3",
-      "purl": "pkg:npm/get-tsconfig@4.14.3",
+      "version": "4.14.6",
+      "purl": "pkg:npm/get-tsconfig@4.14.6",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:get-tsconfig:get-tsconfig:4.14.3:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:get-tsconfig:get-tsconfig:4.14.6:*:*:*:*:*:*:*",
       "group": "get-tsconfig",
       "supplier": {
         "name": "get-tsconfig"
@@ -23945,17 +23945,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/knip@6.53.0",
+      "bom-ref": "pkg:npm/knip@6.54.0",
       "name": "knip",
-      "version": "6.53.0",
-      "purl": "pkg:npm/knip@6.53.0",
+      "version": "6.54.0",
+      "purl": "pkg:npm/knip@6.54.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:knip:knip:6.53.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:knip:knip:6.54.0:*:*:*:*:*:*:*",
       "group": "knip",
       "supplier": {
         "name": "knip"
@@ -27456,7 +27456,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/sr2rs5axl2a8s0s19avxiqndvl1mqcvg-cosmian-kms-server-5.30.0.drv",
+      "ref": "/nix/store/3l91ipgx8isjhlwxl91a4qv1qzzhbqnk-cosmian-kms-server-5.30.0.drv",
       "dependsOn": [
         "/nix/store/xrg3rjy1s95lpqz413vkihxvcyccam0q-openssl-3.6.5.drv"
       ]
