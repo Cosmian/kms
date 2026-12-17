@@ -132,6 +132,7 @@ for every failure.
 | **Nix hash mismatch** | `hash mismatch` / `got: sha256-` | Do not renew it. If a lock file changed intentionally, the nightly build recomputes the hashes (`lockfile-hashes.instructions.md`); otherwise revert the lock file change |
 | **Docker/packaging** | packaging-job failure | Inspect the failing Docker/package path only |
 | **Runner lost / infrastructure** | Annotation `The hosted runner lost communication with the server` or `The runner has received a shutdown signal`; failed step has `conclusion: null` and no log | Confirm the same job passed on an earlier run whose diff to this commit does not touch the job's inputs, then `gh run rerun $RUN_ID --repo Cosmian/kms --failed` once and watch it. No commit. If it recurs on the rerun, investigate that step's memory/disk use instead of rerunning. |
+| **Benchmark regression** | `Compare against last release` / `bench:compare` lists `REGRESSION` | Keep the 5% threshold: never raise, split or relax it, exclude benchmarks, or widen the noise rule. Report the benchmark id, its delta and whether the same id recurs on other nights; fix only a real code regression. |
 | **Flaky test** | intermittent failure | Re-run the affected test; investigate if repeatable |
 
 Fix fast deterministic failures (formatting/Clippy) first when they block diagnosis of later failures.
