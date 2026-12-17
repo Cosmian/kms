@@ -199,6 +199,9 @@ impl RekeyOperation for CertificateRekey {
         // so that CA-signed certificates are re-signed by the original issuer CA rather than by
         // the subject's private key (which the cert's PrivateKeyLink points to).
         let mut base_attrs = candidate.owm.attributes().clone();
+        // Tags are copied from the authoritative DB tag index below, never from
+        // potentially stale VendorAttribute metadata.
+        drop(base_attrs.remove_tags(kms.vendor_id()));
         // KMIP 2.1 Table 299: not carried over to the new certificate
         base_attrs.revocation_reason = None;
         base_attrs.destroy_date = None;
@@ -247,7 +250,7 @@ impl RekeyOperation for CertificateRekey {
         let subject = Box::pin(get_subject(kms, &certify_request, user)).await?;
         let issuer = Box::pin(get_issuer(&subject, kms, &certify_request, user)).await?;
         // Build and sign the new certificate
-        let (certificate_object, tags, attributes) = Box::pin(build_and_sign_certificate(
+        let (certificate_object, mut tags, attributes) = Box::pin(build_and_sign_certificate(
             kms,
             &issuer,
             &subject,
@@ -255,6 +258,12 @@ impl RekeyOperation for CertificateRekey {
             kms.params.kms_public_url.as_deref(),
         ))
         .await?;
+        let old_db_tags = kms.database.retrieve_tags(&candidate.uid).await?;
+        tags.extend(
+            old_db_tags
+                .into_iter()
+                .filter(|t| !t.starts_with(SYSTEM_TAG_CERTIFICATE_SERIAL_PREFIX)),
+        );
 
         Ok([ReplacementObject {
             new_uid,
@@ -269,7 +278,7 @@ impl RekeyOperation for CertificateRekey {
 
     fn prepare_attributes(
         &self,
-        kms: &KMS,
+        _kms: &KMS,
         candidates: &[RotationCandidate; 1],
         replacements: &mut [ReplacementObject; 1],
     ) -> KResult<()> {
@@ -310,16 +319,10 @@ impl RekeyOperation for CertificateRekey {
             }
         }
 
-        // Set rotation metadata + vendor tags
+        // Set rotation metadata (DB tags were already carried over in `generate_replacement`).
         replacement
             .attributes
             .set_rotation_metadata_from(old_attrs)?;
-        replacement.tags.extend(
-            old_attrs
-                .get_tags(kms.vendor_id())
-                .into_iter()
-                .filter(|t| !t.starts_with(SYSTEM_TAG_CERTIFICATE_SERIAL_PREFIX)),
-        );
 
         Ok(())
     }

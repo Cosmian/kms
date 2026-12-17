@@ -63,6 +63,13 @@ pub fn kem_keygen(
     ek_attributes: Option<Attributes>,
     common_attributes: &Attributes,
 ) -> Result<KeyPair, CryptoError> {
+    Attributes::check_user_tags(&common_attributes.get_tags(vendor_id))?;
+    if let Some(attrs) = &dk_attributes {
+        Attributes::check_user_tags(&attrs.get_tags(vendor_id))?;
+    }
+    if let Some(attrs) = &ek_attributes {
+        Attributes::check_user_tags(&attrs.get_tags(vendor_id))?;
+    }
     let tag = match (
         common_attributes
             .cryptographic_domain_parameters

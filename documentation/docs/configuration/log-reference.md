@@ -849,6 +849,21 @@ Crate path: `crate/server`
 | `trace` | `SetAttribute: disabling rotation schedule on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `id` | - |
 | `trace` | `SetAttribute: writing a {days}-day rotation schedule on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `days`, `id` | - |
 | `warn` | `Locate: failed to persist transition of object {uid} to {target}: {e}` | `src/core/operations/locate.rs` | `uid`, `target`, `e` | - |
+| `warn` | `Azure EKM: failed to stamp {AZURE_EKM_SYSTEM_TAG} on '{key_name}': {e}` | `src/routes/azure_ekm/mod.rs` | `AZURE_EKM_SYSTEM_TAG`, `key_name`, `e` | - |
+| `warn` | `[expiry-alert-cron] Failed to build runtime: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[expiry-alert] Cannot parse certificate {uid}: {e}` | `src/cron.rs` | `uid`, `e` | - |
+| `warn` | `[expiry-alert] Failed to list objects: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[expiry-alert] Failed to load certificate {uid}: {e}` | `src/cron.rs` | `uid`, `e` | - |
+| `warn` | `[expiry-alert] {} {} expires in {days_left} day(s) at {expires_at} ({})` | `src/cron.rs` | `days_left`, `expires_at` | - |
+| `info` | `expiry_check` | `src/cron.rs` | - | - |
+| `debug` | `[expiry-alert-cron] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
+| `debug` | `[expiry-alert] Skipping expiry check on follower region` | `src/cron.rs` | - | - |
+| `warn` | `[expiry-alert] Failed to write {n} expiry event(s) to the audit trail` | `src/cron.rs` | `n` | - |
+| `warn` | `cannot delete the old log file {old}: {e}` | `src/startup.rs` | `old`, `e` | - |
+| `warn` | `cannot prune the rolling log files in {}: {e}` | `src/startup.rs` | `e` | - |
+| `warn` | `` JWT provider `{issuer}` has no audience: any token it issued for another application is accepted. Append the expected audience to `jwt_auth_provider` (`issuer,jwks_uri,audience`). `` | `src/config/params/server_params.rs` | `issuer` | - |
+| `warn` | `rolling log retention is not running: {e}` | `src/startup.rs` | `e` | - |
+| `info` | `deleted {n} rolling log file(s) older than the newest {keep}` | `src/startup.rs` | `n`, `keep` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1212,6 +1227,7 @@ Crate path: `crate/hsm/base_hsm`
 | `debug` | `PKCS#11 v3 message AES-GCM failed; trying classic AES-GCM: {message_error}` | `src/session/session_impl.rs` | `message_error` | - |
 | `debug` | `PKCS#11 v3 message AES-GCM unsupported; using classic AES-GCM: {reason}` | `src/session/session_impl.rs` | `reason` | - |
 | `warn` | `could not hide OPENSSL_CONF from msvcrt-based PKCS#11 libraries: {e}` | `src/hsm_lib.rs` | `e` | - |
+| `warn` | `{e}` | `src/slots.rs` | `e` | - |
 
 ---
 
@@ -1559,8 +1575,6 @@ Crate path: `ui/src/`
 | `error` | `Error parsing tags JSON:`                               | `actions/CloudProviders/AwsExportKeyMaterial.tsx` | —                                                             | —               |
 | `error` | `Error parsing tags JSON:`                               | `utils/azureByok.ts`                              | —                                                             | —               |
 | `error` | `Fallback Locate without KFT failed:`                    | `components/common/Locate.tsx`                    | —                                                             | —               |
-| `error` | `FPE decrypt error:`                                     | `actions/FPE/FpeDecrypt.tsx`                      | —                                                             | —               |
-| `error` | `FPE encrypt error:`                                     | `actions/FPE/FpeEncrypt.tsx`                      | —                                                             | —               |
 | `error` | `Hash tokenize error:`                                   | `actions/Tokenize/TokenizeHash.tsx`               | —                                                             | —               |
 | `error` | `Login error:`                                           | `contexts/AuthContext.tsx`                        | —                                                             | —               |
 | `error` | `Login error:`                                           | `pages/LoginPage.tsx`                             | —                                                             | —               |
@@ -1573,10 +1587,6 @@ Crate path: `ui/src/`
 | `warn`  | `[KMS] Could not query server vendor_id, using default:` | `App.tsx`                                         | —                                                             | —               |
 | `warn`  | `State+KFT fallback Locate without KFT failed:`          | `components/common/Locate.tsx`                    | —                                                             | —               |
 | `warn`  | `Symmetric google_cse key check failed:`                 | `actions/Keys/CseInfo.tsx`                        | —                                                             | —               |
-| `debug` | `ECSign: signature length`                               | `actions/EC/ECSign.tsx`                           | —                                                             | —               |
-| `debug` | `ECVerify: dataBuf len`                                  | `actions/EC/ECVerify.tsx`                         | —                                                             | —               |
-| `debug` | `RsaSign: signature length`                              | `actions/RSA/RsaSign.tsx`                         | —                                                             | —               |
-| `debug` | `RsaVerify: dataBuf len`                                 | `actions/RSA/RsaVerify.tsx`                       | —                                                             | —               |
 | `error` | `Auth Verifier login failed:` | `pages/LoginPage.tsx` | - | - |
 | `error` | `Error loading OpenPGP algorithms from WASM:` | `actions/Pgp/PgpKeysCreate.tsx` | - | - |
 | `error` | `Error fetching Get for ${row.object_id}:` | `components/common/Locate.tsx` | `row.object_id`: UID whose attributes could not be retrieved | The Locate row remains un-enriched and shows unavailable attributes. Check the browser network request and KMS response for this UID. |
@@ -1584,6 +1594,7 @@ Crate path: `ui/src/`
 | `error` | `Error loading EC algorithms from WASM:` | `actions/Secrets/SshCa.tsx` | - | - |
 | `error` | `Error loading MAC options from WASM:` | `actions/MAC/macParams.ts` | - | - |
 | `warn` | `Could not load UI configuration; retaining existing menu behavior` | `utils/uiConfig.ts` | - | - |
+| `error` | `FPE ${mode} error:` | `actions/FPE/FpeCipherForm.tsx` | `mode`: `encrypt` or `decrypt` | The Web UI also reports the failure. Check the browser console for details. |
 
 ---
 

@@ -1,14 +1,16 @@
-import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Radio, RadioChangeEvent, Select, Space } from "antd";
+import { Button, Card, Checkbox, Form, Input, Radio, RadioChangeEvent, Select, Space } from "antd";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import { FormUploadDragger } from "../../components/common/FormUpload";
 import { useActionState } from "../../hooks/useActionState";
 import { sendKmipRequest } from "../../utils/utils";
+import { applyCertificateRotationPolicy, type RotationPolicyValues } from "../../utils/rotationPolicy";
 import * as wasm from "../../wasm/pkg";
 import KeyIdInput from "../../components/common/KeyIdInput";
+import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
 
-interface CertificateCertifyFormData {
+interface CertificateCertifyFormData extends RotationPolicyValues {
     certificateId?: string;
     certificateSigningRequest?: Uint8Array;
     csrFormat: "pem" | "der";
@@ -22,9 +24,6 @@ interface CertificateCertifyFormData {
     numberOfDays: number;
     certificateExtensions?: Uint8Array;
     tags: string[];
-    enrollKeyset: boolean;
-    rotateInterval?: number;
-    rotateOffset?: number;
 }
 
 type AlgoOption = { label: string; value: string };
@@ -85,18 +84,7 @@ const CertificateCertifyForm: React.FC = () => {
                 if (result_str) {
                     const response = await wasm.parse_re_certify_ttlv_response(result_str);
                     const newCertId = response.UniqueIdentifier;
-                    if (values.enrollKeyset) {
-                        const req = wasm.set_rotate_name_ttlv_request(newCertId, newCertId);
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.enrollKeyset && values.rotateInterval != null) {
-                        const req = wasm.set_rotate_interval_ttlv_request(newCertId, BigInt(values.rotateInterval));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.enrollKeyset && values.rotateOffset != null) {
-                        const req = wasm.set_rotate_offset_ttlv_request(newCertId, BigInt(values.rotateOffset));
-                        await sendKmipRequest(req, serverUrl);
-                    }
+                    await applyCertificateRotationPolicy(newCertId, values, serverUrl);
                     return t("certificateCertify.successReCertify", { newCertId });
                 }
                 return;
@@ -119,18 +107,7 @@ const CertificateCertifyForm: React.FC = () => {
             if (result_str) {
                 const response = await wasm.parse_certify_ttlv_response(result_str);
                 const newCertId = response.UniqueIdentifier;
-                if (values.enrollKeyset) {
-                    const req = wasm.set_rotate_name_ttlv_request(newCertId, newCertId);
-                    await sendKmipRequest(req, serverUrl);
-                }
-                if (values.enrollKeyset && values.rotateInterval != null) {
-                    const req = wasm.set_rotate_interval_ttlv_request(newCertId, BigInt(values.rotateInterval));
-                    await sendKmipRequest(req, serverUrl);
-                }
-                if (values.enrollKeyset && values.rotateOffset != null) {
-                    const req = wasm.set_rotate_offset_ttlv_request(newCertId, BigInt(values.rotateOffset));
-                    await sendKmipRequest(req, serverUrl);
-                }
+                await applyCertificateRotationPolicy(newCertId, values, serverUrl);
                 return t("certificateCertify.success", { newCertId });
             }
         });
@@ -329,47 +306,7 @@ const CertificateCertifyForm: React.FC = () => {
                             <Select mode="tags" placeholder={t("common:enterTags")} open={false} />
                         </Form.Item>
 
-                        <Divider orientation="left" plain>
-                            {t("certificateCertify.rotationPolicy")}
-                        </Divider>
-
-                        <Form.Item name="enrollKeyset" valuePropName="checked" help={t("certificateCertify.enrollKeysetHelp")}>
-                            <Checkbox data-testid="cert-enroll-keyset">{t("certificateCertify.enrollKeyset")}</Checkbox>
-                        </Form.Item>
-
-                        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.enrollKeyset !== curr.enrollKeyset}>
-                            {({ getFieldValue }) =>
-                                getFieldValue("enrollKeyset") ? (
-                                    <>
-                                        <Form.Item
-                                            name="rotateInterval"
-                                            label={t("certificateCertify.rotateInterval")}
-                                            help={t("certificateCertify.rotateIntervalHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={1}
-                                                placeholder={t("certificateCertify.rotateIntervalPlaceholder")}
-                                                data-testid="cert-rotation-interval"
-                                            />
-                                        </Form.Item>
-
-                                        <Form.Item
-                                            name="rotateOffset"
-                                            label={t("certificateCertify.rotateOffset")}
-                                            help={t("certificateCertify.rotateOffsetHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("certificateCertify.rotateOffsetPlaceholder")}
-                                                data-testid="cert-rotation-offset"
-                                            />
-                                        </Form.Item>
-                                    </>
-                                ) : null
-                            }
-                        </Form.Item>
+                        <RotationPolicyFields i18nPrefix="certificateCertify" testIdPrefix="cert" intervalMin={1} />
                     </Card>
 
                     <Form.Item>

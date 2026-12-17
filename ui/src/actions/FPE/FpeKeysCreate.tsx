@@ -28,18 +28,7 @@ const FpeKeyCreateForm: React.FC = () => {
     const onFinish = (values: FpeKeyCreateFormData) =>
         execute(async () => {
             try {
-                const w = wasm as unknown as {
-                    create_fpe_key_ttlv_request?: (
-                        keyId: string | undefined,
-                        tags: string[],
-                        sensitive: boolean,
-                        options?: object,
-                    ) => object;
-                };
-                if (!w.create_fpe_key_ttlv_request) {
-                    return `${t("common:errorPrefix")}${t("fpeKeysCreate.wasmUnavailable")}`;
-                }
-                const request = w.create_fpe_key_ttlv_request(values.keyId, values.tags, values.sensitive, toCreateOptions(values));
+                const request = wasm.create_fpe_key_ttlv_request(values.keyId, values.tags, values.sensitive, toCreateOptions(values));
                 const result_str = await sendKmipRequest(request, serverUrl);
                 if (result_str) {
                     const result: CreateResponse = await wasm.parse_create_ttlv_response(result_str);

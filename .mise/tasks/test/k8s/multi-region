@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+#MISE description="Deploy the Helm chart as a leader and a follower region (two kind clusters, two pgEdge/Spock nodes): cross-region reads and leader-only CRL generation"
+#USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant (selects the kms-fips or kms image)" default="fips" {
+#USAGE   choices "fips" "non-fips"
+#USAGE }
+#USAGE flag "-l --link <link>" env="LINK" help="Linkage type (unused: the released image is tested)" default="static" {
+#USAGE   choices "static" "dynamic"
+#USAGE }
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/multi_region_guards.sh"
+kms_init_env "${usage_variant:-fips}" "${usage_link:-static}"
+setup_test_logging
+
+if [ "${CI:-}" != true ]; then
+  for tool in docker kind kubectl helm jq curl; do
+    has_cmd "${tool}" || skip_test "${tool} not found on PATH"
+  done
+  docker info >/dev/null 2>&1 || skip_test "Docker daemon not reachable"
+fi
+for tool in docker kind kubectl helm jq curl; do
+  require_cmd "${tool}"
+done
+
+CHART_DIR="${MISE_CONFIG_ROOT}/charts/cosmian-kms"
+EXAMPLES_DIR="${CHART_DIR}/examples/multi-region"
+COMPOSE_FILE="${MISE_CONFIG_ROOT}/docker-compose.yml"
+APP_VERSION=$(grep '^appVersion:' "${CHART_DIR}/Chart.yaml" | awk '{print $2}' | tr -d '"')
+IMAGE_REPO="ghcr.io/cosmian/kms-fips"
+[ "${VARIANT}" = "non-fips" ] && IMAGE_REPO="ghcr.io/cosmian/kms"
+NAMESPACE="kms"
+RELEASE="cosmian-kms"
+SPOCK_DSN="port=5432 dbname=kms user=kms password=kms"
+FORWARD_PORT=""
+WORK_DIR="$(mktemp -d)"
+
+# Diagnostics printed when the test fails.
+dump_debug() {
+  print_warning "multi-region test failed: diagnostics"
+  local region node
+  for region in a b; do
+    kubectl --context "kind-kms-mr-${region}" -n "${NAMESPACE}" get pods -o wide 2>&1 || true
+    kubectl --context "kind-kms-mr-${region}" -n "${NAMESPACE}" logs \
+      -l "app.kubernetes.io/instance=${RELEASE}" --tail=60 2>&1 || true
+  done
+  for node in pgedge1 pgedge2; do
+    docker exec -e PGPASSWORD=kms "${node}" psql -h 127.0.0.1 -U kms -d kms -c \
+      "SELECT sub_name, sub_enabled FROM spock.subscription" 2>&1 || true
+  done
+}
+
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  [ "${rc}" -eq 0 ] || dump_debug
+  local region
+  # The port-forward PIDs are listed in a file: an empty array breaks `set -u` on bash 3.2.
+  [ ! -f "${WORK_DIR}/forward.pids" ] || xargs kill <"${WORK_DIR}/forward.pids" 2>/dev/null || true
+  for region in a b; do
+    kind delete cluster --name "kms-mr-${region}" >/dev/null 2>&1 || true
+  done
+  docker compose -f "${COMPOSE_FILE}" --profile pgedge rm -sfv pgedge-1 pgedge-2 >/dev/null 2>&1 || true
+  rm -rf -- "${WORK_DIR:?}"
+  exit "${rc}"
+}
+trap cleanup EXIT
+
+# Start two empty pgEdge nodes: spock.node_create fails on a node that already exists.
+start_pgedge() {
+  docker compose -f "${COMPOSE_FILE}" --profile pgedge rm -sfv pgedge-1 pgedge-2 >/dev/null 2>&1 || true
+  docker compose -f "${COMPOSE_FILE}" --profile pgedge up -d pgedge-1 pgedge-2
+  mr_guard_pg_container_ready pgedge1 60 || print_error "pgedge1 not ready"
+  mr_guard_pg_container_ready pgedge2 60 || print_error "pgedge2 not ready"
+}
+
+# One kind cluster per region. kind puts every cluster on the Docker network `kind`; connecting
+# the pgEdge containers to it makes `pgedge1` / `pgedge2` resolvable from the pods of both.
+create_clusters() {
+  local region
+  for region in a b; do
+    kind delete cluster --name "kms-mr-${region}" >/dev/null 2>&1 || true
+    kind create cluster --name "kms-mr-${region}" --wait 180s
+  done
+  docker network connect kind pgedge1
+  docker network connect kind pgedge2
+}
+
+# Install the chart with the shipped example values of one region.
+# Usage: deploy_region <a|b> <leader|follower> <pgEdge container>
+deploy_region() {
+  local region="$1" role="$2" pg="$3" ctx="kind-kms-mr-$1"
+  kubectl --context "${ctx}" create namespace "${NAMESPACE}"
+  kubectl --context "${ctx}" -n "${NAMESPACE}" create secret generic kms-db \
+    --from-literal=database-url="postgresql://kms:kms@${pg}:5432/kms"
+  helm --kube-context "${ctx}" -n "${NAMESPACE}" install "${RELEASE}" "${CHART_DIR}" \
+    -f "${EXAMPLES_DIR}/values-${role}.yaml" \
+    --set image.repository="${IMAGE_REPO}" \
+    --set image.tag="${APP_VERSION}" \
+    --set kms.insecureAllowUnauthenticated=true \
+    --wait --timeout 10m
+}
+
+spock_psql() {
+  docker exec -e PGPASSWORD=kms "$1" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U kms -d kms -tAc "$2" >/dev/null
+}
+
+# Full-mesh Spock wiring of the two nodes: the calls of test_db_pgedge_active_active and of
+# documentation/docs/configuration/database/multi_region.md. It needs the KMS tables, which the
+# KMS creates at startup, so it runs after the deployments are Ready.
+wire_spock() {
+  local n
+  for n in 1 2; do
+    spock_psql "pgedge${n}" "CREATE EXTENSION IF NOT EXISTS spock;"
+    spock_psql "pgedge${n}" "SELECT spock.node_create(node_name := 'n${n}', dsn := 'host=pgedge${n} ${SPOCK_DSN}');"
+    spock_psql "pgedge${n}" "SELECT spock.repset_add_all_tables('default', ARRAY['public']);"
+    spock_psql "pgedge${n}" "SELECT spock.repset_remove_table('default', 'cluster_nodes');"
+    spock_psql "pgedge${n}" "ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_apply_function = spock.delta_apply);"
+  done
+  spock_psql pgedge1 "SELECT spock.sub_create(subscription_name := 'sub_n1_n2', provider_dsn := 'host=pgedge2 ${SPOCK_DSN}');"
+  spock_psql pgedge2 "SELECT spock.sub_create(subscription_name := 'sub_n2_n1', provider_dsn := 'host=pgedge1 ${SPOCK_DSN}');"
+  spock_psql pgedge1 "SELECT spock.sub_wait_for_sync('sub_n1_n2');"
+  spock_psql pgedge2 "SELECT spock.sub_wait_for_sync('sub_n2_n1');"
+}
+
+# Forward a region's Service to a free local port, left in FORWARD_PORT. Not called in a
+# command substitution: the background kubectl must stay a child of this shell.
+forward_region() {
+  local region="$1" log="${WORK_DIR}/forward-$1.log"
+  kubectl --context "kind-kms-mr-${region}" -n "${NAMESPACE}" port-forward "svc/${RELEASE}" ":9998" >"${log}" 2>&1 &
+  echo "$!" >>"${WORK_DIR}/forward.pids"
+  disown "$!" # no "Terminated" job notice when cleanup kills it
+  for _ in $(seq 1 30); do
+    FORWARD_PORT="$(sed -n 's/^Forwarding from 127.0.0.1:\([0-9]*\) ->.*/\1/p' "${log}" | head -n1)"
+    [ -z "${FORWARD_PORT}" ] || return 0
+    sleep 1
+  done
+  print_error "port-forward to region ${region} did not start"
+}
+
+# POST a KMIP 2.1 JSON request to a forwarded region and print the response.
+# Usage: kmip <local port> <json>
+kmip() {
+  curl -sS -m 10 -X POST -H 'Content-Type: application/json' -d "$2" "http://127.0.0.1:$1/kmip/2_1"
+}
+
+# Create an AES-256 key in the region and print its UID.
+create_key() {
+  kmip "$1" '{"tag":"Create","value":[{"tag":"ObjectType","type":"Enumeration","value":"SymmetricKey"},{"tag":"Attributes","value":[{"tag":"CryptographicAlgorithm","type":"Enumeration","value":"AES"},{"tag":"CryptographicLength","type":"Integer","value":256}]}]}' |
+    jq -r '.value[]? | select(.tag == "UniqueIdentifier") | .value'
+}
+
+# Wait until the region serves the key: Spock replication is asynchronous.
+# Usage: wait_key <local port> <uid>
+wait_key() {
+  local body
+  body="$(jq -nc --arg u "$2" '{tag:"GetAttributes",value:[{tag:"UniqueIdentifier",type:"TextString",value:$u}]}')"
+  for _ in $(seq 1 60); do
+    kmip "$1" "${body}" 2>/dev/null | jq -e '.tag == "GetAttributesResponse"' >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  return 1
+}
+
+# CRL generation checks the leader role before it looks up the issuer, so no CA is needed: print
+# the HTTP status and write the body to the given file. Usage: crl_request <local port> <body file>
+crl_request() {
+  curl -s -m 10 -o "$2" -w '%{http_code}' "http://127.0.0.1:$1/certificates/multi-region-test-no-issuer/crl"
+}
+
+LEADER_ONLY_MESSAGE="only permitted on the leader region"
+
+print_header "Helm chart multi-region deployment (${VARIANT_NAME}, ${IMAGE_REPO}:${APP_VERSION})"
+
+print_status "Starting the pgEdge nodes"
+start_pgedge
+
+print_status "Creating the kind clusters (region a, region b)"
+create_clusters
+
+print_status "Installing the chart: leader in region a, follower in region b"
+deploy_region a leader pgedge1 &
+pid_a=$!
+deploy_region b follower pgedge2 &
+pid_b=$!
+wait "${pid_a}" || print_error "region a (leader) deployment failed"
+wait "${pid_b}" || print_error "region b (follower) deployment failed"
+
+print_status "Wiring Spock between the two pgEdge nodes"
+wire_spock
+mr_guard_spock_wiring pgedge1 || print_error "pgedge1 Spock wiring is incomplete"
+mr_guard_spock_wiring pgedge2 || print_error "pgedge2 Spock wiring is incomplete"
+
+forward_region a
+PORT_A="${FORWARD_PORT}"
+forward_region b
+PORT_B="${FORWARD_PORT}"
+
+print_status "A key created in region a (leader) must be readable in region b (follower)"
+key_a="$(create_key "${PORT_A}")"
+[ -n "${key_a}" ] || print_error "Create failed in region a"
+wait_key "${PORT_B}" "${key_a}" || print_error "key ${key_a} created in region a never reached region b"
+print_success "key ${key_a} replicated from region a to region b"
+
+print_status "A key created in region b (follower) must be readable in region a (leader)"
+key_b="$(create_key "${PORT_B}")"
+[ -n "${key_b}" ] || print_error "Create failed in region b"
+wait_key "${PORT_A}" "${key_b}" || print_error "key ${key_b} created in region b never reached region a"
+print_success "key ${key_b} replicated from region b to region a"
+
+print_status "generate-crl: refused with HTTP 422 on the follower, past the role gate on the leader"
+status_b="$(crl_request "${PORT_B}" "${WORK_DIR}/crl-b.txt")"
+[ "${status_b}" = "422" ] || print_error "follower answered HTTP ${status_b} to CRL generation, expected 422: $(cat "${WORK_DIR}/crl-b.txt")"
+grep -q "${LEADER_ONLY_MESSAGE}" "${WORK_DIR}/crl-b.txt" || print_error "the follower 422 does not name the leader-only restriction: $(cat "${WORK_DIR}/crl-b.txt")"
+crl_request "${PORT_A}" "${WORK_DIR}/crl-a.txt" >/dev/null
+if grep -q "${LEADER_ONLY_MESSAGE}" "${WORK_DIR}/crl-a.txt"; then
+  print_error "the leader refused CRL generation as a follower: $(cat "${WORK_DIR}/crl-a.txt")"
+fi
+print_success "CRL generation: follower 422, leader accepted past the role gate"
+
+print_success "Helm chart multi-region deployment test passed"

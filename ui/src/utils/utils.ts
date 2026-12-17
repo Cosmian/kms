@@ -37,6 +37,50 @@ export const formatFileSize = (bytes: number): string => {
 /** Even-length hex string (as enforced by the form rules) to bytes. */
 export const hexToBytes = (hex: string): Uint8Array => Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16));
 
+/** Extract raw signature bytes from a parsed KMIP SignResponse across wasm casing/encodings. */
+export const extractSignatureBytes = (response: unknown): Uint8Array => {
+    if (typeof response !== "object" || response === null) return new Uint8Array();
+    const respObj = response as Record<string, unknown>;
+    const sigCandidate = respObj.SignatureData ?? respObj.signature_data ?? respObj.signatureData;
+    if (sigCandidate instanceof Uint8Array) return sigCandidate;
+    if (Array.isArray(sigCandidate)) return new Uint8Array(sigCandidate as number[]);
+    if (typeof sigCandidate === "string") {
+        const base64 = sigCandidate.trim();
+        return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    }
+    return new Uint8Array();
+};
+
+/** Try to extract and decode a hex or base64 text signature; keep the original bytes on failure. */
+export const decodeUploadedSignature = (sigBuf: Uint8Array | undefined): Uint8Array | undefined => {
+    if (!sigBuf || sigBuf.byteLength === 0) return sigBuf;
+    try {
+        const text = new TextDecoder().decode(sigBuf).trim();
+        const body = text
+            .replace(/^-----.*-----$/gm, "")
+            .replace(/^[A-Za-z0-9_-]+:\s*/, "")
+            .trim();
+        const compact = body.replace(/\s+/g, "");
+        let decoded: Uint8Array | undefined;
+        // Check hex before atob(): hex chars are a subset of Base64 and would decode to wrong bytes.
+        if (/^(?:0x)?([0-9a-fA-F]{2})+$/i.test(compact)) {
+            decoded = hexToBytes(compact.replace(/^0x/i, ""));
+        } else {
+            const candidate =
+                compact.length >= 16 && compact.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(compact)
+                    ? compact
+                    : (Array.from(body.matchAll(/[A-Za-z0-9+/=]{16,}/g))
+                          .map((m) => m[0])
+                          .sort((a, b) => b.length - a.length)[0] ?? body);
+            decoded = Uint8Array.from(atob(candidate), (c) => c.charCodeAt(0));
+        }
+        if (decoded.byteLength > 0) return decoded;
+    } catch {
+        // Ignore decode issues; keep original bytes
+    }
+    return sigBuf;
+};
+
 export const fetchWhoAmI = async (serverUrl: string): Promise<{ user_id: string } | null> => {
     try {
         const kmsUrl = serverUrl + "/ui/whoami";

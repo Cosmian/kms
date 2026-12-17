@@ -204,7 +204,7 @@ flowchart TB
         WinPkg["windows-package<br/>packaging-windows.yml: build · sign · test"]
         WinPkgFips["windows-package-fips<br/>packaging-windows.yml (variant fips): build · sign · install test"]
         Docker["docker<br/>packaging-docker.yml: images then manifests"]
-        K8s["kubernetes<br/>packaging-kubernetes.yml: e2e · helm chart E2E · plugin packages · chart publish"]
+        K8s["kubernetes<br/>packaging-kubernetes.yml: e2e · helm chart E2E · helm multi-region · plugin packages · chart publish"]
         Apk["apk<br/>packaging-apk.yml: apk then publish-apk"]
         Mon["build-monitoring-archive then publish-monitoring"]
     end

@@ -373,8 +373,10 @@ CREATE TABLE IF NOT EXISTS gcm_invocations (
 -- name: clean-table-gcm_invocations
 DELETE FROM gcm_invocations;
 
+-- HSM keys (uid hsm::...) have no row in objects: their counters stay.
 -- name: purge-orphan-gcm-invocations
-DELETE FROM gcm_invocations WHERE object_id NOT IN (SELECT id FROM objects);
+DELETE FROM gcm_invocations
+WHERE object_id NOT LIKE 'hsm::%' AND object_id NOT IN (SELECT id FROM objects);
 
 -- name: reserve-gcm-invocations
 INSERT INTO gcm_invocations (object_id, count) VALUES ($1, $2)
