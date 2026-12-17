@@ -100,8 +100,8 @@ importers:
         specifier: ^26.1.0
         version: 26.1.0
       knip:
-        specifier: ^6.54.0
-        version: 6.54.0
+        specifier: ^6.55.0
+        version: 6.55.0
       prettier:
         specifier: ^3.10.2
         version: 3.10.2
@@ -1660,8 +1660,8 @@ packages:
   keyv@4.5.4:
     resolution: {integrity: sha512-oxVHkHR/EJf2CNXnWxRLW6mg7JyCCUcG0DtEGmL2ctUo1PNTin1PUil+r/+4r5MpVgC/fn1kjsx7mjSujKqIpw==}
 
-  knip@6.54.0:
-    resolution: {integrity: sha512-RRTgdAqE2ejZCX/6MnYhL6Id/orW4ZFPawukRbO6NKcuTyxBWnw2t8JOX2PfIhf+N2cBOGlMmochxVLJl1GMlg==}
+  knip@6.55.0:
+    resolution: {integrity: sha512-in9W70/o85y4Ogy060DARmwvzVkvqfurrVX0yOyOFyMV2qlqVXIAt9GumiG5pIH1WfK5ZjUZllLNQ253N5HxXQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
 
@@ -3830,7 +3830,7 @@ snapshots:
     dependencies:
       json-buffer: 3.0.1
 
-  knip@6.54.0:
+  knip@6.55.0:
     dependencies:
       formatly: 0.12.3
       get-tsconfig: 4.14.6
