@@ -379,3 +379,109 @@ async fn test_locate_rejects_oversized_offset_items() -> KResult<()> {
     kms.locate(locate(0), &user).await?;
     Ok(())
 }
+
+/// Locate applies the lazy time-based transitions (KMIP 2.1 §4.57): an object nobody has touched
+/// since its Activation / Deactivation Date passed is reported, and filtered, by its effective
+/// state, and the transition is persisted.
+#[tokio::test]
+async fn test_locate_applies_due_lifecycle_transitions() -> KResult<()> {
+    use std::time::Duration;
+
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::State, kmip_2_1::requests::symmetric_key_create_request,
+    };
+    use time::OffsetDateTime;
+
+    let kms = crate::tests::test_utils::test_kms().await?;
+    let user = UserId::from("locate_lifecycle_user");
+    let soon = OffsetDateTime::now_utc() + time::Duration::seconds(2);
+    let create_key = |tag: &str, activation: Option<OffsetDateTime>, deactivation| {
+        let mut create = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            [tag],
+            false,
+            None,
+        )?;
+        create.attributes.activation_date = activation;
+        create.attributes.deactivation_date = deactivation;
+        KResult::Ok(create)
+    };
+    // Pre-Active, due to become Active; Active, due to become Deactivated.
+    let to_activate = kms
+        .create(create_key("lc_activate", Some(soon), None)?, &user)
+        .await?
+        .unique_identifier
+        .to_string();
+    let to_deactivate = kms
+        .create(
+            create_key(
+                "lc_deactivate",
+                Some(OffsetDateTime::now_utc() - time::Duration::seconds(5)),
+                Some(soon),
+            )?,
+            &user,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    let locate = |tag: &'static str, state: State| {
+        let kms = &kms;
+        let user = &user;
+        async move {
+            let mut attributes = Attributes::default();
+            attributes.set_tags(VENDOR_ID_COSMIAN, [tag])?;
+            attributes.state = Some(state);
+            let response = kms
+                .locate(
+                    Locate {
+                        attributes,
+                        ..Locate::default()
+                    },
+                    user,
+                )
+                .await?;
+            KResult::Ok(
+                response
+                    .unique_identifier
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|uid| uid.to_string())
+                    .collect::<Vec<_>>(),
+            )
+        }
+    };
+    assert_eq!(
+        locate("lc_activate", State::PreActive).await?,
+        std::slice::from_ref(&to_activate)
+    );
+    assert_eq!(
+        locate("lc_deactivate", State::Active).await?,
+        std::slice::from_ref(&to_deactivate)
+    );
+
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    assert_eq!(
+        locate("lc_activate", State::PreActive).await?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        locate("lc_activate", State::Active).await?,
+        std::slice::from_ref(&to_activate)
+    );
+    assert_eq!(
+        locate("lc_deactivate", State::Active).await?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        locate("lc_deactivate", State::Deactivated).await?,
+        std::slice::from_ref(&to_deactivate)
+    );
+    // persisted: the stored state no longer lags
+    let stored = kms.database.retrieve_object(&to_activate).await?;
+    assert_eq!(stored.map(|owm| owm.state()), Some(State::Active));
+    Ok(())
+}

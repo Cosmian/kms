@@ -9,6 +9,8 @@ description: 'React 19 + Ant Design 5 + Tailwind 4 + Vite 7 patterns for the KMS
 
 This page documents KMS-specific UI patterns not covered in the instruction file.
 
+- Before generating code, verify no existing workspace code or open-source library already implements it (AGENTS.md §4 Reuse before writing).
+
 ## Ant Design Select Portal Rendering (Playwright Note)
 
 Ant Design `<Select>` renders its dropdown in a **portal attached to `document.body`**, not as a child of the `<Select>` element. When writing Playwright E2E tests, do not try to select options directly on the `<Select>` element:

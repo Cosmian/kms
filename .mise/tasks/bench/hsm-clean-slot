@@ -1,4 +1,4 @@
-#!/usr/bin/env -S usage bash
+#!/usr/bin/env bash
 #MISE description="Clean all objects from a Proteccio HSM slot (useful for benchmark cleanup)"
 #USAGE flag "--slot <s>"          env="HSM_SLOT"            default="5"               help="HSM slot number to clean"
 #USAGE flag "--dry-run"            env="DRY_RUN"                                       help="List objects that would be deleted without actually deleting"
@@ -16,6 +16,8 @@ HOME_DIR="${HOME:?HOME not set}"
 # Source proteccio config if available
 PROTECCIO_CONFIG="${HOME_DIR}/.cosmian/proteccio.sh"
 if [ -f "$PROTECCIO_CONFIG" ]; then
+  # Site-specific config path, not available at lint time.
+  # shellcheck source=/dev/null
   source "$PROTECCIO_CONFIG"
 fi
 
@@ -39,11 +41,11 @@ fi
 # Create temp files for before/after listings
 BEFORE_FILE=$(mktemp /tmp/kms-slot-before-XXXXXX.txt)
 AFTER_FILE=$(mktemp /tmp/kms-slot-after-XXXXXX.txt)
-trap "rm -f '$BEFORE_FILE' '$AFTER_FILE'" EXIT
+trap 'rm -f "$BEFORE_FILE" "$AFTER_FILE"' EXIT
 
 # List objects before cleanup
 echo "[cleanup] Listing objects on slot $HSM_SLOT..."
-nethsmtool -l "$HSM_SLOT" "$PROTECCIO_PASSWORD" > "$BEFORE_FILE" 2>&1 || true
+nethsmtool -l "$HSM_SLOT" "$PROTECCIO_PASSWORD" >"$BEFORE_FILE" 2>&1 || true
 
 # Count objects: grep -c returns 1 if no match, so use || true to suppress
 count_objs() {
@@ -82,7 +84,10 @@ if [ "$FORCE_DELETE" != "true" ]; then
 fi
 
 # Delete all objects in one call (nethsmtool -r accepts a comma-separated handle list)
-handle_list=$(IFS=,; echo "${handles[*]}")
+handle_list=$(
+  IFS=,
+  echo "${handles[*]}"
+)
 echo "[cleanup] Deleting ${#handles[@]} object(s)..."
 if ! nethsmtool -r "$HSM_SLOT" "$PROTECCIO_PASSWORD" "$handle_list" >/dev/null 2>&1; then
   echo "[cleanup] WARNING: nethsmtool reported an error while deleting" >&2
@@ -90,7 +95,7 @@ fi
 
 # List objects after cleanup
 echo "[cleanup] Listing objects after cleanup..."
-nethsmtool -l "$HSM_SLOT" "$PROTECCIO_PASSWORD" > "$AFTER_FILE" 2>&1 || true
+nethsmtool -l "$HSM_SLOT" "$PROTECCIO_PASSWORD" >"$AFTER_FILE" 2>&1 || true
 
 after_count=$(count_objs "$AFTER_FILE")
 echo "[cleanup] Found $after_count object(s) after cleanup (was $before_count)"

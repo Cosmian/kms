@@ -209,6 +209,9 @@ Which region runs each job, and which features the leader region keeps to itself
 | CRL refresh | `crl-refresh` | one node at a time, **leader region only** |
 | CRL generation (`generate-crl`) | none | **leader region only**; a follower answers HTTP 422 |
 | Crypto Officer ceremony activation and revocation | none | **leader region only**; a follower answers HTTP 422 |
+| Startup row binding of KEK-wrapped objects | `bind-stored-objects` | one node at a time **per region**, at startup (see [`kek_row_bound`](tables.md#parameters)) |
+| Startup re-wrap to `rsa-aes-key-wrap` (HSM RSA KEK) | `rewrap-rsa-aes-key-wrap` | one node at a time **per region**, at startup |
+| Startup migration from the previous `key_encryption_key` | `migrate-key-encryption-key` | one node at a time **per region**, at startup |
 | Object counter reconciliation | `metrics-reconcile` | one node at a time, in every region |
 | Metrics gauges refresh (`kms.keys.active.count`, `kms.objects.total`) | none | every node of every region (each node exports its own gauges) |
 | KV secret TTL expiry | `kv-ttl` | one node at a time, in every region (repeating it converges) |
@@ -252,7 +255,9 @@ seen by the others.
 
 ## Operating notes
 
-- Set `region_role` once per region (`--region-role` or `KMS_REGION_ROLE`); never configure two leaders.
+- Set `region_role` once per region (`--region-role` or `KMS_REGION_ROLE`); never configure two leaders. On Kubernetes
+  the Helm chart sets it with `kms.regionRole` (set `kms.multiRegion: true` so that an empty role is refused rather than run as a second leader) and ships example values for a leader and a follower region
+  ([Helm chart](../../integrations/kubernetes/helm.md#multi-region-active-active)).
 - Do not enable `clear_database` on a multi-region node: the deletes replicate to every region.
 - Use identical `ceremony_secret` values in every region.
 - The leader initializes the shared KV/SSH identifier key (`kv_metadata_uid_key` in `parameters`) at startup.

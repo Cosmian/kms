@@ -17,7 +17,10 @@ use cosmian_kms_client_utils::{
         CoverCryptEncryptionHint, CoverCryptRekeyAction, build_covercrypt_rekey_keypair_request,
         build_create_covercrypt_master_keypair_request, build_create_covercrypt_usk_request,
     },
-    create_utils::{Curve, SymmetricAlgorithm, prepare_sym_key_elements},
+    create_utils::{
+        Curve, SymmetricAlgorithm, prepare_sym_key_elements, set_key_pair_validity_dates,
+        set_validity_dates,
+    },
     error::UtilsError,
     export_utils::{
         CertificateExportFormat, ExportKeyFormat, WrappingAlgorithm, der_to_pem, export_request,
@@ -249,7 +252,7 @@ fn list_ec_algorithms() -> Vec<AlgoOption> {
 /// FIPS-approved EC curves (always available).
 fn fips_ec_alg_options() -> impl Iterator<Item = AlgoOption> {
     [
-        ("nist-p256", "NIST P-256"),
+        ("nist-p256", "NIST P-256 (legacy)"),
         ("nist-p384", "NIST P-384"),
         ("nist-p521", "NIST P-521"),
         ("ed25519", "Ed25519"),
@@ -308,6 +311,25 @@ pub fn get_ec_algorithms() -> Result<JsValue, JsValue> {
     serde_wasm_bindgen::to_value(&list_ec_algorithms()).map_err(|e| JsValue::from(e.to_string()))
 }
 
+/// Covercrypt algorithms are offered by non-FIPS builds only.
+#[cfg(feature = "non-fips")]
+fn push_covercrypt_algorithms(variants: &mut Vec<CryptographicAlgorithm>) {
+    variants.push(CryptographicAlgorithm::CoverCrypt);
+    variants.push(CryptographicAlgorithm::CoverCryptBulk);
+}
+
+#[cfg(not(feature = "non-fips"))]
+const fn push_covercrypt_algorithms(_variants: &mut Vec<CryptographicAlgorithm>) {}
+
+/// `X448MLKEM1024` is served by non-FIPS builds only.
+#[cfg(feature = "non-fips")]
+fn push_non_fips_pqc_algorithms(variants: &mut Vec<CryptographicAlgorithm>) {
+    variants.push(CryptographicAlgorithm::X448MLKEM1024);
+}
+
+#[cfg(not(feature = "non-fips"))]
+const fn push_non_fips_pqc_algorithms(_variants: &mut Vec<CryptographicAlgorithm>) {}
+
 /// Returns the list of cryptographic algorithms available in this build.
 /// Now reuses EC and Symmetric lists for feature-driven consistency.
 #[wasm_bindgen]
@@ -326,11 +348,7 @@ pub fn get_crypto_algorithms() -> Result<JsValue, JsValue> {
         CryptographicAlgorithm::SHA3384,
         CryptographicAlgorithm::SHA3512,
     ];
-    #[cfg(feature = "non-fips")]
-    {
-        variants.push(CryptographicAlgorithm::CoverCrypt);
-        variants.push(CryptographicAlgorithm::CoverCryptBulk);
-    }
+    push_covercrypt_algorithms(&mut variants);
 
     if ec_list.iter().any(|o| o.value == "ed25519") {
         variants.push(CryptographicAlgorithm::Ed25519);
@@ -366,8 +384,7 @@ pub fn get_crypto_algorithms() -> Result<JsValue, JsValue> {
         variants.push(CryptographicAlgorithm::SLHDSA_SHAKE_256s);
         variants.push(CryptographicAlgorithm::SLHDSA_SHAKE_256f);
     }
-    #[cfg(feature = "non-fips")]
-    variants.push(CryptographicAlgorithm::X448MLKEM1024);
+    push_non_fips_pqc_algorithms(&mut variants);
 
     let algorithms: Vec<AlgoOption> = variants
         .into_iter()
@@ -398,7 +415,7 @@ pub fn get_certificate_algorithms() -> Result<JsValue, JsValue> {
         },
         AlgoOption {
             value: "nist-p256".into(),
-            label: "NIST P-256".into(),
+            label: "NIST P-256 (legacy)".into(),
         },
         AlgoOption {
             value: "nist-p384".into(),
@@ -862,19 +879,93 @@ pub fn locate_ttlv_request(options: JsValue) -> Result<JsValue, JsValue> {
 wasm_response_parser!(parse_locate_ttlv_response, LocateResponse);
 
 // Create keys Requests
+
+/// Optional settings of the `create_*_ttlv_request` exports, passed as one JS object so the
+/// exports keep a sane arity; the key names are the `snake_case` names listed here.
+///
+/// Dates are Unix seconds (UTC); a missing date keeps the server default (activation = creation
+/// time, no deactivation). Unknown keys are rejected by [`parse_create_options`] so a misspelled
+/// option cannot be silently dropped, and exports that cannot wrap the new object refuse a `wrap_key_id`.
+#[derive(Deserialize, Default)]
+struct CreateOptions {
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    wrap_key_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient_option_number")]
+    activation_date: Option<i64>,
+    #[serde(default, deserialize_with = "lenient_option_number")]
+    deactivation_date: Option<i64>,
+}
+
+fn reject_wrap_key_id(wrap_key_id: Option<&str>) -> Result<(), JsValue> {
+    if wrap_key_id.is_some_and(|id| !id.is_empty()) {
+        return Err(JsValue::from_str(
+            "this object type cannot be created wrapped: remove `wrap_key_id`",
+        ));
+    }
+    Ok(())
+}
+
+fn parse_create_options(options: JsValue) -> Result<CreateOptions, JsValue> {
+    if options.is_undefined() || options.is_null() {
+        return Ok(CreateOptions::default());
+    }
+    // `serde_wasm_bindgen` only reads the declared fields of a struct, so `deny_unknown_fields`
+    // has no effect: check the keys by hand.
+    let object: &js_sys::Object = options
+        .dyn_ref()
+        .ok_or_else(|| JsValue::from_str("Invalid options: expected an object"))?;
+    for key in js_sys::Object::keys(object) {
+        match key.as_string().as_deref() {
+            Some("wrap_key_id" | "activation_date" | "deactivation_date") => {}
+            other => {
+                return Err(JsValue::from_str(&format!(
+                    "Invalid options: unknown key {}",
+                    other.unwrap_or("<non-string>")
+                )));
+            }
+        }
+    }
+    serde_wasm_bindgen::from_value(options)
+        .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))
+}
+
+fn apply_validity_dates(
+    attributes: &mut Attributes,
+    activation_date: Option<i64>,
+    deactivation_date: Option<i64>,
+) -> Result<(), JsValue> {
+    set_validity_dates(attributes, activation_date, deactivation_date)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Same as [`apply_validity_dates`] for a `CreateKeyPair` request.
+fn apply_key_pair_validity_dates(
+    request: &mut CreateKeyPair,
+    activation_date: Option<i64>,
+    deactivation_date: Option<i64>,
+) -> Result<(), JsValue> {
+    set_key_pair_validity_dates(request, activation_date, deactivation_date)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
 #[wasm_bindgen]
 pub fn create_rsa_key_pair_ttlv_request(
     private_key_id: Option<String>,
     tags: Vec<String>,
     cryptographic_length: usize,
     sensitive: bool,
-    wrapping_key_id: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id: wrapping_key_id,
+        activation_date,
+        deactivation_date,
+    } = parse_create_options(options)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let private_key_id = none_if_empty(private_key_id).map(UniqueIdentifier::TextString);
     let wrapping_key_id = none_if_empty(wrapping_key_id);
-    let request: CreateKeyPair = create_rsa_key_pair_request(
+    let mut request: CreateKeyPair = create_rsa_key_pair_request(
         vendor_id,
         private_key_id,
         tags,
@@ -883,6 +974,7 @@ pub fn create_rsa_key_pair_ttlv_request(
         wrapping_key_id.as_ref(),
     )
     .map_err(|e| JsValue::from_str(&format!("Key pair creation failed: {e}")))?;
+    apply_key_pair_validity_dates(&mut request, activation_date, deactivation_date)?;
     to_wasm_ttlv(&request)
 }
 
@@ -891,9 +983,15 @@ pub fn create_ec_key_pair_ttlv_request(
     private_key_id: Option<String>,
     tags: Vec<String>,
     recommended_curve: &str,
+    usage: &str,
     sensitive: bool,
-    wrapping_key_id: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id: wrapping_key_id,
+        activation_date,
+        deactivation_date,
+    } = parse_create_options(options)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let private_key_id = none_if_empty(private_key_id).map(UniqueIdentifier::TextString);
@@ -901,16 +999,23 @@ pub fn create_ec_key_pair_ttlv_request(
     let recommended_curve: RecommendedCurve = Curve::from_str(recommended_curve)
         .map_err(|e| JsValue::from_str(&format!("Invalid recommended curve: {e}")))?
         .into();
-    let request: CreateKeyPair = create_ec_key_pair_request(
+    let usage = match usage {
+        "sign" => EcKeyUsage::Sign,
+        "key-agreement" => EcKeyUsage::KeyAgreement,
+        "sign-and-key-agreement" => EcKeyUsage::SignAndKeyAgreement,
+        other => return Err(JsValue::from_str(&format!("Invalid EC key usage: {other}"))),
+    };
+    let mut request: CreateKeyPair = create_ec_key_pair_request(
         vendor_id,
         private_key_id,
         tags,
         recommended_curve,
-        EcKeyUsage::SignAndKeyAgreement,
+        usage,
         sensitive,
         wrapping_key_id.as_ref(),
     )
     .map_err(|e| JsValue::from_str(&format!("Key pair creation failed: {e}")))?;
+    apply_key_pair_validity_dates(&mut request, activation_date, deactivation_date)?;
     to_wasm_ttlv(&request)
 }
 
@@ -925,7 +1030,14 @@ pub fn create_pqc_key_pair_ttlv_request(
     tags: Vec<String>,
     algorithm: &str,
     sensitive: bool,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        activation_date,
+        deactivation_date,
+        wrap_key_id,
+    } = parse_create_options(options)?;
+    reject_wrap_key_id(wrap_key_id.as_deref())?;
     let vendor_id = get_vendor_id();
     let crypto_algorithm = match algorithm {
         "ml-kem-512" => CryptographicAlgorithm::MLKEM_512,
@@ -961,7 +1073,7 @@ pub fn create_pqc_key_pair_ttlv_request(
                 "ml-kem-512-curve25519" => KemAlgorithm::MlKem512Curve25519,
                 _ => KemAlgorithm::MlKem768Curve25519,
             };
-            let request: CreateKeyPair = build_create_configurable_kem_keypair_request(
+            let mut request: CreateKeyPair = build_create_configurable_kem_keypair_request(
                 &vendor_id,
                 None,
                 tags,
@@ -970,6 +1082,7 @@ pub fn create_pqc_key_pair_ttlv_request(
                 None,
             )
             .map_err(|e| JsValue::from_str(&format!("Hybrid KEM key pair creation failed: {e}")))?;
+            apply_key_pair_validity_dates(&mut request, activation_date, deactivation_date)?;
             return to_wasm_ttlv(&request);
         }
         _ => {
@@ -985,9 +1098,10 @@ pub fn create_pqc_key_pair_ttlv_request(
             )));
         }
     };
-    let request: CreateKeyPair =
+    let mut request: CreateKeyPair =
         create_pqc_key_pair_request(&vendor_id, tags, crypto_algorithm, sensitive)
             .map_err(|e| JsValue::from_str(&format!("PQC key pair creation failed: {e}")))?;
+    apply_key_pair_validity_dates(&mut request, activation_date, deactivation_date)?;
     to_wasm_ttlv(&request)
 }
 
@@ -1107,9 +1221,14 @@ pub fn create_sym_key_ttlv_request(
     number_of_bits: Option<usize>,
     symmetric_algorithm: &str,
     sensitive: bool,
-    wrap_key_id: Option<String>,
     wrap_key_b64: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id,
+        activation_date,
+        deactivation_date,
+    } = parse_create_options(options)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let key_id = none_if_empty(key_id);
@@ -1138,12 +1257,15 @@ pub fn create_sym_key_ttlv_request(
             })?;
             attributes.set_wrapping_key_id(vendor_id, wrapping_key_id);
         }
-        let request = import_object_request(vendor_id, key_id, object, None, false, false, tags)
-            .map_err(|e| JsValue::from_str(&format!("Error forging import request: {e}")))?;
+        let mut request =
+            import_object_request(vendor_id, key_id, object, None, false, false, tags)
+                .map_err(|e| JsValue::from_str(&format!("Error forging import request: {e}")))?;
+        // `import_object_request` stamps activation = now: override it afterwards
+        apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
         to_wasm_ttlv(&request)
     } else {
         let key_id = key_id.map(UniqueIdentifier::TextString);
-        let request = symmetric_key_create_request(
+        let mut request = symmetric_key_create_request(
             vendor_id,
             key_id,
             number_of_bits,
@@ -1153,6 +1275,7 @@ pub fn create_sym_key_ttlv_request(
             wrap_key_id.as_ref(),
         )
         .map_err(|e| JsValue::from_str(&format!("Sym key request creation failed: {e}")))?;
+        apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
         to_wasm_ttlv(&request)
     }
 }
@@ -1164,8 +1287,13 @@ pub fn create_secret_data_ttlv_request(
     secret_id: Option<String>,
     tags: Vec<String>,
     sensitive: bool,
-    wrap_key_id: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id,
+        activation_date,
+        deactivation_date,
+    } = parse_create_options(options)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let secret_value = none_if_empty(secret_value);
@@ -1188,17 +1316,20 @@ pub fn create_secret_data_ttlv_request(
             })?;
             attributes.set_wrapping_key_id(vendor_id, wrapping_key_id);
         }
-        let request = import_object_request(vendor_id, secret_id, object, None, false, false, tags)
-            .map_err(|e| JsValue::from_str(&format!("Error forging import request: {e}")))?;
-
+        let mut request =
+            import_object_request(vendor_id, secret_id, object, None, false, false, tags)
+                .map_err(|e| JsValue::from_str(&format!("Error forging import request: {e}")))?;
+        // `import_object_request` stamps activation = now: override it afterwards
+        apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
         to_wasm_ttlv(&request)
     } else {
         let secret_id = secret_id.map(UniqueIdentifier::TextString);
-        let request =
+        let mut request =
             secret_data_create_request(vendor_id, secret_id, tags, sensitive, wrap_key_id.as_ref())
                 .map_err(|e| {
                     JsValue::from_str(&format!("Secret Data request creation failed: {e}"))
                 })?;
+        apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
         to_wasm_ttlv(&request)
     }
 }
@@ -1212,8 +1343,13 @@ pub fn create_pgp_key_ttlv_request(
     cryptographic_length: Option<i32>,
     user_id: Option<String>,
     sensitive: bool,
-    wrap_key_id: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id,
+        activation_date,
+        deactivation_date,
+    } = parse_create_options(options)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let key_id = none_if_empty(key_id).map(UniqueIdentifier::TextString);
@@ -1230,7 +1366,7 @@ pub fn create_pgp_key_ttlv_request(
         }
     };
 
-    let request = pgp_key_create_request(
+    let mut request = pgp_key_create_request(
         key_id,
         algo,
         cryptographic_length,
@@ -1243,6 +1379,7 @@ pub fn create_pgp_key_ttlv_request(
         },
     )
     .map_err(|e| JsValue::from_str(&format!("OpenPGP Key request creation failed: {e}")))?;
+    apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
 
     to_wasm_ttlv(&request)
 }
@@ -1301,8 +1438,13 @@ pub fn create_opaque_object_ttlv_request(
     object_id: Option<String>,
     tags: Vec<String>,
     _sensitive: bool,
-    wrap_key_id: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id,
+        activation_date,
+        deactivation_date,
+    } = parse_create_options(options)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let object_id = none_if_empty(object_id);
@@ -1321,8 +1463,10 @@ pub fn create_opaque_object_ttlv_request(
         attributes.set_wrapping_key_id(vendor_id, wrapping_key_id);
     }
 
-    let request = import_object_request(vendor_id, object_id, object, None, false, false, tags)
+    let mut request = import_object_request(vendor_id, object_id, object, None, false, false, tags)
         .map_err(|e| JsValue::from_str(&format!("Error forging import request: {e}")))?;
+    // `import_object_request` stamps activation = now: override it afterwards
+    apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
     to_wasm_ttlv(&request)
 }
 
@@ -1482,7 +1626,14 @@ pub fn create_fpe_key_ttlv_request(
     key_id: Option<String>,
     tags: Vec<String>,
     sensitive: bool,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        activation_date,
+        deactivation_date,
+        wrap_key_id,
+    } = parse_create_options(options)?;
+    reject_wrap_key_id(wrap_key_id.as_deref())?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let mut all_tags = tags;
@@ -1492,7 +1643,7 @@ pub fn create_fpe_key_ttlv_request(
     let key_id = key_id
         .filter(|s| !s.is_empty())
         .map(UniqueIdentifier::TextString);
-    let request = symmetric_key_create_request(
+    let mut request = symmetric_key_create_request(
         vendor_id,
         key_id,
         256,
@@ -1502,6 +1653,7 @@ pub fn create_fpe_key_ttlv_request(
         None,
     )
     .map_err(|e| JsValue::from_str(&format!("FPE key request creation failed: {e}")))?;
+    apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
     let objects = to_ttlv(&request).map_err(|e| JsValue::from(e.to_string()))?;
     serde_wasm_bindgen::to_value(&objects).map_err(|e| JsValue::from(e.to_string()))
 }
@@ -1962,12 +2114,17 @@ pub fn create_cc_master_keypair_ttlv_request(
     access_structure: &str,
     tags: Vec<String>,
     sensitive: bool,
-    wrapping_key_id: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id: wrapping_key_id,
+        activation_date,
+        deactivation_date,
+    } = parse_create_options(options)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let wrapping_key_id = none_if_empty(wrapping_key_id);
-    let request = build_create_covercrypt_master_keypair_request(
+    let mut request = build_create_covercrypt_master_keypair_request(
         vendor_id,
         access_structure,
         tags,
@@ -1975,6 +2132,7 @@ pub fn create_cc_master_keypair_ttlv_request(
         wrapping_key_id.as_ref(),
     )
     .map_err(|e| JsValue::from_str(&format!("Covercrypt master keypair creation failed: {e}")))?;
+    apply_key_pair_validity_dates(&mut request, activation_date, deactivation_date)?;
     to_wasm_ttlv(&request)
 }
 
@@ -1984,12 +2142,17 @@ pub fn create_cc_user_key_ttlv_request(
     access_policy: &str,
     tags: Vec<String>,
     sensitive: bool,
-    wrapping_key_id: Option<String>,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        wrap_key_id: wrapping_key_id,
+        activation_date,
+        deactivation_date,
+    } = parse_create_options(options)?;
     let vendor_id = get_vendor_id();
     let vendor_id = vendor_id.as_str();
     let wrapping_key_id = none_if_empty(wrapping_key_id);
-    let request = build_create_covercrypt_usk_request(
+    let mut request = build_create_covercrypt_usk_request(
         vendor_id,
         access_policy,
         master_secret_key_id,
@@ -1998,6 +2161,7 @@ pub fn create_cc_user_key_ttlv_request(
         wrapping_key_id.as_ref(),
     )
     .map_err(|e| JsValue::from_str(&format!("Covercrypt user key creation failed: {e}")))?;
+    apply_validity_dates(&mut request.attributes, activation_date, deactivation_date)?;
     to_wasm_ttlv(&request)
 }
 
@@ -3250,7 +3414,7 @@ pub fn set_rotate_name_ttlv_request(
 ) -> Result<JsValue, JsValue> {
     let request = SetAttribute {
         unique_identifier: Some(UniqueIdentifier::TextString(unique_identifier)),
-        new_attribute: Attribute::RotateName(name),
+        new_attribute: Attribute::RotateName(name.into()),
     };
     to_wasm_ttlv(&request)
 }
@@ -3280,7 +3444,7 @@ pub fn parse_rotation_policy_response(response: &str) -> Result<JsValue, JsValue
     let policy = RotationPolicyDto {
         interval: attributes.rotate_interval.unwrap_or(0),
         offset: attributes.rotate_offset.unwrap_or(0),
-        name: attributes.rotate_name.clone(),
+        name: attributes.rotate_name.and_then(|rn| rn.rotate_name_value),
         generation: attributes.rotate_generation.unwrap_or(0),
         date: attributes.rotate_date.map(|d| d.to_string()),
     };

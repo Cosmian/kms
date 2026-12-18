@@ -181,32 +181,21 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
                         >
                             <FormUpload
                                 beforeUpload={(file) => {
-                                    const reader = new FileReader();
-                                    reader.onload = (e) => {
-                                        const content = e.target?.result;
-                                        if (typeof content === "string") {
-                                            try {
-                                                if (/^[A-Za-z0-9+/=]+$/.test(content.trim())) {
-                                                    const decoded = atob(content.trim());
-                                                    const bytes = new Uint8Array([...decoded].map((char) => char.charCodeAt(0)));
-                                                    form.setFieldsValue({ keyFile: bytes });
-                                                } else {
-                                                    throw new Error(t("keysImport.invalidBase64"));
-                                                }
-                                            } catch {
-                                                const binaryReader = new FileReader();
-                                                binaryReader.onload = (event) => {
-                                                    const rawContent = event.target?.result;
-                                                    if (rawContent instanceof ArrayBuffer) {
-                                                        const bytes = new Uint8Array(rawContent);
-                                                        form.setFieldsValue({ keyFile: bytes });
-                                                    }
-                                                };
-                                                binaryReader.readAsArrayBuffer(file);
+                                    void file.text().then((content) => {
+                                        try {
+                                            if (/^[A-Za-z0-9+/=]+$/.test(content.trim())) {
+                                                const decoded = atob(content.trim());
+                                                const bytes = new Uint8Array([...decoded].map((char) => char.charCodeAt(0)));
+                                                form.setFieldsValue({ keyFile: bytes });
+                                            } else {
+                                                throw new Error(t("keysImport.invalidBase64"));
                                             }
+                                        } catch {
+                                            void file.arrayBuffer().then((rawContent) => {
+                                                form.setFieldsValue({ keyFile: new Uint8Array(rawContent) });
+                                            });
                                         }
-                                    };
-                                    reader.readAsText(file);
+                                    });
                                     return false;
                                 }}
                                 maxCount={1}

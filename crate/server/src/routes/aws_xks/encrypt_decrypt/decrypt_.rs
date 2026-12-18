@@ -1,7 +1,6 @@
 //! Decrypt
 //! ---------------------
 //! This API is used by KMS to decrypt data using a key which resides within an external key manager
-use std::sync::Arc;
 
 use actix_web::{
     HttpRequest, HttpResponse, post,
@@ -134,7 +133,7 @@ pub(crate) async fn decrypt(
     req_http: HttpRequest,
     key_id: Path<String>,
     request: Json<DecryptRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let request = request.into_inner();
     let key_id = key_id.into_inner();
@@ -145,7 +144,6 @@ pub(crate) async fn decrypt(
         request.requestMetadata.awsPrincipalArn
     );
     debug!("decrypt request: {}", request.requestMetadata);
-    let kms = kms.into_inner();
     match decrypt_inner(req_http, request, key_id, &kms)
         .await
         .map(Json)
@@ -169,7 +167,7 @@ pub(crate) async fn decrypt_inner(
     _req_http: HttpRequest,
     request: DecryptRequest,
     key_id_or_tags: String,
-    kms: &Arc<KMS>,
+    kms: &KMS,
 ) -> KResult<DecryptResponse> {
     // The request is trusted because it passed SigV4 verification (see `Sigv4MWare`).
     // The operation runs as the reserved `AWS_XKS_SERVICE_USER`, which holds a least-privilege

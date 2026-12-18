@@ -22,7 +22,7 @@ const AccessGrantForm: React.FC = () => {
 
     const kmipOperations = useMemo(() => {
         try {
-            const ops = wasm.get_kmip_operations() as unknown as { value: string; label: string }[];
+            const ops = wasm.get_kmip_operations() as { value: string; label: string }[];
             if (Array.isArray(ops)) return ops;
         } catch {
             /* WASM not ready */

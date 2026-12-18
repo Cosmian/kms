@@ -2,7 +2,6 @@ use cosmian_kms_client::{
     KmsClient,
     cosmian_kmip::kmip_0::kmip_types::{RevocationReason, RevocationReasonCode},
     kmip_2_1::{kmip_types::UniqueIdentifier, requests::build_revoke_key_request},
-    reexport::cosmian_kms_client_utils::revoke_utils::try_parse_revocation_reason_code,
 };
 
 use crate::{
@@ -10,13 +9,6 @@ use crate::{
     cli_bail,
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
-
-/// Parse a CLI string into a `RevocationReasonCode`.
-///
-/// Accepts `kebab-case`, `snake_case`, or `PascalCase` (case-insensitive).
-pub(crate) fn parse_revocation_reason_code(s: &str) -> Result<RevocationReasonCode, String> {
-    try_parse_revocation_reason_code(s)
-}
 
 pub(crate) async fn revoke(
     kms_rest_client: KmsClient,

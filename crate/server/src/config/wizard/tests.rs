@@ -12,6 +12,7 @@ use openssl::{nid::Nid, pkey::PKey, x509::X509};
 use tempfile::TempDir;
 
 use super::{
+    audit_wizard::{AuditBackend, AuditCheckpointAnswers, build_audit_config},
     cert_gen::{CertGenOptions, generate_self_signed_pki},
     profile_wizard::{
         DeploymentProfile, NodeLocation, ProfileAnswers, allowed_databases, profile_notes,
@@ -457,4 +458,68 @@ fn test_profile_notes() {
         profile_notes(DeploymentProfile::SingleNode, RegionRole::Leader).len(),
         1
     );
+}
+
+/// The audit step yields a config that survives the TOML round trip with the signing key,
+/// intervals and TSA URL under `[audit.checkpoint]`.
+#[test]
+fn test_audit_wizard_checkpoint_round_trip() {
+    let audit = build_audit_config(
+        AuditBackend::Postgres {
+            url: "postgresql://u:p@h/audit".to_owned(),
+            instance_id: "kms-1".to_owned(),
+        },
+        Some(AuditCheckpointAnswers {
+            signing_key: "audit-key".to_owned(),
+            every_events: 10,
+            every_seconds: 20,
+            tsa_url: Some("https://tsa.example.com/tsr".to_owned()),
+        }),
+    );
+    let toml = toml::to_string_pretty(&ClapConfig {
+        audit,
+        ..ClapConfig::default()
+    })
+    .expect("serialize");
+    let back: ClapConfig = toml::from_str(&toml).expect("deserialize");
+    let cp = &back.audit.checkpoint;
+    assert!(back.audit.audit_enable);
+    assert_eq!(cp.audit_signing_key.as_deref(), Some("audit-key"));
+    assert_eq!(
+        (cp.audit_checkpoint_events, cp.audit_checkpoint_seconds),
+        (10, 20)
+    );
+    assert_eq!(
+        cp.audit_tsa_url.as_deref(),
+        Some("https://tsa.example.com/tsr")
+    );
+    assert_eq!(
+        back.audit.postgres.audit_instance_id.as_deref(),
+        Some("kms-1")
+    );
+    assert!(back.audit.file.audit_file_path.is_none());
+
+    let file_only = build_audit_config(AuditBackend::File(None), None);
+    assert!(file_only.audit_enable && file_only.checkpoint.audit_signing_key.is_none());
+}
+
+/// The wizard output must not inherit the access rights of its parent directory.
+/// Account names are localised and runners add their own owner ACEs: assert on the `(I)` / `(F)` markers only.
+#[cfg(windows)]
+#[test]
+fn write_owner_only_drops_inherited_access() {
+    let tmp = TempDir::new().expect("failed to create temp dir");
+    let path = tmp.path().join("kms.toml");
+    std::fs::write(&path, "old").unwrap();
+
+    super::write_owner_only(&path, b"secret").unwrap();
+
+    assert_eq!(std::fs::read(&path).unwrap(), b"secret");
+    let output = std::process::Command::new("icacls")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let acl = String::from_utf8_lossy(&output.stdout);
+    assert!(!acl.contains("(I)"), "inherited ACE left:\n{acl}");
+    assert!(acl.contains("(F)"), "no explicit full-control ACE:\n{acl}");
 }

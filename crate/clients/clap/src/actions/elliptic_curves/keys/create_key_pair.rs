@@ -1,4 +1,4 @@
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use cosmian_kms_client::{
     KmsClient,
     kmip_2_1::{
@@ -10,9 +10,32 @@ use cosmian_kms_client::{
 };
 
 use crate::{
-    actions::shared::RotationPolicyArgs,
+    actions::shared::{RotationPolicyArgs, ValidityDateArgs},
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
+
+/// Intended use of the key pair; selects the private key Cryptographic Algorithm.
+#[derive(ValueEnum, Clone, Copy, Debug, Default)]
+pub enum EcUsage {
+    /// Signing only (`ECDSA`, or `Ed25519`/`Ed448`).
+    Sign,
+    /// Key agreement only (`ECDH`). On an HSM UID (`hsm::<slot>::<id>`), this creates a
+    /// derive-only key (`CKA_DERIVE`), e.g. an `ecdh-aes-key-wrap` key encryption key.
+    KeyAgreement,
+    /// Both, where the curve supports both (`EC`).
+    #[default]
+    SignAndKeyAgreement,
+}
+
+impl From<EcUsage> for EcKeyUsage {
+    fn from(usage: EcUsage) -> Self {
+        match usage {
+            EcUsage::Sign => Self::Sign,
+            EcUsage::KeyAgreement => Self::KeyAgreement,
+            EcUsage::SignAndKeyAgreement => Self::SignAndKeyAgreement,
+        }
+    }
+}
 
 /// Create an elliptic curve key pair
 ///
@@ -22,15 +45,22 @@ use crate::{
 ///    and must be kept secret.
 ///
 /// Run this subcommand with --help to see the list of supported curves.
-/// Default to NIST P256
+/// Default to NIST P-384 (NIST P-256 is legacy)
 ///
 /// Tags can later be used to retrieve the keys. Tags are optional.
 #[derive(Parser, Default)]
 #[clap(verbatim_doc_comment)]
 pub struct CreateKeyPairAction {
     /// The elliptic curve
-    #[clap(long = "curve", short = 'c', default_value = "nist-p256")]
+    #[clap(long = "curve", short = 'c', default_value = "nist-p384")]
     pub(crate) curve: Curve,
+
+    /// The intended use of the key pair.
+    /// `key-agreement` on an HSM UID (`hsm::<slot>::<id>`) creates a derive-only
+    /// key (`CKA_DERIVE`), e.g. an `ecdh-aes-key-wrap` key encryption key; `sign` and
+    /// `sign-and-key-agreement` create sign-only HSM keys.
+    #[clap(long = "usage", value_enum, default_value_t = EcUsage::SignAndKeyAgreement)]
+    pub(crate) usage: EcUsage,
 
     /// The tag to associate with the master key pair.
     /// To specify multiple tags, use the option multiple times.
@@ -63,6 +93,10 @@ pub struct CreateKeyPairAction {
     /// Optional rotation policy to apply immediately after key pair creation.
     #[clap(flatten)]
     pub(crate) rotation_policy: RotationPolicyArgs,
+
+    /// Optional activation and deactivation dates of the new key pair.
+    #[clap(flatten)]
+    pub(crate) validity_dates: ValidityDateArgs,
 }
 
 impl CreateKeyPairAction {
@@ -78,7 +112,7 @@ impl CreateKeyPairAction {
             private_key_id,
             &self.tags,
             self.curve.into(),
-            EcKeyUsage::SignAndKeyAgreement,
+            self.usage.into(),
             self.sensitive == Some(true),
             self.wrapping_key_id.as_ref(),
         )?;
@@ -87,6 +121,7 @@ impl CreateKeyPairAction {
         {
             private_key_attributes.sensitive = Some(false);
         }
+        self.validity_dates.apply_to_key_pair(&mut request)?;
         Ok(request)
     }
 

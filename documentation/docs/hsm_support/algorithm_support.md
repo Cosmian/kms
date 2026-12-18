@@ -1,4 +1,4 @@
-# HSM algorithm support by model
+# Algorithms supported by each HSM model
 
 This page compares PKCS#11 algorithm and capability coverage across the HSM models natively
 integrated by Eviden KMS: **SoftHSM2**, **Kryoptic**, **Proteccio**, **Crypt2Pay**, **Utimaco**,
@@ -51,7 +51,7 @@ Legend:
 | AES-CBC (+ multi-round) | ✅ | ✅ | 📄 | 📄 | 📄 | ✅ | ✅ (single-round) | ✅ (single-round) | ✅ | ✅ |
 | RSA PKCS#1 v1.5 | ✅ | ✅ | ✅ | ✅ | ✅ | 📄 | — | 📄 | ✅ | ✅ |
 | RSA-OAEP (SHA-256), direct `Encrypt`/`Decrypt` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ | ✅ | ✅ |
-| RSA-OAEP key wrap (`C_WrapKey`/`C_UnwrapKey`) | ❌ | 📄 | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ | ✅ |
+| RSA-OAEP key wrap (`C_WrapKey`/`C_UnwrapKey`) | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ | ✅ |
 
 ## Signing mechanisms
 
@@ -118,8 +118,50 @@ Legend:
     curve list has no Brainpool/FRP256v1 or secp192k1, although Microsoft's HSM-level
     *Supported cryptographic algorithms* page names them (non-FIPS); those rows stay — because the
     two vendor documents disagree and this repository has not exercised them. The firmware also
-    does not store `CKA_START_DATE`/`CKA_END_DATE`, which is why HSM key auto-rotation is
-    unavailable (see the quirks table).
+    does not store `CKA_START_DATE`/`CKA_END_DATE`, which is why HSM keys cannot carry an
+    Activation or Deactivation Date there (see the quirks table); auto-rotation is unaffected, its
+    schedule lives in `CKA_LABEL`.
+
+## Key wrapping and key agreement
+
+These mechanisms move a key out of, or protect a key with, the HSM: the export of a sensitive HSM
+key by `C_WrapKey` ([KMIP operations on HSM keys](hsm_kmip_operations.md#get---export)), a software AES or
+RSA key wrapped by an HSM key encryption key, and the `ecdh-aes-key-wrap` key encryption key
+(see [EC key encryption key (ECDH)](hsm_ecdh_kek.md)).
+`wrap_key_through_hsm_trait` (`crate/hsm/base_hsm/src/tests_shared.rs`) wraps an extractable AES-256 key with every
+mechanism the slot offers and opens the result.
+
+| Mechanism | SoftHSM2 | Kryoptic | Proteccio | Crypt2Pay | Utimaco | AWS CloudHSM | GCP Cloud HSM | Azure Cloud HSM | SmartCard HSM | Thales Luna |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| AES-KW (`CKM_AES_KEY_WRAP`) | ✅ | ✅ | — | ✅ (size only) | — | — | — | — | — | — |
+| AES-KWP (`CKM_AES_KEY_WRAP_KWP`) | ✅ | ✅ | — | ⚠️ | — | — | — | — | — | — |
+| RSA-OAEP SHA-256 `C_WrapKey` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ | ✅ |
+| RSA-OAEP SHA-1 `C_WrapKey` (non-fips) | ❌ | ✅ | — | ✅ | — | — | ❌ | — | ❌ | — |
+| `CKM_RSA_AES_KEY_WRAP` `C_WrapKey` | ❌ | ❌ | — | ✅ (RSA-2048) | — | — | ❌ | — | ❌ | — |
+| ECDH key encryption key (`CKM_ECDH1_DERIVE` + `CKD_SHA256_KDF`, extractable derived key, `CKM_AES_KEY_WRAP`) | ❌ | ✅ | — | ✅ | — | — | — | — | — | — |
+
+- AES-KW and AES-KWP are checked in software against a key of known value. On Crypt2Pay the token refuses
+  a known-value key, so only the wrapped size (40 bytes for an AES-256 key) is checked.
+- Kryoptic 1.5.2 does not list `CKM_RSA_AES_KEY_WRAP`; SoftHSM2 lists it but rejects the OAEP parameters it carries
+  (`CKR_ARGUMENTS_BAD`), like direct OAEP, so the KMS refuses it up front where `rsa.supports_oaep_key_wrap` is false
+  (SoftHSM2, GCP Cloud HSM, SmartCard HSM).
+- The `ecdh-aes-key-wrap` key encryption key (`test_hsm_ecdh_kek`) passes against the real Crypt2Pay HSM (FIPS and non-FIPS builds) and Kryoptic 1.5.2 (non-FIPS build). On SoftHSM2
+  the `C_DeriveKey` of the derived AES key fails with `CKR_MECHANISM_PARAM_INVALID`, so the test skips itself there and on the
+  Idemia simulator, which has a SoftHSM2 backend. The other models are not tested. The Crypt2Pay result was obtained with a P-256 key encryption key, before the move to P-384.
+- Crypt2Pay advertises a maximum RSA modulus of 2048 bits for `CKM_RSA_AES_KEY_WRAP` in `C_GetMechanismInfo`: the
+  test key pair is RSA-2048. The `rsa-aes-key-wrap` test (`test_hsm_rsa_aes_key_wrap_kek`) passes against the Crypt2Pay simulator, in FIPS and non-FIPS builds. It also passes against Kryoptic 1.5.2 (non-FIPS build).
+- SHA-1 variants are refused in FIPS builds.
+- Utimaco also runs `wrap_key_through_hsm_trait` and passes in CI, but the CI log does not record which variants the
+  simulator offers: its cells stay —.
+
+!!! warning Crypt2Pay AES-KWP: to confirm on the hardware
+    The Crypt2Pay simulator returns 40 bytes for an AES-256 key wrapped with `CKM_AES_KEY_WRAP_KWP`, the length RFC 5649
+    gives, but this repository does not open the block (see above). Test notes from a real Crypt2Pay report 32 bytes for
+    a 32-byte key with both `CKM_AES_KEY_WRAP_PAD` and `CKM_AES_KEY_WRAP_KWP`, not the RFC 5649 format. Until a run on
+    the hardware settles it, prefer an RSA wrapping key to export a sensitive key (RSA-OAEP or `CKM_RSA_AES_KEY_WRAP`,
+    both opened in the Crypt2Pay simulator run). AES-KW and AES-KWP output under a Crypt2Pay AES key is size-checked only,
+    and importing it back unwraps it through the HSM, a path not verified on this token.
+    The `CKM_AES_KEY_WRAP_PAD` column of the quirks table reflects `aes.key_wrap_pad_is_rfc5649`.
 
 ## Vendor-specific quirks
 
@@ -133,11 +175,13 @@ branches on them so KMS operations behave correctly regardless of HSM model.
 | Caller-supplied AES-GCM IV | ✅ | ✅ (default) | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Caller-supplied AES-GCM IV in FIPS builds (IG C.H) | ✅ (not FIPS-validated) | ✅ (not FIPS-validated) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | RSA-OAEP empty-label source pointer | non-null required | NULL (default) | NULL | NULL | NULL | NULL required | NULL | NULL | NULL | NULL |
-| `CKA_START_DATE`/`CKA_END_DATE` (HSM key auto-rotation) | ❌ | ✅ (default) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| `CKA_START_DATE`/`CKA_END_DATE` (KMIP Activation / Deactivation Date) | ❌ | ✅ (default) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Explicit `CKA_SENSITIVE` on key generation | ✅ | ✅ (default) | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
 | Enforces ECDSA digest ≥ curve strength | ❌ | ❌ (default) | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ (default) | ❌ | ❌ |
 | `FindObjects` page size | 32 | 10 (default) | 64 | 64 | 64 | 64 | 64 | 64 | 16 | 256 |
 | `CKA_LABEL` length limit | none | none (default) | 128 bytes | none | none | none | none | none | none | none |
+| RSA-OAEP key wrap accepted (`rsa.supports_oaep_key_wrap`) | ❌ | ✅ (default) | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ (default) | ❌ | ✅ (default) |
+| `CKM_AES_KEY_WRAP_PAD` is RFC 5649 (`aes.key_wrap_pad_is_rfc5649`) | ✅ | ❌ (default) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 Azure Cloud HSM leaves `aes.gcm.supports_message` at its default (`true`), but `BaseHsm` only
 uses message-based AES-GCM when the loaded library also exports the v3.0 message functions
@@ -154,7 +198,7 @@ HSM-generated IV in FIPS builds. An HSM running in FIPS mode refuses a caller-su
 (`CKR_ACTION_PROHIBITED`), so it requires the FIPS build of the KMS. A library that ignores the IV buffer
 is refused, never used with a zero nonce. Use
 `key_encryption_key_wrapping_algorithm = "aes-key-wrap-padding"` (see
-[HSM operations](hsm_operations.md#choosing-the-wrapping-algorithm)) on an HSM that generates
+[Choosing the wrapping algorithm](hsm_wrapping.md#choosing-the-wrapping-algorithm)) on an HSM that generates
 no GCM IV.
 
 ## Methodology
@@ -167,7 +211,7 @@ no GCM IV.
   every curve row: per-curve skips show up as warnings in the test log (e.g. Kryoptic's
   P-224/Ed448).
 - CI runs SoftHSM2, Kryoptic, and the Utimaco simulator on every build, and Proteccio and
-  Crypt2Pay on upstream builds (`.github/workflows/test_all.yml`). The AWS CloudHSM, GCP Cloud
+  Crypt2Pay on upstream builds (`.github/workflows/test-all.yml`). The AWS CloudHSM, GCP Cloud
   HSM, and Azure Cloud HSM jobs are disabled. GCP Cloud HSM's suite covers AES only
   (`generate_aes_key`, `aes_gcm_encrypt`, `aes_cbc_encrypt`); its other algorithm rows are — (not
   tested). Azure Cloud HSM's suite (`test_hsm_azure_cloud_hsm_all`) covers AES/RSA/EC key
@@ -199,9 +243,10 @@ no GCM IV.
 
 ## See also
 
-- [HSM keys & operations](hsm_operations.md) — KMIP-operation-level mechanism documentation
+- [Keys stored in the HSM](hsm_operations.md) — HSM keys, HSM admins, and the pages on [authorization](hsm_authorization.md),
+  [wrapped keys](hsm_wrapping.md), [KMIP operations on HSM keys](hsm_kmip_operations.md) and [PKCS#11 v2.40 and v3.0 compatibility](hsm_pkcs11_compatibility.md): KMIP-operation-level mechanism documentation
   (message sizes, CLI examples, delegation details).
-- [Multi-HSM support](multi_hsm.md) — platform support matrix and multi-instance configuration.
+- [Connecting several HSMs](multi_hsm.md) — platform support matrix and multi-instance configuration.
 - [SoftHSM2 setup](softhsm2.md) · [Kryoptic setup](kryoptic.md) · [Proteccio setup](proteccio.md) ·
   [Crypt2Pay setup](crypt2pay.md) · [Utimaco setup](utimaco.md) ·
   [AWS CloudHSM setup](aws_cloudhsm.md) · [GCP Cloud HSM setup](gcp_cloud_hsm.md) ·

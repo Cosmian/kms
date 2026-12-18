@@ -1,21 +1,25 @@
-import { Button, Card, Checkbox, Divider, Form, Input, InputNumber, Select, Space } from "antd";
-import React, { useEffect, useState } from "react";
+import { Button, Card, Checkbox, Form, Input, Select, Space } from "antd";
+import React, { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { sendKmipRequest } from "../../utils/utils";
+import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
+import { applyRotationPolicy, type RotationPolicyValues } from "../../utils/rotationPolicy";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import KeyIdInput from "../../components/common/KeyIdInput";
+import type { Dayjs } from "dayjs";
+import ValidityDateFields from "../../components/common/ValidityDateFields";
+import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
 
-interface ECKeyCreateFormData {
+interface ECKeyCreateFormData extends RotationPolicyValues {
     privateKeyId?: string;
     curve: string;
+    usage: string;
     tags: string[];
     sensitive: boolean;
     wrappingKeyId?: string;
-    enrollKeyset: boolean;
-    rotateInterval?: number;
-    rotateOffset?: number;
+    activationDate?: Dayjs;
+    deactivationDate?: Dayjs;
 }
 
 type CreateKeyPairResponse = {
@@ -27,27 +31,14 @@ const ECKeyCreateForm: React.FC = () => {
     const [form] = Form.useForm<ECKeyCreateFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
-    const [curveOptions, setCurveOptions] = useState<{ value: string; label: string }[]>([]);
-
-    useEffect(() => {
+    const curveOptions = useMemo(() => {
         try {
-            const w = wasm as unknown as { get_ec_algorithms?: () => { value: string; label: string }[] };
-            const opts = w.get_ec_algorithms ? w.get_ec_algorithms() : [];
-            setCurveOptions(opts);
+            return wasm.get_ec_algorithms() as { value: string; label: string }[];
         } catch (e) {
             console.error("Error loading EC algorithms from WASM:", e);
+            return [];
         }
     }, []);
-
-    // When curve options load, set the default curve automatically
-    useEffect(() => {
-        if (curveOptions.length > 0) {
-            const current = form.getFieldValue("curve");
-            if (!current) {
-                form.setFieldsValue({ curve: curveOptions[0].value });
-            }
-        }
-    }, [curveOptions, form]);
 
     const onFinish = async (values: ECKeyCreateFormData) => {
         await execute(async () => {
@@ -55,30 +46,17 @@ const ECKeyCreateForm: React.FC = () => {
                 values.privateKeyId,
                 values.tags,
                 values.curve,
+                values.usage,
                 values.sensitive,
-                values.wrappingKeyId,
+                toCreateOptions(values),
             );
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const result: CreateKeyPairResponse = await wasm.parse_create_keypair_ttlv_response(result_str);
                 const skId = result.PrivateKeyUniqueIdentifier;
 
-                // Apply rotation policy on the private key (keyset anchor)
-                if (values.enrollKeyset || values.rotateInterval !== undefined || values.rotateOffset !== undefined) {
-                    if (values.rotateInterval !== undefined) {
-                        const req = wasm.set_rotate_interval_ttlv_request(skId, BigInt(values.rotateInterval));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.rotateOffset !== undefined) {
-                        const req = wasm.set_rotate_offset_ttlv_request(skId, BigInt(values.rotateOffset));
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                    if (values.enrollKeyset) {
-                        // rotation name must equal the private key ID
-                        const req = wasm.set_rotate_name_ttlv_request(skId, skId);
-                        await sendKmipRequest(req, serverUrl);
-                    }
-                }
+                // Apply the rotation policy; a failure destroys the new key(s)
+                await applyRotationPolicy(skId, values, serverUrl, [skId, result.PublicKeyUniqueIdentifier]);
 
                 return t("ecKeysCreate.success", {
                     privateKeyId: skId,
@@ -105,7 +83,8 @@ const ECKeyCreateForm: React.FC = () => {
                 onFinish={onFinish}
                 layout="vertical"
                 initialValues={{
-                    // curve set via useEffect when options are available
+                    curve: (curveOptions.find((o) => o.value === "nist-p384") ?? curveOptions[0])?.value,
+                    usage: "sign-and-key-agreement",
                     tags: [],
                     sensitive: false,
                     enrollKeyset: false,
@@ -120,6 +99,17 @@ const ECKeyCreateForm: React.FC = () => {
                             rules={[{ required: true, message: t("ecKeysCreate.pleaseSelectCurve") }]}
                         >
                             <Select options={curveOptions} data-testid="ec-curve-select" />
+                        </Form.Item>
+
+                        <Form.Item name="usage" label={t("ecKeysCreate.usage")} help={t("ecKeysCreate.usageHelp")}>
+                            <Select
+                                data-testid="ec-usage-select"
+                                options={[
+                                    { value: "sign-and-key-agreement", label: t("ecKeysCreate.usageSignAndKeyAgreement") },
+                                    { value: "sign", label: t("ecKeysCreate.usageSign") },
+                                    { value: "key-agreement", label: t("ecKeysCreate.usageKeyAgreement") },
+                                ]}
+                            />
                         </Form.Item>
 
                         <Form.Item name="privateKeyId" label={t("ecKeysCreate.privateKeyId")} help={t("ecKeysCreate.privateKeyIdHelp")}>
@@ -142,48 +132,9 @@ const ECKeyCreateForm: React.FC = () => {
                         <Form.Item name="sensitive" valuePropName="checked" help={t("ecKeysCreate.sensitiveHelp")}>
                             <Checkbox>{t("ecKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
+                        <ValidityDateFields />
 
-                        <Divider orientation="left" plain>
-                            {t("ecKeysCreate.rotationPolicy")}
-                        </Divider>
-
-                        <Form.Item name="enrollKeyset" valuePropName="checked" help={t("ecKeysCreate.enrollKeysetHelp")}>
-                            <Checkbox data-testid="ec-enroll-keyset">{t("ecKeysCreate.enrollKeyset")}</Checkbox>
-                        </Form.Item>
-
-                        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.enrollKeyset !== curr.enrollKeyset}>
-                            {({ getFieldValue }) =>
-                                getFieldValue("enrollKeyset") ? (
-                                    <>
-                                        <Form.Item
-                                            name="rotateInterval"
-                                            label={t("ecKeysCreate.rotateInterval")}
-                                            help={t("ecKeysCreate.rotateIntervalHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("ecKeysCreate.rotateIntervalPlaceholder")}
-                                                data-testid="ec-rotation-interval"
-                                            />
-                                        </Form.Item>
-
-                                        <Form.Item
-                                            name="rotateOffset"
-                                            label={t("ecKeysCreate.rotateOffset")}
-                                            help={t("ecKeysCreate.rotateOffsetHelp")}
-                                        >
-                                            <InputNumber
-                                                className="w-[200px]"
-                                                min={0}
-                                                placeholder={t("ecKeysCreate.rotateOffsetPlaceholder")}
-                                                data-testid="ec-rotation-offset"
-                                            />
-                                        </Form.Item>
-                                    </>
-                                ) : null
-                            }
-                        </Form.Item>
+                        <RotationPolicyFields i18nPrefix="ecKeysCreate" testIdPrefix="ec" />
                     </Card>
 
                     <Form.Item>

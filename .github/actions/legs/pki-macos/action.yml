@@ -7,14 +7,11 @@ runs:
   using: composite
   steps:
     # estclient / scepclient are Go programs built by the interop scripts
-    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-      with:
-        go-version-file: .mise/scripts/kmip-go/go.mod
+    - uses: ./.github/actions/setup/setup-go-kmip
 
     # ── pki-macos: the pki group on macOS (no Nix there) ──
     - name: Test (pki, macOS)
       env:
-        GITHUB_TOKEN: ${{ github.token }}
         SUITE: pki
         VARIANT: fips
       shell: bash

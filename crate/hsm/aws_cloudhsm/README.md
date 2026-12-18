@@ -65,7 +65,7 @@ Record the following as GitHub Actions repository secrets (never commit them):
 | `KMS_CI_AWS_CLOUDHSM_CU_PASSWORD`  | the CU password set above                      |
 
 The existing `KMS_CI_AWS_ACCESS_KEY_ID` / `KMS_CI_AWS_SECRET_ACCESS_KEY` / `KMS_CI_AWS_REGION`
-secrets (already used elsewhere in `test_all.yml`) are reused to call
+secrets (already used elsewhere in `test-all.yml`) are reused to call
 `aws cloudhsmv2 describe-clusters` and fetch the cluster's CA certificate chain at test time —
 no separate secret is needed for the CA certificate itself. The IAM principal only needs the
 read-only `cloudhsm:DescribeClusters` permission for this purpose.

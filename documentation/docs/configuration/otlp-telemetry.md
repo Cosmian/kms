@@ -124,6 +124,8 @@ object identifiers.
 | `kms.keys.active.count` | gauge | Non-destroyed key objects (SymmetricKey, PrivateKey, PublicKey, SplitKey) across all states: PreActive, Active, Deactivated, Compromised | `object_type`, `algorithm`, `key_length`, `state` |
 | `kms.keys.expiring_soon.count` | gauge | PreActive and Active keys whose `DeactivationDate` is within the window (cumulative) | `days_until_expiry` (`7` · `30` · `90`) |
 
+HSM keys are not counted in `kms.keys.expiring_soon.count`, and `kms.keys.active.count` does not separate Pre-Active or Deactivated HSM keys.
+
 These metrics are refreshed every 30 s by the metrics cron task and seeded at server startup.
 `kms.keys.active.count` emits one series per label combination: use
 `sum(kms_keys_active_count)` for the total. Unset dimensions are labelled `unknown`. See

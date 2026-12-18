@@ -63,6 +63,8 @@ graph LR
 
 Also covers Activate of a Pre-Active key, from the Activate page and from the Locate results table.
 
+Also creates a key with a future Activation Date picked in the create form (it is stored Pre-Active, so Activate then succeeds).
+
 ### symmetric-encrypt-decrypt
 
 ```mermaid
@@ -774,6 +776,17 @@ graph LR
     M[Auto-refresh period] --> N["Polls at chosen period<br/>until set to Manual"]
     I[Hostile server text] --> J[Rendered as inert text]
     K["Proxy 503, own body"] --> L["Red marker<br/>Layout still renders"]
+```
+
+### support-bundle
+
+Tests the Support Bundle page (`/ui/support-bundle`, Crypto Officers only). `/ui/config` and
+`/support/bundle` are mocked, so no Crypto Officer is needed on the test server.
+
+```mermaid
+graph LR
+    A[Click download] --> B["Browser download<br/>kms-support-bundle-DATE.tar.gz"]
+    C[Server answers 401] --> D["Error alert shows<br/>the server refusal"]
 ```
 
 ### sitemap

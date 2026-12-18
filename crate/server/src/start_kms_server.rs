@@ -98,7 +98,7 @@ use crate::{
                 encrypt_with_transit_key_put, rotate_transit_key, rotate_transit_key_put,
             },
         },
-        ssh, swagger,
+        ssh, support_bundle, swagger,
         ui_auth::{configure_auth_routes, get_ui_config},
     },
     socket_server::{SocketServer, SocketServerParams},
@@ -562,9 +562,20 @@ pub async fn start_kms_server(
     crate::core::wrapping::ensure_kek_wrapping(&kms_server)
         .await
         .context("start KMS server: key_encryption_key wrapping check")?;
+    crate::core::wrapping::ensure_hsm_transport_key(&kms_server)
+        .await
+        .context("start KMS server: hsm_transport_key check")?;
+    crate::core::wrapping::migrate_from_previous_kek(&kms_server)
+        .await
+        .context(
+            "start KMS server: migrating stored objects from the previous key_encryption_key",
+        )?;
     crate::core::wrapping::bind_stored_objects(&kms_server)
         .await
         .context("start KMS server: binding stored objects to their database row")?;
+    crate::core::wrapping::rewrap_with_rsa_aes_key_wrap(&kms_server)
+        .await
+        .context("start KMS server: re-wrapping stored objects with rsa-aes-key-wrap")?;
 
     let cluster_heartbeat_shutdown_tx = cron::spawn_cluster_heartbeat_cron(kms_server.clone());
 
@@ -578,6 +589,13 @@ pub async fn start_kms_server(
     // Spawn background auto-rotation cron thread and retain shutdown signal
     let auto_rotation_shutdown_tx = if kms_server.params.auto_rotation_check_interval_secs > 0 {
         Some(cron::spawn_auto_rotation_cron(kms_server.clone()))
+    } else {
+        None
+    };
+
+    // Spawn the expiry alert cron thread (WARN log per object about to expire).
+    let expiry_alert_shutdown_tx = if kms_server.params.expiry_alert_check_interval_secs > 0 {
+        Some(cron::spawn_expiry_alert_cron(kms_server.clone()))
     } else {
         None
     };
@@ -650,6 +668,10 @@ pub async fn start_kms_server(
     }
     // Signal the auto-rotation cron thread to stop
     if let Some(tx) = auto_rotation_shutdown_tx {
+        let _ = tx.send(());
+    }
+    // Signal the expiry alert cron thread to stop
+    if let Some(tx) = expiry_alert_shutdown_tx {
         let _ = tx.send(());
     }
     // Signal the CRL refresh cron thread to stop
@@ -1552,7 +1574,7 @@ pub async fn prepare_kms_server(
             )
             .app_data(ui_session_cookie.clone())
             .app_data(login_as_limiter.clone())
-            .app_data(Data::new(kms_server_for_http.clone())) // Set the shared reference to the `KMS` instance.
+            .app_data(Data::from(kms_server_for_http.clone())) // Set the shared reference to the `KMS` instance.
             // 64 MB — realistic maximum for KMIP payloads including wrapped keys and certificates.
             // The previous 10 GB limit allowed unauthenticated clients to exhaust server RAM (DoS).
             .app_data(PayloadConfig::new(64 * 1024 * 1024))
@@ -1928,8 +1950,8 @@ pub async fn prepare_kms_server(
                 "/kv-secrets{_:.*}",
                 "/hsm-status{_:.*}",
                 "/server-health{_:.*}",
-                "/ssh-certificate{_:.*}",
-                "/ssh-ca{_:.*}",
+                "/support-bundle{_:.*}",
+                "/ssh{_:.*}",
                 "/generate-password{_:.*}",
             ];
             let mut auth_routes = web::scope("/ui")
@@ -2100,6 +2122,7 @@ pub async fn prepare_kms_server(
             .service(get_server_info)
             .service(get_hsm_status)
             .service(cluster::get_cluster_status)
+            .service(support_bundle::get_support_bundle)
             .service(access::get_current_user)
             .service(access::list_owned_objects)
             .service(access::list_access_rights_obtained)
@@ -2193,6 +2216,7 @@ pub(crate) fn create_openssl_acceptor(server_config: &TlsParams) -> KResult<SslA
         #[cfg(feature = "non-fips")]
         p12: server_config.p12.as_ref(),
         cipher_suites: server_config.cipher_suites.as_deref(),
+        groups: server_config.groups.as_deref(),
         server_cert_pem: &server_config.server_cert_pem,
         server_key_pem: &server_config.server_key_pem,
         server_chain_pem: server_config.server_chain_pem.as_deref(),
@@ -2712,7 +2736,7 @@ mod tests {
         let allow_origin_of = async |cors: Cors, request: test::TestRequest| {
             let app = test::init_service(
                 App::new()
-                    .app_data(Data::new(kms.clone()))
+                    .app_data(Data::from(kms.clone()))
                     .service(web::scope("/ms_dke").wrap(cors).service(ms_dke::decrypt)),
             )
             .await;
@@ -2891,7 +2915,7 @@ mod tests {
         let auth = TestAuthStack::new(Some(live_auth_verifier().await)).await;
         let app = test::init_service(
             App::new()
-                .app_data(Data::new(Arc::clone(&auth.kms)))
+                .app_data(Data::from(Arc::clone(&auth.kms)))
                 .app_data(Data::new(test_ui_session_cookie()))
                 .route("/test-login", web::post().to(login))
                 .service(web::scope("/ui").service(wrap_native_auth(
@@ -2974,7 +2998,7 @@ mod tests {
 
         let auth = TestAuthStack::new(Some(live_auth_verifier().await)).await;
         let app = test::init_service(
-            App::new().app_data(Data::new(auth.kms.clone())).service(
+            App::new().app_data(Data::from(auth.kms.clone())).service(
                 kv_scope("/v1/kv", kv::configure_routes, true, &auth.stack())
                     .guard(kv::mount_guard("/v1/kv")),
             ),
@@ -3027,7 +3051,7 @@ mod tests {
             .expect("test KMS");
         let app = test::init_service(
             App::new()
-                .app_data(Data::new(kms))
+                .app_data(Data::from(kms))
                 .service(public_endpoints(&["http://ui.example".to_owned()])),
         )
         .await;
@@ -3103,7 +3127,7 @@ mod tests {
         let auth = TestAuthStack::new(None).await;
         let app = test::init_service(
             App::new()
-                .app_data(Data::new(auth.kms.clone()))
+                .app_data(Data::from(auth.kms.clone()))
                 .app_data(Data::new(test_ui_session_cookie()))
                 .route("/login", web::post().to(login))
                 .service(

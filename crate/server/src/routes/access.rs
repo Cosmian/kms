@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use actix_web::{
     HttpRequest, get, post,
     web::{Data, Json, Path},
@@ -30,7 +28,7 @@ use crate::{
 #[get("/me")]
 pub(crate) async fn get_current_user(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<CurrentUserResponse>> {
     let user = kms.get_user(&req);
     info!(user = user.as_str(), "GET /me {user}");
@@ -49,7 +47,7 @@ pub(crate) struct CurrentUserResponse {
 #[get("/access/owned")]
 pub(crate) async fn list_owned_objects(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<Vec<ObjectOwnedResponse>>> {
     let span = tracing::span!(tracing::Level::ERROR, "list_owned_objects");
     let _enter = span.enter();
@@ -67,7 +65,7 @@ pub(crate) async fn list_owned_objects(
 #[get("/access/obtained")]
 pub(crate) async fn list_access_rights_obtained(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<Vec<AccessRightsObtainedResponse>>> {
     let span = tracing::span!(tracing::Level::ERROR, "list_access_rights_obtained");
     let _enter = span.enter();
@@ -85,7 +83,7 @@ pub(crate) async fn list_access_rights_obtained(
 pub(crate) async fn list_accesses(
     req: HttpRequest,
     object_id: Path<(String,)>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<Vec<UserAccessResponse>>> {
     let span = tracing::span!(tracing::Level::ERROR, "list_accesses");
     let _enter = span.enter();
@@ -104,7 +102,7 @@ pub(crate) async fn list_accesses(
 pub(crate) async fn grant_access(
     req: HttpRequest,
     access: Json<Access>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<SuccessResponse>> {
     let span = tracing::span!(tracing::Level::ERROR, "grant_access");
     let _enter = span.enter();
@@ -130,7 +128,7 @@ pub(crate) async fn grant_access(
 pub(crate) async fn revoke_access(
     req: HttpRequest,
     access: Json<Access>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<SuccessResponse>> {
     let span = tracing::span!(tracing::Level::ERROR, "revoke_access");
     let _enter = span.enter();
@@ -155,7 +153,7 @@ pub(crate) async fn revoke_access(
 #[get("/access/create")]
 pub(crate) async fn get_create_access(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<CreatePermissionResponse>> {
     let span = tracing::span!(tracing::Level::INFO, "get_create_access");
     let _enter = span.enter();
@@ -185,7 +183,7 @@ pub(crate) async fn get_create_access(
 #[get("/access/privileged")]
 pub(crate) async fn get_privileged_access(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<PrivilegedAccessResponse>> {
     let span = tracing::span!(tracing::Level::INFO, "get_privileged_access");
     let _enter = span.enter();
@@ -234,7 +232,7 @@ pub(crate) struct CryptoOfficerStatusResponse {
 #[get("/access/crypto_officer/status")]
 pub(crate) async fn get_crypto_officer_status(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<CryptoOfficerStatusResponse>> {
     let user = kms.get_user(&req);
     info!(user = %user, "GET /access/crypto_officer/status {user}");
@@ -325,7 +323,7 @@ pub(crate) struct DisableCryptoOfficerRequest {
 pub(crate) async fn disable_crypto_officer(
     req: HttpRequest,
     body: Json<DisableCryptoOfficerRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<SuccessResponse>> {
     let user = kms.get_user(&req);
     let target = body.0.target_user.as_deref().map(UserId::from);
@@ -367,7 +365,7 @@ pub(crate) struct CeremonyActivateRequest {
 pub(crate) async fn activate_crypto_officer_ceremony(
     req: HttpRequest,
     body: Json<CeremonyActivateRequest>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<SuccessResponse>> {
     let user = kms.get_user(&req);
     trace_info!(user = %user, "POST /access/crypto_officer/ceremony/activate {user}");

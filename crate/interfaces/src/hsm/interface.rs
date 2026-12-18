@@ -11,8 +11,9 @@ use cosmian_kmip::kmip_2_1::{
 use zeroize::Zeroizing;
 
 use crate::{
-    CryptoAlgorithm, InterfaceError, InterfaceResult, KeyMetadata, KeyType, MacAlgorithm,
-    MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata, crypto_oracle::EncryptedContent,
+    CryptoAlgorithm, EcdhRewrap, InterfaceError, InterfaceResult, KeyMetadata, KeyType,
+    KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RotationSchedule, RsaOaepRewrap,
+    SigningAlgorithm, SigningKeyMetadata, crypto_oracle::EncryptedContent,
 };
 
 /// Supported key algorithms
@@ -26,6 +27,9 @@ pub enum HsmKeypairAlgorithm {
     RSA,
     /// FIPS-approved NIST elliptic curve selected by `key_length_in_bits`.
     EC,
+    /// FIPS-approved NIST elliptic curve selected by `key_length_in_bits`, for ECDH key agreement
+    /// only (KMIP `ECDH`): the private key gets `CKA_DERIVE` instead of `CKA_SIGN`.
+    Ecdh,
     /// secp256k1 (`CKM_EC_KEY_PAIR_GEN`) for non-FIPS ECDSA signing.
     #[cfg(feature = "non-fips")]
     Secp256k1,
@@ -470,6 +474,53 @@ pub trait HSM: Send + Sync {
         ))
     }
 
+    /// Wrap the secret key `key_id` under the key `wrapping_key_id`, both on `slot_id`, by
+    /// `C_WrapKey` with the mechanism `algorithm`. The HSM enforces `CKA_EXTRACTABLE`,
+    /// `CKA_WRAP_WITH_TRUSTED` and `CKA_WRAP`; a non-extractable key gives
+    /// [`InterfaceError::Sensitive`], a `wrapping_key_id` absent from the slot
+    /// [`InterfaceError::ItemNotFound`].
+    async fn wrap_key(
+        &self,
+        _slot_id: usize,
+        _wrapping_key_id: &[u8],
+        _key_id: &[u8],
+        _algorithm: KeyWrapAlgorithm,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "wrapping a key with C_WrapKey is not supported".to_owned(),
+        ))
+    }
+
+    /// Derive `T_s` from the EC private key `ec_key_id` and `request.encapsulated_point`, derive a
+    /// second AES-256 key from the same key and `request.peer_point` (`CKM_ECDH1_DERIVE` with
+    /// `CKD_SHA256_KDF`), then `C_WrapKey` (`CKM_AES_KEY_WRAP`, RFC 3394) `T_s` under it, all on
+    /// `slot_id`. See [`crate::CryptoOracle::rewrap_under_ecdh`].
+    async fn rewrap_under_ecdh(
+        &self,
+        _slot_id: usize,
+        _ec_key_id: &[u8],
+        _request: EcdhRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "re-wrapping under an ECDH key is not supported".to_owned(),
+        ))
+    }
+
+    /// `C_UnwrapKey` (RSA-OAEP) of `request.wrapped` under `rsa_key_id`, then `C_WrapKey` of the
+    /// result under the key derived by ECDH from `ec_key_id` and `request.peer_point`, all on
+    /// `slot_id`. See [`crate::CryptoOracle::rewrap_rsa_oaep_under_ecdh`].
+    async fn rewrap_rsa_oaep_under_ecdh(
+        &self,
+        _slot_id: usize,
+        _rsa_key_id: &[u8],
+        _ec_key_id: &[u8],
+        _request: RsaOaepRewrap<'_>,
+    ) -> InterfaceResult<Vec<u8>> {
+        Err(InterfaceError::Default(
+            "re-wrapping an RSA-OAEP block under an ECDH key is not supported".to_owned(),
+        ))
+    }
+
     /// Get the type of the key.
     /// This should be a single call to the HSM.
     /// # Arguments
@@ -639,26 +690,37 @@ pub trait HSM: Send + Sync {
     /// can return an error; callers may choose to ignore such errors.
     async fn seed_random(&self, slot_id: usize, seed: &[u8]) -> InterfaceResult<()>;
 
-    /// Set `CKA_START_DATE` and `CKA_END_DATE` on a key object.
+    /// Write the KMIP validity period of a key into `CKA_START_DATE` (Activation Date) and
+    /// `CKA_END_DATE` (Deactivation Date).
     ///
-    /// These PKCS#11 attributes are used to track rotation scheduling:
-    /// - `start_date` — when the current rotation interval began.
-    /// - `end_date` — when the key is due for rotation.
-    ///
-    /// Passing `None` for either date clears that attribute (sets to empty `CK_DATE`).
+    /// Only the `Some` dates are written; an attribute is never cleared (KMIP forbids deleting
+    /// either date). Fails when [`HSM::supports_key_dates`] is `false`.
     ///
     /// # Arguments
     /// * `slot_id` - the slot ID of the HSM
     /// * `key_id` - the ID of the key
-    /// * `start_date` - optional start date
-    /// * `end_date` - optional end date
-    async fn set_key_dates(
+    /// * `start` - Activation Date, whole UTC day
+    /// * `end` - Deactivation Date, whole UTC day
+    async fn set_key_validity_dates(
         &self,
         slot_id: usize,
         key_id: &[u8],
-        start_date: Option<time::Date>,
-        end_date: Option<time::Date>,
+        start: Option<time::Date>,
+        end: Option<time::Date>,
     ) -> InterfaceResult<()>;
+
+    /// Persist the KMS auto-rotation schedule of a key in its tagged `CKA_LABEL`.
+    ///
+    /// Works on every HSM, including those that cannot store `CKA_START_DATE`/`CKA_END_DATE`.
+    async fn set_key_rotation_schedule(
+        &self,
+        slot_id: usize,
+        key_id: &[u8],
+        schedule: RotationSchedule,
+    ) -> InterfaceResult<()>;
+
+    /// Whether the HSM can store `CKA_START_DATE`/`CKA_END_DATE` on keys.
+    fn supports_key_dates(&self) -> bool;
 
     /// Set `CKA_LABEL` on a key object.
     ///
@@ -832,14 +894,27 @@ mod tests {
             Err(InterfaceError::NotSupported("stub".to_owned()))
         }
 
-        async fn set_key_dates(
+        async fn set_key_validity_dates(
             &self,
             _slot_id: usize,
             _key_id: &[u8],
-            _start_date: Option<time::Date>,
-            _end_date: Option<time::Date>,
+            _start: Option<time::Date>,
+            _end: Option<time::Date>,
         ) -> InterfaceResult<()> {
-            Err(InterfaceError::NotSupported("stub".to_owned()))
+            Ok(())
+        }
+
+        async fn set_key_rotation_schedule(
+            &self,
+            _slot_id: usize,
+            _key_id: &[u8],
+            _schedule: RotationSchedule,
+        ) -> InterfaceResult<()> {
+            Ok(())
+        }
+
+        fn supports_key_dates(&self) -> bool {
+            false
         }
 
         async fn set_key_label(

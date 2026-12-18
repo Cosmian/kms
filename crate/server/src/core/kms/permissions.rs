@@ -50,7 +50,7 @@ impl KMS {
         }
         UserId::try_new(user_id.as_str())
             .map(Some)
-            .map_err(KmsError::InvalidRequest)
+            .map_err(|e| KmsError::InvalidRequest(e.to_string()))
     }
 
     /// Grant access to a user (identified by `access.userid`)
@@ -106,8 +106,8 @@ impl KMS {
                 }
             }
 
-            let grant_user_id =
-                UserId::try_new(access.user_id.as_str()).map_err(KmsError::InvalidRequest)?;
+            let grant_user_id = UserId::try_new(access.user_id.as_str())
+                .map_err(|e| KmsError::InvalidRequest(e.to_string()))?;
             self.database
                 .grant_operations(
                     uid,
@@ -159,8 +159,8 @@ impl KMS {
                 ))
             }
 
-            let revoke_user_id =
-                UserId::try_new(access.user_id.as_str()).map_err(KmsError::InvalidRequest)?;
+            let revoke_user_id = UserId::try_new(access.user_id.as_str())
+                .map_err(|e| KmsError::InvalidRequest(e.to_string()))?;
             self.database
                 .remove_operations(
                     uid,

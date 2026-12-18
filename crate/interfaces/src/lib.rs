@@ -7,22 +7,23 @@ mod user_id;
 
 pub use cosmian_kmip::kmip_0::kmip_types::HashingAlgorithm;
 pub use crypto_oracle::{
-    CryptoAlgorithm, CryptoOracle, EncryptedContent, EncryptionKeyMetadata, KeyMetadata,
-    KeyUsageFlags, MacAlgorithm, MacKeyMetadata, SigningAlgorithm, SigningKeyMetadata,
+    CryptoAlgorithm, CryptoOracle, EcdhRewrap, EncryptedContent, EncryptionKeyMetadata,
+    KeyMetadata, KeyUsageFlags, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RotationSchedule,
+    RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata,
 };
 pub use error::{InterfaceError, InterfaceResult};
 pub use hsm::{
-    EcCurve, EcPrivateKeyMaterial, EcPublicKeyMaterial, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
-    HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, HsmStore, KeyMaterial, RsaPrivateKeyMaterial,
-    RsaPublicKeyMaterial,
+    EcCurve, EcPrivateKeyMaterial, EcPublicKeyMaterial, HSM, HSM_ACTIVATION_CLOCK_SKEW,
+    HsmKeyAlgorithm, HsmKeyPairIds, HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, HsmStore,
+    KeyMaterial, RsaPrivateKeyMaterial, RsaPublicKeyMaterial,
 };
 pub use object_handle::{HsmUidParts, ObjectHandle};
 pub use stores::{
     AtomicOperation, AuditSink, ChainHead, DestroyedFilter, FindOptions, GCM_MAX_INVOCATIONS,
     KeyInventoryBucket, ObjectWithMetadata, ObjectsStore, PermissionsStore, SealReason,
-    WriteOutcome,
+    WriteOutcome, extract_serial_hex_from_object,
 };
-pub use user_id::UserId;
+pub use user_id::{EmptyUserId, UserId};
 
 /// Number of seconds in one day — the finest granularity PKCS#11 `CK_DATE` can represent.
 pub const SECS_PER_DAY: i64 = 24 * 3600;

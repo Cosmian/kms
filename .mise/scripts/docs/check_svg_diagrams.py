@@ -100,6 +100,46 @@ def check_svg(path: Path) -> list[str]:
     ]
     if 'life' in used:
         errors += check_step_badges(root, css)
+    errors += check_shifted_text(root)
+    return errors
+
+
+SHIFT_CLEARANCE_PX = 10.0
+
+
+def check_shifted_text(root: ET.Element) -> list[str]:
+    """A line carrying a subscript or exponent (a `<tspan dy>` without `x`, or `baseline-shift`) needs room below its baseline:
+    a subscript drops about 7 px with its descender (diagrams.instructions.md, Typography).
+    """
+    rects = [
+        tuple(float(r.get(k, 0)) for k in ('x', 'y', 'width', 'height'))
+        for r in root.iter(f"{SVG_NS}rect")
+        if 'zone' not in r.get('class', '').split()
+        and r.get('width')
+        and r.get('height')
+    ]
+    errors = []
+    for text in root.iter(f"{SVG_NS}text"):
+        if not any(
+            t.get('baseline-shift') or (t.get('dy') and not t.get('x')) for t in text
+        ):
+            continue
+        try:
+            tx, ty = float(text.get('x', 0)), float(text.get('y', 0))
+        except ValueError:
+            continue
+        inside = [
+            r for r in rects if r[0] <= tx <= r[0] + r[2] and r[1] <= ty <= r[1] + r[3]
+        ]
+        if not inside:
+            continue
+        x, y, w, h = min(inside, key=lambda r: r[2] * r[3])
+        if y + h - ty < SHIFT_CLEARANCE_PX:
+            label = ''.join(text.itertext()).strip()[:40]
+            errors.append(
+                f"subscript line '{label}' has {y + h - ty:g} px below its baseline, "
+                f"needs {SHIFT_CLEARANCE_PX:g}"
+            )
     return errors
 
 

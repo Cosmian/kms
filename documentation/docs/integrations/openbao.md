@@ -95,7 +95,7 @@ These checks apply to the non-FIPS variant. In the FIPS variant the test instead
 
 ## Part 2 — Use the KMS as a KV v2 secret store
 
-Here the KMS **is** the secret store. `bao` and Vault clients read and write secrets on the KMS KV v2 API, and the secrets are stored as KMIP `SecretData` objects, with KMIP access rights. No secret is stored in an OpenBao server. The supported operations, mount and access-right rules are described in [Vault-compatible KV Secret Store](../configuration/secret_backends.md#vault-compatible-kv-secret-store). Partial updates (`kv patch`) and version-targeted delete/undelete/destroy are not implemented. To publish credentials rotated outside the KMS to this store, see [SSH certificates and external secret rotation](ssh_certificates_and_secret_rotation.md#rotate-an-external-credential-and-publish-it-to-kv).
+Here the KMS **is** the secret store. `bao` and Vault clients read and write secrets on the KMS KV v2 API, and the secrets are stored as KMIP `SecretData` objects, with KMIP access rights. No secret is stored in an OpenBao server. The supported operations, mount and access-right rules are described in [Vault-compatible KV Secret Store](../configuration/secret_backends.md#vault-compatible-kv-secret-store). Partial updates (`kv patch`) and version-targeted delete/undelete/destroy are not implemented. To publish credentials rotated outside the KMS to this store, see [External secret rotation](external_secret_rotation.md#rotate-an-external-credential-and-publish-it-to-kv).
 
 Enable the store in the KMS configuration:
 

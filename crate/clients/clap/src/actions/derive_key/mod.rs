@@ -20,7 +20,7 @@ use cosmian_kms_client::{
 use zeroize::Zeroizing;
 
 use crate::{
-    actions::{console, mac::CHashingAlgorithm},
+    actions::{console, mac::CHashingAlgorithm, shared::utils::parse_hex_string},
     error::{KmsCliError, result::KmsCliResult},
 };
 
@@ -75,7 +75,7 @@ pub struct DeriveKeyAction {
     /// Salt for key derivation (in hex format).
     /// Required unless --x25519 is used
     #[clap(long , short = 's',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e)))]
+        value_parser = parse_hex_string)]
     pub salt: Option<String>,
 
     /// Number of iterations for PBKDF2 derivation
@@ -84,7 +84,7 @@ pub struct DeriveKeyAction {
 
     /// Initialization vector for derivation (in hex format)
     #[clap(long , short = 'v',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e)))]
+        value_parser = parse_hex_string)]
     pub initialization_vector: Option<String>,
 
     /// Digest algorithm for derivation
@@ -95,7 +95,7 @@ pub struct DeriveKeyAction {
     /// Two calls with the same base key, salt, and info produce the same
     /// derived key. Defaults to empty (RFC 5869 permits an empty info).
     #[clap(long , short = 'n',
-        value_parser = |s: &str| hex::decode(s).map(|_| s.to_string()).map_err(|e| format!("Invalid hex format: {}", e)))]
+        value_parser = parse_hex_string)]
     pub info: Option<String>,
 
     /// The algorithm

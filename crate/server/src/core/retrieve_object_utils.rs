@@ -12,11 +12,24 @@ use cosmian_logger::{trace, warn};
 use time::OffsetDateTime;
 
 use crate::{
+    config::HsmInstanceParams,
     core::{KMS, uid_utils::ObjectHandle},
     error::KmsError,
     middlewares::UserId,
     result::KResult,
 };
+
+/// Whether `user` administers the HSM instance routed by `prefix`. Administration never carries
+/// over to another instance: the admin lists are per instance.
+pub(crate) fn is_hsm_admin_of(
+    hsm_instances: &[HsmInstanceParams],
+    prefix: &str,
+    user: &str,
+) -> bool {
+    hsm_instances
+        .iter()
+        .any(|inst| inst.prefix == prefix && inst.admin.iter().any(|a| a == "*" || a == user))
+}
 
 /// Retrieve a single object for a given operation type
 /// or the Get operation if not found.
@@ -215,9 +228,23 @@ fn due_lifecycle_transition(owm: &ObjectWithMetadata, state: State) -> KResult<O
     let date = |get: fn(&Attributes) -> Option<OffsetDateTime>| {
         get(owm.attributes()).or_else(|| owm.object().attributes().ok().and_then(get))
     };
+    lifecycle_transition(
+        state,
+        date(|a| a.activation_date),
+        date(|a| a.deactivation_date),
+    )
+}
+
+/// [`due_lifecycle_transition`] from the dates alone, for callers that only hold attributes
+/// (Locate). `Active` and `PreActive` are the only states with a time-based transition.
+pub(crate) fn lifecycle_transition(
+    state: State,
+    activation_date: Option<OffsetDateTime>,
+    deactivation_date: Option<OffsetDateTime>,
+) -> KResult<Option<State>> {
     let (activation, deactivation) = match state {
-        State::PreActive => (date(|a| a.activation_date), date(|a| a.deactivation_date)),
-        State::Active => (None, date(|a| a.deactivation_date)),
+        State::PreActive => (activation_date, deactivation_date),
+        State::Active => (None, deactivation_date),
         _ => return Ok(None),
     };
     if activation.is_none() && deactivation.is_none() {
@@ -269,16 +296,11 @@ pub(crate) async fn user_has_permission(
         return Ok(true);
     }
 
-    // HSM keys: admins have full access to all keys in their HSM instance(s).
-    if ObjectHandle::from(id).is_hsm() {
-        let is_hsm_admin = kms
-            .params
-            .hsm_instances
-            .iter()
-            .any(|inst| inst.admin.iter().any(|a| a == "*" || a == user));
-        if is_hsm_admin {
-            return Ok(true);
-        }
+    // HSM keys: admins have full access to all keys of their own HSM instance(s) only.
+    if let Some(prefix) = ObjectHandle::from(id).hsm_prefix()
+        && is_hsm_admin_of(&kms.params.hsm_instances, prefix, user)
+    {
+        return Ok(true);
     }
 
     let permissions = kms
@@ -332,10 +354,10 @@ mod tests {
     };
     use time::Duration;
 
-    use super::retrieve_object_for_operation;
+    use super::{is_hsm_admin_of, retrieve_object_for_operation};
     use crate::{
-        core::uid_utils::ObjectHandle, error::KmsError, middlewares::UserId, result::KResult,
-        tests::test_utils::test_kms,
+        config::HsmInstanceParams, core::uid_utils::ObjectHandle, error::KmsError,
+        middlewares::UserId, result::KResult, tests::test_utils::test_kms,
     };
 
     /// A time-based transition persisted during retrieval bumps the stored version: the
@@ -474,5 +496,26 @@ mod tests {
         assert_ne!(stored.attributes().rotate_interval, Some(42));
         assert_eq!(stored.version(), Some(version + 1));
         Ok(())
+    }
+
+    #[test]
+    fn hsm_admin_is_scoped_to_its_own_instance() {
+        let instance = |prefix: &str, admin: &str| HsmInstanceParams {
+            model: "m".to_owned(),
+            admin: vec![admin.to_owned()],
+            slot_passwords: std::collections::HashMap::new(),
+            prefix: prefix.to_owned(),
+        };
+        let instances = [
+            instance("hsm::a", "alice"),
+            instance("hsm::b", "carol"),
+            instance("hsm::w", "*"),
+        ];
+        assert!(is_hsm_admin_of(&instances, "hsm::a", "alice"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::b", "alice"));
+        assert!(is_hsm_admin_of(&instances, "hsm::w", "anyone"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::a", "carol"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::a", "bob"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::c", "alice"));
     }
 }

@@ -12,6 +12,7 @@ use cosmian_kmip::{
         extra::tagging::{SYSTEM_TAG_CERTIFICATE, SYSTEM_TAG_CERTIFICATE_SERIAL_PREFIX},
         kmip_attributes::Attributes,
         kmip_objects::{Object, ObjectType},
+        kmip_types::RotateName,
     },
 };
 use cosmian_kms_crypto::{
@@ -25,6 +26,7 @@ use cosmian_kms_interfaces::{
 use cosmian_logger::{debug, error, trace, warn};
 use cosmian_sse_memories::{ADDRESS_LENGTH, Address, RedisMemory};
 use redis::{Script, aio::ConnectionManager};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
@@ -61,6 +63,25 @@ if total > tonumber(ARGV[2]) then return false end
 redis.call('SET', KEYS[1], total)
 return total
 ";
+
+/// JSON form of a ceremony record in Redis. The field order is the serialized order: it is
+/// persisted, so it must not change.
+#[derive(Serialize, Deserialize)]
+struct CeremonyRecord {
+    sealed: Option<String>,
+    revoked_at: Option<String>,
+    revoked_by: Option<String>,
+}
+
+/// JSON form of a CRL record in Redis. The field order is the serialized order: it is
+/// persisted, so it must not change.
+#[derive(Serialize, Deserialize)]
+struct CrlRecord {
+    crl_der: Option<Vec<u8>>,
+    crl_number: Option<u64>,
+    generated_at: Option<String>,
+    next_update: Option<String>,
+}
 
 static RESERVE_GCM_INVOCATIONS_SCRIPT: LazyLock<Script> =
     LazyLock::new(|| Script::new(RESERVE_GCM_INVOCATIONS_LUA));
@@ -231,6 +252,8 @@ pub(crate) struct RedisWithFindex {
     /// Key inventory and deactivation dates from the last full scan, refreshed
     /// by `reconcile_counts`; `None` until the first scan.
     key_scan: Arc<tokio::sync::RwLock<Option<KeyScan>>>,
+    /// Active startup migration lease token, fencing `DbParameters` writes while held.
+    pub(crate) migration_lock_token: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 /// How a `UidState`'s physical write must be guarded.
@@ -359,6 +382,17 @@ fn has_all_keywords<'a>(
     keywords.into_iter().all(|keyword| stored.contains(keyword))
 }
 
+/// `true` if the stored object satisfies a type-only `Rotate Name` filter (KMIP 2.1 §6.1.28):
+/// it has a rotate name of that type, whatever its value. A type-only filter has no index
+/// keyword, so it is checked on the stored object.
+fn has_rotate_name_of_type(object: &RedisDbObject, filter: &RotateName) -> bool {
+    object
+        .attributes
+        .as_ref()
+        .and_then(|attributes| attributes.rotate_name.as_ref())
+        .is_some_and(|stored| stored.rotate_name_type == filter.rotate_name_type)
+}
+
 impl RedisWithFindex {
     /// Run a full key scan and replace the cached snapshot with it.
     async fn refresh_key_scan(&self) -> DbResult<KeyScan> {
@@ -434,13 +468,14 @@ impl RedisWithFindex {
             ceremony_derivation_key,
             ceremony_active_cos_key,
             key_scan: Arc::new(tokio::sync::RwLock::new(None)),
+            migration_lock_token: Arc::new(std::sync::Mutex::new(None)),
         };
 
         let applied = redis_with_findex.bootstrap(clear_database, target).await?;
         Ok((redis_with_findex, applied))
     }
 
-    /// Delete AES-GCM invocation counters whose object no longer exists.
+    /// Delete AES-GCM invocation counters whose object no longer exists (HSM keys excepted).
     ///
     /// An older KMS deletes keys without deleting their counters; a reused UID
     /// would otherwise inherit the stale count.
@@ -463,6 +498,10 @@ impl RedisWithFindex {
                 let uid = key
                     .strip_prefix(GCM_INVOCATIONS_KEY_PREFIX)
                     .unwrap_or(key.as_str());
+                // an HSM key has no object row: its counter stays
+                if uid.starts_with("hsm::") {
+                    continue;
+                }
                 let exists: u64 = redis::cmd("EXISTS")
                     .arg(ObjectsDB::object_key(uid))
                     .query_async(&mut self.mgr.clone())
@@ -1051,13 +1090,12 @@ impl RedisWithFindex {
         redis_key: &str,
         sealed_record: &str,
     ) -> InterfaceResult<()> {
-        let json = serde_json::json!({
-            "sealed": sealed_record,
-            "revoked_at": null,
-            "revoked_by": null,
-        });
-        let value = serde_json::to_string(&json)
-            .map_err(|e| InterfaceError::Default(format!("Failed to serialize ceremony: {e}")))?;
+        let value = serde_json::to_string(&CeremonyRecord {
+            sealed: Some(sealed_record.to_owned()),
+            revoked_at: None,
+            revoked_by: None,
+        })
+        .map_err(|e| InterfaceError::Default(format!("Failed to serialize ceremony: {e}")))?;
         redis::cmd("SET")
             .arg(redis_key)
             .arg(value)
@@ -1077,14 +1115,14 @@ impl RedisWithFindex {
         match raw {
             None => Ok(None),
             Some(json_str) => {
-                let v: serde_json::Value = serde_json::from_str(&json_str).map_err(|e| {
+                let record: CeremonyRecord = serde_json::from_str(&json_str).map_err(|e| {
                     InterfaceError::Default(format!("Failed to parse ceremony record: {e}"))
                 })?;
                 // If revoked_at is set, treat as non-existent (revoked).
-                if v.get("revoked_at").and_then(|v| v.as_str()).is_some() {
+                if record.revoked_at.is_some() {
                     return Ok(None);
                 }
-                Ok(v.get("sealed").and_then(|s| s.as_str()).map(String::from))
+                Ok(record.sealed)
             }
         }
     }
@@ -1101,26 +1139,15 @@ impl RedisWithFindex {
             .await
             .map_err(|e| InterfaceError::Default(format!("Failed to read ceremony: {e}")))?;
         if let Some(json_str) = raw {
-            let mut v: serde_json::Value = serde_json::from_str(&json_str).map_err(|e| {
+            let mut record: CeremonyRecord = serde_json::from_str(&json_str).map_err(|e| {
                 InterfaceError::Default(format!("Failed to parse ceremony record: {e}"))
             })?;
-            if let Some(obj) = v.as_object_mut() {
-                obj.insert(
-                    "revoked_at".to_owned(),
-                    serde_json::Value::String("revoked".to_owned()),
-                );
-                obj.insert(
-                    "revoked_by".to_owned(),
-                    serde_json::Value::String(revoked_by.to_owned()),
-                );
-                // Erase the sealed record: a revoked ceremony must not be revivable by
-                // clearing `revoked_at`.
-                obj.insert(
-                    "sealed".to_owned(),
-                    serde_json::Value::String(String::new()),
-                );
-            }
-            let updated = serde_json::to_string(&v).map_err(|e| {
+            record.revoked_at = Some("revoked".to_owned());
+            record.revoked_by = Some(revoked_by.to_owned());
+            // Erase the sealed record: a revoked ceremony must not be revivable by
+            // clearing `revoked_at`.
+            record.sealed = Some(String::new());
+            let updated = serde_json::to_string(&record).map_err(|e| {
                 InterfaceError::Default(format!("Failed to serialize ceremony record: {e}"))
             })?;
             redis::cmd("SET")
@@ -1312,6 +1339,14 @@ impl ObjectsStore for RedisWithFindex {
         user_must_be_owner: bool,
         vendor_id: &str,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        // A type-only rotate-name filter adds no keyword: it narrows the keyword matches below.
+        // Redis-findex cannot enumerate "every object with a rotate name" without scanning the
+        // store, which a non-administrator Locate must not trigger, so such a filter returns
+        // nothing unless combined with another indexed attribute.
+        // The type is checked on the stored object for every rotate-name filter (the keyword
+        // carries the value only), so a `URI` filter never matches a stored text name.
+        let rotate_name_filter =
+            researched_attributes.and_then(|attributes| attributes.rotate_name.as_ref());
         let mut keywords = {
             researched_attributes.map_or_else(HashSet::new, |attributes| {
                 let tags = attributes.get_tags(vendor_id);
@@ -1379,6 +1414,8 @@ impl ObjectsStore for RedisWithFindex {
             .into_iter()
             .filter(|(uid, redis_db_object)| {
                 has_all_keywords(redis_db_object, &keywords)
+                    && rotate_name_filter
+                        .is_none_or(|filter| has_rotate_name_of_type(redis_db_object, filter))
                     && state.is_none_or(|state| redis_db_object.state == state)
                     && (if redis_db_object.owner == *user {
                         true
@@ -1460,6 +1497,19 @@ impl ObjectsStore for RedisWithFindex {
                             if !found {
                                 return false;
                             }
+                        }
+                    }
+
+                    // Filter by rotate_name if specified.
+                    if let Some(required_rotate_name) = &attrs.rotate_name {
+                        let matches = if required_rotate_name.value().is_some() {
+                            obj.attributes.as_ref().and_then(|a| a.rotate_name.as_ref())
+                                == Some(required_rotate_name)
+                        } else {
+                            has_rotate_name_of_type(obj, required_rotate_name)
+                        };
+                        if !matches {
+                            return false;
                         }
                     }
                 }
@@ -1849,15 +1899,13 @@ impl PermissionsStore for RedisWithFindex {
     ) -> InterfaceResult<()> {
         // Store as a JSON blob keyed by "crl:<issuer_id>".
         let key = format!("crl:{issuer_id}");
-        let json = serde_json::json!({
-            "crl_der": crl_der,
-            "crl_number": crl_number,
-            "generated_at": generated_at,
-            "next_update": next_update,
-        });
-        let value = serde_json::to_string(&json).map_err(|e| {
-            InterfaceError::Default(format!("Failed to serialize CRL for Redis: {e}"))
-        })?;
+        let value = serde_json::to_string(&CrlRecord {
+            crl_der: Some(crl_der.to_vec()),
+            crl_number: Some(crl_number),
+            generated_at: Some(generated_at.to_owned()),
+            next_update: Some(next_update.to_owned()),
+        })
+        .map_err(|e| InterfaceError::Default(format!("Failed to serialize CRL for Redis: {e}")))?;
         redis::cmd("SET")
             .arg(&key)
             .arg(value)
@@ -1877,16 +1925,9 @@ impl PermissionsStore for RedisWithFindex {
         let Some(json_str) = raw else {
             return Ok(None);
         };
-        let v: serde_json::Value = serde_json::from_str(&json_str)
+        let record: CrlRecord = serde_json::from_str(&json_str)
             .map_err(|e| InterfaceError::Default(format!("Failed to parse CRL from Redis: {e}")))?;
-        let der = v
-            .get("crl_der")
-            .and_then(|v| serde_json::from_value::<Vec<u8>>(v.clone()).ok());
-        let generated_at = v
-            .get("generated_at")
-            .and_then(|s| s.as_str())
-            .map(String::from);
-        match (der, generated_at) {
+        match (record.crl_der, record.generated_at) {
             (Some(der), Some(generated_at)) => Ok(Some((der, generated_at))),
             _ => Ok(None),
         }
@@ -1914,14 +1955,10 @@ impl PermissionsStore for RedisWithFindex {
             let Some(json_str) = raw else {
                 continue;
             };
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(&json_str) else {
+            let Ok(record) = serde_json::from_str::<CrlRecord>(&json_str) else {
                 continue;
             };
-            let Some(next_update) = v
-                .get("next_update")
-                .and_then(|s| s.as_str())
-                .map(String::from)
-            else {
+            let Some(next_update) = record.next_update else {
                 continue;
             };
             // Strip the "crl:" prefix to get the issuer_id.
@@ -1956,10 +1993,10 @@ impl PermissionsStore for RedisWithFindex {
             let Some(json_str) = raw else {
                 continue;
             };
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(&json_str) else {
+            let Ok(record) = serde_json::from_str::<CrlRecord>(&json_str) else {
                 continue;
             };
-            let Some(n) = v.get("crl_number").and_then(serde_json::Value::as_u64) else {
+            let Some(n) = record.crl_number else {
                 continue;
             };
             max_number = Some(max_number.map_or(n, |prev| prev.max(n)));
@@ -2316,5 +2353,65 @@ pub(crate) mod tests {
         assert_eq!(res.len(), 2);
         assert!(res.contains(&IndexedValue::from(b"3".as_slice())));
         assert!(res.contains(&IndexedValue::from(b"4".as_slice())));
+    }
+
+    /// The Redis ceremony and CRL records are persisted JSON: the typed records must serialize
+    /// to exactly the bytes of the `serde_json::json!` objects they replaced, and read them
+    /// back.
+    #[test]
+    fn test_redis_record_json_is_unchanged() {
+        use super::{CeremonyRecord, CrlRecord};
+
+        let sealed = serde_json::to_string(&CeremonyRecord {
+            sealed: Some("c2VhbGVk".to_owned()),
+            revoked_at: None,
+            revoked_by: None,
+        })
+        .expect("serialize ceremony");
+        assert_eq!(
+            sealed,
+            serde_json::json!({"sealed": "c2VhbGVk", "revoked_at": null, "revoked_by": null})
+                .to_string()
+        );
+        assert_eq!(
+            sealed,
+            r#"{"sealed":"c2VhbGVk","revoked_at":null,"revoked_by":null}"#
+        );
+        let mut record: CeremonyRecord = serde_json::from_str(&sealed).expect("parse ceremony");
+        assert_eq!(record.sealed.as_deref(), Some("c2VhbGVk"));
+        assert!(record.revoked_at.is_none());
+        record.revoked_at = Some("revoked".to_owned());
+        record.revoked_by = Some("admin".to_owned());
+        record.sealed = Some(String::new());
+        assert_eq!(
+            serde_json::to_string(&record).expect("serialize revoked ceremony"),
+            r#"{"sealed":"","revoked_at":"revoked","revoked_by":"admin"}"#
+        );
+
+        let crl_der: &[u8] = &[0, 1, 255];
+        let crl = serde_json::to_string(&CrlRecord {
+            crl_der: Some(crl_der.to_vec()),
+            crl_number: Some(7),
+            generated_at: Some("2026-01-01T00:00:00Z".to_owned()),
+            next_update: Some("2026-01-02T00:00:00Z".to_owned()),
+        })
+        .expect("serialize crl");
+        assert_eq!(
+            crl,
+            serde_json::json!({
+                "crl_der": crl_der,
+                "crl_number": 7_u64,
+                "generated_at": "2026-01-01T00:00:00Z",
+                "next_update": "2026-01-02T00:00:00Z",
+            })
+            .to_string()
+        );
+        assert_eq!(
+            crl,
+            r#"{"crl_der":[0,1,255],"crl_number":7,"generated_at":"2026-01-01T00:00:00Z","next_update":"2026-01-02T00:00:00Z"}"#
+        );
+        let crl: CrlRecord = serde_json::from_str(&crl).expect("parse crl");
+        assert_eq!(crl.crl_der.as_deref(), Some(crl_der));
+        assert_eq!(crl.crl_number, Some(7));
     }
 }

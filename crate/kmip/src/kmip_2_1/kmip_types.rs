@@ -9,10 +9,7 @@ use std::{
 
 use kmip_derive::{KmipEnumDeserialize, KmipEnumSerialize, kmip_enum};
 use num_bigint_dig::BigInt;
-use serde::{
-    Deserialize, Serialize,
-    de::{self, Visitor},
-};
+use serde::{Deserialize, Serialize};
 use strum::Display;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -21,7 +18,7 @@ use crate::{
     error::KmipError,
     kmip_0::kmip_types::{
         BlockCipherMode, DRBGAlgorithm, FIPS186Variation, HashingAlgorithm, KeyRoleType,
-        MaskGenerator, PaddingMethod, RNGAlgorithm,
+        MaskGenerator, PaddingMethod, RNGAlgorithm, deserialize_u32_mask, serialize_u32_mask,
     },
     kmip_2_1::extra::tagging::VENDOR_ATTR_TAG,
 };
@@ -480,7 +477,7 @@ impl Serialize for ProtectionStorageMasks {
     where
         S: serde::Serializer,
     {
-        serializer.serialize_i32(i32::try_from(self.bits()).map_err(serde::ser::Error::custom)?)
+        serialize_u32_mask(self.bits(), serializer)
     }
 }
 impl<'de> Deserialize<'de> for ProtectionStorageMasks {
@@ -488,52 +485,7 @@ impl<'de> Deserialize<'de> for ProtectionStorageMasks {
     where
         D: serde::Deserializer<'de>,
     {
-        struct ProtectionStorageMasksVisitor;
-
-        impl Visitor<'_> for ProtectionStorageMasksVisitor {
-            type Value = ProtectionStorageMasks;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("struct ProtectionStorageMasks")
-            }
-
-            fn visit_u32<E>(self, v: u32) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(ProtectionStorageMasks(v))
-            }
-
-            // used by the TTLV representation
-            fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(ProtectionStorageMasks(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-
-            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(ProtectionStorageMasks(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-
-            // used by the direct JSON representation
-            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(ProtectionStorageMasks(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-        }
-        deserializer.deserialize_any(ProtectionStorageMasksVisitor)
+        deserialize_u32_mask(deserializer, "ProtectionStorageMasks").map(Self)
     }
 }
 
@@ -578,7 +530,7 @@ impl Serialize for StorageStatusMask {
     where
         S: serde::Serializer,
     {
-        serializer.serialize_i32(i32::try_from(self.bits()).map_err(serde::ser::Error::custom)?)
+        serialize_u32_mask(self.bits(), serializer)
     }
 }
 
@@ -587,52 +539,7 @@ impl<'de> Deserialize<'de> for StorageStatusMask {
     where
         D: serde::Deserializer<'de>,
     {
-        struct StorageStatusMaskVisitor;
-
-        impl Visitor<'_> for StorageStatusMaskVisitor {
-            type Value = StorageStatusMask;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("struct StorageStatusMask")
-            }
-
-            fn visit_u32<E>(self, v: u32) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(StorageStatusMask(v))
-            }
-
-            // used by the TTLV representation
-            fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(StorageStatusMask(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-
-            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(StorageStatusMask(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-
-            // used by the direct JSON representation
-            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(StorageStatusMask(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-        }
-        deserializer.deserialize_any(StorageStatusMaskVisitor)
+        deserialize_u32_mask(deserializer, "StorageStatusMask").map(Self)
     }
 }
 
@@ -2115,6 +2022,189 @@ pub enum NameType {
     URI = 0x2,
 }
 
+/// `RotateNameType` enumeration defines the type of name used to identify a set of rotated
+/// managed objects ([KMIP 2.1], Section 11.51, "Rotate Name Type Enumeration").
+#[kmip_enum]
+#[derive(Default)]
+pub enum RotateNameType {
+    #[default]
+    UninterpretedTextString = 0x1,
+    URI = 0x2,
+}
+
+/// Rotate Name structure used to identify a set of managed objects that have been rotated
+/// ([KMIP 2.1], Section 4.53, "Rotate Name").
+///
+/// As an attribute of a managed object both fields are required (§4.53, Table 135). As a
+/// `Locate` filter "all of the structure fields are not REQUIRED to be specified" (§6.1.28):
+/// a missing `rotate_name_value` (a type-only filter) matches every object whose rotate name has
+/// that type, and a missing `RotateNameType` is read as `UninterpretedTextString`. Write
+/// operations must reject a `RotateName` without a value.
+///
+/// On the KMIP TTLV wire (`!is_human_readable()`), `RotateName` serializes as the standard
+/// `Structure` (`RotateNameValue` and `RotateNameType`) and deserializes both that `Structure`
+/// and legacy `TextString` encodings. In `serde_json` (`is_human_readable()`), a named value
+/// serializes as a flat string so persisted `objects.attributes` JSON rows and `$.RotateName`
+/// SQL indexes stay compatible with N-1 releases until the structured DB migration tracked in
+/// #1650; a type-only filter is never persisted and serializes as a structure.
+#[derive(Clone, Eq, PartialEq, Debug, Hash)]
+pub struct RotateName {
+    /// Human-readable rotate name value (`0x420170`); `None` only in a `Locate` filter.
+    pub rotate_name_value: Option<String>,
+    /// Rotate name type (`0x420171`).
+    pub rotate_name_type: RotateNameType,
+}
+
+impl RotateName {
+    /// Construct a `RotateName` with an explicit [`RotateNameType`].
+    #[must_use]
+    pub fn new(rotate_name_value: impl Into<String>, rotate_name_type: RotateNameType) -> Self {
+        Self {
+            rotate_name_value: Some(rotate_name_value.into()),
+            rotate_name_type,
+        }
+    }
+
+    /// Construct an uninterpreted-text `RotateName` (`RotateNameType::UninterpretedTextString`).
+    #[must_use]
+    pub fn text(value: impl Into<String>) -> Self {
+        Self::new(value, RotateNameType::UninterpretedTextString)
+    }
+
+    /// Construct a `Locate` filter matching every object whose rotate name has this type,
+    /// whatever its value.
+    #[must_use]
+    pub const fn type_only(rotate_name_type: RotateNameType) -> Self {
+        Self {
+            rotate_name_value: None,
+            rotate_name_type,
+        }
+    }
+
+    /// Borrow the rotate name value, `None` for a type-only `Locate` filter.
+    #[must_use]
+    pub fn value(&self) -> Option<&str> {
+        self.rotate_name_value.as_deref()
+    }
+}
+
+impl From<String> for RotateName {
+    fn from(value: String) -> Self {
+        Self::text(value)
+    }
+}
+
+impl From<&str> for RotateName {
+    fn from(value: &str) -> Self {
+        Self::text(value)
+    }
+}
+
+impl Display for RotateName {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(self.value().unwrap_or_default())
+    }
+}
+
+impl Serialize for RotateName {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct as _;
+
+        if serializer.is_human_readable()
+            && let Some(value) = self.value()
+        {
+            return serializer.serialize_str(value);
+        }
+        let mut state = serializer.serialize_struct(
+            "RotateName",
+            1 + usize::from(self.rotate_name_value.is_some()),
+        )?;
+        if let Some(value) = &self.rotate_name_value {
+            state.serialize_field("RotateNameValue", value)?;
+        }
+        state.serialize_field("RotateNameType", &self.rotate_name_type)?;
+        state.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for RotateName {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(field_identifier)]
+        enum Field {
+            RotateNameValue,
+            RotateNameType,
+            #[serde(other)]
+            Ignore,
+        }
+
+        struct RotateNameVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for RotateNameVisitor {
+            type Value = RotateName;
+
+            fn expecting(&self, formatter: &mut Formatter) -> fmt::Result {
+                formatter.write_str("a RotateName structure or string")
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(RotateName::text(v))
+            }
+
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(RotateName::text(v))
+            }
+
+            fn visit_map<M>(self, mut map: M) -> Result<Self::Value, M::Error>
+            where
+                M: serde::de::MapAccess<'de>,
+            {
+                let mut rotate_name_value: Option<String> = None;
+                let mut rotate_name_type: Option<RotateNameType> = None;
+
+                while let Some(field) = map.next_key::<Field>()? {
+                    match field {
+                        Field::RotateNameValue => {
+                            if rotate_name_value.is_some() {
+                                return Err(serde::de::Error::duplicate_field("RotateNameValue"));
+                            }
+                            rotate_name_value = Some(map.next_value()?);
+                        }
+                        Field::RotateNameType => {
+                            if rotate_name_type.is_some() {
+                                return Err(serde::de::Error::duplicate_field("RotateNameType"));
+                            }
+                            rotate_name_type = Some(map.next_value()?);
+                        }
+                        Field::Ignore => {
+                            let _: serde::de::IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+
+                Ok(RotateName {
+                    rotate_name_value,
+                    rotate_name_type: rotate_name_type.unwrap_or_default(),
+                })
+            }
+        }
+
+        deserializer.deserialize_any(RotateNameVisitor)
+    }
+}
+
 /// The `QueryFunction` is used to indicate what server information is being requested.
 #[kmip_enum]
 pub enum QueryFunction {
@@ -2487,5 +2577,34 @@ mod certificate_attributes_wire_tests {
             from_ttlv::<CertificateAttributes>(&ttlv).unwrap(),
             attributes
         );
+    }
+}
+
+#[cfg(test)]
+mod mask_serde_tests {
+    use super::{ProtectionStorageMasks, StorageStatusMask};
+    use crate::kmip_0::kmip_types::CryptographicUsageMask;
+
+    /// Masks are plain integers in JSON; negative values are not valid masks.
+    #[test]
+    fn masks_json_round_trip_as_integers() {
+        assert_eq!(
+            serde_json::from_str::<CryptographicUsageMask>("12")
+                .unwrap()
+                .bits(),
+            12
+        );
+        assert_eq!(
+            serde_json::from_str::<ProtectionStorageMasks>("12")
+                .unwrap()
+                .bits(),
+            12
+        );
+        let status = serde_json::from_str::<StorageStatusMask>("12").unwrap();
+        assert_eq!(status.bits(), 12);
+        assert_eq!(serde_json::to_string(&status).unwrap(), "12");
+        serde_json::from_str::<CryptographicUsageMask>("-1").unwrap_err();
+        serde_json::from_str::<ProtectionStorageMasks>("-1").unwrap_err();
+        serde_json::from_str::<StorageStatusMask>("-1").unwrap_err();
     }
 }

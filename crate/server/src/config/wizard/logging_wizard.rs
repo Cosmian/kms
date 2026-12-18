@@ -5,7 +5,11 @@ use std::path::PathBuf;
 use dialoguer::{Confirm, Input, theme::ColorfulTheme};
 
 use super::PromptResultExt;
-use crate::{config::LoggingConfig, error::KmsError, result::KResult};
+use crate::{
+    config::{LoggingConfig, create_rolling_log_dir, get_default_rolling_log_dir},
+    error::KmsError,
+    result::KResult,
+};
 
 pub(crate) fn configure_logging() -> KResult<LoggingConfig> {
     let theme = ColorfulTheme::default();
@@ -40,21 +44,12 @@ pub(crate) fn configure_logging() -> KResult<LoggingConfig> {
 
     let rolling_log: bool = Confirm::with_theme(&theme)
         .with_prompt("Enable rolling daily log files?")
-        .default(false)
+        .default(true)
         .interact()
         .prompt_err()?;
 
-    let (rolling_log_dir, rolling_log_name) = if rolling_log {
-        #[cfg(target_os = "macos")]
-        let default_log_dir = std::env::var("HOME")
-            .map_or_else(|_| "/tmp".to_owned(), |home| format!("{home}/Library/Logs"));
-        #[cfg(target_os = "windows")]
-        let default_log_dir = std::env::var("LOCALAPPDATA").map_or_else(
-            |_| String::from("C:\\ProgramData\\Cosmian KMS Server"),
-            |localappdata| format!("{localappdata}\\Cosmian KMS Server"),
-        );
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-        let default_log_dir = "/var/log".to_owned();
+    let (rolling_log_dir, rolling_log_name, rolling_log_max_files) = if rolling_log {
+        let default_log_dir = get_default_rolling_log_dir().display().to_string();
 
         let dir: String = Input::with_theme(&theme)
             .with_prompt("Rolling log directory path")
@@ -64,7 +59,7 @@ pub(crate) fn configure_logging() -> KResult<LoggingConfig> {
 
         // Create the directory tree so that the server can write logs immediately.
         let dir_path = std::path::Path::new(&dir);
-        std::fs::create_dir_all(dir_path).map_err(|e| {
+        create_rolling_log_dir(dir_path).map_err(|e| {
             KmsError::ServerError(format!(
                 "Cannot create rolling log directory '{}': {e}",
                 dir_path.display()
@@ -76,9 +71,15 @@ pub(crate) fn configure_logging() -> KResult<LoggingConfig> {
             .default("kms".to_owned())
             .interact_text()
             .prompt_err()?;
-        (Some(PathBuf::from(dir)), Some(name))
+        let max_files: u32 = Input::with_theme(&theme)
+            .with_prompt("Daily log files to keep (0 keeps every file, unbounded disk usage)")
+            .default(30)
+            .interact_text()
+            .prompt_err()?;
+        (Some(PathBuf::from(dir)), Some(name), Some(max_files))
     } else {
-        (None, None)
+        // An empty directory disables file logging: `None` would select the default directory.
+        (Some(PathBuf::new()), None, None)
     };
 
     let enable_metering: bool = Confirm::with_theme(&theme)
@@ -131,6 +132,7 @@ pub(crate) fn configure_logging() -> KResult<LoggingConfig> {
         log_to_syslog: false,
         rolling_log_dir,
         rolling_log_name,
+        rolling_log_max_files,
         enable_metering,
         environment: Some(environment),
         ansi_colors,

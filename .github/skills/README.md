@@ -102,7 +102,8 @@ Orchestrators delegate to or reuse specialist skills; they never repeat a whole 
 
 | Skill | Command | Description |
 |-------|---------|-------------|
-| **CI Fix Loop** | `/ci-fix` | Fixes a supplied run or current HEAD; reads failed jobs, batches fixes into one commit per pass, and follows only the resulting commit's CI. Stops after 3 repeated failures. |
+| **CI Fix Loop** | `/ci-fix` | Fixes a supplied run, current HEAD, or the last nightly runs on develop (`nightly` mode: fix branch + PR); reads failed jobs, batches fixes into one commit per pass, and follows only the resulting commit's CI. Stops after 3 repeated failures. |
+| **Ship Branch** | `/ship-branch` | Takes local changes to green CI: creates the branch, commits with pre-commit hooks on (fixing them, never `--no-verify`), pushes, opens or reuses the pull request, then runs `/ci-fix` until every check is green. Rules: `.github/instructions/ship-branch.instructions.md`. |
 | **KMS Sync Rules** | `/kms-sync-rules` | **Run after every code change.** Auto-detects changed files via `git diff` and maps them to the applicable sync rule numbers (4.1–4.21), pointing to the normative checklist in `.github/instructions/*.instructions.md` for each (auto-applied via `applyTo` when editing a matching file). Only rule 4.8 (non-FIPS gating) has no instruction file and is checked in full by this skill. |
 | KMS Test Vector | `/kms-test-vector` | Walk through the full test vector workflow: directory, `manifest.toml`, TTLV steps, `vector_runner.rs` registration, README count update. |
 | KMS Test Config | `/kms-test-config [audit]` | Reuse or create complete KMS / Auth Verifier / ckms config fixtures in the `test_data` submodule (commit in submodule, bump gitlink, verify with the real binary); `audit` flags partial inline configs. |
@@ -136,7 +137,7 @@ Orchestrators delegate to or reuse specialist skills; they never repeat a whole 
 |-------|---------|-------------|
 | **KMS PR Review** | `/kms-pr-review [PR#]` | Two-pass diff review; self-review mode auto-applies confirmed fixes (≤ 2 cycles); writes `review-YYYY-MM-DD/final.md`. |
 | KMS DB Compat | `/kms-db-compat [base-ref]` | Per-change upgrade / downgrade (N-1) / round-trip / mixed-version verdict for SQL, Redis-with-Findex and persisted KMIP type changes, plus the cluster and multi-region (Spock, Galera) impact; runs the SQLite upgrade and swapped-role downgrade proof. |
-| KMS PR Description | `/kms-pr-description [PR#]` | Summarize the real branch diff into the PR description (What / Why / How / Tests / Docs) with `gh pr edit`; lists only tests actually run. |
+| KMS PR Description | `/kms-pr-description [PR#]` | Summarize the real branch diff into the PR description (What / Why / How / Diagram / Tests / Docs) with `gh pr edit`; lists only tests actually run. |
 | KMS Adversarial Test | `/kms-adversarial-test` | Live adversarial quality gate against a running KMS; once for significant PRs. |
 
 ### Documentation

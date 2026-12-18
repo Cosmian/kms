@@ -18,8 +18,8 @@ use crate::{
             CertificateAttributes, CryptographicAlgorithm, CryptographicDomainParameters,
             CryptographicParameters, DigitalSignatureAlgorithm, KeyFormatType, Link, LinkType,
             LinkedObjectIdentifier, Name, NistKeyType, ObjectGroupMember, OpaqueDataType,
-            ProtectionLevel, ProtectionStorageMasks, RandomNumberGenerator, Tag, UniqueIdentifier,
-            VENDOR_ATTR_AAD, VendorAttribute,
+            ProtectionLevel, ProtectionStorageMasks, RandomNumberGenerator, RotateName, Tag,
+            UniqueIdentifier, VENDOR_ATTR_AAD, VendorAttribute,
         },
     },
     time_utils::{creation_time, time_normalize},
@@ -403,11 +403,10 @@ pub struct Attributes {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rotate_latest: Option<bool>,
 
-    /// The Rotate Name attribute specifies the name of the rotation. This attribute
-    /// SHALL be used to specify the algorithm and/or template to be used for the
-    /// rotation.
+    /// The Rotate Name attribute identifies a set of managed objects that have been
+    /// rotated ([KMIP 2.1], Section 4.53, "Rotate Name").
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub rotate_name: Option<String>,
+    pub rotate_name: Option<RotateName>,
 
     /// The Rotate Offset attribute specifies the time offset between the Creation
     /// Date and the Rotation Date of a Managed Cryptographic Object, measured in
@@ -750,8 +749,7 @@ impl Attributes {
         })?;
 
         // In non-FIPS mode, Unrestricted can be allowed.
-        #[cfg(feature = "non-fips")]
-        let flag = flag | CryptographicUsageMask::Unrestricted;
+        let flag = allow_unrestricted(flag);
 
         Ok((usage_mask & flag).bits() != 0)
     }
@@ -790,80 +788,220 @@ impl Attributes {
     /// If an attribute is present in both `self` and `other`, and *overwrite* is set,
     /// the value from `other` is used else the value from `self` is used.
     pub fn merge(&mut self, other: &Self, overwrite: bool) {
-        // Define a helper macro to merge Option<T> fields
-        macro_rules! merge_option_field {
-            ($field:ident) => {
-                if (overwrite && other.$field.is_some()) || self.$field.is_none() {
-                    if other.$field.is_some() {
-                        self.$field = other.$field.clone();
-                    }
-                }
-            };
+        /// Copy `src` into `dst` when `src` is set and either `overwrite` is set or `dst` is empty.
+        fn merge_option<T: Clone>(dst: &mut Option<T>, src: &Option<T>, overwrite: bool) {
+            if src.is_some() && (overwrite || dst.is_none()) {
+                dst.clone_from(src);
+            }
         }
 
-        // Apply the macro to each Option<T> field
-        merge_option_field!(activation_date);
-        merge_option_field!(alternative_name);
-        merge_option_field!(always_sensitive);
-        merge_option_field!(application_specific_information);
-        merge_option_field!(archive_date);
-        merge_option_field!(attribute_index);
-        merge_option_field!(certificate_attributes);
-        merge_option_field!(certificate_type);
-        merge_option_field!(certificate_length);
-        merge_option_field!(comment);
-        merge_option_field!(compromise_date);
-        merge_option_field!(compromise_occurrence_date);
-        merge_option_field!(contact_information);
-        merge_option_field!(critical);
-        merge_option_field!(cryptographic_algorithm);
-        merge_option_field!(cryptographic_domain_parameters);
-        merge_option_field!(cryptographic_length);
-        merge_option_field!(cryptographic_parameters);
-        merge_option_field!(cryptographic_usage_mask);
-        merge_option_field!(deactivation_date);
-        merge_option_field!(description);
-        merge_option_field!(destroy_date);
-        merge_option_field!(digest);
-        merge_option_field!(digital_signature_algorithm);
-        merge_option_field!(extractable);
-        merge_option_field!(fresh);
-        merge_option_field!(initial_date);
-        merge_option_field!(key_format_type);
-        merge_option_field!(key_value_location);
-        merge_option_field!(key_value_present);
-        merge_option_field!(last_change_date);
-        merge_option_field!(lease_time);
-        merge_option_field!(nist_key_type);
-        merge_option_field!(object_group);
-        merge_option_field!(object_group_member);
-        merge_option_field!(object_type);
-        merge_option_field!(opaque_data_type);
-        merge_option_field!(original_creation_date);
-        merge_option_field!(pkcs_12_friendly_name);
-        merge_option_field!(process_start_date);
-        merge_option_field!(protect_stop_date);
-        merge_option_field!(protection_level);
-        merge_option_field!(protection_period);
-        merge_option_field!(protection_storage_masks);
-        merge_option_field!(quantum_safe);
-        merge_option_field!(random_number_generator);
-        merge_option_field!(revocation_reason);
-        merge_option_field!(rotate_automatic);
-        merge_option_field!(rotate_date);
-        merge_option_field!(rotate_generation);
-        merge_option_field!(rotate_interval);
-        merge_option_field!(rotate_latest);
-        merge_option_field!(rotate_name);
-        merge_option_field!(rotate_offset);
-        merge_option_field!(sensitive);
-        merge_option_field!(short_unique_identifier);
-        merge_option_field!(state);
-        merge_option_field!(unique_identifier);
-        merge_option_field!(usage_limits);
-        merge_option_field!(x_509_certificate_identifier);
-        merge_option_field!(x_509_certificate_issuer);
-        merge_option_field!(x_509_certificate_subject);
+        // Merge the Option<T> fields
+        merge_option(&mut self.activation_date, &other.activation_date, overwrite);
+        merge_option(
+            &mut self.alternative_name,
+            &other.alternative_name,
+            overwrite,
+        );
+        merge_option(
+            &mut self.always_sensitive,
+            &other.always_sensitive,
+            overwrite,
+        );
+        merge_option(
+            &mut self.application_specific_information,
+            &other.application_specific_information,
+            overwrite,
+        );
+        merge_option(&mut self.archive_date, &other.archive_date, overwrite);
+        merge_option(&mut self.attribute_index, &other.attribute_index, overwrite);
+        merge_option(
+            &mut self.certificate_attributes,
+            &other.certificate_attributes,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_type,
+            &other.certificate_type,
+            overwrite,
+        );
+        merge_option(
+            &mut self.certificate_length,
+            &other.certificate_length,
+            overwrite,
+        );
+        merge_option(&mut self.comment, &other.comment, overwrite);
+        merge_option(&mut self.compromise_date, &other.compromise_date, overwrite);
+        merge_option(
+            &mut self.compromise_occurrence_date,
+            &other.compromise_occurrence_date,
+            overwrite,
+        );
+        merge_option(
+            &mut self.contact_information,
+            &other.contact_information,
+            overwrite,
+        );
+        merge_option(&mut self.critical, &other.critical, overwrite);
+        merge_option(
+            &mut self.cryptographic_algorithm,
+            &other.cryptographic_algorithm,
+            overwrite,
+        );
+        merge_option(
+            &mut self.cryptographic_domain_parameters,
+            &other.cryptographic_domain_parameters,
+            overwrite,
+        );
+        merge_option(
+            &mut self.cryptographic_length,
+            &other.cryptographic_length,
+            overwrite,
+        );
+        merge_option(
+            &mut self.cryptographic_parameters,
+            &other.cryptographic_parameters,
+            overwrite,
+        );
+        merge_option(
+            &mut self.cryptographic_usage_mask,
+            &other.cryptographic_usage_mask,
+            overwrite,
+        );
+        merge_option(
+            &mut self.deactivation_date,
+            &other.deactivation_date,
+            overwrite,
+        );
+        merge_option(&mut self.description, &other.description, overwrite);
+        merge_option(&mut self.destroy_date, &other.destroy_date, overwrite);
+        merge_option(&mut self.digest, &other.digest, overwrite);
+        merge_option(
+            &mut self.digital_signature_algorithm,
+            &other.digital_signature_algorithm,
+            overwrite,
+        );
+        merge_option(&mut self.extractable, &other.extractable, overwrite);
+        merge_option(&mut self.fresh, &other.fresh, overwrite);
+        merge_option(&mut self.initial_date, &other.initial_date, overwrite);
+        merge_option(&mut self.key_format_type, &other.key_format_type, overwrite);
+        merge_option(
+            &mut self.key_value_location,
+            &other.key_value_location,
+            overwrite,
+        );
+        merge_option(
+            &mut self.key_value_present,
+            &other.key_value_present,
+            overwrite,
+        );
+        merge_option(
+            &mut self.last_change_date,
+            &other.last_change_date,
+            overwrite,
+        );
+        merge_option(&mut self.lease_time, &other.lease_time, overwrite);
+        merge_option(&mut self.nist_key_type, &other.nist_key_type, overwrite);
+        merge_option(&mut self.object_group, &other.object_group, overwrite);
+        merge_option(
+            &mut self.object_group_member,
+            &other.object_group_member,
+            overwrite,
+        );
+        merge_option(&mut self.object_type, &other.object_type, overwrite);
+        merge_option(
+            &mut self.opaque_data_type,
+            &other.opaque_data_type,
+            overwrite,
+        );
+        merge_option(
+            &mut self.original_creation_date,
+            &other.original_creation_date,
+            overwrite,
+        );
+        merge_option(
+            &mut self.pkcs_12_friendly_name,
+            &other.pkcs_12_friendly_name,
+            overwrite,
+        );
+        merge_option(
+            &mut self.process_start_date,
+            &other.process_start_date,
+            overwrite,
+        );
+        merge_option(
+            &mut self.protect_stop_date,
+            &other.protect_stop_date,
+            overwrite,
+        );
+        merge_option(
+            &mut self.protection_level,
+            &other.protection_level,
+            overwrite,
+        );
+        merge_option(
+            &mut self.protection_period,
+            &other.protection_period,
+            overwrite,
+        );
+        merge_option(
+            &mut self.protection_storage_masks,
+            &other.protection_storage_masks,
+            overwrite,
+        );
+        merge_option(&mut self.quantum_safe, &other.quantum_safe, overwrite);
+        merge_option(
+            &mut self.random_number_generator,
+            &other.random_number_generator,
+            overwrite,
+        );
+        merge_option(
+            &mut self.revocation_reason,
+            &other.revocation_reason,
+            overwrite,
+        );
+        merge_option(
+            &mut self.rotate_automatic,
+            &other.rotate_automatic,
+            overwrite,
+        );
+        merge_option(&mut self.rotate_date, &other.rotate_date, overwrite);
+        merge_option(
+            &mut self.rotate_generation,
+            &other.rotate_generation,
+            overwrite,
+        );
+        merge_option(&mut self.rotate_interval, &other.rotate_interval, overwrite);
+        merge_option(&mut self.rotate_latest, &other.rotate_latest, overwrite);
+        merge_option(&mut self.rotate_name, &other.rotate_name, overwrite);
+        merge_option(&mut self.rotate_offset, &other.rotate_offset, overwrite);
+        merge_option(&mut self.sensitive, &other.sensitive, overwrite);
+        merge_option(
+            &mut self.short_unique_identifier,
+            &other.short_unique_identifier,
+            overwrite,
+        );
+        merge_option(&mut self.state, &other.state, overwrite);
+        merge_option(
+            &mut self.unique_identifier,
+            &other.unique_identifier,
+            overwrite,
+        );
+        merge_option(&mut self.usage_limits, &other.usage_limits, overwrite);
+        merge_option(
+            &mut self.x_509_certificate_identifier,
+            &other.x_509_certificate_identifier,
+            overwrite,
+        );
+        merge_option(
+            &mut self.x_509_certificate_issuer,
+            &other.x_509_certificate_issuer,
+            overwrite,
+        );
+        merge_option(
+            &mut self.x_509_certificate_subject,
+            &other.x_509_certificate_subject,
+            overwrite,
+        );
 
         // Handle Vec fields specially
         // For name
@@ -1386,10 +1524,9 @@ pub enum Attribute {
     /// rotated Managed Objects (KMIP 2.1 §4.52). Set by the server; not modifiable by client.
     RotateLatest(bool),
 
-    /// The Rotate Name attribute specifies the name of the rotation. This attribute
-    /// SHALL be used to specify the algorithm and/or template to be used for the
-    /// rotation.
-    RotateName(String),
+    /// The Rotate Name attribute identifies a set of managed objects that have been
+    /// rotated ([KMIP 2.1], Section 4.53, "Rotate Name").
+    RotateName(RotateName),
 
     /// The Rotate Offset attribute specifies the time offset between the Creation
     /// Date and the Rotation Date of a Managed Cryptographic Object, measured in
@@ -2047,12 +2184,31 @@ impl Attributes {
         new_attrs.initial_date = Some(creation_time()?);
         new_attrs.last_change_date = Some(now);
         if let Some(secs) = offset {
-            let activation_date = now + Duration::seconds(secs);
+            // A stored Rotate Offset or a client Offset can leave the supported date range
+            let out_of_range = || {
+                KmipError::InvalidKmip21Value(
+                    ErrorReason::Invalid_Field,
+                    format!("Offset {secs}s moves a date out of the supported range"),
+                )
+            };
+            let shift_date = |date: OffsetDateTime, shift: Duration| {
+                date.checked_add(shift).ok_or_else(out_of_range)
+            };
+            let activation_date = shift_date(now, Duration::seconds(secs))?;
             if let Some(old_activation) = self.activation_date {
                 let shift = activation_date - old_activation;
-                new_attrs.process_start_date = self.process_start_date.map(|d| d + shift);
-                new_attrs.protect_stop_date = self.protect_stop_date.map(|d| d + shift);
-                new_attrs.deactivation_date = self.deactivation_date.map(|d| d + shift);
+                new_attrs.process_start_date = self
+                    .process_start_date
+                    .map(|d| shift_date(d, shift))
+                    .transpose()?;
+                new_attrs.protect_stop_date = self
+                    .protect_stop_date
+                    .map(|d| shift_date(d, shift))
+                    .transpose()?;
+                new_attrs.deactivation_date = self
+                    .deactivation_date
+                    .map(|d| shift_date(d, shift))
+                    .transpose()?;
             }
             new_attrs.activation_date = Some(activation_date);
         }
@@ -2060,6 +2216,18 @@ impl Attributes {
 
         Ok(new_attrs)
     }
+}
+
+/// In non-FIPS mode a usage flag is also satisfied by the `Unrestricted` bit.
+#[cfg(feature = "non-fips")]
+fn allow_unrestricted(flag: CryptographicUsageMask) -> CryptographicUsageMask {
+    flag | CryptographicUsageMask::Unrestricted
+}
+
+/// FIPS mode has no `Unrestricted` usage.
+#[cfg(not(feature = "non-fips"))]
+const fn allow_unrestricted(flag: CryptographicUsageMask) -> CryptographicUsageMask {
+    flag
 }
 
 /// Deserializes the multi-instance `Digest` attribute.
@@ -2091,6 +2259,25 @@ where
 mod tests {
     use super::Attribute;
     use crate::kmip_2_1::kmip_types::{ProtectionStorageMasks, Tag};
+
+    /// An Offset that leaves the supported date range is an error, not a panic.
+    #[test]
+    fn for_replacement_rejects_an_out_of_range_offset() {
+        let attributes = super::Attributes::default();
+        for secs in [i64::MAX, i64::MIN] {
+            assert!(
+                matches!(
+                    attributes.for_replacement("old", Some(secs)),
+                    Err(crate::error::KmipError::InvalidKmip21Value(..))
+                ),
+                "{secs}"
+            );
+        }
+        assert!(matches!(
+            attributes.for_replacement("old", Some(3600)),
+            Ok(replacement) if replacement.activation_date.is_some()
+        ));
+    }
 
     #[test]
     fn attribute_variants_use_spec_tag_names() {

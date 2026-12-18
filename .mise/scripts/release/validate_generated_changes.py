@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Reject staged changes that are not plain content edits of an exact allowlist of files.
 
-Run in a Git work tree after a generated patch was applied to the index (commit-generated.yml), before any
+Run in a Git work tree after a generated patch was applied to the index (generated-commit.yml), before any
 credential is used. Only modifications or additions of regular files at exactly the listed paths pass:
 deletions, renames, mode/type changes (symlink, gitlink, executable bit flips on existing files) and every
 other path fail.

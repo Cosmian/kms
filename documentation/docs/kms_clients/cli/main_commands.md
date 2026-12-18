@@ -171,9 +171,10 @@ Possible values:  `"true", "false"` [default: `"false"`]
 chain so a rotated file that does not start at the genesis can be verified.
 Applies to a single `--path` file only.
 
-`--checkpoint-key <CHECKPOINT_KEY>` PEM public key of the checkpoint signing key (`--audit-signing-key` on the server).
-Verifies every `audit:checkpoint` event: its signature, the head it anchors, and its
-RFC 3161 token. File sources only.
+`--checkpoint-key <CHECKPOINT_KEY>` PEM public key(s) of the checkpoint signing key (`--audit-signing-key` on the server).
+Repeat the flag to accept every key used across signing-key rotations: a checkpoint is
+valid if any key verifies it. Verifies every `audit:checkpoint` event: its signature,
+the head it anchors, and its RFC 3161 token.
 
 `--tsa-ca <TSA_CA>` PEM file with the trusted time-stamping authority CA certificate(s). Without it a
 checkpoint's RFC 3161 token is only checked against the signature it covers, not
@@ -409,7 +410,9 @@ Set the KMIP object attributes.
 
 `--tag [-t] <TAG>` Tag to use to retrieve the key when no key id is specified. To specify multiple tags, use the option multiple times
 
-`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Epoch time (or Unix time) in milliseconds
+`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Unix time in seconds (UTC)
+
+`--deactivation-date <DEACTIVATION_DATE>` Set the deactivation date of the key. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 `--key-usage [-u] <KEY_USAGE>` The key usage. Add multiple times to specify multiple key usages
 
@@ -456,7 +459,9 @@ Delete the KMIP object attributes.
 
 `--tag [-t] <TAG>` Tag to use to retrieve the key when no key id is specified. To specify multiple tags, use the option multiple times
 
-`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Epoch time (or Unix time) in milliseconds
+`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Unix time in seconds (UTC)
+
+`--deactivation-date <DEACTIVATION_DATE>` Set the deactivation date of the key. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 `--key-usage [-u] <KEY_USAGE>` The key usage. Add multiple times to specify multiple key usages
 
@@ -506,7 +511,9 @@ Modify existing KMIP object attributes.
 
 `--tag [-t] <TAG>` Tag to use to retrieve the key when no key id is specified. To specify multiple tags, use the option multiple times
 
-`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Epoch time (or Unix time) in milliseconds
+`--activation-date [-d] <ACTIVATION_DATE>` Set the activation date of the key. Unix time in seconds (UTC)
+
+`--deactivation-date <DEACTIVATION_DATE>` Set the deactivation date of the key. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 `--key-usage [-u] <KEY_USAGE>` The key usage. Add multiple times to specify multiple key usages
 
@@ -868,6 +875,10 @@ If the wrapping key is:
 - a RSA key, RSA-OAEP will be used
 - a EC key, ECIES will be used (salsa20poly1305 for X25519)
 
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
 
 
 ---
@@ -898,6 +909,10 @@ If the wrapping key is:
 - a symmetric key, AES-GCM will be used
 - a RSA key, RSA-OAEP will be used
 - a EC key, ECIES will be used (salsa20poly1305 for X25519)
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 
 
@@ -1359,7 +1374,8 @@ Create, destroy, import, and export FPE keys
 
 ### Subcommands
 
-**`create`** [[8.1.1]](#811-ckms-fpe-keys-create)
+**`create`** [[8.1.1]](#811-ckms-fpe-keys-create)  Create a new 256-bit FPE-FF1 key
+
 **`export`** [[8.1.2]](#812-ckms-fpe-keys-export)  Export a key or secret data from the KMS
 
 **`import`** [[8.1.3]](#813-ckms-fpe-keys-import)  Import a secret data or a key in the KMS.
@@ -1375,6 +1391,9 @@ Create, destroy, import, and export FPE keys
 ---
 
 ## 8.1.1 ckms fpe keys create
+
+Create a new 256-bit FPE-FF1 key
+
 ### Usage
 `ckms fpe keys create [options] [KEY_ID]
 `
@@ -1386,6 +1405,10 @@ Create, destroy, import, and export FPE keys
 `--sensitive <SENSITIVE>` Sensitive: if set, the key will not be exportable
 
 Possible values:  `"true", "false"` [default: `"false"`]
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 
 
@@ -1742,7 +1765,11 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+`--rotation-offset <ROTATE_OFFSET>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 
 
@@ -1968,7 +1995,7 @@ Set the automatic rotation policy on a key or key pair.
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 
@@ -2136,6 +2163,10 @@ Possible values:  `"ed25519", "rsa"` [default: `"ed25519"`]
 Possible values:  `"true", "false"` [default: `"false"`]
 
 `--wrapping-key-id [-w] <WRAPPING_KEY_ID>` The key encryption key (KEK) used to wrap this new key with. Note: a wrapped `OpenPGP` key cannot be unwrapped on export
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 
 
@@ -2877,7 +2908,7 @@ Set the automatic rotation policy on a certificate (interval, offset, keyset nam
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 
@@ -3103,7 +3134,11 @@ Create an elliptic curve key pair
 ### Arguments
 `--curve [-c] <CURVE>` The elliptic curve
 
-Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"` [default: `"nist-p256"`]
+Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"` [default: `"nist-p384"`]
+
+`--usage <USAGE>` The intended use of the key pair. `key-agreement` on an HSM UID (`hsm::<slot>::<id>`) creates a derive-only key (`CKA_DERIVE`), e.g. an `ecdh-aes-key-wrap` key encryption key; `sign` and `sign-and-key-agreement` create sign-only HSM keys
+
+Possible values:  `"sign", "key-agreement", "sign-and-key-agreement"` [default: `"sign-and-key-agreement"`]
 
 `--tag [-t] <TAG>` The tag to associate with the master key pair. To specify multiple tags, use the option multiple times
 
@@ -3128,7 +3163,11 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+`--rotation-offset <ROTATE_OFFSET>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 
 
@@ -3357,7 +3396,7 @@ Set the automatic rotation policy on a key or key pair.
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 
@@ -3427,9 +3466,9 @@ Sign a file using elliptic curve digital signature algorithms (ECDSA)
 `ckms ec sign [options] <FILE>
 `
 ### Arguments
-`--curve [-c] <CURVE>` The elliptic curve
+`--curve [-c] <CURVE>` The elliptic curve of the key, which selects the digest (P-256: SHA-256, P-384: SHA-384, P-521: SHA-512). When omitted, the server digest default applies, which matches `sign-verify` for any key curve
 
-Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"` [default: `"nist-p256"`]
+Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"`
 
 ` <FILE>` The file to sign
 
@@ -3924,9 +3963,9 @@ Create a new CA key pair in the KMS and make it the SSH CA
 `ckms ssh ca create [options] [PRIVATE_KEY_ID]
 `
 ### Arguments
-`--curve [-c] <CURVE>` The elliptic curve of the CA key: an SSH CA accepts NIST P-256, P-384, P-521 and Ed25519
+`--curve [-c] <CURVE>` The elliptic curve of the CA key: an SSH CA accepts NIST P-256 (legacy), P-384 (default), P-521 and Ed25519
 
-Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"` [default: `"nist-p256"`]
+Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"` [default: `"nist-p384"`]
 
 `--tag [-t] <TAG>` Tag to associate with the CA key pair; repeat the option for several tags
 
@@ -4313,6 +4352,8 @@ Server-related commands
 
 **`query`** [[26.3]](#263-ckms-server-query)  Query server capabilities and metadata (KMIP Query)
 
+**`support-bundle`** [[26.4]](#264-ckms-server-support-bundle)  Download a redacted diagnostic archive for Eviden support
+
 ---
 
 ## 26.1 ckms server version
@@ -4341,6 +4382,19 @@ Query server capabilities and metadata (KMIP Query)
 
 ### Usage
 `ckms server query`
+
+
+---
+
+## 26.4 ckms server support-bundle
+
+Download a redacted diagnostic archive for Eviden support
+
+### Usage
+`ckms server support-bundle [options]`
+### Arguments
+`--output [-o] <OUTPUT>` Path of the `.tar.gz` archive to write, readable by its owner only
+
 
 
 
@@ -4456,7 +4510,11 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+`--rotation-offset <ROTATE_OFFSET>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 
 
@@ -4685,7 +4743,7 @@ Set the automatic rotation policy on a key or key pair.
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 
@@ -4874,9 +4932,15 @@ Create (register) an `OpaqueObject` by importing raw bytes.
 
 `--type <OPAQUE_TYPE>` Opaque data type (defaults to Vendor)
 
+Possible values:  `"unknown", "vendor"` [default: `"vendor"`]
+
 `--id <ID>` Optional object unique identifier to assign; otherwise server generates one
 
 `--tag [-t] <TAG>` Tags to associate with the object. Repeat to add multiple tags
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 
 
@@ -5214,6 +5278,10 @@ If the wrapping key is:
 - a RSA key, RSA-OAEP will be used
 - a EC key, ECIES will be used (salsa20poly1305 for X25519)
 
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
+
 
 
 ---
@@ -5526,7 +5594,11 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--rotation-interval <ROTATE_INTERVAL>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--rotation-offset <ROTATE_OFFSET>` Offset in seconds from the initial date before the first rotation occurs
+`--rotation-offset <ROTATE_OFFSET>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
+
+`--activation-date <ACTIVATION_DATE>` Activation date of the new object. Unix time in seconds (UTC). A date in the future creates the object in the Pre-Active state. Defaults to the creation time
+
+`--deactivation-date <DEACTIVATION_DATE>` Deactivation date of the new object. Unix time in seconds (UTC). Once it has passed, the object becomes Deactivated and can no longer protect data
 
 
 
@@ -5544,6 +5616,8 @@ Split an existing symmetric key into multiple shares using XOR-based split knowl
 `--total-parts [-p] <TOTAL_PARTS>` Total number of share objects to create (n >= 2). All shares are required to reconstruct the key (XOR n-of-n, no configurable threshold). Ignored when ceremony mode is enabled for an eligible Crypto Officer candidate (or by the server's global `require_ceremony` setting); otherwise the requested count is used
 
 `--method [-m] <METHOD>` The splitting method. Accepted value: `xor` (XOR n-of-n, all shares required)
+
+Possible values:  `"xor"` [default: `"xor"`]
 
 `--ceremony <CEREMONY>` Stamp the `x-cosmian-crypto-officer-ceremony` vendor attribute on the key before splitting. When ceremony mode is enabled for an eligible Crypto Officer candidate (or by the server's global `require_ceremony` setting), the server distributes shares to different Crypto Officer candidates; otherwise it creates an ordinary caller-owned split
 
@@ -5564,6 +5638,8 @@ Reconstruct a key from split-key shares using XOR-based split knowledge.
 ` <SHARE_IDS>` The unique identifiers of the split key shares to join. At least `threshold` shares must be specified
 
 `--object-type [-o] <OBJECT_TYPE>` The type of object to reconstruct
+
+Possible values:  `"symmetric-key", "secret-data"` [default: `"symmetric-key"`]
 
 
 
@@ -5792,7 +5868,7 @@ Set the automatic rotation policy on a key or key pair.
 
 `--interval [-i] <INTERVAL_SECS>` Rotation interval in seconds. The key will be automatically re-keyed at this interval. Set to 0 to disable automatic rotation while preserving other policy fields
 
-`--offset [-o] <OFFSET_SECS>` Offset in seconds from the initial date before the first rotation occurs
+`--offset [-o] <OFFSET_SECS>` Offset in seconds of each automatic re-key: the new key is activated this long after the rotation and stays Pre-Active until then (KMIP Rotate Offset)
 
 `--rotation-name [-n] <ROTATE_NAME>` A keyset name for addressing key generations via name@latest, name@first, name@N syntax. Must not contain the '@' character
 

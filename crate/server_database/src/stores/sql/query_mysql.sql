@@ -278,6 +278,12 @@ WHERE (objects.owner = ? OR read_access.userid = ?)
 -- name: select-ids-wrapped-by
 SELECT id FROM objects WHERE wrapping_key_id = ?;
 
+-- name: has-table-objects
+SELECT 1
+FROM information_schema.tables
+WHERE table_schema = DATABASE()
+  AND table_name = 'objects';
+
 -- name: has-objects
 SELECT 1 FROM objects LIMIT 1;
 
@@ -448,9 +454,10 @@ CREATE TABLE IF NOT EXISTS gcm_invocations
 DELETE FROM gcm_invocations;
 
 -- Explicit binary collation avoids ERROR 1267 when objects predates a server collation change.
+-- HSM keys (uid hsm::...) have no row in objects: their counters stay.
 -- name: purge-orphan-gcm-invocations
 DELETE FROM gcm_invocations
-WHERE CONVERT(object_id USING utf8mb4) COLLATE utf8mb4_bin
+WHERE object_id NOT LIKE 'hsm::%' AND CONVERT(object_id USING utf8mb4) COLLATE utf8mb4_bin
     NOT IN (SELECT CONVERT(id USING utf8mb4) COLLATE utf8mb4_bin FROM objects);
 
 -- name: init-gcm-invocations

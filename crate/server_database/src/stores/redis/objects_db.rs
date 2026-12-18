@@ -9,6 +9,7 @@ use cosmian_kmip::{
     kmip_2_1::{
         kmip_attributes::Attributes,
         kmip_objects::{Object, ObjectType},
+        kmip_types::RotateName,
     },
 };
 use cosmian_kms_crypto::{
@@ -85,11 +86,10 @@ pub(crate) fn keywords_from_attributes(attributes: &Attributes) -> HashSet<Keywo
             }
         }
     }
-    // Index rotate_name so find_by_rotate_name can search by keyword
-    if let Some(rotate_name) = &attributes.rotate_name {
-        keywords.insert(Keyword::from(
-            format!("rotate_name::{rotate_name}").as_bytes(),
-        ));
+    // Index rotate_name so find_by_rotate_name can search by keyword. A type-only Locate filter
+    // has no value to index.
+    if let Some(value) = attributes.rotate_name.as_ref().and_then(RotateName::value) {
+        keywords.insert(Keyword::from(format!("rotate_name::{value}").as_bytes()));
     }
     keywords
 }
@@ -810,9 +810,10 @@ impl ObjectsDB {
         })
     }
 
-    /// Scan all `do::*` keys and return `(uid, owner)` pairs for every `Active`
-    /// object that has `rotate_automatic = true` and whose next rotation instant
-    /// is ≤ `now`.
+    /// Scan all `do::*` keys and return `(uid, owner)` pairs for every `Active` object, or
+    /// `PreActive` object carrying an Activation Date, that has `rotate_automatic = true` and
+    /// whose next rotation instant is ≤ `now` (a Pre-Active key joins the schedule once its
+    /// Activation Date has passed, see `is_due_for_rotation`).
     ///
     /// This is an O(N) scan used by the auto-rotation scheduler (cron job),
     /// whose low invocation frequency makes the cost acceptable.  The method
@@ -848,12 +849,15 @@ impl ObjectsDB {
                     let uid = key.strip_prefix("do::").unwrap_or(key.as_str());
                     match self.decrypt_object(uid, &ciphertext) {
                         Ok(obj) => {
-                            if obj.state != State::Active {
-                                continue;
-                            }
-                            let Some(ref attrs) = obj.attributes else {
+                            let Some(attrs) = &obj.attributes else {
                                 continue;
                             };
+                            let rotatable = obj.state == State::Active
+                                || (obj.state == State::PreActive
+                                    && attrs.activation_date.is_some());
+                            if !rotatable {
+                                continue;
+                            }
                             if attrs.rotate_automatic != Some(true) {
                                 continue;
                             }

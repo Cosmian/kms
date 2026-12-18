@@ -91,8 +91,38 @@ info = false
 # (NIST SP 800-38F KWP, RFC 5649) or `rsa-oaep` (SHA-256). The AES modes need an AES key
 # encryption key, `rsa-oaep` an RSA one. Unset: AES-GCM for an HSM AES key, RSA-OAEP
 # (SHA-256) for an HSM RSA key, AES-KWP for a software AES key, `CKM_RSA_AES_KEY_WRAP` (as
-# `rsa-oaep`) for a software RSA key. Startup probing covers HSM AES keys only.
+# `rsa-oaep`) for a software RSA key. Startup probing covers HSM AES keys and `ecdh-aes-key-wrap`.
+# `rsa-aes-key-wrap` (`CKM_RSA_AES_KEY_WRAP`: RSA-OAEP SHA-256 of an ephemeral AES-256 key,
+# then AES-KWP) needs an RSA key; with an HSM RSA key, the HSM receives only the ephemeral
+# key, never the wrapped key material.
+# `ecdh-aes-key-wrap` needs an HSM EC P-384 key (`CKA_DERIVE`): each object is AES-KWP wrapped
+# under a key derived by ECDH between an ephemeral server key and the KEK; the HSM
+# re-derives it at unwrap and returns it only AES-KW wrapped under a second ECDH key, so
+# neither the key material nor the wrapping key crosses the KMS-HSM channel in clear.
 # key_encryption_key_wrapping_algorithm = "aes-key-wrap-padding"
+
+# UID of the key encryption key that `key_encryption_key` replaces. At startup, every
+# object it still wraps is re-wrapped once under `key_encryption_key`, bound to its row,
+# and stays readable as before until then. Unset: the previous key encryption key is read
+# from the database (`kek_row_bound`) when it names another key. Startup fails while an
+# object cannot be re-wrapped.
+# previous_key_encryption_key = "hsm::0::old_kek"
+
+# UID of the KMS key (a certificate, an RSA or NIST EC private or public key, or an AES
+# key) of which the HSM holds a copy, that receives the HSM symmetric keys before they are
+# used in the KMS: for a certificate or a key, the HSM copy is the public key, its `CKA_ID`
+# or `CKA_LABEL` being the UID of the public key in the KMS; for an AES key, the HSM copy is
+# an AES key whose `CKA_ID` or `CKA_LABEL` is this UID. When set, Encrypt and Decrypt with a
+# sensitive HSM AES key run in the KMS: at a miss of the unwrapped objects cache the HSM
+# wraps the key under that copy (`C_WrapKey`: RSA-OAEP SHA-256, `CKM_ECDH_AES_KEY_WRAP`, or
+# AES key wrap RFC 3394), the KMS unwraps it and caches it in memory only. A key the HSM
+# refuses to wrap because it is not extractable is still used inside the HSM.
+# Rotations (`ReKey`, `ReKeyKeyPair`, `ReCertify`, auto-rotation) are followed through
+# `ReplacementObjectLink`: the newest generation is used, and the previous one while a slot
+# has no copy of the newest yet. The setting keeps the UID it was given.
+#   `--hsm-transport-key tk_cert`
+#   or set `KMS_HSM_TRANSPORT_KEY=tk_cert`
+# hsm_transport_key = "tk_cert"
 
 # Specifies which KMIP object types should be automatically unwrapped when retrieved.
 # Repeat this option to specify multiple object types
@@ -117,6 +147,16 @@ info = false
 # Set to 0 to disable both the startup seed and the periodic refresh.
 # Default: 30.
 # metrics_count_interval_secs = 30
+
+# Interval in seconds between background checks for objects about to expire.
+# Each check logs one WARN line per object (any type with a Deactivation Date,
+# and certificates by their X.509 notAfter) expiring within `expiry_alert_horizon_days`.
+# The first check runs at startup. Set to 0 to disable; otherwise at least 60.
+# Default: 86400 (daily).
+# expiry_alert_check_interval_secs = 86400
+
+# Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
+# expiry_alert_horizon_days = 30
 
 # Check the database configuration documentation pages for more information
 [db]
@@ -297,7 +337,7 @@ hostname = "0.0.0.0"
 # The root folder where the KMS will store its data A relative path is taken relative to the user's HOME directory
 # root_data_path = "./cosmian-kms"
 
-# The folder to store temporary data (non-persistent data readable by no one but the current instance during the current execution)
+# The folder to store temporary data (non-persistent data readable by no one but the current instance during the current execution) Defaults to `/tmp`; on Windows to `tmp` under `root_data_path`
 # tmp_path = "/tmp"
 
 # Check the logging documentation pages for more information
@@ -320,18 +360,22 @@ quiet = false
 log_to_syslog = false
 
 # The directory for daily rolling logs: <rolling_log_name>.YYYY-MM-DD.
-# File logging is disabled unless this option is explicitly set.
-# Suggested paths:
-#   Linux: /var/log/
-#   Windows: C:\Users\<username>\AppData\Local\Cosmian KMS Server
+# File logging is enabled by default. An empty value (`--rolling-log-dir ""`) disables it.
+# The server disables file logging with a warning when the directory is not writable.
+# Defaults:
+#   Linux: /var/log/cosmian
+#   Windows: %LOCALAPPDATA%\Cosmian KMS Server
 #   macOS: ~/Library/Logs/
 #
 # WARNING: Windows environment variables (e.g. %LOCALAPPDATA%) are NOT
-# expanded. Use the fully-resolved path.
-# rolling_log_dir = "/var/log/"
+# expanded in this option. Use the fully-resolved path.
+# rolling_log_dir = "/var/log/cosmian"
 # The name of the rolling log file: <rolling_log_name>.YYYY-MM-DD.
-# Defaults to `cosmian_kms` if not set.
-# rolling_log_name = "cosmian_kms"
+# Defaults to `kms` if not set.
+# rolling_log_name = "kms"
+# The number of daily rolling log files to keep; older ones are deleted at start-up and
+# then hourly. Defaults to 30. `0` keeps every file (the disk usage is then unbounded).
+# rolling_log_max_files = 30
 
 # Enable metering in addition to tracing when telemetry is enabled
 # enable_metering = false
@@ -749,7 +793,7 @@ max_backlog = 0
 # instance_id = "kms-primary"
 
 [audit.checkpoint]
-# UID or keyset name of the EC private key that signs checkpoints (ECDSA, SHA-256).
+# UID or keyset name of the private key that signs checkpoints (EC, RSA, Ed25519 or ML-DSA).
 # Setting it enables signed checkpoints; the server refuses to start if the key cannot sign.
 # signing_key = "audit-signing-key"
 # Write a checkpoint after this many new events.

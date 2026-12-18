@@ -40,7 +40,7 @@ unzip cosmian-kms-monitoring.zip
 cd monitoring/
 ```
 
-Replace `<version>` with the KMS version you are deploying (e.g. `5.30.0`).
+Replace `<version>` with the KMS version you are deploying (e.g. `5.31.0`).
 The list of available versions is at <https://package.cosmian.com/kms/>.
 
 Alternatively, clone the [KMS repository](https://github.com/Cosmian/kms) and navigate to the
@@ -134,7 +134,7 @@ KMS_P12_PASSWORD=<choose-a-strong-password>
 KMS_CLUSTER=cosmian-kms-local
 
 # ── Metadata for metrics/traces ──────────────────────────────────
-KMS_VERSION=5.30.0
+KMS_VERSION=5.29.0
 ENVIRONMENT=demo
 
 # ── Grafana ──────────────────────────────────────────────────────
@@ -246,7 +246,7 @@ Only a few lines change compared to local mode:
 -KMS_P12_PASSWORD=<choose-a-strong-password>
 
  KMS_CLUSTER=cosmian-kms-local
- KMS_VERSION=5.30.0
+ KMS_VERSION=5.29.0
 -ENVIRONMENT=demo
 +ENVIRONMENT=production
 

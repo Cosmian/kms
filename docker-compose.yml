@@ -770,12 +770,19 @@ services:
   busybox:
     image: busybox:1.36
     profiles: [images]
-  alpine-pki:
-    # Same image as KMIPKit compose test-pki.
-    image: alpine:3.22.2@sha256:4b7ce07002c69e8f3d704a9c5d6fd3053be500b7f1c69fc0d80990c2ad8dd412
-    profiles: [images]
   curl:
     image: curlimages/curl:8.10.1
+    profiles: [images]
+  scylladb:
+    # ScyllaDB: KMIP encryption at rest runs in the public image without a licence key.
+    image: scylladb/scylla:2026.1.16
+    profiles: [images]
+  percona-pg-tde:
+    # PostgreSQL 17 + pg_tde (percona/percona-server-postgresql is not published on Docker Hub).
+    image: percona/percona-distribution-postgresql:17
+    profiles: [images]
+  mongodb:
+    image: mongo:7.0
     profiles: [images]
 
 volumes:

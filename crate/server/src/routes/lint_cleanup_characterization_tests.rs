@@ -36,6 +36,8 @@ hsm_password = []
 hsm_instances = []
 auto_rotation_check_interval_secs = 0
 metrics_count_interval_secs = 30
+expiry_alert_check_interval_secs = 86400
+expiry_alert_horizon_days = 30
 keyset_warn_depth = 5
 
 [db]
@@ -267,7 +269,7 @@ async fn characterization_get_crypto_officer_status_without_role() {
     let kms = crate::tests::test_utils::test_kms().await.unwrap();
     let app = actix_test::init_service(
         App::new()
-            .app_data(Data::new(kms))
+            .app_data(Data::from(kms))
             .service(get_crypto_officer_status),
     )
     .await;

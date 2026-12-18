@@ -105,6 +105,10 @@ pub struct FindOptions {
     /// returned row is visible to the caller. Stores that filter by user in their own query
     /// ignore it.
     pub hsm_granted_uids: Option<Arc<BTreeSet<String>>>,
+    /// Routing prefixes of the HSM instances the caller administers. Only read with
+    /// `hsm_granted_uids`: the store of such an instance lists all its keys instead of the granted
+    /// ones, because an administrator of one HSM instance holds no right on another.
+    pub hsm_admin_prefixes: Arc<BTreeSet<String>>,
 }
 
 impl FindOptions {
@@ -289,7 +293,7 @@ pub trait ObjectsStore {
     ///
     /// The next rotation instant is computed as:
     /// - `rotate_date + rotate_interval`  (if `rotate_date` is set), or
-    /// - `initial_date + rotate_interval + rotate_offset` (if `rotate_date` is None)
+    /// - `initial_date + rotate_interval` (if `rotate_date` is None)
     ///
     /// Each entry is `(uid, owner)` so the auto-rotation scheduler can issue a
     /// Re-Key on behalf of the correct owner without an additional DB round-trip.
@@ -359,17 +363,36 @@ pub trait ObjectsStore {
         ))
     }
 
-    /// Rewrite the PKCS#11 rotation dates on an HSM key identified by `uid`.
+    /// Persist the KMS auto-rotation schedule of an HSM key identified by `uid` in its label.
     ///
-    /// `start_date` and `end_date` are stored as `CKA_START_DATE` / `CKA_END_DATE`.
+    /// `interval_days == 0` disables automatic rotation; otherwise the interval starts today.
     /// SQL backends ignore this call. Default: no-op.
-    async fn set_key_rotation_dates(
+    async fn set_key_rotation_schedule(
         &self,
         _uid: &str,
-        _start_date: Option<time::Date>,
-        _end_date: Option<time::Date>,
+        _interval_days: u32,
     ) -> InterfaceResult<()> {
         Ok(())
+    }
+
+    /// Store the Activation / Deactivation Date of an HSM key identified by `uid` in
+    /// `CKA_START_DATE` / `CKA_END_DATE`. Only the `Some` dates are written.
+    ///
+    /// The conversion to a whole UTC day never activates early nor deactivates late.
+    /// SQL backends ignore this call. Default: no-op.
+    async fn set_key_validity_dates(
+        &self,
+        _uid: &str,
+        _activation: Option<OffsetDateTime>,
+        _deactivation: Option<OffsetDateTime>,
+    ) -> InterfaceResult<()> {
+        Ok(())
+    }
+
+    /// Whether the backend storing `uid` can persist validity dates on its own
+    /// (an HSM able to store `CKA_START_DATE`/`CKA_END_DATE`). Default: `false`.
+    fn supports_key_validity_dates(&self) -> bool {
+        false
     }
 
     /// Count all objects that are **not** in a terminal (destroyed) state.
@@ -586,10 +609,12 @@ pub trait ObjectsStore {
     }
 }
 
-/// Extract the X.509 serial number as an uppercase hex string from a KMS `Object`.
+/// Extract the X.509 serial number from a KMS `Object` (`None` if not a certificate or not valid DER).
 ///
-/// Returns `None` if the object is not a certificate or parsing fails.
-fn extract_serial_hex_from_object(object: &Object) -> Option<String> {
+/// Returns the serial exactly as OpenSSL's `BN_bn2hex` prints it (uppercase hex), so it matches
+/// the OCSP layer's serial tags and the `SYSTEM_TAG_CERTIFICATE_SERIAL_PREFIX` system tags.
+#[must_use]
+pub fn extract_serial_hex_from_object(object: &Object) -> Option<String> {
     use cosmian_kmip::kmip_2_1::kmip_objects::Object;
 
     let cert_bytes = match object {

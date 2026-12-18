@@ -67,7 +67,7 @@ async fn ekm_app(
     kms: &Arc<KMS>,
     user: Option<&str>,
 ) -> impl Service<Request, Response = ServiceResponse<BoxBody>, Error = actix_web::Error> {
-    let mut app = App::new().app_data(Data::new(kms.clone()));
+    let mut app = App::new().app_data(Data::from(kms.clone()));
     if let Some(user) = user {
         app = app.app_data(Data::new(AuthenticatedUser {
             username: UserId::from(user),

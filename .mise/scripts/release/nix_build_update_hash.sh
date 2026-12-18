@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build all Nix derivations (ui → kms-cli → kms-server → k8s) and automatically
-# fix vendor-hash mismatches without user prompts.
+# Build only the fixed-output vendor derivations (cargo vendor tarballs, pnpm
+# stores) of every Nix package and automatically fix vendor-hash mismatches
+# without user prompts.
 #
 # When nix-build fails with a fixed-output derivation hash mismatch the script:
 #   1. Extracts the correct hash from the error output.
@@ -20,40 +21,44 @@ MAX_RETRIES=3
 OS="$(uname -s)"
 OS_LOWER="$(tr '[:upper:]' '[:lower:]' <<<"$OS")"
 
-# Ordered list of derivations to build, split by platform:
-#   Linux  — all derivations (server + cli + ui wasm + ui pnpm + k8s binaries)
-#   macOS  — only CLI (for cli.vendor.*.darwin)
-#             ui-fips/ui-non-fips are excluded: their vendor hashes are
-#             Linux-only and building them on macOS always fails at the
-#             vendor hash step.  The ui.pnpm.darwin.sha256 is not updated
-#             by this workflow and must be refreshed manually when needed.
-#             k8s binaries are Linux-only statically-linked derivations.
+# Ordered list of fixed-output derivations (FODs) to build, split by platform.
+# Building a FOD alone yields the same "hash mismatch in fixed-output
+# derivation" errors as a full package build, in minutes instead of hours.
+#   Linux  — cargo vendor tarballs (server, cli, ui wasm, k8s, musl) + ui pnpm
+#   macOS  — CLI/server cargo vendor (cli.vendor.*.darwin) + ui pnpm
+#             (ui.vendor.* wasm hashes are Linux-only, so no wasm entry here).
+#             k8s and musl are Linux-only.
 if [[ "$OS" == "Darwin" ]]; then
   ALL_ATTRS=(
-    kms-cli-fips-static-openssl
-    kms-cli-non-fips-dynamic-openssl
-    kms-server-fips-static-openssl
-    kms-server-non-fips-dynamic-openssl
+    kms-cli-fips-static-openssl.cargoDeps
+    kms-cli-non-fips-dynamic-openssl.cargoDeps
+    kms-server-fips-static-openssl.cargoDeps
+    kms-server-non-fips-dynamic-openssl.cargoDeps
+    # ui.pnpm.darwin.sha256
+    ui-fips.uiBuild.pnpmDeps
+    ui-non-fips.uiBuild.pnpmDeps
   )
 else
   ALL_ATTRS=(
-    ui-fips
-    ui-non-fips
-    kms-cli-fips-static-openssl
-    kms-cli-non-fips-dynamic-openssl
-    kms-server-fips-static-openssl
-    kms-server-non-fips-dynamic-openssl
+    ui-fips.wasmPkg.cargoDeps
+    ui-non-fips.wasmPkg.cargoDeps
+    ui-fips.uiBuild.pnpmDeps
+    ui-non-fips.uiBuild.pnpmDeps
+    kms-cli-fips-static-openssl.cargoDeps
+    kms-cli-non-fips-dynamic-openssl.cargoDeps
+    kms-server-fips-static-openssl.cargoDeps
+    kms-server-non-fips-dynamic-openssl.cargoDeps
     # Kubernetes binaries — Linux-only statically-linked derivations.
     # Vendor hash: cargo.vendor.linux.sha256 (shared with the Linux CLI)
-    k8s-plugin-bin
-    k8s-operator-bin
-    k8s-csi-provider-bin
+    k8s-plugin-bin.cargoDeps
+    k8s-operator-bin.cargoDeps
+    k8s-csi-provider-bin.cargoDeps
     # Alpine/.apk musl builds (Linux-only). Vendor hashes:
     #   server.vendor.musl-{fips,non-fips}.sha256, cli.vendor.musl-{fips,non-fips}.sha256
-    kms-server-fips-musl-dynamic
-    kms-server-non-fips-musl-static
-    kms-cli-fips-musl-dynamic
-    kms-cli-non-fips-musl-static
+    kms-server-fips-musl-dynamic.cargoDeps
+    kms-server-non-fips-musl-static.cargoDeps
+    kms-cli-fips-musl-dynamic.cargoDeps
+    kms-cli-non-fips-musl-static.cargoDeps
   )
 fi
 
@@ -204,5 +209,5 @@ else
     build_attr "$attr"
   done
   echo ""
-  echo "==> All Nix derivations built successfully."
+  echo "==> All Nix vendor derivations built successfully."
 fi

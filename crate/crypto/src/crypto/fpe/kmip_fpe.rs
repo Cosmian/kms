@@ -129,8 +129,7 @@ fn integer_text_to_biguint(text: &str, alphabet: &Alphabet) -> Result<BigUint, F
         ));
     }
 
-    let radix = u32::try_from(alphabet.alphabet_len())
-        .map_err(|e| FPEError::ConversionError(e.to_string()))?;
+    let radix = u32::try_from(alphabet.alphabet_len())?;
     let mut value = BigUint::zero();
     for ch in text.chars() {
         let digit = alphabet.char_to_position(ch).ok_or_else(|| {
@@ -155,8 +154,7 @@ fn biguint_to_integer_text(
         ));
     }
 
-    let radix = u32::try_from(alphabet.alphabet_len())
-        .map_err(|e| FPEError::ConversionError(e.to_string()))?;
+    let radix = u32::try_from(alphabet.alphabet_len())?;
     let radix_big = BigUint::from(radix);
     let mut remainder = value.clone();
     let mut encoded = Vec::with_capacity(digits);
@@ -207,8 +205,7 @@ pub fn encrypt_fpe(
             let alphabet = resolve_integer_alphabet(&metadata)?;
             let plaintext = parse_utf8(data, "FPE integer plaintext")?;
             let digits = plaintext.chars().count();
-            let radix = u32::try_from(alphabet.alphabet_len())
-                .map_err(|e| FPEError::ConversionError(e.to_string()))?;
+            let radix = u32::try_from(alphabet.alphabet_len())?;
             let integer = Integer::instantiate(radix, digits)?;
             let plaintext_value = integer_text_to_biguint(plaintext, &alphabet)?;
             let ciphertext_value = integer.encrypt_big(&key, tweak, &plaintext_value)?;
@@ -252,8 +249,7 @@ pub fn decrypt_fpe(
             let alphabet = resolve_integer_alphabet(&metadata)?;
             let ciphertext = parse_utf8(data, "FPE integer ciphertext")?;
             let digits = ciphertext.chars().count();
-            let radix = u32::try_from(alphabet.alphabet_len())
-                .map_err(|e| FPEError::ConversionError(e.to_string()))?;
+            let radix = u32::try_from(alphabet.alphabet_len())?;
             let integer = Integer::instantiate(radix, digits)?;
             let ciphertext_value = integer_text_to_biguint(ciphertext, &alphabet)?;
             let plaintext_value = integer.decrypt_big(&key, tweak, &ciphertext_value)?;
