@@ -658,4 +658,189 @@ mod tests {
         };
         assert!(!matches(&index_entries(&other).unwrap(), &criteria));
     }
+
+    /// `Attributes` built from every listed field, and the number of fields listed.
+    macro_rules! all_fields {
+        ($($field:ident: $value:expr),* $(,)?) => {
+            (Attributes { $($field: $value),* }, [$(stringify!($field)),*].len())
+        };
+    }
+
+    /// Every field of `Attributes`, set, and their count. No `..Default::default()`: a new field
+    /// does not compile until it is added here, and then `every_attribute_is_a_locate_criterion`
+    /// checks that Locate filters on it.
+    fn every_attribute() -> (Attributes, usize) {
+        use cosmian_kmip::{
+            kmip_0::kmip_types::{
+                AlternativeName, AlternativeNameType, ApplicationSpecificInformation,
+                CertificateType, HashingAlgorithm, KeyValueLocation, KeyValueLocationType,
+                RNGAlgorithm, RevocationReason, RevocationReasonCode, State,
+                X509CertificateIdentifier,
+            },
+            kmip_2_1::{
+                kmip_objects::ObjectType,
+                kmip_types::{
+                    CertificateAttributes, CryptographicAlgorithm, CryptographicDomainParameters,
+                    CryptographicParameters, Digest, DigitalSignatureAlgorithm, KeyFormatType,
+                    NistKeyType, ObjectGroupMember, OpaqueDataType, ProtectionLevel,
+                    ProtectionStorageMasks, RandomNumberGenerator, RecommendedCurve, RotateName,
+                    RotateNameType, UniqueIdentifier, UsageLimits, UsageLimitsUnit,
+                },
+            },
+            ttlv::Interval,
+        };
+        let mut vendor_attributes = Attributes::default();
+        vendor_attributes.set_tags("cosmian", ["t"]).unwrap();
+        vendor(
+            &mut vendor_attributes,
+            "acme",
+            "dept",
+            VendorAttributeValue::TextString("fin".to_owned()),
+        );
+        all_fields! {
+            activation_date: Some(ts(1)),
+            alternative_name: Some(AlternativeName {
+                alternative_name_type: AlternativeNameType::URI,
+                alternative_name_value: "urn:x".to_owned(),
+            }),
+            always_sensitive: Some(true),
+            application_specific_information: Some(ApplicationSpecificInformation {
+                application_namespace: "ns".to_owned(),
+                application_data: Some("data".to_owned()),
+            }),
+            archive_date: Some(ts(2)),
+            attribute_index: Some(1),
+            certificate_attributes: Some(
+                CertificateAttributes::parse_subject_line("CN=x").unwrap(),
+            ),
+            certificate_type: Some(CertificateType::X509),
+            certificate_length: Some(1024),
+            comment: Some("comment".to_owned()),
+            compromise_date: Some(ts(3)),
+            compromise_occurrence_date: Some(ts(4)),
+            contact_information: Some("contact".to_owned()),
+            critical: Some(true),
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_domain_parameters: Some(CryptographicDomainParameters {
+                qlength: Some(256),
+                recommended_curve: Some(RecommendedCurve::P256),
+            }),
+            cryptographic_length: Some(256),
+            cryptographic_parameters: Some(CryptographicParameters {
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..CryptographicParameters::default()
+            }),
+            cryptographic_usage_mask: Some(CryptographicUsageMask::Encrypt),
+            deactivation_date: Some(ts(5)),
+            description: Some("description".to_owned()),
+            destroy_date: Some(ts(6)),
+            digest: Some(vec![Digest {
+                hashing_algorithm: HashingAlgorithm::SHA256,
+                digest_value: Some(vec![1, 2, 3]),
+                key_format_type: Some(KeyFormatType::Raw),
+            }]),
+            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::SHA256WithRSAEncryption),
+            extractable: Some(false),
+            fresh: Some(true),
+            initial_date: Some(ts(7)),
+            key_format_type: Some(KeyFormatType::Raw),
+            key_value_location: Some(KeyValueLocation {
+                key_value_location_value: "vault".to_owned(),
+                key_value_location_type: KeyValueLocationType::URI,
+            }),
+            key_value_present: Some(true),
+            last_change_date: Some(ts(8)),
+            lease_time: Some(Interval(60)),
+            link: Some(vec![Link {
+                link_type: LinkType::ParentLink,
+                linked_object_identifier: LinkedObjectIdentifier::TextString("p".to_owned()),
+            }]),
+            name: Some(vec![name(NameType::UninterpretedTextString, "n")]),
+            never_extractable: Some(true),
+            nist_key_type: Some(NistKeyType::PrivateSignatureKey),
+            object_group: Some("group".to_owned()),
+            object_group_member: Some(ObjectGroupMember::Group_Member_Fresh),
+            object_type: Some(ObjectType::SymmetricKey),
+            opaque_data_type: Some(OpaqueDataType::Unknown),
+            original_creation_date: Some(ts(9)),
+            pkcs_12_friendly_name: Some("friendly".to_owned()),
+            process_start_date: Some(ts(10)),
+            protect_stop_date: Some(ts(11)),
+            protection_level: Some(ProtectionLevel::High),
+            protection_period: Some(3600),
+            protection_storage_masks: Some(ProtectionStorageMasks::Software),
+            quantum_safe: Some(true),
+            random_number_generator: Some(RandomNumberGenerator {
+                rng_algorithm: RNGAlgorithm::DRBG,
+                cryptographic_algorithm: None,
+                cryptographic_length: None,
+                hashing_algorithm: None,
+                drbg_algorithm: None,
+                recommended_curve: None,
+                fips186_variation: None,
+                prediction_resistance: None,
+            }),
+            revocation_reason: Some(RevocationReason {
+                revocation_reason_code: RevocationReasonCode::Superseded,
+                revocation_message: None,
+            }),
+            rotate_automatic: Some(true),
+            rotate_date: Some(ts(12)),
+            rotate_generation: Some(2),
+            rotate_interval: Some(86_400),
+            rotate_latest: Some(true),
+            rotate_name: Some(RotateName {
+                rotate_name_value: Some("keyset".to_owned()),
+                rotate_name_type: RotateNameType::UninterpretedTextString,
+            }),
+            rotate_offset: Some(60),
+            sensitive: Some(true),
+            short_unique_identifier: Some("ab".repeat(32)),
+            state: Some(State::Active),
+            unique_identifier: Some(UniqueIdentifier::TextString("uid".to_owned())),
+            usage_limits: Some(UsageLimits {
+                usage_limits_unit: UsageLimitsUnit::Object,
+                usage_limits_count: Some(5),
+                usage_limits_total: 10,
+            }),
+            vendor_attributes: vendor_attributes.vendor_attributes,
+            x_509_certificate_identifier: Some(X509CertificateIdentifier {
+                issuer_distinguished_name: vec![0x30, 0],
+                certificate_serial_number: vec![1],
+            }),
+            x_509_certificate_issuer: Some("CN=issuer".to_owned()),
+            x_509_certificate_subject: Some("CN=subject".to_owned()),
+        }
+    }
+
+    /// KMIP 2.1 §6.1.28: "Returned objects SHALL match all of the attributes in the request".
+    /// Each attribute, alone in a filter, must be a criterion that its holder matches and an
+    /// object without it does not; the skipped keys are filtered outside the index (`objects.id`,
+    /// `objects.state`, and the tags table or Findex tag keywords for the tag Vendor Attribute).
+    #[test]
+    fn every_attribute_is_a_locate_criterion() {
+        let (full, fields) = every_attribute();
+        let stored = index_entries(&full).unwrap();
+        let Value::Object(map) = serde_json::to_value(&full).unwrap() else {
+            panic!("Attributes must serialize to a JSON object");
+        };
+        // A field that is not serialized is not persisted either, so it could never be matched.
+        assert_eq!(map.len(), fields, "an Attributes field is not serialized");
+        for (key, value) in map {
+            let only: Attributes =
+                serde_json::from_value(serde_json::json!({ key.as_str(): value })).unwrap();
+            let criteria = criteria(&only, "cosmian", &[]).unwrap();
+            if key == "UniqueIdentifier" || key == "State" {
+                assert!(SKIPPED_KEYS.contains(&key.as_str()));
+                assert!(criteria.is_empty(), "{key} is filtered by its own column");
+                continue;
+            }
+            assert!(!criteria.is_empty(), "Locate ignores {key}");
+            assert!(matches(&stored, &criteria), "{key} does not match itself");
+            assert!(
+                !matches(&BTreeSet::new(), &criteria),
+                "{key} matches an object without it"
+            );
+        }
+    }
 }

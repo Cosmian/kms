@@ -609,3 +609,55 @@ async fn test_locate_applies_due_lifecycle_transitions() -> KResult<()> {
     assert_eq!(stored.map(|owm| owm.state()), Some(State::Active));
     Ok(())
 }
+
+/// Paging applies to the filtered result: with `MaximumItems = 1` and `OffsetItems = 1`, the
+/// page holds the second match in descending creation order, never an object outside the filter.
+#[tokio::test]
+async fn test_locate_pages_through_a_filtered_result() -> KResult<()> {
+    let kms = crate::tests::test_utils::test_kms().await?;
+    let user = UserId::from("locate_filtered_page_user");
+    let run = uuid::Uuid::new_v4().to_string();
+    let create = |department: &str| {
+        let mut request =
+            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::requests::symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                ["filtered_page"],
+                false,
+                None,
+            )?;
+        request.attributes.add_vendor_attribute(VendorAttribute {
+            vendor_identification: "acme".to_owned(),
+            attribute_name: "department".to_owned(),
+            attribute_value: VendorAttributeValue::TextString(format!("{department}-{run}")),
+        });
+        KResult::Ok(request)
+    };
+    let older = kms
+        .create(create("finance")?, &user)
+        .await?
+        .unique_identifier;
+    kms.create(create("hr")?, &user).await?;
+    kms.create(create("finance")?, &user).await?;
+    let mut attributes = Attributes::default();
+    attributes.add_vendor_attribute(VendorAttribute {
+        vendor_identification: "acme".to_owned(),
+        attribute_name: "department".to_owned(),
+        attribute_value: VendorAttributeValue::TextString(format!("finance-{run}")),
+    });
+    let page = kms
+        .locate(
+            Locate {
+                attributes,
+                maximum_items: Some(1),
+                offset_items: Some(1),
+                ..Locate::default()
+            },
+            &user,
+        )
+        .await?;
+    assert_eq!(page.unique_identifier, Some(vec![older]));
+    Ok(())
+}

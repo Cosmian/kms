@@ -442,6 +442,220 @@ pub(super) async fn locate_index<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
     Ok(())
 }
 
+/// The 23 attributes #1680 found ignored by Locate on 5.30.0: one object holds each, and a
+/// filter on that attribute alone returns exactly its holder, never the others (KMIP 2.1
+/// §6.1.28). A `DeactivationDate` range returns only the object inside it.
+pub(super) async fn locate_each_attribute<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
+    use cosmian_kmip::{
+        kmip_0::kmip_types::{AlternativeName, AlternativeNameType, HashingAlgorithm},
+        kmip_2_1::kmip_types::{
+            CryptographicParameters, NistKeyType, ProtectionLevel, ProtectionStorageMasks,
+        },
+    };
+
+    let run = Uuid::new_v4().simple().to_string();
+    let owner = UserId::from(format!("locate-each-{run}"));
+    let none = Attributes::default;
+    let filters: Vec<(&str, Attributes)> = vec![
+        (
+            "ActivationDate",
+            Attributes {
+                activation_date: Some(ts(1_001)),
+                ..none()
+            },
+        ),
+        (
+            "AlternativeName",
+            Attributes {
+                alternative_name: Some(AlternativeName {
+                    alternative_name_type: AlternativeNameType::URI,
+                    alternative_name_value: format!("urn:{run}"),
+                }),
+                ..none()
+            },
+        ),
+        (
+            "Comment",
+            Attributes {
+                comment: Some(run.clone()),
+                ..none()
+            },
+        ),
+        (
+            "ContactInformation",
+            Attributes {
+                contact_information: Some(run.clone()),
+                ..none()
+            },
+        ),
+        (
+            "CryptographicParameters",
+            Attributes {
+                cryptographic_parameters: Some(CryptographicParameters {
+                    hashing_algorithm: Some(HashingAlgorithm::SHA384),
+                    ..CryptographicParameters::default()
+                }),
+                ..none()
+            },
+        ),
+        (
+            "CryptographicUsageMask",
+            Attributes {
+                cryptographic_usage_mask: Some(CryptographicUsageMask::MACGenerate),
+                ..none()
+            },
+        ),
+        (
+            "DeactivationDate",
+            Attributes {
+                deactivation_date: Some(ts(4_102_444_800)),
+                ..none()
+            },
+        ),
+        (
+            "Description",
+            Attributes {
+                description: Some(run.clone()),
+                ..none()
+            },
+        ),
+        (
+            "Extractable",
+            Attributes {
+                extractable: Some(false),
+                ..none()
+            },
+        ),
+        (
+            "NISTKeyType",
+            Attributes {
+                nist_key_type: Some(NistKeyType::PrivateKeyTransportKey),
+                ..none()
+            },
+        ),
+        (
+            "PKCS12FriendlyName",
+            Attributes {
+                pkcs_12_friendly_name: Some(run.clone()),
+                ..none()
+            },
+        ),
+        (
+            "ProcessStartDate",
+            Attributes {
+                process_start_date: Some(ts(1_003)),
+                ..none()
+            },
+        ),
+        (
+            "ProtectStopDate",
+            Attributes {
+                protect_stop_date: Some(ts(1_004)),
+                ..none()
+            },
+        ),
+        (
+            "ProtectionLevel",
+            Attributes {
+                protection_level: Some(ProtectionLevel::Low),
+                ..none()
+            },
+        ),
+        (
+            "ProtectionPeriod",
+            Attributes {
+                protection_period: Some(1_005),
+                ..none()
+            },
+        ),
+        (
+            "ProtectionStorageMask",
+            Attributes {
+                protection_storage_masks: Some(ProtectionStorageMasks::OffSystem),
+                ..none()
+            },
+        ),
+        (
+            "QuantumSafe",
+            Attributes {
+                quantum_safe: Some(true),
+                ..none()
+            },
+        ),
+        (
+            "RotateAutomatic",
+            Attributes {
+                rotate_automatic: Some(true),
+                ..none()
+            },
+        ),
+        (
+            "RotateInterval",
+            Attributes {
+                rotate_interval: Some(1_006),
+                ..none()
+            },
+        ),
+        (
+            "RotateOffset",
+            Attributes {
+                rotate_offset: Some(1_007),
+                ..none()
+            },
+        ),
+        (
+            "Sensitive",
+            Attributes {
+                sensitive: Some(true),
+                ..none()
+            },
+        ),
+        (
+            "UsageLimits",
+            Attributes {
+                usage_limits: Some(UsageLimits {
+                    usage_limits_unit: UsageLimitsUnit::Object,
+                    usage_limits_count: Some(7),
+                    usage_limits_total: 7,
+                }),
+                ..none()
+            },
+        ),
+        (
+            "VendorAttribute",
+            vendor_filter(vec![vendor("interop", text("a vendor value"))]),
+        ),
+    ];
+    let mut holders = Vec::with_capacity(filters.len());
+    for (_, filter) in &filters {
+        holders.push(create(db, &owner, filter.clone()).await?);
+    }
+    let plain = create(db, &owner, none()).await?;
+    for ((attribute, filter), holder) in filters.iter().zip(&holders) {
+        assert_eq!(
+            locate(db, &owner, filter, vec![]).await?,
+            set([holder]),
+            "Locate by {attribute}"
+        );
+    }
+    // the deactivation date range holds the DeactivationDate holder only
+    let deactivated = &holders[6];
+    assert_eq!(
+        locate(
+            db,
+            &owner,
+            &none(),
+            vec![range("DeactivationDate", 4_000_000_000, 4_200_000_000)]
+        )
+        .await?,
+        set([deactivated])
+    );
+    for uid in holders.iter().chain([&plain]) {
+        db.delete(uid).await?;
+    }
+    Ok(())
+}
+
 /// The index is rebuilt at every start: rows lost or left over by an older KMS (which does not
 /// maintain them) are repaired, so the objects it wrote are found again by their attributes.
 /// `damage` removes the index entries of the given object behind the store's back (and plants

@@ -4884,6 +4884,24 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_vec_locate_by_deactivation_date() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/locate_by_deactivation_date").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_locate_by_sensitive() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/locate_by_sensitive").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_locate_by_vendor_attribute() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/locate_by_vendor_attribute").await
+    }
+
+    #[tokio::test]
     async fn test_vec_locate_by_usage_mask() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/locate_by_usage_mask").await
