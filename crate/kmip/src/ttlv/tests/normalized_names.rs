@@ -589,6 +589,57 @@ fn normalize_enumerations_uses_kmip_2_1_spec_names() {
     );
 }
 
+/// The name a `/kmip` JSON response gives each KMIP 1.4 enumeration value decodes back to
+/// that value, so Rust clients (`KmsClient::message`, the XML runner) read 1.x responses.
+#[test]
+fn normalized_names_decode_into_kmip_1_4_enums() {
+    use crate::ttlv::enum_lookup::lookup_normalized_name;
+    let mut failures = Vec::new();
+    macro_rules! check {
+        ($($tag:literal => $ty:ty),+ $(,)?) => {$(
+            for variant in <$ty>::iter() {
+                let code = u32::from(variant);
+                if let Some(name) = lookup_normalized_name($tag, code) {
+                    let decoded = decode::<$ty>($tag, &json!(name));
+                    if decoded != Ok(variant) {
+                        failures.push(format!("{} {name}: {decoded:?}", $tag));
+                    }
+                }
+            }
+        )+};
+    }
+    check!(
+        "CertificateRequestType" => k14::CertificateRequestType,
+        "ClientRegistrationMethod" => k14::ClientRegistrationMethod,
+        "CryptographicAlgorithm" => k14::CryptographicAlgorithm,
+        "DerivationMethod" => k14::DerivationMethod,
+        "DigitalSignatureAlgorithm" => k14::DigitalSignatureAlgorithm,
+        "EncodingOption" => k14::EncodingOption,
+        "KeyCompressionType" => k14::KeyCompressionType,
+        "KeyFormatType" => k14::KeyFormatType,
+        "LinkType" => k14::LinkType,
+        "NameType" => k14::NameType,
+        "ObjectGroupMember" => k14::ObjectGroupMember,
+        "ObjectType" => k14::ObjectType,
+        "OpaqueDataType" => k14::OpaqueDataType,
+        "Operation" => k14::OperationEnumeration,
+        "ProfileName" => k14::ProfileName,
+        "QueryFunction" => k14::QueryFunction,
+        "RecommendedCurve" => k14::RecommendedCurve,
+        "ResultReason" => k14::ResultReason,
+        "SplitKeyMethod" => k14::SplitKeyMethod,
+        "Tag" => k14::Tag,
+        "ValidityIndicator" => k14::ValidityIndicator,
+        "WrappingMethod" => k14::WrappingMethod,
+    );
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
 /// Extension values become `0x%08X` in JSON, standard ones their normalized name, at any
 /// depth; tags that are not KMIP enumerations keep their name.
 #[test]
@@ -629,6 +680,11 @@ fn normalize_enumerations_names_and_extension_values() {
                 ]),
             },
             enumeration("AttributeValue", 0x08, "PKCS1v15"),
+            // extension range bounds, then the first value past it and an unknown value
+            enumeration("KeyFormatType", 0x8000_0000, "Low"),
+            enumeration("KeyFormatType", 0x8FFF_FFFF, "High"),
+            enumeration("KeyFormatType", 0x9000_0000, "Past"),
+            enumeration("PaddingMethod", 0x7FFF_FFFF, "Unknown"),
         ]),
     };
     ttlv.normalize_enumerations();
@@ -638,6 +694,10 @@ fn normalize_enumerations_names_and_extension_values() {
         &json["value"][1]["value"][0]["value"],
         &json["value"][1]["value"][1]["value"],
         &json["value"][2]["value"],
+        &json["value"][3]["value"],
+        &json["value"][4]["value"],
+        &json["value"][5]["value"],
+        &json["value"][6]["value"],
     ]
     .into();
     assert_eq!(
@@ -647,6 +707,19 @@ fn normalize_enumerations_names_and_extension_values() {
             &json!("0x80000001"),
             &json!("0x88800007"),
             &json!("PKCS1v15"),
+            &json!("0x80000000"),
+            &json!("0x8FFFFFFF"),
+            &json!("Past"),
+            &json!("Unknown"),
         ]
+    );
+    // the hex form of an extension value decodes back to its variant
+    assert_eq!(
+        decode::<RecommendedCurve>("RecommendedCurve", &json!("0x80000001")),
+        Ok(RecommendedCurve::CURVEED25519)
+    );
+    assert_eq!(
+        decode::<KeyFormatType>("KeyFormatType", &json!("0x88800007")),
+        Ok(KeyFormatType::OpenPgpSecretKey)
     );
 }
