@@ -427,7 +427,7 @@ variants = ["fips", "non-fips"]
 
 [units."interop:kmipkit"]
 sets = ["kmip_wire", "interop_shared"]
-files = '^\.mise/tasks/test/interop/kmipkit$ | ^\.mise/scripts/kmipkit-fixes\.patch$'
+files = '^\.mise/tasks/test/interop/kmipkit$'
 variants = ["non-fips"]
 
 [units."interop:mongodb"]
@@ -582,3 +582,4 @@ pgedge-1 = ["db:pgedge", "db:multi-region-guards"]
 pgedge-2 = ["db:pgedge", "db:multi-region-guards"]
 galera-1 = ["db:galera", "db:multi-region-guards"]
 galera-2 = ["db:galera", "db:multi-region-guards"]
+prometheus = ["obs"]

@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use super::{
     AzureKvBackendConfig, SecretBackend, SecretBackendError, SecretResult,
-    common::{http_json, parse_uri, require_non_empty, resolve_async},
+    common::{http_json, http_json_auth, parse_uri, require_non_empty, resolve_async},
 };
 
 /// The part of the Azure AD token response that is read.
@@ -40,7 +40,7 @@ impl AzureKvBackend {
             "https://login.microsoftonline.com/{}/oauth2/v2.0/token",
             self.tenant_id
         );
-        let response: TokenResponse = http_json(
+        let response: TokenResponse = http_json_auth(
             reqwest::Client::new().post(&token_url).form(&[
                 ("grant_type", "client_credentials"),
                 ("client_id", self.client_id.as_str()),

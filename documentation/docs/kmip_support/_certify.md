@@ -114,7 +114,7 @@ extendedKeyUsage=emailProtection
 crlDistributionPoints=URI:http://cse.example.com/crl.pem
 ```
 
-These extensions are embedded in the `Certify` request within the vendor attributes:
+These extensions are embedded in the `Certify` request within the vendor attributes. This is a KMIP vendor attribute because KMIP 2.1 `Certify` has no field for an X.509 extension file or a requested validity; see [Vendor Attributes](vendor_attributes.md).
 
 | KMIP version | Attribute | Value |
 |---|---|---|

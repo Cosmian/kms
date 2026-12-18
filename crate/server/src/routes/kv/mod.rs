@@ -569,6 +569,7 @@ async fn list_child_keys(kms: &KMS, user: &UserId, prefix: &str) -> KvResult<Vec
         limit: Some(MAX_KV_LIST_CANDIDATES + 1),
         destroyed: DestroyedFilter::Exclude,
         hsm_granted_uids: None,
+        ..FindOptions::default()
     };
     // Owned objects plus objects with any grant: the grants are checked below.
     let candidates = kms
@@ -701,7 +702,12 @@ async fn hard_delete_path(
             version_owm.state(),
             State::Destroyed | State::Destroyed_Compromised
         ) {
-            operations.extend(destroy_version_operations(kms.vendor_id(), version_owm)?);
+            let existing_tags = kms.database.retrieve_tags(version_owm.id()).await?;
+            operations.extend(destroy_version_operations(
+                kms.vendor_id(),
+                version_owm,
+                existing_tags,
+            )?);
         }
     }
     kms.database.atomic(owm.owner_id(), &operations).await?;

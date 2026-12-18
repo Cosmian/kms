@@ -3,7 +3,7 @@ use cosmian_kms_base_hsm::{
     BaseHsm,
     hsm_capabilities::{
         AesCapabilities, AesGcmCapabilities, EcCapabilities, HsmCapabilities, HsmProvider,
-        RsaCapabilities,
+        KeyDistributionCapabilities, RsaCapabilities,
     },
 };
 
@@ -39,6 +39,20 @@ impl HsmProvider for ProteccioCapabilityProvider {
             supports_key_dates: true,
             skip_finalize_on_drop: false,
             max_concurrent_sessions: 128,
+            // Probed on hardware (issue #1715): SP 800-108 derivation and wrapping work; the
+            // two flags below were set to the values under which the whole suite passes.
+            key_distribution: KeyDistributionCapabilities {
+                supports_key_templates: true,
+                // C_GenerateKey with a CKA_DERIVE_TEMPLATE is refused with
+                // CKR_ATTRIBUTE_TYPE_INVALID, also without CKA_WRAP_WITH_TRUSTED in it.
+                stores_key_templates: false,
+                enforces_key_templates: false,
+                // A user session cannot create a KEK with CKA_TRUSTED=TRUE (CKR_USER_NOT_LOGGED_IN,
+                // so the attribute looks Security Officer gated). The shared tests provision the
+                // KEK from a user session, so this is a limit of that harness: the HSM probably
+                // supports an SO-set trusted KEK, and CKA_WRAP_WITH_TRUSTED enforcement is unmeasured.
+                supports_trusted_keys: false,
+            },
         }
     }
 }

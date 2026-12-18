@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:ddfa4b83-be53-4183-a728-5f31f51fa44d",
+  "serialNumber": "urn:uuid:9c45db79-be10-461c-bca6-ecb403c79178",
   "metadata": {
-    "timestamp": "2026-12-14T01:14:36.453693+00:00",
+    "timestamp": "2026-12-18T01:09:53.684191+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,19 +24,19 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/fz2yjaz6974fgvpz6pfg1zfxk6d3ic5x-cosmian-kms-server-5.30.0.drv",
+      "bom-ref": "/nix/store/mm681a8gdr1rr0qjxjad2mnd3m9x42il-cosmian-kms-server-5.31.0.drv",
       "name": "cosmian-kms-server",
-      "version": "5.30.0",
-      "purl": "pkg:nix/cosmian-kms-server@5.30.0",
-      "cpe": "cpe:2.3:a:cosmian-kms-server:cosmian-kms-server:5.30.0:*:*:*:*:*:*:*",
+      "version": "5.31.0",
+      "purl": "pkg:nix/cosmian-kms-server@5.31.0",
+      "cpe": "cpe:2.3:a:cosmian-kms-server:cosmian-kms-server:5.31.0:*:*:*:*:*:*:*",
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/b625dpdil8naiy16rh40jzaprvfim0c5-cosmian-kms-server-5.30.0"
+          "value": "/nix/store/6bpbpwkidyij0qhcwfg2k4klxz2lydd4-cosmian-kms-server-5.31.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/fz2yjaz6974fgvpz6pfg1zfxk6d3ic5x-cosmian-kms-server-5.30.0.drv"
+          "value": "/nix/store/mm681a8gdr1rr0qjxjad2mnd3m9x42il-cosmian-kms-server-5.31.0.drv"
         }
       ]
     },
@@ -5829,10 +5829,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/ecdsa@0.17.0",
+      "bom-ref": "pkg:cargo/ecdsa@0.17.1",
       "name": "ecdsa",
-      "version": "0.17.0",
-      "purl": "pkg:cargo/ecdsa@0.17.0",
+      "version": "0.17.1",
+      "purl": "pkg:cargo/ecdsa@0.17.1",
       "licenses": [
         {
           "expression": "Apache-2.0 OR MIT"
@@ -5850,10 +5850,10 @@
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
-          "value": "verified-exact"
+          "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:tlsfuzzer:ecdsa:0.17.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:tlsfuzzer:ecdsa:0.17.1:*:*:*:*:*:*:*",
       "group": "tlsfuzzer"
     },
     {
@@ -6005,10 +6005,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/elliptic-curve@0.14.1",
+      "bom-ref": "pkg:cargo/elliptic-curve@0.14.3",
       "name": "elliptic-curve",
-      "version": "0.14.1",
-      "purl": "pkg:cargo/elliptic-curve@0.14.1",
+      "version": "0.14.3",
+      "purl": "pkg:cargo/elliptic-curve@0.14.3",
       "licenses": [
         {
           "expression": "Apache-2.0 OR MIT"
@@ -6029,7 +6029,7 @@
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:elliptic-curve:elliptic-curve:0.14.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:elliptic-curve:elliptic-curve:0.14.3:*:*:*:*:*:*:*",
       "group": "elliptic-curve"
     },
     {
@@ -15702,10 +15702,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/serde@1.0.229",
+      "bom-ref": "pkg:cargo/serde@1.0.230",
       "name": "serde",
-      "version": "1.0.229",
-      "purl": "pkg:cargo/serde@1.0.229",
+      "version": "1.0.230",
+      "purl": "pkg:cargo/serde@1.0.230",
       "description": "A generic serialization/deserialization framework",
       "licenses": [
         {
@@ -15727,7 +15727,7 @@
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:serde:serde:1.0.229:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:serde:serde:1.0.230:*:*:*:*:*:*:*",
       "group": "serde"
     },
     {
@@ -15852,10 +15852,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/serde_core@1.0.229",
+      "bom-ref": "pkg:cargo/serde_core@1.0.230",
       "name": "serde_core",
-      "version": "1.0.229",
-      "purl": "pkg:cargo/serde_core@1.0.229",
+      "version": "1.0.230",
+      "purl": "pkg:cargo/serde_core@1.0.230",
       "description": "Serde traits only, with no support for derive -- use the `serde` crate instead",
       "licenses": [
         {
@@ -15877,15 +15877,15 @@
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:serde_core:serde_core:1.0.229:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:serde_core:serde_core:1.0.230:*:*:*:*:*:*:*",
       "group": "serde_core"
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/serde_derive@1.0.229",
+      "bom-ref": "pkg:cargo/serde_derive@1.0.230",
       "name": "serde_derive",
-      "version": "1.0.229",
-      "purl": "pkg:cargo/serde_derive@1.0.229",
+      "version": "1.0.230",
+      "purl": "pkg:cargo/serde_derive@1.0.230",
       "description": "Macros 1.1 implementation of #[derive(Serialize, Deserialize)]",
       "licenses": [
         {
@@ -15907,7 +15907,7 @@
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:serde_derive:serde_derive:1.0.229:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:serde_derive:serde_derive:1.0.230:*:*:*:*:*:*:*",
       "group": "serde_derive"
     },
     {
@@ -22289,6 +22289,24 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:npm/brace-expansion@5.1.4",
+      "name": "brace-expansion",
+      "version": "5.1.4",
+      "purl": "pkg:npm/brace-expansion@5.1.4",
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "verified-vendor-product"
+        }
+      ],
+      "cpe": "cpe:2.3:a:juliangruber:brace-expansion:5.1.4:*:*:*:*:*:*:*",
+      "group": "juliangruber",
+      "supplier": {
+        "name": "juliangruber"
+      }
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:npm/callsites@3.1.0",
       "name": "callsites",
       "version": "3.1.0",
@@ -23315,17 +23333,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/get-tsconfig@4.14.3",
+      "bom-ref": "pkg:npm/get-tsconfig@4.14.6",
       "name": "get-tsconfig",
-      "version": "4.14.3",
-      "purl": "pkg:npm/get-tsconfig@4.14.3",
+      "version": "4.14.6",
+      "purl": "pkg:npm/get-tsconfig@4.14.6",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:get-tsconfig:get-tsconfig:4.14.3:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:get-tsconfig:get-tsconfig:4.14.6:*:*:*:*:*:*:*",
       "group": "get-tsconfig",
       "supplier": {
         "name": "get-tsconfig"
@@ -23387,17 +23405,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/globster@1.0.0",
+      "bom-ref": "pkg:npm/globster@1.0.1",
       "name": "globster",
-      "version": "1.0.0",
-      "purl": "pkg:npm/globster@1.0.0",
+      "version": "1.0.1",
+      "purl": "pkg:npm/globster@1.0.1",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:globster:globster:1.0.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:globster:globster:1.0.1:*:*:*:*:*:*:*",
       "group": "globster",
       "supplier": {
         "name": "globster"
@@ -23603,17 +23621,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/ignore@7.0.16",
+      "bom-ref": "pkg:npm/ignore@7.0.17",
       "name": "ignore",
-      "version": "7.0.16",
-      "purl": "pkg:npm/ignore@7.0.16",
+      "version": "7.0.17",
+      "purl": "pkg:npm/ignore@7.0.17",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:ignore:ignore:7.0.16:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:ignore:ignore:7.0.17:*:*:*:*:*:*:*",
       "group": "ignore",
       "supplier": {
         "name": "ignore"
@@ -23927,17 +23945,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/knip@6.51.0",
+      "bom-ref": "pkg:npm/knip@6.55.0",
       "name": "knip",
-      "version": "6.51.0",
-      "purl": "pkg:npm/knip@6.51.0",
+      "version": "6.55.0",
+      "purl": "pkg:npm/knip@6.55.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:knip:knip:6.51.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:knip:knip:6.55.0:*:*:*:*:*:*:*",
       "group": "knip",
       "supplier": {
         "name": "knip"
@@ -24305,6 +24323,24 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:npm/minimatch@11.0.11",
+      "name": "minimatch",
+      "version": "11.0.11",
+      "purl": "pkg:npm/minimatch@11.0.11",
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "verified-vendor-product"
+        }
+      ],
+      "cpe": "cpe:2.3:a:minimatch_project:minimatch:11.0.11:*:*:*:*:*:*:*",
+      "group": "minimatch_project",
+      "supplier": {
+        "name": "minimatch_project"
+      }
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:npm/moment@2.31.0",
       "name": "moment",
       "version": "2.31.0",
@@ -24449,17 +24485,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/oxc-resolver@11.24.2",
+      "bom-ref": "pkg:npm/oxc-resolver@11.25.0",
       "name": "oxc-resolver",
-      "version": "11.24.2",
-      "purl": "pkg:npm/oxc-resolver@11.24.2",
+      "version": "11.25.0",
+      "purl": "pkg:npm/oxc-resolver@11.25.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:oxc-resolver:oxc-resolver:11.24.2:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:oxc-resolver:oxc-resolver:11.25.0:*:*:*:*:*:*:*",
       "group": "oxc-resolver",
       "supplier": {
         "name": "oxc-resolver"
@@ -26735,6 +26771,24 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:npm/tinyexec@1.5.1",
+      "name": "tinyexec",
+      "version": "1.5.1",
+      "purl": "pkg:npm/tinyexec@1.5.1",
+      "properties": [
+        {
+          "name": "cosmian:sbom:cpe_match",
+          "value": "no-nvd-entry"
+        }
+      ],
+      "cpe": "cpe:2.3:a:tinyexec:tinyexec:1.5.1:*:*:*:*:*:*:*",
+      "group": "tinyexec",
+      "supplier": {
+        "name": "tinyexec"
+      }
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:npm/tinyglobby@0.2.17",
       "name": "tinyglobby",
       "version": "0.2.17",
@@ -26933,17 +26987,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/typescript-eslint@8.74.0",
+      "bom-ref": "pkg:npm/typescript-eslint@8.75.0",
       "name": "typescript-eslint",
-      "version": "8.74.0",
-      "purl": "pkg:npm/typescript-eslint@8.74.0",
+      "version": "8.75.0",
+      "purl": "pkg:npm/typescript-eslint@8.75.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:typescript-eslint:typescript-eslint:8.74.0:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:typescript-eslint:typescript-eslint:8.75.0:*:*:*:*:*:*:*",
       "group": "typescript-eslint",
       "supplier": {
         "name": "typescript-eslint"
@@ -26951,17 +27005,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/typescript-eslint@8.74.0(eslint@9.39.3(jiti@2.7.0))(typescript@5.9.3)",
+      "bom-ref": "pkg:npm/typescript-eslint@8.75.0(eslint@9.39.3(jiti@2.7.0))(typescript@5.9.3)",
       "name": "typescript-eslint",
-      "version": "8.74.0(eslint@9.39.3(jiti@2.7.0))(typescript@5.9.3)",
-      "purl": "pkg:npm/typescript-eslint@8.74.0(eslint@9.39.3(jiti@2.7.0))(typescript@5.9.3)",
+      "version": "8.75.0(eslint@9.39.3(jiti@2.7.0))(typescript@5.9.3)",
+      "purl": "pkg:npm/typescript-eslint@8.75.0(eslint@9.39.3(jiti@2.7.0))(typescript@5.9.3)",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:typescript-eslint:typescript-eslint:8.74.0_eslint_9.39.3_jiti_2.7.0___typescript_5.9.3:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:typescript-eslint:typescript-eslint:8.75.0_eslint_9.39.3_jiti_2.7.0___typescript_5.9.3:*:*:*:*:*:*:*",
       "group": "typescript-eslint",
       "supplier": {
         "name": "typescript-eslint"
@@ -26969,17 +27023,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/unbash@6.0.5",
+      "bom-ref": "pkg:npm/unbash@6.0.6",
       "name": "unbash",
-      "version": "6.0.5",
-      "purl": "pkg:npm/unbash@6.0.5",
+      "version": "6.0.6",
+      "purl": "pkg:npm/unbash@6.0.6",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:unbash:unbash:6.0.5:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:unbash:unbash:6.0.6:*:*:*:*:*:*:*",
       "group": "unbash",
       "supplier": {
         "name": "unbash"
@@ -27402,7 +27456,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/fz2yjaz6974fgvpz6pfg1zfxk6d3ic5x-cosmian-kms-server-5.30.0.drv",
+      "ref": "/nix/store/mm681a8gdr1rr0qjxjad2mnd3m9x42il-cosmian-kms-server-5.31.0.drv",
       "dependsOn": [
         "/nix/store/xrg3rjy1s95lpqz413vkihxvcyccam0q-openssl-3.6.5.drv"
       ]

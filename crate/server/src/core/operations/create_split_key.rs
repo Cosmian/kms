@@ -399,8 +399,9 @@ pub(crate) async fn create_split_key(
 
         // Build attributes for the share object — include crypto metadata so
         // GetAttributes and the WebUI Locate table can display algorithm / length / format.
-        // `sensitive = true` ensures Get/Export of a share require explicit key-wrapping
-        // (same protection as any other raw key material — CWE-312).
+        // `sensitive` defaults to true so Get/Export of a share require explicit key-wrapping
+        // (same protection as any other raw key material — CWE-312); a client-supplied
+        // value (KMIP 2.1 §4.55: "Initially set by: Client or Server") is honored.
         // KMIP 2.1 §4.57 / §6.1.10: a requested future Activation Date leaves the share Pre-Active.
         let activation_date = requested_attrs.activation_date.unwrap_or(now);
         let state = if activation_date > now {
@@ -424,7 +425,7 @@ pub(crate) async fn create_split_key(
                 .ok()
                 .and_then(|kb| kb.cryptographic_length),
             key_format_type: Some(KeyFormatType::Opaque),
-            sensitive: Some(true),
+            sensitive: requested_attrs.sensitive.or(Some(true)),
             ..Attributes::default()
         };
         let mut share_attrs = share_attrs;
@@ -457,11 +458,14 @@ pub(crate) async fn create_split_key(
             );
         }
 
-        // Build a tag set for discoverability
+        // Build a tag set with protected server discovery markers plus plain aliases for
+        // backward compatibility with external `Locate` scripts.
         let mut tags: HashSet<String> = requested_tags.clone();
+        tags.insert(format!("_split_key_of:{source_uid}"));
+        tags.insert(format!("_split_key_part:{part_identifier}"));
+        tags.insert(format!("_split_key_total:{total_parts}"));
         tags.insert(format!("split-key-of:{source_uid}"));
         tags.insert(format!("split-key-part:{part_identifier}"));
-        // Include total count so the UI can render "Share X/Y" without a second request.
         tags.insert(format!("split-key-total:{total_parts}"));
 
         // Shares share their constraint-relevant attributes: the first share decides.
@@ -608,7 +612,7 @@ pub(crate) async fn create_split_key(
 
 /// Log the shares already stored when a later share fails (wrapping or storage) for manual
 /// cleanup: the database trait does not expose a direct delete method. The shares are tagged
-/// with `split-key-of:<uid>` for discoverability.
+/// with `_split_key_of:<uid>` (and the legacy `split-key-of:<uid>` alias) for discoverability.
 fn warn_orphaned_shares(share_uids: &[UniqueIdentifier], source: &str) {
     let orphans: Vec<&str> = share_uids
         .iter()
@@ -862,6 +866,74 @@ mod tests {
             return Err(KmsError::Default(format!(
                 "expected both shares to be located: {located:?}"
             )));
+        }
+        Ok(())
+    }
+
+    /// KMIP 2.1 §4.55: Sensitive is "Initially set by: Client or Server"; a client value on
+    /// Create Split Key must reach the shares instead of being overridden by the server default.
+    #[tokio::test]
+    async fn split_key_shares_honor_client_sensitive() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::{
+            Create, GetAttributes,
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("split-sensitive@example.com");
+        for requested in [None, Some(false), Some(true)] {
+            // A source key can be split only once.
+            let source = kms
+                .create(
+                    Create {
+                        object_type: ObjectType::SymmetricKey,
+                        attributes: Attributes {
+                            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                            cryptographic_length: Some(256),
+                            ..Attributes::default()
+                        },
+                        protection_storage_masks: None,
+                    },
+                    &user,
+                )
+                .await?;
+            let shares = kms
+                .create_split_key(
+                    CreateSplitKey {
+                        object_type: ObjectType::SplitKey,
+                        unique_identifier: Some(source.unique_identifier.clone()),
+                        split_key_parts: 2,
+                        split_key_threshold: 2,
+                        split_key_method: SplitKeyMethod::XOR,
+                        attributes: Some(Attributes {
+                            sensitive: requested,
+                            ..Attributes::default()
+                        }),
+                        prime_field_size: None,
+                        protection_storage_masks: None,
+                    },
+                    &user,
+                )
+                .await?
+                .unique_identifier;
+            for share in shares {
+                let attributes = kms
+                    .get_attributes(
+                        GetAttributes {
+                            unique_identifier: Some(share),
+                            attribute_reference: None,
+                        },
+                        &user,
+                    )
+                    .await?
+                    .attributes;
+                // Unrequested: the secure server default (shares need wrapping).
+                if attributes.sensitive != requested.or(Some(true)) {
+                    return Err(KmsError::Default(format!(
+                        "requested {requested:?}, share has {:?}",
+                        attributes.sensitive
+                    )));
+                }
+            }
         }
         Ok(())
     }
@@ -1227,5 +1299,175 @@ mod tests {
                 "Secret Data generation must be refused: {other:?}"
             ))),
         }
+    }
+
+    /// Step 3 (#1544): new shares and joined outputs carry protected `_split_key_*` /
+    /// `_reconstructed_split_key` (+ object-type `_kk`/`_sd`) markers alongside plain legacy
+    /// aliases for external `Locate` scripts, while client-supplied `_` tags are stripped and
+    /// old shares without protected tags still join cleanly by UID.
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts invariants with assert!/assert_eq!"
+    )]
+    #[tokio::test]
+    async fn split_key_stamps_protected_and_legacy_discovery_tags_and_joins_legacy_shares()
+    -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            extra::tagging::{SYSTEM_TAG_SYMMETRIC_KEY, VENDOR_ID_COSMIAN},
+            kmip_operations::{Create, JoinSplitKey, Locate},
+            kmip_types::CryptographicAlgorithm,
+        };
+
+        use crate::tests::test_utils::test_kms;
+
+        let kms = test_kms().await?;
+        let user = UserId::from("split-tags@example.com");
+
+        // 1. Existing-source split creation stamps protected + legacy tags and strips client `_`.
+        let mut src_attrs = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(256),
+            cryptographic_usage_mask: Some(
+                cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::CryptographicUsageMask::Encrypt
+                    | cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::CryptographicUsageMask::Decrypt,
+            ),
+            ..Attributes::default()
+        };
+        src_attrs.activation_date =
+            Some(cosmian_kms_server_database::reexport::cosmian_kmip::time_normalize()?);
+        let src = kms
+            .create(
+                Create {
+                    object_type: ObjectType::SymmetricKey,
+                    attributes: src_attrs,
+                    protection_storage_masks: None,
+                },
+                &user,
+            )
+            .await?;
+        let src_uid = src.unique_identifier.to_string();
+
+        let mut req_attrs = Attributes::default();
+        req_attrs.set_tags(VENDOR_ID_COSMIAN, ["user-label", "_forged_split"])?;
+        let split_resp = kms
+            .create_split_key(
+                CreateSplitKey {
+                    object_type: ObjectType::SplitKey,
+                    unique_identifier: Some(src.unique_identifier),
+                    split_key_parts: 2,
+                    split_key_threshold: 2,
+                    split_key_method: SplitKeyMethod::XOR,
+                    prime_field_size: None,
+                    attributes: Some(req_attrs),
+                    protection_storage_masks: None,
+                },
+                &user,
+            )
+            .await?;
+        assert_eq!(split_resp.unique_identifier.len(), 2);
+
+        for (idx, share_uid) in split_resp.unique_identifier.iter().enumerate() {
+            let part = idx + 1;
+            let tags = kms.database.retrieve_tags(&share_uid.to_string()).await?;
+            assert!(tags.contains(&format!("_split_key_of:{src_uid}")));
+            assert!(tags.contains(&format!("_split_key_part:{part}")));
+            assert!(tags.contains("_split_key_total:2"));
+            assert!(tags.contains(&format!("split-key-of:{src_uid}")));
+            assert!(tags.contains(&format!("split-key-part:{part}")));
+            assert!(tags.contains("split-key-total:2"));
+            assert!(tags.contains("user-label"));
+            assert!(!tags.contains("_forged_split"));
+        }
+
+        // Locate works via both legacy and protected tags.
+        for query_tag in [
+            format!("split-key-of:{src_uid}"),
+            format!("_split_key_of:{src_uid}"),
+        ] {
+            let mut filter = Attributes::default();
+            filter.set_tags(VENDOR_ID_COSMIAN, [query_tag.as_str()])?;
+            let located = kms
+                .locate(
+                    Locate {
+                        attributes: filter,
+                        ..Locate::default()
+                    },
+                    &user,
+                )
+                .await?;
+            assert_eq!(located.located_items, Some(2));
+        }
+
+        // Simulate pre-upgrade legacy shares (remove `_split_key_*`, keep only plain aliases):
+        // JoinSplitKey must still succeed cleanly by share UID.
+        for share_uid in &split_resp.unique_identifier {
+            let uid_str = share_uid.to_string();
+            let owm = kms
+                .database
+                .retrieve_object(&uid_str)
+                .await?
+                .expect("share exists");
+            let mut tags = kms.database.retrieve_tags(&uid_str).await?;
+            tags.retain(|t| !t.starts_with("_split_key_"));
+            kms.database
+                .update_object(&uid_str, owm.object(), owm.attributes(), Some(&tags))
+                .await?;
+        }
+
+        let joined = kms
+            .join_split_key(
+                JoinSplitKey {
+                    object_type: ObjectType::SymmetricKey,
+                    unique_identifier: split_resp.unique_identifier,
+                    secret_data_type: None,
+                    attributes: None,
+                    protection_storage_masks: None,
+                },
+                &user,
+            )
+            .await?;
+        let joined_tags = kms
+            .database
+            .retrieve_tags(&joined.unique_identifier.to_string())
+            .await?;
+        assert!(joined_tags.contains("_reconstructed_split_key"));
+        assert!(joined_tags.contains("reconstructed-split-key"));
+        assert!(joined_tags.contains(SYSTEM_TAG_SYMMETRIC_KEY));
+
+        // 2. Generated-without-UID path also stamps protected + legacy tags.
+        let gen_resp = kms
+            .create_split_key(
+                CreateSplitKey {
+                    object_type: ObjectType::SplitKey,
+                    unique_identifier: None,
+                    split_key_parts: 2,
+                    split_key_threshold: 2,
+                    split_key_method: SplitKeyMethod::XOR,
+                    prime_field_size: None,
+                    attributes: Some(Attributes {
+                        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                        cryptographic_length: Some(128),
+                        ..Attributes::default()
+                    }),
+                    protection_storage_masks: None,
+                },
+                &user,
+            )
+            .await?;
+        let first_gen_tags = kms
+            .database
+            .retrieve_tags(&gen_resp.unique_identifier[0].to_string())
+            .await?;
+        assert!(
+            first_gen_tags
+                .iter()
+                .any(|t| t.starts_with("_split_key_of:"))
+        );
+        assert!(first_gen_tags.contains("_split_key_part:1"));
+        assert!(first_gen_tags.contains("_split_key_total:2"));
+        assert!(first_gen_tags.contains("split-key-part:1"));
+        assert!(first_gen_tags.contains("split-key-total:2"));
+
+        Ok(())
     }
 }

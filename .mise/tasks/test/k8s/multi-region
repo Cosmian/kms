@@ -3,9 +3,10 @@
 #USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant (selects the kms-fips or kms image)" default="fips" {
 #USAGE   choices "fips" "non-fips"
 #USAGE }
-#USAGE flag "-l --link <link>" env="LINK" help="Linkage type (unused: the released image is tested)" default="static" {
+#USAGE flag "-l --link <link>" env="LINK" help="Linkage type (unused)" default="static" {
 #USAGE   choices "static" "dynamic"
 #USAGE }
+#USAGE flag "--local-image <image>" env="KMS_LOCAL_IMAGE" help="Deploy <repository>:<tag> from the local Docker daemon (e.g. the image built by the packaging pipeline): it is loaded into both kind clusters and used with pullPolicy Never"
 set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/multi_region_guards.sh"
@@ -28,6 +29,18 @@ COMPOSE_FILE="${MISE_CONFIG_ROOT}/docker-compose.yml"
 APP_VERSION=$(grep '^appVersion:' "${CHART_DIR}/Chart.yaml" | awk '{print $2}' | tr -d '"')
 IMAGE_REPO="ghcr.io/cosmian/kms-fips"
 [ "${VARIANT}" = "non-fips" ] && IMAGE_REPO="ghcr.io/cosmian/kms"
+IMAGE_TAG="${APP_VERSION}"
+IMAGE_PULL_POLICY="IfNotPresent" # chart default (charts/cosmian-kms/values.yaml)
+LOCAL_IMAGE="${usage_local_image:-}"
+if [ -n "${LOCAL_IMAGE}" ]; then
+  IMAGE_TAG="${LOCAL_IMAGE##*:}"
+  IMAGE_REPO="${LOCAL_IMAGE%:*}"
+  [[ "${LOCAL_IMAGE}" == *:* && "${IMAGE_TAG}" != */* ]] ||
+    print_error "--local-image must be <repository>:<tag>, got: ${LOCAL_IMAGE}"
+  docker image inspect "${LOCAL_IMAGE}" >/dev/null 2>&1 ||
+    print_error "${LOCAL_IMAGE} is not in the local Docker daemon"
+  IMAGE_PULL_POLICY="Never"
+fi
 NAMESPACE="kms"
 RELEASE="cosmian-kms"
 SPOCK_DSN="port=5432 dbname=kms user=kms password=kms"
@@ -80,6 +93,7 @@ create_clusters() {
   for region in a b; do
     kind delete cluster --name "kms-mr-${region}" >/dev/null 2>&1 || true
     kind create cluster --name "kms-mr-${region}" --wait 180s
+    [ -z "${LOCAL_IMAGE}" ] || kind load docker-image "${LOCAL_IMAGE}" --name "kms-mr-${region}"
   done
   docker network connect kind pgedge1
   docker network connect kind pgedge2
@@ -95,7 +109,8 @@ deploy_region() {
   helm --kube-context "${ctx}" -n "${NAMESPACE}" install "${RELEASE}" "${CHART_DIR}" \
     -f "${EXAMPLES_DIR}/values-${role}.yaml" \
     --set image.repository="${IMAGE_REPO}" \
-    --set image.tag="${APP_VERSION}" \
+    --set image.tag="${IMAGE_TAG}" \
+    --set image.pullPolicy="${IMAGE_PULL_POLICY}" \
     --set kms.insecureAllowUnauthenticated=true \
     --wait --timeout 10m
 }
@@ -169,7 +184,7 @@ crl_request() {
 
 LEADER_ONLY_MESSAGE="only permitted on the leader region"
 
-print_header "Helm chart multi-region deployment (${VARIANT_NAME}, ${IMAGE_REPO}:${APP_VERSION})"
+print_header "Helm chart multi-region deployment (${VARIANT_NAME}, ${IMAGE_REPO}:${IMAGE_TAG})"
 
 print_status "Starting the pgEdge nodes"
 start_pgedge

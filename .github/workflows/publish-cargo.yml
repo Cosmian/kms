@@ -101,8 +101,49 @@ jobs:
       - uses: ./.github/actions/setup/install-rust
 
       # Nothing is compiled here: --no-verify skips the build that would run dependency code.
+      # Resumable: versions already on crates.io are excluded, so a dispatch finishes a partly
+      # published tag. crates.io allows a burst of 30 new versions per account, then 1 per minute
+      # (5, then 1 per 10 minutes, for new crates): on HTTP 429 wait for the time it names, resume.
       - name: Publishing
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO }}
         working-directory: release
-        run: cargo publish --all-features --workspace --no-verify
+        run: |
+          set -euo pipefail
+          mapfile -t crates < <(cargo metadata --no-deps --format-version 1 | jq -r '
+            .workspace_members as $m | .packages[]
+            | select(.id as $id | $m | index($id)) | select(.publish != [])
+            | "\(.name) \(.version)"')
+          log="${RUNNER_TEMP}/cargo-publish.log"
+          # Each attempt publishes at least one crate, so one attempt per crate always suffices.
+          for _ in "${crates[@]}"; do
+            excludes=()
+            for crate in "${crates[@]}"; do
+              read -r name version <<<"${crate}"
+              # crates.io answers 403 without a User-Agent; any status but 200/404 stops the job.
+              # https://crates.io/data-access caps the API at 1 request per second.
+              status=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' \
+                -A 'Cosmian KMS release (github.com/Cosmian/kms)' \
+                "https://crates.io/api/v1/crates/${name}/${version}")
+              case "${status}" in
+                200) excludes+=(--exclude "${name}") ;;
+                404) ;;
+                *) echo "::error::crates.io answered HTTP ${status} for ${name}@${version}"; exit 1 ;;
+              esac
+              sleep 1
+            done
+            if [ "${#excludes[@]}" -eq $((2 * ${#crates[@]})) ]; then
+              echo "Every workspace crate is on crates.io"
+              exit 0
+            fi
+            if cargo publish --all-features --workspace --no-verify "${excludes[@]}" 2>&1 | tee "${log}"; then
+              exit 0
+            fi
+            # Not a rate limit: keep cargo's error.
+            retry_at=$(grep -m1 -oP 'try again after \K.*? GMT' "${log}") || exit 1
+            wait_s=$(($(date -d "${retry_at}" +%s) - $(date +%s) + 5))
+            echo "::warning::crates.io rate limit: resuming after ${retry_at}"
+            sleep $((wait_s > 5 ? wait_s : 5))
+          done
+          echo "::error::crates.io publication still incomplete after ${#crates[@]} attempts"
+          exit 1

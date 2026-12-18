@@ -584,7 +584,7 @@ Options:
           Product Name and Version of the EKMS to report in the /info endpoint
 
           [env: KMS_AZURE_EKM_PRODUCT=]
-          [default: "Cosmian KMS v5.30.0"]
+          [default: "Cosmian KMS v5.31.0"]
 
       --root-data-path <ROOT_DATA_PATH>
           The root folder where the KMS will store its data A relative path is taken relative to the user's HOME directory
@@ -647,6 +647,12 @@ Options:
           Defaults to `kms` if not set.
 
           [env: KMS_ROLLING_LOG_NAME=]
+
+      --rolling-log-max-files <ROLLING_LOG_MAX_FILES>
+          The number of daily rolling log files to keep; older ones are deleted at start-up and
+          then hourly. Defaults to 30. `0` keeps every file (the disk usage is then unbounded).
+
+          [env: KMS_ROLLING_LOG_MAX_FILES=]
 
       --enable-metering
           Enable metering in addition to tracing when telemetry is enabled
@@ -786,6 +792,20 @@ Options:
           objects table, which is expensive on very large databases.
           Set to 0 to disable both the startup seed and the periodic refresh.
           Default: 30.
+
+          [default: 30]
+
+      --expiry-alert-check-interval-secs <EXPIRY_ALERT_CHECK_INTERVAL_SECS>
+          Interval in seconds between background checks for objects about to expire.
+          Each check logs one WARN line per object (any type with a Deactivation Date,
+          and certificates by their X.509 notAfter) expiring within `expiry_alert_horizon_days`.
+          The first check runs at startup. Set to 0 to disable; otherwise at least 60.
+          Default: 86400 (daily).
+
+          [default: 86400]
+
+      --expiry-alert-horizon-days <EXPIRY_ALERT_HORIZON_DAYS>
+          Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
 
           [default: 30]
 

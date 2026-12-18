@@ -102,11 +102,7 @@ async fn encrypt_data(kms: &Arc<KMS>, user: &str, uid: &str, data: &[u8]) -> KRe
         unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
         cryptographic_parameters: hsm_cipher_params(),
         data: Some(data.to_vec().into()),
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
+        ..Default::default()
     };
     let response = kms.encrypt(request, &UserId::from(user)).await?;
     // Assemble iv || ciphertext || tag so that the decrypt oracle can split them
@@ -139,12 +135,7 @@ async fn decrypt_data(kms: &Arc<KMS>, user: &str, uid: &str, ciphertext: &[u8]) 
         unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
         cryptographic_parameters: hsm_cipher_params(),
         data: Some(ciphertext.to_vec()),
-        i_v_counter_nonce: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
-        authenticated_encryption_additional_data: None,
-        authenticated_encryption_tag: None,
+        ..Default::default()
     };
     kms.decrypt(request, &UserId::from(user)).await?;
     Ok(())
@@ -154,12 +145,8 @@ async fn decrypt_data(kms: &Arc<KMS>, user: &str, uid: &str, ciphertext: &[u8]) 
 async fn sign_data(kms: &Arc<KMS>, user: &str, uid: &str, data: &[u8]) -> KResult<()> {
     let request = Sign {
         unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
-        cryptographic_parameters: None,
         data: Some(data.to_vec().into()),
-        digested_data: None,
-        correlation_value: None,
-        init_indicator: None,
-        final_indicator: None,
+        ..Default::default()
     };
     kms.sign(request, &UserId::from(user)).await?;
     Ok(())

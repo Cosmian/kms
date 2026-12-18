@@ -24,13 +24,16 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_types::{OperationEnumeration, UniqueIdentifier, UniqueIdentifierEnumeration},
     },
     time_normalize,
-    ttlv::{KmipFlavor, TTLV, TTLValue, TtlvDeserializer, TtlvError, to_ttlv},
+    ttlv::{
+        KmipFlavor, TTLV, TTLValue, TtlvDeserializer, TtlvError, normalize_locate_date_ranges,
+        to_ttlv,
+    },
 };
 use cosmian_logger::{error, info, trace};
 use serde::{Deserialize, de::DeserializeOwned};
 use strum::IntoEnumIterator;
 
-use super::{batch_undo, modify_attribute};
+use super::{batch_undo, modify_attribute, work_budget};
 use crate::{
     core::{KMS, otel_metrics::outcome_label},
     error::KmsError,
@@ -41,6 +44,19 @@ use crate::{
 /// Maximum number of batch items processed from one `RequestMessage`: items run
 /// sequentially, so an unbounded batch would monopolise a worker and DB connections.
 pub(crate) const MAX_BATCH_ITEMS: usize = 10_000;
+
+/// Size of the response to a multi-item batch beyond which the following items are refused
+/// (`Response_Too_Large`) instead of run, so the response stays below this plus one item. A
+/// client `Maximum Response Size` is only honoured for Query (see below), so without this a
+/// batch of `RNGRetrieve` items would build a response of hundreds of megabytes in memory.
+#[cfg(not(test))]
+const MAX_BATCH_RESPONSE_SIZE: usize = 64 * 1024 * 1024;
+/// Small enough for a test to reach it with a few items; encoding 64 MiB takes minutes unoptimised.
+#[cfg(test)]
+const MAX_BATCH_RESPONSE_SIZE: usize = 2 * 1024 * 1024;
+
+/// Largest `Log Message` accepted, in bytes.
+const MAX_LOG_MESSAGE_BYTES: usize = 64 * 1024;
 
 /// Lazily formats the operations of the first batch items as a list (same output as a
 /// `Vec<OperationEnumeration>` debug print, without allocating the `Vec`).
@@ -84,12 +100,17 @@ pub(crate) fn kmip_error_response_fields(error: &KmsError) -> (ErrorReason, Stri
 }
 
 /// KMIP 2.0 lists no Wrong Key Lifecycle State for the attribute operations (2.0 Tables 154,
-/// 157, 189, 249, 298 list Permission Denied); KMIP 2.1 added it. Other versions: unchanged.
-fn result_reason_for_version(
+/// 157, 189, 249, 298 list Permission Denied); KMIP 2.1 added it. Unknown Object Group,
+/// Constraint Violation and Duplicate Process Request (§11.46, 0x4A–0x4C) are 2.1-only too and
+/// collapse to the closest KMIP 2.0 reason, as for KMIP 1.x. Other versions: unchanged.
+const fn result_reason_for_version(
     reason: ErrorReason,
     operation: OperationEnumeration,
     version: ProtocolVersion,
 ) -> ErrorReason {
+    if version.protocol_version_major != 2 || version.protocol_version_minor != 0 {
+        return reason;
+    }
     let attribute_operation = matches!(
         operation,
         OperationEnumeration::AddAttribute
@@ -98,14 +119,15 @@ fn result_reason_for_version(
             | OperationEnumeration::ModifyAttribute
             | OperationEnumeration::SetAttribute
     );
-    if reason == ErrorReason::Wrong_Key_Lifecycle_State
-        && attribute_operation
-        && version.protocol_version_major == 2
-        && version.protocol_version_minor == 0
-    {
-        ErrorReason::Permission_Denied
-    } else {
-        reason
+    match reason {
+        ErrorReason::Constraint_Violation | ErrorReason::Duplicate_Process_Request => {
+            ErrorReason::Invalid_Field
+        }
+        ErrorReason::Unknown_Object_Group => ErrorReason::Item_Not_Found,
+        ErrorReason::Wrong_Key_Lifecycle_State if attribute_operation => {
+            ErrorReason::Permission_Denied
+        }
+        other => other,
     }
 }
 
@@ -237,7 +259,9 @@ pub(crate) fn decode_request_message(ttlv: &TTLV) -> Result<DecodedRequestMessag
             }
             let decoded = match major {
                 1 => decode(item).map(RequestMessageBatchItemVersioned::V14),
-                2 => decode(item).map(RequestMessageBatchItemVersioned::V21),
+                2 => normalize_locate_date_ranges(item)
+                    .and_then(|item| decode(&item))
+                    .map(RequestMessageBatchItemVersioned::V21),
                 x => {
                     return Err(TtlvError::from(format!(
                         "unsupported protocol version: {x}"
@@ -334,13 +358,9 @@ fn to_versioned(
 fn response_header(request_header: &RequestMessageHeader) -> KResult<ResponseMessageHeader> {
     Ok(ResponseMessageHeader {
         protocol_version: request_header.protocol_version,
-        batch_count: 0,
         client_correlation_value: request_header.client_correlation_value.clone(),
-        server_correlation_value: None,
-        attestation_type: None,
         time_stamp: time_normalize()?,
-        nonce: None,
-        server_hashed_password: None,
+        ..Default::default()
     })
 }
 
@@ -563,11 +583,16 @@ pub(crate) async fn process_message(
                 "MaximumResponseSize must be non-negative".to_owned(),
             )
         })?;
-    // Maximum Response Size bounds the whole encoded response (KMIP 2.1 §9.12)
-    let mut response_size = match maximum_response_size {
-        Some(_) => encoded_size(Some(&response_header), None, message_flavor).unwrap_or(0),
-        None => 0,
+    // Maximum Response Size bounds the whole encoded response (KMIP 2.1 §9.12). A single item
+    // is bounded by its own operation caps; only multi-item batches have the server-side cap.
+    let batch_len = request_items.len();
+    let track_response_size = maximum_response_size.is_some() || batch_len > 1;
+    let mut response_size = if track_response_size {
+        encoded_size(Some(&response_header), None, message_flavor).unwrap_or(0)
+    } else {
+        0
     };
+    let work = work_budget::new_budget();
     let batch_error_mode = request_header
         .batch_error_continuation_option
         .unwrap_or(BatchErrorContinuationOption::Stop);
@@ -660,13 +685,24 @@ pub(crate) async fn process_message(
                         "this operation cannot be undone, so it is refused in an Undo batch"
                             .to_owned(),
                     )),
-                    Ok(()) => {
-                        Box::pin(process_operation(
-                            kms,
-                            user,
-                            request_operation,
-                            Some(request_header.protocol_version),
+                    // The cap is checked before running the item, never on its response: an item
+                    // that ran (a Create, say) must not have its response replaced.
+                    Ok(()) if batch_len > 1 && response_size > MAX_BATCH_RESPONSE_SIZE => {
+                        Err(KmsError::Kmip21Error(
+                            ErrorReason::Response_Too_Large,
+                            "TOO_LARGE".to_owned(),
                         ))
+                    }
+                    Ok(()) => {
+                        work_budget::with_budget(
+                            work.clone(),
+                            Box::pin(process_operation(
+                                kms,
+                                user,
+                                request_operation,
+                                Some(request_header.protocol_version),
+                            )),
+                        )
                         .await
                     }
                     Err(error) => Err(error),
@@ -757,12 +793,13 @@ pub(crate) async fn process_message(
 
         let mut response_item = to_versioned(response_message_batch_item, kmip_version)?;
 
-        if let Some(maximum_response_size) = maximum_response_size {
+        if track_response_size {
             let mut item_size = encoded_size(None, Some(&response_item), kmip_version).unwrap_or(0);
             // Enforced for Query only, as before: deployed clients send a fixed value (9999 bytes
             // or 1 MiB) on every operation without expecting it to be applied.
             if operation == OperationEnumeration::Query
-                && response_size.saturating_add(item_size) > maximum_response_size
+                && maximum_response_size
+                    .is_some_and(|limit| response_size.saturating_add(item_size) > limit)
                 && status_of(&response_item) == ResultStatusEnumeration::Success
             {
                 response_item = failed_item(
@@ -839,6 +876,15 @@ pub(super) fn process_log_operation(request: Log, user: &UserId) -> KResult<Oper
             "Log: the Log Message is required".to_owned(),
         )
     })?;
+    if message.len() > MAX_LOG_MESSAGE_BYTES {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Server_Limit_Exceeded,
+            format!(
+                "Log: the Log Message has {} bytes; the maximum is {MAX_LOG_MESSAGE_BYTES}",
+                message.len()
+            ),
+        ));
+    }
     info!("KMIP Log operation from user {user:?}: {message:?}");
     Ok(Operation::LogResponse(LogResponse { log_message: None }))
 }
@@ -1710,6 +1756,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn kmip_2_0_does_not_receive_kmip_2_1_only_result_reasons() {
+        let version = |minor| ProtocolVersion {
+            protocol_version_major: 2,
+            protocol_version_minor: minor,
+        };
+        assert_eq!(
+            result_reason_for_version(
+                ErrorReason::Constraint_Violation,
+                OperationEnumeration::Create,
+                version(0)
+            ),
+            ErrorReason::Invalid_Field
+        );
+        assert_eq!(
+            result_reason_for_version(
+                ErrorReason::Constraint_Violation,
+                OperationEnumeration::Create,
+                version(1)
+            ),
+            ErrorReason::Constraint_Violation
+        );
+        assert_eq!(
+            result_reason_for_version(
+                ErrorReason::Unknown_Object_Group,
+                OperationEnumeration::Locate,
+                version(0)
+            ),
+            ErrorReason::Item_Not_Found
+        );
+    }
+
     #[cfg(not(feature = "interop"))]
     #[test]
     fn interop_is_explicitly_unsupported_without_feature() {
@@ -1876,8 +1954,9 @@ mod batch_tests {
             kmip_messages::RequestMessageBatchItem,
             kmip_objects::ObjectType,
             kmip_operations::{
-                AddAttribute, Certify, Create, Export, Get, GetAttributeList, GetAttributes, Login,
-                Operation, Query, ReKey, Register, SetAttribute,
+                AddAttribute, Certify, Create, CreateKeyPair, Export, Get, GetAttributeList,
+                GetAttributes, Locate, Log, Login, Operation, Query, RNGRetrieve, ReKey, Register,
+                SetAttribute,
             },
             kmip_types::{
                 AttributeReference, CertificateAttributes, CryptographicAlgorithm, Link, LinkType,
@@ -2257,6 +2336,134 @@ mod batch_tests {
         Ok(())
     }
 
+    /// Runs `operations` as one KMIP 2.1 message that goes on after a failed item, and returns the
+    /// `(status, reason)` of every response item.
+    async fn run_continuing(
+        operations: Vec<Operation>,
+    ) -> KResult<Vec<(ResultStatusEnumeration, Option<ErrorReason>)>> {
+        let kms = test_kms().await?;
+        let mut request = batch(2, 1, operations.into_iter().map(versioned).collect())?;
+        request.request_header.batch_error_continuation_option =
+            Some(BatchErrorContinuationOption::Continue);
+        let response = message(&kms, request, &UserId::from(OWNER)).await?;
+        response
+            .batch_item
+            .iter()
+            .map(|item| match item {
+                ResponseMessageBatchItemVersioned::V21(item) => {
+                    Ok((item.result_status, item.result_reason))
+                }
+                ResponseMessageBatchItemVersioned::V14(_) => {
+                    Err(KmsError::ServerError("unexpected KMIP 1.x item".to_owned()))
+                }
+            })
+            .collect()
+    }
+
+    /// An unsupported RSA modulus is refused at once and costs nothing: it must not use up the
+    /// CPU budget of the message and make the following (valid) items fail as "too costly".
+    #[tokio::test]
+    async fn refused_rsa_sizes_do_not_spend_the_cpu_budget() -> KResult<()> {
+        let oversized_rsa = || {
+            Operation::CreateKeyPair(Box::new(CreateKeyPair {
+                common_attributes: Some(Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                    cryptographic_length: Some(16_385),
+                    ..Attributes::default()
+                }),
+                ..CreateKeyPair::default()
+            }))
+        };
+        let results = run_continuing(vec![oversized_rsa(), oversized_rsa()]).await?;
+        let refused = (
+            ResultStatusEnumeration::OperationFailed,
+            Some(ErrorReason::Cryptographic_Failure),
+        );
+        assert_eq!(results, vec![refused, refused]);
+        Ok(())
+    }
+
+    /// A multi-item batch whose responses exceed the server cap (2 MiB in tests, 64 MiB otherwise)
+    /// is cut off even though the client set no Maximum Response Size.
+    #[tokio::test]
+    async fn multi_item_response_over_the_cap_is_cut_off() -> KResult<()> {
+        let rng = || {
+            Operation::RNGRetrieve(RNGRetrieve {
+                data_length: 64 * 1024,
+            })
+        };
+        // the final Create is small but must not run once the cap is reached
+        let mut operations: Vec<Operation> = (0..40).map(|_| rng()).collect();
+        operations.push(create_aes());
+        let results = run_continuing(operations).await?;
+        let last = results
+            .last()
+            .ok_or_else(|| KmsError::ServerError("no item".to_owned()))?;
+        assert_eq!(
+            *last,
+            (
+                ResultStatusEnumeration::OperationFailed,
+                Some(ErrorReason::Response_Too_Large)
+            )
+        );
+        assert!(
+            results
+                .iter()
+                .filter(|(status, _)| *status == ResultStatusEnumeration::Success)
+                .count()
+                >= 30,
+            "the first 2 MiB of responses must be delivered"
+        );
+        Ok(())
+    }
+
+    /// A Locate over 32 tags is refused, 32 are accepted.
+    #[tokio::test]
+    async fn locate_with_more_than_32_tags_is_refused() -> KResult<()> {
+        let locate = |tag_count: usize| -> KResult<Operation> {
+            let mut attributes = Attributes::default();
+            attributes.set_tags(VENDOR_ID_COSMIAN, (0..tag_count).map(|i| format!("tag{i}")))?;
+            Ok(Operation::Locate(Box::new(Locate {
+                attributes,
+                ..Locate::default()
+            })))
+        };
+        let results = run_continuing(vec![locate(32)?, locate(33)?]).await?;
+        assert_eq!(
+            results,
+            vec![
+                (ResultStatusEnumeration::Success, None),
+                (
+                    ResultStatusEnumeration::OperationFailed,
+                    Some(ErrorReason::Server_Limit_Exceeded)
+                ),
+            ]
+        );
+        Ok(())
+    }
+
+    /// A Log message over 64 KiB is refused, 64 KiB is accepted.
+    #[tokio::test]
+    async fn log_message_over_64_kib_is_refused() -> KResult<()> {
+        let log = |len: usize| {
+            Operation::Log(Log {
+                log_message: Some("x".repeat(len)),
+            })
+        };
+        let results = run_continuing(vec![log(64 * 1024), log(64 * 1024 + 1)]).await?;
+        assert_eq!(
+            results,
+            vec![
+                (ResultStatusEnumeration::Success, None),
+                (
+                    ResultStatusEnumeration::OperationFailed,
+                    Some(ErrorReason::Server_Limit_Exceeded)
+                ),
+            ]
+        );
+        Ok(())
+    }
+
     fn versioned(operation: Operation) -> RequestMessageBatchItemVersioned {
         RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(operation)))
     }
@@ -2464,9 +2671,7 @@ mod batch_tests {
             .rekey(
                 ReKey {
                     unique_identifier: Some(UniqueIdentifier::TextString(keyset_uid.to_owned())),
-                    offset: None,
-                    attributes: None,
-                    protection_storage_masks: None,
+                    ..Default::default()
                 },
                 owner,
             )
@@ -2516,17 +2721,11 @@ mod batch_tests {
                 })),
                 versioned(Operation::Get(Get {
                     unique_identifier: Some(id.clone()),
-                    key_format_type: None,
-                    key_wrap_type: None,
-                    key_compression_type: None,
-                    key_wrapping_specification: None,
+                    ..Default::default()
                 })),
                 versioned(Operation::Export(Export {
                     unique_identifier: Some(id.clone()),
-                    key_format_type: None,
-                    key_wrap_type: None,
-                    key_compression_type: None,
-                    key_wrapping_specification: None,
+                    ..Default::default()
                 })),
             ]
         };
@@ -2720,10 +2919,7 @@ mod batch_tests {
                 0,
                 vec![versioned(Operation::Get(Get {
                     unique_identifier: Some(fresh_id.clone()),
-                    key_format_type: None,
-                    key_wrap_type: None,
-                    key_compression_type: None,
-                    key_wrapping_specification: None,
+                    ..Default::default()
                 }))],
             )?,
             &owner,
@@ -2924,17 +3120,13 @@ mod batch_tests {
             vec![
                 versioned(Operation::Get(Get {
                     unique_identifier: Some(UniqueIdentifier::TextString(target_uid.clone())),
-                    key_format_type: None,
-                    key_wrap_type: None,
-                    key_compression_type: None,
                     key_wrapping_specification: Some(kws.clone()),
+                    ..Default::default()
                 })),
                 versioned(Operation::Export(Export {
                     unique_identifier: Some(UniqueIdentifier::TextString(target_uid.clone())),
-                    key_format_type: None,
-                    key_wrap_type: None,
-                    key_compression_type: None,
                     key_wrapping_specification: Some(kws.clone()),
+                    ..Default::default()
                 })),
             ]
         };

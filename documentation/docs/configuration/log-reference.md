@@ -850,6 +850,22 @@ Crate path: `crate/server`
 | `trace` | `SetAttribute: writing a {days}-day rotation schedule on HSM key '{id}'` | `src/core/operations/attributes/set.rs` | `days`, `id` | - |
 | `warn` | `Locate: failed to persist transition of object {uid} to {target}: {e}` | `src/core/operations/locate.rs` | `uid`, `target`, `e` | - |
 | `warn` | `Azure EKM: failed to stamp {AZURE_EKM_SYSTEM_TAG} on '{key_name}': {e}` | `src/routes/azure_ekm/mod.rs` | `AZURE_EKM_SYSTEM_TAG`, `key_name`, `e` | - |
+| `debug` | `DeriveKey NIST800-108-C stored {uid}` | `src/core/operations/derive_key_hsm.rs` | `uid`: stored wrapped derived key | Logs no key material: the key is stored wrapped under the distribution KEK |
+| `debug` | `Imported the wrapped key into the HSM as {uid}` | `src/core/operations/import_hsm.rs` | `uid`: `hsm::` identifier of the new token key | Logs no key material: the unwrap ran inside the HSM |
+| `warn` | `[expiry-alert-cron] Failed to build runtime: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[expiry-alert] Cannot parse certificate {uid}: {e}` | `src/cron.rs` | `uid`, `e` | - |
+| `warn` | `[expiry-alert] Failed to list objects: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[expiry-alert] Failed to load certificate {uid}: {e}` | `src/cron.rs` | `uid`, `e` | - |
+| `warn` | `[expiry-alert] {} {} expires in {days_left} day(s) at {expires_at} ({})` | `src/cron.rs` | `days_left`, `expires_at` | - |
+| `info` | `expiry_check` | `src/cron.rs` | - | - |
+| `debug` | `[expiry-alert-cron] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
+| `debug` | `[expiry-alert] Skipping expiry check on follower region` | `src/cron.rs` | - | - |
+| `warn` | `[expiry-alert] Failed to write {n} expiry event(s) to the audit trail` | `src/cron.rs` | `n` | - |
+| `warn` | `cannot delete the old log file {old}: {e}` | `src/startup.rs` | `old`, `e` | - |
+| `warn` | `cannot prune the rolling log files in {}: {e}` | `src/startup.rs` | `e` | - |
+| `warn` | `` JWT provider `{issuer}` has no audience: any token it issued for another application is accepted. Append the expected audience to `jwt_auth_provider` (`issuer,jwks_uri,audience`). `` | `src/config/params/server_params.rs` | `issuer` | - |
+| `warn` | `rolling log retention is not running: {e}` | `src/startup.rs` | `e` | - |
+| `info` | `deleted {n} rolling log file(s) older than the newest {keep}` | `src/startup.rs` | `n`, `keep` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -923,6 +939,18 @@ Crate path: `crate/server_database`
 | `warn` | `state sync: skipping object with an invalid state column` | `src/stores/migrate.rs` | `uid` (object uid), `error` (state parse error) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `warn` | `state sync: skipping object with unparsable attributes` | `src/stores/sql/sqlite.rs` | `uid` (object uid) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `info` | `Database written by a newer compatible KMS: leaving its schema untouched` | `src/stores/migrate.rs` | - | - |
+| `warn` | `attribute index: object '{uid_for_log}' not indexed: {e}` | `src/stores/sql/sqlite.rs` | `uid_for_log`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
+| `warn` | `attribute index: object '{uid}' not indexed: {e}` | `src/stores/sql/mysql.rs` | `uid`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
+| `warn` | `attribute index: object '{uid}' not indexed: {e}` | `src/stores/sql/pgsql.rs` | `uid`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
+| `warn` | `attribute index: skipping object '{uid}': {e}` | `src/stores/sql/mysql.rs` | `uid`, `e` | Object skipped by the startup reconciliation (unreadable record); it is not findable by attribute filters. |
+| `warn` | `attribute index: skipping object '{uid}': {e}` | `src/stores/sql/pgsql.rs` | `uid`, `e` | Object skipped by the startup reconciliation (unreadable record); it is not findable by attribute filters. |
+| `warn` | `attribute index: skipping object '{uid}': {e}` | `src/stores/sql/sqlite.rs` | `uid`, `e` | Object skipped by the startup reconciliation (unreadable record); it is not findable by attribute filters. |
+| `info` | `attribute index: reconciled {total} objects in {:?}` | `src/stores/sql/mysql.rs` | `total` | Startup reconciliation of the attribute index finished. |
+| `info` | `attribute index: reconciled {total} objects in {:?}` | `src/stores/sql/pgsql.rs` | `total` | Startup reconciliation of the attribute index finished. |
+| `info` | `attribute index: reconciled {total} objects in {:?}` | `src/stores/sql/sqlite.rs` | `total` | Startup reconciliation of the attribute index finished. |
+| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/mysql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
+| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/pgsql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
+| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/sqlite.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 
 ### `cosmian_kms_crypto`
 
@@ -1174,6 +1202,7 @@ Crate path: `crate/interfaces`
 | `warn` | `key_inventory not implemented for this ObjectsStore backend — kms.keys.active.count will not include its keys` | `src/stores/objects_store.rs` | - | - |
 | `debug` | `HSM key_inventory: slot {slot_id} query failed: {e}` | `src/hsm/hsm_store.rs` | `slot_id`, `e` | - |
 | `warn` | `Failed deleting HSM key {key_id} after its validity dates could not be written: {delete_error}` | `src/hsm/hsm_store.rs` | `key_id`, `delete_error` | - |
+| `debug` | `Unsupported attribute for HSMs: date ranges` | `src/hsm/hsm_store.rs` | - | An HSM cannot filter on dates, so a Locate with a date range returns nothing from the HSM. |
 
 ### `cosmian_kms_access`
 
@@ -1213,6 +1242,8 @@ Crate path: `crate/hsm/base_hsm`
 | `debug` | `PKCS#11 v3 message AES-GCM failed; trying classic AES-GCM: {message_error}` | `src/session/session_impl.rs` | `message_error` | - |
 | `debug` | `PKCS#11 v3 message AES-GCM unsupported; using classic AES-GCM: {reason}` | `src/session/session_impl.rs` | `reason` | - |
 | `warn` | `could not hide OPENSSL_CONF from msvcrt-based PKCS#11 libraries: {e}` | `src/hsm_lib.rs` | `e` | - |
+| `warn` | `{e}` | `src/slots.rs` | `e` | - |
+| `warn` | `Failed to destroy a temporary HSM session object: {e}` | `src/session/sp800_108.rs` | `e`: PKCS#11 error | The derived session object may stay on the HSM until the session closes |
 
 ---
 

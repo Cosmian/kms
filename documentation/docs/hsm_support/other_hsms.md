@@ -63,6 +63,27 @@ The `hsm-slot` and `hsm-password` parameters are the slot number and user passwo
 KMS.
 These options can be repeated to configure multiple slots.
 
+## What the other model provides and assumes
+
+`other` drives the library with the SoftHSM2 capability profile (`SofthsmCapabilityProvider`), plus one change: AES-GCM tries the PKCS#11 v3.0 message API first. It relies only on standard PKCS#11 services:
+
+- secure key storage: token objects created with `CKA_SENSITIVE` and `CKA_EXTRACTABLE` as requested;
+- cryptographic operations: the KMS offers AES-GCM, AES-CBC, AES-KW, AES-KWP and RSA-OAEP when the slot lists the mechanism (`C_GetMechanismList`), plus signatures;
+- access control: `C_Login` with each slot's `hsm_password` (or `<NO_LOGIN>`), and on the KMS side only `hsm_admin` may create objects through KMIP `Create`.
+
+| Behaviour | `other` assumes | On a library that differs |
+|---|---|---|
+| `CKM_AES_KEY_WRAP_PAD` (0x210A) | implements RFC 5649 (as SoftHSM2 does); `CKM_AES_KEY_WRAP_KWP` (PKCS#11 v3.0) is preferred when offered | PKCS#11 v2.40 defines 0x210A as PKCS#7-padded AES-KW: a library that implements it so produces wrapped keys that RFC 5649 peers cannot open |
+| Empty RSA-OAEP label | passed as a non-NULL pointer of length 0 | a library that requires `NULL` (the PKCS#11 default) rejects RSA-OAEP with an empty label |
+| RSA-OAEP `C_WrapKey`/`C_UnwrapKey` of AES keys | not used: refused with `RSA-OAEP key wrapping (CKM_RSA_PKCS_OAEP C_WrapKey/C_UnwrapKey) is not supported by this HSM` | the capability is unused even if the library offers it |
+| `CKA_START_DATE`/`CKA_END_DATE` | not read; setting an Activation or Deactivation Date on an HSM key is refused | dates are not kept on the token even if the library supports them |
+| AES-GCM | the v3.0 message API is tried first, then classic `C_EncryptInit` (caller IV in non-FIPS builds, HSM-generated IV in FIPS builds) | none: a refusal of the message API is cached and classic GCM is used |
+| `C_FindObjects` | 32 objects per call | none |
+| `hsm-bound` key distribution | not available | refused with `HSM <prefix> does not support CKA_DERIVE_TEMPLATE/CKA_UNWRAP_TEMPLATE, required for hsm-bound key distribution` (fail closed: the model is not validated) |
+| PKCS#11 v3.0 message sign/verify | not used | signatures use `C_SignInit`/`C_VerifyInit` |
+
+A library that differs on any of the first four rows needs its own model: open an issue naming the HSM and its PKCS#11 version. The PKCS#11 behaviours referred to are those of the OASIS PKCS #11 Cryptographic Token Interface Current Mechanisms Specification, versions 2.40 and 3.0.
+
 ## Verify with ckms
 
 Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in slot 0, encrypt and decrypt a small file with it, then destroy it. Replace `0` with your slot number. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM admin](hsm_operations.md#hsm-admin)). Your HSM must support AES-GCM; if it does not, the encrypt step fails and only the create and destroy commands apply.

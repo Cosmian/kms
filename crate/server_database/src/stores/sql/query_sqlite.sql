@@ -131,3 +131,6 @@ CREATE TABLE IF NOT EXISTS cluster_nodes (
     last_heartbeat  INTEGER NOT NULL,
     is_leader       INTEGER NOT NULL DEFAULT 0
 );
+
+-- name: select-object-version-for-update
+SELECT version FROM objects WHERE id = $1;

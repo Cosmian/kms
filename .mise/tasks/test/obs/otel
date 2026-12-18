@@ -83,13 +83,14 @@ collector_metrics_has_any_series() {
   # Prometheus exposition format usually includes at least one HELP/TYPE line or
   # a metric sample. Consider it "non-empty" only if it contains something
   # that looks like metrics content.
-  echo "${body}" | grep -Eq '^(# (HELP|TYPE) |[a-zA-Z_:][a-zA-Z0-9_:]*\{?|[a-zA-Z_:][a-zA-Z0-9_:]*[[:space:]])' || return 1
+  # Here-strings, not `echo | grep -q`: an early-exiting reader would SIGPIPE echo, failing pipefail.
+  grep -Eq '^(# (HELP|TYPE) |[a-zA-Z_:][a-zA-Z0-9_:]*\{?|[a-zA-Z_:][a-zA-Z0-9_:]*[[:space:]])' <<<"${body}" || return 1
 }
 
 collector_metrics_has_expected_series() {
   local body="$1"
   # Prefer checking for server metrics we know should exist once KMS exports.
-  echo "${body}" | grep -Eq '^(kms_server_uptime_seconds_total|kms_server_start_time_seconds)(\{|[[:space:]])' || return 1
+  grep -Eq '^(kms_server_uptime_seconds_total|kms_server_start_time_seconds)(\{|[[:space:]])' <<<"${body}" || return 1
 }
 
 metric_value_from_body() {
@@ -98,9 +99,9 @@ metric_value_from_body() {
   # Prometheus exposition samples look like:
   #   name{labels} <value> [timestamp]
   # Print the first observed numeric value (no trailing newline if missing).
-  echo "${body}" | awk -v name="${metric_name}" '
+  awk -v name="${metric_name}" '
     $1 ~ ("^"name"(\\{|$)") { print $2; exit }
-  '
+  ' <<<"${body}"
 }
 
 metric_sum_from_body() {
@@ -648,7 +649,7 @@ EOF
   # ── Step 2c: label correctness ──────────────────────────────────────────
   # Spot-check that at least one DB operation was recorded with backend="sqlite".
   body=$(collector_metrics_body)
-  if ! printf '%s' "${body}" | grep -q 'kms_database_operations_total{.*backend="sqlite"'; then
+  if ! grep -q 'kms_database_operations_total{.*backend="sqlite"' <<<"${body}"; then
     echo "ERROR: kms_database_operations_total missing backend=\"sqlite\" label" >&2
     printf '%s\n' "${body}" | grep "kms_database" >&2
     exit 1

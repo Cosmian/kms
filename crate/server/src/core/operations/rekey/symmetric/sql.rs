@@ -11,17 +11,25 @@ use cosmian_kms_server_database::reexport::{
             kmip_attributes::Attributes,
             kmip_objects::ObjectType,
             kmip_operations::{Create, ReKey, ReKeyResponse},
-            kmip_types::UniqueIdentifier,
+            kmip_types::{LinkType, LinkedObjectIdentifier, UniqueIdentifier},
         },
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
+use time::{Duration, OffsetDateTime};
 
 use super::super::common::{
     RekeyOperation, ReplacementObject, RotationCandidate, reject_hsm_uid, rekey_state_error,
 };
 use crate::{
-    core::{KMS, operations::key_ops::KeySelectionSpec, uid_utils::from_request},
+    core::{
+        KMS,
+        operations::{
+            derive_key_hsm::{check_rederivable, rederive_hsm_bound_key},
+            key_ops::KeySelectionSpec,
+        },
+        uid_utils::from_request,
+    },
     middlewares::UserId,
     result::KResult,
 };
@@ -93,6 +101,19 @@ impl RekeyOperation for SqlSymmetricRekeyer {
         kms.enforce_keyset_latest(owm.id(), owm.attributes(), user, "ReKey")
             .await?;
 
+        if owm.attributes().is_hsm_bound(kms.vendor_id()) {
+            // Refused before the HSM derivation of `generate_replacement`: the replacement keeps
+            // the derivation parameters of the source, so request attributes would be dropped.
+            if self.attributes.is_some() {
+                return Err(crate::error::KmsError::InvalidRequest(
+                    "Re-Key of an hsm-bound key derives the next counter and accepts no attributes"
+                        .to_owned(),
+                ));
+            }
+            hsm_bound_activation_date(self.offset)?;
+            check_rederivable(kms, owm.object(), owm.attributes())?;
+        }
+
         let uid = owm.id().to_owned();
         Ok([RotationCandidate { owm, uid }])
     }
@@ -100,13 +121,31 @@ impl RekeyOperation for SqlSymmetricRekeyer {
     async fn generate_replacement(
         &self,
         kms: &KMS,
-        _user: &UserId,
+        user: &UserId,
         candidates: &[RotationCandidate; 1],
     ) -> KResult<[ReplacementObject; 1]> {
         let [candidate] = candidates;
         let new_uid = kms
             .rotation_successor_uid(&candidate.uid, candidate.owm.attributes())
             .await?;
+        if candidate.owm.attributes().is_hsm_bound(kms.vendor_id()) {
+            // The key bytes exist only in HSMs: derive again with the next counter.
+            let derived = rederive_hsm_bound_key(
+                kms,
+                user,
+                candidate.owm.object(),
+                candidate.owm.attributes(),
+            )
+            .await?;
+            return Ok([ReplacementObject {
+                new_uid,
+                old_uid: candidate.uid.clone(),
+                object: derived.object,
+                attributes: derived.attributes,
+                tags: derived.tags,
+                rewrap_to: None, // wrapped under KEK_S: nothing is wrapped by a derived key
+            }]);
+        }
         Self::build_replacement(kms, candidates, new_uid)
     }
 
@@ -118,6 +157,30 @@ impl RekeyOperation for SqlSymmetricRekeyer {
     ) -> KResult<()> {
         let [candidate] = candidates;
         let [replacement] = replacements;
+
+        if candidate.owm.attributes().is_hsm_bound(kms.vendor_id()) {
+            // The replacement is derived Active, with the lifecycle of a fresh derivation.
+            let old = candidate.owm.attributes();
+            let attributes = &mut replacement.attributes;
+            attributes.unique_identifier =
+                Some(UniqueIdentifier::TextString(replacement.new_uid.clone()));
+            attributes.name.clone_from(&old.name);
+            attributes.set_link(
+                LinkType::ReplacedObjectLink,
+                LinkedObjectIdentifier::TextString(candidate.uid.clone()),
+            );
+            attributes.set_rotation_metadata_from(old)?;
+            // The Offset delays the Activation Date (KMIP 2.1 §6.1.46): Pre-Active until then.
+            if let Some(activation) = hsm_bound_activation_date(self.offset)?
+                && attributes
+                    .activation_date
+                    .is_some_and(|now| activation > now)
+            {
+                attributes.state = Some(State::PreActive);
+                attributes.activation_date = Some(activation);
+            }
+            return Ok(());
+        }
 
         let new_attrs = candidate
             .owm
@@ -189,6 +252,24 @@ impl SqlSymmetricRekeyer {
             rewrap_to: Some(candidate.uid.clone()), // placeholder, replaced in prepare_attributes
         }])
     }
+}
+
+/// Activation Date of an `hsm-bound` replacement: `now + offset` (KMIP 2.1 §6.1.46 `Offset`),
+/// `None` without an Offset.
+fn hsm_bound_activation_date(offset: Option<i64>) -> KResult<Option<OffsetDateTime>> {
+    offset
+        .map(|secs| {
+            OffsetDateTime::now_utc()
+                .replace_millisecond(0)
+                .map_err(|e| crate::error::KmsError::InvalidRequest(e.to_string()))?
+                .checked_add(Duration::seconds(secs))
+                .ok_or_else(|| {
+                    crate::error::KmsError::InvalidRequest(format!(
+                        "Offset {secs}s moves a date out of the supported range"
+                    ))
+                })
+        })
+        .transpose()
 }
 
 #[cfg(test)]
@@ -402,6 +483,66 @@ mod tests {
         assert_eq!(old.state(), State::Active);
 
         kms.rekey(rekey_request(), &user).await?;
+        Ok(())
+    }
+
+    /// After a Re-Key, `GetAttributes` on the retired generation must report the stored
+    /// `Rotate Latest = false`, not the stale `true` kept inside its key block.
+    #[tokio::test]
+    async fn get_attributes_reports_retired_generation_as_not_latest() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_attributes::Attribute,
+            kmip_operations::{GetAttributes, SetAttribute},
+            kmip_types::RotateName,
+        };
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("stale_latest@example.com");
+        let keyset = format!("stale-latest-{}", uuid::Uuid::new_v4().simple());
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            Some(UniqueIdentifier::TextString(keyset.clone())),
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        kms.create(request, &user).await?;
+        kms.set_attribute(
+            SetAttribute {
+                unique_identifier: Some(UniqueIdentifier::TextString(keyset.clone())),
+                new_attribute: Attribute::RotateName(RotateName::text(&keyset)),
+            },
+            &user,
+        )
+        .await?;
+        kms.rekey(
+            ReKey {
+                unique_identifier: Some(UniqueIdentifier::TextString(keyset.clone())),
+                ..ReKey::default()
+            },
+            &user,
+        )
+        .await?;
+
+        let get = |uid: String| GetAttributes {
+            unique_identifier: Some(UniqueIdentifier::TextString(uid)),
+            attribute_reference: None,
+        };
+        let old = kms.get_attributes(get(keyset.clone()), &user).await?;
+        assert_eq!(old.attributes.rotate_latest, Some(false));
+        // Get/Export return the key-block copy: it must be retired too.
+        let stored = kms
+            .database
+            .retrieve_object(&keyset)
+            .await?
+            .expect("old key");
+        assert_eq!(stored.object().attributes()?.rotate_latest, Some(false));
+        let new = kms
+            .get_attributes(get(format!("{keyset}@1")), &user)
+            .await?;
+        assert_eq!(new.attributes.rotate_latest, Some(true));
         Ok(())
     }
 

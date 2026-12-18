@@ -1575,6 +1575,27 @@ pub enum Attribute {
 }
 
 impl Attribute {
+    /// The `Attributes` field name and value when this is one of the Date attributes a Locate
+    /// range can restrict (see `LOCATE_DATE_ATTRIBUTES`).
+    #[must_use]
+    pub const fn as_date(&self) -> Option<(&'static str, OffsetDateTime)> {
+        Some(match self {
+            Self::ActivationDate(d) => ("ActivationDate", *d),
+            Self::ArchiveDate(d) => ("ArchiveDate", *d),
+            Self::CompromiseDate(d) => ("CompromiseDate", *d),
+            Self::CompromiseOccurrenceDate(d) => ("CompromiseOccurrenceDate", *d),
+            Self::DeactivationDate(d) => ("DeactivationDate", *d),
+            Self::DestroyDate(d) => ("DestroyDate", *d),
+            Self::InitialDate(d) => ("InitialDate", *d),
+            Self::LastChangeDate(d) => ("LastChangeDate", *d),
+            Self::OriginalCreationDate(d) => ("OriginalCreationDate", *d),
+            Self::ProcessStartDate(d) => ("ProcessStartDate", *d),
+            Self::ProtectStopDate(d) => ("ProtectStopDate", *d),
+            Self::RotateDate(d) => ("RotateDate", *d),
+            _ => return None,
+        })
+    }
+
     /// Existing KMIP 2.1 tag, or `None` for vendor attributes and legacy `AttributeIndex`.
     #[must_use]
     pub const fn tag(&self) -> Option<Tag> {

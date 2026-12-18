@@ -8,7 +8,7 @@ use cosmian_kms_client_utils::reexport::cosmian_kmip::{
         extra::tagging::EMPTY_TAGS,
         kmip_attributes::Attributes,
         kmip_operations::{ReKey, ReKeyKeyPair, Revoke},
-        kmip_types::{CryptographicAlgorithm, UniqueIdentifier},
+        kmip_types::{CryptographicAlgorithm, LinkType, LinkedObjectIdentifier, UniqueIdentifier},
         requests::{
             create_rsa_key_pair_request, create_symmetric_key_kmip_object, import_object_request,
             symmetric_key_create_request,
@@ -20,6 +20,7 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_crypto::{
         crypto::KmsRng, reexport::cosmian_crypto_core::reexport::rand_core::RngCore,
     },
+    cosmian_kms_interfaces::AtomicOperation,
 };
 use cosmian_logger::{log_init, warn};
 
@@ -780,6 +781,94 @@ async fn test_wrap_unwrap_follow_rekey_aes() -> KResult<()> {
     Ok(())
 }
 
+/// A `ReplacementObjectLink` planted by a client towards another key of the owner (no
+/// `ReplacedObjectLink` back, unlike a Re-Key successor) must not make the EKM routes run
+/// Encrypt/Decrypt on that key: the grantee holds no right on it.
+#[tokio::test]
+async fn test_forged_replacement_link_is_not_followed() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("ekm_owner");
+    let grantee = UserId::from("mhsm.managedhsmclient.azure.net");
+    let mut uids = Vec::new();
+    for _ in 0..2 {
+        uids.push(
+            kms.create(
+                symmetric_key_create_request(
+                    VENDOR_ID_COSMIAN,
+                    None,
+                    256,
+                    CryptographicAlgorithm::AES,
+                    EMPTY_TAGS,
+                    false,
+                    None,
+                )?,
+                &owner,
+            )
+            .await?
+            .unique_identifier
+            .to_string(),
+        );
+    }
+    let (registered, other) = (uids[0].clone(), uids[1].clone());
+    kms.database
+        .grant_operations(
+            &registered,
+            &grantee,
+            HashSet::from([
+                KmipOperation::Get,
+                KmipOperation::Encrypt,
+                KmipOperation::Decrypt,
+            ]),
+        )
+        .await?;
+
+    // Forge the link on the registered key towards the owner's other key.
+    let owm = kms
+        .database
+        .retrieve_object_arc(&registered)
+        .await?
+        .expect("registered key");
+    let mut attributes = owm.attributes().clone();
+    attributes.set_link(
+        LinkType::ReplacementObjectLink,
+        LinkedObjectIdentifier::TextString(other.clone()),
+    );
+    kms.database
+        .atomic(
+            &owner,
+            &[AtomicOperation::UpdateObject((
+                registered.clone(),
+                owm.object().clone(),
+                attributes,
+                None,
+            ))],
+        )
+        .await?;
+
+    let alg = WrapAlgorithm::A256KW;
+    let dek = [0x33_u8; 16];
+    let wrapped = wrap_key_handler(&kms, &registered, &grantee, wrap_request(alg.clone(), &dek))
+        .await
+        .expect("wrap through the registered key")
+        .value;
+    // Wrapped by the registered key itself, never by the forged link target.
+    let direct = unwrap_key_handler(
+        &kms,
+        &registered,
+        &owner,
+        unwrap_request(alg.clone(), wrapped.clone()),
+    )
+    .await
+    .expect("the registered key must open its own wrap");
+    assert_eq!(URL_SAFE_NO_PAD.decode(direct.value)?, dek);
+    unwrap_key_handler(&kms, &other, &owner, unwrap_request(alg, wrapped))
+        .await
+        .expect_err("the forged target must not have wrapped the DEK");
+    Ok(())
+}
+
 #[tokio::test]
 async fn test_wrap_unwrap_follow_rekey_rsa_key_pair() -> KResult<()> {
     log_init(option_env!("RUST_LOG"));
@@ -1083,9 +1172,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         &kms,
         ReKey {
             unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
-            offset: None,
-            attributes: None,
-            protection_storage_masks: None,
+            ..Default::default()
         },
         &owner,
     ))
@@ -1104,9 +1191,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         &kms,
         ReKey {
             unique_identifier: Some(UniqueIdentifier::TextString(format!("{aes_keyset}@latest"))),
-            offset: None,
-            attributes: None,
-            protection_storage_masks: None,
+            ..Default::default()
         },
         &owner,
     ))
@@ -1124,9 +1209,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     // 1b. The rotation-retired gen-0 cannot be destroyed until it is explicitly revoked.
     let destroy_gen0 = || Destroy {
         unique_identifier: Some(UniqueIdentifier::TextString(aes_keyset.to_owned())),
-        remove: false,
-        cascade: false,
-        expected_object_type: None,
+        ..Default::default()
     };
     let err = Box::pin(kms.destroy(destroy_gen0(), &owner))
         .await
@@ -1262,9 +1345,7 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
     .await?;
     let rekey_latest = || ReKey {
         unique_identifier: Some(UniqueIdentifier::TextString(format!("{legacy}@latest"))),
-        offset: None,
-        attributes: None,
-        protection_storage_masks: None,
+        ..Default::default()
     };
     let legacy_head = Box::pin(rekey(&kms, rekey_latest(), &owner))
         .await?
@@ -1294,5 +1375,224 @@ async fn test_rekey_ekm_keyset_mints_azure_valid_uids() -> KResult<()> {
         .unique_identifier
         .to_string();
     assert!(validate_key_name(&next).is_ok(), "next='{next}'");
+    Ok(())
+}
+
+/// Step 5 (#1544): `_azure_ekm` system marker integrity for AES and RSA keys across
+/// client forgery attempts, KMIP attribute updates, and replace-mode `Import` (without
+/// duplicating #1552/#1540/#1541 rotation/destruction ownership).
+#[tokio::test]
+async fn test_azure_ekm_system_marker_integrity_aes_and_rsa_across_replace_and_attributes()
+-> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::CryptographicUsageMask,
+        kmip_2_1::{
+            extra::tagging::{SYSTEM_TAG_PRIVATE_KEY, SYSTEM_TAG_SYMMETRIC_KEY, VENDOR_ATTR_TAG},
+            kmip_attributes::{Attribute, Attributes},
+            kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
+            kmip_objects::{Object, ObjectType, SymmetricKey},
+            kmip_operations::{Create, DeleteAttribute, SetAttribute},
+            kmip_types::{
+                AttributeReference, CryptographicAlgorithm, KeyFormatType, VendorAttribute,
+                VendorAttributeReference, VendorAttributeValue,
+            },
+            requests::{import_object_request, symmetric_key_create_request},
+        },
+    };
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("ekm_marker_owner");
+
+    // 1. Clients cannot forge `_azure_ekm` on AES Create or RSA CreateKeyPair.
+    let bad_aes = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        ["_azure_ekm"],
+        false,
+        None,
+    )?;
+    assert!(
+        kms.create(bad_aes, &owner).await.is_err(),
+        "client Create must reject `_azure_ekm`"
+    );
+    let bad_rsa =
+        create_rsa_key_pair_request(VENDOR_ID_COSMIAN, None, ["_azure_ekm"], 2048, false, None)?;
+    assert!(
+        kms.create_key_pair(bad_rsa, &owner).await.is_err(),
+        "client CreateKeyPair must reject `_azure_ekm`"
+    );
+
+    // 2. AES key carrying `_azure_ekm` keeps the marker across KMIP SetAttribute,
+    //    DeleteAttribute refusal on `(vendor_id, "tag")`, and replace-mode Import.
+    let aes_uid = kms
+        .create(
+            Create {
+                object_type: ObjectType::SymmetricKey,
+                attributes: Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(256),
+                    cryptographic_usage_mask: Some(
+                        CryptographicUsageMask::WrapKey | CryptographicUsageMask::UnwrapKey,
+                    ),
+                    key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+                    object_type: Some(ObjectType::SymmetricKey),
+                    ..Attributes::default()
+                },
+                protection_storage_masks: None,
+            },
+            &owner,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    kms.update_tags(&aes_uid, |tags| tags.insert("_azure_ekm".to_owned()))
+        .await?;
+
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(UniqueIdentifier::TextString(aes_uid.clone())),
+            new_attribute: Attribute::VendorAttribute(VendorAttribute {
+                vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+                attribute_name: "x-ekm-note".to_owned(),
+                attribute_value: VendorAttributeValue::TextString("bound".to_owned()),
+            }),
+        },
+        &owner,
+    )
+    .await?;
+    assert!(
+        kms.database
+            .retrieve_tags(&aes_uid)
+            .await?
+            .contains("_azure_ekm")
+    );
+
+    let _del_err = kms
+        .delete_attribute(
+            DeleteAttribute {
+                unique_identifier: Some(UniqueIdentifier::TextString(aes_uid.clone())),
+                current_attribute: None,
+                attribute_references: Some(vec![AttributeReference::Vendor(
+                    VendorAttributeReference {
+                        vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+                        attribute_name: VENDOR_ATTR_TAG.to_owned(),
+                    },
+                )]),
+            },
+            &owner,
+        )
+        .await
+        .expect_err("DeleteAttribute with no user tags must fail without removing _azure_ekm");
+    assert!(
+        kms.database
+            .retrieve_tags(&aes_uid)
+            .await?
+            .contains("_azure_ekm")
+    );
+
+    let replacement_aes = Object::SymmetricKey(SymmetricKey {
+        key_block: KeyBlock {
+            key_format_type: KeyFormatType::TransparentSymmetricKey,
+            key_compression_type: None,
+            key_value: Some(KeyValue::Structure {
+                key_material: KeyMaterial::TransparentSymmetricKey {
+                    key: vec![0xAB_u8; 32].into(),
+                },
+                attributes: None,
+            }),
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(256),
+            key_wrapping_data: None,
+        },
+    });
+    kms.import(
+        import_object_request(
+            VENDOR_ID_COSMIAN,
+            Some(aes_uid.clone()),
+            replacement_aes,
+            Some(Attributes {
+                object_type: Some(ObjectType::SymmetricKey),
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(
+                    CryptographicUsageMask::WrapKey | CryptographicUsageMask::UnwrapKey,
+                ),
+                ..Attributes::default()
+            }),
+            false,
+            true,
+            ["replaced-aes"],
+        )?,
+        &owner,
+    )
+    .await?;
+    let aes_tags = kms.database.retrieve_tags(&aes_uid).await?;
+    assert!(aes_tags.contains("_azure_ekm"));
+    assert!(aes_tags.contains(SYSTEM_TAG_SYMMETRIC_KEY));
+    assert!(aes_tags.contains("replaced-aes"));
+
+    // 3. RSA private key carrying `_azure_ekm` preserves the marker across SetAttribute
+    //    and replace-mode Import.
+    let rsa_pair = kms
+        .create_key_pair(
+            create_rsa_key_pair_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                Vec::<String>::new(),
+                2048,
+                false,
+                None,
+            )?,
+            &owner,
+        )
+        .await?;
+    let rsa_sk_uid = rsa_pair.private_key_unique_identifier.to_string();
+    kms.update_tags(&rsa_sk_uid, |tags| tags.insert("_azure_ekm".to_owned()))
+        .await?;
+    let rsa_owm = kms
+        .database
+        .retrieve_object(&rsa_sk_uid)
+        .await?
+        .expect("RSA private key exists");
+
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(UniqueIdentifier::TextString(rsa_sk_uid.clone())),
+            new_attribute: Attribute::VendorAttribute(VendorAttribute {
+                vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+                attribute_name: "x-ekm-note".to_owned(),
+                attribute_value: VendorAttributeValue::TextString("bound-rsa".to_owned()),
+            }),
+        },
+        &owner,
+    )
+    .await?;
+    assert!(
+        kms.database
+            .retrieve_tags(&rsa_sk_uid)
+            .await?
+            .contains("_azure_ekm")
+    );
+
+    kms.import(
+        import_object_request(
+            VENDOR_ID_COSMIAN,
+            Some(rsa_sk_uid.clone()),
+            rsa_owm.object().clone(),
+            Some(rsa_owm.attributes().clone()),
+            false,
+            true,
+            ["replaced-rsa"],
+        )?,
+        &owner,
+    )
+    .await?;
+    let rsa_tags = kms.database.retrieve_tags(&rsa_sk_uid).await?;
+    assert!(rsa_tags.contains("_azure_ekm"));
+    assert!(rsa_tags.contains(SYSTEM_TAG_PRIVATE_KEY));
+    assert!(rsa_tags.contains("replaced-rsa"));
+
     Ok(())
 }

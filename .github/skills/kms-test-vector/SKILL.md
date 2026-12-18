@@ -15,6 +15,9 @@ Walk through the complete test vector creation workflow for the Eviden KMS.
 - When adding a new KMIP operation
 - When adding a negative/error-path test case
 - After any change that produces new observable output
+- Any change to KMIP wire format, serialization, version conversion, attribute shaping or Result Reasons (`crate/kmip/src/`, `crate/server/src/routes/kmip/`)
+- Every integration bug report: replay the client's observed sequence under `fips/integrations/<client>/` (binary wire format when the client uses binary TTLV)
+- Any field or value defined only by some KMIP versions: one vector per boundary version (`raw_request` envelopes can mix minors)
 
 **Skip only if** the change is purely refactoring with no behavioral difference and all existing test vectors pass unchanged.
 

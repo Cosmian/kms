@@ -5,6 +5,7 @@
  *   • create  (AES-256, default settings)
  *   • export  (json-ttlv download)
  *   • import  (round-trip: export then import the same file)
+ *   • import  of a wrapped export with "Unwrap before import" and an unwrapping key ID
  *   • create with a future activation date (form date picker → Pre-Active)
  *   • activate (rejected when already Active; succeeds on a Pre-Active key)
  *   • activate from the Locate table (Pre-Active row)
@@ -84,6 +85,29 @@ test.describe("Symmetric key", () => {
         await selectOptionById(page, "#keyFormat", "JSON TTLV (default)");
         const importText = await submitAndWaitForResponse(page);
         expect(importText).toMatch(/imported/i);
+    });
+
+    test("import a wrapped sym key with Unwrap before import and an unwrapping key ID", async ({ page }) => {
+        const keyId = await createSymKey(page);
+        const unwrappingKeyId = await createSymKey(page);
+
+        // Export the key wrapped by the second key ──────────────────────────────
+        await gotoAndWait(page, "/ui/sym/keys/export");
+        await page.fill('input[placeholder="Enter key ID"]', keyId);
+        await page.fill('input[placeholder="Enter wrap key ID"]', unwrappingKeyId);
+        const { download } = await submitAndWaitForDownload(page);
+        const downloadPath = await download.path();
+
+        await gotoAndWait(page, "/ui/sym/keys/import");
+        await page.setInputFiles('input[type="file"]', downloadPath!);
+        await selectOptionById(page, "#keyFormat", "JSON TTLV (default)");
+        const field = page.getByTestId("unwrapping-key-id");
+        await expect(field).toHaveCount(0);
+        await page.getByRole("checkbox", { name: /unwrap before import/i }).check();
+        await expect(field).toBeVisible();
+        await field.fill(unwrappingKeyId);
+
+        expect(await submitAndWaitForResponse(page)).toMatch(/imported/i);
     });
 
     test("revoke and destroy sym key", async ({ page }) => {
