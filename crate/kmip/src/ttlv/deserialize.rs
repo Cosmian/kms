@@ -151,22 +151,25 @@ struct TypedValue<'a>(&'a str);
 impl<'de> DeserializeSeed<'de> for TypedValue<'_> {
     type Value = TTLValue;
 
-    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<TTLValue, D::Error> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<TTLValue, D::Error> {
         Ok(match self.0 {
-            "Structure" => TTLValue::Structure(Vec::deserialize(d)?),
+            "Structure" => TTLValue::Structure(Vec::deserialize(deserializer)?),
             "Integer" => {
-                let i_64 = deserialize_integer(&Value::deserialize(d)?)?;
+                let i_64 = deserialize_integer(&Value::deserialize(deserializer)?)?;
                 let i_32 = i_64.try_into().map_err(|e| {
-                    de::Error::custom(format!("Invalid value for i32: {i_64}. Error: {e}",))
+                    de::Error::custom(format!("Invalid value for i32: {i_64}. Error: {e}"))
                 })?;
                 TTLValue::Integer(i_32)
             }
             "LongInteger" => {
-                let i_64 = deserialize_integer(&Value::deserialize(d)?)?;
+                let i_64 = deserialize_integer(&Value::deserialize(deserializer)?)?;
                 TTLValue::LongInteger(i_64)
             }
             "BigInteger" => {
-                let hex = String::deserialize(d)?;
+                let hex = String::deserialize(deserializer)?;
                 if hex.get(0..2).ok_or_else(|| {
                     de::Error::custom(format!(
                         "visit_map: indexing slicing failed for BigInteger \
@@ -199,20 +202,20 @@ impl<'de> DeserializeSeed<'de> for TypedValue<'_> {
             }
             "Enumeration" => {
                 trace!("visit_map: Enumeration");
-                let e = KmipEnumerationVariant::deserialize(d)?;
+                let e = KmipEnumerationVariant::deserialize(deserializer)?;
                 TTLValue::Enumeration(e)
             }
             "Boolean" => {
-                let b = bool::deserialize(d)?;
+                let b = bool::deserialize(deserializer)?;
                 TTLValue::Boolean(b)
             }
             "TextString" => {
-                let s = String::deserialize(d)?;
+                let s = String::deserialize(deserializer)?;
                 TTLValue::TextString(s)
             }
-            "ByteString" => TTLValue::ByteString(HexBytes::deserialize(d)?.0),
+            "ByteString" => TTLValue::ByteString(HexBytes::deserialize(deserializer)?.0),
             "DateTime" => {
-                let date_str = String::deserialize(d)?;
+                let date_str = String::deserialize(deserializer)?;
                 let date = if date_str.starts_with("0x") {
                     parse_hex_time::<D::Error>(&date_str, HexTimeUnit::Seconds)?
                 } else {
@@ -222,9 +225,9 @@ impl<'de> DeserializeSeed<'de> for TypedValue<'_> {
                 };
                 TTLValue::DateTime(date)
             }
-            "Interval" => TTLValue::Interval(u32::deserialize(d)?),
+            "Interval" => TTLValue::Interval(u32::deserialize(deserializer)?),
             "DateTimeExtended" => {
-                let hex = String::deserialize(d)?;
+                let hex = String::deserialize(deserializer)?;
                 if hex.get(0..2).ok_or_else(|| {
                     de::Error::custom(format!(
                         "visit_map: indexing slicing failed for \
@@ -271,7 +274,7 @@ enum Pending {
 }
 
 impl<'de> Deserialize<'de> for Pending {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct PendingVisitor;
 
         impl<'de> Visitor<'de> for PendingVisitor {
@@ -314,7 +317,7 @@ impl<'de> Deserialize<'de> for Pending {
             }
         }
 
-        d.deserialize_any(PendingVisitor)
+        deserializer.deserialize_any(PendingVisitor)
     }
 }
 

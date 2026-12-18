@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// Decode `value` as an Enumeration of `tag` from KMIP JSON into `E`.
-fn decode<E: DeserializeOwned>(tag: &str, value: Value) -> Result<E, String> {
+fn decode<E: DeserializeOwned>(tag: &str, value: &Value) -> Result<E, String> {
     let ttlv: TTLV =
         serde_json::from_value(json!({"tag": tag, "type": "Enumeration", "value": value}))
             .map_err(|e| e.to_string())?;
@@ -48,7 +48,7 @@ where
             json!(format!("0x{code:08X}")),
             json!(code),
         ] {
-            match decode::<E>(tag, value.clone()) {
+            match decode::<E>(tag, &value) {
                 Ok(v) if v == expected => {}
                 other => failures.push(format!("{tag} {value}: {other:?}, expected {expected:?}")),
             }
@@ -400,7 +400,7 @@ where
     let Some(expected) = E::iter().find(|v| u32::from(*v) == code) else {
         return Ok(());
     };
-    match decode::<E>(tag, json!(normalized)) {
+    match decode::<E>(tag, &json!(normalized)) {
         Ok(v) if v == expected => Ok(()),
         other => Err(format!(
             "{tag} {normalized:?} ({code:#x}): {other:?}, expected {expected:?}"
