@@ -467,14 +467,12 @@ jobs:
           git_auth fetch origin main develop "$RELEASE_BRANCH"
           git reset --hard origin/main
 
-          # Idempotency: skip if main already carries the new version.
-          # (Happens when retrying after this step succeeded but a later step
-          # failed in a previous run.)
-          MAIN_VERSION=$(git show origin/main:Cargo.toml \
-            | grep -A 20 '^\[workspace\.package\]' | grep '^version' | head -1 \
-            | sed -E 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
-          if [ "$MAIN_VERSION" = "$TAG" ]; then
-            echo "main is already at $TAG — merge already done in a previous run, skipping."
+          # A tag proves main was merged and released: never move main again.
+          # Otherwise merge even when main is already at $TAG: a new dispatch
+          # rebuilds the release branch, so main may hold an older tree of the
+          # same version. The helper is a no-op when the trees already match.
+          if git_auth ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "Tag '$TAG' exists — main was already merged and tagged, skipping."
           else
             # Take the helper from develop: it carries the latest fixes.
             # Git-only (merge/read-tree/commit): no build.
@@ -492,6 +490,7 @@ jobs:
       - name: Create and push annotated tag on main
         env:
           PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+          RELEASE_BRANCH: ${{ needs.prepare.outputs.ref }}
           TAG: ${{ inputs.new_version }}
         run: |
           source "${RUNNER_TEMP}/git-auth.sh"
@@ -503,8 +502,13 @@ jobs:
             echo "Tag '$TAG' already exists — skipping."
           else
             # Ensure we are on the latest main HEAD before tagging.
-            git_auth fetch origin main
+            git_auth fetch origin main "$RELEASE_BRANCH"
             git reset --hard origin/main
+            # The tag must name exactly the release tree, never an older merge.
+            git diff --quiet HEAD "origin/$RELEASE_BRANCH" || {
+              echo "ERROR: main does not match $RELEASE_BRANCH; refusing to tag" >&2
+              exit 1
+            }
             git tag -a "$TAG" -m "Release $TAG"
             git_auth push origin "$TAG"
             echo "Tag '$TAG' pushed on main."
