@@ -5,11 +5,12 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{ErrorReason, PaddingMethod},
     kmip_2_1::{
         extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+        kmip_attributes::Attributes,
         kmip_data_structures::KeyWrappingSpecification,
-        kmip_operations::{Encrypt, Get},
+        kmip_operations::{Certify, Encrypt, Get, Sign, SignatureVerify},
         kmip_types::{
-            CryptographicAlgorithm, CryptographicParameters, EncryptionKeyInformation,
-            UniqueIdentifier, WrappingMethod,
+            CertificateAttributes, CryptographicAlgorithm, CryptographicParameters,
+            EncryptionKeyInformation, UniqueIdentifier, ValidityIndicator, WrappingMethod,
         },
         requests::{
             create_rsa_key_pair_request, secret_data_create_request, symmetric_key_create_request,
@@ -148,5 +149,67 @@ async fn test_get_wrap_mac_sign_is_feature_not_supported() -> KResult<()> {
 
     kms.get(wrapped_get(&key, WrappingMethod::Encrypt, &kek), &owner)
         .await?;
+    Ok(())
+}
+
+/// KMIP 2.1 §2.1: a Certificate is a Managed Cryptographic Object, so Signature Verify (§6.1.56)
+/// accepts its UID and verifies with its public key (no chain or trust validation).
+#[tokio::test]
+async fn test_signature_verify_with_certificate() -> KResult<()> {
+    log_init(None);
+    let kms = test_kms().await?;
+    let owner = UserId::from("signature_verify_with_certificate");
+    let key_pair = kms
+        .create_key_pair(
+            create_rsa_key_pair_request(VENDOR_ID_COSMIAN, None, EMPTY_TAGS, 2048, false, None)?,
+            &owner,
+        )
+        .await?;
+    // self-signed by the key pair
+    let cert_id = kms
+        .certify(
+            Certify {
+                unique_identifier: Some(key_pair.public_key_unique_identifier),
+                attributes: Some(Attributes {
+                    certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                        "CN=signature-verify",
+                    )?),
+                    activation_date: Some(time::OffsetDateTime::now_utc()),
+                    ..Attributes::default()
+                }),
+                ..Certify::default()
+            },
+            &owner,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    let data = b"the message both ends sign".to_vec();
+    let signature = kms
+        .sign(
+            Sign {
+                unique_identifier: Some(key_pair.private_key_unique_identifier),
+                data: Some(data.clone().into()),
+                ..Sign::default()
+            },
+            &owner,
+        )
+        .await?
+        .signature_data;
+    let verify = |data: Vec<u8>| SignatureVerify {
+        unique_identifier: Some(UniqueIdentifier::TextString(cert_id.clone())),
+        data: Some(data),
+        signature_data: signature.clone(),
+        ..SignatureVerify::default()
+    };
+    let valid = kms.signature_verify(verify(data), &owner).await?;
+    assert_eq!(valid.validity_indicator, Some(ValidityIndicator::Valid));
+    let tampered = kms
+        .signature_verify(verify(b"the message both ends sigN".to_vec()), &owner)
+        .await?;
+    assert_eq!(
+        tampered.validity_indicator,
+        Some(ValidityIndicator::Invalid)
+    );
     Ok(())
 }
