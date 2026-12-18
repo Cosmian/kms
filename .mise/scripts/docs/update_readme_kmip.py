@@ -975,6 +975,25 @@ def get_attributes_in_spec_version(version: str) -> Set[str]:
     v20: Set[str] = {
         'Key Format Type',
         'Certificate Attributes',
+        # KMIP 2.0 §4.6 Certificate Attributes items (KMIP 1.4 only assigns them tags)
+        *(
+            f'Certificate {role} {item}'
+            for role in ('Subject', 'Issuer')
+            for item in (
+                'CN',
+                'O',
+                'OU',
+                'Email',
+                'C',
+                'ST',
+                'L',
+                'UID',
+                'Serial Number',
+                'Title',
+                'DC',
+                'DN Qualifier',
+            )
+        ),
         'Opaque Data Type',
         'Short Unique Identifier',
         'NIST Key Type',
