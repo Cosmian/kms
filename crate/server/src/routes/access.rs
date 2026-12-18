@@ -202,7 +202,8 @@ pub(crate) async fn get_privileged_access(
 // ── Crypto Officer status & disable ───────────────────────────────────────────
 
 /// Response body for `GET /access/crypto_officer/status`
-#[derive(Serialize)]
+/// `Default` is the "no Crypto Officer configured" response: everything off and empty.
+#[derive(Default, Serialize)]
 pub(crate) struct CryptoOfficerStatusResponse {
     /// Whether a Crypto Officer role configuration exists on the server.
     pub enabled: bool,
@@ -239,15 +240,7 @@ pub(crate) async fn get_crypto_officer_status(
 
     let cfg = &kms.params.crypto_officer;
     if cfg.users.is_empty() {
-        return Ok(Json(CryptoOfficerStatusResponse {
-            enabled: false,
-            users: vec![],
-            active_co_users: vec![],
-            custodians_count: 0,
-            require_ceremony: false,
-            ceremony_activated: false,
-            is_crypto_officer: false,
-        }));
+        return Ok(Json(CryptoOfficerStatusResponse::default()));
     }
 
     let ceremony_activated = if cfg.require_ceremony {

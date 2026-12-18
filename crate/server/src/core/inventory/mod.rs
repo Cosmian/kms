@@ -33,7 +33,7 @@ use self::classify::{
     AlgorithmClass, QuantumSafety, classify_key, classify_public_key, classify_signature_algorithm,
 };
 use crate::{
-    core::{KMS, operations::hsm_granted_uids, uid_utils::ObjectHandle},
+    core::{KMS, operations::hsm_visibility, uid_utils::ObjectHandle},
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -57,6 +57,18 @@ pub(crate) struct CbomQuery {
     pub state: Option<State>,
     pub offset: usize,
     pub limit: usize,
+}
+
+/// An HSM key is visible to an administrator of its own instance, otherwise only when granted:
+/// HSMs record no per-user permissions.
+fn hsm_key_visible(handle: ObjectHandle<'_>, options: &FindOptions) -> bool {
+    handle
+        .hsm_prefix()
+        .is_some_and(|prefix| options.hsm_admin_prefixes.contains(prefix))
+        || options
+            .hsm_granted_uids
+            .as_ref()
+            .is_none_or(|granted| granted.contains(handle.as_str()))
 }
 
 /// Build one page of the CBOM of the objects `user` may see.
@@ -103,11 +115,14 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
     if !query.tags.is_empty() {
         search.set_tags(kms.vendor_id(), &query.tags)?;
     }
+    let (hsm_admin_prefixes, hsm_granted_uids) = hsm_visibility(kms, user).await?;
     let options = FindOptions {
         // one more row than the page tells whether another page follows
         limit: Some(page_end + 1),
         destroyed: DestroyedFilter::Exclude,
-        hsm_granted_uids: hsm_granted_uids(kms, user).await?,
+        hsm_granted_uids,
+        hsm_admin_prefixes,
+        ..FindOptions::default()
     };
     let mut rows = if let Some(owner) = &query.owner {
         kms.database
@@ -139,13 +154,8 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
     rows.retain(|(uid, state, _)| {
         let handle = ObjectHandle::from(uid.as_str());
         query.state.is_none_or(|wanted| *state == wanted)
-            // HSM keys record no owner; otherwise only the granted ones are visible
-            && (!handle.is_hsm()
-                || (query.owner.is_none()
-                    && options
-                        .hsm_granted_uids
-                        .as_ref()
-                        .is_none_or(|granted| granted.contains(uid))))
+            // HSM keys record no owner
+            && (!handle.is_hsm() || (query.owner.is_none() && hsm_key_visible(handle, &options)))
     });
     // Newest first, like Locate (KMIP 2.1 §6.1.28); the uid breaks ties so pages never overlap.
     rows.sort_by(|a, b| {
@@ -576,8 +586,43 @@ mod tests {
         assert!(info.not_before.is_some() && info.not_after.is_some());
     }
 
-    use crate::tests::test_utils::{https_clap_config, test_kms, test_kms_with_config};
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::Create;
+
+    use crate::tests::test_utils::{https_clap_config, test_kms, test_kms_with_config};
+
+    #[test]
+    fn hsm_key_visible_to_its_instance_admin_or_when_granted() {
+        // admin of `hsm::a` only, no grant at all
+        let mut options = FindOptions {
+            hsm_admin_prefixes: std::sync::Arc::new(["hsm::a".to_owned()].into()),
+            hsm_granted_uids: Some(std::sync::Arc::default()),
+            ..FindOptions::default()
+        };
+        assert!(hsm_key_visible(
+            ObjectHandle::from("hsm::a::0::k1"),
+            &options
+        ));
+        assert!(!hsm_key_visible(
+            ObjectHandle::from("hsm::b::0::k2"),
+            &options
+        ));
+        // a grant on another instance's key makes just that key visible
+        options.hsm_granted_uids = Some(std::sync::Arc::new(["hsm::b::0::k2".to_owned()].into()));
+        assert!(hsm_key_visible(
+            ObjectHandle::from("hsm::b::0::k2"),
+            &options
+        ));
+        assert!(!hsm_key_visible(
+            ObjectHandle::from("hsm::b::0::k3"),
+            &options
+        ));
+        // no restriction: administrator of every instance
+        options.hsm_granted_uids = None;
+        assert!(hsm_key_visible(
+            ObjectHandle::from("hsm::b::0::k3"),
+            &options
+        ));
+    }
 
     async fn create_aes(kms: &KMS, user: &UserId, length: i32, tags: &[&str]) -> KResult<String> {
         let mut attributes = Attributes {

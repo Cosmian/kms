@@ -9,6 +9,8 @@ requests such as "list every key and certificate that a quantum computer could b
 The export is read-only, never contains key material, and only lists the objects the caller may
 see.
 
+![ckms, the Web UI or a REST client export the KMS cryptographic inventory as a CBOM](diagrams/cryptographic_inventory_overview.svg)
+
 ## Export the inventory
 
 === "CLI"

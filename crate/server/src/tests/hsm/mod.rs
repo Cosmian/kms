@@ -57,7 +57,11 @@ mod fake_hsm_rotation;
 mod hybrid_kem_dek;
 mod issues;
 mod jose_decrypt;
+mod jose_scenarios;
+mod kek_ecdh;
+mod kek_rsa_aes_key_wrap;
 mod kek_wrap_modes;
+mod key_distribution;
 mod multi_hsm;
 mod non_extractable_key_bytes;
 mod permissions;
@@ -70,6 +74,8 @@ mod sshd;
 mod sub_ca;
 mod symmetric_dek;
 pub(crate) mod test_helpers;
+#[cfg(feature = "non-fips")]
+mod transport_key;
 
 /// The HSM simulator does not like tests in parallel,
 /// so we run them sequentially from here
@@ -101,6 +107,14 @@ async fn test_hsm_all() {
     Box::pin(kek_wrap_modes::test_hsm_kek_wrap_modes())
         .await
         .expect("HSM kek_wrap_modes suite failed");
+    info!("HSM: rsa_aes_key_wrap_kek (and its migration from rsa-oaep)");
+    Box::pin(kek_rsa_aes_key_wrap::test_rsa_aes_key_wrap_kek())
+        .await
+        .expect("HSM rsa-aes-key-wrap KEK failed");
+    info!("HSM: ecdh_kek");
+    Box::pin(kek_ecdh::test_ecdh_kek())
+        .await
+        .expect("HSM ecdh-aes-key-wrap KEK failed");
     info!("HSM: wrapped_secret_data");
     Box::pin(secret_data_dek::test_wrapped_secret_data())
         .await
@@ -143,6 +157,10 @@ async fn test_hsm_all() {
         .unwrap();
     info!("HSM: locate_name_filter_does_not_leak_kek (issue #935)");
     Box::pin(issues::test_hsm_locate_name_filter_does_not_leak_kek())
+        .await
+        .unwrap();
+    info!("HSM: key_distribution_unsupported (models other than Kryoptic and Proteccio)");
+    Box::pin(key_distribution::test_hsm_key_distribution_unsupported())
         .await
         .unwrap();
 
@@ -225,6 +243,36 @@ async fn test_hsm_keyset_rotation() {
 async fn test_hsm_ssh_ca() {
     log_init(option_env!("RUST_LOG"));
     Box::pin(ssh_ca::test_hsm_ssh_ca()).await.unwrap();
+}
+
+/// `rsa-aes-key-wrap` HSM RSA KEK, standalone (`Crypt2Pay` and Utimaco tasks; also part of
+/// `test_hsm_all`).
+#[tokio::test]
+#[ignore = "Requires a working HSM setup"]
+async fn test_hsm_rsa_aes_key_wrap_kek() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+    Box::pin(kek_rsa_aes_key_wrap::test_rsa_aes_key_wrap_kek()).await
+}
+
+/// `ecdh-aes-key-wrap` HSM EC KEK: needs `CKM_ECDH1_DERIVE` with `CKD_SHA256_KDF`, an extractable
+/// derived key and `CKM_AES_KEY_WRAP`; skipped where `kek_ecdh::skip_reason` says so (`Crypt2Pay`
+/// and Utimaco tasks; also part of `test_hsm_all`).
+#[tokio::test]
+#[ignore = "Requires a working HSM setup"]
+async fn test_hsm_ecdh_kek() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+    Box::pin(kek_ecdh::test_ecdh_kek()).await
+}
+
+/// `hsm_transport_key` is an RSA certificate whose public key is loaded in the
+/// HSM. Needs `HSM_TRANSPORT_KEY_DIR`, filled by the vendor loader's `provision_transport_key` test. Non-FIPS
+/// only: the test builds a PKCS#12, whose MAC needs PKCS12KDF.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+#[ignore = "Requires a working HSM setup"]
+async fn test_hsm_transport_key_certificate() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+    Box::pin(transport_key::test_transport_key_certificate()).await
 }
 
 fn hsm_clap_config(owner: &str, kek_id: Option<Uuid>) -> KResult<ClapConfig> {
@@ -359,11 +407,8 @@ async fn locate_keys(
     attributes: Option<Attributes>,
 ) -> KResult<Vec<UniqueIdentifier>> {
     let locate_request = Locate {
-        maximum_items: None,
-        offset_items: None,
-        storage_status_mask: None,
-        object_group_member: None,
         attributes: attributes.unwrap_or_default(),
+        ..Default::default()
     };
     // create the key encryption key
     let response = send_message(
@@ -411,10 +456,7 @@ async fn import_object(
 async fn export_object(kms: &Arc<KMS>, owner: &str, object_id: &str) -> KResult<Object> {
     let export_request = Export {
         unique_identifier: Some(UniqueIdentifier::TextString(object_id.to_owned())),
-        key_format_type: None,
-        key_compression_type: None,
-        key_wrap_type: None,
-        key_wrapping_specification: None,
+        ..Default::default()
     };
 
     let export_response = kms.export(export_request, &UserId::from(owner)).await?;
@@ -527,4 +569,14 @@ async fn send_message(
                 .ok_or_else(|| KmsError::ServerError("operation not found".to_owned()))
         })
         .collect::<KResult<Vec<Operation>>>()
+}
+
+/// HSM key distribution (issue #1715: master key, SP 800-108 derivation, wrapped import,
+/// renewal), standalone: it needs its own process, because the HSM library opens the slots of the
+/// first KMS it serves and `test_hsm_all` has already opened only the first one.
+#[tokio::test]
+#[ignore = "Requires a working HSM setup"]
+async fn test_hsm_key_distribution() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+    Box::pin(key_distribution::test_hsm_key_distribution()).await
 }

@@ -60,13 +60,35 @@ jobs:
   cargo-deny:
     permissions:
       contents: read
-    uses: Cosmian/reusable_workflows/.github/workflows/cargo-audit.yml@9079c7a06025e1373a9be950fd94a36464ded0b9 # develop
+    uses: Cosmian/reusable_workflows/.github/workflows/cargo-audit.yml@689d88c8cc4078f3cd5323b0d03aaf3f7abe4cfe # develop
     name: Security Audit
 
   supply-chain:
     permissions:
       contents: read
     uses: ./.github/workflows/supply-chain.yml
+
+  # Fails when a PR changes a source file without its companion (.github/sync-map.toml); `Sync-Exempt: <id> <reason>` trailers exempt.
+  sync-rules:
+    name: Sync rules (companion files)
+    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # Full history: the Sync-Exempt trailers live in every PR commit, not only the test merge commit.
+          fetch-depth: 0
+
+      - uses: ./.github/actions/setup/install-mise
+
+      - name: Check companion files
+        run: |
+          mise run dev:sync-rules --self-test
+          mise run dev:sync-rules --base HEAD^1 --enforce
 
   test: # Every CI unit as a leg of one matrix (PRs, tags and the nightly schedule / manual dispatch)
     permissions:

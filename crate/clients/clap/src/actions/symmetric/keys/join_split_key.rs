@@ -1,4 +1,4 @@
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use cosmian_kms_client::{
     KmsClient,
     kmip_2_1::{
@@ -31,29 +31,17 @@ pub struct JoinSplitKeyAction {
     pub share_ids: Vec<String>,
 
     /// The type of object to reconstruct.
-    #[clap(long, short = 'o', default_value = "symmetric-key")]
+    #[clap(long, short = 'o', ignore_case = true, default_value = "symmetric-key")]
     pub object_type: ObjectTypeArg,
 }
 
 /// CLI-friendly enum for the reconstructed object type.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, ValueEnum)]
 pub enum ObjectTypeArg {
+    #[value(alias = "symmetric_key", alias = "symmetrickey", alias = "sym")]
     SymmetricKey,
+    #[value(alias = "secret_data", alias = "secretdata", alias = "secret")]
     SecretData,
-}
-
-impl std::str::FromStr for ObjectTypeArg {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().replace('_', "-").as_str() {
-            "symmetric-key" | "symmetrickey" | "sym" => Ok(Self::SymmetricKey),
-            "secret-data" | "secretdata" | "secret" => Ok(Self::SecretData),
-            other => Err(format!(
-                "unknown object type `{other}`. Accepted: symmetric-key, secret-data"
-            )),
-        }
-    }
 }
 
 impl From<&ObjectTypeArg> for ObjectType {
@@ -97,5 +85,57 @@ impl JoinSplitKeyAction {
         console::Stdout::new(&stdout_msg).write()?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use clap::Parser as _;
+
+    use super::{JoinSplitKeyAction, ObjectTypeArg};
+
+    fn parse(object_type: &str) -> Result<JoinSplitKeyAction, clap::Error> {
+        JoinSplitKeyAction::try_parse_from(["join", "a", "b", "-o", object_type])
+    }
+
+    #[test]
+    fn object_type_spellings() {
+        for value in [
+            "symmetric-key",
+            "symmetric_key",
+            "SYMMETRIC_KEY",
+            "symmetrickey",
+            "sym",
+            "Sym",
+        ] {
+            assert!(
+                matches!(
+                    parse(value).unwrap().object_type,
+                    ObjectTypeArg::SymmetricKey
+                ),
+                "{value}"
+            );
+        }
+        for value in [
+            "secret-data",
+            "secret_data",
+            "secretdata",
+            "secret",
+            "SECRET",
+        ] {
+            assert!(
+                matches!(parse(value).unwrap().object_type, ObjectTypeArg::SecretData),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_object_type_is_rejected() {
+        let message = parse("bogus").err().unwrap().to_string();
+        assert!(
+            message.contains("invalid value 'bogus' for '--object-type"),
+            "{message}"
+        );
     }
 }

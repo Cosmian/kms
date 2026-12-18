@@ -1,9 +1,9 @@
-use std::str::FromStr;
-
 use time::{OffsetDateTime, error::ComponentRange, format_description::well_known::Rfc3339};
 
 use super::AnoError;
 
+#[derive(strum::EnumString)]
+#[strum(parse_err_ty = AnoError, parse_err_fn = unknown_time_unit)]
 pub enum TimeUnit {
     Second,
     Minute,
@@ -13,22 +13,8 @@ pub enum TimeUnit {
     Year,
 }
 
-impl FromStr for TimeUnit {
-    type Err = AnoError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "Second" => Ok(Self::Second),
-            "Minute" => Ok(Self::Minute),
-            "Hour" => Ok(Self::Hour),
-            "Day" => Ok(Self::Day),
-            "Month" => Ok(Self::Month),
-            "Year" => Ok(Self::Year),
-            _ => Err(AnoError::AnonymizationError(format!(
-                "Unknown time unit {value}"
-            ))),
-        }
-    }
+fn unknown_time_unit(value: &str) -> AnoError {
+    AnoError::AnonymizationError(format!("Unknown time unit {value}"))
 }
 
 /// Parses an RFC3339 date string.
@@ -82,4 +68,34 @@ pub fn datetime_to_rfc3339(
             "Could not format date resulting from `{original_date}`: {e}"
         ))
     })
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use std::str::FromStr;
+
+    use super::{AnoError, TimeUnit};
+
+    #[test]
+    fn time_unit_names_are_capitalized() {
+        assert!(matches!(TimeUnit::from_str("Second"), Ok(TimeUnit::Second)));
+        assert!(matches!(TimeUnit::from_str("Minute"), Ok(TimeUnit::Minute)));
+        assert!(matches!(TimeUnit::from_str("Hour"), Ok(TimeUnit::Hour)));
+        assert!(matches!(TimeUnit::from_str("Day"), Ok(TimeUnit::Day)));
+        assert!(matches!(TimeUnit::from_str("Month"), Ok(TimeUnit::Month)));
+        assert!(matches!(TimeUnit::from_str("Year"), Ok(TimeUnit::Year)));
+    }
+
+    #[test]
+    fn unknown_time_unit_is_rejected_with_its_name() {
+        for (input, expected) in [
+            ("second", "Unknown time unit second"),
+            ("Week", "Unknown time unit Week"),
+        ] {
+            match TimeUnit::from_str(input) {
+                Err(AnoError::AnonymizationError(message)) => assert_eq!(message, expected),
+                _ => panic!("`{input}` must be rejected"),
+            }
+        }
+    }
 }

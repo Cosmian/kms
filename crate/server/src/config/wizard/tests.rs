@@ -242,12 +242,7 @@ fn test_config_toml_round_trip_preserves_values() {
         http: HttpConfig {
             port: 8443,
             hostname: "127.0.0.1".to_owned(),
-            api_token_id: None,
-            rate_limit_per_second: None,
-            insecure_allow_unauthenticated: false,
-            cors_allowed_origins: None,
-            http_workers: None,
-            jwks_enabled: false,
+            ..Default::default()
         },
         db: MainDBConfig {
             database_type: Some("sqlite".to_owned()),
@@ -501,4 +496,25 @@ fn test_audit_wizard_checkpoint_round_trip() {
 
     let file_only = build_audit_config(AuditBackend::File(None), None);
     assert!(file_only.audit_enable && file_only.checkpoint.audit_signing_key.is_none());
+}
+
+/// The wizard output must not inherit the access rights of its parent directory.
+/// Account names are localised and runners add their own owner ACEs: assert on the `(I)` / `(F)` markers only.
+#[cfg(windows)]
+#[test]
+fn write_owner_only_drops_inherited_access() {
+    let tmp = TempDir::new().expect("failed to create temp dir");
+    let path = tmp.path().join("kms.toml");
+    std::fs::write(&path, "old").unwrap();
+
+    super::write_owner_only(&path, b"secret").unwrap();
+
+    assert_eq!(std::fs::read(&path).unwrap(), b"secret");
+    let output = std::process::Command::new("icacls")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let acl = String::from_utf8_lossy(&output.stdout);
+    assert!(!acl.contains("(I)"), "inherited ACE left:\n{acl}");
+    assert!(acl.contains("(F)"), "no explicit full-control ACE:\n{acl}");
 }

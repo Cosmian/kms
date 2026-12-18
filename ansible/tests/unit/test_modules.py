@@ -197,6 +197,85 @@ class KmsModuleTests(unittest.TestCase):
         self.assertTrue(result.exception.result['changed'])
         self.assertEqual(request.call_count, 1)
 
+    def test_rotation_sets_structured_rotate_name_attribute(self):
+        module = FakeAnsibleModule(
+            {
+                'object_id': 'service-key',
+                'state': 'present',
+                'interval_seconds': 3600,
+                'rotate_name': 'service-key',
+                'offset_seconds': 0,
+            }
+        )
+        response = {
+            'tag': 'GetAttributesResponse',
+            'value': [
+                {
+                    'tag': 'Attributes',
+                    'value': [
+                        {'tag': 'RotateAutomatic', 'type': 'Boolean', 'value': True},
+                        {
+                            'tag': 'RotateInterval',
+                            'type': 'LongInteger',
+                            'value': '0x0000000000000E10',
+                        },
+                        {
+                            'tag': 'RotateOffset',
+                            'type': 'LongInteger',
+                            'value': '0x0000000000000000',
+                        },
+                    ],
+                }
+            ],
+        }
+        with (
+            patch.object(KMS_ROTATION_POLICY, 'AnsibleModule', return_value=module),
+            patch.object(
+                KMS_ROTATION_POLICY, 'kmip_request', return_value=response
+            ) as request,
+        ):
+            with self.assertRaises(ModuleExit) as result:
+                KMS_ROTATION_POLICY.run_module()
+        self.assertTrue(result.exception.result['changed'])
+        self.assertEqual(
+            result.exception.result['policy']['RotateName'], 'service-key'
+        )
+        self.assertEqual(request.call_count, 2)
+        set_request = request.call_args_list[1].args[1]
+        self.assertEqual(
+            set_request,
+            {
+                'tag': 'SetAttribute',
+                'value': [
+                    {
+                        'tag': 'UniqueIdentifier',
+                        'type': 'TextString',
+                        'value': 'service-key',
+                    },
+                    {
+                        'tag': 'NewAttribute',
+                        'value': [
+                            {
+                                'tag': 'RotateName',
+                                'value': [
+                                    {
+                                        'tag': 'RotateNameValue',
+                                        'type': 'TextString',
+                                        'value': 'service-key',
+                                    },
+                                    {
+                                        'tag': 'RotateNameType',
+                                        'type': 'Enumeration',
+                                        'value': 'UninterpretedTextString',
+                                    },
+                                ],
+                            }
+                        ],
+                    },
+                ],
+            },
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

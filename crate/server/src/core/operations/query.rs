@@ -52,21 +52,7 @@ pub(crate) async fn query(
             "Query: Object Group specific queries are not supported".to_owned(),
         ));
     }
-    let mut response = QueryResponse {
-        operation: None,
-        object_type: None,
-        vendor_identification: None,
-        application_namespaces: None,
-        server_information: None,
-        extension_information: None,
-        attestation_types: None,
-        rng_parameters: None,
-        profiles_information: None,
-        validation_information: None,
-        capability_information: None,
-        defaults_information: None,
-        protection_storage_masks: None,
-    };
+    let mut response = QueryResponse::default();
 
     if let Some(functions) = request.query_function {
         for func in functions {

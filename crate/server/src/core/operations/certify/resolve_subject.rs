@@ -282,10 +282,12 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
                 ObjectType::Certificate => {
                     let certificate_id = destination_id().unwrap_or_else(|| request_id.clone());
                     authorize_destination_uid(kms, &certificate_id, user).await?;
+                    let db_tags = kms.database.retrieve_tags(owm.id()).await?;
                     return Ok(Subject::Certificate(
                         certificate_id,
                         kmip_certificate_to_openssl(owm.object())?,
                         Box::new(owm.attributes().to_owned()),
+                        db_tags,
                     ));
                 }
                 // If the user passed a public key, it is a new certificate signing this public key
@@ -380,10 +382,8 @@ pub(crate) async fn get_subject(kms: &KMS, request: &Certify, user: &UserId) -> 
     let create_key_pair_request = CreateKeyPair {
         common_attributes: Some(attributes.to_owned()),
         private_key_attributes: private_attributes,
-        common_protection_storage_masks: None,
-        private_protection_storage_masks: None,
-        public_protection_storage_masks: None,
         public_key_attributes: public_attributes,
+        ..Default::default()
     };
     info!("Creating key pair for certification - private key: {sk_uid}, public key: {pk_uid}");
     let key_pair = spawn_generate_key_pair(

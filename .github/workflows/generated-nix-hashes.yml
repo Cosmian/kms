@@ -172,7 +172,7 @@ jobs:
       base-sha: ${{ needs.resolve-ref.outputs.sha }}
       artifact: nix-hashes-${{ matrix.runner }}
       paths: ${{ needs.resolve-ref.outputs.hash_paths }}
-      # [skip ci] prevents push-triggered workflows (e.g. nightly.yml)
+      # [skip ci] prevents push-triggered workflows
       # from re-running on this automated commit and creating a loop.
       message: >-
         build: update Nix vendor hashes (${{ startsWith(matrix.runner, 'macos') && 'macOS' || 'Linux' }})${{

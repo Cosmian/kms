@@ -75,21 +75,55 @@ class KmsApiTests(unittest.TestCase):
             ['get'],
         )
 
-    def test_rotation_plan_is_idempotent(self):
-        desired, changes = KMS_API.rotation_policy_plan(
+    def test_rotate_name_attribute_has_kmip_structure(self):
+        self.assertEqual(
+            KMS_API.kmip_rotate_name('service-key'),
             {
-                'RotateAutomatic': True,
-                'RotateInterval': '0x0000000000000E10',
-                'RotateOffset': '0x0000000000000000',
-                'RotateName': 'service-key',
+                'tag': 'RotateName',
+                'value': [
+                    {
+                        'tag': 'RotateNameValue',
+                        'type': 'TextString',
+                        'value': 'service-key',
+                    },
+                    {
+                        'tag': 'RotateNameType',
+                        'type': 'Enumeration',
+                        'value': 'UninterpretedTextString',
+                    },
+                ],
             },
-            'present',
-            3600,
-            'service-key',
-            0,
         )
-        self.assertEqual(changes, [])
-        self.assertIn('RotateName', desired)
+
+    def test_rotation_plan_is_idempotent(self):
+        structured_rotate_name = [
+            {
+                'tag': 'RotateNameValue',
+                'type': 'TextString',
+                'value': 'service-key',
+            },
+            {
+                'tag': 'RotateNameType',
+                'type': 'Enumeration',
+                'value': 'UninterpretedTextString',
+            },
+        ]
+        for current_rotate_name in (structured_rotate_name, 'service-key'):
+            with self.subTest(current_rotate_name=current_rotate_name):
+                desired, changes = KMS_API.rotation_policy_plan(
+                    {
+                        'RotateAutomatic': True,
+                        'RotateInterval': '0x0000000000000E10',
+                        'RotateOffset': '0x0000000000000000',
+                        'RotateName': current_rotate_name,
+                    },
+                    'present',
+                    3600,
+                    'service-key',
+                    0,
+                )
+                self.assertEqual(changes, [])
+                self.assertIn('RotateName', desired)
 
     def test_disabling_missing_rotation_policy_is_a_noop(self):
         self.assertEqual(

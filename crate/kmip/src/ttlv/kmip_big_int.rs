@@ -109,68 +109,37 @@ impl KmipBigInt {
         }
     }
 
-    /// Convert the complement notation value of a `BigInt` into a `Vec<u32>`.
+    /// Convert a `BigInt` into its sign and its little-endian `u32` limbs.
     /// This is used by the TTLV Serializer to construct a `BigInt`.
     ///
-    /// Get the `Vec<u8>` representation from the `BigInt`,
-    /// and chunk it 4-by-4 bytes to create the multiple
-    /// `u32` bytes needed for `Vec<u32>` representation.
-    ///
-    /// This conversion is done manually, as `num-bigint-dig`
-    /// doesn't provide such conversion.
-    pub fn to_u32_digits(&self) -> Result<(i8, Vec<u32>), TtlvError> {
-        // Since the KMS works with big-endian representation of byte arrays, casting
-        // a group of 4 bytes in big-endian u32 representation needs revert iter so
-        // that if you have a chunk [0, 12, 143, 239] you will do
-        // B = 239 + 143*2^8 + 12*2^16 + 0*2^24 which is the correct way to do. On
-        // top of that, if the number of bytes in `big_int` is not a multiple of 4,
-        // it will behave as if there were leading null bytes which is technically
-        // the case.
-        // In this case, using this to convert a BigInt to a Vec<u32> will not lose
-        // leading null bytes information which might be the case when an EC private
-        // key is legally generated with leading null bytes.
-        let (sign, mut bytes_be) = self.0.to_bytes_be();
-        bytes_be.reverse();
-
-        let mut result = Vec::new();
-        for group_of_4_bytes in bytes_be.chunks(4) {
-            let mut acc = 0;
-            for (k, elt) in group_of_4_bytes.iter().enumerate() {
-                acc += u32::from(*elt) * 2_u32.pow(u32::try_from(k)? * 8);
-            }
-            result.push(acc);
-        }
-        Ok((
-            match sign {
-                Sign::Minus => -1,
-                Sign::NoSign => 0,
-                Sign::Plus => 1,
-            },
-            result,
-        ))
+    /// Limbs are built from the little-endian bytes, so a number whose byte length is not
+    /// a multiple of 4 behaves as if it had leading null bytes: nothing is lost for, e.g.,
+    /// an EC private key legally generated with leading null bytes.
+    #[must_use]
+    pub fn to_u32_digits(&self) -> (i8, Vec<u32>) {
+        let (_, bytes_le) = self.0.to_bytes_le();
+        let digits = bytes_le
+            .chunks(4)
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .rev()
+                    .fold(0_u32, |acc, byte| (acc << 8) | u32::from(*byte))
+            })
+            .collect();
+        (self.sign(), digits)
     }
 
-    /// Convert from a `BigUint` in `u32` and a sign into a `KmipBigInt`.
+    /// Convert from a sign and little-endian `u32` limbs into a `KmipBigInt`.
     /// This is used by the TTLV Deserializer to construct a `BigInt`.
     pub fn from_u32_digits(sign: i8, digits: &[u32]) -> Result<Self, TtlvError> {
-        let mut bytes = Vec::new();
-        for digit in digits {
-            let mut acc = *digit;
-            for _ in 0..4 {
-                let [b0, ..] = acc.to_le_bytes();
-                bytes.push(b0);
-                acc >>= 8;
-            }
-        }
-        bytes.reverse();
         let sign = match sign {
             -1 => Sign::Minus,
             0 => Sign::NoSign,
             1 => Sign::Plus,
             _ => return Err(TtlvError::new(&format!("Invalid sign value: {sign}"))),
         };
-        let big_int = num_bigint_dig::BigInt::from_bytes_be(sign, &bytes);
-        Ok(Self(big_int))
+        Ok(Self(num_bigint_dig::BigInt::from_slice(sign, digits)))
     }
 }
 
@@ -333,9 +302,43 @@ mod tests {
         ];
         for value in &values {
             let big_int = KmipBigInt::from(value.clone());
-            let (sign, u32_digits) = big_int.to_u32_digits().unwrap();
+            let (sign, u32_digits) = big_int.to_u32_digits();
             let big_int2 = KmipBigInt::from_u32_digits(sign, &u32_digits).unwrap();
             assert_eq!(big_int, big_int2);
         }
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use num_bigint_dig::{BigInt, Sign};
+
+    use crate::ttlv::kmip_big_int::KmipBigInt;
+
+    #[test]
+    fn u32_digits_are_little_endian_limbs() {
+        let cases: [(BigInt, i8, Vec<u32>); 5] = [
+            (BigInt::from(0), 0, vec![0]),
+            (BigInt::from(1), 1, vec![1]),
+            (BigInt::from(1_u64 << 32), 1, vec![0, 1]),
+            (BigInt::from(-((1_i64 << 40) + 5)), -1, vec![5, 256]),
+            (
+                BigInt::from_bytes_be(Sign::Plus, &[1, 2, 3, 4, 5, 6, 7, 8, 9]),
+                1,
+                vec![0x0607_0809, 0x0203_0405, 0x01],
+            ),
+        ];
+        for (value, sign, digits) in cases {
+            let big_int = KmipBigInt::from(value);
+            let (s, d) = big_int.to_u32_digits();
+            assert_eq!((s, &d), (sign, &digits));
+            assert_eq!(KmipBigInt::from_u32_digits(sign, &digits).unwrap(), big_int);
+        }
+    }
+
+    #[test]
+    fn invalid_sign_is_rejected() {
+        let err = KmipBigInt::from_u32_digits(2, &[1]).unwrap_err();
+        assert_eq!(err.to_string(), "Invalid sign value: 2");
     }
 }
