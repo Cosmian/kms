@@ -107,6 +107,19 @@ pub(crate) fn version_tag(path: &str, version: u64) -> String {
     format!("_kv::version::{path}::{version}")
 }
 
+/// Tags of a stored KV object, read from the tag index.
+///
+/// The JSON copy in the attributes can be stale, so the index wins. A record that has no indexed
+/// tags at all (a Redis record written before the index held tags) falls back to the copy, which
+/// is where these paths read the tags before.
+pub(crate) async fn stored_tags(kms: &KMS, owm: &ObjectWithMetadata) -> KvResult<HashSet<String>> {
+    let indexed = kms.database.retrieve_tags(owm.id()).await?;
+    if indexed.is_empty() {
+        return Ok(owm.attributes().get_tags(kms.vendor_id()));
+    }
+    Ok(indexed)
+}
+
 /// Extract `(path, version)` from a version tag (`_kv::version::{path}::{version}`).
 fn parse_version_tag(tag: &str) -> Option<(&str, u64)> {
     let tag = tag.strip_prefix("_kv::version::")?;
@@ -562,8 +575,14 @@ async fn expire_version(kms: &KMS, uid: &str, now: i64) -> KvResult<bool> {
     if matches!(owm.state(), State::Destroyed | State::Destroyed_Compromised) {
         return Ok(false);
     }
-    let tags = owm.attributes().get_tags(kms.vendor_id());
-    let (path, version) = tags
+    let existing_tags = kms.database.retrieve_tags(owm.id()).await?;
+    // Same fallback as `stored_tags`, without reading the index twice.
+    let lookup_tags = if existing_tags.is_empty() {
+        owm.attributes().get_tags(kms.vendor_id())
+    } else {
+        existing_tags.clone()
+    };
+    let (path, version) = lookup_tags
         .iter()
         .find_map(|tag| parse_version_tag(tag))
         .ok_or_else(|| KvApiError::InternalError("TTL candidate has no version tag".to_owned()))?;
@@ -593,7 +612,6 @@ async fn expire_version(kms: &KMS, uid: &str, now: i64) -> KvResult<bool> {
             .and_then(|t| t.format(&Rfc3339).ok())
             .ok_or_else(|| KvApiError::InternalError("invalid sweep time".to_owned()))?;
     }
-    let existing_tags = kms.database.retrieve_tags(owm.id()).await?;
     let [wipe, mark_destroyed] = destroy_version_operations(kms.vendor_id(), &owm, existing_tags)?;
     let operations = [
         metadata_update_operation(kms, &meta_owm, &metadata)?,

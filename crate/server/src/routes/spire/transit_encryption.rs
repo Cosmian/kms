@@ -51,7 +51,7 @@ use crate::{core::KMS, error::KmsError};
 pub(crate) const AES256_GCM96: &str = "aes256-gcm96";
 
 /// Tag prefix carrying the Vault key version of a symmetric transit key.
-const TRANSIT_VERSION_TAG_PREFIX: &str = "vault_transit_version:";
+pub(crate) const TRANSIT_VERSION_TAG_PREFIX: &str = "vault_transit_version:";
 
 /// AES-GCM nonce length used by Vault (96 bits).
 const GCM_NONCE_LEN: usize = 12;

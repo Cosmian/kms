@@ -2336,6 +2336,12 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_vec_rekey_keeps_user_tags() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/rekey_keeps_user_tags").await
+    }
+
+    #[tokio::test]
     async fn test_vec_rekey_locate_by_name() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/rekey_locate_by_name").await

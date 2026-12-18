@@ -1466,11 +1466,20 @@ impl ObjectsStore for RedisWithFindex {
                     // Filter by tags if specified.
                     let tags = attrs.get_tags(vendor_id);
                     if !tags.is_empty() {
-                        let obj_tags = obj
-                            .object
-                            .attributes()
-                            .map(|a| a.get_tags(vendor_id))
-                            .unwrap_or_default();
+                        // The stored tag set is the reference (see `retrieve_tags`); the JSON
+                        // copy in the attributes can be stale. Only objects written before the
+                        // tag set was stored fall back to the copy.
+                        let obj_tags = obj.tags.as_ref().map_or_else(
+                            || {
+                                std::borrow::Cow::Owned(
+                                    obj.object
+                                        .attributes()
+                                        .map(|a| a.get_tags(vendor_id))
+                                        .unwrap_or_default(),
+                                )
+                            },
+                            std::borrow::Cow::Borrowed,
+                        );
                         if !tags.iter().all(|t| obj_tags.contains(t)) {
                             return false;
                         }

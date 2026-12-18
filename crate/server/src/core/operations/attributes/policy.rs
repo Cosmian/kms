@@ -200,6 +200,19 @@ pub(crate) fn reject_server_vendor_attributes(attributes: &Attributes) -> KResul
     Ok(())
 }
 
+/// Validate the attributes a client supplies to an operation that generates an object
+/// (`Create`, `CreateKeyPair`, `DeriveKey`): server-owned custom attributes and invalid user tags
+/// (empty, or starting with `_`, the prefix reserved to system tags) are refused.
+///
+/// `Import` and `Register` call only [`reject_server_vendor_attributes`]: they drop `_` tags
+/// instead of refusing them, a behaviour existing clients rely on (an exported key carries its
+/// system tags).
+pub(crate) fn check_generation_attributes(vendor_id: &str, attributes: &Attributes) -> KResult<()> {
+    reject_server_vendor_attributes(attributes)?;
+    Attributes::check_user_tags(&attributes.get_tags(vendor_id))?;
+    Ok(())
+}
+
 /// Whether a custom attribute is the KMS tag storage attribute (`(kms_vendor_id, "tag")`).
 pub(crate) fn is_tag_vendor_attribute(
     kms_vendor_id: &str,
