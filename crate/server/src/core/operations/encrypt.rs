@@ -1369,9 +1369,15 @@ mod chacha20_tests {
                 BulkData,
                 tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
             },
-            kmip_attributes::Attributes,
-            kmip_operations::{Decrypt, Encrypt},
-            kmip_types::{CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier},
+            kmip_attributes::{Attribute, Attributes},
+            kmip_operations::{
+                AddAttribute, Decrypt, DeleteAttribute, Encrypt, ModifyAttribute, ReKey,
+                SetAttribute,
+            },
+            kmip_types::{
+                AttributeReference, CryptographicAlgorithm, CryptographicParameters, Tag,
+                UniqueIdentifier,
+            },
             requests::{create_symmetric_key_kmip_object, import_object_request},
         },
     };
@@ -1532,6 +1538,114 @@ mod chacha20_tests {
         invalid_field(
             kms.decrypt(decrypt(&uid, b"m", &N8, None), &user).await,
             "a 8-byte ChaCha20 nonce does not match IV Length 96 bits",
+        );
+    }
+
+    fn iv_length_fixed<T: std::fmt::Debug>(r: KResult<T>) {
+        match r {
+            Err(KmsError::Kmip21Error(ErrorReason::Invalid_Attribute_Value, m)) => {
+                assert_eq!(m, "the IV Length of a ChaCha20 key is fixed at creation");
+            }
+            other => panic!("expected the fixed IV Length refusal, got {other:?}"),
+        }
+    }
+
+    fn set(uid: &UniqueIdentifier, cp: CryptographicParameters) -> SetAttribute {
+        SetAttribute {
+            unique_identifier: Some(uid.clone()),
+            new_attribute: Attribute::CryptographicParameters(cp),
+        }
+    }
+
+    fn modify(uid: &UniqueIdentifier, cp: CryptographicParameters) -> ModifyAttribute {
+        ModifyAttribute {
+            unique_identifier: Some(uid.clone()),
+            new_attribute: Attribute::CryptographicParameters(cp),
+            current_attribute: None,
+        }
+    }
+
+    fn delete_cryptographic_parameters(uid: &UniqueIdentifier) -> DeleteAttribute {
+        DeleteAttribute {
+            unique_identifier: Some(uid.clone()),
+            current_attribute: None,
+            attribute_references: Some(vec![AttributeReference::Standard(
+                Tag::CryptographicParameters,
+            )]),
+        }
+    }
+
+    /// The nonce mode (`IV Length`) of a `ChaCha20` key is fixed at creation: changing it
+    /// would let an 8-byte and a 12-byte nonce share one keystream.
+    #[tokio::test]
+    async fn test_chacha20_iv_length_fixed_at_creation() {
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+
+        // Unpinned key: once N8 is used, pinning it to 96 would unlock 0⁴ ‖ N8.
+        let unpinned = chacha20_key(&kms, &user, &[7; 32], None).await;
+        round_trip(&kms, &user, &unpinned, Some(&N8), None).await;
+        iv_length_fixed(kms.set_attribute(set(&unpinned, params(96)), &user).await);
+        iv_length_fixed(
+            kms.add_attribute(
+                AddAttribute {
+                    unique_identifier: unpinned.clone(),
+                    new_attribute: Attribute::CryptographicParameters(params(96)),
+                },
+                &user,
+            )
+            .await,
+        );
+        invalid_field(
+            kms.encrypt(
+                encrypt(&unpinned, b"m", Some(&N12_ZERO_PREFIX), None),
+                &user,
+            )
+            .await,
+            "first 4 bytes are zero",
+        );
+
+        // Pinned key: the pin can be neither deleted, nor changed, nor dropped.
+        let pinned = chacha20_key(&kms, &user, &[8; 32], Some(96)).await;
+        iv_length_fixed(
+            kms.delete_attribute(delete_cryptographic_parameters(&pinned), &user)
+                .await,
+        );
+        iv_length_fixed(
+            kms.modify_attribute(modify(&pinned, params(64)), &user)
+                .await,
+        );
+        iv_length_fixed(
+            kms.set_attribute(set(&pinned, CryptographicParameters::default()), &user)
+                .await,
+        );
+        // Other Cryptographic Parameters fields may change while the IV Length stays.
+        let kept = CryptographicParameters {
+            tag_length: Some(16),
+            ..params(96)
+        };
+        kms.modify_attribute(modify(&pinned, kept.clone()), &user)
+            .await
+            .unwrap();
+        kms.set_attribute(set(&pinned, kept), &user).await.unwrap();
+        assert_eq!(round_trip(&kms, &user, &pinned, None, None).await.len(), 12);
+
+        // Re-Key copies the pin to the replacement key.
+        let replacement = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(pinned.clone()),
+                    ..ReKey::default()
+                },
+                &user,
+            )
+            .await
+            .unwrap()
+            .unique_identifier;
+        invalid_field(
+            kms.encrypt(encrypt(&replacement, b"m", Some(&N8), None), &user)
+                .await,
+            "does not match IV Length 96 bits",
         );
     }
 

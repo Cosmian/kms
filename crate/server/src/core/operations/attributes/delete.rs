@@ -23,9 +23,10 @@ use cosmian_kms_server_database::{
 use cosmian_logger::trace;
 
 use super::policy::{
-    apply_kmip_tag_edit, check_grant, check_read_only, check_tag_edit_permission,
-    check_vendor_attribute, is_protected_attribute_edit, is_server_vendor_attribute,
-    is_tag_vendor_attribute, parse_kmip_user_tags, read_only_error,
+    apply_kmip_tag_edit, chacha20_iv_length_pin, check_chacha20_iv_length_unchanged, check_grant,
+    check_read_only, check_tag_edit_permission, check_vendor_attribute,
+    is_protected_attribute_edit, is_server_vendor_attribute, is_tag_vendor_attribute,
+    parse_kmip_user_tags, read_only_error,
 };
 use crate::{
     core::{KMS, retrieve_object_utils::retrieve_object_for_operation, uid_utils::from_request},
@@ -406,6 +407,7 @@ pub(crate) async fn delete_attribute(
             "DeleteAttribute: the attribute is not set on the object".to_owned(),
         ));
     }
+    check_chacha20_iv_length_unchanged(chacha20_iv_length_pin(&attributes_before), &attributes)?;
     if !removed_user_tags.is_empty() && removed_attribute.is_none() {
         let mut sorted: Vec<String> = removed_user_tags.into_iter().collect();
         sorted.sort_unstable();

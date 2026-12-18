@@ -54,7 +54,11 @@ IV and tag rules:
   a 12-byte nonce (RFC 8439 §2.4); the block counter starts at 0 and one nonce encrypts at most 2^32 blocks of
   64 bytes. Other nonce lengths fail with `Invalid Field`. Encrypt and Decrypt apply the same rules:
     - The key's stored `IV Length` (in its Cryptographic Parameters) pins the nonce: `64` accepts only 8-byte nonces,
-    `96` only 12-byte nonces, and any other value fails with `Invalid Field`.
+    `96` only 12-byte nonces, and any other value fails with `Invalid Field`. The pin (or its absence) is fixed when
+    the key is created, registered or imported: an Add, Set, Modify or Delete Attribute that would change it fails
+    with `Invalid Attribute Value` ("the IV Length of a ChaCha20 key is fixed at creation"); other Cryptographic
+    Parameters fields can still change. Re-Key gives the replacement key (new key material, so a new keystream) the
+    `IV Length` of the Re-Key request's Cryptographic Parameters, else the old key's.
     - On a key without that pin, a 12-byte nonce whose first 4 bytes are zero fails with `Invalid Field`: it would
     reuse the keystream of the 8-byte nonce made of its last 8 bytes. A key pinned to `96` accepts it.
     - A request `IV Length` must be `64` or `96`, match the key's pin and match the length of a supplied nonce;
