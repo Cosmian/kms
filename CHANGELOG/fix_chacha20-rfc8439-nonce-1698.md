@@ -8,6 +8,8 @@
   keystream of an 8-byte nonce. A server-generated nonce, and the nonce prefix of bulk items, is 12 bytes when the
   request or key `IV Length` is 96. One nonce encrypts at most 2^32 blocks of 64 bytes
   ([#1698](https://github.com/Cosmian/kms/issues/1698)).
+- FIPS builds refuse to create a ChaCha20 key with `Unsupported Cryptographic Parameters` instead of creating a key
+  that can never be used ([#1698](https://github.com/Cosmian/kms/issues/1698)).
 
 ---
 

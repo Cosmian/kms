@@ -61,6 +61,8 @@ pub(crate) use destroy::destroy_operation;
 pub(crate) use destroy::recursively_destroy_object;
 pub(crate) use discover_versions::discover_versions;
 pub(crate) use dispatch::{check_role_permission, dispatch};
+#[cfg(not(feature = "non-fips"))]
+pub(crate) use encrypt::chacha20_not_in_fips;
 pub(crate) use encrypt::{EncryptOp, encrypt};
 pub(crate) use export::export_with_protocol_version;
 pub(crate) use export_get::export_get_with_protocol_version;
