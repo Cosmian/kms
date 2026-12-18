@@ -99,56 +99,83 @@ impl CryptoOpSpec for SignOp {
         uid: &str,
         prefix: &str,
     ) -> KResult<Self::Response> {
-        reject_multi_part_for_oracle(
-            Self::OP_NAME,
-            Part::classify(
-                request.init_indicator,
-                request.final_indicator,
-                request.correlation_value.as_deref(),
-            )?,
-        )?;
-        let lock = kms.crypto_oracles.read().await;
-        let crypto_oracle = lock.get(prefix).ok_or_else(|| {
-            KmsError::InvalidRequest(format!("Sign: unknown crypto oracle prefix: {prefix}"))
-        })?;
-        let (data, input_is_digest): (&[u8], bool) = match (&request.data, &request.digested_data) {
-            (Some(data), None) => (data.as_slice(), false),
-            (None, Some(digested_data)) => (digested_data.as_slice(), true),
-            (Some(_), Some(_)) => {
-                return Err(KmsError::InvalidRequest(
-                    "Sign request must not set both 'data' and 'digested_data' simultaneously"
-                        .to_owned(),
-                ));
-            }
-            (None, None) => {
-                return Err(KmsError::InvalidRequest(
-                    "Sign: no data or digested data provided for oracle signing".to_owned(),
-                ));
-            }
-        };
-        let signature = crypto_oracle
-            .sign(
-                uid,
-                data,
-                request.cryptographic_parameters.as_ref(),
-                input_is_digest,
-            )
-            .await
-            .map_err(|e| {
-                let reason = if matches!(e, InterfaceError::InvalidRequest(_)) {
-                    ErrorReason::Invalid_Field
-                } else {
-                    ErrorReason::Cryptographic_Failure
-                };
-                KmsError::Kmip21Error(reason, format!("Sign: crypto oracle error: {e}"))
-            })?;
-        debug!("user signed data via crypto oracle using: {uid}");
-        Ok(SignResponse {
-            unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
-            signature_data: Some(signature),
-            correlation_value: None,
-        })
+        sign_with_oracle(
+            kms,
+            request,
+            request.cryptographic_parameters.as_ref(),
+            uid,
+            prefix,
+        )
+        .await
     }
+
+    /// Request parameters override, stored attributes fill the missing ones (as locally).
+    async fn execute_oracle_with_object(
+        kms: &KMS,
+        request: &Self::Request,
+        owm: &ObjectWithMetadata,
+        prefix: &str,
+    ) -> KResult<Self::Response> {
+        let params = CryptographicParameters::merged_with_object(
+            request.cryptographic_parameters.clone(),
+            owm.object(),
+        );
+        sign_with_oracle(kms, request, Some(&params), owm.id(), prefix).await
+    }
+}
+
+/// Sign `request`'s data on the crypto oracle owning `prefix`, with `params`.
+async fn sign_with_oracle(
+    kms: &KMS,
+    request: &Sign,
+    params: Option<&CryptographicParameters>,
+    uid: &str,
+    prefix: &str,
+) -> KResult<SignResponse> {
+    reject_multi_part_for_oracle(
+        SignOp::OP_NAME,
+        Part::classify(
+            request.init_indicator,
+            request.final_indicator,
+            request.correlation_value.as_deref(),
+        )?,
+    )?;
+    let lock = kms.crypto_oracles.read().await;
+    let crypto_oracle = lock.get(prefix).ok_or_else(|| {
+        KmsError::InvalidRequest(format!("Sign: unknown crypto oracle prefix: {prefix}"))
+    })?;
+    let (data, input_is_digest): (&[u8], bool) = match (&request.data, &request.digested_data) {
+        (Some(data), None) => (data.as_slice(), false),
+        (None, Some(digested_data)) => (digested_data.as_slice(), true),
+        (Some(_), Some(_)) => {
+            return Err(KmsError::InvalidRequest(
+                "Sign request must not set both 'data' and 'digested_data' simultaneously"
+                    .to_owned(),
+            ));
+        }
+        (None, None) => {
+            return Err(KmsError::InvalidRequest(
+                "Sign: no data or digested data provided for oracle signing".to_owned(),
+            ));
+        }
+    };
+    let signature = crypto_oracle
+        .sign(uid, data, params, input_is_digest)
+        .await
+        .map_err(|e| {
+            let reason = if matches!(e, InterfaceError::InvalidRequest(_)) {
+                ErrorReason::Invalid_Field
+            } else {
+                ErrorReason::Cryptographic_Failure
+            };
+            KmsError::Kmip21Error(reason, format!("Sign: crypto oracle error: {e}"))
+        })?;
+    debug!("user signed data via crypto oracle using: {uid}");
+    Ok(SignResponse {
+        unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
+        signature_data: Some(signature),
+        correlation_value: None,
+    })
 }
 
 pub(crate) async fn sign(kms: &KMS, request: Sign, user: &UserId) -> KResult<SignResponse> {

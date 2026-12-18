@@ -20,6 +20,33 @@ The Eviden KMS server supports signing with RSA and EC private keys, as well as 
 - Ed25519 (signature verification only for imported keys)
 - OpenPGP detached signatures (SHA-256, RSA or Ed25519)
 
+### Signature scheme selection
+
+KMIP 2.1 §4.16 lets a client name the scheme either with a `Digital Signature Algorithm` or with a `Cryptographic
+Algorithm` and `Hashing Algorithm` combination; the `Padding Method` (§11.37) selects RSASSA-PKCS1-v1_5 or
+RSASSA-PSS. Sign and Signature Verify resolve the scheme from the request parameters as follows:
+
+| Key | Request sets | Scheme |
+|-----|--------------|--------|
+| RSA or EC | `Digital Signature Algorithm` | The algorithm decides. A `Padding Method` or `Hashing Algorithm` that contradicts it returns `Bad_Cryptographic_Parameters` (for example `PSS` with `SHA256WithRSAEncryption`). |
+| RSA | `Padding Method` `PSS`, or no padding | RSASSA-PSS |
+| RSA | `Padding Method` `PKCS1v15` | RSASSA-PKCS1-v1_5 |
+| RSA | any other `Padding Method` | `Bad_Cryptographic_Parameters` |
+| EC | no `Digital Signature Algorithm` | ECDSA; the `Padding Method` is ignored |
+
+The hash is the `Hashing Algorithm`, else, for `Digested Data`, the one matching the digest length (20, 28, 32, 48
+or 64 bytes: SHA-1, SHA-224, SHA-256, SHA-384, SHA-512), else SHA-256. A `Hashing Algorithm` whose output length
+differs from the `Digested Data` length returns `Bad_Cryptographic_Parameters`. A hash the server cannot sign with
+returns `Unsupported_Cryptographic_Parameters` (ECDSA accepts SHA-256, SHA-384 and SHA-512; FIPS builds refuse SHA-1
+RSA signatures). RSASSA-PSS uses the `Mask Generator Hashing Algorithm` (default: the signature hash) and the
+`Salt Length` (default: the digest length).
+
+When the request sets none of `Digital Signature Algorithm`, `Padding Method` and `Hashing Algorithm`, the key's
+stored Cryptographic Parameters supply them; when the request sets any of them, none of the three stored values is
+used. With no parameters at all, the server signs RSASSA-PSS SHA-256 (RSA) or ECDSA SHA-256 (EC) where KMIP 2.1
+§6.1.55 expects a failure (see the deviations in the support matrix). Keys on an HSM take the same request
+parameters; with none, they sign RSASSA-PKCS1-v1_5 or ECDSA with the curve's hash.
+
 An RSA key used with a non-RSA `Digital Signature Algorithm` returns `Unsupported_Cryptographic_Parameters`. A key
 whose Cryptographic Usage Mask lacks `Sign` returns `Incompatible_Cryptographic_Usage_Mask`, an object of the wrong
 type `Invalid_Object_Type`, and a key that is not Active `Wrong_Key_Lifecycle_State`. Signature Verify also accepts

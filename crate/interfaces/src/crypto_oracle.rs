@@ -536,9 +536,26 @@ impl SigningAlgorithm {
             _ => {}
         }
 
+        // KMIP 2.1 §4.16: a Padding Method or Hashing Algorithm without a Cryptographic
+        // Algorithm applies to the key's own (RSA or ECDSA) family.
+        let algorithm = params.cryptographic_algorithm.or_else(|| {
+            if params.padding_method.is_none() && params.hashing_algorithm.is_none() {
+                return None;
+            }
+            if is_rsa_key {
+                Some(CryptographicAlgorithm::RSA)
+            } else if is_ec_key
+                && !matches!(curve, Some(crate::EcCurve::Ed25519 | crate::EcCurve::Ed448))
+            {
+                Some(CryptographicAlgorithm::EC)
+            } else {
+                None
+            }
+        });
+
         // 3. cryptographic_algorithm + hashing_algorithm (EC/ECDSA)
         if matches!(
-            params.cryptographic_algorithm,
+            algorithm,
             Some(CryptographicAlgorithm::EC | CryptographicAlgorithm::ECDSA)
         ) {
             return match params.hashing_algorithm {
@@ -561,7 +578,7 @@ impl SigningAlgorithm {
         }
 
         // 2. cryptographic_algorithm + padding_method + hashing_algorithm
-        if params.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA) {
+        if algorithm == Some(CryptographicAlgorithm::RSA) {
             if params.padding_method == Some(PaddingMethod::PSS) {
                 return Self::rsa_pss_from_params(
                     params.hashing_algorithm,
@@ -1430,6 +1447,43 @@ mod tests {
                 salt_length: None,
                 prehashed: false,
             }
+        );
+    }
+
+    /// KMIP 2.1 §4.16: Padding Method / Hashing Algorithm without a Cryptographic Algorithm
+    /// apply to the key's own family.
+    #[test]
+    fn from_kmip_padding_or_hash_without_algorithm_uses_the_key_family() {
+        let pss = params_with(None, None, None, Some(PaddingMethod::PSS), None);
+        assert_eq!(
+            SigningAlgorithm::from_kmip(Some(&pss), KeyType::RsaPrivateKey, None, false, 0)
+                .expect("should resolve"),
+            SigningAlgorithm::RsaPss {
+                hashing_algorithm: HashingAlgorithm::SHA256,
+                mask_generator_hashing_algorithm: HashingAlgorithm::SHA256,
+                salt_length: None,
+                prehashed: false,
+            }
+        );
+        let sha384 = params_with(None, None, Some(HashingAlgorithm::SHA384), None, None);
+        assert_eq!(
+            SigningAlgorithm::from_kmip(
+                Some(&sha384),
+                KeyType::EcPrivateKey,
+                Some(crate::EcCurve::P256),
+                false,
+                0
+            )
+            .expect("should resolve"),
+            SigningAlgorithm::Ecdsa {
+                hashing_algorithm: HashingAlgorithm::SHA384,
+                prehashed: false,
+            }
+        );
+        assert_eq!(
+            SigningAlgorithm::from_kmip(Some(&sha384), KeyType::RsaPrivateKey, None, false, 0)
+                .expect("should resolve"),
+            SigningAlgorithm::Sha384WithRsa
         );
     }
 

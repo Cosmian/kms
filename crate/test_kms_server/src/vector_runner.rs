@@ -2624,6 +2624,29 @@ ObjectType = "SymmetricKey"
 
     #[cfg(feature = "non-fips")]
     #[tokio::test]
+    async fn test_vec_rsa2048_pkcs1v15_padding_only_sign() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/asymmetric/rsa2048_pkcs1v15_padding_only_sign")
+            .await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_vec_ec_p384_hashing_algorithm_only_sign() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/asymmetric/ec_p384_hashing_algorithm_only_sign")
+            .await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_vec_sign_contradictory_parameters() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/sign_contradictory_parameters").await
+    }
+
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
     async fn test_vec_rsa2048_pss_sha256_sign() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/asymmetric/rsa2048_pss_sha256_sign").await
@@ -3803,8 +3826,7 @@ ObjectType = "SymmetricKey"
             .await
     }
 
-    // MD5 is not FIPS-approved; this test documents that RSA-PSS/MD5 succeeds
-    // only when the legacy OpenSSL provider is active (non-FIPS mode).
+    // RSA signing with MD5 is refused (it used to sign with SHA-256 silently).
     #[cfg(feature = "non-fips")]
     #[tokio::test]
     async fn test_neg_cp_sign_invalid_hash() -> Result<(), KmsClientError> {
