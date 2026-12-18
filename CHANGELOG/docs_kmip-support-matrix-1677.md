@@ -13,4 +13,3 @@
 - Document the 3DES key lengths (Create) and the 3DES Encrypt refusal, the KMIP 3.0 wire values of ML-KEM, ML-DSA and
   SLH-DSA, XOR-only Split Keys, and the inline-only Certificate Request in Certify. Remove the stale
   "RSA OAEP AES 128 GCM" encryption section.
-- Get returns Deactivated objects (KMIP 2.1 §6.1.19).
