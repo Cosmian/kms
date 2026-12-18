@@ -1343,8 +1343,8 @@ DEVIATIONS_SECTION = """
   Cryptographic Object and the algorithm requires parameters then the operation SHALL return with
   a Result Status of Operation Failed." When neither the request nor the key names a scheme, the
   server signs with defaults instead: RSASSA-PSS for software RSA keys, ECDSA for software EC
-  keys, and PKCS#1 v1.5 for RSA keys on an HSM, with SHA-256 or, for pre-digested data, the hash
-  matching the digest length. See
+  keys, and PKCS#1 v1.5 for RSA keys on an HSM, with SHA-256. For pre-digested data, RSA uses the
+  hash matching the digest length, and ECDSA signs the supplied digest as given. See
   [signature scheme selection](https://docs.cosmian.com/key_management_system/kmip_support/_signature.html#signature-scheme-selection).
 - **Rotate Automatic is modifiable by the client.** KMIP 2.1 §4.48 (Table 126) lists
   "Modifiable by client" and "Deletable by client" as "No". The server refuses Add Attribute and
