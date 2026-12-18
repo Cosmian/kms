@@ -741,7 +741,7 @@ mod tests {
         assert_eq!(
             query.params,
             vec![
-                text("Attribute:acme:department"),
+                text("Attribute:4:acme:department"),
                 text("TextString:finance")
             ]
         );

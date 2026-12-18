@@ -653,6 +653,78 @@ pub(super) async fn locate_each_attribute<DB: ObjectsStore>(db: &DB) -> DbResult
     for uid in holders.iter().chain([&plain]) {
         db.delete(uid).await?;
     }
+    hashed_and_literal_values_stay_distinct(db, &owner, &run).await?;
+    vendor_and_attribute_names_stay_distinct(db, &owner, &run).await
+}
+
+/// Vendor `x:y` with name `z` and vendor `x` with name `y:z` are two Vendor Attributes: a Locate
+/// on one, with the same value, must not return the other (KMIP 2.1 §6.1.28).
+async fn vendor_and_attribute_names_stay_distinct<DB: ObjectsStore>(
+    db: &DB,
+    owner: &UserId,
+    run: &str,
+) -> DbResult<()> {
+    let attribute = |vendor: &str, name: &str| {
+        vendor_filter(vec![VendorAttribute {
+            vendor_identification: vendor.to_owned(),
+            attribute_name: name.to_owned(),
+            attribute_value: text(run),
+        }])
+    };
+    let colon_in_vendor = attribute("x:y", "z");
+    let colon_in_name = attribute("x", "y:z");
+    let a = create(db, owner, colon_in_vendor.clone()).await?;
+    let b = create(db, owner, colon_in_name.clone()).await?;
+    assert_eq!(
+        locate(db, owner, &colon_in_vendor, vec![]).await?,
+        set([&a]),
+        "Locate by vendor x:y, name z"
+    );
+    assert_eq!(
+        locate(db, owner, &colon_in_name, vec![]).await?,
+        set([&b]),
+        "Locate by vendor x, name y:z"
+    );
+    db.delete(&a).await?;
+    db.delete(&b).await?;
+    Ok(())
+}
+
+/// A value too long for the index is stored as `#` and its SHA-256: a literal of that very form
+/// must not match it, and a short literal starting with `#` is still found (KMIP 2.1 §6.1.28).
+async fn hashed_and_literal_values_stay_distinct<DB: ObjectsStore>(
+    db: &DB,
+    owner: &UserId,
+    run: &str,
+) -> DbResult<()> {
+    let comment = |c: String| Attributes {
+        comment: Some(c),
+        ..Attributes::default()
+    };
+    let long = run.repeat(10);
+    let digest = format!("#{}", hex::encode(openssl::sha::sha256(long.as_bytes())));
+    let short = format!("#{run}");
+    let a = create(db, owner, comment(long.clone())).await?;
+    let b = create(db, owner, comment(digest.clone())).await?;
+    let c = create(db, owner, comment(short.clone())).await?;
+    assert_eq!(
+        locate(db, owner, &comment(long), vec![]).await?,
+        set([&a]),
+        "Locate by a long Comment"
+    );
+    assert_eq!(
+        locate(db, owner, &comment(digest), vec![]).await?,
+        set([&b]),
+        "Locate by a Comment shaped like a hashed value"
+    );
+    assert_eq!(
+        locate(db, owner, &comment(short), vec![]).await?,
+        set([&c]),
+        "Locate by a short Comment starting with #"
+    );
+    for uid in [&a, &b, &c] {
+        db.delete(uid).await?;
+    }
     Ok(())
 }
 

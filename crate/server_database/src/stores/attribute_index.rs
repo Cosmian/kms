@@ -6,7 +6,8 @@
 //! *every* attribute of the request to match, vendor attributes included, without a table scan:
 //!
 //! - `name`: dotted path of the leaf (`Name.NameValue`, `UsageLimits.UsageLimitsCount`), or
-//!   `Attribute:{vendor}:{name}` for a Vendor Attribute;
+//!   `Attribute:{vendor byte length}:{vendor}:{name}` for a Vendor Attribute (the length keeps
+//!   vendor `x:y` / name `z` apart from vendor `x` / name `y:z`);
 //! - `inst`: instance number of a multi-instance attribute (`Name`, `Link`, ...), so that the
 //!   leaves of one requested structure match the *same* stored instance;
 //! - `value`: the leaf as text (a Vendor Attribute value is prefixed by its type, so that
@@ -53,8 +54,10 @@ pub(crate) struct IndexEntry {
 
 /// A value (or name) that does not fit the key is replaced by `#` and the hex SHA-256 of its
 /// bytes: equality stays exact up to a SHA-256 collision, ordering and `num` are unaffected.
+/// The `#` namespace is reserved for those digests: a literal starting with `#` is hashed too,
+/// so that a literal shaped like a digest never equals the digest of another value.
 fn cap(text: String, max: usize) -> String {
-    if text.len() > max {
+    if text.len() > max || text.starts_with('#') {
         format!("#{}", hex::encode(openssl::sha::sha256(text.as_bytes())))
     } else {
         text
@@ -145,8 +148,10 @@ fn vendor_entry(inst: i32, va: &VendorAttribute) -> IndexEntry {
     };
     IndexEntry::new(
         format!(
-            "Attribute:{}:{}",
-            va.vendor_identification, va.attribute_name
+            "Attribute:{}:{}:{}",
+            va.vendor_identification.len(),
+            va.vendor_identification,
+            va.attribute_name
         ),
         inst,
         format!("{variant}:{text}"),
@@ -454,7 +459,7 @@ mod tests {
             vec![(0, "12".to_owned(), Some(12))]
         );
         assert_eq!(
-            row(&e, "Attribute:acme:dept"),
+            row(&e, "Attribute:4:acme:dept"),
             vec![(0, "TextString:fin".to_owned(), None)]
         );
     }
