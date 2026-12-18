@@ -610,6 +610,58 @@ async fn test_locate_applies_due_lifecycle_transitions() -> KResult<()> {
     Ok(())
 }
 
+/// A batch-relative Unique Identifier (Integer or Enumeration) designates nothing in a Locate
+/// filter; the stores match Text Strings only, so it is refused instead of being ignored, which
+/// returned every object (KMIP 2.1 §6.1.28, #1680).
+#[tokio::test]
+async fn test_locate_refuses_a_batch_relative_unique_identifier() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::ErrorReason, kmip_2_1::kmip_types::UniqueIdentifierEnumeration,
+    };
+
+    let kms = crate::tests::test_utils::test_kms().await?;
+    let user = UserId::from("locate_relative_uid_user");
+    kms.create(
+        cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::requests::symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            ["relative_uid"],
+            false,
+            None,
+        )?,
+        &user,
+    )
+    .await?;
+    for uid in [
+        UniqueIdentifier::Integer(0),
+        UniqueIdentifier::Enumeration(UniqueIdentifierEnumeration::IDPlaceholder),
+    ] {
+        let result = kms
+            .locate(
+                Locate {
+                    attributes: Attributes {
+                        unique_identifier: Some(uid.clone()),
+                        ..Default::default()
+                    },
+                    ..Locate::default()
+                },
+                &user,
+            )
+            .await;
+        assert!(
+            matches!(
+                &result,
+                Err(crate::error::KmsError::Kmip21Error(ErrorReason::Feature_Not_Supported, msg))
+                    if msg.starts_with("Locate cannot filter on UniqueIdentifier")
+            ),
+            "{uid:?}: {result:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Paging applies to the filtered result: with `MaximumItems = 1` and `OffsetItems = 1`, the
 /// page holds the second match in descending creation order, never an object outside the filter.
 #[tokio::test]
