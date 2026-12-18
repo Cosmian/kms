@@ -30,7 +30,7 @@ mise run test:hsm:idemia-sphere
 `.github/reusable_scripts/prepare_idemia_sphere.sh` starts the tunnel with a route to the HSM and installs the
 vendor client from `hsm-idemia-sphere.tar.gz` under `/opt/idemia_sphere` (`lib/libidemia_sphere_pkcs11.so`,
 optional `etc/*` with `@IDEMIA_SPHERE_HOST@` / `@IDEMIA_SPHERE_PORT@` placeholders). The task skips when the
-variables are unset.
+variables are unset, and fails under `CI=true` (a missing secret).
 
 ## Running the tests (simulator)
 

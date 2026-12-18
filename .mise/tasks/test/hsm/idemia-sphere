@@ -59,7 +59,7 @@ bash "${MISE_CONFIG_ROOT}/.github/reusable_scripts/prepare_idemia_sphere.sh"
 
 require_cmd cargo
 
-# IDEMIA_SPHERE_PKCS11_LIB matches the crate constant in idemia_sphere_pkcs11_loader;
+# IDEMIA_SPHERE_PKCS11_LIB is mandatory off Windows (the idemia_sphere_pkcs11_loader constant is empty there);
 # IDEMIA_PKCS11_ROOT is the client's config root (unverified for the real client: confirm with the vendor package).
 # HSM_USER_PASSWORD is read by the Rust test harness. The tests share one token: --test-threads=1.
 export IDEMIA_SPHERE_PKCS11_LIB=/opt/idemia_sphere/lib/libidemia_sphere_pkcs11.so
