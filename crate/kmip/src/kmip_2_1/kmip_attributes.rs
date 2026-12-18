@@ -2519,4 +2519,48 @@ mod tests {
             Err(format!("legacy JSON: {decoded:?}"))
         }
     }
+
+    /// Fixture covering the Interval and Short Unique Identifier fields with other
+    /// commonly stored attributes.
+    fn wire_type_fixture() -> super::Attributes {
+        super::Attributes {
+            cryptographic_algorithm: Some(crate::kmip_2_1::kmip_types::CryptographicAlgorithm::AES),
+            cryptographic_length: Some(256),
+            protection_period: Some(86_400),
+            rotate_interval: Some(3600),
+            rotate_offset: Some(60),
+            rotate_automatic: Some(true),
+            short_unique_identifier: Some(hex::encode([0xab_u8; 32])),
+            sensitive: Some(false),
+            ..Default::default()
+        }
+    }
+
+    /// The stored (database) JSON must not change with the TTLV wire types.
+    #[test]
+    fn attributes_json_is_unchanged_by_wire_types() {
+        let json = serde_json::to_string(&wire_type_fixture()).unwrap_or_default();
+        assert_eq!(json, GOLDEN_ATTRIBUTES_JSON);
+        let back: Option<super::Attributes> = serde_json::from_str(&json).ok();
+        assert_eq!(back, Some(wire_type_fixture()));
+    }
+
+    const GOLDEN_ATTRIBUTES_JSON: &str = r#"{"CryptographicAlgorithm":"AES","CryptographicLength":256,"ProtectionPeriod":86400,"RotateAutomatic":true,"RotateInterval":3600,"RotateOffset":60,"Sensitive":false,"ShortUniqueIdentifier":"abababababababababababababababababababababababababababababababab"}"#;
+
+    /// The `Attribute` JSON form (Add/Set/Modify Attribute over `/kmip/2_1`) is unchanged too.
+    #[test]
+    fn attribute_json_is_unchanged_by_wire_types() {
+        let json =
+            serde_json::to_string(&Vec::<Attribute>::from(wire_type_fixture())).unwrap_or_default();
+        assert!(json.contains(r#"{"ProtectionPeriod":86400}"#), "{json}");
+        assert!(json.contains(r#"{"RotateInterval":3600}"#), "{json}");
+        assert!(json.contains(r#"{"RotateOffset":60}"#), "{json}");
+        assert!(
+            json.contains(&format!(
+                r#"{{"ShortUniqueIdentifier":"{}"}}"#,
+                "ab".repeat(32)
+            )),
+            "{json}"
+        );
+    }
 }
