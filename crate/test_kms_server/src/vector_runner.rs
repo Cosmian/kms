@@ -6120,6 +6120,15 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/fips/kmip_versions/v2_1/json_hex_tags").await
     }
 
+    // KMIP Profiles 2.1 enumeration names in /kmip JSON responses (#1687); also run by
+    // `test_kmip_version_matrix`.
+    #[tokio::test]
+    async fn test_vec_json_normalized_response_enums() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_versions/v2_1/json_normalized_response_enums")
+            .await
+    }
+
     // ── Auto-discovered KMIP version-matrix vectors ─────────────────────────
 
     /// Walks `test_data/vectors/fips/kmip_versions/` and runs every vector

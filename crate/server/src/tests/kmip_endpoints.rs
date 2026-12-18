@@ -94,8 +94,8 @@ async fn test_kmip_json_version_gate() -> KResult<()> {
                 "KMIP {major}.{minor} rejection should mention accepted versions, got: {response_json}"
             );
             assert!(
-                response_json.contains("Unsupported_Protocol_Version"),
-                "KMIP {major}.{minor} rejection should carry Unsupported_Protocol_Version, got: \
+                response_json.contains("UnsupportedProtocolVersion"),
+                "KMIP {major}.{minor} rejection should carry UnsupportedProtocolVersion, got: \
                  {response_json}"
             );
         }
@@ -125,7 +125,7 @@ async fn test_kmip_json_version_gate() -> KResult<()> {
                 "KMIP {major}.{minor} should be accepted by /kmip JSON endpoint, got: {response_json}"
             );
             assert!(
-                !response_json.contains("Unsupported_Protocol_Version"),
+                !response_json.contains("UnsupportedProtocolVersion"),
                 "KMIP {major}.{minor} should be accepted by /kmip JSON endpoint, got: {response_json}"
             );
         }
@@ -135,4 +135,103 @@ async fn test_kmip_json_version_gate() -> KResult<()> {
 
     Box::pin(fut).await?;
     Ok(())
+}
+
+/// JSON-TTLV `RequestMessage` of a KMIP 2.1 batch: `operation` with `payload`, then
+/// `GetAttributes` of the object it created (ID Placeholder).
+#[cfg(feature = "non-fips")]
+fn create_then_get_attributes(operation: &str, payload: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"tag": "RequestMessage", "value": [
+        {"tag": "RequestHeader", "value": [
+            {"tag": "ProtocolVersion", "value": [
+                {"tag": "ProtocolVersionMajor", "type": "Integer", "value": 2},
+                {"tag": "ProtocolVersionMinor", "type": "Integer", "value": 1}]},
+            {"tag": "BatchCount", "type": "Integer", "value": 2}]},
+        {"tag": "BatchItem", "value": [
+            {"tag": "Operation", "type": "Enumeration", "value": operation},
+            {"tag": "RequestPayload", "value": payload}]},
+        {"tag": "BatchItem", "value": [
+            {"tag": "Operation", "type": "Enumeration", "value": "GetAttributes"},
+            {"tag": "RequestPayload", "value": []}]}]})
+}
+
+/// `/kmip` JSON responses name enumerations by their KMIP Profiles 2.1 §5.5.1.1 normalized
+/// names and send extension values (`0x8000_0000..=0x8FFF_FFFF`) as hex (#1687); `/kmip/2_1`,
+/// used by ckms, the Web UI and the Rust client, keeps the Rust names.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_kmip_json_normalized_response_enums() -> KResult<()> {
+    use actix_web::test::{TestRequest, call_and_read_body};
+    use serde_json::json;
+
+    log_init(option_env!("RUST_LOG"));
+    let e = |tag: &str, value: &str| json!({"tag": tag, "type": "Enumeration", "value": value});
+    let keypair = |algorithm: &str, common: Vec<serde_json::Value>| {
+        let mut common_attributes = vec![e("CryptographicAlgorithm", algorithm)];
+        common_attributes.extend(common);
+        json!([
+            {"tag": "CommonAttributes", "value": common_attributes},
+            {"tag": "PrivateKeyAttributes", "value": [
+                {"tag": "CryptographicUsageMask", "type": "Integer", "value": 1}]},
+            {"tag": "PublicKeyAttributes", "value": [
+                {"tag": "CryptographicUsageMask", "type": "Integer", "value": 2}]}])
+    };
+    let rsa = create_then_get_attributes(
+        "CreateKeyPair",
+        &keypair(
+            "RSA",
+            vec![
+                json!({"tag": "CryptographicLength", "type": "Integer", "value": 2048}),
+                json!({"tag": "CryptographicParameters", "value": [
+                e("PaddingMethod", "PKCS1v15"),
+                e("HashingAlgorithm", "SHA256")]}),
+            ],
+        ),
+    );
+    let ed25519 = create_then_get_attributes("CreateKeyPair", &keypair("Ed25519", vec![]));
+    let pgp = create_then_get_attributes(
+        "Create",
+        &json!([e("ObjectType", "PGPKey"), {"tag": "Attributes", "value": [
+            e("CryptographicAlgorithm", "Ed25519")]}]),
+    );
+
+    let fut = async {
+        let app = test_utils::test_app(None).await;
+        for (uri, expected) in [
+            (
+                "/kmip",
+                [
+                    ("PaddingMethod", "PKCS1V1_5"),
+                    ("HashingAlgorithm", "SHA_256"),
+                    ("RecommendedCurve", "0x80000001"),
+                    ("KeyFormatType", "0x88800007"),
+                ],
+            ),
+            // golden: the names `/kmip/2_1` clients decode today
+            (
+                "/kmip/2_1",
+                [
+                    ("PaddingMethod", "PKCS1v15"),
+                    ("HashingAlgorithm", "SHA256"),
+                    ("RecommendedCurve", "CURVEED25519"),
+                    ("KeyFormatType", "OpenPgpSecretKey"),
+                ],
+            ),
+        ] {
+            let mut body = String::new();
+            for request in [&rsa, &ed25519, &pgp] {
+                let req = TestRequest::post().uri(uri).set_json(request).to_request();
+                body.push_str(&String::from_utf8_lossy(
+                    &call_and_read_body(&app, req).await,
+                ));
+            }
+            assert!(!body.contains("OperationFailed"), "{uri}: {body}");
+            for (tag, value) in expected {
+                let field = format!(r#""tag":"{tag}","type":"Enumeration","value":"{value}""#);
+                assert!(body.contains(&field), "{uri}: {field} not in {body}");
+            }
+        }
+        Ok::<(), KmsError>(())
+    };
+    Box::pin(fut).await
 }
