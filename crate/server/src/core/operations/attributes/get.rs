@@ -132,13 +132,18 @@ pub(crate) fn set_certificate_metadata(attributes: &mut Attributes, x509: &X509)
     Ok(())
 }
 
-/// [`set_certificate_metadata`] ignoring any supplied value: every item describes `x509` itself.
-pub(crate) fn reset_certificate_metadata(attributes: &mut Attributes, x509: &X509) -> KResult<()> {
+/// Drop the certificate metadata [`set_certificate_metadata`] derives, so that it is derived again.
+pub(crate) fn clear_certificate_metadata(attributes: &mut Attributes) {
     for (_, value) in attributes.certificate_names_mut() {
         *value = None;
     }
     attributes.x_509_certificate_identifier = None;
     attributes.digital_signature_algorithm = None;
+}
+
+/// [`set_certificate_metadata`] ignoring any supplied value: every item describes `x509` itself.
+pub(crate) fn reset_certificate_metadata(attributes: &mut Attributes, x509: &X509) -> KResult<()> {
+    clear_certificate_metadata(attributes);
     set_certificate_metadata(attributes, x509)
 }
 

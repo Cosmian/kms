@@ -678,3 +678,54 @@ async fn get_attributes_of_an_unparsable_stored_certificate_succeeds() -> KResul
     assert_eq!(reported.certificate_subject_cn, None);
     Ok(())
 }
+
+/// KMIP 2.1 §4.6 Table 40 ("Initially set by: Server … When implicitly set: Register"): on
+/// Register the server derives the certificate metadata; a supplied value does not win (only
+/// Import keeps supplied values, §6.1.25).
+#[tokio::test]
+async fn register_derives_certificate_metadata_over_supplied_values() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = owner();
+    let uid = kms
+        .register(
+            Register {
+                object_type: ObjectType::Certificate,
+                attributes: Attributes {
+                    object_type: Some(ObjectType::Certificate),
+                    certificate_subject_cn: Some("forged".to_owned()),
+                    ..Attributes::default()
+                },
+                object: Object::Certificate(Certificate {
+                    certificate_type: CertificateType::X509,
+                    certificate_value: issued_certificate()?.to_der()?,
+                }),
+                protection_storage_masks: None,
+            },
+            &owner,
+        )
+        .await?
+        .unique_identifier;
+    let reported = kms
+        .get_attributes(GetAttributes::from(uid.to_string()), &owner)
+        .await?
+        .attributes;
+    assert_eq!(reported.certificate_subject_cn.as_deref(), Some("leaf"));
+    for (cn, expected) in [("forged", vec![]), ("leaf", vec![uid])] {
+        let located = kms
+            .locate(
+                Locate {
+                    attributes: Attributes {
+                        certificate_subject_cn: Some(cn.to_owned()),
+                        ..Attributes::default()
+                    },
+                    ..Locate::default()
+                },
+                &owner,
+            )
+            .await?
+            .unique_identifier
+            .unwrap_or_default();
+        assert_eq!(located, expected, "Locate CN={cn}");
+    }
+    Ok(())
+}

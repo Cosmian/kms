@@ -82,6 +82,12 @@ Distinguished Name, empty for an empty subject, and the DER `GeneralName` of eac
 binary TTLV and `/kmip` JSON only: `/kmip/2_1` (used by `ckms` and the Web UI) leaves them out,
 because earlier clients decode these tags as Text Strings.
 
+Register, Import and Certify store these values, except the two Structures (KMIP 2.1 §4.6:
+"Initially set by: Server"). On Register and Certify the server derives them from the certificate
+and ignores values supplied in the request. Import keeps supplied values (§6.1.25), and derives
+only the missing ones; the CA certificates of an imported PKCS#12 always take theirs from
+themselves.
+
 If no signer is provided, the certificate will be self-signed.
 A CSR is always signed by an existing issuer: the request is rejected if it carries no issuer link.
 
