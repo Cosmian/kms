@@ -6095,6 +6095,31 @@ ObjectType = "SymmetricKey"
         run_test_vector("test_data/vectors/negative/security/wrap_with_unusable_kek").await
     }
 
+    // KMIP Profiles 2.1 JSON-TTLV input (#1681); also run by `test_kmip_version_matrix`.
+    #[tokio::test]
+    async fn test_vec_json_underscore_enums() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_versions/v2_1/json_underscore_enums").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_json_id_placeholder_enum() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_versions/v2_1/json_id_placeholder_enum").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_json_pkcs12_friendly_name() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_versions/v2_1/json_pkcs12_friendly_name").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_json_hex_tags() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_versions/v2_1/json_hex_tags").await
+    }
+
     // ── Auto-discovered KMIP version-matrix vectors ─────────────────────────
 
     /// Walks `test_data/vectors/fips/kmip_versions/` and runs every vector
