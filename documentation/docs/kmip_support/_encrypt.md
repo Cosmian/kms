@@ -28,6 +28,8 @@ response header.
 
 Encryption is supported for symmetric keys, public keys, certificates, and OpenPGP keys (`PGPKey`, non-FIPS mode). To see the list of supported cryptographic algorithms, please refer to [Supported Algorithms](../certifications_and_compliance/cryptographic_algorithms/algorithms.md).
 
+3DES encryption is refused (NIST SP 800-131A): an Encrypt with a 3DES key returns `Unsupported_Cryptographic_Parameters`.
+
 Symmetric encryption can be split into parts (`Init Indicator`, `Correlation Value`, `Final Indicator`); see
 [multi-part decryption](./_decrypt.md#multi-part-decryption) for the rules and limits. Each part returns its own
 ciphertext; a server-generated IV comes with the first part and the authentication tag with the final part. Only
