@@ -155,7 +155,7 @@ fn create_then_get_attributes(operation: &str, payload: &serde_json::Value) -> s
             {"tag": "RequestPayload", "value": []}]}]})
 }
 
-/// With `[kmip] json_spec_enum_names = true`, `/kmip` JSON responses, errors included, name
+/// With `[kmip] json_spec_names = true`, `/kmip` JSON responses, errors included, name
 /// enumerations by their KMIP Profiles 2.1 §5.5.1.1 normalized names and send extension values
 /// (`0x8000_0000..=0x8FFF_FFFF`) as hex (#1687). With the option off (default), `/kmip` keeps the
 /// server names clients up to 5.31 decode; `/kmip/2_1` keeps them either way.
@@ -218,7 +218,7 @@ async fn test_kmip_json_normalized_response_enums() -> KResult<()> {
             (true, "/kmip/2_1", server_names),
         ] {
             let mut clap_config = test_utils::https_clap_config();
-            clap_config.kmip_policy.json_spec_enum_names = option;
+            clap_config.kmip_policy.json_spec_names = option;
             let app = test_utils::test_app_with_clap_config(clap_config).await;
             let mut body = String::new();
             for request in [&rsa, &ed25519, &pgp] {

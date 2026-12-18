@@ -1064,7 +1064,7 @@ impl KmsClient {
 
     /// Posts `request_message` as JSON TTLV to `/kmip/2_1`, whose responses keep the server's
     /// enumeration names on every server since 5.0. `/kmip` JSON responses may use the KMIP
-    /// Profiles 2.1 names instead (`[kmip] json_spec_enum_names`), which this client does not
+    /// Profiles 2.1 names instead (`[kmip] json_spec_names`), which this client does not
     /// decode.
     pub async fn post_message(
         &self,

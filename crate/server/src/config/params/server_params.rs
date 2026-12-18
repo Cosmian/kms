@@ -1177,7 +1177,7 @@ impl ServerParams {
             },
             kmip_policy: KmipPolicyParams {
                 policy_id: kmip_policy_id,
-                json_spec_enum_names: conf.kmip_policy.json_spec_enum_names,
+                json_spec_names: conf.kmip_policy.json_spec_names,
                 allowlists: KmipAllowlistsParams {
                     algorithms: kmip_allowlists.algorithms,
                     hashes: kmip_allowlists.hashes,
@@ -1685,8 +1685,8 @@ impl fmt::Debug for ServerParams {
             debug_struct.field("default_unwrap_types", unwrap_types);
         }
 
-        if self.kmip_policy.json_spec_enum_names {
-            debug_struct.field("kmip_json_spec_enum_names", &true);
+        if self.kmip_policy.json_spec_names {
+            debug_struct.field("kmip_json_spec_names", &true);
         }
         debug_struct.field("kmip_policy_id", &self.kmip_policy.policy_id);
         if self.kmip_policy.policy_id.is_none() {

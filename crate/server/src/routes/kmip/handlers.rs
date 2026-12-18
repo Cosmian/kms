@@ -376,7 +376,7 @@ pub(crate) async fn kmip(
 
 /// Handle KMIP requests with JSON content type
 pub(crate) async fn kmip_json(req_http: HttpRequest, body: Bytes, kms: Data<KMS>) -> HttpResponse {
-    let spec_enum_names = kms.params.kmip_policy.json_spec_enum_names;
+    let spec_names = kms.params.kmip_policy.json_spec_names;
     let mut json =
         kmip_json_inner(req_http, body, kms)
             .await
@@ -388,7 +388,7 @@ pub(crate) async fn kmip_json(req_http: HttpRequest, body: Bytes, kms: Data<KMS>
             });
     // KMIP Profiles 2.1 §5.5.1 JSON encoding, opt-in: clients up to 5.31 decode `/kmip` JSON
     // responses with the server names; `/kmip/2_1` always keeps them
-    if spec_enum_names {
+    if spec_names {
         json.normalize_enumerations();
     }
     let mut buf = Vec::with_capacity(512);

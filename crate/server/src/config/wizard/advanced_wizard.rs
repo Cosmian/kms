@@ -268,9 +268,9 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         .default(0)
         .interact()
         .prompt_err()?;
-    let json_spec_enum_names: bool = Confirm::with_theme(&theme)
+    let json_spec_names: bool = Confirm::with_theme(&theme)
         .with_prompt(
-            "Use KMIP Profiles 2.1 enumeration names in /kmip JSON responses? (clients up to 5.31 cannot decode them)",
+            "Use KMIP Profiles 2.1 tag and enumeration names in /kmip JSON responses? (clients up to 5.31 cannot decode them)",
         )
         .default(false)
         .interact()
@@ -284,7 +284,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
                 .map(|v| v.as_str().to_owned())
         },
         allowlists: KmipPolicyConfig::unrestricted_allowlists(),
-        json_spec_enum_names,
+        json_spec_names,
     };
 
     // ── Google CSE ────────────────────────────────────────────────────────────
