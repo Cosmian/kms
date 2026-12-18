@@ -2409,6 +2409,19 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_vec_interval_wire_types() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/interval_wire_types").await
+    }
+
+    #[tokio::test]
+    async fn test_vec_short_unique_identifier_bytes() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/fips/kmip_operations/short_unique_identifier_bytes")
+            .await
+    }
+
+    #[tokio::test]
     async fn test_vec_rekey_keypair_rsa_old_decrypts() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/rekey_keypair_rsa_old_decrypts")

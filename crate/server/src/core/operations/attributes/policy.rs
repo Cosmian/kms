@@ -375,6 +375,22 @@ pub(crate) fn check_attributes_rotate_name_type(
     Ok(())
 }
 
+/// Refuses out-of-range Interval attributes (Protection Period, Rotate Interval, Rotate Offset)
+/// in a Create/Register/CreateKeyPair request; see [`check_rotation_attribute`].
+pub(crate) fn check_interval_attributes(operation: &str, attributes: &Attributes) -> KResult<()> {
+    let intervals = [
+        attributes
+            .protection_period
+            .map(Attribute::ProtectionPeriod),
+        attributes.rotate_interval.map(Attribute::RotateInterval),
+        attributes.rotate_offset.map(Attribute::RotateOffset),
+    ];
+    for attribute in intervals.iter().flatten() {
+        check_rotation_attribute(attribute, operation)?;
+    }
+    Ok(())
+}
+
 /// Validates a client-written `RotateName`: the value is required (§4.53, Table 135) and the type
 /// must be `UninterpretedTextString`.
 fn check_rotate_name(rn: &RotateName, operation: &str) -> KResult<()> {
@@ -399,9 +415,9 @@ fn check_rotate_name(rn: &RotateName, operation: &str) -> KResult<()> {
 
 /// Validates client-written rotation attributes: `rotate_name` must use
 /// `RotateNameType::UninterpretedTextString` and must not contain `@` (reserved for keyset
-/// versioning); Rotate Interval / Rotate Offset are KMIP Interval values (unsigned 32-bit
-/// seconds, `ttlv::Interval(u32)`): larger or negative values overflow the auto-rotation
-/// date arithmetic.
+/// versioning); Protection Period / Rotate Interval / Rotate Offset are KMIP Interval values
+/// (unsigned 32-bit seconds, `ttlv::Interval(u32)`, KMIP 2.1 §10.1.2): larger or negative values
+/// do not fit the wire type and overflow the auto-rotation date arithmetic.
 pub(crate) fn check_rotation_attribute(attribute: &Attribute, operation: &str) -> KResult<()> {
     match attribute {
         Attribute::RotateName(name) => {
@@ -414,7 +430,9 @@ pub(crate) fn check_rotation_attribute(attribute: &Attribute, operation: &str) -
                 Ok(())
             }
         }
-        Attribute::RotateInterval(secs) | Attribute::RotateOffset(secs)
+        Attribute::ProtectionPeriod(secs)
+        | Attribute::RotateInterval(secs)
+        | Attribute::RotateOffset(secs)
             if u32::try_from(*secs).is_err() =>
         {
             Err(KmsError::Kmip21Error(
@@ -603,6 +621,7 @@ mod tests {
             Attribute::RotateInterval(-1),
             Attribute::RotateOffset(i64::MIN),
             Attribute::RotateOffset(i64::from(u32::MAX) + 1),
+            Attribute::ProtectionPeriod(-1),
         ] {
             assert!(
                 matches!(

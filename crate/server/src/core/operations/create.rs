@@ -54,6 +54,7 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
     kms.enforce_create_permission(owner).await?;
     super::attributes::policy::reject_server_vendor_attributes(&request.attributes)?;
     check_attributes_rotate_name_type("Create", &request.attributes)?;
+    super::attributes::policy::check_interval_attributes("Create", &request.attributes)?;
     reject_inapplicable_attributes("Create", request.object_type, &request.attributes)?;
     // System tags (`_` prefix) are the server's: a user-supplied one could forge the KV store's
     // `_kv::` tags (see the Import path, which strips them).

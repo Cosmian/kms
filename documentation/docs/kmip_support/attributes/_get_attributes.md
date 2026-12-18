@@ -20,7 +20,8 @@ Implementation notes:
 
 - The same Attribute Reference twice in a request returns `Invalid_Field`.
 - Without a Unique Identifier, the ID Placeholder is used; the server never scans the whole table.
-- `ShortUniqueIdentifier` is the hex-encoded SHA-256 of the Unique Identifier (KMIP 2.1 §4.56).
+- `ShortUniqueIdentifier` is the SHA-256 of the Unique Identifier, returned as a 32-byte Byte String (KMIP 2.1 §4.56).
+- `ProtectionPeriod`, `RotateInterval` and `RotateOffset` are returned as Interval (seconds, KMIP 2.1 §4.43, §4.51, §4.54). Create, Register, Create Key Pair, Add, Set and Modify Attribute refuse values outside `0..4294967295` with `Invalid_Attribute_Value`.
 - `KeyFormatType` is the format a default Get returns: PKCS#1 for RSA keys, Raw for symmetric keys (KMIP 2.1 §4.26, Table 81).
 - `DestroyDate`, `LeaseTime` and `RandomNumberGenerator` are returned only when set; the server never invents them.
 - Rotation attributes are returned only when requested or set.
