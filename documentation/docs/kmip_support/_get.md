@@ -30,8 +30,9 @@ error if there is more than one valid certificate chain.
 
 ## Implementation
 
-The `Get` operation returns `Pre-Active`, `Active`, `Deactivated` and `Compromised` objects.
-A `Destroyed` object returns `Object_Destroyed`: use the `Export` operation instead.
+The `Get` operation returns `Pre-Active`, `Active` and `Compromised` objects.
+A `Deactivated` object returns `Permission_Denied` and a `Destroyed` object returns `Object_Destroyed`:
+use the `Export` operation instead.
 
 An object registered without its Key Value (Key Value Present false) is returned as registered.
 Requesting a Key Format Type or key wrapping for it fails with `Key_Value_Not_Present`.
