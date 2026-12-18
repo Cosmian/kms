@@ -46,6 +46,7 @@ use crate::{
     error::KmsError,
     middlewares::UserId,
     result::KResult,
+    routes::spire::{transit::TRANSIT_TAG_PREFIX, transit_encryption::TRANSIT_VERSION_TAG_PREFIX},
 };
 
 impl KMS {
@@ -593,8 +594,12 @@ pub(crate) async fn execute_rekey<T: RekeyOperation>(
 /// (`Attributes::clean_for_generation`), so it only carries its own system tag. The user tags
 /// are read from the tag index, not from the JSON copy in the stored attributes, which can be
 /// stale. System tags (`_` prefix) are not inherited: the replacement gets its own, and the
-/// server-managed markers are handled by the caller. Certificates are left out: `ReCertify`
-/// already resolves the tags of the new certificate from the index.
+/// server-managed markers are handled by the caller. The Vault transit tags are not inherited
+/// either: transit resolves a key version from its `vault_transit:<name>` and
+/// `vault_transit_version:<N>` tags, so a replacement carrying the same pair would make version
+/// `N` ambiguous between two different keys. Transit has its own rotation, which creates version
+/// `N + 1`. Certificates are left out: `ReCertify` already resolves the tags of the new
+/// certificate from the index.
 async fn inherit_user_tags(
     kms: &KMS,
     old_uid: &str,
@@ -608,7 +613,7 @@ async fn inherit_user_tags(
         .retrieve_tags(old_uid)
         .await?
         .into_iter()
-        .filter(|tag| !tag.starts_with('_'))
+        .filter(|tag| is_inheritable_tag(tag))
         .collect();
     if user_tags.is_empty() {
         return Ok(());
@@ -621,6 +626,14 @@ async fn inherit_user_tags(
         object_attributes.set_tags(kms.vendor_id(), &replacement.tags)?;
     }
     Ok(())
+}
+
+/// Whether a tag of a replaced key is copied onto its replacement: user tags only, minus the
+/// Vault transit tags that identify one specific key version.
+fn is_inheritable_tag(tag: &str) -> bool {
+    !tag.starts_with('_')
+        && !tag.starts_with(TRANSIT_TAG_PREFIX)
+        && !tag.starts_with(TRANSIT_VERSION_TAG_PREFIX)
 }
 
 /// Set up a newly generated key with replacement attributes and links.

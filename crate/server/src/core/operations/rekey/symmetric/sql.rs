@@ -197,6 +197,8 @@ impl SqlSymmetricRekeyer {
     reason = "Result-returning tests assert with assert!/assert_eq!"
 )]
 mod tests {
+    use std::collections::HashSet;
+
     use cosmian_kms_server_database::reexport::{
         cosmian_kmip::{
             kmip_0::kmip_types::State,
@@ -441,6 +443,85 @@ mod tests {
         for expected in ["fpe-ff1", "team-a", "_kk"] {
             assert!(tags.contains(expected), "{expected} missing from {tags:?}");
         }
+        Ok(())
+    }
+
+    /// Rekey a fresh AES key whose tag index is replaced by `indexed_tags`, and return the
+    /// tags of the replacement. The index is written directly so the test can hold system and
+    /// transit tags that `Create` refuses or that only the transit routes set.
+    async fn rekeyed_tags(indexed_tags: &[&str]) -> KResult<HashSet<String>> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_tag_filter_user@example.com");
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        let uid = kms
+            .create(request, &user)
+            .await?
+            .unique_identifier
+            .to_string();
+        let stored = kms
+            .database
+            .retrieve_object(&uid)
+            .await?
+            .expect("created key");
+        let tags: HashSet<String> = indexed_tags.iter().map(|t| (*t).to_owned()).collect();
+        kms.database
+            .update_object(&uid, stored.object(), stored.attributes(), Some(&tags))
+            .await?;
+        let new_uid = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid)),
+                    ..ReKey::default()
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+        Ok(kms.database.retrieve_tags(&new_uid).await?)
+    }
+
+    /// Transit resolves a key version from its `vault_transit:<name>` and
+    /// `vault_transit_version:<N>` tags: a replacement carrying the same pair would make
+    /// version `N` ambiguous, so neither tag is inherited, nor are the old key's system tags.
+    #[tokio::test]
+    async fn rekey_does_not_inherit_transit_or_system_tags() -> KResult<()> {
+        let tags = rekeyed_tags(&[
+            "_kk",
+            "_custom_marker",
+            "vault_transit:orders",
+            "vault_transit_version:1",
+            "team-c",
+        ])
+        .await?;
+        assert!(tags.contains("team-c"), "team-c missing from {tags:?}");
+        assert!(tags.contains("_kk"), "_kk missing from {tags:?}");
+        for unexpected in [
+            "_custom_marker",
+            "vault_transit:orders",
+            "vault_transit_version:1",
+        ] {
+            assert!(
+                !tags.contains(unexpected),
+                "{unexpected} inherited: {tags:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A key with no user tags gives a replacement with only its own system tag.
+    #[tokio::test]
+    async fn rekey_without_user_tags_adds_none() -> KResult<()> {
+        let tags = rekeyed_tags(&["_kk"]).await?;
+        assert_eq!(tags, HashSet::from(["_kk".to_owned()]));
         Ok(())
     }
 
