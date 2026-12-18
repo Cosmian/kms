@@ -3741,6 +3741,12 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_neg_encrypt_rsa_with_aes_params() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector("test_data/vectors/negative/encrypt_rsa_with_aes_params").await
+    }
+
+    #[tokio::test]
     async fn test_neg_empty_data_encrypt() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/negative/empty_data_encrypt").await
