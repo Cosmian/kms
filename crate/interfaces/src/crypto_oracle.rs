@@ -474,8 +474,11 @@ impl SigningAlgorithm {
                 DigitalSignatureAlgorithm::SHA1WithRSAEncryption => {
                     Self::rsa_pkcs1_from_hash(HashingAlgorithm::SHA1, input_is_digest)
                 }
-                DigitalSignatureAlgorithm::SHA224WithRSAEncryption
-                | DigitalSignatureAlgorithm::SHA256WithRSAEncryption => {
+                // No SHA-224 mechanism: refused by `rsa_pkcs1_from_hash`, never signed as SHA-256.
+                DigitalSignatureAlgorithm::SHA224WithRSAEncryption => {
+                    Self::rsa_pkcs1_from_hash(HashingAlgorithm::SHA224, input_is_digest)
+                }
+                DigitalSignatureAlgorithm::SHA256WithRSAEncryption => {
                     Self::rsa_pkcs1_from_hash(HashingAlgorithm::SHA256, input_is_digest)
                 }
                 DigitalSignatureAlgorithm::SHA384WithRSAEncryption => {
@@ -1485,6 +1488,16 @@ mod tests {
                 .expect("should resolve"),
             SigningAlgorithm::Sha384WithRsa
         );
+        // SHA224WithRSAEncryption is refused, not silently signed with SHA-256.
+        let sha224_rsa = params_with(
+            Some(DigitalSignatureAlgorithm::SHA224WithRSAEncryption),
+            None,
+            None,
+            None,
+            None,
+        );
+        SigningAlgorithm::from_kmip(Some(&sha224_rsa), KeyType::RsaPrivateKey, None, false, 0)
+            .unwrap_err();
     }
 
     #[test]

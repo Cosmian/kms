@@ -5,13 +5,17 @@ use cosmian_kms_server_database::reexport::{
             KmipOperation,
             kmip_objects::Object,
             kmip_operations::{Sign, SignResponse},
-            kmip_types::{CryptographicParameters, KeyFormatType, UniqueIdentifier},
+            kmip_types::{
+                CryptographicAlgorithm, CryptographicParameters, KeyFormatType, UniqueIdentifier,
+            },
         },
     },
     cosmian_kms_crypto::{
+        CryptoError,
         crypto::{
             elliptic_curves::sign::{ecdsa_sign, eddsa_sign},
             rsa::sign::sign_rsa_with_pkey,
+            signature_scheme::{KeyFamily, SignInput, resolve_signature_scheme},
         },
         openssl::kmip_private_key_to_openssl,
     },
@@ -120,7 +124,44 @@ impl CryptoOpSpec for SignOp {
             request.cryptographic_parameters.clone(),
             owm.object(),
         );
+        reject_contradictory_oracle_scheme(
+            owm,
+            &params,
+            request.digested_data.as_ref().map(Vec::len),
+        )?;
         sign_with_oracle(kms, request, Some(&params), owm.id(), prefix).await
+    }
+}
+
+/// Refuse on the crypto oracle path the contradictory signature parameters the software path
+/// refuses, with the same `Bad_Cryptographic_Parameters` reason. Unsupported algorithms are
+/// left to the oracle, which reports them itself.
+pub(super) fn reject_contradictory_oracle_scheme(
+    owm: &ObjectWithMetadata,
+    params: &CryptographicParameters,
+    digest_len: Option<usize>,
+) -> KResult<()> {
+    let family = match owm.resolve_key_algorithm() {
+        Some(CryptographicAlgorithm::RSA) => KeyFamily::Rsa,
+        // EC private keys converted from OpenSSL carry `ECDH`.
+        Some(
+            CryptographicAlgorithm::EC
+            | CryptographicAlgorithm::ECDSA
+            | CryptographicAlgorithm::ECDH,
+        ) => KeyFamily::Ec,
+        _ => return Ok(()),
+    };
+    // With no scheme parameter at all the oracle keeps its own per-key defaults.
+    if params.digital_signature_algorithm.is_none()
+        && params.padding_method.is_none()
+        && params.hashing_algorithm.is_none()
+    {
+        return Ok(());
+    }
+    let input = digest_len.map_or(SignInput::Raw, |len| SignInput::Digested { len });
+    match resolve_signature_scheme(params, family, input) {
+        Err(e @ CryptoError::BadCryptographicParameters(_)) => Err(e.into()),
+        _ => Ok(()),
     }
 }
 
@@ -354,4 +395,83 @@ fn sign_with_pkey(request: &Sign, private_key: &PKey<Private>) -> KResult<Vec<u8
         }
     };
     Ok(signature)
+}
+
+#[cfg(test)]
+mod tests {
+    use cosmian_kms_server_database::reexport::{
+        cosmian_kmip::{
+            kmip_0::kmip_types::{HashingAlgorithm, PaddingMethod, State},
+            kmip_2_1::{kmip_attributes::Attributes, kmip_types::DigitalSignatureAlgorithm},
+        },
+        cosmian_kms_crypto::openssl::openssl_private_key_to_kmip,
+    };
+    use openssl::{
+        ec::{EcGroup, EcKey},
+        nid::Nid,
+        rsa::Rsa,
+    };
+
+    use super::*;
+
+    fn owm(algorithm: CryptographicAlgorithm) -> ObjectWithMetadata {
+        let key = if algorithm == CryptographicAlgorithm::RSA {
+            PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap()
+        } else {
+            let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+            PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap()
+        };
+        ObjectWithMetadata::new(
+            "hsm::0::key".to_owned(),
+            openssl_private_key_to_kmip(&key, KeyFormatType::PKCS8, None).unwrap(),
+            "owner",
+            State::Active,
+            Attributes::default(),
+        )
+    }
+
+    fn is_bad(result: &KResult<()>) -> bool {
+        matches!(
+            result,
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Bad_Cryptographic_Parameters,
+                _
+            ))
+        )
+    }
+
+    /// The oracle path refuses the contradictions the software path refuses, and leaves
+    /// consistent, empty or merely unsupported parameters to the oracle.
+    #[test]
+    fn oracle_scheme_contradictions_are_bad_cryptographic_parameters() {
+        let rsa = owm(CryptographicAlgorithm::RSA);
+        let pss_with_pkcs1 = CryptographicParameters {
+            padding_method: Some(PaddingMethod::PSS),
+            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::SHA256WithRSAEncryption),
+            ..Default::default()
+        };
+        assert!(is_bad(&reject_contradictory_oracle_scheme(
+            &rsa,
+            &pss_with_pkcs1,
+            None
+        )));
+        let sha384 = CryptographicParameters {
+            hashing_algorithm: Some(HashingAlgorithm::SHA384),
+            ..Default::default()
+        };
+        assert!(is_bad(&reject_contradictory_oracle_scheme(
+            &owm(CryptographicAlgorithm::EC),
+            &sha384,
+            Some(32)
+        )));
+        reject_contradictory_oracle_scheme(&rsa, &sha384, Some(48)).unwrap();
+        reject_contradictory_oracle_scheme(&rsa, &CryptographicParameters::default(), Some(33))
+            .unwrap();
+        // An RSA key asked for ECDSA is the oracle's error (Invalid_Field), not ours.
+        let ecdsa = CryptographicParameters {
+            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
+            ..Default::default()
+        };
+        reject_contradictory_oracle_scheme(&rsa, &ecdsa, None).unwrap();
+    }
 }
