@@ -1583,6 +1583,56 @@ impl ObjectsStore for PgPool {
         })
     }
 
+    async fn reserve_derivation(
+        &self,
+        master_uid: &str,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+        counter: u32,
+    ) -> InterfaceResult<bool> {
+        let length_bits = i32::try_from(length_bits).map_err(|e| db_error!("{e}"))?;
+        let counter = i64::from(counter);
+        pg_retry!(self.pool, |client| {
+            let inserted = client
+                .execute(
+                    pgsql_query("reserve-derivation")?,
+                    &[
+                        &master_uid,
+                        &label_digest,
+                        &length_bits,
+                        &counter,
+                        &keyset_base,
+                    ],
+                )
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            Ok(inserted == 1)
+        })
+    }
+
+    async fn max_derivation_counter(
+        &self,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+    ) -> InterfaceResult<Option<u32>> {
+        let length_bits = i32::try_from(length_bits).map_err(|e| db_error!("{e}"))?;
+        pg_retry!(self.pool, |client| {
+            let row = client
+                .query_one(
+                    pgsql_query("max-derivation-counter")?,
+                    &[&keyset_base, &label_digest, &length_bits],
+                )
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            row.get::<_, Option<i64>>(0)
+                .map(u32::try_from)
+                .transpose()
+                .map_err(|e| InterfaceError::from(db_error!("{e}")))
+        })
+    }
+
     async fn count_non_destroyed_keys(&self) -> InterfaceResult<u64> {
         pg_retry!(self.pool, |client| {
             // Filters on the ObjectType attribute; avoids parsing the object JSON.
@@ -1738,6 +1788,8 @@ impl Migrate for PgPool {
             "create-table-crls",
             "create-table-ui_session_revocations",
             "create-table-gcm_invocations",
+            "create-table-derivation_reservations",
+            "create-index-derivation_reservations-keyset",
             "create-table-cluster-nodes",
             "create-table-object_state_events",
             "create-table-object_state_event_tombstones",
@@ -1929,6 +1981,7 @@ impl Migrate for PgPool {
                 "clean-table-crls",
                 "clean-table-ui_session_revocations",
                 "clean-table-gcm_invocations",
+                "clean-table-derivation_reservations",
             ] {
                 let sql = self.get_query(name)?;
                 client.batch_execute(sql).await.map_err(DbError::from)?;

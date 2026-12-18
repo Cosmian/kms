@@ -214,9 +214,7 @@ async fn certs_fails_when_public_key_destroyed() {
         &app,
         Destroy {
             unique_identifier: Some(uid),
-            remove: false,
-            cascade: false,
-            expected_object_type: None,
+            ..Default::default()
         },
     )
     .await

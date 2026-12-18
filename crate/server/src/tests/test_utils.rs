@@ -180,9 +180,7 @@ pub(crate) fn https_clap_config_opts(kms_public_url: Option<String>) -> ClapConf
         google_cse_config: GoogleCseConfig {
             enable: true,
             disable_tokens_validation: true,
-            incoming_url_whitelist: None,
-            migration_key: None,
-            privileged_users: None,
+            ..Default::default()
         },
         http: HttpConfig::default(),
         jwks_endpoint: crate::config::JwksEndpointConfig {

@@ -6,7 +6,12 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_2_1::{
         KmipOperation,
         attribute_policy::AttributeEditPolicy,
-        extra::tagging::{VENDOR_ATTR_TAG, VENDOR_ID_COSMIAN},
+        extra::{
+            sp800_108::{
+                VENDOR_ATTR_DERIVATION_COUNTER, VENDOR_ATTR_DERIVATION_LABEL, VENDOR_ATTR_HSM_BOUND,
+            },
+            tagging::{VENDOR_ATTR_TAG, VENDOR_ID_COSMIAN},
+        },
         kmip_attributes::{Attribute, Attributes},
         kmip_types::{RotateName, RotateNameType, Tag, VendorAttributeValue},
     },
@@ -168,8 +173,9 @@ pub(crate) fn single_valued(message: &str) -> KmsError {
     KmsError::Kmip21Error(ErrorReason::Attribute_Single_Valued, message.to_owned())
 }
 
-/// Whether a custom attribute is server-owned: KMIP 1.x `y-` names (KMIP 2.1 §4.46) and the
-/// Cosmian split-key bookkeeping that `JoinSplitKey` trusts. The ceremony marker
+/// Whether a custom attribute is server-owned: KMIP 1.x `y-` names (KMIP 2.1 §4.46), the
+/// Cosmian split-key bookkeeping that `JoinSplitKey` trusts, and the HSM key distribution
+/// markers (see [`is_hsm_distribution_attribute`]). The ceremony marker
 /// (`x-cosmian-crypto-officer-ceremony`) stays client-settable: the CLI `--ceremony` flag sets it.
 pub(crate) fn is_server_vendor_attribute(
     vendor_identification: &str,
@@ -181,17 +187,28 @@ pub(crate) fn is_server_vendor_attribute(
                 attribute_name,
                 "x-cosmian-split-key-source" | "x-cosmian-share-wrapping-key"
             ))
+        || is_hsm_distribution_attribute(vendor_identification, attribute_name)
+}
+
+/// The attributes only the server stamps on a key it derived for HSM distribution (`hsm-bound`
+/// and the derivation counter and label): a client rewriting them could lift the `hsm-bound`
+/// guards or forge the re-derivation parameters. Import, Register and Create requests may still
+/// carry them (they are stored as sent), so [`reject_server_vendor_attributes`] skips them.
+fn is_hsm_distribution_attribute(vendor_identification: &str, attribute_name: &str) -> bool {
+    vendor_identification == VENDOR_ID_COSMIAN
+        && matches!(
+            attribute_name,
+            VENDOR_ATTR_HSM_BOUND | VENDOR_ATTR_DERIVATION_COUNTER | VENDOR_ATTR_DERIVATION_LABEL
+        )
 }
 
 /// Rejects server-owned custom attributes in the attributes a client supplies when creating,
 /// importing or registering an object.
 pub(crate) fn reject_server_vendor_attributes(attributes: &Attributes) -> KResult<()> {
-    if let Some(va) = attributes
-        .vendor_attributes
-        .iter()
-        .flatten()
-        .find(|va| is_server_vendor_attribute(&va.vendor_identification, &va.attribute_name))
-    {
+    if let Some(va) = attributes.vendor_attributes.iter().flatten().find(|va| {
+        is_server_vendor_attribute(&va.vendor_identification, &va.attribute_name)
+            && !is_hsm_distribution_attribute(&va.vendor_identification, &va.attribute_name)
+    }) {
         return Err(KmsError::InvalidRequest(format!(
             "the custom attribute {}/{} is server-owned and cannot be set by a client",
             va.vendor_identification, va.attribute_name
@@ -501,6 +518,46 @@ mod tests {
         ] {
             assert_eq!(attribute.to_string(), expected);
         }
+    }
+
+    #[test]
+    fn hsm_distribution_attributes_are_read_only_but_importable() {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::{
+            VendorAttribute, VendorAttributeValue,
+        };
+
+        for name in [
+            VENDOR_ATTR_HSM_BOUND,
+            VENDOR_ATTR_DERIVATION_COUNTER,
+            VENDOR_ATTR_DERIVATION_LABEL,
+        ] {
+            let attribute = Attribute::VendorAttribute(VendorAttribute {
+                vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+                attribute_name: name.to_owned(),
+                attribute_value: VendorAttributeValue::Boolean(false),
+            });
+            for operation in [
+                KmipOperation::AddAttribute,
+                KmipOperation::SetAttribute,
+                KmipOperation::ModifyAttribute,
+                KmipOperation::DeleteAttribute,
+            ] {
+                assert!(
+                    matches!(
+                        check_vendor_attribute(VENDOR_ID_COSMIAN, &attribute, operation),
+                        Err(KmsError::Kmip21Error(..))
+                    ),
+                    "{name} {operation:?}"
+                );
+            }
+        }
+        // a request may still carry them: they are stored as sent
+        let mut attributes = Attributes::default();
+        attributes.set_hsm_bound(VENDOR_ID_COSMIAN);
+        attributes.set_derivation(VENDOR_ID_COSMIAN, b"payments", 42);
+        reject_server_vendor_attributes(&attributes).unwrap();
+        // another vendor namespace is not ours
+        assert!(!is_server_vendor_attribute("other", VENDOR_ATTR_HSM_BOUND));
     }
 
     #[test]

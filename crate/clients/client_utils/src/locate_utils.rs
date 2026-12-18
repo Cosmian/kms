@@ -75,10 +75,7 @@ pub fn build_locate_request(
         attributes.set_tags(vendor_id, tags)?;
     }
     Ok(Locate {
-        maximum_items: None,
-        offset_items: None,
-        storage_status_mask: None,
-        object_group_member: None,
         attributes,
+        ..Default::default()
     })
 }

@@ -240,9 +240,7 @@ mod tests {
                     ..Default::default()
                 },
                 data: Some(vec![1, 2, 3]),
-                correlation_value: None,
-                init_indicator: None,
-                final_indicator: None,
+                ..Default::default()
             };
             let response = kms.hash(request, &UserId::from("test")).await.unwrap();
             assert!(response.data.is_some());
@@ -269,9 +267,7 @@ mod tests {
                 ..Default::default()
             },
             data: Some(vec![1, 2, 3]),
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            ..Default::default()
         };
         kms.hash(request, &UserId::from("test")).await.unwrap_err();
 
@@ -288,9 +284,7 @@ mod tests {
                 ..Default::default()
             },
             data: Some(b"abc".to_vec()),
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            ..Default::default()
         };
         let response = kms.hash(request, &UserId::from("test")).await?;
         assert_eq!(

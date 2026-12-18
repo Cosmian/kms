@@ -35,6 +35,7 @@ nav:
               - HSM key labels and tags: hsm_support/tagging.md
               - AES-GCM IVs with HSM keys: hsm_support/hsm_aes_gcm_iv.md
               - Running HSM AES keys in the KMS: hsm_support/hsm_transport_key.md
+              - Deriving and distributing keys between HSMs: hsm_support/hsm_key_derivation_distribution.md
               - Rotating HSM keys:
                   - Overview: kmip_support/key_rotation/hsm.md
                   - How to rotate HSM keys: kmip_support/key_rotation/hsm_keysets_how_to.md
@@ -53,6 +54,7 @@ nav:
           - Supported Formats: kmip_support/formats.md
           - Objects Tagging: kmip_support/tagging.md
           - Attributes Extensions: kmip_support/attributes.md
+          - Vendor Attributes: kmip_support/vendor_attributes.md
           - The JSON TTLV KMIP API: kmip_support/json_ttlv_api.md
           - Bulk mode with Messages: kmip_support/messages.md
           - Operations:

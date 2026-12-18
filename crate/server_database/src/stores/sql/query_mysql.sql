@@ -472,6 +472,35 @@ UPDATE gcm_invocations SET `count` = `count` + ? WHERE object_id = ?;
 -- name: delete-gcm-invocations
 DELETE FROM gcm_invocations WHERE object_id = ?;
 
+-- ── NIST800-108-C derivation reservations (issue #1715) ──────────────────────────
+-- The HSM derives the same key from the same (master key generation, label, length, counter):
+-- one row per tuple ever derived, so that a tuple is derived at most once. Rows are never deleted,
+-- not by Destroy and not by a purge. Insert-only: a concurrent cross-region insert of the same row
+-- is a duplicate of an identical reservation, harmless.
+
+-- name: create-table-derivation_reservations
+CREATE TABLE IF NOT EXISTS derivation_reservations
+(
+    master_uid   VARCHAR(255) NOT NULL,
+    label_digest CHAR(64)     NOT NULL,
+    length_bits  INTEGER      NOT NULL,
+    counter      BIGINT       NOT NULL,
+    keyset_base  VARCHAR(255) NOT NULL,
+    PRIMARY KEY (master_uid, label_digest, length_bits, counter),
+    INDEX idx_derivation_reservations_keyset (keyset_base, label_digest, length_bits)
+);
+
+-- name: clean-table-derivation_reservations
+DELETE FROM derivation_reservations;
+
+-- name: reserve-derivation
+INSERT IGNORE INTO derivation_reservations (master_uid, label_digest, length_bits, counter, keyset_base)
+VALUES (?, ?, ?, ?, ?);
+
+-- name: max-derivation-counter
+SELECT MAX(counter) FROM derivation_reservations
+WHERE keyset_base = ? AND label_digest = ? AND length_bits = ?;
+
 -- name: create-table-cluster-nodes
 CREATE TABLE IF NOT EXISTS cluster_nodes (
     node_id         VARCHAR(64) NOT NULL PRIMARY KEY,

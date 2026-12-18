@@ -76,6 +76,7 @@ trait MigrationFixture {
              DROP TABLE IF EXISTS object_state_events; \
              DROP TABLE IF EXISTS crls; \
              DROP TABLE IF EXISTS gcm_invocations; \
+             DROP TABLE IF EXISTS derivation_reservations; \
              DROP TABLE IF EXISTS cluster_nodes;",
         )
         .await

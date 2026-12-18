@@ -176,6 +176,10 @@ pub(crate) async fn import(kms: &KMS, request: Import, user: &UserId) -> KResult
             "Specified object type does not match the type of object to import.".to_owned()
         ))
     }
+    // A wrapped key addressed to an HSM is unwrapped by the HSM, never by the KMS.
+    if ObjectHandle::from(request.unique_identifier.as_str().unwrap_or_default()).is_hsm() {
+        return Box::pin(super::import_hsm::import_into_hsm(kms, request, user)).await;
+    }
 
     // KMIP 2.1 §6.1.25: "all attributes MUST be set to the supplied values rather than any
     // server generated values", so a client-supplied State is kept. Otherwise derive it as

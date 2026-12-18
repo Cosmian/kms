@@ -1193,17 +1193,8 @@ mod tests {
                         protocol_version_major: 2,
                         protocol_version_minor: 1,
                     },
-                    maximum_response_size: None,
-                    client_correlation_value: None,
-                    server_correlation_value: None,
-                    asynchronous_indicator: None,
-                    attestation_capable_indicator: None,
-                    attestation_type: None,
-                    authentication: None,
-                    batch_error_continuation_option: None,
-                    batch_order_option: None,
-                    time_stamp: None,
                     batch_count: 1,
+                    ..Default::default()
                 },
                 batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
                     RequestMessageBatchItem::new(Operation::Create(Box::new(Create {
@@ -1278,17 +1269,8 @@ mod tests {
                     protocol_version_major: 2,
                     protocol_version_minor: 1,
                 },
-                maximum_response_size: None,
-                client_correlation_value: None,
-                server_correlation_value: None,
-                asynchronous_indicator: None,
-                attestation_capable_indicator: None,
-                attestation_type: None,
-                authentication: None,
-                batch_error_continuation_option: None,
-                batch_order_option: None,
-                time_stamp: None,
                 batch_count: 1,
+                ..Default::default()
             },
             batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
                 RequestMessageBatchItem::new(Operation::GetAttributes(GetAttributes {

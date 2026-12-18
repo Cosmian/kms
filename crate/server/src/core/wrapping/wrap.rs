@@ -38,7 +38,7 @@ use crate::{
         wrapping::{
             authorize_unwrap_with, bind_to_row,
             ecdh_kek::{ecdh_kek_wrap, is_ecdh_kek, probe_ecdh_kek},
-            is_wrapped_by_server_kek, take_row_binding,
+            is_wrapped_by_server_kek, refuse_distribution_kek, take_row_binding,
             unwrap::unwrap,
             unwrap_stored_object,
         },
@@ -1132,6 +1132,11 @@ pub(crate) async fn wrap_sensitive_hsm_key(
                  {wrapping_key_uid}"
             )));
         }
+        // A distribution KEK only wraps inside an HSM (DeriveKey): this export would wrap an HSM
+        // key the caller can still use under it, and so inject it into the distribution domain.
+        if !is_server_kek {
+            refuse_distribution_kek(crypto_oracle.as_ref(), wrapping_key_uid).await?;
+        }
         let metadata = crypto_oracle
             .get_key_metadata(wrapping_key_uid)
             .await?
@@ -1342,6 +1347,16 @@ async fn wrap_using_crypto_oracle(
             "The user {user} does not have the permission to wrap using the key \
              {wrapping_key_uid}"
         )));
+    }
+
+    // A distribution KEK only wraps inside an HSM (DeriveKey): wrapping a caller-chosen key
+    // under it would let the caller inject a known key into the distribution domain.
+    if !is_server_kek {
+        let oracles = kms.crypto_oracles.read().await;
+        let oracle = oracles.get(prefix).ok_or_else(|| {
+            KmsError::InvalidRequest(format!("Wrap: unknown crypto oracle prefix: {prefix}"))
+        })?;
+        refuse_distribution_kek(oracle.as_ref(), wrapping_key_uid).await?;
     }
 
     // Determine the key data to wrap based on the key format type and encoding

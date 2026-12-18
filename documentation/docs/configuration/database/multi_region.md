@@ -71,6 +71,7 @@ database and is not part of this replication.
 | `crypto_officer_activations`, `crls` | Yes | Written by the leader region, read by every region |
 | `gcm_invocations` | Yes, with delta-apply | The AES-GCM counts of the regions add up |
 | `ui_session_revocations` | Yes | A Web UI logout is honored by every region |
+| `derivation_reservations` | Yes | A NIST800-108-C derivation made in one region is refused in the others |
 | `cluster_nodes` | **No** | Heartbeats and elected leader are per region |
 
 `kms_migration_lock` and `kms_cron_locks` exist on MySQL only. The full list and the purpose of each table is in
@@ -150,6 +151,7 @@ Three rules shape everything else:
 | CRLs (`crls`) | leader only | Replicated to followers, which serve it from the public CDP endpoint |
 | Ceremony activations | leader only | Replicated; a mismatched `ceremony_secret` fails secure |
 | AES-GCM invocation counts (`gcm_invocations`) | any region | Replicated and merged by delta-apply, so the counts of the regions add up |
+| NIST800-108-C derivation reservations (`derivation_reservations`) | any region | Insert-only rows keyed by the derivation; during the replication lag two regions can derive the same key once each, then the identical rows converge |
 | Node heartbeats (`cluster_nodes`) | every region, for its own nodes | **Not replicated**: each region lists its own nodes only |
 
 The replicated tables carry real primary keys, created automatically and idempotently at startup
@@ -251,7 +253,9 @@ ALTER TABLE gcm_invocations ALTER COLUMN count
 On an existing deployment upgraded to a release that adds the `ui_session_revocations` table (Web UI logout
 revocation), `repset_add_all_tables` has already run: add the new table on every node with
 `SELECT spock.repset_add_table('default', 'ui_session_revocations');`, otherwise a logout in one region is not
-seen by the others.
+seen by the others. Likewise for the `derivation_reservations` table (HSM key derivation):
+`SELECT spock.repset_add_table('default', 'derivation_reservations');`, otherwise a derivation made in one region
+can be made again in another.
 
 ## Operating notes
 

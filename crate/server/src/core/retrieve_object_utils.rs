@@ -198,6 +198,8 @@ pub(crate) async fn retrieve_object_for_operation(
             if !skip_unwrap
                 && let Some(defaults) = &kms.params.default_unwrap_types
                 && defaults.contains(&owm.object().object_type())
+                // An hsm-bound object can only be unwrapped inside an HSM: the default never applies.
+                && !owm.attributes().is_hsm_bound(kms.vendor_id())
                 && state != State::Destroyed
                 && state != State::Destroyed_Compromised
             {

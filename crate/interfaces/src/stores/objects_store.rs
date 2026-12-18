@@ -11,7 +11,7 @@ use cosmian_kmip::{
 use cosmian_logger::warn;
 use time::OffsetDateTime;
 
-use crate::{InterfaceResult, ObjectWithMetadata, UserId};
+use crate::{InterfaceError, InterfaceResult, ObjectWithMetadata, UserId};
 
 /// Maximum number of AES-GCM invocations with a random IV under one key (NIST SP 800-38D §8.3).
 pub const GCM_MAX_INVOCATIONS: u64 = 1 << 32;
@@ -498,6 +498,40 @@ pub trait ObjectsStore {
     /// Forget the AES-GCM invocation count of the key `uid` (the key is destroyed).
     async fn delete_gcm_invocations(&self, _uid: &str) -> InterfaceResult<()> {
         Ok(())
+    }
+
+    /// Reserve, atomically and forever, the NIST800-108-C derivation of `counter` with the label
+    /// of SHA-256 hex digest `label_digest` and `length_bits` from the master key generation
+    /// `master_uid` (of keyset `keyset_base`).
+    ///
+    /// Returns `true` when this call reserved the tuple, `false` when it was already reserved.
+    /// A reservation is never released, not even when the derived key is destroyed or removed:
+    /// the HSM would derive the same key material again. The default fails closed: a store that
+    /// keeps no reservations cannot vouch for uniqueness.
+    async fn reserve_derivation(
+        &self,
+        _master_uid: &str,
+        _keyset_base: &str,
+        _label_digest: &str,
+        _length_bits: u32,
+        _counter: u32,
+    ) -> InterfaceResult<bool> {
+        Err(InterfaceError::NotSupported(
+            "this store keeps no key derivation reservations".to_owned(),
+        ))
+    }
+
+    /// The highest counter reserved by [`Self::reserve_derivation`] for the label digest and the
+    /// length on any generation of the master keyset `keyset_base`, if any.
+    async fn max_derivation_counter(
+        &self,
+        _keyset_base: &str,
+        _label_digest: &str,
+        _length_bits: u32,
+    ) -> InterfaceResult<Option<u32>> {
+        Err(InterfaceError::NotSupported(
+            "this store keeps no key derivation reservations".to_owned(),
+        ))
     }
 
     /// Return uid, state and attributes of ALL objects (bypasses all user filtering).

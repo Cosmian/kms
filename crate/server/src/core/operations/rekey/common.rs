@@ -741,6 +741,7 @@ fn retire_old_key(owm: &ObjectWithMetadata, new_uid: &str) -> KResult<(Object, A
     }
     if let Ok(obj_attrs) = old_object.attributes_mut() {
         obj_attrs.retire_for_replacement(new_uid, deactivate)?;
+        obj_attrs.clear_rotation_flags();
         if deactivate {
             obj_attrs.state = Some(State::Deactivated);
         }

@@ -9,7 +9,7 @@ The Redis-with-Findex backend does not use relational tables; see [Redis with Fi
 
 ## Overview
 
-The KMS object-store schema has nine tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
+The KMS object-store schema has ten tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
 
 | Table | Purpose |
 | ----- | ------- |
@@ -21,6 +21,7 @@ The KMS object-store schema has nine tables shared by all SQL backends, plus `ob
 | `crls` | Most recently signed CRL per issuer CA (RFC 5280 §5), for CDP serving after restart |
 | `ui_session_revocations` | Web UI sessions revoked by logout, shared by every KMS instance on the database |
 | `gcm_invocations` | Number of AES-GCM invocations with a random IV made with each key (NIST SP 800-38D §8.3) |
+| `derivation_reservations` | Every NIST800-108-C key derivation ever made from an HSM master key, so that none is made twice |
 | `cluster_nodes` | Recent node heartbeats, KMS version, and elected leader |
 | `object_state_events`, `object_state_event_tombstones` | Insert-only object lifecycle log from which `objects.state` is derived (PostgreSQL only) |
 | `kms_migration_lock` | Startup migration coordination row (MySQL, MariaDB, and Percona XtraDB Cluster only) |
@@ -77,7 +78,9 @@ After upgrading again, the Total the earlier release decremented caps the remain
 
 **Row binding.** When the server `key_encryption_key` (KEK) is configured, the wrapped plaintext of every
 object it protects carries the vendor attribute `x-cosmian-stored-uid` (vendor `cosmian`), the UID of the
-row, in the key value attributes, and the wrapping uses the TTLV encoding. The server refuses to
+row, in the key value attributes, and the wrapping uses the TTLV encoding. This is a KMIP vendor
+attribute because the binding must sit inside the wrapped key block and KMIP has no attribute for it;
+see [Vendor Attributes](../../kmip_support/vendor_attributes.md). The server refuses to
 unwrap an object whose binding is missing or names another row, so a ciphertext copied from one row to
 another (same or different owner) is no longer served. Objects wrapped by an explicit user wrapping key
 are not concerned. The binding covers the UID only: a database writer who can change `owner` can also add
@@ -396,6 +399,49 @@ deleting their counters; the upgraded server removes counters whose object no lo
 every startup. To remove the counters manually, run `DROP TABLE gcm_invocations;` (SQL) or
 `redis-cli --scan --pattern 'gcm_invocations::*' | xargs -r redis-cli DEL` (Redis).
 
+## `derivation_reservations`
+
+A [NIST800-108-C derivation](../../hsm_support/hsm_key_derivation_distribution.md) produces the same key
+from the same master key generation, label, length and counter, whatever the owner or the distribution
+KEK. `DeriveKey` and the Re-Key of a derived key insert one row per tuple **before** the HSM derives, in a
+single atomic insert: if the row already exists the request is refused, so a tuple is derived at most
+once. A derivation that fails after the insert keeps its row: its counter is burned.
+
+| Column | Type | Description |
+| ------ | ---- | ----------- |
+| `master_uid` | `VARCHAR(255)` | UID of the master key generation (`hsm::<prefix>::<slot>::<id>`). |
+| `label_digest` | `CHAR(64)` | Hex SHA-256 of the derivation label, so the primary key stays within the MySQL index size limit. |
+| `length_bits` | `INTEGER` | Length of the derived key (128 or 256). |
+| `counter` | `BIGINT` | The 32-bit derivation counter. |
+| `keyset_base` | `VARCHAR(255)` | Keyset of the master key (UID without generation), used by Re-Key to find the highest counter. |
+
+The primary key is (`master_uid`, `label_digest`, `length_bits`, `counter`). An index on
+(`keyset_base`, `label_digest`, `length_bits`) serves the highest-counter lookup of Re-Key; the table is
+empty on upgrade, so creating it costs nothing at first start.
+
+Rows are never deleted: not by `Destroy`, not by `Destroy` with `remove`, not by any startup purge. A
+removed derived key cannot be re-derived. The master key lives in an HSM, so `master_uid` references no
+row of `objects`. The Redis-with-Findex backend keeps one key
+`derivation_reservations::<length>::<counter>::<label digest>::<master uid>` per tuple and one key
+`derivation_max_counter::<length>::<label digest>::<keyset base>` holding the highest counter, both
+written by one Lua script.
+
+**Replication.** Every instance of a cluster reads and writes the shared table, so the check holds across
+the cluster. The rows are insert-only, keyed by the tuple:
+
+- Galera: replicated synchronously; when two nodes insert the same row at once, certification lets one
+  win and the other is refused.
+- PostgreSQL with Spock (multi-region): part of the replication set created by
+  `spock.repset_add_all_tables('default', ARRAY['public'])`. On a deployment set up before this table
+  existed, add it on every node after upgrading:
+  `SELECT spock.repset_add_table('default', 'derivation_reservations');`. Replication is asynchronous:
+  during the replication lag two regions can both reserve the same tuple and derive the same key twice
+  (a duplicate of the same key, never a disclosure); the two identical rows then converge.
+- Redis-with-Findex: not a multi-region backend; in a cluster the instances share the same Redis.
+
+**Downgrade.** SAFE. An older KMS ignores this table (and the Redis keys). The NIST800-108-C derivation
+does not exist in older releases, so they cannot derive a tuple behind the table's back.
+
 ## `cluster_nodes`
 
 Stores one heartbeat per running KMS process. Each node refreshes its row every five seconds;
@@ -421,7 +467,7 @@ In a multi-region active-active deployment each region keeps its own rows: remov
 - `gcm_invocations.object_id` logically references `objects.id` (an AES key): one key has at most one counter row.
 - `objects.owner` and `read_access.userid` hold user identifiers.
   Users are authenticated identities and are **not** stored in a dedicated table.
-- `parameters` and `crypto_officer_activations` are standalone and do not reference `objects`.
+- `parameters`, `crypto_officer_activations` and `derivation_reservations` are standalone and do not reference `objects`.
 - `cluster_nodes` is a standalone, ephemeral registry; it does not reference `objects`.
 
 These relationships are managed by the application layer (`crate/server_database/`) rather than database foreign-key constraints.

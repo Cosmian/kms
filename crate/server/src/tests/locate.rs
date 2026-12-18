@@ -111,7 +111,6 @@ async fn test_locate_key_pair_and_sym_key() -> KResult<()> {
 
     // Create EC keypair (FIPS-approved curve and usage mask)
     let create = CreateKeyPair {
-        common_attributes: None,
         private_key_attributes: Some(Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::EC),
             cryptographic_length: Some(256),
@@ -124,9 +123,7 @@ async fn test_locate_key_pair_and_sym_key() -> KResult<()> {
             cryptographic_usage_mask: Some(CryptographicUsageMask::Verify),
             ..Default::default()
         }),
-        common_protection_storage_masks: None,
-        private_protection_storage_masks: None,
-        public_protection_storage_masks: None,
+        ..Default::default()
     };
     let _resp: CreateKeyPairResponse = post_2_1(&app, create).await?;
 
@@ -228,9 +225,7 @@ async fn test_locate_ekm_named_rsa_key_pair_and_aes_key() -> KResult<()> {
                 ),
                 ..Default::default()
             }),
-            common_protection_storage_masks: None,
-            private_protection_storage_masks: None,
-            public_protection_storage_masks: None,
+            ..Default::default()
         },
     )
     .await?;
@@ -281,7 +276,6 @@ async fn test_locate_filters_by_object_type_and_and_semantics() -> KResult<()> {
 
     // Create an EC key pair
     let create = CreateKeyPair {
-        common_attributes: None,
         private_key_attributes: Some(Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::EC),
             cryptographic_length: Some(256),
@@ -294,9 +288,7 @@ async fn test_locate_filters_by_object_type_and_and_semantics() -> KResult<()> {
             cryptographic_usage_mask: Some(CryptographicUsageMask::Verify),
             ..Default::default()
         }),
-        common_protection_storage_masks: None,
-        private_protection_storage_masks: None,
-        public_protection_storage_masks: None,
+        ..Default::default()
     };
 
     let create_resp: CreateKeyPairResponse = post_2_1(&app, create).await?;
@@ -309,44 +301,35 @@ async fn test_locate_filters_by_object_type_and_and_semantics() -> KResult<()> {
 
     // Locate by UniqueIdentifier: ensure it maps back to the expected ObjectType
     let locate_private = Locate {
-        maximum_items: None,
-        offset_items: None,
-        storage_status_mask: None,
-        object_group_member: None,
         attributes: Attributes {
             object_type: Some(ObjectType::PrivateKey),
             unique_identifier: Some(UniqueIdentifier::TextString(priv_id.clone())),
             ..Default::default()
         },
+        ..Default::default()
     };
     let private_hits: Vec<UniqueIdentifier> = post_2_1(&app, locate_private).await?;
     assert_eq!(private_hits.len(), 1);
 
     let locate_public = Locate {
-        maximum_items: None,
-        offset_items: None,
-        storage_status_mask: None,
-        object_group_member: None,
         attributes: Attributes {
             object_type: Some(ObjectType::PublicKey),
             unique_identifier: Some(UniqueIdentifier::TextString(pub_id.clone())),
             ..Default::default()
         },
+        ..Default::default()
     };
     let public_hits: Vec<UniqueIdentifier> = post_2_1(&app, locate_public).await?;
     assert_eq!(public_hits.len(), 1);
 
     // AND semantics: ObjectType + CryptographicAlgorithm must both match
     let locate_and_ok = Locate {
-        maximum_items: None,
-        offset_items: None,
-        storage_status_mask: None,
-        object_group_member: None,
         attributes: Attributes {
             object_type: Some(ObjectType::PrivateKey),
             cryptographic_algorithm: Some(CryptographicAlgorithm::EC),
             ..Default::default()
         },
+        ..Default::default()
     };
     let and_hits: Vec<UniqueIdentifier> = post_2_1(&app, locate_and_ok).await?;
     assert_eq!(and_hits.len(), 1);

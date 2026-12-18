@@ -48,6 +48,9 @@ pub struct HsmCapabilities {
     /// Also bounds the idle-session pool size (a pool larger than the concurrency cap
     /// can never be filled).
     pub max_concurrent_sessions: usize,
+
+    /// Key templates and trusted keys, for `hsm-bound` key distribution.
+    pub key_distribution: KeyDistributionCapabilities,
 }
 
 impl Default for HsmCapabilities {
@@ -63,6 +66,51 @@ impl Default for HsmCapabilities {
             supports_key_dates: true,
             skip_finalize_on_drop: false,
             max_concurrent_sessions: 128,
+            key_distribution: KeyDistributionCapabilities::default(),
+        }
+    }
+}
+
+/// Key-template support of a model, for `hsm-bound` key distribution (see the guarantee levels in
+/// the HSM documentation).
+#[derive(Debug, Clone)]
+pub struct KeyDistributionCapabilities {
+    /// Level-1 guarantee of `hsm-bound` key distribution: the token accepts and returns
+    /// `CKA_DERIVE_TEMPLATE` and `CKA_UNWRAP_TEMPLATE`. When `false`, the KMS refuses
+    /// NIST SP 800-108 derivation and wrapped import on this model instead of silently
+    /// degrading.
+    ///
+    /// Kryoptic (the CI token) is allowed although it cannot store them, see
+    /// [`Self::stores_key_templates`]: it only gives the KMS-side guarantee (Level 1).
+    pub supports_key_templates: bool,
+
+    /// Whether the token can store `CKA_DERIVE_TEMPLATE` and `CKA_UNWRAP_TEMPLATE`. `false`
+    /// (kryoptic-lib 1.5.2 answers `CKR_ATTRIBUTE_TYPE_INVALID` to either in any template): the
+    /// driver omits them when creating keys, and neither requires nor reads them back.
+    pub stores_key_templates: bool,
+
+    /// Level-2 (hardware) guarantee: the firmware rejects a `C_DeriveKey`/`C_UnwrapKey` template
+    /// that conflicts with `CKA_DERIVE_TEMPLATE`/`CKA_UNWRAP_TEMPLATE`, so even a compromised KMS
+    /// process cannot read a derived or unwrapped key as plaintext. `false` by default; a model
+    /// is set to `true` only once the shared enforcement test passes on real hardware.
+    pub enforces_key_templates: bool,
+
+    /// Whether the token can hold a `CKA_TRUSTED` wrapping key and enforces
+    /// `CKA_WRAP_WITH_TRUSTED`. `CKA_TRUSTED` can only be set by the Security Officer outside the
+    /// KMS. When `false` (Kryoptic: `CKA_TRUSTED` is never settable), the derived key and the
+    /// master key `CKA_DERIVE_TEMPLATE` omit `CKA_WRAP_WITH_TRUSTED` and the distribution KEK is
+    /// not required to be trusted: Level 1 only, no protection against wrapping the derived key
+    /// under a non-ceremony key.
+    pub supports_trusted_keys: bool,
+}
+
+impl Default for KeyDistributionCapabilities {
+    fn default() -> Self {
+        Self {
+            supports_key_templates: false,
+            stores_key_templates: true,
+            enforces_key_templates: false,
+            supports_trusted_keys: true,
         }
     }
 }

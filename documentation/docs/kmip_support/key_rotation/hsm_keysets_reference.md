@@ -20,9 +20,9 @@ Examples from the server tests (two-segment form): `hsm::0::kp` is rotated to `h
 
 ### Keyset name
 
-The keyset name (`x-rotate-name`) of an HSM key **must be its base UID**, so a keyset never spans two slots or two HSM instances.
+The keyset name (`Rotate Name`) of an HSM key **must be its base UID**, so a keyset never spans two slots or two HSM instances.
 
-| `x-rotate-name` value for key `hsm::softhsm2::0::my-hsm-key` | Accepted? |
+| `Rotate Name` value for key `hsm::softhsm2::0::my-hsm-key` | Accepted? |
 | --- | :---: |
 | `hsm::softhsm2::0::my-hsm-key` | ✅ |
 | `my-hsm-keyset` (bare name) | ❌ |
@@ -211,7 +211,7 @@ The `kms.keys.expiring_soon.count` metric does not count HSM keys, and `kms.keys
 | `SetAttribute ActivationDate` / `DeactivationDate` | stored in `CKA_START_DATE` / `CKA_END_DATE` at day granularity; `Feature_Not_Supported` on an HSM without date support (see [Activation and Deactivation Dates](#activation-and-deactivation-dates)) |
 | `SetAttribute RotateAutomatic` | refused, `Feature_Not_Supported`: use `RotateInterval` to arm or disarm |
 | `SetAttribute RotateOffset` | refused, `Feature_Not_Supported` |
-| `x-rotate-*` attributes in `Create` / `CreateKeyPair` | refused, `Feature_Not_Supported`; the message asks to set the rotation policy with `SetAttribute` after creation |
+| rotation attributes (`Rotate *`) in `Create` / `CreateKeyPair` | refused, `Feature_Not_Supported`; the message asks to set the rotation policy with `SetAttribute` after creation |
 
 ## Re-Key and Re-Key Key Pair
 
@@ -237,16 +237,16 @@ The `kms.keys.expiring_soon.count` metric does not count HSM keys, and `kms.keys
 | `Invalid_Object_Type` | `Re-Key` on a private or public key; `Re-Key Key Pair` on an AES key or a public key. Checked after the `Rekey` permission |
 | `Invalid_Field` | `Re-Key` of an addressed generation that is not the head (`is not the latest in its keyset`); keyset name other than the base UID; interval below one day; interval on a public key; generation counter at its maximum |
 | `Wrong_Key_Lifecycle_State` | Encrypt, Sign or MAC with a retired generation |
-| `Feature_Not_Supported` | `RotateOffset`, `RotateAutomatic`, `x-rotate-*` in Create, Re-Key `Offset`/`Attributes`/masks; bare-name Decrypt with a mode that cannot detect a wrong key |
+| `Feature_Not_Supported` | `RotateOffset`, `RotateAutomatic`, rotation attributes (`Rotate *`) in Create, Re-Key `Offset`/`Attributes`/masks; bare-name Decrypt with a mode that cannot detect a wrong key |
 | `Object_Already_Exists` | generation N+1 already exists on the slot, typically left by a rotation whose label writes did not all succeed; see [Recover from an interrupted rotation](hsm_keysets_how_to.md#recover-from-an-interrupted-rotation) |
 
 ## Differences from SQL keysets
 
 | Aspect | SQL keysets | HSM keysets |
 | --- | --- | --- |
-| Keyset metadata | `x-rotate-*` attributes in the database | `CKA_LABEL` (keyset, tags, rotation schedule) on the token; `CKA_START_DATE` / `CKA_END_DATE` hold the Activation / Deactivation Dates |
+| Keyset metadata | KMIP rotation attributes in the database | `CKA_LABEL` (keyset, tags, rotation schedule) on the token; `CKA_START_DATE` / `CKA_END_DATE` hold the Activation / Deactivation Dates |
 | Keyset name | the generation-0 UID | the generation-0 base UID `hsm::<model>::<slot>::<key_id>` |
-| Schedule | `x-rotate-interval`, `x-rotate-offset`, `x-rotate-automatic` | `RotateInterval` only, day granularity; due only with a keyset label plus a schedule in it |
+| Schedule | `Rotate Interval`, `Rotate Offset`, `Rotate Automatic` | `RotateInterval` only, day granularity; due only with a keyset label plus a schedule in it |
 | Old key after rotation | `Deactivated` (KMIP state stored) | treated as `Deactivated` for protection; where the HSM stores dates, its Deactivation Date is also set to the rotation day |
 | KMIP links | `ReplacedObjectLink` / `ReplacementObjectLink` | none |
 | Concurrent re-key | version-conditional commit, loser gets `Conflict` | no object version; see [Concurrent Re-Key and Conflicts](concurrent_rekey.md) |

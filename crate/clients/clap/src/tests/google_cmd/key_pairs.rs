@@ -48,17 +48,9 @@ async fn create_google_key_pair() -> KmsCliResult<()> {
     let action = CreateKeyPairsAction {
         user_id: "john.doe@acme.com".to_owned(),
         cse_key_id: cse_key_id.to_string(),
-        issuer_private_key_id: None,
         subject_name: "CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US".to_owned(),
-        rsa_private_key_id: None,
-        sensitive: false,
-        wrapping_key_id: None,
-        leaf_certificate_extensions: None,
-        leaf_certificate_id: None,
-        leaf_certificate_pkcs12_file: None,
-        leaf_certificate_pkcs12_password: None,
-        number_of_days: 365,
         dry_run: true,
+        ..Default::default()
     };
     action.run(ctx.get_owner_client()).await.unwrap_err();
 
@@ -130,17 +122,12 @@ async fn create_google_key_pair_and_sign_with_private_key() -> KmsCliResult<()> 
         cse_key_id: "google_cse".to_owned(),
         issuer_private_key_id: Some(issuer_private_key_id.clone()),
         subject_name: "CN=Marta Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US".to_owned(),
-        rsa_private_key_id: None,
-        sensitive: false,
-        wrapping_key_id: None,
         leaf_certificate_extensions: Some(PathBuf::from(
             "../../../test_data/certificates/openssl/ext_leaf.cnf",
         )),
-        leaf_certificate_id: None,
-        leaf_certificate_pkcs12_file: None,
-        leaf_certificate_pkcs12_password: None,
         number_of_days: 10,
         dry_run: true,
+        ..Default::default()
     };
     let cert_id = action.run(ctx.get_owner_client()).await?;
     info!("Created certificate ID: {cert_id}");
@@ -283,17 +270,11 @@ async fn extension_action(
         cse_key_id: cse_key_id.to_string(),
         issuer_private_key_id: Some(issuer_private_key_id),
         subject_name: "CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US".to_owned(),
-        rsa_private_key_id: None,
-        sensitive: false,
-        wrapping_key_id: None,
         leaf_certificate_extensions: Some(PathBuf::from(
             "../../../test_data/certificates/openssl/ext_leaf.cnf",
         )),
-        leaf_certificate_id: None,
-        leaf_certificate_pkcs12_file: None,
-        leaf_certificate_pkcs12_password: None,
-        number_of_days: 365,
         dry_run,
+        ..Default::default()
     }
 }
 

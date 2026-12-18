@@ -138,6 +138,44 @@ pub(crate) fn check_extractable_and_sensitive(
     Ok(())
 }
 
+/// An `hsm-bound` object (an HSM-derived key wrapped under a distribution KEK) leaves the KMS
+/// only as stored: that wrapped file is the distribution artifact. Opening or re-wrapping it
+/// would put its plaintext in KMS memory.
+fn check_hsm_bound(owm: &ObjectWithMetadata, request: &Export, vendor_id: &str) -> KResult<()> {
+    if owm.attributes().is_hsm_bound(vendor_id)
+        && (request.key_wrapping_specification.is_some()
+            || request.key_wrap_type == Some(KeyWrapType::NotWrapped))
+    {
+        return Err(KmsError::NotSupported(format!(
+            "object {} is hsm-bound: it cannot be exported unwrapped or re-wrapped, only as \
+             stored; it can only be unwrapped inside an HSM (Import with an hsm:: unique \
+             identifier)",
+            owm.id()
+        )));
+    }
+    Ok(())
+}
+
+/// The `hsm-bound` marker is client-settable on Import/Register/Create, so it exempts an object
+/// from the extractable check only when the object is stored wrapped under a distribution KEK,
+/// which no KMS path can open. Fails closed: an unreadable KEK template means no exemption.
+async fn is_distribution_artifact(kms: &KMS, owm: &ObjectWithMetadata) -> bool {
+    if !owm.attributes().is_hsm_bound(kms.vendor_id()) {
+        return false;
+    }
+    let Some(kek_uid) = owm.object().wrapping_key_uid() else {
+        return false;
+    };
+    let ObjectHandle::Hsm { prefix, .. } = ObjectHandle::from(kek_uid.as_str()) else {
+        return false;
+    };
+    let oracles = kms.crypto_oracles.read().await;
+    match oracles.get(prefix) {
+        Some(oracle) => oracle.is_distribution_kek(&kek_uid).await.unwrap_or(false),
+        None => false,
+    }
+}
+
 /// Export an object
 ///
 /// This function is used by the KMIP Export and Get operations
@@ -179,7 +217,13 @@ pub(crate) async fn export_get_with_protocol_version(
     // Log basic object metadata before any processing
     trace!(target: "kmip", "retrieved object uid={} type={:?} state={:?} key_fmt={:?}",
         owm.id(), owm.object().object_type(), owm.state(), owm.object().key_block().ok().map(|kb| kb.key_format_type));
-    check_extractable_and_sensitive(&owm, &request.key_wrapping_specification, false)?;
+    check_hsm_bound(&owm, &request, kms.vendor_id())?;
+    // An `hsm-bound` key is Sensitive and not Extractable (its plaintext never leaves the HSM), yet
+    // its stored, KEK-wrapped file is the distribution artifact: `check_hsm_bound` restricted the
+    // request to that file.
+    if !is_distribution_artifact(kms, &owm).await {
+        check_extractable_and_sensitive(&owm, &request.key_wrapping_specification, false)?;
+    }
 
     // Revoked (Deactivated / Compromised) objects must NOT be accessible via Get (without
     // allow_revoked). The client uses Export with allow_revoked=true when retrieval of a revoked
@@ -1187,6 +1231,8 @@ async fn unwrap_if_requested(
     if key_wrap_type.is_none()
         && let Some(defaults) = &kms.params.default_unwrap_types
         && defaults.contains(&object_type)
+        // An hsm-bound object can only be unwrapped inside an HSM: the default never applies.
+        && !object_with_metadata.attributes().is_hsm_bound(kms.vendor_id())
     {
         key_wrap_type = Some(KeyWrapType::NotWrapped);
         debug!("Setting key_wrap_type to NotWrapped due to default_unwrap_types");
@@ -2303,9 +2349,7 @@ mod pgp_export_tests {
         Get {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
             key_wrapping_specification,
-            key_compression_type: None,
-            key_format_type: None,
-            key_wrap_type: None,
+            ..Default::default()
         }
     }
 

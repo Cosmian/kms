@@ -86,6 +86,35 @@ struct CrlRecord {
 static RESERVE_GCM_INVOCATIONS_SCRIPT: LazyLock<Script> =
     LazyLock::new(|| Script::new(RESERVE_GCM_INVOCATIONS_LUA));
 
+/// Reserve a NIST800-108-C derivation tuple (`KEYS[1]`, set once, never deleted) and raise the
+/// highest counter of its keyset, label and length (`KEYS[2]`) to `ARGV[1]`, atomically.
+/// Returns 1 when reserved, 0 when the tuple was already reserved.
+const RESERVE_DERIVATION_LUA: &str = "
+if not redis.call('SET', KEYS[1], '1', 'NX') then return 0 end
+local max = tonumber(redis.call('GET', KEYS[2]) or '-1')
+if tonumber(ARGV[1]) > max then redis.call('SET', KEYS[2], ARGV[1]) end
+return 1
+";
+
+static RESERVE_DERIVATION_SCRIPT: LazyLock<Script> =
+    LazyLock::new(|| Script::new(RESERVE_DERIVATION_LUA));
+
+/// `derivation_reservations::<length>::<counter>::<label digest>::<master uid>`: the fixed-shape
+/// parts first, so the free-form UID (which holds `::`) cannot make two keys collide.
+fn derivation_reservation_key(
+    master_uid: &str,
+    label_digest: &str,
+    length_bits: u32,
+    counter: u32,
+) -> String {
+    format!("derivation_reservations::{length_bits}::{counter}::{label_digest}::{master_uid}")
+}
+
+/// `derivation_max_counter::<length>::<label digest>::<keyset base>`.
+fn derivation_max_counter_key(keyset_base: &str, label_digest: &str, length_bits: u32) -> String {
+    format!("derivation_max_counter::{length_bits}::{label_digest}::{keyset_base}")
+}
+
 const GCM_INVOCATIONS_KEY_PREFIX: &str = "gcm_invocations::";
 
 fn gcm_invocations_key(uid: &str) -> String {
@@ -1738,6 +1767,54 @@ impl ObjectsStore for RedisWithFindex {
             .await
             .map_err(|e| {
                 InterfaceError::Default(format!("Failed to delete AES-GCM invocations: {e}"))
+            })
+    }
+
+    async fn reserve_derivation(
+        &self,
+        master_uid: &str,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+        counter: u32,
+    ) -> InterfaceResult<bool> {
+        RESERVE_DERIVATION_SCRIPT
+            .key(derivation_reservation_key(
+                master_uid,
+                label_digest,
+                length_bits,
+                counter,
+            ))
+            .key(derivation_max_counter_key(
+                keyset_base,
+                label_digest,
+                length_bits,
+            ))
+            .arg(counter)
+            .invoke_async::<u8>(&mut self.mgr.clone())
+            .await
+            .map(|reserved| reserved == 1)
+            .map_err(|e| {
+                InterfaceError::Default(format!("Failed to reserve a key derivation: {e}"))
+            })
+    }
+
+    async fn max_derivation_counter(
+        &self,
+        keyset_base: &str,
+        label_digest: &str,
+        length_bits: u32,
+    ) -> InterfaceResult<Option<u32>> {
+        redis::cmd("GET")
+            .arg(derivation_max_counter_key(
+                keyset_base,
+                label_digest,
+                length_bits,
+            ))
+            .query_async::<Option<u32>>(&mut self.mgr.clone())
+            .await
+            .map_err(|e| {
+                InterfaceError::Default(format!("Failed to read the key derivation counter: {e}"))
             })
     }
 
