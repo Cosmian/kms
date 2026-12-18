@@ -290,6 +290,21 @@ pub(crate) fn criteria(
             name: entry.name,
         });
     }
+    // An attribute present with no value in it (an empty structure) would add no criterion and
+    // match every object; an empty list is no filter.
+    if let Value::Object(map) = serde_json::to_value(&filter)? {
+        let empty = map.iter().find(|(key, value)| {
+            !SKIPPED_KEYS.contains(&key.as_str())
+                && !LOCATE_DATE_ATTRIBUTES.contains(&key.as_str())
+                && !matches!(value, Value::Array(items) if items.is_empty())
+                && !groups.keys().any(|(top, _)| top == *key)
+        });
+        if let Some((key, _)) = empty {
+            return Err(DbError::InvalidRequest(format!(
+                "Locate cannot filter on an empty {key}"
+            )));
+        }
+    }
     criteria.extend(groups.into_values().map(|leaves| Criterion { leaves }));
 
     // A rotate name is persisted as a flat text; any other type is never stored.
@@ -631,6 +646,33 @@ mod tests {
         criteria(&filter(20, MAX_LOCATE_LEAVES - 20), "cosmian", &[]).unwrap();
         let err = criteria(&filter(20, MAX_LOCATE_LEAVES - 19), "cosmian", &[]).unwrap_err();
         assert!(matches!(err, DbError::InvalidRequest(_)), "{err}");
+    }
+
+    /// An attribute sent with no value in it (an empty structure) would add no criterion and
+    /// match every object: it is refused (KMIP 2.1 §6.1.28, #1680). An empty list is no filter.
+    #[test]
+    fn an_attribute_without_value_is_refused() {
+        use cosmian_kmip::ttlv::{TTLV, TTLValue, from_ttlv};
+        let empty = |tag: &'static str| TTLV {
+            tag: "Attributes".into(),
+            value: TTLValue::Structure(vec![TTLV {
+                tag: tag.into(),
+                value: TTLValue::Structure(vec![]),
+            }]),
+        };
+        for tag in ["CryptographicParameters", "CryptographicDomainParameters"] {
+            let filter: Attributes = from_ttlv(&empty(tag)).unwrap();
+            assert_ne!(filter, Attributes::default(), "{tag} is decoded");
+            assert!(
+                matches!(criteria(&filter, "cosmian", &[]), Err(DbError::InvalidRequest(msg)) if msg.contains(tag)),
+                "an empty {tag} must be refused"
+            );
+        }
+        let filter = Attributes {
+            name: Some(vec![]),
+            ..Attributes::default()
+        };
+        assert_eq!(criteria(&filter, "cosmian", &[]).unwrap().len(), 0);
     }
 
     /// A subject CN is the one field set; the 23 other fields of `CertificateAttributes` are empty
