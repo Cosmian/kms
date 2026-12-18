@@ -121,6 +121,7 @@ jobs:
             for crate in "${crates[@]}"; do
               read -r name version <<<"${crate}"
               # crates.io answers 403 without a User-Agent; any status but 200/404 stops the job.
+              # https://crates.io/data-access caps the API at 1 request per second.
               status=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' \
                 -A 'Cosmian KMS release (github.com/Cosmian/kms)' \
                 "https://crates.io/api/v1/crates/${name}/${version}")
@@ -129,7 +130,7 @@ jobs:
                 404) ;;
                 *) echo "::error::crates.io answered HTTP ${status} for ${name}@${version}"; exit 1 ;;
               esac
-              sleep 0.2
+              sleep 1
             done
             if [ "${#excludes[@]}" -eq $((2 * ${#crates[@]})) ]; then
               echo "Every workspace crate is on crates.io"
