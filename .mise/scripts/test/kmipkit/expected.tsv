@@ -511,10 +511,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Managed objects	Secret Data	FLEX
 2.0 TTLV/TLS	Managed objects	Opaque Object	OK
 2.0 TTLV/HTTPS	Managed objects	Opaque Object	OK
-2.0 JSON/HTTPS	Managed objects	Opaque Object	FLEX
+2.0 JSON/HTTPS	Managed objects	Opaque Object	OK
 2.1 TTLV/TLS	Managed objects	Opaque Object	OK
 2.1 TTLV/HTTPS	Managed objects	Opaque Object	OK
-2.1 JSON/HTTPS	Managed objects	Opaque Object	FLEX
+2.1 JSON/HTTPS	Managed objects	Opaque Object	OK
 2.0 TTLV/TLS	Managed objects	PGP Key	OK
 2.0 TTLV/HTTPS	Managed objects	PGP Key	OK
 2.0 JSON/HTTPS	Managed objects	PGP Key	FLEX
@@ -979,10 +979,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	HMAC-SHA3-512	FLEX
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	3DES-168	OK
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	3DES-168	OK
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	3DES-168	FAIL
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	3DES-168	FLEX
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	3DES-168	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	3DES-168	OK
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	3DES-168	FAIL
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	3DES-168	FLEX
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	Camellia-256	FAIL
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	Camellia-256	FAIL
 2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	Camellia-256	FAIL
@@ -1603,10 +1603,10 @@ configuration	table	row	expected
 2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-OAEP	FLEX
 2.0 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	OK
 2.0 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	OK
-2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	FAIL
+2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	FLEX
 2.1 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	OK
 2.1 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	OK
-2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	FAIL
+2.1 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA PKCS#1 v1.5	FLEX
 2.0 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-AES Key Wrap (CKM_RSA_AES_KEY_WRAP)	OK
 2.0 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-AES Key Wrap (CKM_RSA_AES_KEY_WRAP)	OK
 2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	RSA-AES Key Wrap (CKM_RSA_AES_KEY_WRAP)	FLEX
