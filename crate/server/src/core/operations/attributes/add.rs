@@ -100,7 +100,7 @@ pub(crate) async fn add_attribute(
     check_deactivation_date_state("AddAttribute", &request.new_attribute, owm.state())?;
     let validity_attribute = validity_date_attribute(&request.new_attribute);
     let (id, mut object, mut attributes) = owm.into_parts();
-    let iv_length_pin = chacha20_iv_length_pin(&attributes);
+    let iv_length_pin = chacha20_iv_length_pin(&object, &attributes);
     // Check if the attribute is allowed to be set
     with_common_simple_attributes! {
         match_add_attribute! { request.new_attribute, attributes, }
@@ -197,7 +197,7 @@ pub(crate) async fn add_attribute(
         }
     }
 
-    check_chacha20_iv_length_unchanged(iv_length_pin, &attributes)?;
+    check_chacha20_iv_length_unchanged(iv_length_pin, &object, &attributes)?;
     // update the last change date
     attributes.last_change_date = Some(time_normalize()?);
 

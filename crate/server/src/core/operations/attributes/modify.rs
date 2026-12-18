@@ -218,7 +218,7 @@ pub(crate) async fn modify_attribute(
 
     let validity_attribute = validity_date_attribute(&request.new_attribute);
     let (id, mut object, mut attributes) = Arc::unwrap_or_clone(owm).into_parts();
-    let iv_length_pin = chacha20_iv_length_pin(&attributes);
+    let iv_length_pin = chacha20_iv_length_pin(&object, &attributes);
     check_modify_target(
         &attributes,
         &request.new_attribute,
@@ -284,7 +284,7 @@ pub(crate) async fn modify_attribute(
             }
         }
     }
-    check_chacha20_iv_length_unchanged(iv_length_pin, &attributes)?;
+    check_chacha20_iv_length_unchanged(iv_length_pin, &object, &attributes)?;
     attributes.last_change_date = Some(time_normalize()?);
 
     // Write modified attributes back into the embedded key-block attributes for key objects.

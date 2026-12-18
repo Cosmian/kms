@@ -52,7 +52,9 @@ IV and tag rules:
   (SP 800-38D §8.3); decryption is not affected. See the [`gcm_invocations` table](../configuration/database/tables.md#gcm_invocations).
 - Pure ChaCha20 (non-FIPS builds only) takes an 8-byte nonce (the original variant used by the KMIP test vectors) or
   a 12-byte nonce (RFC 8439 §2.4); the block counter starts at 0 and one nonce encrypts at most 2^32 blocks of
-  64 bytes. Other nonce lengths fail with `Invalid Field`. Encrypt and Decrypt apply the same rules:
+  64 bytes. Other nonce lengths fail with `Invalid Field`. It needs a key whose Cryptographic Algorithm is ChaCha20
+  (or, for a legacy key, unset); any other key fails with `Bad Cryptographic Parameters` ("ChaCha20 requires a
+  ChaCha20 key"). Encrypt and Decrypt apply the same rules:
     - The key's stored `IV Length` (in its Cryptographic Parameters) pins the nonce: `64` accepts only 8-byte nonces,
     `96` only 12-byte nonces, and any other value fails with `Invalid Field`. The pin (or its absence) is fixed when
     the key is created, registered or imported: an Add, Set, Modify or Delete Attribute that would change it fails

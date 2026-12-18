@@ -407,7 +407,11 @@ pub(crate) async fn delete_attribute(
             "DeleteAttribute: the attribute is not set on the object".to_owned(),
         ));
     }
-    check_chacha20_iv_length_unchanged(chacha20_iv_length_pin(&attributes_before), &attributes)?;
+    check_chacha20_iv_length_unchanged(
+        chacha20_iv_length_pin(&object, &attributes_before),
+        &object,
+        &attributes,
+    )?;
     if !removed_user_tags.is_empty() && removed_attribute.is_none() {
         let mut sorted: Vec<String> = removed_user_tags.into_iter().collect();
         sorted.sort_unstable();

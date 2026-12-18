@@ -207,7 +207,7 @@ pub(crate) async fn set_attribute(
 
     let validity_attribute = validity_date_attribute(&request.new_attribute);
     let (id, mut object, mut attributes) = owm.into_parts();
-    let iv_length_pin = chacha20_iv_length_pin(&attributes);
+    let iv_length_pin = chacha20_iv_length_pin(&object, &attributes);
     // Check if the attribute is allowed to be set
     with_common_simple_attributes! {
         match_set_attribute! { "SetAttribute", request.new_attribute, attributes, }
@@ -269,7 +269,7 @@ pub(crate) async fn set_attribute(
         }
     }
 
-    check_chacha20_iv_length_unchanged(iv_length_pin, &attributes)?;
+    check_chacha20_iv_length_unchanged(iv_length_pin, &object, &attributes)?;
     attributes.last_change_date = Some(time_normalize()?);
 
     // For SQL keys: initialise keyset metadata when rotate_name is first set.

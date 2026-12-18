@@ -43,8 +43,8 @@ use zeroize::Zeroizing;
 
 use super::{
     encrypt::{
-        chacha20_nonce_length, ensure_multi_part_cipher, openssl_padding, padding_method,
-        tag_length,
+        chacha20_key_parameters, chacha20_nonce_length, ensure_multi_part_cipher, openssl_padding,
+        padding_method, tag_length,
     },
     pgp_ops,
 };
@@ -371,10 +371,15 @@ fn decrypt_bulk(
 
         KeyFormatType::TransparentSymmetricKey | KeyFormatType::Raw => {
             let (key_bytes, sym_cipher) = get_aead_and_key(owm, request)?;
+            let chacha20_pin = if sym_cipher.is_chacha20() {
+                chacha20_key_parameters(owm.object(), owm.attributes())?
+            } else {
+                None
+            };
             let nonce_size = if sym_cipher.is_chacha20() {
                 chacha20_nonce_length(
                     request.cryptographic_parameters.as_ref(),
-                    owm.attributes().cryptographic_parameters.as_ref(),
+                    chacha20_pin,
                     None,
                 )?
             } else {
@@ -395,7 +400,7 @@ fn decrypt_bulk(
                 if sym_cipher.is_chacha20() {
                     chacha20_nonce_length(
                         request.cryptographic_parameters.as_ref(),
-                        owm.attributes().cryptographic_parameters.as_ref(),
+                        chacha20_pin,
                         Some(nonce),
                     )?;
                 }
@@ -645,7 +650,11 @@ fn decrypt_single_with_symmetric_key(
     );
     let provided = request.i_v_counter_nonce.as_deref().map(Vec::as_slice);
     let nonce_storage = if aead.is_chacha20() {
-        chacha20_decryption_nonce(req_cp, stored_cp, provided)?
+        chacha20_decryption_nonce(
+            req_cp,
+            chacha20_key_parameters(owm.object(), owm.attributes())?,
+            provided,
+        )?
     } else {
         decryption_nonce(provided, aead)?
     };
