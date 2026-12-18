@@ -5,6 +5,13 @@
         "deactivationDate": "Deactivation Date",
         "deactivationDateHelp": "Optional. Once this date has passed, the object is Deactivated and can no longer protect data."
     },
+    "vendorAttributes": {
+        "label": "Custom Attributes",
+        "help": "Optional. One per entry, as VENDOR:NAME=[TYPE:]VALUE; TYPE is text, integer, long-integer, big-integer, bytes, boolean, date-time (Unix seconds), interval or date-time-extended; without TYPE the value is hex bytes. The object is created with all of them.",
+        "placeholder": "e.g. acme:dept=text:finance",
+        "setLabel": "Additional Custom Attributes",
+        "setHelp": "Optional. More custom attributes to set on the object in the same submission, one per entry, as VENDOR:NAME=[TYPE:]VALUE (same syntax as Locate)."
+    },
     "attribute": {
         "activation_date": "Activation Date",
         "deactivation_date": "Deactivation Date",
@@ -74,7 +81,12 @@
         "submit": "Set Attribute",
         "success": "Attribute has been set for {{id}}",
         "missingObjectId": "Missing object identifier.",
-        "missingAttribute": "Missing attribute."
+        "missingAttribute": "Missing attribute.",
+        "vendorAttribute": "Custom (Vendor) Attribute",
+        "vendorIdentification": "Vendor Identification",
+        "vendorAttributeName": "Attribute Name",
+        "vendorAttributeType": "Value Type",
+        "vendorAttributeValueHelp": "Value in the chosen type: hex for bytes, Unix seconds for date-time"
     },
     "form": {
         "objectIdentification": "Object Identification",

@@ -75,6 +75,8 @@ interface LocateFormData {
     publicKeyId?: string;
     privateKeyId?: string;
     certificateId?: string;
+    vendorAttributes?: string[];
+    dateRanges?: string[];
     state?: string;
 }
 
@@ -285,6 +287,8 @@ const LocateForm: React.FC = () => {
             public_key_id: values.publicKeyId,
             private_key_id: values.privateKeyId,
             certificate_id: values.certificateId,
+            vendor_attributes: values.vendorAttributes,
+            date_ranges: values.dateRanges,
         });
         const respStr = await sendKmipRequest(req, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
         if (!respStr) return [];
@@ -336,7 +340,9 @@ const LocateForm: React.FC = () => {
                         objectType ||
                         values.publicKeyId ||
                         values.privateKeyId ||
-                        values.certificateId,
+                        values.certificateId ||
+                        values.vendorAttributes?.length ||
+                        values.dateRanges?.length,
                     );
 
                     // Always run KMIP Locate to capture HSM keys that may not appear in /access/owned
@@ -475,6 +481,8 @@ const LocateForm: React.FC = () => {
                     values.publicKeyId ||
                     values.privateKeyId ||
                     values.certificateId ||
+                    values.vendorAttributes?.length ||
+                    values.dateRanges?.length ||
                     stateVal
                 );
                 if (noCriteria) {
@@ -498,6 +506,8 @@ const LocateForm: React.FC = () => {
                             public_key_id: values.publicKeyId,
                             private_key_id: values.privateKeyId,
                             certificate_id: values.certificateId,
+                            vendor_attributes: values.vendorAttributes,
+                            date_ranges: values.dateRanges,
                         });
                         const fallbackStr = await sendKmipRequest(fallbackReq, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
                         if (fallbackStr) {
@@ -765,6 +775,22 @@ const LocateForm: React.FC = () => {
                             <Col xs={24} sm={12} md={12} lg={8} xl={8}>
                                 <Form.Item name="certificateId" label={t("certificateId")} help={t("certificateIdHelp")}>
                                     <Input placeholder={t("enterCertificateId")} />
+                                </Form.Item>
+                            </Col>
+                        </Row>
+                    </Card>
+
+                    <Card>
+                        <h3 className="text-m font-bold mb-4">{t("attributeFilters")}</h3>
+                        <Row gutter={[16, 16]}>
+                            <Col xs={24} md={12}>
+                                <Form.Item name="vendorAttributes" label={t("vendorAttributes")} help={t("vendorAttributesHelp")}>
+                                    <Select mode="tags" placeholder={t("enterVendorAttributes")} open={false} suffixIcon={null} />
+                                </Form.Item>
+                            </Col>
+                            <Col xs={24} md={12}>
+                                <Form.Item name="dateRanges" label={t("dateRanges")} help={t("dateRangesHelp")}>
+                                    <Select mode="tags" placeholder={t("enterDateRanges")} open={false} suffixIcon={null} />
                                 </Form.Item>
                             </Col>
                         </Row>

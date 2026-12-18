@@ -298,13 +298,14 @@ graph LR
     G --> H[Verify table rendering]
 ```
 
-Covers six groups of locate filters:
+Covers seven groups of locate filters:
 
 - **Basic**: filter by ObjectType (SymmetricKey), by State (Active), by tag
 - **Algorithm**: locate by AES, RSA, or EC (EC keys are stored as EC by `build_algorithm`)
 - **Cryptographic length**: locate by exact bit-length (256, 2048)
 - **Key format type**: locate by Raw, PKCS8, etc.
 - **Linked object IDs**: locate by private→public key link
+- **Attributes and date ranges**: locate by an `InitialDate` range, by a custom attribute nobody carries, and the errors shown for an unknown custom attribute type and a malformed range
 - **Combined**: ObjectType + algorithm + length simultaneously
 - **Table rendering**: columns (UID, Type, Key Format Type, State, Algorithm, Length) render correctly; UID links navigate to detail pages
 
@@ -723,6 +724,10 @@ Covers:
 
 - Navigation to get/set/modify/delete attribute pages
 - `child_id` link: set+delete; set+modify
+- Typed custom (vendor) attribute: set as text, then locate with `VENDOR:NAME=text:VALUE`
+- Custom attribute value not fitting its type (`abc`, `2147483648` as integer) is rejected; `2147483647` is stored as Integer and not found as long-integer
+- Several custom attributes at creation: a sym key form with two attributes is found by both and by neither when one value differs; both keys of an RSA key pair carry the attribute; a malformed one is rejected
+- Several custom attributes in one Attribute Set submission (the selected attribute plus extra `VENDOR:NAME=[TYPE:]VALUE` entries)
 - Name attribute (KMIP standard, issue #746): set; set → get (not hex); set → modify → delete
 - `key_usage`: set → delete
 - Multiple link attributes on one key

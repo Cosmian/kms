@@ -15,7 +15,10 @@ use cosmian_kmip::{
     kmip_2_1::{
         extra::{
             VENDOR_ATTR_HSM_LABEL,
-            tagging::{SYSTEM_TAG_PRIVATE_KEY, SYSTEM_TAG_PUBLIC_KEY, SYSTEM_TAG_SYMMETRIC_KEY},
+            tagging::{
+                SYSTEM_TAG_PRIVATE_KEY, SYSTEM_TAG_PUBLIC_KEY, SYSTEM_TAG_SYMMETRIC_KEY,
+                VENDOR_ATTR_TAG,
+            },
         },
         kmip_attributes::Attributes,
         kmip_data_structures::{KeyBlock, KeyMaterial as KmipKeyMaterial, KeyValue},
@@ -233,6 +236,12 @@ impl HsmStore {
             options.limit.unwrap_or(usize::MAX)
         };
         if limit == 0 {
+            return Ok(uids);
+        }
+        // The HSM keeps no Date attributes besides its validity dates: answering without the
+        // range would return keys outside it.
+        if !options.date_ranges.is_empty() {
+            debug!("Unsupported attribute for HSMs: date ranges");
             return Ok(uids);
         }
         let mut search_attributes = researched_attributes.cloned().unwrap_or_else(|| {
@@ -2073,7 +2082,7 @@ fn build_find_attributes(meta: &Option<KeyMetadata>, filter: HsmObjectFilter) ->
 }
 
 fn check_basic_compatibility(
-    _vendor_id: &str,
+    vendor_id: &str,
     researched_attributes: &Attributes,
     state: Option<State>,
 ) -> InterfaceResult<()> {
@@ -2089,6 +2098,18 @@ fn check_basic_compatibility(
     if researched_attributes.link.is_some() {
         return Err(InterfaceError::Default(
             "Unsupported attribute for HSMs: link".to_owned(),
+        ));
+    }
+
+    // Tags are served from the HSM key metadata; any other Vendor Attribute is not stored there.
+    if researched_attributes
+        .vendor_attributes
+        .iter()
+        .flatten()
+        .any(|va| !(va.vendor_identification == vendor_id && va.attribute_name == VENDOR_ATTR_TAG))
+    {
+        return Err(InterfaceError::Default(
+            "Unsupported attribute for HSMs: vendor_attributes".to_owned(),
         ));
     }
 
@@ -3124,6 +3145,47 @@ mod tests {
             matches!(result, Err(InterfaceError::Default(ref msg)) if msg.contains("name")),
             "Expected name attribute to be rejected for HSM, got: {result:?}"
         );
+    }
+
+    #[test]
+    fn test_vendor_attribute_filter_rejected_for_hsm() {
+        let mut attrs = Attributes::default();
+        attrs.add_vendor_attribute(cosmian_kmip::kmip_2_1::kmip_types::VendorAttribute {
+            vendor_identification: "acme".to_owned(),
+            attribute_name: "department".to_owned(),
+            attribute_value: VendorAttributeValue::TextString("finance".to_owned()),
+        });
+        let result = check_basic_compatibility("cosmian", &attrs, None);
+        assert!(
+            matches!(result, Err(InterfaceError::Default(ref msg)) if msg.contains("vendor_attributes")),
+            "Expected vendor attributes to be rejected for HSM, got: {result:?}"
+        );
+    }
+
+    /// A date range cannot be honoured: the HSM is not even queried (the mock has no
+    /// expectation, so any call would fail the test) and nothing matches.
+    #[tokio::test]
+    async fn test_date_range_filter_returns_nothing_for_hsm() {
+        use cosmian_kmip::kmip_2_1::kmip_operations::LocateDateRange;
+        let store = HsmStore::new(
+            Arc::new(MockHsm::new()),
+            &["admin".to_owned()],
+            "cosmian",
+            "hsm",
+        );
+        let options = FindOptions {
+            date_ranges: vec![LocateDateRange {
+                attribute_name: "ActivationDate".to_owned(),
+                start: time::OffsetDateTime::UNIX_EPOCH,
+                end: time::OffsetDateTime::UNIX_EPOCH,
+            }],
+            ..FindOptions::default()
+        };
+        let found = store
+            .find_matching(None, None, "cosmian", &options)
+            .await
+            .expect("find_matching");
+        assert_eq!(found.len(), 0);
     }
 
     /// Locate with no Name filter should be compatible (basic `SymmetricKey` search).

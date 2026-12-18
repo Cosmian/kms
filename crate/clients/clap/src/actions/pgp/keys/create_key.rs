@@ -6,7 +6,10 @@ use cosmian_kmip::kmip_2_1::{
 use cosmian_kms_client::KmsClient;
 
 use crate::{
-    actions::{console, shared::ValidityDateArgs},
+    actions::{
+        console,
+        shared::{ValidityDateArgs, VendorAttributeArgs},
+    },
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
@@ -60,6 +63,10 @@ pub struct CreatePgpKeyAction {
     /// Optional activation and deactivation dates of the new key.
     #[clap(flatten)]
     pub validity_dates: ValidityDateArgs,
+
+    /// Optional custom (vendor) attributes of the new object.
+    #[clap(flatten)]
+    pub vendor_attributes: VendorAttributeArgs,
 }
 
 impl CreatePgpKeyAction {
@@ -96,6 +103,7 @@ impl CreatePgpKeyAction {
             },
         )?;
         self.validity_dates.apply(&mut create_request.attributes)?;
+        self.vendor_attributes.apply(&mut create_request.attributes);
 
         let response = kms_rest_client
             .create(create_request)

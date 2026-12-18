@@ -5,6 +5,13 @@
         "deactivationDate": "停用日期",
         "deactivationDateHelp": "可选。该日期过后，对象将变为已停用（Deactivated）状态，不再能保护数据。"
     },
+    "vendorAttributes": {
+        "label": "自定义属性",
+        "help": "可选。每项一个，格式为 供应商:名称=[类型:]值；类型为 text、integer、long-integer、big-integer、bytes、boolean、date-time（Unix 秒）、interval 或 date-time-extended；省略类型时，值为十六进制字节。创建对象时一并写入全部属性。",
+        "placeholder": "例如 acme:dept=text:finance",
+        "setLabel": "更多自定义属性",
+        "setHelp": "可选。在同一次提交中为对象设置更多自定义属性，每项一个，格式为 供应商:名称=[类型:]值（与定位相同的语法）。"
+    },
     "attribute": {
         "activation_date": "激活日期",
         "deactivation_date": "停用日期",
@@ -74,7 +81,12 @@
         "submit": "设置属性",
         "success": "已为 {{id}} 设置属性",
         "missingObjectId": "缺少对象标识符。",
-        "missingAttribute": "缺少属性。"
+        "missingAttribute": "缺少属性。",
+        "vendorAttribute": "自定义（供应商）属性",
+        "vendorIdentification": "供应商标识",
+        "vendorAttributeName": "属性名称",
+        "vendorAttributeType": "值类型",
+        "vendorAttributeValueHelp": "所选类型的值：bytes 为十六进制，date-time 为 Unix 秒"
     },
     "form": {
         "objectIdentification": "对象标识",

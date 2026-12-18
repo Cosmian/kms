@@ -8,6 +8,7 @@ import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import type { Dayjs } from "dayjs";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
+import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
 
 interface SymKeyCreateFormData extends RotationPolicyValues {
@@ -145,6 +146,7 @@ const SymKeyCreateForm: React.FC = () => {
                             <Checkbox>{t("symKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
                         <ValidityDateFields />
+                        <VendorAttributeFields />
 
                         <RotationPolicyFields i18nPrefix="symKeysCreate" testIdPrefix="sym" />
                     </Card>

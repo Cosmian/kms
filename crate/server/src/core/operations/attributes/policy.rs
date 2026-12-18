@@ -173,15 +173,17 @@ pub(crate) fn single_valued(message: &str) -> KmsError {
     KmsError::Kmip21Error(ErrorReason::Attribute_Single_Valued, message.to_owned())
 }
 
-/// Whether a custom attribute is server-owned: KMIP 1.x `y-` names (KMIP 2.1 §4.46), the
-/// Cosmian split-key bookkeeping that `JoinSplitKey` trusts, and the HSM key distribution
-/// markers (see [`is_hsm_distribution_attribute`]). The ceremony marker
+/// Whether a custom attribute is server-owned: KMIP 1.x `y-` names (KMIP 2.1 §4.46), Vendor
+/// Identification `y` (KMIP 2.1 §4.60: server-created, never client-written), the Cosmian
+/// split-key bookkeeping that `JoinSplitKey` trusts, and the HSM key distribution markers (see
+/// [`is_hsm_distribution_attribute`]). The ceremony marker
 /// (`x-cosmian-crypto-officer-ceremony`) stays client-settable: the CLI `--ceremony` flag sets it.
 pub(crate) fn is_server_vendor_attribute(
     vendor_identification: &str,
     attribute_name: &str,
 ) -> bool {
     (vendor_identification == "KMIP1" && attribute_name.starts_with("y-"))
+        || vendor_identification == "y"
         || (vendor_identification == VENDOR_ID_COSMIAN
             && matches!(
                 attribute_name,
@@ -507,6 +509,13 @@ mod tests {
             State::Deactivated,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn vendor_identification_y_is_server_owned() {
+        assert!(is_server_vendor_attribute("y", "anything"));
+        assert!(!is_server_vendor_attribute("x", "anything"));
+        assert!(!is_server_vendor_attribute("acme", "y"));
     }
 
     #[test]

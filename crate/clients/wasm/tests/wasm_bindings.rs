@@ -140,10 +140,12 @@ fn test_locate_ttlv_request() {
             public_key_id: None,
             private_key_id: None,
             certificate_id: None,
+            vendor_attributes: vec!["acme:env=text:prod".to_owned()],
+            date_ranges: Vec::new(),
         })
         .unwrap(),
     );
-    assert!(r.is_ok() || r.is_err());
+    assert!(r.is_ok(), "{:?}", r.err());
 }
 
 #[wasm_bindgen_test]
@@ -910,9 +912,13 @@ fn test_set_vendor_attribute_ttlv_request() {
         "kid".to_string(),
         "cosmian",
         "x-cosmian-crypto-officer-ceremony",
+        "text",
         "val",
     );
-    assert!(r.is_ok() || r.is_err());
+    assert!(r.is_ok());
+    let r =
+        w::set_vendor_attribute_ttlv_request("kid".to_string(), "cosmian", "cost", "integer", "x");
+    assert!(r.is_err());
 }
 
 #[wasm_bindgen_test]
@@ -1117,6 +1123,66 @@ fn test_create_sym_key_request_carries_validity_dates() {
     // 4_102_444_800 s = 2100-01-01T00:00:00Z; the default activation would be "now".
     assert!(json.contains("2100-01-01T00:00:00Z"), "{json}");
     assert!(json.contains("2101-01-01T00:00:00Z"), "{json}");
+}
+
+/// Custom attributes reach the Create request, and the Create of a key pair carries them in the
+/// common attributes both keys inherit.
+#[wasm_bindgen_test]
+fn test_create_requests_carry_vendor_attributes() {
+    let attributes: js_sys::Array = ["acme:dept=text:finance", "acme:level=integer:7"]
+        .iter()
+        .map(|v| JsValue::from_str(v))
+        .collect();
+    let options = create_options(&[("vendor_attributes", attributes.clone().into())]);
+    let request =
+        w::create_sym_key_ttlv_request(None, vec![], Some(256), "Aes", false, None, options)
+            .unwrap();
+    let json = String::from(js_sys::JSON::stringify(&request).unwrap());
+    // The value type is part of what Locate matches on: text must stay TextString, not hex bytes.
+    assert!(
+        json.contains(r#""type":"TextString","value":"finance""#),
+        "{json}"
+    );
+    assert!(json.contains(r#""type":"Integer","value":7"#), "{json}");
+
+    let options = create_options(&[("vendor_attributes", attributes.into())]);
+    let request = w::create_rsa_key_pair_ttlv_request(None, vec![], 2048, false, options).unwrap();
+    let json = String::from(js_sys::JSON::stringify(&request).unwrap());
+    assert!(json.contains("CommonAttributes"), "{json}");
+    assert!(json.contains("finance"), "{json}");
+}
+
+/// One `VENDOR:NAME=[TYPE:]VALUE` string becomes a SetAttribute request; a malformed one fails.
+#[wasm_bindgen_test]
+fn test_set_vendor_attribute_spec_request() {
+    let request =
+        w::set_vendor_attribute_spec_ttlv_request("uid".to_string(), "acme:level=integer:7")
+            .unwrap();
+    let json = String::from(js_sys::JSON::stringify(&request).unwrap());
+    assert!(json.contains("level") && json.contains("acme"), "{json}");
+    for bad in ["acme", "acme:n=integer:abc", "acme:n=bytes:abc"] {
+        assert!(
+            w::set_vendor_attribute_spec_ttlv_request("uid".to_string(), bad).is_err(),
+            "{bad} accepted"
+        );
+    }
+}
+
+/// A malformed custom attribute fails the request instead of being dropped.
+#[wasm_bindgen_test]
+fn test_create_request_rejects_malformed_vendor_attribute() {
+    for bad in [
+        "acme",
+        "acme:dept",
+        "acme:n=integer:abc",
+        "acme:n=bytes:abc",
+    ] {
+        let attributes: js_sys::Array = [JsValue::from_str(bad)].into_iter().collect();
+        let options = create_options(&[("vendor_attributes", attributes.into())]);
+        let r =
+            w::create_sym_key_ttlv_request(None, vec![], Some(256), "Aes", false, None, options);
+        assert!(r.is_err(), "{bad} accepted");
+    }
 }
 
 /// A misspelled option must fail instead of silently creating an unwrapped key.

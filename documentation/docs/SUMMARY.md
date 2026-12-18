@@ -288,4 +288,5 @@
   - [Trustway Crypt2Pay HSM](benchmarks/crypt2pay_hsms.md)
     - [HSM-Delegated Crypto](benchmarks/ckms_bench_hsm_delegated_crypt2pay/report.md)
   - [CPU Scaling & Flamegraphs](benchmarks/cpu_scaling.md)
+  - [Locate Custom Attributes Index](benchmarks/locate_attribute_index.md)
   - [p11perftest Commands](benchmarks/p11perftest.md)

@@ -6,7 +6,9 @@ use std::{
 use async_trait::async_trait;
 use cosmian_kmip::{
     kmip_0::kmip_types::State,
-    kmip_2_1::{kmip_attributes::Attributes, kmip_objects::Object},
+    kmip_2_1::{
+        kmip_attributes::Attributes, kmip_objects::Object, kmip_operations::LocateDateRange,
+    },
 };
 use cosmian_logger::warn;
 use time::OffsetDateTime;
@@ -109,6 +111,9 @@ pub struct FindOptions {
     /// `hsm_granted_uids`: the store of such an instance lists all its keys instead of the granted
     /// ones, because an administrator of one HSM instance holds no right on another.
     pub hsm_admin_prefixes: Arc<BTreeSet<String>>,
+    /// Inclusive Date-attribute ranges (KMIP 2.1 §6.1.28) that every returned row must satisfy;
+    /// stores evaluate them together with the attribute filter. `apply()` does not use them.
+    pub date_ranges: Vec<LocateDateRange>,
 }
 
 impl FindOptions {

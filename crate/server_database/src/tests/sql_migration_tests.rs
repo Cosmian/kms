@@ -37,7 +37,7 @@ const MYSQL_URL: &str = match option_env!("KMS_MYSQL_URL") {
 };
 type TableRows = Vec<Vec<Option<String>>>;
 
-async fn postgres_client(url: &str) -> DbResult<Client> {
+pub(super) async fn postgres_client(url: &str) -> DbResult<Client> {
     let (client, connection) = tokio_postgres::connect(url, NoTls).await?;
     tokio::spawn(async move {
         if let Err(error) = connection.await {

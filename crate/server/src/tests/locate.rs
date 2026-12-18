@@ -16,8 +16,14 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::CryptographicUsageMask,
     kmip_2_1::{
         extra::tagging::VENDOR_ID_COSMIAN,
-        kmip_operations::{Create, CreateKeyPair, CreateKeyPairResponse, CreateResponse, Locate},
-        kmip_types::{CryptographicAlgorithm, Name, NameType, UniqueIdentifier},
+        kmip_operations::{
+            Create, CreateKeyPair, CreateKeyPairResponse, CreateResponse, GetAttributes,
+            GetAttributesResponse, Locate, LocateDateRange,
+        },
+        kmip_types::{
+            CryptographicAlgorithm, Name, NameType, UniqueIdentifier, VendorAttribute,
+            VendorAttributeValue,
+        },
     },
 };
 use cosmian_logger::log_init;
@@ -340,6 +346,109 @@ async fn test_locate_filters_by_object_type_and_and_semantics() -> KResult<()> {
     Ok(())
 }
 
+/// Create, Create Key Pair set Original Creation Date (KMIP 1.4 §3.43) and Locate finds it by range.
+#[actix_web::test]
+async fn test_locate_by_original_creation_date() -> KResult<()> {
+    let app = test_app(None).await;
+
+    let sym: CreateResponse = post_2_1(
+        &app,
+        Create {
+            object_type: ObjectType::SymmetricKey,
+            attributes: Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(
+                    CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+                ),
+                ..Default::default()
+            },
+            protection_storage_masks: None,
+        },
+    )
+    .await?;
+    let kp: CreateKeyPairResponse = post_2_1(
+        &app,
+        CreateKeyPair {
+            common_attributes: None,
+            private_key_attributes: Some(Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::EC),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
+                ..Default::default()
+            }),
+            public_key_attributes: Some(Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::EC),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(CryptographicUsageMask::Verify),
+                ..Default::default()
+            }),
+            common_protection_storage_masks: None,
+            private_protection_storage_masks: None,
+            public_protection_storage_masks: None,
+        },
+    )
+    .await?;
+    let uids = [
+        sym.unique_identifier,
+        kp.private_key_unique_identifier,
+        kp.public_key_unique_identifier,
+    ];
+
+    let now = time::OffsetDateTime::now_utc();
+    let locate = |uid: &UniqueIdentifier, start, end| Locate {
+        maximum_items: None,
+        offset_items: None,
+        storage_status_mask: None,
+        object_group_member: None,
+        attributes: Attributes {
+            unique_identifier: Some(uid.clone()),
+            ..Default::default()
+        },
+        date_ranges: vec![LocateDateRange {
+            attribute_name: "OriginalCreationDate".to_owned(),
+            start,
+            end,
+        }],
+    };
+    for uid in &uids {
+        let hits: Vec<UniqueIdentifier> = post_2_1(
+            &app,
+            locate(
+                uid,
+                now - time::Duration::seconds(60),
+                now + time::Duration::seconds(60),
+            ),
+        )
+        .await?;
+        assert_eq!(&hits, std::slice::from_ref(uid));
+        let past: Vec<UniqueIdentifier> = post_2_1(
+            &app,
+            locate(
+                uid,
+                now - time::Duration::seconds(7200),
+                now - time::Duration::seconds(3600),
+            ),
+        )
+        .await?;
+        assert!(
+            past.is_empty(),
+            "range in the past must not match: {past:?}"
+        );
+    }
+
+    let attrs: GetAttributesResponse = post_2_1(
+        &app,
+        GetAttributes {
+            unique_identifier: Some(uids[0].clone()),
+            attribute_reference: None,
+        },
+    )
+    .await?;
+    assert!(attrs.attributes.original_creation_date.is_some());
+    Ok(())
+}
+
 /// An `OffsetItems` above the server cap is refused (the stores fetch `offset + maximum` rows).
 ///
 /// Guards: #1500 R-06
@@ -360,6 +469,38 @@ async fn test_locate_rejects_oversized_offset_items() -> KResult<()> {
         "{err:?}"
     );
     kms.locate(locate(0), &user).await?;
+    Ok(())
+}
+
+/// A filter on more attribute values than the store can plan in reasonable time is refused, and a
+/// filter at the limit is served. PostgreSQL took 21 s to plan 256.
+#[tokio::test]
+async fn test_locate_rejects_oversized_attribute_filters() -> KResult<()> {
+    let kms = crate::tests::test_utils::test_kms().await?;
+    let user = UserId::from("locate_filter_size_user");
+    let locate = |count: usize| {
+        let mut attributes = Attributes::default();
+        for i in 0..count {
+            attributes.add_vendor_attribute(VendorAttribute {
+                vendor_identification: "acme".to_owned(),
+                attribute_name: format!("k{i}"),
+                attribute_value: VendorAttributeValue::TextString("v".to_owned()),
+            });
+        }
+        Locate {
+            attributes,
+            ..Locate::default()
+        }
+    };
+    kms.locate(locate(32), &user).await?;
+    let err = kms
+        .locate(locate(33), &user)
+        .await
+        .expect_err("33 attribute values must be refused");
+    assert!(
+        matches!(err, crate::error::KmsError::InvalidRequest(_)),
+        "{err:?}"
+    );
     Ok(())
 }
 
