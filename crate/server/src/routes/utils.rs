@@ -38,20 +38,13 @@ pub(crate) async fn get_rsa_key_metadata_from_public_key(
             ))
         })?;
 
-    // KMIP Get returns a Deactivated key (§6.1.19), but one SHALL NOT protect new data (§4.57):
     // MS DKE clients encrypt with the key published here.
-    let public_key_uid = public_key_response.unique_identifier.to_string();
-    if kms
-        .database
-        .retrieve_object(&public_key_uid)
-        .await?
-        .is_some_and(|owm| owm.state() == State::Deactivated)
-    {
-        return Err(KmsError::Kmip21Error(
-            ErrorReason::Wrong_Key_Lifecycle_State,
-            format!("public key {public_key_name} is Deactivated"),
-        ));
-    }
+    ensure_not_deactivated(
+        kms,
+        &public_key_response.unique_identifier.to_string(),
+        &public_key_name,
+    )
+    .await?;
 
     let pub_key_block = public_key_response.object.key_block()?;
     let key_material = pub_key_block.key_material()?;
@@ -65,6 +58,23 @@ pub(crate) async fn get_rsa_key_metadata_from_public_key(
             "Public key does not contain RSA public key material".to_owned(),
         )),
     }
+}
+
+/// KMIP Get returns a Deactivated key (§6.1.19), but one SHALL NOT protect new data (§4.57): a
+/// route that applies protection (encrypting with it, signing with it) refuses it like Get used to.
+pub(crate) async fn ensure_not_deactivated(kms: &KMS, uid: &str, name: &str) -> KResult<()> {
+    if kms
+        .database
+        .retrieve_object(uid)
+        .await?
+        .is_some_and(|owm| owm.state() == State::Deactivated)
+    {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!("key {name} is Deactivated"),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

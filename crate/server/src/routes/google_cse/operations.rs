@@ -15,7 +15,7 @@ use cosmian_kms_server_database::reexport::{
         kmip_2_1::{
             kmip_data_structures::{KeyMaterial, KeyValue},
             kmip_objects::ObjectType,
-            kmip_operations::{Decrypt, Encrypt, Get},
+            kmip_operations::{Decrypt, Encrypt, Get, GetResponse},
             kmip_types::{CryptographicParameters, KeyFormatType, UniqueIdentifier},
         },
     },
@@ -50,12 +50,15 @@ use crate::{
     kms_ensure,
     middlewares::{AuthMethod, AuthenticatedUser, UserId},
     result::KResult,
-    routes::google_cse::{
-        build_google_cse_url,
-        jwt::{
-            PrivilegedCaller, privileged_denied, validate_cse_authorization_token,
-            validate_cse_privileged_token, validate_tokens,
+    routes::{
+        google_cse::{
+            build_google_cse_url,
+            jwt::{
+                PrivilegedCaller, privileged_denied, validate_cse_authorization_token,
+                validate_cse_privileged_token, validate_tokens,
+            },
         },
+        utils::ensure_not_deactivated,
     },
 };
 
@@ -1110,6 +1113,32 @@ pub async fn rewrap(
     rewrap_with_client(req_http, request, kacls_url, cse_config, kms, kacls_client).await
 }
 
+/// The CSE RSA private key that signs the migration JWT for the original KACLS. A Deactivated key
+/// is refused, as Sign refuses it (KMIP Get alone returns it).
+async fn migration_signing_key(kms: &KMS) -> KResult<GetResponse> {
+    debug!("retrieving RSA private key from KMS");
+    let get_request = Get {
+        unique_identifier: Some(UniqueIdentifier::TextString(format!("{GOOGLE_CSE_ID}_rsa"))),
+        key_format_type: Some(KeyFormatType::PKCS1),
+        key_wrap_type: Some(KeyWrapType::NotWrapped),
+        key_compression_type: None,
+        key_wrapping_specification: None,
+    };
+    let response = kms
+        .get(
+            get_request,
+            &UserId::from(kms.params.default_username.as_str()),
+        )
+        .await?;
+    ensure_not_deactivated(
+        kms,
+        &response.unique_identifier.to_string(),
+        &format!("{GOOGLE_CSE_ID}_rsa"),
+    )
+    .await?;
+    Ok(response)
+}
+
 /// [`rewrap`], with the client used to reach the original KACLS produced by `connect`
 /// (production: `kacls_client`, which enforces the SSRF guard).
 ///
@@ -1146,23 +1175,7 @@ where
     })?;
     record_cse_user(req_http, &user, kms);
 
-    // Fetch RSA private key from current KMS
-    debug!("retrieving RSA private key from KMS");
-    let get_request = Get {
-        unique_identifier: Some(UniqueIdentifier::TextString(format!("{GOOGLE_CSE_ID}_rsa"))),
-        key_format_type: Some(KeyFormatType::PKCS1),
-        key_wrap_type: Some(KeyWrapType::NotWrapped),
-        key_compression_type: None,
-        key_wrapping_specification: None,
-    };
-
-    let response = kms
-        .get(
-            get_request,
-            &UserId::from(kms.params.default_username.as_str()),
-        )
-        .await?;
-
+    let response = migration_signing_key(kms).await?;
     let private_key_bytes = match response.object_type {
         ObjectType::PrivateKey => match &response.object.key_block()?.key_value {
             Some(KeyValue::Structure {
@@ -1397,7 +1410,64 @@ pub fn compute_resource_key_hash(
 
 #[cfg(test)]
 mod tests {
-    use super::{Role, get_hash_algorithm, kacls_client};
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::{ErrorReason, RevocationReason, RevocationReasonCode},
+        kmip_2_1::{
+            extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+            kmip_operations::Revoke,
+            kmip_types::UniqueIdentifier,
+            requests::create_rsa_key_pair_request,
+        },
+    };
+
+    use super::{GOOGLE_CSE_ID, Role, get_hash_algorithm, kacls_client, migration_signing_key};
+    use crate::{
+        error::KmsError, middlewares::UserId, result::KResult, tests::test_utils::test_kms,
+    };
+
+    /// The migration JWT is signed with the CSE RSA key: once revoked (Deactivated) it is
+    /// refused, as Sign refuses it, even though KMIP Get returns it.
+    #[tokio::test]
+    async fn migration_signing_key_refuses_deactivated_key() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(kms.params.default_username.as_str());
+        let uid = UniqueIdentifier::TextString(format!("{GOOGLE_CSE_ID}_rsa"));
+        kms.create_key_pair(
+            create_rsa_key_pair_request(
+                VENDOR_ID_COSMIAN,
+                Some(uid.clone()),
+                EMPTY_TAGS,
+                2048,
+                false,
+                None,
+            )?,
+            &owner,
+        )
+        .await?;
+        migration_signing_key(&kms).await?;
+        kms.revoke(
+            Revoke {
+                unique_identifier: Some(uid),
+                revocation_reason: RevocationReason {
+                    revocation_reason_code: RevocationReasonCode::Unspecified,
+                    revocation_message: None,
+                },
+                compromise_occurrence_date: None,
+                cascade: true,
+            },
+            &owner,
+        )
+        .await?;
+        match migration_signing_key(&kms).await {
+            Err(KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, _)) => Ok(()),
+            other => Err(KmsError::Default(format!(
+                "a Deactivated CSE key must not sign the migration JWT: {}",
+                other
+                    .err()
+                    .map_or_else(|| "Ok".to_owned(), |e| e.to_string())
+            ))),
+        }
+    }
 
     #[test]
     fn get_hash_algorithm_all_names() {
