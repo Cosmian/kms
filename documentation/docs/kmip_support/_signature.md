@@ -44,8 +44,10 @@ RSA signatures). RSASSA-PSS uses the `Mask Generator Hashing Algorithm` (default
 When the request sets none of `Digital Signature Algorithm`, `Padding Method` and `Hashing Algorithm`, the key's
 stored Cryptographic Parameters supply them; when the request sets any of them, none of the three stored values is
 used. With no parameters at all, the server signs RSASSA-PSS SHA-256 (RSA) or ECDSA SHA-256 (EC) where KMIP 2.1
-§6.1.55 expects a failure (see the deviations in the support matrix). Keys on an HSM take the same request
-parameters; with none, they sign RSASSA-PKCS1-v1_5 or ECDSA with the curve's hash.
+§6.1.55 expects a failure (see the deviations in the support matrix). Keys on an HSM take the same parameters and
+refuse the same contradictions with `Bad_Cryptographic_Parameters`, with one difference: an RSA request without a
+`Padding Method` or `Digital Signature Algorithm` (no parameters, or a `Hashing Algorithm` only) signs
+RSASSA-PKCS1-v1_5 on an HSM; with no parameters, an HSM EC key signs ECDSA with the curve's hash.
 
 An RSA key used with a non-RSA `Digital Signature Algorithm` returns `Unsupported_Cryptographic_Parameters`. A key
 whose Cryptographic Usage Mask lacks `Sign` returns `Incompatible_Cryptographic_Usage_Mask`, an object of the wrong
