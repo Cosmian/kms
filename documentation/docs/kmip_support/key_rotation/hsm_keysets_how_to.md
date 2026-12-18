@@ -8,7 +8,7 @@ This guide shows how to put an HSM-resident key in a keyset, schedule its rotati
 
 - A KMS server configured with an HSM; see [Keys stored in the HSM](../../hsm_support/hsm_operations.md) and the page of your HSM model. The examples use the `utimaco` model on slot 0; replace the `hsm::utimaco::0::` prefix with yours (see [Connecting several HSMs](../../hsm_support/multi_hsm.md)).
 - `ckms` configured for a user listed in `hsm_admin`. The examples assume an HSM admin; for other users see [Who can manage and use HSM keys](../../hsm_support/hsm_authorization.md#who-can-manage-and-use-hsm-keys).
-- For scheduled rotation only: an HSM that stores `CKA_START_DATE` / `CKA_END_DATE` (see [HSM model support](hsm_keysets_reference.md#hsm-model-support)), and the scheduler enabled as described in [Enable the scheduler](auto_rotation_policy.md#enable-the-scheduler).
+- For scheduled rotation only: the scheduler enabled as described in [Enable the scheduler](auto_rotation_policy.md#enable-the-scheduler).
 
 ## Enroll an HSM key in a keyset
 
@@ -45,13 +45,16 @@ Arm the schedule by setting an interval of at least one day (86400 seconds) on t
 ckms sym keys set-rotation-policy --key-id hsm::utimaco::0::my-aes-key --interval 2592000
 ```
 
-If the key is not in a keyset yet, setting the interval also enrolls it under its base UID. The scheduler rotates the key once today (UTC) reaches its `CKA_END_DATE`, then re-arms the new key with the same interval. Renewal warnings are logged 30, 7 and 1 days before.
+If the key is not in a keyset yet, setting the interval also enrolls it under its base UID. The schedule is stored in the key's `CKA_LABEL`, so it works on every HSM, including those that do not store `CKA_START_DATE` / `CKA_END_DATE`. The scheduler rotates the key once today (UTC) reaches the day the interval started plus the interval, then re-arms the new key with the same interval. Renewal warnings are logged 30, 7 and 1 days before.
 
 Disarm it with an interval of `0`; the key stays in its keyset:
 
 ```bash
 ckms sym keys set-rotation-policy --key-id hsm::utimaco::0::my-aes-key --interval 0
 ```
+
+!!! note "After a downgrade"
+    A release that still stores the schedule in `CKA_START_DATE` / `CKA_END_DATE` does not see schedules armed by this version (they live in the label only): auto-rotation of those keys stops until you set the interval again. See [Rotation schedule](hsm_keysets_reference.md#rotation-schedule).
 
 !!! warning "Options that HSM keys refuse"
     Do not pass `--offset` (`RotateOffset` is refused) and do not set `RotateAutomatic`: `--interval` alone arms and disarms the schedule. Do not set the interval on the public key of a pair.

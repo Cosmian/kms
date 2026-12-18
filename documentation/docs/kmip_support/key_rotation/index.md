@@ -469,7 +469,7 @@ continue to work.  Once all consumers have migrated, destroy the old key:
 
 ```bash
 # Find the old key UID from the new key's ReplacedObjectLink attribute
-ckms objects get-attributes --key-id <NEW_KEY_UID>
+ckms attributes get --id <NEW_KEY_UID> --attribute Link
 
 # Destroy the old key directly (Deactivated keys do not need a prior Revoke)
 ckms sym keys destroy --key-id <OLD_KEY_UID>

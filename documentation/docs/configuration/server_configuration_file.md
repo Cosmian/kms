@@ -31,7 +31,7 @@ The wizard guides you step-by-step through all configuration sections:
 | 10/10 | **Advanced**           | Workspace paths, KEK, MS DKE, KMIP policy, Google CSE, Azure EKM, AWS XKS, Web UI                                                                                                 |
 
 At the end the wizard writes the resulting TOML file to the default system path
-(`/etc/cosmian/kms.toml` on Linux/macOS, `%LOCALAPPDATA%\Cosmian KMS Server\kms.toml` on Windows)
+(`/etc/cosmian/kms.toml` on Linux/macOS, `C:\Program Files\Cosmian KMS Server\kms.toml` on Windows, so run the wizard from an elevated shell)
 and prints the command to start the server:
 
 ```bash
@@ -68,7 +68,7 @@ Configuration file loading precedence:
 
 1. Command line flag `-c/--config <FILE>` (highest precedence). If the file does not exist, the server exits with an error.
 2. Environment variable `COSMIAN_KMS_CONF` (must point to an existing file).
-3. Default system path: `/etc/cosmian/kms.toml` (Linux/macOS). On Windows: `kms.toml` in the directory of `cosmian_kms.exe` if it exists (this is where the installer puts it), else `%LOCALAPPDATA%\Cosmian KMS Server\kms.toml`, and `C:\ProgramData\cosmian\kms.toml` as a last resort when `LOCALAPPDATA` is not set.
+3. Default system path: `/etc/cosmian/kms.toml` (Linux/macOS). On Windows: `kms.toml` in the directory of `cosmian_kms.exe` if it exists (this is where the installer puts it), else `kms.toml` in the install directory `%ProgramFiles%\Cosmian KMS Server` (`C:\Program Files\Cosmian KMS Server`).
 4. If none of the above files is found, the server falls back to parsing the [command line arguments](./server_cli.md) and environment variables.
 
 > **Important:** If a configuration file is found via the default system path (rule 3) **and** extra
@@ -238,6 +238,16 @@ info = false
 # Set to 0 to disable both the startup seed and the periodic refresh.
 # Default: 30.
 # metrics_count_interval_secs = 30
+
+# Interval in seconds between background checks for objects about to expire.
+# Each check logs one WARN line per object (any type with a Deactivation Date,
+# and certificates by their X.509 notAfter) expiring within `expiry_alert_horizon_days`.
+# The first check runs at startup. Set to 0 to disable; otherwise at least 60.
+# Default: 86400 (daily).
+# expiry_alert_check_interval_secs = 86400
+
+# Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
+# expiry_alert_horizon_days = 30
 
 # Check the database configuration documentation pages for more information
 [db]
@@ -418,7 +428,7 @@ hostname = "0.0.0.0"
 # The root folder where the KMS will store its data A relative path is taken relative to the user's HOME directory
 # root_data_path = "./cosmian-kms"
 
-# The folder to store temporary data (non-persistent data readable by no one but the current instance during the current execution)
+# The folder to store temporary data (non-persistent data readable by no one but the current instance during the current execution) Defaults to `/tmp`; on Windows to `tmp` under `root_data_path`
 # tmp_path = "/tmp"
 
 # Check the logging documentation pages for more information
@@ -454,6 +464,9 @@ log_to_syslog = false
 # The name of the rolling log file: <rolling_log_name>.YYYY-MM-DD.
 # Defaults to `kms` if not set.
 # rolling_log_name = "kms"
+# The number of daily rolling log files to keep; older ones are deleted at start-up and
+# then hourly. Defaults to 30. `0` keeps every file (the disk usage is then unbounded).
+# rolling_log_max_files = 30
 
 # Enable metering in addition to tracing when telemetry is enabled
 # enable_metering = false

@@ -9,7 +9,7 @@ All configuration examples can be used by:
 
 > **Note on default path:** If no `-c` flag or `COSMIAN_KMS_CONF` variable is set, the server
 > automatically loads `/etc/cosmian/kms.toml` (Linux/macOS) or, on Windows, the `kms.toml` next to
-> `cosmian_kms.exe` (else `%LOCALAPPDATA%\Cosmian KMS Server\kms.toml`) when it exists. If that file is present and you
+> `cosmian_kms.exe` (else `C:\Program Files\Cosmian KMS Server\kms.toml`) when it exists. If that file is present and you
 > also pass command-line arguments, the server **exits with an error** to prevent your arguments
 > from being silently ignored.
 
@@ -185,8 +185,8 @@ MySQL database with client certificate authentication.
 [db]
 database_type = "mysql"
 database_url = "mysql://mysql_server:3306/kms"
-# Note: Configure client certificate via command-line option:
-# --mysql-user-cert-file cert.p12
+# Note: the client certificate is set in the URL query, see database/tls_mtls.md:
+# ?ssl-mode=VERIFY_CA&ssl-ca=ca.crt&ssl-client-identity=client.p12&ssl-client-identity-password=...
 ```
 
 **Use case:** MySQL deployments requiring certificate-based database authentication.

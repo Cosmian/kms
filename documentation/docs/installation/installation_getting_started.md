@@ -41,20 +41,20 @@ For example:
 
 ```sh
 # Debian package
-gpg --verify cosmian-kms-server-non-fips-static-openssl_5.30.0_amd64.deb.asc \
-             cosmian-kms-server-non-fips-static-openssl_5.30.0_amd64.deb
+gpg --verify cosmian-kms-server-non-fips-static-openssl_5.31.0_amd64.deb.asc \
+             cosmian-kms-server-non-fips-static-openssl_5.31.0_amd64.deb
 
 # RPM package
-gpg --verify cosmian-kms-server-non-fips-static-openssl_5.30.0_x86_64.rpm.asc \
-             cosmian-kms-server-non-fips-static-openssl_5.30.0_x86_64.rpm
+gpg --verify cosmian-kms-server-non-fips-static-openssl_5.31.0_x86_64.rpm.asc \
+             cosmian-kms-server-non-fips-static-openssl_5.31.0_x86_64.rpm
 
 # APK package (Alpine Linux)
-gpg --verify cosmian-kms-server-non-fips_5.30.0-r0_x86_64.apk.asc \
-             cosmian-kms-server-non-fips_5.30.0-r0_x86_64.apk
+gpg --verify cosmian-kms-server-non-fips_5.31.0-r0_x86_64.apk.asc \
+             cosmian-kms-server-non-fips_5.31.0-r0_x86_64.apk
 
 # DMG package
-gpg --verify cosmian-kms-server-non-fips-static-openssl-5.30.0_arm64.dmg.asc \
-             cosmian-kms-server-non-fips-static-openssl-5.30.0_arm64.dmg
+gpg --verify cosmian-kms-server-non-fips-static-openssl-5.31.0_arm64.dmg.asc \
+             cosmian-kms-server-non-fips-static-openssl-5.31.0_arm64.dmg
 ```
 
 A successful verification prints:
@@ -117,16 +117,16 @@ gpg: Good signature from "Eviden KMS Release <tech@cosmian.com>"
     ```sh
     sudo apt update && sudo apt install -y wget
     # Standard build (non-FIPS, static OpenSSL)
-    wget https://package.cosmian.com/kms/5.30.0/deb/amd64/non-fips/static/cosmian-kms-server-non-fips-static-openssl_5.30.0_amd64.deb
-    sudo apt install ./cosmian-kms-server-non-fips-static-openssl_5.30.0_amd64.deb
+    wget https://package.cosmian.com/kms/5.31.0/deb/amd64/non-fips/static/cosmian-kms-server-non-fips-static-openssl_5.31.0_amd64.deb
+    sudo apt install ./cosmian-kms-server-non-fips-static-openssl_5.31.0_amd64.deb
     sudo cosmian_kms --version
     ```
 
     Or install the FIPS build:
 
     ```sh
-    wget https://package.cosmian.com/kms/5.30.0/deb/amd64/fips/static/cosmian-kms-server-fips-static-openssl_5.30.0_amd64.deb
-    sudo apt install ./cosmian-kms-server-fips-static-openssl_5.30.0_amd64.deb
+    wget https://package.cosmian.com/kms/5.31.0/deb/amd64/fips/static/cosmian-kms-server-fips-static-openssl_5.31.0_amd64.deb
+    sudo apt install ./cosmian-kms-server-fips-static-openssl_5.31.0_amd64.deb
     sudo cosmian_kms --version
     ```
 
@@ -146,8 +146,8 @@ gpg: Good signature from "Eviden KMS Release <tech@cosmian.com>"
 
     ```sh
     sudo dnf update && sudo dnf install -y wget
-    wget https://package.cosmian.com/kms/5.30.0/rpm/amd64/non-fips/static/cosmian-kms-server-non-fips-static-openssl_5.30.0_x86_64.rpm
-    sudo dnf install ./cosmian-kms-server-non-fips-static-openssl_5.30.0_x86_64.rpm
+    wget https://package.cosmian.com/kms/5.31.0/rpm/amd64/non-fips/static/cosmian-kms-server-non-fips-static-openssl_5.31.0_x86_64.rpm
+    sudo dnf install ./cosmian-kms-server-non-fips-static-openssl_5.31.0_x86_64.rpm
     sudo cosmian_kms --version
     ```
 
@@ -176,10 +176,10 @@ gpg: Good signature from "Eviden KMS Release <tech@cosmian.com>"
     ```sh
     apk add --no-cache gnupg wget
     gpg --import cosmian-kms-public.asc
-    wget https://package.cosmian.com/kms/5.30.0/apk/amd64/fips/cosmian-kms-server-fips_5.30.0-r0_x86_64.apk
-    wget https://package.cosmian.com/kms/5.30.0/apk/amd64/fips/cosmian-kms-server-fips_5.30.0-r0_x86_64.apk.asc
-    gpg --verify cosmian-kms-server-fips_5.30.0-r0_x86_64.apk.asc cosmian-kms-server-fips_5.30.0-r0_x86_64.apk \
-      && apk add --allow-untrusted ./cosmian-kms-server-fips_5.30.0-r0_x86_64.apk
+    wget https://package.cosmian.com/kms/5.31.0/apk/amd64/fips/cosmian-kms-server-fips_5.31.0-r0_x86_64.apk
+    wget https://package.cosmian.com/kms/5.31.0/apk/amd64/fips/cosmian-kms-server-fips_5.31.0-r0_x86_64.apk.asc
+    gpg --verify cosmian-kms-server-fips_5.31.0-r0_x86_64.apk.asc cosmian-kms-server-fips_5.31.0-r0_x86_64.apk \
+      && apk add --allow-untrusted ./cosmian-kms-server-fips_5.31.0-r0_x86_64.apk
     rc-update add cosmian_kms default
     rc-service cosmian_kms start
     ```
@@ -206,8 +206,8 @@ gpg: Good signature from "Eviden KMS Release <tech@cosmian.com>"
     ```dockerfile
     FROM alpine:3.21
     COPY cosmian-kms-public.asc /tmp/cosmian-kms-public.asc
-    ADD https://package.cosmian.com/kms/5.30.0/apk/amd64/fips/cosmian-kms-server-fips_5.30.0-r0_x86_64.apk /tmp/kms.apk
-    ADD https://package.cosmian.com/kms/5.30.0/apk/amd64/fips/cosmian-kms-server-fips_5.30.0-r0_x86_64.apk.asc /tmp/kms.apk.asc
+    ADD https://package.cosmian.com/kms/5.31.0/apk/amd64/fips/cosmian-kms-server-fips_5.31.0-r0_x86_64.apk /tmp/kms.apk
+    ADD https://package.cosmian.com/kms/5.31.0/apk/amd64/fips/cosmian-kms-server-fips_5.31.0-r0_x86_64.apk.asc /tmp/kms.apk.asc
     RUN apk add --no-cache ca-certificates gnupg \
         && gpg --batch --import /tmp/cosmian-kms-public.asc \
         && gpg --batch --verify /tmp/kms.apk.asc /tmp/kms.apk \
@@ -236,12 +236,12 @@ gpg: Good signature from "Eviden KMS Release <tech@cosmian.com>"
     - Apple Silicon (ARM64):
 
         ```sh
-        open "https://package.cosmian.com/kms/5.30.0/dmg/arm64/non-fips/static/cosmian-kms-server-non-fips-static-openssl-5.30.0_arm64.dmg"
+        open "https://package.cosmian.com/kms/5.31.0/dmg/arm64/non-fips/static/cosmian-kms-server-non-fips-static-openssl-5.31.0_arm64.dmg"
         ```
 
     Then drag-and-drop the app to Applications or follow the DMG instructions.
 
-    Note: The 5.30.0 DMG is provided for Apple Silicon (ARM64).
+    Note: The 5.31.0 DMG is provided for Apple Silicon (ARM64).
 
     After installation, run:
 
@@ -262,18 +262,18 @@ Available dynamic packages for Debian-based distributions:
 
 ```sh
 # Non-FIPS dynamic (OpenSSL linked dynamically)
-wget https://package.cosmian.com/kms/5.30.0/deb/amd64/non-fips/dynamic/cosmian-kms-server-non-fips-dynamic-openssl_5.30.0_amd64.deb
+wget https://package.cosmian.com/kms/5.31.0/deb/amd64/non-fips/dynamic/cosmian-kms-server-non-fips-dynamic-openssl_5.31.0_amd64.deb
 # FIPS dynamic
-wget https://package.cosmian.com/kms/5.30.0/deb/amd64/fips/dynamic/cosmian-kms-server-fips-dynamic-openssl_5.30.0_amd64.deb
+wget https://package.cosmian.com/kms/5.31.0/deb/amd64/fips/dynamic/cosmian-kms-server-fips-dynamic-openssl_5.31.0_amd64.deb
 ```
 
 Available dynamic packages for Rocky Linux:
 
 ```sh
 # Non-FIPS dynamic
-wget https://package.cosmian.com/kms/5.30.0/rpm/amd64/non-fips/dynamic/cosmian-kms-server-non-fips-dynamic-openssl_5.30.0_x86_64.rpm
+wget https://package.cosmian.com/kms/5.31.0/rpm/amd64/non-fips/dynamic/cosmian-kms-server-non-fips-dynamic-openssl_5.31.0_x86_64.rpm
 # FIPS dynamic
-wget https://package.cosmian.com/kms/5.30.0/rpm/amd64/fips/dynamic/cosmian-kms-server-fips-dynamic-openssl_5.30.0_x86_64.rpm
+wget https://package.cosmian.com/kms/5.31.0/rpm/amd64/fips/dynamic/cosmian-kms-server-fips-dynamic-openssl_5.31.0_x86_64.rpm
 ```
 
 To use custom OpenSSL with dynamic builds, install or place the desired OpenSSL
@@ -284,7 +284,7 @@ shared libraries here: `/usr/local/cosmian/lib/ossl-modules`.
     On Windows, download the NSIS installer:
 
     ```sh
-    https://package.cosmian.com/kms/5.30.0/windows/x86_64/non-fips/static-openssl/cosmian-kms-server-non-fips-static-openssl_5.30.0_x86_64.exe
+    https://package.cosmian.com/kms/5.31.0/windows/x86_64/non-fips/static-openssl/cosmian-kms-server-non-fips-static-openssl_5.31.0_x86_64.exe
     ```
 
     Run the installer to install Cosmian KMS Server (it needs Administrator rights). The installer will:
@@ -310,7 +310,7 @@ shared libraries here: `/usr/local/cosmian/lib/ossl-modules`.
     A FIPS 140-3 server installer is also available:
 
     ```sh
-    https://package.cosmian.com/kms/5.30.0/windows/x86_64/fips/static-openssl/cosmian-kms-server-fips-static-openssl_5.30.0_x86_64.exe
+    https://package.cosmian.com/kms/5.31.0/windows/x86_64/fips/static-openssl/cosmian-kms-server-fips-static-openssl_5.31.0_x86_64.exe
     ```
 
     It installs the same service and additionally ships the OpenSSL 3.5.9 FIPS provider under
@@ -342,12 +342,12 @@ shared libraries here: `/usr/local/cosmian/lib/ossl-modules`.
     #### Silent install, upgrade and uninstall
 
     ```powershell
-    .\cosmian-kms-server-non-fips-static-openssl_5.30.0_x86_64.exe /S      # silent install
-    .\cosmian-kms-server-non-fips-static-openssl_5.30.0_x86_64.exe /S /NS  # also skip the shortcuts
+    .\cosmian-kms-server-non-fips-static-openssl_5.31.0_x86_64.exe /S      # silent install
+    .\cosmian-kms-server-non-fips-static-openssl_5.31.0_x86_64.exe /S /NS  # also skip the shortcuts
     & "C:\Program Files\Cosmian KMS Server\uninstall.exe" /S              # uninstall
     ```
 
-    - **Upgrade**: run the new installer over the existing one. Your `kms.toml` is kept, the new default
+    - **Upgrade**: run the new installer over the existing one. `cosmian_kms upgrade` is Linux only; on Windows it exits with an error pointing here. Your `kms.toml` is kept, the new default
       configuration is written to `kms.toml.new`, and a copy of `kms.toml`, `data` and `logs` is made in
       `<previous install dir>.upgrade-backup` while the old version is replaced (removed once restored). Installations
       made by earlier versions in `%LOCALAPPDATA%\Cosmian KMS Server` are moved to the new directory, and a
@@ -355,3 +355,10 @@ shared libraries here: `/usr/local/cosmian/lib/ossl-modules`.
       `C:\Program Files\Cosmian KMS Server\data\sqlite-data` (the original is left untouched).
     - **Uninstall**: removes the service, the binaries and the logs, but **keeps** `data` (the key database).
       Delete `C:\Program Files\Cosmian KMS Server\data` manually to remove all keys.
+
+    #### Logs and support bundle
+
+    The service writes its logs to `<install dir>\logs\kms.YYYY-MM-DD`. To build a support bundle, follow
+    [Build it on the KMS host](../troubleshooting/support_bundle.md#build-it-on-the-kms-host). If the service stops at
+    start-up before it logged anything, `sc query CosmianKMS` shows `SERVICE_EXIT_CODE : 1` and the System event log
+    records the stop. Run the same command line from an elevated console to see the error.

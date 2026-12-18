@@ -593,6 +593,13 @@ pub async fn start_kms_server(
         None
     };
 
+    // Spawn the expiry alert cron thread (WARN log per object about to expire).
+    let expiry_alert_shutdown_tx = if kms_server.params.expiry_alert_check_interval_secs > 0 {
+        Some(cron::spawn_expiry_alert_cron(kms_server.clone()))
+    } else {
+        None
+    };
+
     // Background signed audit checkpoints (only with `--audit-signing-key`).
     let audit_checkpoint_shutdown_tx =
         if let Some(checkpoint) = kms_server.params.audit_checkpoint.as_ref() {
@@ -661,6 +668,10 @@ pub async fn start_kms_server(
     }
     // Signal the auto-rotation cron thread to stop
     if let Some(tx) = auto_rotation_shutdown_tx {
+        let _ = tx.send(());
+    }
+    // Signal the expiry alert cron thread to stop
+    if let Some(tx) = expiry_alert_shutdown_tx {
         let _ = tx.send(());
     }
     // Signal the CRL refresh cron thread to stop
@@ -1940,8 +1951,7 @@ pub async fn prepare_kms_server(
                 "/hsm-status{_:.*}",
                 "/server-health{_:.*}",
                 "/support-bundle{_:.*}",
-                "/ssh-certificate{_:.*}",
-                "/ssh-ca{_:.*}",
+                "/ssh{_:.*}",
                 "/generate-password{_:.*}",
             ];
             let mut auth_routes = web::scope("/ui")
@@ -2206,6 +2216,7 @@ pub(crate) fn create_openssl_acceptor(server_config: &TlsParams) -> KResult<SslA
         #[cfg(feature = "non-fips")]
         p12: server_config.p12.as_ref(),
         cipher_suites: server_config.cipher_suites.as_deref(),
+        groups: server_config.groups.as_deref(),
         server_cert_pem: &server_config.server_cert_pem,
         server_key_pem: &server_config.server_key_pem,
         server_chain_pem: server_config.server_chain_pem.as_deref(),

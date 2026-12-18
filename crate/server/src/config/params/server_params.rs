@@ -17,6 +17,7 @@ use cosmian_kms_server_database::{
 };
 use cosmian_logger::{debug, warn};
 use ipnet::IpNet;
+use strum::VariantArray as _;
 
 use super::{KmipPolicyParams, TlsParams};
 use crate::{
@@ -436,6 +437,12 @@ pub struct ServerParams {
     /// Interval in seconds between metrics COUNT refreshes; 0 disables them.
     pub metrics_count_interval_secs: u64,
 
+    /// Interval in seconds between expiry alert checks; 0 disables them.
+    pub expiry_alert_check_interval_secs: u64,
+
+    /// Look-ahead window, in days, of the expiry alert check.
+    pub expiry_alert_horizon_days: u32,
+
     /// Depth at which a successful keyset chain decryption triggers a warning.
     /// Keyset chain traversal is unbounded (stopped only by cycle detection); this
     /// threshold lets operators know when a ciphertext required walking many
@@ -765,7 +772,7 @@ impl ServerParams {
         let ui_index_html_folder: PathBuf = conf.ui_config.get_ui_index_html_folder().into();
         debug!("{ui_index_html_folder:#?}");
 
-        // On Windows, some configs may still carry the Linux default path. Fallback to LOCALAPPDATA default.
+        // On Windows, some configs may still carry the Linux default path. Fallback to the install directory default.
         #[cfg(target_os = "windows")]
         {
             use crate::config::get_default_ui_dist_path;
@@ -827,6 +834,13 @@ impl ServerParams {
 
         if jwt_svid_auth_enabled {
             ensure_svid_providers_have_audience(identity_provider_configurations.as_deref())?;
+        }
+        for issuer in issuers_without_audience(identity_provider_configurations.as_deref()) {
+            warn!(
+                "JWT provider `{issuer}` has no audience: any token it issued for another \
+                 application is accepted. Append the expected audience to `jwt_auth_provider` \
+                 (`issuer,jwks_uri,audience`)."
+            );
         }
 
         // Determine whether CO users will come from the deprecated `privileged_users` path.
@@ -1215,6 +1229,27 @@ impl ServerParams {
             },
             keyset_warn_depth: conf.keyset_warn_depth,
             metrics_count_interval_secs: conf.metrics_count_interval_secs,
+            expiry_alert_check_interval_secs: {
+                let v = conf.expiry_alert_check_interval_secs;
+                // 0 means disabled; any non-zero value must be at least 60 seconds.
+                if v > 0 && v < 60 {
+                    return Err(KmsError::ServerError(format!(
+                        "expiry_alert_check_interval_secs must be 0 (disabled) or at least 60 \
+                         seconds; {v} is too small"
+                    )));
+                }
+                v
+            },
+            expiry_alert_horizon_days: {
+                let v = conf.expiry_alert_horizon_days;
+                // `now + horizon` panics once past year 9999; 100 years is far beyond any use.
+                if v > 36_500 {
+                    return Err(KmsError::ServerError(format!(
+                        "expiry_alert_horizon_days must be at most 36500 days; {v} is too large"
+                    )));
+                }
+                v
+            },
             jwks_endpoint: conf.jwks_endpoint,
             // Vault-compatible API — opt-in via config file or CLI flags.
             vault: VaultParams {
@@ -1382,30 +1417,35 @@ fn build_hsm_instances(conf: &ClapConfig) -> Vec<HsmInstanceParams> {
 fn parse_kmip_policy(
     conf: &ClapConfig,
 ) -> KResult<(Option<String>, crate::config::KmipAllowlistsConfig)> {
-    let policy_id: Option<String> = conf
-        .kmip_policy
-        .policy_id
-        .as_deref()
-        .map(|raw| {
-            let normalized = raw.trim().to_ascii_uppercase();
-            if normalized == "DEFAULT" || normalized == "CUSTOM" {
-                Ok(normalized)
-            } else {
-                Err(KmsError::ServerError(format!(
-                    "Invalid kmip.policy_id: '{raw}'. Valid values are: DEFAULT, CUSTOM",
-                )))
-            }
-        })
-        .transpose()?;
+    use crate::config::KmipPolicyId;
 
-    // DEFAULT enforces the conservative allowlist; any other value uses the configured one.
-    let allowlists = if policy_id.as_deref() == Some("DEFAULT") {
-        crate::config::KmipAllowlistsConfig::conservative()
-    } else {
-        conf.kmip_policy.allowlists.clone()
+    let Some(raw) = conf.kmip_policy.policy_id.as_deref() else {
+        return Ok((None, conf.kmip_policy.allowlists.clone()));
+    };
+    let normalized = raw.trim().to_ascii_uppercase();
+    let Some(id) = KmipPolicyId::VARIANTS
+        .iter()
+        .copied()
+        .find(|v| v.as_str() == normalized)
+    else {
+        return Err(KmsError::ServerError(format!(
+            "Invalid kmip.policy_id: '{raw}'. Valid values are: {}",
+            KmipPolicyId::VARIANTS
+                .iter()
+                .map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
     };
 
-    Ok((policy_id, allowlists))
+    // DEFAULT and PQC enforce a built-in allowlist; CUSTOM uses the configured one.
+    let allowlists = match id {
+        KmipPolicyId::Default => crate::config::KmipAllowlistsConfig::conservative(),
+        KmipPolicyId::Pqc => crate::config::KmipAllowlistsConfig::pqc(),
+        KmipPolicyId::Custom => conf.kmip_policy.allowlists.clone(),
+    };
+
+    Ok((Some(normalized), allowlists))
 }
 
 /// Parse the `--default-unwrap-type` CLI list into a typed `Vec<ObjectType>`.
@@ -1572,6 +1612,15 @@ fn parse_kek_wrapping_algorithm(
             )));
         }
     }))
+}
+
+/// Issuers of the providers that accept a token whatever its `aud` claim.
+fn issuers_without_audience(providers: Option<&[IdpConfig]>) -> impl Iterator<Item = &str> {
+    providers
+        .into_iter()
+        .flatten()
+        .filter(|idp| idp.jwt_audience.is_none())
+        .map(|idp| idp.jwt_issuer_uri.as_str())
 }
 
 /// `--jwt-svid-auth` is global: it makes EVERY `--jwt-auth-provider` issuer accept SPIFFE
@@ -1830,6 +1879,11 @@ impl fmt::Debug for ServerParams {
             "metrics_count_interval_secs",
             &self.metrics_count_interval_secs,
         );
+        debug_struct.field(
+            "expiry_alert_check_interval_secs",
+            &self.expiry_alert_check_interval_secs,
+        );
+        debug_struct.field("expiry_alert_horizon_days", &self.expiry_alert_horizon_days);
         debug_struct.field("keyset_warn_depth", &self.keyset_warn_depth);
         if self.jwks_endpoint.enabled {
             debug_struct
@@ -1906,9 +1960,9 @@ mod tests {
 
     use super::{
         AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, HashingAlgorithm,
-        PaddingMethod, ServerParams, ensure_svid_providers_have_audience, normalized_pg_authority,
-        parse_hsm_transport_key, parse_kek_wrapping_algorithm, parse_previous_kek,
-        resolve_kv_mount,
+        PaddingMethod, ServerParams, ensure_svid_providers_have_audience, issuers_without_audience,
+        normalized_pg_authority, parse_hsm_transport_key, parse_kek_wrapping_algorithm,
+        parse_previous_kek, resolve_kv_mount,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
@@ -1921,6 +1975,19 @@ mod tests {
             jwks_uri: None,
             jwt_audience: audience.map(|a| vec![a.to_owned()]),
         }
+    }
+
+    #[test]
+    fn providers_without_audience_are_reported() {
+        let providers = [
+            provider("https://with", Some("kms")),
+            provider("https://without", None),
+        ];
+        assert_eq!(
+            issuers_without_audience(Some(&providers)).collect::<Vec<_>>(),
+            ["https://without"]
+        );
+        assert_eq!(issuers_without_audience(None).count(), 0);
     }
 
     /// `--jwt-svid-auth` is global, so a single provider without an audience would let
@@ -2416,5 +2483,37 @@ mod hsm_debug_tests {
         let debug = format!("{params:?} {params:#?}");
         assert!(!debug.contains("pin-secret"), "{debug}");
         assert!(debug.contains("[****]"), "{debug}");
+    }
+}
+
+#[cfg(test)]
+mod kmip_policy_id_tests {
+    use super::parse_kmip_policy;
+    use crate::config::ClapConfig;
+
+    fn conf(policy_id: &str) -> ClapConfig {
+        let mut conf = ClapConfig::default();
+        conf.kmip_policy.policy_id = Some(policy_id.to_owned());
+        conf
+    }
+
+    /// `PQC` selects the built-in post-quantum allowlists, whatever the case or padding.
+    #[test]
+    fn pqc_policy_id_is_normalized_and_selects_the_pqc_allowlists() {
+        let (id, allowlists) = parse_kmip_policy(&conf(" pqc ")).unwrap();
+        assert_eq!(id.as_deref(), Some("PQC"));
+        assert_eq!(
+            allowlists.aes_key_sizes,
+            Some(vec![crate::config::AesKeySize::Aes256])
+        );
+    }
+
+    /// An unknown policy id fails and names the valid values, including `PQC`.
+    #[test]
+    fn unknown_policy_id_is_rejected() {
+        let err = parse_kmip_policy(&conf("POST-QUANTUM"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("DEFAULT, CUSTOM, PQC"), "{err}");
     }
 }

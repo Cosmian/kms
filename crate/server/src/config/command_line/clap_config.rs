@@ -35,11 +35,21 @@ pub const DEFAULT_COSMIAN_KMS_CONF: &str = "/etc/cosmian/kms.toml";
 #[cfg(test)]
 const TEST_DEFAULT_CONF_PATH_ENV_VAR: &str = "COSMIAN_KMS_TEST_DEFAULT_CONF_PATH";
 
+/// Directory of the Windows server installer: `%ProgramFiles%\Cosmian KMS Server`. The service
+/// runs as `LocalSystem`, whose `%LOCALAPPDATA%` is a system profile directory, so the installer
+/// does not use it.
+#[cfg(target_os = "windows")]
+#[must_use]
+pub fn windows_install_dir() -> PathBuf {
+    std::env::var_os("ProgramFiles")
+        .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from)
+        .join("Cosmian KMS Server")
+}
+
 // On Windows, resolve the default configuration file at runtime. The installer puts
 // `kms.toml` next to `cosmian_kms.exe` and the service is started with `-c` pointing at it;
-// looking there first lets a console run of the installed binary find the same file. (The
-// `%LOCALAPPDATA%` of the `LocalSystem` account that runs the service is
-// `C:\Windows\System32\config\systemprofile\AppData\Local`, so it cannot be the common default.)
+// looking there first lets a console run of the installed binary find the same file, and the
+// install directory is the fallback for a binary run from elsewhere.
 #[cfg(target_os = "windows")]
 #[must_use]
 pub fn get_default_config_path() -> String {
@@ -54,10 +64,10 @@ pub fn get_default_config_path() -> String {
     {
         return path.to_string_lossy().into_owned();
     }
-    std::env::var("LOCALAPPDATA").map_or_else(
-        |_| String::from("C:\\ProgramData\\cosmian\\kms.toml"),
-        |localappdata| format!("{localappdata}\\Cosmian KMS Server\\kms.toml"),
-    )
+    windows_install_dir()
+        .join("kms.toml")
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -137,6 +147,8 @@ impl Default for ClapConfig {
             azure_ekm_config: AzureEkmConfig::default(),
             auto_rotation_check_interval_secs: 0,
             metrics_count_interval_secs: 30,
+            expiry_alert_check_interval_secs: 86400,
+            expiry_alert_horizon_days: 30,
             keyset_warn_depth: 5,
             jwks_endpoint: JwksEndpointConfig::default(),
             secret_backends: SecretBackendConfig::default(),
@@ -379,7 +391,7 @@ pub struct ClapConfig {
     ///
     /// This policy is configured via parameter-specific allowlists under `[kmip.allowlists]`.
     ///
-    /// Policy selection is controlled by `kmip.policy_id` (accepted values: `DEFAULT`, `CUSTOM`).
+    /// Policy selection is controlled by `kmip.policy_id` (accepted values: `DEFAULT`, `CUSTOM`, `PQC`).
     ///
     /// If `kmip.policy_id` is unset, the KMIP policy layer is disabled.
     ///
@@ -402,6 +414,18 @@ pub struct ClapConfig {
     /// Default: 30.
     #[clap(long, default_value = "30", verbatim_doc_comment)]
     pub metrics_count_interval_secs: u64,
+
+    /// Interval in seconds between background checks for objects about to expire.
+    /// Each check logs one WARN line per object (any type with a Deactivation Date,
+    /// and certificates by their X.509 notAfter) expiring within `expiry_alert_horizon_days`.
+    /// The first check runs at startup. Set to 0 to disable; otherwise at least 60.
+    /// Default: 86400 (daily).
+    #[clap(long, default_value = "86400", verbatim_doc_comment)]
+    pub expiry_alert_check_interval_secs: u64,
+
+    /// Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
+    #[clap(long, default_value = "30", verbatim_doc_comment)]
+    pub expiry_alert_horizon_days: u32,
 
     /// Depth at which a successful keyset chain decryption triggers a server-side warning.
     /// Keyset chain traversal is unbounded (stopped only by cycle detection);
@@ -958,6 +982,11 @@ impl fmt::Debug for ClapConfig {
             "metrics_count_interval_secs",
             &self.metrics_count_interval_secs,
         );
+        let x = x.field(
+            "expiry_alert_check_interval_secs",
+            &self.expiry_alert_check_interval_secs,
+        );
+        let x = x.field("expiry_alert_horizon_days", &self.expiry_alert_horizon_days);
         let x = x.field("keyset_warn_depth", &self.keyset_warn_depth);
         let x = if self.auth_verifier.is_enabled() {
             x.field("auth_verifier_url", &self.auth_verifier.auth_verifier_url)

@@ -350,6 +350,17 @@ Options:
 
           [env: KMS_TLS_CIPHER_SUITES=]
 
+      --tls-groups <TLS_GROUPS>
+          Colon-separated list of TLS key-exchange groups, in preference order (OpenSSL
+          `SSL_CTX_set1_groups_list` syntax). Applies to the HTTPS and the KMIP socket listeners.
+          Example: `X25519MLKEM768:SecP256r1MLKEM768`, hybrid post-quantum groups only for TLS 1.3.
+          The list does not restrict the DHE key exchange of TLS 1.2: to refuse every classical key
+          exchange also set `--tls-cipher-suites` to TLS 1.3 suites only, which makes TLS 1.3 the minimum.
+          If not specified, the OpenSSL default list is used (X25519MLKEM768 first with OpenSSL 3.6).
+          An unknown group name makes the server fail at startup.
+
+          [env: KMS_TLS_GROUPS=]
+
       --port <PORT>
           The KMS HTTP server port
 
@@ -573,7 +584,7 @@ Options:
           Product Name and Version of the EKMS to report in the /info endpoint
 
           [env: KMS_AZURE_EKM_PRODUCT=]
-          [default: "Cosmian KMS v5.30.0"]
+          [default: "Cosmian KMS v5.31.0"]
 
       --root-data-path <ROOT_DATA_PATH>
           The root folder where the KMS will store its data A relative path is taken relative to the user's HOME directory
@@ -582,7 +593,7 @@ Options:
           [default: ./cosmian-kms]
 
       --tmp-path <TMP_PATH>
-          The folder to store temporary data (non-persistent data readable by no one but the current instance during the current execution)
+          The folder to store temporary data (non-persistent data readable by no one but the current instance during the current execution) Defaults to `/tmp`; on Windows to `tmp` under `root_data_path`
 
           [env: KMS_TMP_PATH=]
           [default: /tmp]
@@ -636,6 +647,12 @@ Options:
           Defaults to `kms` if not set.
 
           [env: KMS_ROLLING_LOG_NAME=]
+
+      --rolling-log-max-files <ROLLING_LOG_MAX_FILES>
+          The number of daily rolling log files to keep; older ones are deleted at start-up and
+          then hourly. Defaults to 30. `0` keeps every file (the disk usage is then unbounded).
+
+          [env: KMS_ROLLING_LOG_MAX_FILES=]
 
       --enable-metering
           Enable metering in addition to tracing when telemetry is enabled
@@ -758,6 +775,7 @@ Options:
           Accepted values (case-insensitive):
           - `DEFAULT`: enforce the built-in conservative allowlists (aligned with ANSSI/NIST/FIPS).
           - `CUSTOM`: enforce the allowlists provided under `[kmip.allowlists]`.
+          - `PQC`: enforce the built-in post-quantum allowlists (no classical asymmetric keys, AES-256, SHA-384+).
 
           [env: KMS_POLICY_ID=]
 
@@ -774,6 +792,20 @@ Options:
           objects table, which is expensive on very large databases.
           Set to 0 to disable both the startup seed and the periodic refresh.
           Default: 30.
+
+          [default: 30]
+
+      --expiry-alert-check-interval-secs <EXPIRY_ALERT_CHECK_INTERVAL_SECS>
+          Interval in seconds between background checks for objects about to expire.
+          Each check logs one WARN line per object (any type with a Deactivation Date,
+          and certificates by their X.509 notAfter) expiring within `expiry_alert_horizon_days`.
+          The first check runs at startup. Set to 0 to disable; otherwise at least 60.
+          Default: 86400 (daily).
+
+          [default: 86400]
+
+      --expiry-alert-horizon-days <EXPIRY_ALERT_HORIZON_DAYS>
+          Look-ahead window, in days, of the expiry alert check. At most 36500. Default: 30.
 
           [default: 30]
 

@@ -77,6 +77,8 @@ pub struct SocketServerParams<'a> {
     pub clients_crl_dir: Option<&'a Path>,
     /// Configured cipher suites to use for TLS connections (OpenSSL cipher string format)
     pub cipher_suites: Option<&'a String>,
+    /// Configured TLS key-exchange groups (OpenSSL groups list format)
+    pub groups: Option<&'a String>,
 }
 
 impl<'a> TryFrom<&'a ServerParams> for SocketServerParams<'a> {
@@ -101,6 +103,7 @@ impl<'a> TryFrom<&'a ServerParams> for SocketServerParams<'a> {
             client_ca_cert_pem,
             clients_crl_dir: tls_params.clients_crl_dir.as_deref(),
             cipher_suites: tls_params.cipher_suites.as_ref(),
+            groups: tls_params.groups.as_ref(),
             server_cert_pem: &tls_params.server_cert_pem,
             server_key_pem: &tls_params.server_key_pem,
             server_chain_pem: tls_params.server_chain_pem.as_deref(),
@@ -665,6 +668,7 @@ pub(crate) fn create_openssl_acceptor(server_config: &SocketServerParams) -> KRe
         #[cfg(feature = "non-fips")]
         p12: server_config.p12,
         cipher_suites: server_config.cipher_suites.map(std::string::String::as_str),
+        groups: server_config.groups.map(std::string::String::as_str),
         server_cert_pem: server_config.server_cert_pem,
         server_key_pem: server_config.server_key_pem,
         server_chain_pem: server_config.server_chain_pem,
@@ -756,6 +760,7 @@ mod tests {
             client_ca_cert_pem: &ca,
             clients_crl_dir: crl_dir,
             cipher_suites: None,
+            groups: None,
         };
         Ok(create_openssl_acceptor(&params)?)
     }

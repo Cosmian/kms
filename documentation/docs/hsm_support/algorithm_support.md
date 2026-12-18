@@ -118,8 +118,9 @@ Legend:
     curve list has no Brainpool/FRP256v1 or secp192k1, although Microsoft's HSM-level
     *Supported cryptographic algorithms* page names them (non-FIPS); those rows stay — because the
     two vendor documents disagree and this repository has not exercised them. The firmware also
-    does not store `CKA_START_DATE`/`CKA_END_DATE`, which is why HSM key auto-rotation is
-    unavailable (see the quirks table).
+    does not store `CKA_START_DATE`/`CKA_END_DATE`, which is why HSM keys cannot carry an
+    Activation or Deactivation Date there (see the quirks table); auto-rotation is unaffected, its
+    schedule lives in `CKA_LABEL`.
 
 ## Key wrapping and key agreement
 
@@ -174,7 +175,7 @@ branches on them so KMS operations behave correctly regardless of HSM model.
 | Caller-supplied AES-GCM IV | ✅ | ✅ (default) | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Caller-supplied AES-GCM IV in FIPS builds (IG C.H) | ✅ (not FIPS-validated) | ✅ (not FIPS-validated) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | RSA-OAEP empty-label source pointer | non-null required | NULL (default) | NULL | NULL | NULL | NULL required | NULL | NULL | NULL | NULL |
-| `CKA_START_DATE`/`CKA_END_DATE` (HSM key auto-rotation) | ❌ | ✅ (default) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| `CKA_START_DATE`/`CKA_END_DATE` (KMIP Activation / Deactivation Date) | ❌ | ✅ (default) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Explicit `CKA_SENSITIVE` on key generation | ✅ | ✅ (default) | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
 | Enforces ECDSA digest ≥ curve strength | ❌ | ❌ (default) | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ (default) | ❌ | ❌ |
 | `FindObjects` page size | 32 | 10 (default) | 64 | 64 | 64 | 64 | 64 | 64 | 16 | 256 |

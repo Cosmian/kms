@@ -1165,8 +1165,56 @@ authorityKeyIdentifier=keyid:always,issuer
     // noRevAvail tests (RFC 9608)
     // ═══════════════════════════════════════════════════════════════════════════
 
-    /// Self-signed ML-DSA-44 certificate automatically gets id-ce-noRevAvail
-    /// (OID 2.5.29.56, RFC 9608 §2) because it has no CRL DP.
+    /// Extension config for a self-signed END-ENTITY certificate (no `CA:TRUE`).
+    const PQC_SELF_SIGNED_LEAF_EXT: &[u8] = b"[v3_ca]
+subjectKeyIdentifier=hash
+";
+
+    /// RFC 9608 §3: a self-signed CA certificate must NOT carry id-ce-noRevAvail.
+    #[tokio::test]
+    async fn test_validate_pqc_self_signed_ca_has_no_no_rev_avail() -> KResult<()> {
+        const NO_REV_AVAIL: &[u8] = &[0x55, 0x1d, 0x38];
+        let kms = test_kms().await?;
+        let owner = UserId::from("pqc_test_owner");
+        let (cert_id, _sk_id) = pqc_certify(
+            &kms,
+            &owner,
+            CryptographicAlgorithm::MLDSA_44,
+            "ML-DSA-44 CA without noRevAvail",
+            None,
+            None,
+            PQC_ROOT_EXT,
+        )
+        .await?;
+        let get_response = kms
+            .get(
+                Get {
+                    unique_identifier: Some(UniqueIdentifier::TextString(cert_id.clone())),
+                    ..Get::default()
+                },
+                &owner,
+            )
+            .await?;
+        let Object::Certificate(Certificate {
+            certificate_value, ..
+        }) = get_response.object
+        else {
+            panic!("expected Certificate");
+        };
+        let (_, parsed) =
+            X509Certificate::from_der(&certificate_value).expect("failed to parse certificate DER");
+        assert!(
+            !parsed
+                .extensions()
+                .iter()
+                .any(|ext| ext.oid.as_bytes() == NO_REV_AVAIL),
+            "a CA certificate must not carry id-ce-noRevAvail (RFC 9608 §3)"
+        );
+        Ok(())
+    }
+
+    /// Self-signed ML-DSA-44 end-entity certificate automatically gets id-ce-noRevAvail
+    /// (OID 2.5.29.56, RFC 9608 §2) because it has no CRL DP and is not a CA.
     /// Chain validation must succeed (CRL check is skipped due to noRevAvail).
     #[tokio::test]
     async fn test_validate_pqc_self_signed_has_no_rev_avail() -> KResult<()> {
@@ -1184,7 +1232,7 @@ authorityKeyIdentifier=keyid:always,issuer
             "ML-DSA-44 noRevAvail Root",
             None,
             None,
-            PQC_ROOT_EXT,
+            PQC_SELF_SIGNED_LEAF_EXT,
         )
         .await?;
 

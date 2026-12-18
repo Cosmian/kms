@@ -2356,41 +2356,63 @@ pub fn get_key_metadata(slot: &Arc<SlotManager>) -> HResult<()> {
         ));
     }
 
-    // CKA_START_DATE / CKA_END_DATE round-trip (HSM key rotation scheduling)
+    // CKA_START_DATE / CKA_END_DATE round-trip (KMIP Activation / Deactivation Date)
     let start = time::Date::from_calendar_date(2030, time::Month::January, 2)
         .map_err(|e| HError::Default(e.to_string()))?;
     let end = time::Date::from_calendar_date(2031, time::Month::January, 2)
         .map_err(|e| HError::Default(e.to_string()))?;
     if slot.capabilities().supports_key_dates {
-        session.set_key_dates(key_handle, Some(start), Some(end))?;
+        session.set_validity_dates(key_handle, Some(start), None)?;
         let metadata = session
             .get_key_metadata(key_handle)?
             .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
         assert_eq!(metadata.start_date, Some(start));
-        assert_eq!(metadata.end_date, Some(end));
+        assert_eq!(metadata.validity(), (Some(start), None));
 
-        // Disarming the schedule must succeed. A token either unsets both dates, or (Proteccio,
-        // which refuses to unset a date) is left with a zero-length validity: "not a schedule"
-        // either way. (Elapsed dates are exercised by the server-level keyset rotation test: a
-        // token may refuse to store a date in the past.)
-        session.set_key_dates(key_handle, None, None)?;
+        // Writing one date leaves the other untouched.
+        session.set_validity_dates(key_handle, None, Some(end))?;
         let metadata = session
             .get_key_metadata(key_handle)?
             .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
-        let disarmed = match (metadata.start_date, metadata.end_date) {
-            (None, None) => true,
-            (Some(start), Some(end)) => start == end,
-            _ => false,
-        };
+        assert_eq!(metadata.validity(), (Some(start), Some(end)));
+
+        // A pre-upgrade keyset key (rotation in the dates, no schedule in the label): writing a
+        // real Deactivation Date keeps the interval of the dates held before the write.
+        let legacy_id = format!("{}::0::{}", test_object_id(), test_object_id());
+        let legacy =
+            session.generate_aes_key(legacy_id.as_bytes(), AesKeySize::Aes256, true, None)?;
+        let first_end = start + time::Duration::days(30);
+        session.set_validity_dates(legacy, Some(start), Some(first_end))?;
+        // Strip the schedule the write above already stored, as an older KMS left the key.
+        let metadata = session
+            .get_key_metadata(legacy)?
+            .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
+        session.write_label(legacy, &metadata.id, &metadata.tags, None)?;
+        let metadata = session
+            .get_key_metadata(legacy)?
+            .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
         assert!(
-            disarmed,
-            "dates after clearing: {:?} / {:?}",
-            metadata.start_date, metadata.end_date
+            metadata
+                .effective_rotation_schedule()
+                .is_some_and(|schedule| schedule.legacy_end_date)
         );
+        session.set_validity_dates(legacy, None, Some(end))?;
+        let metadata = session
+            .get_key_metadata(legacy)?
+            .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
+        assert_eq!(
+            metadata.rotation_schedule,
+            Some(cosmian_kms_interfaces::RotationSchedule {
+                interval_days: 30,
+                anchor: Some(start),
+                legacy_end_date: false,
+            })
+        );
+        assert_eq!(metadata.validity(), (Some(start), Some(end)));
     } else {
         assert!(
             session
-                .set_key_dates(key_handle, Some(start), Some(end))
+                .set_validity_dates(key_handle, Some(start), Some(end))
                 .is_err()
         );
         let metadata = session
@@ -2398,6 +2420,19 @@ pub fn get_key_metadata(slot: &Arc<SlotManager>) -> HResult<()> {
             .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
         assert_eq!((metadata.start_date, metadata.end_date), (None, None));
     }
+
+    // The rotation schedule lives in the label, which every HSM supports.
+    let schedule = cosmian_kms_interfaces::RotationSchedule {
+        interval_days: 30,
+        anchor: Some(start),
+        legacy_end_date: false,
+    };
+    session.set_rotation_schedule(key_handle, &schedule)?;
+    let metadata = session
+        .get_key_metadata(key_handle)?
+        .ok_or_else(|| HError::Default("Key not found".to_owned()))?;
+    assert_eq!(metadata.rotation_schedule, Some(schedule));
+    assert_eq!(metadata.id.as_str(), key_id.as_str());
 
     // generate an RSA keypair
     let sk_id = test_object_id();

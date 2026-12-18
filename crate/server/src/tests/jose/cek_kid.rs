@@ -422,6 +422,27 @@ async fn test_private_import_refused_when_derived_public_uid_exists() -> KResult
     Ok(())
 }
 
+/// RFC 7517 §4.3: "Duplicate key operation values MUST NOT be present in the array" — a
+/// public-key import with repeated `key_ops` echoes each operation once.
+#[tokio::test]
+async fn test_jose_public_import_deduplicates_key_ops() -> KResult<()> {
+    let app = test_utils::test_app(None).await;
+    let recipient = Rsa::generate(2048)?;
+    let kid = format!("recipient-dup-{}", Uuid::new_v4());
+    let imported: Value = post_json_with_uri(
+        &app,
+        public_jwk(
+            &recipient,
+            &kid,
+            &json!(["encrypt", "wrapKey", "encrypt", "wrapKey"]),
+        ),
+        "/v1/crypto/keys",
+    )
+    .await?;
+    assert_eq!(imported["key_ops"], json!(["encrypt", "wrapKey"]));
+    Ok(())
+}
+
 /// Regression (gate #2 F3): a `cek_kid` export follows the rules of the equivalent wrapped KMIP
 /// Export: the recipient key must allow `WrapKey`, and the RSA-OAEP hashes must pass the
 /// algorithm policy (DEFAULT excludes SHA-1, so `RSA-OAEP` is refused, `RSA-OAEP-256` is not).

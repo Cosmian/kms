@@ -39,6 +39,7 @@
     "details": "Détails",
     "attributesFor": "Attributs pour {{id}}",
     "attributes": "Attributs",
+    "hsmLabel": "Libellé HSM (CKA_LABEL)",
     "close": "Fermer",
     "noAttributesFound": "Aucun attribut trouvé.",
     "objectsLocated_one": "{{count}} objet localisé.",
