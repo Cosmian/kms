@@ -313,8 +313,6 @@ fn requested_subject(attributes: &Attributes) -> KResult<Option<CertificateAttri
 
 /// Determine the subject of the issued certificate.
 /// The subject can be recovered from different sources:
-/// Determine the subject of the issued certificate.
-/// The subject can be recovered from different sources:
 /// - a public key and a subject name
 /// - a certificate
 /// - a key pair and a subject name

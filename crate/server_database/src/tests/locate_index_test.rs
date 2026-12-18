@@ -1,7 +1,7 @@
 use std::{collections::HashSet, future::Future};
 
 use cosmian_kmip::{
-    kmip_0::kmip_types::CryptographicUsageMask,
+    kmip_0::kmip_types::{CryptographicUsageMask, X509CertificateIdentifier},
     kmip_2_1::{
         extra::tagging::VENDOR_ID_COSMIAN,
         kmip_attributes::Attributes,
@@ -438,6 +438,46 @@ pub(super) async fn locate_index<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
     assert_eq!(find(by_cn(&format!("cn-{run}"))?).await?, set([&cert]));
     assert!(find(by_cn("nobody")?).await?.is_empty());
     db.delete(&cert).await?;
+
+    // the server-set certificate metadata (KMIP 2.1 §4.6 items, §4.61 structure) is matched
+    let identifier = |serial: u8| X509CertificateIdentifier {
+        issuer_distinguished_name: format!("issuer-{run}").into_bytes(),
+        certificate_serial_number: vec![serial],
+    };
+    let metadata = |cn: &str, serial: u8| Attributes {
+        certificate_subject_cn: Some(cn.to_owned()),
+        certificate_issuer_cn: Some(format!("issuer-{run}")),
+        x_509_certificate_identifier: Some(identifier(serial)),
+        ..Attributes::default()
+    };
+    let leaf = create(db, &owner, metadata(&format!("leaf-{run}"), 1)).await?;
+    let other = create(db, &owner, metadata(&format!("other-{run}"), 2)).await?;
+    assert_eq!(
+        find(Attributes {
+            certificate_subject_cn: Some(format!("leaf-{run}")),
+            ..Attributes::default()
+        })
+        .await?,
+        set([&leaf])
+    );
+    assert_eq!(
+        find(Attributes {
+            x_509_certificate_identifier: Some(identifier(2)),
+            ..Attributes::default()
+        })
+        .await?,
+        set([&other])
+    );
+    assert_eq!(
+        find(Attributes {
+            certificate_issuer_cn: Some(format!("issuer-{run}")),
+            ..Attributes::default()
+        })
+        .await?,
+        set([&leaf, &other])
+    );
+    db.delete(&leaf).await?;
+    db.delete(&other).await?;
 
     Ok(())
 }

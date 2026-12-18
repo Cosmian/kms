@@ -1024,9 +1024,6 @@ impl Attributes {
             .map(|cryptographic_length| usize::try_from(cryptographic_length).unwrap_or(0))
     }
 
-    /// Merge the attributes from `other` into `self`.
-    /// If an attribute is present in both `self` and `other`, and *overwrite* is set,
-    /// the value from `other` is used else the value from `self` is used.
     /// The standard Certificate Subject and Issuer attributes (KMIP 2.1 §4.6), with their tags:
     /// the 12 subject items, then the 12 issuer items, in the specification order.
     #[must_use]
@@ -1134,6 +1131,9 @@ impl Attributes {
         ]
     }
 
+    /// Merge the attributes from `other` into `self`.
+    /// If an attribute is present in both `self` and `other`, and *overwrite* is set,
+    /// the value from `other` is used else the value from `self` is used.
     pub fn merge(&mut self, other: &Self, overwrite: bool) {
         /// Copy `src` into `dst` when `src` is set and either `overwrite` is set or `dst` is empty.
         fn merge_option<T: Clone>(dst: &mut Option<T>, src: &Option<T>, overwrite: bool) {
