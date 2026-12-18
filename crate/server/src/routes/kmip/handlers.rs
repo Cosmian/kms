@@ -19,8 +19,8 @@ use cosmian_kms_server_database::reexport::{
         },
         kmip_1_4::{kmip_attributes::Attribute as Kmip14Attribute, kmip_types::ResultReason},
         ttlv::{
-            KmipEnumerationVariant, KmipFlavor, TTLV, TTLValue, UNKNOWN_ENUMERATION, UNKNOWN_TAG,
-            to_ttlv,
+            KmipEnumerationVariant, KmipFlavor, LOCATE_UNSUPPORTED_FILTER, TTLV, TTLValue,
+            UNKNOWN_ENUMERATION, UNKNOWN_TAG, to_ttlv,
         },
     },
     cosmian_kms_crypto::crypto::symmetric::symmetric_ciphers::AES_128_GCM_MAC_LENGTH,
@@ -314,6 +314,8 @@ fn decoding_error_reason(error_message: &str) -> ErrorReason {
         ErrorReason::Unknown_Tag
     } else if error_message.contains(UNKNOWN_ENUMERATION) {
         ErrorReason::Unknown_Enumeration
+    } else if error_message.contains(LOCATE_UNSUPPORTED_FILTER) {
+        ErrorReason::Feature_Not_Supported
     } else {
         ErrorReason::Invalid_Message
     }

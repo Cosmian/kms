@@ -98,6 +98,8 @@ The certificate metadata the server sets (KMIP 2.1 §4.6 `Certificate Subject *`
 X.509 Certificate Identifier, Digital Signature Algorithm) is stored when a certificate is registered,
 imported or certified, so Locate matches it. Certificates stored before 5.32.0 report these values in
 Get Attributes but are not found by them until they are re-registered.
+The X.509 Certificate Issuer / Subject Structures (§4.62, §4.63) are response-only: a Locate that
+filters on one returns `Feature_Not_Supported`. Their Text String form is accepted as before.
 
 ## Example - Symmetric Keys using the `_kk` tag
 

@@ -729,3 +729,114 @@ async fn register_derives_certificate_metadata_over_supplied_values() -> KResult
     }
     Ok(())
 }
+
+/// KMIP 2.1 §6.1.28 ("Returned objects SHALL match all of the attributes in the request"): the
+/// X.509 Certificate Issuer/Subject Structures (§4.62, §4.63) are response-only and never
+/// stored, so a binary Locate filtering on one is refused with `Feature Not Supported` instead
+/// of returning every certificate.
+#[tokio::test]
+async fn locate_by_x509_name_structure_is_feature_not_supported() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::{
+            kmip_messages::{
+                RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
+                ResponseMessage, ResponseMessageBatchItemVersioned,
+            },
+            kmip_types::ProtocolVersion,
+        },
+        kmip_2_1::{kmip_messages::RequestMessageBatchItem, kmip_operations::Operation},
+    };
+
+    let kms = test_kms().await?;
+    let owner = owner();
+    let (_, _, ttlv_a) = registered_certificate_attributes(
+        &kms,
+        &owner,
+        &issued_certificate_named("leaf a", "Issuer A", 1)?,
+    )
+    .await?;
+    registered_certificate_attributes(
+        &kms,
+        &owner,
+        &issued_certificate_named("leaf b", "Issuer B", 2)?,
+    )
+    .await?;
+    let attributes_a = child(&ttlv_a, "Attributes")?;
+
+    for tag in ["X509CertificateIssuer", "X509CertificateSubject"] {
+        let structure = child(attributes_a, tag)?.clone();
+        let request = RequestMessage {
+            request_header: RequestMessageHeader {
+                protocol_version: ProtocolVersion {
+                    protocol_version_major: 2,
+                    protocol_version_minor: 1,
+                },
+                batch_count: 1,
+                ..Default::default()
+            },
+            batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
+                RequestMessageBatchItem::new(Operation::Locate(Box::new(Locate {
+                    attributes: Attributes {
+                        object_type: Some(ObjectType::Certificate),
+                        ..Attributes::default()
+                    },
+                    ..Locate::default()
+                }))),
+            ))],
+        };
+        let mut ttlv = to_ttlv(&request)?;
+        let TTLValue::Structure(items) = &mut ttlv.value else {
+            return Err(err("RequestMessage is not a Structure"));
+        };
+        let TTLValue::Structure(payload) = &mut items
+            .iter_mut()
+            .find(|c| c.tag == "BatchItem")
+            .and_then(|item| match &mut item.value {
+                TTLValue::Structure(fields) => {
+                    fields.iter_mut().find(|c| c.tag == "RequestPayload")
+                }
+                _ => None,
+            })
+            .ok_or_else(|| err("no RequestPayload"))?
+            .value
+        else {
+            return Err(err("RequestPayload is not a Structure"));
+        };
+        let Some(TTLValue::Structure(attributes)) = payload
+            .iter_mut()
+            .find(|c| c.tag == "Attributes")
+            .map(|c| &mut c.value)
+        else {
+            return Err(err("no Attributes in the Locate payload"));
+        };
+        attributes.push(structure);
+
+        let bytes = crate::routes::kmip::handle_ttlv_bytes(
+            &owner,
+            None,
+            &ttlv.to_bytes(KmipFlavor::Kmip2)?,
+            &kms,
+        )
+        .await;
+        let response: ResponseMessage = from_ttlv(&TTLV::from_bytes(&bytes, KmipFlavor::Kmip2)?)?;
+        let Some(ResponseMessageBatchItemVersioned::V21(item)) = response.batch_item.first() else {
+            return Err(err("expected one KMIP 2.1 batch item"));
+        };
+        assert_eq!(
+            item.result_reason,
+            Some(ErrorReason::Feature_Not_Supported),
+            "Locate by {tag}: {:?} {:?}",
+            item.result_status,
+            item.response_payload
+        );
+        let expected = format!("Locate cannot filter on {tag} structure");
+        assert!(
+            item.result_message
+                .as_deref()
+                .is_some_and(|m| m.contains(&expected)),
+            "{:?}",
+            item.result_message
+        );
+    }
+    Ok(())
+}
