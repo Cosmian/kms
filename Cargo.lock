@@ -1411,12 +1411,25 @@ version = "16.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "890b6b0b12e8804c46bd8d1e56d6bf356f467a9f7b080a9107df4fffe5b52518"
 dependencies = [
- "cosmian_crypto_core",
- "cosmian_openssl_provider",
+ "cosmian_crypto_core 11.0.0",
+ "cosmian_openssl_provider 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "cosmian_rust_curve25519_provider",
  "ml-kem",
  "serde",
  "serde_json",
+ "zeroize",
+]
+
+[[package]]
+name = "cosmian_crypto_base"
+version = "3.1.0"
+source = "git+https://github.com/Cosmian/crypto_core?rev=15aefb016f7e3f679c34b8d357a297a7597c2223#15aefb016f7e3f679c34b8d357a297a7597c2223"
+dependencies = [
+ "gensym",
+ "getrandom 0.4.3",
+ "leb128",
+ "rand_chacha 0.10.0",
+ "rand_core 0.10.1",
  "zeroize",
 ]
 
@@ -1446,13 +1459,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "cosmian_crypto_core"
+version = "12.0.0"
+source = "git+https://github.com/Cosmian/crypto_core?rev=15aefb016f7e3f679c34b8d357a297a7597c2223#15aefb016f7e3f679c34b8d357a297a7597c2223"
+dependencies = [
+ "cosmian_crypto_base",
+]
+
+[[package]]
 name = "cosmian_findex"
 version = "8.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72ce1d89a15f207e9df8c33b6cb9b16dc9886c457767e66c3c89aeedbba4bdad"
 dependencies = [
  "aes",
- "cosmian_crypto_core",
+ "cosmian_crypto_core 11.0.0",
  "cosmian_sse_memories",
  "xts-mode",
 ]
@@ -1462,7 +1483,7 @@ name = "cosmian_kmip"
 version = "5.31.0"
 dependencies = [
  "bitflags 2.13.2",
- "cosmian_crypto_core",
+ "cosmian_crypto_core 11.0.0",
  "cosmian_logger",
  "hex",
  "js-sys",
@@ -1502,7 +1523,7 @@ version = "5.31.0"
 dependencies = [
  "async-trait",
  "cc",
- "cosmian_crypto_core",
+ "cosmian_crypto_core 11.0.0",
  "cosmian_kms_crypto",
  "cosmian_kms_interfaces",
  "cosmian_logger",
@@ -1525,7 +1546,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "cosmian_config_utils",
- "cosmian_crypto_core",
+ "cosmian_crypto_core 11.0.0",
  "cosmian_kmip",
  "cosmian_kms_base_hsm",
  "cosmian_kms_client",
@@ -1570,7 +1591,7 @@ version = "5.31.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
- "cosmian_crypto_core",
+ "cosmian_crypto_core 11.0.0",
  "cosmian_kms_client_utils",
  "cosmian_kms_crypto",
  "cosmian_logger",
@@ -1638,10 +1659,13 @@ version = "5.31.0"
 dependencies = [
  "base64 0.22.1",
  "cosmian_cover_crypt",
- "cosmian_crypto_core",
+ "cosmian_crypto_base",
+ "cosmian_crypto_core 11.0.0",
+ "cosmian_crypto_core 12.0.0",
  "cosmian_kmip",
  "cosmian_kms_client_utils",
  "cosmian_logger",
+ "cosmian_openssl_provider 1.0.0 (git+https://github.com/Cosmian/crypto_core?rev=15aefb016f7e3f679c34b8d357a297a7597c2223)",
  "ctor",
  "foreign-types",
  "hex",
@@ -1927,9 +1951,18 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bb222d76b31200effbcee8b998920ee8496949fc407d1b2e22b8d64ad90c58b3"
 dependencies = [
- "cosmian_crypto_core",
+ "cosmian_crypto_core 11.0.0",
  "openssl",
  "zeroize",
+]
+
+[[package]]
+name = "cosmian_openssl_provider"
+version = "1.0.0"
+source = "git+https://github.com/Cosmian/crypto_core?rev=15aefb016f7e3f679c34b8d357a297a7597c2223#15aefb016f7e3f679c34b8d357a297a7597c2223"
+dependencies = [
+ "cosmian_crypto_base",
+ "openssl",
 ]
 
 [[package]]
@@ -1979,7 +2012,7 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c38ea5665310769d4dabdefd3da0dcba91efabc258335b4edee1e2dd592adf14"
 dependencies = [
- "cosmian_crypto_core",
+ "cosmian_crypto_core 11.0.0",
  "curve25519-dalek",
  "zeroize",
 ]
@@ -1990,7 +2023,7 @@ version = "8.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8174f5993eb78248fe600d30a3506009977282fd41e82566f977d28e5c7ec3aa"
 dependencies = [
- "cosmian_crypto_core",
+ "cosmian_crypto_core 11.0.0",
  "redis 0.32.7",
 ]
 

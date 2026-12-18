@@ -1,26 +1,24 @@
 use std::process::Command;
 
-use assert_cmd::prelude::CommandCargoExt;
-
 use super::cmd_logs::recover_cmd_logs;
 use crate::{
     config::CKMS_CONF_ENV,
     error::{CosmianError, result::CosmianResult},
-    tests::{PROG_NAME, ensure_ckms_binary},
+    tests::ensure_ckms_binary,
 };
 
 /// Get a `Command` for the ckms binary, ensuring it's built first.
 ///
-/// Use this instead of `Command::cargo_bin(PROG_NAME)` directly.
+/// Use this instead of `Command::cargo_bin(PROG_NAME)`, which cannot locate the binary
+/// under every cargo version.
 pub(crate) fn ckms_bin() -> Command {
-    ensure_ckms_binary();
-    Command::cargo_bin(PROG_NAME).expect("Failed to find ckms binary")
+    Command::new(ensure_ckms_binary())
 }
 
 /// Run a ckms command with the given arguments and return stdout on success.
 ///
 /// This is the common pattern for all ckms binary tests:
-/// `Command::cargo_bin("ckms")` + env + args + `recover_cmd_logs` + error handling.
+/// `ckms_bin()` + env + args + `recover_cmd_logs` + error handling.
 pub(crate) fn run_ckms(cli_conf_path: &str, args: &[&str]) -> CosmianResult<String> {
     let mut cmd = ckms_bin();
     cmd.env(CKMS_CONF_ENV, cli_conf_path);

@@ -414,13 +414,14 @@ const ECDH_LITERAL_KEY: &str = "DeriveKey Asymmetric Key (ECDH) between freshly 
                                 key pairs expecting a literal AES key that is TC-DERIVEKEY-5's \
                                 PBKDF2 output (c5e478d5...): unreproducible by any server; this \
                                 server also only does X25519 agreement into Secret Data";
-const SPLIT_KEY_CREATE_POLYNOMIAL: &str = "M-of-N polynomial secret sharing (Split Key Method \
-                                           Polynomial Sharing GF (2^8)) is intentionally not \
-                                           implemented: CreateSplitKey is refused (Not Supported \
-                                           \"... is not yet implemented; only XOR (n-of-n) is \
-                                           supported\")";
-const SPLIT_KEY_SHARE_SENSITIVE: &str = "XOR CreateSplitKey succeeds, but the server marks every \
-                                         share Sensitive by design (create_split_key.rs, CWE-312) \
+const SPLIT_KEY_GF28: &str = "CreateSplitKey with Split Key Method Polynomial Sharing GF (2^8): the \
+                              server implements M-of-N sharing as Polynomial Sharing Prime Field \
+                              (cosmian_crypto_core Shamir over the P-256 scalar field) and refuses \
+                              GF (2^8) with Feature Not Supported, so the vector fails at its first \
+                              step";
+const SPLIT_KEY_SHARE_SENSITIVE: &str = "CreateSplitKey (XOR) succeeds, but the server \
+                                         marks every share Sensitive by design \
+                                         (create_split_key.rs, CWE-312) \
                                          so the vector's plain Get of a share is refused with \
                                          Result Reason Sensitive; KMIP 2.1 §4.55 says the server \
                                          SHALL default Sensitive to False: deliberate deviation \
@@ -711,23 +712,23 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
     // --- draft vectors: DERIVEKEY rows go here ---
     (
         "TC-SJ-1-14",
-        "is not yet implemented; only XOR",
-        SPLIT_KEY_CREATE_POLYNOMIAL,
+        "response mismatch at request[1]",
+        SPLIT_KEY_GF28,
     ),
     (
         "TC-SJ-1-20",
-        "is not yet implemented; only XOR",
-        SPLIT_KEY_CREATE_POLYNOMIAL,
+        "response mismatch at request[1]",
+        SPLIT_KEY_GF28,
     ),
     (
         "TC-SJ-2-14",
-        "is not yet implemented; only XOR",
-        SPLIT_KEY_CREATE_POLYNOMIAL,
+        "response mismatch at request[1]",
+        SPLIT_KEY_GF28,
     ),
     (
         "TC-SJ-2-20",
-        "is not yet implemented; only XOR",
-        SPLIT_KEY_CREATE_POLYNOMIAL,
+        "response mismatch at request[1]",
+        SPLIT_KEY_GF28,
     ),
     (
         "TC-SJ-4-14",

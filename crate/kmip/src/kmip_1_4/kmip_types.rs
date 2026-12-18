@@ -8,7 +8,7 @@ use crate::{
         DRBGAlgorithm, ErrorReason, FIPS186Variation, HashingAlgorithm, RNGAlgorithm,
     },
     kmip_1_4::kmip_attributes::CustomAttributeValue,
-    kmip_2_1::{self},
+    kmip_2_1,
 };
 
 /// Generates `From<$src> for $dst` for enums with identical variant names.

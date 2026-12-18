@@ -1,20 +1,17 @@
 mod rotation_policy;
 
-use std::{path::Path, process::Command};
+use std::path::Path;
 
-use assert_cmd::prelude::*;
 use tempfile::TempDir;
 use test_kms_server::start_default_test_kms_server;
 
 use crate::{
     config::CKMS_CONF_ENV,
     error::{CosmianError, result::CosmianResult},
-    tests::{
-        PROG_NAME,
-        utils::{
-            extract_uids::{extract_private_key, extract_public_key},
-            owner_config, recover_cmd_logs,
-        },
+    tests::utils::{
+        ckms_bin,
+        extract_uids::{extract_private_key, extract_public_key},
+        owner_config, recover_cmd_logs,
     },
 };
 
@@ -26,7 +23,7 @@ fn create_pqc_key_pair(
     algorithm: &str,
     tags: &[&str],
 ) -> CosmianResult<(String, String)> {
-    let mut cmd = Command::cargo_bin(PROG_NAME)?;
+    let mut cmd = ckms_bin();
     cmd.env(CKMS_CONF_ENV, cli_conf_path);
 
     let mut args = vec!["keys", "create", "--algorithm", algorithm];
@@ -61,7 +58,7 @@ fn pqc_encapsulate(
     public_key_id: &str,
     output_file: &Path,
 ) -> CosmianResult<()> {
-    let mut cmd = Command::cargo_bin(PROG_NAME)?;
+    let mut cmd = ckms_bin();
     cmd.env(CKMS_CONF_ENV, cli_conf_path);
 
     let output_str = output_file.to_str().unwrap();
@@ -85,7 +82,7 @@ fn pqc_decapsulate(
     input_file: &Path,
     output_file: &Path,
 ) -> CosmianResult<()> {
-    let mut cmd = Command::cargo_bin(PROG_NAME)?;
+    let mut cmd = ckms_bin();
     cmd.env(CKMS_CONF_ENV, cli_conf_path);
 
     let input_str = input_file.to_str().unwrap();
@@ -117,7 +114,7 @@ fn pqc_sign(
     key_id: &str,
     output_file: &str,
 ) -> CosmianResult<()> {
-    let mut cmd = Command::cargo_bin(PROG_NAME)?;
+    let mut cmd = ckms_bin();
     cmd.env(CKMS_CONF_ENV, cli_conf_path);
 
     let args = vec!["sign", input_file, "--key-id", key_id, "-o", output_file];
@@ -140,7 +137,7 @@ fn pqc_sign_verify(
     signature_file: &str,
     key_id: &str,
 ) -> CosmianResult<()> {
-    let mut cmd = Command::cargo_bin(PROG_NAME)?;
+    let mut cmd = ckms_bin();
     cmd.env(CKMS_CONF_ENV, cli_conf_path);
 
     let args = vec!["sign-verify", data_file, signature_file, "--key-id", key_id];

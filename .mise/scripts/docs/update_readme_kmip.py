@@ -1289,6 +1289,19 @@ LOGIN_CONSTRAINTS_SECTION = """
   checked.
 - Tickets and constraints are held in memory only: they are lost on restart and not shared
   between server instances.
+- **Create Split Key / Join Split Key** support two Split Key Methods: `XOR` (n-of-n, every
+  share is required; the default) and `Polynomial Sharing Prime Field` (Shamir M-of-N: any
+  `Split Key Threshold` of the `Split Key Parts` shares rebuild the key, with
+  2 ≤ threshold ≤ parts ≤ 255). The field is the P-256 group order, reported as the Prime
+  Field Size of each share; any other Prime Field Size is refused with
+  `Feature Not Supported`, as are `Polynomial Sharing GF 2^8` and `GF 2^16`. A share is a
+  `cosmian_crypto_core` Shamir share (index, threshold, scalar) followed by the key wrapped
+  with RFC 5649 under SHA3-256 of the polynomial constant term. Fewer than the threshold
+  shares are refused; any corrupted share among the shares used, or shares of different
+  splits, are detected at join. In a Crypto Officer ceremony every share is always required.
+  Secret sharing is not a FIPS-approved function: it is plain arithmetic on key material
+  drawn from the DRBG, available in FIPS builds like `XOR`; at most 255 shares can be
+  joined.
 
 PKCS#11 needs an HSM and a configured Crypto Officer; Query lists it only when both are configured.
 """
