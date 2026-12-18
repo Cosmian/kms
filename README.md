@@ -643,7 +643,8 @@ Notes:
 - A key registered without its Key Value gets `Key Value Present` = false and keeps its
   `Key Value Location` (one instance); Get returns it as registered, and a Get or Export asking
   for a Key Format Type or key wrapping fails with `Key Value Not Present`.
-- `Lease Time` is not supported: the server never sets it and Obtain Lease is not implemented.
+- `Lease Time` is not supported: the server never sets or enforces it, and Obtain Lease is not
+  implemented. A value set by a client is only stored and returned by Get Attributes.
 
 ### Deviations from the KMIP specification
 
@@ -651,8 +652,9 @@ Notes:
   and §6.1.56 (Table 337): "If there are no Cryptographic Parameters associated with the Managed
   Cryptographic Object and the algorithm requires parameters then the operation SHALL return with
   a Result Status of Operation Failed." When neither the request nor the key names a scheme, the
-  server signs with defaults instead: RSASSA-PSS with SHA-256 for software RSA keys, ECDSA with
-  SHA-256 for software EC keys, and PKCS#1 v1.5 with SHA-256 for RSA keys on an HSM. See
+  server signs with defaults instead: RSASSA-PSS for software RSA keys, ECDSA for software EC
+  keys, and PKCS#1 v1.5 for RSA keys on an HSM, with SHA-256 or, for pre-digested data, the hash
+  matching the digest length. See
   [signature scheme selection](https://docs.cosmian.com/key_management_system/kmip_support/_signature.html#signature-scheme-selection).
 - **Rotate Automatic is modifiable by the client.** KMIP 2.1 §4.48 (Table 126) lists
   "Modifiable by client" and "Deletable by client" as "No". The server refuses Add Attribute and
