@@ -132,6 +132,16 @@ pub(crate) fn set_certificate_metadata(attributes: &mut Attributes, x509: &X509)
     Ok(())
 }
 
+/// [`set_certificate_metadata`] ignoring any supplied value: every item describes `x509` itself.
+pub(crate) fn reset_certificate_metadata(attributes: &mut Attributes, x509: &X509) -> KResult<()> {
+    for (_, value) in attributes.certificate_names_mut() {
+        *value = None;
+    }
+    attributes.x_509_certificate_identifier = None;
+    attributes.digital_signature_algorithm = None;
+    set_certificate_metadata(attributes, x509)
+}
+
 /// [`set_certificate_metadata`] plus the response-only X.509 Certificate Issuer/Subject
 /// Structures (§4.62, §4.63), derived from the certificate DER on read.
 fn fill_certificate_metadata(attributes: &mut Attributes, der: &[u8]) -> KResult<()> {
@@ -292,7 +302,11 @@ pub(crate) async fn collect_attributes(
         certificate_value, ..
     }) = owm.object()
     {
-        fill_certificate_metadata(&mut attributes, certificate_value)?;
+        // A stored certificate OpenSSL no longer parses keeps its stored attributes, as before
+        // this metadata was derived, rather than failing Get Attributes and Export.
+        if let Err(e) = fill_certificate_metadata(&mut attributes, certificate_value) {
+            debug!("certificate metadata of {} not derived: {e}", owm.id());
+        }
     }
     if let Some(kek) = &kms.params.key_wrapping_key
         && attributes

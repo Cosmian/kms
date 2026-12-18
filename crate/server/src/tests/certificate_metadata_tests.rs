@@ -10,9 +10,12 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{CertificateType, ErrorReason},
     kmip_2_1::{
         extra::{VENDOR_ATTR_X509_EXTENSION, tagging::VENDOR_ID_COSMIAN},
-        kmip_attributes::Attributes,
+        kmip_attributes::{Attribute, Attributes},
         kmip_objects::{Certificate, Object, ObjectType, OpaqueObject},
-        kmip_operations::{Certify, Get, GetAttributes, GetAttributesResponse, Locate, Register},
+        kmip_operations::{
+            AddAttribute, Certify, DeleteAttribute, Get, GetAttributes, GetAttributesResponse,
+            Locate, ModifyAttribute, Register, SetAttribute,
+        },
         kmip_types::{
             AttributeReference, CertificateAttributes, CertificateRequestType,
             CryptographicAlgorithm, LinkType, LinkedObjectIdentifier, OpaqueDataType, Tag,
@@ -559,5 +562,119 @@ async fn register_opaque_object_sets_opaque_data_type() -> KResult<()> {
         .await?
         .attributes;
     assert_eq!(attributes.opaque_data_type, Some(OpaqueDataType::Vendor));
+    Ok(())
+}
+
+/// KMIP 2.1 §4.6 Table 40 ("Modifiable by client: No", "Deletable by client: No"): the standard
+/// Certificate Subject/Issuer items are read-only, with the reasons of §6.1.2.1, §6.1.51.1
+/// (Read Only Attribute) and §6.1.34.1, §6.1.13.1 (Attribute Read Only).
+#[tokio::test]
+async fn certificate_subject_and_issuer_items_are_read_only() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = owner();
+    let (uid, _, _) =
+        registered_certificate_attributes(&kms, &owner, &issued_certificate()?).await?;
+    let reason = |result: KResult<()>| match result {
+        Err(KmsError::Kmip21Error(reason, _)) => Ok(reason),
+        other => Err(err(&format!("expected a KMIP error, got {other:?}"))),
+    };
+    for attribute in [
+        Attribute::CertificateSubjectCN("forged".to_owned()),
+        Attribute::CertificateIssuerDNQualifier("forged".to_owned()),
+    ] {
+        let tag = attribute.tag().ok_or_else(|| err("no tag"))?;
+        let add = kms
+            .add_attribute(
+                AddAttribute {
+                    unique_identifier: uid.clone(),
+                    new_attribute: attribute.clone(),
+                },
+                &owner,
+            )
+            .await
+            .map(drop);
+        assert_eq!(reason(add)?, ErrorReason::Read_Only_Attribute, "add {tag}");
+        let set = kms
+            .set_attribute(
+                SetAttribute {
+                    unique_identifier: Some(uid.clone()),
+                    new_attribute: attribute.clone(),
+                },
+                &owner,
+            )
+            .await
+            .map(drop);
+        assert_eq!(reason(set)?, ErrorReason::Read_Only_Attribute, "set {tag}");
+        let modify = kms
+            .modify_attribute(
+                ModifyAttribute {
+                    unique_identifier: Some(uid.clone()),
+                    current_attribute: None,
+                    new_attribute: attribute.clone(),
+                },
+                &owner,
+            )
+            .await
+            .map(drop);
+        assert_eq!(
+            reason(modify)?,
+            ErrorReason::Attribute_Read_Only,
+            "modify {tag}"
+        );
+        let delete = kms
+            .delete_attribute(
+                DeleteAttribute {
+                    unique_identifier: Some(uid.clone()),
+                    current_attribute: None,
+                    attribute_references: Some(vec![AttributeReference::Standard(tag)]),
+                },
+                &owner,
+            )
+            .await
+            .map(drop);
+        assert_eq!(
+            reason(delete)?,
+            ErrorReason::Attribute_Read_Only,
+            "delete {tag}"
+        );
+    }
+    let stored = kms
+        .get_attributes(GetAttributes::from(uid.to_string()), &owner)
+        .await?
+        .attributes;
+    assert_eq!(stored.certificate_subject_cn.as_deref(), Some("leaf"));
+    Ok(())
+}
+
+/// A stored certificate OpenSSL cannot parse (written before a stricter parser, or damaged) is
+/// still served by Get Attributes, with its stored attributes, as before the metadata was derived.
+#[tokio::test]
+async fn get_attributes_of_an_unparsable_stored_certificate_succeeds() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = owner();
+    let attributes = Attributes {
+        object_type: Some(ObjectType::Certificate),
+        certificate_type: Some(CertificateType::X509),
+        ..Attributes::default()
+    };
+    let uid = kms
+        .database
+        .create(
+            None,
+            &owner,
+            &Object::Certificate(Certificate {
+                certificate_type: CertificateType::X509,
+                certificate_value: vec![0x30, 0x03, 0x02, 0x01],
+            }),
+            &attributes,
+            &std::collections::HashSet::new(),
+        )
+        .await?;
+    let reported = kms
+        .get_attributes(GetAttributes::from(uid), &owner)
+        .await?
+        .attributes;
+    assert_eq!(reported.certificate_type, Some(CertificateType::X509));
+    assert_eq!(reported.certificate_subject_cn, None);
     Ok(())
 }

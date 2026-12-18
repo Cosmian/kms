@@ -39,7 +39,7 @@ use zeroize::Zeroizing;
 use super::{
     attributes::{
         policy::{check_attributes_rotate_name_type, reject_server_vendor_attributes},
-        set_certificate_metadata,
+        reset_certificate_metadata, set_certificate_metadata,
     },
     pgp_ops,
 };
@@ -1126,7 +1126,8 @@ async fn process_pkcs12(
             certificate_value, ..
         }) = &chain_certificate
         {
-            set_certificate_metadata(&mut chain_attributes, &X509::from_der(certificate_value)?)?;
+            // The request attributes describe the imported PKCS#12 (its leaf), not a CA above it
+            reset_certificate_metadata(&mut chain_attributes, &X509::from_der(certificate_value)?)?;
         }
         // Ensure InitialDate is set for PKCS#12-derived chain certificate
         if chain_attributes.initial_date.is_none() {
@@ -1505,6 +1506,98 @@ mod tests {
                 .get_link(LinkType::PublicKeyLink)
                 .map(|l| l.to_string()),
             Some(format!("{leaf_uid}{SYSTEM_TAG_PUBLIC_KEY}"))
+        );
+        Ok(())
+    }
+
+    /// The Certificate Subject items supplied with a PKCS#12 import describe its leaf (Import
+    /// keeps supplied values, KMIP 2.1 §6.1.25); each CA certificate of the chain stores its own.
+    #[tokio::test]
+    async fn pkcs12_chain_certificate_metadata_comes_from_each_certificate() -> KResult<()> {
+        let kms = test_kms().await?;
+        let ca_key = PKey::from_rsa(Rsa::generate(2048)?)?;
+        let leaf_key = PKey::from_rsa(Rsa::generate(2048)?)?;
+        let certificate = |cn: &str, key: &PKey<openssl::pkey::Private>, issuer: Option<&X509>| {
+            let mut name = X509NameBuilder::new()?;
+            name.append_entry_by_text("CN", cn)?;
+            let name = name.build();
+            let mut cert = X509::builder()?;
+            cert.set_version(2)?;
+            cert.set_subject_name(&name)?;
+            cert.set_issuer_name(issuer.map_or(&*name, |i| i.subject_name()))?;
+            cert.set_pubkey(key)?;
+            cert.set_not_before(&*Asn1Time::days_from_now(0)?)?;
+            cert.set_not_after(&*Asn1Time::days_from_now(1)?)?;
+            cert.sign(&ca_key, MessageDigest::sha256())?;
+            KResult::Ok(cert.build())
+        };
+        let ca = certificate("p12 ca", &ca_key, None)?;
+        let leaf = certificate("p12 leaf", &leaf_key, Some(&ca))?;
+        let mut chain = openssl::stack::Stack::new()?;
+        chain.push(ca)?;
+        let p12 = Pkcs12::builder()
+            .name("p12")
+            .pkey(&leaf_key)
+            .cert(&leaf)
+            .ca(chain)
+            .build2("secret")?;
+        let mut attributes = Attributes {
+            certificate_subject_cn: Some("supplied".to_owned()),
+            ..Attributes::default()
+        };
+        attributes.set_link(
+            LinkType::PKCS12PasswordLink,
+            LinkedObjectIdentifier::TextString("secret".to_owned()),
+        );
+        let sk_uid = kms
+            .import(
+                Import {
+                    unique_identifier: UniqueIdentifier::TextString(String::new()),
+                    object_type: ObjectType::PrivateKey,
+                    replace_existing: None,
+                    key_wrap_type: None,
+                    attributes,
+                    object: build_private_key_from_der_bytes(
+                        KeyFormatType::PKCS12,
+                        Zeroizing::new(p12.to_der()?),
+                    ),
+                },
+                &UserId::from("p12_importer"),
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+        let leaf_uid = sk_uid.strip_suffix(SYSTEM_TAG_PRIVATE_KEY).unwrap();
+        let stored = |uid: String| {
+            let kms = &kms;
+            async move {
+                KResult::Ok(
+                    kms.database
+                        .retrieve_object_arc(&uid)
+                        .await?
+                        .expect("imported certificate")
+                        .attributes()
+                        .clone(),
+                )
+            }
+        };
+        let leaf_attributes = stored(leaf_uid.to_owned()).await?;
+        assert_eq!(
+            leaf_attributes.certificate_subject_cn.as_deref(),
+            Some("supplied")
+        );
+        let ca_uid = leaf_attributes
+            .get_link(LinkType::CertificateLink)
+            .expect("leaf links to its CA")
+            .to_string();
+        let ca_attributes = stored(ca_uid).await?;
+        assert_eq!(
+            ca_attributes.certificate_subject_cn.as_deref(),
+            Some("p12 ca")
+        );
+        assert_eq!(
+            ca_attributes.certificate_issuer_cn.as_deref(),
+            Some("p12 ca")
         );
         Ok(())
     }
