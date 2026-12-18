@@ -61,6 +61,8 @@ graph LR
     D --> E[Destroy]
 ```
 
+Also exports a key wrapped by a second key, then imports it with "Unwrap before import": the Unwrapping key ID field appears only when the box is checked, and the import succeeds.
+
 Also covers Activate of a Pre-Active key, from the Activate page and from the Locate results table.
 
 Also creates a key with a future Activation Date picked in the create form (it is stored Pre-Active, so Activate then succeeds).
