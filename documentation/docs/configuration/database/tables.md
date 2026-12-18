@@ -77,6 +77,8 @@ After upgrading again, the Total the earlier release decremented caps the remain
 
 **Downgrade (MySQL).** SAFE. No storage change: an older node writes the state and the payload without the lifecycle join and the Destroyed guard, as before.
 
+**Downgrade (Certificate Subject/Issuer attributes).** DEGRADED. The `attributes` column can hold the 24 KMIP `Certificate Subject *` / `Certificate Issuer *` items (`CertificateSubjectCN` … `CertificateIssuerDNQualifier`) when a client imports or registers a certificate with them. Releases before 5.32.0 ignore these keys when reading and drop them when they rewrite the row (any attribute update). Get Attributes of this release derives the same items from the certificate when they are absent, so only a client-supplied value that differs from the certificate is lost. The X.509 Certificate Issuer/Subject Structures are computed on read and never stored.
+
 **Row binding.** When the server `key_encryption_key` (KEK) is configured, the wrapped plaintext of every
 object it protects carries the vendor attribute `x-cosmian-stored-uid` (vendor `cosmian`), the UID of the
 row, in the key value attributes, and the wrapping uses the TTLV encoding. This is a KMIP vendor

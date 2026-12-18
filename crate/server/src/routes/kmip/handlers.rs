@@ -278,7 +278,8 @@ pub(crate) async fn kmip_2_1_json(
 
     let op_name = inject_audit_request(&req_http, &ttlv);
 
-    let ttlv = Box::pin(handle_ttlv(&kms, ttlv, &user, 2, 1)).await?;
+    let mut ttlv = Box::pin(handle_ttlv(&kms, ttlv, &user, 2, 1)).await?;
+    strip_x509_name_structures(&mut ttlv);
 
     inject_response_uid(&req_http, &ttlv, &op_name);
 
@@ -289,6 +290,21 @@ pub(crate) async fn kmip_2_1_json(
     Ok(HttpResponse::Ok()
         .content_type("application/json")
         .body(buf))
+}
+
+/// Remove the KMIP 2.1 §4.62 / §4.63 X.509 Certificate Issuer/Subject Structures from a
+/// `/kmip/2_1` response: `ckms`, the Web UI and earlier clients decode that tag as the historical
+/// Text String and would fail on the whole response. Binary TTLV and `/kmip` JSON keep them.
+fn strip_x509_name_structures(ttlv: &mut TTLV) {
+    if let TTLValue::Structure(children) = &mut ttlv.value {
+        children.retain(|child| {
+            !(matches!(
+                &*child.tag,
+                "X509CertificateIssuer" | "X509CertificateSubject"
+            ) && matches!(child.value, TTLValue::Structure(_)))
+        });
+        children.iter_mut().for_each(strip_x509_name_structures);
+    }
 }
 
 /// Result reason of a request message that cannot be decoded: the spec's specific reasons for

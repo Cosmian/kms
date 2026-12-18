@@ -193,7 +193,12 @@ pub(crate) async fn build_and_sign_certificate(
     attributes.key_format_type = Some(KeyFormatType::X509);
 
     // Add certificate attributes
-    attributes.certificate_attributes = Some(certificate_attributes);
+    attributes.certificate_attributes = Some(Box::new(certificate_attributes));
+    // The standard Certificate Subject/Issuer attributes describe the issued certificate (a CSR
+    // overrides the requested subject, KMIP 2.1 §6.1.6): Get Attributes derives them from it.
+    for (_, value) in attributes.certificate_names_mut() {
+        *value = None;
+    }
 
     // KMIP §4.48 / §4.51: set initial_date so the auto-rotation scheduler can
     // compute the first rotation deadline via `initial_date + interval`

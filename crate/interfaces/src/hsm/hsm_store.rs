@@ -2187,6 +2187,16 @@ fn check_basic_compatibility(
         ));
     }
 
+    if let Some((tag, _)) = researched_attributes
+        .certificate_names()
+        .into_iter()
+        .find(|(_, value)| value.is_some())
+    {
+        return Err(InterfaceError::Default(format!(
+            "Unsupported attribute for HSMs: {tag}"
+        )));
+    }
+
     // HSM keys do not have KMIP Name attributes.  If the caller filters by Name,
     // no HSM key can ever match — return empty rather than ignoring the filter
     // and leaking unrelated internal keys (e.g. the server KEK). (issue #935)

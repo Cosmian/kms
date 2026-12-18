@@ -424,14 +424,14 @@ pub(super) async fn locate_index<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
         db,
         &owner,
         Attributes {
-            certificate_attributes: Some(subject(&format!("CN=cn-{run},O=acme,C=FR"))?),
+            certificate_attributes: Some(Box::new(subject(&format!("CN=cn-{run},O=acme,C=FR"))?)),
             ..Attributes::default()
         },
     )
     .await?;
     let by_cn = |cn: &str| -> DbResult<Attributes> {
         Ok(Attributes {
-            certificate_attributes: Some(subject(&format!("CN={cn}"))?),
+            certificate_attributes: Some(Box::new(subject(&format!("CN={cn}"))?)),
             ..Attributes::default()
         })
     };

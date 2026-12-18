@@ -726,9 +726,9 @@ async fn test_pkcs12_sensitive_export_requires_non_empty_password() -> KResult<(
     // Export certificate target (which links to the sensitive private key) as PKCS#12
     let cert_attrs = Attributes {
         activation_date: Some(time::OffsetDateTime::now_utc()),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
             "C=FR, O=KMS Test, CN=Cert Sensitive PKCS12",
-        )?),
+        )?)),
         ..Default::default()
     };
     let cert_res = kms

@@ -466,7 +466,7 @@ pub(super) fn process_certificate(
     attributes.object_type = Some(ObjectType::Certificate);
     attributes.unique_identifier = Some(UniqueIdentifier::TextString(uid.clone()));
     // set the certificate attributes
-    attributes.certificate_attributes = Some(cert_attrs);
+    attributes.certificate_attributes = Some(Box::new(cert_attrs));
     // Set Certificate Length as the DER length, per KMIP guidance
     attributes.certificate_length = cert_len;
     // KMIP 2.1 §4.21: the server SHALL set the Digest (SHA-256 of the Certificate Value) when
@@ -1038,7 +1038,7 @@ async fn process_pkcs12(
             key_format_type: Some(KeyFormatType::X509),
             object_type: Some(ObjectType::Certificate),
             unique_identifier: Some(UniqueIdentifier::TextString(leaf_certificate_id.clone())),
-            certificate_attributes: Some(leaf_certificate_attributes),
+            certificate_attributes: Some(Box::new(leaf_certificate_attributes)),
             ..Attributes::default()
         },
         true,
@@ -1107,7 +1107,7 @@ async fn process_pkcs12(
                 unique_identifier: Some(UniqueIdentifier::TextString(
                     chain_certificate_uid.clone(),
                 )),
-                certificate_attributes: Some(chain_certificate_attributes),
+                certificate_attributes: Some(Box::new(chain_certificate_attributes)),
                 ..Attributes::default()
             },
             true,
@@ -1329,6 +1329,12 @@ pub(super) fn process_opaque_object(
     let mut attributes = request.attributes;
     // force the object type to be OpaqueObject
     attributes.object_type = Some(ObjectType::OpaqueObject);
+    // KMIP 2.1 §4.37: the server sets the Opaque Data Type from the object; an imported value wins
+    if attributes.opaque_data_type.is_none()
+        && let Object::OpaqueObject(opaque) = &request.object
+    {
+        attributes.opaque_data_type = Some(opaque.opaque_data_type);
+    }
     // set the unique identifier
     attributes.unique_identifier = Some(UniqueIdentifier::TextString(uid.clone()));
 

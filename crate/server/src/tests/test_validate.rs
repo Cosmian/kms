@@ -128,7 +128,9 @@ authorityKeyIdentifier=keyid:always,issuer
         let attributes = Attributes {
             cryptographic_algorithm: Some(algo),
             activation_date: Some(time::OffsetDateTime::now_utc()),
-            certificate_attributes: Some(CertificateAttributes::parse_subject_line(&subject_name)?),
+            certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
+                &subject_name,
+            )?)),
             link: if links.is_empty() { None } else { Some(links) },
             vendor_attributes: Some(vec![VendorAttribute {
                 vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
@@ -719,9 +721,9 @@ authorityKeyIdentifier=keyid:always,issuer
             Attributes {
                 cryptographic_algorithm: Some(CryptographicAlgorithm::MLKEM_512),
                 activation_date: Some(time::OffsetDateTime::now_utc()),
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     subject_name,
-                )?),
+                )?)),
                 vendor_attributes: Some(vec![VendorAttribute {
                     vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
                     attribute_name: VENDOR_ATTR_X509_EXTENSION.to_owned(),
@@ -757,9 +759,9 @@ authorityKeyIdentifier=keyid:always,issuer
         let attrs = Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::MLKEM_768),
             activation_date: Some(time::OffsetDateTime::now_utc()),
-            certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+            certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                 "C=FR, O=PQCTest, CN=ML-KEM-768 Self-Signed",
-            )?),
+            )?)),
             ..Attributes::default()
         };
         let result = kms
@@ -1396,7 +1398,9 @@ basicConstraints=critical,CA:FALSE
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
             cryptographic_length: Some(2048),
             activation_date: Some(time::OffsetDateTime::now_utc()),
-            certificate_attributes: Some(CertificateAttributes::parse_subject_line(&subject_name)?),
+            certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
+                &subject_name,
+            )?)),
             link: if links.is_empty() { None } else { Some(links) },
             vendor_attributes: Some(vec![VendorAttribute {
                 vendor_identification: VENDOR_ID_COSMIAN.to_owned(),

@@ -2422,6 +2422,24 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
+    async fn test_vec_certify_standard_subject_attributes() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/certify_standard_subject_attributes",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_vec_get_attributes_certificate_server_set() -> Result<(), KmsClientError> {
+        crate::init_test_logging();
+        run_test_vector(
+            "test_data/vectors/fips/kmip_operations/get_attributes_certificate_server_set",
+        )
+        .await
+    }
+
+    #[tokio::test]
     async fn test_vec_rekey_keypair_rsa_old_decrypts() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         run_test_vector("test_data/vectors/fips/kmip_operations/rekey_keypair_rsa_old_decrypts")

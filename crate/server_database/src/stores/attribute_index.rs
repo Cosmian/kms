@@ -640,7 +640,7 @@ mod tests {
         use cosmian_kmip::kmip_2_1::kmip_types::CertificateAttributes;
         let parse = |s: &str| CertificateAttributes::parse_subject_line(s).unwrap();
         let filter = Attributes {
-            certificate_attributes: Some(parse("CN=x")),
+            certificate_attributes: Some(Box::new(parse("CN=x"))),
             ..Attributes::default()
         };
         let criteria = criteria(&filter, "cosmian", &[]).unwrap();
@@ -648,12 +648,12 @@ mod tests {
         assert_eq!(criteria[0].leaves.len(), 1);
 
         let stored = Attributes {
-            certificate_attributes: Some(parse("CN=x,O=acme,C=FR")),
+            certificate_attributes: Some(Box::new(parse("CN=x,O=acme,C=FR"))),
             ..Attributes::default()
         };
         assert!(matches(&index_entries(&stored).unwrap(), &criteria));
         let other = Attributes {
-            certificate_attributes: Some(parse("CN=y,O=acme")),
+            certificate_attributes: Some(Box::new(parse("CN=y,O=acme"))),
             ..Attributes::default()
         };
         assert!(!matches(&index_entries(&other).unwrap(), &criteria));
