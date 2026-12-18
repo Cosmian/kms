@@ -77,7 +77,9 @@ After upgrading again, the Total the earlier release decremented caps the remain
 
 **Row binding.** When the server `key_encryption_key` (KEK) is configured, the wrapped plaintext of every
 object it protects carries the vendor attribute `x-cosmian-stored-uid` (vendor `cosmian`), the UID of the
-row, in the key value attributes, and the wrapping uses the TTLV encoding. The server refuses to
+row, in the key value attributes, and the wrapping uses the TTLV encoding. This is a KMIP vendor
+attribute because the binding must sit inside the wrapped key block and KMIP has no attribute for it;
+see [Vendor Attributes](../../kmip_support/vendor_attributes.md). The server refuses to
 unwrap an object whose binding is missing or names another row, so a ciphertext copied from one row to
 another (same or different owner) is no longer served. Objects wrapped by an explicit user wrapping key
 are not concerned. The binding covers the UID only: a database writer who can change `owner` can also add

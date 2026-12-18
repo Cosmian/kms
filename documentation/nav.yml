@@ -54,6 +54,7 @@ nav:
           - Supported Formats: kmip_support/formats.md
           - Objects Tagging: kmip_support/tagging.md
           - Attributes Extensions: kmip_support/attributes.md
+          - Vendor Attributes: kmip_support/vendor_attributes.md
           - The JSON TTLV KMIP API: kmip_support/json_ttlv_api.md
           - Bulk mode with Messages: kmip_support/messages.md
           - Operations:

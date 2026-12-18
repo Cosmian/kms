@@ -45,7 +45,7 @@ Context = [counter]_32, big-endian, the counter you supply (0 to 4294967295)
 L       = key length in bits, 128 or 256
 ```
 
-`[i]_32` is SP 800-108's own iteration counter, not your counter. The derived key exists in the HSM only as a session object, wrapped under `KEK_S` with AES-KWP (RFC 5649) and destroyed right after. The KMS keeps the wrapped blob, marked `hsm-bound`, with its derivation metadata (`derivation-counter`, `derivation-label`, a link to the master key generation and the `_derived_from` tag, which lists a master key's derived keys in a Locate by tag).
+`[i]_32` is SP 800-108's own iteration counter, not your counter. The derived key exists in the HSM only as a session object, wrapped under `KEK_S` with AES-KWP (RFC 5649) and destroyed right after. The KMS keeps the wrapped blob, marked `hsm-bound`, with its derivation metadata (`derivation-counter`, `derivation-label`, a link to the master key generation and the `_derived_from` tag, which lists a master key's derived keys in a Locate by tag). These are KMIP vendor attributes because the server must stamp them and refuse client rewrites, and no KMIP attribute is server-owned in that way; see [Vendor Attributes](../kmip_support/vendor_attributes.md).
 
 A database key as the base is refused (`NIST800-108-C is only supported for HSM base keys`): there is no software SP 800-108 path.
 
